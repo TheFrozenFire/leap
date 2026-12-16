@@ -1903,20 +1903,20 @@ private theorem former_sort_clean {W : World} {S : U32 → Bool} {F : Nat → Pr
     (cell : W.node s = some (.«Sort» l)) : CleanTerm W S F s := by
   refine ⟨fun _ h => ?_, fun _ h => ?_, fun h => ?_⟩ <;> cases h <;> simp_all only [reduceCtorEq, Option.some.injEq]
 
-private theorem inferred_string_clean {W : World} {T : LocalTable} {Δ : Ctx} {e : U32}
-    {τ : CVal} {S : U32 → Bool} (h : Replays W T Δ (.infer .full CEnv.empty e τ))
-    (guard : (∃ i, W.StringTypeSchema i) → StringKnownClean W S)
-    (lit : CTermHasStr W.node e) : StringKnownClean W S := by
-  rcases Derives.inferFullLit (g := strGate) h.derives_current lit.termHasLit with ⟨eq, -⟩ | ⟨-, schema⟩
+/-- Full inference of a term containing a string literal requires the string type schema. -/
+theorem Replays.inferFull_stringSchema {W : World} {T : LocalTable} {Δ : Ctx} {e : U32}
+    {τ : CVal} (h : Replays W T Δ (.infer .full CEnv.empty e τ))
+    (lit : TermHasLit W.node strGate e) : ∃ i, W.StringTypeSchema i := by
+  rcases Derives.inferFullLit (g := strGate) h.derives_current lit with ⟨eq, -⟩ | ⟨-, schema⟩
   · cases eq
-  · exact guard schema
+  · exact schema
 
 private theorem whnf_input_string_clean {W : World} {T : LocalTable} {Δ : Ctx} {e w : U32}
     {S : U32 → Bool} (h : WhnfCert W T Δ e w)
     (guard : (∃ i, W.StringTypeSchema i) → StringKnownClean W S) :
     CTermHasStr W.node e → StringKnownClean W S := by
   obtain ⟨_, _, _, _, _, _, inf, -⟩ := h
-  exact inferred_string_clean inf guard
+  exact fun lit => guard (inf.inferFull_stringSchema lit.termHasLit)
 
 /-- A denoting term whose bound frees are allowed by `F`, whose resolved names avoid `S`, is clean
 for `S` when a reachable string literal implies the string builtins avoid `S`. -/
@@ -3428,7 +3428,7 @@ via `Stage1Bridge.whnfCert_strengthen_stage1`, and exports the per-prefix `(φ_p
 theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx}
     {nodes : scope_backend.Storage}
     (S : U32 → Bool) (hSubW : WorldSubClosed (maskWorld W S) W S) (hKn : KnownClean W S)
-    {K : U32 → Prop} (hStr : (∃ e, W.StringTypeSchema e) → StringKnownClean W S)
+    (hStr : (∃ e, W.StringTypeSchema e) → StringKnownClean W S)
     (hkm : GenKnownMatch W g)
     (huns : Δ.unsafe_ = false)
     (L : LogicalWorld)
@@ -3438,8 +3438,8 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
     (hLnd : L.nodes = termCell nodes)
     (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
     (P_ctx : ∀ {m : Nat}, Metalean.Ctx L.ζ L.ps.length 0 m → (U32 → Option (Var m)) → Prop)
-    {F0 : Nat → Prop} {w tyF : U32} {xs : List (U32 × U32)}
-    (hts : TeleStepsClean W T Δ (termCell nodes) K F0 w xs tyF) :
+    {w tyF : U32} {xs : List (U32 × U32)}
+    (hts : TeleStepsClean W T Δ (termCell nodes) w xs tyF) :
     ∀ {n d : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
       (φ : U32 → Option (Var n)) (w' : Expr L.ζ L.ps.length n) (uw : Level L.ps.length),
       L.E[Γ] ⊢ ok →
@@ -3447,7 +3447,6 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
       RigidDomBelow ρ.rigid d →
       LocalsPartialOK W L Γ ρ (T Δ.context) →
       FreeMapAgrees ρ.loc φ Subst.id →
-      (∀ idx, F0 idx → (ρ.loc idx).isSome) →
       (∀ lid l, T Δ.context lid = some l → (ρ.loc l.index).isSome →
         CleanVal W S (fun idx => (ρ.loc idx).isSome) l.ty ∧
         (∀ eVal, l.value = some eVal →
@@ -3516,7 +3515,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
   classical
   induction hts with
   | stop _ _ =>
-    intro n d Γ ρ φ w' uw _ hP0 hβ hPart hFree _ hCleanT hav hden hpt hty _ _
+    intro n d Γ ρ φ w' uw _ hP0 hβ hPart hFree hCleanT hav hden hpt hty _ _
     refine ⟨.nil, φ, ρ, w', uw, .nil, hP0, hβ, hPart, hFree, hCleanT,
       fun _ hk => absurd hk (Nat.not_lt_zero _),
       fun _ _ => rfl, ?_, hav, hden, hpt, hty, TypeEq.ofDefEq hty⟩
@@ -3529,8 +3528,8 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
       exact splitTele0Aux_fst_append_left Γ (by simp) (.nil : Metalean.Ctx L.ζ L.ps.length p p)
     refine ⟨φ, ρ, hβ, by rw [hsp]; exact hPart, hCleanT, hFree, fun _ hj => by omega,
       fun fv _ => by cases φ fv <;> rfl, fun hlt => by simp at hlt⟩
-  | @pi F_cur e a b x e2 e3 ef xs' rb rx hc hrb hrx he2 hwh hrest ih =>
-    intro n d Γ ρ φ w' uw hΓ hP0 hβ hPart hFree hF0sub hCleanT hav hden hpt hty hfreshList hBinderLocal
+  | @pi e a b x e2 e3 ef xs' rb rx hc hrb hrx he2 hwh hrest ih =>
+    intro n d Γ ρ φ w' uw hΓ hP0 hβ hPart hFree hCleanT hav hden hpt hty hfreshList hBinderLocal
     -- 1. Invert `ExprDenotes` and `ExprProjTeleOK` on `.Pi a b`.
     cases hden with
     | @pi _ _ _ _ _ _ _ A B hc' hAD hBD =>
@@ -3609,12 +3608,6 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
           · obtain ⟨_, hvalNone, hcTy, _⟩ := hBind0 lid l hl hnew
             exact ⟨cleanVal_mono_free hF_sub_F1 hcTy, fun _ hv => by rw [hvalNone] at hv; cases hv⟩
         -- 6. Step `e2 ↦ e3` via active-prefix strengthening (`whnfCert_strengthen_stage1` + `whnfCert_sound`).
-        have hF1sub : ∀ idx : Nat,
-            (F_cur idx ∨ ∃ xi' : U32, termCell nodes x.val = some (.Free xi') ∧ idx = xi'.val) →
-            (ρ1.loc idx).isSome = true := by
-          rintro idx (h0 | ⟨xi', hc', rfl⟩)
-          · exact (hF1_iff idx).mpr (.inl (hF0sub idx h0))
-          · rw [hxiCell] at hc'; cases hc'; exact (hF1_iff xi.val).mpr (.inr rfl)
         have hSubEq1 : SubstEquiv L.E (Γ.snoc A) Subst.id (varTele (Γ.snoc A)).letSubst := by
           rw [varTele_letSubst]
           exact fun _ => .inl rfl
@@ -3624,7 +3617,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
             ExprProjTeleOK L.E L.B L.nodes e3 e3' ∧
             (L.E[Γ.snoc A] ⊢ e3' : .sort u3) ∧
             (L.E[Γ.snoc A] ⊢ B ≡ e3' typ) := by
-          rcases hwh with rfl | ⟨hcert, -, transfer, -, -⟩
+          rcases hwh with rfl | ⟨hcert, -, transfer⟩
           · exact ⟨B, uB, havE2, hE2D, hE2P, hB, TypeEq.ofDefEq hB⟩
           · let F1 : Nat → Prop := fun idx => (ρ1.loc idx).isSome
             let T1 := filterMaskLocalTable W S F1 T
@@ -3719,7 +3712,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
             exact hPrek j' (Nat.lt_of_succ_lt_succ hj) xj hcj
         obtain ⟨Δ_rest, φF, ρF, tyF', uF, hTeleRest, hPF, hβF, hPartF, hFreeF, hCleanTF,
             hMapF, hOutF, hPrefRest, havF, hFden, hFpt, hFty, hE3pi⟩ :=
-          ih (Γ.snoc A) ρ1 φ1 e3' u3 hΓA hP1 hβ1 hPart1 hFree1 hF1sub hCleanT1 havE3 hE3D hE3P hE3ty
+          ih (Γ.snoc A) ρ1 φ1 e3' u3 hΓA hP1 hβ1 hPart1 hFree1 hCleanT1 havE3 hE3D hE3P hE3ty
             hfreshRest hBinderRest
         -- 8. Prepend `A` to `Δ_rest` and transport along `n + 1 + xs'.length = n + (xs'.length + 1)`.
         let Δ_pre : Metalean.Ctx L.ζ L.ps.length n (n + 1 + xs'.length) :=
@@ -3852,7 +3845,7 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
     {en : nbe.Engine} {gs : Option inductive.Gadgets} {params : alloc.vec.Vec U32} {np ni : Nat} {ty : U32}
     {xs : List (U32 × U32)} {ul : Lvl}
     (S : U32 → Bool) (hSubW : WorldSubClosed (maskWorld W S) W S) (hKn : KnownClean W S)
-    {K : U32 → Prop} (hStr : (∃ e, W.StringTypeSchema e) → StringKnownClean W S)
+    (hStr : (∃ e, W.StringTypeSchema e) → StringKnownClean W S)
     (hkm : GenKnownMatch W g)
     (huns : Δ.unsafe_ = false)
     (L : LogicalWorld)
@@ -3865,7 +3858,7 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
     (P_ctx : ∀ {m : Nat}, Metalean.Ctx L.ζ L.ps.length 0 m → (U32 → Option (Var m)) → Prop)
     (hP0 : P_ctx .nil (fun _ => none))
     (hLen : xs.length = np + ni)
-    (hfc : FormerCertClean W T Δ en gs params K ty np xs ul)
+    (hfc : FormerCertClean W T Δ en gs params ty np xs ul)
     (d : Nat)
     (hTyNoFree : ∀ i, ¬ CTermFrees W.node ty i)
     (hKTy : ∀ c, CTermNames W.node ty c → S c = false)
@@ -3964,7 +3957,7 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
     simp only [T0, filterMaskLocalTable, F0, VarMap.empty]
     cases T Δ.context lid <;> simp
   have hCleanTy : CleanTerm W S F0 ty :=
-    ⟨hKTy, fun i hi => (hTyNoFree i hi).elim, inferred_string_clean hInf hStr⟩
+    ⟨hKTy, fun i hi => (hTyNoFree i hi).elim, fun lit => hStr (hInf.inferFull_stringSchema lit.termHasLit)⟩
   have hW_step : ∃ (ty' w' : Expr L.ζ L.ps.length 0) (uw : Level L.ps.length),
       (∀ i, Avoids W w i) ∧
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ty ty' ∧
@@ -3973,7 +3966,7 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
       ExprProjTeleOK L.E L.B L.nodes w w' ∧
       (L.E[.nil] ⊢ w' : .sort uw) ∧
       (L.E[.nil] ⊢ ty' ≡ w' typ) := by
-    rcases hW with hwEq | ⟨hcert, -, transfer, -, -⟩
+    rcases hW with hwEq | ⟨hcert, -, transfer⟩
     · subst hwEq
       obtain ⟨cτ, hInf0'⟩ := replays_strengthen_stage1 hSubW hKn hT0Sub hInf
         ⟨cleanEnvFor_empty _ _ _ _, hCleanTy⟩
@@ -4026,7 +4019,7 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
       hMapF, _, hPrefOut, havF, hFD, hFP, hFty, hWpi⟩ :=
     teleSteps_to_teleWF S hSubW hKn hStr hkm huns L hL hRes hnd hLnd hLps hLu P_ctx hTS
       .nil VarMap.empty (fun _ => none) w' uw
-      hNilOK hP0 hβ0 hPart0 hFree0 (fun _ h => h.elim) hCleanT0 havW hWD hWP hWty hfresh0
+      hNilOK hP0 hβ0 hPart0 hFree0 hCleanT0 havW hWD hWP hWty hfresh0
       (fun k hk xi hci m hm Γk ρk φk Ak uk hΓk hPkCtx hβk hPk hFk hCTk _ hPrek =>
         hBinderLoc k hk xi hci (by omega) Γk ρk φk Ak uk hΓk hPkCtx hβk hPk hFk hCTk hPrek)
   have hΓF : L.E[Δ_out] ⊢ ok := by
@@ -4055,7 +4048,7 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
       | bound _ hc' | free hc' _ | const hc' _ _ _ _ | app hc' _ _ | lam hc' _ _
       | pi hc' _ _ | letE hc' _ _ _ | natLit hc' _ | strLit hc' _ | proj hc' _ _ _ _ _ _ _ _ _ _ =>
         rw [hLnd, hCs] at hc'; cases hc'
-    rcases hS with rfl | ⟨hcert, -, -⟩
+    rcases hS with rfl | ⟨hcert, -⟩
     · obtain ⟨lv, hEq, hDen⟩ := hSortInv tyF' hFD'
       subst hEq
       exact ⟨lv, hDen, TypeEq.ofDefEq hFty'⟩
@@ -4222,7 +4215,7 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
     (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
     (hLsrc : ∀ u : U32, L.srcLevels u.val = arenaCell en.t.u.levels u.val)
     (hLen : xs.length = np + ni)
-    (hfc : FormerCertClean W T Δ en gs params (fun c => S c = false) ty np xs ul)
+    (hfc : FormerCertClean W T Δ en gs params ty np xs ul)
     (d : Nat)
     (hTyNoFree : ∀ i, ¬ CTermFrees W.node ty i)
     (hKTy : ∀ c, CTermNames W.node ty c → S c = false)

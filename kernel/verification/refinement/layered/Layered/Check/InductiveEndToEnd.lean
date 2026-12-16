@@ -663,23 +663,16 @@ private theorem former_index_reads {W : World} {T : LocalTable} {ctx : Ctx} {S :
       (by rw [varTele_toCtx]; exact wfPre)
       ⟨.sort u, by rw [varTele_toCtx, varTele_letSubst, Expr.subst_id]; exact typed⟩
 
-private theorem former_inferred_schema {W : World} {T : LocalTable} {Δ : Ctx} {e : U32}
-    {τ : CVal} (h : Replays W T Δ (.infer .full CEnv.empty e τ))
-    (lit : TermHasLit W.node strGate e) : ∃ i, W.StringTypeSchema i := by
-  rcases Derives.inferFullLit (g := strGate) h.derives_current lit with ⟨eq, -⟩ | ⟨-, schema⟩
-  · cases eq
-  · exact schema
-
 private theorem former_domain_schema {en : nbe.Engine} {T : LocalTable} {Δ : Ctx}
-    {K : U32 → Prop} {F : Nat → Prop} {w ef : U32} {xs : List (U32 × U32)}
-    (steps : TeleStepsClean (engineWorld en) T Δ (termCell en.t.scope) K F w xs ef)
+    {w ef : U32} {xs : List (U32 × U32)}
+    (steps : TeleStepsClean (engineWorld en) T Δ (termCell en.t.scope) w xs ef)
     (start : TermHasLit (engineWorld en).node strGate w → ∃ i, (engineWorld en).StringTypeSchema i)
     (cells : ∀ k (hk : k < xs.length), ∃ i, termCell en.t.scope (xs[k]'hk).1.val = some (.Free i)) :
     ∀ k (hk : k < xs.length), TermHasLit (engineWorld en).node strGate (xs[k]'hk).2 →
       ∃ i, (engineWorld en).StringTypeSchema i := by
   induction steps with
   | stop => intro k hk; cases hk
-  | @pi F e a b x e2 e3 ef xs rb rx cell body arg inst step _ ih =>
+  | @pi e a b x e2 e3 ef xs rb rx cell body arg inst step _ ih =>
     intro k hk lit
     cases k with
     | zero => exact start (.piDom cell lit)
@@ -693,12 +686,12 @@ private theorem former_domain_schema {en : nbe.Engine} {T : LocalTable} {Δ : Ct
         exact start (.piBody cell (Layered.Nbe.RawTermDenotes.termHasLit body (RawHasLit.substBlock
           (fun y hy => by simp only [List.mem_singleton] at hy; subst y; rw [eq]; exact id) raw)))
       · obtain ⟨_, _, _, _, _, _, _, _, inf, -⟩ := cert
-        exact former_inferred_schema inf reached
+        exact Replays.inferFull_stringSchema inf reached
 
 private theorem former_binder_schema {en : nbe.Engine} {T : LocalTable} {Δ : Ctx}
-    {gs : Option inductive.Gadgets} {params : alloc.vec.Vec U32} {K : U32 → Prop}
+    {gs : Option inductive.Gadgets} {params : alloc.vec.Vec U32}
     {ty : U32} {np : Nat} {xs : List (U32 × U32)} {ul : Lvl}
-    (cert : FormerCertClean (engineWorld en) T Δ en gs params K ty np xs ul) :
+    (cert : FormerCertClean (engineWorld en) T Δ en gs params ty np xs ul) :
     ∀ k (hk : k < xs.length), TermHasLit (engineWorld en).node strGate (xs[k]'hk).2 →
       ∃ i, (engineWorld en).StringTypeSchema i := by
   have cells := cert.binder_cells
@@ -707,9 +700,9 @@ private theorem former_binder_schema {en : nbe.Engine} {T : LocalTable} {Δ : Ct
     obtain ⟨i, cell, -⟩ := cells k hk
     exact ⟨i, cell⟩)
   rcases first with rfl | ⟨changed, -⟩
-  · exact former_inferred_schema inf
+  · exact Replays.inferFull_stringSchema inf
   · obtain ⟨_, _, _, _, _, _, _, _, inf', -⟩ := changed
-    exact former_inferred_schema inf'
+    exact Replays.inferFull_stringSchema inf'
 
 private theorem former_slot_schema {en : nbe.Engine} {xa : U32 × U32}
     {idx pt : U32} {o : Option U32}
@@ -807,7 +800,7 @@ theorem formers_of_selected_walks
     (hi0 : inds.val[0]? = some i0)
     (hinv1 : Inv (engineWorld ck1.en) G1 Δ1 ck1.en)
     (S : U32 → Bool) (hSubW : WorldSubClosed (maskWorld (engineWorld ck1.en) S) (engineWorld ck1.en) S)
-    (hKn : KnownClean (engineWorld ck1.en) S) {K : U32 → Prop}
+    (hKn : KnownClean (engineWorld ck1.en) S)
     (hStr : (∃ i, (engineWorld ck1.en).StringTypeSchema i) → StringKnownClean (engineWorld ck1.en) S)
     (hkm : GenKnownMatch (engineWorld ck1.en) g₁)
     (huns : Δ1.unsafe_ = false)
@@ -823,7 +816,7 @@ theorem formers_of_selected_walks
     (hClean : ∀ (s : Fin inds.val.length),
       let xs := selected s
       xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
-        FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params K
+        FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params
           (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
         (∀ k (hk : k < xs.length) xi, termCell ck1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
           ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
@@ -1169,7 +1162,7 @@ theorem formers_of_generate_inner
     (hgI1 : GadgetsInv ck1.en.t rows ck1.gadgets)
     (hClean : ∀ (s : Fin inds.val.length),
       ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
-        FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
+        FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params
           (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
         (∀ k (hk : k < xs.length) xi, termCell ck1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
           ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
@@ -2542,7 +2535,7 @@ def NativeResultExtension
             denoteCoord (L₀.E.snoc (.inductive I)) B₁ brc List.nil = some r') ∧
         ((L₀.E.snoc (.inductive I))[.nil] ⊢ .app (.app h' a') b' ≡ r' : T)
 
-/-- Each former admits a clean certificate for every fresh mask disjoint from the declaration names occurring in the formers’ types. -/
+/-- Each former has a selected telescope walk with distinct, value-free binders and a cleanliness transfer for each changed step before the final sort. -/
 def FormerCleanCertificates
     (inds : alloc.vec.Vec inductive.Ind)
     (i0 : inductive.Ind)
@@ -2550,11 +2543,9 @@ def FormerCleanCertificates
     (G1 : Ghost)
     (Δ1 : Ctx)
     (params : alloc.vec.Vec U32)
-    (ul : Lvl) : Prop := ∀ S, NamesFresh (engineWorld ck1.en) S →
-      (∀ ind ∈ inds.val, ∀ c, CTermNames (engineWorld ck1.en).node ind.d.ty c → S c = false) →
-      ∀ (s : Fin inds.val.length),
+    (ul : Lvl) : Prop := ∀ (s : Fin inds.val.length),
       ∃ xs, xs.length = i0.params.val + (inds.val[s.val]'s.isLt).indices.val ∧
-        FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
+        FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params
           (inds.val[s.val]'s.isLt).d.ty i0.params.val xs ul ∧
         (∀ k (hk : k < xs.length) xi, termCell ck1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
           ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
@@ -2885,7 +2876,7 @@ resume_proof generateRows := by
     formers_of_generate_inner L_ck1 hi0 hinv1 S hFrS.1 hFrS.2.1 hFrS.2.2 hkm1 hΔ1u hLS
       hResS rfl hΔ1p.symm rfl
       (fun _ => rfl) (fun _ => rfl) hRowW1 hgI1
-      (hClean1 S hFrS hBlockS) hNoFree1
+      hClean1 hNoFree1
       (fun s c hc => hBlockS _ (List.getElem_mem s.isLt) c hc)
   obtain ⟨hLvlEq, hParamsEq, hIdxMatch⟩ := hFormerMatch Δ_params₀ lv₀ hWFp₀ hLvD₀ hFormers
   have hLvDenI : LvlDenotes i0.d.params.val ul (hnlevels ▸ I.level) := fun ν φ hm => by
