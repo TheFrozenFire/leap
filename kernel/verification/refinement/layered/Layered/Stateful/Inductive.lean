@@ -34002,7 +34002,7 @@ private theorem with_saved_decls_gen_aux_reply_progress {s s' : parse.Input}
     obtain ⟨_, tailEq⟩ := Prod.mk.inj (Result.ok_injective hcall)
     obtain ⟨eqOut, _⟩ := Prod.mk.inj tailEq
     subst eqOut
-    have hpRef : ContextProgress s' { mid with env := restored, transaction_failed := false } :=
+    have hpRef : ContextProgress out { mid with env := restored, transaction_failed := false } :=
       (refresh_context_progress hrefresh).2.2
     have hpRest : ContextProgress { mid with env := restored, transaction_failed := false } mid :=
       ContextProgress.of_eq rfl rfl
