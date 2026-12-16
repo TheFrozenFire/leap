@@ -30164,6 +30164,24 @@ private theorem block_flat_former_fresh {b : BlockDecl} {roots : BlockExpandedRo
   rw [DenotesName.inj keys named dn, absent i (List.mem_of_getElem? get)] at row
   contradiction
 
+private theorem block_reserved_flat_shape {b : BlockDecl}
+    {roots : BlockExpandedRoots b List.nil} {trees : BlockOpenedCtors roots}
+    (res : b = reservedFamily `Nat `Nat.zero `Nat.succ 1 ∨ b = reservedFamily `Bool `Bool.false `Bool.true 0)
+    (counts : ∀ j : Fin b.types.length, (b.types[j]).ctors.length = ctorsOfT roots.outss j.val)
+    (pub : BlockPublicCtorsLayout List.nil (block_primary_trees trees counts))
+    (flat : ∀ j c, ((b.types[j.val]?).bind (·.ctors[c.val]?)).map (·.sig.type.toOpen) = some (roots.root j c))
+    (j : Fin b.types.length) (c : Fin (ctorsOfT roots.outss j.val)) :
+    let d : OpenTerm := .const (.name (primNamesFn b j)) List.nil
+    roots.root j c = d ∧ (trees.fields j c).length = 0 ∨
+    roots.root j c = .pi d d ∧ (trees.fields j c).length = 1 := by
+  obtain ⟨slot, rfl⟩ : ∃ slot, Fin.cast (counts j) slot = c := ⟨Fin.cast (counts j).symm c, rfl⟩
+  have root := block_flat_ctor_root flat counts j slot
+  have len := (pub.2 j slot).2.2.1
+  dsimp only [block_primary_trees] at len
+  rcases (block_reserved_shapes res).2.2 j slot with ⟨eq, h⟩ | ⟨eq, h⟩
+  · exact .inl ⟨root.trans eq, len.symm.trans h⟩
+  · exact .inr ⟨root.trans eq, len.symm.trans h⟩
+
 private theorem block_reserved_support {b : BlockDecl} {host : Pred}
     {ν : Model.Renaming} {priv privHost : Nat → Model.Name} {ps : List Model.Name} {hps : ps.Nodup}
     {fe : FormerEv host.E ps.length (memberCountT b List.nil)}
@@ -30186,20 +30204,13 @@ private theorem block_reserved_support {b : BlockDecl} {host : Pred}
     (j : Fin b.types.length) (c : Fin (ctorsOfT roots.outss j.val)) (p : BlockCtorSupport fe.np) :
     BlockSupportedCtor (b := b) (reg := List.nil) (host := host) (fe := fe) (hps := hps) hi hf
       P trees j c p.1 p.2 := by
-  obtain ⟨zero, one, shapes⟩ := block_reserved_shapes res
+  obtain ⟨zero, one, -⟩ := block_reserved_shapes res
   have ep := List.eq_nil_of_length_eq_zero (plen.trans zero)
   subst P
   refine block_reserved_ctor (host := host) (fe := fe) hi hf trees j c one (read.1.trans zero)
     (read.2.1 j) ?_ layout ?_ p
   · exact block_flat_former_fresh hin grow keys absent den j
-  · obtain ⟨slot, rfl⟩ : ∃ slot, Fin.cast (counts j) slot = c := ⟨Fin.cast (counts j).symm c, rfl⟩
-    have root := block_flat_ctor_root flat counts j slot
-    have len := (pub.2 j slot).2.2.1
-    change (b.types[j]).ctors[slot].fields = (trees.fields j (Fin.cast (counts j) slot)).length at len
-    change roots.root j (Fin.cast (counts j) slot) = _ at root
-    dsimp only
-    rw [root, ← len]
-    exact shapes j slot
+  · exact block_reserved_flat_shape res counts pub flat j c
 
 end
 
