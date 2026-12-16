@@ -6205,6 +6205,12 @@ private theorem Worker.Engine.eval_compound (own : Option InputId) (t : term.Ter
     fun ctx ht hk h hp => tail.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h) (bound ctx ht hk h hp),
     fun k h => tail.2.2.2 k (kept.2.2.trans h)⟩
 
+private theorem worker_value_type_expected {en next : nbe.Engine} {v : nbe.V} {err : nbe.Fail}
+    (failRun : nbe.Engine.value_type_expected en v = .ok (err, next)) : WorkerKept en next :=
+  ⟨fun t ht h => (nbe.Engine.value_type_expected.phys_kept t _ _ _ failRun ht h).2,
+    fun ctx ht hk h => (nbe.Engine.value_type_expected.names_kept ctx _ _ _ failRun ht hk h).2,
+    (nbe.Engine.value_type_expected.key_kept _ _ _ _ failRun rfl).2⟩
+
 private theorem Worker.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once (own : Option InputId)
     (t : term.Terms) (ev : env.Environment) (c : synthetic.Context) (hst : StaticTransferWF t ev)
     (x : In Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.index) :
@@ -6236,9 +6242,7 @@ private theorem Worker.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTu
   all_goals
     obtain ⟨⟨_, _⟩, failRun, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
     cases Result.ok_injective ret
-    exact ⟨fun t ht h => (nbe.Engine.value_type_expected.phys_kept t _ _ _ failRun ht h).2,
-      fun ctx ht hk h => (nbe.Engine.value_type_expected.names_kept ctx _ _ _ failRun ht hk h).2,
-      (nbe.Engine.value_type_expected.key_kept _ _ _ _ failRun rfl).2⟩
+    exact worker_value_type_expected failRun
 
 private noncomputable def workerTypeBinder := worker_branch_body typeBinder
 
@@ -6305,9 +6309,7 @@ private theorem Worker.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupl
   all_goals
     obtain ⟨⟨_, _⟩, failRun, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
     cases Result.ok_injective ret
-    exact kept.trans ⟨fun t ht h => (nbe.Engine.value_type_expected.phys_kept t _ _ _ failRun ht h).2,
-      fun ctx ht hk h => (nbe.Engine.value_type_expected.names_kept ctx _ _ _ failRun ht hk h).2,
-      (nbe.Engine.value_type_expected.key_kept _ _ _ _ failRun rfl).2⟩
+    exact kept.trans (worker_value_type_expected failRun)
 
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
