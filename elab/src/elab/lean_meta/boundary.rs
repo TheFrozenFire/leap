@@ -2134,18 +2134,26 @@ fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, xs: &[Ref<'_,
     }
     if let Some(native) = handles::expr_handle(&mut rt.host, e.erase())? {
         let mut ids: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::with_capacity(xs.len());
-        let mut all_known_fvars = true;
+        let has_mvar = rt.elab().m.st_ref().ex.has_mvar(native);
+        let mut ok = true;
         for &x in xs {
             match handles::known_expr(&mut rt.host, x.erase())? {
                 Some(ex) => match rt.elab().m.st_ref().get(ex) {
                     E::FVar(i) => ids.push(i),
-                    _ => { all_known_fvars = false; break; }
+                    E::MVar(_) if has_mvar => { ok = false; break; }
+                    _ => ids.push(u32::MAX),
                 },
-                None => { all_known_fvars = false; break; }
+                None => {
+                    if has_mvar && matches!(x.view(rt)?, lean::ExprView::Mvar(_)) {
+                        ok = false;
+                        break;
+                    }
+                    ids.push(u32::MAX);
+                }
             }
         }
-        if all_known_fvars {
-            let r = rt.elab().m.st().abstract_fvars(native, &ids);
+        if ok {
+            let r = rt.elab().m.abstract_fvars_newer_at(native, 0, &ids);
             return Ok(lean_expr(&mut rt.host, r));
         }
     }
