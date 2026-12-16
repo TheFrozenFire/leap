@@ -196,7 +196,7 @@ theorem writeExtraExtendingSpec : WriteExtraExtendingSpec := by
     dsimp only at hcall
     obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
     have hnVal : n.val = arenaLen input.t.scope.extra :=
-      arena_len_eq hn (Nat.le_trans hok.extraBound u32_max_le_usize_max)
+      arena_len_of_bounded (Nat.le_trans hok.extraBound u32_max_le_usize_max) hn
     have hrnVal : rn.val = hb.baseDir.countOf flat.EXTRA.val := by
       obtain ⟨rn', hrn', hval⟩ := (base_image_reads hb.loaded (by rw [sec_EXTRA_val]; decide) (by rw [sec_EXTRA_val]; decide)).2.1
       rw [Result.ok_injective (hrn'.symm.trans hrn)] at hval; exact hval
@@ -253,7 +253,7 @@ theorem writeLevelArgsExtendingSpec : WriteLevelArgsExtendingSpec := by
     dsimp only at hcall
     obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
     have hnVal : n.val = arenaLen input.t.scope.level_args :=
-      arena_len_eq hn (Nat.le_trans (by have := hok.levelArgsBound; simp only [U32.max, UScalarTy.numBits, U32.numBits]; omega) u32_max_le_usize_max)
+      arena_len_of_bounded (Nat.le_trans (by have := hok.levelArgsBound; simp only [U32.max, UScalarTy.numBits, U32.numBits]; omega) u32_max_le_usize_max) hn
     have hrnVal : rn.val = hb.baseDir.countOf flat.LEVEL_ARGS.val := by
       obtain ⟨rn', hrn', hval⟩ := (base_image_reads hb.loaded (by rw [sec_LEVEL_ARGS_val]; decide) (by rw [sec_LEVEL_ARGS_val]; decide)).2.1
       rw [Result.ok_injective (hrn'.symm.trans hrn)] at hval; exact hval
@@ -310,7 +310,7 @@ theorem writeWideMasksExtendingSpec : WriteWideMasksExtendingSpec := by
     dsimp only at hcall
     obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
     have hnVal : n.val = arenaLen input.t.scope.wide_masks :=
-      arena_len_eq hn (Nat.le_trans (by have := hok.wideMasksBound; simp only [U32.max, UScalarTy.numBits, U32.numBits]; omega) u32_max_le_usize_max)
+      arena_len_of_bounded (Nat.le_trans (by have := hok.wideMasksBound; simp only [U32.max, UScalarTy.numBits, U32.numBits]; omega) u32_max_le_usize_max) hn
     have hrnVal : rn.val = hb.baseDir.countOf flat.WIDE_MASKS.val := by
       obtain ⟨rn', hrn', hval⟩ := (base_image_reads hb.loaded (by rw [sec_WIDE_MASKS_val]; decide) (by rw [sec_WIDE_MASKS_val]; decide)).2.1
       rw [Result.ok_injective (hrn'.symm.trans hrn)] at hval; exact hval
@@ -375,7 +375,7 @@ theorem writeNatsExtendingSpec : WriteNatsExtendingSpec := by
     dsimp only at hcall
     obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
     have hnVal : n.val = arenaLen input.t.scope.nats :=
-      arena_len_eq hn (Nat.le_trans hok.natsBound u32_max_le_usize_max)
+      arena_len_of_bounded (Nat.le_trans hok.natsBound u32_max_le_usize_max) hn
     have hrnVal : rn.val = hb.baseDir.countOf flat.NATS.val := by
       obtain ⟨rn', hrn', hval⟩ := (base_image_reads hb.loaded (by rw [sec_NATS_val]; decide) (by rw [sec_NATS_val]; decide)).2.1
       rw [Result.ok_injective (hrn'.symm.trans hrn)] at hval; exact hval
@@ -445,7 +445,7 @@ theorem writeStrsExtendingSpec : WriteStrsExtendingSpec := by
     dsimp only at hcall
     obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
     have hnVal : n.val = arenaLen input.t.scope.strs :=
-      arena_len_eq hn (Nat.le_trans hok.strsBound u32_max_le_usize_max)
+      arena_len_of_bounded (Nat.le_trans hok.strsBound u32_max_le_usize_max) hn
     have hrnVal : rn.val = hb.baseDir.countOf flat.STRS.val := by
       obtain ⟨rn', hrn', hval⟩ := (base_image_reads hb.loaded (by rw [sec_STRS_val]; decide) (by rw [sec_STRS_val]; decide)).2.1
       rw [Result.ok_injective (hrn'.symm.trans hrn)] at hval; exact hval
@@ -1650,7 +1650,7 @@ theorem writeLevelsExtendingSpec : WriteLevelsExtendingSpec := by
   intro W wi si abs input baseImg x0 x1 lh hs hok ⟨hb⟩ hcall
   unfold snapshot.encode.write_levels at hcall
   obtain ⟨total, htotal, hcall⟩ := bind_eq_ok hcall
-  have htotVal : total.val = arenaLen input.t.u.levels := arena_len_eq htotal hok.levelsBound
+  have htotVal : total.val = arenaLen input.t.u.levels := arena_len_of_bounded hok.levelsBound htotal
   obtain ⟨s0, hs0, hcall⟩ := bind_eq_ok hcall
   simp only [lift, Std.bind_ok] at hs0
   obtain ⟨sb, hsb, hs0⟩ := bind_eq_ok hs0
@@ -2935,7 +2935,7 @@ theorem extending_writer_decodes_of_sections
   clear hbody
   have hbody := more
   clear more
-  have htnVal := arena_len_eq htn hok.namesBound
+  have htnVal := arena_len_of_bounded hok.namesBound htn
   obtain ⟨⟨r8, x8, pool3⟩, h8, more⟩ := bind_eq_ok hbody
   clear hbody
   have hbody := more
@@ -2998,7 +2998,7 @@ theorem extending_writer_decodes_of_sections
   have hbody := more
   clear more
   have hnlenVal : nlen.val = arenaLen input.t.scope.packed :=
-    arena_len_eq hnlen hok.termStoreWF.packed.bounded
+    arena_len_of_bounded hok.termStoreWF.packed.bounded hnlen
   obtain ⟨nodeCount, hnodeCount, more⟩ := bind_eq_ok hbody
   clear hbody
   have hbody := more
@@ -7467,7 +7467,7 @@ theorem writePackedNodesExtendingSpec : WritePackedNodesExtendingSpec := by
     obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
     have hnVal : n.val = arenaLen input.t.scope.packed := by
       unfold scope_backend.Storage.node_len at hn
-      exact arena_len_eq hn hok.termStoreWF.packed.bounded
+      exact arena_len_of_bounded hok.termStoreWF.packed.bounded hn
     have hrnLe : rn.val ≤ n.val := by rw [hrnVal, hnVal]; exact hb.packedLe
     obtain ⟨sLoop, hloop1, hcall⟩ := bind_eq_ok hcall
     have hspec := write_packed_nodes_loop1_spec wi si abs input hs hok
