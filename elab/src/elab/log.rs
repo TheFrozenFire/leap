@@ -489,7 +489,9 @@ impl<C: Core> Elab<C> {
     /// emit a plain `(kernel)` error. Whenever reporting a refusal adds no error to this command's
     /// log (for instance under parse-error suppression or caller-set `suppressElabErrors`), record
     /// it in `suppressed_kernel_refusals` so diagnostic suppression at reporting time does not end
-    /// in exit 0 or a published artifact.
+    /// in exit 0 or a published artifact. Restoring the message log after the error was logged
+    /// (as `#guard_msgs` does when asserting a refusal) leaves it out of
+    /// `suppressed_kernel_refusals`, while `#print axioms` still shows the fallback axiom.
     fn report_command_kernel_refusal_list(&mut self, refusals: Vec<crate::kernel::worker::Refusal>) -> R<()> {
         for r in refusals {
             let name = r.name(self.m.st());
