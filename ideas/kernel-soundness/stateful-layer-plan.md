@@ -302,10 +302,10 @@ The default build checks the registered contracts and the library axiom boundary
 
 **Run cursors.** Check the body’s entry frame. The initial cursor, returned remainder and any varying mutual index must be fresh variables, distinct from each other and from the argument and result variables. `bodyAt` uses the entry and projects away the remainder. For `Body.eval`, `PureRun.body_prefix` gives `q = used ++ rest` on every returning run. Thus `BodyRun` in `FlushP.lean` can start at `used ++ rest` and return `rest` with both variables fresh. The scanner checks that `++` is definitionally equal to `List.append` on those operands. Fixing the remainder to `[]` restricts the run. For `MBody.evalWith`, the scanner requires a fresh variable as the entry cursor because `PureRun.member_prefix` needs a separate prefix proof for the call oracle.
 
-**Missing equations by group.** The transfer lead owns 287 missing body instances across 271 source names. Both programs reach 232 of these instances across 225 names. The DAG program alone reaches the other 55 instances. Among the missing instances, 78 have a conditional equation, including 65 reached by both programs.
+**Missing equations by group.** The transfer lead owns 273 missing body instances across 257 source names. Both programs reach 232 of these instances across 225 names. The DAG program alone reaches the other 41 instances. Among the missing instances, 73 have a conditional equation, including 65 reached by both programs.
 
 - Native and inductive checking account for 75 `native` and 59 `inductive` instances, including verifier operations, nested generation, recursors and block checks.
-- Parsing accounts for 27 `parse.views`, 28 `parse.artifact`, 16 input, transaction and reorder instances, and 3 `parse.query` instances.
+- Parsing accounts for 27 `parse.views`, 14 `parse.artifact`, 16 input, transaction and reorder instances, and 3 `parse.query` instances.
 - Terms, checking and storage account for 14 `term`, 13 `check`, 2 `scope_backend`, 12 `storage.producer`, 5 `nbe` and 4 `verified_scope_engine` instances.
 - The remaining groups are `error` (13), `quotient` (2), `env` (3), `declaration.identical` (4) and `core`, `builtins` and `StdModel` (7 combined).
 
