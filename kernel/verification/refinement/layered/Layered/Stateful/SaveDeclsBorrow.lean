@@ -1,10 +1,12 @@
 import Layered.Stateful.Inductive
+import Layered.Stateful.EvalPollSimInductive
 import LeapRefinement.Host.Accessors
 import LeapRefinement.Transfer.Twin.ParseViewsLoops
 
 open Aeneas Aeneas.Std Result Kernel
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer Leap.Host.Accessors
 open Leap.Statement Leap.EndStatement Leap.Refinement.Terms
+open Layered.Stateful.EvalPollSim
 
 namespace Layered.Stateful
 
@@ -108,5 +110,116 @@ theorem with_saved_decls_gen_aux_of_twin {s s' : parse.Input}
     obtain ⟨hgen, _⟩ := haux saved ev reply q₁ qAux (.Err err) inner₁ checks₁ hreply hsave legal₁ auxRun rfl
     refine ⟨reply, hreply, ?_⟩
     simp only [withSavedDeclsGenAuxReply, hsave, hgen, hdiscard, bind_ok, Aeneas.Std.uncurry_apply_pair]
+
+private theorem save_decls_reply_backing {ev ev' : env.Environment} {reply : DeclMapReply}
+    {saved : env.SavedDecls} (hreply : ArcReplyOK ev.decls reply)
+    (hsave : saveDeclsReply ev reply = .ok (saved, ev')) :
+    ev'.names = ev.names ∧ ev'.name_keys = ev.name_keys ∧ ev'.name_intern = ev.name_intern ∧
+      ev'.name_map = ev.name_map ∧
+      (alloc.sync.Arc.deref ev'.decls).flat = (alloc.sync.Arc.deref ev.decls).flat ∧
+      (saved.map = none ∨ saved.map = some ev.decls) := by
+  obtain ⟨o, back⟩ := reply
+  cases o with
+  | none =>
+    have hb : back none = ev.decls := hreply.2 rfl
+    unfold saveDeclsReply at hsave
+    obtain ⟨⟨label, ledger⟩, _, hsave⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsave
+    simp only [hb, lift, alloc.sync.Arc.clone, bind_ok] at hsave
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hsave)
+    exact ⟨rfl, rfl, rfl, rfl, rfl, .inr rfl⟩
+  | some decls =>
+    obtain ⟨heq, hb⟩ := hreply.1 decls rfl
+    change ∀ y, back (some y) = y at hb
+    subst decls
+    unfold saveDeclsReply at hsave
+    obtain ⟨begun, hbegin, hsave⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsave
+    simp only [hb, lift, bind_ok] at hsave
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hsave)
+    exact ⟨rfl, rfl, rfl, rfl, Leap.Image.map_begin_flat hbegin, .inl rfl⟩
+
+private theorem restore_decls_backing {ev restored : env.Environment} {saved : env.SavedDecls}
+    {origDecls : alloc.sync.Arc (storage.Map U32 (alloc.sync.Arc env.Decl))}
+    (hsaved : saved.map = none ∨ saved.map = some origDecls)
+    (hrestore : env.Environment.restore_decls ev saved = .ok restored) :
+    restored.name_map = ev.name_map ∧
+      ((alloc.sync.Arc.deref restored.decls).flat = (alloc.sync.Arc.deref ev.decls).flat ∨
+        restored.decls = origDecls) := by
+  unfold env.Environment.restore_decls at hrestore
+  cases hmap : saved.map with
+  | none =>
+    rw [hmap] at hrestore
+    simp only [lift, alloc.sync.Arc.make_mut, bind_ok] at hrestore
+    obtain ⟨_, _, hrestore⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrestore
+    obtain ⟨rolled, hroll, hrestore⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrestore
+    cases Result.ok_injective hrestore
+    exact ⟨rfl, .inl (Leap.Image.map_rollback_flat hroll)⟩
+  | some map =>
+    rw [hmap] at hrestore hsaved
+    obtain ⟨_, _, hrestore⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrestore
+    cases Result.ok_injective hrestore
+    rcases hsaved with h | h
+    · cases h
+    · exact ⟨rfl, .inr (Option.some.inj h)⟩
+
+/-- Callback-free composite bridge from an accepted twin `with_saved_decls` run (`generate_nested` auxiliary save)
+to the single-reply model `withSavedDeclsGenAuxReply`, discharging the auxiliary replay internally via
+`inductive_generate_auxiliary_accepted`. -/
+theorem with_saved_decls_gen_aux_accepted_of_twin {s s' : parse.Input}
+    {cap cap' : inductive.generate_nested.closure_1}
+    {val : Bool × Bool × U32 × alloc.vec.Vec U32 × alloc.vec.Vec env.Decl}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (terms : TermsFlatWF s.t) (levelMap : Layered.Nbe.LevelMapFlatOK s.t.u)
+    (names : ArenaWF s.env.names)
+    (nameKeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord s.env.name_keys.base)
+    (nameIntern : ∀ fm, s.env.name_intern.flat = some fm →
+      FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (decls : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (nameMap : NameMapFlatOK s.env)
+    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
+      ∀ fm, s.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (closures : ∀ current, s.views.current = some current →
+      FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record s.views.closures)
+    (storeLevels : ArenaWF cap.1.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK cap.1.u)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
+      s cap).eval
+      (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
+      s cap).entry q = .ok ((.Ok val, s', cap'), rest)) :
+    ∃ reply, ArcReplyOK s.env.decls reply ∧ withSavedDeclsGenAuxReply reply s cap = .ok (.Ok val, s', cap') := by
+  refine with_saved_decls_gen_aux_of_twin legal run fun saved ev reply q₁ mid r₁ s₁ checks₁ hreply hsave legal₁ auxRun hr₁ => ?_
+  subst hr₁
+  obtain ⟨hnames, hkeys, hintern, hnm, hdecls, hsaved⟩ := save_decls_reply_backing hreply hsave
+  obtain ⟨hgen, hviews1, hnm1, hdecls1⟩ := inductive_generate_auxiliary_accepted
+    (input := { s with env := ev, transaction_failed := true })
+    terms levelMap (by rw [hnames]; exact names) (by rw [hkeys]; exact nameKeys)
+    (fun fm hfm => nameIntern fm (by rw [← hintern]; exact hfm))
+    (fun fm hfm => decls fm (by rw [← hdecls]; exact hfm))
+    (fun fm hfm => nameMap fm (by rw [← hnm]; exact hfm))
+    localMap closures storeLevels storeMap legal₁ auxRun
+  dsimp only at hviews1 hnm1 hdecls1
+  change (alloc.sync.Arc.deref s₁.env.name_map).flat = (alloc.sync.Arc.deref ev.name_map).flat at hnm1
+  refine ⟨hgen, fun _ _ restored hrestore => ?_⟩
+  obtain ⟨hnmR, hdeclsR⟩ := restore_decls_backing hsaved hrestore
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro m hm fm hfm
+    have hmEq : m = alloc.sync.Arc.deref restored.name_map := (Result.ok_injective hm).symm
+    rw [hmEq, hnmR] at hfm
+    exact nameMap fm (by rw [← hnm, ← hnm1]; exact hfm)
+  · intro len hlen hne fm hfm
+    rw [hviews1] at hlen hfm
+    exact localMap len hlen hne fm hfm
+  · intro m hm fm hfm
+    have hmEq : m = alloc.sync.Arc.deref restored.decls := (Result.ok_injective hm).symm
+    rw [hmEq] at hfm
+    rcases hdeclsR with hflat | horig
+    · exact decls fm (by rw [← hdecls, ← hdecls1, ← hflat]; exact hfm)
+    · rw [horig] at hfm
+      exact decls fm hfm
+  · intro current hcur
+    rw [hviews1] at hcur ⊢
+    exact closures current hcur
 
 end Layered.Stateful
