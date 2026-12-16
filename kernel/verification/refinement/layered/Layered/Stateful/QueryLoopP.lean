@@ -449,7 +449,7 @@ private abbrev CheckLevelsInnerIn :=
   alloc.vec.Vec U32 × U32 × U32 × U32 × Bool ×
   scope_backend.Storage × Bool × smallvec.SmallVec (Array U32 4#usize) U32 × Usize
 
-private theorem parse_query_check_levels_loop0_loop0_sim_gen (tok₀ : limits.CancelToken)
+private theorem parse_query_check_levels_loop0_loop0_src
     {own : Option InputId} {q rest : Cursor pureSignature}
     {ck : check.Checker} {t : term.Terms} {s : nbe.Store} {params : alloc.vec.Vec U32}
     {v : alloc.vec.Vec (U32 × Option U32)} {v1 : alloc.vec.Vec (U32 × U32)}
@@ -470,8 +470,8 @@ private theorem parse_query_check_levels_loop0_loop0_sim_gen (tok₀ : limits.Ca
       (Twin.Body.Kernel.parse.query.check_levels_loop0_loop0 ck t s params v v1 t1 t2 v2 i b k o b1 n o1
         i1 i2 i3 b2 a b3 i4 v3 o2 b4 o3 o4 root t3 seen todo expr expr1 i5 empty s1 empty1 ls i6).entry q =
       .ok (out, rest)) :
-    parse.query.check_levels_loop0_loop0 (withTokenChecker tok₀ ck) t s params v v1 t1 t2 v2 i b k o b1 n o1
-        i1 i2 i3 ({ b2 with cancel := tok₀ }) a b3 i4 v3 o2 b4 o3 o4 root t3 seen todo expr expr1 i5 empty s1 empty1 ls i6 = .ok out ∧
+    parse.query.check_levels_loop0_loop0 ck t s params v v1 t1 t2 v2 i b k o b1 n o1
+        i1 i2 i3 b2 a b3 i4 v3 o2 b4 o3 o4 root t3 seen todo expr expr1 i5 empty s1 empty1 ls i6 = .ok out ∧
       (∀ t4, out = .inr t4 → t4 = t3) := by
   rw [Twin.Body.Kernel.parse.query.check_levels_loop0_loop0.eq_body] at hrun
   have hspec := Body.mutual_spec
@@ -481,8 +481,8 @@ private theorem parse_query_check_levels_loop0_loop0_sim_gen (tok₀ : limits.Ca
           i1, i2, i3, b2, a, b3, i4, v3, o2, b4, o3, o4, root, t3, seen, todo, expr, expr1, i5, empty, s1, empty1, ls, i6) := p
       ArenaWF ck.en.env.names → ArenaWF t3.u.levels →
       AllReplies (LegalReply pureClosures own) qc →
-      parse.query.check_levels_loop0_loop0 (withTokenChecker tok₀ ck) t s params v v1 t1 t2 v2 i b k o b1 n o1
-        i1 i2 i3 ({ b2 with cancel := tok₀ }) a b3 i4 v3 o2 b4 o3 o4 root t3 seen todo expr expr1 i5 empty s1 empty1 ls i6 = .ok res ∧
+      parse.query.check_levels_loop0_loop0 ck t s params v v1 t1 t2 v2 i b k o b1 n o1
+        i1 i2 i3 b2 a b3 i4 v3 o2 b4 o3 o4 root t3 seen todo expr expr1 i5 empty s1 empty1 ls i6 = .ok res ∧
         (∀ t4, res = .inr t4 → t4 = t3))
     _ ?_ () (ck, t, s, params, v, v1, t1, t2, v2, i, b, k, o, b1, n, o1,
         i1, i2, i3, b2, a, b3, i4, v3, o2, b4, o3, o4, root, t3, seen, todo, expr, expr1, i5, empty, s1, empty1, ls, i6)
@@ -536,7 +536,7 @@ private abbrev CheckLevelsOuterIn :=
   Option nbe.Failure × Option inductive.Gadgets × U32 × term.Terms ×
   std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global
 
-private theorem parse_query_check_levels_loop0_sim_gen (tok₀ : limits.CancelToken)
+private theorem parse_query_check_levels_loop0_src
     {own : Option InputId} {q rest : Cursor pureSignature}
     {ck : check.Checker} {todo : alloc.vec.Vec U32} {t : term.Terms} {s : nbe.Store}
     {params : alloc.vec.Vec U32} {v : alloc.vec.Vec (U32 × Option U32)} {v1 : alloc.vec.Vec (U32 × U32)}
@@ -553,8 +553,8 @@ private theorem parse_query_check_levels_loop0_sim_gen (tok₀ : limits.CancelTo
         i1 i2 i3 b2 a b3 i4 v3 o2 b4 o3 o4 root t3 seen).eval
       (Twin.Body.Kernel.parse.query.check_levels_loop0 ck todo t s params v v1 t1 t2 v2 i b k o b1 n o1
         i1 i2 i3 b2 a b3 i4 v3 o2 b4 o3 o4 root t3 seen).entry q = .ok (out, rest)) :
-    parse.query.check_levels_loop0 (withTokenChecker tok₀ ck) todo t s params v v1 t1 t2 v2 i b k o b1 n o1
-        i1 i2 i3 ({ b2 with cancel := tok₀ }) a b3 i4 v3 o2 b4 o3 o4 root t3 seen = .ok out := by
+    parse.query.check_levels_loop0 ck todo t s params v v1 t1 t2 v2 i b k o b1 n o1
+        i1 i2 i3 b2 a b3 i4 v3 o2 b4 o3 o4 root t3 seen = .ok out := by
   rw [Twin.Body.Kernel.parse.query.check_levels_loop0.eq_body] at hrun
   have hspec := Body.mutual_spec
     (spec := fun (_ : Unit) (p : CheckLevelsOuterIn) qc
@@ -563,8 +563,8 @@ private theorem parse_query_check_levels_loop0_sim_gen (tok₀ : limits.CancelTo
           i1, i2, i3, b2, a, b3, i4, v3, o2, b4, o3, o4, root, t3, seen) := p
       ArenaWF ck.en.env.names → TermStoreWF t3.scope → ArenaWF t3.u.levels →
       AllReplies (LegalReply pureClosures own) qc →
-      parse.query.check_levels_loop0 (withTokenChecker tok₀ ck) todo t s params v v1 t1 t2 v2 i b k o b1 n o1
-        i1 i2 i3 ({ b2 with cancel := tok₀ }) a b3 i4 v3 o2 b4 o3 o4 root t3 seen = .ok res)
+      parse.query.check_levels_loop0 ck todo t s params v v1 t1 t2 v2 i b k o b1 n o1
+        i1 i2 i3 b2 a b3 i4 v3 o2 b4 o3 o4 root t3 seen = .ok res)
     _ ?_ () (ck, todo, t, s, params, v, v1, t1, t2, v2, i, b, k, o, b1, n, o1,
         i1, i2, i3, b2, a, b3, i4, v3, o2, b4, o3, o4, root, t3, seen)
       q out rest hrun
@@ -602,12 +602,12 @@ private theorem parse_query_check_levels_loop0_sim_gen (tok₀ : limits.CancelTo
                 (core.result.Result Unit (error_ast.Error error.Diagnostic))) ←
             match nv with
             | scope_backend.NodeView.Sort level =>
-              let s3 := alloc.vec.Vec.deref (withTokenChecker tok₀ ck).en.params
+              let s3 := alloc.vec.Vec.deref ck.en.params
               let b6 ← term.Universes.level_allowed t3.u level s3
               if b6 = true then Result.ok (Sum.inr (Sum.inl (t3, seen1, todo1)))
               else
-                let s4 := alloc.vec.Vec.deref (withTokenChecker tok₀ ck).en.params
-                let e ← error.undefined_universe (withTokenChecker tok₀ ck).en.env t3.u.levels level s4
+                let s4 := alloc.vec.Vec.deref ck.en.params
+                let e ← error.undefined_universe ck.en.env t3.u.levels level s4
                 Result.ok (Sum.inr (Sum.inr (core.result.Result.Err e)))
             | scope_backend.NodeView.Const i5 empty =>
               if empty = true then Result.ok (Sum.inr (Sum.inl (t3, seen1, todo1)))
@@ -615,8 +615,8 @@ private theorem parse_query_check_levels_loop0_sim_gen (tok₀ : limits.CancelTo
                 let s3 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref t3
                 let ls ← scope_backend.Storage.const_universe_args s3 expr
                 let s4 : _root_.Sum (error_ast.Error error.Diagnostic) term.Terms ←
-                  parse.query.check_levels_loop0_loop0 (withTokenChecker tok₀ ck) t s params v v1 t1 t2 v2
-                    i b k o b1 n o1 i1 i2 i3 ({ b2 with cancel := tok₀ }) a b3 i4 v3 o2 b4 o3 o4 root t3
+                  parse.query.check_levels_loop0_loop0 ck t s params v v1 t1 t2 v2
+                    i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v3 o2 b4 o3 o4 root t3
                     seen1 todo1 expr expr i5 empty s1 empty ls 0#usize
                 match s4 with
                 | Sum.inl e => Result.ok (Sum.inr (Sum.inr (core.result.Result.Err e)))
@@ -648,12 +648,12 @@ private theorem parse_query_check_levels_loop0_sim_gen (tok₀ : limits.CancelTo
           match s3 with
           | Sum.inl t4 =>
             let (t5, seen2, todo2) := t4
-            parse.query.check_levels_loop0 (withTokenChecker tok₀ ck) todo2 t s params v v1 t1 t2 v2 i b k o b1 n o1
-              i1 i2 i3 ({ b2 with cancel := tok₀ }) a b3 i4 v3 o2 b4 o3 o4 root t5 seen2
+            parse.query.check_levels_loop0 ck todo2 t s params v v1 t1 t2 v2 i b k o b1 n o1
+              i1 i2 i3 b2 a b3 i4 v3 o2 b4 o3 o4 root t5 seen2
           | Sum.inr r => Result.ok r
         else
-          parse.query.check_levels_loop0 (withTokenChecker tok₀ ck) todo1 t s params v v1 t1 t2 v2 i b k o b1 n o1
-            i1 i2 i3 ({ b2 with cancel := tok₀ }) a b3 i4 v3 o2 b4 o3 o4 root t3 seen1
+          parse.query.check_levels_loop0 ck todo1 t s params v v1 t1 t2 v2 i b k o b1 n o1
+            i1 i2 i3 b2 a b3 i4 v3 o2 b4 o3 o4 root t3 seen1
       change (do
         let (b5, seen1) ←
           std.collections.hash.set.HashSet.insert core.cmp.EqU32 U32.Insts.CoreHashHash
@@ -681,12 +681,12 @@ private theorem parse_query_check_levels_loop0_sim_gen (tok₀ : limits.CancelTo
             (match nv with
             | scope_backend.NodeView.Sort level =>
               do
-              let s3 := alloc.vec.Vec.deref (withTokenChecker tok₀ ck).en.params
+              let s3 := alloc.vec.Vec.deref ck.en.params
               let b6 ← term.Universes.level_allowed t3.u level s3
               if b6 = true then Result.ok (Sum.inr (Sum.inl (t3, seen1, todo1)))
               else
-                let s4 := alloc.vec.Vec.deref (withTokenChecker tok₀ ck).en.params
-                let e ← error.undefined_universe (withTokenChecker tok₀ ck).en.env t3.u.levels level s4
+                let s4 := alloc.vec.Vec.deref ck.en.params
+                let e ← error.undefined_universe ck.en.env t3.u.levels level s4
                 Result.ok (Sum.inr (Sum.inr (core.result.Result.Err e)))
             | scope_backend.NodeView.Const i5 empty =>
               if empty = true then Result.ok (Sum.inr (Sum.inl (t3, seen1, todo1)))
@@ -695,8 +695,8 @@ private theorem parse_query_check_levels_loop0_sim_gen (tok₀ : limits.CancelTo
                 let s3 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref t3
                 let ls ← scope_backend.Storage.const_universe_args s3 expr
                 let s4 : _root_.Sum (error_ast.Error error.Diagnostic) term.Terms ←
-                  parse.query.check_levels_loop0_loop0 (withTokenChecker tok₀ ck) t s params v v1 t1 t2 v2
-                    i b k o b1 n o1 i1 i2 i3 ({ b2 with cancel := tok₀ }) a b3 i4 v3 o2 b4 o3 o4 root t3
+                  parse.query.check_levels_loop0_loop0 ck t s params v v1 t1 t2 v2
+                    i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v3 o2 b4 o3 o4 root t3
                     seen1 todo1 expr expr i5 empty s1 empty ls 0#usize
                 match s4 with
                 | Sum.inl e => Result.ok (Sum.inr (Sum.inr (core.result.Result.Err e)))
@@ -762,7 +762,7 @@ private theorem parse_query_check_levels_loop0_sim_gen (tok₀ : limits.CancelTo
               obtain ⟨pA, preA⟩ := body_prefix _ _ hls
               have hlegA := allReplies_suffix (preA ▸ hleg0)
               obtain ⟨s4, midB, hlp, hs2⟩ := bind_body_ok hs2
-              obtain ⟨hlpSrc, hlpEq⟩ := parse_query_check_levels_loop0_loop0_sim_gen tok₀ hnames hlevels hlegA hlp
+              obtain ⟨hlpSrc, hlpEq⟩ := parse_query_check_levels_loop0_loop0_src hnames hlevels hlegA hlp
               rw [hlpSrc, bind_ok]
               obtain ⟨pB, preB⟩ := body_prefix _ _ hlp
               cases s4 with
@@ -851,34 +851,22 @@ private theorem parse_query_check_levels_loop0_sim_gen (tok₀ : limits.CancelTo
         replace run := (evalWith_dite_neg hb5).symm.trans run
         exact ih () _ qc res rest (MBody.evalWith_call_ok run) hnames hstore hlevels hleg
 
-/-- `parse.query.check_levels` reaches no cancellation polls and agrees with its source body under any token. -/
-theorem parse_query_check_levels_sim_gen (tok₀ : limits.CancelToken)
+/-- `parse.query.check_levels` agrees with its source body under the name, term-store, and level-arena invariants. -/
+theorem parse_query_check_levels_src
     {own : Option InputId} {q rest : Cursor pureSignature}
     {ck : check.Checker} {root : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hwf : EvalTransferWF ck.en)
+    (hnames : ArenaWF ck.en.env.names) (hstore : TermStoreWF ck.en.t.scope) (hlevels : ArenaWF ck.en.t.u.levels)
     (hleg : AllReplies (LegalReply pureClosures own) q)
     (hrun : (Twin.Body.Kernel.parse.query.check_levels ck root).eval
       (Twin.Body.Kernel.parse.query.check_levels ck root).entry q = .ok (r, rest)) :
-    parse.query.check_levels (withTokenChecker tok₀ ck) root = .ok r := by
+    parse.query.check_levels ck root = .ok r := by
   rw [Twin.Body.Kernel.parse.query.check_levels.eq_body] at hrun
   unfold parse.query.check_levels
   obtain ⟨seen, hseen, hrun⟩ := body_bind_lift_ok hrun
   obtain ⟨y, hy, hrun⟩ := body_bind_lift_ok hrun
   rw [hseen, bind_ok, hy, bind_ok]
-  exact parse_query_check_levels_loop0_sim_gen tok₀ hwf.namesWF hwf.storeWF hwf.termLevelsWF hleg hrun
-
-theorem parse_query_check_levels_src
-    {own : Option InputId} {q rest : Cursor pureSignature}
-    {ck : check.Checker} {root : U32}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hwf : EvalTransferWF ck.en)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (hrun : (Twin.Body.Kernel.parse.query.check_levels ck root).eval
-      (Twin.Body.Kernel.parse.query.check_levels ck root).entry q = .ok (r, rest)) :
-    parse.query.check_levels ck root = .ok r := by
-  have h := parse_query_check_levels_sim_gen ck.en.budget.cancel hwf hleg hrun
-  simpa only [withTokenChecker_self] using h
+  exact parse_query_check_levels_loop0_src hnames hstore hlevels hleg hrun
 
 /-! ### 2. Unconditional physical, backing, packing, and readback frames for `parse.query.answer` -/
 
@@ -2045,7 +2033,7 @@ theorem query_answer_soundP
                   have heCk : e.val < termLen ck.en.t.scope := by rw [ht]; exact hboundE
                   obtain ⟨_, hwf2, _, _, _, _, _, _, _⟩ :=
                     workerReduce_stepP hwf hp hinv ho hflat heCk hleg0 hred
-                  have hclSrc := parse_query_check_levels_src hwf2 hleg1 hcl
+                  have hclSrc := parse_query_check_levels_src hwf2.namesWF hwf2.storeWF hwf2.termLevelsWF hleg1 hcl
                   obtain ⟨G'', hqp, -, -, -, hmot⟩ := reduce_soundP hflat hinv ho heCk hleg0 hred
                   exact query_answer_whnf_zero_of_sem keys store0 rows hinvM hps hnd hkn hstate hext hdenE hn
                     (whnf_zero_of_reduce hd0 hclSrc ht henv hctx hknEq hpar₀ hqp hmot) hdenAns
@@ -2086,7 +2074,7 @@ theorem query_answer_soundP
                   subst hiEq
                   obtain ⟨_, hwf2, _, _, _, _, _, _, _⟩ :=
                     workerReduce_stepP hwf1 hp1 hqp1.inv hqp1.outer hflat1 hr1 hleg0 hred
-                  have hclSrc := parse_query_check_levels_src hwf2 hleg1 hcl
+                  have hclSrc := parse_query_check_levels_src hwf2.namesWF hwf2.storeWF hwf2.termLevelsWF hleg1 hcl
                   obtain ⟨usedBind, hcutBind, htruncBind⟩ := Body.eval_truncate _ hbind
                   have hlegBind : AllReplies (LegalReply pureClosures o) usedBind :=
                     fun r hr => hleg2 r (hcutBind ▸ List.mem_append_left _ hr)
@@ -2163,7 +2151,7 @@ theorem query_answer_soundP
                 | term ansTm =>
                   obtain ⟨_, hwf2, _, _, _, _, _, _, _⟩ :=
                     workerInfer_stepP hwf hp hinv ho hflat hleg0 hinf
-                  have hclSrc := parse_query_check_levels_src hwf2 hleg1 hcl
+                  have hclSrc := parse_query_check_levels_src hwf2.namesWF hwf2.storeWF hwf2.termLevelsWF hleg1 hcl
                   obtain ⟨G'', hqp, hlocs, -, -, -, hmot⟩ := infer_soundP hflat hinv ho hus₀ hleg0 hinf
                   exact query_answer_infer_zero_of_sem keys store0 rows hinvM hps hnd hkn hstate hext hdenE hn
                     (infer_zero_of_infer hd0 hclSrc ht henv hctx hknEq hloc hpar₀ hqp hlocs hmot) hdenAns
@@ -2204,7 +2192,7 @@ theorem query_answer_soundP
                   subst hiEq
                   obtain ⟨_, hwf2, _, _, _, _, _, _, _⟩ :=
                     workerInfer_stepP hwf1 hp1 hqp1.inv hqp1.outer hflat1 hleg0 hinf
-                  have hclSrc := parse_query_check_levels_src hwf2 hleg1 hcl
+                  have hclSrc := parse_query_check_levels_src hwf2.namesWF hwf2.storeWF hwf2.termLevelsWF hleg1 hcl
                   obtain ⟨usedBind, hcutBind, htruncBind⟩ := Body.eval_truncate _ hbind
                   have hlegBind : AllReplies (LegalReply pureClosures o) usedBind :=
                     fun r hr => hleg2 r (hcutBind ▸ List.mem_append_left _ hr)
