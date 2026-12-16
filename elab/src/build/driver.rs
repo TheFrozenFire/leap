@@ -773,14 +773,17 @@ fn build_with(
                     let extra = std::mem::take(&mut cx.e.m.kernel_lane_extra);
                     for (native, at, from_cache) in extra {
                         let res = if from_cache {
-                            kernel.import_cached_section(native, at)
+                            kernel.import_cached_section_async(native, at)
                         } else {
-                            kernel.import_section(native, at)
+                            kernel.import_section_async(native, at)
                         };
                         res.unwrap_or_else(|reason| {
                             panic!("{}: replaying pending kernel import: {reason}", crate::kernel::worker::LOST_IDLE);
                         });
                     }
+                    kernel.flush_imports().unwrap_or_else(|reason| {
+                        panic!("{}: replaying pending kernel import: {reason}", crate::kernel::worker::LOST_IDLE);
+                    });
                     cx.e.m.kernel = Some(kernel);
                 }
                 Err(reason) => panic!("{}: {reason}", crate::kernel::worker::LOST_IDLE),

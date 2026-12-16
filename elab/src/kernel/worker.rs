@@ -1102,25 +1102,15 @@ impl BuildKernel {
         }
     }
 
-    /// Install `module` from its kernel section `section`, without checking it again.
-    /// Pipelined asynchronously into the worker pipe (up to 32 in flight) so the zygote overlaps
-    /// metadata/record restore with kernel section replay; drained automatically by `Worker::finish`.
+    /// Install `module` from its kernel section `section`, without checking it again, waiting for the worker reply
+    /// before returning so any trust-state update (`committed`) is visible before the caller publishes or exits.
     pub fn import_section(&mut self, module: NativeModule, section: SectionAt) -> Result<(), String> {
         match self {
             Self::Background(w) => {
-                if w.pending.is_some() {
-                    w.finish()?;
-                }
-                if let Some(error) = &w.deferred_failure {
-                    return Err(error.clone());
-                }
-                if w.pending_imports >= 32 {
-                    w.pending_imports -= 1;
-                    w.answer()??;
-                }
+                w.finish()?;
                 let (index, hash, len) = (module.index, section.hash, section.len);
                 w.request(&Request::ImportSection(module, section));
-                w.pending_imports += 1;
+                w.answer()??;
                 w.installed.push((index, hash));
                 w.replayed += len;
                 Ok(())
@@ -1132,17 +1122,16 @@ impl BuildKernel {
 
     /// Pipelined [`Self::import_section`] for the build zygote: sends `Request::ImportSection` immediately so
     /// the kernel worker replays the section in parallel with the zygote's metadata/parser restore work,
-    /// draining pending replies before any barrier (`finish`, `fork`, `restage`, `write_image`).
+    /// draining pending replies before any barrier (`finish`, `flush_imports`, `fork`, `restage`, `write_image`).
     pub fn import_section_async(&mut self, module: NativeModule, section: SectionAt) -> Result<(), String> {
         const MAX_IN_FLIGHT_IMPORTS: usize = 16;
         match self {
             Self::Background(w) => {
-                if w.pending.is_some() || w.deferred_failure.is_some() {
+                if w.pending.is_some() || w.deferred_failure.is_some() || w.import_failure.is_some() {
                     w.finish()?;
                 }
                 if w.pending_imports >= MAX_IN_FLIGHT_IMPORTS {
-                    w.pending_imports -= 1;
-                    w.answer()??;
+                    w.drain_one_import()?;
                 }
                 let (index, hash, len) = (module.index, section.hash, section.len);
                 w.request(&Request::ImportSection(module, section));
@@ -1156,23 +1145,15 @@ impl BuildKernel {
         }
     }
 
-    /// Install `module` from a pre-existing artifact in the user cache store (`~/.cache/leap/artifacts`).
+    /// Install `module` from a pre-existing artifact in the user cache store (`~/.cache/leap/artifacts`), waiting for
+    /// the worker reply so `trust.committed` (and any restage successor forwarding) completes before returning.
     pub fn import_cached_section(&mut self, module: NativeModule, section: SectionAt) -> Result<(), String> {
         match self {
             Self::Background(w) => {
-                if w.pending.is_some() {
-                    w.finish()?;
-                }
-                if let Some(error) = &w.deferred_failure {
-                    return Err(error.clone());
-                }
-                if w.pending_imports >= 32 {
-                    w.pending_imports -= 1;
-                    w.answer()??;
-                }
+                w.finish()?;
                 let (index, hash, len) = (module.index, section.hash, section.len);
                 w.request(&Request::ImportCachedSection(module, section));
-                w.pending_imports += 1;
+                w.answer()??;
                 w.installed.push((index, hash));
                 w.replayed += len;
                 Ok(())
@@ -1187,12 +1168,11 @@ impl BuildKernel {
         const MAX_IN_FLIGHT_IMPORTS: usize = 16;
         match self {
             Self::Background(w) => {
-                if w.pending.is_some() || w.deferred_failure.is_some() {
+                if w.pending.is_some() || w.deferred_failure.is_some() || w.import_failure.is_some() {
                     w.finish()?;
                 }
                 if w.pending_imports >= MAX_IN_FLIGHT_IMPORTS {
-                    w.pending_imports -= 1;
-                    w.answer()??;
+                    w.drain_one_import()?;
                 }
                 let (index, hash, len) = (module.index, section.hash, section.len);
                 w.request(&Request::ImportCachedSection(module, section));
@@ -1203,6 +1183,15 @@ impl BuildKernel {
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    /// Wait for all pipelined `import_*_async` replies and return the first failure, if any.
+    pub fn flush_imports(&mut self) -> Result<(), String> {
+        match self {
+            Self::Background(w) => w.drain_imports(),
+            #[cfg(test)]
+            Self::Local(_) => Ok(()),
         }
     }
 
@@ -1387,7 +1376,7 @@ impl BuildKernel {
             .collect();
         kernel.register_modules(&pending)?;
         for (module, at) in imported {
-            kernel.import_section(module, at)?;
+            kernel.import_section_async(module, at)?;
         }
         kernel.publish_frozen()?;
         Ok(kernel)
@@ -1612,8 +1601,11 @@ pub struct Worker {
     endpoint: EndpointId,
     /// The submitted batch awaiting its reply: each declaration's name, key and wire name.
     pending: Option<PendingBatch>,
-    /// Pipelined `Request::ImportSection` requests awaiting their `Ok(())` replies.
+    /// Pipelined `Request::ImportSection` / `Request::ImportCachedSection` requests awaiting their `Ok(())` replies.
     pending_imports: usize,
+    /// First error returned by a pipelined import reply; never cleared on module rollback so a failed async import
+    /// can never be dropped and leave `installed` / `replayed_count` out of sync with the worker.
+    import_failure: Option<String>,
     deferred_failure: Option<String>,
     /// Why the kernel process can no longer be reached, once a request or an answer failed.
     lost: Option<String>,
@@ -1932,7 +1924,7 @@ impl Worker {
     /// The worker on these pipes, once it reports that it is ready.
     fn ready(child: Option<Child>, input: Box<dyn Write + Send>, output: Box<dyn Read + Send>, fd: std::os::fd::RawFd) -> Result<BuildKernel, String> {
         let mut worker = Worker {
-            output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: None, pending_imports: 0, deferred_failure: None, lost: None,
+            output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: None, pending_imports: 0, import_failure: None, deferred_failure: None, lost: None,
             kept: Kept::default(), absent: FxHashSet::default(), branch: None, revision: None, own_from: 0, report: None, refused: Vec::new(), refused_before: Default::default(), limits: Default::default(),
             installed: Vec::new(), replayed: 0, active_module: None, registered: Vec::new(), retired: Vec::new(),
             trust_log: None, owns_trust_log: false, ended: false,
@@ -2000,6 +1992,16 @@ impl Worker {
         crate::instr::set_background_cycles(total.cycles);
         crate::instr::set_background_cpu_times(total.cpu);
     }
+    fn drain_one_import(&mut self) -> Result<(), String> {
+        self.pending_imports -= 1;
+        match self.answer() {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(e)) | Err(e) => {
+                self.import_failure.get_or_insert_with(|| e.clone());
+                Err(e)
+            }
+        }
+    }
     fn drain_ready(&mut self) -> Result<(), String> {
         while self.pending_imports > 0 {
             let ready = !self.output.buffer().is_empty()
@@ -2007,34 +2009,32 @@ impl Worker {
             if !ready {
                 break;
             }
-            self.pending_imports -= 1;
-            self.answer()??;
+            let _ = self.drain_one_import();
+            if self.lost.is_some() {
+                break;
+            }
+        }
+        if let Some(error) = &self.import_failure {
+            return Err(error.clone());
         }
         Ok(())
     }
     fn drain_imports(&mut self) -> Result<(), String> {
         while self.pending_imports > 0 {
-            self.pending_imports -= 1;
-            self.answer()??;
+            let _ = self.drain_one_import();
+            if self.lost.is_some() {
+                self.pending_imports = 0;
+                break;
+            }
+        }
+        if let Some(error) = &self.import_failure {
+            return Err(error.clone());
         }
         Ok(())
     }
     fn finish(&mut self) -> Result<(), String> {
         self.drain_imports()?;
         if let Some(error) = &self.deferred_failure { return Err(error.clone()); }
-        let mut import_err: Option<String> = None;
-        while self.pending_imports > 0 {
-            self.pending_imports -= 1;
-            match self.answer()? {
-                Ok(_) => {}
-                Err(e) => {
-                    import_err.get_or_insert(e);
-                }
-            }
-        }
-        if let Some(err) = import_err {
-            return Err(err);
-        }
         let Some(PendingBatch { names, preliminary }) = self.pending.take() else { return Ok(()) };
         let bytes = match self.done() {
             Ok(bytes) => bytes,
@@ -3519,7 +3519,14 @@ fn requests(
                     }
                 };
                 allowed.and_then(|()| import_section(kernel, &m, &at)).and_then(|()| {
-                    trust.lock().unwrap().mark_committed(m.index, at.hash);
+                    let succ = {
+                        let mut t = trust.lock().unwrap();
+                        t.mark_committed(m.index, at.hash);
+                        t.successor
+                    };
+                    if let Some((succ_pid, token)) = succ {
+                        forward_commit_to_successor(succ_pid, token, m.index, at.hash)?;
+                    }
                     imports_since_trim += 1;
                     if !in_session() && module.0.is_none() {
                         endpoint.replayed_count += 1;
@@ -6357,6 +6364,183 @@ mod tests {
         assert!(base.declared(&st, left_n));
         assert!(base.declared(&st, right_n));
         assert!(!base.declared(&st, bad_n));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pipelined_import_failure_poisons_worker_across_drain_ready_and_fork() {
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.ancestors().map(|d| d.join("leap-elab")).find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("no leap-elab binary above {}", exe.display()));
+        let dir = std::env::temp_dir().join(format!("leap-pipelined-err-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Produce a valid kernel section for M1 on a separate worker so it is uncommitted on `base`.
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let a_n = st.names.of("Pkg.A");
+        let b_n = st.names.of("Pkg.B");
+        let c_a = Const { name: a_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let c_b = Const { name: b_n, lparams: vec![], ty: st.cnst(a_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let env = crate::env::Env::new(Vec::new());
+
+        let mut producer = BuildKernel::start_bin(&bin).unwrap();
+        producer.register_modules(&[(0, "M0".into()), (1, "M1".into())]).unwrap();
+        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() };
+        producer.begin_module(m0.clone()).unwrap();
+        producer.check(&st, &env, &[&c_a]).unwrap();
+        let (h0, sec0) = producer.commit_module(Provenance::Source).unwrap();
+        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() };
+        producer.begin_module(m1.clone()).unwrap();
+        producer.check(&st, &env, &[&c_b]).unwrap();
+        let (h1, sec1) = producer.commit_module(Provenance::Source).unwrap();
+        drop(producer);
+
+        let p0 = dir.join("m0.sec");
+        let p1 = dir.join("m1.sec");
+        std::fs::write(&p0, &sec0).unwrap();
+        std::fs::write(&p1, &sec1).unwrap();
+
+        let mut base = BuildKernel::start_bin(&bin).unwrap();
+        base.register_modules(&[(0, "M0".into()), (1, "M1".into())]).unwrap();
+        base.import_section(m0, SectionAt { path: p0, offset: 0, len: sec0.len() as u64, hash: h0 }).unwrap();
+        base.publish_frozen().unwrap();
+        // Forking once marks `build_started = true`, so uncommitted `ImportSection(M1)` is rejected.
+        let sock_init = format!("leap-test-poison-init-{}", std::process::id());
+        let _ = base.fork_async(&sock_init, 1).unwrap();
+
+        base.import_section_async(m1, SectionAt { path: p1, offset: 0, len: sec1.len() as u64, hash: h1 }).unwrap();
+        let err = base.flush_imports().expect_err("uncommitted pipelined import must fail");
+        assert!(err.contains("refusing to import uncommitted kernel section"), "{err}");
+
+        // Even if a caller ignored the first error, the failure must remain sticky across `drain_ready`,
+        // `flush_imports`, `fork_async`, and `start_restage`.
+        assert!(base.drain_ready().is_err(), "drain_ready must keep reporting poisoned import failure");
+        assert!(base.flush_imports().is_err(), "flush_imports must keep reporting poisoned import failure");
+        let sock_after = format!("leap-test-poison-after-{}", std::process::id());
+        assert!(base.fork_async(&sock_after, 1).is_err(), "fork_async must refuse after failed pipelined import");
+        assert!(base.start_restage(&dir.join("restage.image")).is_err(), "start_restage must refuse after failed pipelined import");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_import_cached_section_commits_before_session_drop_and_forwards_across_restage() {
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.ancestors().map(|d| d.join("leap-elab")).find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("no leap-elab binary above {}", exe.display()));
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("leap-cached-sync-restage-{pid}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let cache_artifacts = crate::elab::lean_meta::cache_dir().join("artifacts");
+        std::fs::create_dir_all(&cache_artifacts).unwrap();
+        let cache_m1 = cache_artifacts.join(format!(".test-cached-m1-{pid}.sec"));
+        let cache_m2 = cache_artifacts.join(format!(".test-cached-m2-{pid}.sec"));
+        struct Cleanup(Vec<std::path::PathBuf>);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                for p in &self.0 {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+        let _cleanup = Cleanup(vec![cache_m1.clone(), cache_m2.clone()]);
+
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let a_n = st.names.of("Pkg.A");
+        let b_n = st.names.of("Pkg.B");
+        let c_n = st.names.of("Pkg.C");
+        let c_a = Const { name: a_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let c_b = Const { name: b_n, lparams: vec![], ty: st.cnst(a_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let c_c = Const { name: c_n, lparams: vec![], ty: st.cnst(a_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let env = crate::env::Env::new(Vec::new());
+
+        let mut producer = BuildKernel::start_bin(&bin).unwrap();
+        producer.register_modules(&[(0, "M0".into()), (1, "M1".into()), (2, "M2".into())]).unwrap();
+        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() };
+        producer.begin_module(m0.clone()).unwrap();
+        producer.check(&st, &env, &[&c_a]).unwrap();
+        let (h0, sec0) = producer.commit_module(Provenance::Source).unwrap();
+        let boot_img = dir.join("boot.image");
+        producer.write_image(&boot_img).unwrap();
+
+        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() };
+        producer.begin_module(m1.clone()).unwrap();
+        producer.check(&st, &env, &[&c_b]).unwrap();
+        let (h1, sec1) = producer.commit_module(Provenance::Source).unwrap();
+
+        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() };
+        producer.begin_module(m2.clone()).unwrap();
+        producer.check(&st, &env, &[&c_c]).unwrap();
+        let (h2, sec2) = producer.commit_module(Provenance::Source).unwrap();
+        drop(producer);
+
+        let build_m1 = dir.join("build-m1.sec");
+        std::fs::write(&build_m1, &sec1).unwrap();
+        std::fs::write(&cache_m1, &sec1).unwrap();
+        std::fs::write(&cache_m2, &sec2).unwrap();
+
+        // Start a base worker (without trust_log, exercising in-memory `forward_commit_to_successor` across restage).
+        let mut base = BuildKernel::start_bin_with_trust(&bin, None, None, false, None).unwrap();
+        base.load_bootstrap_image(&boot_img, vec![(0, h0)]).unwrap();
+        base.register_modules(&[(1, "M1".into()), (2, "M2".into())]).unwrap();
+        base.publish_frozen().unwrap();
+
+        // Fork a lane session on the pre-restage worker, then restage `base` to a successor worker while the
+        // session is still live.
+        let sock_lane = format!("leap-test-cached-lane-{pid}");
+        let _ = base.fork_async(&sock_lane, 1).unwrap();
+        let mut lane = BuildKernel::connect(&sock_lane).unwrap();
+
+        let restage_img = dir.join("restage.image");
+        let snap = base.start_restage(&restage_img).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !restage_img.exists() {
+            assert!(std::time::Instant::now() < deadline, "restage image was not written");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let old_pid = base.worker_pid().unwrap();
+        base.restage_with(
+            || BuildKernel::start_bin_with_trust(&bin, Some(old_pid), None, false, None),
+            &restage_img,
+            snap,
+            &[],
+        ).unwrap();
+
+        // Lane hits the shared user cache for M1 synchronously and immediately drops its socket without `Quit`
+        // (simulating `_exit` right after `stripe.publish`).
+        lane.import_cached_section(
+            m1.clone(),
+            SectionAt { path: cache_m1.clone(), offset: 0, len: sec1.len() as u64, hash: h1 },
+        ).unwrap();
+
+        // Also check that if M2 was already begun in this build, synchronous `import_cached_section` refuses
+        // cleanly without poisoning the lane session.
+        lane.begin_module(m2.clone()).unwrap();
+        lane.rollback_module().unwrap();
+        let err = lane.import_cached_section(
+            m2.clone(),
+            SectionAt { path: cache_m2.clone(), offset: 0, len: sec2.len() as u64, hash: h2 },
+        ).expect_err("cached import of an already-begun module must be refused");
+        assert!(err.contains("already begun in this build"), "{err}");
+        assert!(lane.alive(), "refused synchronous cached import must leave lane session alive");
+        lane.begin_module(m2).unwrap();
+        lane.check(&st, &env, &[&c_c]).unwrap();
+        let _ = lane.commit_module(Provenance::Source).unwrap();
+        drop(lane);
+
+        // Immediately import M1 from the build store (outside user cache) into the restaged successor base worker:
+        // succeeds only if `import_cached_section` completed and forwarded `(1, h1)` before returning to the lane.
+        base.import_section(
+            m1,
+            SectionAt { path: build_m1, offset: 0, len: sec1.len() as u64, hash: h1 },
+        ).unwrap();
+        assert!(base.declared(&st, b_n));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
