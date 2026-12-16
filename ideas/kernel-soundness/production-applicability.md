@@ -4,7 +4,7 @@ Leap translates source text into declarations, such as definitions and theorems,
 
 **A successful build can include a checked replacement for a declaration the kernel refused.** For example, the worker can accept an axiom in place of a failed proof. The soundness guarantee covers only what the kernel actually accepted. A zero exit status alone does not establish that every original proof passed or that a theorem uses no axioms.
 
-Two formal theorems cover different scopes. The single-session theorem (`kernel_sound`) applies to calls within one checking session. The multi-process build theorem (`kernel_sound_dag`) tracks declarations across separate sessions, module imports, and saved copies of kernel state. Each imported section or loaded state points back to the operation that produced it, forming a directed acyclic graph (DAG).
+Two formal theorems cover different scopes. The single-session theorem (`kernel_sound`) applies to calls within one checking session. The multi-process build theorem (`kernel_sound_dag`) tracks declarations across separate sessions, module imports, and saved copies of kernel state. Each imported section or loaded state points back to the operation that produced it, forming a directed acyclic graph (DAG). Both theorems give the same two examples, one in which the kernel accepts a definition and one in which it refuses a definition. Each example uses a single session. The build theorem itself gives no example of one process importing a module from another.
 
 ## When the guarantee applies
 
