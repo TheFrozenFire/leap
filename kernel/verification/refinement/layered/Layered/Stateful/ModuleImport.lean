@@ -1341,7 +1341,7 @@ private theorem tableNamePacked {s : parse.Input} {ev : env.Environment}
   have namesLe := arenaLen_le_of_extends prior.keys.keys.tables.1 keys.tables.1 grow.2.2.2.2.1
   obtain ⟨img, paired, base⟩ := prior.baseCoherence
   refine ⟨rfl, { prior with
-    envRows := prior.envRows.of_declsKept ⟨rfl, cache⟩
+    envRows := prior.envRows.kept ⟨rfl, cache⟩
     keys := packedNameKeys_of_keys keys
     bounded := { prior.bounded with names := keys.tables.1.bounded, nameKeys := keys.tables.2.1.bounded }
     termNames := termNamesIn_mono_names prior.keys.keys.tables.1 keys.tables.1 prior.termNames grow.2.1
