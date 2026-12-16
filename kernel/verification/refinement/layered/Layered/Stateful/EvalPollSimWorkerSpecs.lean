@@ -19,8 +19,8 @@ calls made by `WorkerTypedP`, `nbe.diagnostic.exception_loop0`, and `Checker.red
 1. `nbe.Engine.eval` (`engine_eval_worker_phys_runP` — expression bound recovered from the run)
 2. `nbe.Engine.infer` (`engine_infer_worker_phys_runP`)
 3. `nbe.Engine.conv_types` (`engine_conv_types_worker_phys_runP` — not `defeq`)
-4. `nbe.Engine.quote` (`engine_quote_worker_phys_runP` — `TermsPrefix`, `scope.strs` preserved,
-   quoted expression bound on `.Ok`)
+4. `nbe.Engine.quote` (`engine_quote_worker_phys_runP` in `WorkerVerdictPhysP` — `TermsPrefix`,
+   `scope.strs` preserved, quoted expression bound on `.Ok`)
 5. `nbe.Engine.check_telescope` (`engine_check_telescope_worker_phys_runP` in `WorkerPhysWiringP`)
 6. `nbe.Engine.check_value` (`engine_check_value_worker_phys_runP` in `WorkerPhysWiringP`)
 7. `nbe.Engine.ty_value` (`engine_ty_value_worker_phys_runP` — split `.Value` identity vs `.Term`
@@ -6944,20 +6944,62 @@ theorem engine_conv_types_worker_phys_runP {own : Option InputId} {used : Cursor
     (p en.t hp.terms hp.keeps).2
     (fun key held => (n ⟨en.t, NamesKey.of en, rows⟩ hp.terms key held).2)
 
-/-- Worker pre-verdict physical run frame for `nbe.Engine.quote en v` (`stateful-layer-plan.md` §4 row 4–5).
-Preserves `TermsPrefix` (via `EnginePhysRunPost`), leaves `scope.strs` unchanged (for
-`TermStringsUtf8` across `error_attach_phys_frameP`), and bounds the quoted expression on `.Ok`. -/
-theorem engine_quote_worker_phys_runP {own : Option InputId} {used : Cursor pureSignature}
-    {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {v : nbe.V}
-    {res : core.result.Result U32 nbe.Fail}
+/-- Worker physical run frame for `nbe.Engine.lam_domain en v` on an arbitrary returning legal
+run. Leaves `en.t` unchanged. -/
+theorem engine_lam_domain_worker_phys_runP {own : Option InputId} {rows : U32 → Option env.Decl}
+    {en en' : nbe.Engine} {v : nbe.V} {res : core.result.Result nbe.V nbe.Fail}
+    {q rest : Cursor pureSignature}
     (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
-    (hleg : AllReplies (LegalReply pureClosures own) used)
-    (hrun : (Leap.Host.Twin.Body.Kernel.nbe.Engine.quote en v).eval
-      (Leap.Host.Twin.Body.Kernel.nbe.Engine.quote en v).entry used = .ok ((res, en'), [])) :
-    WorkerEnginePhysRunPost rows en en' ∧
-      en'.t.scope.strs = en.t.scope.strs ∧
-      (∀ e, res = .Ok e → e.val < termLen en'.t.scope) := by
-  sorry
+    (hleg : AllReplies (LegalReply pureClosures own) q)
+    (hrun : (Leap.Host.Twin.Body.Kernel.nbe.Engine.lam_domain en v).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.lam_domain en v).entry q = .ok ((res, en'), rest)) :
+    WorkerEnginePhysRunPost rows en en' ∧ en'.t = en.t := by
+  rw [Engine.lam_domain.eq_body] at hrun
+  obtain ⟨teuc, p, n, k⟩ := (worker_run own en.t en.env en.context
+    (WF.EvalTransferWF.toStatic hwf) Engine.lam_domain.index (en, v) q (res, en') rest hrun).2 hleg
+    ⟨teuc_of_evalTransferWF en hwf, trivial⟩
+  exact worker_fixed_post hwf hp teuc.2
+    (same_names_key (k (en.env, en.known, en.context, en.params) rfl).2)
+    (p en.t hp.terms hp.keeps).2
+    (fun key held => (n ⟨en.t, NamesKey.of en, rows⟩ hp.terms key held).2)
+
+/-- Worker physical run frame for `nbe.Engine.apply en f a` on an arbitrary returning legal run.
+Leaves `en.t` unchanged. -/
+theorem engine_apply_worker_phys_runP {own : Option InputId} {rows : U32 → Option env.Decl}
+    {en en' : nbe.Engine} {f a : nbe.V} {res : core.result.Result nbe.V nbe.Fail}
+    {q rest : Cursor pureSignature}
+    (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
+    (hleg : AllReplies (LegalReply pureClosures own) q)
+    (hrun : (Leap.Host.Twin.Body.Kernel.nbe.Engine.apply en f a).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.apply en f a).entry q = .ok ((res, en'), rest)) :
+    WorkerEnginePhysRunPost rows en en' ∧ en'.t = en.t := by
+  rw [Engine.apply.eq_body] at hrun
+  obtain ⟨teuc, p, n, k⟩ := (worker_run own en.t en.env en.context
+    (WF.EvalTransferWF.toStatic hwf) Engine.apply.index (en, f, a) q (res, en') rest hrun).2 hleg
+    ⟨teuc_of_evalTransferWF en hwf, trivial, trivial⟩
+  exact worker_fixed_post hwf hp teuc.2
+    (same_names_key (k (en.env, en.known, en.context, en.params) rfl).2)
+    (p en.t hp.terms hp.keeps).2
+    (fun key held => (n ⟨en.t, NamesKey.of en, rows⟩ hp.terms key held).2)
+
+/-- Worker physical run frame for `nbe.Engine.instantiate en p a` on an arbitrary returning legal
+run. Leaves `en.t` unchanged. -/
+theorem engine_instantiate_worker_phys_runP {own : Option InputId} {rows : U32 → Option env.Decl}
+    {en en' : nbe.Engine} {p0 a : nbe.V} {res : core.result.Result nbe.V nbe.Fail}
+    {q rest : Cursor pureSignature}
+    (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
+    (hleg : AllReplies (LegalReply pureClosures own) q)
+    (hrun : (Leap.Host.Twin.Body.Kernel.nbe.Engine.instantiate en p0 a).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.instantiate en p0 a).entry q = .ok ((res, en'), rest)) :
+    WorkerEnginePhysRunPost rows en en' ∧ en'.t = en.t := by
+  rw [Engine.instantiate.eq_body] at hrun
+  obtain ⟨teuc, p, n, k⟩ := (worker_run own en.t en.env en.context
+    (WF.EvalTransferWF.toStatic hwf) Engine.instantiate.index (en, p0, a) q (res, en') rest hrun).2 hleg
+    ⟨teuc_of_evalTransferWF en hwf, trivial, trivial⟩
+  exact worker_fixed_post hwf hp teuc.2
+    (same_names_key (k (en.env, en.known, en.context, en.params) rfl).2)
+    (p en.t hp.terms hp.keeps).2
+    (fun key held => (n ⟨en.t, NamesKey.of en, rows⟩ hp.terms key held).2)
 
 /-- Worker pre-verdict physical run frame for `nbe.Engine.ty_value en ty` (`stateful-layer-plan.md` §4 row 4–5,
 called by `nbe.diagnostic.exception_loop0`).
