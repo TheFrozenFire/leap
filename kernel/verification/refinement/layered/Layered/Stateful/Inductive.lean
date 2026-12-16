@@ -34786,7 +34786,7 @@ private theorem openTerm_toOpen_mentions_priv (a : Nat) :
   | .proj _ _ s => by
     simp [Model.Term.toOpen, OpenTerm.mentions, openTerm_toOpen_mentions_priv a s]
 
-private theorem block_stage_param_ids {cur : parse.Input} {priv : Nat → Model.Name}
+private theorem block_stage_param_ids {cur : parse.Input}
     {vs : List U32} {P : List OpenBinderT}
     (hp : List.Forall₂ (fun (v : U32) (p : OpenBinderT) => DenotesTerm cur v (.free p.1)) vs P) :
     (vs.filterMap fun v =>
@@ -34799,27 +34799,24 @@ private theorem block_stage_param_ids {cur : parse.Input} {priv : Nat → Model.
     exact congrArg (List.cons _) ih
 
 private theorem block_public_check_ctors_run {s fState cState : parse.Input}
-    {k : Model.K} {g : RepGhost} {rows : List Model.Row} {store cStore : nbe.Store}
+    {g : RepGhost} {rows : List Model.Row} {store cStore : nbe.Store}
     {nst : inductive.Nested} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {first : inductive.Ind} {names idx : alloc.vec.Vec U32} {res : U32}
     {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg}
-    {priv : Nat → Model.Name} {ps unary binary : List Model.Name} {P : List OpenBinderT}
+    {priv : Nat → Model.Name} {unary binary : List Model.Name} {P : List OpenBinderT}
     {result : ULevel}
     (fStage : BlockStageNeutral s g rows (blockFormerRows first inds names true res idx) fState store)
     (hnst : NestedWF nst fState)
     (hinputs : BlockStageSafeInputs fState inds ctors first)
-    (hnames : names.val = inds.val.map (·.d.name))
     (hprimRoots : BlockPrimaryRoots roots)
     (habsInds : BlockFormerAbsent g inds)
     (hnonemptyB : 0 < b.types.length)
     (hfirstTy : DenotesTerm fState first.d.ty (b.types[0]'hnonemptyB).sig.type)
     (hres : DenotesLevel fState res result)
-    (hlevels : BlockStageLevels fState nst.levels ps)
     (hgadgets : BlockStageGadgets fState unary binary)
     (hsafe : nst.unsafe_ = false) (hnp : nst.np.val = b.params)
     (hparamLen : P.length = b.params)
     (hparamOpen : ∀ h0 : 0 < memberCountT b reg, ParamOpenAt unary binary (roots.former ⟨0, h0⟩) 0 P)
-    (hpublicP : ∀ p ∈ P, (OpenTerm.close priv p.2).toOpen = p.2)
     (hctors : inductive.Nested.check_original_ctors nst fState store inds ctors res =
       .ok (.Ok (), cState, cStore)) :
     let ds := blockFormerRows first inds names true res idx
@@ -35152,7 +35149,7 @@ private theorem block_public_row_lookup {s cur : parse.Input} {k : Model.K} {g :
     have hindEq : d.name = ind.d.name := by rw [← hrowEq]; rfl
     obtain ⟨t, ht, hread⟩ := Model.forall₂_mem_left hden (List.of_mem_zip pair).1
     refine List.mem_map.mpr ⟨t, ht, ?_⟩
-    exact (DenotesName.functional hread ((key.symm.trans hindEq).symm ▸ named)).symm
+    exact DenotesName.functional hread ((key.symm.trans hindEq).symm ▸ named)
 
 private theorem openTermH_levelsIn_close {ps : List Model.Name} {priv priv' : Nat → Model.Name}
     {t : OpenTerm} :
@@ -35528,7 +35525,9 @@ private theorem block_public_occ_peel {ζ : Sigs} {E : Env ζ}
   simp only [OpenTerm.rename, OpenTerm.close, OpenTermH.mapHead, SessionHead.rename, SessionHead.close] at hhd
   cases hhd with
   | @const _ _ _ _ _ _ ls t hls hhead =>
-    simp only [Roles.head, Bind.bind, coord, Option.bind_some, Roles.denote, Option.map_eq_some_iff] at hhead
+    unfold Roles.head at hhead
+    rw [coord] at hhead
+    simp only [Bind.bind, Option.bind, Roles.denote, Option.map_eq_some_iff] at hhead
     obtain ⟨usEv, hfun, rfl⟩ := hhead
     have hlsLen : ls.length = J.nlevels := by
       simp only [Leap.SessionTheory.listToFinFun] at hfun; split at hfun; · assumption; · cases hfun
@@ -35560,7 +35559,7 @@ private theorem block_public_occ_peel {ζ : Sigs} {E : Env ζ}
 private theorem block_public_ctor_witness_restored {s : parse.Input} {ck : check.Checker} (ht : ck.en.t = s.t)
     (terms : TermsPhysOK ck.en.t)
     {H : Model.Pred} {ν : Model.Renaming} {heads : List U32} {gen : GenContextC}
-    {k : Model.K} {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg}
+    {k : Model.K} {b : BlockDecl} {reg : Registry}
     {sp : List Model.Name} {rs : List Model.Row}
     {P : List OpenBinderT} {priv privHost : Nat → Model.Name} {params : alloc.vec.Vec U32}
     {C : List Model.Row} (eqC : C = cone sp k.entries (.inductive b.params b.types) rs)
@@ -36310,7 +36309,7 @@ private theorem block_open_frame_of_params {s : parse.Input} {en : nbe.Engine} (
           ((teleTake (closedTele fe.params) m (Nat.le_of_succ_le hm)).map step.sigs)] ⊢
           exprRecast paired.length_eq.symm (Nat.zero_add m)
             ((teleAt (closedTele fe.params) ⟨m, hm⟩).map step.sigs) : .sort uA :=
-        ⟨_, hconv.right⟩
+        hconv.right
       obtain ⟨uA, hAty⟩ := hAty
       have hsnoc := block_frame_snoc hc keep bare inv hnone nodes agree resolve wfPrev
         (by simp [List.length_take, plen]; omega) hfresh hAty framePrev (fun pt hpt => by
@@ -36328,15 +36327,12 @@ private theorem block_open_frame_of_params {s : parse.Input} {en : nbe.Engine} (
   rw [List.take_of_length_le (by simp [plen])] at hframe
   have hfull : ctxRecast paired.length_eq.symm (Nat.zero_add fe.np)
       ((teleTake (closedTele fe.params) fe.np (Nat.le_refl _)).map step.sigs) = base := by
-    have h : ∀ {ℓ₀ ℓ : Nat} (eq : ℓ₀ = ℓ) (A : Metalean.Ctx _ ℓ₀ 0 fe.np),
-        ctxRecast eq (Nat.zero_add fe.np) ((teleTake (closedTele A) fe.np (Nat.le_refl _)).map step.sigs) =
-          ctxRecast eq rfl (A.map step.sigs) := by
-      intro ℓ₀ ℓ eq A
-      subst eq
-      rw [teleTake_full]
-      unfold closedTele ctxRecast
-      simp [Metalean.Tele.castEnd]
-    exact h paired.length_eq.symm fe.params
+    have h : ∀ {ℓ₀ ℓ : Nat} (eq : ℓ₀ = ℓ) {m : Nat} (hm : m = fe.np) (A : Metalean.Ctx _ ℓ₀ 0 fe.np)
+        (B : Metalean.Ctx _ ℓ₀ 0 m), B = hm ▸ A →
+        ctxRecast eq hm (B.map step.sigs) = ctxRecast eq rfl (A.map step.sigs) := by
+      intro ℓ₀ ℓ eq m hm A B hB; subst eq hm hB; rfl
+    rw [teleTake_full]
+    exact h paired.length_eq.symm (Nat.zero_add fe.np) fe.params (closedTele fe.params) rfl
   rwa [hfull] at hframe
 
 private theorem dexprNoPriv_openTerm_mentions_priv {xs : List Nat} :
@@ -36584,7 +36580,8 @@ private theorem block_public_entry_host {s cur oState : parse.Input} {k : Model.
     have hmemEq : memberHeadT b reg j = some (.name (b.types[j]).sig.name) := by
       simp [memberHeadT, hj]
     rw [hmemEq] at hm
-    cases Option.some.inj hm
+    have hdEq : hd = .name (b.types[j]).sig.name := Option.some.inj hm.symm
+    rw [hdEq] at hnm
     have hnm' : DenotesName oState i'.d.name (b.types[j]).sig.name := hnm.mono grow
     have heq := DenotesName.inj (BlockStageCoreAt.checker (mode := .outer) oStage.toBlockStageCore).1.keys hsig.1 hnm'
     rw [heq]
@@ -37049,7 +37046,9 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ht
     obtain ⟨i', hi', -, -, -, hd, hm, hnm⟩ := hreg.2.2.2.1 (Fin.castAdd reg.length ⟨j, hj⟩)
     have hmemEq : memberHeadT b reg j = some (.name (b.types[j]).sig.name) := by simp [memberHeadT, hj]
-    rw [hmemEq] at hm; cases Option.some.inj hm
+    rw [hmemEq] at hm
+    have hdEq : hd = .name (b.types[j]).sig.name := Option.some.inj hm.symm
+    rw [hdEq] at hnm
     have heq := DenotesName.inj physC.keys hsig.1 (hnm.mono growFC)
     rw [heq]; exact habsent i' (List.mem_of_getElem? hi')
   let _ : Nonempty ULevel := ⟨result⟩
@@ -37142,9 +37141,8 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
       rw [h1, ← hpqsEq, ← hpids2]
       congr 1
       have hdrop : (qs.drop first.params.val).map Prod.fst = (bs.drop first.params.val).map Prod.fst := by
-        rw [← List.map_drop, hkeys, List.map_drop]
-      simp only [List.map_map, Function.comp_def, block_binder]
-      exact congrArg (List.map (fun x : U32 => x.val)) hdrop
+        rw [List.map_drop, hkeys, ← List.map_drop]
+      simpa only [List.map_map, Function.comp_def, block_binder] using congrArg (List.map (fun x : U32 => x.val)) hdrop
     have hfsLen : (b.types[j]).ctors[c].fields =
         ((bs.drop first.params.val).map (block_binder (block_head cState (fun _ => .anonymous) 0) U)).length := by
       have hbsLen : bs.length = xs.length := by
@@ -37158,12 +37156,17 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
     have hheadSpine := block_target_spine (N := block_head cState (fun _ => .anonymous) 0) (L := U)
       (by simpa [vec_deref_val] using hopened2) hpids2 hhead hpars
     rw [hlevelsEqC] at hheadSpine
-    have hheadName : block_head cState (fun _ => .anonymous) 0 ind.d.name = .name (b.types[j]).sig.name := by
-      simp [block_head, queryDecodeName_of hrow.1.1]
+    have hheadName : block_head cState (fun _ => .anonymous) 0 ind.d.name = .name (b.types[j]).sig.name :=
+      block_head_name.mpr ⟨hrow.1.1, fun a => a.elim0⟩
     have hidxArity : ind.indices.val = roots.arity (Fin.castAdd reg.length j).val := by
       obtain ⟨i', hi', har, -⟩ := hreg.2.2.2.1 (Fin.castAdd reg.length j)
-      have hjN : j.val < (nst.inds.val.take b.types.length).length := hprimary.length_eq.symm ▸ j.isLt
-      have hpJ := HostBridge.forall₂_getElem hprimary j.val hjN j.isLt
+      have hprim' : List.Forall₂ (fun (i : inductive.Ind) (d : Model.IndDecl) =>
+          DenotesSig cur i.d d.sig ∧ i.params.val = b.params ∧ i.indices.val = d.indices ∧
+          List.Forall₂ (DenotesName cur) i.ctors.val (d.ctors.map (·.sig.name)))
+          (nst.inds.val.take b.types.length) b.types := by
+        simpa [BlockPrimaryFormersDenote, vec_deref_val] using hprimary
+      have hjN : j.val < (nst.inds.val.take b.types.length).length := hprim'.length_eq.symm ▸ j.isLt
+      have hpJ := HostBridge.forall₂_getElem hprim' j.val hjN j.isLt
       have hiEq : (nst.inds.val.take b.types.length)[j.val]'hjN = i' := by
         rw [List.getElem_take]
         exact Option.some.inj ((List.getElem?_eq_getElem (List.getElem?_eq_some_iff.mp hi').1).symm.trans hi')
@@ -37273,7 +37276,7 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
         (pub.ret j c).spine = (.const hd (ps.map ULevel.param), OpenTermH.vars P ++ as') ∧
         as'.length = fe.nidx (Fin.castAdd reg.length j) :=
       ⟨hd, as', hmhd, hspEq, hasLen.trans (read.2.1 (Fin.castAdd reg.length j)).symm⟩
-    have hw := block_public_ctor_witness_restored (roots := roots) (fe := fe) (pub := pub) hck2t
+    have hw := block_public_ctor_witness_restored (fe := fe) (pub := pub) hck2t
       (hck2t.symm ▸ denC.terms) rfl hc nat str hi hf ext paired hparamsC hpublicP parSupp parRead
       hinvC keep bare htableC hΔ₀safe hΔ₀ps.symm (read.1.trans hfirstP.symm)
       (hparamLen.trans read.1.symm) lev j c hclean hrootEq
@@ -37368,7 +37371,9 @@ private theorem block_stage_public {s cur fState cState oState out : parse.Input
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ht
     obtain ⟨i', hi', -, -, -, hd, hm, hnm⟩ := hreg.2.2.2.1 (Fin.castAdd reg.length ⟨j, hj⟩)
     have hmemEq : memberHeadT b reg j = some (.name (b.types[j]).sig.name) := by simp [memberHeadT, hj]
-    rw [hmemEq] at hm; cases Option.some.inj hm
+    rw [hmemEq] at hm
+    have hdEq : hd = .name (b.types[j]).sig.name := Option.some.inj hm.symm
+    rw [hdEq] at hnm
     have heq := DenotesName.inj hmidPhys.keys hsig.1 hnm
     rw [heq]; exact habsent i' (List.mem_of_getElem? hi')
   have hinputsF : BlockStageSafeInputs fState inds ctors first := by
@@ -37380,9 +37385,8 @@ private theorem block_stage_public {s cur fState cState oState out : parse.Input
   obtain ⟨cStage, growC, cEq, cGad, ck2, params2, shapes2, G2, Δ₀, ul2, pqs2,
       hck2t, hck2s, hck2e, hck2c, hck2k, hinvC, hΔ₀ps, hΔ₀safe, hΔ₀part, heval2,
       hopened2, hfree2, hpids2, hparamsC, hcacheC, hcertsC⟩ :=
-    block_public_check_ctors_run fStage hnstF hinputsF hnames hprimRoots habsInds hnonemptyB hfirstTyF
-      (hres.mono growF) (hlevels.imp fun _ _ h => h.mono growF) fGad hsafe hnp hparamDims.1
-      hparamOpen hpublicP hctors
+    block_public_check_ctors_run fStage hnstF hinputsF hprimRoots habsInds hnonemptyB hfirstTyF
+      (hres.mono growF) fGad hsafe hnp hparamDims.1 hparamOpen hctors
   have growFC := growF.trans growC
   have physC := (BlockStageCoreAt.checker (mode := .outer) cStage.toBlockStageCore).1
   have hnstC : NestedWF nst cState :=
