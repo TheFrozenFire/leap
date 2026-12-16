@@ -1641,58 +1641,105 @@ local macro "let_guard_child" : tactic => `(tactic| (
 
 -- Select continuations directly from the generated member bodies.
 open Lean Meta Elab Term in
+private def workerSelect (e : Expr) (steps : List (Name × Nat)) : MetaM Expr := do
+  lambdaTelescope e fun xs body => do
+    let body := body.consumeMData
+    let pair :: steps := steps | return (← mkLambdaFVars xs body)
+    unless body.isAppOf pair.1 do throwError "expected {pair.1}, got {body.getAppFn}"
+    let part ← workerSelect (body.getAppArgs[body.getAppNumArgs - 1 - pair.2]!) steps
+    mkLambdaFVars (xs.filter fun x => part.containsFVar x.fvarId!) part
+
+open Lean Meta Elab Term in
 local elab "worker_branch_body " phase:ident : term => do
-  let rec select (e : Expr) (steps : List (Name × Nat)) : MetaM Expr := do
-    lambdaTelescope e fun xs body => do
-      let body := body.consumeMData
-      let pair :: steps := steps | return (← mkLambdaFVars xs body)
-      unless body.isAppOf pair.1 do throwError "expected {pair.1}, got {body.getAppFn}"
-      let part ← select (body.getAppArgs[body.getAppNumArgs - 1 - pair.2]!) steps
-      mkLambdaFVars (xs.filter fun x => part.containsFVar x.fvarId!) part
   let step := (``MBody.bind, 0)
   let success := (``core.result.Result.casesOn, 1)
   let yes := (``dite, 1)
   if phase.getId == `spineCheck then
     let some e := (← getConstInfo ``Engine.spine_type_loop.member).value? | throwError "missing spine loop"
-    return ← select e ([step, (``Option.casesOn, 0), step, step, step, (``MBody.bind, 1),
+    return ← workerSelect e ([step, (``Option.casesOn, 0), step, step, step, (``MBody.bind, 1),
       success, (``Option.casesOn, 0), (``MBody.bind, 1)])
   if phase.getId == `inferStop then
     let some e := (← getConstInfo ``Engine.infer_compound_loop0.member).value? | throwError "missing infer_compound_loop0 body"
-    return ← select e ([step, (``Sum.casesOn, 1)])
+    return ← workerSelect e ([step, (``Sum.casesOn, 1)])
   if phase.getId == `fields || phase.getId == `fieldEnd || phase.getId == `fieldLast || phase.getId == `fieldPi || phase.getId == `fieldApply then
     let some e := (← getConstInfo ``Engine.projection_type_loop0_loop0.member).value? | throwError "missing field loop"
-    if phase.getId == `fieldLast then return ← select e ([step, (``Option.casesOn, 1)])
+    if phase.getId == `fieldLast then return ← workerSelect e ([step, (``Option.casesOn, 1)])
     let arm := if phase.getId == `fieldEnd then 1 else 0
     let common := [step, (``Option.casesOn, arm), step, success, (``Option.casesOn, 0), step]
-    if phase.getId == `fieldApply then return ← select e (common ++ [step])
-    if phase.getId == `fieldPi then return ← select e (common.take 5)
-    return ← select e (common ++ [(``MBody.bind, 1)])
+    if phase.getId == `fieldApply then return ← workerSelect e (common ++ [step])
+    if phase.getId == `fieldPi then return ← workerSelect e (common.take 5)
+    return ← workerSelect e (common ++ [(``MBody.bind, 1)])
   if phase.getId == `parameters then
     let some e := (← getConstInfo ``Engine.projection_type_loop0.member).value? | throwError "missing projection loop"
-    return ← select e ([step, (``Option.casesOn, 1)])
+    return ← workerSelect e ([step, (``Option.casesOn, 1)])
   if phase.getId == `lambdaLoop || phase.getId == `piLoop then
     let owner := if phase.getId == `lambdaLoop then
       ``Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member
     else ``Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member
     let some e := (← getConstInfo owner).value? | throwError "missing binder loop"
     let no := (``dite, 0)
-    return ← select e ([step, no, step, success, no, step, step, no, step, success,
+    return ← workerSelect e ([step, no, step, success, no, step, step, no, step, success,
       step, success, step, step, (``Sum.casesOn, 1)])
   if phase.getId == `many then
     let some e := (← getConstInfo ``Engine.apply_many_loop0.member).value? | throwError "missing apply_many_loop0 body"
-    return ← select e ([yes, step, step, (``MBody.bind, 1)])
+    return ← workerSelect e ([yes, step, step, (``MBody.bind, 1)])
   if phase.getId == `projectionType then
     let some e := (← getConstInfo ``Engine.projection_type.member).value? | throwError "missing projection type body"
-    return ← select e ([step, success, step, step, (``nbe.Val.casesOn, 7), (``nbe.Head.casesOn, 0),
+    return ← workerSelect e ([step, success, step, step, (``nbe.Val.casesOn, 7), (``nbe.Head.casesOn, 0),
       (``dite, 0), step, success, step])
   if phase.getId == `project then
     let some e := (← getConstInfo ``Engine.project.member).value? | throwError "missing project body"
-    return ← select e ([step, step, step])
+    return ← workerSelect e ([step, step, step])
   if phase.getId == `incrementRead || phase.getId == `incrementResume then
     let some e := (← getConstInfo ``Engine.increment_operand_loop.member).value? | throwError "missing increment loop"
     let start := (``MBody.bind, 1)
-    if phase.getId == `incrementRead then return ← select e ([step, step, start])
-    return ← select e ([step, step, step, start, (``Sum.casesOn, 1)])
+    if phase.getId == `incrementRead then return ← workerSelect e ([step, step, start])
+    return ← workerSelect e ([step, step, step, start, (``Sum.casesOn, 1)])
+  if phase.getId == `quotTest || phase.getId == `quotResume || phase.getId == `quotFinish then
+    let some e := (← getConstInfo ``Engine.quot.member).value? | throwError "missing quotient body"
+    let start := (``MBody.bind, 1)
+    let major := List.replicate 6 step ++ [(``dite, 0)] ++ List.replicate 4 step ++
+      [(``core.result.Result.casesOn, 1), step, step, (``nbe.Val.casesOn, 7), (``nbe.Head.casesOn, 0),
+        (``nbe.Class.casesOn, 3), step, step, (``dite, 0)] ++ List.replicate 4 step
+    if phase.getId == `quotTest then return ← workerSelect e (major ++ [start])
+    if phase.getId == `quotResume then return ← workerSelect e (major ++ [step])
+    return ← workerSelect e (major ++ [step, step])
+  if phase.getId == `arithArgs || phase.getId == `arithResume || phase.getId == `arithCompute then
+    let some e := (← getConstInfo ``Engine.native_arithmetic.member).value? | throwError "missing arithmetic body"
+    let no := (``dite, 0)
+    let someVal := (``Option.casesOn, 0)
+    let args := [step, no, step, step, no, step, step, step, someVal, step, someVal, yes]
+    if phase.getId == `arithArgs then return ← workerSelect e args
+    let resume := args ++ List.replicate 8 step
+    if phase.getId == `arithResume then return ← workerSelect e resume
+    return ← workerSelect e (resume ++ [step, (``Sum.casesOn, 1), success, someVal])
+  if phase.getId == `checkedNode then
+    let some e := (← getConstInfo ``Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.member).value?
+      | throwError "missing checked type closure"
+    return ← workerSelect e ([step, step])
+  if phase.getId == `typeBinder then
+    let some e := (← getConstInfo ``Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member).value? | throwError "missing type level body"
+    let arm ← workerSelect e ([step, success, step, step, (``nbe.Val.casesOn, 5)])
+    return ← lambdaTelescope arm fun xs body => mkLambdaFVars (xs.filter fun x => body.containsFVar x.fvarId!) body
+  if phase.getId == `cold then
+    let some e := (← getConstInfo ``Engine.conv_cold.member).value? | throwError "missing cold conversion body"
+    return ← workerSelect e ([step, success, (``Option.casesOn, 1), step, step, step, step, (``MBody.bind, 1)])
+  let some e := (← getConstInfo ``Engine.infer_compound.member).value? | throwError "missing infer_compound body"
+  let shared := [step, (``scope_backend.PackedKind.casesOn, 6), step, step, step, step, step, step, step,
+    (``dite, 0), (``MBody.bind, 1), yes, yes, step, step, yes, step]
+  match phase.getId with
+  | `domain => workerSelect e shared
+  | `argument => workerSelect e (shared ++ [step, success, step, success, step, success, step, success])
+  | `letTail => workerSelect e ([step, (``scope_backend.PackedKind.casesOn, 3), step, step, step, step,
+      step, step, step, (``Sum.casesOn, 1)])
+  | `spine => workerSelect e (shared.take 10 ++ [step, (``Sum.casesOn, 1)])
+  | _ => throwError "unknown compound branch"
+
+open Lean Meta Elab Term in
+local elab "worker_eval_body " phase:ident : term => do
+  let step := (``MBody.bind, 0)
+  let success := (``core.result.Result.casesOn, 1)
+  let yes := (``dite, 1)
   if [`etaTyped, `etaInduct, `etaCtor, `etaTest, `etaFinish].contains phase.getId then
     let some e := (← getConstInfo ``Engine.structure_eta.member).value? | throwError "missing eta body"
     let start := (``MBody.bind, 1)
@@ -1703,21 +1750,21 @@ local elab "worker_branch_body " phase:ident : term => do
     let induct := typed ++ [step, success, step, step, neutral, (``nbe.Head.casesOn, 0), no, step,
       success, step, success, (``env.Kind.casesOn, 3)]
     let ctor := induct ++ [step, left, step, left, step, step, success, (``env.Kind.casesOn, 2)]
-    if phase.getId == `etaTyped then return ← select e typed
-    if phase.getId == `etaInduct then return ← select e induct
-    if phase.getId == `etaCtor then return ← select e ctor
-    if phase.getId == `etaTest then return ← select e (ctor ++ [step, step, step, no, start])
-    return ← select e (ctor ++ [step, step, step, no, step, left])
+    if phase.getId == `etaTyped then return ← workerSelect e typed
+    if phase.getId == `etaInduct then return ← workerSelect e induct
+    if phase.getId == `etaCtor then return ← workerSelect e ctor
+    if phase.getId == `etaTest then return ← workerSelect e (ctor ++ [step, step, step, no, start])
+    return ← workerSelect e (ctor ++ [step, step, step, no, step, left])
   if [`cgHead, `cgProject, `cgSpines, `cgBinder].contains phase.getId then
     let some e := (← getConstInfo ``Engine.congruent_step.member).value? | throwError "missing congruence step"
     let start := (``MBody.bind, 1)
     let view := List.replicate 4 step
     let neutral := view ++ [start, (``nbe.Val.casesOn, 7), (``nbe.Val.casesOn, 7)] ++
       List.replicate 4 step ++ [(``dite, 0)]
-    if phase.getId == `cgHead then return ← select e (view ++ [start])
-    if phase.getId == `cgProject then return ← select e (neutral ++ [start])
-    if phase.getId == `cgSpines then return ← select e (neutral ++ [step])
-    return ← select e (view ++ [step, (``Sum.casesOn, 1)])
+    if phase.getId == `cgHead then return ← workerSelect e (view ++ [start])
+    if phase.getId == `cgProject then return ← workerSelect e (neutral ++ [start])
+    if phase.getId == `cgSpines then return ← workerSelect e (neutral ++ [step])
+    return ← workerSelect e (view ++ [step, (``Sum.casesOn, 1)])
   if [`deltaProbe, `deltaElim, `deltaDefs, `deltaRank, `deltaPair, `deltaFinish, `deltaProj].contains phase.getId then
     let some e := (← getConstInfo ``Engine.conv_delta.member).value? | throwError "missing delta body"
     let start := (``MBody.bind, 1)
@@ -1727,23 +1774,30 @@ local elab "worker_branch_body " phase:ident : term => do
     let elim := probe ++ [step, step, step, step, left, step, (``core.result.Result.casesOn, 1), (``Option.casesOn, 1)]
     let defs := elim ++ reduce ++ reduce ++ List.replicate 4 step
     let both := defs ++ [start, yes, yes] ++ List.replicate 5 step
-    if phase.getId == `deltaProbe then return ← select e probe
-    if phase.getId == `deltaElim then return ← select e elim
-    if phase.getId == `deltaDefs then return ← select e (defs ++ [start])
-    if phase.getId == `deltaRank then return ← select e (both ++ [start])
-    if phase.getId == `deltaPair then return ← select e (both ++ [step])
-    if phase.getId == `deltaFinish then return ← select e (defs ++ [step, left])
-    return ← select e (defs ++ [step, left, step, left])
+    if phase.getId == `deltaProbe then return ← workerSelect e probe
+    if phase.getId == `deltaElim then return ← workerSelect e elim
+    if phase.getId == `deltaDefs then return ← workerSelect e (defs ++ [start])
+    if phase.getId == `deltaRank then return ← workerSelect e (both ++ [start])
+    if phase.getId == `deltaPair then return ← workerSelect e (both ++ [step])
+    if phase.getId == `deltaFinish then return ← workerSelect e (defs ++ [step, left])
+    return ← workerSelect e (defs ++ [step, left, step, left])
   if [`appRoute, `appNeutral, `appLambda, `appCtor].contains phase.getId then
     let some e := (← getConstInfo ``Engine.eval_app_loop5.member).value? | throwError "missing application body"
     let next := (``MBody.bind, 0)
     let first := (``MBody.bind, 1)
     let route := [(``dite, 1), next, next, first]
     let neutral := route ++ [(``nbe.Val.casesOn, 7)]
-    if phase.getId == `appRoute then return ← select e route
-    if phase.getId == `appNeutral then return ← select e neutral
-    if phase.getId == `appLambda then return ← select e (route ++ [(``nbe.Val.casesOn, 6)])
-    return ← select e (neutral ++ [first, (``dite, 1), first, (``nbe.Head.casesOn, 0), first, (``nbe.Class.casesOn, 2)])
+    if phase.getId == `appRoute then return ← workerSelect e route
+    if phase.getId == `appNeutral then return ← workerSelect e neutral
+    if phase.getId == `appLambda then return ← workerSelect e (route ++ [(``nbe.Val.casesOn, 6)])
+    return ← workerSelect e (neutral ++ [first, (``dite, 1), first, (``nbe.Head.casesOn, 0), first, (``nbe.Class.casesOn, 2)])
+  if [`unaryApp, `spineApp, `constantSpine].contains phase.getId then
+    let some e := (← getConstInfo ``Engine.eval_app.member).value? | throwError "missing eval_app body"
+    let front := List.replicate 4 step
+    if phase.getId == `unaryApp then return ← workerSelect e (front ++ [yes])
+    let spine := front ++ [(``dite, 0)]
+    if phase.getId == `spineApp then return ← workerSelect e spine
+    return ← workerSelect e (spine ++ List.replicate 7 step ++ [yes, step])
   if [`convHead, `convPi, `convNeutral, `convProj, `convFinish].contains phase.getId then
     let some e := (← getConstInfo ``Engine.conv_step.member).value? | throwError "missing conversion step"
     let start := (``MBody.bind, 1)
@@ -1752,50 +1806,12 @@ local elab "worker_branch_body " phase:ident : term => do
     let pi := front ++ [step, left]
     let neutral := pi ++ List.flatten (List.replicate 3 ([step, step, step, left])) ++ List.replicate 4 step
     let proj := neutral ++ [start, (``dite, 1), step, step, (``dite, 0), step, step]
-    if phase.getId == `convHead then return ← select e (front ++ [start])
-    if phase.getId == `convPi then return ← select e pi
-    if phase.getId == `convNeutral then return ← select e (neutral ++ [start])
-    if phase.getId == `convProj then return ← select e proj
-    return ← select e (neutral ++ [step])
-  if phase.getId == `quotTest || phase.getId == `quotResume || phase.getId == `quotFinish then
-    let some e := (← getConstInfo ``Engine.quot.member).value? | throwError "missing quotient body"
-    let start := (``MBody.bind, 1)
-    let major := List.replicate 6 step ++ [(``dite, 0)] ++ List.replicate 4 step ++
-      [(``core.result.Result.casesOn, 1), step, step, (``nbe.Val.casesOn, 7), (``nbe.Head.casesOn, 0),
-        (``nbe.Class.casesOn, 3), step, step, (``dite, 0)] ++ List.replicate 4 step
-    if phase.getId == `quotTest then return ← select e (major ++ [start])
-    if phase.getId == `quotResume then return ← select e (major ++ [step])
-    return ← select e (major ++ [step, step])
-  if phase.getId == `arithArgs || phase.getId == `arithResume || phase.getId == `arithCompute then
-    let some e := (← getConstInfo ``Engine.native_arithmetic.member).value? | throwError "missing arithmetic body"
-    let no := (``dite, 0)
-    let someVal := (``Option.casesOn, 0)
-    let args := [step, no, step, step, no, step, step, step, someVal, step, someVal, yes]
-    if phase.getId == `arithArgs then return ← select e args
-    let resume := args ++ List.replicate 8 step
-    if phase.getId == `arithResume then return ← select e resume
-    return ← select e (resume ++ [step, (``Sum.casesOn, 1), success, someVal])
-  if phase.getId == `checkedNode then
-    let some e := (← getConstInfo ``Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.member).value?
-      | throwError "missing checked type closure"
-    return ← select e ([step, step])
-  if phase.getId == `typeBinder then
-    let some e := (← getConstInfo ``Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member).value? | throwError "missing type level body"
-    let arm ← select e ([step, success, step, step, (``nbe.Val.casesOn, 5)])
-    return ← lambdaTelescope arm fun xs body => mkLambdaFVars (xs.filter fun x => body.containsFVar x.fvarId!) body
-  if phase.getId == `cold then
-    let some e := (← getConstInfo ``Engine.conv_cold.member).value? | throwError "missing cold conversion body"
-    return ← select e ([step, success, (``Option.casesOn, 1), step, step, step, step, (``MBody.bind, 1)])
-  let some e := (← getConstInfo ``Engine.infer_compound.member).value? | throwError "missing infer_compound body"
-  let shared := [step, (``scope_backend.PackedKind.casesOn, 6), step, step, step, step, step, step, step,
-    (``dite, 0), (``MBody.bind, 1), yes, yes, step, step, yes, step]
-  match phase.getId with
-  | `domain => select e shared
-  | `argument => select e (shared ++ [step, success, step, success, step, success, step, success])
-  | `letTail => select e ([step, (``scope_backend.PackedKind.casesOn, 3), step, step, step, step,
-      step, step, step, (``Sum.casesOn, 1)])
-  | `spine => select e (shared.take 10 ++ [step, (``Sum.casesOn, 1)])
-  | _ => throwError "unknown compound branch"
+    if phase.getId == `convHead then return ← workerSelect e (front ++ [start])
+    if phase.getId == `convPi then return ← workerSelect e pi
+    if phase.getId == `convNeutral then return ← workerSelect e (neutral ++ [start])
+    if phase.getId == `convProj then return ← workerSelect e proj
+    return ← workerSelect e (neutral ++ [step])
+  throwError "unknown evaluator branch"
 
 private noncomputable def workerBeta := worker_branch_body argument
 private noncomputable def workerBetaDomain := worker_branch_body domain
@@ -9027,11 +9043,11 @@ private theorem Worker.Engine.quot (own : Option InputId) (t : term.Terms) (ev :
     | _ => worker_project_return
   | _ => worker_project_return
 
-private noncomputable def workerEtaFinish := worker_branch_body etaFinish
-private noncomputable def workerEtaTest := worker_branch_body etaTest
-private noncomputable def workerEtaCtor := worker_branch_body etaCtor
-private noncomputable def workerEtaInduct := worker_branch_body etaInduct
-private noncomputable def workerEtaTyped := worker_branch_body etaTyped
+private noncomputable def workerEtaFinish := worker_eval_body etaFinish
+private noncomputable def workerEtaTest := worker_eval_body etaTest
+private noncomputable def workerEtaCtor := worker_eval_body etaCtor
+private noncomputable def workerEtaInduct := worker_eval_body etaInduct
+private noncomputable def workerEtaTyped := worker_eval_body etaTyped
 private abbrev EtaInput := In Engine.structure_eta.index
 private def workerEtaPost (x : EtaInput) (ctor : U32) (en : nbe.Engine) (out : Out Engine.structure_eta.index) : Prop :=
   (∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t out.2) ∧
@@ -9311,11 +9327,11 @@ private theorem Worker.Engine.structure_eta (own : Option InputId) (t : term.Ter
       (allReplies_suffix (cut ▸ legal)) post.2)
   all_goals worker_project_return
 
-private noncomputable def workerConvHead := worker_branch_body convHead
-private noncomputable def workerConvPi := worker_branch_body convPi
-private noncomputable def workerConvNeutral := worker_branch_body convNeutral
-private noncomputable def workerConvProj := worker_branch_body convProj
-private noncomputable def workerConvFinish := worker_branch_body convFinish
+private noncomputable def workerConvHead := worker_eval_body convHead
+private noncomputable def workerConvPi := worker_eval_body convPi
+private noncomputable def workerConvNeutral := worker_eval_body convNeutral
+private noncomputable def workerConvProj := worker_eval_body convProj
+private noncomputable def workerConvFinish := worker_eval_body convFinish
 private abbrev ConvStepInput := In Engine.conv_step.index
 private abbrev ConvStepAnswer := Out Engine.conv_step.index
 private abbrev ConvContext := env.Environment × synthetic.Context
@@ -9605,10 +9621,10 @@ private theorem Worker.Engine.conv_step (own : Option InputId) (t : term.Terms) 
   obtain ⟨_, cut⟩ := member_prefix (fun j y a w b call => (ih j y a w b call).1) _ _ test
   exact worker_conv_pi own t ev c hst x calls ih _ _ _ finish (allReplies_suffix (cut ▸ legal)) ready.1
 
-private noncomputable def workerCgHead := worker_branch_body cgHead
-private noncomputable def workerCgProject := worker_branch_body cgProject
-private noncomputable def workerCgSpines := worker_branch_body cgSpines
-private noncomputable def workerCgBinder := worker_branch_body cgBinder
+private noncomputable def workerCgHead := worker_eval_body cgHead
+private noncomputable def workerCgProject := worker_eval_body cgProject
+private noncomputable def workerCgSpines := worker_eval_body cgSpines
+private noncomputable def workerCgBinder := worker_eval_body cgBinder
 private abbrev CongruentInput := In Engine.congruent_step.index
 private abbrev CongruentAnswer := Out Engine.congruent_step.index
 private abbrev CongruentChoice := Unit ⊕ CongruentAnswer ⊕ (nbe.Engine × U32)
@@ -9804,13 +9820,13 @@ private theorem Worker.Engine.congruent_step (own : Option InputId) (t : term.Te
   obtain ⟨_, cut⟩ := member_prefix (fun j y a w b call => (ih j y a w b call).1) _ _ test
   exact worker_cg_binder own t ev c x u calls ih _ _ _ finish (allReplies_suffix (cut ▸ legal)) ready.1
 
-private noncomputable def workerDeltaProbe := worker_branch_body deltaProbe
-private noncomputable def workerDeltaElim := worker_branch_body deltaElim
-private noncomputable def workerDeltaDefs := worker_branch_body deltaDefs
-private noncomputable def workerDeltaRank := worker_branch_body deltaRank
-private noncomputable def workerDeltaPair := worker_branch_body deltaPair
-private noncomputable def workerDeltaFinish := worker_branch_body deltaFinish
-private noncomputable def workerDeltaProj := worker_branch_body deltaProj
+private noncomputable def workerDeltaProbe := worker_eval_body deltaProbe
+private noncomputable def workerDeltaElim := worker_eval_body deltaElim
+private noncomputable def workerDeltaDefs := worker_eval_body deltaDefs
+private noncomputable def workerDeltaRank := worker_eval_body deltaRank
+private noncomputable def workerDeltaPair := worker_eval_body deltaPair
+private noncomputable def workerDeltaFinish := worker_eval_body deltaFinish
+private noncomputable def workerDeltaProj := worker_eval_body deltaProj
 
 set_option hygiene false in
 local macro "worker_delta_require " test:term : tactic => `(tactic| (
@@ -10106,10 +10122,10 @@ private theorem Worker.Engine.conv_delta (own : Option InputId) (t : term.Terms)
   iterate 2 worker_delta_side
   exact kept.trans (worker_delta_probe own t ev c hst x _ calls ih _ _ _ run legal fixed)
 
-private noncomputable def workerAppCtor := worker_branch_body appCtor
-private noncomputable def workerAppNeutral := worker_branch_body appNeutral
-private noncomputable def workerAppLambda := worker_branch_body appLambda
-private noncomputable def workerAppRoute := worker_branch_body appRoute
+private noncomputable def workerAppCtor := worker_eval_body appCtor
+private noncomputable def workerAppNeutral := worker_eval_body appNeutral
+private noncomputable def workerAppLambda := worker_eval_body appLambda
+private noncomputable def workerAppRoute := worker_eval_body appRoute
 private abbrev AppInput := In Engine.eval_app_loop5.index
 private abbrev AppDone := core.result.Result nbe.V nbe.Fail × nbe.Engine
 private abbrev AppTail := AppInput ⊕ AppDone
@@ -10422,6 +10438,265 @@ private theorem Worker.Engine.eval_app_loop5 (own : Option InputId) (t : term.Te
   · cases Result.ok_injective (MBody.evalWith_lift_ok finish).1
     exact post
 
+private noncomputable def workerUnaryApp := worker_eval_body unaryApp
+private noncomputable def workerSpineApp := worker_eval_body spineApp
+private noncomputable def workerConstantSpine := worker_eval_body constantSpine
+private abbrev EvalAppInput := In Engine.eval_app.index
+
+private def workerNode (en : nbe.Engine) (node : scope_backend.PackedNode) :=
+  (∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t node) ∧
+  (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
+    KeepsNames.keeps ctx en → KeepsNames.keeps ctx node)
+
+private theorem worker_const_kind {k : scope_backend.PackedKind}
+    (test : scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq k .Const = .ok true) :
+    k = .Const := by
+  cases k <;> first | rfl | cases Result.ok_injective test
+
+set_option hygiene false in
+local macro "worker_const_head " facts:ident : tactic => `(tactic| (
+  have kind := (packed_kind_fact t getKind).trans (worker_const_kind (check.trans (congrArg Result.ok yes)))
+  obtain ⟨⟨head, self⟩, _, hd, run⟩ := bind_body_ok run
+  have src := Ext.eval_const_head_src (evalTransferWF_of_teuc hst fixed) legal hd
+  have kept : WorkerKept en self :=
+    ⟨fun t ht h => (nbe.Engine.eval_const_head.phys_kept t _ _ _ _ _ src ht h ($facts.1 t ht h)).2,
+      fun ctx ht hk h => (nbe.Engine.eval_const_head.names_kept ctx _ _ _ _ _ src ht hk h ($facts.2 ctx ht hk h) kind).2,
+      (nbe.Engine.eval_const_head.key_kept _ _ _ _ _ _ src rfl).2⟩
+  have names : appHeadNames en head := fun ctx ht hk h =>
+    (nbe.Engine.eval_const_head.names_kept ctx _ _ _ _ _ src ht hk h ($facts.2 ctx ht hk h) kind).1
+  obtain ⟨_, cut⟩ := body_prefix _ _ hd
+  have legal := allReplies_suffix (cut ▸ legal)
+  have fixed := (WF.nbe.Engine.eval_const_head.teuc_wf t ev c _ _ _ _ _ fixed src).2))
+
+set_option hygiene false in
+local macro "worker_unary_neutral" : tactic => `(tactic| (
+  obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+  obtain ⟨⟨_, _⟩, mk, ret⟩ := bind_eq_ok ret
+  cases Result.ok_injective ret
+  exact ⟨fun t ht h => (nbe.Engine.neutral_apply_head.phys_kept t _ _ _ _ mk ht (kept.1 t ht h)).2,
+    fun ctx ht hk h => (nbe.Engine.neutral_apply_head.names_kept ctx _ _ _ _ mk ht hk
+      (kept.2.1 ctx ht hk h) (names ctx ht hk h)).2,
+    (nbe.Engine.neutral_apply_head.key_kept _ _ _ _ _ mk kept.2.2).2⟩))
+
+private theorem worker_unary_app (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : EvalAppInput) (fp : scope_backend.PackedNode) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c x.1 →
+        workerNode x.1 fp → WorkerKept x.1 out.2) (workerUnaryApp x fp true rfl) := by
+  intro calls ih q out rest run legal fixed facts
+  let en := x.1
+  unfold workerUnaryApp at run
+  obtain ⟨_, getKind, run⟩ := bind_lift_ok run
+  obtain ⟨constant, check, run⟩ := bind_lift_ok run
+  by_cases yes : constant = true
+  · replace run := (evalWith_dite_pos yes).symm.trans run
+    worker_const_head facts
+    worker_frame_child (exact kept)
+    have ret := (MBody.evalWith_lift_ok run).1
+    cases head with
+    | Const n ls cls =>
+      cases cls
+      case Constructor =>
+        obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+        split at ret
+        · iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+          split at ret
+          · worker_unary_neutral
+          worker_arith_nat 2
+        worker_unary_neutral
+      all_goals worker_unary_neutral
+    | _ => worker_unary_neutral
+  replace run := (evalWith_dite_neg yes).symm.trans run
+  have kept := WorkerKept.refl en
+  iterate 2 worker_frame_child (exact kept)
+  refine kept.trans ?_
+  worker_step_tail
+
+set_option hygiene false in
+local macro "worker_const_loop" : tactic => `(tactic| (
+  obtain ⟨⟨_, _⟩, _, loop, test⟩ := bind_call_ok test
+  have tail := (ih _ _ _ _ _ loop).2 valid
+    ⟨live, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial,
+      fixed.2.1, fixed.2.2.1, trivial, trivial, trivial, current.2.1, current.2.2.1,
+      trivial, trivial, trivial, ready.2.1, ready.2.2.1⟩
+  cases Result.ok_injective (MBody.evalWith_lift_ok test).1
+  cases Result.ok_injective ret
+  refine ⟨fun t ht h =>
+    let k := kept.1 t ht h
+    let d := after.1 t ht h
+    (tail.2.1 t ht (last.1 t ht h) (firstNode.1 t ht h) (headNode.1 t ht h)
+      k.2.2.2.1 k.2.2.2.2.1 d.2.2.2.1 d.2.2.2.2.1).2, ?_,
+    (tail.2.2.2 _ last.2.2 rfl rfl (congrArg Prod.fst kept.2.2) (congrArg (fun p => p.2.2.1) kept.2.2)
+      (congrArg Prod.fst after.2.2) (congrArg (fun p => p.2.2.1) after.2.2)).2⟩
+  intro ctx ht hk h
+  have k := kept.2.1 ctx ht hk h
+  have d := after.2.1 ctx ht hk h
+  have key := tail.2.2.1 ctx ht hk (last.2.1 ctx ht hk h) (firstNode.2 ctx ht hk h)
+    (headNode.2 ctx ht hk h) h.2.1 k.2.2.1 k.2.2.2.1 k.2.1 d.2.2.1 d.2.2.2.1 d.2.1
+  first | exact key.2 | exact (key (names ctx ht hk h)).2))
+
+set_option hygiene false in
+local macro "worker_const_resume" : tactic => `(tactic| (
+  have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok resume)).2 legal
+    (by repeat' first | exact current | exact trivial | constructor)
+  exact ⟨fun t ht h => (tail.2.1 t ht (kept.1 t ht h)).2,
+    fun ctx ht hk h => (tail.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h) (names ctx ht hk h)).2,
+    (tail.2.2.2 _ kept.2.2).2⟩))
+
+private theorem worker_constant_spine (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : EvalAppInput) (fp : scope_backend.PackedNode) (pair : U32 × U32)
+    (head : U32) (hp : scope_backend.PackedNode) (args : Slice U32)
+    (back : Std.Array U32 16#usize × alloc.vec.Vec U32) (h : nbe.Head) (self : nbe.Engine) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c x.1 →
+        TEUCFrame.holds t ev c self → WorkerKept x.1 self → appHeadNames x.1 h →
+        workerNode x.1 fp → workerNode x.1 hp → WorkerKept x.1 out.2)
+      (workerConstantSpine x fp pair ((head, hp, args), back) (h, self)) := by
+  intro calls ih start out rest run legal fixed current kept names firstNode headNode
+  unfold workerConstantSpine at run
+  cases h
+  case Const n l cls =>
+    obtain ⟨ctor, _, run⟩ := bind_lift_ok run
+    obtain ⟨s, mid, step, resume⟩ := MBody.evalWith_bind_ok run
+    have routed : s.elim (fun p => p = self) (fun p => WorkerKept x.1 p.2) := by
+      by_cases con : ctor = true
+      case neg =>
+        cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg con).symm.trans step)).1
+        rfl
+      replace step := (evalWith_dite_pos con).symm.trans step
+      obtain ⟨succ, _, step⟩ := bind_lift_ok step
+      obtain ⟨route, _, test, finish⟩ := MBody.evalWith_bind_ok step
+      have ret := (MBody.evalWith_lift_ok finish).1
+      by_cases isSucc : succ = true
+      case neg =>
+        cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg isSucc).symm.trans test)).1
+        cases Result.ok_injective ret
+        rfl
+      replace test := (evalWith_dite_pos isSucc).symm.trans test
+      by_cases nonempty : args.len > 0#usize
+      case neg =>
+        cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg nonempty).symm.trans test)).1
+        cases Result.ok_injective ret
+        rfl
+      replace test := (evalWith_dite_pos nonempty).symm.trans test
+      iterate 2 obtain ⟨_, _, test⟩ := bind_lift_ok test
+      obtain ⟨⟨r, next⟩, _, arg, test⟩ := bind_call_ok test
+      have child := ih _ _ _ _ _ arg
+      have post := child.2 legal ⟨current, trivial, trivial⟩
+      have after : WorkerKept x.1 next := kept.trans
+        ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2, (post.2.2.2 _ rfl).2⟩
+      cases r
+      case Err =>
+        cases Result.ok_injective (MBody.evalWith_lift_ok test).1
+        cases Result.ok_injective ret
+        exact after
+      obtain ⟨_, cut⟩ := child.1
+      have valid := allReplies_suffix (cut ▸ legal)
+      have ready := post.1.2
+      iterate 2 obtain ⟨_, _, test⟩ := bind_lift_ok test
+      obtain ⟨num, _, test⟩ := bind_lift_ok test
+      cases num
+      case none =>
+        iterate 3 obtain ⟨_, _, test⟩ := bind_lift_ok test
+        have last := after
+        have live := ready
+        worker_const_loop
+      obtain ⟨⟨_, fresh⟩, mk, test⟩ := bind_lift_ok test
+      have last : WorkerKept x.1 fresh := after.trans
+        ⟨fun t ht h => (nbe.Engine.nat.phys_kept t _ _ _ mk ht h).2,
+          fun ctx ht hk h => (nbe.Engine.nat.names_kept ctx _ _ _ mk ht hk h).2,
+          (nbe.Engine.nat.key_kept _ _ _ _ mk rfl).2⟩
+      have live := (WF.nbe.Engine.nat.teuc_wf t ev c _ _ _ ready mk).2
+      worker_const_loop
+    rcases s with first | _
+    case inr =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok resume).1
+      exact routed
+    change first = self at routed
+    subst first
+    obtain ⟨_, cut⟩ := member_prefix (fun j y a w b call => (ih j y a w b call).1) _ _ step
+    have legal := allReplies_suffix (cut ▸ legal)
+    by_cases small : args.len ≤ 4#usize
+    · replace resume := (evalWith_dite_pos small).symm.trans resume
+      worker_const_resume
+    replace resume := (evalWith_dite_neg small).symm.trans resume
+    by_cases fits : args.len ≤ nbe.SPINE
+    · replace resume := (evalWith_dite_pos fits).symm.trans resume
+      worker_const_resume
+    replace resume := (evalWith_dite_neg fits).symm.trans resume
+    worker_const_resume
+  all_goals
+    have impossible := (MBody.evalWith_lift_ok (v := Result.fail .panic) run).1
+    exact (fail_not_ok impossible).elim
+
+private theorem worker_spine_app (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : EvalAppInput) (fp : scope_backend.PackedNode) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c x.1 →
+        workerNode x.1 fp → WorkerKept x.1 out.2) (workerSpineApp x fp false (by decide)) := by
+  intro calls ih q out rest run legal fixed facts
+  let en := x.1
+  have ready := fixed
+  unfold workerSpineApp at run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨pair, _, run⟩ := bind_lift_ok run
+  obtain ⟨buf, _, run⟩ := bind_lift_ok run
+  obtain ⟨view, observe, run⟩ := bind_lift_ok run
+  obtain ⟨⟨⟨idx, hp, args⟩, back⟩, _, peel, run⟩ := bind_body_ok run
+  have src := Ext.view_peel_apps_from_src (evalTransferWF_of_teuc hst fixed) observe legal peel
+  have packed : workerNode en hp :=
+    ⟨fun t ht h => (nbe.View.peel_apps_from.phys_kept t _ _ _ _ _ _ src ht
+      (nbe.Engine.view.phys_kept t en view observe ht h)).1.2.1,
+      fun ctx ht hk h => (nbe.View.peel_apps_from.names_kept ctx _ _ _ _ _ _ src ht hk
+        (nbe.Engine.view.names_kept ctx en view observe ht hk h)).1.2.1⟩
+  obtain ⟨_, cut⟩ := body_prefix _ _ peel
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨_, getKind, run⟩ := bind_lift_ok run
+  obtain ⟨constant, check, run⟩ := bind_lift_ok run
+  by_cases yes : constant = true
+  case neg =>
+    replace run := (evalWith_dite_neg yes).symm.trans run
+    have kept := WorkerKept.refl en
+    worker_frame_child (exact kept)
+    obtain ⟨s, _, loop, run⟩ := bind_call_ok run
+    have post := (ih _ _ _ _ _ loop).2 legal
+      ⟨fixed, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, ready.2.1, ready.2.2.1⟩
+    have phys := fun t ht h => post.2.1 t ht (kept.1 t ht h) (facts.1 t ht h) (packed.1 t ht h)
+    have names := fun ctx ht hk h =>
+      post.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h) (facts.2 ctx ht hk h) (packed.2 ctx ht hk h) h.2.1
+    have key := post.2.2.2 _ kept.2.2 rfl rfl
+    cases s <;> cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    all_goals exact ⟨fun t ht h => (phys t ht h).2, fun ctx ht hk h => (names ctx ht hk h).2, key.2⟩
+  replace run := (evalWith_dite_pos yes).symm.trans run
+  worker_const_head packed
+  exact worker_constant_spine own t ev c x fp pair idx hp args back head self calls ih _ _ _ run
+    legal ready fixed kept names facts packed
+
+private theorem Worker.Engine.eval_app (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : EvalAppInput) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.eval_app.index x)
+      (members Engine.eval_app.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.eval_app own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  let en := x.1
+  let firstF := x.2.2.1
+  worker_result_frame en out
+  rw [show members Engine.eval_app.index = Engine.eval_app.member from member_eq% Engine.eval_app.index] at run
+  unfold Engine.eval_app.member at run
+  obtain ⟨view, observe, run⟩ := bind_lift_ok run
+  obtain ⟨packed, _, read, run⟩ := bind_body_ok run
+  worker_packed_facts firstF
+  have node : workerNode en packed := ⟨fun t ht h => (facts.1 t ht h).2, facts.2⟩
+  obtain ⟨_, cut⟩ := body_prefix _ _ read
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨b, _, run⟩ := bind_lift_ok run
+  cases b
+  · exact worker_spine_app own t ev c hst x packed calls ih _ _ _ ((evalWith_dite_neg (by decide : false ≠ true)).symm.trans run)
+      legal ready.1 node
+  exact worker_unary_app own t ev c hst x packed calls ih _ _ _ ((evalWith_dite_pos (rfl : true = true)).symm.trans run)
+    legal ready.1 node
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -10611,6 +10886,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index
   · subst i
     exact Worker.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once own t e c hst x
+  by_cases member : i = Engine.eval_app.index
+  · subst i
+    exact Worker.Engine.eval_app own t e c hst x
   by_cases member : i = Engine.eval_app_loop5.index
   · subst i
     exact Worker.Engine.eval_app_loop5 own t e c hst x
