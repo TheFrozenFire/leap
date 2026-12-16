@@ -771,6 +771,25 @@ const MAX_CONCURRENT_BUILDS: usize = 16;
 /// How often a build re-probes sibling build locks in [`MachineLanePool`].
 const POOL_BUILD_POLL: Duration = Duration::from_millis(500);
 
+/// Owned `flock`-backed machine source-lane slot. Dropping in the parent unlocks immediately (so brief helper forks
+/// holding an inherited fd never stall peers); forked children must call [`Self::disarm`] before dropping so they
+/// only close their duplicate fd without releasing the parent's lock.
+struct PoolSlot(Option<fs::File>);
+
+impl PoolSlot {
+    fn disarm(&mut self) {
+        drop(self.0.take());
+    }
+}
+
+impl Drop for PoolSlot {
+    fn drop(&mut self) {
+        if let Some(file) = self.0.take() {
+            let _ = file.unlock();
+        }
+    }
+}
+
 /// Cross-process `flock`-backed machine source-lane pool shared under `cache_dir()/lane-slots`: keeps concurrent
 /// `leap build` invocations (e.g. two worktrees on one 32 GiB VM) within the machine's memory budget while leaving
 /// a solo build completely unthrottled. All locks are held by OS open file descriptions and auto-released on exit
@@ -783,6 +802,14 @@ struct MachineLanePool {
     build_lock: Option<fs::File>,
     cached_builds: Option<(std::time::Instant, usize)>,
     next_slot: usize,
+}
+
+impl Drop for MachineLanePool {
+    fn drop(&mut self) {
+        if let Some(file) = self.build_lock.take() {
+            let _ = file.unlock();
+        }
+    }
 }
 
 impl MachineLanePool {
@@ -861,8 +888,13 @@ impl MachineLanePool {
         }
     }
 
+    /// Close the registration fd in a forked child without unlocking the parent's `flock`.
+    fn disarm_after_fork(mut self) {
+        drop(self.build_lock.take());
+    }
+
     /// Try to acquire one non-blocking machine-wide source-lane slot within `0..limit`.
-    fn try_acquire_slot(&mut self, limit: usize) -> Option<fs::File> {
+    fn try_acquire_slot(&mut self, limit: usize) -> Option<PoolSlot> {
         let limit = limit.clamp(1, self.capacity);
         let start = self.next_slot % limit;
         for offset in 0..limit {
@@ -873,7 +905,7 @@ impl MachineLanePool {
             };
             if file.try_lock().is_ok() {
                 self.next_slot = (idx + 1) % limit;
-                return Some(file);
+                return Some(PoolSlot(Some(file)));
             }
         }
         None
@@ -889,7 +921,7 @@ struct LaneProcess {
     olean_bytes: u64,
     pidfd: std::os::fd::OwnedFd,
     done: Option<std::io::PipeReader>,
-    slot: Option<fs::File>,
+    slot: Option<PoolSlot>,
     forked_at: std::time::Instant,
     was_concurrent: bool,
     solo: bool,
@@ -948,7 +980,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
     let mut lane_had_skips = vec![false; lanes.count];
     let mut lane_externs_len = vec![usize::MAX; lanes.count];
     // In the lane: its index; in the parent: none, with the lane running.
-    let fork = |i: usize, modules: Vec<usize>, is_olean: bool, olean_bytes: u64, kernel: Option<(String, crate::kernel::worker::EndpointId)>, slot: Option<fs::File>, failures: &Failures,
+    let fork = |i: usize, modules: Vec<usize>, is_olean: bool, olean_bytes: u64, kernel: Option<(String, crate::kernel::worker::EndpointId)>, mut slot: Option<PoolSlot>, failures: &Failures,
                 dirty: &mut bool, had_skips: &mut bool, externs_stale: bool, solo: bool,
                 oom_tracker: &mut OomTracker,
                 running: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>, watch: &mut Watch| -> Option<usize> {
@@ -984,6 +1016,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                     crate::elab::lean_meta::mark_externs_stale();
                 }
                 drop(done_read);
+                if let Some(s) = slot.as_mut() { s.disarm(); }
                 drop(slot);
                 *LANE_DONE.lock().unwrap_or_else(|e| e.into_inner()) = Some(done_write);
                 yield_to_zygote();
@@ -1124,9 +1157,12 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 let solo_is_olean = zygote.has_olean(k);
                 let solo_slot = if solo_is_olean { None } else { lane_pool.try_acquire_slot(lane_pool.capacity) };
                 if let Some(i) = fork(i, vec![k], solo_is_olean, zygote.olean_size(k), kernel, solo_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, true, &mut oom_tracker, &mut running, &mut watch[i]) {
+                    for p in running.values_mut().chain(leaving.values_mut()) {
+                        if let Some(s) = p.slot.as_mut() { s.disarm(); }
+                    }
                     running.clear();
                     leaving.clear();
-                    drop(lane_pool);
+                    lane_pool.disarm_after_fork();
                     return Fork::Lane(i);
                 }
                 zygote.clear_kernel_lane_extra();
@@ -1180,7 +1216,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 let heavy_full = running.len() >= 2 && inflight_bytes >= MAX_INFLIGHT_OLEAN_BYTES;
                 let running_source = running.values().filter(|p| !p.is_olean).count()
                     + leaving.values().filter(|p| !p.is_olean).count();
-                let mut acquired_slot: Option<fs::File> = None;
+                let mut acquired_slot: Option<PoolSlot> = None;
                 let source_slot_blocked = if running_source >= fair_source_cap || heavy_full {
                     running_source >= fair_source_cap && active_builds > 1
                 } else if running_source == 0 {
@@ -1252,9 +1288,12 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 let externs_stale = lane_externs_len[i] != cur_len;
                 lane_externs_len[i] = cur_len;
                 if let Some(i) = fork(i, batch_modules, is_olean, batch_bytes, kernel, acquired_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, false, &mut oom_tracker, &mut running, &mut watch[i]) {
+                    for p in running.values_mut().chain(leaving.values_mut()) {
+                        if let Some(s) = p.slot.as_mut() { s.disarm(); }
+                    }
                     running.clear();
                     leaving.clear();
-                    drop(lane_pool);
+                    lane_pool.disarm_after_fork();
                     return Fork::Lane(i);
                 }
                 zygote.clear_kernel_lane_extra();
@@ -1469,9 +1508,12 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                     };
                     let replay_slot = if is_olean { None } else { process.slot };
                     if let Some(i) = fork(i, vec![k], is_olean, zygote.olean_size(k), kernel, replay_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, process.solo, &mut oom_tracker, &mut running, &mut watch[i]) {
+                        for p in running.values_mut().chain(leaving.values_mut()) {
+                            if let Some(s) = p.slot.as_mut() { s.disarm(); }
+                        }
                         running.clear();
                         leaving.clear();
-                        drop(lane_pool);
+                        lane_pool.disarm_after_fork();
                         return Fork::Lane(i);
                     }
                     zygote.clear_kernel_lane_extra();
@@ -2372,8 +2414,8 @@ mod tests {
         assert_eq!(MachineLanePool::admission_margin(total, 2), (total * 45) / 100);
 
         // Two builds take 3 slots each; a 7th acquisition fails until one is dropped.
-        let mut s1: Vec<fs::File> = (0..3).map(|_| p1.try_acquire_slot(eff).expect("p1 slot")).collect();
-        let s2: Vec<fs::File> = (0..3).map(|_| p2.try_acquire_slot(eff).expect("p2 slot")).collect();
+        let mut s1: Vec<PoolSlot> = (0..3).map(|_| p1.try_acquire_slot(eff).expect("p1 slot")).collect();
+        let s2: Vec<PoolSlot> = (0..3).map(|_| p2.try_acquire_slot(eff).expect("p2 slot")).collect();
         assert!(p1.try_acquire_slot(eff).is_none());
         assert!(p2.try_acquire_slot(eff).is_none());
         drop(s1.pop());
@@ -2396,7 +2438,7 @@ mod tests {
         drop(p3);
         let t3 = t2 + POOL_BUILD_POLL;
         assert_eq!(p1.active_builds(t3), 1);
-        let all8: Vec<fs::File> = (0..8).map(|_| p1.try_acquire_slot(8).expect("solo slot")).collect();
+        let all8: Vec<PoolSlot> = (0..8).map(|_| p1.try_acquire_slot(8).expect("solo slot")).collect();
         assert_eq!(all8.len(), 8);
         assert!(p1.try_acquire_slot(8).is_none());
         drop(all8);
