@@ -18345,6 +18345,630 @@ theorem BlockStageCore.reserved_recursor_names {s₀ s s' : parse.Input} {g : Re
     (by simpa only [sliceRest, List.drop_zero] using hnames)
     (by simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new])
 
+private theorem BlockStageCore.at_entry {s₁ s : parse.Input} {k : Model.K} {g : RepGhost}
+    {rows : List Model.Row} {splitRows : U32 → Option env.Decl} {checks : nbe.Store}
+    (hin : BlockInputNeutral s₁ k g rows) (hsplit : PackageStoreSplit g rows splitRows s₁ s checks) :
+    BlockStageCore s₁ g rows List.nil s checks := by
+  exact { BlockStageCore.of_split hin hsplit with
+    arenas := hsplit.core.grow
+    packed := hsplit.packed
+    frame := hsplit.core.frame
+    kept := hsplit.core.kept }
+
+private theorem front_fresh_model {s₁ cur : parse.Input} {k : Model.K} {g : RepGhost}
+    {rows : List Model.Row} {checks : nbe.Store}
+    (hin : BlockInputNeutral s₁ k g rows) (hinv : Model.Inv k)
+    (stage : BlockStageCore s₁ g rows List.nil cur checks)
+    {n : U32} (absent : g.rows n = none) {nm : Model.Name}
+    (den : DenotesName cur n nm) (nonanon : nm ≠ .anonymous) : FreshName k.entries nm := by
+  have missing : nm ∉ (allRows k.entries).map (·.name) := by
+    intro mem
+    obtain ⟨row, member, rfl⟩ := List.mem_map.mp ((hin.rowNames nm).mpr mem)
+    obtain ⟨key, raw, present, read⟩ := stage.forward row member
+    have named : DenotesName cur key row.name := stage.store.envRows.names key raw present ▸ read.name
+    have same := DenotesName.inj stage.store.keys den named
+    change g.rows key = some raw at present
+    rw [← same, absent] at present
+    cases present
+  refine ⟨nonanon, missing, ?_⟩
+  rintro ⟨former, member, np, ni, ctor, rec, refl, nst, all, res, idx, kind, generated⟩
+  obtain ⟨e, inEntries, row⟩ := List.mem_flatMap.mp member
+  obtain ⟨i, index⟩ := List.mem_iff_getElem?.mp inEntries
+  obtain ⟨recRow, recMem, recName⟩ := Model.rowsOf_former_recRows (hinv.rows i e index) row kind generated
+  exact missing (List.mem_map.mpr ⟨recRow, List.mem_flatMap.mpr ⟨e, inEntries, recMem⟩, recName⟩)
+
+private theorem front_reserve {s₁ input1 cur : parse.Input} {g : RepGhost}
+    {rows : List Model.Row} {checks : nbe.Store} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {recs : Slice inductive.Rec} {names : Slice U32}
+    {recnames : alloc.vec.Vec U32} {used : NameSet}
+    (entry : BlockStageCore s₁ g rows List.nil input1 checks)
+    (stage : BlockStageCore s₁ g rows List.nil cur checks)
+    (empty : recs.val = List.nil) (order : names.val = inds.val.map (·.d.name))
+    (reserved : inductive.reserve_names input1 inds ctors recs = .ok (.Ok used))
+    (intern : inductive.reserved_recursor_names input1 names = .ok (recnames, cur))
+    (checked : inductive.check_recursor_names cur recnames.deref names ctors = .ok (.Ok ())) :
+    BlockStageFresh g inds ctors recnames.val ∧
+      ∀ n, used.Mem n ↔ n ∈ inds.val.map (·.d.name) ++ ctors.val.map (·.d.name) := by
+  obtain ⟨distinct, untaken, usedEq⟩ := reserve_names_sound reserved
+  simp only [blockNames, empty, List.map_nil, List.append_nil] at distinct untaken usedEq
+  have check := check_recursor_names_sound checked
+  rw [vec_deref_val] at check
+  have nd : names.val.Nodup := by rw [order]; exact (List.nodup_append.mp distinct).1
+  have rn := reserved_recursor_names_nodup entry.store.keys.tables entry.store.compactNone nd intern
+  refine ⟨⟨List.nodup_append.mpr ⟨distinct, rn, ?_⟩, ?_⟩, ?_⟩
+  · intro n hn r hr eq
+    subst n
+    obtain ⟨-, disjoint, other⟩ := check r hr
+    rcases List.mem_append.mp hn with former | ctor
+    · exact disjoint (order.symm ▸ former)
+    · obtain ⟨c, hc, eq⟩ := List.mem_map.mp ctor
+      exact other c hc eq
+  · intro n hn
+    rcases List.mem_append.mp hn with submitted | recursor
+    · exact taken_false_rows entry.store.envRows (untaken n submitted)
+    · exact taken_false_rows stage.store.envRows (check n recursor).1
+  · intro n
+    rw [← usedEq]
+    simp only [NameSet.Mem, SetMem, KernelModel.FiniteMap.lookup, Option.isSome_map,
+      List.find?_isSome, decide_eq_true_eq, List.mem_map]
+
+private theorem front_primary {cur : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : List inductive.Ctor} {header : inductive.BlockHeader} {b : BlockDecl}
+    (den : DenotesBlockInputs cur inds.val ctors header b) :
+    BlockPrimaryFormersDenote cur inds b ∧ inds.val.length = b.types.length := by
+  obtain ⟨-, -, -, -, -, -, -, -, sigs⟩ := den
+  refine ⟨?_, sigs.length_eq⟩
+  unfold BlockPrimaryFormersDenote
+  rw [← sigs.length_eq, List.take_length]
+  apply sigs.imp
+  intro i t h
+  obtain ⟨sig, -, -, -, names, params, indices, -, cs⟩ := h
+  refine ⟨sig, params, indices, ?_⟩
+  rw [names, List.forall₂_map_right_iff, List.forall₂_map_left_iff]
+  have named := cs.imp (S := fun p d => DenotesName cur p.1.d.name d.sig.name) (fun _ _ h => h.1.1)
+  have project := (List.forall₂_map_left_iff (f := @Prod.fst inductive.Ctor Nat)
+    (R := fun (c : inductive.Ctor) (d : Model.CtorDecl) => DenotesName cur c.d.name d.sig.name)).mpr named
+  rwa [List.zipIdx_map_fst] at project
+
+private theorem front_rec_names {input1 cur : parse.Input} {inds : List inductive.Ind}
+    {ctors : List inductive.Ctor} {header : inductive.BlockHeader} {b : BlockDecl}
+    {recnames : alloc.vec.Vec U32} (tables : NameTablesOK input1.env)
+    (compact : input1.env.compact_name_intern = none)
+    (intern : inductive.reserved_recursor_names input1 header.names.deref = .ok (recnames, cur))
+    (den : DenotesBlockInputs cur inds ctors header b) :
+    recnames.val.length = b.types.length ∧
+      ∀ j : Fin b.types.length, ∃ n, recnames.val[j.val]? = some n ∧
+        DenotesName cur n (.str (b.types[j]).sig.name "rec") := by
+  obtain ⟨-, -, order, -, -, -, -, -, sigs⟩ := den
+  unfold inductive.reserved_recursor_names at intern
+  obtain ⟨iter, start, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok intern
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at start
+  cases Result.ok_injective start
+  obtain ⟨ns, eq, keys, -⟩ := reserved_recursor_names_loop_keys _ input1 _ (recnames, cur) run tables compact
+  have same : recnames.val = ns := by simpa [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] using eq
+  simp only [sliceRest, List.drop_zero, vec_deref_val, order, ← same, List.forall₂_map_left_iff] at keys
+  have len := keys.length_eq.symm.trans sigs.length_eq
+  refine ⟨len, fun j => ?_⟩
+  have hi : j.val < inds.length := by rw [sigs.length_eq]; exact j.isLt
+  have hr : j.val < recnames.val.length := by rw [len]; exact j.isLt
+  exact ⟨_, List.getElem?_eq_getElem hr, .str (keys.get hi hr) rec_utf8 (sigs.get hi j.isLt).1.1⟩
+
+private theorem front_root_grow {a z : env.Environment} (grow : ArenaExtends a.name_keys z.name_keys)
+    (root : Str) : ∀ n r, env.Environment.has_root_loop root a n = .ok r →
+      env.Environment.has_root z n root = .ok r := by
+  partial_induct env.Environment.has_root_loop
+  intro loop ih n r run
+  obtain ⟨i, castRun, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  obtain ⟨key, read, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  obtain ⟨next, step, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  have kept : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      env.NameKey.Insts.Leap_kernelStoragePageRecord z.name_keys i = .ok key :=
+    arena_index_of_cell (grow _ _ (arenaCell_of_index read))
+  unfold env.Environment.has_root
+  rw [env.Environment.has_root_loop.eq_def, castRun, bind_ok, kept, bind_ok, step, bind_ok]
+  cases next with
+  | inl p => exact ih p r run
+  | inr _ => exact run
+
+private theorem front_nested_loop (input : parse.Input) :
+    ∀ (it : core.iter.adapters.chain.Chain IndRows CtorRows) (seen : NameSet) (todo : alloc.vec.Vec U32) r,
+      inductive.reject_block_nested_names_loop it input seen todo = .ok r → r = .Ok () →
+      ∀ d ∈ chainRows it, env.Environment.has_root input.env d.name (toStr "_nested") = .ok false := by
+  partial_induct inductive.reject_block_nested_names_loop
+  intro loop ih it seen todo r run accepted d hd
+  subst r
+  obtain ⟨⟨o, it'⟩, step, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  obtain ⟨head, tail⟩ := chain_next_rows step
+  cases rows : chainRows it with
+  | nil => rw [rows] at hd; cases hd
+  | cons x xs =>
+    rw [rows] at head tail hd
+    simp only [List.head?_cons] at head
+    subst o
+    obtain ⟨b, check, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+    cases b with
+    | true =>
+      simp only [↓reduceIte] at run
+      iterate 8 obtain ⟨_, -, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+      cases Result.ok_injective run
+    | false =>
+      rcases List.mem_cons.mp hd with rfl | mem
+      · exact check
+      simp only [Bool.false_eq_true, ↓reduceIte] at run
+      obtain ⟨v, -, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+      cases v with
+      | Err _ => cases Result.ok_injective run
+      | Ok _ =>
+        obtain ⟨⟨v, seen', todo'⟩, -, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+        cases v with
+        | Err _ => cases Result.ok_injective run
+        | Ok _ => exact ih it' seen' todo' _ run rfl d (by rw [tail]; exact mem)
+
+
+private theorem front_nested_free {input cur : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} (grow : ArenasExtend input cur)
+    (run : inductive.reject_block_nested_names input inds ctors = .ok (.Ok ())) :
+    ∀ n ∈ inds.val.map (·.d.name) ++ ctors.val.map (·.d.name),
+      env.Environment.has_root cur.env n (toStr "_nested") = .ok false := by
+  unfold inductive.reject_block_nested_names at run
+  obtain ⟨seen, -, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  simp only [core.slice.Slice.iter, core.iter.traits.iterator.Iterator.map.default,
+    core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.chain, bind_ok] at run
+  obtain ⟨iter, start, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  simp only [core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok] at start
+  cases Result.ok_injective start
+  have roots := front_nested_loop input _ _ _ _ run rfl
+  simp only [chainRows, sliceRest, List.drop_zero] at roots
+  intro n hn
+  apply front_root_grow grow.2.2.2.2.2
+  rcases List.mem_append.mp hn with hi | hc
+  · obtain ⟨i, mem, rfl⟩ := List.mem_map.mp hi
+    exact roots i.d (List.mem_append.mpr (.inl (List.mem_map_of_mem mem)))
+  · obtain ⟨c, mem, rfl⟩ := List.mem_map.mp hc
+    exact roots c.d (List.mem_append.mpr (.inr (List.mem_map_of_mem mem)))
+
+private theorem front_ctor_sig {s : parse.Input} {inds : List inductive.Ind}
+    {ctors : List inductive.Ctor} {header : inductive.BlockHeader} {b : BlockDecl}
+    (den : DenotesBlockInputs s inds ctors header b) {c : inductive.Ctor} (mem : c ∈ ctors) :
+    ∃ sig, DenotesSig s c.d sig ∧ c.d.«partial» = false := by
+  obtain ⟨-, -, order, -, -, -, parents, -, sigs⟩ := den
+  have parent := parents c mem
+  rw [order] at parent
+  obtain ⟨i, hi, eq⟩ := List.mem_map.mp parent
+  obtain ⟨t, -, rel⟩ := HostBridge.forall₂_mem_right sigs.flip hi
+  have inside : c ∈ ctors.filter (fun d => d.induct == i.d.name) :=
+    List.mem_filter.mpr ⟨mem, by simp [eq]⟩
+  obtain ⟨j, hj, hjc⟩ := List.mem_iff_getElem.mp inside
+  have zipped : (c, j) ∈ (ctors.filter (fun d => d.induct == i.d.name)).zipIdx :=
+    List.mem_zipIdx_iff_getElem?.mpr (by simp [hj, hjc])
+  obtain ⟨cd, -, h⟩ := HostBridge.forall₂_mem_right rel.2.2.2.2.2.2.2.2.flip zipped
+  exact ⟨cd.sig, h.1, h.2.2.1⟩
+
+private theorem front_ctor_raw {s : parse.Input} {inds : List inductive.Ind}
+    {ctors : List inductive.Ctor} {header : inductive.BlockHeader} {b : BlockDecl}
+    (den : DenotesBlockInputs s inds ctors header b) :
+    ∀ c ∈ ctors, ∃ t, RawTermDenotes (termCell s.t.scope) c.d.ty t := by
+  intro c hc
+  obtain ⟨_, sig, -⟩ := front_ctor_sig den hc
+  exact DenotesTerm.exists_raw sig.2.2
+
+private theorem front_vec_eq {a b : alloc.vec.Vec U32} (eq : a.val = b.val) : a = b := by
+  cases a; cases b; congr 1; exact Slice.ext _ _ eq
+
+private theorem front_metadata {s : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {header : inductive.BlockHeader} {b : BlockDecl} {first : inductive.Ind}
+    (den : DenotesBlockInputs s inds.val ctors.val header b) (wf : BlockInputsWF s inds.val ctors.val)
+    (idC : ∀ c ∈ ctors.val, c.d.identity = none) (hfirst : inds.val[0]? = some first)
+    (metaRun : inductive.check_ind_metadata inds header.np header.ps.deref header.names.deref first.d.unsafe_ =
+      .ok (.Ok ()))
+    (ctorRun : inductive.check_ctor_params s ctors header.ps.deref header.np header.names.deref header.levels.deref
+      first.d.unsafe_ = .ok (.Ok ())) (store : TermStoreWF s.t.scope)
+    (bound : header.np.val < 2 ^ 32) :
+    BlockStageInputs s inds ctors first first.d.unsafe_ ∧
+    (∀ i ∈ inds.val, i.params = first.params ∧ i.all = header.names ∧ i.d.params = first.d.params) ∧
+    (∀ c ∈ ctors.val, c.d.params = first.d.params ∧ c.params = first.params) := by
+  have types := check_ind_metadata_sound metaRun
+  obtain ⟨-, np, ps, -⟩ := types first (List.mem_of_getElem? hfirst)
+  have cs := check_ctor_params_sound store bound (front_ctor_raw den) ctorRun
+  refine ⟨⟨wf, hfirst, ?_, ?_⟩, ?_, ?_⟩
+  · intro i hi
+    obtain ⟨_, -, h⟩ := HostBridge.forall₂_mem_right den.2.2.2.2.2.2.2.2.flip hi
+    exact ⟨(types i hi).1, h.2.2.1⟩
+  · intro c hc
+    obtain ⟨_, -, part⟩ := front_ctor_sig den hc
+    exact ⟨(cs c hc).1, part, idC c hc⟩
+  · intro i hi
+    obtain ⟨-, count, params, names⟩ := types i hi
+    exact ⟨count.trans np.symm, front_vec_eq (by simpa only [vec_deref_val] using names),
+      front_vec_eq (params.trans ps.symm)⟩
+  · intro c hc
+    obtain ⟨-, params, count, -⟩ := cs c hc
+    exact ⟨front_vec_eq (params.trans ps.symm), count.trans np.symm⟩
+
+private theorem front_literals_loop :
+    ∀ iter (s : parse.Input) out,
+      inductive.check_block_literals_loop0 iter s = .ok out →
+      NameTablesOK s.env → TermStoreOK s.t.u.levels s.t.scope →
+      Layered.Session.LiteralAdmission s → StringPackageOK s →
+      Layered.Session.LiteralAdmission (litOut out) ∧ StringPackageOK (litOut out) := by
+  partial_induct inductive.check_block_literals_loop0
+  intro loop ih iter s out run tables terms lit sp
+  obtain ⟨⟨o, iter'⟩, -, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  cases o with
+  | none => cases Result.ok_injective run; exact ⟨lit, sp⟩
+  | some d =>
+    obtain ⟨⟨r, s'⟩, call, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+    obtain ⟨shape, cached, admitted, mono, -⟩ :=
+      check_string_literals_flag tables terms lit.cached sp.1 call
+    have envEq : s'.env = s.env := by rw [shape]
+    have lit' : Layered.Session.LiteralAdmission s' := by
+      refine ⟨fun flag nm mem => envEq.symm ▸ cached flag nm mem, ?_⟩
+      rw [shape]
+      exact lit.memo
+    have sp' : StringPackageOK s' := by
+      refine ⟨fun flag => StringPackageAdmitted.congr envEq (by rw [shape]) (admitted flag), ?_⟩
+      intro e x marked cell
+      rw [shape] at marked cell
+      exact mono (sp.2 e x marked cell)
+    cases r with
+    | Ok _ => exact ih iter' s' out run (envEq.symm ▸ tables) (by rw [shape]; exact terms) lit' sp'
+    | Err _ => cases Result.ok_injective run; exact ⟨lit', sp'⟩
+
+private theorem front_literals {s s' : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    (tables : NameTablesOK s.env) (terms : TermStoreOK s.t.u.levels s.t.scope)
+    (lit : Layered.Session.LiteralAdmission s) (sp : StringPackageOK s)
+    (run : inductive.check_block_literals s inds ctors .Generated = .ok (.Ok (), s')) :
+    Layered.Session.LiteralAdmission s' ∧ StringPackageOK s' := by
+  unfold inductive.check_block_literals at run
+  unwind run
+  all_goals
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact front_literals_loop _ s _ ‹_› tables terms lit sp
+
+private theorem front_neutral {s₁ s input1 cur : parse.Input} {k : Model.K} {g : RepGhost}
+    {rows : List Model.Row} {splitRows : U32 → Option env.Decl} {checks : nbe.Store}
+    {names : Slice U32} {recnames : alloc.vec.Vec U32}
+    (hin : BlockInputNeutral s₁ k g rows) (split : PackageStoreSplit g rows splitRows s₁ s checks)
+    (stage : BlockStageCore s₁ g rows List.nil cur checks)
+    (same : input1 = { s with string_package := input1.string_package })
+    (intern : inductive.reserved_recursor_names input1 names = .ok (recnames, cur))
+    (shape : cur = { input1 with env := cur.env }) (decls : cur.env.decls = s₁.env.decls) :
+    BlockStageNeutral s₁ g rows List.nil cur checks := by
+  obtain ⟨_, taken⟩ := split.shape
+  have he : input1.env = s₁.env := by rw [same, taken]
+  have ht : cur.t = s.t := by rw [shape, same]
+  have hc : cur.context = s.context := by rw [shape, same]
+  have hctx : s.context = s₁.context := by rw [taken]
+  have grow := split.core.grow
+  have terms := (BlockStageCore.of_split hin split).store.terms
+  have liftEnv {ctx} (h : EnvOK s₁.t s₁.env ctx g.rows) : EnvOK s.t s₁.env ctx g.rows :=
+    h.grow grow.2.2.1 hin.store.terms.store.terms.levelsWF terms.store.terms.levelsWF grow.2.2.2.1
+  have live : EnvOK s.t input1.env synthetic.Context.LIVE g.rows := by rw [he]; exact liftEnv hin.live
+  have cached : EnvOK s.t input1.env s.context g.rows := by rw [he, hctx]; exact liftEnv hin.checkers
+  have live' := (reserved_recursor_names_ok intern live).2.2.2
+  have cached' := (reserved_recursor_names_ok intern cached).2.2.2
+  have kept : RowsKept s₁.env cur.env := fun _ d hd => ⟨d, by rw [decls]; exact hd, .refl _⟩
+  have hn := stage.arenas.2.2.2.2
+  refine ⟨stage, by simp, by simp, by simp, ?_, ?_, ?_, ?_⟩
+  · rw [ht]; exact live'
+  · rw [ht]
+    exact split.holder.grow (TermArenasExtend.refl _) (ArenaExtends.refl _)
+      (IndexExtends.of_extends hn.2) (IndexExtends.of_extends hn.1) kept
+  · obtain ⟨W, G, inv, ext⟩ := split.storeInv
+    have old : EnvOK s.t s.env s.context g.rows := by rw [split.env_eq, hctx]; exact liftEnv hin.checkers
+    refine ⟨W, G, Layered.Check.StoreInv.env_grow inv old cached' (fun _ _ h => h), ?_⟩
+    rw [ht, hc]
+    intro tag kn read
+    have known := (recursorNamesFrame s.context input1 cur names recnames
+      (by rw [he]; exact hin.store.keys.tables) (by rw [he]; exact hin.store.compactNone) intern).1
+    rw [he, ← split.env_eq] at known
+    apply (ext tag kn (known.symm.trans read)).trans
+    have grows : ArenaExtends s.env.names cur.env.names := by rw [split.env_eq]; exact hn.1
+    have keys : ArenaExtends s.env.name_keys cur.env.name_keys := by rw [split.env_eq]; exact hn.2
+    exact staticWorld_extends_grow (by rw [hctx]; exact hin.caches.cached.2.1)
+      old cached' (TermArenasExtend.refl _) (ArenaExtends.refl _) grows keys (fun _ _ h => h)
+  · exact ⟨by rw [shape, same, taken], .inl (hc.trans hctx)⟩
+
+private theorem front_entry {s₁ s input1 cur : parse.Input} {k : Model.K} {g : RepGhost}
+    {rows : List Model.Row} {splitRows : U32 → Option env.Decl} {checks : nbe.Store}
+    (hin : BlockInputNeutral s₁ k g rows) (split : PackageStoreSplit g rows splitRows s₁ s checks)
+    (stage : BlockStageCore s₁ g rows List.nil cur checks)
+    (lit : input1 = { s with string_package := input1.string_package })
+    (shape : cur = { input1 with env := cur.env }) :
+    EntryPhys cur ∧ NatLiteralVisibleOK cur := by
+  obtain ⟨_, taken⟩ := split.shape
+  obtain ⟨⟨tables, recording, deps⟩, clique⟩ := hin.caches.entry
+  have grow := stage.arenas
+  have names : cur.names = s₁.names := by rw [shape, lit, taken]
+  have levels : cur.levels = s₁.levels := by rw [shape, lit, taken]
+  have exprs : cur.exprs = s₁.exprs := by rw [shape, lit, taken]
+  have tables' : IngestTablesOK cur :=
+    ⟨names.symm ▸ tables.1.mono (fun _ hn => hn.mono grow.2.2.2.2.2),
+      levels.symm ▸ tables.2.1.mono (fun _ ⟨u, hu⟩ => ⟨u, grow.2.2.2.1 _ _ hu⟩),
+      exprs.symm ▸ tables.2.2.mono (fun _ ⟨raw, hraw, closed⟩ => ⟨raw, hraw.mono grow.2.2.1.cells, closed⟩)⟩
+  have declared : ∀ n, Declared s₁ n → Declared cur n := fun _ h =>
+    declared_of_rows stage.store.envRows stage.frame.1 h (declared_rows hin.store.envRows h)
+  have deps' := deps.grow grow.2.2.1 declared
+    (by rw [shape, lit, taken]) (by rw [shape, lit, taken]) (by rw [shape, lit, taken])
+  refine ⟨⟨⟨tables', by rw [shape, lit, taken]; exact recording, deps'⟩, by rw [shape, lit, taken]; exact clique⟩,
+    hin.caches.natLitVisible.of_transport grow.2.2.2.2.2 ?_ ?_ ?_ ?_⟩
+  · intro e h
+    rw [shape, lit, taken] at h
+    exact h
+  · intro e n _ cell
+    rw [shape, lit] at cell
+    exact split.rewind.2.2.1.cells _ _ cell
+  · intro n d hit
+    exact ⟨d, (stage.store.envRows.map n).trans ((hin.store.envRows.map n).symm.trans hit)⟩
+  · intro n d _ visible
+    rw [stage.frame.1]
+    exact visible
+
+private theorem front_literals_taken {s₁ s : parse.Input} {k : Model.K} {g : RepGhost}
+    {rows : List Model.Row} {splitRows : U32 → Option env.Decl} {checks : nbe.Store}
+    (hin : BlockInputNeutral s₁ k g rows) (split : PackageStoreSplit g rows splitRows s₁ s checks) :
+    Layered.Session.LiteralAdmission s ∧ StringPackageOK s := by
+  obtain ⟨_, taken⟩ := split.shape
+  have marked : ∀ u, DepMarked s u → DepMarked s₁ u := by
+    intro u h
+    rw [taken] at h
+    exact h
+  have flag : s.string_package = s₁.string_package := by rw [taken]
+  have sp := hin.caches.stringPackageSafe
+  refine ⟨Layered.Check.LiteralAdmission.grow_cells hin.store.terms.store hin.caches.entry.1.2.2
+    hin.caches.literals split.core.grow.2.2.1 marked flag (by rw [split.env_eq]; intros; assumption),
+    fun set => StringPackageAdmitted.congr split.env_eq (by rw [taken]) (sp.1 (flag ▸ set)), ?_⟩
+  intro e x dep cell
+  rw [flag]
+  exact sp.2 e x (marked e dep) (split.rewind.2.2.1.cells _ _ cell)
+
+private theorem front_literals_intern {s cur : parse.Input} {g : RepGhost} {rows : List Model.Row}
+    {s₁ : parse.Input} {checks : nbe.Store} {names : Slice U32} {recnames : alloc.vec.Vec U32}
+    (start : BlockStageCore s₁ g rows List.nil s checks)
+    (stage : BlockStageCore s₁ g rows List.nil cur checks)
+    (entry : EntryPhys cur) (grow : ArenasExtend s cur)
+    (lit : Layered.Session.LiteralAdmission s) (sp : StringPackageOK s)
+    (intern : inductive.reserved_recursor_names s names = .ok (recnames, cur)) :
+    Layered.Session.LiteralAdmission cur ∧ StringPackageOK cur := by
+  unfold inductive.reserved_recursor_names at intern
+  obtain ⟨iter, -, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok intern
+  obtain ⟨-, shape, kept, namesGrow, -⟩ := reserved_recursor_names_loop_ok _ s _ (recnames, cur) run
+  change cur = { s with env := cur.env } at shape
+  have views : cur.views = s.views := by rw [shape]
+  have decls : cur.env.decls = s.env.decls := kept.1
+  have same := reserved_recursor_names_loop_spellings _ s _ (recnames, cur) run
+    start.store.keys.tables start.store.compactNone
+  have spelled : ∀ nm ∈ Layered.Check.strLitNames, Spelled s.env nm → Spelled cur.env nm :=
+    fun nm mem h => h.intern start.store.keys.tables stage.store.keys.tables decls
+      grow.2.2.2.2.1 grow.2.2.2.2.2 namesGrow (strLit_fixed _ mem)
+  have deps : DepClosed s := by
+    have old := entry.1.2.2
+    apply old.grow
+    · rw [shape]; exact TermArenasExtend.refl _
+    · exact fun _ h => declared_of_rows start.store.envRows views.symm h (declared_rows stage.store.envRows h)
+    all_goals rw [shape]
+  refine ⟨Layered.Check.LiteralAdmission.grow_cells start.store.terms.store deps lit grow.2.2.1
+    (by rw [shape]; intros; assumption) (by rw [shape]) spelled, ?_, ?_⟩
+  · intro flag nm mem
+    rw [shape] at flag
+    obtain ⟨text, h, d, fixed, cell, spell, row, safe, part, den⟩ := sp.1 flag nm mem
+    exact ⟨text, h, d, fixed, grow.2.2.2.2.1 _ _ cell,
+      (spelling_eq_of_name_lookup views decls (same text fixed)).trans spell,
+      decls ▸ row, safe, part, den.mono grow⟩
+  · rw [shape]; exact sp.2
+
+private theorem front_literal_absent {s : parse.Input} {names : Slice U32} {primary : List Model.Name}
+    {lits : Slice Str} {support : List Model.Name}
+    (keys : NameKeysOK s.env) (total : NameMapTotal s.env)
+    (den : List.Forall₂ (DenotesName s) names.val primary)
+    (text : lits.val = support.map (fun n => toStr (n.toStringWithSep "." false)))
+    (sub : ∀ n ∈ support, n ∈ Layered.Check.strLitNames)
+    (off : inductive.literal_has_occ s.env lits names = .ok false) :
+    ∀ n ∈ support, n ∉ primary := by
+  intro n mem hit
+  obtain ⟨i, hi, denName⟩ := HostBridge.forall₂_mem_right den hit
+  have fixed := strLit_fixed _ (sub n mem)
+  obtain ⟨plain, nonempty⟩ := fixed_plain n fixed
+  obtain ⟨q, cell, bytes⟩ := denotes_display keys.tables denName plain nonempty
+  have eq := bv_inj (bytes.trans (bv_strLit (sub n mem)).symm)
+  have read := keys.spelling _ fixed i q denName cell
+  have present : q ∈ lits.val := by rw [text, eq]; exact List.mem_map_of_mem mem
+  have found := literal_has_occ_true total ⟨q, present, i, read, hi⟩
+  rw [off] at found
+  cases Result.ok_injective found
+
+private theorem front_levels {s : parse.Input} {params levels : List U32} {ps : List Model.Name}
+    (cells : List.Forall₂ (fun p l => arenaCell s.t.u.levels l.val = some (.Param p)) params levels)
+    (names : List.Forall₂ (DenotesName s) params ps) :
+    List.Forall₂ (DenotesLevel s) levels (ps.map ULevel.param) := by
+  induction cells generalizing ps with
+  | nil => cases names; exact .nil
+  | cons cell _ ih =>
+    cases names with
+    | cons denName tail => exact .cons (.param cell denName) (ih tail)
+
+private theorem front_not_primary {s : parse.Input} {names : List U32} {primary : List Model.Name}
+    (keys : NameKeysOK s.env) (den : List.Forall₂ (DenotesName s) names primary)
+    {i : U32} {n : Model.Name} (read : DenotesName s i n) (absent : i ∉ names) : n ∉ primary := by
+  intro hit
+  obtain ⟨j, hj, hjn⟩ := HostBridge.forall₂_mem_right den hit
+  exact absent (DenotesName.inj keys hjn read ▸ hj)
+
+private theorem front_spine (r : RawTerm) :
+    (RawTerm.spine r).2.foldl RawTerm.app (RawTerm.spine r).1 = r := by
+  induction r with
+  | app f a ih _ => simp only [RawTerm.spine, List.foldl_append, ih, List.foldl_cons, List.foldl_nil]
+  | _ => rfl
+
+private theorem front_apps {s : parse.Input} {raw : RawTerm} {tm : Model.Term}
+    (read : ∀ e, RawTermDenotes (termCell s.t.scope) e raw → DenotesTerm s e tm)
+    (xs : List Nat) : ∀ e, RawTermDenotes (termCell s.t.scope) e
+      ((xs.map RawTerm.bound).foldl RawTerm.app raw) →
+      DenotesTerm s e (Term.apps tm (xs.map Term.bound)) := by
+  induction xs generalizing raw tm with
+  | nil => exact read
+  | cons i xs ih =>
+    apply ih
+    intro e hr
+    cases hr with
+    | app cell f a =>
+      cases a with
+      | bound h => exact .app cell (read _ f) (.bound h)
+
+private theorem front_hit {s : parse.Input} {names levels : List U32} {primary ps : List Model.Name}
+    {e i : U32} {np d : Nat} {raw : RawTerm} {tm : Model.Term}
+    (nms : List.Forall₂ (DenotesName s) names primary)
+    (lvls : List.Forall₂ (DenotesLevel s) levels (ps.map ULevel.param))
+    (hr : RawTermDenotes (termCell s.t.scope) e raw) (den : DenotesTerm s e tm)
+    (head : (RawTerm.spine raw).1 = .const i levels) (mem : i ∈ names)
+    (len : (RawTerm.spine raw).2.length = np)
+    (args : ∀ j, j < np → (RawTerm.spine raw).2[j]? = some (.bound (np + d - 1 - j))) :
+    Term.UniformOccs primary ps np d tm := by
+  obtain ⟨nm, member, named⟩ := HostBridge.forall₂_mem_right nms.flip mem
+  let xs := List.ofFn fun j : Fin np => d + (np - 1 - j.val)
+  have heq : (RawTerm.spine raw).2 = xs.map RawTerm.bound := by
+    apply List.ext_getElem
+    · simp [xs, len]
+    intro j hj _
+    have hj' : j < np := by omega
+    have eq := args j hj'
+    rw [List.getElem?_eq_getElem hj] at eq
+    simp only [xs, List.getElem_map, List.getElem_ofFn, Option.some.inj eq]
+    congr 1; omega
+  have shape := front_spine raw
+  rw [head, heq] at shape
+  have hconst : ∀ h, RawTermDenotes (termCell s.t.scope) h (.const i levels) →
+      DenotesTerm s h (.const nm (ps.map ULevel.param)) := by
+    intro h hc
+    cases hc with | const cell => exact .const cell named lvls
+  rw [den.functional (front_apps hconst xs e (shape.symm ▸ hr))]
+  simp only [xs, List.map_ofFn, Function.comp_def]
+  exact .occ member
+
+private theorem front_uniform {s : parse.Input} {names levels : List U32} {primary ps : List Model.Name}
+    {np d : Nat} {raw : RawTerm} {natOK strOK : Prop}
+    (keys : NameKeysOK s.env)
+    (nms : List.Forall₂ (DenotesName s) names primary)
+    (lvls : List.Forall₂ (DenotesLevel s) levels (ps.map ULevel.param))
+    (nat : natOK → ∀ n ∈ Leap.SessionTheory.natLiteralNames, n ∉ primary)
+    (str : strOK → ∀ n ∈ Leap.SessionTheory.stringLiteralNames, n ∉ primary)
+    (unif : Uniform names levels np natOK strOK d raw) :
+    ∀ {e tm k}, RawTermDenotes (termCell s.t.scope) e raw → DenotesTerm s e tm →
+      d = np + k → Term.UniformOccs primary ps np k tm := by
+  induction unif <;> intro e tm k hr den depth
+  case hit head mem len eq _ args =>
+    rw [eq] at head
+    rw [depth] at args
+    exact front_hit nms lvls hr den head mem len args
+  all_goals
+    cases hr
+    first
+    | rename_i cell; guard_hyp cell : termCell s.t.scope e.val = some _
+    | rename_i cell _; guard_hyp cell : termCell s.t.scope e.val = some _
+    | rename_i cell _ _; guard_hyp cell : termCell s.t.scope e.val = some _
+    | rename_i cell _ _ _
+    cases den <;> rename_i read <;> cases Option.some.inj (cell.symm.trans read)
+  case bound.bound.bound => exact .bound
+  case free.free.free => exact .free
+  case sort.sort.sort => exact .sort
+  case const.const.const => exact .const (front_not_primary keys nms (by assumption) (by assumption))
+  case app.app.app => exact .app (by solve_by_elim) (by solve_by_elim)
+  case lam.lam.lam => exact .lam (by solve_by_elim) (by solve_by_elim [congrArg Nat.succ depth])
+  case pi.pi.pi => exact .pi (by solve_by_elim) (by solve_by_elim [congrArg Nat.succ depth])
+  case letE.letE.letE =>
+    exact .letE (by solve_by_elim) (by solve_by_elim) (by solve_by_elim [congrArg Nat.succ depth])
+  case proj.proj.proj =>
+    exact .proj (front_not_primary keys nms (by assumption) (by assumption)) (by solve_by_elim)
+  case natLit.natLit.natLit => exact .natLit (nat (by assumption))
+  case strLit.strLit.strLit => exact .strLit (str (by assumption))
+
+private theorem front_peel_pi {tm : Model.Term} {n : Nat} {seed : DExpr SessionHead}
+    (h : tm.toOpen.toClosedDExpr.bind (DExpr.peelPis (n + 1)) = some seed) :
+    ∃ t b, tm = .pi t b ∧ b.toOpen.toClosedDExpr.bind (DExpr.peelPis n) = some seed := by
+  cases tm <;> simp only [Term.toOpen, OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
+    pure, Option.some.injEq] at h
+  all_goals grind [DExpr.peelPis]
+
+private theorem front_uniform_seed {s : parse.Input} {names levels : List U32} {primary ps : List Model.Name}
+    {np d : Nat} {raw : RawTerm} {natOK strOK : Prop}
+    (keys : NameKeysOK s.env)
+    (nms : List.Forall₂ (DenotesName s) names primary)
+    (lvls : List.Forall₂ (DenotesLevel s) levels (ps.map ULevel.param))
+    (nat : natOK → ∀ n ∈ Leap.SessionTheory.natLiteralNames, n ∉ primary)
+    (str : strOK → ∀ n ∈ Leap.SessionTheory.stringLiteralNames, n ∉ primary)
+    {e : U32} {tm : Term} {seed : DExpr SessionHead} {n : Nat}
+    (unif : Uniform names levels np natOK strOK d raw)
+    (hr : RawTermDenotes (termCell s.t.scope) e raw) (den : DenotesTerm s e tm)
+    (depth : d + n = np) (peel : tm.toOpen.toClosedDExpr.bind (DExpr.peelPis n) = some seed) :
+    ∃ body : Term, body.toOpen.toClosedDExpr = some seed ∧ body.UniformOccs primary ps np 0 := by
+  induction n generalizing d raw e tm with
+  | zero =>
+    refine ⟨tm, ?_, front_uniform keys nms lvls nat str unif hr den depth⟩
+    simpa [DExpr.peelPis, Option.bind_eq_some_iff] using peel
+  | succ n ih =>
+    obtain ⟨t, b, rfl, next⟩ := front_peel_pi peel
+    cases den with
+    | pi cell _ db =>
+      cases hr with
+      | pi read _ rb =>
+        rw [cell] at read; cases read
+        cases unif with
+        | hit h _ _ _ _ _ => cases h
+        | pi _ ub => exact ih ub rb db (by omega) next
+      | bound h | free h | sort h | const h | app h _ _ | lam h _ _ | letE h _ _ _ | proj h _ | natLit h | strLit h =>
+        rw [cell] at h; cases h
+
+private theorem front_occurrences {s : parse.Input} {inds : List inductive.Ind}
+    {ctors : Slice inductive.Ctor} {header : inductive.BlockHeader} {b : BlockDecl}
+    {ps : List Model.Name} {u : Bool}
+    (den : DenotesBlockInputs s inds ctors.val header b)
+    (params : List.Forall₂ (DenotesName s) header.ps.val ps)
+    (keys : NameKeysOK s.env) (total : NameMapTotal s.env) (store : TermStoreWF s.t.scope)
+    (bound : header.np.val < 2 ^ 32)
+    (run : inductive.check_ctor_params s ctors header.ps.deref header.np header.names.deref header.levels.deref
+      u = .ok (.Ok ())) :
+    ∀ syn : BlockSyn b, syn.universes = ps → UniformOccsOK b syn := by
+  have decoded := front_ctor_raw den
+  have checked := check_ctor_params_sound store bound decoded run
+  obtain ⟨-, count, order, -, -, levels, -, -, sigs⟩ := den
+  have names : List.Forall₂ (DenotesName s) header.names.deref.val (b.types.map (·.sig.name)) := by
+    rw [vec_deref_val, order, List.forall₂_map_left_iff, List.forall₂_map_right_iff]
+    exact sigs.imp (fun _ _ h => h.1.1)
+  have ls := front_levels levels params
+  rw [← vec_deref_val header.levels] at ls
+  intro syn eq j k
+  obtain ⟨i, -, family⟩ := HostBridge.forall₂_mem_right sigs (List.getElem_mem j.isLt)
+  obtain ⟨p, mem, ctor⟩ := HostBridge.forall₂_mem_right family.2.2.2.2.2.2.2.2 (List.getElem_mem k.isLt)
+  have member := List.mem_map_of_mem (f := Prod.fst) mem
+  rw [List.zipIdx_map_fst] at member
+  have hc := (List.mem_filter.mp member).1
+  obtain ⟨r, hr⟩ := decoded _ hc
+  have hu := (checked _ hc).2.2.2 r hr
+  rw [eq, ← count]
+  cases peel : (b.types[j].ctors[k].sig.type.toOpen.toClosedDExpr.bind (DExpr.peelPis header.np.val)) with
+  | none =>
+    -- BlockSeeds separately requires the peel to succeed for a valid layout.
+    exact ⟨.free 0, rfl, .free⟩
+  | some seed =>
+    obtain ⟨body, closed, uniform⟩ := front_uniform_seed keys names ls
+      (fun h => front_literal_absent (lits := Array.to_slice term.NAT_LITERAL_NAMES)
+        keys total names (by unfold term.NAT_LITERAL_NAMES; rfl) natLit_strLit h)
+      (fun h => front_literal_absent (lits := Array.to_slice term.STRING_LITERAL_NAMES)
+        keys total names (by unfold term.STRING_LITERAL_NAMES; rfl) (fun _ m => m) h)
+      hu hr ctor.1.2.2 (Nat.zero_add _) peel
+    exact ⟨body, closed.symm, uniform⟩
+
+private theorem block_nested_denotes_mono {a z : parse.Input}
+    {inds : List inductive.Ind} {ctors : List inductive.Ctor} {header : inductive.BlockHeader}
+    {b : BlockDecl} (hx : ArenasExtend a z)
+    (h : DenotesBlockInputs a inds ctors header b) : DenotesBlockInputs z inds ctors header b := by
+  obtain ⟨hne, hnp, hnames, hnd, hps, hl, hctors, hlen, hsig⟩ := h
+  exact ⟨hne, hnp, hnames, hnd, hps, hl.imp (fun _ _ hp => hx.2.2.2.1 _ _ hp),
+    hctors, hlen, hsig.imp (fun _ _ hi =>
+      ⟨hi.1.mono hx, hi.2.1, hi.2.2.1, hi.2.2.2.1, hi.2.2.2.2.1,
+        hi.2.2.2.2.2.1, hi.2.2.2.2.2.2.1, hi.2.2.2.2.2.2.2.1,
+        hi.2.2.2.2.2.2.2.2.imp (fun _ _ hc => ⟨hc.1.mono hx, hc.2⟩)⟩)⟩
+
 /-- m3-inductive §2.2 S0 (`inductive.rs:788-799`): the front checks of an accepted block, run on the package
 store recorded from the represented input `s₁` (`PackageStoreSplit`), establish the empty-stage invariant and the front facts of
 `BlockFrontOut` (clause 1 header, freshness through `taken` with `blockFresh_of_freshName`, `UniformOccsOK`,
@@ -18358,6 +18982,7 @@ private theorem block_stage_front {s₁ s cur input1 : parse.Input} {k : Model.K
     (hsplit : PackageStoreSplit g rows splitRows s₁ s checks)
     (hwf : BlockInputsWF s₁ inds.val ctors.val) (hhdr : BlockHeaderWF s₁ header)
     (hden : DenotesBlockInputs s₁ inds.val ctors.val header b)
+    (hnp : b.params < 2 ^ 32)
     (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
     (hord : CtorsFamilyMajor inds.val ctors.val)
     (hfirst : inds.val[0]? = some first) (hrecs : recs.val = List.nil)
@@ -18378,7 +19003,72 @@ private theorem block_stage_front {s₁ s cur input1 : parse.Input} {k : Model.K
     (hcheckrec : inductive.check_recursor_names cur (alloc.vec.Vec.deref recnames)
       (alloc.vec.Vec.deref header.names) (alloc.vec.Vec.deref ctors) = .ok (.Ok ())) :
     ∃ ps, BlockFrontOut s₁ k g rows inds ctors header b first ps recnames used cur checks := by
-  sorry
+  have taken := BlockStageCore.at_entry hin hsplit
+  have start := taken.check_block_literals hlit
+  have same : input1 = { s with string_package := input1.string_package } := by
+    obtain ⟨_, rfl⟩ := check_block_literals_spk hlit
+    rfl
+  have env : input1.env = s₁.env := by rw [same]; exact hsplit.env_eq
+  have names : ∀ n ∈ header.names.deref.val, n.val < arenaLen input1.env.names := by
+    rw [env, vec_deref_val]; exact hhdr.1
+  obtain ⟨grow, stage, -⟩ := start.reserved_recursor_names names hrecn
+  obtain ⟨-, shape, -, decls, -⟩ := reserved_recursor_names_cached start.context start.store.keys.tables
+    start.store.compactNone hrecn
+  rw [env] at decls
+  obtain ⟨entry, visible⟩ := front_entry hin hsplit stage same shape
+  obtain ⟨lit, sp⟩ := front_literals_taken hin hsplit
+  obtain ⟨lit', sp'⟩ := front_literals taken.store.keys.tables taken.store.terms.store.terms lit sp hlit
+  obtain ⟨literals, stringPackage⟩ := front_literals_intern start stage entry grow lit' sp' hrecn
+  have den := block_nested_denotes_mono start.arenas hden
+  have finalDen := block_nested_denotes_mono grow den
+  have wf := hwf.extend hin.store start.store start.arenas
+  have bound : header.np.val < 2 ^ 32 := by rw [hden.2.1]; exact hnp
+  have den' := den
+  have finalDen' := finalDen
+  have order := hden.2.2.1
+  rw [← vec_deref_val inds, ← vec_deref_val ctors] at den' wf
+  rw [← vec_deref_val inds] at finalDen' hfirst order
+  rw [← vec_deref_val ctors] at hidC
+  rw [← vec_deref_val header.names] at order
+  obtain ⟨inputs, metadata, ctorMetadata⟩ := front_metadata den' wf hidC hfirst hmeta hctorp
+    start.store.terms.store.terms.store bound
+  obtain ⟨primary, count⟩ := front_primary (inds := inds.deref) finalDen'
+  obtain ⟨fresh, usedNames⟩ := front_reserve start stage hrecs order hreserve hrecn hcheckrec
+  obtain ⟨decl, -, firstDen⟩ := HostBridge.forall₂_mem_right den'.2.2.2.2.2.2.2.2.flip
+    (List.mem_of_getElem? hfirst)
+  have unique : Relator.BiUnique (DenotesName input1) :=
+    ⟨fun _ _ _ a b => DenotesName.inj start.store.keys a b, fun _ _ _ a b => DenotesName.functional a b⟩
+  have params := firstDen.1.2.1
+  have universes := (List.rel_nodup unique params).mp firstDen.2.1
+  have headerParams : header.ps.val = first.d.params.val := by
+    cases eq : inds.deref.val with
+    | nil => rw [eq] at hfirst; cases hfirst
+    | cons i rest =>
+      rw [eq] at hfirst
+      cases Option.some.inj hfirst
+      exact den'.2.2.2.2.1 _ _ eq
+  have uniform := front_occurrences den' (headerParams.symm ▸ params) start.store.keys start.nameMapTotal
+    start.store.terms.store.terms.store bound hctorp
+  rw [vec_deref_val] at count
+  simp only [vec_deref_val] at metadata ctorMetadata usedNames
+  refine ⟨decl.sig.params, stage, fun _ => front_neutral hin hsplit stage same hrecn shape decls,
+    ?_, literals, entry, stringPackage, visible, decls, ?_, ?_, finalDen, primary, count,
+    ⟨firstDen.2.2.2.2.2.1, params.imp (fun _ _ h => h.mono grow)⟩, universes,
+    metadata, ctorMetadata, fresh, ?_, hord,
+    front_rec_names start.store.keys.tables start.store.compactNone hrecn finalDen,
+    (by simpa only [vec_deref_val] using front_nested_free grow hnested), ?_, uniform, usedNames⟩
+  · obtain ⟨_, split⟩ := hsplit.shape
+    unfold BlockInputFrame
+    rw [shape, same, split]
+  · rw [shape, same]; exact hsplit.tag
+  · exact ⟨wf.extend start.store stage.store grow, inputs.2⟩
+  · intro n mem nm dn nonanon
+    have absent := fresh.2
+    simp only [vec_deref_val] at absent
+    exact front_fresh_model hin hinv stage (absent n mem) dn nonanon
+  · obtain ⟨ci, cc, -⟩ := check_block_closed_ok taken.store.terms.store hclosed
+    rw [shape, same]
+    simpa only [vec_deref_val] using And.intro ci cc
 
 /-- m3-inductive §2.3 S1: when `may_have_nested` answers `false`, the discovery run of the nested route would create
 no auxiliary for any catalogue of rows of `logical k.entries` (`ContainerCatalogueT`; its containers are rows the
@@ -24369,17 +25059,6 @@ private theorem gadgets_find_same {a b : parse.Input}
   simp only [he, hc, inductive.Gadgets.find.eq_def, same]
 
 
-private theorem block_nested_denotes_mono {a z : parse.Input}
-    {inds : List inductive.Ind} {ctors : List inductive.Ctor} {header : inductive.BlockHeader}
-    {b : BlockDecl} (hx : ArenasExtend a z)
-    (h : DenotesBlockInputs a inds ctors header b) : DenotesBlockInputs z inds ctors header b := by
-  obtain ⟨hne, hnp, hnames, hnd, hps, hl, hctors, hlen, hsig⟩ := h
-  exact ⟨hne, hnp, hnames, hnd, hps, hl.imp (fun _ _ hp => hx.2.2.2.1 _ _ hp),
-    hctors, hlen, hsig.imp (fun _ _ hi =>
-      ⟨hi.1.mono hx, hi.2.1, hi.2.2.1, hi.2.2.2.1, hi.2.2.2.2.1,
-        hi.2.2.2.2.2.1, hi.2.2.2.2.2.2.1, hi.2.2.2.2.2.2.2.1,
-        hi.2.2.2.2.2.2.2.2.imp (fun _ _ hc => ⟨hc.1.mono hx, hc.2⟩)⟩)⟩
-
 private theorem block_nested_root_denotes_mono {a z : parse.Input} {b : BlockDecl} {reg : Registry}
     {roots : BlockExpandedRoots b reg} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {priv : Nat → Model.Name} (hx : ArenasExtend a z)
@@ -25235,6 +25914,7 @@ theorem check_block_split_route {reply : env.Environment → DeclMapReply} {o : 
     (hin : BlockInputNeutral s k g rows) (hinv : Model.Inv k)
     (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
     (hden : DenotesBlockInputs s inds.val ctors.val header b)
+    (hnp : b.params < 2 ^ 32)
     (hidC : ∀ c ∈ ctors.val, c.d.identity = none) (hord : CtorsFamilyMajor inds.val ctors.val)
     (hsplit : PackageStoreSplit g rows splitRows s taken checks)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
@@ -25296,7 +25976,7 @@ theorem check_block_split_route {reply : env.Environment → DeclMapReply} {o : 
   obtain ⟨first, recs, input1, input3, input4, input5, used, used', recnames, generated, recursive, reflexive,
     nested, resLevel, idx, hfirst, hrecs, hclosed, hlit, hreserve, hmeta, hctorp, hnested, hrecn, hcheckrec,
     hgen, hused, hinstall, hvalid⟩ := check_block_with_store_reply_accepted hcheck
-  obtain ⟨ps, hfront⟩ := block_stage_front hin hinv hsplit hwf hhdr hden hidC hord hfirst hrecs hclosed hlit
+  obtain ⟨ps, hfront⟩ := block_stage_front hin hinv hsplit hwf hhdr hden hnp hidC hord hfirst hrecs hclosed hlit
     hreserve hmeta hctorp hnested hrecn hcheckrec
   have htwin := hgenRun input1 input3 recnames (generated, recursive, reflexive, nested, resLevel, idx)
     input4 checks' hlit hrecn hgen
