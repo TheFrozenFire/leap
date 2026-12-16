@@ -4428,12 +4428,28 @@ impl Workspace {
         #[derive(serde::Serialize, serde::Deserialize)]
         struct MemoBin {
             json_stamp: crate::build::plan_cache::Stamp,
-            memo: Memo,
+            inputs: String,
+            set: PathBuf,
+            taken: i64,
+            files: Vec<(PathBuf, crate::build::plan_cache::Stamp)>,
+            lstats: Vec<crate::build::plan_cache::Stamp>,
+            missing: Vec<PathBuf>,
+            messages: Vec<(String, String)>,
         }
         let write_memo_bin = |json_path: &Path, memo: &Memo| {
             let Some(json_stamp) = crate::build::plan_cache::stamp(json_path) else { return };
             let bin_path = json_path.with_extension("bin");
-            if let Ok(body) = bincode::serialize(&MemoBin { json_stamp, memo: memo.clone() }) {
+            let bin = MemoBin {
+                json_stamp,
+                inputs: memo.inputs.clone(),
+                set: memo.set.clone(),
+                taken: memo.taken,
+                files: memo.files.clone(),
+                lstats: memo.lstats.clone(),
+                missing: memo.missing.clone(),
+                messages: memo.messages.clone(),
+            };
+            if let Ok(body) = bincode::serialize(&bin) {
                 let mut out = Vec::with_capacity(DEP_MEMO_BIN_MAGIC.len() + body.len());
                 out.extend_from_slice(DEP_MEMO_BIN_MAGIC);
                 out.extend_from_slice(&body);
@@ -4447,7 +4463,15 @@ impl Workspace {
                 .ok()
                 .and_then(|bytes| bytes.strip_prefix(DEP_MEMO_BIN_MAGIC).and_then(|body| bincode::deserialize::<MemoBin>(body).ok()))
                 .filter(|b| b.json_stamp == json_stamp)
-                .map(|b| b.memo)
+                .map(|b| Memo {
+                    inputs: b.inputs,
+                    set: b.set,
+                    taken: b.taken,
+                    files: b.files,
+                    lstats: b.lstats,
+                    missing: b.missing,
+                    messages: b.messages,
+                })
             {
                 (m, true)
             } else {

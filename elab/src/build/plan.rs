@@ -203,6 +203,16 @@ impl Module {
 const PLAN_BIN_MAGIC: &[u8; 8] = b"LPBN0001";
 
 #[derive(Deserialize, Serialize)]
+struct NativeFileBin {
+    package: String,
+    library: String,
+    modules: Vec<String>,
+    file: Option<PathBuf>,
+    hash: String,
+    inputs: Vec<NativeInput>,
+}
+
+#[derive(Deserialize, Serialize)]
 pub(crate) struct PlanBin {
     root: Option<String>,
     targets: Vec<Target>,
@@ -212,7 +222,7 @@ pub(crate) struct PlanBin {
     leap_only: bool,
     olean_only: bool,
     custom_targets: Vec<CustomTarget>,
-    native_files: Option<Vec<NativeFile>>,
+    native_files: Option<Vec<NativeFileBin>>,
     root_lean_options: Option<String>,
     root_lean_args: Vec<String>,
     more_global_server_args: Vec<String>,
@@ -271,7 +281,18 @@ impl PlanBin {
             leap_only: plan.leap_only,
             olean_only: plan.olean_only,
             custom_targets: plan.custom_targets.clone(),
-            native_files: plan.native_files.clone(),
+            native_files: plan.native_files.as_ref().map(|rows| {
+                rows.iter()
+                    .map(|r| NativeFileBin {
+                        package: r.package.clone(),
+                        library: r.library.clone(),
+                        modules: r.modules.clone(),
+                        file: r.file.clone(),
+                        hash: r.hash.clone(),
+                        inputs: r.inputs.clone(),
+                    })
+                    .collect()
+            }),
             root_lean_options: plan.root_lean_options.as_ref().map(|r| r.get().to_owned()),
             root_lean_args: plan.root_lean_args.clone(),
             more_global_server_args: plan.more_global_server_args.clone(),
@@ -312,7 +333,18 @@ impl PlanBin {
             leap_only: self.leap_only,
             olean_only: self.olean_only,
             custom_targets: self.custom_targets,
-            native_files: self.native_files,
+            native_files: self.native_files.map(|rows| {
+                rows.into_iter()
+                    .map(|r| NativeFile {
+                        package: r.package,
+                        library: r.library,
+                        modules: r.modules,
+                        file: r.file,
+                        hash: r.hash,
+                        inputs: r.inputs,
+                    })
+                    .collect()
+            }),
             root_lean_options: self.root_lean_options.map(RawValue::from_string).transpose()?,
             root_lean_args: self.root_lean_args,
             more_global_server_args: self.more_global_server_args,
@@ -3622,11 +3654,21 @@ mod tests {
         assert_eq!(d1, vec!["Dep.A", "Dep.Z", "Dep.M"]);
         assert_eq!(d1, d2);
 
-        // Verify compact binary Plan round-trip preserves JSON equivalence.
-        let bin = p1.to_bin();
-        let rt = Plan::from_bin(&bin).expect("decode binary plan");
+        // Verify compact binary Plan round-trip preserves JSON equivalence, including NativeFiles
+        // with empty hash/inputs (which serde `skip_serializing_if` would omit under positional bincode).
+        let mut p1_with_natives = p1.clone();
+        p1_with_natives.native_files = Some(vec![super::NativeFile {
+            package: "pkg".into(),
+            library: "lib".into(),
+            modules: vec!["Dep.A".into()],
+            file: None,
+            hash: String::new(),
+            inputs: Vec::new(),
+        }]);
+        let bin = p1_with_natives.to_bin();
+        let rt = Plan::from_bin(&bin).expect("decode binary plan with empty native file fields");
         assert_eq!(
-            serde_json::to_vec(&p1).unwrap(),
+            serde_json::to_vec(&p1_with_natives).unwrap(),
             serde_json::to_vec(&rt).unwrap(),
             "binary plan round-trip must preserve all fields"
         );

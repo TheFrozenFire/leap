@@ -151,11 +151,54 @@ const CACHE_BIN_MAGIC: &[u8; 8] = b"LPCB0001";
 const CACHE_BIN_FILE: &str = "cache.bin";
 
 #[derive(Serialize, Deserialize)]
+struct ObservedBin {
+    read: std::collections::BTreeSet<PathBuf>,
+    read_details: std::collections::BTreeSet<lean_rt::prims::io::ObservedRead>,
+    listed: std::collections::BTreeSet<PathBuf>,
+    stat: std::collections::BTreeSet<PathBuf>,
+    lstat: std::collections::BTreeSet<PathBuf>,
+    stat_untracked: bool,
+    real: std::collections::BTreeSet<PathBuf>,
+    env: std::collections::BTreeSet<String>,
+    spawned: Vec<Spawn>,
+}
+
+impl ObservedBin {
+    fn from_observed(obs: &Observed) -> Self {
+        Self {
+            read: obs.read.clone(),
+            read_details: obs.read_details.clone(),
+            listed: obs.listed.clone(),
+            stat: obs.stat.clone(),
+            lstat: obs.lstat.clone(),
+            stat_untracked: obs.stat_untracked,
+            real: obs.real.clone(),
+            env: obs.env.clone(),
+            spawned: obs.spawned.clone(),
+        }
+    }
+
+    fn into_observed(self) -> Observed {
+        Observed {
+            read: self.read,
+            read_details: self.read_details,
+            listed: self.listed,
+            stat: self.stat,
+            lstat: self.lstat,
+            stat_untracked: self.stat_untracked,
+            real: self.real,
+            env: self.env,
+            spawned: self.spawned,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 struct CacheBin {
     observed_stamp: Stamp,
     snapshot_stamp: Stamp,
     plan_stamp: Stamp,
-    observed: Observed,
+    observed: ObservedBin,
     snapshot: Snapshot,
     plan: super::plan::PlanBin,
 }
@@ -177,7 +220,7 @@ fn read_cache_bin(entry: &Path) -> Option<(Observed, Snapshot, Plan)> {
         return None;
     }
     let plan = bin.plan.into_plan().ok()?;
-    Some((bin.observed, bin.snapshot, plan))
+    Some((bin.observed.into_observed(), bin.snapshot, plan))
 }
 
 fn write_cache_bin(entry: &Path, observed: &Observed, snapshot: &Snapshot, plan: &Plan) {
@@ -188,7 +231,7 @@ fn write_cache_bin(entry: &Path, observed: &Observed, snapshot: &Snapshot, plan:
         observed_stamp,
         snapshot_stamp,
         plan_stamp,
-        observed: observed.clone(),
+        observed: ObservedBin::from_observed(observed),
         snapshot: snapshot.clone(),
         plan: super::plan::PlanBin::from_plan(plan),
     };
