@@ -174,10 +174,12 @@ pub(crate) fn empty_exported_entries_hash() -> Hash {
     *blake3::hash(b"leap interface exported entries empty v1").as_bytes()
 }
 
-fn hash_header(h: &mut blake3::Hasher, header: &Header) {
+fn hash_header(h: &mut blake3::Hasher, header: &Header, include_origin: bool) {
     h.update(&(header.module.len() as u64).to_le_bytes());
     h.update(header.module.as_bytes());
-    h.update(&[header.origin as u8]);
+    if include_origin {
+        h.update(&[header.origin as u8]);
+    }
     h.update(&header.base);
     h.update(&(header.direct.len() as u64).to_le_bytes());
     for d in &header.direct {
@@ -274,7 +276,7 @@ pub(crate) struct DigestInputs<'a> {
 /// Compute `(pub_hash, meta_hash, all_hash)` for a module.
 pub(crate) fn compute_self_digests(input: &DigestInputs<'_>) -> SelfDigests {
     let mut all = blake3::Hasher::new_derive_key("leap interface self all v1");
-    hash_header(&mut all, input.header);
+    hash_header(&mut all, input.header, true);
     all.update(blake3::hash(input.constants_bytes).as_bytes());
     all.update(blake3::hash(input.records_bytes).as_bytes());
     all.update(blake3::hash(input.module_data_bytes).as_bytes());
@@ -382,7 +384,7 @@ pub(crate) fn compute_self_digests(input: &DigestInputs<'_>) -> SelfDigests {
     let partial_axioms_bytes = serde_json::to_vec(input.partial_axioms).expect("partial axioms json");
 
     let mut pub_h = blake3::Hasher::new_derive_key("leap interface self pub v1");
-    hash_header(&mut pub_h, input.header);
+    hash_header(&mut pub_h, input.header, false);
     pub_h.update(blake3::hash(&public_const_bytes).as_bytes());
     pub_h.update(blake3::hash(&public_records_bytes).as_bytes());
     pub_h.update(blake3::hash(&public_parser_bytes).as_bytes());
