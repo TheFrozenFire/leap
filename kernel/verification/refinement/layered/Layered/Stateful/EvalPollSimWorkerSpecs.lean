@@ -1688,6 +1688,48 @@ local elab "worker_branch_body " phase:ident : term => do
   if phase.getId == `project then
     let some e := (← getConstInfo ``Engine.project.member).value? | throwError "missing project body"
     return ← select e ([step, step, step])
+  if phase.getId == `incrementRead || phase.getId == `incrementResume then
+    let some e := (← getConstInfo ``Engine.increment_operand_loop.member).value? | throwError "missing increment loop"
+    let start := (``MBody.bind, 1)
+    if phase.getId == `incrementRead then return ← select e ([step, step, start])
+    return ← select e ([step, step, step, start, (``Sum.casesOn, 1)])
+  if [`etaTyped, `etaInduct, `etaCtor, `etaTest, `etaFinish].contains phase.getId then
+    let some e := (← getConstInfo ``Engine.structure_eta.member).value? | throwError "missing eta body"
+    let start := (``MBody.bind, 1)
+    let left := (``Sum.casesOn, 1)
+    let neutral := (``nbe.Val.casesOn, 7)
+    let no := (``dite, 0)
+    let typed := [step, step, neutral, step, step, (``dite, 1), step, step, left]
+    let induct := typed ++ [step, success, step, step, neutral, (``nbe.Head.casesOn, 0), no, step,
+      success, step, success, (``env.Kind.casesOn, 3)]
+    let ctor := induct ++ [step, left, step, left, step, step, success, (``env.Kind.casesOn, 2)]
+    if phase.getId == `etaTyped then return ← select e typed
+    if phase.getId == `etaInduct then return ← select e induct
+    if phase.getId == `etaCtor then return ← select e ctor
+    if phase.getId == `etaTest then return ← select e (ctor ++ [step, step, step, no, start])
+    return ← select e (ctor ++ [step, step, step, no, step, left])
+  if phase.getId == `quotTest || phase.getId == `quotResume || phase.getId == `quotFinish then
+    let some e := (← getConstInfo ``Engine.quot.member).value? | throwError "missing quotient body"
+    let start := (``MBody.bind, 1)
+    let major := List.replicate 6 step ++ [(``dite, 0)] ++ List.replicate 4 step ++
+      [(``core.result.Result.casesOn, 1), step, step, (``nbe.Val.casesOn, 7), (``nbe.Head.casesOn, 0),
+        (``nbe.Class.casesOn, 3), step, step, (``dite, 0)] ++ List.replicate 4 step
+    if phase.getId == `quotTest then return ← select e (major ++ [start])
+    if phase.getId == `quotResume then return ← select e (major ++ [step])
+    return ← select e (major ++ [step, step])
+  if phase.getId == `arithArgs || phase.getId == `arithResume || phase.getId == `arithCompute then
+    let some e := (← getConstInfo ``Engine.native_arithmetic.member).value? | throwError "missing arithmetic body"
+    let no := (``dite, 0)
+    let someVal := (``Option.casesOn, 0)
+    let args := [step, no, step, step, no, step, step, step, someVal, step, someVal, yes]
+    if phase.getId == `arithArgs then return ← select e args
+    let resume := args ++ List.replicate 8 step
+    if phase.getId == `arithResume then return ← select e resume
+    return ← select e (resume ++ [step, (``Sum.casesOn, 1), success, someVal])
+  if phase.getId == `checkedNode then
+    let some e := (← getConstInfo ``Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.member).value?
+      | throwError "missing checked type closure"
+    return ← select e ([step, step])
   if phase.getId == `typeBinder then
     let some e := (← getConstInfo ``Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member).value? | throwError "missing type level body"
     let arm ← select e ([step, success, step, step, (``nbe.Val.casesOn, 5)])
@@ -3851,10 +3893,14 @@ local macro "worker_binder_enter " step:term : tactic => `(tactic| (
   obtain ⟨_, _, run⟩ := bind_lift_ok run
   obtain ⟨⟨r, inner⟩, _, call, run⟩ := bind_call_ok run
   have inside := (ih _ _ _ _ _ call).2 legal ⟨trivial, freshReady, trivial⟩
-  have frames : WorkerKept en inner := front.trans
-    ⟨fun t ht h => (inside.2.1 t ht ⟨h, trivial⟩).2,
-      fun ctx ht hk h => (inside.2.2.1 ctx ht hk ⟨h, trivial⟩).2,
-      (inside.2.2.2 _ ⟨rfl, trivial⟩).2⟩
+  have frames : WorkerKept en inner :=
+    ⟨fun t ht h => by
+        first
+        | exact (inside.2.1 t ht ⟨front.1 t ht h, trivial⟩).2
+        | exact (inside.2.1 t ht (nbe.View.val.phys_kept t _ _ _ seen ht
+            (nbe.Engine.view.phys_kept t en view observe ht h)).2 ⟨front.1 t ht h, trivial⟩).2,
+      fun ctx ht hk h => (inside.2.2.1 ctx ht hk ⟨front.2.1 ctx ht hk h, trivial⟩).2,
+      (inside.2.2.2 _ ⟨front.2.2, trivial⟩).2⟩
   obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok run
   obtain ⟨decr, _, ret⟩ := bind_eq_ok ret
   obtain ⟨failed, _, ret⟩ := bind_eq_ok ret))
@@ -6292,6 +6338,18 @@ private theorem Worker.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTu
 
 private noncomputable def workerTypeBinder := worker_branch_body typeBinder
 
+set_option hygiene false in
+local macro "worker_checked_binder" : tactic => `(tactic| (
+  obtain ⟨⟨res, final⟩, pos, underRun, run⟩ := MBody.evalWith_bind_ok run
+  have ended : WorkerKept en final ∧ TEUCFrame.holds t ev c final := by
+    worker_binder_enter underRun
+    have live : TEUCFrame.holds t ev c { inner with d := decr } := inside.1.2
+    worker_binder_restore
+  cases res
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ended.1))
+
 private theorem worker_type_binder (own : Option InputId) (t : term.Terms) (ev : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t ev) (en : nbe.Engine) (v : nbe.V) :
     MBodySpec (workerSpec own t ev c)
@@ -6301,15 +6359,7 @@ private theorem worker_type_binder (own : Option InputId) (t : term.Terms) (ev :
   unfold workerTypeBinder at run
   have kept := WorkerKept.refl en
   iterate 2 worker_frame_child (exact kept)
-  obtain ⟨⟨res, final⟩, pos, underRun, run⟩ := MBody.evalWith_bind_ok run
-  have ended : WorkerKept en final ∧ TEUCFrame.holds t ev c final := by
-    worker_binder_enter underRun
-    have live : TEUCFrame.holds t ev c { inner with d := decr } := inside.1.2
-    worker_binder_restore
-  cases res
-  case Err =>
-    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
-    exact ended.1
+  worker_checked_binder
   obtain ⟨_, cut⟩ := member_prefix (fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1) _ _ underRun
   obtain ⟨⟨_, _⟩, _, imaxRun, run⟩ := bind_body_ok run
   have up := Ext.universes_imax_src (evalTransferWF_of_teuc hst ended.2) (allReplies_suffix (cut ▸ legal)) imaxRun
@@ -6714,8 +6764,8 @@ private theorem worker_project_resume (own : Option InputId) (t : term.Terms) (e
 set_option hygiene false in
 local macro "worker_projection_frame" : tactic => `(tactic| (
   suffices kept : ProjectKept n en out.2 by
-    exact ⟨fun t ht h => ⟨by cases out.1 <;> trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h hn => ⟨by cases out.1 <;> trivial, kept.2.1 ctx ht hk h hn⟩,
+    exact ⟨fun t ht h => ⟨by cases out.1 <;> first | exact trivial | exact fun _ _ => trivial, kept.1 t ht h⟩,
+      fun ctx ht hk h hn => ⟨by cases out.1 <;> first | exact trivial | exact fun _ _ => trivial, kept.2.1 ctx ht hk h hn⟩,
       fun k h => ⟨trivial, kept.2.2.trans h⟩⟩))
 
 private theorem Worker.Engine.project (own : Option InputId) (t : term.Terms) (ev : env.Environment)
@@ -8089,6 +8139,1129 @@ private theorem Worker.Engine.spine_type_loop (own : Option InputId) (t : term.T
       fun ctx ht hk h hh => recPost.2.2.1 ctx ht hk (names ctx ht hk h hh) hh,
       fun k h => recPost.2.2.2 k (key k h)⟩
 
+set_option hygiene false in
+local macro "worker_checked_domain" : tactic => `(tactic| (
+  worker_frame_child (exact kept)
+  obtain ⟨⟨r, checked⟩, _, call, run⟩ := bind_call_ok run
+  have child := ih _ _ _ _ _ call
+  have post := child.2 legal ⟨fixed, trivial, trivial, trivial⟩
+  have kept : WorkerKept en checked :=
+    ⟨fun t ht h => (post.2.1 t ht (kept.1 t ht h) (nbe.View.val.phys_kept t _ _ _ seen ht
+        (nbe.Engine.view.phys_kept t en view observe ht h)).1).2,
+      fun ctx ht hk h => (post.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h)).2,
+      (post.2.2.2 _ kept.2.2).2⟩
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact kept
+  obtain ⟨_, cut⟩ := child.1
+  have legal := allReplies_suffix (cut ▸ legal)
+  have fixed := post.1.2
+  worker_frame_child (exact kept)))
+
+set_option hygiene false in
+local macro "worker_checked_imax" : tactic => `(tactic| (
+  worker_checked_binder
+  obtain ⟨_, cut⟩ := member_prefix (fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1) _ _ underRun
+  obtain ⟨⟨_, _⟩, _, imaxRun, run⟩ := bind_body_ok run
+  have up := Ext.universes_imax_src (evalTransferWF_of_teuc hst ended.2) (allReplies_suffix (cut ▸ legal)) imaxRun
+  obtain ⟨⟨_, _⟩, mk, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
+  cases Result.ok_injective ret
+  refine ⟨fun t ht h => (nbe.Engine.sort.phys_kept t _ _ _ mk ht (ended.1.1 t ht h)).2, ?_,
+    (nbe.Engine.sort.key_kept _ _ _ _ mk ended.1.2.2).2⟩
+  intro ctx ht hk h
+  obtain ⟨ht', env, packed, extra, ⟨levels, slots⟩, fail⟩ := ended.1.2.1 ctx ht hk h
+  have newer := (term.Universes.imax.names_kept ctx _ _ _ _ up ht hk levels).2
+  exact (nbe.Engine.sort.names_kept ctx _ _ _ mk ht hk ⟨ht', env, packed, extra, ⟨newer, slots⟩, fail⟩).2))
+
+private noncomputable def workerCheckedNode := worker_branch_body checkedNode
+
+private theorem worker_checked_Lam (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (en : nbe.Engine) (v : nbe.V)
+    (d : U32) (env₁ : nbe.EnvId) (b : U32) (view : nbe.View)
+    (observe : en.view = .ok view) (seen : view.val v = .ok (.Lam d env₁ b)) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q →
+        TEUCFrame.holds t ev c en → WorkerKept en out.2) (workerCheckedNode (v, en) (.Lam d env₁ b)) := by
+  intro calls ih q out rest run legal fixed
+  unfold workerCheckedNode at run
+  have kept := WorkerKept.refl en
+  worker_checked_domain
+  worker_checked_binder
+  obtain ⟨⟨_, _⟩, mk, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
+  cases Result.ok_injective ret
+  refine ⟨?_, fun ctx ht hk h =>
+    (nbe.Engine.push.names_kept ctx _ _ _ mk ht hk (ended.1.2.1 ctx ht hk h) trivial).2,
+    (nbe.Engine.push.key_kept _ _ _ _ mk ended.1.2.2).2⟩
+  intro t ht h
+  have hv := nbe.Engine.view.phys_kept t en view observe ht h
+  have lam := nbe.View.val.phys_kept t _ _ _ seen ht hv
+  exact (nbe.Engine.push.phys_kept t _ _ _ mk ht (ended.1.1 t ht h) lam.2).2
+
+private theorem worker_checked_Pi (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (en : nbe.Engine) (v : nbe.V)
+    (d : U32) (env₁ : nbe.EnvId) (b : U32) (view : nbe.View)
+    (observe : en.view = .ok view) (seen : view.val v = .ok (.Pi d env₁ b)) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q →
+        TEUCFrame.holds t ev c en → WorkerKept en out.2) (workerCheckedNode (v, en) (.Pi d env₁ b)) := by
+  intro calls ih q out rest run legal fixed
+  unfold workerCheckedNode at run
+  have kept := WorkerKept.refl en
+  worker_checked_domain
+  worker_checked_imax
+
+private theorem worker_checked_LamType (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (en : nbe.Engine) (v : nbe.V)
+    (dom : nbe.V) (env₁ : nbe.EnvId) (b : U32) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q →
+        TEUCFrame.holds t ev c en → WorkerKept en out.2) (workerCheckedNode (v, en) (.LamType dom env₁ b)) := by
+  intro calls ih q out rest run legal fixed
+  unfold workerCheckedNode at run
+  have kept := WorkerKept.refl en
+  iterate 2 worker_frame_child (exact kept)
+  worker_checked_imax
+
+private theorem Worker.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once
+    (own : Option InputId) (t : term.Terms) (ev : env.Environment) (c : synthetic.Context)
+    (hst : StaticTransferWF t ev) (x : In Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.index) :
+    MBodySpec (workerSpec own t ev c)
+      (workerSpec own t ev c Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.index x)
+      (members Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨v, en⟩
+  rw [show members Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.index =
+    Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.member from
+    member_eq% Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.index] at run
+  unfold Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.member at run
+  worker_result_frame en out
+  have fixed := ready.2
+  obtain ⟨view, observe, run⟩ := bind_lift_ok run
+  obtain ⟨node, seen, run⟩ := bind_lift_ok run
+  cases node
+  case Neutral =>
+    have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ⟨fixed, trivial, trivial, trivial⟩
+    exact ⟨fun t ht h => (tail.2.1 t ht h).2,
+      fun ctx ht hk h => (tail.2.2.1 ctx ht hk h (view_names_val_fact ctx seen
+        (nbe.Engine.view.names_kept ctx en view observe ht hk h))).2, (tail.2.2.2 _ rfl).2⟩
+  case Nat =>
+    have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal
+      (by repeat' first | exact fixed | exact trivial | constructor)
+    exact ⟨fun t ht h => (tail.2.1 t ht h).2,
+      fun ctx ht hk h => (tail.2.2.1 ctx ht hk h).2, (tail.2.2.2 _ rfl).2⟩
+  case Lam d env₁ b =>
+    exact worker_checked_Lam own t ev c en v d env₁ b view observe seen calls ih _ _ _ run legal fixed
+  case Pi d env₁ b =>
+    exact worker_checked_Pi own t ev c hst en v d env₁ b view observe seen calls ih _ _ _ run legal fixed
+  case LamType dom env₁ b =>
+    exact worker_checked_LamType own t ev c hst en v dom env₁ b calls ih _ _ _ run legal fixed
+  case Str =>
+    have src := Ext.string_type_src (evalTransferWF_of_teuc hst fixed) legal (MBody.evalWith_ofBody_ok run)
+    exact ⟨fun t ht h => (nbe.Engine.string_type.phys_kept t _ _ src ht h).2,
+      fun ctx ht hk h => (nbe.Engine.string_type.names_kept ctx _ _ src ht hk h).2,
+      (nbe.Engine.string_type.key_kept _ _ _ src rfl).2⟩
+  case Unused =>
+    obtain ⟨⟨_, _⟩, failRun, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
+    cases Result.ok_injective ret
+    exact ⟨fun t ht h => (nbe.Engine.fail_str.phys_kept t _ _ _ failRun ht h).2,
+      fun ctx ht hk h => (nbe.Engine.fail_str.names_kept ctx _ _ _ failRun ht hk h).2,
+      (nbe.Engine.fail_str.key_kept _ _ _ _ failRun rfl).2⟩
+  case «Sort» =>
+    obtain ⟨allowed, _, allow, run⟩ := bind_body_ok run
+    obtain ⟨_, cut⟩ := body_prefix _ _ allow
+    have suffix := allReplies_suffix (cut ▸ legal)
+    by_cases valid : allowed = true
+    · replace run := (evalWith_dite_pos valid).symm.trans run
+      have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 suffix ⟨fixed, trivial⟩
+      exact ⟨fun t ht h => (tail.2.1 t ht h).2,
+        fun ctx ht hk h => (tail.2.2.1 ctx ht hk h).2, (tail.2.2.2 _ rfl).2⟩
+    replace run := (evalWith_dite_neg valid).symm.trans run
+    have wf := evalTransferWF_of_teuc hst fixed
+    obtain ⟨_, _, err, run⟩ := bind_body_ok run
+    have msg := error.undefined_universe_src wf.namesWF wf.storeLevelsWF suffix err
+    obtain ⟨⟨_, _⟩, failRun, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
+    cases Result.ok_injective ret
+    refine ⟨?_, ?_, (nbe.Engine.fail.key_kept _ _ _ _ _ failRun rfl).2⟩
+    · intro t ht h
+      refine (nbe.Engine.fail.phys_kept t _ _ _ _ failRun ht h ?_).2
+      intro f conv
+      cases Result.ok_injective conv
+      exact error.undefined_universe.phys_kept t _ _ _ _ _ msg ht
+    intro ctx ht hk h
+    refine (nbe.Engine.fail.names_kept ctx _ _ _ _ failRun ht hk h ?_).2
+    intro f conv
+    cases Result.ok_injective conv
+    exact trivial
+
+set_option hygiene false in
+local macro "increment_scan_guard " count:num : tactic => `(tactic| (
+  split at scan
+  case isFalse => cases Result.ok_injective scan
+  iterate $count obtain ⟨_, _, scan⟩ := bind_eq_ok scan
+  obtain ⟨choice, fork, eq⟩ := bind_eq_ok scan
+  cases choice <;> cases Result.ok_injective eq
+  have scan := fork))
+
+private noncomputable def workerIncrementRead := worker_branch_body incrementRead
+private noncomputable def workerIncrementResume := worker_branch_body incrementResume
+private abbrev WorkerIncrementInput := In Engine.increment_operand_loop.index
+private abbrev WorkerIncrementAnswer := Out Engine.increment_operand_loop.index
+private def workerIncrementEngine
+    (s : (nbe.Engine × nbe.V) ⊕ WorkerIncrementInput ⊕ WorkerIncrementAnswer) :=
+  s.elim Prod.fst (fun r => r.elim Prod.fst Prod.snd)
+
+private theorem worker_increment_read (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : WorkerIncrementInput) (v : nbe.Val) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c x.1 →
+        WorkerKept x.1 (workerIncrementEngine out) ∧ TEUCFrame.holds t ev c (workerIncrementEngine out) ∧
+        (∀ next, out = .inr (.inl next) → next.2.2.2.2.2.2.2.2 = x.2.2.2.2.2.2.2.2))
+      (workerIncrementRead x v) := by
+  intro calls ih q out rest run legal fixed
+  unfold workerIncrementRead at run
+  cases v
+  case Neutral head sp =>
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨slot, _, run⟩ := bind_lift_ok run
+    obtain ⟨route, _, branch, finish⟩ := MBody.evalWith_bind_ok run
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok finish
+    have same : route = out := by cases route <;> exact Result.ok_injective ret
+    subst out
+    by_cases cached : (slot.whnf_or_domain != nbe.NONE) = true
+    · cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_pos cached).symm.trans branch)).1
+      exact ⟨.refl _, fixed, fun _ h => by cases h⟩
+    obtain ⟨choice, _, scan, resume⟩ := MBody.evalWith_bind_ok ((evalWith_dite_neg cached).symm.trans branch)
+    obtain ⟨scanEq, rfl⟩ := MBody.evalWith_lift_ok scan
+    rcases choice with _ | next
+    case inr =>
+      have scan := scanEq
+      cases Result.ok_injective (MBody.evalWith_lift_ok resume).1
+      suffices next.1 = x.1 ∧ next.2.2.2.2.2.2.2.2 = x.2.2.2.2.2.2.2.2 by
+        refine ⟨?_, ?_, fun _ h => by cases h; exact this.2⟩
+        · change WorkerKept x.1 next.1
+          rw [this.1]
+          exact .refl _
+        change TEUCFrame.holds t ev c next.1
+        rw [this.1]
+        exact fixed
+      increment_scan_guard 1
+      increment_scan_guard 2
+      increment_scan_guard 5
+      iterate 2
+        split at scan
+        case isFalse => cases Result.ok_injective scan
+        iterate 3 obtain ⟨_, _, scan⟩ := bind_eq_ok scan
+      cases Result.ok_injective scan
+      exact ⟨rfl, rfl⟩
+    obtain ⟨⟨r, first⟩, _, call, branch⟩ := bind_call_ok resume
+    have post := (ih _ _ _ _ _ call).2 legal ⟨fixed, trivial, trivial⟩
+    have kept : WorkerKept x.1 first :=
+      ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+        (post.2.2.2 _ rfl).2⟩
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok branch
+    rcases r with (_ | _) | _ <;> cases Result.ok_injective ret
+    · exact ⟨kept, post.1.2, fun _ h => by cases h⟩
+    · exact ⟨kept, post.1.2, fun _ h => by cases h; rfl⟩
+    exact ⟨kept, post.1.2, fun _ h => by cases h⟩
+  all_goals
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨.refl _, fixed, fun _ h => by cases h⟩
+
+private def workerIncrementNext (s : WorkerIncrementAnswer ⊕ WorkerIncrementInput) :=
+  s.elim Prod.snd Prod.fst
+
+private def workerIncrementPop (s : WorkerIncrementAnswer ⊕ WorkerIncrementInput ⊕ WorkerIncrementAnswer) :=
+  s.elim Prod.snd (fun b => b.elim Prod.fst Prod.snd)
+
+set_option hygiene false in
+local macro "worker_increment_update " update:ident : tactic => `(tactic| (
+  refine ⟨?_, ?_, rfl⟩
+  · intro t ht old
+    exact ⟨old.1, ⟨vecTermsIn_index_mut_update $update old.2.1 rfl, old.2.1.2⟩, old.2.2⟩
+  intro ctx ht hk h
+  obtain ⟨ht', env, packed, extra, ⟨levels, slots⟩, fail⟩ := h
+  exact ⟨ht', env, packed, extra, ⟨levels, SlotNamesIn.update slots $update rfl⟩, fail⟩))
+
+private theorem worker_increment_resume (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : WorkerIncrementInput) (p : nbe.Engine × nbe.V) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c p.1 →
+        WorkerKept p.1 (workerIncrementNext out) ∧
+          (∀ next, out = .inr next → TEUCFrame.holds t ev c next.1 ∧ next.2.2.2.2.2.2.2.2 = x.2.2.2.2.2.2.2.2))
+      (workerIncrementResume x p) := by
+  intro calls ih q out rest run legal fixed
+  unfold workerIncrementResume at run
+  obtain ⟨⟨store, cur⟩, stamp, run⟩ := bind_lift_ok run
+  have front : WorkerKept p.1 { p.1 with s := store } ∧ TEUCFrame.holds t ev c { p.1 with s := store } := by
+    split at stamp
+    case isFalse =>
+      cases Result.ok_injective stamp
+      exact ⟨.refl _, fixed⟩
+    obtain ⟨_, _, stamp⟩ := bind_eq_ok stamp
+    obtain ⟨⟨_, _⟩, update, stamp⟩ := bind_eq_ok stamp
+    cases Result.ok_injective stamp
+    refine ⟨?_, fixed⟩
+    worker_increment_update update
+  obtain ⟨⟨r, first⟩, mid, step, run⟩ := bind_call_ok run
+  have child := ih _ _ _ _ _ step
+  have post := child.2 legal ⟨front.2, trivial⟩
+  have kept : WorkerKept p.1 first := front.1.trans
+    ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+      (post.2.2.2 _ rfl).2⟩
+  obtain ⟨choice, _, branch, finish⟩ := MBody.evalWith_bind_ok run
+  suffices done : WorkerKept p.1 (workerIncrementPop choice) ∧
+      (∀ next, choice = .inr (.inl next) → TEUCFrame.holds t ev c next.1 ∧ next.2.2.2.2.2.2.2.2 = x.2.2.2.2.2.2.2.2) by
+    have ret := (MBody.evalWith_lift_ok finish).1
+    rcases choice with _ | next | _ <;> cases Result.ok_injective ret
+    · exact ⟨done.1, fun _ h => by cases h⟩
+    · exact ⟨done.1, fun _ h => by cases h; exact done.2 next rfl⟩
+    exact ⟨done.1, fun _ h => by cases h⟩
+  rcases r with opt | _
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok branch).1
+    exact ⟨kept, fun _ h => by cases h⟩
+  cases opt
+  case some =>
+    obtain ⟨⟨_, _, _⟩, endRun, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok branch).1
+    cases Result.ok_injective ret
+    refine ⟨kept.trans ?_, fun _ h => by cases h⟩
+    exact ⟨fun t ht h => (nbe.Engine.finish_increment_pending.phys_kept t _ _ _ _ endRun ht h).2.1,
+      fun ctx ht hk h => (nbe.Engine.finish_increment_pending.names_kept ctx _ _ _ _ endRun ht hk h).2.1,
+      (nbe.Engine.finish_increment_pending.key_kept _ _ _ _ _ endRun rfl).2.1⟩
+  obtain ⟨⟨item, _⟩, _, branch⟩ := bind_lift_ok branch
+  cases item
+  case none =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok branch).1
+    exact ⟨kept, fun _ h => by cases h⟩
+  obtain ⟨_, _, branch⟩ := bind_lift_ok branch
+  obtain ⟨v, _, branch⟩ := bind_lift_ok branch
+  cases v with
+  | Neutral head sp =>
+    cases head with
+    | Const _ _ _ =>
+      obtain ⟨_, cut⟩ := child.1
+      obtain ⟨⟨r, next⟩, _, call, branch⟩ := bind_call_ok branch
+      have tail := (ih _ _ _ _ _ call).2 (allReplies_suffix (cut ▸ legal)) ⟨post.1.2, trivial, trivial, trivial⟩
+      have kept : WorkerKept p.1 next := kept.trans
+        ⟨fun t ht h => (tail.2.1 t ht h).2, fun ctx ht hk h => (tail.2.2.1 ctx ht hk h).2,
+          (tail.2.2.2 _ rfl).2⟩
+      have ret := (MBody.evalWith_lift_ok branch).1
+      cases r
+      case Err =>
+        cases Result.ok_injective ret
+        exact ⟨kept, fun _ h => by cases h⟩
+      iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+      obtain ⟨⟨_, _⟩, update, ret⟩ := bind_eq_ok ret
+      obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+      cases Result.ok_injective ret
+      refine ⟨kept.trans ?_, fun _ h => by cases h; exact ⟨tail.1.2, rfl⟩⟩
+      worker_increment_update update
+    | _ => exact (vis_not_ok (MBody.evalWith_lift_ok branch).1).elim
+  | _ => exact (vis_not_ok (MBody.evalWith_lift_ok branch).1).elim
+
+private theorem Worker.Engine.increment_operand_loop (own : Option InputId) (t : term.Terms)
+    (ev : env.Environment) (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : WorkerIncrementInput) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.increment_operand_loop.index x)
+      (members Engine.increment_operand_loop.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.increment_operand_loop own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rw [show members Engine.increment_operand_loop.index = Engine.increment_operand_loop.member from
+    member_eq% Engine.increment_operand_loop.index] at run
+  unfold Engine.increment_operand_loop.member at run
+  suffices kept : WorkerKept x.1 out.2 by
+    exact ⟨fun t ht h => ⟨by cases out.1 <;> first | exact trivial | exact fun _ _ => trivial, kept.1 t ht h⟩,
+      fun ctx ht hk h _ => ⟨by cases out.1 <;> first | exact trivial | exact fun _ _ => trivial, kept.2.1 ctx ht hk h⟩,
+      fun k h _ _ => ⟨trivial, kept.2.2.trans h⟩⟩
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨node, _, run⟩ := bind_lift_ok run
+  obtain ⟨route, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  have front := worker_increment_read own t ev c x node calls ih _ _ _ step legal ready.1
+  obtain ⟨_, cut⟩ := member_prefix consumed _ _ step
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨answer, _, branch, resume⟩ := MBody.evalWith_bind_ok run
+  have post : WorkerKept x.1 (workerIncrementNext answer) ∧
+      (∀ next, answer = .inr next → TEUCFrame.holds t ev c next.1 ∧ next.2.2.2.2.2.2.2.2 = x.2.2.2.2.2.2.2.2) := by
+    rcases route with p | _ | _
+    · have tail := worker_increment_resume own t ev c x p calls ih _ _ _ branch legal front.2.1
+      exact ⟨front.1.trans tail.1, tail.2⟩
+    · cases Result.ok_injective (MBody.evalWith_lift_ok branch).1
+      exact ⟨front.1, fun _ h => by cases h; exact ⟨front.2.1, front.2.2 _ rfl⟩⟩
+    cases Result.ok_injective (MBody.evalWith_lift_ok branch).1
+    exact ⟨front.1, fun _ h => by cases h⟩
+  rcases answer with _ | next
+  · cases Result.ok_injective (MBody.evalWith_lift_ok resume).1
+    exact post.1
+  obtain ⟨_, cut⟩ := member_prefix consumed _ _ branch
+  obtain ⟨fixed, same⟩ := post.2 next rfl
+  have ctx : TEUCFrame.holds t ev c next.2.2.2.2.2.2.2.2 := same.symm ▸ ready.2.2.2.2.2.2.2.2
+  have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok resume)).2 (allReplies_suffix (cut ▸ legal))
+    ⟨fixed, trivial, trivial, trivial, trivial, trivial, trivial, trivial, ctx⟩
+  have envEq : next.2.2.2.2.2.2.2.2.1 = next.1.env := ctx.1.trans fixed.2.1.symm
+  have ctxEq : next.2.2.2.2.2.2.2.2.2 = next.1.context := ctx.2.trans fixed.2.2.1.symm
+  exact post.1.trans ⟨fun t ht h => (tail.2.1 t ht h).2,
+    fun ctx ht hk h => (tail.2.2.1 ctx ht hk h (envEq.symm ▸ h.2.1)).2, (tail.2.2.2 _ rfl envEq ctxEq).2⟩
+
+private noncomputable def workerArithArgs := worker_branch_body arithArgs
+private noncomputable def workerArithResume := worker_branch_body arithResume
+private noncomputable def workerArithCompute := worker_branch_body arithCompute
+private abbrev WorkerBig := num_bigint.biguint.BigUint
+
+set_option hygiene false in
+local macro "worker_arith_nat " count:num : tactic => `(tactic| (
+  iterate $count obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+  obtain ⟨⟨_, _⟩, mk, ret⟩ := bind_eq_ok ret
+  cases Result.ok_injective ret
+  exact kept.trans ⟨fun t ht h => (nbe.Engine.nat.phys_kept t _ _ _ mk ht h).2,
+    fun ctx ht hk h => (nbe.Engine.nat.names_kept ctx _ _ _ mk ht hk h).2,
+    (nbe.Engine.nat.key_kept _ _ _ _ mk rfl).2⟩))
+
+set_option hygiene false in
+local macro "worker_arith_count" : tactic => `(tactic| (
+  obtain ⟨⟨r, first⟩, count, ret⟩ := bind_eq_ok ret
+  have kept : WorkerKept en first :=
+    ⟨fun t ht h => (nbe.Engine.native_count.phys_kept t _ _ _ _ count ht h).2,
+      fun ctx ht hk h => (nbe.Engine.native_count.names_kept ctx _ _ _ _ count ht hk h).2,
+      (nbe.Engine.native_count.key_kept _ _ _ _ _ count rfl).2⟩
+  cases r
+  case Err =>
+    cases Result.ok_injective ret
+    exact kept))
+
+set_option hygiene false in
+local macro "worker_arith_limit " count:num : tactic => `(tactic| (
+  iterate $count obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+  split at ret
+  case isTrue =>
+    obtain ⟨_, msg, ret⟩ := bind_eq_ok ret
+    obtain ⟨⟨_, _⟩, failRun, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    refine kept.trans ⟨?_, ?_, (nbe.Engine.fail.key_kept _ _ _ _ _ failRun rfl).2⟩
+    · intro t ht h
+      refine (nbe.Engine.fail.phys_kept t _ _ _ _ failRun ht h ?_).2
+      intro f conv
+      cases Result.ok_injective conv
+      exact diagnostic_str_fact t msg
+    intro ctx ht hk h
+    refine (nbe.Engine.fail.names_kept ctx _ _ _ _ failRun ht hk h ?_).2
+    intro f conv
+    cases Result.ok_injective conv
+    exact trivial
+  worker_arith_nat 1))
+
+set_option hygiene false in
+local macro "worker_arith_bool" : tactic => `(tactic| (
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨yes, _, run⟩ := bind_lift_ok run
+  by_cases positive : yes = true
+  case' pos => replace run := (evalWith_dite_pos positive).symm.trans run
+  case' neg => replace run := (evalWith_dite_neg positive).symm.trans run
+  all_goals
+    obtain ⟨⟨r, found⟩, mid, step, run⟩ := bind_body_ok run
+    have src := Ext.known_src (evalTransferWF_of_teuc hst fixed) legal step
+    have front : WorkerKept en found :=
+      ⟨fun t ht h => (nbe.Engine.impl.known.phys_kept t _ _ _ _ src ht h (fun _ _ => trivial)).2,
+        fun ctx ht hk h => (nbe.Engine.impl.known.names_kept ctx _ _ _ _ src ht hk h (fun _ _ => trivial)).1.2,
+        (nbe.Engine.impl.known.key_kept _ _ _ _ _ src rfl).2⟩
+    cases r
+    case Err =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+      exact front
+    obtain ⟨_, cut⟩ := body_prefix _ _ step
+    have fixed := (WF.nbe.Engine.impl.known.teuc_wf t ev c _ _ _ _ fixed src).2
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨⟨_, _⟩, _, named, run⟩ := bind_body_ok run
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    have mk := Ext.named_src (evalTransferWF_of_teuc hst fixed) (allReplies_suffix (cut ▸ legal)) named
+    refine ⟨fun t ht h => (nbe.Engine.named.phys_kept t _ _ _ _ mk ht (front.1 t ht h)).2,
+      ?_, (nbe.Engine.named.key_kept _ _ _ _ _ mk front.2.2).2⟩
+    intro ctx ht hk h
+    have hn := nbe.Engine.impl.known.names_kept ctx _ _ _ _ src ht hk h (fun _ _ => trivial)
+    exact (nbe.Engine.named.names_kept ctx _ _ _ _ mk ht hk hn.1.2 hn.2).2))
+
+private theorem worker_arith_compute (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (op : native.Op) (en : nbe.Engine)
+    (pair : WorkerBig × WorkerBig) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c en →
+        WorkerKept en out.2) (workerArithCompute op en pair) := by
+  intro calls ih q out rest run legal fixed
+  unfold workerArithCompute at run
+  cases op
+  case Beq | Ble => worker_arith_bool
+  all_goals
+    have kept := WorkerKept.refl en
+    obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok run
+  case Pow =>
+    worker_arith_count
+    iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    split at ret
+    case isFalse => worker_arith_nat 1
+    split at ret
+    case isFalse => worker_arith_nat 1
+    worker_arith_limit 4
+  case ShiftLeft =>
+    obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    split at ret
+    case isTrue => worker_arith_nat 0
+    worker_arith_count
+    worker_arith_limit 6
+  case Mod =>
+    obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    split at ret
+    case isTrue => worker_arith_nat 0
+    worker_arith_nat 1
+  case Sub | Div =>
+    obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    split at ret <;> worker_arith_nat 1
+  all_goals worker_arith_nat 1
+
+private theorem worker_arith_resume (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (op : native.Op) (probed : Bool)
+    (r : core.result.Result (Option (WorkerBig × WorkerBig)) nbe.Fail) (en : nbe.Engine) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c en →
+        WorkerKept en out.2) (workerArithResume op probed (r, en)) := by
+  intro calls ih q out rest run legal fixed
+  unfold workerArithResume at run
+  obtain ⟨s, reset, run⟩ := bind_lift_ok run
+  have front : s.elim (fun p => WorkerKept en p ∧ TEUCFrame.holds t ev c p) (fun p => WorkerKept en p.2) := by
+    cases probed
+    case false =>
+      cases Result.ok_injective reset
+      exact ⟨.refl _, fixed⟩
+    simp only [ite_true, core.mem.take, core.default.DefaultBool.default, bind_ok, Aeneas.Std.uncurry_apply_pair] at reset
+    by_cases exhausted : en.aborted = true
+    · erw [ite_eq_left exhausted] at reset
+      cases Result.ok_injective reset
+      exact (WorkerKept.refl en).clearFailure
+    erw [ite_eq_right exhausted] at reset
+    cases Result.ok_injective reset
+    exact ⟨WorkerKept.refl en, fixed⟩
+  rcases s with next | _
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact front
+  change WorkerKept en next ∧ TEUCFrame.holds t ev c next at front
+  rcases r with (_ | pair) | _
+  case none | Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact front.1
+  exact front.1.trans (worker_arith_compute own t ev c hst op next pair calls ih _ _ _ run legal front.2)
+
+private theorem worker_closed_kept {en next : nbe.Engine} {v : nbe.V} {b : Bool}
+    (run : en.closed v = .ok (b, next)) : WorkerKept en next :=
+  ⟨fun t ht h => (nbe.Engine.closed.phys_kept t _ _ _ run ht h).2,
+    fun ctx ht hk h => (nbe.Engine.closed.names_kept ctx _ _ _ run ht hk h).2,
+    (nbe.Engine.closed.key_kept _ _ _ _ run rfl).2⟩
+
+private theorem worker_arith_args (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.native_arithmetic.index)
+    (op : native.Op) (enabled : Bool) (yes : enabled = true) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c x.1 →
+        WorkerKept x.1 out.2) (workerArithArgs x op enabled yes) := by
+  intro calls ih q out rest run legal fixed
+  unfold workerArithArgs at run
+  iterate 4 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨en, _⟩, check, run⟩ := bind_lift_ok run
+  have front : WorkerKept x.1 en ∧ TEUCFrame.holds t ev c en := by
+    split at check
+    case isTrue =>
+      cases Result.ok_injective check
+      exact ⟨.refl _, fixed⟩
+    obtain ⟨⟨_, _⟩, left, check⟩ := bind_eq_ok check
+    obtain ⟨⟨_, _⟩, right, check⟩ := bind_eq_ok check
+    cases Result.ok_injective check
+    have live := (WF.nbe.Engine.closed.teuc_wf t ev c _ _ _ fixed left).2
+    split at right
+    case isFalse =>
+      cases Result.ok_injective right
+      exact ⟨worker_closed_kept left, live⟩
+    obtain ⟨⟨_, _⟩, second, right⟩ := bind_eq_ok right
+    cases Result.ok_injective right
+    exact ⟨(worker_closed_kept left).trans (worker_closed_kept second),
+      (WF.nbe.Engine.closed.teuc_wf t ev c _ _ _ live second).2⟩
+  obtain ⟨probed, _, run⟩ := bind_lift_ok run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have child := ih _ _ _ _ _ call
+  have post := child.2 legal ⟨front.2, trivial, trivial, trivial, trivial, trivial⟩
+  have kept : WorkerKept x.1 first := front.1.trans
+    ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+      (post.2.2.2 _ rfl).2⟩
+  obtain ⟨_, cut⟩ := child.1
+  exact kept.trans (worker_arith_resume own t ev c hst op probed r first calls ih _ _ _ run
+    (allReplies_suffix (cut ▸ legal)) post.1.2)
+
+private theorem Worker.Engine.native_arithmetic (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.native_arithmetic.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.native_arithmetic.index x)
+      (members Engine.native_arithmetic.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.native_arithmetic own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rw [show members Engine.native_arithmetic.index = Engine.native_arithmetic.member from
+    member_eq% Engine.native_arithmetic.index] at run
+  unfold Engine.native_arithmetic.member at run
+  let en := x.1
+  worker_result_frame en out
+  obtain ⟨off, _, run⟩ := bind_lift_ok run
+  by_cases disabled : off = true
+  · cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_pos disabled).symm.trans run)).1
+    exact .refl _
+  replace run := (evalWith_dite_neg disabled).symm.trans run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨len, _, run⟩ := bind_lift_ok run
+  by_cases wrong : (len != 2#u32) = true
+  · cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_pos wrong).symm.trans run)).1
+    exact .refl _
+  replace run := (evalWith_dite_neg wrong).symm.trans run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨_, _, read, run⟩ := bind_body_ok run
+  obtain ⟨_, cut⟩ := body_prefix _ _ read
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨opt, _, run⟩ := bind_lift_ok run
+  rcases opt with _ | op
+  case none =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact .refl _
+  obtain ⟨cached, _, run⟩ := bind_lift_ok run
+  rcases cached with _ | enabled
+  case some =>
+    by_cases yes : enabled = true
+    · exact worker_arith_args own t ev c hst x op enabled yes calls ih _ _ _
+        ((evalWith_dite_pos yes).symm.trans run) legal ready.1
+    cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg yes).symm.trans run)).1
+    exact .refl _
+  obtain ⟨demand, _, run⟩ := bind_lift_ok run
+  by_cases yes : demand = true
+  case neg =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg yes).symm.trans run)).1
+    exact .refl _
+  replace run := (evalWith_dite_pos yes).symm.trans run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨r, _⟩, _, beat, run⟩ := bind_body_ok run
+  have ret := (MBody.evalWith_lift_ok run).1
+  have kept := worker_heartbeat_kept beat
+  cases r <;> cases Result.ok_injective ret <;> exact ⟨kept.1, kept.2.1, kept.2.2⟩
+
+private noncomputable def workerQuotTest := worker_branch_body quotTest
+private noncomputable def workerQuotResume := worker_branch_body quotResume
+private noncomputable def workerQuotFinish := worker_branch_body quotFinish
+private abbrev QuotInput := In Engine.quot.index
+private abbrev QuotAnswer := Out Engine.quot.index
+
+private theorem ProjectKept.thenWorker {n : U32} {en first last : nbe.Engine} (front : ProjectKept n en first)
+    (tail : WorkerKept first last) : ProjectKept n en last :=
+  ⟨fun t ht h => tail.1 t ht (front.1 t ht h),
+    fun ctx ht hk h hn => tail.2.1 ctx ht hk (front.2.1 ctx ht hk h hn), tail.2.2.trans front.2.2⟩
+
+private def quotFrame (n : U32) (t : term.Terms) (ev : env.Environment) (c : synthetic.Context)
+    (en : nbe.Engine) (s : (nbe.Engine × Bool) ⊕ QuotAnswer) : Prop :=
+  s.elim (fun p => ProjectKept n en p.1 ∧ TEUCFrame.holds t ev c p.1) (fun p => ProjectKept n en p.2)
+
+private def quotChoiceFrame (t : term.Terms) (ev : env.Environment) (c : synthetic.Context)
+    (en : nbe.Engine) (s : nbe.Store ⊕ QuotAnswer ⊕ (nbe.Engine × Bool)) : Prop :=
+  s.elim (fun store => store = en.s)
+    (fun r => r.elim (fun p => WorkerKept en p.2) (fun p => WorkerKept en p.1 ∧ TEUCFrame.holds t ev c p.1))
+
+private theorem worker_quot_finish (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : QuotInput) (idx len : Usize) (sp : U32)
+    (en : nbe.Engine) (s : (nbe.Engine × Bool) ⊕ QuotAnswer) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → quotFrame x.2.1 t ev c en s →
+        ProjectKept x.2.1 en out.2) (workerQuotFinish x idx len sp s) := by
+  intro calls ih q out rest run legal frame
+  unfold workerQuotFinish at run
+  rcases s with ⟨first, yes⟩ | _
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact frame
+  change ProjectKept x.2.1 en first ∧ TEUCFrame.holds t ev c first at frame
+  by_cases accept : yes = true
+  case neg =>
+    obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg accept).symm.trans run)
+    obtain ⟨⟨_, _⟩, failRun, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    exact frame.1.thenWorker ⟨fun t ht h => (nbe.Engine.fail_str.phys_kept t _ _ _ failRun ht h).2,
+      fun ctx ht hk h => (nbe.Engine.fail_str.names_kept ctx _ _ _ failRun ht hk h).2,
+      (nbe.Engine.fail_str.key_kept _ _ _ _ failRun rfl).2⟩
+  replace run := (evalWith_dite_pos accept).symm.trans run
+  iterate 17 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨_, _⟩, _, call, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ call).2 legal (by repeat' first | exact frame.2 | exact trivial | constructor)
+  obtain ⟨_, _, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
+  cases Result.ok_injective ret
+  exact frame.1.thenWorker ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+    (post.2.2.2 _ rfl).2⟩
+
+private theorem worker_quot_resume (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : QuotInput) (idx len : Usize)
+    (en : nbe.Engine) (v : nbe.V) (sp : U32) (s : nbe.Store ⊕ QuotAnswer ⊕ (nbe.Engine × Bool)) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c en →
+        quotChoiceFrame t ev c en s → ProjectKept x.2.1 en out.2) (workerQuotResume x idx len (.Ok v, en) v sp s) := by
+  intro calls ih q out rest run legal fixed frame
+  unfold workerQuotResume at run
+  obtain ⟨choice, _, step, done⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨_, cut⟩ := member_prefix (fun j y a w b call => (ih j y a w b call).1) _ _ step
+  refine worker_quot_finish own t ev c x idx len sp en choice calls ih _ _ _ done
+    (allReplies_suffix (cut ▸ legal)) ?_
+  rcases s with store | _ | _
+  case inl =>
+    change store = en.s at frame
+    subst store
+    have run := step
+    iterate 5 obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+    have child := ih _ _ _ _ _ call
+    have post := child.2 legal (by repeat' first | exact fixed | exact trivial | constructor)
+    have front : ProjectKept x.2.1 en first :=
+      ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h hn => (post.2.2.1 ctx ht hk h hn).2,
+        (post.2.2.2 _ rfl).2⟩
+    cases r
+    case Err =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+      exact front
+    obtain ⟨_, cut⟩ := child.1
+    have legal := allReplies_suffix (cut ▸ legal)
+    have fixed := post.1.2
+    let en := first
+    have kept := WorkerKept.refl en
+    worker_frame_child (exact front.thenWorker kept)
+    obtain ⟨⟨r, next⟩, _, call, run⟩ := bind_call_ok run
+    have post := (ih _ _ _ _ _ call).2 legal (by repeat' first | exact fixed | exact trivial | constructor)
+    have kept : WorkerKept en next := kept.trans
+      ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+        (post.2.2.2 _ rfl).2⟩
+    cases r <;> cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    · exact ⟨front.thenWorker kept, post.1.2⟩
+    · exact front.thenWorker kept
+  all_goals cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+  · exact WorkerKept.project frame
+  · unfold quotChoiceFrame at frame
+    simp only [Sum.elim_inr] at frame
+    exact ⟨frame.1.project, frame.2⟩
+
+set_option hygiene false in
+local macro "quot_read" : tactic => `(tactic| (
+  obtain ⟨_, _, read, run⟩ := bind_body_ok run
+  obtain ⟨_, cut⟩ := body_prefix _ _ read
+  have legal := allReplies_suffix (cut ▸ legal)))
+
+private theorem worker_quot_test (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : QuotInput) (idx : Usize)
+    (en : nbe.Engine) (v : nbe.V) (sp mk : U32) (levels : nbe.List) (level : Option U32) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c en →
+        quotChoiceFrame t ev c en out) (workerQuotTest x idx (.Ok v, en) sp mk levels level) := by
+  intro calls ih q out rest run legal fixed
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  unfold workerQuotTest at run
+  cases level
+  case none =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    rfl
+  obtain ⟨pos, _, read, run⟩ := bind_body_ok run
+  obtain ⟨_, cut⟩ := body_prefix _ _ read
+  have legal := allReplies_suffix (cut ▸ legal)
+  by_cases positive : pos = true
+  case neg =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg positive).symm.trans run)).1
+    rfl
+  replace run := (evalWith_dite_pos positive).symm.trans run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  quot_read
+  obtain ⟨same, _, packageRun, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨_, beginCut⟩ := member_prefix consumed _ _ packageRun
+  have legal := allReplies_suffix (beginCut ▸ legal)
+  iterate 3 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨mkLevel, _, run⟩ := bind_lift_ok run
+  iterate 8 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨first, agrees⟩, _, compare, run⟩ := MBody.evalWith_bind_ok run
+  have front : WorkerKept en first ∧ TEUCFrame.holds t ev c first := by
+    cases mkLevel
+    case none =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok compare).1
+      exact ⟨.refl _, fixed⟩
+    have kept := WorkerKept.refl en
+    have run := compare
+    worker_level_eq
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨kept, fixed⟩
+  obtain ⟨_, cut⟩ := member_prefix consumed _ _ compare
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨route, _, branch, done⟩ := MBody.evalWith_bind_ok run
+  have ret := (MBody.evalWith_lift_ok done).1
+  suffices post : route.elim (fun p => WorkerKept en p ∧ TEUCFrame.holds t ev c p)
+      (fun s => s.elim (fun p => WorkerKept en p.2) (fun p => WorkerKept en p.1 ∧ TEUCFrame.holds t ev c p.1)) by
+    rcases route with _ | _ | _ <;> obtain ⟨_, pair, ret⟩ := bind_eq_ok ret <;>
+      cases Result.ok_injective pair <;> cases Result.ok_injective ret <;> exact post
+  have run := branch
+  by_cases package : same = true
+  case neg =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg package).symm.trans run)).1
+    exact front
+  replace run := (evalWith_dite_pos package).symm.trans run
+  by_cases equal : agrees = true
+  case neg =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg equal).symm.trans run)).1
+    exact front
+  replace run := (evalWith_dite_pos equal).symm.trans run
+  have kept := front.1
+  have fixed := front.2
+  worker_frame_child (exact kept)
+  rename_i yes _
+  by_cases compatible : yes = true
+  case neg =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg compatible).symm.trans run)).1
+    exact ⟨kept, fixed⟩
+  replace run := (evalWith_dite_pos compatible).symm.trans run
+  worker_frame_child (exact kept)
+  cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+  exact ⟨kept, fixed⟩
+
+set_option hygiene false in
+local macro "worker_project_return" : tactic => `(tactic| (
+  cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+  exact kept.project))
+
+private theorem Worker.Engine.quot (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : QuotInput) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.quot.index x)
+      (members Engine.quot.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.quot own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  let en := x.1
+  let n := x.2.1
+  worker_projection_frame
+  have kept := WorkerKept.refl en
+  have fixed := ready.1
+  rw [show members Engine.quot.index = Engine.quot.member from member_eq% Engine.quot.index] at run
+  unfold Engine.quot.member at run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  quot_read
+  obtain ⟨idx, _, run⟩ := bind_lift_ok run
+  iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨len, _, run⟩ := bind_lift_ok run
+  by_cases short : len ≤ idx
+  · replace run := (evalWith_dite_pos short).symm.trans run
+    worker_project_return
+  replace run := (evalWith_dite_neg short).symm.trans run
+  iterate 3 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  worker_frame_child (exact kept.project)
+  rename_i v _
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨value, _, run⟩ := bind_lift_ok run
+  cases value with
+  | Neutral head sp =>
+    cases head with
+    | Const mk levels cls =>
+      cases cls
+      case QuotMk =>
+        obtain ⟨_, _, run⟩ := bind_lift_ok run
+        obtain ⟨arity, _, run⟩ := bind_lift_ok run
+        by_cases wrong : (arity != 3#u32) = true
+        · replace run := (evalWith_dite_pos wrong).symm.trans run
+          worker_project_return
+        replace run := (evalWith_dite_neg wrong).symm.trans run
+        iterate 3 obtain ⟨_, _, run⟩ := bind_lift_ok run
+        obtain ⟨level, _, run⟩ := bind_lift_ok run
+        obtain ⟨s, _, test, run⟩ := MBody.evalWith_bind_ok run
+        have post := worker_quot_test own t ev c hst x idx next v sp mk levels level calls ih _ _ _ test legal fixed
+        obtain ⟨_, cut⟩ := member_prefix (fun j y a w b call => (ih j y a w b call).1) _ _ test
+        exact kept.thenProject (worker_quot_resume own t ev c x idx len next v sp s calls ih _ _ _ run
+          (allReplies_suffix (cut ▸ legal)) fixed post)
+      all_goals worker_project_return
+    | _ => worker_project_return
+  | _ => worker_project_return
+
+private noncomputable def workerEtaFinish := worker_branch_body etaFinish
+private noncomputable def workerEtaTest := worker_branch_body etaTest
+private noncomputable def workerEtaCtor := worker_branch_body etaCtor
+private noncomputable def workerEtaInduct := worker_branch_body etaInduct
+private noncomputable def workerEtaTyped := worker_branch_body etaTyped
+private abbrev EtaInput := In Engine.structure_eta.index
+private def workerEtaPost (x : EtaInput) (ctor : U32) (en : nbe.Engine) (out : Out Engine.structure_eta.index) : Prop :=
+  (∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t out.2) ∧
+  (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
+    KeepsNames.keeps ctx en → x.2.1.val < ctx.count → ctor.val < ctx.count → KeepsNames.keeps ctx out.2) ∧
+  (out.2.env, out.2.known, out.2.context, out.2.params) = (en.env, en.known, en.context, en.params)
+
+private theorem worker_eta_finish (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : EtaInput) (sp : U32) (ls : nbe.List)
+    (params : Usize) (ctor : U32) (fields : Usize) (en : nbe.Engine) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c en →
+        workerEtaPost x ctor en out)
+      (workerEtaFinish x sp ls params ctor fields en) := by
+  intro calls ih q out rest run legal fixed
+  unfold workerEtaFinish at run
+  obtain ⟨⟨_, made⟩, _, mk, run⟩ := bind_body_ok run
+  have src := Ext.constant_src (evalTransferWF_of_teuc hst fixed) legal mk
+  have front : ProjectKept ctor en made :=
+    ⟨fun t ht h => (nbe.Engine.constant.phys_kept t _ _ _ _ src ht h).2,
+      fun ctx ht hk h hn => (nbe.Engine.constant.names_kept ctx _ _ _ _ src ht hk h hn).2,
+      (nbe.Engine.constant.key_kept _ _ _ _ _ src rfl).2⟩
+  have fixed := (WF.nbe.Engine.constant.teuc_wf t ev c _ _ _ _ fixed src).2
+  obtain ⟨_, cut⟩ := body_prefix _ _ mk
+  have legal := allReplies_suffix (cut ▸ legal)
+  iterate 6 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨s, _, call, run⟩ := bind_call_ok run
+  have child := ih _ _ _ _ _ call
+  have post := child.2 legal ⟨trivial, fixed, trivial, trivial, trivial⟩
+  cases s
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨fun t ht h => (post.2.1 t ht (front.1 t ht h)).2,
+      fun ctx ht hk h hn hc => (post.2.2.1 ctx ht hk (front.2.1 ctx ht hk h hc) hn).2,
+      (post.2.2.2 _ front.2.2).2⟩
+  obtain ⟨_, cut⟩ := child.1
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 (allReplies_suffix (cut ▸ legal))
+    ⟨post.1.1, trivial, trivial⟩
+  exact ⟨fun t ht h => (tail.2.1 t ht (post.2.1 t ht (front.1 t ht h)).1).2,
+    fun ctx ht hk h hn hc => (tail.2.2.1 ctx ht hk (post.2.2.1 ctx ht hk (front.2.1 ctx ht hk h hc) hn).1).2,
+    (tail.2.2.2 _ (post.2.2.2 _ front.2.2).1).2⟩
+
+set_option hygiene false in
+local macro "eta_require " test:term : tactic => `(tactic| (
+  by_cases pass : $test
+  case neg =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg pass).symm.trans run)).1
+    first | exact WorkerKept.refl _ | exact ⟨WorkerKept.refl _, fixed⟩
+  replace run := (evalWith_dite_pos pass).symm.trans run))
+
+set_option hygiene false in
+local macro "eta_reject " test:term : tactic => `(tactic| (
+  by_cases reject : $test
+  · cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_pos reject).symm.trans run)).1
+    first | exact WorkerKept.refl _ | exact ⟨WorkerKept.refl _, fixed⟩
+  replace run := (evalWith_dite_neg reject).symm.trans run))
+
+private theorem worker_eta_test (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : EtaInput) (sp : U32) (ls : nbe.List)
+    (prop : Bool) (params : Usize) (result : U32) (en : nbe.Engine) (d : env.Decl)
+    (parent : U32) (arity fields len : Usize) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c en →
+        out.elim (fun p => WorkerKept en p ∧ TEUCFrame.holds t ev c p) (fun p => WorkerKept en p.2))
+      (workerEtaTest x sp ls prop params result (.Ok d, en) d parent arity fields len) := by
+  intro calls ih q out rest run legal fixed
+  unfold workerEtaTest at run
+  eta_require (prop = true)
+  eta_require (x.2.2.2 = true)
+  obtain ⟨stop, _, run⟩ := bind_lift_ok run
+  eta_reject (stop = true)
+  obtain ⟨zero, _, read, run⟩ := bind_body_ok run
+  obtain ⟨_, cut⟩ := body_prefix _ _ read
+  have legal := allReplies_suffix (cut ▸ legal)
+  eta_require (zero = true)
+  eta_reject ((parent != x.2.1) = true)
+  eta_reject ((fields != 2#usize) = true)
+  eta_reject ((arity != params) = true)
+  eta_reject ((len != params) = true)
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨levels, _, run⟩ := bind_lift_ok run
+  eta_reject ((levels.len != d.params.len) = true)
+  have kept := WorkerKept.refl en
+  worker_frame_child (exact kept)
+  rename_i b _
+  cases b <;> cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+  all_goals first | exact kept | exact ⟨kept, fixed⟩
+
+private theorem worker_eta_ctor (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : EtaInput) (sp : U32) (ls : nbe.List)
+    (prop : Bool) (params : Usize) (result ctor : U32) (en : nbe.Engine) (d : env.Decl)
+    (parent : U32) (arity fields : Usize) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c en →
+        workerEtaPost x ctor en out)
+      (workerEtaCtor x sp ls prop params result ctor (.Ok d, en) d parent arity fields) := by
+  intro calls ih q out rest run legal fixed
+  unfold workerEtaCtor at run
+  iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨len, _, run⟩ := bind_lift_ok run
+  by_cases short : len < params
+  · cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_pos short).symm.trans run)).1
+    exact ⟨fun _ _ h => h, fun _ _ _ h _ _ => h, rfl⟩
+  replace run := (evalWith_dite_neg short).symm.trans run
+  obtain ⟨s, _, test, finish⟩ := MBody.evalWith_bind_ok run
+  have post := worker_eta_test own t ev c x sp ls prop params result en d parent arity fields len
+    calls ih _ _ _ test legal fixed
+  rcases s with first | answer
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok finish).1
+    change WorkerKept en out.2 at post
+    exact ⟨post.1, fun ctx ht hk h _ _ => post.2.1 ctx ht hk h, post.2.2⟩
+  change WorkerKept en first ∧ TEUCFrame.holds t ev c first at post
+  obtain ⟨_, cut⟩ := member_prefix (fun j y a w b call => (ih j y a w b call).1) _ _ test
+  have tail := worker_eta_finish own t ev c hst x sp ls params ctor fields first calls ih _ _ _ finish
+    (allReplies_suffix (cut ▸ legal)) post.2
+  exact ⟨fun t ht h => tail.1 t ht (post.1.1 t ht h),
+    fun ctx ht hk h => tail.2.1 ctx ht hk (post.1.2.1 ctx ht hk h), tail.2.2.trans post.1.2.2⟩
+
+private theorem worker_eta_induct (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : EtaInput) (sp : U32) (ls : nbe.List)
+    (prop : Bool) (en : nbe.Engine) (info : env.Decl) (params indices : Usize)
+    (ctors : alloc.vec.Vec U32) (a b : Bool) (n : Usize) (aux : alloc.vec.Vec U32) (result last : U32) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c en →
+        (∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t out.2) ∧
+        (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
+          KeepsNames.keeps ctx en → x.2.1.val < ctx.count → (∀ k ∈ ctors.val, k.val < ctx.count) →
+            KeepsNames.keeps ctx out.2) ∧
+        (out.2.env, out.2.known, out.2.context, out.2.params) = (en.env, en.known, en.context, en.params))
+      (workerEtaInduct x sp ls prop (.Ok info, en) info params indices ctors a b n aux result last) := by
+  intro calls ih q out rest run legal fixed
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  unfold workerEtaInduct at run
+  obtain ⟨s, _, test, run⟩ := MBody.evalWith_bind_ok run
+  have post : s.elim id Prod.snd = en := by
+    by_cases isProp : prop = true
+    · cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_pos isProp).symm.trans test)).1
+      rfl
+    obtain ⟨zero, _, _, branch⟩ := bind_body_ok ((evalWith_dite_neg isProp).symm.trans test)
+    cases zero <;> cases Result.ok_injective (MBody.evalWith_lift_ok branch).1 <;> rfl
+  obtain ⟨_, cut⟩ := member_prefix consumed _ _ test
+  have legal := allReplies_suffix (cut ▸ legal)
+  rcases s with first | _
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    change out.2 = en at post
+    rw [post]
+    exact ⟨fun _ _ h => h, fun _ _ _ h _ _ => h, rfl⟩
+  change first = en at post
+  subst first
+  obtain ⟨choice, _, branch, run⟩ := MBody.evalWith_bind_ok run
+  have post : choice.elim (fun _ => en) Prod.snd = en := by
+    by_cases isProp : prop = true
+    · cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_pos isProp).symm.trans branch)).1
+      rfl
+    obtain ⟨positive, _, _, check⟩ := bind_body_ok ((evalWith_dite_neg isProp).symm.trans branch)
+    obtain ⟨s, _, testPositive, done⟩ := MBody.evalWith_bind_ok check
+    have same : s = choice := by cases s <;> exact Result.ok_injective (MBody.evalWith_lift_ok done).1
+    subst choice
+    by_cases yes : positive = true
+    · cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_pos yes).symm.trans testPositive)).1
+      rfl
+    obtain ⟨instanceOk, _, _, finish⟩ := bind_body_ok ((evalWith_dite_neg yes).symm.trans testPositive)
+    cases instanceOk <;> cases Result.ok_injective (MBody.evalWith_lift_ok finish).1 <;> rfl
+  cases choice
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    change out.2 = en at post
+    rw [post]
+    exact ⟨fun _ _ h => h, fun _ _ _ h _ _ => h, rfl⟩
+  obtain ⟨_, cut⟩ := member_prefix consumed _ _ branch
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨ctor, read, run⟩ := bind_lift_ok run
+  worker_decl_read fixed with (exact ⟨found.1, fun ctx ht hk h _ _ => found.2.1 ctx ht hk h, found.2.2⟩)
+  dsimp only at run
+  cases kind : d.kind <;> rw [kind] at run
+  case Constructor parent arity fields =>
+    have tail := worker_eta_ctor own t ev c hst x sp ls prop params result ctor first d parent arity fields
+      calls ih _ _ _ run legal fixed
+    exact ⟨fun t ht h => tail.1 t ht (found.1 t ht h),
+      fun ctx ht hk h hn hc => tail.2.1 ctx ht hk (found.2.1 ctx ht hk h) hn (hc ctor (vec_index_name_mem read)),
+      tail.2.2.trans found.2.2⟩
+  all_goals
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact ⟨found.1, fun ctx ht hk h _ _ => found.2.1 ctx ht hk h, found.2.2⟩
+
+private theorem worker_eta_typed (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : EtaInput) (p : nbe.Engine × nbe.V) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c p.1 →
+        ProjectKept x.2.1 p.1 out.2) (workerEtaTyped x p) := by
+  intro calls ih q out rest run legal fixed
+  let en := p.1
+  have kept := WorkerKept.refl en
+  unfold workerEtaTyped at run
+  worker_frame_child (exact kept.project)
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨val, _, run⟩ := bind_lift_ok run
+  cases val with
+  | Neutral head sp =>
+    cases head with
+    | Const i ls _ =>
+      by_cases wrong : (i != x.2.1) = true
+      · replace run := (evalWith_dite_pos wrong).symm.trans run
+        worker_project_return
+      replace run := (evalWith_dite_neg wrong).symm.trans run
+      worker_frame_child (exact kept.project)
+      rename_i prop _
+      worker_decl_read fixed with (exact (kept.trans found).project)
+      have front := kept.trans found
+      dsimp only at run
+      cases kind : d.kind <;> rw [kind] at run
+      case Inductive params indices ctors a b n aux result last =>
+        have tail := worker_eta_induct own t ev c hst x sp ls prop first d params indices ctors a b n aux result last
+          calls ih _ _ _ run legal fixed
+        refine ⟨fun t ht h => tail.1 t ht (front.1 t ht h), ?_, tail.2.2.trans front.2.2⟩
+        intro ctx ht hk h hn
+        have hd : DeclNamesIn ctx.count d :=
+          (nbe.Engine.decl.names_kept ctx _ _ _ src ht hk (kept.2.1 ctx ht hk h)).1
+        unfold DeclNamesIn at hd
+        rw [kind] at hd
+        exact tail.2.1 ctx ht hk (front.2.1 ctx ht hk h) hn hd.2.2.1
+      all_goals
+        cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+        exact front.project
+    | _ => worker_project_return
+  | _ => worker_project_return
+
+private theorem Worker.Engine.structure_eta (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : EtaInput) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.structure_eta.index x)
+      (members Engine.structure_eta.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.structure_eta own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  let en := x.1
+  let n := x.2.1
+  worker_projection_frame
+  have kept := WorkerKept.refl en
+  have fixed := ready.1
+  rw [show members Engine.structure_eta.index = Engine.structure_eta.member from
+    member_eq% Engine.structure_eta.index] at run
+  unfold Engine.structure_eta.member at run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨v, _, run⟩ := bind_lift_ok run
+  cases v
+  case Neutral =>
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨structureOk, _, read, run⟩ := bind_body_ok run
+    obtain ⟨_, cut⟩ := body_prefix _ _ read
+    have legal := allReplies_suffix (cut ▸ legal)
+    by_cases valid : structureOk = true
+    case neg =>
+      replace run := (evalWith_dite_neg valid).symm.trans run
+      worker_project_return
+    replace run := (evalWith_dite_pos valid).symm.trans run
+    obtain ⟨proj, _, run⟩ := bind_lift_ok run
+    obtain ⟨s, _, step, done⟩ := MBody.evalWith_bind_ok run
+    have post : s.elim (fun p => WorkerKept en p.1 ∧ TEUCFrame.holds t ev c p.1)
+        (fun p => WorkerKept en p.2) := by
+      by_cases yes : proj = true
+      case' pos => replace step := (evalWith_dite_pos yes).symm.trans step
+      case' neg => replace step := (evalWith_dite_neg yes).symm.trans step
+      all_goals
+        have run := step
+        worker_frame_child (exact kept)
+        cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+        exact ⟨kept, fixed⟩
+    rcases s with p | _
+    case inr =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok done).1
+      exact WorkerKept.project post
+    change WorkerKept en p.1 ∧ TEUCFrame.holds t ev c p.1 at post
+    obtain ⟨_, cut⟩ := member_prefix (fun j y a w b call => (ih j y a w b call).1) _ _ step
+    exact post.1.thenProject (worker_eta_typed own t ev c hst x p calls ih _ _ _ done
+      (allReplies_suffix (cut ▸ legal)) post.2)
+  all_goals worker_project_return
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -8152,6 +9325,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.spine_type.index
   · subst i
     exact Worker.Engine.spine_type own t e c hst x
+  by_cases member : i = Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.index
+  · subst i
+    exact Worker.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once own t e c hst x
   by_cases member : i = Engine.checked_type.index
   · subst i
     exact Worker.Engine.checked_type own t e c hst x
@@ -8398,6 +9574,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.eval_lam_args.index
   · subst i
     exact Worker.Engine.eval_lam_args own t e c hst x
+  by_cases member : i = Engine.increment_operand_loop.index
+  · subst i
+    exact Worker.Engine.increment_operand_loop own t e c hst x
   by_cases member : i = Engine.increment_operand.index
   · subst i
     exact Worker.Engine.increment_operand own t e c hst x
@@ -8425,6 +9604,15 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.k_constructor.index
   · subst i
     exact Worker.Engine.k_constructor own t e c hst x
+  by_cases member : i = Engine.structure_eta.index
+  · subst i
+    exact Worker.Engine.structure_eta own t e c hst x
+  by_cases member : i = Engine.quot.index
+  · subst i
+    exact Worker.Engine.quot own t e c hst x
+  by_cases member : i = Engine.native_arithmetic.index
+  · subst i
+    exact Worker.Engine.native_arithmetic own t e c hst x
   by_cases member : i = Engine.native_operands.index
   · subst i
     exact Worker.Engine.native_operands own t e c hst x
