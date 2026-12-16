@@ -10697,6 +10697,593 @@ private theorem Worker.Engine.eval_app (own : Option InputId) (t : term.Terms) (
   exact worker_unary_app own t ev c hst x packed calls ih _ _ _ ((evalWith_dite_pos (rfl : true = true)).symm.trans run)
     legal ready.1 node
 
+open Lean Meta Elab Term in
+private def workerSpinePart (fn phase : Name) : MetaM Expr := do
+  let some e := (← getConstInfo fn).value? | throwError "missing spine body"
+  let step := (``MBody.bind, 0)
+  let start := (``MBody.bind, 1)
+  let yes := (``dite, 1)
+  let left := (``Sum.casesOn, 1)
+  let arg := [step, step, start]
+  let body := [step, step, step, start, left]
+  if phase == `arg then return ← workerSelect e arg
+  if phase == `check then return ← workerSelect e (arg ++ [yes, step, start, left])
+  if phase == `body then return ← workerSelect e body
+  if phase == `push then return ← workerSelect e (body ++ [step, step, step, step, start])
+  if phase == `finish then return ← workerSelect e (body ++ [step, step, step, step, step, start, left])
+  throwError "unknown spine phase"
+
+open Lean Meta Elab Term in
+local elab "worker_first_spine " phase:ident : term =>
+  workerSpinePart ``Engine.infer_compound_loop1_loop1.member phase.getId
+open Lean Meta Elab Term in
+local elab "worker_second_spine " phase:ident : term =>
+  workerSpinePart ``Engine.infer_compound_loop1_loop2.member phase.getId
+
+private noncomputable def worker_first_arg := worker_first_spine arg
+private noncomputable def worker_first_check := worker_first_spine check
+private noncomputable def worker_first_body := worker_first_spine body
+private noncomputable def worker_first_push := worker_first_spine push
+private noncomputable def worker_first_finish := worker_first_spine finish
+private noncomputable def worker_second_arg := worker_second_spine arg
+private noncomputable def worker_second_check := worker_second_spine check
+private noncomputable def worker_second_body := worker_second_spine body
+private noncomputable def worker_second_push := worker_second_spine push
+private noncomputable def worker_second_finish := worker_second_spine finish
+
+private abbrev WorkerSpineArg := nbe.Engine × Usize × nbe.EnvId × Usize × U32 × U32
+private abbrev WorkerSpineBuffer := nbe.Engine × nbe.EnvId × Std.Array nbe.V 16#usize × Usize
+private abbrev WorkerSpineError := core.result.Result nbe.V nbe.Fail × nbe.Engine
+
+private abbrev WorkerFlushFn :=
+  core.slice.iter.Iter nbe.V → nbe.Engine → nbe.EnvId → Result (nbe.Engine × nbe.EnvId)
+
+private def WorkerFlush (f : WorkerFlushFn) : Prop :=
+  ∀ iter en parent out, f iter en parent = .ok out →
+    WorkerKept en out.1 ∧ ∀ t ev c, TEUCFrame.holds t ev c en → TEUCFrame.holds t ev c out.1
+
+private theorem worker_flush_adm : Lean.Order.admissible WorkerFlush := by
+  unfold WorkerFlush
+  admissible_call_eq_ok
+
+private theorem worker_flush_step (f : WorkerFlushFn) (ih : WorkerFlush f) :
+    WorkerFlush (fun iter en parent => do
+      let (o, it) ← core.slice.iter.IteratorSliceIter.next iter
+      match o with
+      | none => .ok (en, parent)
+      | some v => do
+        let (p, next) ← nbe.Engine.extend en parent v
+        f it next p) := by
+  intro iter en parent out run
+  obtain ⟨⟨o, it⟩, _, run⟩ := bind_eq_ok run
+  cases o
+  case none =>
+    cases Result.ok_injective run
+    exact ⟨WorkerKept.refl en, fun _ _ _ h => h⟩
+  obtain ⟨⟨p, next⟩, grow, run⟩ := bind_eq_ok run
+  have tail := ih it next p out run
+  have kept : WorkerKept en next :=
+    ⟨fun t ht h => (nbe.Engine.extend.phys_kept t _ _ _ _ grow ht h).2,
+      fun ctx ht hk h => (nbe.Engine.extend.names_kept ctx _ _ _ _ grow ht hk h).2,
+      (nbe.Engine.extend.key_kept _ _ _ _ _ grow rfl).2⟩
+  exact ⟨kept.trans tail.1, fun t ev c h =>
+    tail.2 t ev c (WF.nbe.Engine.extend.teuc_wf t ev c _ _ _ _ h grow).2⟩
+
+-- The generated iterators differ only in their fixed captures.
+open Lean Meta Elab Term in
+local elab "worker_flush% " h:ident : term => do
+  let run ← elabTerm h none
+  let some (_, lhs, rhs) := (← inferType run).eq? | throwError "expected iterator equation"
+  let lhs := lhs.consumeMData.headBeta
+  let fn := lhs.getAppFn.constName!
+  let args := physFrameArgs lhs.getAppArgs (← physFrameParameters fn)
+  let fixed := args.size - 3
+  let proof := mkAppN (mkConst (fn ++ `fixpoint_induct)) (args.extract 0 fixed)
+  let proof := mkApp3 proof (mkConst ``WorkerFlush) (mkConst ``worker_flush_adm) (mkConst ``worker_flush_step)
+  return mkApp2 (mkAppN proof (args.extract fixed args.size)) rhs.appArg! run
+
+private def WorkerCarry (t : term.Terms) (ev : env.Environment) (c : synthetic.Context)
+    (en next : nbe.Engine) := TEUCFrame.holds t ev c next ∧ WorkerKept en next
+
+private def WorkerBufferPost (t : term.Terms) (ev : env.Environment) (c : synthetic.Context)
+    (en : nbe.Engine) (out : WorkerSpineBuffer ⊕ WorkerSpineError) :=
+  out.elim (fun buf => WorkerCarry t ev c en buf.1) (fun err => WorkerKept en err.2)
+
+set_option hygiene false in
+local macro "worker_spine_value" : tactic => `(tactic| (
+  by_cases active : (bit != 0#u64) = true
+  case neg =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg active).symm.trans step)).1
+    exact ⟨ready, WorkerKept.refl en⟩
+  obtain ⟨⟨r, next⟩, _, call, run⟩ := bind_call_ok ((evalWith_dite_pos active).symm.trans step)
+  have child := (ih _ _ _ _ _ call).2 legal ⟨ready, trivial, trivial⟩
+  have kept : WorkerKept en next := ⟨fun t ht h => (child.2.1 t ht h).2,
+    fun ctx ht hk h => (child.2.2.1 ctx ht hk h).2, (child.2.2.2 _ rfl).2⟩
+  cases r <;> cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+  all_goals first | exact kept | exact ⟨child.1.2, kept⟩))
+
+set_option hygiene false in
+local macro "worker_spine_flush" : tactic => `(tactic| (
+  obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok run
+  rcases s with ⟨cur, v⟩ | _
+  case inr =>
+    cases Result.ok_injective ret
+    exact post
+  change WorkerCarry t ev c en cur at post
+  obtain ⟨⟨next, _, _⟩, flush, ret⟩ := bind_eq_ok ret
+  iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+  cases Result.ok_injective ret
+  split at flush
+  · obtain ⟨_, _, flush⟩ := bind_eq_ok flush
+    obtain ⟨⟨_, _⟩, loop, flush⟩ := bind_eq_ok flush
+    cases Result.ok_injective flush
+    have tail := worker_flush% loop
+    exact ⟨tail.2 t ev c post.1, post.2.trans tail.1⟩
+  cases Result.ok_injective flush
+  exact post))
+
+set_option hygiene false in
+local macro "worker_spine_push " fn:ident : tactic => `(tactic| (
+  intro calls ih q out rest run legal ready
+  unfold $fn at run
+  let en := arg.1
+  by_cases zero : bound = 0#u16
+  · obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos zero).symm.trans run)
+    iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    exact ⟨ready, WorkerKept.refl en⟩
+  replace run := (evalWith_dite_neg zero).symm.trans run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨mask, _, read, run⟩ := bind_body_ok run
+  obtain ⟨_, cut⟩ := body_prefix _ _ read
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨bit, _, run⟩ := bind_lift_ok run
+  obtain ⟨s, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  have post : s.elim (fun p => WorkerCarry t ev c en p.1) (fun err => WorkerKept en err.2) := by
+    worker_spine_value
+  worker_spine_flush))
+
+private theorem worker_first_push_frame (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : In Engine.infer_compound_loop1_loop1.index)
+    (arg : WorkerSpineArg) (bp : scope_backend.PackedNode) (bound : U16) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c arg.1 →
+        WorkerBufferPost t ev c arg.1 out) (worker_first_push x arg bp bound) := by
+  worker_spine_push worker_first_push
+
+private theorem worker_second_push_frame (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : In Engine.infer_compound_loop1_loop2.index)
+    (arg : WorkerSpineArg) (bp : scope_backend.PackedNode) (bound : U16) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c arg.1 →
+        WorkerBufferPost t ev c arg.1 out) (worker_second_push x arg bp bound) := by
+  worker_spine_push worker_second_push
+
+private abbrev WorkerSpineDomain := nbe.Engine × nbe.EnvId × Usize × nbe.V
+
+private def WorkerMismatch (en next : nbe.Engine) (e a : U32) :=
+  ∀ t, TermsPhysOK t → e.val < termLen t.scope → a.val < termLen t.scope →
+    KeepsPhys.keeps t en → KeepsPhys.keeps t next
+
+private def WorkerCheckedExit (en next : nbe.Engine) (e a : U32) :=
+  WorkerMismatch en next e a ∧
+  (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
+    KeepsNames.keeps ctx en → KeepsNames.keeps ctx next) ∧
+  (next.env, next.known, next.context, next.params) = (en.env, en.known, en.context, en.params)
+
+private theorem WorkerKept.checked {en next : nbe.Engine} (kept : WorkerKept en next) (e a : U32) :
+    WorkerCheckedExit en next e a := ⟨fun t ht _ _ => kept.1 t ht, kept.2⟩
+
+private def WorkerCheckPost (t : term.Terms) (ev : env.Environment) (c : synthetic.Context)
+    (en : nbe.Engine) (e a : U32) (s : WorkerSpineError ⊕ WorkerSpineError ⊕ WorkerSpineArg) :=
+  s.elim (fun err => WorkerCheckedExit en err.2 e a)
+    (fun r => r.elim (fun err => WorkerCheckedExit en err.2 e a) (fun arg => WorkerCarry t ev c en arg.1))
+
+set_option hygiene false in
+local macro "worker_spine_mismatch" : tactic => `(tactic| (
+  obtain ⟨⟨r, last⟩, _, retry, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ retry).2 (allReplies_suffix (cut ▸ legal)) ⟨carried.1, trivial, trivial, trivial⟩
+  have kept : WorkerKept en last := carried.2.trans ⟨fun t ht h => (post.2.1 t ht h).2,
+    fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2, (post.2.2.2 _ rfl).2⟩
+  obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok run
+  cases r
+  case Err =>
+    cases Result.ok_injective ret
+    exact kept.checked _ _
+  obtain ⟨⟨_, _⟩, diag, ret⟩ := bind_eq_ok ret
+  cases Result.ok_injective ret
+  exact ⟨fun t ht he ha h =>
+      (nbe.diagnostic.Engine.diagnostic'.phys_kept t _ _ _ diag ht (kept.1 t ht h) ⟨he, ha⟩).2,
+    fun ctx ht hk h =>
+      (nbe.diagnostic.Engine.diagnostic'.names_kept ctx _ _ _ diag ht hk (kept.2.1 ctx ht hk h) trivial).2,
+    (nbe.diagnostic.Engine.diagnostic'.key_kept _ _ _ _ diag kept.2.2).2⟩))
+
+set_option hygiene false in
+local macro "worker_spine_restore" : tactic => `(tactic| (
+  rename_i yes _
+  by_cases pass : yes = true
+  · cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_pos pass).symm.trans run)).1
+    exact ⟨post.1.2, kept⟩
+  replace run := (evalWith_dite_neg pass).symm.trans run
+  obtain ⟨_, cut⟩ := (ih _ _ _ _ _ call).1
+  obtain ⟨⟨cur, _⟩, restore, run⟩ := bind_lift_ok run
+  have carried : WorkerCarry t ev c en cur := by
+    split at restore
+    case h_1 =>
+      cases Result.ok_injective restore
+      exact ⟨post.1.2, kept⟩
+    iterate 2 obtain ⟨_, _, restore⟩ := bind_eq_ok restore
+    obtain ⟨⟨_, _⟩, loop, restore⟩ := bind_eq_ok restore
+    cases Result.ok_injective restore
+    have tail := worker_flush% loop
+    exact ⟨tail.2 t ev c post.1.2, kept.trans tail.1⟩
+  worker_spine_mismatch))
+
+set_option hygiene false in
+local macro "worker_spine_compare" : tactic => `(tactic| (
+  obtain ⟨pair, _, compare, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨⟨r, next⟩, _, call, compare⟩ := bind_call_ok compare
+  obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok compare
+  cases Result.ok_injective ret
+  have post := (ih _ _ _ _ _ call).2 legal ⟨post.1.2, trivial, trivial⟩
+  have kept : WorkerKept en next := kept.trans ⟨fun t ht h => (post.2.1 t ht h).2,
+    fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2, (post.2.2.2 _ rfl).2⟩
+  cases r
+  case Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact kept.checked _ _
+  worker_spine_restore))
+
+set_option hygiene false in
+local macro "worker_spine_check_arg " fn:ident : tactic => `(tactic| (
+  intro calls ih q out rest run legal ready
+  unfold $fn at run
+  let en := dom.1
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨_, _, read, run⟩ := bind_body_ok run
+  obtain ⟨_, cut⟩ := body_prefix _ _ read
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨⟨r, first⟩, _, step, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ step).2 legal ⟨ready, trivial, trivial, trivial⟩
+  have kept : WorkerKept en first := ⟨fun t ht h => (post.2.1 t ht h).2,
+    fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2, (post.2.2.2 _ rfl).2⟩
+  cases r
+  case Err =>
+    obtain ⟨_, liftRun, run⟩ := bind_lift_ok run
+    cases Result.ok_injective liftRun
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact kept.checked _ _
+  obtain ⟨_, cut⟩ := (ih _ _ _ _ _ step).1
+  have legal := allReplies_suffix (cut ▸ legal)
+  worker_spine_compare))
+
+private theorem worker_first_check_frame (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : In Engine.infer_compound_loop1_loop1.index)
+    (idx : Usize) (a : U32) (dom : WorkerSpineDomain) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c dom.1 →
+        WorkerCheckPost t ev c dom.1 x.2.2.2.1 a out) (worker_first_check x idx a dom) := by
+  worker_spine_check_arg worker_first_check
+
+private theorem worker_second_check_frame (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : In Engine.infer_compound_loop1_loop2.index)
+    (idx : Usize) (a : U32) (dom : WorkerSpineDomain) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c dom.1 →
+        WorkerCheckPost t ev c dom.1 x.2.2.2.1 a out) (worker_second_check x idx a dom) := by
+  worker_spine_check_arg worker_second_check
+
+private theorem WorkerKept.thenChecked {en cur next : nbe.Engine} {e a : U32}
+    (kept : WorkerKept en cur) (tail : WorkerCheckedExit cur next e a) :
+    WorkerCheckedExit en next e a :=
+  ⟨fun t ht he ha h => tail.1 t ht he ha (kept.1 t ht h),
+    fun ctx ht hk h => tail.2.1 ctx ht hk (kept.2.1 ctx ht hk h), tail.2.2.trans kept.2.2⟩
+
+private def WorkerArgPost (t : term.Terms) (ev : env.Environment) (c : synthetic.Context)
+    (en : nbe.Engine) (e a : U32) (out : WorkerSpineArg ⊕ WorkerSpineError) :=
+  out.elim (fun arg => WorkerCarry t ev c en arg.1) (fun err => WorkerCheckedExit en err.2 e a)
+
+set_option hygiene false in
+local macro "worker_domain_call" : tactic => `(tactic| (
+  obtain ⟨⟨r, next⟩, _, call, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ call).2 legal (by repeat' first | exact ready | exact trivial | constructor)
+  have kept : WorkerKept en next := ⟨fun t ht h => (post.2.1 t ht h).2,
+    fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2, (post.2.2.2 _ rfl).2⟩
+  cases r <;> cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+  all_goals first | exact kept | exact ⟨post.1.2, kept⟩))
+
+set_option hygiene false in
+local macro "worker_spine_domain" : tactic => `(tactic| (
+  have run := step
+  by_cases empty : x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = 0#usize
+  · replace run := (evalWith_dite_pos empty).symm.trans run
+    first
+    | worker_domain_call
+    | by_cases missing : core.option.Option.is_none x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = true
+      · replace run := (evalWith_dite_pos missing).symm.trans run
+        worker_domain_call
+      replace run := (evalWith_dite_neg missing).symm.trans run
+      worker_domain_call
+  replace run := (evalWith_dite_neg empty).symm.trans run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨r, next, _, _⟩, _, call, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ call).2 legal ⟨ready, trivial, trivial, trivial, trivial⟩
+  have kept : WorkerKept en next := ⟨fun t ht h => (post.2.1 t ht h).2.1,
+    fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2.1, (post.2.2.2 _ rfl).2.1⟩
+  cases r <;> cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+  all_goals first | exact kept | exact ⟨post.1.2.1, kept⟩))
+
+set_option hygiene false in
+local macro "worker_spine_map " checkArg:ident : tactic => `(tactic| (
+  obtain ⟨s, _, branch, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok run
+  have checked : WorkerCheckPost t ev c en x.2.2.2.1 a s := by
+    rcases route with dom | err
+    case inr =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok branch).1
+      exact WorkerKept.checked post _ _
+    obtain ⟨_, cut⟩ := member_prefix (fun j y a w b call => (ih j y a w b call).1) _ _ step
+    change WorkerCarry t ev c en dom.1 at post
+    have tail := $checkArg own t ev c x idx a dom calls ih _ _ _ branch (allReplies_suffix (cut ▸ legal)) post.1
+    rcases s with _ | _ | arg
+    · exact post.2.thenChecked tail
+    · exact post.2.thenChecked tail
+    change WorkerCarry t ev c dom.1 arg.1 at tail
+    exact ⟨tail.1, post.2.trans tail.2⟩
+  obtain ⟨_, mapRun, ret⟩ := bind_eq_ok ret
+  rcases s with _ | _ | _ <;> cases Result.ok_injective mapRun <;> cases Result.ok_injective ret <;> exact checked))
+
+set_option hygiene false in
+local macro "worker_spine_arg " fn:ident checkArg:ident : tactic => `(tactic| (
+  intro calls ih q out rest run legal ready
+  let en := x.1
+  unfold $fn at run
+  by_cases check : x.2.1 = true
+  case neg =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg check).symm.trans run)).1
+    exact ⟨ready, WorkerKept.refl en⟩
+  obtain ⟨route, mid, step, run⟩ := MBody.evalWith_bind_ok ((evalWith_dite_pos check).symm.trans run)
+  have post : route.elim (fun dom => WorkerCarry t ev c en dom.1) (fun err => WorkerKept en err.2) := by
+    worker_spine_domain
+  worker_spine_map $checkArg))
+
+private theorem worker_first_arg_frame (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : In Engine.infer_compound_loop1_loop1.index) (idx : Usize) (a : U32) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c x.1 →
+        WorkerArgPost t ev c x.1 x.2.2.2.1 a out) (worker_first_arg x idx a) := by
+  worker_spine_arg worker_first_arg worker_first_check_frame
+
+private theorem worker_second_arg_frame (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : In Engine.infer_compound_loop1_loop2.index) (idx : Usize) (a : U32) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q → TEUCFrame.holds t ev c x.1 →
+        WorkerArgPost t ev c x.1 x.2.2.2.1 a out) (worker_second_arg x idx a) := by
+  worker_spine_arg worker_second_arg worker_second_check_frame
+
+private abbrev WorkerSpineDone := nbe.Engine × nbe.Ty × Usize
+
+private def WorkerSpineTransfer (i : Fin 147) (x : In i) (out : Out i) :=
+  workerPhys i x out ∧ workerNames i x out ∧ workerKey i x out
+
+private def WorkerSpinePost (t : term.Terms) (ev : env.Environment) (c : synthetic.Context)
+    (i : Fin 147) (x : In i) (en : nbe.Engine) (s : WorkerSpineError ⊕ In i ⊕ WorkerSpineDone) :=
+  s.elim (fun err => WorkerKept en err.2) (fun r => r.elim
+    (fun next => L014InTEUC t ev c i next ∧
+      ∀ out, WorkerSpineTransfer i next out → WorkerSpineTransfer i x out)
+    (fun done => WorkerKept en done.1 ∧
+      ∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t done.2.1))
+
+set_option hygiene false in
+local macro "worker_spine_recur" : tactic => `(tactic| (
+  refine ⟨⟨carried.1, ready.2⟩, ?_⟩
+  intro result tail
+  rcases tail with ⟨phys, names, key⟩
+  refine ⟨?_, ?_, ?_⟩
+  · first
+    | exact fun t ht h p hp ty _ s s1 s3 s4 s6 s7 he ha _ =>
+        phys t ht (carried.2.1 t ht h) p hp ty (fun _ _ => trivial) s s1 s3 s4 s6 s7 he ha
+          (fun _ eq => by cases eq; exact (facts.1 t ht h).1)
+    | exact fun t ht h p hp ty _ s s1 s3 s4 he ha _ =>
+        phys t ht (carried.2.1 t ht h) p hp ty (fun _ _ => trivial) s s1 s3 s4 he ha
+          (fun _ eq => by cases eq; exact (facts.1 t ht h).1)
+  · exact fun ctx ht hk h p hp _ =>
+      names ctx ht hk (carried.2.2.1 ctx ht hk h) p hp (fun _ _ => trivial)
+  exact fun k h => key k (carried.2.2.2.trans h)))
+
+set_option hygiene false in
+local macro "worker_spine_stop" : tactic => `(tactic| (
+  by_cases zero : buf.2.2.2 = 0#usize
+  · cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_pos zero).symm.trans run)).1
+    exact ⟨carried.2, fun t ht h => (facts.1 t ht h).1⟩
+  obtain ⟨_, _, run⟩ := bind_lift_ok ((evalWith_dite_neg zero).symm.trans run)
+  obtain ⟨⟨r, next⟩, _, call, run⟩ := bind_call_ok run
+  have post := (ih _ _ _ _ _ call).2 legal ⟨carried.1, trivial, trivial, trivial⟩
+  have kept : WorkerKept x.1 next := carried.2.trans ⟨fun t ht h => (post.2.1 t ht h).2,
+    fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2, (post.2.2.2 _ rfl).2⟩
+  cases r <;> cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+  all_goals first | exact kept | exact ⟨kept, fun _ _ _ => trivial⟩))
+
+set_option hygiene false in
+local macro "worker_spine_finish " fn:ident : tactic => `(tactic| (
+  intro calls ih q out rest run legal ready carried facts
+  unfold $fn at run
+  obtain ⟨choice, test, run⟩ := bind_lift_ok run
+  cases choice
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    split at test
+    case isFalse => cases Result.ok_injective test
+    iterate 2 obtain ⟨_, _, test⟩ := bind_eq_ok test
+    split at test
+    case isFalse => cases Result.ok_injective test
+    obtain ⟨⟨_, _⟩, _, test⟩ := bind_eq_ok test
+    cases Result.ok_injective test
+    worker_spine_recur
+  worker_spine_stop))
+
+private theorem worker_first_finish_frame (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : In Engine.infer_compound_loop1_loop1.index)
+    (arg : WorkerSpineArg) (bp : scope_backend.PackedNode) (buf : WorkerSpineBuffer) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q →
+        L014InTEUC t ev c Engine.infer_compound_loop1_loop1.index x → WorkerCarry t ev c x.1 buf.1 →
+        WorkerPacked x.1 x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 bp →
+        WorkerSpinePost t ev c Engine.infer_compound_loop1_loop1.index x x.1 out)
+      (worker_first_finish x arg bp buf) := by
+  worker_spine_finish worker_first_finish
+
+private theorem worker_second_finish_frame (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : In Engine.infer_compound_loop1_loop2.index)
+    (arg : WorkerSpineArg) (bp : scope_backend.PackedNode) (buf : WorkerSpineBuffer) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q →
+        L014InTEUC t ev c Engine.infer_compound_loop1_loop2.index x → WorkerCarry t ev c x.1 buf.1 →
+        WorkerPacked x.1 x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 bp →
+        WorkerSpinePost t ev c Engine.infer_compound_loop1_loop2.index x x.1 out)
+      (worker_second_finish x arg bp buf) := by
+  worker_spine_finish worker_second_finish
+
+set_option hygiene false in
+local macro "worker_spine_buffer " push:ident finish:ident : tactic => `(tactic| (
+  obtain ⟨route, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  have post := $push own t ev c x arg packed bound calls ih _ _ _ step legal start.1
+  obtain ⟨s, _, branch, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok run
+  have same : s = out := by cases s <;> exact Result.ok_injective ret
+  subst out
+  rcases route with buf | _
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok branch).1
+    exact start.2.trans post
+  obtain ⟨_, cut⟩ := member_prefix (fun i y a w b call => (ih i y a w b call).1) _ _ step
+  change WorkerCarry t ev c en buf.1 at post
+  exact $finish own t ev c x arg packed buf calls ih _ _ _ branch (allReplies_suffix (cut ▸ legal))
+    ready ⟨post.1, start.2.trans post.2⟩ node))
+
+set_option hygiene false in
+local macro "worker_spine_body " fn:ident push:ident finish:ident : tactic => `(tactic| (
+  intro calls ih q out rest run legal ready start
+  let en := arg.1
+  let body := x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  unfold $fn at run
+  obtain ⟨view, observe, run⟩ := bind_lift_ok run
+  obtain ⟨packed, _, read, run⟩ := bind_body_ok run
+  worker_packed_facts body
+  have node : WorkerPacked x.1 body packed :=
+    ⟨fun t ht h => facts.1 t ht (start.2.1 t ht h),
+      fun ctx ht hk h => facts.2 ctx ht hk (start.2.2.1 ctx ht hk h)⟩
+  obtain ⟨_, cut⟩ := body_prefix _ _ read
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨bound, _, run⟩ := bind_lift_ok run
+  worker_spine_buffer $push $finish))
+
+private theorem worker_first_body_frame (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : In Engine.infer_compound_loop1_loop1.index) (arg : WorkerSpineArg) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q →
+        L014InTEUC t ev c Engine.infer_compound_loop1_loop1.index x → WorkerCarry t ev c x.1 arg.1 →
+        WorkerSpinePost t ev c Engine.infer_compound_loop1_loop1.index x x.1 out)
+      (worker_first_body x arg) := by
+  worker_spine_body worker_first_body worker_first_push_frame worker_first_finish_frame
+
+private theorem worker_second_body_frame (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (x : In Engine.infer_compound_loop1_loop2.index) (arg : WorkerSpineArg) :
+    MBodySpec (workerSpec own t ev c)
+      (fun q out _ => AllReplies (LegalReply pureClosures own) q →
+        L014InTEUC t ev c Engine.infer_compound_loop1_loop2.index x → WorkerCarry t ev c x.1 arg.1 →
+        WorkerSpinePost t ev c Engine.infer_compound_loop1_loop2.index x x.1 out)
+      (worker_second_body x arg) := by
+  worker_spine_body worker_second_body worker_second_push_frame worker_second_finish_frame
+
+set_option hygiene false in
+local macro "worker_spine_error " err:term : tactic => `(tactic| (
+  refine ⟨?_, ?_, ?_⟩
+  · intro t ht h
+    first
+    | exact fun _ _ _ _ _ _ _ _ _ _ he ha _ =>
+        ⟨by cases ($err).1 <;> trivial, checked.1 t ht he (ha a (slice_index_mem_fact t read)) h⟩
+    | exact fun _ _ _ _ _ _ _ _ he ha _ =>
+        ⟨by cases ($err).1 <;> trivial, checked.1 t ht he (ha a (slice_index_mem_fact t read)) h⟩
+  · intro ctx ht hk h
+    repeat' intro
+    exact ⟨by cases ($err).1 <;> trivial, checked.2.1 ctx ht hk h⟩
+  intro k h
+  repeat' intro
+  exact ⟨trivial, checked.2.2.trans h⟩))
+
+set_option hygiene false in
+local macro "worker_spine_return" : tactic => `(tactic| (
+  refine ⟨?_, ?_, ?_⟩
+  · intro t ht h
+    repeat' intro
+    exact ⟨kept.1 t ht h, bound t ht h, trivial⟩
+  · intro ctx ht hk h
+    repeat' intro
+    exact ⟨kept.2.1 ctx ht hk h, trivial, trivial⟩
+  intro k h
+  repeat' intro
+  exact ⟨kept.2.2.trans h, trivial, trivial⟩))
+
+set_option hygiene false in
+local macro "worker_spine_resume " bodyStep:ident : tactic => `(tactic| (
+  obtain ⟨_, cut⟩ := member_prefix consumed _ _ step
+  have legal := allReplies_suffix (cut ▸ legal)
+  have bodyPost := $bodyStep own t ev c x arg calls ih _ _ _ branch legal ready post
+  rcases s with err | next | done
+  case inr.inl =>
+    obtain ⟨_, after⟩ := member_prefix consumed _ _ branch
+    obtain ⟨fixed, transfer⟩ := bodyPost
+    have tail := ih _ _ _ _ _ (MBody.evalWith_call_ok resume)
+    exact transfer out (tail.2 (allReplies_suffix (after ▸ legal)) fixed).2
+  case inl =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok resume).1
+    have checked := WorkerKept.checked bodyPost x.2.2.2.1 a
+    worker_spine_error err
+  cases Result.ok_injective (MBody.evalWith_lift_ok resume).1
+  obtain ⟨kept, bound⟩ := bodyPost
+  worker_spine_return))
+
+set_option hygiene false in
+local macro "worker_spine_loop " fn:ident argStep:ident bodyStep:ident : tactic => `(tactic| (
+  intro calls ih q out rest run legal ready
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  unfold $fn at run
+  obtain ⟨idx, _, run⟩ := bind_lift_ok run
+  obtain ⟨a, read, run⟩ := bind_lift_ok run
+  obtain ⟨route, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  have post := $argStep own t ev c x idx a calls ih _ _ _ step legal ready.1
+  obtain ⟨s, _, branch, resume⟩ := MBody.evalWith_bind_ok run
+  rcases route with arg | err
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok branch).1
+    cases Result.ok_injective (MBody.evalWith_lift_ok resume).1
+    change WorkerCheckedExit x.1 err.2 x.2.2.2.1 a at post
+    have checked := post
+    worker_spine_error err
+  worker_spine_resume $bodyStep))
+
+private theorem Worker.Engine.infer_compound_loop1_loop1 (own : Option InputId) (t : term.Terms)
+    (ev : env.Environment) (c : synthetic.Context) (hst : StaticTransferWF t ev)
+    (x : In Engine.infer_compound_loop1_loop1.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.infer_compound_loop1_loop1.index x)
+      (members Engine.infer_compound_loop1_loop1.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.infer_compound_loop1_loop1 own t ev c hst x)
+  rw [show members Engine.infer_compound_loop1_loop1.index = Engine.infer_compound_loop1_loop1.member from
+    member_eq% Engine.infer_compound_loop1_loop1.index]
+  worker_spine_loop Engine.infer_compound_loop1_loop1.member worker_first_arg_frame worker_first_body_frame
+
+private theorem Worker.Engine.infer_compound_loop1_loop2 (own : Option InputId) (t : term.Terms)
+    (ev : env.Environment) (c : synthetic.Context) (hst : StaticTransferWF t ev)
+    (x : In Engine.infer_compound_loop1_loop2.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.infer_compound_loop1_loop2.index x)
+      (members Engine.infer_compound_loop1_loop2.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.infer_compound_loop1_loop2 own t ev c hst x)
+  rw [show members Engine.infer_compound_loop1_loop2.index = Engine.infer_compound_loop1_loop2.member from
+    member_eq% Engine.infer_compound_loop1_loop2.index]
+  worker_spine_loop Engine.infer_compound_loop1_loop2.member worker_second_arg_frame worker_second_body_frame
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -10985,6 +11572,12 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.eval_let.index
   · subst i
     exact Worker.Engine.eval_let own t e c hst x
+  by_cases member : i = Engine.infer_compound_loop1_loop1.index
+  · subst i
+    exact Worker.Engine.infer_compound_loop1_loop1 own t e c hst x
+  by_cases member : i = Engine.infer_compound_loop1_loop2.index
+  · subst i
+    exact Worker.Engine.infer_compound_loop1_loop2 own t e c hst x
   by_cases member : i = Engine.infer_compound_loop0.index
   · subst i
     exact Worker.Engine.infer_compound_loop0 own t e c hst x
