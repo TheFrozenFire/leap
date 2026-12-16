@@ -96,6 +96,6 @@ for i in "${!replay_pids[@]}"; do
   fi
 done
 if [[ ${#replay_failed[@]} -gt 0 ]]; then
-  fail "Stock leanchecker replay failed (${replay_failed[*]}); see build/leanchecker-*.log" 1
+  fail "Stock leanchecker replay failed (${replay_failed[*]}); see build/leanchecker-*.log and build/metalean-build.log" 1
 fi
 echo pass >"$out/verdict"
