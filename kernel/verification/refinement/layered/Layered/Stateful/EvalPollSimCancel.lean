@@ -10757,7 +10757,7 @@ private theorem eta_finish_cancel (own : Option InputId) (x : EtaInput) (sp : U3
     (tail.2 (allReplies_suffix (cut ▸ legal)) (post.1 rfl))
 
 set_option hygiene false in
-local macro "eta_reject " test:term : tactic => `(tactic| (
+local macro "cancel_reject " test:term : tactic => `(tactic| (
   by_cases reject : $test
   · replace run := (evalWith_dite_pos reject).symm.trans run
     family_stop
@@ -10778,13 +10778,13 @@ private theorem eta_test_cancel (own : Option InputId) (x : EtaInput) (sp : U32)
   cancel_stop_if_true
   cancel_quiet_read zero
   step_require (zero = true)
-  eta_reject ((parent != x.2.1) = true)
-  eta_reject ((fields != 2#usize) = true)
-  eta_reject ((arity != params) = true)
-  eta_reject ((len != params) = true)
+  cancel_reject ((parent != x.2.1) = true)
+  cancel_reject ((fields != 2#usize) = true)
+  cancel_reject ((arity != params) = true)
+  cancel_reject ((len != params) = true)
   obtain ⟨_, _, run⟩ := bind_lift_ok run
   obtain ⟨levels, _, run⟩ := bind_lift_ok run
-  eta_reject ((levels.len != d.params.len) = true)
+  cancel_reject ((levels.len != d.params.len) = true)
   step_compare
 
 private theorem eta_ctor_cancel (own : Option InputId) (x : EtaInput) (sp : U32) (ls : nbe.List)
@@ -10799,7 +10799,7 @@ private theorem eta_ctor_cancel (own : Option InputId) (x : EtaInput) (sp : U32)
   unfold etaCtor at run
   iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
   obtain ⟨len, _, run⟩ := bind_lift_ok run
-  eta_reject (len < params)
+  cancel_reject (len < params)
   obtain ⟨s, _, test, finish⟩ := MBody.evalWith_bind_ok run
   have post := eta_test_cancel own x sp ls prop params result en d parent arity fields len calls ih _ _ _ test legal ready
   cases s
@@ -10889,7 +10889,7 @@ private theorem eta_typed_cancel (own : Option InputId) (x : EtaInput) (p : nbe.
   | Neutral head sp =>
     cases head with
     | Const i ls _ =>
-      eta_reject ((i != x.2.1) = true)
+      cancel_reject ((i != x.2.1) = true)
       checked_child
       rename_i prop _
       cancel_decl_read
@@ -10944,6 +10944,237 @@ private theorem l014_cancel_structure_eta_step (own : Option InputId) (x : EtaIn
     exact cancel_compose_after_false cut (post.false_of_success cut rfl) (member_prefix consumed _ _ done)
       (eta_typed_cancel own x _ calls ih _ _ _ done (allReplies_suffix (cut ▸ legal)) (post.1 rfl))
   all_goals family_stop
+
+open Lean Meta Elab Term in
+local elab "arithmetic_part " phase:ident : term => do
+  let some e := (← getConstInfo ``Engine.native_arithmetic.member).value? | throwError "missing arithmetic body"
+  let step := (``MBody.bind, 0)
+  let no := (``dite, 0)
+  let someVal := (``Option.casesOn, 0)
+  let op := [step, no, step, step, no, step, step, step, someVal, step]
+  let args := op ++ [someVal, (``dite, 1)]
+  let resume := args ++ List.replicate 8 step
+  match phase.getId with
+  | `args => cancelContinuation e args
+  | `resume => cancelContinuation e resume
+  | `compute => cancelContinuation e (resume ++ [step, (``Sum.casesOn, 1), (``core.result.Result.casesOn, 1), someVal])
+  | _ => throwError "unknown arithmetic phase"
+
+private noncomputable def arithmeticArgs := arithmetic_part args
+private noncomputable def arithmeticResume := arithmetic_part resume
+private noncomputable def arithmeticCompute := arithmetic_part compute
+private abbrev ArithmeticInput := In Engine.native_arithmetic.index
+private abbrev ArithmeticAnswer := Out Engine.native_arithmetic.index
+private def arithmeticExit (p : ArithmeticAnswer) := cancelExit (resultFailed p.1) p.2
+
+private theorem arithmetic_nat_abort {en next : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V}
+    (run : en.nat n = .ok (v, next)) : next.aborted = en.aborted :=
+  (Rec.nbe.Engine.nat.rec_mode en.native en.wanted en.aborted en.probe
+    en n (v, next) ⟨rfl, rfl, rfl, rfl⟩ run).2.2.2.1
+
+set_option hygiene false in
+local macro "arithmetic_nat " reads:num : tactic => `(tactic| (
+  iterate $reads obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+  obtain ⟨⟨_, _⟩, natRun, ret⟩ := bind_eq_ok ret
+  cases Result.ok_injective ret
+  exact .noReads (fun _ => (arithmetic_nat_abort natRun).trans ready) stop.symm))
+
+set_option hygiene false in
+local macro "arithmetic_count" : tactic => `(tactic| (
+  obtain ⟨⟨r, first⟩, count, ret⟩ := bind_eq_ok ret
+  cases r
+  case Err =>
+    cases Result.ok_injective ret
+    exact .noReads (fun h => by cases h) stop.symm
+  have ready : first.aborted = false := (Rec.nbe.Engine.native_count.rec_mode en.native en.wanted
+    en.aborted en.probe en _ _ _ ⟨rfl, rfl, rfl, rfl⟩ count).2.2.2.1.trans ready))
+
+set_option hygiene false in
+local macro "arithmetic_limit " reads:num : tactic => `(tactic| (
+  iterate $reads obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+  split at ret
+  case isTrue =>
+    obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    obtain ⟨⟨_, _⟩, _, ret⟩ := bind_eq_ok ret
+    cases Result.ok_injective ret
+    exact .noReads (fun h => by cases h) stop.symm
+  arithmetic_nat 1))
+
+set_option hygiene false in
+local macro "arithmetic_bool" : tactic => `(tactic| (
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨yes, _, run⟩ := bind_lift_ok run
+  by_cases positive : yes = true
+  case' pos => replace run := (evalWith_dite_pos positive).symm.trans run
+  case' neg => replace run := (evalWith_dite_neg positive).symm.trans run
+  all_goals
+    obtain ⟨⟨r, first⟩, _, known, run⟩ := bind_body_ok run
+    refine quiet_read_then_member ?_ known (member_prefix consumed _ _ run) ?_
+    · reads_within
+    cases r
+    case Err =>
+      obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok run
+      cases Result.ok_injective ret
+      exact .noReads (fun h => by cases h) stop.symm
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨⟨_, _⟩, _, named, run⟩ := bind_body_ok run
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective ret
+    exact .quiet (by reads_within) named (fun _ =>
+      (named_abort_frame named).trans ((congrArg nbe.Engine.aborted (known_success_frame known)).trans ready))))
+
+private theorem arithmetic_compute_cancel (own : Option InputId) (op : native.Op) (en : nbe.Engine)
+    (pair : NativeBigUInt × NativeBigUInt) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => en.aborted = false → CancelMemberPost (arithmeticExit out) q rest)
+      (arithmeticCompute op en pair) := by
+  intro calls ih q out rest run ready
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  unfold arithmeticCompute at run
+  cases op
+  case Beq | Ble => arithmetic_bool
+  all_goals obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok run
+  case Pow =>
+    arithmetic_count
+    iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    split at ret
+    case isFalse => arithmetic_nat 1
+    split at ret
+    case isFalse => arithmetic_nat 1
+    arithmetic_limit 4
+  case ShiftLeft =>
+    obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    split at ret
+    case isTrue => arithmetic_nat 0
+    arithmetic_count
+    arithmetic_limit 6
+  case Mod =>
+    obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    split at ret
+    case isTrue => arithmetic_nat 0
+    arithmetic_nat 1
+  case Sub | Div =>
+    obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    split at ret <;> arithmetic_nat 1
+  all_goals arithmetic_nat 1
+
+private theorem arithmetic_resume_cancel (own : Option InputId) (op : native.Op) (probed : Bool)
+    (r : NativeOperandsResult) (en : nbe.Engine) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => ∀ start, CancelMemberPost (cancelExit (resultFailed r) en) start q →
+        (∃ used, start = used ++ q) → CancelMemberPost (arithmeticExit out) start rest)
+      (arithmeticResume op probed (r, en)) := by
+  intro calls ih q out rest run start post before
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  unfold arithmeticResume at run
+  obtain ⟨s, reset, run⟩ := bind_lift_ok run
+  obtain ⟨used, cut⟩ := before
+  have front : CancelMemberPost (s.elim (fun p => cancelExit (resultFailed r) p) arithmeticExit) start q := by
+    cases probed
+    case false =>
+      cases Result.ok_injective reset
+      exact post
+    simp only [ite_true, core.mem.take, core.default.DefaultBool.default, bind_ok, Aeneas.Std.uncurry_apply_pair] at reset
+    by_cases exhausted : en.aborted = true
+    · erw [ite_eq_left exhausted] at reset
+      cases Result.ok_injective reset
+      refine ⟨fun _ => rfl, ?_⟩
+      intro pre same polled
+      exact Bool.noConfusion (exhausted.symm.trans (post.2 pre same polled).2.2.1)
+    erw [ite_eq_right exhausted] at reset
+    cases Result.ok_injective reset
+    refine ⟨fun _ => rfl, ?_⟩
+    intro pre same polled
+    obtain ⟨term, refused, _, reached, failure⟩ := post.2 pre same polled
+    exact ⟨term, refused, rfl, reached, failure⟩
+  cases s
+  case inr =>
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective ret
+    exact front
+  rename_i next
+  rcases r with opt | err
+  case Err =>
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective ret
+    exact front
+  refine cancel_compose_after_false cut (front.false_of_success cut rfl) (member_prefix consumed _ _ run) ?_
+  have ready : next.aborted = false := front.1 rfl
+  cases opt
+  case none => family_stop
+  exact arithmetic_compute_cancel own op next _ calls ih _ _ _ run ready
+
+private theorem closed_abort {en next : nbe.Engine} {v : nbe.V} {b : Bool}
+    (run : en.closed v = .ok (b, next)) : next.aborted = en.aborted :=
+  (Rec.nbe.Engine.closed.rec_mode en.native en.wanted en.aborted en.probe
+    en v (b, next) ⟨rfl, rfl, rfl, rfl⟩ run).2.2.2.1
+
+private theorem arithmetic_args_cancel (own : Option InputId) (x : ArithmeticInput) (op : native.Op)
+    (enabled : Bool) (yes : enabled = true) :
+    MBodySpec (L014CancelSpec own)
+      (fun q out rest => AllReplies (LegalReply pureClosures own) q → x.1.aborted = false →
+        CancelMemberPost (arithmeticExit out) q rest) (arithmeticArgs x op enabled yes) := by
+  intro calls ih q out rest run legal ready
+  unfold arithmeticArgs at run
+  iterate 4 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨en, _⟩, check, run⟩ := bind_lift_ok run
+  have fixed : en.aborted = false := by
+    split at check
+    case isTrue =>
+      cases Result.ok_injective check
+      exact ready
+    obtain ⟨⟨_, _⟩, left, check⟩ := bind_eq_ok check
+    obtain ⟨⟨_, _⟩, right, check⟩ := bind_eq_ok check
+    cases Result.ok_injective check
+    split at right
+    case isFalse =>
+      cases Result.ok_injective right
+      exact (closed_abort left).trans ready
+    obtain ⟨⟨_, _⟩, second, right⟩ := bind_eq_ok right
+    cases Result.ok_injective right
+    exact (closed_abort second).trans ((closed_abort left).trans ready)
+  obtain ⟨probed, _, run⟩ := bind_lift_ok run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have child := ih _ _ _ _ _ call
+  exact arithmetic_resume_cancel own op probed r first calls ih _ _ _ run q (child.2 legal fixed) child.1
+
+private theorem l014_cancel_native_arithmetic_step (own : Option InputId) (x : ArithmeticInput) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.native_arithmetic.index x)
+      (members Engine.native_arithmetic.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  intro legal ready
+  change x.1.aborted = false at ready
+  change CancelMemberPost (arithmeticExit out) q rest
+  rw [show members Engine.native_arithmetic.index = Engine.native_arithmetic.member from
+    member_eq% Engine.native_arithmetic.index] at run
+  unfold Engine.native_arithmetic.member at run
+  cancel_stop_if_true
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨len, _, run⟩ := bind_lift_ok run
+  cancel_reject ((len != 2#u32) = true)
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  cancel_quiet_read sym
+  obtain ⟨opt, _, run⟩ := bind_lift_ok run
+  cases opt
+  case none => family_stop
+  rename_i op _
+  obtain ⟨cached, _, run⟩ := bind_lift_ok run
+  cases cached
+  case some enabled _ =>
+    by_cases yes : enabled = true
+    · exact arithmetic_args_cancel own x op enabled yes calls ih _ _ _
+        ((evalWith_dite_pos yes).symm.trans run) legal ready
+    replace run := (evalWith_dite_neg yes).symm.trans run
+    family_stop
+  obtain ⟨demand, _, run⟩ := bind_lift_ok run
+  step_require (demand = true)
+  obtain ⟨budget, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨r, _⟩, _, beat, run⟩ := bind_body_ok run
+  obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+  cases r <;> cases Result.ok_injective ret <;> exact heartbeat_cancel_post (en := { x.1 with wanted := some x.2.1, budget }) ready beat
 
 private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x : In i) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
@@ -11280,6 +11511,9 @@ private theorem l014_cancel_member_steps (own : Option InputId) (i : Fin 147) (x
   by_cases member : i = Engine.unfold.index
   · subst i
     exact l014_cancel_unfold_step own x
+  by_cases member : i = Engine.native_arithmetic.index
+  · subst i
+    exact l014_cancel_native_arithmetic_step own x
   by_cases member : i = Engine.native_operands.index
   · subst i
     exact l014_cancel_native_operands_step own x
