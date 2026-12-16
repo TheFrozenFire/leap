@@ -6,7 +6,7 @@
 
 [restrictions."Kernel.scope_backend.Storage.node"]
 theorem = "_private.Layered.Stateful.DeclareNodeP.0.Leap.Host.Transfer.scope_backend.Storage.node_src"
-restriction = "use_hints = true (reviewed in Storage::construct, Storage::construct_artifact, ScopeBackend::intern)"
+restriction = "use_hints = true (reviewed in Storage::construct, Storage::construct_artifact, <Storage as Store>::intern)"
 callers = [
   "Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern",
   "Kernel.scope_backend.Storage.construct",

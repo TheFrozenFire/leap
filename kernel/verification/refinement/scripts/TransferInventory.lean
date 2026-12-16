@@ -210,42 +210,51 @@ private partial def collectArgFVars (topBinders : FVarIdSet) (seen : FVarIdSet) 
     else
       none
 
+private def stdListAppendArgs? (ent : Expr) : MetaM (Option (Expr × Expr)) := do
+  if ent.isAppOfArity ``List.append 3 then
+    return some (ent.getArg! 1, ent.getArg! 2)
+  if ent.isAppOfArity ``HAppend.hAppend 6 then
+    let used := ent.getArg! 4
+    let rem' := ent.getArg! 5
+    try
+      let std ← Meta.mkAppM ``List.append #[used, rem']
+      if ← Meta.withTransparency .instances (Meta.isDefEq ent std) then
+        return some (used, rem')
+    catch _ =>
+      return none
+  return none
+
 private def collectCursorFVars (topBinders : FVarIdSet) (seen : FVarIdSet)
-    (entryCursor remCursor : Expr) : Option FVarIdSet :=
+    (entryCursor remCursor : Expr) : MetaM (Option FVarIdSet) := do
   let rem := stripLets remCursor.consumeMData.headBeta
   let ent := stripLets entryCursor.consumeMData.headBeta
   match rem with
   | .fvar remId =>
-    if !topBinders.contains remId || seen.contains remId then none
-    else
-      let seen1 := seen.insert remId
-      match ent with
-      | .fvar qId =>
-        if topBinders.contains qId && !seen1.contains qId then some (seen1.insert qId) else none
-      | _ =>
-        let appArgs? :=
-          if ent.isAppOfArity ``HAppend.hAppend 6 then some (ent.getArg! 4, ent.getArg! 5)
-          else if ent.isAppOfArity ``List.append 3 then some (ent.getArg! 1, ent.getArg! 2)
-          else none
-        match appArgs? with
-        | some (used, rem') =>
-          if stripLets rem'.consumeMData.headBeta == rem then
-            match stripLets used.consumeMData.headBeta with
-            | .fvar uId =>
-              if topBinders.contains uId && !seen1.contains uId then some (seen1.insert uId) else none
-            | _ => none
-          else none
-        | none => none
-  | _ => none
+    if !topBinders.contains remId || seen.contains remId then return none
+    let seen1 := seen.insert remId
+    match ent with
+    | .fvar qId =>
+      return if topBinders.contains qId && !seen1.contains qId then some (seen1.insert qId) else none
+    | _ =>
+      match ← stdListAppendArgs? ent with
+      | some (used, rem') =>
+        if stripLets rem'.consumeMData.headBeta == rem then
+          match stripLets used.consumeMData.headBeta with
+          | .fvar uId =>
+            return if topBinders.contains uId && !seen1.contains uId then some (seen1.insert uId) else none
+          | _ => return none
+        else return none
+      | none => return none
+  | _ => return none
 
 private def isUnrestrictedArgsAndReturn (topBinders : FVarIdSet)
-    (inputs : Array Expr) (returned entryCursor remCursor : Expr) : Bool := Id.run do
+    (inputs : Array Expr) (returned entryCursor remCursor : Expr) : MetaM Bool := do
   let mut seen : FVarIdSet := {}
   for arg in inputs do
     let some seen' := collectArgFVars topBinders seen arg | return false
     seen := seen'
   let some seen' := collectArgFVars topBinders seen returned | return false
-  return (collectCursorFVars topBinders seen' entryCursor remCursor).isSome
+  return (← collectCursorFVars topBinders seen' entryCursor remCursor).isSome
 
 private def sameArgExpr (a b : Expr) : MetaM Bool := do
   let a := stripLets a.consumeMData.headBeta
@@ -319,7 +328,7 @@ private def classifyDirectTwin (env : Environment) (topBinders : FVarIdSet)
     if !(← sameArgExpr srcRuntime[i]! bArgs[i]!) then
       return (rawHead, "mismatch")
   let shape :=
-    if isUnrestrictedArgsAndReturn topBinders bArgs returned entryCursor remCursor then
+    if ← isUnrestrictedArgsAndReturn topBinders bArgs returned entryCursor remCursor then
       "unrestricted"
     else
       "restricted"

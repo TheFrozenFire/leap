@@ -62,61 +62,73 @@ private partial def collectArgFVars (topBinders : FVarIdSet) (seen : FVarIdSet) 
     else
       none
 
+private def stdListAppendArgs? (ent : Expr) : MetaM (Option (Expr × Expr)) := do
+  if ent.isAppOfArity ``List.append 3 then
+    return some (ent.getArg! 1, ent.getArg! 2)
+  if ent.isAppOfArity ``HAppend.hAppend 6 then
+    let used := ent.getArg! 4
+    let rem' := ent.getArg! 5
+    try
+      let std ← mkAppM ``List.append #[used, rem']
+      if ← withTransparency .instances (isDefEq ent std) then
+        return some (used, rem')
+    catch _ =>
+      return none
+  return none
+
 private def collectCursorFVars (topBinders : FVarIdSet) (seen : FVarIdSet)
-    (entryCursor : Expr) (remCursor? : Option Expr) : Option FVarIdSet :=
+    (entryCursor : Expr) (remCursor? : Option Expr) (allowPrefixAppend : Bool) :
+    MetaM (Option FVarIdSet) := do
   let ent := stripLets entryCursor
   match remCursor? with
   | none =>
     match ent with
     | .fvar qId =>
-      if topBinders.contains qId && !seen.contains qId then some (seen.insert qId) else none
-    | _ => none
+      return if topBinders.contains qId && !seen.contains qId then some (seen.insert qId) else none
+    | _ => return none
   | some remCursor =>
     let rem := stripLets remCursor
     match rem with
     | .fvar remId =>
-      if !topBinders.contains remId || seen.contains remId then none
-      else
-        let seen1 := seen.insert remId
-        match ent with
-        | .fvar qId =>
-          if topBinders.contains qId && !seen1.contains qId then some (seen1.insert qId) else none
-        | _ =>
-          let appArgs? :=
-            if ent.isAppOfArity ``HAppend.hAppend 6 then some (ent.getArg! 4, ent.getArg! 5)
-            else if ent.isAppOfArity ``List.append 3 then some (ent.getArg! 1, ent.getArg! 2)
-            else none
-          match appArgs? with
-          | some (used, rem') =>
-            if stripLets rem' == rem then
-              match stripLets used with
-              | .fvar uId =>
-                if topBinders.contains uId && !seen1.contains uId then some (seen1.insert uId) else none
-              | _ => none
-            else none
-          | none => none
-    | _ => none
+      if !topBinders.contains remId || seen.contains remId then return none
+      let seen1 := seen.insert remId
+      match ent with
+      | .fvar qId =>
+        return if topBinders.contains qId && !seen1.contains qId then some (seen1.insert qId) else none
+      | _ =>
+        if !allowPrefixAppend then return none
+        match ← stdListAppendArgs? ent with
+        | some (used, rem') =>
+          if stripLets rem' == rem then
+            match stripLets used with
+            | .fvar uId =>
+              return if topBinders.contains uId && !seen1.contains uId then some (seen1.insert uId) else none
+            | _ => return none
+          else return none
+        | none => return none
+    | _ => return none
 
 private def isUnrestrictedArgs (topBinders : FVarIdSet) (args : Array Expr)
-    (returned entryCursor : Expr) (remCursor? : Option Expr) (frameOk : Bool) : Bool := Id.run do
+    (returned entryCursor : Expr) (remCursor? : Option Expr) (frameOk allowPrefixAppend : Bool) :
+    MetaM Bool := do
   if !frameOk then return false
   let mut seen : FVarIdSet := {}
   for a in args do
     let some seen' := collectArgFVars topBinders seen a | return false
     seen := seen'
   let some seen' := collectArgFVars topBinders seen returned | return false
-  return (collectCursorFVars topBinders seen' entryCursor remCursor?).isSome
+  return (← collectCursorFVars topBinders seen' entryCursor remCursor? allowPrefixAppend).isSome
 
 private def classifySplit (topBinders : FVarIdSet) (args : Array Expr)
-    (returned entryCursor : Expr) (remCursor? : Option Expr) (frameOk : Bool) :
+    (returned entryCursor : Expr) (remCursor? : Option Expr) (frameOk allowPrefixAppend : Bool) :
     MetaM (String × Json) := do
   if !frameOk then
     return ("restricted", Json.null)
-  if isUnrestrictedArgs topBinders args returned entryCursor remCursor? frameOk then
+  if ← isUnrestrictedArgs topBinders args returned entryCursor remCursor? frameOk allowPrefixAppend then
     return ("unrestricted", Json.null)
   let some retSeen := collectArgFVars topBinders {} returned
     | return ("restricted", Json.null)
-  let some retAndCurSeen := collectCursorFVars topBinders retSeen entryCursor remCursor?
+  let some retAndCurSeen ← collectCursorFVars topBinders retSeen entryCursor remCursor? allowPrefixAppend
     | return ("restricted", Json.null)
   let mut badPositions := #[]
   for i in [:args.size] do
@@ -166,12 +178,12 @@ private def isEntryFrame (entryConst : Name) (body frame : Expr) : MetaM Bool :=
   withTransparency .reducible (isDefEq a b)
 
 private partial def bodiesOf (topBinders : FVarIdSet) (returned entryCursor : Expr)
-    (remCursor? : Option Expr) (frameOk : Bool) (fuel : Nat) (body : Expr) :
+    (remCursor? : Option Expr) (frameOk allowPrefixAppend : Bool) (fuel : Nat) (body : Expr) :
     MetaM (Array (Name × String × String × Json)) := do
   if fuel == 0 then return #[]
   let body := body.consumeMData.headBeta
   if let .letE _ _ value body _ := body then
-    return ← bodiesOf topBinders returned entryCursor remCursor? frameOk (fuel - 1) (body.instantiate1 value)
+    return ← bodiesOf topBinders returned entryCursor remCursor? frameOk allowPrefixAppend (fuel - 1) (body.instantiate1 value)
   let head := body.getAppFn.constName?.getD .anonymous
   let args := body.getAppArgs
   if head.toString.startsWith twinPrefix then
@@ -182,24 +194,24 @@ private partial def bodiesOf (topBinders : FVarIdSet) (returned entryCursor : Ex
     let paramCount ← forallTelescope info.type fun xs _ => pure xs.size
     if args.size != paramCount then
       return #[(head, "direct", "restricted", Json.null)]
-    let (shape, splitInfo) ← classifySplit topBinders args returned entryCursor remCursor? frameOk
+    let (shape, splitInfo) ← classifySplit topBinders args returned entryCursor remCursor? frameOk allowPrefixAppend
     return #[(head, "direct", shape, splitInfo)]
   if head == `Leap.Host.Occurrence.Body.mutual && args.size == 7 then
     let members ← indexedMembers args[4]! args[5]!
     let idx := stripLets args[5]!
     let mutArgs := if idx.isFVar then #[idx, args[6]!] else #[args[6]!]
     let shape :=
-      if isUnrestrictedArgs topBinders mutArgs returned entryCursor remCursor? frameOk then
+      if ← isUnrestrictedArgs topBinders mutArgs returned entryCursor remCursor? frameOk allowPrefixAppend then
         "unrestricted"
       else
         "restricted"
     return members.map (·, "indexed", shape, Json.null)
   if head == `Leap.Host.Occurrence.MBody.ofBody then
-    return ← bodiesOf topBinders returned entryCursor remCursor? frameOk (fuel - 1) body.appArg!
+    return ← bodiesOf topBinders returned entryCursor remCursor? frameOk allowPrefixAppend (fuel - 1) body.appArg!
   if head == `Leap.Host.Occurrence.Body.bind || head == `Leap.Host.Occurrence.MBody.bind then
     return #[]
   if let some next ← unfoldDefinition? body then
-    return ← bodiesOf topBinders returned entryCursor remCursor? frameOk (fuel - 1) next
+    return ← bodiesOf topBinders returned entryCursor remCursor? frameOk allowPrefixAppend (fuel - 1) next
   return #[]
 
 private partial def returningBody (topBinders : FVarIdSet) (returnedArg : Expr) (fuel : Nat) (run : Expr) :
@@ -219,11 +231,11 @@ private partial def returningBody (topBinders : FVarIdSet) (returnedArg : Expr) 
     let (retExpr, remCursor?) :=
       if r.isAppOfArity ``Prod.mk 4 then (r.getArg! 2, some (r.getArg! 3))
       else (r, none)
-    return ← bodiesOf topBinders retExpr entryCursor remCursor? frameOk 16 body
+    return ← bodiesOf topBinders retExpr entryCursor remCursor? frameOk true 16 body
   if head == `Leap.Host.PureRun.bodyAt && args.size == 3 then
     let body := args[1]!
     let entryCursor := args[2]!
-    return ← bodiesOf topBinders returnedArg entryCursor none true 16 body
+    return ← bodiesOf topBinders returnedArg entryCursor none true false 16 body
   if head == `Leap.Host.Occurrence.MBody.evalWith && args.size == 9 then
     let body := args[6]!
     let frame := args[7]!
@@ -233,7 +245,7 @@ private partial def returningBody (topBinders : FVarIdSet) (returnedArg : Expr) 
     let (retExpr, remCursor?) :=
       if r.isAppOfArity ``Prod.mk 4 then (r.getArg! 2, some (r.getArg! 3))
       else (r, none)
-    return ← bodiesOf topBinders retExpr entryCursor remCursor? frameOk 16 body
+    return ← bodiesOf topBinders retExpr entryCursor remCursor? frameOk false 16 body
   if head == `Aeneas.Std.bind || head == `Leap.Host.bindCore then return #[]
   if let some next ← unfoldDefinition? run then
     return ← returningBody topBinders returnedArg (fuel - 1) next

@@ -292,6 +292,44 @@ theorem t_restricted_shaped_cursor (s : parse.Input) (cap : inductive.generate_n
       .ok (out, rest)) :
     True := trivial
 
+-- 32. Positive BodyRun (`used ++ rest`, standard List.append) -> unrestricted
+theorem t_bodyrun_unrestricted (s : parse.Input) (cap : inductive.generate_nested.closure_1)
+    (used rest : Cursor pureSignature) (out)
+    (_hrun : (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 s cap).eval
+      (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 s cap).entry (used ++ rest) =
+      .ok (out, rest)) :
+    True := trivial
+
+-- 33. Wrong tail (`used ++ rest2` with returned `rest`) -> restricted
+theorem t_bodyrun_wrong_tail (s : parse.Input) (cap : inductive.generate_nested.closure_1)
+    (used rest rest2 : Cursor pureSignature) (out)
+    (_hrun : (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 s cap).eval
+      (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 s cap).entry (used ++ rest2) =
+      .ok (out, rest)) :
+    True := trivial
+
+-- 34. Custom non-standard HAppend instance -> restricted
+def bogusHAppend : HAppend (Cursor pureSignature) (Cursor pureSignature) (Cursor pureSignature) where
+  hAppend _ r := r
+
+theorem t_bodyrun_custom_append (s : parse.Input) (cap : inductive.generate_nested.closure_1)
+    (used rest : Cursor pureSignature) (out)
+    (_hrun : (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 s cap).eval
+      (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 s cap).entry
+      (@HAppend.hAppend _ _ _ bogusHAppend used rest) =
+      .ok (out, rest)) :
+    True := trivial
+
+-- 35. MBody.evalWith must NOT allow `used ++ rest` prefix exception -> restricted
+theorem t_mbody_prefix_rejected (s : parse.Input) (cap : inductive.generate_nested.closure_1)
+    (calls : (i : Unit) → Unit → Cursor pureSignature → Result (Unit × Cursor pureSignature))
+    (used rest : Cursor pureSignature) (out)
+    (_hrun : (MBody.ofBody (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 s cap)).evalWith
+      calls
+      (MBody.ofBody (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 s cap)).entry
+      (used ++ rest) = .ok (out, rest)) :
+    True := trivial
+
 end CallbackTests
 '''
 
@@ -329,6 +367,10 @@ DECLS = [
     "CallbackTests.t_restricted_nil_rem",
     "CallbackTests.t_restricted_non_entry",
     "CallbackTests.t_restricted_shaped_cursor",
+    "CallbackTests.t_bodyrun_unrestricted",
+    "CallbackTests.t_bodyrun_wrong_tail",
+    "CallbackTests.t_bodyrun_custom_append",
+    "CallbackTests.t_mbody_prefix_rejected",
 ]
 
 LEAN_PROOFSHAPE_TESTS = r'''
@@ -462,6 +504,42 @@ theorem ps_shaped_cursor {own : Option Leap.EndStatement.InputId} {m : storage.M
       U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
       (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord m key = .ok o := sorry
 
+-- 13. Positive BodyRun (`used ++ rest` with standard List.append) -> unrestricted
+theorem ps_bodyrun_unrestricted {own : Option Leap.EndStatement.InputId} {m : storage.Map U32 U32} {key : U32}
+    {used rest : Cursor pureSignature} {o : Option U32}
+    (_hq : AllReplies (LegalReply pureClosures own) (used ++ rest : Cursor pureSignature))
+    (_h : (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).eval
+      (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).entry
+      (used ++ rest : Cursor pureSignature) = .ok (o, rest)) :
+    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord m key = .ok o := sorry
+
+-- 14. Wrong tail (`used ++ rest2` with returned `rest`) -> restricted
+theorem ps_bodyrun_wrong_tail {own : Option Leap.EndStatement.InputId} {m : storage.Map U32 U32} {key : U32}
+    {used rest rest2 : Cursor pureSignature} {o : Option U32}
+    (_hq : AllReplies (LegalReply pureClosures own) (used ++ rest2 : Cursor pureSignature))
+    (_h : (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).eval
+      (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).entry
+      (used ++ rest2 : Cursor pureSignature) = .ok (o, rest)) :
+    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord m key = .ok o := sorry
+
+-- 15. Custom non-standard HAppend instance -> restricted
+def psBogusHAppend : HAppend (Cursor pureSignature) (Cursor pureSignature) (Cursor pureSignature) where
+  hAppend _ r := r
+
+theorem ps_bodyrun_custom_append {own : Option Leap.EndStatement.InputId} {m : storage.Map U32 U32} {key : U32}
+    {used rest : Cursor pureSignature} {o : Option U32}
+    (_hq : AllReplies (LegalReply pureClosures own) (@HAppend.hAppend _ _ _ psBogusHAppend used rest))
+    (_h : (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).eval
+      (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).entry
+      (@HAppend.hAppend _ _ _ psBogusHAppend used rest) = .ok (o, rest)) :
+    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord m key = .ok o := sorry
+
 end Leap.Host.Transfer.ScannerTests
 
 run_cmd do
@@ -478,7 +556,10 @@ run_cmd do
     `Leap.Host.Transfer.ScannerTests.ps_stuck_match_wrapper,
     `Leap.Host.Transfer.ScannerTests.ps_nil_rem,
     `Leap.Host.Transfer.ScannerTests.ps_non_entry_frame,
-    `Leap.Host.Transfer.ScannerTests.ps_shaped_cursor
+    `Leap.Host.Transfer.ScannerTests.ps_shaped_cursor,
+    `Leap.Host.Transfer.ScannerTests.ps_bodyrun_unrestricted,
+    `Leap.Host.Transfer.ScannerTests.ps_bodyrun_wrong_tail,
+    `Leap.Host.Transfer.ScannerTests.ps_bodyrun_custom_append
   ]
   for declName in testNames do
     let some (.thmInfo thm) := env.find? declName | throwError "missing {declName}"
@@ -620,6 +701,10 @@ def test_run_contracts():
     assert results["CallbackTests.t_restricted_nil_rem"][2] == [[saved, "direct", "restricted", None]]
     assert results["CallbackTests.t_restricted_non_entry"][2] == [[saved, "direct", "restricted", None]]
     assert results["CallbackTests.t_restricted_shaped_cursor"][2] == [[saved, "direct", "restricted", None]]
+    assert results["CallbackTests.t_bodyrun_unrestricted"][2] == [[saved, "direct", "unrestricted", None]]
+    assert results["CallbackTests.t_bodyrun_wrong_tail"][2] == [[saved, "direct", "restricted", None]]
+    assert results["CallbackTests.t_bodyrun_custom_append"][2] == [[saved, "direct", "restricted", None]]
+    assert results["CallbackTests.t_mbody_prefix_rejected"][2] == [[saved, "direct", "restricted", None]]
 
     print(f"ALL {len(DECLS)} RUN_CONTRACTS TESTS PASSED!")
 
@@ -667,6 +752,9 @@ def test_proof_shape():
     assert got[pfx + "ps_nil_rem"] == (True, "restricted")
     assert got[pfx + "ps_non_entry_frame"] == (True, "mismatch")
     assert got[pfx + "ps_shaped_cursor"] == (True, "restricted")
+    assert got[pfx + "ps_bodyrun_unrestricted"] == (True, "unrestricted")
+    assert got[pfx + "ps_bodyrun_wrong_tail"] == (True, "restricted")
+    assert got[pfx + "ps_bodyrun_custom_append"] == (True, "restricted")
     print(f"ALL {len(got)} PROOF_SHAPE TESTS PASSED!")
 
 
