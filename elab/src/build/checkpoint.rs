@@ -5533,6 +5533,7 @@ mod tests {
             missing_reads: Vec::new(),
             stock_files: Vec::new(),
             path_dependent: false,
+            has_external_abs: false,
             self_digests: None,
         };
         let mk_hit = |art| PrecomputedHit {
