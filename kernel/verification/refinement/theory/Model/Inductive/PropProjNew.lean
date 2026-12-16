@@ -396,29 +396,8 @@ private theorem teleAt_eq_entry {ζ : Sigs} {ℓ a n : Nat} (Δ : Ctx ζ ℓ a (
     teleAt Δ k = Δ.entry (Nat.le_add_right a k.val) (by omega) :=
   teleTake_entry Δ k
 
-private theorem teleTake_snoc_le {ζ : Sigs} {ℓ a n : Nat} (Ψ : Ctx ζ ℓ a (a + n))
-    (A : Expr ζ ℓ (a + n)) (p' : Nat) (hp' : p' ≤ n) :
-    teleTake (Ψ.snoc A) p' (Nat.le_succ_of_le hp') = teleTake Ψ p' hp' := by
-  unfold teleTake
-  have hsub : n.succ - p' = (n - p') + 1 := by omega
-  have hsplit : ∀ (d : Nat) (hd : a + (n + 1) = a + p' + (d + 1)) (hd' : a + n = a + p' + d),
-      (Tele.split (Nat.le_add_right a p') (d + 1) ((Ψ.snoc A).castEnd hd)).1 =
-        (Tele.split (Nat.le_add_right a p') d (Ψ.castEnd hd')).1 := by
-    intro d hd hd'
-    have hcastEq : (Ψ.snoc A).castEnd hd = (Ψ.castEnd hd').snoc (A.rename (Fin.cast hd')) := by
-      have hgo : ∀ {n₁ n₂ : Nat} (h : n₁ = n₂) (Θ : Ctx ζ ℓ a n₁) (B : Expr ζ ℓ n₁),
-          (Θ.snoc B).castEnd (congrArg (· + 1) h) = (Θ.castEnd h).snoc (B.rename (Fin.cast h)) := by
-        intro _ _ h Θ B; subst h; exact congrArg (Θ.snoc ·) (Expr.rename_id _).symm
-      exact hgo hd' Ψ A
-    rw [hcastEq]; rfl
-  have h3 : ∀ (d1 d2 : Nat) (h : d1 = d2) (h1 : a + (n + 1) = a + p' + d1) (h2 : a + (n + 1) = a + p' + d2),
-      (Tele.split (Nat.le_add_right a p') d1 ((Ψ.snoc A).castEnd h1)).1 =
-        (Tele.split (Nat.le_add_right a p') d2 ((Ψ.snoc A).castEnd h2)).1 := by
-    intro _ _ h _ _; subst h; rfl
-  rw [h3 (n.succ - p') ((n - p') + 1) hsub (by omega) (by omega)]
-  exact hsplit (n - p') (by omega) (by omega)
-
-private theorem teleAt_teleOfFn {ζ : Sigs} {ℓ a : Nat} :
+/-- The entry at a position in a telescope built from a function is its value there. -/
+theorem teleAt_teleOfFn {ζ : Sigs} {ℓ a : Nat} :
     ∀ {n : Nat} (f : (k : Fin n) → Expr ζ ℓ (a + k.val)) (k : Fin n),
       teleAt (teleOfFn n f) k = f k
   | 0, _, k => k.elim0
@@ -2438,124 +2417,128 @@ private theorem supportThin_injective {np g : Nat} (L : List (Fin g)) (k : Nat) 
           ⟨a.val - np, by have := a.isLt; omega⟩ h2) hLt.symm
     exact Fin.ext (by omega)
 
-private theorem support_inc_ren_substWF_aux {ζ' : Sigs} {E' : Env ζ'}
-    (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
-    (s : Fin b.types.length) (c : Fin (b.types[s]).ctors.length)
-    (hq : Qualifies bev.fe (fun s => (b.types[s]).ctors.length) s)
-    (Γ₀ : Ctx ζ' syn.universes.length 0 bev.fe.np)
-    (domFn : (y : Fin (bev.ctor (Fin.castAdd syn.registry.length s) (c.cast (bev.dims_prim_ctors s))).nf) →
-      Expr ζ' syn.universes.length (bev.fe.np + (supportFinsT (syn.pubFields s c) y.val).length))
-    (g : Fin (bev.ctor (Fin.castAdd syn.registry.length s) (c.cast (bev.dims_prim_ctors s))).nf)
-    (k : Nat) (hk : k < (supportFinsT (syn.pubFields s c) g.val).length)
-    (hΓK : E'[Γ₀ ++ teleTake (teleOfFn (supportFinsT (syn.pubFields s c) g.val).length fun i =>
-      (domFn (supportField bev.fe g ((supportFinsT (syn.pubFields s c) g.val).get i))).subst
-        (Ren.toSubst (bev.inc s c hq g i))) k (Nat.le_of_lt hk)] ⊢ ok) :
-    let L := supportFinsT (syn.pubFields s c) g.val
+/-- A support inclusion is a well-typed substitution into the prefix ending just before
+the selected field. The commuting thinning equations identify its earlier dependencies. -/
+theorem support_inc_ren_substWF {ζ' : Sigs} {E' : Env ζ'} {ℓ np nf : Nat}
+    (ls : (g : Fin nf) → List (Fin g.val))
+    (inc : ∀ g (i : Fin (ls g).length),
+      Fin (np + (ls (Fin.castLE g.isLt.le ((ls g).get i))).length) → Fin (np + i.val))
+    (mono : ∀ g, StrictMono (ls g).get)
+    (comm : ∀ g i v, (supportThin (np := np) (ls g) i.val i.isLt.le (inc g i v)).val =
+      (supportThin (np := np) (ls (Fin.castLE g.isLt.le ((ls g).get i))) _ le_rfl v).val)
+    (Γ₀ : Ctx ζ' ℓ 0 np)
+    (domFn : (y : Fin nf) →
+      Expr ζ' ℓ (np + (ls y).length))
+    (g : Fin nf)
+    (k : Nat) (hk : k < (ls g).length)
+    (hΓK : E'[Γ₀ ++ teleTake (teleOfFn (ls g).length fun i =>
+      (domFn (Fin.castLE g.isLt.le ((ls g).get i))).subst
+        (Ren.toSubst (inc g i))) k (Nat.le_of_lt hk)] ⊢ ok) :
+    let L := ls g
     let i : Fin L.length := ⟨k, hk⟩
-    let x := supportField bev.fe g (L.get i)
-    let inc := bev.inc s c hq
+    let x := Fin.castLE g.isLt.le (L.get i)
     E'[Γ₀ ++ teleTake (teleOfFn L.length fun j =>
-      (domFn (supportField bev.fe g (L.get j))).subst (Ren.toSubst (inc g j))) k (Nat.le_of_lt hk)] ⊢
+      (domFn (Fin.castLE g.isLt.le (L.get j))).subst (Ren.toSubst (inc g j))) k (Nat.le_of_lt hk)] ⊢
       Ren.toSubst (inc g i) ⊣
-      (Γ₀ ++ teleOfFn (supportFinsT (syn.pubFields s c) x.val).length fun j =>
-        (domFn (supportField bev.fe x ((supportFinsT (syn.pubFields s c) x.val).get j))).subst (Ren.toSubst (inc x j))) := by
-  intro L i x inc w
+      (Γ₀ ++ teleOfFn (ls x).length fun j =>
+        (domFn (Fin.castLE x.isLt.le ((ls x).get j))).subst (Ren.toSubst (inc x j))) := by
+  intro L i x w
   have hkL : k < L.length := hk
   let incI := inc g i
-  have hinc_lt : ∀ (w : Var (bev.fe.np + (supportFinsT (syn.pubFields s c) x.val).length)),
-      (incI w).val < bev.fe.np + k := fun w => (incI w).isLt
+  have hinc_lt : ∀ (w : Var (np + (ls x).length)),
+      (incI w).val < np + k := fun w => (incI w).isLt
   have hinc_val : ∀ w,
-      (supportThin (np := bev.fe.np) L k (Nat.le_of_lt hk) (incI w)).val =
-        (supportThin (np := bev.fe.np) (supportFinsT (syn.pubFields s c) x.val) _ le_rfl w).val :=
-    fun w => bev.inc_eq s c hq g i w
+      (supportThin (np := np) L k (Nat.le_of_lt hk) (incI w)).val =
+        (supportThin (np := np) (ls x) _ le_rfl w).val :=
+    fun w => comm g i w
   have hvar := hΓK.var (incI w)
   have htyEq : (Γ₀ ++ teleTake (teleOfFn L.length fun j =>
-      (domFn (supportField bev.fe g (L.get j))).subst (Ren.toSubst (inc g j))) k (Nat.le_of_lt hk)).get (incI w) =
-      ((Γ₀ ++ teleOfFn (supportFinsT (syn.pubFields s c) x.val).length fun j =>
-        (domFn (supportField bev.fe x ((supportFinsT (syn.pubFields s c) x.val).get j))).subst
+      (domFn (Fin.castLE g.isLt.le (L.get j))).subst (Ren.toSubst (inc g j))) k (Nat.le_of_lt hk)).get (incI w) =
+      ((Γ₀ ++ teleOfFn (ls x).length fun j =>
+        (domFn (Fin.castLE x.isLt.le ((ls x).get j))).subst
           (Ren.toSubst (inc x j))).get w).subst (Ren.toSubst incI) := by
     rw [expr_subst_toSubst]
-    by_cases hwP : w.val < bev.fe.np
+    by_cases hwP : w.val < np
     · have hincW : (incI w).val = w.val := by
         have hv := hinc_val w
         simp only [supportThin, hwP, ↓reduceDIte] at hv
-        by_cases h1 : (incI w).val < bev.fe.np
+        by_cases h1 : (incI w).val < np
         · simp only [h1, ↓reduceDIte] at hv; exact hv
         · simp only [h1, ↓reduceDIte] at hv; omega
-      have hinc1 : incI w = (⟨w.val, hwP⟩ : Var bev.fe.np).castLE (Nat.le_add_right bev.fe.np k) := Fin.ext hincW
-      have hw1 : w = (⟨w.val, hwP⟩ : Var bev.fe.np).castLE (Nat.le_add_right bev.fe.np _) := Fin.ext rfl
+      have hinc1 : incI w = (⟨w.val, hwP⟩ : Var np).castLE (Nat.le_add_right np k) := Fin.ext hincW
+      have hw1 : w = (⟨w.val, hwP⟩ : Var np).castLE (Nat.le_add_right np _) := Fin.ext rfl
       conv_lhs => rw [hinc1]
       conv_rhs => rw [hw1]
       rw [ctx_get_append_left, ctx_get_append_left, Expr.rename_rename]
       congr 1; funext u; apply Fin.ext
-      have huLt : u.val < bev.fe.np := u.isLt
+      have huLt : u.val < np := u.isLt
       have hvu := hinc_val ⟨u.val, by omega⟩
       simp only [supportThin, huLt, ↓reduceDIte] at hvu
-      by_cases h1 : (incI ⟨u.val, by omega⟩).val < bev.fe.np
+      by_cases h1 : (incI ⟨u.val, by omega⟩).val < np
       · simp only [h1, ↓reduceDIte] at hvu; exact hvu.symm
       · simp only [h1, ↓reduceDIte] at hvu; omega
-    · have hincGe : ¬ (incI w).val < bev.fe.np := by
+    · have hincGe : ¬ (incI w).val < np := by
         intro hlt; have hv := hinc_val w; simp only [supportThin, hlt, hwP, ↓reduceDIte] at hv; omega
-      let tX : Fin (supportFinsT (syn.pubFields s c) x.val).length := ⟨w.val - bev.fe.np, by have := w.isLt; omega⟩
-      let tG : Fin k := ⟨(incI w).val - bev.fe.np, by have := hinc_lt w; omega⟩
-      have hvG : incI w = ⟨bev.fe.np + tG.val, by dsimp [tG]; have := hinc_lt w; omega⟩ := Fin.ext (by simp [tG]; omega)
-      have hvX : w = ⟨bev.fe.np + tX.val, by dsimp [tX]; have := w.isLt; omega⟩ := Fin.ext (by simp [tX]; omega)
+      let tX : Fin (ls x).length := ⟨w.val - np, by have := w.isLt; omega⟩
+      let tG : Fin k := ⟨(incI w).val - np, by have := hinc_lt w; omega⟩
+      have hvG : incI w = ⟨np + tG.val, by dsimp [tG]; have := hinc_lt w; omega⟩ := Fin.ext (by simp [tG]; omega)
+      have hvX : w = ⟨np + tX.val, by dsimp [tX]; have := w.isLt; omega⟩ := Fin.ext (by simp [tX]; omega)
       have hEqField : (L[tG.val]'(by have := tG.isLt; omega)).val =
-          ((supportFinsT (syn.pubFields s c) x.val)[tX.val]'tX.isLt).val := by
+          ((ls x)[tX.val]'tX.isLt).val := by
         have hv := hinc_val w
         simp only [supportThin, hincGe, hwP, ↓reduceDIte] at hv
-        have : (L[(incI w).val - bev.fe.np]'(by have := hinc_lt w; omega)).val =
-            ((supportFinsT (syn.pubFields s c) x.val)[w.val - bev.fe.np]'(by have := w.isLt; omega)).val := by omega
+        have : (L[(incI w).val - np]'(by have := hinc_lt w; omega)).val =
+            ((ls x)[w.val - np]'(by have := w.isLt; omega)).val := by omega
         exact this
-      have hFieldFin : supportField bev.fe g (L.get ⟨tG.val, by have := tG.isLt; omega⟩) =
-          supportField bev.fe x ((supportFinsT (syn.pubFields s c) x.val).get tX) :=
-        Fin.ext (by simpa [supportField] using hEqField)
+      have hFieldFin : Fin.castLE g.isLt.le (L.get ⟨tG.val, by have := tG.isLt; omega⟩) =
+          Fin.castLE x.isLt.le ((ls x).get tX) :=
+        Fin.ext (hEqField)
       conv_lhs => rw [hvG]
       conv_rhs => rw [hvX]
       rw [ctx_get_teleTake_of_teleOfFn _ Γ₀ k (Nat.le_of_lt hk) tG, ctx_get_teleOfFn _ _ Γ₀ tX]
       simp only [expr_subst_toSubst, Expr.rename_rename]
-      have hthinInj := supportThin_injective (np := bev.fe.np) L k (Nat.le_of_lt hk)
-        (supportFinsT_strictMono (syn.pubFields s c) g.val)
-      have hgo : ∀ (y₁ y₂ : Fin (bev.ctor (Fin.castAdd syn.registry.length s) (c.cast (bev.dims_prim_ctors s))).nf)
+      have hthinInj := supportThin_injective (np := np) L k (Nat.le_of_lt hk)
+        (fun _ _ h => mono g h)
+      have hgo : ∀ (y₁ y₂ : Fin nf)
           (hy : y₁ = y₂)
-          (ρ₁ : Ren (bev.fe.np + (supportFinsT (syn.pubFields s c) y₁.val).length) (bev.fe.np + k))
-          (ρ₂ : Ren (bev.fe.np + (supportFinsT (syn.pubFields s c) y₂.val).length) (bev.fe.np + k)),
-          (∀ u, (supportThin (np := bev.fe.np) L k (Nat.le_of_lt hk) (ρ₁ u)).val =
-            (supportThin (np := bev.fe.np) L k (Nat.le_of_lt hk) (ρ₂ (hy ▸ u))).val) →
+          (ρ₁ : Ren (np + (ls y₁).length) (np + k))
+          (ρ₂ : Ren (np + (ls y₂).length) (np + k)),
+          (∀ u, (supportThin (np := np) L k (Nat.le_of_lt hk) (ρ₁ u)).val =
+            (supportThin (np := np) L k (Nat.le_of_lt hk) (ρ₂ (hy ▸ u))).val) →
           (domFn y₁).rename ρ₁ = (domFn y₂).rename ρ₂ := by
         intro y₁ y₂ hy ρ₁ ρ₂ hρ; subst hy; congr 1; funext u; exact hthinInj (Fin.ext (hρ u))
       apply hgo _ _ hFieldFin
       intro u
-      have h1 := bev.inc_eq s c hq g ⟨tG.val, by omega⟩ u
-      have h2 := bev.inc_eq s c hq x tX (hFieldFin ▸ u)
-      have h3 := bev.inc_eq s c hq g i
+      have h1 := comm g ⟨tG.val, by omega⟩ u
+      have h2 := comm x tX (hFieldFin ▸ u)
+      have h3 := comm g i
         (⟨(inc x tX (hFieldFin ▸ u)).val, by
-          change (inc x tX (hFieldFin ▸ u)).val < bev.fe.np + (supportFinsT (syn.pubFields s c) x.val).length
-          have htXLt : tX.val < (supportFinsT (syn.pubFields s c) x.val).length := tX.isLt
+          change (inc x tX (hFieldFin ▸ u)).val < np + (ls x).length
+          have htXLt : tX.val < (ls x).length := tX.isLt
           have hlt := (inc x tX (hFieldFin ▸ u)).isLt
           omega⟩)
-      have hstep1 : (supportThin (np := bev.fe.np) L k (Nat.le_of_lt hk)
+      have hstep1 : (supportThin (np := np) L k (Nat.le_of_lt hk)
           ⟨(inc g ⟨tG.val, by omega⟩ u).val, by have hlt := (inc g ⟨tG.val, by omega⟩ u).isLt; dsimp only at hlt; omega⟩).val =
-          (supportThin (np := bev.fe.np) L tG.val (by omega) (inc g ⟨tG.val, by omega⟩ u)).val := by
-        by_cases hu : (inc g ⟨tG.val, by omega⟩ u).val < bev.fe.np <;> simp [supportThin, hu]
-      have hstep2 : (supportThin (np := bev.fe.np) (supportFinsT (syn.pubFields s c) x.val)
-          (supportFinsT (syn.pubFields s c) x.val).length le_rfl
+          (supportThin (np := np) L tG.val (by omega) (inc g ⟨tG.val, by omega⟩ u)).val := by
+        by_cases hu : (inc g ⟨tG.val, by omega⟩ u).val < np <;> simp [supportThin, hu]
+      have hstep2 : (supportThin (np := np) (ls x)
+          (ls x).length le_rfl
           ⟨(inc x tX (hFieldFin ▸ u)).val, by have := (inc x tX (hFieldFin ▸ u)).isLt; omega⟩).val =
-          (supportThin (np := bev.fe.np) (supportFinsT (syn.pubFields s c) x.val) tX.val tX.isLt.le
+          (supportThin (np := np) (ls x) tX.val tX.isLt.le
             (inc x tX (hFieldFin ▸ u))).val := by
-        by_cases hu : (inc x tX (hFieldFin ▸ u)).val < bev.fe.np <;> simp [supportThin, hu]
-      have hcastThin : ∀ (y₁ y₂ : Fin (bev.ctor (Fin.castAdd syn.registry.length s) (c.cast (bev.dims_prim_ctors s))).nf)
+        by_cases hu : (inc x tX (hFieldFin ▸ u)).val < np <;> simp [supportThin, hu]
+      have hcastThin : ∀ (y₁ y₂ : Fin nf)
           (hy : y₁ = y₂) (u : Var _),
-          (supportThin (np := bev.fe.np) (supportFinsT (syn.pubFields s c) y₁.val) _ le_rfl u).val =
-          (supportThin (np := bev.fe.np) (supportFinsT (syn.pubFields s c) y₂.val) _ le_rfl (hy ▸ u)).val := by
+          (supportThin (np := np) (ls y₁) _ le_rfl u).val =
+          (supportThin (np := np) (ls y₂) _ le_rfl (hy ▸ u)).val := by
         intro y₁ y₂ hy u; subst hy; rfl
-      calc (supportThin (np := bev.fe.np) L k (Nat.le_of_lt hk) _).val
-          = (supportThin (np := bev.fe.np) L tG.val _ (inc g ⟨tG.val, by omega⟩ u)).val := hstep1
-        _ = (supportThin (np := bev.fe.np) (supportFinsT (syn.pubFields s c) (supportField bev.fe g (L.get ⟨tG.val, by omega⟩)).val) _ le_rfl u).val := h1
-        _ = (supportThin (np := bev.fe.np) (supportFinsT (syn.pubFields s c) (supportField bev.fe x ((supportFinsT (syn.pubFields s c) x.val).get tX)).val) _ le_rfl (hFieldFin ▸ u)).val := hcastThin _ _ hFieldFin u
-        _ = (supportThin (np := bev.fe.np) (supportFinsT (syn.pubFields s c) x.val) tX.val _ (inc x tX (hFieldFin ▸ u))).val := h2.symm
-        _ = (supportThin (np := bev.fe.np) (supportFinsT (syn.pubFields s c) x.val) _ le_rfl _).val := hstep2.symm
-        _ = (supportThin (np := bev.fe.np) L k (Nat.le_of_lt hk) (inc g i _)).val := h3.symm
+      calc (supportThin (np := np) L k (Nat.le_of_lt hk) _).val
+          = (supportThin (np := np) L tG.val _ (inc g ⟨tG.val, by omega⟩ u)).val := hstep1
+        _ = (supportThin (np := np) (ls (Fin.castLE g.isLt.le (L.get ⟨tG.val, by omega⟩))) _ le_rfl u).val := h1
+        _ = (supportThin (np := np) (ls (Fin.castLE x.isLt.le ((ls x).get tX))) _ le_rfl (hFieldFin ▸ u)).val := hcastThin _ _ hFieldFin u
+        _ = (supportThin (np := np) (ls x) tX.val _ (inc x tX (hFieldFin ▸ u))).val := h2.symm
+        _ = (supportThin (np := np) (ls x) _ le_rfl _).val := hstep2.symm
+        _ = (supportThin (np := np) L k (Nat.le_of_lt hk) (inc g i _)).val := h3.symm
   rwa [htyEq] at hvar
 
 private theorem support_castThinReads {ζ' : Sigs} {E' : Env ζ'} {pre' : punitEnv.as ⟶ E'.as}
@@ -3016,10 +2999,14 @@ theorem support_restore_ctxEquiv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (
         let incI := inc g i
         have hSubW : bev.fe.pubEnv[bev.fe.paramsUp p ++ teleTake (supportTeleW bev.fe sv inc g) k (Nat.le_of_succ_le hk)] ⊢
             Ren.toSubst incI ⊣ (bev.fe.paramsUp p ++ supportTeleW bev.fe sv inc x) :=
-          support_inc_ren_substWF_aux P b syn bev s c hq (bev.fe.paramsUp p) (fun y => (sv y).domW) g k hk hΓpK
+          support_inc_ren_substWF (fun y => supportFinsT (syn.pubFields s c) y.val) inc
+            (fun y _ _ h => supportFinsT_strictMono (syn.pubFields s c) y.val _ _ h)
+            (bev.inc_eq s c hq) (bev.fe.paramsUp p) (fun y => (sv y).domW) g k hk hΓpK
         have hSubE : bev.fe.expEnv[bev.fe.paramsUp (p + r) ++ teleTake (supportTele bev.fe sv inc g) k (Nat.le_of_succ_le hk)] ⊢
             Ren.toSubst incI ⊣ (bev.fe.paramsUp (p + r) ++ supportTele bev.fe sv inc x) :=
-          support_inc_ren_substWF_aux P b syn bev s c hq (bev.fe.paramsUp (p + r)) (fun y => (sv y).dom) g k hk hΓeK
+          support_inc_ren_substWF (fun y => supportFinsT (syn.pubFields s c) y.val) inc
+            (fun y _ _ h => supportFinsT_strictMono (syn.pubFields s c) y.val _ _ h)
+            (bev.inc_eq s c hq) (bev.fe.paramsUp (p + r)) (fun y => (sv y).dom) g k hk hΓeK
         have hdomW_k := (bev.supported s c hq x).domW_typed.substitution hSubW
         have hdomE_k := (bev.supported s c hq x).dom_typed.substitution hSubE
         have hEq_k := hEqX.substitution hSubW
@@ -3572,131 +3559,9 @@ theorem support_inc_substWF (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev :
   have hΓ : bev.fe.expEnv[bev.fe.paramsUp (p + r) ++ teleTake (supportTele bev.fe sv inc g) i.val i.isLt.le] ⊢ ok := by
     have htele := (teleWF_append_inv0 (ctxWF_to_teleWF hΓfull)).2
     exact (teleWF_teleTake htele i.val i.isLt.le).appendCtxWF (paramsUp_exp_wf bev.fe)
-  have hthinInj : ∀ (a : Nat) (ha : a ≤ L.length),
-      Function.Injective (supportThin (np := bev.fe.np) L a ha) := by
-    intro a ha u v huv
-    have hv := congrArg Fin.val huv
-    by_cases hu : u.val < bev.fe.np <;> by_cases hv' : v.val < bev.fe.np
-    · simp only [supportThin, hu, hv', ↓reduceDIte] at hv; exact Fin.ext hv
-    · simp only [supportThin, hu, hv', ↓reduceDIte] at hv; omega
-    · simp only [supportThin, hu, hv', ↓reduceDIte] at hv; omega
-    · simp only [supportThin, hu, hv', ↓reduceDIte] at hv
-      have huL : u.val - bev.fe.np < L.length := by have := u.isLt; omega
-      have hvL : v.val - bev.fe.np < L.length := by have := v.isLt; omega
-      have h1 : (L[u.val - bev.fe.np]'huL).val = (L[v.val - bev.fe.np]'hvL).val := by omega
-      have hsm := supportFinsT_strictMono (syn.pubFields s c) g.val
-      have heq : u.val - bev.fe.np = v.val - bev.fe.np := by
-        by_contra hne
-        rcases Nat.lt_or_gt_of_ne hne with hlt | hgt
-        · exact Nat.ne_of_lt (hsm ⟨u.val - bev.fe.np, huL⟩ ⟨v.val - bev.fe.np, hvL⟩ hlt) h1
-        · exact Nat.ne_of_gt (hsm ⟨v.val - bev.fe.np, hvL⟩ ⟨u.val - bev.fe.np, huL⟩ hgt) h1
-      exact Fin.ext (by omega)
-  have hgetTeleOfFn : ∀ {ζ' : Sigs} {ℓ' a n : Nat} (G : Ctx ζ' ℓ' 0 a)
-      (f : (k : Fin n) → Expr ζ' ℓ' (a + k.val)) (k : Fin n),
-      (G ++ teleOfFn n f).get ⟨a + k.val, by omega⟩ =
-        (f k).rename (Fin.castLE (by omega)) := by
-    intro ζ' ℓ' a n G f
-    induction n with
-    | zero => intro k; exact k.elim0
-    | succ n ihn =>
-      intro k; cases k using Fin.lastCases with
-      | last =>
-        have h1 : (⟨a + (Fin.last n).val, by simp⟩ : Var (a + (n + 1))) = Fin.last (a + n) := Fin.ext (by simp)
-        rw [h1, teleOfFn, Tele.append_snoc, Ctx.get_last]
-        simp only [Expr.wk, Expr.wkFrom]; congr 1; funext u; ext; simp [Ren.wkFrom, u.isLt]
-      | cast k =>
-        have h1 : (⟨a + k.castSucc.val, by omega⟩ : Var (a + (n + 1))) =
-            (⟨a + k.val, by omega⟩ : Var (a + n)).castSucc := Fin.ext (by simp)
-        rw [h1, teleOfFn, Tele.append_snoc, ctx_get_snoc_castSucc, ihn (fun j => f j.castSucc) k]
-        simp only [Expr.wk, Expr.wkFrom, Expr.rename_rename]
-        congr 1; funext u; apply Fin.ext
-        have hu : u.val < a + n := by have := u.isLt; have := k.isLt; omega
-        simp [Ren.comp, Ren.wkFrom, hu]
-  have htakeOfFn : ∀ {ζ' : Sigs} {ℓ' a n : Nat} (f : (k : Fin n) → Expr ζ' ℓ' (a + k.val))
-      (m : Nat) (hm : m ≤ n),
-      teleTake (teleOfFn n f) m hm = teleOfFn m fun k => f ⟨k.val, Nat.lt_of_lt_of_le k.isLt hm⟩ := by
-    intro ζ' ℓ' a n f m hm
-    induction m with
-    | zero => rw [teleTake_zero]; rfl
-    | succ m ihm =>
-      rw [teleTake_succ _ ⟨m, hm⟩, ihm (Nat.le_of_succ_le hm)]
-      change (teleOfFn m _).snoc (teleAt (teleOfFn n f) ⟨m, hm⟩) = (teleOfFn m _).snoc (f ⟨m, hm⟩)
-      congr 1; exact teleAt_teleOfFn f ⟨m, hm⟩
-  intro w
-  have hv := hΓ.var (inc g i w)
-  suffices hty : ((bev.fe.paramsUp (p + r) ++ supportTele bev.fe sv inc gi).get w).subst (Ren.toSubst (inc g i)) =
-      (bev.fe.paramsUp (p + r) ++ teleTake (supportTele bev.fe sv inc g) i.val i.isLt.le).get (inc g i w) by
-    rw [hty]; exact hv
-  have hincW := bev.inc_eq s c hq g i w
-  by_cases hw : w.val < bev.fe.np
-  · have hincVal : (inc g i w).val = w.val := by
-      by_cases hlt : (inc g i w).val < bev.fe.np
-      · simp only [inc, supportThin, hlt, hw, ↓reduceDIte] at hincW ⊢; exact hincW
-      · simp only [inc, supportThin, hlt, hw, ↓reduceDIte] at hincW; omega
-    have hw1 : w = (⟨w.val, hw⟩ : Var bev.fe.np).castLE (Nat.le_add_right _ _) := Fin.ext rfl
-    have hinc1 : inc g i w = (⟨w.val, hw⟩ : Var bev.fe.np).castLE (Nat.le_add_right _ _) := Fin.ext hincVal
-    conv_lhs => rw [hw1]
-    rw [ctx_get_append_left, Expr.rename_subst]
-    conv_rhs => rw [hinc1]
-    rw [ctx_get_append_left, ← Expr.subst_vars]
-    congr 1; funext u
-    simp only [Subst.precomp, Ren.toSubst]
-    apply congrArg Expr.var
-    have hiu := bev.inc_eq s c hq g i (u.castLE (Nat.le_add_right _ _))
-    have hiuVal : (inc g i (u.castLE (Nat.le_add_right _ _))).val = u.val := by
-      by_cases hlt : (inc g i (u.castLE (Nat.le_add_right _ _))).val < bev.fe.np
-      · simp only [inc, supportThin, hlt, u.isLt, ↓reduceDIte, Fin.val_castLE] at hiu ⊢; exact hiu
-      · simp only [inc, supportThin, hlt, u.isLt, ↓reduceDIte, Fin.val_castLE] at hiu; omega
-    exact Fin.ext hiuVal
-  · have hincGe : ¬ ((inc g i w).val < bev.fe.np) := by
-      intro hlt; dsimp only [inc] at hlt; simp only [supportThin, hlt, hw, ↓reduceDIte] at hincW; omega
-    have hincGe' : ¬ ((bev.inc s c hq g i w).val < bev.fe.np) := hincGe
-    simp only [supportThin, hincGe', hw, ↓reduceDIte] at hincW
-    let tX : Fin (supportFinsT (syn.pubFields s c) gi.val).length := ⟨w.val - bev.fe.np, by have := w.isLt; omega⟩
-    let tG : Fin i.val := ⟨(inc g i w).val - bev.fe.np, by have := (inc g i w).isLt; omega⟩
-    have hFieldEq : (L[tG.val]'(Nat.lt_trans tG.isLt i.isLt)).val =
-        ((supportFinsT (syn.pubFields s c) gi.val)[tX.val]'tX.isLt).val := by
-      dsimp only [L, gi, tG, tX, inc] at hincW ⊢
-      omega
-    have hFieldFin : supportField bev.fe g (L.get ⟨tG.val, Nat.lt_trans tG.isLt i.isLt⟩) =
-        supportField bev.fe gi ((supportFinsT (syn.pubFields s c) gi.val).get tX) := Fin.ext hFieldEq
-    have hwEq : w = ⟨bev.fe.np + tX.val, by have := tX.isLt; omega⟩ := Fin.ext (by simp [tX]; omega)
-    have hincEq : inc g i w = ⟨bev.fe.np + tG.val, by have := tG.isLt; omega⟩ := Fin.ext (by simp [tG]; omega)
-    conv_lhs => rw [hwEq]; unfold supportTele; rw [hgetTeleOfFn]
-    conv_rhs => rw [hincEq]; unfold supportTele; rw [htakeOfFn, hgetTeleOfFn]
-    simp only [expr_subst_toSubst, Expr.rename_rename]
-    have hgo : ∀ (y₁ y₂ : Fin (bev.ctor (Fin.castAdd r s) (c.cast (bev.dims_prim_ctors s))).nf) (hy : y₁ = y₂)
-        (ρ₁ : Ren (bev.fe.np + (supportFinsT (syn.pubFields s c) y₁.val).length) (bev.fe.np + i.val))
-        (ρ₂ : Ren (bev.fe.np + (supportFinsT (syn.pubFields s c) y₂.val).length) (bev.fe.np + i.val)),
-        (∀ u, (supportThin (np := bev.fe.np) L i.val i.isLt.le (ρ₁ u)).val =
-          (supportThin (np := bev.fe.np) L i.val i.isLt.le (ρ₂ (hy ▸ u))).val) →
-        (sv y₁).dom.rename ρ₁ = (sv y₂).dom.rename ρ₂ := by
-      intro y₁ _ hy ρ₁ ρ₂ hρ; subst hy; congr 1; funext u
-      exact hthinInj i.val i.isLt.le (Fin.ext (hρ u))
-    refine hgo _ _ hFieldFin.symm _ _ fun u => ?_
-    have h1 := bev.inc_eq s c hq gi tX u
-    have htxLe : bev.fe.np + tX.val ≤ bev.fe.np + (supportFinsT (syn.pubFields s c) gi.val).length :=
-      Nat.add_le_add_left tX.isLt.le bev.fe.np
-    have h2 := bev.inc_eq s c hq g i (Fin.castLE htxLe (inc gi tX u))
-    have h3 := bev.inc_eq s c hq g ⟨tG.val, Nat.lt_trans tG.isLt i.isLt⟩ (hFieldFin.symm ▸ u)
-    have hstepL : (supportThin (np := bev.fe.np) (supportFinsT (syn.pubFields s c) gi.val) _ le_rfl
-          (Fin.castLE htxLe (inc gi tX u))).val =
-        (supportThin (np := bev.fe.np) (supportFinsT (syn.pubFields s c) gi.val) tX.val tX.isLt.le (inc gi tX u)).val := by
-      by_cases hu : (inc gi tX u).val < bev.fe.np <;> simp [supportThin, hu]
-    have hstepR : (supportThin (np := bev.fe.np) L i.val i.isLt.le
-          (Fin.castLE (Nat.add_le_add_left tG.isLt.le bev.fe.np) (inc g ⟨tG.val, Nat.lt_trans tG.isLt i.isLt⟩ (hFieldFin.symm ▸ u)))).val =
-        (supportThin (np := bev.fe.np) L tG.val (Nat.le_of_lt (Nat.lt_trans tG.isLt i.isLt))
-          (inc g ⟨tG.val, Nat.lt_trans tG.isLt i.isLt⟩ (hFieldFin.symm ▸ u))).val := by
-      by_cases hu : (inc g ⟨tG.val, Nat.lt_trans tG.isLt i.isLt⟩ (hFieldFin.symm ▸ u)).val < bev.fe.np <;>
-        simp [supportThin, hu]
-    have hcastThinGo : ∀ (y₁ y₂ : Fin (bev.ctor (Fin.castAdd r s) (c.cast (bev.dims_prim_ctors s))).nf)
-        (hy : y₁ = y₂) (v' : Var (bev.fe.np + (supportFinsT (syn.pubFields s c) y₁.val).length)),
-        (supportThin (np := bev.fe.np) (supportFinsT (syn.pubFields s c) y₁.val) _ le_rfl v').val =
-        (supportThin (np := bev.fe.np) (supportFinsT (syn.pubFields s c) y₂.val) _ le_rfl (hy ▸ v')).val := by
-      intro _ _ hy _; subst hy; rfl
-    have hcastThin := hcastThinGo _ _ hFieldFin.symm u
-    dsimp only [Ren.comp]
-    rw [h2, hstepL, h1, hstepR, h3, hcastThin]
+  exact support_inc_ren_substWF (fun y => supportFinsT (syn.pubFields s c) y.val) inc
+    (fun y _ _ h => supportFinsT_strictMono (syn.pubFields s c) y.val _ _ h)
+    (bev.inc_eq s c hq) (bev.fe.paramsUp (p + r)) (fun y => (sv y).dom) g i.val i.isLt hΓ
 
 private theorem supportCollapseSubst_wf_rec (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
