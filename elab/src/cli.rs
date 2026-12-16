@@ -2715,6 +2715,7 @@ struct Workspace {
     /// Native build outputs produced inline by the last plan's resolver run, kept in memory so concurrent builds
     /// cannot clobber a shared `natives-built.json`.
     inline_natives: std::cell::RefCell<Option<Vec<BuiltNative>>>,
+    inline_stock: std::cell::RefCell<Option<rustc_hash::FxHashMap<String, PathBuf>>>,
     /// In-flight background `plan_cache::store_bytes` thread, joined before refreshing the entry or exiting.
     plan_store: std::cell::RefCell<JoinOnDrop>,
     /// In-flight background region-pack prewarm started alongside the resolver, joined before spawning the build.
@@ -2756,6 +2757,7 @@ impl Workspace {
             cached_plan: std::cell::Cell::new(false),
             plan_entry: Default::default(),
             inline_natives: Default::default(),
+            inline_stock: Default::default(),
             plan_store: Default::default(),
             pack_prewarm: Default::default(),
             _query_scope: plan_cache::QueryScope::enter(),
@@ -2800,6 +2802,7 @@ impl Workspace {
         let cached = plan_cache::lookup(&entry, &resolver_given(&resolver));
         self.cached_plan.set(cached.is_some());
         *self.inline_natives.borrow_mut() = None;
+        *self.inline_stock.borrow_mut() = None;
         cached
     }
 
@@ -3020,7 +3023,16 @@ impl Workspace {
             let out = self.state.join(format!("natives-built-{run_tag}.json"));
             (sysroot.display().to_string(), Some(out), Some(search))
         };
-        let natives_out_arg = natives_out_opt.as_ref().map_or_else(String::new, |p| p.display().to_string());
+        let inline_stock_eligible = !is_no_targets && !cfg.no_olean && self.has_lake_build();
+        let stock_list_opt = inline_stock_eligible.then(|| self.state.join(format!("stock-modules-{run_tag}.txt")));
+        let stock_out_opt = inline_stock_eligible.then(|| self.state.join(format!("stock-oleans-{run_tag}.json")));
+        let _stock_list_guard = stock_list_opt.as_ref().map(|p| TempPath::new(p.clone()));
+        let _stock_out_guard = stock_out_opt.as_ref().map(|p| TempPath::new(p.clone()));
+        let _stock_out_tmp_guard = stock_out_opt.as_ref().map(|p| TempPath::new(PathBuf::from(format!("{}.tmp", p.display()))));
+        let natives_out_arg = natives_out_opt.as_ref().map_or_else(
+            || if inline_stock_eligible { String::from("@stdin") } else { String::new() },
+            |p| p.display().to_string(),
+        );
         let natives_check_out_opt = natives_out_opt.as_ref().map(|p| PathBuf::from(format!("{}.check", p.display())));
         let natives_check_sep_opt = natives_check_out_opt.as_ref().map(|p| PathBuf::from(format!("{}.sep", p.display())));
         let natives_after_obs_opt = natives_out_opt.as_ref().map(|_| self.state.join(format!("natives-after-obs-{run_tag}.json")));
@@ -3081,6 +3093,7 @@ impl Workspace {
             let mut meta_handled = false;
             let mut resolved: Option<Result<(Plan, Vec<u8>, Vec<PathBuf>, crate::build::plan::WorkspaceCatalog), String>> = None;
             let mut inline_natives_sent = false;
+            let mut inline_stock_sent = false;
             let (code, observed, output) = run_resolver_interactive(
                 &resolver,
                 &args,
@@ -3134,6 +3147,33 @@ impl Workspace {
                                     inline_natives_sent = true;
                                 }
                             }
+                            if !again
+                                && let (Some(stock_list), Some(stock_out)) = (&stock_list_opt, &stock_out_opt)
+                            {
+                                let all_mods: Vec<&crate::build::plan::Module> = plan.modules.iter().collect();
+                                let eligible: Vec<&crate::build::plan::Module> = plan.modules.iter()
+                                    .filter(|m| !m.is_ad_hoc_override())
+                                    .collect();
+                                if !eligible.is_empty() {
+                                    let fresh = lake_fresh_for(&all_mods, &eligible);
+                                    let names: String = eligible.into_iter()
+                                        .filter(|m| fresh.contains(m.name.as_str()))
+                                        .map(|m| format!("{}\n", m.name))
+                                        .collect();
+                                    if !names.is_empty() && std::fs::write(stock_list, names).is_ok() {
+                                        let _ = std::fs::remove_file(stock_out);
+                                        let line = format!(
+                                            "@STOCK\t{}\t{}\t{}\n",
+                                            stock_list.display(),
+                                            stock_out.display(),
+                                            STOCK_GITHASH,
+                                        );
+                                        let _ = std::io::Write::write_all(&mut pipe, line.as_bytes());
+                                        let _ = std::io::Write::flush(&mut pipe);
+                                        inline_stock_sent = true;
+                                    }
+                                }
+                            }
                             drop(pipe);
                         }
                     } else {
@@ -3171,6 +3211,14 @@ impl Workspace {
                 let _ = std::fs::remove_file(natives_out);
                 *self.inline_natives.borrow_mut() = Some(rows);
             }
+            if inline_stock_sent
+                && let Some(ref stock_out) = stock_out_opt
+                && let Ok(text) = std::fs::read_to_string(stock_out)
+                && let Ok(map) = serde_json::from_str::<rustc_hash::FxHashMap<String, PathBuf>>(&text)
+            {
+                let _ = std::fs::remove_file(stock_out);
+                *self.inline_stock.borrow_mut() = Some(map);
+            }
             let Some(meta_observed) = observed else { return Ok(plan) };
             let mut plan_observed = meta_observed.clone();
             for file in &scanned_files {
@@ -3205,7 +3253,7 @@ impl Workspace {
                 && let Ok(nc_rows) = serde_json::from_slice::<Vec<CheckedNative>>(&nc_bytes)
                 && let Ok(after_bytes) = std::fs::read(after_obs_path)
                 && let Ok(after_segs) = serde_json::from_slice::<Vec<lean_rt::prims::io::Observed>>(&after_bytes)
-                && nc_rows.len() == after_segs.len()
+                && after_segs.len() >= nc_rows.len()
             {
                 let mut ok_pairs: Vec<(CheckedNative, lean_rt::prims::io::Observed)> = Vec::new();
                 for (row, mut lib_obs) in nc_rows.into_iter().zip(after_segs) {
@@ -3709,7 +3757,13 @@ impl Workspace {
             .copied()
             .filter(|m| !cached.contains(m.name.as_str()))
             .collect();
+        let inline_stock = self.inline_stock.borrow_mut().take();
         if uncached.is_empty() || !self.has_lake_build() { return Default::default(); }
+        if let Some(mut map) = inline_stock {
+            let wanted: rustc_hash::FxHashSet<&str> = uncached.iter().map(|m| m.name.as_str()).collect();
+            map.retain(|k, _| wanted.contains(k.as_str()));
+            return map;
+        }
         let fresh = lake_fresh_for(modules, &uncached);
         let modules: Vec<&crate::build::plan::Module> = uncached
             .into_iter()
@@ -5758,7 +5812,7 @@ pub(crate) fn lsp_workspace_modules(file: &Path, workspace_dir: &Path, lake_mode
     let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
     let Ok(prefix) = try_toolchain_prefix() else { return Vec::new() };
     let state = dir.join(".lake/leap");
-    let ws = Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(), inline_natives: Default::default(), plan_store: Default::default(), pack_prewarm: Default::default(), _query_scope: plan_cache::QueryScope::enter() };
+    let ws = Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(), inline_natives: Default::default(), inline_stock: Default::default(), plan_store: Default::default(), pack_prewarm: Default::default(), _query_scope: plan_cache::QueryScope::enter() };
     try_workspace_plan_with_progress(&ws, &[], &mut |_| {}).map_or_else(|_| Vec::new(), |plan| workspace_module_infos(&plan))
 }
 
@@ -7250,7 +7304,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
         };
     }
     let ws = Workspace {
-        dir: ws_dir.clone(), prefix, base: base_toolchain.clone(), state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(), inline_natives: Default::default(), plan_store: Default::default(), pack_prewarm: Default::default(), _query_scope: plan_cache::QueryScope::enter(),
+        dir: ws_dir.clone(), prefix, base: base_toolchain.clone(), state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(), inline_natives: Default::default(), inline_stock: Default::default(), plan_store: Default::default(), pack_prewarm: Default::default(), _query_scope: plan_cache::QueryScope::enter(),
     };
 
     let file_lex = clean_lexical_path(&file_path);
@@ -8170,6 +8224,7 @@ package dep
             prefix: tmp.path().join("prefix"),
             cached_plan: std::cell::Cell::new(false),
             inline_natives: std::cell::RefCell::new(None),
+            inline_stock: std::cell::RefCell::new(None),
             plan_entry: std::cell::RefCell::new(None),
             plan_store: std::cell::RefCell::new(super::JoinOnDrop(None)),
             pack_prewarm: std::cell::RefCell::new(super::JoinOnDrop(None)),

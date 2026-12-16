@@ -207,14 +207,7 @@ local macro "rewindCall" : tactic => `(tactic| (
     | exact truncateWideMasks_src legal run
     | exact truncateNats_src legal run
     | exact truncateStrs_src legal run
-    | exact scope_backend.Storage.rewind_loop_src wf.packed wf.extra wf.level_args wf.nats wf.strs
-        (fun _ flat => by
-          rw [(Layered.Check.HintUnpacked.termHints_clear_unpacked (by assumption) hints).1] at flat
-          cases flat)
-        (fun _ flat => by
-          rw [(Layered.Check.HintUnpacked.termHints_clear_unpacked (by assumption) hints).2] at flat
-          cases flat)
-        legal run))
+    | exact scope_backend.Storage.rewind_loop_src wf.packed wf.extra wf.level_args wf.nats wf.strs legal run))
 
 set_option hygiene false in
 /-- Split the lifted hint-clearing pair of `Storage.rewind`. -/
@@ -316,7 +309,7 @@ private theorem rewind_tail_src
     {s : scope_backend.Storage} {cp : scope_backend.StorageCheckpoint}
     {c c1 c2 : verified_cache.Cache} {v : alloc.vec.Vec U32} {keep : Usize}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (hints : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     {value : Unit ⊕ Bool × scope_backend.Storage} {out : Bool × scope_backend.Storage}
     (run : (RewindT.tail s cp c c1 c2 v keep value).eval (RewindT.tail s cp c c1 c2 v keep value).entry q =
@@ -330,7 +323,7 @@ private theorem rewind_tail_src
 theorem scope_backend.Storage.rewind_unpacked_src
     {s : scope_backend.Storage} {cp : scope_backend.StorageCheckpoint} {out : Bool × scope_backend.Storage}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (hints : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.rewind s cp).eval
       (Twin.Body.Kernel.scope_backend.Storage.rewind s cp).entry q = Result.ok (out, rest)) :
@@ -339,12 +332,12 @@ theorem scope_backend.Storage.rewind_unpacked_src
   rw [RewindC.split]
   repeat' first
     | exact rewind_fast_src legal run
-    | exact rewind_tail_src wf hints legal run
+    | exact rewind_tail_src wf legal run
     | rewindStep
 
 private theorem rewind_nodes_src {t out : term.Terms} {cp : scope_backend.StorageCheckpoint}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF t.scope) (hints : HintBasesUnpacked t.scope.hints)
+    (wf : TermStoreWF t.scope)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.term.Terms.rewind_nodes t cp).eval
       (Twin.Body.Kernel.term.Terms.rewind_nodes t cp).entry q = Result.ok (out, rest)) :
@@ -356,7 +349,7 @@ private theorem rewind_nodes_src {t out : term.Terms} {cp : scope_backend.Storag
       obtain ⟨_, lifted, run⟩ := body_bind_lift_ok run
       rw [lifted, bind_ok]
     obtain ⟨⟨_, _⟩, _, storage, run⟩ := body_bind_ok run
-    refine (bind_ok_of (scope_backend.Storage.rewind_unpacked_src wf hints legal storage)).trans ?_
+    refine (bind_ok_of (scope_backend.Storage.rewind_unpacked_src wf legal storage)).trans ?_
     exact (body_lift_ok run).1
   refine ⟨source, ?_⟩
   unfold term.Terms.rewind_nodes at source
@@ -367,7 +360,7 @@ private theorem rewind_nodes_src {t out : term.Terms} {cp : scope_backend.Storag
 /-- Replay the node and universe rewind, including a worker fork backed by preexisting terms. -/
 theorem term.Terms.rewind_src {t out : term.Terms} {cp : term.TermsCheckpoint}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF t.scope) (hints : HintBasesUnpacked t.scope.hints)
+    (wf : TermStoreWF t.scope)
     (levels : ∀ fm, t.u.map.base.flat = some fm →
       FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
@@ -377,7 +370,7 @@ theorem term.Terms.rewind_src {t out : term.Terms} {cp : term.TermsCheckpoint}
   rw [Twin.Body.Kernel.term.Terms.rewind.eq_body] at run
   rw [term.Terms.rewind.eq_def]
   obtain ⟨_, _, rewindNodes, run⟩ := body_bind_ok run
-  obtain ⟨source, universes⟩ := rewind_nodes_src wf hints legal rewindNodes
+  obtain ⟨source, universes⟩ := rewind_nodes_src wf legal rewindNodes
   rw [source, bind_ok]
   obtain ⟨_, front⟩ := body_prefix _ _ rewindNodes
   obtain ⟨_, _, rewindLevels, run⟩ := body_bind_ok run
@@ -387,12 +380,12 @@ theorem term.Terms.rewind_src {t out : term.Terms} {cp : term.TermsCheckpoint}
 /-- Replay validation's rewind of the node and universe stores. -/
 theorem term.Terms.rewind_unpacked_src {t out : term.Terms} {cp : term.TermsCheckpoint}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF t.scope) (hints : HintBasesUnpacked t.scope.hints)
+    (wf : TermStoreWF t.scope)
     (levels : t.u.map.base.flat = none) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.term.Terms.rewind t cp).eval
       (Twin.Body.Kernel.term.Terms.rewind t cp).entry q = Result.ok (out, rest)) :
     t.rewind cp = Result.ok out := by
-  refine term.Terms.rewind_src wf hints ?_ legal run
+  refine term.Terms.rewind_src wf ?_ legal run
   intro fm found
   rw [levels] at found
   cases found

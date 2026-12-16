@@ -2,7 +2,7 @@ import Layered.Check.InputShape
 import LeapRefinement.Image.Install
 import Layered.Check.EnvTransaction
 import Layered.Check.Instantiate
-import LeapRefinement.Transfer.Twin.VerifiedInterner
+import LeapRefinement.Terms.MapBacking
 
 /-!
 # The level map's base stays unpacked
@@ -12,7 +12,7 @@ Interning and removal write an interner's base map only through `Arc::get_mut`, 
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint Layered.Check
+open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint Leap.Refinement.Terms Layered.Check
 
 namespace Layered.Session
 
@@ -57,7 +57,7 @@ theorem level_store_intern_flat {a a' : verified_arena.Arena level_ast.Univ}
           obtain ⟨_, _, h⟩ := bind_eq_ok h
           obtain ⟨m1, hm1, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
-          exact Leap.Host.Transfer.verified_interner.Interner.insert_flat hm1
+          exact interner_insert_flat hm1
     | inr p =>
       have hp := hsEq p rfl
       cases Result.ok_injective h
@@ -79,11 +79,6 @@ theorem terms_succ_map_flat {t t' : term.Terms} {a r : U32}
   cases Result.ok_injective h
   exact universes_level_flat hu
 
-theorem map_remove_flat {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}
-    {C : core.clone.Clone K} {P : storage.PageRecord (K × V)} {m m' : storage.Map K V} {k : K} {b : Bool}
-    (h : storage.Map.remove H E S C P m k = Result.ok (b, m')) : m'.flat = m.flat :=
-  Leap.Image.map_remove_flat h
-
 theorem level_rewind_loop_flat :
     ∀ (hints : verified_interner.Interner level_ast.Univ U32) (removed : alloc.vec.Vec level_ast.Univ)
       (out : verified_interner.Interner level_ast.Univ U32),
@@ -97,7 +92,7 @@ theorem level_rewind_loop_flat :
   · obtain ⟨⟨o, removed1⟩, _, h⟩ := bind_eq_ok h
     obtain ⟨node, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨_, hints1⟩, hr, h⟩ := bind_eq_ok h
-    exact (ih _ _ _ h).trans (Leap.Host.Transfer.verified_interner.Interner.remove_flat hr)
+    exact (ih _ _ _ h).trans (interner_remove_flat hr)
 
 theorem terms_rewind_map_flat {t t' : term.Terms} {mark : term.TermsCheckpoint}
     (h : term.Terms.rewind t mark = Result.ok t') : t'.u.map.base.flat = t.u.map.base.flat := by
