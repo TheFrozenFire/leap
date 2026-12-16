@@ -1879,9 +1879,11 @@ pub(in crate::elab) struct BranchExtensionStatesDelta {
     all_carried: Vec<usize>,
     current_changed: bool,
     current_updates: Vec<(usize, usize)>,
+    current_removed: Vec<usize>,
     checked_changed: bool,
     checked_is_current: bool,
     checked_updates: Vec<(usize, usize)>,
+    checked_removed: Vec<usize>,
     scope_len: usize,
 }
 
@@ -2013,15 +2015,36 @@ impl BranchExtensionStatesDelta {
             base_updates.push((i, add(s)));
         }
         let mut current_updates = Vec::new();
+        let mut current_removed = Vec::new();
         if current_changed {
-            for (i, s) in cur_list {
-                current_updates.push((i, add(s)));
+            for (&i, s) in &next_current_states {
+                if !tracker.initialized || tracker.current_states.get(&i).is_none_or(|prev| prev.addr() != s.addr()) {
+                    current_updates.push((i, add(s.clone())));
+                }
+            }
+            if tracker.initialized {
+                for &i in tracker.current_states.keys() {
+                    if !next_current_states.contains_key(&i) {
+                        current_removed.push(i);
+                    }
+                }
             }
         }
         let mut checked_updates = Vec::new();
+        let mut checked_removed = Vec::new();
         if checked_changed && !checked_is_current {
-            for (i, s) in chk_list {
-                checked_updates.push((i, add(s)));
+            let from_scratch = !tracker.initialized || tracker.checked_is_current;
+            for (&i, s) in &next_checked_states {
+                if from_scratch || tracker.checked_states.get(&i).is_none_or(|prev| prev.addr() != s.addr()) {
+                    checked_updates.push((i, add(s.clone())));
+                }
+            }
+            if !from_scratch {
+                for &i in tracker.checked_states.keys() {
+                    if !next_checked_states.contains_key(&i) {
+                        checked_removed.push(i);
+                    }
+                }
             }
         }
 
@@ -2064,9 +2087,11 @@ impl BranchExtensionStatesDelta {
             all_carried: carried,
             current_changed,
             current_updates,
+            current_removed,
             checked_changed,
             checked_is_current,
             checked_updates,
+            checked_removed,
             scope_len: rt.host.exts.scope_log.len(),
         })
     }
@@ -2113,17 +2138,42 @@ impl BranchExtensionStatesDelta {
             }
         }
         if self.current_changed {
-            rt.host.exts.forwarded_exts = None;
-            if !self.current_updates.is_empty() {
-                let states = self.current_updates.iter().map(|&(i, index)| (i, state(index))).collect();
-                rt.host.exts.forwarded_exts = Some(State::from(rt.host.exts.push_version(states, 0)));
+            let mut states = match &rt.host.exts.forwarded_exts {
+                Some(prev) => {
+                    let prev_v = exts_version(prev.ref_handle()).map_err(|Trap(m)| m)?;
+                    realize::version_states(rt, prev_v)
+                }
+                None => ExtensionStates::default(),
+            };
+            for &i in &self.current_removed {
+                states.remove(&i);
             }
+            for &(i, index) in &self.current_updates {
+                states.insert(i, state(index));
+            }
+            rt.host.exts.forwarded_exts = if states.is_empty() {
+                None
+            } else {
+                Some(State::from(rt.host.exts.push_version(states, 0)))
+            };
         }
         if self.checked_changed {
             rt.host.exts.worker_checked_exts = if self.checked_is_current {
                 None
             } else {
-                let states = self.checked_updates.iter().map(|&(i, index)| (i, state(index))).collect();
+                let mut states = match &rt.host.exts.worker_checked_exts {
+                    Some(prev) => {
+                        let prev_v = exts_version(prev.ref_handle()).map_err(|Trap(m)| m)?;
+                        realize::version_states(rt, prev_v)
+                    }
+                    None => ExtensionStates::default(),
+                };
+                for &i in &self.checked_removed {
+                    states.remove(&i);
+                }
+                for &(i, index) in &self.checked_updates {
+                    states.insert(i, state(index));
+                }
                 Some(State::from(rt.host.exts.push_version(states, 0)))
             };
         }

@@ -1116,7 +1116,9 @@ impl<H: Host> Rt<H> {
             match f.head.as_ref().and_then(Head::source) {
                 Some(decl) => {
                     // Shared between threads before the reference the packet takes, so that its counts are atomic.
-                    decl.mark_mt();
+                    if !decl.is_mt() {
+                        decl.mark_mt();
+                    }
                     local.decls.push((id as u32, f.name(), decl.to_owned()));
                 }
                 _ if matches!(f.kind, Kind::Prim(..)) => local.registered.push((id as u32, f.name())),

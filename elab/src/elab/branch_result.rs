@@ -92,37 +92,71 @@ impl BranchRealizationMemo {
         })
     }
 
-    pub(super) fn install(mut self, e: &mut Elab<crate::meta::Meta>) -> Result<(), String> {
+    pub(super) fn fingerprint(e: &Elab<crate::meta::Meta>) -> (usize, usize, usize, usize, usize, usize, usize, usize, usize, usize, usize, usize, usize, usize, u64) {
+        let mut total_consts = 0usize;
+        let mut total_recs = 0usize;
+        let mut installed_recs = 0usize;
+        let mut key_xor = 0u64;
+        for (&k, r) in &e.realized_by {
+            key_xor ^= (k.0 as u64).wrapping_mul(0x9e3779b97f4a7c15);
+            total_consts += r.consts.len();
+            total_recs += r.records.len();
+            for rec in r.records.iter() {
+                if matches!(rec, super::RealizationRecord::Installed(_)) {
+                    installed_recs += 1;
+                }
+            }
+        }
+        (
+            e.realized_by.len(),
+            total_consts,
+            total_recs,
+            installed_recs,
+            e.realized_consts.len(),
+            e.realizations_enabled.len(),
+            e.async_realized.len(),
+            e.branch_realized.len(),
+            e.dropped_realized.len(),
+            e.branch_only_realized.len(),
+            e.private_realizations.len(),
+            e.branch_decls.len(),
+            e.superseded.len(),
+            (e.realization_owners_generation as usize) + e.realized_for.len() + e.realizations_of.len() + e.realizations_off.len() + e.realization_barriers.len() + e.unsafe_cliques.len() + e.replayed.len() + e.proof_branches.len(),
+            key_xor,
+        )
+    }
+
+    pub(super) fn install(&self, e: &mut Elab<crate::meta::Meta>) -> Result<(), String> {
         assert!(e.realized_by.is_empty() && e.realized_consts.is_empty(), "proof worker needs a fresh realization memo");
-        let names = self.names.replay(&mut e.m.st).names;
+        let names = self.names.replay_ref(&mut e.m.st).names;
         let at = |i: u32| names[i as usize];
-        for (key, consts, records) in self.entries {
-            let records = records.into_iter().map(|(installed, value)| {
-                Record::from_value(&mut e.m.st.names, &value).map(|record| {
-                    if installed { super::RealizationRecord::Installed(record) }
+        for (key, consts, records) in &self.entries {
+            let records = records.iter().map(|(installed, value)| {
+                Record::from_value(&mut e.m.st.names, value).map(|record| {
+                    if *installed { super::RealizationRecord::Installed(record) }
                     else { super::RealizationRecord::Pending(record) }
                 })
             }).collect::<Result<Vec<_>, _>>()?;
-            e.realized_by.insert(at(key), super::Realization {
-                consts: consts.into_iter().map(at).collect(), records: records.into(),
+            e.realized_by.insert(at(*key), super::Realization {
+                consts: consts.iter().copied().map(at).collect(), records: records.into(),
             });
         }
-        e.realized_consts.extend(self.realized.into_iter().map(at));
-        e.realizations_enabled.extend(self.enabled.into_iter().map(|(n, v)| (at(n), v)));
-        e.async_realized.extend(self.async_realized.into_iter().map(at));
-        e.branch_realized.extend(self.branch_realized.into_iter().map(at));
-        e.dropped_realized.extend(self.dropped.into_iter().map(at));
-        e.branch_only_realized.extend(self.branch_only.into_iter().map(at));
-        e.private_realizations.extend(self.private.into_iter().map(at));
-        e.branch_decls.extend(self.branch_decls.into_iter().map(at));
-        e.superseded.extend(self.superseded.into_iter().map(at));
-        e.unsafe_cliques.extend(self.unsafe_cliques.into_iter().map(at));
-        e.replayed.extend(self.replayed.into_iter().map(at));
-        e.proof_branches.extend(self.proof_branches.into_iter().map(|(key, made)|
-            (at(key), made.into_iter().map(at).collect())));
-        for (n_idx, owners) in self.realized_for {
-            let n = at(n_idx);
-            let mapped = owners.into_iter().map(|(has_inst, owner_idx, owner_has_inst)| {
+        e.realized_consts.extend(self.realized.iter().copied().map(at));
+        e.realizations_enabled.extend(self.enabled.iter().map(|&(n, v)| (at(n), v)));
+        e.async_realized.extend(self.async_realized.iter().copied().map(at));
+        e.branch_realized.extend(self.branch_realized.iter().copied().map(at));
+        e.dropped_realized.extend(self.dropped.iter().copied().map(at));
+        e.branch_only_realized.extend(self.branch_only.iter().copied().map(at));
+        e.private_realizations.extend(self.private.iter().copied().map(at));
+        e.branch_decls.extend(self.branch_decls.iter().copied().map(at));
+        e.superseded.extend(self.superseded.iter().copied().map(at));
+        e.unsafe_cliques.extend(self.unsafe_cliques.iter().copied().map(at));
+        e.replayed.extend(self.replayed.iter().copied().map(at));
+        e.proof_branches.extend(self.proof_branches.iter().map(|(key, made)|
+            (at(*key), made.iter().copied().map(at).collect())));
+        for (n_idx, owners) in &self.realized_for {
+            let n = at(*n_idx);
+            let mapped = owners.iter().map(|&(has_inst, owner_idx, owner_has_inst)| {
                 let owner_name = at(owner_idx);
                 let inst = has_inst.then(|| e.m.env.index_of(n)).flatten();
                 let owner_inst = owner_has_inst.then(|| e.m.branch_installation(owner_name)).flatten();
@@ -131,14 +165,14 @@ impl BranchRealizationMemo {
             e.realized_for.insert(n, mapped);
         }
         e.realization_owners_generation += 1;
-        for (owner_idx, owned) in self.realizations_of {
-            e.realizations_of.insert(at(owner_idx), owned.into_iter().map(at).collect());
+        for (owner_idx, owned) in &self.realizations_of {
+            e.realizations_of.insert(at(*owner_idx), owned.iter().copied().map(at).collect());
         }
-        for (decl_idx, off) in self.realizations_off {
-            e.realizations_off.insert(at(decl_idx), std::rc::Rc::new(off.into_iter().map(at).collect()));
+        for (decl_idx, off) in &self.realizations_off {
+            e.realizations_off.insert(at(*decl_idx), std::rc::Rc::new(off.iter().copied().map(at).collect()));
         }
-        for bar in self.realization_barriers {
-            e.realization_barriers.push(std::rc::Rc::new(bar.into_iter().map(at).collect()));
+        for bar in &self.realization_barriers {
+            e.realization_barriers.push(std::rc::Rc::new(bar.iter().copied().map(at).collect()));
         }
         Ok(())
     }
@@ -681,6 +715,8 @@ pub(super) struct BranchModuleWatermark {
     seen_eqn_owners: rustc_hash::FxHashSet<Name>,
     seen_wf: rustc_hash::FxHashSet<Name>,
     seen_structural: rustc_hash::FxHashSet<Name>,
+    wf_id: Option<(crate::shared::Identity<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>, usize)>,
+    structural_id: Option<(crate::shared::Identity<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>, usize)>,
     recursion_json: Option<serde_json::Value>,
 }
 
@@ -693,6 +729,8 @@ pub(super) struct BranchModuleWatermarkUpdate {
     new_eqn_owners: Vec<Name>,
     new_wf: Vec<Name>,
     new_structural: Vec<Name>,
+    wf_id: Option<(crate::shared::Identity<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>, usize)>,
+    structural_id: Option<(crate::shared::Identity<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>, usize)>,
     new_recursion: Option<serde_json::Value>,
 }
 
@@ -705,6 +743,8 @@ impl BranchModuleWatermark {
         self.seen_eqn_owners.extend(u.new_eqn_owners);
         self.seen_wf.extend(u.new_wf);
         self.seen_structural.extend(u.new_structural);
+        self.wf_id = u.wf_id;
+        self.structural_id = u.structural_id;
         if let Some(rec) = u.new_recursion {
             self.recursion_json = Some(rec);
         }
@@ -771,10 +811,12 @@ impl BranchModuleStep {
         let new_aux = &e.module_aux_lemmas[wm.module_aux_lemmas..];
         let mut new_eqn_owner_pairs = Vec::new();
         let mut new_eqn_owners = Vec::new();
-        for (&thm, &owner) in &e.eqn_thm_owner {
-            if !wm.seen_eqn_owners.contains(&thm) {
-                new_eqn_owner_pairs.push((thm, owner));
-                new_eqn_owners.push(thm);
+        if e.eqn_thm_owner.len() != wm.seen_eqn_owners.len() {
+            for (&thm, &owner) in &e.eqn_thm_owner {
+                if !wm.seen_eqn_owners.contains(&thm) {
+                    new_eqn_owner_pairs.push((thm, owner));
+                    new_eqn_owners.push(thm);
+                }
             }
         }
         let native_roots = TermRoots {
@@ -809,40 +851,46 @@ impl BranchModuleStep {
         let mut add_expr = |x: crate::expr::Expr| { let i = eqn_roots.exprs.len() as u32; eqn_roots.exprs.push(x); i };
         let mut wf_eqns = Vec::new();
         let mut new_wf = Vec::new();
-        for (&k, info) in m.env().wf.iter() {
-            if info.module == current && !wm.seen_wf.contains(&k) {
-                new_wf.push(k);
-                wf_eqns.push(BranchWfEqn {
-                    key: add_name(k),
-                    lparams: info.lparams.iter().copied().map(&mut add_name).collect(),
-                    ty: add_expr(info.ty),
-                    value: add_expr(info.value),
-                    decl_names: info.decl_names.iter().copied().map(&mut add_name).collect(),
-                    non_rec: add_name(info.non_rec),
-                    num_fixed: info.num_fixed,
-                    perms: info.perms.clone(),
-                    rev_deps: info.rev_deps.clone(),
-                    module: info.module,
-                });
+        let wf_same = wm.wf_id.as_ref().is_some_and(|(id, len)| *len == m.env().wf.len() && id.is(&m.env().wf));
+        if !wf_same {
+            for (&k, info) in m.env().wf.iter() {
+                if info.module == current && !wm.seen_wf.contains(&k) {
+                    new_wf.push(k);
+                    wf_eqns.push(BranchWfEqn {
+                        key: add_name(k),
+                        lparams: info.lparams.iter().copied().map(&mut add_name).collect(),
+                        ty: add_expr(info.ty),
+                        value: add_expr(info.value),
+                        decl_names: info.decl_names.iter().copied().map(&mut add_name).collect(),
+                        non_rec: add_name(info.non_rec),
+                        num_fixed: info.num_fixed,
+                        perms: info.perms.clone(),
+                        rev_deps: info.rev_deps.clone(),
+                        module: info.module,
+                    });
+                }
             }
         }
         let mut structural_eqns = Vec::new();
         let mut new_structural = Vec::new();
-        for (&k, info) in m.env().structural.iter() {
-            if info.module == current && !wm.seen_structural.contains(&k) {
-                new_structural.push(k);
-                structural_eqns.push(BranchStructuralEqn {
-                    key: add_name(k),
-                    lparams: info.lparams.iter().copied().map(&mut add_name).collect(),
-                    ty: add_expr(info.ty),
-                    value: add_expr(info.value),
-                    decl_names: info.decl_names.iter().copied().map(&mut add_name).collect(),
-                    rec_arg_pos: info.rec_arg_pos,
-                    num_fixed: info.num_fixed,
-                    perms: info.perms.clone(),
-                    rev_deps: info.rev_deps.clone(),
-                    module: info.module,
-                });
+        let structural_same = wm.structural_id.as_ref().is_some_and(|(id, len)| *len == m.env().structural.len() && id.is(&m.env().structural));
+        if !structural_same {
+            for (&k, info) in m.env().structural.iter() {
+                if info.module == current && !wm.seen_structural.contains(&k) {
+                    new_structural.push(k);
+                    structural_eqns.push(BranchStructuralEqn {
+                        key: add_name(k),
+                        lparams: info.lparams.iter().copied().map(&mut add_name).collect(),
+                        ty: add_expr(info.ty),
+                        value: add_expr(info.value),
+                        decl_names: info.decl_names.iter().copied().map(&mut add_name).collect(),
+                        rec_arg_pos: info.rec_arg_pos,
+                        num_fixed: info.num_fixed,
+                        perms: info.perms.clone(),
+                        rev_deps: info.rev_deps.clone(),
+                        module: info.module,
+                    });
+                }
             }
         }
         let eqn_terms = BranchTerms::capture(&m.st, &eqn_roots);
@@ -854,6 +902,8 @@ impl BranchModuleStep {
             new_eqn_owners,
             new_wf,
             new_structural,
+            wf_id: Some((crate::shared::Shared::identity(&m.env().wf), m.env().wf.len())),
+            structural_id: Some((crate::shared::Shared::identity(&m.env().structural), m.env().structural.len())),
             new_recursion: rec_now.clone(),
         };
         Ok((Self {
