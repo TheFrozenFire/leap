@@ -184,27 +184,18 @@ impl Drop for UserCache {
 /// enabling `cached_prefix` to walk topological artifact hashes first and validate files in parallel.
 pub(crate) struct CandidateEntry {
     pub(crate) artifact: Hash,
-    /// Public interface hash for `module` files (equals `artifact` for non-`module` files and stand-ins).
-    pub(crate) public_hash: Hash,
-    /// Fingerprint of the module's import closure's kernel section hashes when this artifact was built.
-    pub(crate) kernel_deps_hash: Option<Hash>,
     messages: String,
     reads_json: Vec<serde_json::Value>,
     stock_files_json: Vec<(String, String)>,
     norm_src: PathBuf,
     path_dependent: bool,
     pub(crate) from_stand_in: bool,
-    index_snapshot: serde_json::Value,
+    pub(crate) self_digests: Option<crate::build::interface::SelfDigests>,
 }
 
 /// What the cache has for a module's key.
-#[derive(Clone)]
 pub(crate) struct Entry {
     pub(crate) artifact: Hash,
-    /// Public interface hash for `module` files (equals `artifact` for non-`module` files and stand-ins).
-    pub(crate) public_hash: Hash,
-    /// Fingerprint of the module's import closure's kernel section hashes when this artifact was built.
-    pub(crate) kernel_deps_hash: Option<Hash>,
     /// The module's messages, as its build wrote them (`M.messages`).
     pub(crate) messages: String,
     /// The existing files its elaboration read, which the lookup found unchanged.
@@ -215,9 +206,8 @@ pub(crate) struct Entry {
     pub(crate) stock_files: Vec<PathBuf>,
     /// Whether the module's elaboration observed or embedded its source path (scoped per source path).
     pub(crate) path_dependent: bool,
-    /// The validated index JSON snapshot captured at lookup time, used by [`UserCache::update_repacked`]
-    /// so repacking never mixes an artifact with another checkout's concurrently written `reads`/`messages`.
-    pub(crate) index_snapshot: Option<serde_json::Value>,
+    /// Cached per-level interface digests (`pub`, `meta`, `all`) when recorded by the producer.
+    pub(crate) self_digests: Option<crate::build::interface::SelfDigests>,
 }
 
 impl UserCache {
@@ -312,15 +302,23 @@ impl UserCache {
         *h.finalize().as_bytes()
     }
 
-    /// The key of the module of module key `module` with direct imports' effective hashes `imports`
-    /// (`public_hash` for non-`import all`, non-`meta` imports of root `module` files by `module` consumers,
-    /// full `artifact` hash otherwise).
+    /// The key of the module of module key `module` with direct imports' artifacts `imports`.
     pub(crate) fn key(module: &Hash, imports: &[Hash]) -> Hash {
-        let mut h = blake3::Hasher::new_derive_key("leap module cache v5");
+        let mut h = blake3::Hasher::new_derive_key("leap module cache v3");
         h.update(module);
         for import in imports {
             h.update(import);
         }
+        *h.finalize().as_bytes()
+    }
+
+    /// The interface-keyed cache key of the module of module key `module`, module-system flag `is_module`, and
+    /// visibility-projected `import_trace` (`build::interface::compute_import_and_trans`).
+    pub(crate) fn interface_key(module: &Hash, is_module: bool, import_trace: &Hash) -> Hash {
+        let mut h = blake3::Hasher::new_derive_key("leap module cache v3: iface");
+        h.update(module);
+        h.update(&[u8::from(is_module)]);
+        h.update(import_trace);
         *h.finalize().as_bytes()
     }
 
@@ -449,14 +447,12 @@ impl UserCache {
         let (reads, missing_reads) = self.validate_reads(&cand.reads_json, &cand.norm_src, Some(canon_ws), cand.path_dependent)?;
         Some(Entry {
             artifact: cand.artifact,
-            public_hash: cand.public_hash,
-            kernel_deps_hash: cand.kernel_deps_hash,
             messages: cand.messages.clone(),
             reads,
             missing_reads,
             stock_files,
             path_dependent: cand.path_dependent,
-            index_snapshot: Some(cand.index_snapshot.clone()),
+            self_digests: cand.self_digests,
         })
     }
 
@@ -486,32 +482,22 @@ impl UserCache {
         }
         let artifact = crate::artifact::of_hex(entry["artifact"].as_str().expect("an index entry's artifact"))
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let public_hash = entry
-            .get("public_hash")
-            .and_then(|v| v.as_str())
-            .and_then(|s| crate::artifact::of_hex(s).ok())
-            .unwrap_or(artifact);
-        let kernel_deps_hash = entry
-            .get("kernel_deps_hash")
-            .and_then(|v| v.as_str())
-            .and_then(|s| crate::artifact::of_hex(s).ok());
         let stored = crate::artifact::path(&self.store, &artifact);
         if !stored.is_file() {
             return None;
         }
         let reads_json = entry["reads"].as_array().expect("an index entry's reads").clone();
         let messages = entry["messages"].as_str().expect("an index entry's messages").to_owned();
+        let self_digests = entry.get("self_digests").and_then(|v| serde_json::from_value(v.clone()).ok());
         Some(CandidateEntry {
             artifact,
-            public_hash,
-            kernel_deps_hash,
             messages,
             reads_json,
             stock_files_json,
             norm_src: source.to_path_buf(),
             path_dependent,
             from_stand_in,
-            index_snapshot: entry.clone(),
+            self_digests,
         })
     }
 
@@ -587,15 +573,6 @@ impl UserCache {
         }
         let artifact = crate::artifact::of_hex(entry["artifact"].as_str().expect("an index entry's artifact"))
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let public_hash = entry
-            .get("public_hash")
-            .and_then(|v| v.as_str())
-            .and_then(|s| crate::artifact::of_hex(s).ok())
-            .unwrap_or(artifact);
-        let kernel_deps_hash = entry
-            .get("kernel_deps_hash")
-            .and_then(|v| v.as_str())
-            .and_then(|s| crate::artifact::of_hex(s).ok());
         // An artifact the store no longer has (pruned) leaves the module to build.
         let stored = crate::artifact::path(&self.store, &artifact);
         if !stored.is_file() { return None; }
@@ -605,16 +582,15 @@ impl UserCache {
             canon_ws,
             expected_source_path.is_some(),
         )?;
+        let self_digests = entry.get("self_digests").and_then(|v| serde_json::from_value(v.clone()).ok());
         Some(Entry {
             artifact,
-            public_hash,
-            kernel_deps_hash,
             messages: entry["messages"].as_str().expect("an index entry's messages").to_owned(),
             reads,
             missing_reads,
             stock_files,
             path_dependent,
-            index_snapshot: Some(entry.clone()),
+            self_digests,
         })
     }
 
@@ -705,8 +681,26 @@ impl UserCache {
         module: &Hash,
         key: &Hash,
         artifact: &Hash,
-        public_hash: &Hash,
-        kernel_deps_hash: Option<&Hash>,
+        messages: &str,
+        reads: &[ObservedRead],
+        source: &Path,
+        workspace: &Path,
+        build: &Path,
+        path_dependent: bool,
+    ) -> bool {
+        self.record_with_interface(module, key, None, None, artifact, messages, reads, source, workspace, build, path_dependent)
+    }
+
+    /// Like [`UserCache::record`], additionally publishing under `iface_key` and storing `self_digests` so
+    /// downstream `module` builds can reuse this artifact across private edits to its imports.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn record_with_interface(
+        &self,
+        module: &Hash,
+        key: &Hash,
+        iface_key: Option<&Hash>,
+        self_digests: Option<crate::build::interface::SelfDigests>,
+        artifact: &Hash,
         messages: &str,
         reads: &[ObservedRead],
         source: &Path,
@@ -725,8 +719,6 @@ impl UserCache {
             }
             let clean_abs = normalize_source(&read.abs);
             let (kind, stored_path, check_path) = if !read.raw.is_absolute() {
-                // Verify the relative open actually resolved against the workspace root (e.g. not after
-                // `IO.Process.setCurrentDir` temporarily moved `cwd` into a subdirectory); fail closed on mismatch.
                 let expected = normalize_source(&canon_ws.join(&read.raw));
                 if clean_abs != expected {
                     return false;
@@ -753,8 +745,6 @@ impl UserCache {
                     }
                 }
             } else {
-                // Arbitrary absolute open (not builtin static-relative `include_str`): scope to this source/target
-                // so a literal absolute path or symlinked-dir traversal can never cross-hit or resolve to a decoy.
                 effective_path_dependent = true;
                 ("abs", clean_abs.clone(), clean_abs)
             };
@@ -773,75 +763,47 @@ impl UserCache {
             }));
         }
         link(&crate::artifact::path(build, artifact), &crate::artifact::path(&self.store, artifact));
-        let kdeps = kernel_deps_hash.map(crate::artifact::hex);
-        if effective_path_dependent {
-            let real_src = canonical_path(&norm_src);
-            let path_key = key_for_path(key, &norm_src, &real_src);
-            let mut scoped = serde_json::json!({
-                "artifact": crate::artifact::hex(artifact),
-                "public_hash": crate::artifact::hex(public_hash),
-                "messages": messages,
-                "reads": recorded_reads,
-                "source_path": norm_src.to_string_lossy(),
-                "real_source_path": real_src.to_string_lossy(),
-            });
-            if let Some(kd) = kdeps {
-                scoped["kernel_deps_hash"] = serde_json::Value::String(kd);
-            }
-            self.write_index(&path_key, &scoped);
-            self.write_index(key, &serde_json::json!({"path_dependent": true}));
-        } else {
-            let mut entry = serde_json::json!({
-                "artifact": crate::artifact::hex(artifact),
-                "public_hash": crate::artifact::hex(public_hash),
-                "messages": messages,
-                "reads": recorded_reads,
-            });
-            if let Some(kd) = kdeps {
-                entry["kernel_deps_hash"] = serde_json::Value::String(kd);
-            }
-            self.write_index(key, &entry);
+        self.write_source_index(key, artifact, messages, &recorded_reads, &norm_src, effective_path_dependent, self_digests);
+        if let Some(ik) = iface_key {
+            self.write_source_index(ik, artifact, messages, &recorded_reads, &norm_src, effective_path_dependent, self_digests);
         }
         self.touch_module_mark(module);
         true
     }
 
-    /// Update an existing cached entry for `key` after an early-cutoff repack or kernel-only recheck produced
-    /// `new_artifact`, using the validated `expected` snapshot so concurrent replacement by another checkout
-    /// never mixes one checkout's artifact with another checkout's `reads` or `messages`. Returns `false` and
-    /// skips writing the index if the on-disk entry no longer points to `expected.artifact`.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn update_repacked(
+    fn write_source_index(
         &self,
-        module: &Hash,
         key: &Hash,
-        expected: &Entry,
-        new_artifact: &Hash,
-        new_public_hash: &Hash,
-        new_kernel_deps_hash: &Hash,
-        source: &Path,
-        build: &Path,
-    ) -> bool {
-        link(&crate::artifact::path(build, new_artifact), &crate::artifact::path(&self.store, new_artifact));
-        let Some(mut json) = expected.index_snapshot.clone() else { return false };
-        let target_key = if expected.path_dependent {
-            let norm_src = normalize_source(source);
-            let real_src = canonical_path(&norm_src);
-            key_for_path(key, &norm_src, &real_src)
+        artifact: &Hash,
+        messages: &str,
+        recorded_reads: &[serde_json::Value],
+        norm_src: &Path,
+        effective_path_dependent: bool,
+        self_digests: Option<crate::build::interface::SelfDigests>,
+    ) {
+        if effective_path_dependent {
+            let real_src = canonical_path(norm_src);
+            let path_key = key_for_path(key, norm_src, &real_src);
+            let mut scoped = serde_json::json!({
+                "artifact": crate::artifact::hex(artifact),
+                "messages": messages,
+                "reads": recorded_reads,
+                "source_path": norm_src.to_string_lossy(),
+                "real_source_path": real_src.to_string_lossy(),
+            });
+            if let Some(d) = self_digests {
+                scoped["self_digests"] = serde_json::to_value(d).expect("self_digests");
+            }
+            self.write_index(&path_key, &scoped);
+            self.write_index(key, &serde_json::json!({"path_dependent": true}));
         } else {
-            *key
-        };
-        let expected_old = crate::artifact::hex(&expected.artifact);
-        let Some((_, current)) = self.read_index(&target_key) else { return false };
-        if current.get("artifact").and_then(|v| v.as_str()) != Some(expected_old.as_str()) {
-            return false;
+            let mut entry = serde_json::json!({"artifact": crate::artifact::hex(artifact), "messages": messages, "reads": recorded_reads});
+            if let Some(d) = self_digests {
+                entry["self_digests"] = serde_json::to_value(d).expect("self_digests");
+            }
+            self.write_index(key, &entry);
         }
-        json["artifact"] = serde_json::Value::String(crate::artifact::hex(new_artifact));
-        json["public_hash"] = serde_json::Value::String(crate::artifact::hex(new_public_hash));
-        json["kernel_deps_hash"] = serde_json::Value::String(crate::artifact::hex(new_kernel_deps_hash));
-        self.write_index(&target_key, &json);
-        self.touch_module_mark(module);
-        true
     }
 
     /// Record a converted stock `.olean` (`Origin::StandIn`) under a workspace- and source-scoped key bound to the
@@ -861,13 +823,30 @@ impl UserCache {
         stock_files: &[(PathBuf, Hash)],
         build: &Path,
     ) -> bool {
+        self.record_stand_in_with_interface(module, key, None, None, artifact, messages, source, workspace, stock_files, build)
+    }
+
+    /// Like [`UserCache::record_stand_in`], additionally publishing under `iface_key` and storing `self_digests`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn record_stand_in_with_interface(
+        &self,
+        module: &Hash,
+        key: &Hash,
+        iface_key: Option<&Hash>,
+        self_digests: Option<crate::build::interface::SelfDigests>,
+        artifact: &Hash,
+        messages: &str,
+        source: &Path,
+        workspace: &Path,
+        stock_files: &[(PathBuf, Hash)],
+        build: &Path,
+    ) -> bool {
         if stock_files.is_empty() {
             return false;
         }
         let canon_ws = canonical_path(workspace);
         let mut hashed = Vec::with_capacity(stock_files.len());
         for (file, consumed_hash) in stock_files {
-            // Preserve symlinks at `file`: only anchor relative paths against `canon_ws`.
             let current = if file.is_absolute() { file.clone() } else { canon_ws.join(file) };
             let Ok(bytes) = std::fs::read(&current) else { return false };
             if blake3::hash(&bytes).as_bytes() != consumed_hash {
@@ -878,8 +857,7 @@ impl UserCache {
         link(&crate::artifact::path(build, artifact), &crate::artifact::path(&self.store, artifact));
         let norm_src = normalize_source(source);
         let real_src = canonical_path(&norm_src);
-        let skey = stand_in_key(key, &canon_ws, &norm_src, &real_src);
-        let entry = serde_json::json!({
+        let mut entry = serde_json::json!({
             "artifact": crate::artifact::hex(artifact),
             "messages": messages,
             "reads": [],
@@ -888,7 +866,90 @@ impl UserCache {
             "real_source_path": real_src.to_string_lossy(),
             "stock_files": hashed,
         });
-        self.write_index(&skey, &entry);
+        if let Some(d) = self_digests {
+            entry["self_digests"] = serde_json::to_value(d).expect("self_digests");
+        }
+        self.write_index(&stand_in_key(key, &canon_ws, &norm_src, &real_src), &entry);
+        if let Some(ik) = iface_key {
+            self.write_index(&stand_in_key(ik, &canon_ws, &norm_src, &real_src), &entry);
+        }
+        self.touch_module_mark(module);
+        true
+    }
+
+    /// Record a kernel-repacked artifact (`new_artifact`, built from `old_artifact` after an interface-key hit at
+    /// `iface_key`) under `exact_key` (and refresh `iface_key`), preserving all validated metadata (`messages`, `reads`,
+    /// `stock_files`, scoping, `self_digests`) verbatim from the original index entry.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_repacked(
+        &self,
+        module: &Hash,
+        exact_key: &Hash,
+        iface_key: &Hash,
+        old_artifact: &Hash,
+        new_artifact: &Hash,
+        source: &Path,
+        workspace: &Path,
+        build: &Path,
+        leap_only: bool,
+    ) -> bool {
+        let canon_ws = canonical_path(workspace);
+        let norm_src = normalize_source(source);
+        let real_src = canonical_path(&norm_src);
+        let old_hex = crate::artifact::hex(old_artifact);
+        let new_hex = crate::artifact::hex(new_artifact);
+
+        // Locate the original index entry at `iface_key` (portable, path-dependent, or stand-in).
+        enum Kind {
+            Portable(serde_json::Value),
+            PathScoped(serde_json::Value),
+            StandIn(serde_json::Value),
+        }
+        let found = if let Some((_, entry)) = self.read_index(iface_key) {
+            if entry.get("path_dependent").and_then(|v| v.as_bool()) == Some(true) {
+                let pkey = key_for_path(iface_key, &norm_src, &real_src);
+                self.read_index(&pkey)
+                    .filter(|(_, e)| e.get("artifact").and_then(|v| v.as_str()) == Some(old_hex.as_str()))
+                    .map(|(_, e)| Kind::PathScoped(e))
+            } else if entry.get("artifact").and_then(|v| v.as_str()) == Some(old_hex.as_str()) {
+                Some(Kind::Portable(entry))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+        .or_else(|| {
+            if leap_only {
+                return None;
+            }
+            let skey = stand_in_key(iface_key, &canon_ws, &norm_src, &real_src);
+            self.read_index(&skey)
+                .filter(|(_, e)| e.get("artifact").and_then(|v| v.as_str()) == Some(old_hex.as_str()))
+                .map(|(_, e)| Kind::StandIn(e))
+        });
+        let Some(kind) = found else { return false };
+
+        link(&crate::artifact::path(build, new_artifact), &crate::artifact::path(&self.store, new_artifact));
+        match kind {
+            Kind::Portable(mut e) => {
+                e["artifact"] = serde_json::Value::String(new_hex);
+                self.write_index(exact_key, &e);
+                self.write_index(iface_key, &e);
+            }
+            Kind::PathScoped(mut e) => {
+                e["artifact"] = serde_json::Value::String(new_hex);
+                self.write_index(&key_for_path(exact_key, &norm_src, &real_src), &e);
+                self.write_index(exact_key, &serde_json::json!({"path_dependent": true}));
+                self.write_index(&key_for_path(iface_key, &norm_src, &real_src), &e);
+                self.write_index(iface_key, &serde_json::json!({"path_dependent": true}));
+            }
+            Kind::StandIn(mut e) => {
+                e["artifact"] = serde_json::Value::String(new_hex);
+                self.write_index(&stand_in_key(exact_key, &canon_ws, &norm_src, &real_src), &e);
+                self.write_index(&stand_in_key(iface_key, &canon_ws, &norm_src, &real_src), &e);
+            }
+        }
         self.touch_module_mark(module);
         true
     }
@@ -1052,7 +1113,7 @@ mod tests {
         let (base, imports) = ([1; 32], [[2; 32]]);
         let other_module = UserCache::module_key_of("another build", &base, "M", b"def x := 1", "[]");
         let other = UserCache::key(&other_module, &imports);
-        assert!(cache.record(&other_module, &other, &artifact, &artifact, None, "", &[], &root.join("M.lean"), &root, &build, false));
+        assert!(cache.record(&other_module, &other, &artifact, "", &[], &root.join("M.lean"), &root, &build, false));
         assert!(cache.lookup(&other, &root.join("M.lean")).is_some());
         assert!(cache.has_module(&other_module));
         let own_module = UserCache::module_key(&base, "M", b"def x := 1", "[]");
@@ -1085,7 +1146,7 @@ mod tests {
         std::fs::write(&file, b"an artifact").unwrap();
         for side in ["a", "b"] { std::fs::write(root.join(side).join("pkg/js/widget.js"), "widget").unwrap(); }
         let key = [3; 32];
-        assert!(cache.record(&[4; 32], &key, &artifact, &artifact, None, "", &[src_read(root.join("a/pkg/js/widget.js"))], &root.join("a/pkg/Src/M.lean"), &root.join("a"), &build, false));
+        assert!(cache.record(&[4; 32], &key, &artifact, "", &[src_read(root.join("a/pkg/js/widget.js"))], &root.join("a/pkg/Src/M.lean"), &root.join("a"), &build, false));
         let entry = cache.lookup(&key, &root.join("b/pkg/Src/M.lean")).expect("the entry from the other checkout");
         assert!(!entry.path_dependent);
         assert_eq!(entry.reads, [root.join("b/pkg/Src/../js/widget.js")]);
@@ -1125,7 +1186,7 @@ mod tests {
 
         let key = [10; 32];
         let mod_key = [11; 32];
-        assert!(cache.record(&mod_key, &key, &art_a, &art_a, None, "1:0: warning: from-a\n", &[], &src_a, &root.join("checkout-a"), &build, true));
+        assert!(cache.record(&mod_key, &key, &art_a, "1:0: warning: from-a\n", &[], &src_a, &root.join("checkout-a"), &build, true));
 
         // Hits in A (including clean lexical aliases like `Src/./M.lean`), misses at a distinct symlink path or checkout B.
         let hit_a = cache.lookup(&key, &src_a).expect("hit in checkout A");
@@ -1141,7 +1202,7 @@ mod tests {
         assert!(cache.lookup(&key, &src_b).is_none(), "must miss in checkout B");
 
         // Recording B caches B without clobbering A.
-        assert!(cache.record(&mod_key, &key, &art_b, &art_b, None, "1:0: warning: from-b\n", &[], &src_b, &root.join("checkout-b"), &build, true));
+        assert!(cache.record(&mod_key, &key, &art_b, "1:0: warning: from-b\n", &[], &src_b, &root.join("checkout-b"), &build, true));
         let hit_b = cache.lookup(&key, &src_b).expect("hit in checkout B");
         assert!(hit_b.path_dependent);
         assert_eq!(hit_b.artifact, art_b);
@@ -1152,7 +1213,7 @@ mod tests {
 
         // Path-independent entry stays portable across checkouts A and B.
         let pure_key = [12; 32];
-        assert!(cache.record(&[13; 32], &pure_key, &art_pure, &art_pure, None, "1:0: warning: unused\n", &[], &src_a, &root.join("checkout-a"), &build, false));
+        assert!(cache.record(&[13; 32], &pure_key, &art_pure, "1:0: warning: unused\n", &[], &src_a, &root.join("checkout-a"), &build, false));
         let pure_b = cache.lookup(&pure_key, &src_b).expect("portable hit in checkout B");
         assert!(!pure_b.path_dependent);
         assert_eq!(pure_b.artifact, art_pure);
@@ -1246,7 +1307,7 @@ mod tests {
         assert_eq!(cache.lookup_in(&key, &sym_b, &ws_b, false).unwrap().artifact, standin_b);
 
         // A verified portable source build (`Origin::Built`) is shared across A and B for both modes.
-        assert!(cache.record(&mod_key, &key, &built_portable, &built_portable, None, "", &[], &sym_a, &ws_a, &build, false));
+        assert!(cache.record(&mod_key, &key, &built_portable, "", &[], &sym_a, &ws_a, &build, false));
         assert_eq!(cache.lookup_in(&key, &sym_b, &ws_b, true).unwrap().artifact, built_portable);
         assert_eq!(cache.lookup_in(&key, &sym_b, &ws_b, false).unwrap().artifact, built_portable);
 
@@ -1307,10 +1368,10 @@ mod tests {
 
         // 1. Path-dependent source builds at distinct lexical symlinks sharing `shared/M.lean` must isolate without thrashing.
         let (mod_key, pd_key) = ([30; 32], [31; 32]);
-        assert!(cache.record(&mod_key, &pd_key, &art1, &art1, None, "ws1\n", &[], &sym1, &ws1, &build, true));
+        assert!(cache.record(&mod_key, &pd_key, &art1, "ws1\n", &[], &sym1, &ws1, &build, true));
         assert_eq!(cache.lookup(&pd_key, &sym1).expect("warm hit in ws1").artifact, art1);
         assert!(cache.lookup(&pd_key, &sym2).is_none(), "distinct lexical symlink must miss");
-        assert!(cache.record(&mod_key, &pd_key, &art2, &art2, None, "ws2\n", &[], &sym2, &ws2, &build, true));
+        assert!(cache.record(&mod_key, &pd_key, &art2, "ws2\n", &[], &sym2, &ws2, &build, true));
         assert_eq!(cache.lookup(&pd_key, &sym2).expect("warm hit in ws2").artifact, art2);
         assert_eq!(cache.lookup(&pd_key, &sym1).expect("ws1 still hits without thrash").artifact, art1);
 
@@ -1318,7 +1379,7 @@ mod tests {
         // hits when adjacent data matches (ws3), misses when adjacent data differs (ws2), and misses when symlinked
         // `data.txt` is retargeted while `d1.txt` stays on disk.
         let incl_key = [32; 32];
-        assert!(cache.record(&[33; 32], &incl_key, &art_incl, &art_incl, None, "", &[src_read(ws1.join("Pkg/data.txt"))], &sym1, &ws1, &build, false));
+        assert!(cache.record(&[33; 32], &incl_key, &art_incl, "", &[src_read(ws1.join("Pkg/data.txt"))], &sym1, &ws1, &build, false));
         let hit_ws3 = cache.lookup(&incl_key, &sym3).expect("portable hit in ws3 with equal adjacent data");
         assert!(!hit_ws3.path_dependent);
         assert_eq!(hit_ws3.reads, vec![ws3.join("Pkg/data.txt")]);
@@ -1342,7 +1403,7 @@ mod tests {
         std::fs::write(&olean, b"stock-olean").unwrap();
         let olean_hash = *blake3::hash(b"stock-olean").as_bytes();
         let (ret_key, ret_si_key) = ([34; 32], [35; 32]);
-        assert!(cache.record(&[36; 32], &ret_key, &art1, &art1, None, "", &[], &ret_src, &ws1, &build, true));
+        assert!(cache.record(&[36; 32], &ret_key, &art1, "", &[], &ret_src, &ws1, &build, true));
         assert!(cache.record_stand_in(&[37; 32], &ret_si_key, &art_standin, "", &ret_src, &ws1, &[(olean, olean_hash)], &build));
         assert!(cache.lookup(&ret_key, &ret_src).is_some());
         assert!(cache.lookup_in(&ret_si_key, &ret_src, &ws1, false).is_some());
@@ -1420,7 +1481,7 @@ mod tests {
         let cwd_key = [40; 32];
         let src_sym = ws_sym.join("Pkg/M.lean");
         let src_real = ws_real.join("Pkg/M.lean");
-        assert!(cache.record(&[41; 32], &cwd_key, &art, &art, None, "", &[cwd_read(&ws_sym, "data.txt")], &src_sym, &ws_sym, &build, false));
+        assert!(cache.record(&[41; 32], &cwd_key, &art, "", &[cwd_read(&ws_sym, "data.txt")], &src_sym, &ws_sym, &build, false));
         let hit = cache.lookup_in(&cwd_key, &src_sym, &ws_sym, false).expect("warm hit with A");
         assert_eq!(hit.reads, vec![ws_sym.join("data.txt")]);
         // Portable reuse into real workspace with matching `ws_real/data.txt = "A"` hits and stamps `ws_real/data.txt`.
@@ -1440,8 +1501,6 @@ mod tests {
             &[43; 32],
             &prel_key,
             &art,
-            &art,
-            None,
             "",
             &[src_read(ws_real.join("data.txt"))],
             &src_real,
@@ -1464,8 +1523,6 @@ mod tests {
             &[45; 32],
             &lit_key,
             &art,
-            &art,
-            None,
             "",
             &[abs_read(ws_real.join("Pkg/lit.txt"))],
             &src_real,
@@ -1482,7 +1539,7 @@ mod tests {
 
         // 4. `ENOENT` probe is recorded (never dropped) and invalidates when the absent file is created.
         let miss_key = [46; 32];
-        assert!(cache.record(&[47; 32], &miss_key, &art, &art, None, "", &[cwd_read(&ws_real, "opt.txt")], &src_real, &ws_real, &build, false));
+        assert!(cache.record(&[47; 32], &miss_key, &art, "", &[cwd_read(&ws_real, "opt.txt")], &src_real, &ws_real, &build, false));
         let hit_missing = cache.lookup_in(&miss_key, &src_real, &ws_real, false).expect("hit while opt.txt absent");
         assert_eq!(hit_missing.missing_reads, vec![ws_real.join("opt.txt")]);
         std::fs::write(ws_real.join("opt.txt"), "now-present").unwrap();
@@ -1491,7 +1548,7 @@ mod tests {
         // 5. Unreadable read (e.g. directory -> EISDIR) fails closed (`record` returns false, never drops the read).
         let bad_read_key = [48; 32];
         assert!(
-            !cache.record(&[49; 32], &bad_read_key, &art, &art, None, "", &[cwd_read(&ws_real, "Pkg")], &src_real, &ws_real, &build, false),
+            !cache.record(&[49; 32], &bad_read_key, &art, "", &[cwd_read(&ws_real, "Pkg")], &src_real, &ws_real, &build, false),
             "unreadable read must fail closed instead of being dropped",
         );
         assert!(cache.lookup_in(&bad_read_key, &src_real, &ws_real, false).is_none());
@@ -1508,7 +1565,7 @@ mod tests {
         };
         let cd_pos_key = [50; 32];
         assert!(
-            !cache.record(&[51; 32], &cd_pos_key, &art, &art, None, "", &[cd_pos_read], &src_real, &ws_real, &build, false),
+            !cache.record(&[51; 32], &cd_pos_key, &art, "", &[cd_pos_read], &src_real, &ws_real, &build, false),
             "relative read after setCurrentDir must decline caching instead of hashing decoy ws/data.txt",
         );
         assert!(cache.lookup_in(&cd_pos_key, &src_real, &ws_real, false).is_none());
@@ -1520,7 +1577,7 @@ mod tests {
         };
         let cd_abs_key = [52; 32];
         assert!(
-            !cache.record(&[53; 32], &cd_abs_key, &art, &art, None, "", &[cd_abs_read], &src_real, &ws_real, &build, false),
+            !cache.record(&[53; 32], &cd_abs_key, &art, "", &[cd_abs_read], &src_real, &ws_real, &build, false),
             "absent relative read after setCurrentDir must decline caching instead of checking decoy absence",
         );
         assert!(cache.lookup_in(&cd_abs_key, &src_real, &ws_real, false).is_none());
@@ -1531,7 +1588,7 @@ mod tests {
             abs: std::path::PathBuf::from("data.txt"),
             source_relative: false,
         };
-        assert!(!cache.record(&[54; 32], &[55; 32], &art, &art, None, "", &[unknown_cwd_read], &src_real, &ws_real, &build, false));
+        assert!(!cache.record(&[54; 32], &[55; 32], &art, "", &[unknown_cwd_read], &src_real, &ws_real, &build, false));
 
         // 7. Wrong path kinds and legacy `[rel, hash]` arrays are rejected by `validate_entry`.
         let decoy_hash = blake3::hash(b"decoy").to_hex().to_string();
@@ -1719,7 +1776,7 @@ mod tests {
 
         // 1. Existing file -> record -> warm hit.
         std::fs::write(&opt, b"present").unwrap();
-        assert!(cache.record(&mod_key, &key, &art_present, &art_present, None, "OPT=true\n", std::slice::from_ref(&read), &src, &ws, &build, false));
+        assert!(cache.record(&mod_key, &key, &art_present, "OPT=true\n", std::slice::from_ref(&read), &src, &ws, &build, false));
         let hit = cache.lookup_in(&key, &src, &ws, false).expect("warm hit while probed file exists");
         assert_eq!(hit.artifact, art_present);
         assert_eq!(hit.reads, vec![ws.join("App/opt.txt")]);
@@ -1728,7 +1785,7 @@ mod tests {
         // 2. Delete file -> miss -> record absent -> warm absent hit.
         std::fs::remove_file(&opt).unwrap();
         assert!(cache.lookup_in(&key, &src, &ws, false).is_none(), "deleting probed file must invalidate cache");
-        assert!(cache.record(&mod_key, &key, &art_absent, &art_absent, None, "OPT=false\n", std::slice::from_ref(&read), &src, &ws, &build, false));
+        assert!(cache.record(&mod_key, &key, &art_absent, "OPT=false\n", std::slice::from_ref(&read), &src, &ws, &build, false));
         let hit_absent = cache.lookup_in(&key, &src, &ws, false).expect("warm hit while probed file remains absent");
         assert_eq!(hit_absent.artifact, art_absent);
         assert!(hit_absent.reads.is_empty());
@@ -1737,7 +1794,7 @@ mod tests {
         // 3. Restore file -> miss -> record present -> warm restored hit.
         std::fs::write(&opt, b"present").unwrap();
         assert!(cache.lookup_in(&key, &src, &ws, false).is_none(), "restoring probed file must invalidate absent entry");
-        assert!(cache.record(&mod_key, &key, &art_present, &art_present, None, "OPT=true\n", std::slice::from_ref(&read), &src, &ws, &build, false));
+        assert!(cache.record(&mod_key, &key, &art_present, "OPT=true\n", std::slice::from_ref(&read), &src, &ws, &build, false));
         let hit_restored = cache.lookup_in(&key, &src, &ws, false).expect("warm hit after restoring probed file");
         assert_eq!(hit_restored.artifact, art_present);
 
@@ -1745,108 +1802,75 @@ mod tests {
         std::fs::remove_file(&opt).unwrap();
         std::fs::create_dir(&opt).unwrap();
         assert!(cache.lookup_in(&key, &src, &ws, false).is_none(), "replacing probed file with directory must invalidate");
-        assert!(!cache.record(&mod_key, &key, &art_present, &art_present, None, "", std::slice::from_ref(&read), &src, &ws, &build, false),
+        assert!(!cache.record(&mod_key, &key, &art_present, "", std::slice::from_ref(&read), &src, &ws, &build, false),
             "recording a directory observation must fail closed");
 
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    /// Deterministic interleaving: process P validates a portable entry with `data.txt = "A"`, process Q in a
-    /// second checkout replaces the same portable key with `data.txt = "B"`, then P calls `update_repacked`.
-    /// `update_repacked` must skip updating the replaced index so checkout B never gets P's artifact mixed with B's
-    /// reads/messages, while a non-raced repack still updates cleanly from P's validated snapshot.
     #[test]
-    fn update_repacked_uses_validated_snapshot_and_skips_on_concurrent_replace() {
-        let root = std::env::temp_dir().join(format!("leap-user-cache-repack-race-{}", std::process::id()));
+    fn interface_key_and_repack_preserve_digests_and_observations() {
+        let root = std::env::temp_dir().join(format!("leap-user-cache-iface-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        let ws = root.join("ws");
+        let build = root.join("build");
         let cache = UserCache {
-            store: root.join("artifacts"),
+            store: root.join("store"),
             index: root.join("index"),
             modules: root.join("modules"),
             stamps_dir: None,
             file_stamps: std::sync::RwLock::new(None),
         };
-        let build = root.join("build");
-        let ws_a = root.join("checkout-a");
-        let ws_b = root.join("checkout-b");
-        for dir in [&cache.store, &cache.index, &cache.modules, &build, &ws_a.join("Pkg"), &ws_b.join("Pkg")] {
-            std::fs::create_dir_all(dir).unwrap();
+        for d in [&ws.join("Pkg"), &build, &cache.store, &cache.index, &cache.modules] {
+            std::fs::create_dir_all(d).unwrap();
         }
         let write_art = |bytes: &[u8]| {
             let h = *blake3::hash(bytes).as_bytes();
             let p = crate::artifact::path(&build, &h);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(&p, bytes).unwrap();
             h
         };
-        let art_a = write_art(b"artifact-A-v1");
-        let art_a_repacked = write_art(b"artifact-A-repacked");
-        let art_b = write_art(b"artifact-B-v1");
-        let pub_h = *blake3::hash(b"public-hash").as_bytes();
-        let kdeps = *blake3::hash(b"kernel-deps").as_bytes();
-
-        let src_a = ws_a.join("Pkg/M.lean");
-        let src_b = ws_b.join("Pkg/M.lean");
-        std::fs::write(&src_a, "def m := 1\n").unwrap();
-        std::fs::write(&src_b, "def m := 1\n").unwrap();
-        std::fs::write(ws_a.join("Pkg/data.txt"), b"data-A").unwrap();
-        std::fs::write(ws_b.join("Pkg/data.txt"), b"data-B").unwrap();
-
+        let art_old = write_art(b"artifact-v1");
+        let art_repacked = write_art(b"artifact-repacked-v2");
+        let src = ws.join("Pkg/B.lean");
+        std::fs::write(&src, "module\nimport Pkg.A\n").unwrap();
+        let extra = ws.join("Pkg/data.txt");
+        std::fs::write(&extra, b"hello").unwrap();
+        let read = cwd_read(&ws, "Pkg/data.txt");
         let mod_key = [91; 32];
-        let key = [92; 32];
-        assert!(cache.record(
-            &mod_key,
-            &key,
-            &art_a,
-            &pub_h,
-            Some(&kdeps),
-            "msg-from-A\n",
-            &[src_read(ws_a.join("Pkg/data.txt"))],
-            &src_a,
-            &ws_a,
-            &build,
-            false,
+        let exact_old = UserCache::key(&mod_key, &[[1; 32]]);
+        let exact_new = UserCache::key(&mod_key, &[[2; 32]]);
+        let iface_key = UserCache::interface_key(&mod_key, true, &[7; 32]);
+        let digests = crate::build::interface::SelfDigests {
+            pub_hash: [11; 32],
+            meta_hash: [12; 32],
+            all_hash: [13; 32],
+        };
+
+        assert!(cache.record_with_interface(
+            &mod_key, &exact_old, Some(&iface_key), Some(digests),
+            &art_old, "warn\n", std::slice::from_ref(&read), &src, &ws, &build, false,
         ));
+        let hit = cache.lookup_in(&iface_key, &src, &ws, false).expect("interface key hits");
+        assert_eq!(hit.artifact, art_old);
+        assert_eq!(hit.self_digests, Some(digests));
+        assert_eq!(hit.messages, "warn\n");
+        assert!(cache.lookup_in(&exact_new, &src, &ws, false).is_none());
 
-        // 1. P validates entry A.
-        let validated_a = cache.lookup_in(&key, &src_a, &ws_a, false).expect("P validates checkout A");
-        assert_eq!(validated_a.artifact, art_a);
-        assert_eq!(validated_a.messages, "msg-from-A\n");
-
-        // 2. Q concurrently publishes checkout B under the same portable key.
-        assert!(cache.record(
-            &mod_key,
-            &key,
-            &art_b,
-            &pub_h,
-            Some(&kdeps),
-            "msg-from-B\n",
-            &[src_read(ws_b.join("Pkg/data.txt"))],
-            &src_b,
-            &ws_b,
-            &build,
-            false,
+        assert!(cache.record_repacked(
+            &mod_key, &exact_new, &iface_key, &art_old, &art_repacked, &src, &ws, &build, false,
         ));
+        let exact_hit = cache.lookup_in(&exact_new, &src, &ws, false).expect("repacked exact key hits");
+        assert_eq!(exact_hit.artifact, art_repacked);
+        assert_eq!(exact_hit.self_digests, Some(digests));
+        assert_eq!(exact_hit.messages, "warn\n");
+        assert_eq!(exact_hit.reads, vec![ws.join("Pkg/data.txt")]);
+        let iface_hit = cache.lookup_in(&iface_key, &src, &ws, false).expect("refreshed interface key hits");
+        assert_eq!(iface_hit.artifact, art_repacked);
 
-        // 3. P finishes repacking A and attempts `update_repacked`: must skip because on-disk index changed to B.
-        assert!(
-            !cache.update_repacked(&mod_key, &key, &validated_a, &art_a_repacked, &pub_h, &kdeps, &src_a, &build),
-            "repack must skip overwriting index concurrently replaced by another checkout",
-        );
-        let hit_b = cache.lookup_in(&key, &src_b, &ws_b, false).expect("checkout B keeps its own consistent entry");
-        assert_eq!(hit_b.artifact, art_b);
-        assert_eq!(hit_b.messages, "msg-from-B\n");
-        assert!(cache.lookup_in(&key, &src_a, &ws_a, false).is_none(), "checkout A must not see mixed entry");
-
-        // 4. Non-raced repack of B updates cleanly from B's validated snapshot.
-        let art_b_repacked = write_art(b"artifact-B-repacked");
-        let new_kdeps = *blake3::hash(b"kernel-deps-v2").as_bytes();
-        assert!(cache.update_repacked(&mod_key, &key, &hit_b, &art_b_repacked, &pub_h, &new_kdeps, &src_b, &build));
-        let hit_b2 = cache.lookup_in(&key, &src_b, &ws_b, false).expect("repacked checkout B hits");
-        assert_eq!(hit_b2.artifact, art_b_repacked);
-        assert_eq!(hit_b2.messages, "msg-from-B\n");
-        assert_eq!(hit_b2.kernel_deps_hash, Some(new_kdeps));
-        assert!(cache.lookup_in(&key, &src_a, &ws_a, false).is_none(), "repacked B still requires data-B");
+        // Mutating the observed read invalidates the repacked exact entry as well.
+        std::fs::write(&extra, b"changed").unwrap();
+        assert!(cache.lookup_in(&exact_new, &src, &ws, false).is_none());
 
         std::fs::remove_dir_all(&root).unwrap();
     }

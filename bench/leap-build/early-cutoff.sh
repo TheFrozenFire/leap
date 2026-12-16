@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # End-to-end verification of `leap build`'s warm build daemon and `module` early cutoff:
-# - Subcase 2a (proof-body + comment/range shift): downstream `module` files repack inline (`cutoff: true`) without elaborating or kernel checking.
-# - Subcase 2b (private helper added, changing `Section::Kernel` while keeping `publicHash`): downstream `module` files recheck in kernel without elaborating.
-# - Soundness: `import all`, `sorry` (public axioms), `@[expose]` def edits, and non-`module` files rebuild downstream importers from source.
-# - Revert cleanly returns to exact cached state without stale artifacts.
+# - Proof-body / comment / private-helper edits keeping `pub_hash` unchanged hit cache for downstream `module` files.
+# - Soundness: `import all`, `sorry` (public axioms), `@[expose]` def edits, non-`module` files, legacy consumers,
+#   and transitive `meta` IR rebuild downstream importers from source.
+# - Warm daemon reuse, ForkProxy per-build kernel trust isolation, caller env sync/redaction, and spec isolation.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -206,8 +206,7 @@ def build(label, expect_ok=True, env_overrides=None, env_unset=()):
 
 # 1. Cold build (with LEAP_TEST_COLOR=red; workspace has >8 modules so warm build-daemon starts)
 r1 = build("initial build", env_overrides={"LEAP_TEST_COLOR": "red"})
-hub_pub = r1["Proj.Hub"]["publicHash"]
-hub_kern = r1["Proj.Hub"]["kernelHash"]
+hub_pub = r1["Proj.Hub"]["selfDigests"][0]
 assert "COLOR=red" in messages_of("Proj.EnvCheck"), f"expected COLOR=red, got: {messages_of('Proj.EnvCheck')!r}"
 assert "2" in messages_of("Proj.MetaConsumer"), f"expected 2, got: {messages_of('Proj.MetaConsumer')!r}"
 assert "2" in messages_of("Proj.MetaTransConsumer"), f"expected 2, got: {messages_of('Proj.MetaTransConsumer')!r}"
@@ -219,7 +218,7 @@ daemon_pid = daemon_pids[0]
 r_noop = build("no-op build")
 assert all(r.get("cached") is True for r in r_noop.values()), "no-op build should be fully cached"
 
-# 3. Subcase 2a: proof-body edit + comment shifting DeclRanges
+# 3. Proof-body edit + comment shifting DeclRanges (pub_hash unchanged)
 write("Proj/Hub.lean", """module
 
 -- Shift all declaration ranges down by two lines.
@@ -236,16 +235,15 @@ public theorem mainThm (n : Nat) : n + 0 = n := Nat.add_zero n
 public theorem secondThm : 2 + 2 = 4 := by
   rfl
 """)
-r2a = build("Subcase 2a proof-body edit")
-assert r2a["Proj.Hub"]["publicHash"] == hub_pub
-assert r2a["Proj.Hub"]["kernelHash"] == hub_kern
+r2a = build("proof-body + comment edit")
+assert r2a["Proj.Hub"]["selfDigests"][0] == hub_pub
 assert not r2a["Proj.Hub"].get("cached")
 assert not r2a["Proj.AllUser"].get("cached"), "import all must rebuild from source"
 for i in range(1, 11):
-    assert r2a[f"Proj.Mod{i}"].get("cutoff") is True, f"Proj.Mod{i} should repack inline"
-assert find_daemon_pids() == [daemon_pid], "Subcase 2a should reuse the live build-daemon"
+    assert r2a[f"Proj.Mod{i}"].get("cached") is True, f"Proj.Mod{i} should hit interface cache: {r2a[f'Proj.Mod{i}']}"
+assert find_daemon_pids() == [daemon_pid], "proof-body edit should reuse the live build-daemon"
 
-# 4. Subcase 2b: private theorem added (changes kernel section, keeps publicHash)
+# 4. Private theorem added (changes kernel section, keeps pub_hash)
 write("Proj/Hub.lean", """module
 
 public def exposedVal : Nat := 10
@@ -262,21 +260,13 @@ public theorem mainThm (n : Nat) : n + 0 = n := by
 public theorem secondThm : 2 + 2 = 4 := by
   rfl
 """)
-r2b = build("Subcase 2b private theorem edit")
-assert r2b["Proj.Hub"]["publicHash"] == hub_pub
-assert r2b["Proj.Hub"]["kernelHash"] != hub_kern
+r2b = build("private theorem edit")
+assert r2b["Proj.Hub"]["selfDigests"][0] == hub_pub
 assert not r2b["Proj.AllUser"].get("cached"), "import all must rebuild from source"
 for i in range(1, 11):
     row = r2b[f"Proj.Mod{i}"]
-    assert row.get("rechecked") is True, f"Proj.Mod{i} must report kernel-only recheck, got: {row}"
-    assert row.get("cutoff") is not True, f"Proj.Mod{i} must not skip kernel recheck: {row}"
-    assert row["artifact"] != r2a[f"Proj.Mod{i}"]["artifact"], f"Proj.Mod{i} must emit newly checked artifact"
-    assert row["instructions"]["parse"] == 0, f"Proj.Mod{i} must skip parsing during Subcase 2b: {row}"
-assert r2b["Proj.LowLimit"].get("rechecked") is True, f"uniform low-limit module should recheck under recorded limit: {r2b['Proj.LowLimit']}"
-assert not r2b["Proj.ScopedLimit"].get("cached") and not r2b["Proj.ScopedLimit"].get("rechecked") and not r2b["Proj.ScopedLimit"].get("cutoff"), (
-    f"scoped per-declaration limits must fall back to source elaboration on Subcase 2b: {r2b['Proj.ScopedLimit']}"
-)
-assert find_daemon_pids() == [daemon_pid], "Subcase 2b should reuse the live build-daemon"
+    assert row.get("cached") is True, f"Proj.Mod{i} should hit interface cache: {row}"
+assert find_daemon_pids() == [daemon_pid], "private theorem edit should reuse the live build-daemon"
 
 # 5. Soundness: introducing sorry changes exportedAxiomsExt -> invalidates downstream modules
 write("Proj/Hub.lean", """module
@@ -292,7 +282,7 @@ public theorem mainThm (n : Nat) : n + 0 = n := by sorry
 public theorem secondThm : 2 + 2 = 4 := by rfl
 """)
 r_sorry = build("sorry invalidation")
-assert r_sorry["Proj.Hub"]["publicHash"] != hub_pub
+assert r_sorry["Proj.Hub"]["selfDigests"][0] != hub_pub
 for i in range(1, 11):
     assert not r_sorry[f"Proj.Mod{i}"].get("cached"), f"Proj.Mod{i} must rebuild after sorry"
 
@@ -357,10 +347,9 @@ public theorem mod5_thm (n : Nat) : n + 0 = n := mainThm n
 public theorem mod5_check : transparentVal = 42 := rfl
 public theorem mod5_after_repack : 1 + 1 = 2 := rfl
 """)
-r_rev = build("revert Hub + inline repack Mod4 + replay Mod5")
-assert r_rev["Proj.Hub"]["publicHash"] == hub_pub
-assert r_rev["Proj.Hub"]["kernelHash"] == r2b["Proj.Hub"]["kernelHash"]
-assert r_rev["Proj.Mod4"].get("cutoff") is True, f"Mod4 must repack inline after revert: {r_rev['Proj.Mod4']}"
+r_rev = build("revert Hub + interface repack Mod4 + replay Mod5")
+assert r_rev["Proj.Hub"]["selfDigests"][0] == hub_pub
+assert r_rev["Proj.Mod4"].get("cached") is True, f"Mod4 must hit interface cache after revert: {r_rev['Proj.Mod4']}"
 assert r_rev["Proj.Mod5"]["status"] == "built" and not r_rev["Proj.Mod5"].get("cached"), f"Mod5 must build from source over repacked Mod4: {r_rev['Proj.Mod5']}"
 assert find_daemon_pids() == [daemon_pid], "revert + Mod4 repack + Mod5 replay must reuse the same build-daemon"
 

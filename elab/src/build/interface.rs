@@ -1,540 +1,605 @@
-//! Public interface fingerprinting and early-cutoff artifact repacking for `module` files.
+//! Module interface digests matching Lean 4.36 / Lake 5.0's `module` visibility levels:
+//! - `pub_hash`: public interface (exported constants with `Exported::Axiom` proofs/bodies erased and `Exported::Absent`
+//!   declarations omitted, public elaboration records without `DeclRanges`, exported `.olean` extension entries, public
+//!   parser entries, and public recursion/visibility metadata).
+//! - `meta_hash`: `pub_hash` plus `Section::Ir` (for `meta import` consumers).
+//! - `all_hash`: full module content across all sections (for `import all` and non-`module` consumers).
 //!
-//! A `module` file's public interface hash captures everything an importer without `import all`
-//! can observe: exported constants (with `Exported::Absent` omitted and `Exported::Axiom` stripped
-//! of values/proofs), exported `wf`/`structural` equation infos, elaboration records excluding
-//! server-only `DeclRanges` and private non-meta `ExtraModUse`, exported `Section::Entries` and
-//! `Section::ColdEntries` parts (`[0]`), `Section::Ir`, exported `ModuleData` fields, and `public`
-//! or `meta` direct imports' effective hashes.
-//!
-//! Non-`module` files, stand-ins, and any artifact with unknown visibility fail closed to the full
-//! artifact hash.
+//! Transitive digests (`TransDigests`) and per-module `import_trace` follow `Lake/Build/Module.lean`'s
+//! `ModuleImportInfo.addImport` and `elab/src/modules.rs`'s `effective_imports`.
 #![forbid(unsafe_code)]
 
-use super::const_section::{ConstSection, DecodeMemo, MutStoreSink};
-use super::module_data::ModuleData;
-use crate::artifact::{Artifact, Hash, Header, ImportRef, Origin, Section};
-use crate::env::{Const, Env, Kind, Store};
-use crate::name::Names;
+use crate::artifact::{DirectImport, Hash, Header};
+use crate::env::{Const, Env, Store};
+use crate::modules::Exported;
+use crate::name::{Name, Names};
+use crate::parse::state::{Entry as ParseEntry, Module as ParseModule};
 use crate::record::Record;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::path::Path;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// Compute the public interface hash of `artifact`.
-///
-/// `import_hash(module, require_full)` returns the effective hash of direct import `module`
-/// (its full artifact hash when `require_full` is true, else its public interface hash).
-/// Fails closed to `artifact.hash` for non-`module` files, stand-ins, unknown visibility, or
-/// any section that cannot be decomposed cleanly.
-pub(crate) fn public_interface_hash(
-    artifact: &Artifact,
-    import_hash: impl Fn(&str, bool) -> Option<Hash>,
-) -> Hash {
-    compute_public_interface_hash(artifact, import_hash).unwrap_or(artifact.hash)
+/// A module's own interface digests at Lake's three visibility levels (independent of its import manifest hashes).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct SelfDigests {
+    pub(crate) pub_hash: Hash,
+    pub(crate) meta_hash: Hash,
+    pub(crate) all_hash: Hash,
 }
 
-fn compute_public_interface_hash(
-    artifact: &Artifact,
-    import_hash: impl Fn(&str, bool) -> Option<Hash>,
-) -> Option<Hash> {
-    if artifact.header.origin != Origin::Built {
-        return None;
+impl SelfDigests {
+    /// Fallback for legacy or prebuilt artifacts without recorded interface digests: treats all three levels as the
+    /// artifact's full hash so no false cache hit is possible.
+    pub(crate) fn opaque(hash: Hash) -> Self {
+        Self { pub_hash: hash, meta_hash: hash, all_hash: hash }
     }
-    let module_bytes = artifact.section(Section::Module).ok()?;
-    let output: ModuleData = crate::json::from_slice_deep(module_bytes).ok()?;
-    if output.visibility["module"].as_bool() != Some(true) {
-        return None;
-    }
-    if output.visibility["unknown"].as_array().is_some_and(|u| !u.is_empty()) {
-        return None;
-    }
+}
 
-    let mut absent_names: FxHashSet<String> = FxHashSet::default();
-    for n in output.visibility["absent"].as_array().into_iter().flatten() {
-        absent_names.insert(canonical_json(n));
+impl Serialize for SelfDigests {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let arr = [
+            crate::artifact::hex(&self.pub_hash),
+            crate::artifact::hex(&self.meta_hash),
+            crate::artifact::hex(&self.all_hash),
+        ];
+        arr.serialize(s)
     }
-    let mut axiom_names: FxHashSet<String> = FxHashSet::default();
-    for n in output.visibility["axioms"].as_array().into_iter().flatten() {
-        axiom_names.insert(canonical_json(n));
+}
+
+impl<'de> Deserialize<'de> for SelfDigests {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let [p, m, a]: [String; 3] = Deserialize::deserialize(d)?;
+        let parse = |s: &str| crate::artifact::of_hex(s).map_err(serde::de::Error::custom);
+        Ok(Self { pub_hash: parse(&p)?, meta_hash: parse(&m)?, all_hash: parse(&a)? })
     }
+}
 
-    let mut h = blake3::Hasher::new_derive_key("leap public interface v2");
-    hash_str(&mut h, &artifact.header.module);
-    h.update(&artifact.header.base);
-    h.update(&[artifact.header.origin as u8]);
+/// Transitive import-closure digests carried forward from a module to its importers, matching `Lake/Build/Module.lean`'s
+/// `transTrace`, `metaTransTrace`, `allTransTrace`, and `legacyTransTrace`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct TransDigests {
+    pub(crate) pub_hash: Hash,
+    pub(crate) meta_hash: Hash,
+    pub(crate) all_hash: Hash,
+    pub(crate) legacy_hash: Hash,
+}
 
-    // Public and meta direct imports affect what an importer transitively observes or executes.
-    // A `meta` import (including `public meta import`) brings transitive comptime IR through private
-    // edges, so it must commit to the imported module's full artifact hash.
-    let visible_imports: Vec<_> = artifact
-        .header
-        .direct
-        .iter()
-        .filter(|d| d.public || d.meta)
-        .collect();
-    h.update(&(visible_imports.len() as u64).to_le_bytes());
-    for d in visible_imports {
-        hash_str(&mut h, &d.module);
-        h.update(&[u8::from(d.public) | (u8::from(d.all) << 1) | (u8::from(d.meta) << 2)]);
-        let require_full = d.all || d.meta || !d.public;
-        let dep = import_hash(&d.module, require_full)?;
-        h.update(&dep);
-    }
+/// Combined self and transitive digests of a module in topological order.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct ModuleDigests {
+    pub(crate) self_d: SelfDigests,
+    pub(crate) trans_d: TransDigests,
+}
 
-    // Exported constants (Absent omitted, Axiom stripped of value/proof, AsIs full), plus wf/structural.
-    let const_bytes = artifact.section(Section::Constants).ok()?;
-    let sec = ConstSection::parse(const_bytes).ok()?;
-    let mut st = Store::empty();
-    let mut env = Env::new(Vec::new());
-    let mut memo = DecodeMemo::default();
-    let empty_renames = FxHashMap::default();
-    let mut exported_consts: Vec<Const> = Vec::new();
-    let mut exported_name_set: FxHashSet<crate::name::Name> = FxHashSet::default();
-    let mut kind_tags: Vec<(u8, bool)> = Vec::new();
-    {
-        let mut sink = MutStoreSink { st: &mut st, persist: false, renamed: &empty_renames };
-        for i in 0..sec.const_count() {
-            let (name_id, _) = sec.const_name_and_lparams(i);
-            let name = sec.decode_name(name_id, &mut sink, &mut memo);
-            let cname = canonical_json(&crate::name::name_json(&sink.st.names, name));
-            if absent_names.contains(&cname) {
-                continue;
-            }
-            exported_name_set.insert(name);
-            let kind_tag = sec.kind_tag(i);
-            if axiom_names.contains(&cname) {
-                let (shell, _) = sec.decode_const_shell(i, Some(0), true, &mut sink, &mut memo);
-                let is_partial = matches!(shell.kind, Kind::Def { partial: true, .. });
-                kind_tags.push((kind_tag, is_partial));
-                exported_consts.push(Const {
-                    name: shell.name,
-                    lparams: shell.lparams,
-                    ty: shell.ty,
-                    kind: Kind::Axiom,
-                    unsafe_: shell.unsafe_,
-                });
+/// Imported edge flags relevant to interface propagation.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ImportEdge<'a> {
+    pub(crate) module: &'a str,
+    pub(crate) public: bool,
+    pub(crate) all: bool,
+    pub(crate) meta: bool,
+}
+
+fn feed_edge(h: &mut blake3::Hasher, name: &str, trans: &Hash, own: &Hash) {
+    h.update(&(name.len() as u64).to_le_bytes());
+    h.update(name.as_bytes());
+    h.update(trans);
+    h.update(own);
+}
+
+/// Compute a module's `import_trace` (the interface-level cache key input for its direct imports) and its
+/// [`TransDigests`] for downstream importers, following `Lake/Build/Module.lean`'s `ModuleImportInfo.addImport`.
+pub(crate) fn compute_import_and_trans<'a>(
+    is_module: bool,
+    direct: impl IntoIterator<Item = (ImportEdge<'a>, ModuleDigests)>,
+) -> (Hash, TransDigests) {
+    let mut import_trace = blake3::Hasher::new_derive_key("leap interface import trace v1");
+    import_trace.update(&[u8::from(is_module)]);
+    let mut trans_pub = blake3::Hasher::new_derive_key("leap interface trans pub v1");
+    let mut trans_meta = blake3::Hasher::new_derive_key("leap interface trans meta v1");
+    let mut trans_all = blake3::Hasher::new_derive_key("leap interface trans all v1");
+    let mut trans_legacy = blake3::Hasher::new_derive_key("leap interface trans legacy v1");
+
+    for (imp, d) in direct {
+        if !is_module {
+            feed_edge(&mut import_trace, imp.module, &d.trans_d.legacy_hash, &d.self_d.all_hash);
+        } else if imp.all {
+            feed_edge(&mut import_trace, imp.module, &d.trans_d.all_hash, &d.self_d.all_hash);
+        } else if imp.meta {
+            feed_edge(&mut import_trace, imp.module, &d.trans_d.meta_hash, &d.self_d.meta_hash);
+        } else {
+            feed_edge(&mut import_trace, imp.module, &d.trans_d.pub_hash, &d.self_d.pub_hash);
+        }
+
+        feed_edge(&mut trans_legacy, imp.module, &d.trans_d.legacy_hash, &d.self_d.all_hash);
+
+        if imp.all {
+            feed_edge(&mut trans_all, imp.module, &d.trans_d.all_hash, &d.self_d.all_hash);
+        } else if imp.meta {
+            feed_edge(&mut trans_all, imp.module, &d.trans_d.meta_hash, &d.self_d.meta_hash);
+        } else {
+            feed_edge(&mut trans_all, imp.module, &d.trans_d.pub_hash, &d.self_d.pub_hash);
+        }
+
+        feed_edge(&mut trans_meta, imp.module, &d.trans_d.meta_hash, &d.self_d.meta_hash);
+
+        if imp.public {
+            if imp.meta {
+                feed_edge(&mut trans_pub, imp.module, &d.trans_d.meta_hash, &d.self_d.meta_hash);
             } else {
-                let c = sec.decode_const(i, None, &mut sink, &mut memo);
-                let is_partial = matches!(c.kind, Kind::Def { partial: true, .. });
-                kind_tags.push((kind_tag, is_partial));
-                exported_consts.push(c);
-            }
-        }
-        for i in 0..sec.wf_count() {
-            let name = sec.decode_name(sec.wf_name_id(i), &mut sink, &mut memo);
-            if exported_name_set.contains(&name) {
-                let (n, info) = sec.decode_wf(i, 0, &mut sink, &mut memo);
-                env.wf.insert(n, info);
-            }
-        }
-        for i in 0..sec.structural_count() {
-            let name = sec.decode_name(sec.structural_name_id(i), &mut sink, &mut memo);
-            if exported_name_set.contains(&name) {
-                let (n, info) = sec.decode_structural(i, 0, &mut sink, &mut memo);
-                env.structural.insert(n, info);
+                feed_edge(&mut trans_pub, imp.module, &d.trans_d.pub_hash, &d.self_d.pub_hash);
             }
         }
     }
-    let refs: Vec<&Const> = exported_consts.iter().collect();
-    let exported_const_bytes = super::const_section::write(&st, &refs, &env);
-    h.update(&(exported_const_bytes.len() as u64).to_le_bytes());
-    h.update(&exported_const_bytes);
-    h.update(&(kind_tags.len() as u64).to_le_bytes());
-    for (tag, partial) in kind_tags {
-        h.update(&[tag, u8::from(partial)]);
-    }
 
-    // Exported records: skip server-only DeclRanges, private non-meta ExtraModUse, and tags on absent declarations.
-    let rec_bytes = artifact.section(Section::Records).ok()?;
-    let mut rec_names = Names::new();
-    let mut rec_count = 0u64;
-    let mut rec_hasher = blake3::Hasher::new();
-    crate::record_bin::decode_each(&mut rec_names, |n| n, rec_bytes, |names, rec| {
-        match &rec {
-            Record::DeclRanges { .. } => return,
-            Record::ExtraModUse { exported: false, meta: false, .. } => return,
-            Record::Tag(_, name) if absent_names.contains(&canonical_json(&crate::name::name_json(names, *name))) => return,
-            _ => {}
+    (
+        *import_trace.finalize().as_bytes(),
+        TransDigests {
+            pub_hash: *trans_pub.finalize().as_bytes(),
+            meta_hash: *trans_meta.finalize().as_bytes(),
+            all_hash: *trans_all.finalize().as_bytes(),
+            legacy_hash: *trans_legacy.finalize().as_bytes(),
+        },
+    )
+}
+
+/// Compute [`ModuleDigests`] for every module of a [`crate::build::deps::DependencySet`] in topological order.
+/// Dependency-set modules without stored `self_digests` safely fall back to their full artifact hashes.
+pub(crate) fn dep_set_digests(set: &crate::build::deps::DependencySet) -> Vec<ModuleDigests> {
+    let mut by_name: FxHashMap<&str, ModuleDigests> = FxHashMap::with_capacity_and_hasher(set.modules.len(), Default::default());
+    let mut out = Vec::with_capacity(set.modules.len());
+    for m in &set.modules {
+        let self_d = SelfDigests::opaque(m.hash);
+        // Dependency sets are immutable during a workspace build; whether a set module is `module` or legacy does not
+        // matter when `self_d` is opaque, and its direct imports' `public`/`all`/`meta` flags are in `m.header.direct`.
+        let (_, trans_d) = compute_import_and_trans(
+            true,
+            m.header.direct.iter().map(|d| {
+                let dep = by_name.get(d.module.as_str()).copied().unwrap_or(ModuleDigests {
+                    self_d: SelfDigests::opaque([0; 32]),
+                    trans_d: TransDigests { pub_hash: [0; 32], meta_hash: [0; 32], all_hash: [0; 32], legacy_hash: [0; 32] },
+                });
+                (ImportEdge { module: &d.module, public: d.public, all: d.all, meta: d.meta }, dep)
+            }),
+        );
+        let md = ModuleDigests { self_d, trans_d };
+        by_name.insert(&m.header.module, md);
+        out.push(md);
+    }
+    out
+}
+
+/// Canonical hash of an empty exported-entries array (shared by `None` and `Some([])` cold entries so adding
+/// private-only cold entries like `declarationRangesExt` leaves `pub_hash` unchanged).
+pub(crate) fn empty_exported_entries_hash() -> Hash {
+    *blake3::hash(b"leap interface exported entries empty v1").as_bytes()
+}
+
+fn hash_header(h: &mut blake3::Hasher, header: &Header, include_origin: bool) {
+    h.update(&(header.module.len() as u64).to_le_bytes());
+    h.update(header.module.as_bytes());
+    if include_origin {
+        h.update(&[header.origin as u8]);
+    }
+    h.update(&header.base);
+    h.update(&(header.direct.len() as u64).to_le_bytes());
+    for d in &header.direct {
+        h.update(&[u8::from(d.public) | (u8::from(d.all) << 1) | (u8::from(d.meta) << 2)]);
+        h.update(&(d.module.len() as u64).to_le_bytes());
+        h.update(d.module.as_bytes());
+    }
+}
+
+fn hash_str_slice(h: &mut blake3::Hasher, items: &[String]) {
+    h.update(&(items.len() as u64).to_le_bytes());
+    for s in items {
+        h.update(&(s.len() as u64).to_le_bytes());
+        h.update(s.as_bytes());
+    }
+}
+
+/// Whether `rec` is invisible to a `module` importer without `import all`.
+/// `DeclRanges` lives in `.olean.server` only; `ExtraModUse { exported: false, .. }` is private; records keyed by a
+/// private name that is NOT exported (`private_in_public`) are hidden by `Modules::sees_entry`.
+fn record_is_private_only(names: &Names, rec: &Record, exported_names: &FxHashSet<Name>) -> bool {
+    let priv_unexported = |n: Name| names.is_private(n) && !exported_names.contains(&n);
+    match rec {
+        Record::DeclRanges { .. } => true,
+        Record::ExtraModUse { exported: false, .. } => true,
+        Record::ExtraModUse { exported: true, .. } => false,
+        Record::Tag(_, n)
+        | Record::Reducibility { name: n, .. }
+        | Record::SimpUnfold { unfold: n, .. }
+        | Record::SimpUnfoldThms { unfold: n, .. }
+        | Record::Simproc { name: n, .. }
+        | Record::Instance { name: n, .. }
+        | Record::DefaultInstance { name: n, .. }
+        | Record::Class { name: n, .. }
+        | Record::Structure { name: n, .. }
+        | Record::AuxParentProjection { name: n, .. }
+        | Record::Projection { name: n, .. }
+        | Record::NoConfusion { name: n, .. }
+        | Record::SparseCasesOn { name: n, .. }
+        | Record::Matcher { name: n, .. }
+        | Record::CongrKinds { name: n, .. }
+        | Record::Congr { name: n, .. }
+        | Record::FunIndInfo { name: n, .. }
+        | Record::StructuralRec { name: n, .. }
+        | Record::Ext { name: n, .. }
+        | Record::Refl { name: n, .. }
+        | Record::PartialFixpointMonotone { name: n, .. }
+        | Record::NoIndex { name: n, .. }
+        | Record::Coe { name: n, .. }
+        | Record::CustomEliminator { name: n, .. }
+        | Record::UnificationHint { name: n, .. }
+        | Record::Macro { decl: n, .. }
+        | Record::TermElab { decl: n, .. }
+        | Record::Alias { target: n, .. }
+        | Record::IndirectModUse { name: n, .. }
+        | Record::Eqns { name: n, .. }
+        | Record::DeprecatedArg { name: n, .. }
+        | Record::GrindSymbolPrio { name: n, .. }
+        | Record::GrindEmatch { thm: n, .. }
+        | Record::GrindExt { ext: n, .. }
+        | Record::GrindCases { cases: n, .. }
+        | Record::GrindInj { inj: n, .. }
+        | Record::GrindFunCC { fun_cc: n, .. } => priv_unexported(*n),
+        Record::SimpThm { thm, .. } => thm.is_some_and(priv_unexported),
+    }
+}
+
+fn parse_entry_is_private_only(names: &Names, entry: &ParseEntry, exported_names: &FxHashSet<Name>) -> bool {
+    let priv_unexported = |n: Name| names.is_private(n) && !exported_names.contains(&n);
+    match entry {
+        ParseEntry::Token(_) => false,
+        ParseEntry::Kind(n) => priv_unexported(*n),
+        ParseEntry::Category { decl, .. } | ParseEntry::Parser { decl, .. } => priv_unexported(*decl),
+    }
+}
+
+/// Inputs from a freshly elaborated or stood-in module needed to compute [`SelfDigests`].
+pub(crate) struct DigestInputs<'a> {
+    pub(crate) header: &'a Header,
+    pub(crate) st: &'a Store,
+    pub(crate) env: &'a Env,
+    pub(crate) consts: &'a [&'a Const],
+    pub(crate) records: &'a [Record],
+    pub(crate) parser: &'a ParseModule,
+    pub(crate) visibility: &'a serde_json::Value,
+    pub(crate) recursion: &'a serde_json::Value,
+    pub(crate) partial_axioms: &'a [serde_json::Value],
+    pub(crate) constants_bytes: &'a [u8],
+    pub(crate) records_bytes: &'a [u8],
+    pub(crate) module_data_bytes: &'a [u8],
+    pub(crate) regions: Option<&'a crate::elab::lean_meta::ExportedRegions>,
+}
+
+/// Compute `(pub_hash, meta_hash, all_hash)` for a module.
+pub(crate) fn compute_self_digests(input: &DigestInputs<'_>) -> SelfDigests {
+    let mut all = blake3::Hasher::new_derive_key("leap interface self all v1");
+    hash_header(&mut all, input.header, true);
+    all.update(blake3::hash(input.constants_bytes).as_bytes());
+    all.update(blake3::hash(input.records_bytes).as_bytes());
+    all.update(blake3::hash(input.module_data_bytes).as_bytes());
+    if let Some(r) = input.regions {
+        all.update(&[1]);
+        all.update(blake3::hash(&r.entries.bytes).as_bytes());
+        match &r.cold_entries {
+            Some(c) => {
+                all.update(&[1]);
+                all.update(blake3::hash(&c.bytes).as_bytes());
+            }
+            None => {
+                all.update(&[0]);
+            }
         }
-        let encoded = canonical_json(&rec.to_json(names));
-        hash_str(&mut rec_hasher, &encoded);
-        rec_count += 1;
-    }).ok()?;
-    h.update(&rec_count.to_le_bytes());
-    h.update(rec_hasher.finalize().as_bytes());
-
-    // Exported Lean extension entries: part [0] only (ignoring [1] server and [2] private).
-    if let Ok(entries_bytes) = artifact.section(Section::Entries) {
-        let part0 = lean_rt::region::hash_compacted_field(entries_bytes, 0).ok()?;
-        h.update(&[1]);
-        h.update(&part0);
+        all.update(blake3::hash(&r.ir.bytes).as_bytes());
     } else {
-        h.update(&[0]);
+        all.update(&[0]);
     }
-    if let Ok(cold_bytes) = artifact.section(Section::ColdEntries) {
-        let part0 = lean_rt::region::hash_compacted_field(cold_bytes, 0).ok()?;
-        h.update(&[1]);
-        h.update(&part0);
-    } else {
-        h.update(&[0]);
+    let all_hash = *all.finalize().as_bytes();
+
+    let is_module = input.visibility.get("module").and_then(|v| v.as_bool()).unwrap_or(false);
+    let has_unknown = input.visibility.get("unknown").and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty());
+    if !is_module || has_unknown {
+        return SelfDigests { pub_hash: all_hash, meta_hash: all_hash, all_hash };
     }
 
-    // Compiled IR: unchanged on proof edits; must be hashed so runtime/meta execution stays sound.
-    if let Ok((_, _, ir_hash)) = artifact.place(Section::Ir) {
-        h.update(&[1]);
-        h.update(&ir_hash);
-    } else {
-        h.update(&[0]);
+    // Classify every constant's export form from `visibility`.
+    let mut forms: FxHashMap<String, Exported> = FxHashMap::default();
+    for (key, form) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
+        for n in input.visibility[key].as_array().into_iter().flatten() {
+            forms.insert(n.to_string(), form);
+        }
     }
 
-    // Exported ModuleData fields: parser, partial_axioms, non-absent renames and recursion cliques.
-    hash_str(&mut h, &canonical_json(&output.parser));
-    let pa = serde_json::Value::Array(output.partial_axioms.clone());
-    hash_str(&mut h, &canonical_json(&pa));
+    let mut public_consts: Vec<Const> = Vec::with_capacity(input.consts.len());
+    let mut exported_names: FxHashSet<Name> = FxHashSet::default();
+    let mut as_is_names: FxHashSet<Name> = FxHashSet::default();
+    let mut public_axioms: Vec<String> = Vec::new();
+    for &c in input.consts {
+        let key = crate::record::name_json(&input.st.names, c.name).to_string();
+        let form = forms.get(&key).copied().unwrap_or(Exported::AsIs);
+        match form {
+            Exported::Absent => {}
+            Exported::Axiom => {
+                exported_names.insert(c.name);
+                public_axioms.push(key);
+                public_consts.push(c.exported_axiom());
+            }
+            Exported::AsIs => {
+                exported_names.insert(c.name);
+                as_is_names.insert(c.name);
+                public_consts.push(c.clone());
+            }
+        }
+    }
 
-    let visible_renames: Vec<_> = output
-        .renames
+    let public_const_refs: Vec<&Const> = public_consts.iter().collect();
+    let public_const_bytes = super::const_section::write_with_eqns(
+        input.st,
+        &public_const_refs,
+        input.env,
+        |n| as_is_names.contains(&n),
+    );
+
+    let public_records: Vec<Record> = input
+        .records
         .iter()
-        .filter(|(stock, ours)| !absent_names.contains(&canonical_json(stock)) && !absent_names.contains(&canonical_json(ours)))
+        .filter(|r| !record_is_private_only(&input.st.names, r, &exported_names))
+        .cloned()
         .collect();
-    h.update(&(visible_renames.len() as u64).to_le_bytes());
-    for (stock, ours) in visible_renames {
-        hash_str(&mut h, &canonical_json(stock));
-        hash_str(&mut h, &canonical_json(ours));
-    }
+    let public_records_bytes = crate::record_bin::encode(&input.st.names, &public_records);
 
-    let visible_recursion: Vec<_> = output
+    let public_parser = ParseModule {
+        imports: input.parser.imports.clone(),
+        entries: input
+            .parser
+            .entries
+            .iter()
+            .filter(|(_, e)| !parse_entry_is_private_only(&input.st.names, e, &exported_names))
+            .cloned()
+            .collect(),
+    };
+    let public_parser_json = super::equiv::parser_entries(&input.st.names, &public_parser);
+    let public_parser_bytes = serde_json::to_vec(&public_parser_json).expect("public parser json");
+
+    let as_is_json: FxHashSet<String> = as_is_names
+        .iter()
+        .map(|&n| crate::record::name_json(&input.st.names, n).to_string())
+        .collect();
+    let public_recursion: Vec<&serde_json::Value> = input
         .recursion
         .as_array()
         .into_iter()
         .flatten()
         .filter(|clique| {
-            let decls = clique.get("structural").or_else(|| clique.get("wf")).and_then(|v| v.as_array());
-            decls.is_none_or(|ds| ds.iter().any(|d| !absent_names.contains(&canonical_json(d))))
+            clique
+                .get("structural")
+                .or_else(|| clique.get("wf"))
+                .and_then(|v| v.as_array())
+                .is_some_and(|names| names.iter().any(|n| as_is_json.contains(&n.to_string())))
         })
         .collect();
-    h.update(&(visible_recursion.len() as u64).to_le_bytes());
-    for clique in visible_recursion {
-        hash_str(&mut h, &canonical_json(clique));
-    }
+    let public_recursion_bytes = serde_json::to_vec(&public_recursion).expect("public recursion json");
+    let partial_axioms_bytes = serde_json::to_vec(input.partial_axioms).expect("partial axioms json");
 
-    Some(*h.finalize().as_bytes())
-}
+    let mut pub_h = blake3::Hasher::new_derive_key("leap interface self pub v1");
+    hash_header(&mut pub_h, input.header, false);
+    pub_h.update(blake3::hash(&public_const_bytes).as_bytes());
+    pub_h.update(blake3::hash(&public_records_bytes).as_bytes());
+    pub_h.update(blake3::hash(&public_parser_bytes).as_bytes());
+    pub_h.update(blake3::hash(&public_recursion_bytes).as_bytes());
+    pub_h.update(blake3::hash(&partial_axioms_bytes).as_bytes());
+    hash_str_slice(&mut pub_h, &public_axioms);
+    if let Some(r) = input.regions {
+        pub_h.update(&[1]);
+        pub_h.update(&r.exported_entries_hash);
+        pub_h.update(&r.exported_cold_entries_hash);
+    } else {
+        pub_h.update(&[0]);
+    }
+    let pub_hash = *pub_h.finalize().as_bytes();
 
-/// Fingerprint of a module's transitive import closure's kernel sections (in canonical closure order).
-/// When identical to a cached artifact's recorded `kernel_deps_hash`, the cached `Section::Kernel`
-/// can be replayed unchanged without re-checking the module's declarations in the kernel.
-pub(crate) fn kernel_deps_hash<'a>(closure_kernels: impl IntoIterator<Item = (&'a str, Hash)>) -> Hash {
-    let mut h = blake3::Hasher::new_derive_key("leap kernel deps v1");
-    for (name, khash) in closure_kernels {
-        hash_str(&mut h, name);
-        h.update(&khash);
+    let mut meta_h = blake3::Hasher::new_derive_key("leap interface self meta v1");
+    meta_h.update(&pub_hash);
+    if let Some(r) = input.regions {
+        meta_h.update(&[1]);
+        meta_h.update(blake3::hash(&r.ir.bytes).as_bytes());
+        hash_str_slice(&mut meta_h, &r.ir_exts);
+        hash_str_slice(&mut meta_h, &r.ir_decls);
+    } else {
+        meta_h.update(&[0]);
     }
-    *h.finalize().as_bytes()
-}
+    let meta_hash = *meta_h.finalize().as_bytes();
 
-/// Repack an existing cached artifact `src` with an updated `header` / `manifest` and optionally a
-/// freshly-checked `new_kernel` section, copying all other sections (`Constants`, `Records`,
-/// `Module`, `Entries`, `ColdEntries`, `Ir`) verbatim.
-pub(crate) fn repack_artifact(
-    src: &Artifact,
-    header: &Header,
-    manifest: &[ImportRef<'_>],
-    new_kernel: Option<&[u8]>,
-    out_dir: &Path,
-) -> Result<Hash, String> {
-    let constants = src.section(Section::Constants)?;
-    let records = src.section(Section::Records)?;
-    let module = src.section(Section::Module)?;
-    let kernel = match new_kernel {
-        Some(bytes) => bytes,
-        None => src.section(Section::Kernel)?,
-    };
-    let mut sections: Vec<(Section, &[u8])> = vec![
-        (Section::Constants, constants),
-        (Section::Records, records),
-        (Section::Module, module),
-        (Section::Kernel, kernel),
-    ];
-    if let Ok(entries) = src.section(Section::Entries) {
-        sections.push((Section::Entries, entries));
-    }
-    if let Ok(cold) = src.section(Section::ColdEntries) {
-        sections.push((Section::ColdEntries, cold));
-    }
-    if let Ok(ir) = src.section(Section::Ir) {
-        sections.push((Section::Ir, ir));
-    }
-    crate::artifact::store_refs(out_dir, header, manifest, &sections)
-        .map_err(|e| format!("repacking artifact: {e}"))
-}
-
-fn hash_str(h: &mut blake3::Hasher, s: &str) {
-    h.update(&(s.len() as u64).to_le_bytes());
-    h.update(s.as_bytes());
-}
-
-fn canonical_json(v: &serde_json::Value) -> String {
-    match v {
-        serde_json::Value::Object(map) => {
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
-            let mut out = String::from("{");
-            for (i, k) in keys.into_iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                out.push_str(&serde_json::to_string(k).unwrap());
-                out.push(':');
-                out.push_str(&canonical_json(&map[k]));
-            }
-            out.push('}');
-            out
-        }
-        serde_json::Value::Array(arr) => {
-            let mut out = String::from("[");
-            for (i, item) in arr.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                out.push_str(&canonical_json(item));
-            }
-            out.push(']');
-            out
-        }
-        _ => v.to_string(),
-    }
+    SelfDigests { pub_hash, meta_hash, all_hash }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::artifact::{DirectImport, Header, Import, Origin, Section};
-    use crate::env::{Block, Const, Env, Hints, Kind, LazyExpr, Store};
-    use crate::record::Record;
-    use lean_rt::obj::Obj;
+    use crate::artifact::Origin;
+    use crate::env::{Block, Hints, Kind, LazyExpr};
 
-    fn make_module_artifact(
-        dir: &Path,
-        module: &str,
-        is_module: bool,
-        proof_val: u64,
-        def_val: u64,
-        add_private_thm: bool,
-        line_offset: u32,
-        entries_private: &str,
-        entries_exported: &str,
-    ) -> Artifact {
+    fn dummy_header(module: &str) -> Header {
+        Header { module: module.into(), origin: Origin::Built, base: [1; 32], direct: Vec::new() }
+    }
+
+    #[test]
+    fn private_theorem_and_proof_edits_preserve_pub_and_meta_digests() {
         let mut st = Store::empty();
-        let env = Env::new(Vec::new());
         let prop = st.prop();
         let nat = st.names.of("Nat");
-        let nat_e = st.cnst(nat, &[]);
-
-        let thm_name = st.names.of(&format!("{module}.t"));
-        let thm_proof = st.nat_lit(proof_val);
-        let c_thm = Const {
-            name: thm_name,
+        let nat_ty = st.cnst(nat, &[]);
+        let pub_def = Const {
+            name: st.names.of("M.f"),
+            lparams: vec![],
+            ty: nat_ty,
+            kind: Kind::Def { value: st.nat_lit(1), hints: Hints::Regular(1), all: Block::Alone, partial: false },
+            unsafe_: false,
+        };
+        let pub_thm_v1 = Const {
+            name: st.names.of("M.t"),
             lparams: vec![],
             ty: prop,
-            kind: Kind::Thm { value: LazyExpr::ready(thm_proof), all: Block::Alone },
+            kind: Kind::Thm { value: LazyExpr::ready(st.nat_lit(1)), all: Block::Alone },
             unsafe_: false,
         };
-
-        let def_name = st.names.of(&format!("{module}.d"));
-        let def_body = st.nat_lit(def_val);
-        let c_def = Const {
-            name: def_name,
+        let pub_thm_v2 = Const {
+            name: st.names.of("M.t"),
             lparams: vec![],
-            ty: nat_e,
-            kind: Kind::Def { value: def_body, hints: Hints::Regular(1), all: Block::Alone, partial: false },
+            ty: prop,
+            kind: Kind::Thm { value: LazyExpr::ready(st.nat_lit(2)), all: Block::Alone },
             unsafe_: false,
         };
-
-        let priv_name = st.names.of(&format!("_private.{module}.0.{module}.helper"));
-        let priv_proof = st.nat_lit(proof_val + 1);
-        let c_priv = Const {
+        let p0 = st.names.of("_private");
+        let p1 = st.names.str(p0, "M");
+        let p2 = st.names.num(p1, 0);
+        let p3 = st.names.str(p2, "M");
+        let priv_name = st.names.str(p3, "helper");
+        let priv_thm = Const {
             name: priv_name,
             lparams: vec![],
             ty: prop,
-            kind: Kind::Thm { value: LazyExpr::ready(priv_proof), all: Block::Alone },
+            kind: Kind::Thm { value: LazyExpr::ready(prop), all: Block::Alone },
             unsafe_: false,
         };
 
-        let mut consts: Vec<&Const> = vec![&c_thm, &c_def];
-        if add_private_thm {
-            consts.push(&c_priv);
-        }
-        let const_bytes = super::super::const_section::write(&st, &consts, &env);
-
-        let mut records = vec![
-            Record::DeclRanges { name: thm_name, range: [1 + line_offset, 0, 0, 2 + line_offset, 0, 0], selection: [1 + line_offset, 0, 0, 1 + line_offset, 1, 1] },
-            Record::DeclRanges { name: def_name, range: [3 + line_offset, 0, 0, 4 + line_offset, 0, 0], selection: [3 + line_offset, 0, 0, 3 + line_offset, 1, 1] },
+        let env = Env::new(vec![]);
+        let header = dummy_header("M");
+        let parser = ParseModule::default();
+        let rec_v1 = vec![Record::DeclRanges { name: pub_def.name, range: [1, 0, 0, 1, 10, 10], selection: [1, 0, 0, 1, 1, 1] }];
+        let rec_v2 = vec![
+            Record::DeclRanges { name: pub_def.name, range: [5, 0, 0, 5, 10, 10], selection: [5, 0, 0, 5, 1, 1] },
+            Record::DeclRanges { name: priv_thm.name, range: [1, 0, 0, 1, 10, 10], selection: [1, 0, 0, 1, 1, 1] },
+            Record::SimpThm {
+                set: st.names.of("simp"),
+                thm: Some(priv_thm.name),
+                proof: Some(priv_thm.name),
+                level_params: vec![],
+                inv: false,
+                keys: vec![],
+                priority: 1000,
+                post: true,
+                perm: false,
+                rfl: false,
+                scope: None,
+            },
         ];
-        if add_private_thm {
-            records.push(Record::DeclRanges { name: priv_name, range: [5 + line_offset, 0, 0, 6 + line_offset, 0, 0], selection: [5 + line_offset, 0, 0, 5 + line_offset, 1, 1] });
-        }
-        let rec_bytes = crate::record_bin::encode(&st.names, &records);
 
-        let absent = if is_module && add_private_thm {
-            vec![crate::name::name_json(&st.names, priv_name)]
-        } else {
-            vec![]
-        };
-        let axioms = if is_module {
-            vec![crate::name::name_json(&st.names, thm_name), crate::name::name_json(&st.names, def_name)]
-        } else {
-            vec![]
-        };
-        let visibility = if is_module {
-            serde_json::json!({"module": true, "absent": absent, "axioms": axioms, "unknown": []})
-        } else {
-            serde_json::json!({"module": false})
-        };
-        let data = ModuleData {
-            imports: vec![],
-            parser: serde_json::json!([]),
-            visibility,
-            renames: vec![],
-            recursion: serde_json::json!([]),
-            partial_axioms: vec![],
-            entries_immutable: Some(true),
-            ir_immutable: Some(true),
-            ir_exts: Some(vec![]),
-            ir_decls: Some(vec![]),
-            cold_entries_immutable: None,
-            cold_entries_exts: None,
-            kernel_limits: None,
-        };
-        let mod_bytes = serde_json::to_vec(&data).unwrap();
-
-        let entries_obj = Obj::ctor(0, [Obj::string(entries_exported), Obj::string("srv"), Obj::string(entries_private)], 0);
-        let entries_comp = lean_rt::region::compact(entries_obj.borrow(), 0x5b00_0000_0000, &mut |_| unreachable!()).unwrap();
-
-        let header = Header {
-            module: module.into(),
-            origin: Origin::Built,
-            base: [7; 32],
-            direct: vec![],
-        };
-        let manifest: Vec<Import> = vec![];
-        let hash = crate::artifact::store(
-            dir,
-            &header,
-            &manifest,
-            &[
-                (Section::Constants, &const_bytes),
-                (Section::Records, &rec_bytes),
-                (Section::Module, &mod_bytes),
-                (Section::Kernel, b"kernel-stub"),
-                (Section::Entries, &entries_comp.bytes),
-                (Section::Ir, b"ir-stub"),
-            ],
-        )
-        .unwrap();
-        Artifact::open(dir, &hash).unwrap()
-    }
-
-    #[test]
-    fn public_interface_hash_cuts_off_private_proof_and_decl_range_edits() {
-        let dir = std::env::temp_dir().join(format!("leap-interface-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let base = make_module_artifact(&dir, "M", true, 1, 10, false, 0, "priv1", "exp1");
-        // Changing theorem proof, unexposed def body, adding a private theorem, shifting lines, and changing private entries
-        // all produce a different full artifact hash but the EXACT SAME public interface hash!
-        let private_edit = make_module_artifact(&dir, "M", true, 999, 20, true, 15, "priv2", "exp1");
-        assert_ne!(base.hash, private_edit.hash);
-        assert_eq!(
-            public_interface_hash(&base, |_, _| None),
-            public_interface_hash(&private_edit, |_, _| None),
-        );
-
-        // Changing exported entries invalidates public interface hash.
-        let exported_edit = make_module_artifact(&dir, "M", true, 1, 10, false, 0, "priv1", "exp2");
-        assert_ne!(
-            public_interface_hash(&base, |_, _| None),
-            public_interface_hash(&exported_edit, |_, _| None),
-        );
-
-        // Non-module files fail closed to full artifact hash.
-        let legacy1 = make_module_artifact(&dir, "Legacy", false, 1, 10, false, 0, "p1", "e1");
-        let legacy2 = make_module_artifact(&dir, "Legacy", false, 2, 10, false, 0, "p1", "e1");
-        assert_eq!(public_interface_hash(&legacy1, |_, _| None), legacy1.hash);
-        assert_ne!(public_interface_hash(&legacy1, |_, _| None), public_interface_hash(&legacy2, |_, _| None));
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn repack_artifact_updates_manifest_and_preserves_sections() {
-        let dir = std::env::temp_dir().join(format!("leap-repack-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let src = make_module_artifact(&dir, "A", true, 1, 10, false, 0, "p", "e");
-        let new_header = Header {
-            module: "A".into(),
-            origin: Origin::Built,
-            base: [7; 32],
-            direct: vec![DirectImport { module: "B".into(), public: true, all: false, meta: false }],
-        };
-        let imp = crate::artifact::ImportRef { module: "B", hash: [42; 32], stand_in: false };
-        let repacked_hash = repack_artifact(&src, &new_header, &[imp], None, &dir).unwrap();
-        assert_ne!(repacked_hash, src.hash);
-        let repacked = Artifact::open(&dir, &repacked_hash).unwrap();
-        repacked.verify().unwrap();
-        assert_eq!(repacked.header, new_header);
-        assert_eq!(repacked.manifest().unwrap().len(), 1);
-        assert_eq!(repacked.manifest().unwrap()[0].hash, [42; 32]);
-        assert_eq!(repacked.section(Section::Kernel).unwrap(), b"kernel-stub");
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn public_interface_hash_requires_full_hash_for_meta_and_all_imports() {
-        let dir = std::env::temp_dir().join(format!("leap-interface-meta-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let base = make_module_artifact(&dir, "R", true, 1, 10, false, 0, "p", "e");
-        let new_header = Header {
-            module: "R".into(),
-            origin: Origin::Built,
-            base: [7; 32],
-            direct: vec![
-                DirectImport { module: "PubOnly".into(), public: true, all: false, meta: false },
-                DirectImport { module: "PubMeta".into(), public: true, all: false, meta: true },
-                DirectImport { module: "PubAll".into(), public: true, all: true, meta: false },
-                DirectImport { module: "PrivMeta".into(), public: false, all: false, meta: true },
-                DirectImport { module: "PrivOnly".into(), public: false, all: false, meta: false },
-            ],
-        };
-        let repacked_hash = repack_artifact(&base, &new_header, &[], None, &dir).unwrap();
-        let art = Artifact::open(&dir, &repacked_hash).unwrap();
-        let seen = std::cell::RefCell::new(Vec::<(String, bool)>::new());
-        let h1 = public_interface_hash(&art, |m, require_full| {
-            seen.borrow_mut().push((m.to_owned(), require_full));
-            Some(if require_full { [1; 32] } else { [2; 32] })
+        let vis_v1 = serde_json::json!({"module": true, "absent": [], "axioms": [["M", "t"]], "unknown": []});
+        let vis_v2 = serde_json::json!({
+            "module": true,
+            "absent": [["_private", "M", 0, "M", "helper"]],
+            "axioms": [["M", "t"]],
+            "unknown": []
         });
-        assert_eq!(
-            *seen.borrow(),
-            vec![
-                ("PubOnly".to_owned(), false),
-                ("PubMeta".to_owned(), true),
-                ("PubAll".to_owned(), true),
-                ("PrivMeta".to_owned(), true),
-            ],
-            "public meta, public all, and private meta edges must require full artifact hashes; plain public uses public hash; private non-meta is omitted",
-        );
-        // Changing PubMeta's full artifact hash while keeping its public hash fixed must change R's public interface hash.
-        let h2 = public_interface_hash(&art, |m, require_full| {
-            if m == "PubMeta" && require_full { Some([9; 32]) } else if require_full { Some([1; 32]) } else { Some([2; 32]) }
-        });
-        assert_ne!(h1, h2);
 
-        let _ = std::fs::remove_dir_all(&dir);
+        let c1 = [&pub_def, &pub_thm_v1];
+        let c2 = [&pub_def, &pub_thm_v2, &priv_thm];
+        let d1 = compute_self_digests(&DigestInputs {
+            header: &header, st: &st, env: &env, consts: &c1, records: &rec_v1, parser: &parser,
+            visibility: &vis_v1, recursion: &serde_json::json!([]), partial_axioms: &[],
+            constants_bytes: b"c1", records_bytes: b"r1", module_data_bytes: b"m1", regions: None,
+        });
+        let d2 = compute_self_digests(&DigestInputs {
+            header: &header, st: &st, env: &env, consts: &c2, records: &rec_v2, parser: &parser,
+            visibility: &vis_v2, recursion: &serde_json::json!([]), partial_axioms: &[],
+            constants_bytes: b"c2", records_bytes: b"r2", module_data_bytes: b"m2", regions: None,
+        });
+
+        assert_eq!(d1.pub_hash, d2.pub_hash, "private decl, theorem proof, and DeclRanges must not change pub_hash");
+        assert_eq!(d1.meta_hash, d2.meta_hash, "private decl and theorem proof without IR change must not change meta_hash");
+        assert_ne!(d1.all_hash, d2.all_hash, "all_hash must change so import all / non-module rebuilds");
+
+        // Changing a public def body MUST change pub_hash.
+        let pub_def_v2 = Const {
+            kind: Kind::Def { value: st.nat_lit(99), hints: Hints::Regular(1), all: Block::Alone, partial: false },
+            ..pub_def.clone()
+        };
+        let c3 = [&pub_def_v2, &pub_thm_v1];
+        let d3 = compute_self_digests(&DigestInputs {
+            header: &header, st: &st, env: &env, consts: &c3, records: &rec_v1, parser: &parser,
+            visibility: &vis_v1, recursion: &serde_json::json!([]), partial_axioms: &[],
+            constants_bytes: b"c3", records_bytes: b"r1", module_data_bytes: b"m1", regions: None,
+        });
+        assert_ne!(d1.pub_hash, d3.pub_hash, "public def body edit must invalidate pub_hash");
+    }
+
+    #[test]
+    fn non_module_private_edit_invalidates_pub_hash() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let priv_thm = Const {
+            name: st.names.of("_private.Legacy.0.Legacy.h"),
+            lparams: vec![],
+            ty: prop,
+            kind: Kind::Thm { value: LazyExpr::ready(prop), all: Block::Alone },
+            unsafe_: false,
+        };
+        let env = Env::new(vec![]);
+        let header = dummy_header("Legacy");
+        let parser = ParseModule::default();
+        let vis = serde_json::json!({"module": false});
+        let d1 = compute_self_digests(&DigestInputs {
+            header: &header, st: &st, env: &env, consts: &[], records: &[], parser: &parser,
+            visibility: &vis, recursion: &serde_json::json!([]), partial_axioms: &[],
+            constants_bytes: b"c1", records_bytes: b"r1", module_data_bytes: b"m1", regions: None,
+        });
+        let d2 = compute_self_digests(&DigestInputs {
+            header: &header, st: &st, env: &env, consts: &[&priv_thm], records: &[], parser: &parser,
+            visibility: &vis, recursion: &serde_json::json!([]), partial_axioms: &[],
+            constants_bytes: b"c2", records_bytes: b"r1", module_data_bytes: b"m1", regions: None,
+        });
+        assert_ne!(d1.pub_hash, d2.pub_hash, "non-module edit must invalidate all digests");
+    }
+
+    #[test]
+    fn import_trace_follows_lake_module_rules() {
+        let a_v1 = ModuleDigests {
+            self_d: SelfDigests { pub_hash: [1; 32], meta_hash: [2; 32], all_hash: [3; 32] },
+            trans_d: TransDigests { pub_hash: [10; 32], meta_hash: [20; 32], all_hash: [30; 32], legacy_hash: [40; 32] },
+        };
+        let a_priv_edit = ModuleDigests {
+            self_d: SelfDigests { pub_hash: [1; 32], meta_hash: [2; 32], all_hash: [99; 32] },
+            trans_d: a_v1.trans_d,
+        };
+        let a_meta_edit = ModuleDigests {
+            self_d: SelfDigests { pub_hash: [1; 32], meta_hash: [88; 32], all_hash: [99; 32] },
+            trans_d: a_v1.trans_d,
+        };
+
+        let edge_pub = ImportEdge { module: "A", public: true, all: false, meta: false };
+        let edge_meta = ImportEdge { module: "A", public: false, all: false, meta: true };
+        let edge_all = ImportEdge { module: "A", public: false, all: true, meta: false };
+
+        // Plain `import A` in a `module` file ignores both private edits and meta/IR edits.
+        assert_eq!(compute_import_and_trans(true, [(edge_pub, a_v1)]).0, compute_import_and_trans(true, [(edge_pub, a_priv_edit)]).0);
+        assert_eq!(compute_import_and_trans(true, [(edge_pub, a_v1)]).0, compute_import_and_trans(true, [(edge_pub, a_meta_edit)]).0);
+
+        // `meta import A` ignores pure private edits without IR change, but invalidates on meta/IR edits.
+        assert_eq!(compute_import_and_trans(true, [(edge_meta, a_v1)]).0, compute_import_and_trans(true, [(edge_meta, a_priv_edit)]).0);
+        assert_ne!(compute_import_and_trans(true, [(edge_meta, a_v1)]).0, compute_import_and_trans(true, [(edge_meta, a_meta_edit)]).0);
+
+        // `import all A` and non-`module` files invalidate on private edits.
+        assert_ne!(compute_import_and_trans(true, [(edge_all, a_v1)]).0, compute_import_and_trans(true, [(edge_all, a_priv_edit)]).0);
+        assert_ne!(compute_import_and_trans(false, [(edge_pub, a_v1)]).0, compute_import_and_trans(false, [(edge_pub, a_priv_edit)]).0);
+
+        // Transitive: B does `public import A`, C does `import B` vs `import all B` vs non-`module`.
+        let b_v1 = ModuleDigests {
+            self_d: SelfDigests { pub_hash: [5; 32], meta_hash: [6; 32], all_hash: [7; 32] },
+            trans_d: compute_import_and_trans(true, [(edge_pub, a_v1)]).1,
+        };
+        let b_after_priv = ModuleDigests {
+            self_d: b_v1.self_d,
+            trans_d: compute_import_and_trans(true, [(edge_pub, a_priv_edit)]).1,
+        };
+        let edge_b = ImportEdge { module: "B", public: true, all: false, meta: false };
+        let edge_b_all = ImportEdge { module: "B", public: false, all: true, meta: false };
+        assert_eq!(compute_import_and_trans(true, [(edge_b, b_v1)]).0, compute_import_and_trans(true, [(edge_b, b_after_priv)]).0);
+        // `import all B` does NOT see A's private part unless B also did `import all A`.
+        assert_eq!(compute_import_and_trans(true, [(edge_b_all, b_v1)]).0, compute_import_and_trans(true, [(edge_b_all, b_after_priv)]).0);
+        // Non-`module` C importing B DOES see A's private part (legacyTransTrace).
+        assert_ne!(compute_import_and_trans(false, [(edge_b, b_v1)]).0, compute_import_and_trans(false, [(edge_b, b_after_priv)]).0);
     }
 }

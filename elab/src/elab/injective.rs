@@ -12,15 +12,15 @@ use crate::modules::Exported;
 use crate::name::Name;
 
 /// A constructor's injectivity statement in the making: the parameters, the first fields, the second ones (the first
-/// field itself where the result type mentions it), the fresh second fields, the equated pairs, and for each field
-/// whether its equation is heterogeneous.
+/// field itself where the result type mentions it), the fresh second fields, the equated pairs, and the equation for
+/// each non-shared data field.
 struct InjShape {
     params: Vec<Expr>,
     args1: Vec<Expr>,
     args2: Vec<Expr>,
     fresh: Vec<Expr>,
     eqs: Vec<Expr>,
-    heq: Vec<bool>,
+    field_eq: Vec<Option<Expr>>,
     lhs: Expr,
     rhs: Expr,
 }
@@ -110,21 +110,20 @@ impl<C: Core> Elab<C> {
         let rhs = self.m.st().apps(rhs, &args2);
         // `mkEqs`: the fields that are no proofs and not shared.
         let mut eqs = Vec::new();
-        let mut heq = vec![false; args1.len()];
-        let heq_name = self.m.n("HEq");
+        let mut field_eq = vec![None; args1.len()];
         for (j, (&a1, &a2)) in args1.iter().zip(&args2).enumerate() {
             let at = self.m.infer(a1)?;
             if self.m.is_prop(at)? || a1 == a2 {
                 continue;
             }
             let e = self.mk_eq_heq(a1, a2)?;
-            heq[j] = self.m.st_ref().is_app_of(e, heq_name, 4);
+            field_eq[j] = Some(e);
             eqs.push(e);
         }
         if eqs.is_empty() {
             return Ok(None);
         }
-        Ok(Some(InjShape { params, args1, args2, fresh, eqs, heq, lhs, rhs }))
+        Ok(Some(InjShape { params, args1, args2, fresh, eqs, field_eq, lhs, rhs }))
     }
 
     /// `mkAnd?`: right-nested.
@@ -366,165 +365,58 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// `conj → C ps args1 = C ps args2`: `R₁ args2' hc`, where `Rᵢ : ∀ bᵢ … bₙ, conjᵢ → C ps a₁…aᵢ₋₁ a… = C ps a₁…aᵢ₋₁ bᵢ…`
-    /// substitutes the equated fields from the first on (`Eq.ndrec`), a proof field by proof irrelevance, and a shared
-    /// field is no binder.
+    /// Interleave each fresh field with its equation, so substitution abstracts each field once.
+    /// The motive of `Eq.ndrec` quantifies over the remaining fields and their equations. Its minor
+    /// premise is the next substitution directly, keeping proof depth linear in the constructor arity.
     fn inj_converse(&mut self, s: &InjShape, conj: Expr) -> R<Expr> {
-        let cn = self.m.n("h");
-        let hc = self.m.push_local(cn, conj, None, BI::Default, false);
-        let n = s.args1.len();
-        let r1 = self.inj_r(s, 0, &s.args1.clone())?;
-        // `R₁` applied to the fresh second fields and the conjunction.
-        let mut e = r1;
-        for i in 0..n {
-            if s.args1[i] != s.args2[i] {
-                e = self.m.st().app(e, s.args2[i]);
-            }
-        }
-        e = self.m.st().app(e, hc);
-        self.m.mk_lambda(&[hc], e)
-    }
-
-    /// The statement of `Rᵢ` (see `inj_converse`) with the first `i` fields `pre`: its binders (pushed; the caller
-    /// restores the context), the fields, the equations and `C ps args1 = C ps fields`.
-    fn inj_r_stmt(&mut self, s: &InjShape, i: usize, pre: &[Expr]) -> R<(Vec<Expr>, Vec<Expr>, Vec<Expr>, Expr)> {
-        let mut bs = Vec::new();
-        let mut cur: Vec<Expr> = pre[..i].to_vec();
-        for j in i..s.args1.len() {
-            if s.args1[j] == s.args2[j] {
-                cur.push(s.args1[j]);
-                continue;
-            }
-            let t = self.field_type(s, j, &cur)?;
-            let x = self.m.fdecl(self.m.fvar_id(s.args2[j])).name;
-            let b = self.m.push_local(x, t, None, BI::Default, false);
-            bs.push(b);
-            cur.push(b);
-        }
-        let mut eqs = Vec::new();
-        for j in i..s.args1.len() {
-            let at = self.m.infer(s.args1[j])?;
-            if self.m.is_prop(at)? || s.args1[j] == s.args2[j] {
-                continue;
-            }
-            let u = self.m.get_level(at)?;
-            eqs.push(if s.heq[j] {
-                let bt = self.m.infer(cur[j])?;
-                self.mk_const_app("HEq", &[u], &[at, s.args1[j], bt, cur[j]])
-            } else {
-                self.mk_const_app("Eq", &[u], &[at, s.args1[j], cur[j]])
-            });
-        }
-        let lhs = self.inj_ctor_app(s, &s.args1);
-        let rhs = self.inj_ctor_app(s, &cur);
-        let goal = self.mk_eq(lhs, rhs)?;
-        Ok((bs, cur, eqs, goal))
-    }
-
-    /// The type of `Rᵢ` with the first `i` fields `pre`.
-    fn inj_r_type(&mut self, s: &InjShape, i: usize, pre: &[Expr]) -> R<Expr> {
-        let saved = self.m.lctx();
-        let r = (|| {
-            let (bs, _, eqs, goal) = self.inj_r_stmt(s, i, pre)?;
-            let body = if eqs.is_empty() {
-                goal
-            } else {
-                let conj = self.mk_and(&eqs);
-                let h = self.m.n("h");
-                let goal = self.m.st().lift_loose(goal, 0, 1);
-                self.m.st().pi(h, BI::Default, conj, goal)
-            };
-            self.m.mk_forall(&bs, body)
-        })();
-        self.m.set_lctx(saved);
-        r
-    }
-
-    /// `Rᵢ` (see `inj_converse`) with the first `i` fields `pre` (the first fields up to proofs).
-    fn inj_r(&mut self, s: &InjShape, i: usize, pre: &[Expr]) -> R<Expr> {
-        let saved = self.m.lctx();
-        let r = (|| {
-            let n = s.args1.len();
-            let (bs, cur, eqs, _) = self.inj_r_stmt(s, i, pre)?;
-            let lhs = self.inj_ctor_app(s, &s.args1);
-            if eqs.is_empty() {
-                // Every remaining field shared or a proof: the sides agree by proof irrelevance.
-                let ty = self.m.infer(lhs)?;
-                let u = self.m.get_level(ty)?;
-                let refl = self.mk_const_app("Eq.refl", &[u], &[ty, lhs]);
-                return self.m.mk_lambda(&bs, refl);
-            }
-            let conj = self.mk_and(&eqs);
-            let hn = self.m.n("h");
-            let hc = self.m.push_local(hn, conj, None, BI::Default, false);
-            // The first equated field from `i` on; the fields before it from `i` on are shared or proofs, for which
-            // the first fields stand.
-            let mut j = i;
-            while j < n && (s.args1[j] == s.args2[j] || self.m.is_proof(s.args1[j])?) {
-                j += 1;
-            }
-            assert!(j < n, "an equated field");
-            let mut pre2: Vec<Expr> = cur[..i].to_vec();
-            pre2.extend(&s.args1[i..=j]);
-            let rest = self.inj_r(s, j + 1, &pre2)?;
-            let and = self.m.n("And");
-            let first = if eqs.len() == 1 { hc } else { self.m.st().proj(and, 0, hc) };
-            let first = self.to_eq(first)?;
-            // `Eq.ndrec (motive := fun x => Rⱼ₊₁'s type at x) rest first`, then the later binders and the rest of the
-            // conjunction.
-            let x_ty = self.m.infer(s.args1[j])?;
-            let u = self.m.get_level(x_ty)?;
-            let saved2 = self.m.lctx();
-            let motive = (|| {
-                let xn = self.m.n("x");
-                let xv = self.m.push_local(xn, x_ty, None, BI::Default, false);
-                let mut at_x = pre2[..j].to_vec();
-                at_x.push(xv);
-                let body = self.inj_r_type(s, j + 1, &at_x)?;
-                self.m.mk_lambda(&[xv], body)
-            })();
-            self.m.set_lctx(saved2);
-            let motive = motive?;
-            let bj = cur[j];
-            let mut e = self.mk_const_app("Eq.ndrec", &[crate::level::LevelStore::ZERO, u], &[x_ty, s.args1[j], motive, rest, bj, first]);
-            for &b in &bs[bs.iter().position(|&b| b == bj).unwrap() + 1..] {
-                e = self.m.st().app(e, b);
-            }
-            if eqs.len() > 1 {
-                let snd = self.m.st().proj(and, 1, hc);
-                e = self.m.st().app(e, snd);
-            }
-            let mut all = bs.clone();
-            all.push(hc);
-            self.m.mk_lambda(&all, e)
-        })();
-        self.m.set_lctx(saved);
-        r
-    }
-
-    /// The type of field `j` with the earlier fields `cur`.
-    fn field_type(&mut self, s: &InjShape, j: usize, cur: &[Expr]) -> R<Expr> {
-        let t = self.m.fdecl(self.m.fvar_id(s.args1[j])).ty;
-        let ids: Vec<u32> = s.args1[..j].iter().map(|&a| self.m.fvar_id(a)).collect();
-        let t = self.m.st().abstract_fvars(t, &ids);
-        Ok(self.m.st().instantiate_rev(t, &cur[..j]))
-    }
-
-    fn inj_ctor_app(&mut self, s: &InjShape, fields: &[Expr]) -> Expr {
-        let (f, _) = self.m.st_ref().app_args(s.lhs);
-        let e = self.m.st().apps(f, &s.params);
-        self.m.st().apps(e, fields)
-    }
-
-    /// An `Eq` proof from an `Eq` or a homogeneous `HEq` one.
-    fn to_eq(&mut self, h: Expr) -> R<Expr> {
-        let t = self.m.infer(h)?;
+        let h = self.m.n("h");
+        let hc = self.m.push_local(h, conj, None, BI::Default, false);
+        let and = self.m.n("And");
         let heq = self.m.n("HEq");
-        if !self.m.st_ref().is_app_of(t, heq, 4) {
-            return Ok(h);
+        let mut args = Vec::new();
+        let mut tail = hc;
+        let mut remaining = s.eqs.len();
+        for (i, &b) in s.args2.iter().enumerate() {
+            if s.args1[i] == b { continue }
+            args.push(b);
+            if s.field_eq[i].is_some() {
+                remaining -= 1;
+                if remaining == 0 {
+                    args.push(tail);
+                } else {
+                    args.push(self.m.st().proj(and, 0, tail));
+                    tail = self.m.st().proj(and, 1, tail);
+                }
+            }
         }
-        let (_, a) = self.m.st_ref().app_args(t);
-        let u = self.m.get_level(a[0])?;
-        Ok(self.mk_const_app("eq_of_heq", &[u], &[a[0], a[1], a[3], h]))
+
+        let ty = self.m.infer(s.lhs)?;
+        let u = self.m.get_level(ty)?;
+        let mut proof = self.mk_const_app("Eq.refl", &[u], &[ty, s.lhs]);
+        let mut goal = self.mk_eq(s.lhs, s.rhs)?;
+        let ids: Vec<_> = s.args2.iter().map(|&b| self.m.fvar_id(b)).collect();
+        for (i, &b) in s.args2.iter().enumerate().rev() {
+            let a = s.args1[i];
+            if a == b { continue }
+            let domain = self.m.infer(a)?;
+            if let Some(eq) = s.field_eq[i] {
+                // In the minor premise all preceding fields have their left values, so even
+                // a heterogeneous equation has definitionally equal field types here.
+                let motive = self.m.mk_lambda(&[b], goal)?;
+                let motive = self.m.st().abstract_fvars(motive, &ids[..i]);
+                let motive = self.m.st().instantiate_rev(motive, &s.args1[..i]);
+                let rec = if self.m.st_ref().is_app_of(eq, heq, 4) { "HEq.homo_ndrec" } else { "Eq.ndrec" };
+                let u = self.m.get_level(domain)?;
+                proof = self.mk_const_app(rec, &[crate::level::LevelStore::ZERO, u], &[domain, a, motive, proof]);
+                goal = self.m.st().pi(h, BI::Default, eq, goal);
+            } else {
+                // Proof irrelevance lets the rest of the proof use the left proof.
+                let name = self.m.fdecl(ids[i]).name;
+                proof = self.m.st().lam(name, BI::Default, domain, proof);
+            }
+            goal = self.m.mk_forall(&[b], goal)?;
+        }
+        let result = self.m.st().apps(proof, &args);
+        self.m.mk_lambda(&[hc], result)
     }
 }

@@ -297,7 +297,7 @@ impl DaemonSpec {
 pub(crate) struct PreverifiedHit {
     pub(crate) module: String,
     pub(crate) artifact: Hash,
-    pub(crate) public_hash: Hash,
+    pub(crate) self_digests: Option<super::interface::SelfDigests>,
     pub(crate) kernel_hash: Option<Hash>,
     pub(crate) is_stand_in: bool,
     pub(crate) messages: String,
@@ -809,7 +809,6 @@ struct RegisteredModule {
 struct CachedModuleSpec {
     index: usize,
     artifact: Hash,
-    public_hash: Hash,
     is_stand_in: bool,
 }
 
@@ -952,7 +951,6 @@ fn plan_holder_reuse(
             delta_prefix.push(CachedModuleSpec {
                 index: k_holder,
                 artifact: m.artifact,
-                public_hash: m.public_hash,
                 is_stand_in: m.is_stand_in,
             });
         }
@@ -985,12 +983,12 @@ impl PrefixHolderHandle {
 }
 
 struct CacheAnalysis {
-    /// For each module `k >= layout.deps`, `Some((artifact_hash, public_hash, is_stand_in))` when `k` is
+    /// For each module `k >= layout.deps`, `Some((artifact_hash, is_stand_in))` when `k` is
     /// an exact `UserCache` hit whose manifest matches its upstream artifacts.
-    exact_hits: Vec<Option<(Hash, Hash, bool)>>,
+    exact_hits: Vec<Option<(Hash, bool)>>,
     /// Exact-hit workspace modules strictly imported (transitively) by at least one selected non-exact-hit module.
     needed_prefix: Vec<CachedModuleSpec>,
-    /// Selected workspace modules that are not exact cache hits (including early-cutoff candidates).
+    /// Selected workspace modules that are not exact cache hits (including interface-cutoff candidates).
     uncached_modules: Vec<usize>,
 }
 
@@ -1010,13 +1008,13 @@ fn analyze_workspace_cache(
     preverified: &FxHashMap<&str, &PreverifiedHit>,
 ) -> CacheAnalysis {
     let n = layout.names.len();
-    let mut exact_hits: Vec<Option<(Hash, Hash, bool)>> = vec![None; n];
+    let mut exact_hits: Vec<Option<(Hash, bool)>> = vec![None; n];
     if !preverified.is_empty() {
         for k in layout.deps..n {
             if let Some(hit) = preverified.get(layout.names[k].as_str())
                 && layout.imports[k].iter().all(|&(j, _)| j < layout.deps || exact_hits[j].is_some())
             {
-                exact_hits[k] = Some((hit.artifact, hit.public_hash, hit.is_stand_in));
+                exact_hits[k] = Some((hit.artifact, hit.is_stand_in));
             }
         }
     }
@@ -1061,11 +1059,7 @@ fn analyze_workspace_cache(
             let wave = std::mem::take(&mut ready);
             let hits = super::par::map(&wave, |&k| {
                 let (mod_key, norm_src, real_src) = module_keys[k].as_ref()?;
-                let effective = |j: usize, all: bool| -> Option<Hash> {
-                    let (art, pub_h, _) = exact_hits[j]?;
-                    if j >= layout.dep_end && layout.module[j] && !all { Some(pub_h) } else { Some(art) }
-                };
-                let ckey = driver::cache_key(layout, mod_key, &set_hashes, k, effective)?;
+                let ckey = driver::cache_key(layout, mod_key, &set_hashes, k, |j| exact_hits[j].map(|(h, _)| h))?;
                 let entry = cache.lookup_in_precomputed(&ckey, norm_src, real_src, &canon_ws, leap_only)?;
                 if native_keys.get(&layout.names[k]).is_some_and(|nk| nk.starts_with("u:"))
                     && layout.oleans[k].is_none()
@@ -1074,17 +1068,17 @@ fn analyze_workspace_cache(
                     return None;
                 }
                 // Only install modules into `PrefixHolder` whose artifact header + manifest already match
-                // verbatim (early-cutoff repacks are handled in `BuildRunner`'s `Zygote` in <1ms).
+                // verbatim (interface-cutoff repacks are handled in `BuildRunner`'s `Zygote`).
                 let art = Artifact::open(cache.store(), &entry.artifact).ok()?;
                 let expected_header = base_artifacts.header(k, art.header.origin);
                 let expected_manifest = base_artifacts
-                    .manifest_of(k, |j| exact_hits[j].map(|(h, _, s)| (h, s)))
+                    .manifest_of(k, |j| exact_hits[j])
                     .ok()?;
                 if art.header != expected_header || art.manifest().ok()? != expected_manifest {
                     return None;
                 }
                 let is_stand_in = super::user_cache::stand_in(&cache, &entry);
-                Some((entry.artifact, entry.public_hash, is_stand_in))
+                Some((entry.artifact, is_stand_in))
             });
             for (k, hit) in wave.into_iter().zip(hits) {
                 exact_hits[k] = hit;
@@ -1121,12 +1115,11 @@ fn analyze_workspace_cache(
     let mut needed_prefix = Vec::new();
     for k in layout.deps..n {
         if needed[k]
-            && let Some((artifact, public_hash, is_stand_in)) = exact_hits[k]
+            && let Some((artifact, is_stand_in)) = exact_hits[k]
         {
             needed_prefix.push(CachedModuleSpec {
                 index: k,
                 artifact,
-                public_hash,
                 is_stand_in,
             });
         }
@@ -1408,7 +1401,7 @@ fn handle_request(
                     Some(checkpoint::PreverifiedHeld {
                         index: k_holder,
                         artifact: hit.artifact,
-                        public_hash: hit.public_hash,
+                        self_digests: hit.self_digests,
                         kernel_hash: hit.kernel_hash,
                         is_stand_in: hit.is_stand_in,
                         messages: hit.messages.clone(),
@@ -1984,7 +1977,6 @@ fn restore_batch(
                 m.index,
                 &layout.names[m.index],
                 &m.artifact,
-                m.public_hash,
                 m.is_stand_in,
                 held,
                 &mut verify_buf,
@@ -2533,10 +2525,10 @@ mod tests {
             ("TargetB", vec![(2, "p")], false),
         ]);
         let analysis_b = CacheAnalysis {
-            exact_hits: vec![None, Some((h_shared, h_shared, false)), Some((h_only_b, h_only_b, false)), None],
+            exact_hits: vec![None, Some((h_shared, false)), Some((h_only_b, false)), None],
             needed_prefix: vec![
-                CachedModuleSpec { index: 1, artifact: h_shared, public_hash: h_shared, is_stand_in: false },
-                CachedModuleSpec { index: 2, artifact: h_only_b, public_hash: h_only_b, is_stand_in: false },
+                CachedModuleSpec { index: 1, artifact: h_shared, is_stand_in: false },
+                CachedModuleSpec { index: 2, artifact: h_only_b, is_stand_in: false },
             ],
             uncached_modules: vec![3],
         };
@@ -2560,10 +2552,10 @@ mod tests {
         holder.installed.insert(4, h_only_b);
 
         let analysis_a = CacheAnalysis {
-            exact_hits: vec![None, Some((h_shared, h_shared, false)), Some((h_only_a, h_only_a, false)), None],
+            exact_hits: vec![None, Some((h_shared, false)), Some((h_only_a, false)), None],
             needed_prefix: vec![
-                CachedModuleSpec { index: 1, artifact: h_shared, public_hash: h_shared, is_stand_in: false },
-                CachedModuleSpec { index: 2, artifact: h_only_a, public_hash: h_only_a, is_stand_in: false },
+                CachedModuleSpec { index: 1, artifact: h_shared, is_stand_in: false },
+                CachedModuleSpec { index: 2, artifact: h_only_a, is_stand_in: false },
             ],
             uncached_modules: vec![3],
         };
@@ -2575,7 +2567,7 @@ mod tests {
 
         // Changing Shared's installed hash must invalidate the holder.
         let analysis_stale = CacheAnalysis {
-            exact_hits: vec![None, Some(([9u8; 32], [9u8; 32], false)), Some((h_only_a, h_only_a, false)), None],
+            exact_hits: vec![None, Some(([9u8; 32], false)), Some((h_only_a, false)), None],
             needed_prefix: vec![],
             uncached_modules: vec![3],
         };

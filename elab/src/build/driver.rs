@@ -493,6 +493,7 @@ fn build_with(
     // program's run builds its one module afresh.
     let cache = (matches!(inputs, super::Inputs::Plan { .. }) && run_main.is_none()).then(super::user_cache::UserCache::open);
     let set_hashes: Vec<crate::artifact::Hash> = set.modules.iter().map(|m| m.hash).collect();
+    let set_digests = super::interface::dep_set_digests(&set);
     // The toolchain's set the build lies over, which its artifacts and cache keys name, whatever of the rest the
     // dependency set holds.
     let base = set.toolchain_key();
@@ -513,6 +514,7 @@ fn build_with(
             cache: cache_ref,
             base,
             set_hashes: &set_hashes,
+            set_digests: &set_digests,
             settings: &settings,
             native_keys: &native_keys,
             leap_only,
@@ -916,6 +918,7 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
     } = body;
     let workspace = std::env::current_dir().unwrap_or_default();
     let set_hashes: Vec<crate::artifact::Hash> = set.modules.iter().map(|m| m.hash).collect();
+    let set_digests = super::interface::dep_set_digests(set);
     let base = set.toolchain_key();
     let top_out = out;
     let lane_out;
@@ -933,7 +936,7 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
                 cache_source: cache_source.to_path_buf(),
                 dep_end: layout.dep_end,
             });
-        let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings, native_keys: &native_keys, leap_only });
+        let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, set_digests: &set_digests, settings: &settings, native_keys: &native_keys, leap_only });
         let ws_kernel_source = (defer_kernel_init
             && is_plan
             && !toolchain
@@ -1114,7 +1117,6 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
         let start = cx.e.m.env.len();
         // Whether the module came from the user's cache, and whether from stock's `.olean` of it.
         let mut from_cache = false;
-        let mut cutoff_kind: Option<CutoffKind> = None;
         let mut from_olean_module = false;
         let prior_fault = failure.and_then(|f| f.build.as_ref().or(f.stand_in.as_ref()));
         let cached_stand_in = cached.as_ref().filter(|r| r["standIn"] == true);
@@ -1138,75 +1140,50 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
             let settings = settings.remove(m);
             // The module's module key and key in the user's cache, and the cache's artifact of it.
             let module_key = cache.as_ref().map(|_| module_cache_key(&layout, &base, k, settings.as_deref().map_or("", |raw| raw.get()), native_keys.get(m).map(String::as_str)));
-            let key = module_key.as_ref().and_then(|module| {
-                cache_key(&layout, module, &set_hashes, k, |j, all| {
-                    cx.artifacts.effective_import_hash(j, &layout.module, all)
-                })
-            });
-            let hit = cache.as_ref().zip(key.as_ref()).and_then(|(cache, key)| {
-                let entry = cache.lookup_in(key, &layout.files[k], &workspace, leap_only)?;
-                // Under `--olean-only`, never serve a cached stock `.olean` stand-in for a module with unverified
-                // native libraries once stock Lake no longer considers that `.olean` up to date (e.g. after a C edit).
-                if native_keys.get(m).is_some_and(|k| k.starts_with("u:"))
-                    && layout.oleans[k].is_none()
-                    && super::user_cache::stand_in(cache, &entry)
-                {
-                    return None;
+            let key = module_key.as_ref().and_then(|module| cache_key(&layout, module, &set_hashes, k, |j| cx.artifacts.artifact(j)));
+            let iface_key = module_key.as_ref().and_then(|module| cx.artifacts.interface_cache_key(k, module, layout.module[k]));
+            let hit = cache.as_ref().and_then(|cache| {
+                let try_key = |lookup_key: &crate::artifact::Hash| -> Option<super::user_cache::Entry> {
+                    let entry = cache.lookup_in(lookup_key, &layout.files[k], &workspace, leap_only)?;
+                    // Under `--olean-only`, never serve a cached stock `.olean` stand-in for a module with unverified
+                    // native libraries once stock Lake no longer considers that `.olean` up to date (e.g. after a C edit).
+                    if native_keys.get(m).is_some_and(|k| k.starts_with("u:"))
+                        && layout.oleans[k].is_none()
+                        && super::user_cache::stand_in(cache, &entry)
+                    {
+                        return None;
+                    }
+                    Some(entry)
+                };
+                if let Some(exact) = key.as_ref().and_then(try_key) {
+                    cache.fetch(&exact.artifact, &cx.artifacts.dir);
+                    Some((exact, false))
+                } else if let Some(iface_hit) = iface_key.as_ref().and_then(try_key) {
+                    cache.fetch(&iface_hit.artifact, &cx.artifacts.dir);
+                    Some((iface_hit, true))
+                } else {
+                    None
                 }
-                cache.fetch(&entry.artifact, &cx.artifacts.dir);
+            });
+            let restored = hit.and_then(|(entry, from_iface)| {
+                recovery.enter(m, Phase::Restore);
+                let res = super::checkpoint::restore_artifact_from_cache_with_repack(
+                    cx,
+                    cache.as_ref().expect("user cache").store(),
+                    k,
+                    m,
+                    &entry.artifact,
+                    from_iface,
+                );
+                recovery.leave();
+                let (_, repacked) = res?;
+                if let (Some(new_hash), Some(cache), Some(module), Some(exact), Some(ik)) =
+                    (repacked, &cache, &module_key, &key, &iface_key)
+                {
+                    cache.record_repacked(module, exact, ik, &entry.artifact, &new_hash, &layout.files[k], &workspace, &cx.artifacts.dir, leap_only);
+                }
                 Some(entry)
             });
-            let mut cutoff_irreversible: Option<String> = None;
-            let restored = if failure.is_some_and(|f| f.restore.is_some()) {
-                None
-            } else {
-                hit.and_then(|entry| {
-                    let cache_ref = cache.as_ref().expect("user cache");
-                    recovery.enter(m, Phase::Restore);
-                    let ok = super::checkpoint::restore_artifact_from_cache(cx, cache_ref.store(), k, m, &entry.artifact).is_some();
-                    if ok {
-                        recovery.leave();
-                        cx.artifacts.set_public(k, entry.public_hash);
-                        return Some(entry);
-                    }
-                    // Early cutoff hit: an upstream `module` changed its private body while keeping its public interface
-                    // hash identical. Try fast repack (kernel unchanged) or strict kernel-only recheck (skipping elaboration),
-                    // keeping `Phase::Restore` active so a lost kernel or post-commit failure is attributed to `m`.
-                    if let (Some(mod_key), Some(ckey)) = (&module_key, &key) {
-                        match recheck_or_repack_cached(cx, layout, k, m, cache_ref, mod_key, ckey, &entry, start, &mut stages) {
-                            CutoffOutcome::Repack => {
-                                recovery.leave();
-                                cutoff_kind = Some(CutoffKind::Repack);
-                                return Some(entry);
-                            }
-                            CutoffOutcome::Recheck => {
-                                recovery.leave();
-                                cutoff_kind = Some(CutoffKind::Recheck);
-                                return Some(entry);
-                            }
-                            CutoffOutcome::Fallback => {
-                                recovery.leave();
-                                return None;
-                            }
-                            CutoffOutcome::Irreversible(reason) => {
-                                if recovery.active() {
-                                    // Kernel committed or lost before clean rollback: panic before `recovery.leave()`
-                                    // so `Phase::Restore` clean-process recovery discards this worker/kernel and
-                                    // replays `m` from source in a fresh process without caching any artifact.
-                                    panic!("irreversible early-cutoff failure for {m}: {reason}");
-                                }
-                                recovery.leave();
-                                cx.e.m.kernel = None;
-                                cx.unloaded = Some(format!("kernel tainted after irreversible early-cutoff failure in {m}: {reason}"));
-                                cutoff_irreversible = Some(reason);
-                                return None;
-                            }
-                        }
-                    }
-                    recovery.leave();
-                    None
-                })
-            };
             if let Some(entry) = restored {
                 // A conversion of stock's `.olean` the cache kept: from stock's `.olean`, as converted now.
                 from_olean_module = cache.as_ref().is_some_and(|cache| super::user_cache::stand_in(cache, &entry));
@@ -1218,14 +1195,6 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
                 }
                 from_cache = true;
                 Status::Built { compared: None }
-            } else if let Some(reason) = cutoff_irreversible {
-                Status::Failed {
-                    stage: "check",
-                    command: None,
-                    line: None,
-                    kind: Some("kernel".into()),
-                    reason,
-                }
             } else {
                 let mut olean_error: Option<OleanError> = None;
                 let stood = if let Some(olean) = layout.oleans[k].clone() {
@@ -1308,8 +1277,8 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
                     if let (Some(cache), Some(module), Some(key)) = (&cache, &module_key, &key) {
                         // Stock `.olean` elaboration was not observed by `lean-rt`: scope conservatively to this
                         // workspace, canonical source, and stock file hashes rather than publishing to `index/<key>`.
-                        cache.record_stand_in(
-                            module, key, &cx.artifacts.hash(k), &messages, &layout.files[k], &workspace, &stock_files, &cx.artifacts.dir,
+                        cache.record_stand_in_with_interface(
+                            module, key, iface_key.as_ref(), cx.artifacts.self_digests(k), &cx.artifacts.hash(k), &messages, &layout.files[k], &workspace, &stock_files, &cx.artifacts.dir,
                         );
                     }
                     Status::Built { compared: None }
@@ -1356,21 +1325,12 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
                         let _ = std::fs::write(top_out.join(format!("{m}.messages")), &messages);
                     }
                 }
-                if let (Some(cache), Some(module), Some(key), Some(reads), Status::Built { .. }) = (&cache, &module_key, &key, &reads, &s) {
-                    let art_hash = cx.artifacts.hash(k);
-                    let pub_hash = cx.artifacts.compute_public_hash(k, &art_hash, &layout.module);
-                    let kdeps_hash = cx.artifacts.kernel_deps_hash(k);
-                    if let Some(path_dependent) = classify_path_dependence(
-                        file_name_observed, &cx.artifacts.dir, &art_hash, &messages, &layout.files[k],
-                    ) {
-                        cache.record(
-                            module, key, &art_hash, &pub_hash, kdeps_hash.as_ref(), &messages, reads,
-                            &layout.files[k], &workspace, &cx.artifacts.dir, path_dependent,
-                        );
-                    }
-                } else if matches!(s, Status::Built { .. }) {
-                    let art_hash = cx.artifacts.hash(k);
-                    cx.artifacts.compute_public_hash(k, &art_hash, &layout.module);
+                if let (Some(cache), Some(module), Some(key), Some(reads), Status::Built { .. }) = (&cache, &module_key, &key, &reads, &s)
+                    && let Some(path_dependent) = classify_path_dependence(
+                        file_name_observed, &cx.artifacts.dir, &cx.artifacts.hash(k), &messages, &layout.files[k],
+                    )
+                {
+                    cache.record_with_interface(module, key, iface_key.as_ref(), cx.artifacts.self_digests(k), &cx.artifacts.hash(k), &messages, reads, &layout.files[k], &workspace, &cx.artifacts.dir, path_dependent);
                 }
                 // `--run-main`: the elaborated module's `main`, before a stand-in replaces the module.
                 if let Some(args) = run_main && only.first().is_some_and(|t| t == m)
@@ -1451,17 +1411,9 @@ fn run_build_body(body: BuildBody<'_>) -> Option<i32> {
         };
         let mut line = line;
         if from_cache { line["cached"] = json!(true); }
-        match cutoff_kind {
-            Some(CutoffKind::Repack) => { line["cutoff"] = json!(true); }
-            Some(CutoffKind::Recheck) => { line["rechecked"] = json!(true); }
-            None => {}
-        }
         if from_olean_module { line["olean"] = json!(true); }
-        if let Some(pub_hash) = cx.artifacts.public_hash(k) {
-            line["publicHash"] = json!(crate::artifact::hex(&pub_hash));
-        }
-        if let Some(khash) = cx.artifacts.kernel_hash(k) {
-            line["kernelHash"] = json!(crate::artifact::hex(&khash));
+        if let Some(d) = cx.artifacts.self_digests(k) {
+            line["selfDigests"] = serde_json::to_value(d).expect("selfDigests json");
         }
         held.on_stand_ins[k] = upstream || matches!(stood_in, Some(None)) || from_olean_module;
         held.stand_in[k] = matches!(stood_in, Some(None)) || from_olean_module;
@@ -2265,240 +2217,20 @@ pub(super) fn module_cache_key(
     super::user_cache::UserCache::module_key_with_natives(base, &layout.names[k], &source, settings, native_key)
 }
 
-/// Module `k`'s key in the user's cache from its module key `module` and its imports' effective hashes,
-/// the set's (`set_hashes`) or the build's (`effective_import(j, require_full)`); none while an import of the build's
-/// has none. Legacy (non-`module`) consumers, `import all` edges, and `meta` edges require full artifact hashes.
+/// Module `k`'s key in the user's cache from its module key `module` and its imports' artifacts,
+/// the set's (`set_hashes`) or the build's (`artifact(j)`); none while an import of the build's has none.
 pub(super) fn cache_key(
     layout: &Layout,
     module: &crate::artifact::Hash,
     set_hashes: &[crate::artifact::Hash],
     k: usize,
-    mut effective_import: impl FnMut(usize, bool) -> Option<crate::artifact::Hash>,
+    mut artifact: impl FnMut(usize) -> Option<crate::artifact::Hash>,
 ) -> Option<crate::artifact::Hash> {
-    let consumer_is_module = layout.module[k];
     let imports: Vec<crate::artifact::Hash> = layout.imports[k]
         .iter()
-        .map(|&(j, ref flags)| {
-            if j < layout.deps {
-                Some(set_hashes[j])
-            } else {
-                let require_full = !consumer_is_module || flags.contains('a') || flags.contains('m');
-                effective_import(j, require_full)
-            }
-        })
+        .map(|&(j, _)| if j < layout.deps { Some(set_hashes[j]) } else { artifact(j) })
         .collect::<Option<_>>()?;
     Some(super::user_cache::UserCache::key(module, &imports))
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum CutoffKind {
-    Repack,
-    Recheck,
-}
-
-#[derive(PartialEq, Eq, Debug)]
-enum CutoffOutcome {
-    Repack,
-    Recheck,
-    Fallback,
-    Irreversible(String),
-}
-
-/// Strictly check `added` in `kernel` (using `check_stand_in` / `Request::CheckStrict`, with zero `addAsAxiom`
-/// fallback), commit the module section, and repack `src` into `out_dir`.
-/// - On pre-commit refusal with clean `rollback_module`, returns `Ok(None)` so the caller falls back to full
-///   source elaboration without publishing any cache hit.
-/// - On rollback failure or post-commit repack failure, returns `Err(reason)` so the caller treats the failure as
-///   irreversible and never reuses the tainted/already-committed kernel.
-#[allow(clippy::too_many_arguments)]
-fn strict_kernel_recheck_and_repack(
-    kernel: &mut crate::kernel::worker::BuildKernel,
-    st: &crate::env::Store,
-    env: &crate::env::Env,
-    native: crate::kernel::worker::NativeModule,
-    added: &[&crate::env::Const],
-    limits: &crate::kernel::worker::Limits<'_>,
-    src: &crate::artifact::Artifact,
-    header: &crate::artifact::Header,
-    manifest: &[crate::artifact::ImportRef<'_>],
-    out_dir: &Path,
-) -> Result<Option<(crate::artifact::Hash, crate::artifact::Hash)>, String> {
-    let checked = kernel
-        .begin_module(native)
-        .and_then(|()| {
-            kernel
-                .check_stand_in(st, env, added, limits)
-                .map_err(|e| e.message)
-        })
-        .and_then(|()| kernel.commit_module(crate::kernel::worker::Provenance::Source));
-    let (new_khash, new_kbytes) = match checked {
-        Ok(res) => res,
-        Err(err) => {
-            if let Err(rb_err) = kernel.rollback_module() {
-                return Err(format!("{err} (kernel rollback failed: {rb_err})"));
-            }
-            return Ok(None);
-        }
-    };
-    let new_hash = super::interface::repack_artifact(src, header, manifest, Some(&new_kbytes), out_dir)
-        .map_err(|e| format!("repack after kernel commit failed: {e}"))?;
-    Ok(Some((new_hash, new_khash)))
-}
-
-/// Handle an early-cutoff cache hit where `entry` matched `k`'s public-interface cache key, but its manifest
-/// references an older artifact hash of an upstream `module` whose private body changed.
-///
-/// - If `entry.kernel_deps_hash` matches the current import closure's kernel sections, repacks `entry.artifact`
-///   with the updated manifest without invoking the kernel.
-/// - Otherwise, decodes `Section::Constants` and strictly re-checks them in `leap-kernel` (skipping parse,
-///   elaborate, and compile), then repacks with the fresh `Section::Kernel` and updated manifest.
-#[allow(clippy::too_many_arguments)]
-fn recheck_or_repack_cached(
-    cx: &mut Cx,
-    layout: &Layout,
-    k: usize,
-    m: &str,
-    cache: &super::user_cache::UserCache,
-    module_key: &crate::artifact::Hash,
-    cache_key_hash: &crate::artifact::Hash,
-    entry: &super::user_cache::Entry,
-    start: usize,
-    stages: &mut Stages,
-) -> CutoffOutcome {
-    use crate::artifact::{Artifact, Origin, Section};
-    use crate::modules::Exported;
-
-    let Ok(src) = Artifact::open(cache.store(), &entry.artifact) else { return CutoffOutcome::Fallback };
-    if src.header.origin != Origin::Built {
-        return CutoffOutcome::Fallback;
-    }
-    if src.verify().is_err() {
-        return CutoffOutcome::Fallback;
-    }
-    let header = cx.artifacts.header(k, Origin::Built);
-    if src.header != header {
-        return CutoffOutcome::Fallback;
-    }
-    let Ok(module_bytes) = src.section(Section::Module) else { return CutoffOutcome::Fallback };
-    let Ok(output): Result<super::module_data::ModuleData, _> = crate::json::from_slice_deep(module_bytes) else { return CutoffOutcome::Fallback };
-    if output.visibility["unknown"].as_array().is_some_and(|u| !u.is_empty()) {
-        return CutoffOutcome::Fallback;
-    }
-    let Some(cur_kdeps) = cx.artifacts.kernel_deps_hash(k) else { return CutoffOutcome::Fallback };
-    let manifest = cx.artifacts.manifest_refs(k);
-
-    // Subcase 2a: every import's kernel section is unchanged; reuse `Section::Kernel` verbatim.
-    if entry.kernel_deps_hash == Some(cur_kdeps) {
-        let Ok((_, _, khash)) = src.place(Section::Kernel) else { return CutoffOutcome::Fallback };
-        let Ok(new_hash) = super::interface::repack_artifact(&src, &header, &manifest, None, &cx.artifacts.dir) else {
-            return CutoffOutcome::Fallback;
-        };
-        let _ = cache.update_repacked(
-            module_key, cache_key_hash, entry, &new_hash, &entry.public_hash, &cur_kdeps,
-            &layout.files[k], &cx.artifacts.dir,
-        );
-        cx.artifacts.set(k, new_hash, Origin::Built);
-        cx.artifacts.set_public(k, entry.public_hash);
-        cx.artifacts.set_kernel(k, khash);
-        if !recovery::in_lane() {
-            let store = cx.artifacts.dir.clone();
-            if super::checkpoint::restore_artifact_from(cx, &store, k, m, &new_hash, false, true).is_none() {
-                return CutoffOutcome::Fallback;
-            }
-            cx.artifacts.set_public(k, entry.public_hash);
-        }
-        return CutoffOutcome::Repack;
-    }
-
-    // Subcase 2b: an upstream private declaration or unexposed def changed its kernel section;
-    // skip parse/elaborate/compile and strictly re-check `Section::Constants` directly in `leap-kernel`
-    // under the module's recorded uniform effective limits (falling back to source if limits were scoped
-    // per-declaration or unavailable).
-    let Some(kl) = output.kernel_limits else { return CutoffOutcome::Fallback };
-    let recheck_limits = crate::kernel::worker::Limits {
-        heartbeats: kl.heartbeats,
-        max_rec_depth: kl.max_rec_depth,
-        cancelled: &|| false,
-    };
-    let Ok(const_bytes) = src.section(Section::Constants) else { return CutoffOutcome::Fallback };
-    enter_module_restore(cx, m, true);
-    let meta = &mut cx.e.m;
-    let mod_idx = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
-    let empty_renames = FxHashMap::default();
-    let (consts, _wf, _structural) = super::const_section::read_all(&mut meta.st, mod_idx, const_bytes, &empty_renames, true);
-    let mut forms = FxHashMap::default();
-    for (vkey, form) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
-        for n in output.visibility[vkey].as_array().into_iter().flatten() {
-            forms.insert(crate::info::name(&mut meta.st.names, n), form);
-        }
-    }
-    let first = meta.env.len();
-    for c in consts {
-        let form = forms.get(&c.name).copied().unwrap_or(Exported::AsIs);
-        if meta.loaded_copy(c.name).is_some() && meta.adopt_const(&c, form) {
-            continue;
-        }
-        meta.add_const(c, form);
-    }
-    let (mut added, unsafe_defs): (Vec<_>, Vec<_>) = meta.env.since(&meta.st, first).partition(|c| !c.unsafe_);
-    added.extend(unsafe_defs);
-    let i0 = crate::instr::count_with_workers();
-    let native = cx.artifacts.native(k, meta.modules.as_ref().expect("the build's modules"));
-    let manifest = cx.artifacts.manifest_refs(k);
-    let checked = match &mut meta.kernel {
-        Some(kernel) => strict_kernel_recheck_and_repack(
-            kernel, &meta.st, &meta.env, native, &added, &recheck_limits, &src, &header, &manifest, &cx.artifacts.dir,
-        ),
-        None => Ok(None),
-    };
-    stages.check += crate::instr::count_with_workers() - i0;
-    let (new_hash, new_khash) = match checked {
-        Ok(Some(res)) => res,
-        Ok(None) => {
-            forget_since(&mut cx.e.m, start);
-            return CutoffOutcome::Fallback;
-        }
-        Err(reason) => return CutoffOutcome::Irreversible(reason),
-    };
-    let _ = cache.update_repacked(
-        module_key, cache_key_hash, entry, &new_hash, &entry.public_hash, &cur_kdeps,
-        &layout.files[k], &cx.artifacts.dir,
-    );
-    cx.artifacts.set(k, new_hash, Origin::Built);
-    cx.artifacts.set_public(k, entry.public_hash);
-    cx.artifacts.set_kernel(k, new_khash);
-    if !recovery::in_lane() {
-        // Reinstall cleanly from the repacked artifact (which brings Records, Entries, Parser, and partial_axioms)
-        // while keeping the kernel section already committed above via `ws_kernel_preinstalled`.
-        forget_since(&mut cx.e.m, start);
-        cx.e.m.ws_kernel_preinstalled.insert(k as u32);
-        let store = cx.artifacts.dir.clone();
-        if super::checkpoint::restore_artifact_from(cx, &store, k, m, &new_hash, false, true).is_none() {
-            cx.e.m.ws_kernel_preinstalled.remove(&(k as u32));
-            return CutoffOutcome::Irreversible(format!("restore after kernel commit failed for {m}"));
-        }
-        // `ws_kernel_preinstalled` recorded `partial_axioms` and skipped re-importing into the live kernel,
-        // so record `k`'s newly committed kernel section in `root_kernels.sources.imported` here.
-        let repacked = Artifact::open(&store, &new_hash)
-            .unwrap_or_else(|e| panic!("{m}: reopen repacked artifact: {e}"));
-        let (koff, klen, kh) = repacked
-            .place(Section::Kernel)
-            .unwrap_or_else(|e| panic!("{m}: repacked kernel section: {e}"));
-        let at = crate::kernel::worker::SectionAt {
-            path: repacked.path,
-            offset: koff as u64,
-            len: klen as u64,
-            hash: kh,
-        };
-        let modules = cx.e.m.modules.as_ref().expect("the build's modules");
-        let native = cx.artifacts.native(k, modules);
-        cx.e.m.root_kernels.sources.imported.push((
-            crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native },
-            at,
-        ));
-        cx.artifacts.set_public(k, entry.public_hash);
-    }
-    CutoffOutcome::Recheck
 }
 
 /// Classify whether a built module is path-dependent for `UserCache` publication.
@@ -3004,7 +2736,7 @@ fn discard_build(cx: &mut Cx, m: &str, start: usize) {
 }
 
 /// Forget the environment's constants from the `start`-th on: a module's partial build.
-fn forget_since(meta: &mut crate::meta::Meta, start: usize) {
+pub(super) fn forget_since(meta: &mut crate::meta::Meta, start: usize) {
     let partial: Vec<crate::name::Name> = (start..meta.env.len()).map(|i| meta.env.name_at(i)).collect();
     for n in partial {
         if meta.env.index_of(n).is_some_and(|i| i >= start) {
@@ -3786,9 +3518,9 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
         let ir_exts = regions.as_ref().map(|r| r.ir_exts.clone());
         let ir_decls = regions.as_ref().map(|r| r.ir_decls.clone());
         let data = ModuleData { imports: parse.imports.clone(), parser: super::equiv::parser_entries(&cx.e.m.st.names, &parse),
-            visibility: v, renames: Vec::new(), recursion: cx.e.recursion_json(first), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone(), kernel_limits: None };
+            visibility: v, renames: Vec::new(), recursion: cx.e.recursion_json(first), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone(), self_digests: None };
         let artifact = olean_error_fault("post-commit-store", m)
-            .and_then(|()| store_artifact(cx, k, crate::artifact::Origin::StandIn, &const_refs, &parsed_records, &data, regions.as_ref(), section))
+            .and_then(|()| store_artifact(cx, k, crate::artifact::Origin::StandIn, &const_refs, &parsed_records, &parse, data, regions.as_ref(), section))
             .map_err(|reason| OleanError::irreversible(None, reason))?;
         if regions.is_some() {
             olean_error_fault("post-commit-entries", m)
@@ -4092,17 +3824,6 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
 #[allow(clippy::too_many_arguments)]
 fn commit_module(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate::env::Const], records: &[crate::record::Record], parser: &crate::parse::state::Module,
     our_parser: &serde_json::Value, our_visibility: &serde_json::Value, region: Option<crate::elab::lean_meta::ExportedRegions>, stages: &mut Stages) -> Result<(), Status> {
-    let default_limit = crate::kernel::worker::Limits::from_options(&cx.e.m.project_opts).check_limit();
-    let kernel_limits = cx
-        .e
-        .m
-        .kernel
-        .as_ref()
-        .and_then(|kernel| kernel.uniform_recorded_limit(&cx.e.m.env, consts, default_limit))
-        .map(|l| super::module_data::KernelLimits {
-            heartbeats: l.heartbeats,
-            max_rec_depth: l.max_rec_depth,
-        });
     let i0 = crate::instr::count_with_workers();
     let section = match cx.e.m.kernel.as_mut().map(|kernel| kernel.commit_module(crate::kernel::worker::Provenance::Source)) {
         Some(Ok(section)) => section,
@@ -4111,7 +3832,7 @@ fn commit_module(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate:
     };
     stages.check += crate::instr::count_with_workers() - i0;
     let i0 = crate::instr::raw();
-    if let Err(reason) = write_artifact(cx, m, k, start, consts, records, parser, our_parser, our_visibility, region, section, kernel_limits) {
+    if let Err(reason) = write_artifact(cx, m, k, start, consts, records, parser, our_parser, our_visibility, region, section) {
         return Err(Status::Failed { stage: "write", command: None, line: None, kind: None, reason });
     }
     stages.write += crate::instr::raw() - i0;
@@ -4122,8 +3843,7 @@ fn commit_module(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate:
 /// install its Lean entries from there for the modules after it.
 #[allow(clippy::too_many_arguments)]
 fn write_artifact(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate::env::Const], records: &[crate::record::Record], module: &crate::parse::state::Module,
-    parser: &serde_json::Value, visibility: &serde_json::Value, regions: Option<crate::elab::lean_meta::ExportedRegions>, kernel: (crate::artifact::Hash, Vec<u8>),
-    kernel_limits: Option<super::module_data::KernelLimits>) -> Result<(), String> {
+    parser: &serde_json::Value, visibility: &serde_json::Value, regions: Option<crate::elab::lean_meta::ExportedRegions>, kernel: (crate::artifact::Hash, Vec<u8>)) -> Result<(), String> {
     let names = &cx.e.m.st.names;
     let name = |n| crate::record::name_json(names, n);
     let renames = cx.renamed.get(&(k as u32)).into_iter().flatten().map(|&(stock, ours)| (name(stock), name(ours))).collect();
@@ -4135,11 +3855,11 @@ fn write_artifact(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate
     let ir_exts = regions.as_ref().map(|r| r.ir_exts.clone());
     let ir_decls = regions.as_ref().map(|r| r.ir_decls.clone());
     let data = ModuleData { imports: module.imports.clone(), parser: parser.clone(),
-        visibility: visibility.clone(), renames, recursion: cx.e.recursion_json(start), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone(), kernel_limits };
+        visibility: visibility.clone(), renames, recursion: cx.e.recursion_json(start), partial_axioms, entries_immutable, ir_immutable, ir_exts: ir_exts.clone(), ir_decls: ir_decls.clone(), cold_entries_immutable, cold_entries_exts: cold_entries_exts.clone(), self_digests: None };
     // A forked lane without a stock comparison builds this single module and exits immediately; skip
     // re-opening the artifact, installing its entries, and updating root-kernel sources that die with the lane.
     let terminal_lane = recovery::in_lane() && cx.reference.is_none();
-    let artifact = store_artifact_opt(cx, k, crate::artifact::Origin::Built, consts, records, &data, regions.as_ref(), kernel, !terminal_lane)?;
+    let artifact = store_artifact_opt(cx, k, crate::artifact::Origin::Built, consts, records, module, data, regions.as_ref(), kernel, !terminal_lane)?;
     if let Some(artifact) = artifact && regions.is_some() {
         crate::elab::lean_meta::install_module_entries(&mut cx.e, m, &artifact, entries_immutable, cold_entries_immutable, cold_entries_exts, ir_immutable, ir_exts, ir_decls)?;
     } else if terminal_lane {
@@ -4151,19 +3871,37 @@ fn write_artifact(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate
 /// Store the artifact of module `k` of the build, of origin `origin`, with the kernel's section `kernel` (its BLAKE3 and
 /// bytes), and note it as the module's.
 #[allow(clippy::too_many_arguments)]
-fn store_artifact(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts: &[&crate::env::Const], records: &[crate::record::Record], data: &ModuleData,
+fn store_artifact(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts: &[&crate::env::Const], records: &[crate::record::Record], parser: &crate::parse::state::Module, data: ModuleData,
     regions: Option<&crate::elab::lean_meta::ExportedRegions>, kernel: (crate::artifact::Hash, Vec<u8>)) -> Result<crate::artifact::Artifact, String> {
-    Ok(store_artifact_opt(cx, k, origin, consts, records, data, regions, kernel, true)?.expect("opened artifact"))
+    Ok(store_artifact_opt(cx, k, origin, consts, records, parser, data, regions, kernel, true)?.expect("opened artifact"))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts: &[&crate::env::Const], records: &[crate::record::Record], data: &ModuleData,
+fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts: &[&crate::env::Const], records: &[crate::record::Record], parser: &crate::parse::state::Module, mut data: ModuleData,
     regions: Option<&crate::elab::lean_meta::ExportedRegions>, kernel: (crate::artifact::Hash, Vec<u8>), install_for_next: bool) -> Result<Option<crate::artifact::Artifact>, String> {
     use crate::artifact::Section;
-    let module_data = serde_json::to_vec(data).expect("module data");
+    let module_data_raw = serde_json::to_vec(&data).expect("module data");
     let constants = super::write::Writer::checkpoint(&cx.e.m.st, consts, &cx.e.m.env);
     let records_bytes = crate::record_bin::encode(&cx.e.m.st.names, records);
     let header = cx.artifacts.header(k, origin);
+    let self_digests = super::interface::compute_self_digests(&super::interface::DigestInputs {
+        header: &header,
+        st: &cx.e.m.st,
+        env: &cx.e.m.env,
+        consts,
+        records,
+        parser,
+        visibility: &data.visibility,
+        recursion: &data.recursion,
+        partial_axioms: &data.partial_axioms,
+        constants_bytes: &constants,
+        records_bytes: &records_bytes,
+        module_data_bytes: &module_data_raw,
+        regions,
+    });
+    let is_module = data.visibility.get("module").and_then(|v| v.as_bool()).unwrap_or(false);
+    data.self_digests = Some(self_digests);
+    let module_data = serde_json::to_vec(&data).expect("module data");
     let manifest = cx.artifacts.manifest_refs(k);
     let mut sections = vec![(Section::Constants, &constants[..]), (Section::Records, &records_bytes[..]), (Section::Module, &module_data[..]), (Section::Kernel, &kernel.1[..])];
     if let Some(regions) = regions {
@@ -4175,7 +3913,7 @@ fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, co
     }
     let hash = crate::artifact::store_refs(&cx.artifacts.dir, &header, &manifest, &sections).map_err(|e| format!("storing the artifact: {e}"))?;
     cx.artifacts.set(k, hash, origin);
-    cx.artifacts.set_kernel(k, kernel.0);
+    cx.artifacts.set_digests(k, is_module, self_digests);
     if !install_for_next {
         return Ok(None);
     }
@@ -4499,252 +4237,6 @@ mod tests {
             Some(true),
         );
 
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn strict_kernel_recheck_refuses_bad_theorem_handles_lost_kernel_and_post_commit_repack_error() {
-        use crate::artifact::{Artifact, Header, Origin, Section};
-        use crate::env::{Block, Const, Env, Kind, Store};
-        use crate::kernel::worker::{BuildKernel, NativeModule};
-
-        let root = std::env::temp_dir().join(format!("leap-driver-recheck-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let store = root.join("store");
-        let out_ok = root.join("out-ok");
-        std::fs::create_dir_all(&store).unwrap();
-        std::fs::create_dir_all(&out_ok).unwrap();
-        let not_a_dir = root.join("not-a-dir");
-        std::fs::write(&not_a_dir, b"file").unwrap();
-
-        let header = Header { module: "M".into(), origin: Origin::Built, base: [1; 32], direct: Vec::new() };
-        let src_hash = crate::artifact::store(
-            &store,
-            &header,
-            &[],
-            &[
-                (Section::Constants, b"consts"),
-                (Section::Records, b"recs"),
-                (Section::Module, b"{}"),
-                (Section::Kernel, b"old-kernel"),
-            ],
-        )
-        .unwrap();
-        let src = Artifact::open(&store, &src_hash).unwrap();
-
-        let mut st = Store::empty();
-        let env = Env::new(Vec::new());
-        let prop = st.prop();
-        let bad_name = st.names.of("badThm");
-        let bad_thm = Const {
-            name: bad_name,
-            lparams: Vec::new(),
-            ty: prop,
-            kind: Kind::Thm { value: prop.into(), all: Block::Alone },
-            unsafe_: false,
-        };
-        let good_name = st.names.of("goodAx");
-        let good_ax = Const {
-            name: good_name,
-            lparams: Vec::new(),
-            ty: prop,
-            kind: Kind::Axiom,
-            unsafe_: false,
-        };
-        let native = || NativeModule {
-            index: 0,
-            name: "M".into(),
-            imports: Vec::new(),
-            partial_axioms: Vec::new(),
-        };
-
-        // 1. Refused theorem must NOT commit a replacement axiom; it must roll back cleanly (`Ok(None)`)
-        //    and leave the kernel usable for a subsequent valid check.
-        {
-            let (mut kernel, handle) = BuildKernel::start_in_process_for_test(None);
-            kernel.register_modules(&[(0, "M".into())]).unwrap();
-            let res = super::strict_kernel_recheck_and_repack(
-                &mut kernel, &st, &env, native(), &[&bad_thm], &crate::kernel::worker::Limits::NONE, &src, &header, &[], &out_ok,
-            );
-            assert!(matches!(res, Ok(None)), "refused theorem must fall back cleanly, got {res:?}");
-            assert!(!kernel.declared(&st, bad_name), "refused theorem must not leave a replacement axiom in the kernel");
-            let ok = super::strict_kernel_recheck_and_repack(
-                &mut kernel, &st, &env, native(), &[&good_ax], &crate::kernel::worker::Limits::NONE, &src, &header, &[], &out_ok,
-            );
-            assert!(matches!(ok, Ok(Some(_))), "kernel must remain usable after clean rollback, got {ok:?}");
-            drop(kernel);
-            let _ = handle.join();
-        }
-
-        // 2. Lost kernel response mid-`CheckStrict` (server reads CheckStrict after RegisterModules + BeginModule
-        //    and drops without replying) MUST panic with `LOST_IN_REQUEST` (triggering `Phase::Restore` supervisor
-        //    recovery), publish zero artifacts, and leave the dead kernel permanently unusable (`LOST_IDLE`).
-        {
-            let out_lost = root.join("out-lost");
-            std::fs::create_dir_all(&out_lost).unwrap();
-            let panic_text = |payload: Box<dyn std::any::Any + Send>| -> String {
-                if let Some(s) = payload.downcast_ref::<String>() {
-                    s.clone()
-                } else if let Some(s) = payload.downcast_ref::<&str>() {
-                    (*s).to_owned()
-                } else {
-                    String::new()
-                }
-            };
-            let (mut kernel, handle) = BuildKernel::start_in_process_for_test(Some(2));
-            kernel.register_modules(&[(0, "M".into())]).unwrap();
-            let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                super::strict_kernel_recheck_and_repack(
-                    &mut kernel, &st, &env, native(), &[&good_ax], &crate::kernel::worker::Limits::NONE, &src, &header, &[], &out_lost,
-                )
-            }));
-            let msg = panic_text(caught.expect_err("lost kernel mid-CheckStrict must panic for supervisor recovery"));
-            assert!(
-                msg.contains(crate::kernel::worker::LOST_IN_REQUEST),
-                "expected LOST_IN_REQUEST panic, got: {msg}",
-            );
-            assert!(
-                std::fs::read_dir(&out_lost).unwrap().next().is_none(),
-                "lost kernel must publish no artifacts",
-            );
-            // A subsequent attempt on the same lost kernel must never succeed or reuse it.
-            let reuse = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                super::strict_kernel_recheck_and_repack(
-                    &mut kernel, &st, &env, native(), &[&good_ax], &crate::kernel::worker::Limits::NONE, &src, &header, &[], &out_lost,
-                )
-            }));
-            let reuse_msg = panic_text(reuse.expect_err("failed kernel must never be reused"));
-            assert!(
-                reuse_msg.contains(crate::kernel::worker::LOST_IDLE),
-                "expected LOST_IDLE panic on reuse attempt, got: {reuse_msg}",
-            );
-            drop(kernel);
-            let _ = handle.join();
-        }
-
-        // 3. Repack failure AFTER successful kernel commit must return `Err(...)` (irreversible)
-        //    so the caller never reuses the already-committed kernel or publishes a cache entry.
-        {
-            let (mut kernel, handle) = BuildKernel::start_in_process_for_test(None);
-            kernel.register_modules(&[(0, "M".into())]).unwrap();
-            let res = super::strict_kernel_recheck_and_repack(
-                &mut kernel, &st, &env, native(), &[&good_ax], &crate::kernel::worker::Limits::NONE, &src, &header, &[], &not_a_dir,
-            );
-            match res {
-                Err(msg) => assert!(msg.contains("repack after kernel commit failed"), "unexpected error: {msg}"),
-                other => panic!("post-commit repack failure must be irreversible, got {other:?}"),
-            }
-            drop(kernel);
-            let _ = handle.join();
-        }
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn strict_kernel_recheck_enforces_effective_limits_and_uniform_limit_gate() {
-        use crate::artifact::{Artifact, Header, Origin, Section};
-        use crate::env::{Block, Const, Env, Hints, Kind, Store};
-        use crate::kernel::worker::{BuildKernel, CheckLimit, Limits, NativeModule};
-
-        let root = std::env::temp_dir().join(format!("leap-driver-recheck-limits-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let store = root.join("store");
-        let out_ok = root.join("out-ok");
-        std::fs::create_dir_all(&store).unwrap();
-        std::fs::create_dir_all(&out_ok).unwrap();
-
-        let header = Header { module: "M".into(), origin: Origin::Built, base: [2; 32], direct: Vec::new() };
-        let src_hash = crate::artifact::store(
-            &store,
-            &header,
-            &[],
-            &[
-                (Section::Constants, b"consts"),
-                (Section::Records, b"recs"),
-                (Section::Module, b"{}"),
-                (Section::Kernel, b"old-kernel"),
-            ],
-        )
-        .unwrap();
-        let src = Artifact::open(&store, &src_hash).unwrap();
-
-        let mut st = Store::empty();
-        let one = st.lv.succ(crate::level::LevelStore::ZERO);
-        let type0 = st.sort(one);
-        let nat_n = st.names.of("MyNat");
-        let zero_n = st.names.of("MyNat.zero");
-        let succ_n = st.names.of("MyNat.succ");
-        let nat_e = st.cnst(nat_n, &[]);
-        let zero_e = st.cnst(zero_n, &[]);
-        let succ_e = st.cnst(succ_n, &[]);
-        let n_name = st.names.of("n");
-        let succ_ty = st.pi(n_name, crate::expr::BI::Default, nat_e, nat_e);
-        let c_nat = Const { name: nat_n, lparams: vec![], ty: type0, kind: Kind::Axiom, unsafe_: false };
-        let c_zero = Const { name: zero_n, lparams: vec![], ty: nat_e, kind: Kind::Axiom, unsafe_: false };
-        let c_succ = Const { name: succ_n, lparams: vec![], ty: succ_ty, kind: Kind::Axiom, unsafe_: false };
-        let mut deep_val = zero_e;
-        for _ in 0..48 {
-            deep_val = st.app(succ_e, deep_val);
-        }
-        let deep_n = st.names.of("Deep.val");
-        let c_deep = Const {
-            name: deep_n,
-            lparams: vec![],
-            ty: nat_e,
-            kind: Kind::Def { value: deep_val, hints: Hints::Regular(0), all: Block::Alone, partial: false },
-            unsafe_: false,
-        };
-        let env = Env::new(vec![c_nat.clone(), c_zero.clone(), c_succ.clone(), c_deep.clone()]);
-        let batch = [&c_nat, &c_zero, &c_succ, &c_deep];
-        let native = || NativeModule { index: 0, name: "M".into(), imports: Vec::new(), partial_axioms: Vec::new() };
-
-        let (mut kernel, handle) = BuildKernel::start_in_process_for_test(None);
-        kernel.register_modules(&[(0, "M".into())]).unwrap();
-
-        // 1. Uniform recorded limits gate: missing limit -> None; scoped overrides -> None; uniform -> Some.
-        let default_lim = CheckLimit { heartbeats: 200_000_000, max_rec_depth: 512 };
-        assert_eq!(kernel.uniform_recorded_limit(&env, &[], default_lim), Some(default_lim));
-        assert_eq!(kernel.uniform_recorded_limit(&env, &batch, default_lim), None, "missing limit must fail closed");
-        for i in 0..4 {
-            kernel.limit_pending(i, 50_000, 128);
-        }
-        assert_eq!(
-            kernel.uniform_recorded_limit(&env, &batch, default_lim),
-            Some(CheckLimit { heartbeats: 50_000, max_rec_depth: 128 }),
-        );
-        kernel.limit_pending(3, 10_000, 128);
-        assert_eq!(
-            kernel.uniform_recorded_limit(&env, &batch, default_lim),
-            None,
-            "scoped per-declaration override must force source fallback",
-        );
-
-        // 2. Low heartbeat limit refuses `c_deep` cleanly (falling back to source) and rolls back.
-        let tight_hb = Limits { heartbeats: 10, max_rec_depth: 512, cancelled: &|| false };
-        let res_hb = super::strict_kernel_recheck_and_repack(
-            &mut kernel, &st, &env, native(), &batch, &tight_hb, &src, &header, &[], &out_ok,
-        );
-        assert!(matches!(res_hb, Ok(None)), "tight heartbeat limit must refuse and fall back, got {res_hb:?}");
-        assert!(!kernel.declared(&st, deep_n));
-
-        // 3. Low maxRecDepth refuses `c_deep` cleanly (falling back to source) and rolls back.
-        let tight_depth = Limits { heartbeats: 0, max_rec_depth: 1, cancelled: &|| false };
-        let res_depth = super::strict_kernel_recheck_and_repack(
-            &mut kernel, &st, &env, native(), &batch, &tight_depth, &src, &header, &[], &out_ok,
-        );
-        assert!(matches!(res_depth, Ok(None)), "tight maxRecDepth must refuse and fall back, got {res_depth:?}");
-        assert!(!kernel.declared(&st, deep_n));
-
-        // 4. Generous effective limits accept and repack cleanly on the same kernel.
-        let generous = Limits { heartbeats: 200_000_000, max_rec_depth: 512, cancelled: &|| false };
-        let res_ok = super::strict_kernel_recheck_and_repack(
-            &mut kernel, &st, &env, native(), &batch, &generous, &src, &header, &[], &out_ok,
-        );
-        assert!(matches!(res_ok, Ok(Some(_))), "generous limits must accept and repack, got {res_ok:?}");
-
-        drop(kernel);
-        let _ = handle.join();
         let _ = std::fs::remove_dir_all(&root);
     }
 

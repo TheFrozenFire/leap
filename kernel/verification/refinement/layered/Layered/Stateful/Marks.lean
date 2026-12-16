@@ -508,7 +508,7 @@ theorem rep_phys_strName {s s' : parse.Input} {rows : U32 → Option env.Decl}
   have hul : Unleased { s with env := e' } :=
     Unleased.of_backing hp.unleased hbk (by simp [TermsBackingKept])
   have hpf : RepPhysFailed { s with env := e' } rows :=
-    { envRows := hp.envRows.of_declsKept ⟨hdecl, hcache'⟩
+    { envRows := hp.envRows.kept ⟨hdecl, hcache'⟩
       keys := hk'
       terms := hp.terms
       termNames := termNamesIn_mono_names hp.keys.tables.1 hk'.tables.1 hp.termNames hpreN
@@ -559,7 +559,7 @@ theorem rep_phys_numName {s s' : parse.Input} {rows : U32 → Option env.Decl}
   have hul : Unleased { s with env := e' } :=
     Unleased.of_backing hp.unleased hbk (by simp [TermsBackingKept])
   have hpf : RepPhysFailed { s with env := e' } rows :=
-    { envRows := hp.envRows.of_declsKept ⟨hdecl, hcache'⟩
+    { envRows := hp.envRows.kept ⟨hdecl, hcache'⟩
       keys := hk'
       terms := hp.terms
       termNames := termNamesIn_mono_names hp.keys.tables.1 hk'.tables.1 hp.termNames hpreN
