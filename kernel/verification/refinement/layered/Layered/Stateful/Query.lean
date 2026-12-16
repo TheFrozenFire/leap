@@ -467,7 +467,7 @@ private theorem rep_string_flag {s : parse.Input} {k : Model.K} {g : RepGhost} {
 
 private theorem closedClean_no_string {N : Nat → Option expr_ast.Node} {F : U32 → Prop}
     (closed : ClosedClean N (NodeClean [] True False) F) {e : U32}
-    (hasStr : TermHasStr (fun u => N u.val) e) : ¬ F e := by
+    (hasStr : Layered.Check.CTermHasStr (fun u => N u.val) e) : ¬ F e := by
   have atNode {u : U32} {nd : expr_ast.Node} (found : N u.val = some nd) (hu : F u) :
       NodeClean [] True False nd ∧ ∀ c ∈ nodeChildren nd, F c := by
     obtain ⟨other, cell, clean, children⟩ := closed u hu
@@ -589,7 +589,7 @@ theorem check_string_literals_rep_frame {s s' : parse.Input} {k : Model.K} {g : 
     (hrep : Rep s k g ctr)
     (hcall : parse.Input.check_string_literals s e = .ok (r, s')) :
     Rep s' k g ctr ∧ s'.t = s.t ∧ s'.env = s.env ∧
-    (r = .Ok () → HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e →
+    (r = .Ok () → Layered.Check.CTermHasStr (fun u => termCell s.t.scope u.val) e →
       s'.string_package = true) := by
   have ⟨_, _, phys, _, _, caches, _⟩ := hrep
   unfold parse.Input.check_string_literals at hcall
@@ -639,7 +639,7 @@ theorem check_string_literals_flag {s s' : parse.Input} {e : U32}
     (s'.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm) ∧
     (s'.string_package = true → StringPackageAdmitted s) ∧
     (s.string_package = true → s'.string_package = true) ∧
-    (r = .Ok () → HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e →
+    (r = .Ok () → Layered.Check.CTermHasStr (fun u => termCell s.t.scope u.val) e →
       s'.string_package = true) := by
   unfold parse.Input.check_string_literals at hcall
   by_cases hs : s.string_package = true

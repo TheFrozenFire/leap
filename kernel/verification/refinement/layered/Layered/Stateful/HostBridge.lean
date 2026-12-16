@@ -78,21 +78,6 @@ theorem srcLevelsOfWorld_u32 (W : Layered.Nbe.World) (l : U32) :
   cases l with | mk bv =>
   simp [UScalar.val]
 
-/-- Whether a string literal `.Str` occurs in a term DAG `e` (mirrors `Strengthen.CTermHasStr`). -/
-inductive TermHasStr (node : U32 → Option expr_ast.Node) : U32 → Prop where
-  | str {e s} : node e = some (.Str s) → TermHasStr node e
-  | projRecv {e owner idx recv} : node e = some (.Proj owner idx recv) →
-      TermHasStr node recv → TermHasStr node e
-  | appL {e f a} : node e = some (.App f a) → TermHasStr node f → TermHasStr node e
-  | appR {e f a} : node e = some (.App f a) → TermHasStr node a → TermHasStr node e
-  | lamDom {e d b} : node e = some (.Lam d b) → TermHasStr node d → TermHasStr node e
-  | lamBody {e d b} : node e = some (.Lam d b) → TermHasStr node b → TermHasStr node e
-  | piDom {e d b} : node e = some (.Pi d b) → TermHasStr node d → TermHasStr node e
-  | piBody {e d b} : node e = some (.Pi d b) → TermHasStr node b → TermHasStr node e
-  | letTy {e t v b} : node e = some (.Let t v b) → TermHasStr node t → TermHasStr node e
-  | letVal {e t v b} : node e = some (.Let t v b) → TermHasStr node v → TermHasStr node e
-  | letBody {e t v b} : node e = some (.Let t v b) → TermHasStr node b → TermHasStr node e
-
 /-- `Nat`/`Bool` builtin slots resolved in `W.known` are kept (`Strengthen.KnownClean`). -/
 def KnownKept (W : Layered.Nbe.World) (keep : U32 → Bool) : Prop :=
   (∀ n, W.known.nat = some n → keep n = true) ∧
@@ -122,10 +107,10 @@ structure KeepClosed (W : Layered.Nbe.World) (keep : U32 → Bool) : Prop where
     (∀ np ni nm nmin rules k ind r, d.kind = .Recursor np ni nm nmin rules k ind →
       r ∈ rules.val → NoFree W.node r.rhs)
   declStrClean : ∀ n d, keep n = true → W.decl n = some d →
-    (TermHasStr W.node d.ty → StringKnownKept W keep) ∧
-    (∀ val hints, d.kind = .Definition val hints → TermHasStr W.node val → StringKnownKept W keep) ∧
+    (Layered.Check.CTermHasStr W.node d.ty → StringKnownKept W keep) ∧
+    (∀ val hints, d.kind = .Definition val hints → Layered.Check.CTermHasStr W.node val → StringKnownKept W keep) ∧
     (∀ np ni nm nmin rules k ind r, d.kind = .Recursor np ni nm nmin rules k ind →
-      r ∈ rules.val → TermHasStr W.node r.rhs → StringKnownKept W keep)
+      r ∈ rules.val → Layered.Check.CTermHasStr W.node r.rhs → StringKnownKept W keep)
 
 /-- The ten string-literal support slots resolved in `W.known` (`String`, `String.ofList`, `Char`,
 `Char.ofNat`, `List`, `List.nil`, `List.cons`, `Nat`, `Nat.zero`, `Nat.succ`) are safe declarations
@@ -155,7 +140,7 @@ slots resolved to safe declarations, and a numeral in `e` has `Nat` resolved to 
 def SafeTerm (W : Layered.Nbe.World) (ps : List U32) (e : U32) : Prop :=
   (∀ c, CTermNames W.node e c → ∃ d, W.decl c = some d ∧ d.Safe) ∧
   Layered.Check.TermLevelsIn W ps e ∧
-  (TermHasStr W.node e → StringSupportResolved W) ∧
+  (Layered.Check.CTermHasStr W.node e → StringSupportResolved W) ∧
   (Layered.Check.CTermHasNat W.node e → NatSupportResolved W)
 
 /-- Motive of `derives_safeCheck`: a full inference under a substitution-free environment in a safe
@@ -461,21 +446,6 @@ theorem noFree_frees_false {node : U32 → Option expr_ast.Node} {e : U32} (h : 
     | projRecv h' hf => cases nd_eq h h'; exact ihs hf
     | _ => exact absurd (nd_eq h ‹_›) (by simp)
 
-theorem termHasStr_of_c {node : U32 → Option expr_ast.Node} {e : U32}
-    (h : Layered.Check.CTermHasStr node e) : TermHasStr node e := by
-  induction h with
-  | str h => exact .str h
-  | projRecv h _ ih => exact .projRecv h ih
-  | appL h _ ih => exact .appL h ih
-  | appR h _ ih => exact .appR h ih
-  | lamDom h _ ih => exact .lamDom h ih
-  | lamBody h _ ih => exact .lamBody h ih
-  | piDom h _ ih => exact .piDom h ih
-  | piBody h _ ih => exact .piBody h ih
-  | letTy h _ ih => exact .letTy h ih
-  | letVal h _ ih => exact .letVal h ih
-  | letBody h _ ih => exact .letBody h ih
-
 theorem restrict_decl_some {W : Layered.Nbe.World} {keep : U32 → Bool} {n : U32} {d : DeclInfo}
     (h : (restrictWorld W keep).decl n = some d) : keep n = true ∧ W.decl n = some d := by
   simp only [restrictWorld] at h
@@ -498,10 +468,10 @@ theorem crowEdge_of_restrict {W : Layered.Nbe.World} {keep : U32 → Bool} {n m 
 private theorem cleanTerm_of_keep {W : Layered.Nbe.World} {keep : U32 → Bool} {e : U32}
     (hnoFree : NoFree W.node e)
     (hnames : ∀ c, CTermNames W.node e c → keep c = true)
-    (hstr : TermHasStr W.node e → StringKnownKept W keep) :
+    (hstr : Layered.Check.CTermHasStr W.node e → StringKnownKept W keep) :
     Layered.Check.CleanTerm (restrictWorld W keep) (fun n => !keep n) (fun _ => False) e := by
   refine ⟨fun c hc => by simp [hnames c hc], fun i hi => noFree_frees_false hnoFree hi, fun hs => ?_⟩
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hstr (termHasStr_of_c hs)
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hstr hs
   exact ⟨fun n hn => by simp [h1 n hn], fun n hn => by simp [h2 n hn], fun n hn => by simp [h3 n hn],
     fun n hn => by simp [h4 n hn], fun n hn => by simp [h5 n hn], fun n hn => by simp [h6 n hn],
     fun n hn => by simp [h7 n hn]⟩
@@ -551,7 +521,7 @@ theorem knownClean_restrict {W : Layered.Nbe.World} {keep : U32 → Bool}
 theorem cleanTerm_restrict {W : Layered.Nbe.World} {keep : U32 → Bool} {e : U32}
     (hnoFree : NoFree W.node e)
     (hnames : ∀ c, CTermNames W.node e c → keep c = true)
-    (hstr : TermHasStr W.node e → StringKnownKept W keep) :
+    (hstr : Layered.Check.CTermHasStr W.node e → StringKnownKept W keep) :
     Layered.Check.CleanTerm (restrictWorld W keep) (fun n => !keep n) (fun _ => False) e := by
   exact cleanTerm_of_keep hnoFree hnames hstr
 
@@ -563,10 +533,10 @@ theorem declDerivesCert_restrict {W : Layered.Nbe.World} {keep : U32 → Bool}
     (hcert : Layered.Check.DeclDerivesCert W d value thm)
     (hnoFreeTy : NoFree W.node d.ty)
     (hnamesTy : ∀ c, CTermNames W.node d.ty c → keep c = true)
-    (hstrTy : TermHasStr W.node d.ty → StringKnownKept W keep)
+    (hstrTy : Layered.Check.CTermHasStr W.node d.ty → StringKnownKept W keep)
     (hval : ∀ v, value = some v →
       NoFree W.node v ∧ (∀ c, CTermNames W.node v c → keep c = true) ∧
-      (TermHasStr W.node v → StringKnownKept W keep)) :
+      (Layered.Check.CTermHasStr W.node v → StringKnownKept W keep)) :
     Layered.Check.DeclDerivesCert (restrictWorld W keep) d value thm := by
   exact Layered.Check.declDerivesCert_strengthen (worldSubClosed_restrict hclosed)
     (knownClean_restrict hknown) hcert (cleanTerm_restrict hnoFreeTy hnamesTy hstrTy)
@@ -1102,10 +1072,10 @@ theorem keepClosed_of_coneRefsClosed_of_keep {W : Layered.Nbe.World} {g : GenCon
     (hkeep : ∀ n, keepOfCone C decodeName n = true → keep n = true)
     (hrows : ∀ n d, keep n = true → W.decl n = some d → keepOfCone C decodeName n = true)
     (hstrC : ∀ h r d, r ∈ C → decodeName h = some r.name → W.decl h = some d →
-      (TermHasStr W.node d.ty ∨
-       (∃ val hints, d.kind = .Definition val hints ∧ TermHasStr W.node val) ∨
+      (Layered.Check.CTermHasStr W.node d.ty ∨
+       (∃ val hints, d.kind = .Definition val hints ∧ Layered.Check.CTermHasStr W.node val) ∨
        (∃ np ni nm nmin rules k ind rl, d.kind = .Recursor np ni nm nmin rules k ind ∧
-         rl ∈ rules.val ∧ TermHasStr W.node rl.rhs)) →
+         rl ∈ rules.val ∧ Layered.Check.CTermHasStr W.node rl.rhs)) →
       StringKnownKept W keep) :
     KeepClosed W keep := by
   have hnodes : (fun x : U32 => nodesOfWorld W x.val) = W.node := funext (nodesOfWorld_u32 W)
@@ -1212,10 +1182,10 @@ theorem keepClosed_of_coneRefsClosed {W : Layered.Nbe.World} {g : GenContextC}
     {decodeName : U32 → Option Model.Name} {C : List Model.Row}
     (hc : PhysWorldCoupled W g decodeName C) (hclosed : ConeRefsClosed C)
     (hstrC : ∀ h r d, r ∈ C → decodeName h = some r.name → W.decl h = some d →
-      (TermHasStr W.node d.ty ∨
-       (∃ val hints, d.kind = .Definition val hints ∧ TermHasStr W.node val) ∨
+      (Layered.Check.CTermHasStr W.node d.ty ∨
+       (∃ val hints, d.kind = .Definition val hints ∧ Layered.Check.CTermHasStr W.node val) ∨
        (∃ np ni nm nmin rules k ind rl, d.kind = .Recursor np ni nm nmin rules k ind ∧
-         rl ∈ rules.val ∧ TermHasStr W.node rl.rhs)) →
+         rl ∈ rules.val ∧ Layered.Check.CTermHasStr W.node rl.rhs)) →
       StringKnownKept W (keepOfCone C decodeName)) :
     KeepClosed W (keepOfCone C decodeName) :=
   keepClosed_of_coneRefsClosed_of_keep hc hclosed (fun _ h => h) (fun _ _ h _ => h) hstrC
@@ -3458,7 +3428,7 @@ theorem tree_hasNat {W : Layered.Nbe.World} {decodeName : U32 → Option Model.N
 /-- A decoded model term with a `String` literal comes from a physical term with one. -/
 theorem tree_hasStr {W : Layered.Nbe.World} {decodeName : U32 → Option Model.Name}
     {e : U32} {t : Model.Term} (ht : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName e t) :
-    TermHasStrTree t → TermHasStr W.node e := by
+    TermHasStrTree t → Layered.Check.CTermHasStr W.node e := by
   induction ht with
   | strLit h => intro _; rw [nodesOfWorld_u32] at h; exact .str h
   | app h _ _ ihf iha =>
@@ -3559,7 +3529,7 @@ theorem constCheckEv_of_derives {P : Model.Pred} {ν : Model.Renaming} {W : Laye
     (hmentionsTy : ∀ c dc, CTermNames W.node d.ty c → W.decl c = some dc → dc.Safe →
       ∃ r ∈ C, decodeName c = some r.name)
     (hnatTy : Layered.Check.CTermHasNat W.node d.ty → NatLitInCone W g C decodeName)
-    (hstrTy : TermHasStr W.node d.ty → StrLitInCone W g C decodeName)
+    (hstrTy : Layered.Check.CTermHasStr W.node d.ty → StrLitInCone W g C decodeName)
     (hvalMatch : match valH, val with
       | none, none => True
       | some vh, some vt =>
@@ -3568,7 +3538,7 @@ theorem constCheckEv_of_derives {P : Model.Pred} {ν : Model.Renaming} {W : Laye
           (∀ c dc, CTermNames W.node vh c → W.decl c = some dc → dc.Safe →
             ∃ r ∈ C, decodeName c = some r.name) ∧
           (Layered.Check.CTermHasNat W.node vh → NatLitInCone W g C decodeName) ∧
-          (TermHasStr W.node vh → StrLitInCone W g C decodeName)
+          (Layered.Check.CTermHasStr W.node vh → StrLitInCone W g C decodeName)
       | _, _ => False) :
     Nonempty (Model.ConstCheckEv P (sig.rename ν) (val.map (·.rename ν)) isThm) := by
   obtain ⟨Δ, τ, u, -, hunsafe, hΔps, hinf, -, -, hvalD⟩ := id hcert
@@ -3596,7 +3566,7 @@ theorem constCheckEv_of_derives {P : Model.Pred} {ν : Model.Renaming} {W : Laye
       (∀ c dc, CTermNames W.node vh c → W.decl c = some dc → dc.Safe →
         ∃ r ∈ C, decodeName c = some r.name) ∧
       (Layered.Check.CTermHasNat W.node vh → NatLitInCone W g C decodeName) ∧
-      (TermHasStr W.node vh → StrLitInCone W g C decodeName) := by
+      (Layered.Check.CTermHasStr W.node vh → StrLitInCone W g C decodeName) := by
     intro vh hv
     subst hv
     cases val with
