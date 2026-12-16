@@ -26634,7 +26634,7 @@ private theorem block_flat_header_levels {s₁ cur : parse.Input} {checks : nbe.
   have hmem : (ctors.val.filter (·.induct == inds.val[j.val].d.name))[x.val]'(by simpa using hx') ∈
       ctors.val := (List.mem_filter.mp (List.getElem_mem _)).1
   have hflags' := hin.2.2.2 _ (by simpa only [vec_deref_val] using hmem)
-  have hparams : (b.types[j.val]'j.isLt).ctors[x.val]'x.isLt |>.sig.params = ps :=
+  have hparams : ((b.types[j.val]'j.isLt).ctors[x.val]'x.isLt).sig.params = ps :=
     funNames hcx.1.2.1 ((hfront.ctorMetadata _ hmem).1.symm ▸ hfront.params.2)
   exact ⟨hcx.2.2.2.2.2.2.2.symm.trans hflags'.1, hparams⟩
 
