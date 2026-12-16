@@ -650,7 +650,7 @@ private theorem sessionLeaveState_live {p : Nat} {st post : HostState}
     | _ =>
       cases hleave; exact live_append_call (hTk t ht) hlabels (by simp [sessionUses])
 
-theorem prefix_append_cases {α : Type} {xs ys pre : List α} {l : α}
+theorem prefix_append_cases {α : Type _} {xs ys pre : List α} {l : α}
     (h : pre ++ [l] <+: xs ++ ys) :
     (pre ++ [l] <+: xs) ∨ ∃ mid, pre = xs ++ mid ∧ mid ++ [l] <+: ys := by
   obtain ⟨rest, hEq⟩ := h

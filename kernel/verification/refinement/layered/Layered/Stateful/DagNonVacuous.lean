@@ -245,8 +245,15 @@ private theorem quiet_or_draw_replay {p : Nat} {code : CodeTable m6ABI}
         rw [Function.update_self, Function.update_self]
         exact .beginSite hleaf rfl hEnter
     have hce4 := quietCursorOK_cellEffect (A := m6ABI) (owner := owner) (t' := j) hreg hr (hist.length + 1)
-    have hce := ⟨hce4.1, hce4.2.1, hce4.2.2.1, hce4.2.2.2,
-      quietCursorOK_bodySite_false hr, quietCursorOK_updateDrops hr []⟩
+    have hce :
+        CellEffect (A := m6ABI) R.cells ⟨owner, .returnSite ⟨k, a, v, j⟩⟩ (hist.length + 1) R.cells List.nil ∧
+        (⟨owner, .returnSite ⟨k, a, v, j⟩⟩ : Label m6ABI p).drawEvent = none ∧
+        isOnceLockGetOrInit k = false ∧
+        isCatchErr ⟨k, a, v, j⟩ = false ∧
+        bodySite k = false ∧
+        UpdateDrops ([] : List DropItem) ⟨k, a, v, j⟩ List.nil :=
+      ⟨hce4.1, hce4.2.1, hce4.2.2.1, hce4.2.2.2, quietCursorOK_bodySite_false hr,
+        quietCursorOK_updateDrops hr ([] : List DropItem)⟩
     have hstep2 : BoundaryStep (m6PublicOps p) atom (hist ++ [l₁]) R₁ l₂ R₂ := by
       refine ⟨rfl, ?_, ?_⟩
       · refine ⟨?_, ⟨[], by simpa [List.length_append] using hce.1, ?_⟩, fun _ _ _ h => by cases h⟩
