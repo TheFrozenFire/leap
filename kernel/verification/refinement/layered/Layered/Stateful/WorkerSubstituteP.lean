@@ -2,6 +2,8 @@ import Layered.Stateful.DeclareNodeP
 import LeapRefinement.Transfer.Twin.DeclarationM4
 import LeapRefinement.Transfer.Twin.ProjectionReplay
 import LeapRefinement.Transfer.Twin.UniverseSubstitute
+import LeapRefinement.Host.Twin.Bodies.L014_1
+import LeapRefinement.Host.Twin.Bodies.L015_1
 
 /-! Source replay for expression and universe substitutions in the worker. -/
 
@@ -22,12 +24,16 @@ private theorem term.Terms.instantiate_levels.subst_levels_loop_src_with_wf
     {ps us : Slice U32} {iter : core.slice.iter.Iter U32} {t : term.Terms}
     {out : alloc.vec.Vec U32} {r : term.Terms × alloc.vec.Vec U32}
     {own : Option InputId} {q rest : Cursor pureSignature}
-    (wf : UniverseReplayOK t) (legal : AllReplies (LegalReply pureClosures own) q)
+    (levels : ArenaWF t.u.levels)
+    (levelMap : ∀ fm, t.u.map.base.deref.flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.term.Terms.instantiate_levels.subst_levels_loop ps us iter t out).eval
       (Twin.Body.Kernel.term.Terms.instantiate_levels.subst_levels_loop ps us iter t out).entry q =
         Result.ok (r, rest)) :
     term.Terms.instantiate_levels.subst_levels_loop ps us iter t out = Result.ok r ∧
       r.1.scope = t.scope ∧ UniverseReplayOK r.1 := by
+  have wf : UniverseReplayOK t := ⟨levels, levelMap⟩
   rw [Twin.Body.Kernel.term.Terms.instantiate_levels.subst_levels_loop.eq_body] at run
   let spec (_ : Unit) (p : Slice U32 × Slice U32 × core.slice.iter.Iter U32 × term.Terms × alloc.vec.Vec U32)
       (start : Cursor pureSignature) (r : term.Terms × alloc.vec.Vec U32) (finish : Cursor pureSignature) :=
@@ -70,7 +76,10 @@ private theorem term.Terms.instantiate_levels.subst_levels_loop_src_with_wf
 private theorem term.Terms.instantiate_levels.subst_levels_src_with_wf
     {t : term.Terms} {ls ps us : Slice U32} {r : expr_ast.universe_args.UniverseArgs × term.Terms}
     {own : Option InputId} {q rest : Cursor pureSignature}
-    (wf : UniverseReplayOK t) (legal : AllReplies (LegalReply pureClosures own) q)
+    (levels : ArenaWF t.u.levels)
+    (levelMap : ∀ fm, t.u.map.base.deref.flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.term.Terms.instantiate_levels.subst_levels t ls ps us).eval
       (Twin.Body.Kernel.term.Terms.instantiate_levels.subst_levels t ls ps us).entry q =
         Result.ok (r, rest)) :
@@ -81,7 +90,7 @@ private theorem term.Terms.instantiate_levels.subst_levels_src_with_wf
   obtain ⟨_, iter, run⟩ := body_bind_lift_ok run
   obtain ⟨⟨t', out⟩, _, loop, finish⟩ := body_bind_ok run
   obtain ⟨source, scope, resultWF⟩ :=
-    term.Terms.instantiate_levels.subst_levels_loop_src_with_wf wf legal loop
+    term.Terms.instantiate_levels.subst_levels_loop_src_with_wf levels levelMap legal loop
   rw [iter, bind_ok, source, bind_ok]
   have result := (body_lift_ok finish).1
   refine ⟨result, ?_⟩
@@ -136,11 +145,16 @@ local macro "instantiate_child " value:ident : tactic => `(tactic| (
 private theorem term.Terms.instantiate_levels.go_src_with_wf
     {t : term.Terms} {e : U32} {ps us : Slice U32} {cache : InstantiateCache}
     {r : InstantiateResult} {own : Option InputId} {q rest : Cursor pureSignature}
-    (wf : InstantiationWF t) (legal : AllReplies (LegalReply pureClosures own) q)
+    (terms : TermStoreWF t.scope)
+    (levels : ArenaWF t.u.levels)
+    (levelMap : ∀ fm, t.u.map.base.deref.flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.term.Terms.instantiate_levels.go t e ps us cache).eval
       (Twin.Body.Kernel.term.Terms.instantiate_levels.go t e ps us cache).entry q =
         Result.ok (r, rest)) :
     term.Terms.instantiate_levels.go t e ps us cache = Result.ok r ∧ InstantiationWF r.2.1 := by
+  have wf : InstantiationWF t := ⟨terms, levels, levelMap⟩
   rw [Twin.Body.Kernel.term.Terms.instantiate_levels.go.eq_body] at run
   let spec (_ : Unit) (p : term.Terms × U32 × Slice U32 × Slice U32 × InstantiateCache)
       (start : Cursor pureSignature) (r : InstantiateResult) (finish : Cursor pureSignature) :=
@@ -230,7 +244,7 @@ private theorem term.Terms.instantiate_levels.go_src_with_wf
               rw [slice, bind_ok]
               obtain ⟨⟨_, _⟩, _, substRun, arguments⟩ := bind_body_ok arguments
               obtain ⟨source, scope, levels⟩ :=
-                term.Terms.instantiate_levels.subst_levels_src_with_wf wf.2 stepLegal substRun
+                term.Terms.instantiate_levels.subst_levels_src_with_wf wf.2.1 wf.2.2 stepLegal substRun
               rw [source, bind_ok]
               have result := (MBody.evalWith_lift_ok arguments).1
               refine ⟨result, ?_⟩
@@ -317,7 +331,7 @@ local macro "instantiate_cache_finish" : tactic => `(tactic| (
            try simp only [Aeneas.Std.uncurry_apply_pair] at run ⊢)
   obtain ⟨⟨_, _, _⟩, _, go, run⟩ := body_bind_ok run
   have source := (term.Terms.instantiate_levels.go_src_with_wf (run := go)
-    (legal := legal) (wf := by exact wf)).1
+    (legal := legal) (terms := wf.1) (levels := wf.2.1) (levelMap := wf.2.2)).1
   erw [source, bind_ok]
   exact (body_lift_ok run).1
 ))
@@ -512,7 +526,7 @@ local macro "scope_intern" : tactic => `(tactic| (
 private theorem verified_scope_engine.shift_src_with_wf
     {s : scope_backend.Storage} {e cutoff amount : U32}
     {r : ScopeResult} {own : Option InputId} {q rest : Cursor pureSignature}
-    (wf : ScopeReplayOK s) (legal : AllReplies (LegalReply pureClosures own) q)
+    (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.verified_scope_engine.shift.Storage s e cutoff amount).eval
       (Twin.Body.Kernel.verified_scope_engine.shift.Storage s e cutoff amount).entry q =
         Result.ok (r, rest)) :
@@ -591,7 +605,7 @@ local macro "scope_shift_argument" : tactic => `(tactic| (
 private theorem verified_scope_engine.subst_src_with_wf
     {s : scope_backend.Storage} {e argument depth : U32}
     {r : ScopeResult} {own : Option InputId} {q rest : Cursor pureSignature}
-    (wf : ScopeReplayOK s) (legal : AllReplies (LegalReply pureClosures own) q)
+    (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.verified_scope_engine.subst.Storage s e argument depth).eval
       (Twin.Body.Kernel.verified_scope_engine.subst.Storage s e argument depth).entry q =
         Result.ok (r, rest)) :
@@ -657,7 +671,7 @@ private theorem verified_scope_engine.subst_src_with_wf
 private theorem verified_scope_engine.block_src_with_wf
     {s : scope_backend.Storage} {e depth : U32}
     {r : ScopeResult} {own : Option InputId} {q rest : Cursor pureSignature}
-    (wf : ScopeReplayOK s) (legal : AllReplies (LegalReply pureClosures own) q)
+    (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.verified_scope_engine.block.Storage s e depth).eval
       (Twin.Body.Kernel.verified_scope_engine.block.Storage s e depth).entry q =
         Result.ok (r, rest)) :
@@ -748,7 +762,7 @@ private theorem scope_set_arguments_wf {s s' : scope_backend.Storage} {values : 
 private theorem scope_backend.Storage.single_src
     {s : scope_backend.Storage} {e value depth : U32}
     {r : ScopeResult} {own : Option InputId} {q rest : Cursor pureSignature}
-    (wf : ScopeReplayOK s) (legal : AllReplies (LegalReply pureClosures own) q)
+    (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.single s e value depth).eval
       (Twin.Body.Kernel.scope_backend.Storage.single s e value depth).entry q =
         Result.ok (r, rest)) :
@@ -759,7 +773,7 @@ private theorem scope_backend.Storage.single_src
 private theorem scope_backend.Storage.many_src
     {s : scope_backend.Storage} {e : U32} {values : alloc.vec.Vec U32}
     {r : ScopeResult} {own : Option InputId} {q rest : Cursor pureSignature}
-    (wf : ScopeReplayOK s) (legal : AllReplies (LegalReply pureClosures own) q)
+    (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.many s e values).eval
       (Twin.Body.Kernel.scope_backend.Storage.many s e values).entry q = Result.ok (r, rest)) :
     s.many e values = Result.ok r := by
@@ -806,7 +820,7 @@ private theorem scope_backend.Storage.many_src
 private theorem term.scope_adapter.single_src
     {t : term.Terms} {e value depth : U32} {r : U32 × term.Terms}
     {own : Option InputId} {q rest : Cursor pureSignature}
-    (wf : ScopeReplayOK t.scope) (legal : AllReplies (LegalReply pureClosures own) q)
+    (wf : TermStoreWF t.scope) (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.term.scope_adapter.single t e value depth).eval
       (Twin.Body.Kernel.term.scope_adapter.single t e value depth).entry q = Result.ok (r, rest)) :
     term.scope_adapter.single t e value depth = Result.ok r := by
@@ -815,6 +829,31 @@ private theorem term.scope_adapter.single_src
   obtain ⟨⟨_, _⟩, _, single, finish⟩ := body_bind_ok run
   rw [scope_backend.Storage.single_src wf legal single, bind_ok]
   exact (body_lift_ok finish).1
+
+/-- A returning multi-variable substitution through the scope adapter agrees with the source call. -/
+theorem term.scope_adapter.many_src
+    {t : term.Terms} {e : U32} {values : Slice U32} {r : U32 × term.Terms}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (terms : TermStoreWF t.scope)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.term.scope_adapter.many t e values).eval
+      (Twin.Body.Kernel.term.scope_adapter.many t e values).entry q = Result.ok (r, rest)) :
+    term.scope_adapter.many t e values = Result.ok r := by
+  rw [Twin.Body.Kernel.term.scope_adapter.many.eq_body] at run
+  unfold term.scope_adapter.many
+  by_cases one : values.len = 1#usize
+  · rw [ite_eq_left one]
+    replace run := (body_dite_pos one).symm.trans run
+    obtain ⟨_, value, run⟩ := body_bind_lift_ok run
+    rw [value, bind_ok]
+    exact term.scope_adapter.single_src terms legal run
+  · rw [ite_eq_right one]
+    replace run := (body_dite_neg one).symm.trans run
+    obtain ⟨_, copied, run⟩ := body_bind_lift_ok run
+    rw [copied, bind_ok]
+    obtain ⟨⟨_, _⟩, _, many, finish⟩ := body_bind_ok run
+    rw [scope_backend.Storage.many_src terms legal many, bind_ok]
+    exact (body_lift_ok finish).1
 
 /-- A returning substitution through a mapped term store returns the source term and store. -/
 theorem term.Terms.subst_many_src
@@ -825,22 +864,32 @@ theorem term.Terms.subst_many_src
     (run : (Twin.Body.Kernel.term.Terms.subst_many t e values).eval
       (Twin.Body.Kernel.term.Terms.subst_many t e values).entry q = Result.ok (r, rest)) :
     t.subst_many e values = Result.ok r := by
-  have wf : ScopeReplayOK t.scope := terms
-  rw [Twin.Body.Kernel.term.Terms.subst_many.eq_body, Twin.Body.Kernel.term.scope_adapter.many.eq_body] at run
-  unfold term.Terms.subst_many term.scope_adapter.many
-  by_cases one : values.len = 1#usize
-  · rw [ite_eq_left one]
-    replace run := (body_dite_pos one).symm.trans run
-    obtain ⟨_, value, run⟩ := body_bind_lift_ok run
-    rw [value, bind_ok]
-    exact term.scope_adapter.single_src wf legal run
-  · rw [ite_eq_right one]
-    replace run := (body_dite_neg one).symm.trans run
-    obtain ⟨_, copied, run⟩ := body_bind_lift_ok run
-    rw [copied, bind_ok]
-    obtain ⟨⟨_, _⟩, _, many, finish⟩ := body_bind_ok run
-    rw [scope_backend.Storage.many_src wf legal many, bind_ok]
-    exact (body_lift_ok finish).1
+  rw [Twin.Body.Kernel.term.Terms.subst_many.eq_body] at run
+  exact term.scope_adapter.many_src terms legal run
+
+/-- A returning single substitution at depth through a mapped term store agrees with the source call. -/
+theorem term.Terms.subst_at_src
+    {t : term.Terms} {e val depth : U32} {r : U32 × term.Terms}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (terms : TermStoreWF t.scope)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.term.Terms.subst_at t e val depth).eval
+      (Twin.Body.Kernel.term.Terms.subst_at t e val depth).entry q = Result.ok (r, rest)) :
+    t.subst_at e val depth = Result.ok r := by
+  rw [Twin.Body.Kernel.term.Terms.subst_at.eq_body] at run
+  exact term.scope_adapter.single_src terms legal run
+
+/-- A returning single substitution at depth zero through a mapped term store agrees with the source call. -/
+theorem term.Terms.subst_src
+    {t : term.Terms} {e val : U32} {r : U32 × term.Terms}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (terms : TermStoreWF t.scope)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.term.Terms.subst t e val).eval
+      (Twin.Body.Kernel.term.Terms.subst t e val).entry q = Result.ok (r, rest)) :
+    t.subst e val = Result.ok r := by
+  rw [Twin.Body.Kernel.term.Terms.subst.eq_body] at run
+  exact term.Terms.subst_at_src terms legal run
 
 end ScopeSubstitution
 
