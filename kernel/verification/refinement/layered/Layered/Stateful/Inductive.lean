@@ -18193,6 +18193,33 @@ private def BlockStageGroupOrder (rows : List Model.Row) {b : BlockDecl} {reg : 
       MentionsPriv roots.outss b.types.length a₁.val a₂.val →
       pos (gp.groupOf a₂) < pos (gp.groupOf a₁))
 
+/-- A generator head whose ordinary names satisfy `C` and whose private recursor indices lie in `reg`. -/
+private def GenHeadClosed (C : Model.Name → Prop) (nreg : Nat) : GenHead → Prop
+  | .name n => C n
+  | .privRec a => a < nreg
+  | .privFam _ | .privCtor _ _ => True
+
+/-- Names admitted in the generator inputs before the auxiliary recursors are renamed. -/
+private def BlockGeneratorName (k : Model.K) (b : BlockDecl) (sp : List Model.Name) (n : Model.Name) : Prop :=
+  n ∈ b.types.map (·.sig.name) ∨ (∃ i ∈ b.types, ∃ c ∈ i.ctors, c.sig.name = n) ∨
+    n ∈ b.types.map (fun i => .str i.sig.name "rec") ∨
+    ∃ r ∈ Model.cone sp k.entries (.inductive b.params b.types) List.nil, r.name = n
+
+private def BlockGeneratorHeads (C : Model.Name → Prop) (nreg : Nat) {m : Nat}
+    (genP : List (OpenBinderH GenHead)) (sorts : Fin m → GenSortT m) : Prop :=
+  (∀ x ∈ genP, GenTerm.AllHeads (GenHeadClosed C nreg) x.2) ∧
+  ∀ j : Fin m,
+      GenHeadClosed C nreg (sorts j).family ∧
+      GenHeadClosed C nreg (sorts j).recName ∧
+      (∀ x ∈ (sorts j).indices, GenTerm.AllHeads (GenHeadClosed C nreg) x.2) ∧
+      (∀ c ∈ (sorts j).ctors,
+        GenHeadClosed C nreg c.name ∧
+        (∀ x ∈ c.fields, GenTerm.AllHeads (GenHeadClosed C nreg) x.2) ∧
+        (∀ e ∈ c.resultIndices, GenTerm.AllHeads (GenHeadClosed C nreg) e) ∧
+        (∀ ih ∈ c.ihs,
+          (∀ x ∈ ih.args, GenTerm.AllHeads (GenHeadClosed C nreg) x.2) ∧
+          (∀ e ∈ ih.indices, GenTerm.AllHeads (GenHeadClosed C nreg) e)))
+
 private def BlockGeneratorInput {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg}
     (ps unary binary : List Model.Name) (params : List OpenBinderT) (trees : BlockOpenedCtors roots)
     (genP : List (OpenBinderH GenHead)) (sorts : Fin (memberCountT b reg) → GenSortT (memberCountT b reg)) :
@@ -27280,6 +27307,8 @@ private theorem block_stage_ctors {mode : BlockStageMode}
       (Q → BlockPublicCtorAuxFree b reg priv → BlockOpenedCtorsLayout (logical k.entries) ps unary binary P trees) ∧
       (recursive = false → ∀ j c x, trees.exits j c x = .ordinary) ∧
       BlockCtorShapes cur' ps P priv trees inds ctors shapes ∧ BlockCtorFieldCounts trees inds ctors ∧
+      (∀ i ∈ inds.val, i.ctors.val = (ctors.val.filter (·.induct == i.d.name)).map (·.d.name)) ∧
+      ctors.val.length = shapes.val.length ∧
       (Q → BlockPublicCtorAuxFree b reg priv → BlockExpandedHostReadings k sp rs ps hps priv result P trees) ∧
       (reg = List.nil →
         ∃ (pub : BlockPublicCtors b)
@@ -27377,7 +27406,7 @@ private theorem block_stage_ctors {mode : BlockStageMode}
         exact ⟨c, e.trans startE, cert⟩)
   have guarded := fun (q : Q) (out : BlockPublicCtorAuxFree b reg priv) =>
     layout (block_root_out hin extend reads.keys absent scope (fun _ => heads) (cone q) out)
-  refine ⟨trees, guarded, ordinary, BlockCtorShapes.mono inserted shapesOK, counts, ?_⟩
+  refine ⟨trees, guarded, ordinary, BlockCtorShapes.mono inserted shapesOK, counts, lists, certs.length_eq, ?_⟩
   have pubLayout : ∀ empty : reg = List.nil,
       BlockPublicCtorsLayout P (block_primary_trees trees (fun j => (hflatInputs empty j).1)) := by
     intro empty
@@ -27644,7 +27673,11 @@ private theorem block_stage_generate {mode : BlockStageMode} {s cur declared che
         (blockFormerRows first inds names recursive res idx ++ blockCtorRows first ctors) cur checks ∧
       BlockOpenedCtorsLayout (logical k.entries) ps unary binary P trees ∧
       BlockCtorShapes cur ps P priv trees inds ctors shapes ∧ BlockStageGadgets cur unary binary ∧
-      BlockCheckedFormerHeads roots priv)
+      BlockCheckedFormerHeads roots priv ∧ BlockInputNeutral s k g rows ∧ Model.Inv k ∧
+      recnames.val.length = memberCountT b reg ∧ BlockCtorFieldCounts trees inds ctors ∧
+      (reg ≠ List.nil → BlockExpandedRootScope roots cur inds priv) ∧
+      (∀ i ∈ inds.val, i.ctors.val = (ctors.val.filter (·.induct == i.d.name)).map (·.d.name)) ∧
+      BlockPrimaryFormersDenote cur inds b ∧ ctors.val.length = shapes.val.length)
     (hstore : parse.Input.stage_store cur checks cur.context = .ok (store, spare))
     (hstart : check.Checker.with_safety cur.t cur.env cur.context store recps u = .ok ck)
     (hrun : inductive.recursor_declarations ck inds ctors (alloc.vec.Vec.deref shapes) recnames
@@ -27683,6 +27716,8 @@ private theorem block_stage_generate {mode : BlockStageMode} {s cur declared che
           ParamOpenAt unary binary (roots.former ⟨0, h0⟩) 0 P → genP = P.map OpenBinderT.toGen) ∧
         (∀ j, ∀ q ∈ (sorts j).indices, genTermNoPriv q.2) ∧
         BlockViewLevels generatedViews ∧
+        (reg ≠ List.nil → BlockExpandedRootCone roots k sp List.nil →
+          BlockGeneratorHeads (BlockGeneratorName k b sp) reg.length genP sorts) ∧
         (reg = List.nil → ∃ pkg, generatedViews.mapM GeneratedMemberG.toMemberT? = some pkg ∧
           BlockPackageLevels pkg) ∧
         BlockAtHosts k b sp rs (fun host ν => ∀ privHost fe,
@@ -27886,12 +27921,6 @@ private def blockStageRestoreMaps (b : BlockDecl) (reg : Registry) (genP : List 
     | .privCtor a c => if h : a < reg.length then
         ((ctorNames ⟨a, h⟩)[c]?).map .name else none
     | _ => none
-
-/-- A generator head whose ordinary names satisfy `C` and whose private recursor indices lie in `reg`. -/
-private def GenHeadClosed (C : Model.Name → Prop) (nreg : Nat) : GenHead → Prop
-  | .name n => C n
-  | .privRec a => a < nreg
-  | .privFam _ | .privCtor _ _ => True
 
 private theorem genTerm_allHeads_openAt {Q : GenHead → Prop} {xs : List Nat} {t : GenTerm}
     (ht : GenTerm.AllHeads Q t) : GenTerm.AllHeads Q (t.openAt xs) := by
@@ -28345,18 +28374,7 @@ private theorem restore_package_refs_closed {C : Model.Name → Prop}
     {elim : ULevel} {kFlag : Bool}
     {ctorNames : Fin reg.length → List Model.Name}
     {restored : List GeneratedMemberG} {pkg : GeneratedPackageT} {rs : List Model.Row}
-    (hP : ∀ x ∈ genP, GenTerm.AllHeads (GenHeadClosed C reg.length) x.2)
-    (hsorts : ∀ j : Fin (memberCountT b reg),
-      GenHeadClosed C reg.length (sorts j).family ∧
-      GenHeadClosed C reg.length (sorts j).recName ∧
-      (∀ x ∈ (sorts j).indices, GenTerm.AllHeads (GenHeadClosed C reg.length) x.2) ∧
-      (∀ c ∈ (sorts j).ctors,
-        GenHeadClosed C reg.length c.name ∧
-        (∀ x ∈ c.fields, GenTerm.AllHeads (GenHeadClosed C reg.length) x.2) ∧
-        (∀ e ∈ c.resultIndices, GenTerm.AllHeads (GenHeadClosed C reg.length) e) ∧
-        (∀ ih ∈ c.ihs,
-          (∀ x ∈ ih.args, GenTerm.AllHeads (GenHeadClosed C reg.length) x.2) ∧
-          (∀ e ∈ ih.indices, GenTerm.AllHeads (GenHeadClosed C reg.length) e))))
+    (heads : BlockGeneratorHeads C reg.length genP sorts)
     (hreg : ∀ a : Fin reg.length,
       C reg[a].key.containerOcc ∧
       (∀ cn ∈ ctorNames a, C cn) ∧
@@ -28369,6 +28387,7 @@ private theorem restore_package_refs_closed {C : Model.Name → Prop}
     (hinst : InstalledPackageT rs b.types.length (totalCtorsT b) pkg) :
     ∀ j : Fin pkg.length, ∀ r, rs[b.types.length + totalCtorsT b + j.val]? = some r →
       ∀ n ∈ r.refs, C n := by
+  obtain ⟨hP, hsorts⟩ := heads
   have hgen := generateViewsT_allHeads (GenHeadClosed C reg.length) genP sorts
     blockLevels recLevels recNames elim kFlag hP (fun j => (hsorts j).1) (fun j => (hsorts j).2.1)
     (fun j => (hsorts j).2.2.1) (fun j => (hsorts j).2.2.2)
@@ -35332,6 +35351,9 @@ private theorem block_route_flat_from_s4 {o : Option InputId} {s₁ cur end1 bef
     (hShapes : BlockCtorShapes before3 ps P (fun _ => .anonymous) trees (alloc.vec.Vec.deref inds)
       (alloc.vec.Vec.deref ctors) shapes)
     (hCounts : BlockCtorFieldCounts trees (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors))
+    (hLists : ∀ i ∈ (alloc.vec.Vec.deref inds).val,
+      i.ctors.val = ((alloc.vec.Vec.deref ctors).val.filter (·.induct == i.d.name)).map (·.d.name))
+    (hShLen : (alloc.vec.Vec.deref ctors).val.length = shapes.val.length)
     (hReads4 : True → BlockPublicCtorAuxFree b List.nil (fun _ => .anonymous) →
       BlockExpandedHostReadings k sp (blockFlatRows out (blockFlatFinalRaw first inds ctors generated recursive reflexive result idx))
         ps hfront.universes (fun _ => .anonymous) res P trees)
@@ -35413,9 +35435,11 @@ private theorem block_route_flat_from_s4 {o : Option InputId} {s₁ cur end1 bef
       (resolve := GenHead.close (fun _ => .anonymous)) (result := res)
       hfront.universes hsp (BlockStageAt.toCore hS5) hTag5 hInputs5 hRoots5 hShapeBounds5 hLv5 hRecPs hElim
       ⟨hResolve.1, hResolve.2.1, hResolve.2.2, (fun a => Fin.elim0 a), fun a => Fin.elim0 a⟩
-      (fun _ => ⟨hS5, hTrees, hShapes.mono hExt5, hGad5, hChecked2⟩)
+      (fun _ => ⟨hS5, hTrees, hShapes.mono hExt5, hGad5, hChecked2, hin, hinv,
+        by simpa only [memberCountT, List.length_nil, Nat.add_zero, vec_deref_val] using hfront.recnames.1,
+        hCounts, fun ne => (ne rfl).elim, hLists, block_flat_primary_mono hExt2345 hfront.primary, hShLen⟩)
       hSel4 hStart4 hRun4 hKnown hDeps hWithout hDeclare4 hRules hInstall
-  obtain ⟨hS6, hRecRefs, genP, sorts, hGenerator, hGenerated, -, -, -, hPackage, hReads6⟩ := hS6safe rfl
+  obtain ⟨hS6, hRecRefs, genP, sorts, hGenerator, hGenerated, -, -, -, -, hPackage, hReads6⟩ := hS6safe rfl
   have hExt6 := block_route_flat_stage6_arenas hS4.toBlockStageCore hS5.toBlockStageCore hExt5 hInputs5 hShapeBounds
     hfront.recnames.1 hResolve.2.2 hRecPs hLv5 hElim (fun d hd => (hGenRaw d hd).2.2.2.2) hSel4 hStart4 hRun4
     hWithout hDeclare4 hRules hInstall
@@ -35815,7 +35839,7 @@ private theorem block_route_flat_safe {o : Option InputId} {s₁ cur out : parse
         fun _ empty => (empty rfl).elim, hRetained1, hGad3, hParams3, hPublicP, ⟨hPCount, hPOrder⟩, hRes3⟩)
       hSel2 hStart2 hRun2 hDeclare3
   obtain ⟨hS4, ⟨G2, Δ2, hInv2, hRetained2⟩, hGad4, hParams4, hRefs4, trees, hTreesIf, hOrdinary, hShapes,
-    hCounts, hReads4, hPublic4⟩ := hS4safe rfl
+    hCounts, hLists, hShLen, hReads4, hPublic4⟩ := hS4safe rfl
   have hAuxFree : BlockPublicCtorAuxFree b List.nil (fun _ => .anonymous) := by
     intro i hi c hc a
     exact Fin.elim0 a
@@ -35829,7 +35853,7 @@ private theorem block_route_flat_safe {o : Option InputId} {s₁ cur out : parse
     hS2 hChecked2 hRes hResBound hIdxBound hIndices hIndicesLen hIdxLen hRootsFields hPCount hPNodup
     (fun cl support h ν hh hs hf p => let ⟨fe, hrf, hb, hsupp⟩ := (hReads2 trivial) cl support h ν hh hs hf p; ⟨fe, hrf, hb.1, hsupp⟩)
     hS4 hTag2' hInv2 hRetained2 hLv4 hGad4 hParams4 hLocals4 hRefs4 hTrees hAuxFree hOrdinary hShapes
-    hCounts hReads4 hPublic4 hShapeBounds (hExt3.trans hExt4) hExt234 hInputs4 hRoots4 hRes4
+    hCounts hLists hShLen hReads4 hPublic4 hShapeBounds (hExt3.trans hExt4) hExt234 hInputs4 hRoots4 hRes4
     hSel3 hStart3 hRun3 hk hUniv hSel4 hStart4 hRun4 hKnown hDeps hWithout hDeclare4 hRules hInstall
 
 /-- m3-inductive §2.2 flat route (S1 `false`, then S2–S6 through `generate`) on both safe and unsafe blocks:
