@@ -315,6 +315,64 @@ structure Inv (k : K) : Prop where
 def Sound (k : K) : Prop :=
   ∃ P : Pred, P.rows = logical (checkedPrefix k.entries)
 
+/-- Every recursor row in a reachable model state has `partialFlag = false`. -/
+theorem Inv.recursor_not_partial {k : K} (h : Inv k) {r : Row} (hr : r ∈ allRows k.entries)
+    (hk : ∃ np ni nm nmin rules kf ind, r.kind = .recursor np ni nm nmin rules kf ind) :
+    r.partialFlag = false := by
+  obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp hr
+  obtain ⟨i, hi, heq⟩ := List.getElem_of_mem he
+  have hro := h.rows i e (by rw [← heq]; exact List.getElem?_eq_getElem hi)
+  obtain ⟨np, ni, nm, nmin, rules, kf, ind, hkind⟩ := hk
+  cases hd : e.decl with
+  | «axiom» sig u =>
+    rw [hd] at hro
+    cases u with
+    | false =>
+      obtain ⟨_, _, _, hrs⟩ := hro
+      rw [hrs, List.mem_singleton] at hre; subst hre; cases hkind
+    | true =>
+      obtain ⟨_, _, _, _, hrs⟩ := hro
+      rw [hrs, List.mem_singleton] at hre; subst hre; cases hkind
+  | definition sig v hints sf =>
+    rw [hd] at hro
+    cases sf with
+    | safe =>
+      obtain ⟨_, _, _, hrs⟩ := hro
+      rw [hrs, List.mem_singleton] at hre; subst hre; cases hkind
+    | «unsafe» | «partial» =>
+      obtain ⟨_, _, _, _, hrs⟩ := hro
+      rw [hrs, List.mem_singleton] at hre; subst hre; cases hkind
+  | «theorem» sig v =>
+    rw [hd] at hro
+    obtain ⟨_, _, _, hrs⟩ := hro
+    rw [hrs, List.mem_singleton] at hre; subst hre; cases hkind
+  | «opaque» sig v u =>
+    rw [hd] at hro
+    cases u with
+    | false =>
+      obtain ⟨_, _, _, hrs⟩ := hro
+      rw [hrs, List.mem_singleton] at hre; subst hre; cases hkind
+    | true =>
+      obtain ⟨_, _, _, _, hrs⟩ := hro
+      rw [hrs, List.mem_singleton] at hre; subst hre; cases hkind
+  | quotient sig qk =>
+    rw [hd] at hro
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hrs⟩ := hro
+    rw [hrs, List.mem_singleton] at hre; subst hre; cases hkind
+  | mutualDefs defs sf =>
+    rw [hd] at hro
+    obtain ⟨_, _, _, _, hrs⟩ := hro
+    rw [hrs] at hre
+    obtain ⟨m, _, rfl⟩ := List.mem_map.mp hre
+    cases hkind
+  | «inductive» np0 types =>
+    rw [hd] at hro
+    obtain ⟨_, _, hlay⟩ := hro
+    split at hlay
+    · exact (hlay.choose_spec.choose_spec.choose_spec.choose_spec.choose_spec.choose_spec.2.2.2.2.2.1 r hre).2
+    · obtain ⟨syn, hpos⟩ := hlay
+      exact (hpos.2.2.2.2.2.2.2.2.1 r hre).2
+
 theorem inv_init : Inv K.init where
   rows i _ h := by simp [K.init] at h
   checks i _ h := by simp [K.init] at h
