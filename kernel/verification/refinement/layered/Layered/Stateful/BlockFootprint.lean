@@ -110,24 +110,6 @@ theorem mentionsName_shrink {t t' : term.Terms}
     cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
     exact .letB ‹_› (ih (by assumption))
 
-theorem forall₂_exists_left {α β : Type} {R : α → β → Prop} :
-    ∀ {l₁ : List α} {l₂ : List β}, List.Forall₂ R l₁ l₂ → ∀ b ∈ l₂, ∃ a ∈ l₁, R a b
-  | _, _, .nil, _, h => by cases h
-  | _, _, .cons hab rest, b, h => by
-    rcases List.mem_cons.mp h with rfl | h
-    · exact ⟨_, List.mem_cons_self, hab⟩
-    · obtain ⟨a, ha, r⟩ := forall₂_exists_left rest b h
-      exact ⟨a, List.mem_cons_of_mem _ ha, r⟩
-
-theorem forall₂_exists_right {α β : Type} {R : α → β → Prop} :
-    ∀ {l₁ : List α} {l₂ : List β}, List.Forall₂ R l₁ l₂ → ∀ a ∈ l₁, ∃ b ∈ l₂, R a b
-  | _, _, .nil, _, h => by cases h
-  | _, _, .cons hab rest, a, h => by
-    rcases List.mem_cons.mp h with rfl | h
-    · exact ⟨_, List.mem_cons_self, hab⟩
-    · obtain ⟨b, hb, r⟩ := forall₂_exists_right rest a h
-      exact ⟨b, List.mem_cons_of_mem _ hb, r⟩
-
 theorem zip_mem_of_mem_left {α β : Type} {l₁ : List α} {l₂ : List β} (hlen : l₂.length = l₁.length)
     {a : α} (ha : a ∈ l₁) : ∃ b, (a, b) ∈ l₁.zip l₂ := by
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ha
@@ -210,7 +192,7 @@ theorem row_handles_denote {s : parse.Input} {raw : env.Decl} {r : Model.Row} (h
       | recursor np' ni' nm' nmin' rules' kf' ind' =>
         rw [hrk] at hk
         obtain ⟨-, -, -, -, hrules, -, -⟩ := hk
-        obtain ⟨rl, -, hden⟩ := forall₂_exists_right hrules rlRaw hmem
+        obtain ⟨rl, -, hden⟩ := forall₂_exists_left hrules.flip rlRaw hmem
         exact ⟨_, hden.2.2⟩
       | _ => rw [hrk] at hk; simp [DenotesKind] at hk
     | _ => rw [hrr] at he; simp at he

@@ -22358,28 +22358,7 @@ private theorem block_accepted_decl_count {s₁ cur cur' out s' : parse.Input} {
           blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val :=
       List.mem_append_left _ (List.mem_append_left _
         (List.mem_map.mpr ⟨(inds.val[j], idx.val[j]), by simpa only [vec_deref_val] using hz, rfl⟩))
-    have hsome : ∀ (L : List env.Decl) (base : U32 → Option env.Decl) (d : env.Decl),
-        d ∈ L → ∃ old, rowsAfter base L d.«name» = some old := by
-      intro L
-      induction L with
-      | nil => intro _ _ hd; cases hd
-      | cons x L ih =>
-        intro base d hd
-        rcases List.mem_cons.mp hd with rfl | hd
-        · have hstep : ∀ (M : List env.Decl) (f : U32 → Option env.Decl) (n : U32),
-              (∃ y, f n = some y) → ∃ y, rowsAfter f M n = some y := by
-            intro M
-            induction M with
-            | nil => intro _ _ h; exact h
-            | cons z M ihM =>
-              intro f n ⟨y, hy⟩
-              apply ihM
-              by_cases hnz : n = z.«name»
-              · subst hnz; exact ⟨z, by dsimp only; exact Function.update_self ..⟩
-              · exact ⟨y, by dsimp only; rw [Function.update_of_ne hnz]; exact hy⟩
-          exact hstep L (Function.update base d.«name» (some d)) d.«name» ⟨d, Function.update_self ..⟩
-        · exact ih (Function.update base x.«name» (some x)) d hd
-    simpa [blockFormerRow] using hsome _ g.rows _ hmem
+    simpa only [rowsAfter, blockFormerRow, id] using (foldl_update_member env.Decl.name id _ g.rows _ hmem)
   have hinstLoop : DeclCountGrowth cur.env cur'.env 0 ∧ cur'.env.names = cur.env.names ∧
       ∃ r', EnvRows cur'.env r' := by
     unfold inductive.install_inductive_metadata at hinstall
@@ -22406,7 +22385,7 @@ private theorem block_accepted_decl_count {s₁ cur cur' out s' : parse.Input} {
 /-- m3-inductive §2.5 with m1c (`BlockRows`, `BlockCheckEv`, `blockLayoutPos_hosts`): freshness, reserved-name
 admissibility and the layout of a safe block give `RowsOf`; the layout carried to each host and the `BlockEv` there
 give `Checks`. -/
-theorem safe_block_rows_checks {k : Model.K} {b : Model.BlockDecl} {syn : Model.BlockSyn b}
+private theorem safe_block_rows_checks {k : Model.K} {b : Model.BlockDecl} {syn : Model.BlockSyn b}
     {rs : List Model.Row} {sp : List Model.Name}
     (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
     (hfresh : Model.BlockFresh (Model.logical k.entries) (Model.flaggedNames k.entries) rs)
@@ -22435,7 +22414,7 @@ theorem safe_block_rows_checks {k : Model.K} {b : Model.BlockDecl} {syn : Model.
       (fun r hr => hnames _ (List.mem_map_of_mem hr)))
     exact ⟨_, ⟨Model.blockLayoutPos_hosts (sp := sp) hpos P ν hhost hstable⟩, ev⟩
 
-theorem unsafe_block_rows_checks {k : Model.K} {b : Model.BlockDecl} {rs : List Model.Row} {sp : List Model.Name}
+private theorem unsafe_block_rows_checks {k : Model.K} {b : Model.BlockDecl} {rs : List Model.Row} {sp : List Model.Name}
     (hfresh : Model.BlockFresh (Model.logical k.entries) (Model.flaggedNames k.entries) rs)
     (hres : ∀ r ∈ rs, Model.ReservedOK (Model.logical k.entries) r)
     (hlay : Model.BlockUnsafeLayout b rs) :
