@@ -8,7 +8,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.Refinement.Fixpoint
-open Layered.Terms Layered.Check
+open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Models Layered.Terms Layered.Check
 open Layered.Nbe (vec_index vec_index_mut_val vec_push)
 
 namespace Layered.Stateful
@@ -1421,11 +1421,11 @@ private theorem group_order_insert_range (n : inductive.Nested) (g endIdx : Usiz
         subst hjEq
         have hpEq : p = (nm, occ) := Option.some.inj (hpAt.symm.trans hmapAt)
         subst hpEq
-        rw [hinsPut, KernelModel.FiniteMap.lookup_put_self]
+        rw [hinsPut, KernelModel.FiniteMap.lookup_put_same]
     · intro hnot
       rw [hrecOut (fun j' p' hj1 hj2 hp' => hnot j' p' (by omega) hj2 hp')]
       have hne : nm ≠ x := hnot k.val (nm, occ) (Nat.le_refl _) hlt hmapAt
-      rw [hinsPut, KernelModel.FiniteMap.lookup_put_ne (Ne.symm hne)]
+      rw [hinsPut, KernelModel.FiniteMap.lookup_put_other (Ne.symm hne)]
   · rename_i hge
     cases Result.ok_injective run
     intro x

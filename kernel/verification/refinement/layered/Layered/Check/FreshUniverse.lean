@@ -246,7 +246,6 @@ theorem digit_table : (toStr "0123456789").val.map (·.val) = [48, 49, 50, 51, 5
   rw [toStr_ascii hfit hascii, hlist]
   rfl
 
-/-- The decimal digit writer (`env.rs:707-710`) appends one decimal digit. -/
 /-- The digit writer (`env.rs:707-710`) appends `Nat.digitChar digit.val`. -/
 theorem push_digit_eq_char {text out : String} {digit : Usize} (bound : digit.val < 10)
     (run : env.push_digit text digit = Result.ok out) :

@@ -23097,7 +23097,26 @@ private theorem block_stage_group_names {s cur out : parse.Input} {k : Model.K} 
                 rw [hsameD] at hd1
                 have hce : ∀ e p, arenaCell cur.t.scope.packed e.val = some p →
                     p.kind = .Const → constLevels cur.t.scope p = some [] → p.b = 0#u32 := by
-                  sorry -- Pending CellMetaOK.constEmpty commit (Astra cleared, awaiting Fable)
+                  intro e p hp hk hl
+                  have hok := hmid.store.terms.store.terms
+                  obtain ⟨raw, hraw⟩ := hok.decodes e (hok.store.packed.some_lt hp)
+                  have hcell : termCell cur.t.scope e.val =
+                      (universeArgsOfList []).map (expr_ast.Node.Const p.a) := by
+                    rw [termCell_eq, hp, Option.bind_some]
+                    simp only [packedTerm, hk, hl, Option.bind_eq_bind, Option.some_bind]
+                    cases universeArgsOfList [] <;> rfl
+                  cases hraw with
+                  | const hc =>
+                    rw [hcell] at hc
+                    cases hus : universeArgsOfList [] with
+                    | none => rw [hus] at hc; cases hc
+                    | some us =>
+                      rw [hus] at hc
+                      cases hc
+                      exact (hok.cells e p _ hp (.const (by rw [hcell, hus]; rfl))).constEmpty p.a
+                        (by simp [universeArgsOfList, UniverseArgs.toList] at hus ⊢; subst hus; rfl)
+                  all_goals (rename_i hc; rw [hcell] at hc; cases hus : universeArgsOfList [] <;>
+                    rw [hus] at hc <;> cases hc)
                 have htrue := same_nested_key_of_denotes_eq hmid.store hce hfalse hd1 hd2
                 cases htrue
           | priv _ => trivial
