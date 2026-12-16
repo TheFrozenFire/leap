@@ -18665,6 +18665,51 @@ private theorem safe_former_block_of_inv {k : Model.K} (hinv : Model.Inv k)
         · rw [hk'] at hformer; cases hformer
       exact ⟨i, hiLt, np, types, syn, s, hsig, hSigFlags, hSafeAll, hFormers, hCtors, hSeeds⟩
 
+private theorem former_container_ctor_ok {k : Model.K} {i : Nat} {hiLt : i < k.entries.length}
+    {np : Nat} {types : List IndDecl} {syn : BlockSyn ⟨np, types⟩}
+    (hMemLogical : ∀ x ∈ k.entries[i].rows, x ∈ logical k.entries)
+    (hSafeAll : ∀ r ∈ k.entries[i].rows, r.unsafeFlag = false ∧ r.partialFlag = false)
+    (hSigFlags : ∀ t ∈ types, t.unsafeFlag = false ∧ t.sig.params = syn.universes ∧
+      ∀ c ∈ t.ctors, c.unsafeFlag = false ∧ c.sig.params = syn.universes)
+    (hCtors : List.Forall₂ (fun (tc : IndDecl × CtorDecl) (r : Model.Row) =>
+        SigEq tc.2.sig r ∧ r.kind = .ctor tc.1.sig.name np tc.2.fields)
+      (types.flatMap fun t => t.ctors.map (t, ·))
+      ((k.entries[i].rows.drop types.length).take (types.foldl (fun acc t => acc + t.ctors.length) 0)))
+    (hCtorClosed : ∀ (j : Fin types.length) (m : Fin types[j].ctors.length),
+      ∃ tree, OpenTerm.toClosedDExpr types[j].ctors[m].sig.type.toOpen = some tree)
+    (j : Fin types.length) (m : Fin (types[j].ctors.map (·.sig.name)).length)
+    (hsib : j.val < (types.map (·.sig.name)).length)
+    {cs : List (DExpr SessionHead)}
+    (hcs : cs = List.ofFn fun m : Fin types[j].ctors.length => Classical.choose (hCtorClosed j m))
+    (hcsLen : (types[j].ctors.map (·.sig.name)).length = cs.length) :
+    ∃ rc ∈ logical k.entries,
+      rc.name = (types[j].ctors.map (·.sig.name))[m.val] ∧
+      rc.params = syn.universes ∧ rc.unsafeFlag = false ∧ rc.partialFlag = false ∧
+      ∃ nf, rc.kind = .ctor ((types.map (·.sig.name))[j.val]'hsib) np nf ∧
+        OpenTerm.toClosedDExpr rc.type.toOpen = some (cs[m.val]'(hcsLen ▸ m.isLt)) := by
+  subst hcs
+  have hmLt : m.val < types[j].ctors.length := by
+    rw [← List.length_map (f := fun c : CtorDecl => c.sig.name)]
+    exact m.isLt
+  let c := types[j].ctors[m.val]'hmLt
+  have hmemFlat : (types[j], c) ∈ types.flatMap (fun t => t.ctors.map (t, ·)) :=
+    List.mem_flatMap.mpr ⟨types[j], List.getElem_mem j.isLt,
+      List.mem_map.mpr ⟨c, List.getElem_mem hmLt, rfl⟩⟩
+  obtain ⟨rc, hrcSub, hsigC, hkindC⟩ := Model.forall₂_mem_left hCtors hmemFlat
+  have hrcMem : rc ∈ k.entries[i].rows := List.mem_of_mem_drop (List.mem_of_mem_take hrcSub)
+  obtain ⟨huC, hpC⟩ := hSafeAll rc hrcMem
+  have hparamsC : rc.params = syn.universes :=
+    hsigC.2.1.symm.trans ((hSigFlags _ (List.getElem_mem j.isLt)).2.2 _ (List.getElem_mem hmLt)).2
+  have hnameC : rc.name = (types[j].ctors.map (·.sig.name))[m.val] := by
+    rw [List.getElem_map]
+    exact hsigC.1.symm
+  have hkindC' : rc.kind = .ctor ((types.map (·.sig.name))[j.val]'hsib) np c.fields := by
+    rw [List.getElem_map]
+    exact hkindC
+  refine ⟨rc, hMemLogical rc hrcMem, hnameC, hparamsC, huC, hpC, c.fields, hkindC', ?_⟩
+  rw [← hsigC.2.2, List.getElem_ofFn]
+  exact Classical.choose_spec (hCtorClosed j ⟨m.val, hmLt⟩)
+
 /-- Every safe former row in `logical k.entries` comes from a safe inductive block under `Model.Inv k`,
 so its sibling formers, constructor rows, and closed constructor `DExpr` trees assemble into a
 `ContainerAt` witness in `logical k.entries`. -/
@@ -18683,9 +18728,9 @@ private theorem former_container_of_inv {k : Model.K} (hinv : Model.Inv k)
     obtain ⟨seed, _, hbind⟩ := Model.forall₂_mem_left hss (List.getElem_mem m.isLt)
     obtain ⟨tree, htree, _⟩ := Option.bind_eq_some_iff.mp hbind
     exact ⟨tree, htree⟩
-  let siblingCtors : List (List (DExpr SessionHead)) :=
-    List.ofFn fun j : Fin types.length =>
-      List.ofFn fun m : Fin types[j].ctors.length => Classical.choose (hCtorClosed j m)
+  let ctorsAt : Fin types.length → List (DExpr SessionHead) := fun j =>
+    List.ofFn fun m : Fin types[j].ctors.length => Classical.choose (hCtorClosed j m)
+  let siblingCtors : List (List (DExpr SessionHead)) := List.ofFn ctorsAt
   let ci : ContainerAt SessionHead Model.Name :=
     { occ := r.name
       sortIdx := s.val
@@ -18699,7 +18744,7 @@ private theorem former_container_of_inv {k : Model.K} (hinv : Model.Inv k)
   have hCtLen : ci.siblingCtors.length = ci.nsorts := List.length_ofFn
   refine ⟨ci, rfl, hSibLen, hCtLen, rfl, s.isLt, ?_, ?_, ?_⟩
   · rw [List.getElem?_eq_getElem (hSibLen.symm ▸ s.isLt)]
-    exact congrArg some (by simp only [ci, List.getElem_map]; exact hsig.1)
+    exact congrArg some ((List.getElem_map _).trans hsig.1)
   · obtain ⟨r', hr'Get, hsig', idxL, _, hkind'⟩ := hFormers s
     have hr'Mem : r' ∈ k.entries[i].rows := List.mem_of_getElem? hr'Get
     obtain ⟨hu', hp'⟩ := hSafeAll r' hr'Mem
@@ -18714,35 +18759,19 @@ private theorem former_container_of_inv {k : Model.K} (hinv : Model.Inv k)
     obtain ⟨rsib, hrsibGet, hsigSib, idxL, _, hkindSib⟩ := hFormers j
     have hrsibMem : rsib ∈ k.entries[i].rows := List.mem_of_getElem? hrsibGet
     obtain ⟨huSib, hpSib⟩ := hSafeAll rsib hrsibMem
-    have hnameSib : rsib.name = ci.siblingOccs[j.val]'hsib := by
-      simp only [ci, List.getElem_map]; exact hsigSib.1.symm
+    have hnameSib : rsib.name = ci.siblingOccs[j.val]'hsib :=
+      hsigSib.1.symm.trans (List.getElem_map _).symm
     have hparamsSib : rsib.params = ci.levelParams :=
       hsigSib.2.1.symm.trans (hSigFlags _ (List.getElem_mem j.isLt)).2.1
-    have hcsLen : (types[j].ctors.map (·.sig.name)).length = (ci.siblingCtors[j.val]'hct).length := by
-      simp only [ci, siblingCtors, List.length_map, List.getElem_ofFn, List.length_ofFn]
+    have hctAt : ci.siblingCtors[j.val]'hct = ctorsAt j := List.getElem_ofFn
+    have hcsLen0 : (types[j].ctors.map (·.sig.name)).length = (ctorsAt j).length :=
+      (List.length_map _).trans List.length_ofFn.symm
+    have hcsLen : (types[j].ctors.map (·.sig.name)).length = (ci.siblingCtors[j.val]'hct).length :=
+      hcsLen0.trans (congrArg List.length hctAt.symm)
     refine ⟨rsib, hMemLogical rsib hrsibMem, hnameSib, hparamsSib, huSib, hpSib,
       _, _, _, _, _, _, _, hkindSib, hcsLen, ?_⟩
     intro m
-    have hmLt : m.val < types[j].ctors.length := by
-      rw [← List.length_map (f := fun c : CtorDecl => c.sig.name)]
-      exact m.isLt
-    let c := types[j].ctors[m.val]'hmLt
-    have hmemFlat : (types[j], c) ∈ types.flatMap (fun t => t.ctors.map (t, ·)) :=
-      List.mem_flatMap.mpr ⟨types[j], List.getElem_mem j.isLt,
-        List.mem_map.mpr ⟨c, List.getElem_mem hmLt, rfl⟩⟩
-    obtain ⟨rc, hrcSub, hsigC, hkindC⟩ := Model.forall₂_mem_left hCtors hmemFlat
-    have hrcMem : rc ∈ k.entries[i].rows := List.mem_of_mem_drop (List.mem_of_mem_take hrcSub)
-    obtain ⟨huC, hpC⟩ := hSafeAll rc hrcMem
-    have hparamsC : rc.params = ci.levelParams :=
-      hsigC.2.1.symm.trans ((hSigFlags _ (List.getElem_mem j.isLt)).2.2 _ (List.getElem_mem hmLt)).2
-    have hnameC : rc.name = (types[j].ctors.map (·.sig.name))[m.val] := by
-      simp only [List.getElem_map]; exact hsigC.1.symm
-    have hkindC' : rc.kind = .ctor (ci.siblingOccs[j.val]'hsib) ci.nparams c.fields := by
-      simp only [ci, List.getElem_map]; exact hkindC
-    refine ⟨rc, hMemLogical rc hrcMem, hnameC, hparamsC, huC, hpC, c.fields, hkindC', ?_⟩
-    rw [← hsigC.2.2]
-    simp only [ci, siblingCtors, List.getElem_ofFn]
-    exact Classical.choose_spec (hCtorClosed j ⟨m.val, hmLt⟩)
+    exact former_container_ctor_ok hMemLogical hSafeAll hSigFlags hCtors hCtorClosed j m hsib hctAt hcsLen
 
 /-- m3-inductive §2.1, the catalogue on either route: when every name the seeds mention is a block former or a safe
 row of `logical k.entries` (the acceptance of the stage that checks the submitted constructors: S4 on the flat
