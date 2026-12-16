@@ -258,6 +258,9 @@ pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean_rt::views::Synta
     csref: Ref<'_, lean_rt::view::StRef<lean_rt::views::CommandState>>, rep: &Report,
 ) -> R<Obj<lean_rt::view::IoResult<Any>>> {
     let r = read(rt, rep);
+    if cctx.suppress_elab_errors() {
+        rt.elab().messages.push_suppressed_kernel_refusal(format!("(kernel) {}", r.msg));
+    }
     let lctx_native = rt.elab().m.lctx();
     let out = (|| {
         let lctx = state::lean_lctx(rt, lctx_native)?;
