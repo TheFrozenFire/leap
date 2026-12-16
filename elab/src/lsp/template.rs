@@ -141,7 +141,6 @@ pub fn serve() -> i32 {
     let mut workers: Vec<std::os::fd::OwnedFd> = Vec::new();
     let mut idle_since = Instant::now();
     let mut forks = 0usize;
-    let mut read_parser_entries = false;
     loop {
         match listener.accept() {
             Ok((mut stream, _)) => {
@@ -152,12 +151,6 @@ pub fn serve() -> i32 {
                     continue;
                 }
                 let _ = stream.set_read_timeout(None);
-                // Defer reading every module's parser entries until a second file opens: a single open file
-                // cannot share entries read after its own fork, so reading them right after fork 1 would double-pay.
-                if forks >= 1 && !read_parser_entries {
-                    base.read_parser_entries();
-                    read_parser_entries = true;
-                }
                 base.absorb_learned();
                 forks += 1;
                 let kernel = format!("leap-lsp-kernel-{}-{forks}", std::process::id());

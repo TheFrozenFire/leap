@@ -176,6 +176,18 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
     restore_artifact_from(cx, &store, k, module, hash, verify, true)
 }
 
+/// Install a prefetched workspace import into a single-file LSP worker (`warm_zygote = false`, skipping per-import
+/// view/meta/parser warming that only benefits processes which will fork further lanes).
+pub(super) fn restore_lsp_prefetched(
+    cx: &mut Cx,
+    k: usize,
+    module: &str,
+    hash: &crate::artifact::Hash,
+    prefetched: PrefetchedArtifact,
+) -> Option<[u64; 3]> {
+    install_prefetched_artifact(cx, k, module, hash, prefetched, true, false, false, false, false).map(|(c, _)| c)
+}
+
 /// Like [`restore_artifact`], reading the artifact from `store` and optionally skipping section verification or
 /// `lean_meta::install_module_entries` when `module` is already mapped as a dependency image in `lean-rt`.
 pub(super) fn restore_artifact_from(
@@ -208,7 +220,13 @@ pub(super) struct PrefetchedArtifact {
     records: Vec<u8>,
 }
 
-fn prefetch_artifact(store: &Path, module: &str, hash: &crate::artifact::Hash, verify: Verify<'_>) -> PrefetchedArtifact {
+impl PrefetchedArtifact {
+    pub(super) fn is_module(&self) -> bool {
+        self.output.visibility.get("module").and_then(|v| v.as_bool()).unwrap_or(false)
+    }
+}
+
+pub(super) fn prefetch_artifact(store: &Path, module: &str, hash: &crate::artifact::Hash, verify: Verify<'_>) -> PrefetchedArtifact {
     let artifact = Artifact::open(store, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
     let manifest = match verify {
         Verify::Skip => None,
