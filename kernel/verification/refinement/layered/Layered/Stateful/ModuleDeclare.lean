@@ -10382,7 +10382,6 @@ private theorem check_dependencies_repM_frame {s s' : parse.Input} {k : Model.KM
        fun n d hmint => by rw [views, he]; exact (hrep.views.displayRouting.2.2.1 n d (views ▸ hmint)).2.1⟩,
       hfailMarks, ⟨by rw [ht, he, base]; exact hrep.caches.baseHolder, ⟨plain', by rw [he]; exact hrep.caches.constant.2⟩⟩,
       by rw [views]; exact hrep.views.localFlatNone,
-      by rw [views]; exact hrep.views.copyMapsUnpacked,
       by rw [views]; exact hrep.views.viewsBases.2⟩
 
 /-- Replay `fingerprint_of` under `RepM` and preserve `RepM` while updating the fingerprint cache. -/
