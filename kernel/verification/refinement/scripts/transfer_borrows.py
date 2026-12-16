@@ -47,8 +47,14 @@ def check_borrow_mapping(roots, bodies, sites, candidates, proved, canonical):
     }
     status_by_body = {}
 
-    def has_run(name, body):
-        return body in {canonical(raw) for raw, _ in checks[name][2]}
+    def has_any_run(name, body):
+        return body in {canonical(raw) for raw, *_ in checks[name][2]}
+
+    def has_unrestricted_run(name, body):
+        return any(
+            canonical(raw) == body and shape == "unrestricted"
+            for raw, _mode, shape, _split in checks[name][2]
+        )
 
     def role_callbacks(role_names):
         found = []
@@ -95,8 +101,10 @@ def check_borrow_mapping(roots, bodies, sites, candidates, proved, canonical):
                 status = "missing-declaration"
             elif any(checks[name][0] != "checked" for name in leaf):
                 status = "open-leaf"
-            elif not has_run(run, body):
+            elif not has_any_run(run, body):
                 status = "run-mismatch"
+            elif not has_unrestricted_run(run, body):
+                status = "restricted-run"
         status_by_body[body] = status
 
     accepted = {}
@@ -124,12 +132,16 @@ def check_borrow_mapping(roots, bodies, sites, candidates, proved, canonical):
             ("consumer", consumer),
             ("consumer_bridge", consumer_bridge),
         ))
-        if has_run(consumer, consumer_body):
+        if has_unrestricted_run(consumer, consumer_body):
             consumer_run = "callback" if callbacks else "direct"
+        elif has_any_run(consumer, consumer_body):
+            consumer_run = "restricted"
         elif not consumer_bridge or consumer_bridge_status in MISSING_DECLARATION:
             consumer_run = "missing-bridge"
-        elif has_run(consumer_bridge, consumer_body):
+        elif has_unrestricted_run(consumer_bridge, consumer_body):
             consumer_run = "callback" if callbacks else "bridge"
+        elif has_any_run(consumer_bridge, consumer_body):
+            consumer_run = "restricted"
         else:
             consumer_run = "run-mismatch"
         consumer_closed = (

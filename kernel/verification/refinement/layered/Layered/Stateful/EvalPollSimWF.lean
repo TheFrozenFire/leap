@@ -26,10 +26,6 @@ structure StaticTransferWF (t : term.Terms) (ev : env.Environment) : Prop where
   storeWF : TermStoreWF t.scope
   termLevelsWF : ArenaWF t.u.levels
   termLevelMapFlat : Layered.Nbe.LevelMapFlatOK t.u
-  hintHeadsFlat : ∀ fm, (alloc.sync.Arc.deref t.scope.hints.heads.base).flat = some fm →
-    FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
-  hintPrevFlat : ∀ fm, (alloc.sync.Arc.deref t.scope.hints.previous.base).flat = some fm →
-    FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
   namesWF : ArenaWF ev.names
   declsFlat : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
     FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
@@ -40,8 +36,6 @@ theorem EvalTransferWF.toStatic {en : nbe.Engine} (h : EvalTransferWF en) :
   storeWF := h.storeWF
   termLevelsWF := h.termLevelsWF
   termLevelMapFlat := h.termLevelMapFlat
-  hintHeadsFlat := h.hintHeadsFlat
-  hintPrevFlat := h.hintPrevFlat
   namesWF := h.namesWF
   declsFlat := h.declsFlat
   nameMapFlat := h.nameMapFlat
@@ -53,8 +47,6 @@ theorem StaticTransferWF.toEvalTransferWF {t : term.Terms} {ev : env.Environment
   storeWF := ht ▸ hs.storeWF
   termLevelsWF := ht ▸ hs.termLevelsWF
   termLevelMapFlat := ht ▸ hs.termLevelMapFlat
-  hintHeadsFlat := ht ▸ hs.hintHeadsFlat
-  hintPrevFlat := ht ▸ hs.hintPrevFlat
   namesWF := henv ▸ hs.namesWF
   declsFlat := henv ▸ hs.declsFlat
   nameMapFlat := henv ▸ hs.nameMapFlat

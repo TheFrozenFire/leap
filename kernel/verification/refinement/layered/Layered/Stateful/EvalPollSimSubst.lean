@@ -355,7 +355,7 @@ private theorem term.Terms.instantiate_levels.subst_levels_src_with_wf
   exact ⟨scope, resultWF, resultExt⟩
 
 private abbrev InstantiationWF (t₀ t : term.Terms) : Prop :=
-  TermStoreWF t.scope ∧ HintBasesFlatOK t.scope.hints ∧ UniverseReplayOK t ∧ TermsPrefix t₀ t
+  TermStoreWF t.scope ∧ UniverseReplayOK t ∧ TermsPrefix t₀ t
 
 private abbrev InstantiateCache :=
   std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global
@@ -379,8 +379,8 @@ private theorem substitute_bind {A B : Type} {first : Result A} {next : A → Re
 private theorem InstantiationWF.of_scope_eq {t₀ t t' : term.Terms} (wf : InstantiationWF t₀ t)
     (scope : t'.scope = t.scope) (levels : UniverseReplayOK t')
     (ext : ArenaExtends t.u.levels t'.u.levels) : InstantiationWF t₀ t' :=
-  ⟨scope.symm ▸ wf.1, scope.symm ▸ wf.2.1, levels,
-    wf.2.2.2.trans (termsPrefix_of_scope_eq_levels_extend scope wf.2.2.1.1 levels.1 ext)⟩
+  ⟨scope.symm ▸ wf.1, levels,
+    wf.2.2.trans (termsPrefix_of_scope_eq_levels_extend scope wf.2.1.1 levels.1 ext)⟩
 
 set_option hygiene false in
 local macro "instantiate_child " value:ident : tactic => `(tactic| (
@@ -462,12 +462,12 @@ private theorem term.Terms.instantiate_levels.go_src_with_wf
         case «Sort» l =>
           obtain ⟨⟨_, t'⟩, _, call, step⟩ := bind_body_ok step
           obtain ⟨source, scope, levels⟩ :=
-            term.Terms.subst_level_src_with_wf wf.2.2.1.1 wf.2.2.1.2 stepLegal call
+            term.Terms.subst_level_src_with_wf wf.2.1.1 wf.2.1.2 stepLegal call
           rw [source, bind_ok]
           have result := (MBody.evalWith_lift_ok step).1
           refine ⟨result, ?_⟩
           cases Result.ok_injective result
-          exact wf.of_scope_eq scope levels (terms_subst_level_extends wf.2.2.1.1 source)
+          exact wf.of_scope_eq scope levels (terms_subst_level_extends wf.2.1.1 source)
         case Const n empty =>
           obtain ⟨⟨t', ls⟩, mid, arguments, step⟩ := MBody.evalWith_bind_ok step
           refine substitute_bind (a := (t', ls)) (P := fun p => InstantiationWF t₀ p.1) ?_ ?_
@@ -492,7 +492,7 @@ private theorem term.Terms.instantiate_levels.go_src_with_wf
               rw [slice, bind_ok]
               obtain ⟨⟨_, _⟩, _, substRun, arguments⟩ := bind_body_ok arguments
               obtain ⟨source, scope, levels, lext⟩ :=
-                term.Terms.instantiate_levels.subst_levels_src_with_wf wf.2.2.1 stepLegal substRun
+                term.Terms.instantiate_levels.subst_levels_src_with_wf wf.2.1 stepLegal substRun
               rw [source, bind_ok]
               have result := (MBody.evalWith_lift_ok arguments).1
               refine ⟨result, ?_⟩
@@ -557,16 +557,16 @@ private theorem term.Terms.instantiate_levels.go_src_with_wf
             obtain ⟨_, pre⟩ := body_prefix _ _ compare
             obtain ⟨⟨_, _⟩, _, made, run⟩ := bind_body_ok run
             obtain ⟨source, htNew, huNew, hpreNew⟩ := term_node_flat_src
-              ⟨wf.1, wf.2.2.1.1, wf.2.1⟩ (allReplies_suffix (pre ▸ legal)) made
+              ⟨wf.1, wf.2.1.1⟩ (allReplies_suffix (pre ▸ legal)) made
             rw [source, bind_ok]
             simp only [Aeneas.Std.uncurry_apply_pair]
             have result := (MBody.evalWith_lift_ok run).1
             refine ⟨result, ?_⟩
             obtain ⟨_, _, result⟩ := bind_eq_ok result
             cases Result.ok_injective result
-            exact ⟨htNew.storeWF, htNew.hints,
-              ⟨htNew.levelsWF, fun fm hfm => wf.2.2.1.2 fm (by rw [← huNew]; exact hfm)⟩,
-              wf.2.2.2.trans hpreNew⟩
+            exact ⟨htNew.storeWF,
+              ⟨htNew.levelsWF, fun fm hfm => wf.2.1.2 fm (by rw [← huNew]; exact hfm)⟩,
+              wf.2.2.trans hpreNew⟩
   · rw [ite_eq_right polyYes]
     replace run := (evalWith_dite_neg polyYes).symm.trans run
     have result := (MBody.evalWith_lift_ok run).1
@@ -581,16 +581,16 @@ local macro "instantiate_cache_finish" : tactic => `(tactic| (
            try simp only [Aeneas.Std.uncurry_apply_pair] at run ⊢)
   obtain ⟨⟨_, _, _⟩, _, go, run⟩ := body_bind_ok run
   obtain ⟨source, postWF⟩ := term.Terms.instantiate_levels.go_src_with_wf (run := go)
-    (legal := legal) (t₀ := t) (wf := by exact ⟨wf.1, wf.2.1, wf.2.2.1,
-      ⟨wf.2.2.2.packed, wf.2.2.2.extra, wf.2.2.2.level_args, wf.2.2.2.wide_masks,
-       wf.2.2.2.nats, wf.2.2.2.strs, wf.2.2.2.levels⟩⟩)
+    (legal := legal) (t₀ := t) (wf := by exact ⟨wf.1, wf.2.1,
+      ⟨wf.2.2.packed, wf.2.2.extra, wf.2.2.level_args, wf.2.2.wide_masks,
+       wf.2.2.nats, wf.2.2.strs, wf.2.2.levels⟩⟩)
   erw [source, bind_ok]
   have fin := (body_lift_ok run).1
   refine ⟨fin, ?_⟩
   cases Result.ok_injective fin
-  exact ⟨⟨postWF.1, postWF.2.2.1.1, postWF.2.1⟩, postWF.2.2.1.2,
-    ⟨postWF.2.2.2.packed, postWF.2.2.2.extra, postWF.2.2.2.level_args, postWF.2.2.2.wide_masks,
-     postWF.2.2.2.nats, postWF.2.2.2.strs, postWF.2.2.2.levels⟩⟩
+  exact ⟨⟨postWF.1, postWF.2.1.1⟩, postWF.2.1.2,
+    ⟨postWF.2.2.packed, postWF.2.2.extra, postWF.2.2.level_args, postWF.2.2.wide_masks,
+     postWF.2.2.nats, postWF.2.2.strs, postWF.2.2.levels⟩⟩
 ))
 /-- Flat-base replay of `term.Terms.instantiate_levels` with `TermsFlatWF`, `LevelMapFlatOK`, and `TermsPrefix`. -/
 theorem terms_instantiate_levels_flat_src
@@ -602,7 +602,7 @@ theorem terms_instantiate_levels_flat_src
       (Twin.Body.Kernel.term.Terms.instantiate_levels t e ps us).entry q = Result.ok (r, rest)) :
     t.instantiate_levels e ps us = Result.ok r ∧
       TermsFlatWF r.2 ∧ Layered.Nbe.LevelMapFlatOK r.2.u ∧ TermsPrefix t r.2 := by
-  have wf : InstantiationWF t t := ⟨ht.storeWF, ht.hints, ⟨ht.levelsWF, hlm⟩, TermsPrefix.refl t⟩
+  have wf : InstantiationWF t t := ⟨ht.storeWF, ⟨ht.levelsWF, hlm⟩, TermsPrefix.refl t⟩
   rw [Twin.Body.Kernel.term.Terms.instantiate_levels.eq_body] at run
   unfold term.Terms.instantiate_levels
   obtain ⟨empty, source, run⟩ := body_bind_lift_ok run
@@ -670,7 +670,7 @@ open Layered.Terms
 local notation "SI" => scope_backend.Storage.Insts.Leap_kernelScope_storeStore
 
 private abbrev ScopeReplayOK (s₀ s : scope_backend.Storage) : Prop :=
-  TermStoreWF s ∧ HintBasesFlatOK s.hints ∧ TermArenasExtend s₀ s
+  TermStoreWF s ∧ TermArenasExtend s₀ s
 
 private abbrev ScopeResult := Option U32 × scope_backend.Storage
 private abbrev ScopeSelection := (scope_backend.Storage × scope_store.Shape) ⊕ ScopeResult
@@ -773,10 +773,10 @@ local macro "scope_intern" : tactic => `(tactic| (
   dsimp only [ScopeSelectionOK] at wf
   simp only [Aeneas.Std.uncurry_apply_pair] at run ⊢
   obtain ⟨⟨result, store'⟩, mid, internRun, run⟩ := bind_body_ok run
-  obtain ⟨source, postScope, postExt⟩ := scope_intern_flat_src ⟨wf.1, wf.2.1⟩ legal internRun
+  obtain ⟨source, postScope, postExt⟩ := scope_intern_flat_src wf.1 legal internRun
   rw [source, bind_ok]
   try simp only [Aeneas.Std.uncurry_apply_pair] at run ⊢
-  replace wf : ScopeReplayOK s₀ store' := ⟨postScope.storeWF, postScope.hints, wf.2.2.trans postExt⟩
+  replace wf : ScopeReplayOK s₀ store' := ⟨postScope, wf.2.trans postExt⟩
 ))
 
 -- The recursive calls may extend the arenas before the parent interns its shifted node.
@@ -839,7 +839,7 @@ private theorem scope_save_subst_wf {s₀ s s' : scope_backend.Storage} {e value
     cases Result.ok_injective source
     have terms := wf.1
     cases terms
-    exact ⟨by constructor <;> assumption, wf.2.1, ⟨wf.2.2.packed, wf.2.2.extra, wf.2.2.level_args, wf.2.2.wide_masks, wf.2.2.nats, wf.2.2.strs⟩⟩
+    exact ⟨by constructor <;> assumption, ⟨wf.2.packed, wf.2.extra, wf.2.level_args, wf.2.wide_masks, wf.2.nats, wf.2.strs⟩⟩
 
 private theorem scope_save_block_wf {s₀ s s' : scope_backend.Storage} {e depth r : U32}
     (wf : ScopeReplayOK s₀ s) (source : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block s e depth r = Result.ok s') :
@@ -849,7 +849,7 @@ private theorem scope_save_block_wf {s₀ s s' : scope_backend.Storage} {e depth
   cases Result.ok_injective source
   have terms := wf.1
   cases terms
-  exact ⟨by constructor <;> assumption, wf.2.1, ⟨wf.2.2.packed, wf.2.2.extra, wf.2.2.level_args, wf.2.2.wide_masks, wf.2.2.nats, wf.2.2.strs⟩⟩
+  exact ⟨by constructor <;> assumption, ⟨wf.2.packed, wf.2.extra, wf.2.level_args, wf.2.wide_masks, wf.2.nats, wf.2.strs⟩⟩
 
 set_option hygiene false in
 local macro "scope_shift_argument" : tactic => `(tactic| (
@@ -1018,7 +1018,7 @@ private theorem scope_set_arguments_wf {s₀ s s' : scope_backend.Storage} {valu
     cases Result.ok_injective source
     have terms := wf.1
     cases terms
-    exact ⟨by constructor <;> assumption, wf.2.1, ⟨wf.2.2.packed, wf.2.2.extra, wf.2.2.level_args, wf.2.2.wide_masks, wf.2.2.nats, wf.2.2.strs⟩⟩
+    exact ⟨by constructor <;> assumption, ⟨wf.2.packed, wf.2.extra, wf.2.level_args, wf.2.wide_masks, wf.2.nats, wf.2.strs⟩⟩
 
 private theorem scope_backend.Storage.single_flat_src
     {s₀ s : scope_backend.Storage} {e value depth : U32}
@@ -1112,7 +1112,7 @@ theorem terms_subst_many_flat_src
       (Twin.Body.Kernel.term.Terms.subst_many t e values).entry q = Result.ok (r, rest)) :
     t.subst_many e values = Result.ok r ∧
       TermsFlatWF r.2 ∧ r.2.u = t.u ∧ TermsPrefix t r.2 := by
-  have wf : ScopeReplayOK t.scope t.scope := ⟨ht.storeWF, ht.hints, TermArenasExtend.refl _⟩
+  have wf : ScopeReplayOK t.scope t.scope := ⟨ht.storeWF, TermArenasExtend.refl _⟩
   rw [Twin.Body.Kernel.term.Terms.subst_many.eq_body, Twin.Body.Kernel.term.scope_adapter.many.eq_body] at run
   unfold term.Terms.subst_many term.scope_adapter.many
   by_cases one : values.len = 1#usize
@@ -1121,8 +1121,8 @@ theorem terms_subst_many_flat_src
     obtain ⟨_, value, run⟩ := body_bind_lift_ok run
     rw [value, bind_ok]
     obtain ⟨src, wf', hu⟩ := term.scope_adapter.single_flat_src wf legal run
-    exact ⟨src, ⟨wf'.1, hu ▸ ht.levelsWF, wf'.2.1⟩, hu,
-      termsPrefix_of_extend ht.storeWF wf'.1 wf'.2.2 hu⟩
+    exact ⟨src, ⟨wf'.1, hu ▸ ht.levelsWF⟩, hu,
+      termsPrefix_of_extend ht.storeWF wf'.1 wf'.2 hu⟩
   · rw [ite_eq_right one]
     replace run := (body_dite_neg one).symm.trans run
     obtain ⟨_, copied, run⟩ := body_bind_lift_ok run
@@ -1134,8 +1134,8 @@ theorem terms_subst_many_flat_src
     refine ⟨fin, ?_⟩
     obtain ⟨_, _, fin⟩ := bind_eq_ok fin
     cases Result.ok_injective fin
-    exact ⟨⟨wf'.1, ht.levelsWF, wf'.2.1⟩, rfl,
-      termsPrefix_of_extend ht.storeWF wf'.1 wf'.2.2 rfl⟩
+    exact ⟨⟨wf'.1, ht.levelsWF⟩, rfl,
+      termsPrefix_of_extend ht.storeWF wf'.1 wf'.2 rfl⟩
 
 /-- Flat-base replay of `term.Terms.subst` with `TermsFlatWF`, unchanged `.u`, and `TermsPrefix`. -/
 theorem terms_subst_flat_src
@@ -1147,12 +1147,12 @@ theorem terms_subst_flat_src
       (Twin.Body.Kernel.term.Terms.subst t e value).entry q = Result.ok (r, rest)) :
     t.subst e value = Result.ok r ∧
       TermsFlatWF r.2 ∧ r.2.u = t.u ∧ TermsPrefix t r.2 := by
-  have wf : ScopeReplayOK t.scope t.scope := ⟨ht.storeWF, ht.hints, TermArenasExtend.refl _⟩
+  have wf : ScopeReplayOK t.scope t.scope := ⟨ht.storeWF, TermArenasExtend.refl _⟩
   rw [Twin.Body.Kernel.term.Terms.subst.eq_body, Twin.Body.Kernel.term.Terms.subst_at.eq_body] at run
   unfold term.Terms.subst term.Terms.subst_at
   obtain ⟨src, wf', hu⟩ := term.scope_adapter.single_flat_src wf legal run
-  exact ⟨src, ⟨wf'.1, hu ▸ ht.levelsWF, wf'.2.1⟩, hu,
-    termsPrefix_of_extend ht.storeWF wf'.1 wf'.2.2 hu⟩
+  exact ⟨src, ⟨wf'.1, hu ▸ ht.levelsWF⟩, hu,
+    termsPrefix_of_extend ht.storeWF wf'.1 wf'.2 hu⟩
 
 end ScopeSubstitution
 
@@ -1236,7 +1236,7 @@ private theorem importer_expr_loop0_loop0_flat_src
               obtain ⟨⟨_, u'⟩, hlv, hlp⟩ := bind_eq_ok hlp
               obtain ⟨⟨_, _⟩, _, hlp⟩ := bind_eq_ok hlp
               have hu := term.Universes.level_wf hx.2.1.levelsWF hx.2.2 hlv
-              exact ihL _ _ y hlp ⟨hx.1, ⟨hx.2.1.storeWF, hu.1, hx.2.1.hints⟩, hu.2⟩
+              exact ihL _ _ y hlp ⟨hx.1, ⟨hx.2.1.storeWF, hu.1⟩, hu.2⟩
             · rw [ite_eq_right hr] at hlp
               obtain ⟨_, _, hlp⟩ := bind_eq_ok hlp
               obtain ⟨_, _, hlp⟩ := bind_eq_ok hlp
@@ -1373,7 +1373,7 @@ private theorem importer_expr_loop0_flat_src
                         obtain ⟨⟨_, u'⟩, hlv, hlp⟩ := bind_eq_ok hlp
                         obtain ⟨⟨_, _⟩, _, hlp⟩ := bind_eq_ok hlp
                         have hu := term.Universes.level_wf hx.2.1.levelsWF hx.2.2 hlv
-                        exact ihL _ _ y hlp ⟨hx.1, ⟨hx.2.1.storeWF, hu.1, hx.2.1.hints⟩, hu.2⟩
+                        exact ihL _ _ y hlp ⟨hx.1, ⟨hx.2.1.storeWF, hu.1⟩, hu.2⟩
                       · rw [ite_eq_right hr0] at hlp
                         obtain ⟨_, _, hlp⟩ := bind_eq_ok hlp
                         obtain ⟨_, _, hlp⟩ := bind_eq_ok hlp
@@ -1846,13 +1846,11 @@ private theorem diagnostic_attach_flat_src
     replace legal := allReplies_suffix (pre0 ▸ legal)
     have hNewPhys := terms_new_phys_ok (names := ev.names) newSrc
     have hNewFlat : TermsFlatWF tNew ∧ Layered.Nbe.LevelMapFlatOK tNew.u := by
-      refine ⟨⟨hNewPhys.1.store.terms.store, hNewPhys.1.levels.mem, ⟨?_, ?_⟩⟩, ?_⟩
-      · intro fm hfm; dsimp only [alloc.sync.Arc.deref] at hfm; rw [hNewPhys.1.store.hints.headsFlat] at hfm; cases hfm
-      · intro fm hfm; dsimp only [alloc.sync.Arc.deref] at hfm; rw [hNewPhys.1.store.hints.prevFlat] at hfm; cases hfm
-      · intro fm hfm
-        dsimp only [alloc.sync.Arc.deref] at hfm
-        rw [Layered.Session.terms_new_map_flat newSrc] at hfm
-        cases hfm
+      refine ⟨⟨hNewPhys.1.store.terms.store, hNewPhys.1.levels.mem⟩, ?_⟩
+      intro fm hfm
+      dsimp only [alloc.sync.Arc.deref] at hfm
+      rw [Layered.Session.terms_new_map_flat newSrc] at hfm
+      cases hfm
     obtain ⟨hm, hhm, run⟩ := body_bind_lift_ok run
     obtain ⟨hm1, hhm1, run⟩ := body_bind_lift_ok run
     obtain ⟨ke, hke, run⟩ := body_bind_lift_ok run

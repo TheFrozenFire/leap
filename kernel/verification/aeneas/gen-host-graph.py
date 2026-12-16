@@ -1157,7 +1157,7 @@ def plan_modules(bodies, reaching, graph):
     chunk = 12
     modules, module_of = [], {}
     for d in range(max(layer.values()) + 1):
-        level = sorted((g for g in groups if layer[g] == d), key=lambda g: (g == "parse.checkers.pool", g))
+        level = sorted(g for g in groups if layer[g] == d)
         for i in range(0, len(level), chunk):
             name = f"L{d:03d}_{i // chunk}"
             modules.append((name, level[i:i + chunk]))

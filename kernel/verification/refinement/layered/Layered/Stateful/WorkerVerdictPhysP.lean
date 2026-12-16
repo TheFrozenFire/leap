@@ -180,12 +180,6 @@ private theorem WorkerVerdictCorePost.withTerms {en : nbe.Engine}
     storeWF := ht'.store.terms.store
     termLevelsWF := ht'.levels.mem
     termLevelMapFlat := fun fm hfm => hwf.termLevelMapFlat fm (hmap.symm.trans hfm)
-    hintHeadsFlat := fun fm hfm => by
-      change t'.scope.hints.heads.base.flat = some fm at hfm
-      rw [ht'.store.hints.headsFlat] at hfm; cases hfm
-    hintPrevFlat := fun fm hfm => by
-      change t'.scope.hints.previous.base.flat = some fm at hfm
-      rw [ht'.store.hints.prevFlat] at hfm; cases hfm
     namesWF := hwf.namesWF
     declsFlat := hwf.declsFlat
     nameMapFlat := hwf.nameMapFlat
@@ -642,8 +636,6 @@ private theorem evalTransferWF_of_same_arenas {en en' : nbe.Engine}
   storeWF := ht ▸ hwf.storeWF
   termLevelsWF := ht ▸ hwf.termLevelsWF
   termLevelMapFlat := ht ▸ hwf.termLevelMapFlat
-  hintHeadsFlat := ht ▸ hwf.hintHeadsFlat
-  hintPrevFlat := ht ▸ hwf.hintPrevFlat
   namesWF := henv ▸ hwf.namesWF
   declsFlat := henv ▸ hwf.declsFlat
   nameMapFlat := henv ▸ hwf.nameMapFlat
@@ -1132,8 +1124,7 @@ private theorem workerTerms_node_post {own : Option InputId} {rows : U32 → Opt
     WorkerVerdictPost rows en { en with t := t' } ∧
       e.val < termLen t'.scope ∧
       AllReplies (LegalReply pureClosures own) rest := by
-  have hsrc := Leap.Host.Transfer.term.Terms.node_src hwf.storeWF hwf.termLevelsWF
-    hp.terms.store.hints.hintBasesUnpacked legal run
+  have hsrc := Leap.Host.Transfer.term.Terms.node_src hwf.storeWF hwf.termLevelsWF legal run
   obtain ⟨hc, hb, htn⟩ := workerTerms_node_core hwf hp hne hsrc
   have hW : WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows { en with t := t' } :=
     fun w => workerNames_withTerms w (htn en.env.names w.tNames (hnd w))
@@ -1589,7 +1580,6 @@ start_proof quote_worker_step1 (own : Option InputId) (rows : U32 → Option env
           have hcall : term.Terms.node en₁.t (.Proj n idx val') = .ok (eOut, tOut) :=
             term.Terms.node_src (WorkerVerdictPost.phys tPost).terms.store.terms.store
               (WorkerVerdictPost.phys tPost).terms.levels.mem
-              (WorkerVerdictPost.phys tPost).terms.store.hints.hintBasesUnpacked
               legal' nodeRun
           obtain ⟨nCore, nBound, nNames⟩ := workerTerms_node_core
             (WorkerVerdictPost.wf tPost) (WorkerVerdictPost.phys tPost)
@@ -1622,7 +1612,6 @@ start_proof quote_worker_step1 (own : Option InputId) (rows : U32 → Option env
         have hconst := term.Terms.constant_src
           (WorkerVerdictPost.phys readLevels).terms.store.terms.store
           (WorkerVerdictPost.phys readLevels).terms.levels.mem
-          (WorkerVerdictPost.phys readLevels).terms.store.hints.hintBasesUnpacked
           legal' constant
         obtain ⟨cCore, cBound, cNames⟩ := workerTerms_constant_core
           (WorkerVerdictPost.wf readLevels) (WorkerVerdictPost.phys readLevels) hconst
@@ -1935,8 +1924,7 @@ resume_proof workerDiagnosticExprLoop_physP := by
         obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok instRun
         cases Result.ok_injective finish
         have hInstSrc := Leap.Host.Transfer.term.Terms.instantiate_levels_src
-          hp2.wf.storeWF hp2.phys.terms.store.hints.hintBasesUnpacked
-          hp2.wf.termLevelsWF hp2.wf.termLevelMapFlat legalAfterLevels instantiateRun
+          hp2.wf.storeWF hp2.wf.termLevelsWF hp2.wf.termLevelMapFlat legalAfterLevels instantiateRun
         have he2 : e.val < termLen en2.t.scope := Nat.lt_of_lt_of_le he (hp2.termLenLe hp)
         obtain ⟨ht2, hpre2, hb2⟩ := terms_instantiate_levels_terms_frame hp2.phys.terms he2 hlevels' hInstSrc
         have hp3 := WorkerVerdictPost.withTerms (rows := rows) hp2.wf hp2.phys ht2 hpre2
@@ -1949,7 +1937,7 @@ resume_proof workerDiagnosticExprLoop_physP := by
     obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok run
     cases Result.ok_injective finish
     have hSubSrc := Leap.Host.Transfer.term.Terms.subst_many_src
-      hp1.wf.storeWF hp1.phys.terms.store.hints.hintBasesUnpacked legalAfterInst substRun
+      hp1.wf.storeWF legalAfterInst substRun
     have hvals1 : ∀ v ∈ (alloc.vec.Vec.deref values).val, v.val < termLen mid.t.scope := by
       intro v hv
       apply Nat.lt_of_lt_of_le (hvals v ?_) (hp1.termLenLe hp)
@@ -2146,8 +2134,7 @@ private theorem workerDiagnosticTerm_physP {own : Option InputId} {rows : U32 �
       obtain ⟨⟨outE, t'⟩, q2, nodeRun, run⟩ := body_bind_ok run
       obtain ⟨done, rfl⟩ := body_lift_ok run
       cases Result.ok_injective done
-      have hsrc := Leap.Host.Transfer.term.Terms.node_src hp1.wf.storeWF hp1.wf.termLevelsWF
-        hp1.phys.terms.store.hints.hintBasesUnpacked legal1 nodeRun
+      have hsrc := Leap.Host.Transfer.term.Terms.node_src hp1.wf.storeWF hp1.wf.termLevelsWF legal1 nodeRun
       obtain ⟨_, cut2⟩ := body_prefix _ _ nodeRun
       obtain ⟨hcore2, hb2, htn⟩ :=
         workerTerms_node_core hp1.wf hp1.phys (by intro str h; cases h) hsrc
