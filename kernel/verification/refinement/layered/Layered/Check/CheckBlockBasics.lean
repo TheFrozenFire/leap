@@ -884,19 +884,5 @@ theorem terms_grow_world {ctx : synthetic.Context} {rows : U32 → Option env.De
       rw [nativeAuthorizedFrame t t' ev ctx rows n hok hlw hE hxN hxL]
       exact ha)
 
-/-- A store invariant at every live engine survives the growth of the terms. -/
-theorem StoreInvAt.terms_grow {ctx : synthetic.Context} {rows : U32 → Option env.Decl} {t t' : term.Terms}
-    {ev : env.Environment} {kn : nbe.Known} {s : nbe.Store} (hok : StoreOK t.u.levels t.scope)
-    (hlw : LevelArenaWF t.u.levels) (hE : EnvOK t ev ctx rows)
-    (hE' : EnvOK t' ev ctx rows) (hxN : TermArenasExtend t.scope t'.scope)
-    (hxL : ArenaExtends t.u.levels t'.u.levels) (h : StoreInvAt ctx t ev kn s) : StoreInvAt ctx t' ev kn s := by
-  intro en ht hev hctx hkn
-  obtain ⟨G, hG⟩ := h { en with t := t } rfl hev hctx hkn
-  have hfun : nbe.View.name (engineView en) = nbe.View.name (engineView { en with t := t }) := funext fun n => by
-    simp only [nbe.View.name, engineView, env.Environment.impl.names]
-  exact ⟨G, hG.mono_world (terms_grow_world hok hlw hE hE' hxN hxL ht hev hctx) fun n op _ h => by
-    simp only [engineWorld] at h ⊢
-    rw [hfun] at h
-    exact h⟩
 
 end Layered.Check

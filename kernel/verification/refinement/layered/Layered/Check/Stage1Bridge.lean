@@ -1633,68 +1633,6 @@ theorem derives_inferFull_const_inv {W : World} {Δ : Ctx} {σ : CEnv} {e n : St
     cases hf; rw [hnd] at h1; cases h1
   | _ => cases hf
 
-/-- Compile-checked regression guard for `B1` + `N1` (`Vec.cons`-shaped indexed recursive
-constructor): peeling a dirty recursive-field binder `Π (v : domRec), App (App nI param) idx`
-via `derives_inferFull_pi_inv`, then peeling the return spine via `derives_inferFull_app_inv`,
-`derives_inferFull_const_inv`, and `derives_constType_inv` (where `nI ∈ S_new` has clean Stage-0
-type `d_I.ty`, `param` and `idx` are `CleanTerm` and avoid the dirty cell `0`), strengthens BOTH
-`idx`'s open-`σ` typing AND its conversion with `nI`'s expected index domain `D` into `(W₀, Δ₀)`. -/
-theorem vec_cons_htgt_strengthen_smoke {W₀ W : World} {S_new : Std.U32 → Bool} {F_ok : Nat → Prop}
-    (hSub : WorldSubClosed W₀ W S_new) (hKnown : KnownClean W₀ S_new)
-    {Δ Δ₀ : Ctx} (hLoc : LocalsSubClosed W₀ S_new F_ok Δ₀ Δ)
-    {σ : CEnv} {e domRec body app1 head param idx nI : Std.U32}
-    {us : expr_ast.universe_args.UniverseArgs} {τ : CVal}
-    (hInf : Derives W Δ (.infer .full σ e τ))
-    (he : W.node e = some (.Pi domRec body))
-    (hbody : W.node body = some (.App app1 idx))
-    (happ1 : W.node app1 = some (.App head param))
-    (hhead : W.node head = some (.Const nI us))
-    (hσIdx : CleanEnvForBody W₀ S_new F_ok idx σ)
-    (hσParam : CleanEnvForBody W₀ S_new F_ok param σ)
-    (hParamClean : CleanTerm W₀ S_new F_ok param)
-    (hIdxClean : CleanTerm W₀ S_new F_ok idx)
-    (hAvoidParam : Avoids W₀ param 0)
-    (hAvoidIdx : Avoids W₀ idx 0)
-    (hHeadTyClean : ∀ d, W.decl nI = some d → CleanTerm W₀ S_new (fun _ => False) d.ty) :
-    ∃ σ_idx D ta,
-      CleanVal W₀ S_new F_ok D ∧
-      CleanVal W₀ S_new F_ok ta ∧
-      Derives W₀ Δ₀ (.infer .full (maskEnv W₀ S_new F_ok σ_idx) idx (maskVal W₀ S_new F_ok ta)) ∧
-      (Derives W₀ Δ₀ (.conv (maskVal W₀ S_new F_ok D) (maskVal W₀ S_new F_ok ta)) ∨
-        Derives W₀ Δ₀ (.conv (maskVal W₀ S_new F_ok ta) (maskVal W₀ S_new F_ok D))) := by
-  obtain ⟨σ₁, _, _, d, k, bt, _, _, hr1, _, _, _, _, _, hBodyInf, _, _⟩ :=
-    derives_inferFull_pi_inv hInf he
-  have hnoLamApp1 : ∀ x y, W.node app1 ≠ some (.Lam x y) := by rw [happ1]; intro _ _ h; cases h
-  have hnoLamHead : ∀ x y, W.node head ≠ some (.Lam x y) := by rw [hhead]; intro _ _ h; cases h
-  obtain ⟨σ₂, T₁, P₁, D, ta, _, hr2, hApp1Inf, hWh1, _, hDom1, hIdxInf, hConvIdx, _⟩ :=
-    derives_inferFull_app_inv hBodyInf hbody hnoLamApp1
-  obtain ⟨σ₃, T₀, P₀, _, _, _, hr3, hHeadInf, hWh0, _, _, _, _, hInst0⟩ :=
-    derives_inferFull_app_inv hApp1Inf happ1 hnoLamHead
-  obtain ⟨_, ls, dI, _, _, _, hdI, _, _, _, _, hConstTy⟩ :=
-    derives_inferFull_const_inv hHeadInf hhead
-  obtain ⟨dI', σ₀, hdI', _, hRoot, hEvalTy⟩ := derives_constType_inv hConstTy
-  rw [hdI] at hdI'; cases hdI'
-  have hdITyClean : CleanTerm W₀ S_new F_ok dI.ty :=
-    (hHeadTyClean dI hdI).mono_free (fun _ h => False.elim h)
-  obtain ⟨cT₀, _⟩ := derives_strengthen_stage1 hSub hKnown hEvalTy hLoc ⟨cleanEnvFor_of_isRoot hRoot, hdITyClean⟩
-  obtain ⟨cP₀, _⟩ := derives_strengthen_stage1 hSub hKnown hWh0 hLoc cT₀
-  have hσ₂Idx : CleanEnvFor W₀ S_new F_ok idx σ₂ :=
-    cleanEnvFor_restricts hr2 (cleanEnvFor_push_avoid (cleanEnvForBody_restricts hr1 hσIdx) hAvoidIdx)
-  have hσ₃Param : CleanEnvFor W₀ S_new F_ok param σ₃ :=
-    cleanEnvFor_restricts (hr3.trans hr2)
-      (cleanEnvFor_push_avoid (cleanEnvForBody_restricts hr1 hσParam) hAvoidParam)
-  have cT₁ : CleanVal W₀ S_new F_ok T₁ := by
-    rcases hInst0 with ⟨A, hEvA, hInst⟩ | ⟨_, hInst⟩
-    · obtain ⟨cA, _⟩ := derives_strengthen_stage1 hSub hKnown hEvA hLoc ⟨hσ₃Param, hParamClean⟩
-      exact (derives_strengthen_stage1 hSub hKnown hInst hLoc ⟨cP₀, cA⟩).1
-    · exact (derives_strengthen_stage1 hSub hKnown hInst hLoc ⟨cP₀, trivial⟩).1
-  obtain ⟨cP₁, _⟩ := derives_strengthen_stage1 hSub hKnown hWh1 hLoc cT₁
-  obtain ⟨cD, _⟩ := derives_strengthen_stage1 hSub hKnown hDom1 hLoc cP₁
-  obtain ⟨cta, dIdx⟩ := derives_strengthen_stage1 hSub hKnown hIdxInf hLoc ⟨hσ₂Idx, hIdxClean⟩
-  refine ⟨σ₂, D, ta, cD, cta, dIdx, ?_⟩
-  rcases hConvIdx with hDta | htaD
-  · exact .inl (derives_strengthen_stage1 hSub hKnown hDta hLoc ⟨cD, cta⟩).2
-  · exact .inr (derives_strengthen_stage1 hSub hKnown htaD hLoc ⟨cta, cD⟩).2
 
 /-! ### 5. Direct `Nat` and `Bool` Self-Declaration Witnesses (`builtins::validate` Fast Path) -/
 

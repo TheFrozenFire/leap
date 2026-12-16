@@ -2229,31 +2229,6 @@ theorem with_saved_decls_auxiliary_frame {inp inp' : parse.Input} {f c' : induct
     exact cache.1 i text o ht ho
   all_goals rwa [henv]
 
-theorem with_saved_decls_auxiliary {inp inp' : parse.Input} {f c' : inductive.generate_nested.closure_1}
-    {x : Bool × Bool × U32 × alloc.vec.Vec U32 × alloc.vec.Vec env.Decl}
-    (h : parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 inp f =
-      Result.ok (.Ok x, inp', c')) :
-    ∃ (inp0 inp1 : parse.Input) (checks1 : nbe.Store),
-      inp0 = { inp with env := inp0.env, transaction_failed := true } ∧
-      (∀ n, lookupDeclInMap inp0.env.decls n = lookupDeclInMap inp.env.decls n) ∧ inp0.env.checking_cache = inp.env.checking_cache ∧
-      inp0.env.names = inp.env.names ∧ inp0.env.name_map = inp.env.name_map ∧
-      inp0.env.name_keys = inp.env.name_keys ∧ inp0.env.name_intern = inp.env.name_intern ∧
-      inductive.generate_auxiliary inp0 f.1 f.2.1 f.2.2.1 f.2.2.2.1 (alloc.vec.Vec.deref f.2.2.2.2.1)
-        (alloc.vec.Vec.deref f.2.2.2.2.2) = Result.ok (.Ok x, inp1, checks1) ∧
-      c' = (checks1, f.2) ∧
-      inp' = { inp1 with
-        env := inp'.env
-        transaction_failed := inp.transaction_failed
-        context := inp'.context
-        generations := inp'.generations } ∧
-      (∀ n, lookupDeclInMap inp'.env.decls n = lookupDeclInMap inp.env.decls n) ∧ inp'.env.checking_cache = none ∧ inp'.env.names = inp1.env.names ∧
-      inp'.env.name_map = inp1.env.name_map ∧ inp'.env.name_keys = inp1.env.name_keys ∧
-      inp'.env.name_intern = inp1.env.name_intern := by
-  obtain ⟨entry, inner, store, hEntry, hDecls, hCache, hNames, hMap, hKeys, hIntern,
-    hAux, hClosure, hOutput, hSaved, hOutCache, hOutNames, hOutMap, hOutKeys, hOutIntern, _, _, _, _, _⟩ :=
-    with_saved_decls_auxiliary_frame h
-  exact ⟨entry, inner, store, hEntry, hDecls, hCache, hNames, hMap, hKeys, hIntern,
-    hAux, hClosure, hOutput, hSaved, hOutCache, hOutNames, hOutMap, hOutKeys, hOutIntern⟩
 
 end SavedDeclarations
 

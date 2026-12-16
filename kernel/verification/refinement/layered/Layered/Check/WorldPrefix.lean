@@ -318,18 +318,6 @@ theorem engineWorld_matches_prefix_with_authorization {M F : nbe.Engine} {rows :
   declsFlat := hE.declsFlat
   nameMapFlat := hE.nameMapFlat
 
-/-- The world of a later engine `F` matches an earlier engine `M` whose term arenas it extends. -/
-theorem engineWorld_matches_prefix {M F : nbe.Engine} {rows : U32 → Option env.Decl}
-    (hwF : WorldMatches (engineWorld F) F)
-    (hok : StoreOK M.t.u.levels M.t.scope) (hlw : LevelArenaWF M.t.u.levels)
-    (hnb : NodeOverlayOK M) (hdm : DeclMetaAgrees M.decl_meta M.env)
-    (hE : EnvOK M.t M.env M.context rows)
-    (hxN : TermArenasExtend M.t.scope F.t.scope) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
-    (henv : F.env = M.env) (hctx : F.context = M.context) (hkn : F.known = M.known)
-    (hauth : NativeAuthorizedPersists M F) :
-    WorldMatches (engineWorld F) M :=
-  engineWorld_matches_prefix_with_authorization _ _ hwF hok hlw hnb hdm hE hxN hxL henv hctx hkn
-    (engineWorld_extends hxN hxL henv hkn hauth)
 
 
 

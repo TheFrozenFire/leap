@@ -57,10 +57,6 @@ theorem engine_infer_soundP (W : World) (o : Option InputId) (q : Cursor pureSig
     InferSpec W (fun en env1 e c => bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.infer en env1 e c) q) :=
   of_post.Engine_infer (fun x w mid h => (evaluator_twin_spec W o Engine.infer.index x q w mid h).2 hq)
 
-theorem engine_conv_soundP (W : World) (o : Option InputId) (q : Cursor pureSignature)
-    (hq : AllReplies (LegalReply pureClosures o) q) :
-    ConvTypesSpec W (fun en x y => bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.conv en x y) q) :=
-  of_post.Engine_conv (fun x w mid h => (evaluator_twin_spec W o Engine.conv.index x q w mid h).2 hq)
 
 theorem engine_conv_types_soundP (W : World) (o : Option InputId) (q : Cursor pureSignature)
     (hq : AllReplies (LegalReply pureClosures o) q) :

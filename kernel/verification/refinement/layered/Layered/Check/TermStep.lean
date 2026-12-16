@@ -1,5 +1,4 @@
 import Layered.Check.NativeMatches
-import Layered.Check.LocalInv
 import Layered.Check.Checker
 import Layered.Check.EnvOKSteps
 import Layered.Check.WorldPrefix
