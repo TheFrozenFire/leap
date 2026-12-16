@@ -49,6 +49,8 @@ mod metam;
 pub(super) mod traces;
 pub(crate) use traces::finish_profile;
 pub(super) use options::SavedOptions;
+pub(in crate::elab) use options::BranchScopeOptions;
+pub(in crate::elab) use env::{BranchExtensionStates, capture_proof_scope, install_proof_scope};
 
 pub(crate) use messages::StructuredMessage;
 mod registry;
@@ -2947,6 +2949,15 @@ pub fn goals_of<C: Core>(h: &mut MetaHost<C>, goals: Ref<'_, lean_rt::view::List
 /// side: Lean code sees the extension entries, macros and tactic elaborators of the modules of `view` (the engine's
 /// `module_view`), each module's private ones only where the flag says its private part is visible; `order` is the
 /// view in the order of the module's imports (`module_import_order`).
+pub(in crate::elab) fn with_proof_runtime<C: Core, T>(e: &mut Elab<C>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> Option<T> {
+    let mut meta = Meta::enter(e)?;
+    Some(f(&mut meta.rt))
+}
+
+pub(in crate::elab) fn is_meta_reentered<C: Core>(e: &mut Elab<C>) -> bool {
+    Meta::enter(e).is_some_and(|m| m.reentered())
+}
+
 pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)], order: &[(crate::name::Name, bool)]) {
     if let Some(mut m) = Meta::<C>::enter_alone() {
         env::enter_module_names(&mut m.rt, &e.m.st_ref().names, view, order, |module| e.m.loads_module(module));
@@ -3575,6 +3586,51 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     r
 }
 
+/// Like [`begin_module`] for a proof worker thread: sets up the source file, Lake options, and import initializers,
+/// but skips `options::install_package` so `rt.host.exts.carried` stays empty for `BranchExtensionStates::install`
+/// (which carries the package extension state from the command thread).
+pub(in crate::elab) fn begin_proof_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: Option<&str>) -> Result<(), String> {
+    let module = e.module;
+    e.deprecated_syntax = None;
+    let settings = settings.unwrap_or(NO_LAKE_SETTINGS);
+    let Some(mut meta) = Meta::enter(e) else {
+        return Err("a file build's options require the module option registry".into());
+    };
+    if !file_build() {
+        return Ok(());
+    }
+    let rt = &mut meta.rt;
+    rt.host.frozen_mctxs.clear();
+    rt.host.info_projection = None;
+    rt.host.info_history = Default::default();
+    rt.host.deprecated_args.clear();
+    rt.host.realization_snapshots.clear();
+    rt.host.info_lasting_exprs.clear();
+    rt.host.info_elaborators_key = None;
+    rt.host.info_elaborators.clear();
+    rt.host.boxed_fn_cache.clear();
+    let source = persistent_source(text);
+    rt.host.source = source.clone();
+    set_source_file(rt, file, source)
+        .and_then(|()| options::prepare_import(rt, settings))
+        .map(|()| {
+            let server = options::in_server(rt);
+            rt.elab().m.set_server_level(module, server);
+        })
+        .and_then(|()| traces::begin_profile(rt))
+        .and_then(|()| match env::run_initializers(rt, module)? {
+            Ok(()) => Ok(()),
+            Err(e) => env::io_error_trap(rt, e, "the imports' initializers"),
+        })
+        .and_then(|()| env::environment(rt, module))
+        .and_then(|env| {
+            options::apply_module(rt, &env)?;
+            lean_rt::calls::reset_frontend_linters(rt, Obj::scalar(0), lean_rt::typed::Erased)
+        })
+        .and_then(|out| io_value(rt, out, "the frontend's linter state").map(drop))
+        .map_err(|Trap(t)| format!("meta layer: {t}"))
+}
+
 /// Record the files the module's Lean code opens for reading from here on (`IO.FS.Handle.mk`), on which a cached
 /// artifact of it depends.
 pub fn record_file_reads<C: Core>(e: &mut Elab<C>) {
@@ -3986,6 +4042,22 @@ pub(crate) fn install_module_entries<C: Core>(
     // A module imported in a lane and the same module in a packed dependency image
     // must identify its native code by the same artifact (see artifact_ir_hash).
     let content = artifact.hash;
+    if let Ok((offset, len, entries_hash)) = artifact.place(crate::artifact::Section::Entries) {
+        env::note_build_entry_source(&mut meta.rt, env::BuildEntrySource {
+            module: module.to_owned(),
+            entries: env::PendingModuleEntries {
+                path: artifact.path.clone(),
+                offset,
+                len,
+                hash: entries_hash,
+                immutable: entries_immutable,
+            },
+            content,
+            cold: pending_cold.clone(),
+            has_cold_split,
+            ir: pending_ir.clone(),
+        });
+    }
     if pending_ir.is_some() {
         let (offset, len, entries_hash) = artifact.place(crate::artifact::Section::Entries)
             .map_err(|e| format!("{module}: {e}"))?;
@@ -4320,6 +4392,22 @@ pub(crate) fn install_stand_in_entries<C: Core>(
     let has_cold_split = cold_entries_exts.is_some() || artifact.has_section(crate::artifact::Section::ColdEntries);
     let pending_cold = pending_cold_of(artifact, cold_entries_immutable, cold_entries_exts);
     let pending_ir = pending_ir_of(artifact, ir_immutable, ir_exts, ir_decls);
+    if let Ok((offset, len, entries_hash)) = artifact.place(crate::artifact::Section::Entries) {
+        env::note_build_entry_source(&mut meta.rt, env::BuildEntrySource {
+            module: module.to_owned(),
+            entries: env::PendingModuleEntries {
+                path: artifact.path.clone(),
+                offset,
+                len,
+                hash: entries_hash,
+                immutable: None,
+            },
+            content: artifact.hash,
+            cold: pending_cold.clone(),
+            has_cold_split,
+            ir: pending_ir.clone(),
+        });
+    }
     env::add_stand_in_entries(&mut meta.rt, module, region.root(), pending_cold, has_cold_split, pending_ir);
     Ok(())
 }

@@ -227,6 +227,11 @@ impl BranchContext {
                     },
                 }),
         );
+        if m.st.fvar_alias != self.fvar_alias {
+            m.st.fvar_alias_ver = m.st.fvar_alias_ver.wrapping_add(1);
+        }
+        m.st.fvar_alias = self.fvar_alias;
+        m.st.aliased_roots = self.aliased_roots;
         let mut ctx_nodes: Vec<CtxNode> = Vec::with_capacity(self.ctx_nodes.len());
         for (i, (fvar, name, prev, len, last_inst, run, jump)) in self.ctx_nodes.into_iter().enumerate() {
             let max_root = if i == 0 {
@@ -303,11 +308,6 @@ impl BranchContext {
             .collect();
         m.assign_epoch += 1;
         m.last_lassign_change = m.assign_epoch;
-        if m.st.fvar_alias != self.fvar_alias {
-            m.st.fvar_alias_ver = m.st.fvar_alias_ver.wrapping_add(1);
-        }
-        m.st.fvar_alias = self.fvar_alias;
-        m.st.aliased_roots = self.aliased_roots;
         m.clear_ctx_membership();
         TermRoots {
             names: roots.names.into_iter().take(self.body_names).collect(),

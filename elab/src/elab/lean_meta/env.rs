@@ -321,6 +321,18 @@ pub struct PendingModuleEntries {
     pub immutable: Option<bool>,
 }
 
+/// Artifact-backed entry/IR descriptors for a restored build module, retained so proof workers can lazily map
+/// the current module's imported build modules without copying regions across threads.
+#[derive(Clone)]
+pub(super) struct BuildEntrySource {
+    pub module: String,
+    pub entries: PendingModuleEntries,
+    pub content: [u8; 32],
+    pub cold: Option<PendingModuleColdEntries>,
+    pub has_cold_split: bool,
+    pub ir: Option<PendingModuleIr>,
+}
+
 /// Unmapped `Section::ColdEntries` descriptor for a build module, mapped lazily on first cold extension access.
 #[derive(Clone)]
 pub struct PendingModuleColdEntries {
@@ -1198,6 +1210,7 @@ pub struct Exts {
     pub(super) module_entries: crate::shared::LaneMap<ModuleId, [ModuleEntryPart; 3]>,
     /// Unmapped `Section::Entries` descriptors for installed build modules, read-only in forked lanes.
     pending_module_entries: crate::shared::LaneMap<ModuleId, PendingModuleEntries>,
+    build_entry_sources: crate::shared::LaneMap<ModuleId, BuildEntrySource>,
     /// Whether an installed build module may carry `Lean.regularInitAttr` entries in its entries or IR sections.
     build_has_regular_init: crate::shared::LaneMap<ModuleId, bool>,
     /// Incremented whenever `module_entries` / `pending_module_entries` changes, to invalidate `project_ext_index`.
@@ -1335,7 +1348,7 @@ impl Exts {
         self.record_layers.bound.is_empty()
     }
 
-    fn intern_module(&mut self, name: &str) -> ModuleId {
+    pub(super) fn intern_module(&mut self, name: &str) -> ModuleId {
         if let Some(&id) = self.module_names.ids.get(name) { return id; }
         let id = ModuleId(u32::try_from(self.module_names.names.len()).expect("module name index"));
         let name: std::rc::Rc<str> = name.into();
@@ -1365,6 +1378,7 @@ impl Exts {
         self.empty_import_states.layer_for_lane();
         self.module_entries.layer_for_lane();
         self.pending_module_entries.layer_for_lane();
+        self.build_entry_sources.layer_for_lane();
         self.build_has_regular_init.layer_for_lane();
         self.module_cold_entries.layer_for_lane();
         self.pending_module_cold_entries.layer_for_lane();
@@ -1690,7 +1704,7 @@ fn sync_const_gen<C: Core>(rt: &mut Rt<H<C>>, env: State) -> State {
 
 /// The module's changed extension roots and the two version overlays visible at a proof signature.
 /// Records and scope operations are installed before this packet, so a carried state replaces their replayed value.
-pub(super) struct BranchExtensionStates {
+pub(in crate::elab) struct BranchExtensionStates {
     local_decls: lean_rt::interp::LocalDecls,
     graph: super::proof_graph::BranchLeanGraph,
     base: Vec<(usize, usize)>,
@@ -1720,7 +1734,7 @@ pub(super) fn with_proof_objects<C: Core, T>(rt: &mut Rt<H<C>>,
 }
 
 impl BranchExtensionStates {
-    pub(super) fn capture<C: Core>(rt: &mut Rt<H<C>>) -> Result<Self, String> {
+    pub(in crate::elab) fn capture<C: Core>(rt: &mut Rt<H<C>>) -> Result<Self, String> {
         let tr = |Trap(message)| message;
         let module = rt.elab().module;
         let env = environment(rt, module).map_err(tr)?;
@@ -1731,7 +1745,12 @@ impl BranchExtensionStates {
         let Some(checked_kernel) = env.ref_handle().field(2).task_result() else {
             return Err("a proof signature has a pending checked environment".into());
         };
+        let current_kernel = Env::of(env.ref_handle()).map_err(tr)?.kernel;
+        let current_constants = checked_constants_count(&rt.host.exts, current_kernel)?;
         let checked_constants = checked_constants_count(&rt.host.exts, checked_kernel)?;
+        if checked_constants != current_constants {
+            return Err(format!("proof checked environment lags current constants ({checked_constants} vs {current_constants})"));
+        }
         let checked_version = exts_version(checked_kernel.field(3)).map_err(tr)?;
         if checked_version & realize::FROZEN != 0 {
             return Err("a proof's checked environment is in a realization context".into());
@@ -1775,7 +1794,7 @@ impl BranchExtensionStates {
     }
 
     /// Install after the record and scope packets, including the checked environment the proof sees.
-    pub(super) fn install<C: Core>(self, rt: &mut Rt<H<C>>) -> Result<(), String> {
+    pub(in crate::elab) fn install<C: Core>(self, rt: &mut Rt<H<C>>) -> Result<(), String> {
         if !rt.host.exts.carried.is_empty() || rt.host.exts.forwarded_exts.is_some() {
             return Err("proof runtime has a preceding module extension view".into());
         }
@@ -1809,9 +1828,11 @@ impl BranchExtensionStates {
         let Some(kernel) = env.ref_handle().field(2).task_result() else {
             return Err("proof runtime has a pending checked environment".into());
         };
+        let cur_kernel = Env::of(env.ref_handle()).map_err(|Trap(message)| message)?.kernel;
+        let cur_count = checked_constants_count(&rt.host.exts, cur_kernel)?;
         let count = checked_constants_count(&rt.host.exts, kernel)?;
-        if count != self.checked_constants {
-            return Err(format!("proof checked constants differ: source {}, worker {count}", self.checked_constants));
+        if count != cur_count {
+            return Err(format!("proof worker checked constants lag: current {cur_count}, checked {count}"));
         }
         if let Some(checked) = checked {
             let checked_kernel = replace_field(kernel, 3, checked.into_obj());
@@ -8619,6 +8640,16 @@ pub fn scope_op<C: Core>(rt: &mut Rt<H<C>>, op: ScopeOp) {
     rt.host.exts.scope_log.push(op);
 }
 
+pub(in crate::elab) fn capture_proof_scope<C: Core>(rt: &mut Rt<H<C>>) -> crate::elab::branch_scope::BranchExtensionScope {
+    let ops = rt.host.exts.scope_log.clone();
+    crate::elab::branch_scope::BranchExtensionScope::capture(rt.elab().m.st_ref(), &ops)
+}
+
+pub(in crate::elab) fn install_proof_scope<C: Core>(rt: &mut Rt<H<C>>, packet: crate::elab::branch_scope::BranchExtensionScope) {
+    let ops = packet.replay(rt.elab().m.st());
+    for op in ops { scope_op(rt, op); }
+}
+
 /// The module state `s` of extension `i` with the scope changes it has not had applied, through Lean's own
 /// operations on scoped extensions (an extension of another kind takes none), as the module's state from now on.
 fn scope_catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State) -> R<State> {
@@ -9689,6 +9720,17 @@ fn install_pending_cold<C: Core>(
 
 /// Install a build module's deferred `Section::Entries`, `Section::ColdEntries`, and `Section::Ir` descriptors
 /// without mapping any of them in the zygote; each section is mapped lazily in the first lane that reads it.
+pub(super) fn note_build_entry_source<C: Core>(rt: &mut Rt<H<C>>, src: BuildEntrySource) {
+    let id = rt.host.exts.intern_module(&src.module);
+    rt.host.exts.build_entry_sources.insert(id, src);
+}
+
+pub(super) fn visible_build_entry_sources<C: Core>(rt: &Rt<H<C>>) -> Vec<BuildEntrySource> {
+    rt.host.exts.project.iter()
+        .filter_map(|&(id, _)| rt.host.exts.build_entry_sources.get(&id).cloned())
+        .collect()
+}
+
 pub fn install_pending_module_entries<C: Core>(
     rt: &mut Rt<H<C>>, module: &str, pending_entries: PendingModuleEntries, content: [u8; 32],
     pending_cold: Option<PendingModuleColdEntries>, has_cold_split: bool, pending_ir: Option<PendingModuleIr>,

@@ -2213,7 +2213,8 @@ impl Meta {
         self.imv_memo.clear(self.assign_epoch, self.undo_epoch);
         self.view_epoch += 1;
         self.stashed_views = [None, None, None];
-        *self.synth = synth::State::default();
+        self.synth.clear_answers();
+        self.synth.clear_scope_caches();
         self.found = Default::default();
         for slot in self.recent_finds.iter() { slot.set(Name::ANON); }
     }
@@ -5075,6 +5076,12 @@ pub(crate) struct ProofModuleBase {
     env: crate::env::ProofEnvBase,
     info: crate::info::ProofInfoBase,
     modules: Option<crate::modules::ProofModulesBase>,
+    visible: Option<crate::modules::ModuleSet>,
+    visible_constants: Option<crate::modules::ModuleSet>,
+    loaded: Option<crate::modules::ModuleSet>,
+    import_revision: Option<(usize, usize)>,
+    import_all_modules: Vec<Name>,
+    import_rank: std::sync::Arc<[u32]>,
     data_names: u32,
     project_opts: Opts,
 }
@@ -5090,6 +5097,12 @@ impl Meta {
             env,
             info,
             modules,
+            visible: self.visible.clone(),
+            visible_constants: self.visible_constants.clone(),
+            loaded: self.loaded.clone(),
+            import_revision: self.import_revision,
+            import_all_modules: self.import_all_modules.clone(),
+            import_rank: self.import_rank.clone(),
             data_names: self.data_names,
             project_opts: self.project_opts,
         }
@@ -5103,10 +5116,21 @@ impl ProofModuleBase {
         let info = self.info.install();
         let mut m = Meta::new(st, env, info);
         m.modules = self.modules.as_ref().map(|md| md.install());
+        m.visible = self.visible.clone();
+        m.visible_constants = self.visible_constants.clone();
+        m.loaded = self.loaded.clone();
+        m.import_revision = self.import_revision.map(|(_, len)| (m.env.revision(), len));
+        m.import_all_modules = self.import_all_modules.clone();
+        m.import_rank = self.import_rank.clone();
         m.data_names = self.data_names;
         m.project_opts = self.project_opts;
         m.opts = self.project_opts;
+        m.xcache.red_version = m.info.red.version();
         m.initialize_instance_view();
+        if let Some(cur) = m.modules.as_ref().and_then(|md| md.current) {
+            m.synth.view = 0;
+            m.synth.change_view(cur);
+        }
         m
     }
 }

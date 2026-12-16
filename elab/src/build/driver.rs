@@ -2027,6 +2027,10 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     // Lean's frontend logs a command's parse and elaboration errors and goes on with the next command; a module whose
     // messages have errors fails, at its first.
+    if crate::elab::proof_signature::ProofOracleSession::enabled() {
+        let session = crate::elab::proof_signature::ProofOracleSession::prepare(e, m, header.to_syntax().has_atom("module"), file, &text, settings);
+        e.proof_oracle = Some(Box::new(session));
+    }
     let mut first_error: Option<Status> = None;
     for k in 0.. {
         let i0 = crate::instr::raw();
@@ -2214,6 +2218,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let meta0 = meta_instructions();
     let workers0 = (crate::instr::background(), crate::instr::tools());
     let i0 = crate::instr::raw();
+    let oracle_res = e.proof_oracle.take().map(|s| s.finish_and_report(m));
     let end = e.end_file();
     stages.elaborated(i0, meta0, workers0);
     if let Err(x) = end {
@@ -2221,6 +2226,9 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     }
     if let Some(failed) = first_error {
         return failed;
+    }
+    if let Some(Err(reason)) = oracle_res {
+        return Status::Failed { stage: "elaborate", command: None, line: None, kind: None, reason };
     }
     let mut entries = std::mem::take(&mut e.module_records);
     let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();

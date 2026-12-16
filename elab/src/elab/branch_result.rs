@@ -17,6 +17,7 @@ pub(super) struct BranchRealizationMemo {
     names: BranchTerms,
     entries: Vec<(u32, Vec<u32>, Vec<(bool, serde_json::Value)>)>,
     realized: Vec<u32>,
+    enabled: Vec<(u32, usize)>,
     async_realized: Vec<u32>,
     branch_realized: Vec<u32>,
     dropped: Vec<u32>,
@@ -27,13 +28,22 @@ pub(super) struct BranchRealizationMemo {
     unsafe_cliques: Vec<u32>,
     replayed: Vec<u32>,
     proof_branches: Vec<(u32, Vec<u32>)>,
+    realized_for: Vec<(u32, Vec<(bool, u32, bool)>)>,
+    realizations_of: Vec<(u32, Vec<u32>)>,
+    realizations_off: Vec<(u32, Vec<u32>)>,
+    realization_barriers: Vec<Vec<u32>>,
 }
 
 impl BranchRealizationMemo {
     pub(super) fn capture(e: &Elab<crate::meta::Meta>) -> Result<Self, String> {
-        if !e.held_realizations.is_empty() || !e.realized_for.is_empty() || !e.realizations_of.is_empty()
-            || !e.realized_undo.is_empty() || !e.realizing.is_empty() {
-            return Err("proof signature has native realization state outside the memo packet".into());
+        if !e.held_realizations.is_empty() {
+            return Err("proof signature has held_realizations outside the memo packet".into());
+        }
+        if !e.realized_undo.is_empty() {
+            return Err("proof signature has realized_undo outside the memo packet".into());
+        }
+        if !e.realizing.is_empty() {
+            return Err("proof signature has active realizing frame outside the memo packet".into());
         }
         let mut roots = TermRoots { names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };
         let mut name = |n: Name| {
@@ -52,6 +62,7 @@ impl BranchRealizationMemo {
             (name(key), realization.consts.iter().copied().map(&mut name).collect(), records)
         }).collect();
         let realized = e.realized_consts.iter().copied().map(&mut name).collect();
+        let enabled = e.realizations_enabled.iter().map(|(&n, &v)| (name(n), v)).collect();
         let async_realized = e.async_realized.iter().copied().map(&mut name).collect();
         let branch_realized = e.branch_realized.iter().copied().map(&mut name).collect();
         let dropped = e.dropped_realized.iter().copied().map(&mut name).collect();
@@ -63,10 +74,21 @@ impl BranchRealizationMemo {
         let replayed = e.replayed.iter().copied().map(&mut name).collect();
         let proof_branches = e.proof_branches.iter().map(|(&key, made)|
             (name(key), made.iter().copied().map(&mut name).collect())).collect();
+        let realized_for = e.realized_for.iter().map(|(&n, owners)| {
+            let mapped = owners.iter().map(|&(inst, owner)| (inst.is_some(), name(owner.name), owner.installation.is_some())).collect();
+            (name(n), mapped)
+        }).collect();
+        let realizations_of = e.realizations_of.iter().map(|(&owner, owned)|
+            (name(owner), owned.iter().copied().map(&mut name).collect())).collect();
+        let realizations_off = e.realizations_off.iter().map(|(&decl, off)|
+            (name(decl), off.iter().copied().map(&mut name).collect())).collect();
+        let realization_barriers = e.realization_barriers.iter().map(|bar|
+            bar.iter().copied().map(&mut name).collect()).collect();
         Ok(Self {
-            names: BranchTerms::capture(&e.m.st, &roots), entries, realized,
+            names: BranchTerms::capture(&e.m.st, &roots), entries, realized, enabled,
             async_realized, branch_realized, dropped, branch_only, private,
             branch_decls, superseded, unsafe_cliques, replayed, proof_branches,
+            realized_for, realizations_of, realizations_off, realization_barriers,
         })
     }
 
@@ -86,6 +108,7 @@ impl BranchRealizationMemo {
             });
         }
         e.realized_consts.extend(self.realized.into_iter().map(at));
+        e.realizations_enabled.extend(self.enabled.into_iter().map(|(n, v)| (at(n), v)));
         e.async_realized.extend(self.async_realized.into_iter().map(at));
         e.branch_realized.extend(self.branch_realized.into_iter().map(at));
         e.dropped_realized.extend(self.dropped.into_iter().map(at));
@@ -97,6 +120,26 @@ impl BranchRealizationMemo {
         e.replayed.extend(self.replayed.into_iter().map(at));
         e.proof_branches.extend(self.proof_branches.into_iter().map(|(key, made)|
             (at(key), made.into_iter().map(at).collect())));
+        for (n_idx, owners) in self.realized_for {
+            let n = at(n_idx);
+            let mapped = owners.into_iter().map(|(has_inst, owner_idx, owner_has_inst)| {
+                let owner_name = at(owner_idx);
+                let inst = has_inst.then(|| e.m.env.index_of(n)).flatten();
+                let owner_inst = owner_has_inst.then(|| e.m.branch_installation(owner_name)).flatten();
+                (inst, super::RealizationOwner { name: owner_name, installation: owner_inst })
+            }).collect();
+            e.realized_for.insert(n, mapped);
+        }
+        e.realization_owners_generation += 1;
+        for (owner_idx, owned) in self.realizations_of {
+            e.realizations_of.insert(at(owner_idx), owned.into_iter().map(at).collect());
+        }
+        for (decl_idx, off) in self.realizations_off {
+            e.realizations_off.insert(at(decl_idx), std::rc::Rc::new(off.into_iter().map(at).collect()));
+        }
+        for bar in self.realization_barriers {
+            e.realization_barriers.push(std::rc::Rc::new(bar.into_iter().map(at).collect()));
+        }
         Ok(())
     }
 }
@@ -242,7 +285,8 @@ impl BranchModuleDelta {
 
     /// Install the selected module additions in a worker opened on the same imported snapshot.
     pub(super) fn install(self, e: &mut Elab<crate::meta::Meta>) -> Result<(), String> {
-        assert_eq!(e.m.env.len(), e.m.env.imported_len(), "proof worker needs a fresh module view");
+        let cur_consts = e.m.modules.as_ref().and_then(|md| md.current.map(|c| md.constants(c).count())).unwrap_or(0);
+        assert_eq!(cur_consts, 0, "proof worker needs a fresh module view");
         assert!(e.m.aux.is_empty() && e.module_records.is_empty(), "proof worker needs a fresh declaration view");
         let module_count = self.module_count;
         let (constants, records, native_lists, recursion) = self.replay(&mut e.m.st)?;
@@ -256,7 +300,11 @@ impl BranchModuleDelta {
         // The worker starts at this environment. Its preceding layers cannot be selected by the proof, so their
         // visible records form its module baseline; the proof's own records take fresh layers after this point.
         for (_, record) in records {
-            e.m.add_entry(&record);
+            if matches!(record, Record::GrindEmatch { .. } | Record::Simproc { .. }) {
+                e.m.add_held_entry(&record);
+            } else {
+                e.m.add_entry(&record);
+            }
             e.module_records.push(record);
         }
         native_lists.install(e);

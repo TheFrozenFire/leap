@@ -81,7 +81,8 @@ pub struct Elaborated {
 
 /// Inputs to a declaration body after its header and section-variable context have been elaborated.
 /// Syntax is owned so the body does not borrow the header command's stack.
-struct DeclBodyInputs {
+#[derive(Clone)]
+pub(super) struct DeclBodyInputs {
     kind: DeclKind,
     decl: Syntax,
     val: Syntax,
@@ -105,7 +106,7 @@ struct DeclBodyInputs {
 }
 
 /// Declaration-body inputs and native context owned independently of the command thread.
-struct BranchBodyInputs {
+pub(super) struct BranchBodyInputs {
     context: BranchContext,
     kind: DeclKind,
     decl: BranchSyntax,
@@ -151,7 +152,8 @@ struct BranchModifiers {
 }
 
 impl BranchBodyInputs {
-    fn capture(inputs: DeclBodyInputs, m: &crate::meta::Meta, source: &std::rc::Rc<str>) -> Self {
+    pub(super) fn capture(inputs: &DeclBodyInputs, m: &crate::meta::Meta, source: &std::rc::Rc<str>) -> Self {
+        let inputs = inputs.clone();
         let DeclBodyInputs {
             kind, decl, val, decl_id, decl_name, unsafe_, header, ty, ty_stx, saved,
             header_ids, bfvars, body_lctx, used_for_thm, var_ids, fun_local, termination,
@@ -189,7 +191,7 @@ impl BranchBodyInputs {
         }
     }
 
-    fn replay(self, m: &mut crate::meta::Meta) -> DeclBodyInputs {
+    pub(super) fn replay(self, m: &mut crate::meta::Meta) -> DeclBodyInputs {
         let roots = self.context.replay(m);
         assert_eq!(roots.exprs.len(), self.bfvar_count + 2);
         let mut exprs = roots.exprs.into_iter();
@@ -263,7 +265,7 @@ mod branch_body_tests {
             modifiers: super::super::predef::Modifiers::default(),
             fork: true,
         };
-        let packet = BranchBodyInputs::capture(inputs, &source, &std::rc::Rc::from(""));
+        let packet = BranchBodyInputs::capture(&inputs, &source, &std::rc::Rc::from(""));
         let mut target = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
         target.st.names.of("other.first");
         let copied = packet.replay(&mut target);
@@ -277,15 +279,16 @@ mod branch_body_tests {
 }
 
 /// The command branch's data for checking and recording an asynchronous proof result.
-struct AsyncProofCommit {
-    lparams: Vec<Name>,
-    ty: Expr,
-    decl_name: Name,
-    decl: Syntax,
-    decl_id: Syntax,
-    fun_local: Option<u32>,
-    fun_lctx: crate::meta::Ctx,
-    info_enabled: bool,
+#[derive(Clone)]
+pub(super) struct AsyncProofCommit {
+    pub(super) lparams: Vec<Name>,
+    pub(super) ty: Expr,
+    pub(super) decl_name: Name,
+    pub(super) decl: Syntax,
+    pub(super) decl_id: Syntax,
+    pub(super) fun_local: Option<u32>,
+    pub(super) fun_lctx: crate::meta::Ctx,
+    pub(super) info_enabled: bool,
 }
 
 #[derive(Default)]
@@ -1965,12 +1968,25 @@ impl<C: Core> Elab<C> {
         let result = if let Some((lparams, ty)) = signature {
             let commit = AsyncProofCommit { lparams, ty, decl_name, decl: decl.clone(), decl_id: decl_id.clone(),
                 fun_local, fun_lctx, info_enabled: proof_info.is_some() };
-            self.in_task_log(|me| me.elaborate_decl_body(inputs).and_then(|proof| {
-                me.commit_async_decl_body(proof, commit)
-            }).or_else(|ex| {
-                me.log_exception(ex)?;
-                Err(Ex::abort())
-            }))
+            if self.proof_oracle.is_some() {
+                if let Some(native) = (&mut *self as &mut dyn std::any::Any).downcast_mut::<Elab<crate::meta::Meta>>() {
+                    super::proof_signature::run_oracle_eligible_body(native, inputs, commit)
+                } else {
+                    self.in_task_log(|me| me.elaborate_decl_body(inputs).and_then(|proof| {
+                        me.commit_async_decl_body(proof, commit)
+                    }).or_else(|ex| {
+                        me.log_exception(ex)?;
+                        Err(Ex::abort())
+                    }))
+                }
+            } else {
+                self.in_task_log(|me| me.elaborate_decl_body(inputs).and_then(|proof| {
+                    me.commit_async_decl_body(proof, commit)
+                }).or_else(|ex| {
+                    me.log_exception(ex)?;
+                    Err(Ex::abort())
+                }))
+            }
         } else {
             self.elaborate_decl_body(inputs)
         };
@@ -1990,7 +2006,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Check a proof against its committed signature and add the branch's binder info.
-    fn commit_async_decl_body(&mut self, mut proof: Elaborated, commit: AsyncProofCommit) -> R<Elaborated> {
+    pub(super) fn commit_async_decl_body(&mut self, mut proof: Elaborated, commit: AsyncProofCommit) -> R<Elaborated> {
         let AsyncProofCommit { lparams, ty, decl_name, decl, decl_id, fun_local, fun_lctx, info_enabled } = commit;
         // `commitConst` requires the proof declaration to agree with the main branch's signature.
         if proof.lparams != lparams {
@@ -2027,7 +2043,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Elaborate a declaration body from the state captured after its header.
-    fn elaborate_decl_body(&mut self, inputs: DeclBodyInputs) -> R<Elaborated> {
+    pub(super) fn elaborate_decl_body(&mut self, inputs: DeclBodyInputs) -> R<Elaborated> {
         let DeclBodyInputs {
             kind, decl, val, decl_id, decl_name, unsafe_, header, ty, ty_stx, saved,
             header_ids, bfvars, body_lctx, used_for_thm, var_ids, fun_local, termination,

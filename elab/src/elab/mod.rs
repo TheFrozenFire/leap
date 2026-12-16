@@ -25,6 +25,7 @@ pub mod conv;
 pub mod decl;
 mod branch_result;
 mod branch_scope;
+pub(crate) mod proof_signature;
 mod proof_worker;
 pub mod deriving;
 mod deprecated_syntax;
@@ -658,7 +659,8 @@ pub struct Elab<C: Core> {
     pub module_aux_lemmas: ModuleList<AuxLemma>,
     /// The structural and well-founded recursive definitions the file made (Lean's `Structural.eqnInfoExt` and
     /// `WF.eqnInfoExt`), under each function of their clique.
-    pub(in crate::elab) rec_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<predef::fun_ind::RecEqnInfo>>,
+    pub(crate) proof_oracle: Option<Box<proof_signature::ProofOracleSession>>,
+    pub(in crate::elab) rec_eqn_infos: rustc_hash::FxHashMap<Name, std::sync::Arc<predef::fun_ind::RecEqnInfo>>,
     /// The fresh names Lean's `mkAppM` would have drawn in the engine's application builder (`app_builder.rs`).
     pub(in crate::elab) app_builder_fresh: u64,
     /// The fixpoint information of the functions defined by `partial_fixpoint` and its lattice variants
@@ -1019,6 +1021,7 @@ impl<C: Core> Elab<C> {
             macro_seq: 0,
             module_aux_lemmas: ModuleList::new(&module_marks, ListKind::Lemmas),
             module_marks,
+            proof_oracle: None,
             rec_eqn_infos: Default::default(),
             pf_eqn_infos: Default::default(),
             app_builder_fresh: 0,
@@ -3047,8 +3050,8 @@ fn expand_coe_node<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &m
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::elab) struct RealizationOwner {
-    name: Name,
-    installation: Option<u32>,
+    pub(in crate::elab) name: Name,
+    pub(in crate::elab) installation: Option<u32>,
 }
 
 /// A memoized realization: the constants it made (its nested realizations' among them) and the records it took, one

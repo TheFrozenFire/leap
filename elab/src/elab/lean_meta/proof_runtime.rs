@@ -1,6 +1,6 @@
 //! A proof worker's Lean runtime, linked to the command thread's initialized imports.
 #![forbid(unsafe_code)]
-use super::{BUILD_MODULES, DEPENDENCY_IMAGES, DependencyImage, IMPORTS, Meta, MetaHost, env, lend};
+use super::{BUILD_MODULES, DEPENDENCY_IMAGES, DependencyImage, IMPORTS, Meta, MetaHost, TERM_ELAB_KIND_CACHE, TERM_ELAB_KINDS, env, lend};
 use crate::elab::Elab;
 use crate::meta::Meta as NativeMeta;
 use lean_rt::images::Images;
@@ -16,6 +16,8 @@ pub(crate) struct ProofRuntime {
     imports: Option<Vec<String>>,
     dependency_images: FxHashMap<String, DependencyImage>,
     build_modules: rustc_hash::FxHashSet<String>,
+    build_entries: Vec<env::BuildEntrySource>,
+    term_elab_kinds: rustc_hash::FxHashSet<String>,
 }
 
 impl ProofRuntime {
@@ -34,6 +36,8 @@ impl ProofRuntime {
             imports: IMPORTS.with(|imports| imports.borrow().clone()),
             dependency_images: DEPENDENCY_IMAGES.with(|images| images.borrow().clone()),
             build_modules: BUILD_MODULES.with(|modules| modules.borrow().clone()),
+            build_entries: env::visible_build_entry_sources(rt),
+            term_elab_kinds: TERM_ELAB_KINDS.with(|kinds| kinds.borrow().clone()),
         })
     }
 
@@ -42,12 +46,31 @@ impl ProofRuntime {
         IMPORTS.with(|value| value.replace(self.imports));
         DEPENDENCY_IMAGES.with(|images| *images.borrow_mut() = self.dependency_images);
         BUILD_MODULES.with(|value| value.replace(self.build_modules));
+        TERM_ELAB_KINDS.with(|value| value.replace(self.term_elab_kinds));
+        TERM_ELAB_KIND_CACHE.with(|cache| cache.borrow_mut().clear());
         let mut meta = Meta::<NativeMeta>::from_initialized_images(
             &self.path,
             self.images,
             self.initialized,
             self.imports_directory,
         );
+        for src in self.build_entries {
+            let ir_none = src.ir.is_none();
+            let module = src.module;
+            env::install_pending_module_entries(
+                &mut meta.rt,
+                &module,
+                src.entries,
+                src.content,
+                src.cold,
+                src.has_cold_split,
+                src.ir,
+            );
+            if ir_none {
+                let id = meta.rt.host.exts.intern_module(&module);
+                env::ensure_module_entries_by_id(&mut meta.rt, id);
+            }
+        }
         let actual = env::extension_names(&mut meta.rt).map_err(|Trap(error)| error)?;
         if actual != self.expected_extensions {
             return Err("proof runtime's extension indices differ".into());

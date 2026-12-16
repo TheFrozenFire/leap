@@ -36,6 +36,7 @@ impl ProofWorker {
                 let mut elab = elab;
                 for job in requests {
                     job(&mut elab);
+                    elab.reset();
                 }
             })
             .map_err(|error| format!("starting a proof worker: {error}"))?;
