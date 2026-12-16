@@ -955,8 +955,8 @@ pub(crate) fn compute_self_digests(input: &DigestInputs<'_>) -> SelfDigests {
     public_consts.sort_by(|a, b| cmp_name(&input.st.names, a.name, b.name));
     public_axioms.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
 
-    let public_consts_hash = ConstHasher::new(input.st, public_consts.len())
-        .hash_public_consts(input.env, &public_consts, &as_is_names);
+    let mut hasher = ConstHasher::new(input.st, public_consts.len());
+    let public_consts_hash = hasher.hash_public_consts(input.env, &public_consts, &as_is_names);
     let public_records_hash = hash_public_records(&input.st.names, input.records, &exported_names);
 
     let public_parser = ParseModule {
@@ -1031,7 +1031,7 @@ pub(crate) fn compute_self_digests(input: &DigestInputs<'_>) -> SelfDigests {
         meta_h.update(&[0]);
     }
     let meta_hash = *meta_h.finalize().as_bytes();
-    let kernel_pub_hash = compute_kernel_pub_hash(input, &pub_hash, &exported_names);
+    let kernel_pub_hash = compute_kernel_pub_hash(input, &mut hasher, &pub_hash, &exported_names);
 
     SelfDigests { pub_hash, meta_hash, all_hash, kernel_pub_hash }
 }
@@ -1075,7 +1075,12 @@ fn collect_expr_consts(st: &Store, root: crate::expr::Expr, out: &mut FxHashSet<
 /// exported declaration (preserving full bodies of non-exposed `public def`s and any private helpers they call), and
 /// every reachable theorem's signature plus direct/local-transitive axiom/sorry footprint (while ignoring unreferenced
 /// private theorems and axiom-preserving proof term edits).
-fn compute_kernel_pub_hash(input: &DigestInputs<'_>, pub_hash: &Hash, exported_names: &FxHashSet<Name>) -> Hash {
+fn compute_kernel_pub_hash(
+    input: &DigestInputs<'_>,
+    hasher: &mut ConstHasher<'_>,
+    pub_hash: &Hash,
+    exported_names: &FxHashSet<Name>,
+) -> Hash {
     use crate::env::Kind;
     let local_by_name: FxHashMap<Name, &Const> = input.consts.iter().map(|&c| (c.name, c)).collect();
 
@@ -1168,7 +1173,7 @@ fn compute_kernel_pub_hash(input: &DigestInputs<'_>, pub_hash: &Hash, exported_n
         thm_axioms.push((crate::record::name_json(&input.st.names, c.name).to_string(), sorted));
     }
 
-    // 3. Serialize reachable constants (erasing theorem proofs only) and hash with `pub_hash` + theorem axiom sets.
+    // 3. Hash reachable constants structurally (erasing theorem proofs only) with `pub_hash` + theorem axiom sets.
     let mut kernel_consts: Vec<Const> = Vec::with_capacity(kernel_needed.len());
     for &c in input.consts {
         if !kernel_needed.contains(&c.name) {
@@ -1180,17 +1185,13 @@ fn compute_kernel_pub_hash(input: &DigestInputs<'_>, pub_hash: &Hash, exported_n
             kernel_consts.push(c.clone());
         }
     }
-    let kernel_refs: Vec<&Const> = kernel_consts.iter().collect();
-    let kernel_const_bytes = super::const_section::write_with_eqns(
-        input.st,
-        &kernel_refs,
-        input.env,
-        |n| kernel_needed.contains(&n),
-    );
+    kernel_consts.sort_by(|a, b| cmp_name(&input.st.names, a.name, b.name));
+    thm_axioms.sort_by(|a, b| a.0.cmp(&b.0));
+    let kernel_consts_hash = hasher.hash_public_consts(input.env, &kernel_consts, &kernel_needed);
 
-    let mut h = blake3::Hasher::new_derive_key("leap interface self kernel pub v1");
+    let mut h = blake3::Hasher::new_derive_key("leap interface self kernel pub v2");
     h.update(pub_hash);
-    h.update(blake3::hash(&kernel_const_bytes).as_bytes());
+    h.update(&kernel_consts_hash);
     h.update(&(thm_axioms.len() as u64).to_le_bytes());
     for (name, axioms) in &thm_axioms {
         h.update(&(name.len() as u64).to_le_bytes());
