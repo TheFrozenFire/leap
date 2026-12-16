@@ -13,7 +13,7 @@ the `fd7185ea7f` extraction (`inductive.rs:2376-2663, 3350-3567`):
   full `NestedWF`);
 - Pure/read-only N4 helpers (`collect_tmpl_ctor_tys_spec`, `collect_block_ctors_spec`,
   `find_nested_key_spec`, `zero_rank_peel_domains_spec`, `zero_rank_scan_field_spec`,
-  `zero_rank_scan_ctor_spec`, `zero_rank_scan_family_spec`, `zero_rank_kahn_order_sound`,
+  `zero_rank_scan_ctor_spec`, `zero_rank_scan_family_spec`,
   `zero_rank_check_acyclic_spec`);
 - Name-blind template-run frames under `EngineTermsPhysOK` / `TermsPhysOK` (Flag 2a-7, no global
   `TermNamesIn` while synthetic `local_names` ids live in `input.t`):
@@ -1889,9 +1889,6 @@ theorem zero_rank_scan_family_spec {t : term.Terms} {block_np g : Usize}
       exact hentry
     exact hloopEntries entry hentryRest
 
-/-- N4.2: Kahn topological sort soundness for R4 (`check_zero_rank_inner` and `group_order`):
-if `edges` over `0..ngroups` has no self-edge and Kahn's queue emits all `ngroups` vertices,
-there exists a strict rank `pos : Fin ngroups → Nat` increasing along every edge `(g', g)`. -/
 private theorem length_le_filter_ne_succ {l : List Nat} {n : Nat} (hnd : l.Nodup) :
     l.length ≤ (l.filter (· != n)).length + 1 := by
   induction l with
@@ -1922,46 +1919,882 @@ private theorem nodup_length_le_of_lt : ∀ (n : Nat) (l : List Nat),
     have h2 := nodup_length_le_of_lt n _ hnd' hlt'
     omega
 
-theorem zero_rank_kahn_order_sound {ngroups : Nat} {edges : List (Nat × Nat)}
-    {order : List Nat}
-    (_hnoSelf : ∀ e ∈ edges, e.1 ≠ e.2)
-    (hperm : order.Nodup ∧ order.length = ngroups ∧ ∀ x ∈ order, x < ngroups)
-    (htopo : ∀ e ∈ edges, ∀ (i j : Nat), order[i]? = some e.1 → order[j]? = some e.2 → i < j) :
-    ∃ pos : Fin ngroups → Nat,
-      ∀ e ∈ edges, ∀ (h1 : e.1 < ngroups) (h2 : e.2 < ngroups),
-        pos ⟨e.1, h1⟩ < pos ⟨e.2, h2⟩ := by
-  have hmem : ∀ x < ngroups, x ∈ order := fun x hx => by
-    by_contra hnot
-    have hle := nodup_length_le_of_lt ngroups (x :: order)
-      (List.nodup_cons.mpr ⟨hnot, hperm.1⟩)
-      (fun y hy => by
-        rcases List.mem_cons.mp hy with rfl | hy
-        · exact hx
-        · exact hperm.2.2 y hy)
-    simp only [List.length_cons, hperm.2.1] at hle
+private abbrev ZeroRankVec := alloc.vec.Vec Usize
+private abbrev ZeroRankUsers := alloc.vec.Vec ZeroRankVec
+
+private theorem zeroRankCount_set {xs : List (List Usize)} {i : Nat} {old new : List Usize}
+    (read : xs[i]? = some old) (g : Usize) :
+    (xs.set i new).flatten.count g + old.count g = xs.flatten.count g + new.count g := by
+  induction xs generalizing i with
+  | nil => simp at read
+  | cons first tail ih =>
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at read
+      subst first
+      simp only [List.set_cons_zero, List.flatten_cons, List.count_append]
+      omega
+    | succ i =>
+      have step := ih (by simpa using read)
+      simp only [List.set_cons_succ, List.flatten_cons, List.count_append]
+      omega
+
+private theorem zeroRankFlattenLengthSetAppend {xs : List (List Usize)} {i : Nat}
+    {old : List Usize} (read : xs[i]? = some old) (x : Usize) :
+    (xs.set i (old ++ [x])).flatten.length = xs.flatten.length + 1 := by
+  induction xs generalizing i with
+  | nil => simp at read
+  | cons first tail ih =>
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at read
+      subst first
+      simp only [List.set_cons_zero, List.flatten_cons, List.append_assoc, List.length_append,
+        List.length_singleton]
+      omega
+    | succ i =>
+      have step := ih (by simpa using read)
+      simp only [List.set_cons_succ, List.flatten_cons, List.length_append]
+      omega
+
+private def zeroRankCounters (ngroups : Usize) (waiting : ZeroRankVec) (users : ZeroRankUsers) : Prop :=
+  waiting.val.length = ngroups.val ∧
+    ∀ g count, waiting.val[g.val]? = some count →
+      count.val = (users.val.map (·.val)).flatten.count g
+
+private theorem zeroRankCounters_add {ngroups source dest before after : Usize}
+    {waiting : ZeroRankVec} {users : ZeroRankUsers} {row row' : ZeroRankVec}
+    {waitBack : Usize → ZeroRankVec} {usersBack : ZeroRankVec → ZeroRankUsers}
+    (counts : zeroRankCounters ngroups waiting users)
+    (wrap : before.val < Usize.max)
+    (write : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Usize) waiting source =
+      .ok (before, waitBack))
+    (added : Usize.wrapping_add before 1#usize = after)
+    (userWrite : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice ZeroRankVec) users dest =
+      .ok (row, usersBack))
+    (push : alloc.vec.Vec.push row source = .ok row') :
+    zeroRankCounters ngroups (waitBack after) (usersBack row') := by
+  obtain ⟨waitRead, waitSet⟩ := Layered.Nbe.vec_index_mut_val write
+  obtain ⟨userRead, userSet⟩ := Layered.Nbe.vec_index_mut_val userWrite
+  have waitBound : source.val < waiting.val.length := (List.getElem?_eq_some_iff.mp waitRead).1
+  have userRead' : (users.val.map (·.val))[dest.val]? = some row.val := by
+    simp [List.getElem?_map, userRead]
+  have addedVal : after.val = before.val + 1 := by
+    rw [← added]
+    have hone : (1#usize).val = 1 := rfl
+    have := Leap.Refinement.Models.usize_wrapping_add_val before 1#usize (by rw [hone]; omega)
+    simpa [hone] using this
+  refine ⟨by rw [waitSet, List.length_set]; exact counts.1, ?_⟩
+  intro g count atCount
+  rw [waitSet, List.getElem?_set] at atCount
+  split at atCount
+  · rename_i sameVal
+    have sameVal' : g.val = source.val := sameVal.symm
+    have same : g = source := UScalar.eq_of_val_eq sameVal'
+    subst g
+    have hCount : after = count := Option.some.inj atCount
+    rw [← hCount]
+    have old := counts.2 source before waitRead
+    have sumChange := zeroRankCount_set (new := row'.val) userRead' source
+    have rowChange : row'.val.count source = row.val.count source + 1 := by
+      rw [Layered.Nbe.vec_push push, List.count_append]
+      simp
+    rw [userSet, List.map_set]
+    change after.val = _
     omega
-  refine ⟨fun v => order.idxOf v.val, fun e he h1 h2 => ?_⟩
-  have hm1 := hmem e.1 h1
-  have hm2 := hmem e.2 h2
-  have hi1 : order[order.idxOf e.1]? = some e.1 := by
-    rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem hm1), List.getElem_idxOf]
-  have hi2 : order[order.idxOf e.2]? = some e.2 := by
-    rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem hm2), List.getElem_idxOf]
-  exact htopo e he _ _ hi1 hi2
+  · rename_i hneVal
+    have hne : g ≠ source := fun h => hneVal (congrArg UScalar.val h.symm)
+    have old := counts.2 g count atCount
+    have sumChange := zeroRankCount_set (new := row'.val) userRead' g
+    have rowChange : row'.val.count g = row.val.count g := by
+      rw [Layered.Nbe.vec_push push, List.count_append]
+      have : source ≠ g := Ne.symm hne
+      simp [this]
+    rw [userSet, List.map_set]
+    omega
+
+private def zeroRankQueue (waiting order : ZeroRankVec) : Prop :=
+  order.val.Nodup ∧ ∀ g ∈ order.val, waiting.val[g.val]? = some 0#usize
+
+private theorem zeroRankQueue_push {waiting order order' : ZeroRankVec} {g : Usize}
+    (queue : zeroRankQueue waiting order) (fresh : g ∉ order.val)
+    (ready : waiting.val[g.val]? = some 0#usize)
+    (push : alloc.vec.Vec.push order g = .ok order') :
+    zeroRankQueue waiting order' := by
+  rw [zeroRankQueue, Layered.Nbe.vec_push push]
+  refine ⟨List.nodup_append.mpr ⟨queue.1, by simp, ?_⟩, ?_⟩
+  · intro a ha b hb
+    obtain rfl : b = g := by simpa using hb
+    intro eq
+    exact fresh (eq ▸ ha)
+  · intro x mem
+    rcases List.mem_append.mp mem with old | new
+    · exact queue.2 x old
+    · obtain rfl : x = g := by simpa using new
+      exact ready
+
+private def zeroRankRemaining (waiting : ZeroRankVec) (tail : List Usize)
+    (pending : List (List Usize)) : Prop :=
+  ∀ g count, waiting.val[g.val]? = some count → count.val = (tail ++ pending.flatten).count g
+
+private theorem zeroRankDecrement {waiting : ZeroRankVec} {g count : Usize}
+    {rest : List Usize} {pending : List (List Usize)} {back : Usize → ZeroRankVec}
+    (read : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Usize) waiting g =
+      .ok (count, back))
+    (current : zeroRankRemaining waiting (g :: rest) pending) :
+    0 < count.val ∧ zeroRankRemaining (back (count.wrapping_sub 1#usize)) rest pending := by
+  obtain ⟨cell, set⟩ := Layered.Nbe.vec_index_mut_val read
+  have bound := (List.getElem?_eq_some_iff.mp cell).1
+  have positive : 0 < count.val := by
+    have old := current g count cell
+    simp only [List.cons_append, List.count_cons_self] at old
+    omega
+  refine ⟨positive, ?_⟩
+  intro x value atValue
+  rw [set] at atValue
+  by_cases same : x = g
+  · subst x
+    rw [List.getElem?_set_self bound] at atValue
+    rw [← Option.some.inj atValue]
+    have old := current g count cell
+    have sub := Leap.Refinement.Models.uscalar_wrapping_sub_val count 1#usize (by
+      change 1 ≤ count.val
+      omega)
+    simp only [List.cons_append, List.count_cons_self] at old
+    have one : (1#usize : Usize).val = 1 := rfl
+    exact sub.trans (by rw [one, old]; omega)
+  · rw [List.getElem?_set_ne (by
+      intro vals
+      exact (Ne.symm same) (UScalar.eq_of_val_eq vals))] at atValue
+    have old := current x value atValue
+    simpa [List.count_cons, Ne.symm same, same] using old
+
+private theorem zeroRankIdxOf_append_mem {l : List Usize} {u v : Usize}
+    (hu : u ∈ l) :
+    (l ++ [v]).idxOf u = l.idxOf u := by
+  rw [List.idxOf_append]
+  simp [hu]
+
+private theorem zeroRankIdxOf_append_fresh {l : List Usize} {v : Usize} (hv : v ∉ l) :
+    (l ++ [v]).idxOf v = l.length := by
+  rw [List.idxOf_append]
+  simp [hv]
+
+private theorem zeroRankEdgeOrderPush {allEdges : List (Usize × Usize)} {users : ZeroRankUsers}
+    {pending : List (List Usize)} {processed : List Usize} {order : ZeroRankVec}
+    {waiting' : ZeroRankVec} {tail : List Usize} {hit : Usize}
+    (notQueued : hit ∉ order.val)
+    (procPrefix : processed <+: order.val)
+    (unvisited : ∀ h, h ∉ processed → pending[h.val]? = (users.val[h.val]?).map (·.val))
+    (edgeUsers : ∀ u v, (u, v) ∈ allEdges →
+      ∃ row, users.val[u.val]? = some row ∧ v ∈ row.val)
+    (edgeOrder : ∀ u v, (u, v) ∈ allEdges → u ∈ order.val → v ∈ order.val →
+      order.val.idxOf u < order.val.idxOf v)
+    (readyHit : waiting'.val[hit.val]? = some 0#usize)
+    (oldZero : ∀ x ∈ order.val, waiting'.val[x.val]? = some 0#usize)
+    (remaining : zeroRankRemaining waiting' tail pending) :
+    ∀ u v, (u, v) ∈ allEdges → u ∈ order.val ++ [hit] → v ∈ order.val ++ [hit] →
+      (order.val ++ [hit]).idxOf u < (order.val ++ [hit]).idxOf v := by
+  have hprocMem : ∀ {x}, x ∈ processed → x ∈ order.val := by
+    intro x hx
+    obtain ⟨extra, hEq⟩ := procPrefix
+    rw [← hEq]
+    exact List.mem_append_left extra hx
+  have hitNotProc : hit ∉ processed := fun h => notQueued (hprocMem h)
+  have sourceProc : ∀ u v, (u, v) ∈ allEdges → v = hit → u ∈ processed := by
+    intro u v he hv
+    by_contra hnotProc
+    obtain ⟨row, uRow, vInRow⟩ := edgeUsers u v he
+    have pendEq := unvisited u hnotProc
+    have pendRow : pending[u.val]? = (users.val[u.val]?).map (·.val) := pendEq
+    rw [uRow] at pendRow
+    have rowInPending : row.val ∈ pending := by
+      rw [List.mem_iff_getElem?]
+      exact ⟨u.val, pendRow⟩
+    have vInFlat : v ∈ pending.flatten := List.mem_flatten.mpr ⟨row.val, rowInPending, vInRow⟩
+    have countPos : 0 < (tail ++ pending.flatten).count v := by
+      rw [List.count_append]
+      have := (List.count_pos_iff).mpr vInFlat
+      omega
+    have readyV : waiting'.val[v.val]? = some 0#usize := by rw [hv]; exact readyHit
+    have rem := remaining v 0#usize readyV
+    have zeroVal : (0#usize : Usize).val = 0 := rfl
+    omega
+  have noOut : ∀ w, (hit, w) ∈ allEdges → w ∈ order.val ++ [hit] → False := by
+    intro w he hw
+    obtain ⟨row, hitRow, wInRow⟩ := edgeUsers hit w he
+    have pendEq := unvisited hit hitNotProc
+    have pendRow : pending[hit.val]? = (users.val[hit.val]?).map (·.val) := pendEq
+    rw [hitRow] at pendRow
+    have rowInPending : row.val ∈ pending := by
+      rw [List.mem_iff_getElem?]
+      exact ⟨hit.val, pendRow⟩
+    have wInFlat : w ∈ pending.flatten := List.mem_flatten.mpr ⟨row.val, rowInPending, wInRow⟩
+    have countPos : 0 < (tail ++ pending.flatten).count w := by
+      rw [List.count_append]
+      have := (List.count_pos_iff).mpr wInFlat
+      omega
+    have zeroVal : (0#usize : Usize).val = 0 := rfl
+    rcases List.mem_append.mp hw with hwOld | hwHit
+    · have wz := oldZero w hwOld
+      have rem := remaining w 0#usize wz
+      omega
+    · simp only [List.mem_singleton] at hwHit
+      subst w
+      have rem := remaining hit 0#usize readyHit
+      omega
+  intro u v he hu hv
+  rcases List.mem_append.mp hu with huOld | huHit
+  · rcases List.mem_append.mp hv with hvOld | hvHit
+    · rw [zeroRankIdxOf_append_mem huOld, zeroRankIdxOf_append_mem hvOld]
+      exact edgeOrder u v he huOld hvOld
+    · simp only [List.mem_singleton] at hvHit
+      subst v
+      rw [zeroRankIdxOf_append_mem huOld, zeroRankIdxOf_append_fresh notQueued]
+      exact List.idxOf_lt_length_of_mem huOld
+  · simp only [List.mem_singleton] at huHit
+    subst u
+    exact (noOut v he hv).elim
+
+private theorem zeroRankVisitUsers (ngroups : Usize) (users : ZeroRankUsers)
+    (allEdges : List (Usize × Usize)) (pending : List (List Usize)) (processed : List Usize) :
+    ∀ (iter : core.slice.iter.Iter Usize) (waiting order : ZeroRankVec)
+      (out : ZeroRankVec × ZeroRankVec),
+      inductive.zero_rank_check_acyclic_loop2_loop0 iter waiting order = .ok out →
+      waiting.val.length = ngroups.val →
+      zeroRankQueue waiting order →
+      zeroRankRemaining waiting (sliceRest iter) pending →
+      processed <+: order.val →
+      (∀ h, h ∉ processed → pending[h.val]? = (users.val[h.val]?).map (·.val)) →
+      (∀ u v, (u, v) ∈ allEdges →
+        ∃ row, users.val[u.val]? = some row ∧ v ∈ row.val) →
+      (∀ u v, (u, v) ∈ allEdges → u ∈ order.val → v ∈ order.val →
+        order.val.idxOf u < order.val.idxOf v) →
+      out.1.val.length = ngroups.val ∧
+      zeroRankQueue out.1 out.2 ∧
+      order.val <+: out.2.val ∧
+      zeroRankRemaining out.1 List.nil pending ∧
+      processed <+: out.2.val ∧
+      (∀ u v, (u, v) ∈ allEdges → u ∈ out.2.val → v ∈ out.2.val →
+        out.2.val.idxOf u < out.2.val.idxOf v) := by
+  partial_induct inductive.zero_rank_check_acyclic_loop2_loop0
+  intro loop ih iter waiting order out run size queued current procPrefix unvisited edgeUsers edgeOrder
+  obtain ⟨⟨o, iter1⟩, step, run⟩ := bind_eq_ok run
+  obtain ⟨headEq, tailEq⟩ := slice_next_rest step
+  cases rest : sliceRest iter with
+  | nil =>
+    simp only [rest, List.head?_nil] at headEq
+    subst o
+    cases Result.ok_injective run
+    exact ⟨size, queued, List.prefix_rfl, rest ▸ current, procPrefix, edgeOrder⟩
+  | cons hit tail =>
+    simp only [rest, List.head?_cons] at headEq
+    subst o
+    obtain ⟨⟨count, back⟩, read, run⟩ := bind_eq_ok run
+    obtain ⟨nextCount, sub, run⟩ := bind_eq_ok run
+    obtain ⟨check, checkRead, run⟩ := bind_eq_ok run
+    have subEq : nextCount = count.wrapping_sub 1#usize := (Result.ok_injective sub).symm
+    subst nextCount
+    obtain ⟨positive, nextRemaining⟩ := zeroRankDecrement read (rest ▸ current)
+    have notQueued : hit ∉ order.val := by
+      intro mem
+      have zero := queued.2 hit mem
+      rw [(Layered.Nbe.vec_index_mut_val read).1] at zero
+      have eq := Option.some.inj zero
+      rw [eq] at positive
+      exact (Nat.lt_irrefl 0) positive
+    have nextSize : (back (count.wrapping_sub 1#usize)).val.length = ngroups.val := by
+      rw [(Layered.Nbe.vec_index_mut_val read).2, List.length_set, size]
+    have oldZero : ∀ x ∈ order.val,
+        (back (count.wrapping_sub 1#usize)).val[x.val]? = some 0#usize := by
+      intro x mem
+      rw [(Layered.Nbe.vec_index_mut_val read).2,
+        List.getElem?_set_ne (by
+          intro vals
+          exact notQueued (UScalar.eq_of_val_eq vals ▸ mem))]
+      exact queued.2 x mem
+    have remaining : zeroRankRemaining (back (count.wrapping_sub 1#usize))
+        (sliceRest iter1) pending := by
+      rw [tailEq, rest]
+      exact nextRemaining
+    split at run
+    · rename_i zero
+      obtain ⟨order', append, run⟩ := bind_eq_ok run
+      have appendEq := Layered.Nbe.vec_push append
+      have ready : (back (count.wrapping_sub 1#usize)).val[hit.val]? = some 0#usize := by
+        simpa [zero] using Layered.Nbe.vec_index checkRead
+      have queue' := zeroRankQueue_push ⟨queued.1, oldZero⟩ notQueued ready append
+      have prefOld : order.val <+: order'.val := by
+        rw [appendEq]
+        exact List.prefix_append _ _
+      have prefProc : processed <+: order'.val := List.IsPrefix.trans procPrefix prefOld
+      have edgeOrderApp := zeroRankEdgeOrderPush (allEdges := allEdges) (users := users)
+        (pending := pending) (processed := processed) (order := order)
+        (waiting' := back (count.wrapping_sub 1#usize)) (tail := sliceRest iter1) (hit := hit)
+        notQueued procPrefix unvisited edgeUsers edgeOrder ready oldZero remaining
+      have edgeOrder' : ∀ u v, (u, v) ∈ allEdges → u ∈ order'.val → v ∈ order'.val →
+          order'.val.idxOf u < order'.val.idxOf v := by
+        intro u v he hu hv
+        rw [appendEq] at hu hv ⊢
+        exact edgeOrderApp u v he hu hv
+      obtain ⟨len, queueOut, prefixOut, remainingOut, procOut, edgeOut⟩ :=
+        ih iter1 (back (count.wrapping_sub 1#usize)) order' out run
+          nextSize queue' remaining prefProc unvisited edgeUsers edgeOrder'
+      exact ⟨len, queueOut, prefOld.trans prefixOut, remainingOut, procOut, edgeOut⟩
+    · rename_i nonzero
+      have queue1 : zeroRankQueue (back (count.wrapping_sub 1#usize)) order :=
+        ⟨queued.1, oldZero⟩
+      obtain ⟨len, queueOut, prefixOut, remainingOut, procOut, edgeOut⟩ :=
+        ih iter1 (back (count.wrapping_sub 1#usize)) order out run
+          nextSize queue1 remaining procPrefix unvisited edgeUsers edgeOrder
+      exact ⟨len, queueOut, prefixOut, remainingOut, procOut, edgeOut⟩
+
+private theorem zeroRankNotYetVisited {order : List Usize} {i : Nat} {h : Usize}
+    (nodup : order.Nodup) (read : order[i]? = some h) : h ∉ order.take i := by
+  intro mem
+  obtain ⟨j, readTake⟩ := List.mem_iff_getElem?.mp mem
+  rw [List.getElem?_take] at readTake
+  split at readTake
+  · rename_i earlier
+    obtain ⟨_, jRead⟩ := List.getElem?_eq_some_iff.mp readTake
+    obtain ⟨_, iRead⟩ := List.getElem?_eq_some_iff.mp read
+    exact (Nat.ne_of_lt earlier) ((List.Nodup.getElem_inj_iff nodup).mp (jRead.trans iRead.symm))
+  · simp at readTake
+
+private theorem zeroRankLoop1Spec (ngroups : Usize) (waiting : ZeroRankVec) :
+    ∀ (iter : core.ops.range.Range Usize) (order out : ZeroRankVec),
+      inductive.zero_rank_check_acyclic_loop1 iter waiting order = .ok out →
+      waiting.val.length = ngroups.val →
+      iter.«end» = ngroups →
+      iter.start.val ≤ ngroups.val →
+      zeroRankQueue waiting order →
+      (∀ x ∈ order.val, x.val < iter.start.val) →
+      zeroRankQueue waiting out ∧ ∀ x ∈ out.val, x.val < ngroups.val := by
+  partial_induct inductive.zero_rank_check_acyclic_loop1
+  intro loop ih iter order out run hwlen hend hstart hqueue hpre
+  dsimp only at run
+  obtain ⟨⟨o, iter1⟩, nextCall, run⟩ := bind_eq_ok run
+  rcases range_next_cases nextCall with ⟨endReached, rfl, _⟩ | ⟨valid, rfl, bumped, endEq⟩
+  · cases Result.ok_injective run
+    refine ⟨hqueue, ?_⟩
+    intro x hx
+    exact (hpre x hx).trans_le hstart
+  · obtain ⟨i, read, run⟩ := bind_eq_ok run
+    split at run
+    · rename_i zero
+      obtain ⟨order1, pushCall, run⟩ := bind_eq_ok run
+      have readWaiting := Layered.Nbe.vec_index read
+      have ready : waiting.val[iter.start.val]? = some 0#usize := by
+        simpa [zero] using readWaiting
+      have gval : iter.start.val < ngroups.val := by
+        have hlt : iter.start.val < iter.«end».val := valid
+        simpa [hend] using hlt
+      have startLe1 : iter1.start.val ≤ ngroups.val := by
+        rw [bumped]
+        exact Nat.succ_le_of_lt gval
+      have end1 : iter1.«end» = ngroups := by rw [endEq, hend]
+      have notMem : iter.start ∉ order.val := by
+        intro mem
+        have := hpre iter.start mem
+        omega
+      have queue1 := zeroRankQueue_push hqueue notMem ready pushCall
+      have pre1 : ∀ x ∈ order1.val, x.val < iter1.start.val := by
+        intro x hx
+        rw [Layered.Nbe.vec_push pushCall, List.mem_append, List.mem_singleton] at hx
+        rcases hx with old | rfl
+        · have := hpre x old
+          rw [bumped]
+          omega
+        · rw [bumped]
+          omega
+      exact ih iter1 order1 out run hwlen end1 startLe1 queue1 pre1
+    · rename_i nonzero
+      have startLe1 : iter1.start.val ≤ ngroups.val := by
+        rw [bumped]
+        have hlt : iter.start.val < ngroups.val := by simpa [hend] using valid
+        omega
+      have end1 : iter1.«end» = ngroups := by rw [endEq, hend]
+      have pre1 : ∀ x ∈ order.val, x.val < iter1.start.val := by
+        intro x hx
+        have := hpre x hx
+        rw [bumped]
+        omega
+      exact ih iter1 order out run hwlen end1 startLe1 hqueue pre1
+
+private theorem zeroRankVisitQueue (ngroups : Usize) (users : ZeroRankUsers)
+    (allEdges : List (Usize × Usize)) :
+    ∀ (waiting order : ZeroRankVec) (ptr : Usize) (out : ZeroRankVec)
+      (pending : List (List Usize)),
+      inductive.zero_rank_check_acyclic_loop2 waiting users order ptr = .ok out →
+      waiting.val.length = ngroups.val →
+      users.val.length = ngroups.val →
+      zeroRankQueue waiting order →
+      zeroRankRemaining waiting List.nil pending →
+      pending.length = ngroups.val →
+      (∀ h, h ∉ order.val.take ptr.val →
+        pending[h.val]? = (users.val[h.val]?).map (·.val)) →
+      (∀ u v, (u, v) ∈ allEdges →
+        ∃ row, users.val[u.val]? = some row ∧ v ∈ row.val) →
+      (∀ u v, (u, v) ∈ allEdges → u ∈ order.val → v ∈ order.val →
+        order.val.idxOf u < order.val.idxOf v) →
+      out.val.Nodup ∧ (∀ x ∈ out.val, x.val < ngroups.val) ∧
+        (∀ u v, (u, v) ∈ allEdges → u ∈ out.val → v ∈ out.val →
+          out.val.idxOf u < out.val.idxOf v) := by
+  partial_induct inductive.zero_rank_check_acyclic_loop2
+  intro loop ih waiting order ptr out pending run hwlen userLen queued counts pendingLen unvisited edgeUsers edgeOrder
+  dsimp only at run
+  split at run
+  · rename_i within
+    obtain ⟨cur, read, run⟩ := bind_eq_ok run
+    obtain ⟨ptr', increase, run⟩ := bind_eq_ok run
+    obtain ⟨row, rowRead, run⟩ := bind_eq_ok run
+    obtain ⟨it, makeIt, run⟩ := bind_eq_ok run
+    obtain ⟨⟨waiting', order'⟩, visit, run⟩ := bind_eq_ok run
+    have readOrder := Layered.Nbe.vec_index read
+    have unvisitedHead := zeroRankNotYetVisited queued.1 readOrder
+    have pendingRow : pending[cur.val]? = some row.val := by
+      have h := unvisited cur unvisitedHead
+      have rowList := Layered.Nbe.vec_index rowRead
+      rw [h, rowList]
+      rfl
+    let pending' := pending.set cur.val List.nil
+    have iterRest : sliceRest it = row.val := by
+      unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter at makeIt
+      unfold core.slice.Slice.iter at makeIt
+      cases Result.ok_injective makeIt
+      simp [sliceRest, alloc.vec.Vec.val]
+    have splitCounts : zeroRankRemaining waiting (sliceRest it) pending' := by
+      intro x count atCount
+      have total := counts x count atCount
+      have sliced := zeroRankCount_set (new := ([] : List Usize)) pendingRow x
+      have sliced' : pending'.flatten.count x + row.val.count x = pending.flatten.count x := by
+        simpa using sliced
+      rw [iterRest, List.count_append]
+      have total' : count.val = pending.flatten.count x := by simpa using total
+      omega
+    have htake : order.val.take (ptr.val + 1) = order.val.take ptr.val ++ [cur] := by
+      rw [List.take_add_one]
+      simp [readOrder]
+    let processed0 := order.val.take (ptr.val + 1)
+    have pref0 : processed0 <+: order.val := List.take_prefix _ _
+    have unvisited' : ∀ h, h ∉ processed0 →
+        pending'[h.val]? = (users.val[h.val]?).map (·.val) := by
+      intro h hnot
+      have hne : h ≠ cur := by
+        intro hEq
+        apply hnot
+        dsimp only [processed0]
+        rw [htake, hEq]
+        exact List.mem_append_right _ (List.mem_singleton_self cur)
+      have hnotTake : h ∉ order.val.take ptr.val := by
+        intro mem
+        apply hnot
+        dsimp only [processed0]
+        rw [htake]
+        exact List.mem_append_left _ mem
+      have hset : pending'[h.val]? = pending[h.val]? := by
+        dsimp only [pending']
+        rw [List.getElem?_set_ne]
+        intro vals
+        exact hne (UScalar.eq_of_val_eq vals).symm
+      rw [hset]
+      exact unvisited h hnotTake
+    obtain ⟨lenW', queue', prefOrder', remaining', procPref', edgeOrder'⟩ :=
+      zeroRankVisitUsers ngroups users allEdges pending' processed0
+        it waiting order (waiting', order') visit hwlen queued splitCounts pref0 unvisited'
+        edgeUsers edgeOrder
+    have ptrVal : ptr'.val = ptr.val + 1 := by
+      rw [← Result.ok_injective increase]
+      exact Leap.Refinement.Models.usize_wrapping_succ_val ptr
+        (List.getElem?_eq_some_iff.mp readOrder).1 order.slice.property
+    have pendingLen' : pending'.length = ngroups.val := by
+      dsimp only [pending']
+      rw [List.length_set, pendingLen]
+    have unvisitedNext : ∀ h, h ∉ order'.val.take ptr'.val →
+        pending'[h.val]? = (users.val[h.val]?).map (·.val) := by
+      intro h hnot
+      rw [ptrVal] at hnot
+      have htakeNew : order'.val.take (ptr.val + 1) = processed0 := by
+        obtain ⟨extra, hEq⟩ := prefOrder'
+        have hbound : ptr.val + 1 ≤ order.val.length :=
+          Nat.succ_le_of_lt (List.getElem?_eq_some_iff.mp readOrder).1
+        dsimp only [processed0]
+        rw [← hEq, List.take_append_of_le_length hbound]
+      rw [htakeNew] at hnot
+      exact unvisited' h hnot
+    exact ih waiting' order' ptr' out pending' run lenW' userLen queue' remaining'
+      pendingLen' unvisitedNext edgeUsers edgeOrder'
+  · cases Result.ok_injective run
+    refine ⟨queued.1, ?_, edgeOrder⟩
+    intro x hx
+    have z := queued.2 x hx
+    have hxBound := (List.getElem?_eq_some_iff.mp z).1
+    rw [hwlen] at hxBound
+    exact hxBound
+
+private theorem zeroRankIdxOf_map_val_of_mem {l : List Usize} {u : Usize}
+    (hnd : l.Nodup) (hu : u ∈ l) :
+    (l.map (fun x : Usize => x.val)).idxOf u.val = l.idxOf u := by
+  induction l with
+  | nil => cases hu
+  | cons a t ih =>
+    rw [List.nodup_cons] at hnd
+    rcases List.mem_cons.mp hu with rfl | huT
+    · simp
+    · have haU : a ≠ u := by
+        intro hEq
+        subst hEq
+        exact hnd.1 huT
+      have hneVal : a.val ≠ u.val := fun h => haU (UScalar.eq_of_val_eq h)
+      have hrec := ih hnd.2 huT
+      simp [List.map_cons, haU, hneVal, hrec]
+
+private theorem zeroRankSetIter_next {K : Type} {it it' : std.collections.hash.set.Iter K}
+    {o : Option K}
+    (h : std.collections.hash.set.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAK.next it =
+      .ok (o, it')) :
+    o = it.remaining.head? ∧ it'.remaining = it.remaining.tail := by
+  unfold std.collections.hash.set.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAK.next at h
+  cases hr : it.remaining with
+  | nil =>
+    simp [hr] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp [hr]
+  | cons x xs =>
+    simp [hr] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp
+
+private theorem zeroRankUsers_preserve_mem {users : ZeroRankUsers} {src : Usize}
+    {row : ZeroRankVec} {usersBack : ZeroRankVec → ZeroRankUsers} {row' : ZeroRankVec}
+    {dst s t : Usize}
+    (write : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice ZeroRankVec) users src =
+      .ok (row, usersBack))
+    (push : alloc.vec.Vec.push row dst = .ok row')
+    (h : ∃ r, users.val[s.val]? = some r ∧ t ∈ r.val) :
+    ∃ r, (usersBack row').val[s.val]? = some r ∧ t ∈ r.val := by
+  obtain ⟨r, rLookup, tIn⟩ := h
+  obtain ⟨srcRead, srcSet⟩ := Layered.Nbe.vec_index_mut_val write
+  have srcBound : src.val < users.val.length := (List.getElem?_eq_some_iff.mp srcRead).1
+  by_cases same : s = src
+  · subst s
+    have rowEq : r = row := Option.some.inj (rLookup.symm.trans srcRead)
+    subst r
+    refine ⟨row', ?_, ?_⟩
+    · rw [srcSet, List.getElem?_set_self srcBound]
+    · rw [Layered.Nbe.vec_push push]
+      exact List.mem_append_left _ tIn
+  · have sameVal : s.val ≠ src.val := fun hv => same (UScalar.eq_of_val_eq hv)
+    refine ⟨r, ?_, tIn⟩
+    rw [srcSet, List.getElem?_set_ne (by
+      intro vals
+      exact same (UScalar.eq_of_val_eq vals.symm))]
+    exact rLookup
+
+private theorem zeroRankLoop0Spec (ngroups : Usize) (ord : List (Usize × Usize))
+    (ordBound : ord.length ≤ Usize.max) :
+    ∀ (iter : std.collections.hash.set.Iter (Usize × Usize))
+      (waiting : ZeroRankVec) (users : ZeroRankUsers) (done : List (Usize × Usize))
+      (out : ZeroRankVec × ZeroRankUsers),
+      inductive.zero_rank_check_acyclic_loop0 iter waiting users = .ok out →
+      ord = done ++ iter.remaining →
+      waiting.val.length = ngroups.val →
+      users.val.length = ngroups.val →
+      zeroRankCounters ngroups waiting users →
+      (users.val.map (·.val)).flatten.length = done.length →
+      (∀ e ∈ done, e.1.val < ngroups.val ∧ e.2.val < ngroups.val ∧
+        ∃ row, users.val[e.1.val]? = some row ∧ e.2 ∈ row.val) →
+      (∀ src row, users.val[src.val]? = some row → ∀ dst ∈ row.val,
+        (src, dst) ∈ done) →
+      out.1.val.length = ngroups.val ∧
+      out.2.val.length = ngroups.val ∧
+      zeroRankCounters ngroups out.1 out.2 ∧
+      (∀ e ∈ ord, e.1.val < ngroups.val ∧ e.2.val < ngroups.val ∧
+        ∃ row, out.2.val[e.1.val]? = some row ∧ e.2 ∈ row.val) ∧
+      (∀ src row, out.2.val[src.val]? = some row → ∀ dst ∈ row.val,
+        (src, dst) ∈ ord) := by
+  partial_induct inductive.zero_rank_check_acyclic_loop0
+  intro loop ih iter waiting users done out run hsplit hwlen hulen counts flatLen hdone hrows
+  dsimp only at run
+  obtain ⟨⟨o, iter1⟩, nextCall, run⟩ := bind_eq_ok run
+  have nextSpec := zeroRankSetIter_next nextCall
+  cases o with
+  | none =>
+    have remNil : iter.remaining = [] := by
+      have hhead : none = iter.remaining.head? := nextSpec.1
+      exact List.head?_eq_none_iff.mp hhead.symm
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    have doneOrd : done = ord := by
+      rw [hsplit, remNil]
+      simp
+    refine ⟨hwlen, hulen, counts, ?_, ?_⟩
+    · intro e he
+      rw [← doneOrd] at he
+      exact hdone e he
+    · intro src row hrow dst hdst
+      rw [← doneOrd]
+      exact hrows src row hrow dst hdst
+  | some p =>
+    rcases p with ⟨src, dst⟩
+    have uncons : iter.remaining = (src, dst) :: iter1.remaining := by
+      cases hr : iter.remaining with
+      | nil =>
+        have hhead := nextSpec.1
+        simp [hr] at hhead
+      | cons x xs =>
+        have hhead := nextSpec.1
+        simp [hr] at hhead
+        subst x
+        have htail := nextSpec.2
+        simp [hr] at htail
+        rw [htail]
+    obtain ⟨⟨before, waitBack⟩, writeWait, run⟩ := bind_eq_ok run
+    obtain ⟨after, addCall, run⟩ := bind_eq_ok run
+    obtain ⟨⟨row, usersBack⟩, writeUsers, run⟩ := bind_eq_ok run
+    obtain ⟨row', pushCall, run⟩ := bind_eq_ok run
+    have added : Usize.wrapping_add before 1#usize = after :=
+      Result.ok_injective addCall
+    have waitRead := (Layered.Nbe.vec_index_mut_val writeWait).1
+    have userRead := (Layered.Nbe.vec_index_mut_val writeUsers).1
+    have wrap : before.val < Usize.max := by
+      have hcount := counts.2 dst before waitRead
+      have hle : before.val ≤ (users.val.map (·.val)).flatten.length := by
+        rw [hcount]
+        exact List.count_le_length
+      rw [flatLen] at hle
+      have hlenOrd : done.length < ord.length := by
+        have hlen := congrArg List.length hsplit
+        rw [uncons, List.length_append, List.length_cons] at hlen
+        omega
+      omega
+    have hsplit' : ord = (done ++ [(src, dst)]) ++ iter1.remaining := by
+      rw [hsplit, uncons]
+      simp [List.append_assoc]
+    have counter1 : zeroRankCounters ngroups (waitBack after) (usersBack row') :=
+      zeroRankCounters_add counts wrap writeWait added writeUsers pushCall
+    have usersLen1 : (usersBack row').val.length = ngroups.val := by
+      rw [(Layered.Nbe.vec_index_mut_val writeUsers).2, List.length_set, hulen]
+    have waitingLen1 : (waitBack after).val.length = ngroups.val := by
+      rw [(Layered.Nbe.vec_index_mut_val writeWait).2, List.length_set, hwlen]
+    have flatLen1 : ((usersBack row').val.map (·.val)).flatten.length =
+        (done ++ [(src, dst)]).length := by
+      have userRead' : (users.val.map (·.val))[src.val]? = some row.val := by
+        simp [List.getElem?_map, userRead]
+      have pushVal : row'.val = row.val ++ [dst] := Layered.Nbe.vec_push pushCall
+      have hflat := zeroRankFlattenLengthSetAppend (xs := users.val.map (·.val)) userRead' dst
+      rw [(Layered.Nbe.vec_index_mut_val writeUsers).2, List.map_set, pushVal, hflat, flatLen]
+      simp [List.length_append]
+    have hdone1 : ∀ e ∈ done ++ [(src, dst)],
+        e.1.val < ngroups.val ∧ e.2.val < ngroups.val ∧
+          ∃ row, (usersBack row').val[e.1.val]? = some row ∧ e.2 ∈ row.val := by
+      intro e he
+      rcases List.mem_append.mp he with old | newMem
+      · obtain ⟨h1, h2, hmem⟩ := hdone e old
+        obtain ⟨r, hr, tIn⟩ := zeroRankUsers_preserve_mem writeUsers pushCall hmem
+        exact ⟨h1, h2, r, hr, tIn⟩
+      · simp only [List.mem_singleton] at newMem
+        subst e
+        have srcBound : src.val < users.val.length :=
+          (List.getElem?_eq_some_iff.mp userRead).1
+        refine ⟨?_, ?_, row', ?_, ?_⟩
+        · exact (List.getElem?_eq_some_iff.mp userRead).1.trans_eq hulen
+        · exact (List.getElem?_eq_some_iff.mp waitRead).1.trans_eq hwlen
+        · rw [(Layered.Nbe.vec_index_mut_val writeUsers).2, List.getElem?_set_self srcBound]
+        · rw [Layered.Nbe.vec_push pushCall]
+          exact List.mem_append_right _ (List.mem_singleton_self dst)
+    have hrows1 : ∀ src0 row0, (usersBack row').val[src0.val]? = some row0 →
+        ∀ dst0 ∈ row0.val, (src0, dst0) ∈ done ++ [(src, dst)] := by
+      intro src0 row0 lookup dst0 hdst
+      have srcSet := (Layered.Nbe.vec_index_mut_val writeUsers).2
+      by_cases sameVal : src0.val = src.val
+      · have same : src0 = src := UScalar.eq_of_val_eq sameVal
+        subst src0
+        have srcBound : src.val < users.val.length :=
+          (List.getElem?_eq_some_iff.mp userRead).1
+        rw [srcSet, List.getElem?_set_self srcBound] at lookup
+        have rowEq : row0 = row' := (Option.some.inj lookup).symm
+        subst row0
+        rw [Layered.Nbe.vec_push pushCall, List.mem_append, List.mem_singleton] at hdst
+        rcases hdst with oldMem | hEq
+        · have hmem := hrows src row userRead dst0 oldMem
+          exact List.mem_append_left _ hmem
+        · have hdstEq : dst0 = dst := hEq
+          subst dst0
+          exact List.mem_append_right _ (List.mem_singleton_self (src, dst))
+      · rw [srcSet, List.getElem?_set_ne (by
+          intro vals
+          exact sameVal vals.symm)] at lookup
+        have hmem := hrows src0 row0 lookup dst0 hdst
+        exact List.mem_append_left _ hmem
+    exact ih iter1 (waitBack after) (usersBack row') (done ++ [(src, dst)]) out
+      run hsplit' waitingLen1 usersLen1 counter1 flatLen1 hdone1 hrows1
 
 /-- `zero_rank_check_acyclic`: Kahn's algorithm on `0..ngroups` produces a strict topological
 rank `pos : Fin ngroups → Nat` whenever `zero_rank_check_acyclic` returns `.Ok ()`. -/
 theorem zero_rank_check_acyclic_spec {ngroups : Usize}
     {edges : std.collections.hash.set.HashSet (Usize × Usize)
       rustc_hash.FxBuildHasher alloc.alloc.Global}
-    (hbounds : ∀ e, (edges.map.contents.lookup e).isSome →
-      e.1.val < ngroups.val ∧ e.2.val < ngroups.val ∧ e.1 ≠ e.2)
     (hcall : inductive.zero_rank_check_acyclic ngroups edges = .ok (.Ok ())) :
     ∃ pos : Fin ngroups.val → Nat,
       ∀ u v (hu : u.val < ngroups.val) (hv : v.val < ngroups.val),
         (edges.map.contents.lookup (u, v)).isSome →
         pos ⟨u.val, hu⟩ < pos ⟨v.val, hv⟩ := by
-  sorry
+  unfold inductive.zero_rank_check_acyclic at hcall
+  peel hcall as ⟨waiting0, fillWaiting⟩
+  peel hcall as ⟨users0, fillUsers⟩
+  peel hcall as ⟨iter0, makeIter⟩
+  peel hcall as ⟨loop0Result, loop0Call⟩
+  rcases loop0Result with ⟨waiting1, users1⟩
+  peel hcall as ⟨order1, loop1Call⟩
+  peel hcall as ⟨order2, loop2Call⟩
+  have waitSpec := alloc.vec.from_elem_spec core.clone.CloneUsize 0#usize ngroups rfl
+  rw [fillWaiting, WP.spec_ok] at waitSpec
+  have emptyClone : (core.clone.CloneallocvecVec core.clone.CloneUsize).clone
+      (alloc.vec.Vec.new Usize) = .ok (alloc.vec.Vec.new Usize) :=
+    vec_clone_ok (inst := core.clone.CloneUsize) (fun _ => rfl) _
+  have usersSpec := alloc.vec.from_elem_spec (core.clone.CloneallocvecVec core.clone.CloneUsize)
+    (alloc.vec.Vec.new Usize) ngroups emptyClone
+  rw [fillUsers, WP.spec_ok] at usersSpec
+  let ord := KernelModel.setOrder edges
+  have ordPerm : ord.Perm (edges.map.contents.entries.map Prod.fst) :=
+    KernelModel.setOrder_perm edges
+  have ordLen : ord.length = edges.map.contents.entries.length := by
+    simpa using ordPerm.length_eq
+  have ordBound : ord.length ≤ Usize.max := by
+    rw [ordLen]
+    exact edges.map.sizeBound
+  have iterRem : iter0.remaining = ord := by
+    unfold SharedAHashSet.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter at makeIter
+    have h := (Result.ok_injective makeIter).symm
+    change iter0.remaining = ord
+    rw [h]
+  have waitLen0 : waiting0.val.length = ngroups.val := by
+    rw [waitSpec.1, List.length_replicate]
+  have usersLen0 : users0.val.length = ngroups.val := by
+    rw [usersSpec.1, List.length_replicate]
+  have counts0 : zeroRankCounters ngroups waiting0 users0 := by
+    refine ⟨waitLen0, ?_⟩
+    intro g count read
+    have zero := (List.mem_replicate.mp (waitSpec.1 ▸ List.mem_of_getElem? read)).2
+    subst count
+    simp [usersSpec.1, alloc.vec.Vec.new]
+  have flatLen0 : ((users0.val.map (·.val)).flatten.length = ([] : List (Usize × Usize)).length) := by
+    simp [usersSpec.1, alloc.vec.Vec.new]
+  have hdone0 : ∀ e ∈ ([] : List (Usize × Usize)),
+      e.1.val < ngroups.val ∧ e.2.val < ngroups.val ∧
+        ∃ row, users0.val[e.1.val]? = some row ∧ e.2 ∈ row.val := by
+    intro e he
+    cases he
+  have hrows0 : ∀ src row, users0.val[src.val]? = some row →
+      ∀ dst ∈ row.val, (src, dst) ∈ ([] : List (Usize × Usize)) := by
+    intro src row hrow dst hdst
+    have hrowmem : row ∈ users0.val := List.mem_of_getElem? hrow
+    rw [usersSpec.1] at hrowmem
+    have hrowval := (List.mem_replicate.mp hrowmem).2
+    subst row
+    simp [alloc.vec.Vec.new] at hdst
+  have hsplit0 : ord = ([] : List (Usize × Usize)) ++ iter0.remaining := by
+    rw [iterRem]
+    rfl
+  have loop0Out := zeroRankLoop0Spec ngroups ord ordBound iter0 waiting0 users0
+    ([] : List (Usize × Usize)) (waiting1, users1) loop0Call hsplit0 waitLen0 usersLen0
+    counts0 flatLen0 hdone0 hrows0
+  obtain ⟨waitingLen1, usersLen1, counts1, hdone1, hrows1⟩ := loop0Out
+  let order0 := alloc.vec.Vec.with_capacity Usize ngroups
+  have order0Val : order0.val = [] := by
+    simp [order0, alloc.vec.Vec.with_capacity, alloc.vec.Vec.new]
+  have queue0 : zeroRankQueue waiting1 order0 := by
+    refine ⟨by simp [order0Val], ?_⟩
+    intro x hx
+    simp [order0Val] at hx
+  have pre0 : ∀ x ∈ order0.val, x.val < (0#usize).val := by
+    intro x hx
+    simp [order0Val] at hx
+  have loop1Res := zeroRankLoop1Spec ngroups waiting1
+    { start := 0#usize, «end» := ngroups } order0 order1 loop1Call waitingLen1 rfl
+    (by simp) queue0 pre0
+  obtain ⟨queue1, hbounds1⟩ := loop1Res
+  let pending0 := users1.val.map (·.val)
+  have rem1 : zeroRankRemaining waiting1 List.nil pending0 := by
+    intro g count read
+    have h := counts1.2 g count read
+    simpa [pending0] using h
+  have pendingLen1 : pending0.length = ngroups.val := by
+    simp [pending0, List.length_map, usersLen1]
+  have unvisited1 : ∀ h, h ∉ order1.val.take (0#usize).val →
+      pending0[h.val]? = (users1.val[h.val]?).map (·.val) := by
+    intro h _
+    exact List.getElem?_map
+  have edgeUsers1 : ∀ u v, (u, v) ∈ ord →
+      ∃ row, users1.val[u.val]? = some row ∧ v ∈ row.val := by
+    intro u v he
+    exact (hdone1 (u, v) he).2.2
+  have edgeOrder1 : ∀ u v, (u, v) ∈ ord → u ∈ order1.val → v ∈ order1.val →
+      order1.val.idxOf u < order1.val.idxOf v := by
+    intro u v he _ hv
+    have hz := queue1.2 v hv
+    have hzero := counts1.2 v 0#usize hz
+    obtain ⟨row, rowLookup, vIn⟩ := edgeUsers1 u v he
+    have rowMem : row.val ∈ users1.val.map (·.val) :=
+      List.mem_map.mpr ⟨row, List.mem_of_getElem? rowLookup, rfl⟩
+    have vInFlat : v ∈ (users1.val.map (·.val)).flatten :=
+      List.mem_flatten.mpr ⟨row.val, rowMem, vIn⟩
+    have pos := List.count_pos_iff.mpr vInFlat
+    have zval : (0#usize).val = 0 := rfl
+    have hcountZero : (users1.val.map (·.val)).flatten.count v = 0 := by
+      rw [← hzero, zval]
+    omega
+  have loop2Res := zeroRankVisitQueue ngroups users1 ord waiting1 order1 0#usize order2
+    pending0 loop2Call waitingLen1 usersLen1 queue1 rem1 pendingLen1 unvisited1 edgeUsers1 edgeOrder1
+  obtain ⟨order2Nodup, order2Bounds, order2Edge⟩ := loop2Res
+  split at hcall
+  · rename_i ne
+    peel hcall as ⟨e, convCall⟩
+    cases Result.ok_injective hcall
+  · rename_i notNe
+    have hiEq : alloc.vec.Vec.len order2 = ngroups := by
+      by_contra hne
+      apply notNe
+      simpa [bne_iff_ne] using hne
+    have order2Len : order2.val.length = ngroups.val := by
+      simpa [alloc.vec.Vec.len] using congrArg UScalar.val hiEq
+    have hmem : ∀ x : Usize, x.val < ngroups.val → x ∈ order2.val := by
+      intro x hx
+      by_contra hnot
+      have hndMap : (order2.val.map (fun u : Usize => u.val)).Nodup :=
+        order2Nodup.map (f := fun u : Usize => u.val)
+          (fun _ _ h => UScalar.eq_of_val_eq h)
+      have hnotNat : x.val ∉ order2.val.map (fun u : Usize => u.val) := by
+        intro hm
+        rcases List.mem_map.mp hm with ⟨u, hu, hux⟩
+        have : u = x := UScalar.eq_of_val_eq hux
+        subst this
+        exact hnot hu
+      have hle := nodup_length_le_of_lt ngroups.val
+        (x.val :: order2.val.map (fun u : Usize => u.val))
+        (List.nodup_cons.mpr ⟨hnotNat, hndMap⟩)
+        (fun y hy => by
+          rcases List.mem_cons.mp hy with rfl | hy
+          · exact hx
+          · rcases List.mem_map.mp hy with ⟨u, hu, rfl⟩
+            exact order2Bounds u hu)
+      have hlenMap : (order2.val.map (fun u : Usize => u.val)).length = ngroups.val :=
+        by rw [List.length_map, order2Len]
+      simp only [List.length_cons, hlenMap] at hle
+      omega
+    refine ⟨fun v => (order2.val.map (fun x : Usize => x.val)).idxOf v.val, ?_⟩
+    intro u v hu hv hlookup
+    have hset : Layered.Check.SetMem edges (u, v) :=
+      (setMem_iff_hashSetMem).mpr hlookup
+    have hedge : (u, v) ∈ ord := ordPerm.mem_iff.mpr hset
+    have huMem := hmem u hu
+    have hvMem := hmem v hv
+    have horder := order2Edge u v hedge huMem hvMem
+    have huIdx := zeroRankIdxOf_map_val_of_mem order2Nodup huMem
+    have hvIdx := zeroRankIdxOf_map_val_of_mem order2Nodup hvMem
+    change List.idxOf u.val (order2.val.map (fun x : Usize => x.val)) <
+      List.idxOf v.val (order2.val.map (fun x : Usize => x.val))
+    rwa [huIdx, hvIdx]
 
 /-! ### Name-blind template run (`inductive.rs:2376-2461, 2567-2663`, Flag 2a-7) -/
 
