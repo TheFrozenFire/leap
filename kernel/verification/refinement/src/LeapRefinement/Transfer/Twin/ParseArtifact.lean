@@ -45,7 +45,9 @@ private theorem uscalar_eq_of_bv {a b : U8} (h : a.bv = b.bv) : a = b :=
 
 /-! ### Family 1: `parse.artifact.ResolvedImports` -/
 
-private theorem installed_import_src {own : Option InputId}
+/-- A returning legal-reply Twin run of `parse.artifact.installed_import` agrees with
+the extracted source equation. -/
+theorem parse.artifact.parse.artifact.installed_import_src {own : Option InputId}
     {s : parse.Input} {entry : parse.artifact.manifest.Import} {tc : Array U8 32#usize}
     {q rest : Cursor pureSignature}
     {r : core.result.Result (alloc.sync.Arc parse.artifact.Installed) (error_ast.Error error.Diagnostic)}
@@ -99,7 +101,7 @@ theorem parse.artifact.ResolvedImports.new_loop_src
     · replace run := (evalWith_dite_neg hself).symm.trans run
       simp only [hself, ↓reduceIte]
       obtain ⟨r1, mid, himp, run⟩ := bind_body_ok run
-      rw [installed_import_src hq himp, bind_ok]
+      rw [parse.artifact.installed_import_src hq himp, bind_ok]
       obtain ⟨_, hpre⟩ := body_prefix _ _ himp
       have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
       cases r1 with
