@@ -443,19 +443,22 @@ pub(super) fn enter_elaborator<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) 
 fn enter_in_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool) -> R<EnteredMeta<'a>> {
     let engine = super::layers::prepare_caller(rt, m.csref)?;
     let outer = super::enter_caller(rt, m.csref);
-    match enter_caller_view(rt, m, exported, outer.clone()) {
+    // Synchronizing locals can itself reduce their types to recognize class instances.
+    let outer_budget = rt.elab().m.replace_core_budget(core_heartbeat_budget(m.cctx));
+    match enter_caller_view(rt, m, exported, outer.clone(), outer_budget) {
         Ok(mut entered) => {
             entered.records = engine.then(|| super::layers::enter(rt));
             Ok(entered)
         }
         Err(error) => {
+            rt.elab().m.replace_core_budget(outer_budget);
             super::leave_caller(rt, outer);
             Err(error)
         }
     }
 }
 
-fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool, branch: crate::meta::BranchState) -> R<EnteredMeta<'a>> {
+fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool, branch: crate::meta::BranchState, outer_budget: (u64, u64)) -> R<EnteredMeta<'a>> {
     sync_context(rt, m)?;
     let (entry_postponed, pending) = super::postponed::read_state(rt, m.sref)?;
     let mctx = m.ctx;
@@ -534,7 +537,6 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
     let reduction = diagnostics.then(|| std::mem::take(engine.reduction_diagnostics()));
     let su = super::options::smart_unfolding_cached(rt, m.cctx);
     let smart_unfolding = rt.elab().m.enter_smart_unfolding(su);
-    let outer_budget = rt.elab().m.replace_core_budget(core_heartbeat_budget(m.cctx));
     Ok(EnteredMeta { m, outer_budget, config: Some(config), pending, entry_postponed, reduction,
         outer_diagnostics, smart_unfolding, view, branch: Some(branch), records: None })
 }
@@ -618,10 +620,15 @@ pub(super) struct EnteredMeta<'a> {
 
 /// Enter a `MetaM` operation that does not use the caller's Meta configuration.
 fn enter_independent<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<EnteredMeta<'a>> {
-    sync_context(rt, m)?;
-    let (entry_postponed, pending) = super::postponed::read_state(rt, m.sref)?;
-    let pending = rt.elab().m.replace_postponed_levels(pending);
     let outer_budget = rt.elab().m.replace_core_budget(core_heartbeat_budget(m.cctx));
+    let (entry_postponed, pending) = match sync_context(rt, m).and_then(|()| super::postponed::read_state(rt, m.sref)) {
+        Ok(state) => state,
+        Err(error) => {
+            rt.elab().m.replace_core_budget(outer_budget);
+            return Err(error);
+        }
+    };
+    let pending = rt.elab().m.replace_postponed_levels(pending);
     Ok(EnteredMeta { m, outer_budget, config: None, pending, entry_postponed, reduction: None,
         outer_diagnostics: rt.elab().m.opts().diagnostics, smart_unfolding: None, view: None, branch: None, records: None })
 }
