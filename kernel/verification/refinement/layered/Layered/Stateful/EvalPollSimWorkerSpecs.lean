@@ -3400,8 +3400,8 @@ worker_member Engine.string_list_loop (en, chars, ofNat, list, cons, i) ih legal
 local macro "worker_result_frame " en:ident out:ident : tactic =>
   `(tactic| (
   suffices kept : WorkerKept $en ($out).2 by
-    exact ⟨fun t ht h => ⟨by cases ($out).1 <;> first | exact trivial | exact fun _ _ => trivial, kept.1 t ht h⟩,
-      fun ctx ht hk h => ⟨by cases ($out).1 <;> first | exact trivial | exact fun _ _ => trivial, kept.2.1 ctx ht hk h⟩,
+    exact ⟨fun t ht h => ⟨by cases ($out).1 <;> first | exact trivial | exact fun _ _ => trivial | exact fun _ _ => ⟨trivial, trivial⟩, kept.1 t ht h⟩,
+      fun ctx ht hk h => ⟨by cases ($out).1 <;> first | exact trivial | exact fun _ _ => trivial | exact fun _ _ => ⟨trivial, trivial⟩, kept.2.1 ctx ht hk h⟩,
       fun k h => ⟨trivial, kept.2.2.trans h⟩⟩))
 
 private theorem Worker.Engine.nat_from_whnf_loop (own : Option InputId) (t : term.Terms) (ev : env.Environment)
@@ -6311,6 +6311,83 @@ private theorem Worker.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupl
     cases Result.ok_injective ret
     exact kept.trans (worker_value_type_expected failRun)
 
+private theorem Worker.Engine.native_operands (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.native_operands.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.native_operands.index x)
+      (members Engine.native_operands.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.native_operands own t ev c hst x)
+  intro calls ih q out rest run legal ready
+  rcases x with ⟨en, op, nativeName, lhs, rhs, whnf⟩
+  rw [show members Engine.native_operands.index = Engine.native_operands.member from
+    member_eq% Engine.native_operands.index] at run
+  unfold Engine.native_operands.member at run
+  worker_result_frame en out
+  have fixed := ready.1
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
+  have child := ih _ _ _ _ _ call
+  have post := child.2 legal ⟨fixed, trivial⟩
+  have kept : WorkerKept en first := ⟨fun t ht h => (post.2.1 t ht h).2,
+    fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2, (post.2.2.2 _ rfl).2⟩
+  rcases r with (_ | _) | _
+  case none | Err =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact kept
+  obtain ⟨_, cut⟩ := child.1
+  have legal := allReplies_suffix (cut ▸ legal)
+  have fixed := post.1.2
+  obtain ⟨isAdd, _, run⟩ := bind_lift_ok run
+  obtain ⟨route, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  have result : route.elim (fun next => next = first) (fun pair => WorkerKept en pair.2) := by
+    by_cases add : isAdd = true
+    case neg => cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg add).symm.trans step)).1; rfl
+    obtain ⟨isOne, _, step⟩ := bind_lift_ok ((evalWith_dite_pos add).symm.trans step)
+    by_cases one : isOne = true
+    case neg => cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg one).symm.trans step)).1; rfl
+    replace step := (evalWith_dite_pos one).symm.trans step
+    by_cases reducing : whnf = true
+    case neg => cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg reducing).symm.trans step)).1; rfl
+    obtain ⟨choice, _, selected, step⟩ := MBody.evalWith_bind_ok ((evalWith_dite_pos reducing).symm.trans step)
+    by_cases probe : core.option.Option.is_none first.probe = true
+    case neg =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg probe).symm.trans selected)).1
+      cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+      rfl
+    replace selected := (evalWith_dite_pos probe).symm.trans selected
+    iterate 2 obtain ⟨_, _, selected⟩ := bind_lift_ok selected
+    obtain ⟨recursor, _, selected⟩ := bind_lift_ok selected
+    by_cases matched : recursor = true
+    case neg =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg matched).symm.trans selected)).1
+      cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+      rfl
+    obtain ⟨⟨r, next⟩, _, call, selected⟩ := bind_call_ok ((evalWith_dite_pos matched).symm.trans selected)
+    have post := (ih _ _ _ _ _ call).2 legal ⟨fixed, trivial, trivial, trivial⟩
+    have done : WorkerKept en next := kept.trans ⟨fun t ht h => (post.2.1 t ht h).2,
+      fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2, (post.2.2.2 _ rfl).2⟩
+    obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok selected
+    cases r
+    case' Ok => obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    all_goals
+      cases Result.ok_injective ret
+      cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+      exact done
+  cases route
+  case inr =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    exact result
+  case inl next =>
+    change next = first at result
+    subst next
+    obtain ⟨_, cut⟩ := member_prefix (fun i y a w b call => (ih i y a w b call).1) _ _ step
+    obtain ⟨⟨r, last⟩, _, call, run⟩ := bind_call_ok run
+    have post := (ih _ _ _ _ _ call).2 (allReplies_suffix (cut ▸ legal)) ⟨fixed, trivial⟩
+    have done : WorkerKept en last := kept.trans ⟨fun t ht h => (post.2.1 t ht h).2,
+      fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2, (post.2.2.2 _ rfl).2⟩
+    obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok run
+    cases r
+    case' Ok => obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+    all_goals cases Result.ok_injective ret; exact done
+
 private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t e) (i : Fin 147) (x : In i) :
     MBodySpec (workerSpec own t e c) (workerSpec own t e c i x) (members i x) := by
@@ -6614,6 +6691,9 @@ private theorem worker_member_steps (own : Option InputId) (t : term.Terms) (e :
   by_cases member : i = Engine.eval_under_args.index
   · subst i
     exact Worker.Engine.eval_under_args own t e c hst x
+  by_cases member : i = Engine.native_operands.index
+  · subst i
+    exact Worker.Engine.native_operands own t e c hst x
   by_cases member : i = Engine.as_nat.index
   · subst i
     exact Worker.Engine.as_nat own t e c hst x
