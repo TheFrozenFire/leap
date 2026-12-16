@@ -311,7 +311,7 @@ theorem gadgetsSound_of_rows {L : LogicalWorld}
       d.«partial» = false → L.B.resolve n = some occ → RowReadsAsC L (declInfo d) occ)
     (hOK : GadgetsOK t rows gad)
     (hndm : ∀ e nd, termCell t.scope e = some nd → L.nodes e = some nd)
-    (hlvm : ∀ k u, arenaCell t.u.levels k = some u → L.srcLevels k = some u) :
+    (hlvm : ∀ (k : U32) u, arenaCell t.u.levels k.val = some u → L.srcLevels k.val = some u) :
     GadgetsSound L gad.unary.val gad.binary.val := by
   refine ⟨?_, ?_⟩
   · -- Unary gadgets (`outParam`, `semiOutParam`)
@@ -334,7 +334,7 @@ theorem gadgetsSound_of_rows {L : LogicalWorld}
       omega
     have hDelta := hdelta ls hlsLen t₀ hdt
     have hvEq := unary_gadget_inst hdps (hndm _ _ hvalC) (hndm _ _ hsortC)
-      (hlvm _ _ hlvlC) (hndm _ _ (hbodyC rfl)) hvD hlsLen
+      (hlvm l _ hlvlC) (hndm _ _ (hbodyC rfl)) hvD hlsLen
     rw [hvEq] at hDelta
     have hsort0 : L.E[.nil] ⊢ .sort (ls[0]'(by omega)) : .sort (.succ (ls[0]'(by omega))) := .sortDF
     have hsort1 : L.E[(.nil : Metalean.Ctx L.ζ ℓ 0 0).snoc (.sort (ls[0]'(by omega)))] ⊢
@@ -372,7 +372,7 @@ theorem gadgetsSound_of_rows {L : LogicalWorld}
       omega
     have hDelta := hdelta ls hlsLen t₀ hdt
     obtain ⟨B, hvEq⟩ := binary_gadget_inst hdps (hndm _ _ hvalC) (hndm _ _ hsortC)
-      (hlvm _ _ hlvlC) (hndm _ _ hlamC) (hndm _ _ hbndC) hvD hlsLen
+      (hlvm l _ hlvlC) (hndm _ _ hlamC) (hndm _ _ hbndC) hvD hlsLen
     rw [hvEq] at hDelta
     have hsort0 : L.E[.nil] ⊢ .sort (ls[0]'(by omega)) : .sort (.succ (ls[0]'(by omega))) := .sortDF
     have hsort1 : L.E[(.nil : Metalean.Ctx L.ζ ℓ 0 0).snoc (.sort (ls[0]'(by omega)))] ⊢
@@ -3398,7 +3398,7 @@ resume_proof generateRows := by
       (arenaCell out.t.u.levels) recps.val hnd') g.unary.val g.binary.val := by
     intro g hg
     refine gadgetsSound_of_rows (fun n0 d0 _ _ occ0 hr0 _ _ _ hres0 => ?_) (gadgetsOK_restrict (hgI8 g hg) hback)
-      (fun e nd h => hxN8O.cells _ _ h) (fun k u h => hxL8O _ _ h)
+      (fun e nd h => hxN8O.cells _ _ h) (fun k u h => hxL8O k.val _ h)
     exact rowReadsAsC_lift_step (L₀ := L_ck1) (L₁ := recWorld hE₁ B₁ (termCell out.t.scope)
       (arenaCell out.t.u.levels) recps.val hnd') (.step .refl) hext hxN1Out.cells hxL1Out hdecInj
       (hL_ck1.declSound n0 (declInfo d0) occ0 (hRowW1 n0 d0 hr0) (hOldResolve n0 d0 occ0 hr0 hres0))
