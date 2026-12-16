@@ -358,7 +358,7 @@ theorem originalCtorsFrame : OriginalCtorsFrame := by
         intro c hc
         obtain ⟨safe, raw, hraw⟩ := ctorDen c hc
         exact ⟨safe.trans hsafe.symm, raw, (ht.symm ▸ hraw).mono post1.xN.cells⟩
-      obtain ⟨G2, post2, -, -⟩ := check_ctors_ok hcheck ctor1 post1.inv post1.outer level1 (by simpa only [vec_deref_val] using params1) values1 gadgets1
+      obtain ⟨G2, post2, -, -, -⟩ := check_ctors_ok hcheck ctor1 post1.inv post1.outer level1 (by simpa only [vec_deref_val] using params1) values1 gadgets1
       have post := post1.trans post2
       have hxN : TermArenasExtend inp.t.scope ck2.en.t.scope := ht ▸ post.xN
       have hxL : ArenaExtends inp.t.u.levels ck2.en.t.u.levels := ht ▸ post.xL
