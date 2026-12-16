@@ -926,6 +926,29 @@ fn print_version(as_lake: bool) {
     }
 }
 
+/// Keep the running release intact while this command and its children use it. The release
+/// directory itself is the lock, so read-only installations need no extra file.
+fn running_release() -> Option<std::fs::File> {
+    let root = exe_root()?;
+    if !root.join("metadata.json").is_file() { return None; }
+    let dir = std::fs::File::open(&root).unwrap_or_else(|e| fail(&format!("{}: {e}", root.display())));
+    dir.try_lock_shared().unwrap_or_else(|e| fail(&format!("cannot use {} during an update: {e}", root.display())));
+    if !root.join("metadata.json").is_file() {
+        fail("leap was replaced during startup; retry the command");
+    }
+    Some(dir)
+}
+
+/// A busy release must remain at its original path until the last command finishes.
+fn lock_for_removal(path: &Path) -> Result<Option<std::fs::File>, String> {
+    let dir = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    match dir.try_lock() {
+        Ok(()) => Ok(Some(dir)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
 fn dispatch(args: &[String], as_lake: bool) -> i32 {
     if args.is_empty() {
         print_leap_help();
@@ -955,6 +978,11 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
 
     let cmd = args[i].as_str();
     i += 1;
+    let _release = if !as_lake && matches!(cmd, "update" | "self-update" | "toolchain") {
+        None
+    } else {
+        running_release()
+    };
 
     if as_lake && !matches!(cmd, "build" | "update" | "exe" | "exec" | "test" | "check-test" | "lint" | "check-lint" | "lean" | "serve" | "clean" | "env" | "help") {
         // Matches vscode-lean4's `lake.ts` SubCommandNotFound check.
@@ -1651,16 +1679,19 @@ fn prune_old_releases_in(home: &Path, toolchain_links: &Path) -> Result<(usize, 
     }
     doomed.extend(read(&home.join("releases"))?.into_iter().filter(|r| is_release(r) && !is_current(r)));
     let mut freed = 0u64;
-    for path in &doomed {
-        freed = freed.saturating_add(freed_by(std::slice::from_ref(path)));
-        std::fs::remove_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut removed = Vec::new();
+    for path in doomed {
+        let Some(_lock) = lock_for_removal(&path)? else { continue };
+        freed = freed.saturating_add(freed_by(std::slice::from_ref(&path)));
+        std::fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        removed.push(path);
     }
     let releases_dir = home.join("releases");
     if releases_dir.is_dir() && read(&releases_dir)?.is_empty() {
         std::fs::remove_dir(&releases_dir).map_err(|e| format!("{}: {e}", releases_dir.display()))?;
     }
-    remove_links_into(toolchain_links, &doomed)?;
-    Ok((doomed.len(), freed))
+    remove_links_into(toolchain_links, &removed)?;
+    Ok((removed.len(), freed))
 }
 
 /// Remove the leap toolchain of Lean version `lean`, all its releases, with the toolchain links that pointed into it.
@@ -1670,6 +1701,13 @@ fn remove_toolchain_in(home: &Path, lean: &str, toolchain_links: &Path) -> Resul
     let dir = home.join("toolchains").join(lean);
     if !dir.is_dir() {
         return Err(format!("no leap toolchain for Lean {lean} is installed in {}", home.display()));
+    }
+    let mut locks = Vec::new();
+    for entry in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.is_dir() && !path.is_symlink() {
+            locks.push(lock_for_removal(&path)?.ok_or_else(|| format!("{} is in use", path.display()))?);
+        }
     }
     let canonical = std::fs::canonicalize(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     if std::fs::canonicalize(home.join("current")).is_ok_and(|c| c.starts_with(&canonical)) {
@@ -6862,6 +6900,7 @@ fn run_lean_script(workspace_set: Option<&Path>, file: &str, rest: &[String]) ->
 }
 
 pub fn lean_main(args: &[String]) -> i32 {
+    let _release = running_release();
     if let Some(pos) = args.iter().position(|a| a == "--server") {
         let mut rest = Vec::with_capacity(args.len() - 1);
         rest.extend_from_slice(&args[..pos]);
@@ -8282,6 +8321,11 @@ mod tests {
         let on_disk = { use std::os::unix::fs::MetadataExt; std::fs::metadata(r0.join("bin")).unwrap().blocks() * 512 };
         let links = tmp.path().join("cache-toolchains");
         std::fs::create_dir_all(&links).unwrap();
+        let active = std::fs::File::open(&r0).unwrap();
+        active.lock_shared().unwrap();
+        assert_eq!(super::prune_old_releases_in(tmp.path(), &links).unwrap(), (0, 0));
+        assert!(r0.join("bin").is_file());
+        drop(active);
         let (removed, freed) = super::prune_old_releases_in(tmp.path(), &links).unwrap();
         assert_eq!(removed, 1);
         assert_eq!(freed, on_disk);
@@ -8349,6 +8393,11 @@ mod tests {
         std::fs::create_dir_all(&links).unwrap();
         std::os::unix::fs::symlink(home.join("toolchains/4.37.0/4.37-0.7/toolchain"), links.join("leanprover--lean4---v4.37.0")).unwrap();
 
+        let busy = std::fs::File::open(home.join("toolchains/4.37.0/4.37-0.7")).unwrap();
+        busy.lock_shared().unwrap();
+        assert!(super::remove_toolchain_in(home, "4.37.0", &links).unwrap_err().contains("in use"));
+        assert_eq!(std::fs::read_link(home.join("current")).unwrap(), std::path::Path::new("toolchains/4.37.0/4.37-0.7"));
+        drop(busy);
         super::remove_toolchain_in(home, "4.37.0", &links).unwrap();
         assert!(!home.join("toolchains/4.37.0").exists());
         assert_eq!(std::fs::read_link(home.join("current")).unwrap(), std::path::Path::new("toolchains/4.36.0/4.36-0.7"));
