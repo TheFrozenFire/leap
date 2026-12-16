@@ -11952,7 +11952,9 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
             if out.borrow().obj_tag() != 0 {
                 return Ok(Err(out.borrow().erase().field(0).to_owned().into_raw()));
             }
-            if let Src::Build(_, id) = src {
+            // Only record full completion when `mod.irPhases != .runtime`, so a later `meta` or `inServer`
+            // import of the same build module still runs any runtime-phase initializers skipped here.
+            if let Src::Build(_, id) = src && m.ir_phases() != 0 {
                 rt.host.exts.ran_build_inits.insert(*id);
             }
         }
