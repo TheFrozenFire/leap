@@ -22571,6 +22571,46 @@ private theorem block_stage_gadgets_of_input_names {cur out : parse.Input}
     gadgets_find_grow grow.2.2.1 grow.2.2.2.1 hfindEnv
   exact ⟨g, hfindOut, hu.imp (fun _ _ h => h.mono grow), hb.imp (fun _ _ h => h.mono grow)⟩
 
+private theorem recursor_names_not_ind {inds : Slice inductive.Ind} {new : U32}
+    {itInds : core.slice.iter.Iter inductive.Ind} {bInds : Bool} {rest}
+    (hitInds : core.slice.Slice.iter inds = .ok itInds)
+    (hanyInds : core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any
+      inductive.Nested.recursor_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool
+      itInds new = .ok (bInds, rest))
+    (hb : ¬bInds = true) : new ∉ inds.val.map (·.d.name) := by
+  intro hmem
+  obtain ⟨ind, hindMem, hindEq⟩ := List.mem_map.mp hmem
+  unfold core.slice.Slice.iter at hitInds
+  cases Result.ok_injective hitInds
+  cases Bool.eq_false_iff.mpr hb
+  unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any at hanyInds
+  exact any_false (Q := fun (x : inductive.Ind) => x.d.name ≠ new) (p0 := new)
+    slice_pops (fun x b p hx => by
+      simp only [inductive.Nested.recursor_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut] at hx
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hx)
+      exact ⟨rfl, fun h => by simpa using h⟩) _ _ _ hanyInds rfl ind
+    (by simpa [sliceRest] using hindMem) hindEq
+
+private theorem recursor_names_not_ctor {ctors : alloc.vec.Vec inductive.Ctor} {new : U32}
+    {itCtors : core.slice.iter.Iter inductive.Ctor} {bCtors : Bool} {rest}
+    (hitCtors : core.slice.Slice.iter (alloc.vec.Vec.deref ctors) = .ok itCtors)
+    (hanyCtors : core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any
+      inductive.Nested.recursor_names.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorBool
+      itCtors new = .ok (bCtors, rest))
+    (hb : ¬bCtors = true) : new ∉ ctors.val.map (·.d.name) := by
+  intro hmem
+  obtain ⟨ct, hctMem, hctEq⟩ := List.mem_map.mp hmem
+  unfold core.slice.Slice.iter at hitCtors
+  cases Result.ok_injective hitCtors
+  cases Bool.eq_false_iff.mpr hb
+  unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any at hanyCtors
+  exact any_false (Q := fun (x : inductive.Ctor) => x.d.name ≠ new) (p0 := new)
+    slice_pops (fun x b p hx => by
+      simp only [inductive.Nested.recursor_names.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorBool.call_mut] at hx
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hx)
+      exact ⟨rfl, fun h => by simpa using h⟩) _ _ _ hanyCtors rfl ct
+    (by simpa [sliceRest, vec_deref_val] using hctMem) hctEq
+
 private theorem recursor_names_denotes_loop (inds : Slice inductive.Ind) (nst : inductive.Nested)
     (firstInd : inductive.Ind) (firstName : Model.Name) (priv : Nat → Model.Name)
     (hfirstAt : inds.val[0]? = some firstInd) :
@@ -22597,7 +22637,7 @@ private theorem recursor_names_denotes_loop (inds : Slice inductive.Ind) (nst : 
   intro loop ih it s names map aux recmap out run hkeys hcomp hfirstBd hfirstDen hrestBd hrestDen
     hmapDisj hmapDen hmapLen
   obtain ⟨⟨next, nextIt⟩, hnext, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
-  rcases Layered.Nbe.Physical.enumerate_next_cases hnext with ⟨hnil, rfl⟩ | ⟨hfit, rfl, hsliceEq, hcntEq, hrestEq⟩
+  rcases Layered.Nbe.Physical.enumerate_next_cases hnext with ⟨hnil, rfl⟩ | ⟨hfit, rfl, hsliceEq, hiEq, hcntEq⟩
   · cases Result.ok_injective run
     have hrestNil : sliceRest it.iter = [] := by
       unfold sliceRest
@@ -22622,13 +22662,15 @@ private theorem recursor_names_denotes_loop (inds : Slice inductive.Ind) (nst : 
       split at run
       · obtain ⟨_, _, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
         cases Result.ok_injective run
-      · obtain ⟨itCtors, hitCtors, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+      · rename_i hbI
+        obtain ⟨itCtors, hitCtors, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
         obtain ⟨⟨bCtors, _⟩, hanyCtors, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
         dsimp! only at run
         split at run
         · obtain ⟨_, _, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
           cases Result.ok_injective run
-        · obtain ⟨names1, _, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+        · rename_i hbC
+          obtain ⟨names1, _, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
           obtain ⟨map1, hpushMap, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
           have hfirstEq : firstRead = firstInd := by
             have hg := Layered.Terms.slice_index_usize_val hfirstRead
@@ -22642,8 +22684,7 @@ private theorem recursor_names_denotes_loop (inds : Slice inductive.Ind) (nst : 
             strToUTF8_of_bytes (bv_strOfString (strOfString_toStr (lit_fits "rec" (by decide))))
           obtain ⟨hk1, hnm1, hkey1, holdKey, _, _⟩ :=
             str_name_keys hkeys hcomp (hrestBd _ hcurMem) ⟨"rec", hrecUtf8⟩ hold
-          have hcomp1 : e1.compact_name_intern = none :=
-            (reservedRecNameFrame hkeys.tables hcomp hold).compact
+          have hcomp1 : e1.compact_name_intern = none := str_name_compact hcomp hold
           have hi1Val : i1.val = it.count.val + 1 := by
             have hadd := Result.ok_injective hi1
             subst i1
@@ -22654,15 +22695,15 @@ private theorem recursor_names_denotes_loop (inds : Slice inductive.Ind) (nst : 
             have hcast := Result.ok_injective hi2
             subst i2
             have hlt : i1.val < 2 ^ UScalarTy.U64.numBits := by
-              rw [hi1Val, UScalarTy.U64_numBits_eq]
-              have hcount := it.count.hBounds
+              rw [UScalarTy.U64_numBits_eq]
+              have hcount := i1.hBounds
               rw [UScalarTy.Usize_numBits_eq] at hcount
               rcases System.Platform.numBits_eq with h | h
               · rw [h] at hcount
                 have hpow : (2 : Nat) ^ 32 ≤ 2 ^ 64 := by norm_num
                 omega
               · rw [h] at hcount
-                omega
+                exact hcount
             rw [UScalar.cast_val_mod_pow_of_inBounds_eq .U64 i1 hlt, hi1Val]
           have hsuf0Eq : suf0 = "rec_" := by
             have h1 := strToUTF8_of_bytes (bv_strOfString (strOfString_stringOfStr hsuf0))
@@ -22679,51 +22720,22 @@ private theorem recursor_names_denotes_loop (inds : Slice inductive.Ind) (nst : 
             Nat.lt_of_lt_of_le hfirstBd (arenaLen_le_of_extends hkeys.tables.1 hk1.tables.1 hnm1)
           obtain ⟨hk2, hnm2, hkey2, hnewKey, _, _⟩ :=
             str_name_keys hk1 hcomp1 hfirstBd1 ⟨_, hstrUtf8⟩ hnew
-          have hcomp2 : e2.compact_name_intern = none :=
-            (reservedRecNameFrame hk1.tables hcomp1 hnew).compact
+          have hcomp2 : e2.compact_name_intern = none := str_name_compact hcomp1 hnew
           have hkey12 : ArenaExtends s.env.name_keys e2.name_keys := hkey1.trans hkey2
           have hnm12 : ArenaExtends s.env.names e2.names := hnm1.trans hnm2
           have hlen12 : arenaLen s.env.names ≤ arenaLen e2.names :=
             arenaLen_le_of_extends hkeys.tables.1 hk2.tables.1 hnm12
-          have hnotInd : new ∉ inds.val.map (·.d.name) := by
-            intro hmem
-            obtain ⟨ind, hindMem, hindEq⟩ := List.mem_map.mp hmem
-            unfold core.slice.Slice.iter at hitInds
-            cases Result.ok_injective hitInds
-            have hbf : bInds = false := by cases bInds <;> simp_all
-            subst hbf
-            unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any at hanyInds
-            have hcontra := any_false (Q := fun (x : inductive.Ind) => x.d.name ≠ new) (p0 := new)
-              slice_pops (fun x b' p' hx => by
-                simp only [inductive.Nested.recursor_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut,
-                  lift, core.cmp.impls.PartialEqU32.eq, bind_ok] at hx
-                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hx)
-                exact ⟨rfl, fun h => by simpa using h⟩) _ _ hanyInds ind
-              (by simpa [sliceRest] using hindMem)
-            exact hcontra hindEq
-          have hnotCtor : new ∉ nst.ctors.val.map (·.d.name) := by
-            intro hmem
-            obtain ⟨ct, hctMem, hctEq⟩ := List.mem_map.mp hmem
-            unfold core.slice.Slice.iter at hitCtors
-            cases Result.ok_injective hitCtors
-            have hbf : bCtors = false := by cases bCtors <;> simp_all
-            subst hbf
-            unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any at hanyCtors
-            have hcontra := any_false (Q := fun (x : inductive.Ctor) => x.d.name ≠ new) (p0 := new)
-              slice_pops (fun x b' p' hx => by
-                simp only [inductive.Nested.recursor_names.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorBool.call_mut,
-                  lift, core.cmp.impls.PartialEqU32.eq, bind_ok] at hx
-                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hx)
-                exact ⟨rfl, fun h => by simpa using h⟩) _ _ hanyCtors ct
-              (by simpa [sliceRest, vec_deref_val] using hctMem)
-            exact hcontra hctEq
+          have hnotInd : new ∉ inds.val.map (·.d.name) := recursor_names_not_ind hitInds hanyInds hbI
+          have hnotCtor : new ∉ nst.ctors.val.map (·.d.name) := recursor_names_not_ctor hitCtors hanyCtors hbC
           have hdenMono : ∀ {n nm}, DenotesName s n nm → DenotesName { s with env := e2 } n nm :=
             fun h => NameKeyDenotes.mono hkey12 h
           have hmap1Val := vec_push_val_phys hpushMap
           have hmap1Len : map1.val.length = nextIt.count.val := by
             rw [hmap1Val, List.length_append, List.length_singleton, hmapLen, hcntEq]
           have hrestTail : sliceRest it.iter = (it.iter.slice.val[it.iter.i]'hfit) :: sliceRest nextIt.iter := by
-            simpa [hrestEq] using List.drop_eq_getElem_cons hfit
+            unfold sliceRest
+            rw [hsliceEq, hiEq]
+            exact List.drop_eq_getElem_cons hfit
           have hrec := ih nextIt { s with env := e2 } names1 map1 aux recmap out run hk2 hcomp2
             (Nat.lt_of_lt_of_le hfirstBd hlen12) (hdenMono hfirstDen)
             (fun i hi => Nat.lt_of_lt_of_le (hrestBd i (by rw [hrestTail]; exact List.mem_cons_of_mem _ hi)) hlen12)
@@ -23125,7 +23137,7 @@ private theorem block_stage_group_names {s cur out : parse.Input} {k : Model.K} 
         cases spHead with
         | const hd ls =>
           cases hd with
-          | name sib =>
+          | «name» sib =>
             intro hsib hltLen heqTake
             obtain ⟨start, a, hstAt, haVal, hga⟩ := hgm.2.2 g
             obtain ⟨_, p, head, params, container, bC, d, pn, ind, ct, rec, refl, nested, all, res, idx,
@@ -23228,7 +23240,7 @@ private theorem block_stage_group_names {s cur out : parse.Input} {k : Model.K} 
             have htrue := same_nested_key_of_denotes_eq hmid.store hce hfalse hd1 hd2
             cases htrue
           | priv _ => trivial
-        | bound _ | free _ | sort _ | app _ _ | lam _ _ | pi _ _ | letE _ _ _ | proj _ _ => trivial
+        | _ => trivial
     · intro a₁ a₂ h0₁ h0₂ hneG hment
       obtain ⟨ct, hctMem, hctMent⟩ := hment
       obtain ⟨cIdx, hcGet⟩ := List.mem_iff_getElem?.mp hctMem
@@ -23254,9 +23266,8 @@ private theorem block_stage_group_names {s cur out : parse.Input} {k : Model.K} 
       obtain ⟨nm₂, occ₂, hmap₂, hnm₂Den, _, _, _, _⟩ := hreg.2.1 a₂
       cases Option.some.inj (hi₁At.symm.trans hi₁'At)
       have hctorMem : ctor ∈ nst.ctors.val := (List.mem_filter.mp (List.mem_of_getElem? hctorAt)).1
-      have hctorInd : ctor.induct = nm₁ := by
-        have hb := (List.mem_filter.mp (List.mem_of_getElem? hctorAt)).2
-        simpa [hi₁'Name] using hb
+      have hctorInd : ctor.induct = nm₁ :=
+        (beq_iff_eq.mp (List.mem_filter.mp (List.mem_of_getElem? hctorAt)).2).trans hi₁'Name
       obtain ⟨u, nConst, usConst, hnb, hcellConst, hnConstDen⟩ :=
         nodeBelow_const_of_dexpr_mentions htoClosed hrootMent hctorDen
       have hnConstEq : nConst = nm₂ := DenotesName.inj hmid.store.keys hnConstDen hnm₂Den
