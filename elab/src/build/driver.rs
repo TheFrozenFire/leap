@@ -2331,7 +2331,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             }
             if first_error.is_none() && !errors.is_empty() {
                 let mut reason = errors.join("\n");
-                if !std::rc::Rc::ptr_eq(&text, &fe.file.src) {
+                if !std::sync::Arc::ptr_eq(&text, &fe.file.src) {
                     reason = format!("{reason} (in a deriving handler's command)");
                 }
                 first_error = Some(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind: kind.clone(), reason });
@@ -2349,7 +2349,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             }
             consts.extend(effects.consts);
             e.module_records.extend(effects.entries.into_records());
-            let handler: std::rc::Rc<str> = "".into();
+            let handler: std::sync::Arc<str> = "".into();
             for (at, (c, scope)) in effects.commands.into_iter().enumerate() {
                 todo.insert(at, (c, handler.clone(), Some(scope)));
             }
@@ -3478,7 +3478,7 @@ pub(super) struct CommandParser {
     entries: Vec<(Option<Name>, crate::parse::state::Entry)>,
     boot: Option<std::rc::Rc<(crate::expr::Exprs, crate::env::Env)>>,
     aliases: std::rc::Rc<FxHashMap<Name, crate::parse::parsers::AliasInfo>>,
-    text: std::rc::Rc<str>,
+    text: std::sync::Arc<str>,
     journal: Option<ParserJournal>,
 }
 
@@ -3496,7 +3496,7 @@ impl CommandParser {
         entries: Vec<(Option<Name>, crate::parse::state::Entry)>,
         boot: Option<std::rc::Rc<(crate::expr::Exprs, crate::env::Env)>>,
         aliases: std::rc::Rc<FxHashMap<Name, crate::parse::parsers::AliasInfo>>,
-        text: std::rc::Rc<str>,
+        text: std::sync::Arc<str>,
     ) -> Self {
         Self { fe, ps, entries, boot, aliases, text, journal: None }
     }

@@ -30,7 +30,7 @@ enum Value {
     Name(u32),
     Nat(BigUint),
     Int(BigInt),
-    Syntax(Vec<u8>),
+    Syntax(std::sync::Arc<SyntaxValue>),
 }
 #[derive(Debug, PartialEq, Eq)]
 enum Projection {
@@ -156,7 +156,7 @@ impl BranchSyntaxNode {
 pub(crate) struct BranchSyntax(BranchSyntaxNode);
 
 impl BranchSyntax {
-    pub(crate) fn capture(stx: &Syntax, st: &Store, _source: &Rc<str>) -> Self {
+    pub(crate) fn capture(stx: &Syntax, st: &Store, _source: &std::sync::Arc<str>) -> Self {
         Self(BranchSyntaxNode::capture(stx, &st.names))
     }
 
@@ -267,9 +267,7 @@ impl<'a> Capture<'a> {
             KVal::Name(n) => Value::Name(self.name(*n)),
             KVal::Nat(n) => Value::Nat(n.clone()),
             KVal::Int(n) => Value::Int(n.clone()),
-            KVal::Syntax(stx) => {
-                Value::Syntax(bincode::serialize(stx.as_ref()).expect("syntax metadata"))
-            }
+            KVal::Syntax(stx) => Value::Syntax(std::sync::Arc::clone(stx)),
         }
     }
 
@@ -441,10 +439,7 @@ impl BranchTerms {
                                 Value::Name(n) => KVal::Name(names[*n as usize]),
                                 Value::Nat(n) => KVal::Nat(n.clone()),
                                 Value::Int(n) => KVal::Int(n.clone()),
-                                Value::Syntax(bytes) => KVal::Syntax(std::sync::Arc::new(
-                                    bincode::deserialize::<SyntaxValue>(bytes)
-                                        .expect("syntax metadata"),
-                                )),
+                                Value::Syntax(stx) => KVal::Syntax(std::sync::Arc::clone(stx)),
                             };
                             (names[*n as usize], v)
                         })
@@ -508,7 +503,7 @@ mod tests {
         let literal = source.mk(E::BigNat(literal_index));
         let string_index = source.ex.strs.intern("branch value".into());
         let string = source.mk(E::Str(string_index));
-        let syntax = SyntaxValue::capture(&Syntax::missing(), &source.names, &Rc::<str>::from(""));
+        let syntax = SyntaxValue::capture(&Syntax::missing(), &source.names, &std::sync::Arc::<str>::from(""));
         let metadata = source.kv(&[
             (name, KVal::Str("text".into())),
             (binder, KVal::Bool(true)),
@@ -535,7 +530,7 @@ mod tests {
         assert_eq!(BranchTerms::capture(&target, &copied), original);
 
         let syntax = Syntax::node(name, vec![Syntax::ident(binder), Syntax::atom("proof")]);
-        let source_text: Rc<str> = "proof".into();
+        let source_text: std::sync::Arc<str> = "proof".into();
         let copied = BranchSyntax::capture(&syntax, &source, &source_text).replay(&mut target);
         assert_eq!(
             target.names.display(copied.kind()),

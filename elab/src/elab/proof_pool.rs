@@ -158,7 +158,7 @@ pub(crate) struct ProofPoolSession {
     module_name: String,
     is_module: bool,
     file_name: String,
-    file_text: String,
+    file_text: std::sync::Arc<str>,
     settings: Option<String>,
     max_workers: usize,
     step_log: ProofStepLog,
@@ -212,7 +212,7 @@ impl ProofPoolSession {
             module_name: module_name.to_owned(),
             is_module,
             file_name: file.to_string_lossy().into_owned(),
-            file_text: text.to_owned(),
+            file_text: std::sync::Arc::from(text),
             settings: settings.map(str::to_owned),
             max_workers,
             step_log: Arc::new(Mutex::new(Vec::new())),
@@ -299,7 +299,7 @@ impl ProofPoolSession {
                 lean_meta::enter_module(&elab, &view, &order);
                 let mod_n = elab.m.st.names.of(&module_name);
                 elab.new_file(mod_n, is_module);
-                elab.file_text = std::rc::Rc::from(file_text.as_str());
+                elab.file_text = file_text.clone();
                 elab.file_lines = crate::parse::engine::line_starts(&file_text);
                 lean_meta::begin_proof_module(&mut elab, &file_name, &file_text, settings.as_deref())?;
                 lean_meta::install_worker_import_built(&mut elab, import_built)?;

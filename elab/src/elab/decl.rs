@@ -152,14 +152,14 @@ struct BranchModifiers {
 }
 
 impl BranchBodyInputs {
-    pub(super) fn capture(inputs: &DeclBodyInputs, m: &crate::meta::Meta, source: &std::rc::Rc<str>) -> Self {
+    pub(super) fn capture(inputs: &DeclBodyInputs, m: &crate::meta::Meta, source: &std::sync::Arc<str>) -> Self {
         Self::capture_pruned(inputs, m, source, &[], &[], &[])
     }
 
     pub(super) fn capture_pruned(
         inputs: &DeclBodyInputs,
         m: &crate::meta::Meta,
-        source: &std::rc::Rc<str>,
+        source: &std::sync::Arc<str>,
         extra_ctxs: &[crate::meta::Ctx],
         extra_fvars: &[u32],
         extra_exprs: &[Expr],

@@ -168,7 +168,15 @@ impl ProofPool {
                     };
                     let Some(job) = job else { break };
                     job(&mut elab, &mut cursor);
+                    let large_scratch = elab.m.st.ex.local_len() >= (1 << 18);
                     elab.reset();
+                    let released_objects = lean_rt::obj::release_unused_small_objects() != 0;
+                    if large_scratch {
+                        elab.m.st.ex.release_unused_pages();
+                    }
+                    if large_scratch || released_objects {
+                        crate::elab::return_freed_memory();
+                    }
                 }
             })
             .map_err(|e| format!("spawning proof pool worker: {e}"))?;

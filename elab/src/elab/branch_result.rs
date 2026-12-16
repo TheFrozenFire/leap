@@ -567,7 +567,7 @@ impl BranchModuleDelta {
 }
 
 impl BranchElaborated {
-    pub(super) fn capture(result: Elaborated, st: &Store, source: &Rc<str>) -> Self {
+    pub(super) fn capture(result: Elaborated, st: &Store, source: &std::sync::Arc<str>) -> Self {
         let Elaborated {
             all,
             lparams,
@@ -756,9 +756,184 @@ impl BranchModuleWatermark {
     }
 }
 
+
+enum BranchConstBlock {
+    Alone,
+    Mutual(Vec<u32>),
+}
+
+enum BranchConstKind {
+    Axiom,
+    Def { value: u32, hints: crate::env::Hints, all: BranchConstBlock, partial: bool },
+    Thm { value: u32, all: BranchConstBlock },
+    Opaque { value: u32, all: BranchConstBlock },
+    Quot(u8),
+    Induct { nparams: u32, nindices: u32, all: Vec<u32>, ctors: Vec<u32>, is_rec: bool, reflexive: bool, nnested: u32 },
+    Ctor { induct: u32, cidx: u32, nparams: u32, nfields: u32 },
+    Rec { all: Vec<u32>, nparams: u32, nindices: u32, nmotives: u32, nminors: u32, rules: Vec<(u32, u32, u32)>, k: bool },
+}
+
+struct BranchConstEntry {
+    name: u32,
+    lparams: Vec<u32>,
+    ty: u32,
+    kind: BranchConstKind,
+    unsafe_: bool,
+}
+
+/// Zero-bincode `Send + Sync` constant batch sharing `Arc<SyntaxValue>` across workers.
+struct BranchConsts {
+    terms: BranchTerms,
+    entries: Vec<BranchConstEntry>,
+}
+
+impl BranchConsts {
+    fn empty() -> Self {
+        Self {
+            terms: BranchTerms::capture(&Store::empty(), &TermRoots { names: Vec::new(), levels: Vec::new(), exprs: Vec::new() }),
+            entries: Vec::new(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn capture(st: &Store, cs: &[crate::env::Const]) -> Self {
+        if cs.is_empty() {
+            return Self::empty();
+        }
+        let mut roots = TermRoots { names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };
+        let mut add_name = |n: Name| { let i = roots.names.len() as u32; roots.names.push(n); i };
+        let mut add_expr = |e: crate::expr::Expr| { let i = roots.exprs.len() as u32; roots.exprs.push(e); i };
+        let mut add_block = |b: &crate::env::Block, add_n: &mut dyn FnMut(Name) -> u32| match b {
+            crate::env::Block::Alone => BranchConstBlock::Alone,
+            crate::env::Block::Mutual(ns) => BranchConstBlock::Mutual(ns.iter().copied().map(add_n).collect()),
+        };
+        let mut entries = Vec::with_capacity(cs.len());
+        for c in cs {
+            let name = add_name(c.name);
+            let lparams = c.lparams.iter().copied().map(&mut add_name).collect();
+            let ty = add_expr(c.ty);
+            let kind = match &c.kind {
+                crate::env::Kind::Axiom => BranchConstKind::Axiom,
+                crate::env::Kind::Def { value, hints, all, partial } => BranchConstKind::Def {
+                    value: add_expr(*value),
+                    hints: *hints,
+                    all: add_block(all, &mut add_name),
+                    partial: *partial,
+                },
+                crate::env::Kind::Thm { all, .. } => BranchConstKind::Thm {
+                    value: add_expr(c.ready_value().expect("theorem value in BranchConsts")),
+                    all: add_block(all, &mut add_name),
+                },
+                crate::env::Kind::Opaque { value, all } => BranchConstKind::Opaque {
+                    value: add_expr(*value),
+                    all: add_block(all, &mut add_name),
+                },
+                crate::env::Kind::Quot(q) => BranchConstKind::Quot(*q),
+                crate::env::Kind::Induct { nparams, nindices, all, ctors, is_rec, reflexive, nnested } => BranchConstKind::Induct {
+                    nparams: *nparams,
+                    nindices: *nindices,
+                    all: all.iter().copied().map(&mut add_name).collect(),
+                    ctors: ctors.iter().copied().map(&mut add_name).collect(),
+                    is_rec: *is_rec,
+                    reflexive: *reflexive,
+                    nnested: *nnested,
+                },
+                crate::env::Kind::Ctor { induct, cidx, nparams, nfields } => BranchConstKind::Ctor {
+                    induct: add_name(*induct),
+                    cidx: *cidx,
+                    nparams: *nparams,
+                    nfields: *nfields,
+                },
+                crate::env::Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k } => BranchConstKind::Rec {
+                    all: all.iter().copied().map(&mut add_name).collect(),
+                    nparams: *nparams,
+                    nindices: *nindices,
+                    nmotives: *nmotives,
+                    nminors: *nminors,
+                    rules: rules.iter().map(|r| (add_name(r.ctor), r.nfields, add_expr(r.rhs))).collect(),
+                    k: *k,
+                },
+            };
+            entries.push(BranchConstEntry { name, lparams, ty, kind, unsafe_: c.unsafe_ });
+        }
+        Self { terms: BranchTerms::capture(st, &roots), entries }
+    }
+
+    fn replay_ref(&self, st: &mut Store) -> Vec<crate::env::Const> {
+        if self.entries.is_empty() {
+            return Vec::new();
+        }
+        let roots = self.terms.replay_ref(st);
+        let nm = |i: u32| roots.names[i as usize];
+        let ex = |i: u32| roots.exprs[i as usize];
+        let blk = |b: &BranchConstBlock| match b {
+            BranchConstBlock::Alone => crate::env::Block::Alone,
+            BranchConstBlock::Mutual(ns) => crate::env::Block::Mutual(ns.iter().copied().map(nm).collect()),
+        };
+        self.entries.iter().map(|e| {
+            let kind = match &e.kind {
+                BranchConstKind::Axiom => crate::env::Kind::Axiom,
+                BranchConstKind::Def { value, hints, all, partial } => crate::env::Kind::Def {
+                    value: ex(*value),
+                    hints: *hints,
+                    all: blk(all),
+                    partial: *partial,
+                },
+                BranchConstKind::Thm { value, all } => crate::env::Kind::Thm {
+                    value: ex(*value).into(),
+                    all: blk(all),
+                },
+                BranchConstKind::Opaque { value, all } => crate::env::Kind::Opaque {
+                    value: ex(*value),
+                    all: blk(all),
+                },
+                BranchConstKind::Quot(q) => crate::env::Kind::Quot(*q),
+                BranchConstKind::Induct { nparams, nindices, all, ctors, is_rec, reflexive, nnested } => crate::env::Kind::Induct {
+                    nparams: *nparams,
+                    nindices: *nindices,
+                    all: all.iter().copied().map(nm).collect(),
+                    ctors: ctors.iter().copied().map(nm).collect(),
+                    is_rec: *is_rec,
+                    reflexive: *reflexive,
+                    nnested: *nnested,
+                },
+                BranchConstKind::Ctor { induct, cidx, nparams, nfields } => crate::env::Kind::Ctor {
+                    induct: nm(*induct),
+                    cidx: *cidx,
+                    nparams: *nparams,
+                    nfields: *nfields,
+                },
+                BranchConstKind::Rec { all, nparams, nindices, nmotives, nminors, rules, k } => crate::env::Kind::Rec {
+                    all: all.iter().copied().map(nm).collect(),
+                    nparams: *nparams,
+                    nindices: *nindices,
+                    nmotives: *nmotives,
+                    nminors: *nminors,
+                    rules: rules.iter().map(|&(ctor, nfields, rhs)| crate::env::RecRule {
+                        ctor: nm(ctor),
+                        nfields,
+                        rhs: ex(rhs),
+                    }).collect(),
+                    k: *k,
+                },
+            };
+            crate::env::Const {
+                name: nm(e.name),
+                lparams: e.lparams.iter().copied().map(nm).collect(),
+                ty: ex(e.ty),
+                kind,
+                unsafe_: e.unsafe_,
+            }
+        }).collect()
+    }
+}
+
 /// Strictly monotonic permanent module additions between two checkpoints.
 pub(super) struct BranchModuleStep {
-    constants: Vec<u8>,
+    constants: BranchConsts,
     exports: Vec<Exported>,
     records: Vec<serde_json::Value>,
     native_terms: BranchTerms,
@@ -822,12 +997,7 @@ impl BranchModuleStep {
                 }
             }
         }
-        let constants = if consts.is_empty() {
-            Vec::new()
-        } else {
-            let refs: Vec<&crate::env::Const> = consts.iter().collect();
-            crate::build::write::Writer::transport(&m.st, &refs)
-        };
+        let constants = BranchConsts::capture(&m.st, &consts);
         let records: Vec<serde_json::Value> = e.module_records[wm.module_records..]
             .iter()
             .map(|r| r.to_json(&m.st.names))
@@ -951,9 +1121,7 @@ impl BranchModuleStep {
 
     pub(super) fn install_permanent(&self, e: &mut Elab<crate::meta::Meta>) -> Result<(), String> {
         if !self.constants.is_empty() {
-            let current = std::mem::replace(&mut e.m.st, Store::empty());
-            let (next, constants) = crate::ingest::read_module(current, &self.constants);
-            e.m.st = next;
+            let constants = self.constants.replay_ref(&mut e.m.st);
             assert_eq!(constants.len(), self.exports.len(), "module step constant exports");
             for (c, &export) in constants.into_iter().zip(&self.exports) {
                 e.m.add_const(c, export);

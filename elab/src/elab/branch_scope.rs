@@ -194,7 +194,7 @@ impl BranchNativeScope {
     pub(super) fn capture(
         scope: &Scope,
         m: &crate::meta::Meta,
-        source: &Rc<str>,
+        source: &std::sync::Arc<str>,
     ) -> Result<Self, String> {
         let st = &m.st;
         let info = &m.info;

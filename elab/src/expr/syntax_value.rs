@@ -95,16 +95,16 @@ impl Hash for SyntaxValue {
     }
 }
 
-pub(crate) fn intern_source(sources: &mut Vec<Arc<str>>, s: &str) -> usize {
-    if let Some(i) = sources.iter().position(|t| t.as_ref() == s) {
+pub(crate) fn intern_source(sources: &mut Vec<Arc<str>>, s: &Arc<str>) -> usize {
+    if let Some(i) = sources.iter().position(|t| Arc::ptr_eq(s, t) || s == t) {
         return i;
     }
-    sources.push(Arc::from(s));
+    sources.push(Arc::clone(s));
     sources.len() - 1
 }
 
 impl SyntaxValue {
-    pub fn capture(stx: &Syntax, names: &Names, src: &Rc<str>) -> Self {
+    pub fn capture(stx: &Syntax, names: &Names, src: &Arc<str>) -> Self {
         let mut sources = Vec::new();
         let tree = Tree::capture(stx, names, src, &mut sources);
         Self { sources, tree }
@@ -120,9 +120,9 @@ impl SyntaxValue {
 }
 
 impl Tree {
-    fn capture(stx: &Syntax, names: &Names, src: &Rc<str>, sources: &mut Vec<Arc<str>>) -> Self {
+    fn capture(stx: &Syntax, names: &Names, src: &Arc<str>, sources: &mut Vec<Arc<str>>) -> Self {
         let mut span = |a: u32, b: u32| Substring {
-            source: intern_source(sources, src.as_ref()),
+            source: intern_source(sources, src),
             start: a as usize,
             end: b as usize,
         };
@@ -153,7 +153,7 @@ impl Tree {
                 let raw = if let Info::Orig { pos, end, .. } = stx.1 {
                     span(pos, end)
                 } else {
-                    let source = names.display(*n).to_string();
+                    let source: Arc<str> = names.display(*n).into();
                     Substring {
                         start: 0,
                         end: source.len(),

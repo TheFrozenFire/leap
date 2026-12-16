@@ -168,6 +168,7 @@ impl Meta {
         let (e1, has_updateable_delayed) = self.imv_pass1_uncached_in::<false>(e, &mut cache, &mut already_norm);
         self.st.pool.give(cache);
         if !has_updateable_delayed {
+            self.imv_memo.put(e.0, e1.0, self.assign_epoch, self.undo_epoch, true);
             return e1;
         }
         let e2 = self.instantiate_delayed_pass2(e1);
