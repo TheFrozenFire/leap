@@ -5973,10 +5973,10 @@ private theorem SaveGenState.of_open_save {s₀ s : parse.Input} {g : RepGhost} 
     let entry := { s with env := ev, transaction_failed := true }
     SavedDeclsActive s saved entry ∧
       SaveGenState s₀ s saved g entry (rowsAfter g.rows ds) (rowsAfter g.rows ds) entry checks := by
-  obtain ⟨hact, hcore, _, hctxNames⟩ := hstage.open_save hreply hsave
+  obtain ⟨hact, hcore, -⟩ := hstage.open_save hreply hsave
   exact ⟨hact, ⟨hcore.arenas₀, hcore.arenas₁, repStoreCoreDuringSave_iff_in.mpr hcore.store,
     fun _ _ h => h, hcore.packed, hcore.caches, hcore.frame, hcore.outer, hcore.journal,
-    hcore.views, hctxNames, hcore.checksPhys, storeLevels, storeMap⟩⟩
+    hcore.views, hcore.contextNames, hcore.checksPhys, storeLevels, storeMap⟩⟩
 
 private theorem SaveGenState.of_terms_growth {s₀ s s₁ cur : parse.Input} {saved : env.SavedDecls}
     {g : RepGhost} {rowsIn rowsMid : U32 → Option env.Decl} {checks checks' : nbe.Store}

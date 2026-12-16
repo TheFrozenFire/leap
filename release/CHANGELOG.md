@@ -10,6 +10,7 @@
 - Parallel builds synchronize cached kernel imports inside lanes (forwarding commits across kernel restages and falling back cleanly if a module was already begun), drain replayed lane imports before checking, and propagate pipelined zygote import errors instead of dropping them, fixing concurrent-worktree `kernel artifact import is not installed` and `is entered already` errors.
 - Fresh worktrees reuse cached dependency sets (including modules that inspect `getFileName` for package-relative files or local suffixes without embedding their checkout path, multi-segment `include_str` expressions, and `IO.FS.createTempFile` / external toolchain binary reads such as `bv_decide` + `cadical`), and any build lane that terminates records its concrete cause (kernel session error, signal, panic, OOM, or timeout) directly in build output and logs.
 - `lake env lean`, `leap env lean`, and the `lean` shim write stock-compatible `lean` diagnostics to stdout with empty stderr on normal runs, omitting Lake progress banners and failure summaries, preserving exact CLI file paths, and matching stock header-error messages.
+- Metavariable-context synchronization ignores shadowed delayed assignments on metavariables that also have a direct `eAssignment` (matching Lean 4's `MVarId.assign`), and the task scheduler tracks whether a promise resolver itself was shared across threads and whether another runtime or handoff lives in the same process, fixing async linter hangs when a task awaits a promise whose read-only task handle was stored in a shared `IO.Ref`.
 
 ## 4.36-0.7
 
