@@ -378,19 +378,19 @@ private theorem slice_contains_u32_true {s : Slice U32} {x : U32} {b : Bool}
   have hr := hloop s.val b (by simpa [core.slice.Slice.contains] using h)
   rw [hr, decide_eq_true hmem]
 
-private theorem has_own_prefix_inner_true (params : Slice U32) (t : term.Terms) (param : U32)
+private theorem has_own_prefix_inner_false (params : Slice U32) (t : term.Terms) (param : U32)
     (iter : core.slice.iter.Iter U32) (param1 head : U32) (pfx : small_args.Arguments)
     (name : U32) (b : Bool) (s : scope_backend.Storage) (name1 : U32)
     (pfxSlice : Slice U32)
     (hderef : small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref pfx = .ok pfxSlice)
-    (hlt : pfxSlice.val.length < params.val.length)
-    (hsame : ∀ (k : Nat) (h1 : k < pfxSlice.val.length) (h2 : k < params.val.length),
-      term.Terms.same_nested_key t (pfxSlice.val[k]'h1) (params.val[k]'h2) = .ok true) :
+    (hlt : pfxSlice.val.length < params.val.length) :
     ∀ i out,
       inductive.Nested.has_own_prefix_loop0_loop0 params t param iter param1 head pfx name b s name1 i = .ok out →
-      i.val ≤ pfxSlice.val.length → out.val = pfxSlice.val.length := by
+      i.val ≤ pfxSlice.val.length → out ≠ Slice.len pfxSlice →
+      ∃ (k : Nat) (h1 : k < pfxSlice.val.length) (h2 : k < params.val.length),
+        term.Terms.same_nested_key t (pfxSlice.val[k]'h1) (params.val[k]'h2) = .ok false := by
   partial_induct inductive.Nested.has_own_prefix_loop0_loop0
-  intro loop ih i out run hi
+  intro loop ih i out run hi hne
   dsimp only at run
   rw [hderef, bind_ok] at run
   split at run
@@ -409,30 +409,34 @@ private theorem has_own_prefix_inner_true (params : Slice U32) (t : term.Terms) 
       rw [List.getElem?_eq_getElem hltP] at hg
       exact (Option.some.inj hg).symm
     subst v2 v3
-    rw [hsame i.val hltI' hltP, bind_ok] at run
-    simp only [↓reduceIte] at run
-    obtain ⟨i4, hadd, run⟩ := bind_eq_ok run
-    have hi4 : i4.val = i.val + 1 := by
-      rw [← Result.ok_injective hadd]
-      exact Leap.Refinement.Models.usize_wrapping_succ_val i hltI' pfxSlice.property
-    exact ih i4 out run (by omega)
+    obtain ⟨b1, hb1, run⟩ := bind_eq_ok run
+    cases b1 with
+    | true =>
+      simp only [↓reduceIte] at run
+      obtain ⟨i4, hadd, run⟩ := bind_eq_ok run
+      have hi4 : i4.val = i.val + 1 := by
+        rw [← Result.ok_injective hadd]
+        exact Leap.Refinement.Models.usize_wrapping_succ_val i hltI' pfxSlice.property
+      exact ih i4 out run (by omega) hne
+    | false =>
+      exact ⟨i.val, hltI', hltP, hb1⟩
   · rename_i hgeI
     cases Result.ok_injective run
     have hgeI' : ¬ i.val < pfxSlice.val.length := hgeI
-    omega
+    exact absurd (UScalar.eq_of_val_eq (by change i.val = pfxSlice.val.length; omega)) hne
 
 private theorem has_own_prefix_false_loop (members params : Slice U32) (t : term.Terms) :
     ∀ iter,
       inductive.Nested.has_own_prefix_loop0 members params iter t = .ok false →
       ∀ param ∈ sliceRest iter,
-        ∀ head pfx pfxSlice name b,
-          term.Terms.spine t param = .ok (head, pfx) →
-          scope_backend.Storage.view_node t.scope head = .ok (.Const name b) →
-          name ∈ members.val →
-          small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref pfx = .ok pfxSlice →
-          pfxSlice.val.length < params.val.length →
-          ¬ (∀ (k : Nat) (h1 : k < pfxSlice.val.length) (h2 : k < params.val.length),
-            term.Terms.same_nested_key t (pfxSlice.val[k]'h1) (params.val[k]'h2) = .ok true) := by
+        ∃ head pfx, term.Terms.spine t param = .ok (head, pfx) ∧
+          ∀ pfxSlice name b,
+            scope_backend.Storage.view_node t.scope head = .ok (.Const name b) →
+            name ∈ members.val →
+            small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref pfx = .ok pfxSlice →
+            pfxSlice.val.length < params.val.length →
+            ∃ (k : Nat) (h1 : k < pfxSlice.val.length) (h2 : k < params.val.length),
+              term.Terms.same_nested_key t (pfxSlice.val[k]'h1) (params.val[k]'h2) = .ok false := by
   partial_induct inductive.Nested.has_own_prefix_loop0
   intro loop ih iter run
   obtain ⟨⟨o, iter1⟩, step, run⟩ := bind_eq_ok run
@@ -451,38 +455,11 @@ private theorem has_own_prefix_false_loop (members params : Slice U32) (t : term
       exact (Result.ok_injective hsc).symm
     subst sc
     obtain ⟨nv, hnv, run⟩ := bind_eq_ok run
-    have htail : ∀ param ∈ ps,
-        ∀ head pfx pfxSlice name b,
-          term.Terms.spine t param = .ok (head, pfx) →
-          scope_backend.Storage.view_node t.scope head = .ok (.Const name b) →
-          name ∈ members.val →
-          small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref pfx = .ok pfxSlice →
-          pfxSlice.val.length < params.val.length →
-          ¬ (∀ (k : Nat) (h1 : k < pfxSlice.val.length) (h2 : k < params.val.length),
-            term.Terms.same_nested_key t (pfxSlice.val[k]'h1) (params.val[k]'h2) = .ok true) := by
-      have hrec : inductive.Nested.has_own_prefix_loop0 members params iter1 t = .ok false := by
-        obtain ⟨s1, hs1, run⟩ := bind_eq_ok run
-        cases s1 with
-        | inl iter2 =>
-          have heq : iter2 = iter1 := by
-            cases nv with
-            | Const nm bb =>
-              obtain ⟨b1, _, hs1⟩ := bind_eq_ok hs1
-              split at hs1
-              · obtain ⟨s2, _, hs1⟩ := bind_eq_ok hs1
-                split at hs1
-                · obtain ⟨i2, _, hs1⟩ := bind_eq_ok hs1
-                  obtain ⟨s3, _, hs1⟩ := bind_eq_ok hs1
-                  split at hs1 <;> cases Result.ok_injective hs1; rfl
-                · cases Result.ok_injective hs1; rfl
-              · cases Result.ok_injective hs1; rfl
-            | _ => cases Result.ok_injective hs1; rfl
-          subst iter2
-          exact run
-        | inr res =>
-          have hfalse := Result.ok_injective run
-          subst res
-          exfalso
+    have hrec : inductive.Nested.has_own_prefix_loop0 members params iter1 t = .ok false := by
+      obtain ⟨s1, hs1, run⟩ := bind_eq_ok run
+      cases s1 with
+      | inl iter2 =>
+        have heq : iter2 = iter1 := by
           cases nv with
           | Const nm bb =>
             obtain ⟨b1, _, hs1⟩ := bind_eq_ok hs1
@@ -491,14 +468,31 @@ private theorem has_own_prefix_false_loop (members params : Slice U32) (t : term
               split at hs1
               · obtain ⟨i2, _, hs1⟩ := bind_eq_ok hs1
                 obtain ⟨s3, _, hs1⟩ := bind_eq_ok hs1
-                split at hs1 <;> cases Result.ok_injective hs1
-              · cases Result.ok_injective hs1
+                split at hs1 <;> cases Result.ok_injective hs1; rfl
+              · cases Result.ok_injective hs1; rfl
+            · cases Result.ok_injective hs1; rfl
+          | _ => cases Result.ok_injective hs1; rfl
+        subst iter2
+        exact run
+      | inr res =>
+        have hfalse := Result.ok_injective run
+        subst res
+        exfalso
+        cases nv with
+        | Const nm bb =>
+          obtain ⟨b1, _, hs1⟩ := bind_eq_ok hs1
+          split at hs1
+          · obtain ⟨s2, _, hs1⟩ := bind_eq_ok hs1
+            split at hs1
+            · obtain ⟨i2, _, hs1⟩ := bind_eq_ok hs1
+              obtain ⟨s3, _, hs1⟩ := bind_eq_ok hs1
+              split at hs1 <;> cases Result.ok_injective hs1
             · cases Result.ok_injective hs1
-          | _ => cases Result.ok_injective hs1
-      simpa [tailEq] using ih iter1 hrec
-    intro param hmem head pfx pfxSlice name b hsp' hnv' hmemM hderef hlt hsame
+          · cases Result.ok_injective hs1
+        | _ => cases Result.ok_injective hs1
+    intro param hmem
     rcases List.mem_cons.mp hmem with rfl | hps
-    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (hsp.symm.trans hsp'))
+    · refine ⟨hd, pfx0, hsp, fun pfxSlice name b hnv' hmemM hderef hlt => ?_⟩
       have hnvEq := Result.ok_injective (hnv.symm.trans hnv')
       subst nv
       obtain ⟨s1, hs1, run⟩ := bind_eq_ok run
@@ -511,25 +505,25 @@ private theorem has_own_prefix_false_loop (members params : Slice U32) (t : term
       rw [if_pos hltU] at hs1
       obtain ⟨i2, hi2, hs1⟩ := bind_eq_ok hs1
       rw [hderef, bind_ok] at hs1
-      have hi2Eq : i2 = Slice.len pfxSlice :=
-        UScalar.eq_of_val_eq (has_own_prefix_inner_true params t param iter1 param head pfx name b
-          t.scope name pfxSlice hderef hlt hsame 0#usize i2 hi2 (Nat.zero_le _))
-      rw [if_pos hi2Eq] at hs1
-      cases Result.ok_injective hs1
-      cases Result.ok_injective run
-    · exact htail param hps head pfx pfxSlice name b hsp' hnv' hmemM hderef hlt hsame
+      by_cases hi2Eq : i2 = Slice.len pfxSlice
+      · rw [if_pos hi2Eq] at hs1
+        cases Result.ok_injective hs1
+        cases Result.ok_injective run
+      · exact has_own_prefix_inner_false params t param iter1 param hd pfx0 name b t.scope name
+          pfxSlice hderef hlt 0#usize i2 hi2 (Nat.zero_le _) hi2Eq
+    · exact ih iter1 hrec param (by rw [tailEq]; exact hps)
 
 private theorem has_own_prefix_false {t : term.Terms} {members params : Slice U32}
     (h : inductive.Nested.has_own_prefix t members params = .ok false) :
     ∀ param ∈ params.val,
-      ∀ head pfx pfxSlice name b,
-        term.Terms.spine t param = .ok (head, pfx) →
-        scope_backend.Storage.view_node t.scope head = .ok (.Const name b) →
-        name ∈ members.val →
-        small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref pfx = .ok pfxSlice →
-        pfxSlice.val.length < params.val.length →
-        ¬ (∀ (k : Nat) (h1 : k < pfxSlice.val.length) (h2 : k < params.val.length),
-          term.Terms.same_nested_key t (pfxSlice.val[k]'h1) (params.val[k]'h2) = .ok true) := by
+      ∃ head pfx, term.Terms.spine t param = .ok (head, pfx) ∧
+        ∀ pfxSlice name b,
+          scope_backend.Storage.view_node t.scope head = .ok (.Const name b) →
+          name ∈ members.val →
+          small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref pfx = .ok pfxSlice →
+          pfxSlice.val.length < params.val.length →
+          ∃ (k : Nat) (h1 : k < pfxSlice.val.length) (h2 : k < params.val.length),
+            term.Terms.same_nested_key t (pfxSlice.val[k]'h1) (params.val[k]'h2) = .ok false := by
   unfold inductive.Nested.has_own_prefix at h
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter core.slice.Slice.iter at hiter
@@ -1707,14 +1701,14 @@ theorem nested_group_order_spec {nst : inductive.Nested} {input : parse.Input}
           (nested = 0#usize →
             ∀ paramSlice, small_args.Arguments.as_slice params = .ok paramSlice →
               ∀ param ∈ paramSlice.val,
-                ∀ pHead pArgs pArgsSlice sib sibB,
-                  term.Terms.spine input.t param = .ok (pHead, pArgs) →
-                  scope_backend.Storage.view_node input.t.scope pHead = .ok (.Const sib sibB) →
-                  sib ∈ all.val →
-                  small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref pArgs = .ok pArgsSlice →
-                  pArgsSlice.val.length < paramSlice.val.length →
-                  ¬ (∀ (k : Nat) (h1 : k < pArgsSlice.val.length) (h2 : k < paramSlice.val.length),
-                    term.Terms.same_nested_key input.t (pArgsSlice.val[k]'h1) (paramSlice.val[k]'h2) = .ok true))) ∧
+                ∃ pHead pArgs, term.Terms.spine input.t param = .ok (pHead, pArgs) ∧
+                  ∀ pArgsSlice sib sibB,
+                    scope_backend.Storage.view_node input.t.scope pHead = .ok (.Const sib sibB) →
+                    sib ∈ all.val →
+                    small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref pArgs = .ok pArgsSlice →
+                    pArgsSlice.val.length < paramSlice.val.length →
+                    ∃ (k : Nat) (h1 : k < pArgsSlice.val.length) (h2 : k < paramSlice.val.length),
+                      term.Terms.same_nested_key input.t (pArgsSlice.val[k]'h1) (paramSlice.val[k]'h2) = .ok false)) ∧
       (∀ c ∈ nst.ctors.val, ∀ fromG toG e nm us,
         groupMap c.induct = some fromG →
         ordinary[fromG.val]? = some true →
