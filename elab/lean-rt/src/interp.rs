@@ -506,6 +506,8 @@ pub struct SharedImports<H: Host> {
     exported: FxHashMap<u32, u32>,
     inits: FxHashMap<u32, u32>,
     uninitialized: FxHashMap<u32, u32>,
+    native_entries: Vec<(u32, crate::native::NativeFn)>,
+    fallback_native: FxHashMap<u32, crate::native::NativeFn>,
     key: Option<blake3::Hash>,
 }
 
@@ -1153,6 +1155,11 @@ impl<H: Host> Rt<H> {
             exported: self.exported_original.iter().filter(|entry| only_imported(*entry)).map(|(&a, &b)| (a, b)).collect(),
             inits: self.inits.iter().filter(|entry| only_imported(*entry)).map(|(&a, &b)| (a, b)).collect(),
             uninitialized: self.uninitialized.iter().filter(|entry| only_imported(*entry)).map(|(&a, &b)| (a, b)).collect(),
+            native_entries: self.entry[..imported as usize].iter().enumerate().filter_map(|(id, e)| match *e {
+                Entry::Native(n) => Some((id as u32, n)),
+                _ => None,
+            }).collect(),
+            fallback_native: self.fallback_native.iter().filter(|&(&id, _)| id < imported).map(|(&id, &n)| (id, n)).collect(),
             key: self.directory_key,
         }
     }
@@ -1167,6 +1174,10 @@ impl<H: Host> Rt<H> {
         self.exported_original = shared.exported;
         self.inits = shared.inits;
         self.uninitialized = shared.uninitialized;
+        for (id, n) in shared.native_entries {
+            self.entry[id as usize] = Entry::Native(n);
+        }
+        self.fallback_native = shared.fallback_native;
         self.directory_key = shared.key;
     }
 

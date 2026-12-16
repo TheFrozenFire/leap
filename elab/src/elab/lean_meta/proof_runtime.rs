@@ -13,10 +13,12 @@ pub(crate) struct ProofRuntime {
     expected_extensions: FxHashMap<usize, String>,
     initialized: InitializedConstants,
     imports_directory: SharedImports<MetaHost<NativeMeta>>,
+    bootstrap: super::WorkerBootstrap,
     imports: Option<Vec<String>>,
     dependency_images: FxHashMap<String, DependencyImage>,
     build_modules: rustc_hash::FxHashSet<String>,
     build_entries: Vec<env::BuildEntrySource>,
+    env_seed: env::WorkerEnvSeed,
     term_elab_kinds: rustc_hash::FxHashSet<String>,
     precompiled: super::precompiled::ProofPrecompiled,
 }
@@ -34,13 +36,20 @@ impl ProofRuntime {
             expected_extensions,
             initialized: rt.initialized_constants(),
             imports_directory: rt.shared_imports(),
+            bootstrap: super::WorkerBootstrap::capture(rt),
             imports: IMPORTS.with(|imports| imports.borrow().clone()),
             dependency_images: DEPENDENCY_IMAGES.with(|images| images.borrow().clone()),
             build_modules: BUILD_MODULES.with(|modules| modules.borrow().clone()),
             build_entries: env::visible_build_entry_sources(rt),
+            env_seed: env::capture_worker_env_seed(rt),
             term_elab_kinds: TERM_ELAB_KINDS.with(|kinds| kinds.borrow().clone()),
             precompiled: super::precompiled::ProofPrecompiled::capture(),
         })
+    }
+
+    /// Take the captured persistent `import_built` entries for installation after `begin_proof_module`.
+    pub(crate) fn take_import_built(&mut self) -> Vec<(usize, lean_rt::containers::SendObjs, bool)> {
+        std::mem::take(&mut self.env_seed.import_built)
     }
 
     /// Install one runtime on the proof thread before constructing its elaborator.
@@ -56,6 +65,7 @@ impl ProofRuntime {
             self.images,
             self.initialized,
             self.imports_directory,
+            self.bootstrap,
         );
         self.precompiled.install_loaded_libs(&mut meta.rt);
         for src in self.build_entries {
@@ -75,6 +85,11 @@ impl ProofRuntime {
                 env::ensure_module_entries_by_id(&mut meta.rt, id);
             }
         }
+        env::install_worker_init_flags(
+            &mut meta.rt,
+            self.env_seed.ran_build_inits,
+            self.env_seed.build_has_regular_init,
+        );
         let actual = env::extension_names(&mut meta.rt).map_err(|Trap(error)| error)?;
         if actual != self.expected_extensions {
             return Err("proof runtime's extension indices differ".into());

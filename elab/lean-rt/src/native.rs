@@ -415,6 +415,55 @@ impl<H: Host> Rt<H> {
         Ok(loaded)
     }
 
+    /// Install per-module native dispatch tables for a library whose imported functions are already
+    /// populated in the shared function directory (`SharedImports`), avoiding per-worker `by_decl`
+    /// and `pending` table construction.
+    pub fn load_native_tables(&mut self, lib: &std::path::Path, source: &mut dyn FnMut(Ref<'_, crate::views::Name>) -> Option<ModuleSource>) -> Result<Loaded, String> {
+        if self.native.is_none() {
+            let st = State::new::<H>();
+            st.ctx.file_name_ptr.set(self.file_name_ptr as u64);
+            st.ctx.file_name_observed.set(self.file_name_observed as u64);
+            self.native = Some(st);
+        }
+        let before = resident();
+        let modules = Index::load(lib)?;
+        let mut loaded = Loaded { resident_open: resident().saturating_sub(before), ..Loaded::default() };
+        let mut found = Vec::new();
+        for (i, &d) in modules.iter().enumerate() {
+            let name = decode_name(d.name());
+            match source(name) {
+                Some(ModuleSource::Image(im)) if Some(&im.hash) == d.image_hash() => found.push((d, Some(im), i)),
+                Some(ModuleSource::Declarations) => found.push((d, None, i)),
+                _ => loaded.stale.push(crate::name::to_string(name)),
+            }
+        }
+        let library = self.native.as_ref().unwrap().libraries.len();
+        let nslots: Vec<usize> = modules.iter().map(LoadedDesc::nslots).collect();
+        let resolved = self.directory_key.as_ref().and_then(|key| read_resolved(&resolved_path(lib, key), &nslots));
+        self.native.as_mut().unwrap().libraries.push(Library { path: lib.to_path_buf(), nslots, resolved: resolved.unwrap_or_default() });
+        let mut checked_prims = rustc_hash::FxHashSet::default();
+        for (d, im, position) in found {
+            self.check_prims(d, &mut checked_prims)?;
+            let mi = module_index(d);
+            if !self.native.as_ref().unwrap().by_index.contains_key(&mi) {
+                let begin = im.as_ref().map_or(0, |im| im.begin);
+                let st = self.native.as_ref().unwrap();
+                let resolved = st.libraries[library].resolved.get(position).filter(|r| !r.is_empty()).map(|r| &r[..]);
+                let mut table = make_table(self, d, begin, resolved);
+                let st = self.native.as_mut().unwrap();
+                st.tables[mi as usize].set(table.as_mut_ptr());
+                st.by_table.insert(table.as_ptr() as usize, st.modules.len());
+                st.by_index.insert(mi, st.modules.len());
+                st.modules.push(Module { desc: d, begin, table, library, position });
+            }
+            loaded.modules += 1;
+        }
+        if loaded.modules > 0 {
+            self.link_native();
+        }
+        Ok(loaded)
+    }
+
     /// Install the native code of `f`, whose declaration `d` was just added, if a library has some for it.
     pub(crate) fn native_for_added(&mut self, f: u32, d_addr: usize) {
         let Some(st) = self.native.as_mut() else { return };

@@ -232,7 +232,7 @@ impl ProofPoolSession {
     pub(super) fn record_inline_theorem(&mut self, elapsed_us: u64) {
         self.inline_theorems += 1;
         self.inline_body_us += elapsed_us;
-        if self.inline_theorems >= 8 || self.inline_body_us >= 150_000 {
+        if self.inline_theorems >= 8 || (self.inline_theorems >= 4 && self.inline_body_us >= 250_000) {
             self.activated = true;
         }
     }
@@ -272,7 +272,8 @@ impl ProofPoolSession {
         let in_flight = self.in_flight() + extra;
         let pool = self.pool.get_or_insert_with(|| ProofPool::new(self.max_workers));
         if pool.needs_worker(in_flight) {
-            let runtime = ProofRuntime::capture(e)?;
+            let mut runtime = ProofRuntime::capture(e)?;
+            let import_built = runtime.take_import_built();
             let base = self.base.clone();
             let rec_eqn_infos = self.rec_eqn_infos.clone();
             let project_options = self.project_options.clone();
@@ -294,6 +295,7 @@ impl ProofPoolSession {
                 elab.file_text = std::rc::Rc::from(file_text.as_str());
                 elab.file_lines = crate::parse::engine::line_starts(&file_text);
                 lean_meta::begin_proof_module(&mut elab, &file_name, &file_text, settings.as_deref())?;
+                lean_meta::install_worker_import_built(&mut elab, import_built)?;
                 elab.m.project_opts = crate::meta::Opts::default();
                 for (k, v) in &elab.project_options { elab.m.project_opts.set(k, v); }
                 elab.m.opts = elab.m.project_opts;
@@ -520,7 +522,7 @@ pub(crate) fn try_offload_command_linters(
     cmd_line: usize,
     cmd_kind: Option<String>,
 ) -> Result<bool, String> {
-    if !e.proof_pool.as_ref().is_some_and(|p| p.activated) || trace_elab_info_enabled(e) {
+    if !e.proof_pool.as_ref().is_some_and(|p| p.activated && p.stats.dispatched > 0) || trace_elab_info_enabled(e) {
         request_sync_fallback_info(e);
         return Ok(false);
     }

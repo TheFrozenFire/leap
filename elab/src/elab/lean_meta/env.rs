@@ -10084,6 +10084,68 @@ pub(super) fn visible_build_entry_sources<C: Core>(rt: &Rt<H<C>>) -> Vec<BuildEn
         .collect()
 }
 
+pub(super) struct WorkerEnvSeed {
+    pub ran_build_inits: Vec<String>,
+    pub build_has_regular_init: Vec<(String, bool)>,
+    pub import_built: Vec<(usize, lean_rt::containers::SendObjs, bool)>,
+}
+
+pub(super) fn capture_worker_env_seed<C: Core>(rt: &Rt<H<C>>) -> WorkerEnvSeed {
+    let ran_build_inits = rt.host.exts.ran_build_inits.iter()
+        .map(|id| rt.host.exts.module_names.names[id.0 as usize].to_string())
+        .collect();
+    let build_has_regular_init = rt.host.exts.project.iter()
+        .filter_map(|&(id, _)| {
+            let has = rt.host.exts.build_has_regular_init.get(&id).copied()?;
+            Some((rt.host.exts.module_names.names[id.0 as usize].to_string(), has))
+        })
+        .collect();
+    let mut import_built = Vec::new();
+    if let Some(built) = &rt.host.exts.import_built {
+        for (&ext_idx, (state, taker)) in &built.states {
+            if let Ok(send) = lean_rt::containers::SendObjs::try_new(vec![state.ref_handle().to_owned()], &rt.host.im) {
+                send.as_slice()[0].mark_persistent();
+                import_built.push((ext_idx, send, taker.is_some()));
+            }
+        }
+    }
+    WorkerEnvSeed { ran_build_inits, build_has_regular_init, import_built }
+}
+
+pub(super) fn install_worker_init_flags<C: Core>(
+    rt: &mut Rt<H<C>>,
+    ran_build_inits: Vec<String>,
+    build_has_regular_init: Vec<(String, bool)>,
+) {
+    for name in ran_build_inits {
+        let id = rt.host.exts.intern_module(&name);
+        rt.host.exts.ran_build_inits.insert(id);
+    }
+    for (name, has) in build_has_regular_init {
+        let id = rt.host.exts.intern_module(&name);
+        rt.host.exts.build_has_regular_init.insert(id, has);
+    }
+}
+
+pub(super) fn install_worker_import_built<C: Core>(
+    rt: &mut Rt<H<C>>,
+    entries: Vec<(usize, lean_rt::containers::SendObjs, bool)>,
+) -> R<()> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let mut states = FxHashMap::default();
+    states.reserve(entries.len());
+    for (ext_idx, send, has_taker) in entries {
+        let state = State::of(send.as_slice()[0].borrow());
+        let taker = if has_taker { persistent_ext(rt, ext_idx)? } else { None };
+        states.insert(ext_idx, (state, taker));
+    }
+    let view = ImportView::current(rt);
+    rt.host.exts.import_built = Some(ImportBuilt { view, states });
+    Ok(())
+}
+
 pub fn install_pending_module_entries<C: Core>(
     rt: &mut Rt<H<C>>, module: &str, pending_entries: PendingModuleEntries, content: [u8; 32],
     pending_cold: Option<PendingModuleColdEntries>, has_cold_split: bool, pending_ir: Option<PendingModuleIr>,

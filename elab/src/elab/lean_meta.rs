@@ -2118,9 +2118,61 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
     }
 }
 
+pub(super) struct WorkerBootstrap {
+    native_lib: Option<std::path::PathBuf>,
+    native_stale: Vec<String>,
+    prepared: Option<Vec<lean_rt::prepared::PreparedImage>>,
+    core_modules: rustc_hash::FxHashSet<usize>,
+    macros: Vec<(lean_rt::obj::Persistent, Vec<Entry>)>,
+    tactics: Vec<(lean_rt::obj::Persistent, Vec<Entry>)>,
+    commands: Vec<(lean_rt::obj::Persistent, Vec<Entry>)>,
+    terms: Vec<(lean_rt::obj::Persistent, Vec<Entry>)>,
+    pending_inits: FxHashMap<usize, Vec<u32>>,
+    imported_regular_inits: rustc_hash::FxHashSet<u32>,
+    imported_regular_inits_ready: bool,
+    imported_fns_len: usize,
+}
+
+impl WorkerBootstrap {
+    fn pack_table(map: &NameMap<Vec<Entry>>) -> Vec<(lean_rt::obj::Persistent, Vec<Entry>)> {
+        map.iter()
+            .filter_map(|(k, v)| {
+                let p = lean_rt::obj::Persistent::of(k.name().erase().lasting())?;
+                Some((p, v.clone()))
+            })
+            .collect()
+    }
+
+    fn unpack_table(entries: Vec<(lean_rt::obj::Persistent, Vec<Entry>)>) -> NameMap<Vec<Entry>> {
+        let mut out: NameMap<Vec<Entry>> = NameMap::default();
+        out.reserve(entries.len());
+        for (p, v) in entries {
+            out.insert(NameKey::from_any(p.get()), v);
+        }
+        out
+    }
+
+    pub(super) fn capture<C: Core>(rt: &Rt<MetaHost<C>>) -> Self {
+        Self {
+            native_lib: rt.host.native_lib.clone(),
+            native_stale: rt.host.native_stale.clone(),
+            prepared: rt.prepared_images(),
+            core_modules: rt.host.core_modules.clone(),
+            macros: Self::pack_table(&rt.host.macros),
+            tactics: Self::pack_table(&rt.host.tactics),
+            commands: Self::pack_table(&rt.host.commands),
+            terms: Self::pack_table(&rt.host.terms),
+            pending_inits: rt.host.pending_inits.clone(),
+            imported_regular_inits: rt.host.imported_regular_inits.clone(),
+            imported_regular_inits_ready: rt.host.imported_regular_inits_ready,
+            imported_fns_len: rt.host.imported_fns_len,
+        }
+    }
+}
+
 enum RuntimeInitialization<C: Core> {
     Run,
-    Reuse(lean_rt::interp::InitializedConstants, lean_rt::interp::SharedImports<MetaHost<C>>),
+    Reuse(lean_rt::interp::InitializedConstants, lean_rt::interp::SharedImports<MetaHost<C>>, WorkerBootstrap),
 }
 
 impl<C: Core> Meta<C> {
@@ -2147,8 +2199,8 @@ impl<C: Core> Meta<C> {
     }
 
     fn from_initialized_images(path: &str, images: Images, initialized: lean_rt::interp::InitializedConstants,
-        shared: lean_rt::interp::SharedImports<MetaHost<C>>) -> Box<Self> {
-        Self::from_images_with_initialization(path, images, RuntimeInitialization::Reuse(initialized, shared))
+        shared: lean_rt::interp::SharedImports<MetaHost<C>>, bootstrap: WorkerBootstrap) -> Box<Self> {
+        Self::from_images_with_initialization(path, images, RuntimeInitialization::Reuse(initialized, shared, bootstrap))
     }
 
     fn from_images_with_initialization(
@@ -2163,89 +2215,117 @@ impl<C: Core> Meta<C> {
             t_phase = std::time::Instant::now();
         };
         let run_initializers = matches!(&initialization, RuntimeInitialization::Run);
-        let (mut rt, mut im, initialized) = match initialization {
+        let (mut rt, mut im, initialized, bootstrap) = match initialization {
             RuntimeInitialization::Run => {
                 let (rt, im) = load_rt::<C>(images, None);
-                (rt, im, None)
+                (rt, im, None, None)
             }
-            RuntimeInitialization::Reuse(initialized, shared) => {
+            RuntimeInitialization::Reuse(initialized, shared, bootstrap) => {
                 let (rt, im) = load_rt::<C>(images, Some(shared));
-                (rt, im, Some(initialized))
+                (rt, im, Some(initialized), Some(bootstrap))
             }
         };
         log_meta("load_rt");
-        crate::build::startup_files::snapshot_before_release();
-        image_index::release_ir_pages(&im);
+        if bootstrap.is_none() {
+            crate::build::startup_files::snapshot_before_release();
+            image_index::release_ir_pages(&im);
+        }
         alias_stock_names(&mut rt, path);
         log_meta("release_ir_pages");
         if let Some(initialized) = initialized {
             rt.install_initialized_constants(initialized);
         }
-        // Code prepared ahead of time, by content in this machine's cache: native code compiled from the IR of the
-        // closure's modules (`lean-native`), and the interpreter's prepared code for the rest.
         let cache = cache_dir();
-        std::fs::create_dir_all(&cache).unwrap_or_else(|e| panic!("{}: {e}", cache.display()));
-        let mut hashes = lean_rt::native::HashCache::open(cache.join("image-hashes"));
-        // Hashing an image is once per file on a machine (`image-hashes`), uncharged as compiling native code is.
-        // An artifact image's IR is its artifact's, which its hash names.
-        let hashed: Vec<[u8; 32]> = crate::instr::uncharged(|| im.modules().iter().map(|m| {
-            artifact_ir_hash(&name_string(m.name))
-                .unwrap_or_else(|| hashes.hash(&m.path).unwrap_or_else(|e| panic!("{}: {e}", m.path.display())))
-        }).collect());
-        hashes.save();
-        let prepared: Vec<_> = im.modules().iter().zip(hashed).map(|(m, hash)| lean_rt::prepared::PreparedImage {
-            name: name_string(m.name), begin: m.ir.begin, size: m.ir.size, hash,
-        }).collect();
-        log_meta("image_hashes");
-        let mode = native_mode();
-        if mode != NativeMode::Off {
-            // The toolchain's library compiles Lean's own modules and the meta layer's, as stock ships its own compiled;
-            // the dependencies' code and the build's own run interpreted, as in stock.
-            let lib = crate::instr::uncharged(|| toolchain_library(path, &mut hashes, mode == NativeMode::Profile));
-            hashes.save();
-            let images: NameMap<lean_rt::native::Image> = im.modules().iter().zip(&prepared).map(|(m, p)| {
-                (NameKey::of(m.name), lean_rt::native::Image { hash: p.hash, begin: p.begin })
-            }).collect();
-            let mut image = |n: Ref<lean_rt::views::Name>| images.get(&NameRef(n)).map(|p| lean_rt::native::ModuleSource::Image(lean_rt::native::Image { hash: p.hash, begin: p.begin }));
-            let before = lean_rt::native::resident();
-            let loaded = rt.load_native(&lib, &mut image).unwrap_or_else(|e| panic!("native code: {e}"));
-            if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
-                eprintln!("[native] {} modules, {} functions, resident +{} MB at load (+{} MB mapping the library); {} stale: {}", loaded.modules, loaded.functions,
-                    lean_rt::native::resident().saturating_sub(before) >> 20, loaded.resident_open >> 20, loaded.stale.len(), loaded.stale.join(" "));
+        if let Some(boot) = bootstrap {
+            if let (Some(lib), Some(prepared)) = (&boot.native_lib, &boot.prepared) {
+                let by_begin: FxHashMap<usize, [u8; 32]> = prepared.iter().map(|p| (p.begin, p.hash)).collect();
+                let images: NameMap<lean_rt::native::Image> = im.modules().iter().filter_map(|m| {
+                    let hash = *by_begin.get(&m.ir.begin)?;
+                    Some((NameKey::of(m.name), lean_rt::native::Image { hash, begin: m.ir.begin }))
+                }).collect();
+                let mut image = |n: Ref<lean_rt::views::Name>| images.get(&NameRef(n)).map(|p| lean_rt::native::ModuleSource::Image(lean_rt::native::Image { hash: p.hash, begin: p.begin }));
+                rt.load_native_tables(lib, &mut image).unwrap_or_else(|e| panic!("worker native code: {e}"));
+                rt.host.native_lib = Some(lib.clone());
+                rt.host.native_stale = boot.native_stale;
             }
-            rt.host.native_lib = Some(lib);
-            rt.host.native_stale = loaded.stale;
-            for i in 0..im.modules().len() {
-                let mod_name = im.module_name(i);
-                let module = lean_rt::name::to_string(mod_name);
-                if !precompiled::is_precompiled(&module) && !precompiled::stock_precompiled(&im.modules()[i].path, &module) { continue; }
-                let ir_root = im.modules()[i].ir.root();
-                if let (Some(decls), Some(image)) = (lean_rt::images::Images::entries(ir_root, "Lean.IR.declMapExt"), images.get(&NameRef(mod_name))) {
-                    let content = image.hash;
-                    // The private part's entries: its private declarations' exports with the others'.
-                    let private = im.olean(i).unwrap_or_else(|e| panic!("{module}'s .olean: {e}"))[2].root();
-                    let exports = precompiled::exports(lean_rt::images::Images::entries(private, "Lean.exportAttr"));
-                    let decls = decls.as_array().expect("IR declarations array");
-                    precompiled::install(&mut rt, &module, mod_name, decls, &exports, content);
+            if let Some(prepared) = boot.prepared {
+                rt.open_prepared(cache.join("prepared"), prepared);
+            }
+            rt.host.macros = WorkerBootstrap::unpack_table(boot.macros);
+            rt.host.tactics = WorkerBootstrap::unpack_table(boot.tactics);
+            rt.host.commands = WorkerBootstrap::unpack_table(boot.commands);
+            rt.host.terms = WorkerBootstrap::unpack_table(boot.terms);
+            rt.host.core_modules = boot.core_modules;
+            rt.host.pending_inits = boot.pending_inits;
+            rt.host.imported_regular_inits = boot.imported_regular_inits;
+            rt.host.imported_regular_inits_ready = boot.imported_regular_inits_ready;
+            rt.host.imported_fns_len = boot.imported_fns_len;
+        } else {
+            // Code prepared ahead of time, by content in this machine's cache: native code compiled from the IR of the
+            // closure's modules (`lean-native`), and the interpreter's prepared code for the rest.
+            std::fs::create_dir_all(&cache).unwrap_or_else(|e| panic!("{}: {e}", cache.display()));
+            let mut hashes = lean_rt::native::HashCache::open(cache.join("image-hashes"));
+            // Hashing an image is once per file on a machine (`image-hashes`), uncharged as compiling native code is.
+            // An artifact image's IR is its artifact's, which its hash names.
+            let hashed: Vec<[u8; 32]> = crate::instr::uncharged(|| im.modules().iter().map(|m| {
+                artifact_ir_hash(&name_string(m.name))
+                    .unwrap_or_else(|| hashes.hash(&m.path).unwrap_or_else(|e| panic!("{}: {e}", m.path.display())))
+            }).collect());
+            hashes.save();
+            let prepared: Vec<_> = im.modules().iter().zip(hashed).map(|(m, hash)| lean_rt::prepared::PreparedImage {
+                name: name_string(m.name), begin: m.ir.begin, size: m.ir.size, hash,
+            }).collect();
+            log_meta("image_hashes");
+            let mode = native_mode();
+            if mode != NativeMode::Off {
+                // The toolchain's library compiles Lean's own modules and the meta layer's, as stock ships its own compiled;
+                // the dependencies' code and the build's own run interpreted, as in stock.
+                let lib = crate::instr::uncharged(|| toolchain_library(path, &mut hashes, mode == NativeMode::Profile));
+                hashes.save();
+                let images: NameMap<lean_rt::native::Image> = im.modules().iter().zip(&prepared).map(|(m, p)| {
+                    (NameKey::of(m.name), lean_rt::native::Image { hash: p.hash, begin: p.begin })
+                }).collect();
+                let mut image = |n: Ref<lean_rt::views::Name>| images.get(&NameRef(n)).map(|p| lean_rt::native::ModuleSource::Image(lean_rt::native::Image { hash: p.hash, begin: p.begin }));
+                let before = lean_rt::native::resident();
+                let loaded = rt.load_native(&lib, &mut image).unwrap_or_else(|e| panic!("native code: {e}"));
+                if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
+                    eprintln!("[native] {} modules, {} functions, resident +{} MB at load (+{} MB mapping the library); {} stale: {}", loaded.modules, loaded.functions,
+                        lean_rt::native::resident().saturating_sub(before) >> 20, loaded.resident_open >> 20, loaded.stale.len(), loaded.stale.join(" "));
+                }
+                rt.host.native_lib = Some(lib);
+                rt.host.native_stale = loaded.stale;
+                for i in 0..im.modules().len() {
+                    let mod_name = im.module_name(i);
+                    let module = lean_rt::name::to_string(mod_name);
+                    if !precompiled::is_precompiled(&module) && !precompiled::stock_precompiled(&im.modules()[i].path, &module) { continue; }
+                    let ir_root = im.modules()[i].ir.root();
+                    if let (Some(decls), Some(image)) = (lean_rt::images::Images::entries(ir_root, "Lean.IR.declMapExt"), images.get(&NameRef(mod_name))) {
+                        let content = image.hash;
+                        // The private part's entries: its private declarations' exports with the others'.
+                        let private = im.olean(i).unwrap_or_else(|e| panic!("{module}'s .olean: {e}"))[2].root();
+                        let exports = precompiled::exports(lean_rt::images::Images::entries(private, "Lean.exportAttr"));
+                        let decls = decls.as_array().expect("IR declarations array");
+                        precompiled::install(&mut rt, &module, mod_name, decls, &exports, content);
+                    }
                 }
             }
+            log_meta("load_native");
+            rt.open_prepared(cache.join("prepared"), prepared);
+            rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
+            rt.host.tactics = keyed_entries(&mut rt, &mut im, "Lean.Elab.Tactic.tacticElabAttribute");
+            rt.host.commands = keyed_entries(&mut rt, &mut im, "Lean.Elab.Command.commandElabAttribute");
+            rt.host.terms = keyed_entries(&mut rt, &mut im, "Lean.Elab.Term.termElabAttribute");
+            log_meta("keyed_entries");
+            rt.host.core_modules = (im.modules().iter().enumerate())
+                .filter(|(_, m)| core_module(&name_string(m.name)))
+                .map(|(i, _)| i)
+                .collect();
+            TERM_ELAB_KINDS.with(|t| {
+                let core = &rt.host.core_modules;
+                t.borrow_mut().extend(rt.host.terms.iter().filter(|(_, es)| es.iter().any(|e| e.2 != usize::MAX && !core.contains(&e.2))).map(|(k, _)| name_string(k.name())));
+            });
+            TERM_ELAB_KIND_CACHE.with(|c| c.borrow_mut().clear());
         }
-        log_meta("load_native");
-        rt.open_prepared(cache.join("prepared"), prepared);
-        rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
-        rt.host.tactics = keyed_entries(&mut rt, &mut im, "Lean.Elab.Tactic.tacticElabAttribute");
-        rt.host.commands = keyed_entries(&mut rt, &mut im, "Lean.Elab.Command.commandElabAttribute");
-        rt.host.terms = keyed_entries(&mut rt, &mut im, "Lean.Elab.Term.termElabAttribute");
-        log_meta("keyed_entries");
-        rt.host.core_modules = (im.modules().iter().enumerate())
-            .filter(|(_, m)| core_module(&name_string(m.name)))
-            .map(|(i, _)| i)
-            .collect();
-        TERM_ELAB_KINDS.with(|t| {
-            let core = &rt.host.core_modules;
-            t.borrow_mut().extend(rt.host.terms.iter().filter(|(_, es)| es.iter().any(|e| e.2 != usize::MAX && !core.contains(&e.2))).map(|(k, _)| name_string(k.name())));
-        });
-        TERM_ELAB_KIND_CACHE.with(|c| c.borrow_mut().clear());
         rt.host.im = im;
         // `getCurrNamespace` takes the context and state, the others an argument too.
         let methods = [("expandMacro?", 3), ("getCurrNamespace", 2), ("hasDecl", 3), ("resolveNamespace", 3), ("resolveGlobalName", 3)]
@@ -2366,23 +2446,25 @@ impl<C: Core> Meta<C> {
         }
         let builtins = lean_rt::calls::do_elem_builtin_table(&mut rt, lean_rt::typed::Erased).expect("builtin do elaborator table");
         rt.host.do_builtins = Some(io_value(&mut rt, builtins, "builtin do elaborators").expect("builtin do elaborators"));
-        let attrs: [(fn(&mut Rt<MetaHost<C>>) -> lean_rt::interp::R<Obj<lean_rt::views::KeyedDeclsAttribute<Any>>>, Table); 4] = [
-            (lean_rt::calls::macro_attribute, Table::Macros), (lean_rt::calls::tactic_elab_attribute, Table::Tactics),
-            (lean_rt::calls::command_elab_attribute, Table::Commands), (lean_rt::calls::term_elab_attribute, Table::Terms)];
-        for (attr, table) in attrs {
-            let attr = attr(&mut rt).expect("a builtin elaborator attribute");
-            let es = builtin_entries(&mut rt, attr);
-            let t = match table {
-                Table::Macros => &mut rt.host.macros,
-                Table::Tactics => &mut rt.host.tactics,
-                Table::Commands => &mut rt.host.commands,
-                Table::Terms => &mut rt.host.terms,
-            };
-            // Lean's table lists entries added later first, the builtin ones last; ours is in the opposite order.
-            for (k, f) in es {
-                let v = t.entry(k).or_default();
-                if !v.iter().any(|&(g, _, _, _)| g == f) {
-                    v.insert(0, (f, None, usize::MAX, true));
+        if run_initializers {
+            let attrs: [(fn(&mut Rt<MetaHost<C>>) -> lean_rt::interp::R<Obj<lean_rt::views::KeyedDeclsAttribute<Any>>>, Table); 4] = [
+                (lean_rt::calls::macro_attribute, Table::Macros), (lean_rt::calls::tactic_elab_attribute, Table::Tactics),
+                (lean_rt::calls::command_elab_attribute, Table::Commands), (lean_rt::calls::term_elab_attribute, Table::Terms)];
+            for (attr, table) in attrs {
+                let attr = attr(&mut rt).expect("a builtin elaborator attribute");
+                let es = builtin_entries(&mut rt, attr);
+                let t = match table {
+                    Table::Macros => &mut rt.host.macros,
+                    Table::Tactics => &mut rt.host.tactics,
+                    Table::Commands => &mut rt.host.commands,
+                    Table::Terms => &mut rt.host.terms,
+                };
+                // Lean's table lists entries added later first, the builtin ones last; ours is in the opposite order.
+                for (k, f) in es {
+                    let v = t.entry(k).or_default();
+                    if !v.iter().any(|&(g, _, _, _)| g == f) {
+                        v.insert(0, (f, None, usize::MAX, true));
+                    }
                 }
             }
         }
@@ -3694,6 +3776,14 @@ pub fn begin_stand_in_module<C: Core>(
 /// Like [`begin_module`] for a proof worker thread: sets up the source file, Lake options, and import initializers,
 /// but skips `options::install_package` so `rt.host.exts.carried` stays empty for `BranchExtensionStates::install`
 /// (which carries the package extension state from the command thread).
+pub(in crate::elab) fn install_worker_import_built<C: Core>(
+    e: &mut Elab<C>,
+    entries: Vec<(usize, lean_rt::containers::SendObjs, bool)>,
+) -> Result<(), String> {
+    let Some(mut meta) = Meta::enter(e) else { return Ok(()); };
+    env::install_worker_import_built(&mut meta.rt, entries).map_err(|Trap(t)| format!("meta layer: {t}"))
+}
+
 pub(in crate::elab) fn begin_proof_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: Option<&str>) -> Result<(), String> {
     let module = e.module;
     e.deprecated_syntax = None;
