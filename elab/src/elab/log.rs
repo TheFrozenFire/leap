@@ -106,6 +106,7 @@ struct Entries {
 
 impl MessageLog {
     pub fn len(&self) -> usize { self.entries.as_ref().map_or(0, |log| log.items.len()) }
+    pub(crate) fn own_errors(&self) -> usize { self.entries.as_ref().map_or(0, |log| log.errors) }
     pub(super) fn has_errors(&self) -> bool { self.reported_errors || self.entries.as_ref().is_some_and(|log| log.errors != 0) }
 
     pub fn push(&mut self, message: Message) { self.push_shared(Rc::new(message)); }
@@ -421,6 +422,10 @@ impl<C: Core> Elab<C> {
         let mut messages = Vec::with_capacity(refusals.len());
         for r in refusals {
             let name = r.name(self.m.st());
+            // Every kernel refusal counts toward the build's error list, even when its diagnostic
+            // is suppressed (parse-error suppression or `Lean.logAt` synthetic-sorry suppression),
+            // so a refused declaration never ends in exit 0 or a published artifact.
+            messages.push(format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message));
             let suppressed = self.suppressed_decls.contains(&name);
             if suppressed {
                 // Lean's kernel error went to a log that discards it; the declaration still falls back.
@@ -438,11 +443,6 @@ impl<C: Core> Elab<C> {
             self.render_message_texts();
             let kernel_messages = std::mem::replace(&mut self.messages, outer);
             logged?;
-            // `Lean.logAt` suppresses an error whose terms contain synthetic sorry. Its checked fallback
-            // still goes into the module, even when no error reaches the log.
-            if kernel_messages.iter().any(|m| m.severity == Severity::Error) || r.fallback == crate::kernel::worker::Fallback::None {
-                messages.push(format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message));
-            }
             self.module_messages.insert_at_kernel_mark(Self::module_lines(&kernel_messages));
             let Some(i) = consts.iter().position(|c| c.name == name) else { continue };
             self.refusal_fallback(&r, name, consts, i);
@@ -460,13 +460,25 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let refusals = self.m.kernel_refusals_of(&names)?;
+        self.report_command_kernel_refusal_list(refusals)
+    }
+
+    /// Log and apply fallbacks for a command's drained kernel refusals. If a non-suppressed refusal
+    /// produces no error in this command's own log (e.g. `Lean.logAt` suppressed a synthetic-sorry
+    /// message or structured formatting failed) and no earlier error was logged in this command,
+    /// emit a plain `(kernel)` error so forwarded commands never swallow a kernel refusal silently.
+    fn report_command_kernel_refusal_list(&mut self, refusals: Vec<crate::kernel::worker::Refusal>) -> R<()> {
         for r in refusals {
             let name = r.name(self.m.st());
             if !self.suppressed_decls.contains(&name) {
                 let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
-                match &r.report {
-                    Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep)?,
-                    None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into())?,
+                let had_own_error = self.messages.own_errors() > 0;
+                let logged = match &r.report {
+                    Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep),
+                    None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into()),
+                };
+                if logged.is_err() || (!had_own_error && self.messages.own_errors() == 0) {
+                    self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into())?;
                 }
             }
             let mut consts = std::mem::take(&mut self.effects.consts);
@@ -672,6 +684,66 @@ mod tests {
         assert_eq!(msgs[0].text(), "(kernel) type mismatch");
         assert_eq!(msgs[1].text(), "(kernel) unknown constant");
         assert!(consts.is_empty(), "refusal_fallback must still drop refused constants");
+    }
+
+    #[test]
+    fn report_kernel_refusals_counts_suppressed_refusals() {
+        use crate::kernel::worker::{Fallback, Refusal, wire_name};
+        let mut el = elab();
+        let prop = el.m.st.prop();
+        let a = el.m.st.names.of("suppressed_at_type");
+        let b = el.m.st.names.of("suppressed_sorry");
+        el.suppressed_decls.insert(a);
+        el.suppressed_decls.insert(b);
+        let mut consts = vec![
+            crate::env::Const { name: a, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Thm { value: prop }, unsafe_: false },
+            crate::env::Const { name: b, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Thm { value: prop }, unsafe_: false },
+        ];
+        let refusals = vec![
+            Refusal { name: wire_name(&el.m.st.names, a), message: "type mismatch".into(), report: None, fallback: Fallback::AtType },
+            Refusal { name: wire_name(&el.m.st.names, b), message: "bad theorem".into(), report: None, fallback: Fallback::Sorry },
+        ];
+        let errs = el.report_kernel_refusals(refusals, &mut consts).unwrap();
+        assert_eq!(errs.len(), 2, "every refusal must enter the driver's error list");
+        assert!(errs[0].contains("suppressed_at_type") && errs[0].contains("type mismatch"));
+        assert!(errs[1].contains("suppressed_sorry") && errs[1].contains("bad theorem"));
+        assert!(el.take_module_messages().is_empty(), "suppressed diagnostics stay out of module_messages");
+        assert!(matches!(consts[0].kind, crate::env::Kind::Axiom));
+        assert!(matches!(consts[1].kind, crate::env::Kind::Axiom));
+    }
+
+    #[test]
+    fn report_command_kernel_refusals_logs_error_despite_inherited_reported_errors() {
+        use crate::kernel::{report::{Exception, Report}, worker::{Fallback, Refusal, wire_name}};
+        use crate::syntax::{Info, Node};
+        let mut el = elab();
+        let prop = el.m.st.prop();
+        let at = Syntax::with_info(Node::Atom("theorem".into()), Info::Synth { pos: 2, end: 9, canonical: true });
+        let n = el.m.st.names.of("cmd_bad");
+        el.decl_refs.insert(n, at);
+        el.effects.consts.push(crate::env::Const { name: n, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Thm { value: prop }, unsafe_: false });
+        // Inherited `reported_errors` from an outer task must not hide a refusal in this command's own log.
+        el.messages.reported_errors = true;
+        let report = Report {
+            names: Vec::new(),
+            levels: Vec::new(),
+            terms: Vec::new(),
+            locals: Vec::new(),
+            bound: 0,
+            provisional: Vec::new(),
+            exception: Exception::Other("type mismatch".into()),
+        };
+        let refusals = vec![Refusal {
+            name: wire_name(&el.m.st.names, n),
+            message: "type mismatch".into(),
+            report: Some(report),
+            fallback: Fallback::AtType,
+        }];
+        el.report_command_kernel_refusal_list(refusals).unwrap();
+        assert_eq!(el.messages.own_errors(), 1, "forwarded command refusal must log an error in its own log");
+        let logged: Vec<_> = el.messages.iter().collect();
+        assert_eq!(logged[0].text(), "(kernel) type mismatch");
+        assert!(matches!(el.effects.consts[0].kind, crate::env::Kind::Axiom));
     }
 
 }

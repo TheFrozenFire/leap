@@ -380,3 +380,35 @@ fn native_declaration_limits_follow_the_scope() {
     }
     assert_eq!(messages.matches("error:").count(), 3, "{messages}");
 }
+
+/// A module whose kernel refusal has its Lean diagnostic suppressed (`Lean.logAt` drops messages containing synthetic
+/// `sorryAx`) must still fail the build with no artifact written, on both async and sync `addDecl` paths.
+#[test]
+fn suppressed_kernel_refusal_fails_build_without_artifact() {
+    let base_src = include_str!("../fixtures/suppressed_kernel_refusal_fails_build.lean");
+    let sync_src = base_src.replacen(
+        "open Lean Elab Command in",
+        "set_option Elab.async false in\nopen Lean Elab Command in",
+        1,
+    );
+    for (label, src) in [("async", base_src.to_owned()), ("sync", sync_src)] {
+        let module = "AeneasMeta";
+        let project = Project::temporary(pinned_project(module));
+        let path = project.0.join(module.replace('.', "/")).with_extension("lean");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &src).unwrap();
+        stage_inputs(&project, &[(module, src.as_str())], &[module]);
+        let out = project.0.join("out");
+        let cache = project.0.join("isolated-cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let output = build(&project, &out, module, &[("LEAP_BUILD_CACHE", cache.clone())]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let row = rows(&out)
+            .into_iter()
+            .find(|r| r["module"] == module)
+            .unwrap_or_else(|| panic!("{label}: no status row\n{stderr}"));
+        assert_eq!(row["status"], "failed", "{label}: expected failed status, got {row}\n{stderr}");
+        assert!(row.get("artifact").is_none() || row["artifact"].is_null(), "{label}: artifact must not be published: {row}");
+        assert!(artifacts(&out).is_empty(), "{label}: no artifact should be recorded in status.jsonl");
+    }
+}

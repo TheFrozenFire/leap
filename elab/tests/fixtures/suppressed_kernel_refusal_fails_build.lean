@@ -1,0 +1,11 @@
+import Lean
+
+open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  let ty := mkApp2 (mkConst ``sorryAx [levelOne]) (mkSort levelOne) (mkConst ``true)
+  addDecl (.thmDecl {
+    name := `badSuppressedKernelRefusal
+    levelParams := []
+    type := ty
+    value := mkConst ``Nat.zero
+  })
