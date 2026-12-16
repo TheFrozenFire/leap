@@ -35292,6 +35292,56 @@ private theorem dExpr_constNames_mem_close_mentions {priv : Nat → Model.Name}
       simp only [OpenTerm.ofDExpr, OpenTerm.close, Model.Term.mentions, List.mem_cons]
       exact h.imp id ihs
 
+private theorem openTermH_apps_close_mentions_arg {priv : Nat → Model.Name} {f : OpenTerm}
+    {args : List OpenTerm} {t : OpenTerm} (ht : t ∈ args) {nm : Model.Name}
+    (hm : nm ∈ (t.close priv).mentions) :
+    nm ∈ ((OpenTermH.apps f args).close priv).mentions := by
+  induction args generalizing f with
+  | nil => cases ht
+  | cons a rest ih =>
+    rcases List.mem_cons.mp ht with rfl | ht'
+    · exact openTermH_apps_close_mentions_head (f := .app f a) (by
+        simp [OpenTerm.close, Model.Term.mentions, hm])
+    · exact ih ht'
+where
+  openTermH_apps_close_mentions_head {f : OpenTerm} {args : List OpenTerm}
+      (hf : nm ∈ (f.close priv).mentions) :
+      nm ∈ ((OpenTermH.apps f args).close priv).mentions := by
+    induction args generalizing f with
+    | nil => exact hf
+    | cons a rest ih =>
+      exact ih (by simp [OpenTerm.close, Model.Term.mentions, hf])
+
+private theorem mapM_mem_right {α β : Type} {f : α → Option β} :
+    ∀ {xs : List α} {ys : List β}, xs.mapM f = some ys → ∀ y ∈ ys, ∃ x ∈ xs, f x = some y
+  | [], _, hm, _, hy => by simp only [List.mapM_nil, pure, Option.some.injEq] at hm; subst hm; cases hy
+  | x :: xs, _, hm, y, hy => by
+    simp only [List.mapM_cons, Bind.bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at hm
+    obtain ⟨b, hb, bs, hbs, rfl⟩ := hm
+    rcases List.mem_cons.mp hy with rfl | hy'
+    · exact ⟨x, List.mem_cons_self .., hb⟩
+    · obtain ⟨x', hx', hfx'⟩ := mapM_mem_right hbs y hy'
+      exact ⟨x', List.mem_cons_of_mem _ hx', hfx'⟩
+
+private theorem localMapT_getElem {xs : List Nat} {n : Nat} (hnd : xs.Nodup) (hlen : xs.length = n)
+    (j : Nat) (hj : j < xs.length) :
+    localMapT xs n (xs[j]'hj) = some ⟨j, hlen ▸ hj⟩ := by
+  unfold localMapT
+  have hidx : xs.idxOf? (xs[j]'hj) = some j := by
+    rw [List.idxOf?_eq_some_iff]
+    exact ⟨⟨hj, rfl⟩, fun k hk hEq => by
+      have := (List.nodup_iff_injective_getElem.mp hnd) (i := ⟨k, hk.trans hj⟩) (j := ⟨j, hj⟩) hEq
+      exact Nat.ne_of_lt hk (congrArg Fin.val this)⟩
+  rw [hidx]
+  simp [hlen ▸ hj]
+
+private theorem forall₂_denotesName_inj {s : parse.Input} (keys : NameKeysOK s.env) :
+    ∀ {xs ys : List U32} {ns : List Model.Name},
+      List.Forall₂ (DenotesName s) xs ns → List.Forall₂ (DenotesName s) ys ns → xs = ys
+  | [], [], _, .nil, .nil => rfl
+  | x :: xs, y :: ys, _ :: _, .cons hx hxs, .cons hy hys =>
+    congrArg₂ List.cons (DenotesName.inj keys hx hy) (forall₂_denotesName_inj keys hxs hys)
+
 private theorem block_stage_agrees_pub {en : nbe.Engine} {cur : parse.Input} {k : Model.K}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {first : inductive.Ind} {names : alloc.vec.Vec U32} {rec : Bool} {res : U32}
@@ -36786,9 +36836,7 @@ private theorem block_public_entry_host {s cur oState : parse.Input} {k : Model.
       intro k
       rw [Nat.zero_add]
       exact (nodesAvoids_iff hoccTree k).mp (nodesAvoids_nodesV_iff.mpr
-        (Layered.Nbe.Sound.avoids_of_nodesAvoids agree (hav k) |> fun _ =>
-          -- Direct from `avoids_iff` on `W.node` and `nodesOfWorld W`:
-          by exact (nodesAvoids_iff_avoids (nodesOfWorld_u32 W) (hav k))))
+        (Layered.Nbe.Sound.nodesAvoids_of_avoids agree (Avoids.of_node (W₁ := W) (by rfl) (hav k))))
     have hiLt : i.val < reg[a].key.abstractedParams.length := by rw [hargsLen]; exact i.isLt
     have hargCl : ((OpenTerm.ofDExpr reg[a].key.abstractedParams[i.val]).openAt (P.map Prod.fst)).ClosedAt 0 :=
       openAt_closedAt_zero_of_apps hcl0 _ (List.mem_map.mpr ⟨_, List.mem_map.mpr ⟨_, List.getElem_mem hiLt, rfl⟩, rfl⟩)
