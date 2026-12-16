@@ -5878,7 +5878,7 @@ private theorem rule_checker_verdicts_from {inp out : parse.Input}
   unfold check.Checker.into_parts nbe.Engine.into_parts at parts
   cases Result.ok_injective parts
   have selected := generation_checker_with_safety_verdicts inp.base_verdicts openChecker
-  obtain ⟨verdicts, key⟩ := recursor_rules_preserve_types_verdict_fields checkedBody
+  obtain ⟨verdicts, key, -⟩ := recursor_rules_preserve_types_verdict_fields checkedBody
   exact (VerdictsFrom.of_eq _ verdicts key).trans (selected.trans (stage_store_from select).2)
 
 private theorem checker_with_safety_phys {rows : U32 → Option env.Decl}
@@ -6701,7 +6701,7 @@ theorem nested_new_sim {s s' : parse.Input} {checks checks' : nbe.Store}
   have holderOut (hold : HolderOK s.t s.env checks.verdict_known checks.native)
       (base : HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2) :
       HolderOK out.t out.env finish.en.s.verdict_known finish.en.s.native := by
-    obtain ⟨verdicts, key⟩ := param_locals_verdict_fields opened
+    obtain ⟨verdicts, key, -⟩ := param_locals_verdict_fields opened
     have provenance := (VerdictsFrom.of_eq _ verdicts key).trans
       ((generation_checker_with_safety_verdicts s.base_verdicts started).trans (stage_store_from staged).2)
     exact HolderOK.of_provenance hold base provenance grow.2.2.1 grow.2.2.2.1
@@ -12750,10 +12750,10 @@ theorem generate_inner_verdicts_from_phys {inp out : parse.Input} {checks checks
   have from2 := generation_checker_continuing_verdicts inp.base_verdicts start2
   have from3 := generation_checker_continuing_verdicts inp.base_verdicts start3
   have from4 := generation_checker_with_safety_verdicts inp.base_verdicts start4
-  obtain ⟨native1, key1⟩ := check_formers_and_domains_verdict_fields body1
-  obtain ⟨native2, key2⟩ := check_ctors_verdict_fields body2
-  obtain ⟨native3, key3⟩ := eliminates_only_into_prop_verdict_fields body3
-  obtain ⟨native4, key4⟩ := recursor_declarations_verdict_fields body4
+  obtain ⟨native1, key1, -⟩ := check_formers_and_domains_verdict_fields body1
+  obtain ⟨native2, key2, -⟩ := check_ctors_verdict_fields body2
+  obtain ⟨native3, key3, -⟩ := eliminates_only_into_prop_verdict_fields body3
+  obtain ⟨native4, key4, -⟩ := recursor_declarations_verdict_fields body4
   have readParts {ck : check.Checker} {t : term.Terms} {s : nbe.Store} :
       check.Checker.into_parts ck = .ok (t, s) → s = ck.en.s := by
     intro h
@@ -16095,6 +16095,49 @@ structure BlockInputNeutral (s : parse.Input) (k : Model.K) (g : RepGhost) (rows
   nameMapTotal : NameMapTotal s.env
   spellingRoute : SpellingRouteTotal s
 
+/-- Each name a denoted model term mentions is denoted by a name handle mentioned below the handle. -/
+theorem denotesTerm_mentions_handle {s : parse.Input} {e : U32} {tm : Model.Term} (hden : DenotesTerm s e tm) :
+    ∀ nm ∈ tm.mentions, ∃ h, MentionsName s.t e h ∧ DenotesName s h nm := by
+  induction hden with
+  | bound _ | free _ | sort _ _ | natLit _ | strLit _ =>
+    intro nm hm; simp [Model.Term.mentions] at hm
+  | const cell named _ =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_singleton] at hm
+    subst hm
+    exact ⟨_, .const cell, named⟩
+  | app cell _ _ ihf iha =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_append] at hm
+    rcases hm with hm | hm
+    · obtain ⟨h, m, d⟩ := ihf nm hm; exact ⟨h, .appL cell m, d⟩
+    · obtain ⟨h, m, d⟩ := iha nm hm; exact ⟨h, .appR cell m, d⟩
+  | lam cell _ _ iht ihb =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_append] at hm
+    rcases hm with hm | hm
+    · obtain ⟨h, m, d⟩ := iht nm hm; exact ⟨h, .lamT cell m, d⟩
+    · obtain ⟨h, m, d⟩ := ihb nm hm; exact ⟨h, .lamB cell m, d⟩
+  | pi cell _ _ iht ihb =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_append] at hm
+    rcases hm with hm | hm
+    · obtain ⟨h, m, d⟩ := iht nm hm; exact ⟨h, .piT cell m, d⟩
+    · obtain ⟨h, m, d⟩ := ihb nm hm; exact ⟨h, .piB cell m, d⟩
+  | letE cell _ _ _ iht ihv ihb =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_append] at hm
+    rcases hm with (hm | hm) | hm
+    · obtain ⟨h, m, d⟩ := iht nm hm; exact ⟨h, .letT cell m, d⟩
+    · obtain ⟨h, m, d⟩ := ihv nm hm; exact ⟨h, .letV cell m, d⟩
+    · obtain ⟨h, m, d⟩ := ihb nm hm; exact ⟨h, .letB cell m, d⟩
+  | proj cell named _ iha =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_cons] at hm
+    rcases hm with rfl | hm
+    · exact ⟨_, .projOwner cell, named⟩
+    · obtain ⟨h, m, d⟩ := iha nm hm; exact ⟨h, .projArg cell m, d⟩
+
 private theorem front_levels {s : parse.Input} {params levels : List U32} {ps : List Model.Name}
     (cells : List.Forall₂ (fun p l => arenaCell s.t.u.levels l.val = some (.Param p)) params levels)
     (names : List.Forall₂ (DenotesName s) params ps) :
@@ -18188,49 +18231,6 @@ theorem toClosedDExpr_constNames_mem_mentions :
       pure, Option.some.injEq] at h
     obtain ⟨es, hs, rfl⟩ := h
     exact List.mem_cons_of_mem o (toClosedDExpr_constNames_mem_mentions hs n hn)
-
-/-- Each name a denoted model term mentions is denoted by a name handle mentioned below the handle. -/
-theorem denotesTerm_mentions_handle {s : parse.Input} {e : U32} {tm : Model.Term} (hden : DenotesTerm s e tm) :
-    ∀ nm ∈ tm.mentions, ∃ h, MentionsName s.t e h ∧ DenotesName s h nm := by
-  induction hden with
-  | bound _ | free _ | sort _ _ | natLit _ | strLit _ =>
-    intro nm hm; simp [Model.Term.mentions] at hm
-  | const cell named _ =>
-    intro nm hm
-    simp only [Model.Term.mentions, List.mem_singleton] at hm
-    subst hm
-    exact ⟨_, .const cell, named⟩
-  | app cell _ _ ihf iha =>
-    intro nm hm
-    simp only [Model.Term.mentions, List.mem_append] at hm
-    rcases hm with hm | hm
-    · obtain ⟨h, m, d⟩ := ihf nm hm; exact ⟨h, .appL cell m, d⟩
-    · obtain ⟨h, m, d⟩ := iha nm hm; exact ⟨h, .appR cell m, d⟩
-  | lam cell _ _ iht ihb =>
-    intro nm hm
-    simp only [Model.Term.mentions, List.mem_append] at hm
-    rcases hm with hm | hm
-    · obtain ⟨h, m, d⟩ := iht nm hm; exact ⟨h, .lamT cell m, d⟩
-    · obtain ⟨h, m, d⟩ := ihb nm hm; exact ⟨h, .lamB cell m, d⟩
-  | pi cell _ _ iht ihb =>
-    intro nm hm
-    simp only [Model.Term.mentions, List.mem_append] at hm
-    rcases hm with hm | hm
-    · obtain ⟨h, m, d⟩ := iht nm hm; exact ⟨h, .piT cell m, d⟩
-    · obtain ⟨h, m, d⟩ := ihb nm hm; exact ⟨h, .piB cell m, d⟩
-  | letE cell _ _ _ iht ihv ihb =>
-    intro nm hm
-    simp only [Model.Term.mentions, List.mem_append] at hm
-    rcases hm with (hm | hm) | hm
-    · obtain ⟨h, m, d⟩ := iht nm hm; exact ⟨h, .letT cell m, d⟩
-    · obtain ⟨h, m, d⟩ := ihv nm hm; exact ⟨h, .letV cell m, d⟩
-    · obtain ⟨h, m, d⟩ := ihb nm hm; exact ⟨h, .letB cell m, d⟩
-  | proj cell named _ iha =>
-    intro nm hm
-    simp only [Model.Term.mentions, List.mem_cons] at hm
-    rcases hm with rfl | hm
-    · exact ⟨_, .projOwner cell, named⟩
-    · obtain ⟨h, m, d⟩ := iha nm hm; exact ⟨h, .projArg cell m, d⟩
 
 /-- m3-inductive §2.1: `RepRows`' `SafeBlockRefs` read through the row denotation. -/
 theorem rep_safe_row_refs {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
