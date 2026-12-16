@@ -1,4 +1,4 @@
-import Lean
+import Lean.Elab.Tactic.BuiltinTactic
 
 open Lean Elab Command in
 #eval show CommandElabM Unit from do

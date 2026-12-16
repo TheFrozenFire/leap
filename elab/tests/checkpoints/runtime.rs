@@ -392,17 +392,19 @@ fn suppressed_kernel_refusal_fails_build_without_artifact() {
         1,
     );
     for (label, src) in [("async", base_src.to_owned()), ("sync", sync_src)] {
-        let module = "AeneasMeta";
+        let module = "CompPoly";
         let project = Project::temporary(pinned_project(module));
         let path = project.0.join(module.replace('.', "/")).with_extension("lean");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, &src).unwrap();
-        stage_inputs(&project, &[(module, src.as_str())], &[module]);
+        stage_inputs(&project, &[(module, src.as_str())], &[]);
         let out = project.0.join("out");
         let cache = project.0.join("isolated-cache");
         std::fs::create_dir_all(&cache).unwrap();
         let output = build(&project, &out, module, &[("LEAP_BUILD_CACHE", cache.clone())]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(out.join("status.jsonl").exists(), "{label}: no status.jsonl (status={:?})\nstdout={stdout}\nstderr={stderr}", output.status);
         let row = rows(&out)
             .into_iter()
             .find(|r| r["module"] == module)
