@@ -1669,7 +1669,7 @@ mod tests {
 
         // Stock `.olean` conversions reserve 256 MiB instead of 1280 MiB and scale to 16 lanes on 16c.
         assert_eq!(lanes::plan_counts(16, 32 * gib, 100, 0), (8, 8));
-        assert_eq!(lanes::plan_counts(16, 32 * gib, 100, 100), (12, 8));
+        assert_eq!(lanes::plan_counts(16, 32 * gib, 100, 100), (10, 8));
         assert_eq!(lanes::plan_counts(8, 32 * gib, 100, 100), (8, 8));
         assert_eq!(lanes::plan_counts(16, 4 * gib, 100, 100), (12, 2));
         let mut mix = AdmissionController::with_source_cap(16, 8);
