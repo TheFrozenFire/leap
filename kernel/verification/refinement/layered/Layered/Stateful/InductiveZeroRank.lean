@@ -2100,7 +2100,7 @@ private theorem zeroRankDecrement {waiting : ZeroRankVec} {g count : Usize}
     simpa [List.count_cons, Ne.symm same, same] using old
 
 private theorem zeroRankIdxOf_append_mem {l : List Usize} {u v : Usize}
-    (hu : u ∈ l) (_hv : v ∉ l) :
+    (hu : u ∈ l) :
     (l ++ [v]).idxOf u = l.idxOf u := by
   rw [List.idxOf_append]
   simp [hu]
@@ -2176,11 +2176,11 @@ private theorem zeroRankEdgeOrderPush {allEdges : List (Usize × Usize)} {users 
   intro u v he hu hv
   rcases List.mem_append.mp hu with huOld | huHit
   · rcases List.mem_append.mp hv with hvOld | hvHit
-    · rw [zeroRankIdxOf_append_mem huOld notQueued, zeroRankIdxOf_append_mem hvOld notQueued]
+    · rw [zeroRankIdxOf_append_mem huOld, zeroRankIdxOf_append_mem hvOld]
       exact edgeOrder u v he huOld hvOld
     · simp only [List.mem_singleton] at hvHit
       subst v
-      rw [zeroRankIdxOf_append_mem huOld notQueued, zeroRankIdxOf_append_fresh notQueued]
+      rw [zeroRankIdxOf_append_mem huOld, zeroRankIdxOf_append_fresh notQueued]
       exact List.idxOf_lt_length_of_mem huOld
   · simp only [List.mem_singleton] at huHit
     subst u
