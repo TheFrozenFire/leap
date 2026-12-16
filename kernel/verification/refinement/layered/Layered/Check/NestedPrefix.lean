@@ -1831,7 +1831,18 @@ private theorem checkedLocalBase {G : Ghost} {Δ : Ctx} {a b : check.Checker}
       cases Result.ok_injective call
       exact (checkerLocalBase localCall).trans (congrArg (fun t => t.scope.base_len) engine.sameT)
 
-private theorem paramLocalsScopedFrame {rows : U32 → Option env.Decl} :
+/-- A literal parameter telescope opened with consecutive locals and the domains stripped
+by the checker's final gadget cache. -/
+def RawParamOpenAt (gs : Option inductive.Gadgets) : RawTerm → Nat → List (U32 × RawTerm) → Prop
+  | _, _, [] => True
+  | .pi a b, k, q :: qs =>
+      q.1.val = k ∧ (∃ g, gs = some g ∧ Unannotates g.unary.val g.binary.val a q.2) ∧
+      RawParamOpenAt gs (b.substOne (.free q.1) 0) (k + 1) qs
+  | _, _, _ :: _ => False
+
+/-- A successful parameter walk appends the requested literal prefix to the scoped telescope
+and preserves the checker frame, the free locals and the gadget cache or its first lookup. -/
+theorem paramLocalsScopedFrame {rows : U32 → Option env.Decl} :
     ∀ (iter : core.ops.range.Range Usize) (ck : check.Checker) (ty : U32)
       (params : alloc.vec.Vec U32)
       (out : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × check.Checker),
@@ -1844,17 +1855,25 @@ private theorem paramLocalsScopedFrame {rows : U32 → Option env.Decl} :
         TeleScoped (fun _ => False) qs →
         ∃ G' qs', QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧
           OpenedRun ck'.en.t.scope ck'.en.locals params'.val qs' ∧ ValueFree ck'.en.locals qs' ∧ TeleScoped (fun _ => False) qs' ∧
-          ck'.en.t.scope.base_len = ck.en.t.scope.base_len := by
+          ck'.en.t.scope.base_len = ck.en.t.scope.base_len ∧ GadgetsStep ck ck' ∧
+          ∃ tail, qs' = qs ++ tail ∧ tail.length = iter.«end».val - iter.start.val ∧
+            ck'.en.locals.val.length = ck.en.locals.val.length + tail.length ∧
+            ∀ r, RawTermDenotes (termCell ck.en.t.scope) ty r →
+              RawParamOpenAt ck'.gadgets r ck.en.locals.val.length tail := by
   partial_induct inductive.param_locals_loop
   intro loop ih iter ck ty params out h params' ck' hout G Δ hi ho hg qs hty hopened hfree teleScoped
   subst hout
-  obtain ⟨⟨item, it⟩, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨item, it⟩, nextEq, h⟩ := bind_eq_ok h
   simp only [Aeneas.Std.uncurry_apply_pair] at h
+  have range := range_next_cases nextEq
   cases item with
   | none =>
     obtain ⟨hparams, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     cases hparams
-    exact ⟨G, qs, .refl hi ho, hg, hopened, hfree, teleScoped, rfl⟩
+    rcases range with ⟨le, _, _⟩ | ⟨_, bad, _⟩
+    · exact ⟨G, qs, .refl hi ho, hg, hopened, hfree, teleScoped, rfl, .inl rfl,
+        [], (List.append_nil _).symm, (Nat.sub_eq_zero_of_le le).symm, rfl, fun _ _ => trivial⟩
+    · cases bad
   | some _ =>
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
     obtain ⟨view, hview, h⟩ := bind_eq_ok h
@@ -1866,7 +1885,8 @@ private theorem paramLocalsScopedFrame {rows : U32 → Option env.Decl} :
       subst node
       obtain ⟨ra, rb, rfl, ha, hb⟩ := raw_inv hcell hraw
       obtain ⟨⟨domain, ckU⟩, hu, h⟩ := bind_eq_ok h
-      obtain ⟨g, rfl, _, hgU, hstrip⟩ := unannotated_gadgets ho.env.table ho.store.terms.store hg hu
+      obtain ⟨g, rfl, hs, hn, hstrip⟩ := unannotated_ok ho.store.terms.store hu
+      have hgU := gadgets_after ho.env.table hg hs hn
       obtain ⟨ra', ha', hun⟩ := hstrip ra ha
       obtain ⟨⟨r, ckL⟩, hl, h⟩ := bind_eq_ok h
       cases r with
@@ -1911,10 +1931,26 @@ private theorem paramLocalsScopedFrame {rows : U32 → Option env.Decl} :
             subst value
             exact .inr ⟨(x, ra'), List.mem_append_right _ List.mem_cons_self,
               congrArg UScalar.val isFree⟩
-        obtain ⟨G', qs', hq3, hg', hop', hfree', tele', base'⟩ := ih _ _ _ _ _ h _ _ rfl G1 Δ hq2.inv hq2.outer hg2
+        obtain ⟨G', qs', hq3, hg', hop', hfree', tele', base', step, tail, eq, len, localLen, literal⟩ := ih _ _ _ _ _ h _ _ rfl G1 Δ hq2.inv hq2.outer hg2
           _ bodyScoped (opened.grow hq2.xN hq2.locals) (free.grow' opened hq2.locals) tele
-        exact ⟨G', qs', (post.trans hq2).trans hq3, hg', hop', hfree', tele',
-          base'.trans ((terms_subst_base_len hsubst).trans (checkedLocalBase (a := { ck with gadgets := some g }) hi hl))⟩
+        have final := (post.trans hq2).trans hq3
+        have cache : ck'.gadgets = some g := step.keep hgL
+        refine ⟨G', qs', final, hg', hop', hfree', tele',
+          base'.trans ((terms_subst_base_len hsubst).trans (checkedLocalBase (a := { ck with gadgets := some g }) hi hl)),
+          .of_call hs hn cache final.xN final.xL final.env final.context,
+          (x, ra') :: tail, by rw [eq, List.append_assoc]; rfl, ?_, ?_, ?_⟩
+        · rcases range with ⟨_, bad, _⟩ | ⟨lt, _, start, last⟩
+          · cases bad
+          · rw [List.length_cons, len, start, last]
+            omega
+        · simp only [hloc, List.length_append, List.length_singleton] at localLen
+          rw [List.length_cons]
+          omega
+        · intro r hr
+          cases hraw.functional hr
+          have rest := literal _ hbody
+          simp only [hloc, List.length_append, List.length_singleton] at rest
+          exact ⟨hx, ⟨g, cache, hun⟩, rest⟩
     | _ =>
       obtain ⟨_, -, h⟩ := bind_eq_ok h
       cases (Prod.mk.inj (Result.ok_injective h)).1
@@ -1947,12 +1983,14 @@ private theorem sliceCloneValues {α : Type} {inst : core.clone.Clone α} {s : S
   simp [p.1]
   rfl
 
-private theorem nestedNewCall {inp out : parse.Input} {checks checksOut : nbe.Store}
+/-- The first former, checker calls, saved locals and initial registry of a successful
+nested block setup. -/
+theorem nestedNewCall {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {nst : inductive.Nested}
     {skip : alloc.vec.Vec U32} {localNames : Option U32}
     (h : inductive.Nested.new_inner inp checks inds ctors skip localNames = Result.ok (.Ok nst, out, checksOut)) :
     ∃ (i : inductive.Ind) (t : term.Terms) (selected rest : nbe.Store) (first last : check.Checker),
-      i ∈ inds.val ∧ term.Terms.param_levels inp.t (alloc.vec.Vec.deref i.d.params) = .ok (nst.levels, t) ∧
+      inds.val[0]? = some i ∧ term.Terms.param_levels inp.t (alloc.vec.Vec.deref i.d.params) = .ok (nst.levels, t) ∧
       parse.Input.stage_store { inp with t } checks inp.context = .ok (selected, rest) ∧
       check.Checker.with_safety t inp.env inp.context selected i.d.params i.d.unsafe_ = .ok first ∧
       inductive.param_locals first i.d.ty i.params = .ok (.Ok nst.params, last) ∧
@@ -1961,7 +1999,9 @@ private theorem nestedNewCall {inp out : parse.Input} {checks checksOut : nbe.St
       nst.unsafe_ = i.d.unsafe_ ∧ nst.local_names = localNames ∧ nst.mapping.val = [] ∧
       alloc.slice.Slice.to_vec inductive.Ind.Insts.CoreCloneClone inds = .ok nst.inds ∧
       alloc.slice.Slice.to_vec inductive.Ctor.Insts.CoreCloneClone ctors = .ok nst.ctors ∧
-      nst.replaced.contents.entries = [] := by
+      nst.replaced.contents.entries = [] ∧ nst.ps = i.d.params ∧ nst.np = i.params ∧
+      nst.groups.val = [] ∧ nst.ctor_mapping.val = [] ∧ nst.skip_containers = skip ∧
+      nst.ind_names.val = inds.val.map (·.d.name) := by
   unfold inductive.Nested.new_inner at h
   obtain ⟨i, hi, h⟩ := bind_eq_ok h
   obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
@@ -1999,13 +2039,19 @@ private theorem nestedNewCall {inp out : parse.Input} {checks checksOut : nbe.St
   | Err err => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok args =>
     obtain ⟨families, hfamilies, h⟩ := bind_eq_ok h
-    iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨iter, iterRead, h⟩ := bind_eq_ok h
+    unfold core.slice.Slice.iter at iterRead
+    cases Result.ok_injective iterRead
+    obtain ⟨mapped, mapRun, h⟩ := bind_eq_ok h
+    simp only [core.iter.traits.iterator.Iterator.map.default] at mapRun
+    cases Result.ok_injective mapRun
+    obtain ⟨formerNames, collected, h⟩ := bind_eq_ok h
     obtain ⟨constructors, hctors, h⟩ := bind_eq_ok h
     obtain ⟨_, memo, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     refine ⟨i, t, selected, rest, first, last,
-      List.mem_of_getElem? (slice_index_usize_val hi), hlevels, hstage, hfirst, hlast, ?_,
-      rfl, rfl, rfl, rfl, rfl, rfl, hfamilies, hctors, ?_⟩
+      by simpa using slice_index_usize_val hi, hlevels, hstage, hfirst, hlast, ?_,
+      rfl, rfl, rfl, rfl, rfl, rfl, hfamilies, hctors, ?_, rfl, rfl, rfl, rfl, rfl, ?_⟩
     · unfold nbe.Engine.impl.locals at hlocals
       cases Result.ok_injective hlocals
       have eq := sliceCloneValues (fun _ => rfl) hlocal
@@ -2014,6 +2060,8 @@ private theorem nestedNewCall {inp out : parse.Input} {checks checksOut : nbe.St
       obtain ⟨_, _, memo⟩ := bind_eq_ok memo
       cases Result.ok_injective memo
       rfl
+    · simpa [sliceRest] using collect_map_slice (g := fun ind : inductive.Ind => ind.d.name)
+        (fun _ _ => ⟨(), rfl⟩) collected
 
 private theorem openedNodup {nodes : scope_backend.Storage} {locals : alloc.vec.Vec (U32 × Option U32)}
     {vs : List U32} {qs : List (U32 × RawTerm)} (opened : OpenedRun nodes locals vs qs) :
@@ -2094,9 +2142,9 @@ private theorem nestedNewInv {inp out : parse.Input} {checks checksOut : nbe.Sto
     checker_with_safety_ok hfirst hokT hwT hiT envT hknown cached.1.knownOK (worldOf_static _ _ _ _)
       (fun _ _ => hew ▸ nat) selectedInv
   have start : RawScoped first.en.t.scope i.d.ty (paramsF []) :=
-    RawScoped.of_closed (closed i mem) (htFirst.symm ▸ node)
+    RawScoped.of_closed (closed i (List.mem_of_getElem? mem)) (htFirst.symm ▸ node)
   unfold inductive.param_locals at hlast
-  obtain ⟨G2, qs, post, _, opened, _, tele, baseT⟩ :=
+  obtain ⟨G2, qs, post, _, opened, _, tele, baseT, -⟩ :=
     paramLocalsScopedFrame _ _ _ _ _ hlast _ _ rfl G1 Δ inv outer (gadgets.2.symm ▸ gadgetsInv_none)
       (List.nil : List (U32 × RawTerm)) start ⟨.nil, .nil⟩ (by simp [ValueFree]) trivial
   have xN : TermArenasExtend inp.t.scope last.en.t.scope := node.trans (htFirst ▸ post.xN)
@@ -2154,7 +2202,7 @@ private theorem nestedNewTemplateGrowth {inp out : parse.Input} {checks checksOu
     .ok (.Ok nst, out, checksOut) at call
   obtain ⟨shape, grow, restore, baseLen, _, _, _⟩ :=
     nestedNewInv hok hlw hi env names route cached tables holder base store closed call
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, localNames, _, _, ctors', memo⟩ := nestedNewCall call
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, localNames, _, _, ctors', memo, -⟩ := nestedNewCall call
   exact ⟨shape, grow, restore, baseLen, by rw [localNames]; rfl, ctors', memo⟩
 
 private theorem setNestedCountLoop (nested : Usize) (orig : List inductive.Ind) :
@@ -3834,14 +3882,14 @@ private theorem prepareNested {rows : U32 → Option env.Decl} {inp inp1 : parse
       StoreInv (staticWorld inp1.t inp1.env inp.context inp.context.known) G' checks1 inp1.env := by
   obtain ⟨shape1, grow1, ⟨pqs, restore1⟩, _, checksHolder, vk, ⟨G1, store1⟩⟩ :=
     nestedNewInv hok hw hi env names route cache tables holder base store (fun i mem => (indsOK i mem).1) hnew
-  obtain ⟨i, _, _, _, _, _, iMem, _, _, _, _, _, _, _, _, safe, localNames, _, copyInds, copyCtors, memo⟩ :=
+  obtain ⟨i, _, _, _, _, _, iMem, _, _, _, _, _, _, _, _, safe, localNames, _, copyInds, copyCtors, memo, -⟩ :=
     nestedNewCall hnew
   have pass1 := NestedInputNames.onlyTerms tables compact shape1
   obtain ⟨hok1, hw1, hi1, hx1, hl1⟩ := grow1 hok hw hi
   have env1 := pass1.envOK (env.grow hx1 hw.mem hw1.mem hl1)
   have ih : NestedPrepared rows nst inp1 pqs := by
     refine ⟨hok1, hw1, hi1, env1, pass1.env.tables, pass1.env.compact, localNames,
-      safe.trans (safeI i iMem), restore1, ?_, ?_, ?_⟩
+      safe.trans (safeI i (List.mem_of_getElem? iMem)), restore1, ?_, ?_, ?_⟩
     · intro ind mem
       rw [sliceCloneFromEq (fun _ _ h => cloneIndEq h) copyInds] at mem
       exact ⟨(indsOK _ mem).grow hx1 tables.1 pass1.env.tables.1 pass1.env.names, safeI _ mem⟩

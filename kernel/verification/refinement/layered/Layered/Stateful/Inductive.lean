@@ -7245,22 +7245,9 @@ private theorem nested_new_mapping {s s' : parse.Input} {checks checks' : nbe.St
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {nst : inductive.Nested}
     (h : inductive.Nested.new s checks inds ctors = .ok (.Ok nst, s', checks')) :
     nst.local_names = none ∧ NestedMappingOK nst := by
-  unfold inductive.Nested.new inductive.Nested.new_inner at h
-  iterate 3 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨⟨_, _⟩, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  iterate 3 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨⟨_, _⟩, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨⟨_, _⟩, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  iterate 4 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨⟨params, _⟩, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  iterate 3 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨⟨_, _⟩, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  cases params with
-  | Err err => cases Result.ok_injective h
-  | Ok params =>
-    iterate 6 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-    cases Result.ok_injective h
-    simp [NestedMappingOK, alloc.vec.Vec.new]
+  unfold inductive.Nested.new at h
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, localNames, empty, -⟩ := nestedNewCall h
+  exact ⟨localNames, by simp [NestedMappingOK, empty]⟩
 
 /-- The non-template name allocator skips every former already in the expanded block. -/
 private theorem auxiliary_name_loop_mapping (j : U32) :
@@ -18929,6 +18916,17 @@ private theorem former_safe_rows {s cur : parse.Input} {k : Model.K} {g : RepGho
   rw [← hin.rowsSafe]
   exact List.mem_filter.mpr ⟨mem, by simp [Row.safe, ← den.unsafeEq, ← den.partialEq, good, total]⟩
 
+private theorem former_param_cell {cur : parse.Input} {locals : alloc.vec.Vec (U32 × Option U32)}
+    {qs : List (U32 × RawTerm)} {id : U32} {q : U32 × RawTerm}
+    (den : DenotationArenasOK cur) (bounds : LocalsIn locals cur.t.scope)
+    (values : ValueFree locals qs) (mem : q ∈ qs) (hv : VarOK cur.t.scope locals id q) :
+    DenotesTerm cur id (.free q.1.val) ∧ ∃ ty t, locals.val[q.1.val]? = some (ty, none) ∧
+      DenotesTerm cur ty t ∧ RawTermDenotes (termCell cur.t.scope) ty q.2 := by
+  obtain ⟨ty, val, cell, slot, read⟩ := hv
+  cases values q mem ty val slot
+  obtain ⟨t, dt⟩ := denotesTerm_total_of_arenas den (e := ty) (bounds _ (List.mem_of_getElem? slot)).1
+  exact ⟨.free cell, ty, t, slot, dt, read⟩
+
 private theorem former_params {cur : parse.Input} {locals : alloc.vec.Vec (U32 × Option U32)}
     {params : alloc.vec.Vec U32} {qs : List (U32 × RawTerm)} (priv : Nat → Model.Name)
     (den : DenotationArenasOK cur) (bounds : LocalsIn locals cur.t.scope)
@@ -18942,14 +18940,10 @@ private theorem former_params {cur : parse.Input} {locals : alloc.vec.Vec (U32 �
   induction paired with
   | nil => exact ⟨[], .nil, rfl, .nil, by simp⟩
   | @cons id q ids qs head _ ih =>
-    obtain ⟨ty, val, cell, localEq, -⟩ := head
-    have noneEq := values q (by simp) ty val localEq
-    subst val
-    obtain ⟨t, ht⟩ := denotesTerm_total_of_arenas den (e := ty)
-      (bounds _ (List.mem_of_getElem? localEq)).1
+    obtain ⟨dv, ty, t, localEq, ht, -⟩ := former_param_cell den bounds values List.mem_cons_self head
     obtain ⟨P, paired, eq, -, pub⟩ := ih (fun q h => values q (List.mem_cons_of_mem _ h))
       (List.pairwise_cons.mp order).2
-    refine ⟨(q.1.val, t.toOpen) :: P, .cons ⟨.free cell, ty, localEq, ?_⟩ paired, ?_, ?_, ?_⟩
+    refine ⟨(q.1.val, t.toOpen) :: P, .cons ⟨dv, ty, localEq, ?_⟩ paired, ?_, ?_, ?_⟩
     · simpa only [OpenTerm.close_toOpen] using ht
     · exact congrArg (List.cons q.1.val) eq
     · rw [List.map_cons, eq, ← List.map_cons (f := fun q : U32 × RawTerm => q.1.val), List.pairwise_map]
@@ -37116,6 +37110,191 @@ private theorem block_discovery_dims {k : Model.K} {b : BlockDecl} {ps container
   refine ⟨J, η, sort, coord, len, params, indices, fun c => ?_⟩
   obtain ⟨i, ctor, rc, mem, hi, hc, slot, ⟨ind, np, kind⟩, handles⟩ := slots a (c.cast len)
   exact ⟨i, ctor, hi, hc, fields c rc mem slot ind np _ kind, handles⟩
+
+private theorem block_param_open_raw {gs : Option inductive.Gadgets} {unary binary : List Model.Name}
+    {N : U32 → SessionHead} (L : U32 → ULevel)
+    (gad : ∀ g, gs = some g →
+      (∀ i, some i ∈ g.unary.val ↔ ∃ n ∈ unary, N i = .name n) ∧
+      (∀ i, some i ∈ g.binary.val ↔ ∃ n ∈ binary, N i = .name n))
+    {r k qs} (raw : RawParamOpenAt gs r k qs) :
+    ParamOpenAt unary binary (block_decode N L r) k (qs.map (block_binder N L)) ∧
+      (qs.map (block_binder N L)).map Prod.fst = List.range' k qs.length := by
+  induction qs generalizing k r with
+  | nil => exact ⟨trivial, rfl⟩
+  | cons q qs ih =>
+    cases r <;> simp only [RawParamOpenAt] at raw
+    obtain ⟨eq, ⟨g, found, strip⟩, tail⟩ := raw
+    obtain ⟨hu, hb⟩ := gad g found
+    obtain ⟨opened, ids⟩ := ih tail
+    rw [block_decode_subst, eq] at opened
+    refine ⟨⟨eq, block_strip L hu hb strip, opened⟩, ?_⟩
+    rw [List.map_cons, List.map_cons, ids, List.length_cons, List.range'_succ]
+    exact congrArg (fun x => x :: List.range' (k + 1) qs.length) eq
+
+private theorem block_primary_decode {cur : parse.Input} {e : U32} {r : RawTerm} {t : Model.Term}
+    {L : U32 → ULevel} (levels : ∀ {i u}, DenotesLevel cur i u → L i = u)
+    (den : DenotesTerm cur e t) (read : RawTermDenotes (termCell cur.t.scope) e r) :
+    block_decode (block_head cur (fun _ => .anonymous) 0) L r = t.toOpen :=
+  block_root_decode (fun a => Fin.elim0 a) levels (fun _ _ a => Fin.elim0 a)
+    (fun a h => by rw [block_no_private] at h; cases h)
+    (by rw [OpenTerm.close_toOpen]; exact den) read
+
+private theorem block_saved_params {cur : parse.Input} {params : alloc.vec.Vec U32}
+    {locals : alloc.vec.Vec (U32 × Option U32)} {qs : List (U32 × RawTerm)}
+    {L : U32 → ULevel} (levels : ∀ {i u}, DenotesLevel cur i u → L i = u)
+    (den : DenotationArenasOK cur) (bounds : LocalsIn locals cur.t.scope)
+    (opened : OpenedRun cur.t.scope locals params.val qs) (values : ValueFree locals qs) :
+    let P := qs.map (block_binder (block_head cur (fun _ => .anonymous) 0) L)
+    (∀ priv, BlockStageParams cur priv params locals P) ∧
+    ∀ p ∈ P, ∀ priv, (OpenTerm.close priv p.2).toOpen = p.2 := by
+  intro P
+  have pair (v q) (h : VarOK cur.t.scope locals v q) (mem : q ∈ qs) :
+      ∃ t, block_decode (block_head cur (fun _ => .anonymous) 0) L q.2 = t.toOpen ∧
+        DenotesTerm cur v (.free q.1.val) ∧
+        ∃ ty, locals.val[q.1.val]? = some (ty, none) ∧ DenotesTerm cur ty t := by
+    obtain ⟨dv, ty, t, slot, dt, read⟩ := former_param_cell den bounds values mem h
+    exact ⟨t, block_primary_decode levels dt read, dv, ty, slot, dt⟩
+  constructor
+  · intro priv
+    unfold BlockStageParams
+    rw [List.forall₂_map_right_iff]
+    exact Layered.Check.forall₂_imp_mem opened.1 fun v q h mem => by
+      obtain ⟨t, eq, dv, ty, slot, dt⟩ := pair v q h mem
+      exact ⟨dv, ty, slot, by simp only [block_binder, eq, OpenTerm.close_toOpen]; exact dt⟩
+  · intro p hp priv
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+    obtain ⟨v, hv⟩ := Layered.Check.forall₂_mem_right opened.1 hq
+    obtain ⟨t, eq, -⟩ := pair v q hv hq
+    simp only [block_binder, eq, OpenTerm.close_toOpen]
+
+private theorem block_new_model {cur : parse.Input} {nst : inductive.Nested}
+    {unary binary : List Model.Name} {gs : Option inductive.Gadgets} {qs : List (U32 × RawTerm)}
+    {e : U32} {t : Model.Term} {r : RawTerm}
+    (den : DenotationArenasOK cur) (keys : NameKeysOK cur.env)
+    (bounds : LocalsIn nst.locals cur.t.scope)
+    (gadgets : BlockStageGadgets cur unary binary)
+    (cache : ∀ g, gs = some g → inductive.Gadgets.find cur.t cur.env cur.context = .ok g)
+    (dt : DenotesTerm cur e t) (read : RawTermDenotes (termCell cur.t.scope) e r)
+    (opened : OpenedRun cur.t.scope nst.locals nst.params.val qs)
+    (values : ValueFree nst.locals qs) (lit : RawParamOpenAt gs r 0 qs) :
+    ∃ P, P.map Prod.fst = qs.map (fun q => q.1.val) ∧ P.length = qs.length ∧ P.map Prod.fst = List.range qs.length ∧
+      ParamOpenAt unary binary t.toOpen 0 P ∧
+      (∀ priv, BlockStageParams cur priv nst.params nst.locals P) ∧
+      ∀ p ∈ P, ∀ priv, (OpenTerm.close priv p.2).toOpen = p.2 := by
+  let _ : Nonempty ULevel := ⟨.zero⟩
+  obtain ⟨L, levels⟩ := former_selector (R := DenotesLevel cur) DenotesLevel.functional
+  let N := block_head cur (fun _ => .anonymous) 0
+  have names : ∀ i n, N i = .name n → DenotesName cur i n := fun _ _ h => (block_head_name.mp h).1
+  have pub {ns : List Model.Name} : ∀ i n, n ∈ ns → DenotesName cur i n → N i = .name n :=
+    fun _ _ _ d => block_head_name.mpr ⟨d, fun a => Fin.elim0 a⟩
+  obtain ⟨g, found, us, bs⟩ := gadgets
+  obtain ⟨params, ids⟩ := block_param_open_raw (N := N) (unary := unary) (binary := binary) L
+    (fun g' eq => by
+      cases Result.ok_injective (found.symm.trans (cache g' eq))
+      exact ⟨block_gadget_members keys names pub us, block_gadget_members keys names pub bs⟩) lit
+  rw [block_primary_decode levels dt read] at params
+  exact ⟨qs.map (block_binder N L), by rw [List.map_map]; rfl, List.length_map _, ids.trans List.range_eq_range'.symm, params,
+    block_saved_params levels den bounds opened values⟩
+
+private theorem block_new_first {cur : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {hdr : inductive.BlockHeader} {b : BlockDecl} {i : inductive.Ind}
+    (hden : DenotesBlockInputs cur inds.val ctors.val hdr b)
+    (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
+    (hit : inds.val[0]? = some i) :
+    i.d.unsafe_ = false ∧ i.params.val = b.params ∧ hdr.ps.val = i.d.params.val ∧
+    ∃ h0 : 0 < b.types.length, DenotesTerm cur i.d.ty (b.types[0]'h0).sig.type := by
+  obtain ⟨-, -, -, -, ps, -, -, -, all⟩ := hden
+  generalize inds.val = xs at hit ps all
+  cases xs with
+  | nil => cases hit
+  | cons x xs =>
+    cases Option.some.inj hit
+    have h0 : 0 < b.types.length := by rw [← all.length_eq]; simp
+    obtain ⟨sig, _, _, _, _, params, _, safe, _⟩ := HostBridge.forall₂_getElem all 0 (by simp) h0
+    have flag := List.all_eq_true.mp hsafe _ (List.getElem_mem h0)
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at flag
+    exact ⟨safe.trans flag.1, params, ps _ _ rfl, h0, sig.2.2⟩
+
+private theorem nested_new_discover_params {s cur mid : parse.Input} {g : RepGhost}
+    {rows : List Model.Row} {checks checks' : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {hdr : inductive.BlockHeader} {nst : inductive.Nested} {b : BlockDecl} {ps unary binary : List Model.Name}
+    (hmid : BlockStageNeutral s g rows List.nil cur checks)
+    (hinputs : BlockInputsWF cur inds.val ctors.val)
+    (hden : DenotesBlockInputs cur inds.val ctors.val hdr b)
+    (hclosedInds : ∀ i ∈ inds.val, TermClosed cur.t i.d.ty)
+    (hps : List.Forall₂ (DenotesName cur) hdr.ps.val ps)
+    (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
+    (hgadgets : BlockStageGadgets cur unary binary)
+    (hnew : inductive.Nested.new cur checks inds ctors = .ok (.Ok nst, mid, checks')) :
+    BlockStageNeutral s g rows List.nil mid checks' ∧ NestedWF nst mid ∧
+    ArenasExtend cur mid ∧ mid = {cur with t := mid.t} ∧
+    nst.inds.val = inds.val ∧ nst.ctors.val = ctors.val ∧ nst.ind_names.val = inds.val.map (·.d.name) ∧
+    nst.mapping.val = [] ∧ nst.ctor_mapping.val = [] ∧ nst.groups.val = [] ∧ nst.local_names = none ∧
+    nst.skip_containers.val = [] ∧ nst.replaced.contents.entries = [] ∧ nst.unsafe_ = false ∧
+    (∃ i, inds.val[0]? = some i ∧ nst.ps = i.d.params) ∧ nst.ps.val = hdr.ps.val ∧
+    nst.np.val = b.params ∧ BlockStageLevels mid nst.levels ps ∧ BlockStageGadgets mid unary binary ∧
+    nst.locals.val.length = b.params ∧
+    ∃ P, P.length = b.params ∧ P.map Prod.fst = List.range b.params ∧
+      (∃ h0 : 0 < b.types.length, ParamOpenAt unary binary (b.types[0]'h0).sig.type.toOpen 0 P) ∧
+      (∀ priv, BlockStageParams mid priv nst.params nst.locals P) ∧
+      (∃ qs, List.Forall₂ (VarOK mid.t.scope nst.locals) nst.params.val qs ∧ TeleScoped (fun _ => False) qs ∧
+        ValueFree nst.locals qs ∧ qs.map (fun q => q.1.val) = List.range b.params) ∧
+      ∀ p ∈ P, ∀ priv, (OpenTerm.close priv p.2).toOpen = p.2 := by
+  obtain ⟨grow, core, good⟩ := nested_new_stage_core hmid.toBlockStageCore hinputs hnew
+  have wf := good nst rfl
+  unfold inductive.Nested.new at hnew
+  obtain ⟨i, t, selected, rest, first, last, hit, lv, store, start, run, loc, -, eq, eq', safe,
+    localNames, empty, is, cs, memo, psEq, npEq, groups, ctorMap, skip, names⟩ := nestedNewCall hnew
+  obtain ⟨sa, np, ps0, h0, ty⟩ := block_new_first hden hsafe hit
+  subst mid checks'
+  rw [sa] at start
+  rw [ps0] at hps
+  have stage : BlockStageAt BlockStageMode.outer s g rows List.nil cur checks := hmid
+  obtain ⟨G, Δ, valid, outer, _, _, _, terms, ev, ctx, hk, noLocals, noGadgets⟩ :=
+    block_checker_start stage (terms_param_levels_steps lv) store start
+  have phys := hmid.store.terms
+  have scopeEq := ((terms_param_levels_steps lv).ok phys.store phys.levels phys.inst).1
+  have nodes : TermArenasExtend cur.t.scope first.en.t.scope := by
+    rw [terms, scopeEq]; exact TermArenasExtend.refl _
+  have hscoped : RawScoped first.en.t.scope i.d.ty (paramsF []) :=
+    RawScoped.of_closed (hclosedInds i (List.mem_of_getElem? hit)) nodes
+  unfold inductive.param_locals at run
+  obtain ⟨G', qs, post, _, opened, values, tele, _, cache, tail, same, len, count, lit⟩ :=
+    paramLocalsScopedFrame _ _ _ _ _ run _ _ rfl G Δ valid outer (noGadgets.symm ▸ gadgetsInv_none)
+      (List.nil : List (U32 × RawTerm)) hscoped ⟨.nil, .nil⟩ (by simp [ValueFree]) trivial
+  have known : nbe.Known.new cur.env cur.context = .ok first.en.known := by
+    rw [hk]; exact known_new_nonlive hmid.context.2.1
+  have next := block_checker_exit (ck := first) (ck' := last) stage core grow
+    ((generation_checker_with_safety_verdicts cur.base_verdicts start).trans (stage_store_from store).2)
+    ev ctx known post
+  have levels := block_former_levels phys hps lv grow (terms ▸ post.xL)
+  have size : qs.length = b.params := by rw [same, List.nil_append]; exact len.trans np
+  have num : nst.locals.val.length = b.params := by
+    rw [loc, count, noLocals, List.length_nil, Nat.zero_add, ← List.nil_append tail, ← same, size]
+  have gadgets := hgadgets.grow grow
+  refine ⟨next, wf, grow, rfl, sliceCloneFromEq (fun _ _ => cloneIndEq) is,
+    sliceCloneFromEq (fun _ _ => cloneCtorEq) cs, names, empty, ctorMap, groups, localNames,
+    by rw [skip]; rfl, memo, safe.trans sa, ⟨i, hit, psEq⟩, by rw [psEq, ps0], by rw [npEq, np],
+    levels, gadgets, num, ?_⟩
+  have find (g) (hg : last.gadgets = some g) :
+      inductive.Gadgets.find last.en.t cur.env cur.context = .ok g := by
+    rcases cache with e | ⟨_, g', e, found⟩
+    · rw [e, noGadgets] at hg; cases hg
+    · rw [post.env, ev, post.context, ctx] at found
+      rwa [Option.some.inj (e.symm.trans hg)] at found
+  obtain ⟨r, read⟩ := DenotesTerm.exists_raw ty
+  have raw := lit r (read.mono nodes.cells)
+  rw [noLocals, List.length_nil] at raw
+  rw [List.nil_append] at same
+  subst tail
+  have localsEq := alloc.vec.Vec.ext _ _ loc
+  rw [← localsEq] at opened values
+  have den : DenotationArenasOK { cur with t := last.en.t } :=
+    ⟨core.store.keys, core.store.terms, core.store.termNames⟩
+  obtain ⟨P, sameIds, length, ids, param, paired, pub⟩ := block_new_model (nst := nst) den core.store.keys
+    wf.terms.locals gadgets find (ty.mono grow) (read.mono grow.2.2.1.cells) opened values raw
+  rw [size] at ids
+  refine ⟨P, length.trans size, ids, ⟨h0, param⟩, paired, ⟨qs, opened.1, tele, values, sameIds.symm.trans ids⟩, pub⟩
 
 /-- m3-inductive §2.2 N1. Discovery produces the catalogue, the registry and the expanded trees.
 Container coordinates and arities are read from the host before N3 builds its constructor evidence.
