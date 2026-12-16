@@ -315,12 +315,41 @@ impl<C: Core> Elab<C> {
         (out, extra_errors)
     }
 
+    /// Construct a plain-text error message at `reference` without going through the Lean meta layer.
+    fn plain_error_message(&self, reference: &Syntax, text: String) -> Message {
+        let src = self.parser_view.as_ref().map_or("", |v| &v.src);
+        let line_col = |pos: u32| {
+            let pos = pos as usize;
+            let prefix = &src[..src.floor_char_boundary(pos.min(src.len()))];
+            let line = 1 + prefix.bytes().filter(|&b| b == b'\n').count();
+            let column = if pos > src.len() { pos - src.len() } else { prefix.rsplit('\n').next().unwrap_or("").chars().count() };
+            (line, column)
+        };
+        let reference = if reference.head_pos().is_some() { reference } else { self.get_ref() };
+        let start = reference.head_pos().unwrap_or(0);
+        let (line, column) = line_col(start);
+        let end = reference.tail_end().map(line_col);
+        Message {
+            line,
+            column,
+            end,
+            name: None,
+            severity: Severity::Error,
+            silent: false,
+            flags: Default::default(),
+            text: text.into(),
+            lean: None,
+            reported: false,
+        }
+    }
+
     /// Report kernel refusals and return the rendered structured messages for LSP diagnostics.
+    /// Every non-suppressed refusal produces at least one error diagnostic even if structured formatting fails.
     pub(crate) fn report_kernel_refusals_messages(
         &mut self,
         refusals: Vec<crate::kernel::worker::Refusal>,
         consts: &mut Vec<crate::env::Const>,
-    ) -> R<Vec<Rc<Message>>> {
+    ) -> Vec<Rc<Message>> {
         let mut out = Vec::new();
         for r in refusals {
             let name = r.name(self.m.st());
@@ -339,12 +368,16 @@ impl<C: Core> Elab<C> {
             };
             self.render_message_texts();
             let kernel_messages = std::mem::replace(&mut self.messages, outer);
-            logged?;
-            out.extend(kernel_messages.iter().filter(|m| !m.reported).cloned());
+            let produced: Vec<Rc<Message>> = kernel_messages.iter().filter(|m| !m.reported).cloned().collect();
+            let has_error = logged.is_ok() && produced.iter().any(|m| m.severity == Severity::Error);
+            out.extend(produced);
+            if !has_error {
+                out.push(Rc::new(self.plain_error_message(&reference, format!("(kernel) {}", r.message))));
+            }
             let Some(i) = consts.iter().position(|c| c.name == name) else { continue };
             self.refusal_fallback(&r, name, consts, i);
         }
-        Ok(out)
+        out
     }
 
     /// The end of the command: the messages of its snapshot tasks after its own (stock's frontend reports a
@@ -592,6 +625,53 @@ mod tests {
         assert!(!el.suppressed_decls.contains(&loud));
         assert_eq!(el.decl_refs[&quiet].head_pos(), Some(1));
         assert_eq!(el.decl_refs[&loud].head_pos(), Some(1));
+    }
+
+    #[test]
+    fn lsp_kernel_refusal_emits_error_and_runs_fallback_when_formatting_fails() {
+        use crate::kernel::{report::{Exception, Report}, worker::{Fallback, Refusal, wire_name}};
+        use crate::syntax::{Info, Node};
+        let mut el = elab();
+        let prop = el.m.st.prop();
+        let at = Syntax::with_info(Node::Atom("theorem".into()), Info::Synth { pos: 4, end: 11, canonical: true });
+        let first = el.m.st.names.of("bad1");
+        let second = el.m.st.names.of("bad2");
+        el.decl_refs.insert(first, at.clone());
+        el.decl_refs.insert(second, at);
+        let mut consts = vec![
+            crate::env::Const { name: first, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Axiom, unsafe_: false },
+            crate::env::Const { name: second, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Axiom, unsafe_: false },
+        ];
+        // `elab()` has no meta layer, so structured `log_kernel_refusal` returns `Err`.
+        let report = Report {
+            names: Vec::new(),
+            levels: Vec::new(),
+            terms: Vec::new(),
+            locals: Vec::new(),
+            bound: 0,
+            provisional: Vec::new(),
+            exception: Exception::Other("type mismatch".into()),
+        };
+        let refusals = vec![
+            Refusal {
+                name: wire_name(&el.m.st.names, first),
+                message: "type mismatch".into(),
+                report: Some(report),
+                fallback: Fallback::None,
+            },
+            Refusal {
+                name: wire_name(&el.m.st.names, second),
+                message: "unknown constant".into(),
+                report: None,
+                fallback: Fallback::None,
+            },
+        ];
+        let msgs = el.report_kernel_refusals_messages(refusals, &mut consts);
+        assert_eq!(msgs.len(), 2, "both refusals must produce diagnostics");
+        assert!(msgs.iter().all(|m| m.severity == Severity::Error));
+        assert_eq!(msgs[0].text(), "(kernel) type mismatch");
+        assert_eq!(msgs[1].text(), "(kernel) unknown constant");
+        assert!(consts.is_empty(), "refusal_fallback must still drop refused constants");
     }
 
 }

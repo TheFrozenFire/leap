@@ -435,10 +435,14 @@ impl BuildKernel {
     }
 
     pub fn start_bin(exe: &std::path::Path) -> Result<Self, String> {
-        static TRUST_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let seq = TRUST_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let trust_log = std::env::temp_dir().join(format!("leap-kernel-trust-{}-{seq}.log", std::process::id()));
-        Self::start_bin_with_trust(exe, None, Some(trust_log), true, None)
+        let trust_log = create_trust_log_path()?;
+        match Self::start_bin_with_trust(exe, None, Some(trust_log.clone()), true, None) {
+            Ok(kernel) => Ok(kernel),
+            Err(e) => {
+                remove_trust_log(&trust_log);
+                Err(e)
+            }
+        }
     }
 
     fn start_inheriting(inherit_pid: u32, trust_log: Option<&std::path::Path>) -> Result<Self, String> {
@@ -629,6 +633,44 @@ impl BuildKernel {
         let reader = stream.try_clone().map_err(|e| e.to_string())?;
         let fd = std::os::fd::AsRawFd::as_raw_fd(&reader);
         Worker::ready(None, Box::new(stream), Box::new(reader), fd)
+    }
+
+    /// Connect to a forked kernel session `name`, replay `extra_imports`, enter `native`, and submit
+    /// `CheckStrict(packet)` asynchronously so checking runs in parallel inside `kernel-worker` while the
+    /// zygote polls `RepackSession::fd()` without spawning persistent threads.
+    pub fn start_repack_session(
+        name: &str,
+        extra_imports: &[(NativeModule, SectionAt, bool)],
+        native: NativeModule,
+        packet: Option<Vec<u8>>,
+        provenance: Provenance,
+    ) -> Result<RepackSession, String> {
+        let Self::Background(mut worker) = Self::connect(name)? else {
+            unreachable!("BuildKernel::connect always returns Background");
+        };
+        for (imp_mod, imp_at, from_cache) in extra_imports {
+            let req = if *from_cache {
+                Request::ImportCachedSection(imp_mod.clone(), imp_at.clone())
+            } else {
+                Request::ImportSection(imp_mod.clone(), imp_at.clone())
+            };
+            worker.request(&req);
+            worker.pending_imports += 1;
+            if worker.pending_imports >= 16 {
+                worker.pending_imports -= 1;
+                worker.answer()??;
+            }
+        }
+        worker.finish()?;
+        worker.request(&Request::BeginModule(native));
+        worker.done()?;
+        let has_check = if let Some(bytes) = packet {
+            worker.request(&Request::CheckStrict(bytes, Limits::NONE.check_limit()));
+            true
+        } else {
+            false
+        };
+        Ok(RepackSession { worker, provenance, has_check })
     }
 
     pub fn check(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
@@ -1619,6 +1661,55 @@ pub struct Worker {
     earlier: Totals,
 }
 
+/// An in-flight kernel session asynchronously checking a repacked module (`BeginModule` + `CheckStrict`) inside
+/// `kernel-worker`, whose socket fd can be polled alongside lane pidfds without threads in the zygote process.
+pub struct RepackSession {
+    worker: Worker,
+    provenance: Provenance,
+    has_check: bool,
+}
+
+impl RepackSession {
+    pub fn fd(&self) -> std::os::fd::RawFd {
+        self.worker.fd
+    }
+
+    pub fn is_ready(&self) -> bool {
+        if !self.has_check {
+            return true;
+        }
+        let mut pfd = [libc::pollfd { fd: self.worker.fd, events: libc::POLLIN, revents: 0 }];
+        matches!(leap_sys::process::poll_fds(&mut pfd, 0), Ok(n) if n > 0)
+            || (pfd[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0
+    }
+
+    /// Wait for the pending `CheckStrict` reply, commit the module in the session (recording `(module, hash)` in
+    /// `TrustState`), and return `(new_kernel_hash, new_kernel_bytes)`.
+    pub fn finish(mut self) -> Result<(crate::artifact::Hash, Vec<u8>), String> {
+        if self.has_check
+            && let Err(err) = self.worker.done()
+        {
+            self.worker.request(&Request::RollbackModule);
+            let _ = self.worker.done();
+            return Err(err);
+        }
+        self.worker.request(&Request::CommitModule(self.provenance));
+        let mut bytes = self.worker.done()?;
+        if bytes.len() < 32 {
+            return Err("short kernel commit response".into());
+        }
+        let hash: crate::artifact::Hash = bytes[..32].try_into().unwrap();
+        bytes.drain(..32);
+        Ok((hash, bytes))
+    }
+
+    /// Close this session's cloned socket fds in a forked child lane without sending `Request::Quit`
+    /// to the parent zygote's live kernel session.
+    pub fn abandon_in_child(mut self) {
+        self.worker.ended = true;
+    }
+}
+
 /// A kernel worker's instructions, cycles and user and system CPU times since it started.
 #[derive(Clone, Copy, Default)]
 struct Totals {
@@ -2262,7 +2353,7 @@ impl Drop for Worker {
         }
         let cleanup_trust_log = |log: &Option<std::path::PathBuf>, owns: bool| {
             if owns && let Some(path) = log {
-                let _ = std::fs::remove_file(path);
+                remove_trust_log(path);
             }
         };
         if self.ended {
@@ -2482,6 +2573,28 @@ struct TrustLog {
     read_offset: u64,
 }
 
+/// Create a private `0700` directory via `mkdtemp` and return the path to `trust.log` inside it.
+fn create_trust_log_path() -> Result<std::path::PathBuf, String> {
+    use std::os::unix::ffi::OsStrExt;
+    static TRUST_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TRUST_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let template = std::env::temp_dir().join(format!("leap-kernel-trust-{}-{seq}-XXXXXX", std::process::id()));
+    let template_c = std::ffi::CString::new(template.as_os_str().as_bytes())
+        .map_err(|e| format!("kernel trust log directory template: {e}"))?;
+    let dir_c = leap_sys::fs::temp_dir(template_c)
+        .map_err(|e| format!("create kernel trust log directory: {}", std::io::Error::from_raw_os_error(e)))?;
+    let dir = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(dir_c.as_bytes()));
+    Ok(dir.join("trust.log"))
+}
+
+/// Remove a kernel-owned `trust.log` and its enclosing private directory.
+fn remove_trust_log(path: &std::path::Path) {
+    let _ = std::fs::remove_file(path);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
 impl TrustLog {
     fn open(path: &std::path::Path) -> Result<Self, String> {
         use std::os::unix::fs::OpenOptionsExt;
@@ -2490,6 +2603,7 @@ impl TrustLog {
             .read(true)
             .append(true)
             .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
             .open(path)
             .map_err(|e| format!("open kernel trust log {}: {e}", path.display()))?;
         Ok(Self { file, read_offset: 0 })
@@ -2818,11 +2932,12 @@ fn listen_for_cancels() -> Result<(), String> {
     let name = cancel_socket(std::process::id());
     let address = std::os::unix::net::SocketAddr::from_abstract_name(&name).map_err(|e| e.to_string())?;
     let socket = std::os::unix::net::UnixDatagram::bind_addr(&address).map_err(|e| format!("{name}: {e}"))?;
+    leap_sys::process::enable_dgram_passcred(&socket).map_err(|e| format!("{name}: passcred: {e}"))?;
     std::thread::Builder::new().name("kernel-cancel".into()).spawn(move || {
         let mut message = [0u8; 12];
         loop {
-            match socket.recv(&mut message) {
-                Ok(12) => {}
+            match leap_sys::process::recv_same_uid_dgram(&socket, &mut message) {
+                Ok(Some(12)) => {}
                 Ok(_) => continue,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => return,
@@ -2913,6 +3028,9 @@ fn listen_for_forks() -> Result<(), String> {
     std::thread::Builder::new().name("kernel-forker".into()).spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut stream) = conn else { continue };
+            if !leap_sys::process::peer_is_self_uid(&stream).unwrap_or(false) {
+                continue;
+            }
             let mut op = [0u8; 1];
             if stream.read_exact(&mut op).is_err() { continue; }
             match op[0] {
@@ -3159,7 +3277,12 @@ fn start_uncounted(name: String, body: Box<dyn FnOnce() + Send>) -> std::io::Res
 /// connection or quits.
 fn serve_session(slot: &'static Slot, session: Session) -> Result<(), String> {
     let Session { listener, frozen, id, threads } = session;
-    let (stream, _) = listener.accept().map_err(|e| format!("accept a kernel session's client: {e}"))?;
+    let stream = loop {
+        let (stream, _) = listener.accept().map_err(|e| format!("accept a kernel session's client: {e}"))?;
+        if leap_sys::process::peer_is_self_uid(&stream).unwrap_or(false) {
+            break stream;
+        }
+    };
     slot.session.lock().unwrap().1 = None;
     drop(listener);
     let mut kernel = match frozen {
@@ -3680,7 +3803,7 @@ fn take_named(refused: &mut Vec<Refusal>, names: &[WireName]) -> Vec<Refusal> {
 /// A declaration the kernel refused in a `Check`, and what Lean's `addAsAxiom` put in its place.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Refusal {
-    name: WireName,
+    pub(crate) name: WireName,
     /// The kernel's error.
     pub message: String,
     /// Its structured exception, read before the refused declaration was rolled back.
@@ -5194,6 +5317,30 @@ mod tests {
     }
 
     #[test]
+    fn trust_log_uses_private_dir_and_refuses_symlinks() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = create_trust_log_path().unwrap();
+        let dir = path.parent().unwrap().to_path_buf();
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "trust log dir must be private 0700, got {mode:o}");
+
+        let target = dir.join("target.log");
+        std::fs::write(&target, b"").unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(TrustLog::open(&path).is_err(), "TrustLog::open must refuse symlinks");
+
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_file(&target).unwrap();
+        let log = TrustLog::open(&path).unwrap();
+        let file_mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(file_mode, 0o600, "trust log file must be 0600, got {file_mode:o}");
+        drop(log);
+        remove_trust_log(&path);
+        assert!(!path.exists());
+        assert!(!dir.exists());
+    }
+
+    #[test]
     fn lsp_trusted_store_allows_prebuilt_workspace_sections_after_fork() {
         let dir = std::env::temp_dir().join(format!("leap-trust-lsp-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -6149,5 +6296,68 @@ mod tests {
         assert_eq!(stop2, Stop::Quit);
         let mut cur = out3.as_slice();
         for _ in 0..3 { receive::<Response>(&mut cur).unwrap().result.unwrap(); }
+    }
+
+    #[test]
+    fn repack_sessions_run_concurrently_and_commit_trusted_sections() {
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.ancestors().map(|d| d.join("leap-elab")).find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("no leap-elab binary above {}", exe.display()));
+        let dir = std::env::temp_dir().join(format!("leap-repack-sessions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut base = BuildKernel::start_bin(&bin).unwrap();
+        base.register_modules(&[(0, "M0".into()), (1, "M1".into()), (2, "M2".into()), (3, "M3".into())]).unwrap();
+
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let base_n = st.names.of("Pkg.Base");
+        let left_n = st.names.of("Pkg.Left");
+        let right_n = st.names.of("Pkg.Right");
+        let bad_n = st.names.of("Pkg.Bad");
+        let missing_n = st.names.of("Pkg.Missing");
+
+        let c_base = Const { name: base_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let c_left = Const { name: left_n, lparams: vec![], ty: st.cnst(base_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let c_right = Const { name: right_n, lparams: vec![], ty: st.cnst(base_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let c_bad = Const { name: bad_n, lparams: vec![], ty: st.cnst(missing_n, &[]), kind: Kind::Axiom, unsafe_: false };
+
+        let env = crate::env::Env::new(Vec::new());
+        base.begin_module(NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() }).unwrap();
+        base.check(&st, &env, &[&c_base]).unwrap();
+        let (m0_hash, _) = base.commit_module(Provenance::Source).unwrap();
+        base.publish_frozen().unwrap();
+
+        let sock = |tag: &str| format!("leap-test-repack-{}-{tag}", std::process::id());
+        let (s1, s2, s3) = (sock("m1"), sock("m2"), sock("m3"));
+        base.fork_async(&s1, 2).unwrap();
+        base.fork_async(&s2, 2).unwrap();
+        base.fork_async(&s3, 1).unwrap();
+
+        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, m0_hash)], partial_axioms: Vec::new() };
+        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(0, m0_hash)], partial_axioms: Vec::new() };
+        let m3 = NativeModule { index: 3, name: "M3".into(), imports: vec![(0, m0_hash)], partial_axioms: Vec::new() };
+
+        let r1 = BuildKernel::start_repack_session(&s1, &[], m1.clone(), Some(Writer::transport(&st, &[&c_left])), Provenance::Source).unwrap();
+        let r2 = BuildKernel::start_repack_session(&s2, &[], m2.clone(), Some(Writer::transport(&st, &[&c_right])), Provenance::Source).unwrap();
+        let r3 = BuildKernel::start_repack_session(&s3, &[], m3, Some(Writer::transport(&st, &[&c_bad])), Provenance::Source).unwrap();
+
+        let (h1, b1) = r1.finish().unwrap();
+        let (h2, b2) = r2.finish().unwrap();
+        assert!(r3.finish().is_err(), "repack referencing unknown constant must fail cleanly");
+
+        let p1 = dir.join("m1.sec");
+        let p2 = dir.join("m2.sec");
+        std::fs::write(&p1, &b1).unwrap();
+        std::fs::write(&p2, &b2).unwrap();
+
+        base.import_section_async(m1, SectionAt { path: p1, offset: 0, len: b1.len() as u64, hash: h1 }).unwrap();
+        base.import_section_async(m2, SectionAt { path: p2, offset: 0, len: b2.len() as u64, hash: h2 }).unwrap();
+        assert!(base.declared(&st, left_n));
+        assert!(base.declared(&st, right_n));
+        assert!(!base.declared(&st, bad_n));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
