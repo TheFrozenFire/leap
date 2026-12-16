@@ -207,17 +207,15 @@ The end statement is `kernel_sound` in [kernel-end-statement-leap.md](kernel-end
 
 Both exports reach the same 11 admitted proofs in [M3](stateful-layer-m3-inductive.md#open-proofs-behind-the-checked-block), two in `L/Stateful/CheckedBlock.lean` and nine in `L/Stateful/Inductive.lean`. Paths here are relative to `kernel/verification/refinement/`, with `L/` standing for `layered/Layered/`.
 
-The table groups the work by proof argument and records which results each stage uses. One theorem can span several rows. For example, the constructor bounds in 3 need the checker state from 1, while interpreting those constructors in 4 also needs the host readings from 2. Dependencies describe the facts needed to finish each row. Proofs can proceed against the [stage statements](stateful-layer-m3-inductive.md#22-stage-by-stage) before their suppliers land.
+The table groups the remaining work by proof argument. The numbers identify the same tasks across landings. Dependencies describe the facts needed to finish each row. Proofs can proceed against the [stage statements](stateful-layer-m3-inductive.md#22-stage-by-stage) before their suppliers land.
 
 | Milestone | Owner | Work | Depends on |
 |---|---|---|---|
-| 1. Check type headers | Evaluator | `block_stage_formers` recovers the store, opened binders and cached spellings in both modes. | Lowered input and constructor order |
-| 2. Interpret the type formers | Evaluator | `former_evidence` reads the selected walks at each host, including the string guard, binder prefixes and exact result universe. | 1 |
-| 3. Insert formers and check constructor bounds | Writer 2 | Prove `block_stage_declare_formers` and the physical part of `block_stage_ctors`. Track generations, caches, leases and seed references before assuming the cone. | 1 |
-| 4. Interpret the constructors | Evaluator | Prove `stage_world_agrees` for the expanded family. Complete `block_stage_ctors` with field counts, positivity, exits and return types. | 2, 3 |
+| 3. Insert formers and check constructor bounds | Writer 2 | Prove `block_stage_declare_formers` and the physical part of `block_stage_ctors`. Track generations, caches, leases and seed references before assuming the cone. | `block_stage_formers` |
+| 4. Interpret the constructors | Evaluator | Prove `stage_world_agrees` for the expanded family. Complete `block_stage_ctors` with field counts, positivity, exits and return types. | `former_evidence` and 3 |
 | 5. Check elimination | Writer 2 | Prove `block_stage_elimination`, including the elimination flags, allowed result universe and `knownTexts_head` for fresh universes. Reuse the expanded world. | 4 |
 | 6. Install recursors | Writer 2 | Prove the store and installation part of `block_stage_generate`. Follow declarations, computation rules and the returned table in both lease modes. | 3, 5 |
-| 7. Justify generated recursors | Writer 2 | Complete `block_stage_generate` by matching generated types and rules to the package and supplying the evidence at each host. | 2, 4–6 |
+| 7. Justify generated recursors | Writer 2 | Complete `block_stage_generate` by matching generated types and rules to the package and supplying the evidence at each host. | `former_evidence` and 4–6 |
 | 8. Bound references in written types | Neutral worker | Prove the written-type part of `block_flat_reference_post` for the submitted formers and constructors. | Flat choice and constructor facts from 3–4 |
 | 9. Trace generated references | Neutral worker | Complete `block_flat_reference_post`. Bound references through generation (`generate_inner_cone_reachable`), head exposure and substitution. Prove `block_resolution_witness_accepted` for both routes. | 7, 8 and the shared validation helper from 18 for the witness |
 | 10. Identify nested containers | Transfer lead | Reuse the container lookup from `block_catalogue` and the packed frames to relate replacement to the queue and registry in `block_stage_discover`. | Entry invariant and front checks |
@@ -233,7 +231,7 @@ The table groups the work by proof argument and records which results each stage
 | 20. Remove unused flush and module proofs | 3b | Trace users of the source flush, queued jobs, settlement and module commit proofs. Remove unused branches together with their admitted leaves. | 15 and the module and session caller checks |
 | 21. Clear remaining unused libraries | 3b | Check base transport, pages, reader, installation, container levels and module fuel. Remove unused branches and the standalone theory libraries Astra and Fable agree to retire after Wave 1 review. | 20 and remaining caller checks |
 | 22. Check production use | Wave 1 | [Match the build and calls](#deployment-coverage), trace artifacts, check caller and host behavior, handle refusals and give the verdict per mode. Track isolation work separately with Leap main. | Release sources and the two statements |
-| 23. Audit the release | Wave 1 | Separate the DAG statement, retire the two conditional session claims, check both statements, [replay on stock Lean 4.36](#milestone-and-release-audits) and compare manifests and per-export axioms. Require zero `sorryAx` dependencies across the library. | Prepare against the pin, finish after 1–21 |
+| 23. Audit the release | Wave 1 | Separate the DAG statement, retire the two conditional session claims, check both statements, [replay on stock Lean 4.36](#milestone-and-release-audits) and compare manifests and per-export axioms. Require zero `sorryAx` dependencies across the library. | Prepare against the pin, finish after 3–21 |
 
 **What the walks miss.** `scripts/end_walk.lean` reports 114 admissions outside both export proofs (`UNREACHED_SORRIES`). Of these, 27 are in `Inductive.lean` and `InductiveZeroRank.lean` and 87 in `L/Check/` and `L/Session/`. An admission hides the calls its proof will make. For example, the two nested routes hide the individual stages, and `fresh_universe_ok` needs `knownTexts_head`. The two `StageWorld.lean` admissions in 4 and 16 lie outside the walk’s imports. Check the full library as well as both walks.
 
