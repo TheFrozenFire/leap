@@ -2550,16 +2550,15 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
         rt.elab().m.set_assignment(j, v);
         open.remove(&j);
     }
-    // `DelayedMetavarAssignment { fvars, mvarIdPending }`, for a metavariable the engine has unassigned.
+    // `DelayedMetavarAssignment { fvars, mvarIdPending }`, for a metavariable without a direct or delayed assignment.
+    // Lean's `MVarId.assign` inserts into `eAssignment` without erasing `dAssignment`, and `eAssignment` shadows
+    // `dAssignment` in instantiation and reduction.
     for (k, v, _) in delayed {
         let Some(&j) = rt.host.hs.mvar_bindings().get(&NameRef(k)) else {
             return trap(format!("delayed assignment of unknown metavariable {}", k.to_string()));
         };
-        if rt.elab().m.delayed(j).is_some() {
+        if rt.elab().m.delayed(j).is_some() || rt.elab().m.assignment(j).is_some() {
             continue;
-        }
-        if rt.elab().m.assignment(j).is_some() {
-            return trap(format!("delayed assignment of assigned metavariable {}", k.to_string()));
         }
         let pending = v.mvar_id_pending();
         let Some(&p) = rt.host.hs.mvar_bindings().get(&NameRef(pending)) else {
@@ -2782,12 +2781,12 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
         open.remove(&i);
         if rt.elab().m.delayed(i).is_some() {
             m = add_delayed(rt, m, i)?;
-            continue;
         }
-        let v = rt.elab().m.assignment(i).unwrap();
-        let name = mvar_name(&mut rt.host, i);
-        let v = super::boundary::lean_expr(&mut rt.host, v);
-        m = assign_expr(m, name.borrow(), v);
+        if let Some(v) = rt.elab().m.assignment(i) {
+            let name = mvar_name(&mut rt.host, i);
+            let v = super::boundary::lean_expr(&mut rt.host, v);
+            m = assign_expr(m, name.borrow(), v);
+        }
     }
     let seq = rt.host.sync.versions[top].seq;
     let base = level_maps(m.borrow());
