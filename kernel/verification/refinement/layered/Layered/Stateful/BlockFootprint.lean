@@ -14,29 +14,6 @@ theorem EnvRows.unique {ev : env.Environment} {r₁ r₂ : U32 → Option env.De
     (h₁ : EnvRows ev r₁) (h₂ : EnvRows ev r₂) : r₁ = r₂ :=
   funext fun n => Result.ok_injective ((h₁.map n).symm.trans (h₂.map n))
 
-theorem rowsAfter_not_mem {rows : U32 → Option env.Decl} :
-    ∀ (L : List env.Decl) {n : U32}, n ∉ L.map (·.«name») → rowsAfter rows L n = rows n := by
-  intro L
-  induction L generalizing rows with
-  | nil => intro n _; rfl
-  | cons x L ih =>
-    intro n hn
-    simp only [List.map_cons, List.mem_cons, not_or] at hn
-    exact (ih (rows := Function.update rows x.«name» (some x)) hn.2).trans
-      (Function.update_of_ne hn.1 _ _)
-
-theorem rowsAfter_of_mem {rows : U32 → Option env.Decl} :
-    ∀ (L : List env.Decl), (L.map (·.«name»)).Nodup → ∀ d ∈ L, rowsAfter rows L d.«name» = some d := by
-  intro L
-  induction L generalizing rows with
-  | nil => intro _ d hd; cases hd
-  | cons x L ih =>
-    intro hnd d hd
-    simp only [List.map_cons, List.nodup_cons] at hnd
-    rcases List.mem_cons.mp hd with rfl | hd
-    · exact (rowsAfter_not_mem (rows := Function.update rows d.«name» (some d)) L hnd.1).trans (by simp)
-    · exact ih (rows := Function.update rows x.«name» (some x)) hnd.2 d hd
-
 theorem zip_mem_of_mem_left {α β : Type} {l₁ : List α} {l₂ : List β} (hlen : l₂.length = l₁.length)
     {a : α} (ha : a ∈ l₁) : ∃ b, (a, b) ∈ l₁.zip l₂ := by
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ha
