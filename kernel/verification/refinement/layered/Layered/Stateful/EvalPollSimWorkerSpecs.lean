@@ -702,7 +702,7 @@ private def WorkerKept (en next : nbe.Engine) : Prop :=
   (∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t next) ∧
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx en → KeepsNames.keeps ctx next) ∧
-  (next.env, next.known, next.context, next.params) = (en.env, en.known, en.context, en.params)
+  (next.env, next.known, next.context, next.params, next.locals) = (en.env, en.known, en.context, en.params, en.locals)
 
 private theorem WorkerKept.trans {a b d : nbe.Engine} (first : WorkerKept a b)
     (last : WorkerKept b d) : WorkerKept a d :=
@@ -1421,7 +1421,7 @@ private def CompoundKept (p : scope_backend.PackedNode) (en next : nbe.Engine) :
   (∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t p → KeepsPhys.keeps t next) ∧
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx en → KeepsNames.keeps ctx next) ∧
-  (next.env, next.known, next.context, next.params) = (en.env, en.known, en.context, en.params)
+  (next.env, next.known, next.context, next.params, next.locals) = (en.env, en.known, en.context, en.params, en.locals)
 
 private theorem CompoundKept.thenKept {p : scope_backend.PackedNode} {a b d : nbe.Engine}
     (first : CompoundKept p a b) (last : WorkerKept b d) : CompoundKept p a d :=
@@ -2070,7 +2070,7 @@ private def WorkerPending (t : term.Terms) (ev : env.Environment) (c : synthetic
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx en → KeepsNames.keeps ctx p →
     KeepsNames.keeps ctx s.1 ∧ KeepsNames.keeps ctx s.2.2.1) ∧
-  (s.1.env, s.1.known, s.1.context, s.1.params) = (en.env, en.known, en.context, en.params)
+  (s.1.env, s.1.known, s.1.context, s.1.params, s.1.locals) = (en.env, en.known, en.context, en.params, en.locals)
 
 private def WorkerAppRoute (t : term.Terms) (ev : env.Environment) (c : synthetic.Context)
     (x : In Engine.infer_compound.index) (route : WorkerSpine ⊕ WorkerInferAnswer) : Prop :=
@@ -2115,7 +2115,7 @@ private theorem worker_spine_tail (own : Option InputId) (t : term.Terms) (ev : 
     let a := pending.2.2.1 ctx ht hk h hp
     tail.2.2.1 ctx ht hk (headPost.2.2.1 ctx ht hk a.1).2 hp a.2
       h.2.1 a.1.2.2.1 a.1.2.2.2.1 a.1.2.1
-  have key := fun k (h : (en.env, en.known, en.context, en.params) = k) =>
+  have key := fun k (h : (en.env, en.known, en.context, en.params, en.locals) = k) =>
     let same := pending.2.2.2.trans h
     tail.2.2.2 k (headPost.2.2.2 k same).2 (congrArg Prod.fst h)
       (congrArg (fun x => x.2.2.1) h) (congrArg Prod.fst same) (congrArg (fun x => x.2.2.1) same)
@@ -6730,7 +6730,8 @@ private def ProjectKept (n : U32) (en next : nbe.Engine) : Prop :=
   (∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t next) ∧
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx en → n.val < ctx.count → KeepsNames.keeps ctx next) ∧
-  (next.env, next.known, next.context, next.params) = (en.env, en.known, en.context, en.params)
+  (next.env, next.known, next.context, next.params, next.locals) =
+    (en.env, en.known, en.context, en.params, en.locals)
 
 private theorem WorkerKept.project {en next : nbe.Engine} {n : U32} (kept : WorkerKept en next) :
     ProjectKept n en next :=
@@ -7371,7 +7372,8 @@ private def FieldKept (pi : nbe.Pi) (n : U32) (en next : nbe.Engine) : Prop :=
   (∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t pi → KeepsPhys.keeps t next) ∧
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx en → n.val < ctx.count → KeepsNames.keeps ctx next) ∧
-  (next.env, next.known, next.context, next.params) = (en.env, en.known, en.context, en.params)
+  (next.env, next.known, next.context, next.params, next.locals) =
+    (en.env, en.known, en.context, en.params, en.locals)
 
 private theorem FieldKept.trans {pi : nbe.Pi} {n : U32} {en first last : nbe.Engine}
     (a : FieldKept pi n en first) (b : ProjectKept n first last) : FieldKept pi n en last :=
@@ -8040,7 +8042,8 @@ private def SpineChecked (pi : nbe.Pi) (head : nbe.Head) (en next : nbe.Engine) 
   (∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t pi → KeepsPhys.keeps t next) ∧
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx en → KeepsNames.keeps ctx head → KeepsNames.keeps ctx next) ∧
-  (next.env, next.known, next.context, next.params) = (en.env, en.known, en.context, en.params)
+  (next.env, next.known, next.context, next.params, next.locals) =
+    (en.env, en.known, en.context, en.params, en.locals)
 
 set_option hygiene false in
 local macro "spine_diagnostic " extra:num : tactic => `(tactic| (
@@ -9053,7 +9056,8 @@ private def workerEtaPost (x : EtaInput) (ctor : U32) (en : nbe.Engine) (out : O
   (∀ t, TermsPhysOK t → KeepsPhys.keeps t en → KeepsPhys.keeps t out.2) ∧
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx en → x.2.1.val < ctx.count → ctor.val < ctx.count → KeepsNames.keeps ctx out.2) ∧
-  (out.2.env, out.2.known, out.2.context, out.2.params) = (en.env, en.known, en.context, en.params)
+  (out.2.env, out.2.known, out.2.context, out.2.params, out.2.locals) =
+    (en.env, en.known, en.context, en.params, en.locals)
 
 private theorem worker_eta_finish (own : Option InputId) (t : term.Terms) (ev : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : EtaInput) (sp : U32) (ls : nbe.List)
@@ -9178,7 +9182,8 @@ private theorem worker_eta_induct (own : Option InputId) (t : term.Terms) (ev : 
         (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
           KeepsNames.keeps ctx en → x.2.1.val < ctx.count → (∀ k ∈ ctors.val, k.val < ctx.count) →
             KeepsNames.keeps ctx out.2) ∧
-        (out.2.env, out.2.known, out.2.context, out.2.params) = (en.env, en.known, en.context, en.params))
+        (out.2.env, out.2.known, out.2.context, out.2.params, out.2.locals) =
+          (en.env, en.known, en.context, en.params, en.locals))
       (workerEtaInduct x sp ls prop (.Ok info, en) info params indices ctors a b n aux result last) := by
   intro calls ih q out rest run legal fixed
   have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
@@ -10141,7 +10146,8 @@ private def AppKept (x : AppInput) (last : nbe.Engine) : Prop :=
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx x.1 → KeepsNames.keeps ctx (appFirst x) → KeepsNames.keeps ctx (appPacked x) →
     KeepsNames.keeps ctx (appEnv x) → KeepsNames.keeps ctx last) ∧
-  (last.env, last.known, last.context, last.params) = (x.1.env, x.1.known, x.1.context, x.1.params)
+  (last.env, last.known, last.context, last.params, last.locals) =
+    (x.1.env, x.1.known, x.1.context, x.1.params, x.1.locals)
 
 private theorem app_kept {x : AppInput} {last : nbe.Engine} (front : WorkerKept x.1 last) : AppKept x last :=
   ⟨fun t ht h _ _ => front.1 t ht h, fun ctx ht hk h _ _ _ => front.2.1 ctx ht hk h, front.2.2⟩
@@ -10869,7 +10875,8 @@ private def WorkerCheckedExit (en next : nbe.Engine) (e a : U32) :=
   WorkerMismatch en next e a ∧
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx en → KeepsNames.keeps ctx next) ∧
-  (next.env, next.known, next.context, next.params) = (en.env, en.known, en.context, en.params)
+  (next.env, next.known, next.context, next.params, next.locals) =
+    (en.env, en.known, en.context, en.params, en.locals)
 
 private theorem WorkerKept.checked {en next : nbe.Engine} (kept : WorkerKept en next) (e a : U32) :
     WorkerCheckedExit en next e a := ⟨fun t ht _ _ => kept.1 t ht, kept.2⟩
@@ -11358,7 +11365,8 @@ private def PiKept (x : WorkerPiInput) (en : nbe.Engine) :=
     x.2.2.2.1.val < termLen t.scope → SliceIn (termLen t.scope) (piArgs x) → KeepsPhys.keeps t en) ∧
   (∀ ctx : NamesFrameContext, TermsPhysOK ctx.t → NamesKeyOK ctx.rows ctx.t ctx.key →
     KeepsNames.keeps ctx x.1 → KeepsNames.keeps ctx en) ∧
-  (en.env, en.known, en.context, en.params) = (x.1.env, x.1.known, x.1.context, x.1.params)
+  (en.env, en.known, en.context, en.params, en.locals) =
+    (x.1.env, x.1.known, x.1.context, x.1.params, x.1.locals)
 
 private theorem PiKept.thenKept {x : WorkerPiInput} {en next : nbe.Engine}
     (front : PiKept x en) (step : WorkerKept en next) : PiKept x next :=
@@ -12100,10 +12108,11 @@ private theorem worker_run (own : Option InputId) (t : term.Terms) (e : env.Envi
 end WorkerSteps
 
 private theorem same_names_key {en en' : nbe.Engine}
-    (eq : (en'.env, en'.known, en'.context, en'.params) =
-      (en.env, en.known, en.context, en.params)) : NamesKey.of en' = NamesKey.of en :=
-  congrArg (fun t : env.Environment × nbe.Known × synthetic.Context × alloc.vec.Vec U32 =>
-    NamesKey.mk t.1 t.2.1 t.2.2.1 t.2.2.2) eq
+    (eq : (en'.env, en'.known, en'.context, en'.params, en'.locals) =
+      (en.env, en.known, en.context, en.params, en.locals)) : NamesKey.of en' = NamesKey.of en :=
+  congrArg (fun t : env.Environment × nbe.Known × synthetic.Context × alloc.vec.Vec U32 ×
+      alloc.vec.Vec (U32 × Option U32) =>
+    NamesKey.mk t.1 t.2.1 t.2.2.1 t.2.2.2.1) eq
 
 open Leap.Host.Twin.Body.Kernel.nbe
 open Layered.Stateful.EvalPollSim.WF
@@ -12123,7 +12132,7 @@ theorem engine_eval_worker_phys_runP {own : Option InputId} {used : Cursor pureS
     Engine.eval.index (en, env1, e) used (res, en') ([]) hrun).2 hleg
       ⟨teuc_of_evalTransferWF en hwf, trivial, trivial⟩
   exact worker_fixed_post hwf hp teuc.2
-    (same_names_key (k (en.env, en.known, en.context, en.params) rfl).2)
+    (same_names_key (k (en.env, en.known, en.context, en.params, en.locals) rfl).2)
     (p en.t hp.terms hp.keeps).2
     (fun key held => (n ⟨en.t, NamesKey.of en, rows⟩ hp.terms key held).2)
 
@@ -12144,7 +12153,7 @@ theorem engine_infer_worker_phys_runP {own : Option InputId} {used : Cursor pure
     Engine.infer.index (en, check1, env1, e) used (res, en') ([]) hrun).2 hleg
       ⟨teuc_of_evalTransferWF en hwf, trivial, trivial, trivial⟩
   exact worker_fixed_post hwf hp teuc.2
-    (same_names_key (k (en.env, en.known, en.context, en.params) rfl).2)
+    (same_names_key (k (en.env, en.known, en.context, en.params, en.locals) rfl).2)
     (p en.t hp.terms hp.keeps).2
     (fun key held => (n ⟨en.t, NamesKey.of en, rows⟩ hp.terms key held).2)
 
@@ -12164,7 +12173,7 @@ theorem engine_conv_types_worker_phys_runP {own : Option InputId} {used : Cursor
     Engine.conv_types.index (en, x, y) used (res, en') ([]) hrun).2 hleg
       ⟨teuc_of_evalTransferWF en hwf, trivial, trivial⟩
   exact worker_fixed_post hwf hp teuc.2
-    (same_names_key (k (en.env, en.known, en.context, en.params) rfl).2)
+    (same_names_key (k (en.env, en.known, en.context, en.params, en.locals) rfl).2)
     (p en.t hp.terms hp.keeps).2
     (fun key held => (n ⟨en.t, NamesKey.of en, rows⟩ hp.terms key held).2)
 
@@ -12183,7 +12192,7 @@ theorem engine_lam_domain_worker_phys_runP {own : Option InputId} {rows : U32 �
     (WF.EvalTransferWF.toStatic hwf) Engine.lam_domain.index (en, v) q (res, en') rest hrun).2 hleg
     ⟨teuc_of_evalTransferWF en hwf, trivial⟩
   exact worker_fixed_post hwf hp teuc.2
-    (same_names_key (k (en.env, en.known, en.context, en.params) rfl).2)
+    (same_names_key (k (en.env, en.known, en.context, en.params, en.locals) rfl).2)
     (p en.t hp.terms hp.keeps).2
     (fun key held => (n ⟨en.t, NamesKey.of en, rows⟩ hp.terms key held).2)
 
@@ -12202,7 +12211,7 @@ theorem engine_apply_worker_phys_runP {own : Option InputId} {rows : U32 → Opt
     (WF.EvalTransferWF.toStatic hwf) Engine.apply.index (en, f, a) q (res, en') rest hrun).2 hleg
     ⟨teuc_of_evalTransferWF en hwf, trivial, trivial⟩
   exact worker_fixed_post hwf hp teuc.2
-    (same_names_key (k (en.env, en.known, en.context, en.params) rfl).2)
+    (same_names_key (k (en.env, en.known, en.context, en.params, en.locals) rfl).2)
     (p en.t hp.terms hp.keeps).2
     (fun key held => (n ⟨en.t, NamesKey.of en, rows⟩ hp.terms key held).2)
 
@@ -12221,7 +12230,7 @@ theorem engine_instantiate_worker_phys_runP {own : Option InputId} {rows : U32 �
     (WF.EvalTransferWF.toStatic hwf) Engine.instantiate.index (en, p0, a) q (res, en') rest hrun).2 hleg
     ⟨teuc_of_evalTransferWF en hwf, trivial, trivial⟩
   exact worker_fixed_post hwf hp teuc.2
-    (same_names_key (k (en.env, en.known, en.context, en.params) rfl).2)
+    (same_names_key (k (en.env, en.known, en.context, en.params, en.locals) rfl).2)
     (p en.t hp.terms hp.keeps).2
     (fun key held => (n ⟨en.t, NamesKey.of en, rows⟩ hp.terms key held).2)
 
@@ -12282,7 +12291,7 @@ theorem engine_whnf_worker_phys_runP {own : Option InputId} {used : Cursor pureS
     Engine.whnf.index (en, v) used (res, en') ([]) hrun).2 hleg
       ⟨teuc_of_evalTransferWF en hwf, trivial⟩
   exact worker_fixed_post hwf hp teuc.2
-    (same_names_key (k (en.env, en.known, en.context, en.params) rfl).2)
+    (same_names_key (k (en.env, en.known, en.context, en.params, en.locals) rfl).2)
     (p en.t hp.terms hp.keeps).2
     (fun key held => (n ⟨en.t, NamesKey.of en, rows⟩ hp.terms key held).2)
 
