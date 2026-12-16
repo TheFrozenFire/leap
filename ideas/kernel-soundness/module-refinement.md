@@ -142,6 +142,7 @@ structure WriterAt (p : RustPrefix) (w : Product p) where
   bind : WriterBinds p w blocks
   decoded : decodeSection w.bytes = some records
   fields : WriterFields bind records
+  registry : InstalledTablesAt w.post w.moduleIndex bind.rows bind.addresses
   localOrder : localDeclKeys bind.rows = blocks.flatten
 
 structure ReceiverAt (p : RustPrefix) (a : Acq p) where
@@ -151,6 +152,8 @@ structure ReceiverAt (p : RustPrefix) (a : Acq p) where
   blocks : List (ReplayBlock Nat)
   directory : ReplayDirectoryAt bind records blocks
   delta : InstalledDeltaAt bind blocks
+  registry : InstalledTablesAt a.post a.moduleIndex bind.rows bind.addresses
+  placement : PhysicalSectionPlacement a bind blocks
 
 theorem writer_at_return {p : RustPrefix} (b : BuildIdentity)
     (ex : ExecPinned b p) (live : Live p) (w : Product p) :
@@ -165,9 +168,9 @@ theorem receiver_at_return {p : RustPrefix} (b : BuildIdentity)
 
 `ReaderBinds` starts with hashing the actual argument, equality with the expected hash, `resolve_imports`, `manifest::read` with its exact remaining reader, and `open_module_artifact` returning the pair and an opened input. Its replay field contains, in order, the sparse lookup, accumulation of installed row tables, `read_tables`, `read_directory`, `read_terms`, `read_blocks`, `reader.end` and the successful required literal checks. Retain the intermediate input, reader, row vectors, directory, needs vector and literal flags at their defining binds. The continuation closes the module mark on the replay result, constructs installed rows at the input returned from that close, inserts the registry row and closes the publication mark. Record the returned provenance, parent owner, poison and current module from the public return. The extraction frame statements at the proof pin introduce the successful binds down to the replay and encode calls. At the B5 pin use `from_owned` and its actual backing instead of the earlier `InstalledRows.Owned` constructor.
 
-`ReplayDirectoryAt` compares the records and actual receiver blocks field by field by flattened member address, including each member's receiver placement, underlying key, display, flags, block/address pair and generated parent. `InstalledDeltaAt` is the extensional row lookup after registration and restoration, with the original predecessor rows preserved and local rows exactly those installed. Its proof records temporary effective masks before closing the inner mark. For the conditional rechecking branch it inverts the successful call at the checked module's actual mask. The section placement defines the map from the complete direct closure and the directory by actual registration lookups. Its row component is injective; its syntax component records the four reachable relocation functions and the commutation of their decoded operands. Compare retained name and word fields before any semantic assignment. A leaf's implicit routes, opaque typing or missing logical roles are supplied only in the later conditional source proof.
+`ReplayDirectoryAt` compares the records and actual receiver blocks field by field by flattened member address, including each member's receiver placement, underlying key, display, flags, block/address pair and generated parent. `InstalledDeltaAt` is the extensional row lookup after registration and restoration, with the original predecessor rows preserved and local rows exactly those installed. Its proof records temporary effective masks before closing the inner mark. For the conditional rechecking branch it inverts the successful call at the checked module's actual mask. `PhysicalSectionPlacement` defines the map from the complete direct closure and the directory by actual registration lookups. Its row component is injective; its syntax component records the four reachable relocation functions and the commutation of their decoded operands. Compare retained name and word fields before any semantic assignment. A leaf's implicit routes, opaque typing or missing logical roles are supplied only in the later conditional source proof.
 
-For the installed tables compare the pinned packed readers on each index, including failure immediately above each table's physical extent. At `from_owned` the four table lengths are those of the emitted rows, the declaration-side display arises from `committed_display_name` in the just-closed input, and the member address comes from the same argument vector. Reuse the B5 model of the underlying 4-, 5-, 4- and 44-byte rows with the actual arena bounds. The constructors and readers compare address words and the raw display even when a projection only exposes a declaration handle. The induction on previously published or imported registry entries supplies the corresponding lookup in a dependency. Storage allocated by an image loader requires the corresponding image theorem.
+For `InstalledTablesAt` compare the pinned packed readers on each index, including failure immediately above each table's physical extent. At `from_owned` the four table lengths are those of the emitted rows, the declaration-side display arises from `committed_display_name` in the just-closed input, and the member address comes from the same argument vector. Reuse the B5 model of the underlying 4-, 5-, 4- and 44-byte rows with the actual arena bounds. The constructors and readers compare address words and the raw display even when a projection only exposes a declaration handle. The induction on previously published or imported registry entries supplies the corresponding lookup in a dependency. Storage allocated by an image loader requires the corresponding image theorem.
 
 To use the receiver witness at a selected node, first compare its `records` to the writer witness or leaf projection by determinism of `decodeSection`. For a dependency operand compose its source qualified lookup with the receiver's registry lookup. For a self operand use the directory bijection for declaration references and the table loop induction for structural names, levels and terms. The levels include the result and index level handles a former row stores outside its term trees, which pass through the same level table. This constructs `ItemPlaced` for the exposed fields. `RefsPlaced` additionally requires successful source bindings at exactly the retained sites, and `CapturePlaced` compares the actual implicit prerequisites as well. These are semantic premises at the source and binding preservation obligations at the receiver. In particular a declaration row's serialized `Kind::Quot` string does not record its introducing lookup of Eq. Once those obligations, the signed root implications and target role availability hold, the theory's replay step supplies the receiver world at each block, with the transported ledger and the prefix square for earlier heads. Compose the extensions in directory order to obtain `ReplayEq`.
 
@@ -261,12 +264,24 @@ WriterFields(wb,r) =
   Forall₂(payloadAtCommittedKey wb) r.payload (flatten wb.blocks) ∧
   memberAddresses(r) = wb.addresses
 
+InstalledTablesAt(u,m,rows,as) =
+  ∃ ent, lookup(u.views.artifacts,m) = some ent ∧
+    (∀ t i, ent.rows.get(t,i) = boundedArenaLookup(u,rows,t,i)) ∧
+    (∀ i, ent.rows.level(i) = boundedLevelPair(u,rows,i)) ∧
+    (∀ i, ent.rows.address(i) = as[i]?) ∧
+    declDisplayWords(ent.rows) = map (committed_display_name u) rows.declarations
+
 ReplayDirectoryAt(rb,r,bs) =
   map groupAndSize bs = map groupAndSize r.directory ∧
   Forall₂(directoryMemberAt rb) (flattenMembers bs) (indexedMembers r.directory)
 InstalledDeltaAt(rb,bs) =
   ∀ key, underlyingLookup(rb.post,key) =
     (installedByKey bs key).orElse (fun _ => underlyingLookup(rb.pre,key))
+PhysicalSectionPlacement(a,rb,bs) =
+  dom(φ rb) = localDeclAddresses(rb.directory) ∪ installedClosureDeclAddresses(a) ∧
+  (∀ localAddress, φ rb localAddress = occurrenceAtReservedMember(bs,localAddress)) ∧
+  (∀ dependencyAddress, φ rb dependencyAddress = registryOccurrence(rb.pre,dependencyAddress)) ∧
+  InjOnSome(φ rb) ∧ OperandSquares(rb)
 ~~~
 
 `wb.encoder` refers to the final main encoder inside its `encode` witness; `rb.directory` is the directory inside its `ReplayBinds` witness. Refine both telescopes by retaining the witness of the corresponding loop induction at that bind. `boundedArenaLookup` uses each table's exact bound and the packed ID checks at construction. On these successful paths the source IDs are valid. The local payload predicates compare individual kind tags, universe arguments, retained identities and ordered references by the two encoder modes' maps. `directoryMemberAt` uses flattened declaration index, unflattened block/member, actual reserved key, display, parent and supplied address. `OperandSquares` is the equality of each successful source qualified lookup followed by its receiver handle with the same wire row resolved against the actual installed tables, for structural names, declaration references, levels and terms separately. Self-reference squares use the correct table prefix. These equalities imply none of the logical typing or positive verdicts for an outside leaf.

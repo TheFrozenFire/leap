@@ -707,12 +707,12 @@ For each selected source node, prefix placement is a partial map on the rows act
 
 ~~~lean
 theorem originEmbedding_at_address (n : SelectedNode a) (j : Fin (a.blocks.length + 1))
-    (o : Placement) (ho : RowIn (sourcePrefix n j) o) :
+    (hO : OriginGraphOK O) (o : Placement) (ho : RowIn (sourcePrefix n j) o) :
     originEmbedding O (sourcePrefix n j) (receiverPrefix a j) o =
       φ (receiverWitness a) (addressOf n j o ho)
 ~~~
 
-Here the origin graph condition collects the component construction's path independence and within-cut injectivity above. Its fields do not assume the displayed equation. At a local member of one of the first `j` blocks, the right side is the directory lookup at the flattened member address. The selected writer or leaf edge joins the source placement to exactly the occurrence assigned at that lookup, so their component representatives agree. The directory block index puts that occurrence in the receiver prefix. At a dependency member the right side is lookup in the previously installed dependency registry. Follow the selected dependency edge to that installation and apply the same argument there, inducting on its strictly earlier installation. Two paths to a shared dependency terminate at the same registry entry and qualified member index. Adding local blocks preserves the receiver's dependency rows. In either case existence gives a hit for the left side and injectivity in that receiver cut gives uniqueness. The empty-delta case uses only the dependency argument. The equation constrains every selected node separately even when one acquisition has several writer sources.
+Here `OriginGraphOK` collects the component construction's path independence and within-cut injectivity above. Its fields do not assume the displayed equation. At a local member of one of the first `j` blocks, the right side is the directory lookup at the flattened member address. The selected writer or leaf edge joins the source placement to exactly the occurrence assigned at that lookup, so their component representatives agree. The directory block index puts that occurrence in the receiver prefix. At a dependency member the right side is lookup in the previously installed dependency registry. Follow the selected dependency edge to that installation and apply the same argument there, inducting on its strictly earlier installation. Two paths to a shared dependency terminate at the same registry entry and qualified member index. Adding local blocks preserves the receiver's dependency rows. In either case existence gives a hit for the left side and injectivity in that receiver cut gives uniqueness. The empty-delta case uses only the dependency argument. The equation constrains every selected node separately even when one acquisition has several writer sources.
 
 ## Source and overlap equations
 
@@ -854,9 +854,10 @@ encodesProjectedSection(S,sec) =
 
 In `PlacedDelta`, choose `receiverExtensions j` as the actual target prefix of its `step j` and take `StepSquare` with that prefix and the two named morphisms. N5(f) of the theory gives the same head map for every witness of that prefix between these two worlds. The composite uses the identity at length zero. The order of `placeLocalAxioms` is the order of source steps adding safe axiom entries. Non-axiom and flagged steps add the empty list. `agreesOnSelectedInclusions` compares the original source placements, their roles and decorations through each selected inclusion and the resolved dependency squares.
 
-For the origin graph condition, let `edges` be the finite relation in “Origins of the selected items”, including the forced sources of a shared acquisition. One convenient presentation on the selected row domain is
+For `OriginGraphOK`, let `edges` be the finite relation in “Origins of the selected items”, including the forced sources of a shared acquisition. One convenient presentation on the selected row domain is
 
 ~~~text
+OriginGraphOK O =
   (∀ x y, reach(edges,x,y) ↔ O.org x = O.org y) ∧
   (∀ t in domain, InjOn O.org (rowsOf t)) ∧
   (∀ x, itemRows x ≃[O.org] itemRows (O.homeItem (O.orgRec x))) ∧
