@@ -4774,50 +4774,6 @@ theorem lawfulKey_arcStr :
       (core.clone.CloneArc Str) :=
   ⟨lawfulEq_arcStr, fun _ => rfl⟩
 
-theorem finiteMap_erase_length_of_some {K V : Type} (m : KernelModel.FiniteMap K V)
-    (k : K) (v : V) (h : m.lookup k = some v) :
-    (m.erase k).entries.length + 1 = m.entries.length := by
-  classical
-  have hmem : ∃ e ∈ m.entries, e.1 = k := by
-    unfold KernelModel.FiniteMap.lookup at h
-    rw [Option.map_eq_some_iff] at h
-    obtain ⟨e, hf, _⟩ := h
-    exact ⟨e, List.mem_of_find?_eq_some hf,
-      of_decide_eq_true (List.find?_some (p := fun p : K × V => decide (p.1 = k)) hf)⟩
-  have aux : ∀ (l : List (K × V)), (l.map Prod.fst).Nodup → (∃ e ∈ l, e.1 = k) →
-      (l.filter (fun p => decide (p.1 ≠ k))).length + 1 = l.length := by
-    intro l hnd hex
-    induction l with
-    | nil => rcases hex with ⟨_, hm, _⟩; cases hm
-    | cons hd tl ih =>
-      simp only [List.map_cons, List.nodup_cons] at hnd
-      by_cases heq : hd.1 = k
-      · simp only [List.filter_cons, heq, ne_eq, not_true_eq_false, decide_false, Bool.false_eq_true,
-          ↓reduceIte, List.length_cons]
-        have hkeep : tl.filter (fun p => decide (p.1 ≠ k)) = tl := by
-          apply List.filter_eq_self.mpr
-          intro p hp
-          simp only [decide_eq_true_eq, ne_eq]
-          intro hpk
-          exact hnd.1 (by rw [heq, ← hpk]; exact List.mem_map_of_mem hp)
-        rw [hkeep]
-      · simp only [List.filter_cons, heq, ne_eq, not_false_eq_true, decide_true, ↓reduceIte,
-          List.length_cons]
-        rcases hex with ⟨e, he, hek⟩
-        rcases List.mem_cons.mp he with rfl | htl
-        · exact absurd hek heq
-        · have hsub := ih hnd.2 ⟨e, htl, hek⟩
-          change (tl.filter (fun p => decide (p.1 ≠ k))).length + 1 + 1 = tl.length + 1
-          omega
-  exact aux m.entries m.unique hmem
-
-theorem finiteMap_put_length_of_some {K V : Type} (m : KernelModel.FiniteMap K V)
-    (k : K) (v0 v : V) (h : m.lookup k = some v0) :
-    (m.put k v).entries.length = m.entries.length := by
-  have he := finiteMap_erase_length_of_some m k v0 h
-  simp only [KernelModel.FiniteMap.put, List.length_cons]
-  omega
-
 theorem finiteMap_search_lawful {K V : Type} [DecidableEq K]
     (B : core.borrow.Borrow K K) (hB : ∀ x, B.borrow x = Result.ok x)
     {E : core.cmp.Eq K} (hE : LawfulEq E) (l : List (K × V)) (k : K) :
@@ -11478,7 +11434,7 @@ theorem intern_name_packed {s : parse.Input} {ev : env.Environment}
   have namesLe := arenaLen_le_of_extends prior.keys.keys.tables.1 keys.tables.1 grow.2.2.2.2.1
   obtain ⟨img, paired, base⟩ := prior.baseCoherence
   refine ⟨rfl, { prior with
-    envRows := prior.envRows.of_declsKept ⟨rfl, cache⟩
+    envRows := prior.envRows.kept ⟨rfl, cache⟩
     keys := ⟨keys, displaysUtf8_of_keys keys⟩
     bounded := { prior.bounded with names := keys.tables.1.bounded, nameKeys := keys.tables.2.1.bounded }
     termNames := termNamesIn_mono_names prior.keys.keys.tables.1 keys.tables.1 prior.termNames grow.2.1
@@ -12199,7 +12155,7 @@ theorem envOK_nameStep {t : term.Terms} {ev ev' : env.Environment} {ctx : synthe
     (hnt' : NameTablesOK ev') (hxN : ArenaExtends ev.names ev'.names)
     (hlenLe : arenaLen ev.names ≤ arenaLen ev'.names) :
     EnvOK t ev' ctx rows where
-  table := hE.table.of_declsKept hdecls
+  table := hE.table.kept hdecls
   tyClosed := hE.tyClosed
   valueClosed := hE.valueClosed
   rhsClosed := hE.rhsClosed
