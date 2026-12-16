@@ -102,18 +102,6 @@ def check_borrow_mapping(roots, bodies, sites, candidates, proved, canonical):
     accepted = {}
     invalid = set()
     closed = 0
-    def role_callbacks(role_names):
-        found = []
-        seen = set()
-        for role, name in role_names:
-            if not name or checks[name][0] in MISSING_DECLARATION:
-                continue
-            for raw, mode in checks[name][3]:
-                item = (role, canonical(raw), mode)
-                if item not in seen:
-                    seen.add(item)
-                    found.append(item)
-        return found
 
     for body, entry in sorted(entries.items()):
         row = entry["row"]

@@ -35,6 +35,11 @@ def check_item(body, item, checks, candidates, instance):
     if any(checks[name][0] in {"missing", "not-theorem"} for name in (contract, bridge) if name):
         return "missing-declaration"
 
+    run_theorem = bridge or contract
+    if body not in candidates:
+        print("RUN_MISMATCH", body, run_theorem, *sorted(candidates), sep="\t")
+        return "run-mismatch"
+
     callbacks = [
         (role, name, instance(raw), mode)
         for role, name in (("contract", contract), ("bridge", bridge))
@@ -46,10 +51,6 @@ def check_item(body, item, checks, candidates, instance):
             print("CALLBACK", body, role, name, cb_body, mode, sep="\t")
         return "callback"
 
-    run_theorem = bridge or contract
-    if body not in candidates:
-        print("RUN_MISMATCH", body, run_theorem, *sorted(candidates), sep="\t")
-        return "run-mismatch"
     print("RUN_MATCH", body, run_theorem, candidates[body], sep="\t")
     return "statement-present"
 
