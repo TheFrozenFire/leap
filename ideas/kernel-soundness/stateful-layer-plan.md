@@ -205,7 +205,7 @@ The end statement is `kernel_sound` in [kernel-end-statement-leap.md](kernel-end
 
 ## 4. State per milestone
 
-Both exports reach the same 19 admitted proofs. Eighteen concern inductive blocks (M3). The remaining proof is the evaluator induction for handle and name preservation on either verdict (M4). The transfer inventory (T) measures all generated calls in scope. Production applicability asks whether the deployed programs meet the theorems’ assumptions.
+Both exports reach the same 18 admitted proofs. Seventeen concern inductive blocks (M3). The remaining proof is the evaluator induction for handle and name preservation on either verdict (M4). The transfer inventory (T) measures all generated calls in scope. Production applicability asks whether the deployed programs meet the theorems’ assumptions.
 
 Paths are relative to `kernel/verification/refinement/`. `L/` stands for `layered/Layered/`.
 
@@ -217,17 +217,17 @@ Paths are relative to `kernel/verification/refinement/`. `L/` stands for `layere
 | **1c. Inductive and nested blocks** | [M1c](stateful-layer-m1c.md) | Done | `theory/Model/Inductive/{Corresp, BlockSupport}.lean` | None. |
 | **T. Source equations on pure runs** | [Transfer obligations](#transfer-obligations) | Open | `src/LeapRefinement/Transfer/Twin/`, `scripts/transfer_inventory.py` | **Transfer lead** — prove the [missing equations by group](#transfer-obligations). Carry page backing through calls and loops.<br>**Binder (M3)** — connect both replies of `Environment.save_decls` to nested generation. |
 | **2. Representation and physical frames** | [Relation](stateful-layer-rep.md), [frames](stateful-layer-frame.md) | Done for source calls | `L/Stateful/{Rep, Phys, EngineFrame}.lean` | None for the source frames. See M4 for generated runs. |
-| **3. Synchronous calls** | [Checked block](stateful-layer-m3-inductive.md#18-the-checked-block-without-the-idle-views), [stages](stateful-layer-m3-inductive.md#22-stage-by-stage) | 18 shared admissions | `L/Stateful/{CheckedBlock, Inductive}.lean` | **Binder** — prove `generate_nested_run_frame` on both exits and the nested arm of `generate_nested_accepted_replay` on success.<br>**Writer 2** — prove `LoweredBlock.denotes` and the [stage obligations](stateful-layer-m3-inductive.md#open-proofs-behind-the-checked-block) used by `check_block_split_route` at the caller’s rows. |
-| **4. Workers, queries, flush and transactions** | [Checker runs and retries](stateful-layer-frame.md#41-checker-runs-and-retries), [transactions](stateful-layer-rep.md) | One shared admission | `L/Stateful/EvalPollSimWorkerSpecs.lean` | **Evaluator worker** — finish `worker_member_steps` for handle and name preservation on either verdict. |
+| **3. Synchronous calls** | [Checked block](stateful-layer-m3-inductive.md#18-the-checked-block-without-the-idle-views), [stages](stateful-layer-m3-inductive.md#22-stage-by-stage) | 17 shared admissions | `L/Stateful/{CheckedBlock, Inductive}.lean` | **Binder** — prove `generate_nested_run_frame` on both exits and the nested arm of `generate_nested_accepted_replay` on success.<br>**Writer 2** — prove `LoweredBlock.denotes` and the [stage obligations](stateful-layer-m3-inductive.md#open-proofs-behind-the-checked-block) used by `check_block_split_route` at the caller’s rows. |
+| **4. Workers, queries, flush and transactions** | [Checker runs and retries](stateful-layer-frame.md#41-checker-runs-and-retries), [transactions](stateful-layer-rep.md) | One shared admission | `L/Stateful/EvalPollSimWorkerSpecs.lean` | **Evaluator worker** — prove `worker_member_steps` on either verdict. Alongside handle and name preservation, the induction must preserve the engine key including `locals`. |
 | **5. Session theorem `kernel_sound`** | [Assembly](stateful-layer-end.md#13-the-three-layers) | Assembled subject to M3 and M4 | `L/Stateful/{PureSim, KernelSound}.lean` | Discharge the shared proofs in `pure_session_trace_sim` and check the dependencies of `kernel_sound_assembled`. See production applicability below. |
 | **6. Modules, snapshots and `kernel_sound_dag`** | [M6](stateful-layer-m6.md), [assembly](stateful-layer-end.md#4-the-multi-process-export) | Assembled subject to M3 and M4 | `L/Stateful/DagSim.lean`, `L/Host/M6Refinement.lean` | Discharge the same proofs in `dag_trace_sim` and check `kernel_sound_dag` independently. See production applicability below. |
 | **Production applicability of both exports** | [Deployment coverage](#deployment-coverage), [M6 §1](stateful-layer-m6.md#1-call-alphabet-and-release-coverage) | Open for the CLI, elaborator and worker | `InventoryModeled`, `InventoryModeledM6` | **LP and Leap main**, with **Wave 1** — match each deployed build. Account for all kernel calls, caller discipline, resource lifetimes, native callbacks and process handoffs. Verify what each process receives and returns. |
 
-**M3 proofs reached through the split.** In addition to the three obligations in `CheckedBlock.lean` in row 3, both exports reach the following 15 admissions in `Inductive.lean`. **Writer 2** owns these proofs.
+**M3 proofs reached through the split.** In addition to the three obligations in `CheckedBlock.lean` in row 3, both exports reach the following 14 admissions in `Inductive.lean`. **Writer 2** owns these proofs.
 
 - At the front and the flat route decision, prove `block_stage_front`, `may_have_nested_sound` and `block_stage_route_flat`.
 - For S2–S6, prove `block_stage_formers`, `block_stage_declare_formers`, `block_stage_ctors`, `block_stage_elimination` and `block_stage_generate`.
-- The safe flat route needs `block_flat_reference_post` and `block_catalogue`. The unsafe flat route needs `block_flat_unsafe_layout`.
+- The safe flat route needs `block_flat_reference_post` and `block_catalogue`.
 - The two nested cases use `block_route_nested` and `block_route_nested_unsafe`.
 - At S7 prove `block_stage_finish` and `block_resolution_witness_accepted`.
 
