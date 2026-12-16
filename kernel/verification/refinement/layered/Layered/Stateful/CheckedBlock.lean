@@ -1760,7 +1760,7 @@ private structure NestedPostFlatWF (s : parse.Input) : Prop where
   names : ArenaWF s.env.names
   decls : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
     FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
-  nameMap : NameMapFlatOK s.env
+  nameMap : EvalPollSim.NameMapFlatOK s.env
   closures : ∀ current, s.views.current = some current →
     FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record s.views.closures
 
@@ -1842,6 +1842,305 @@ private theorem NestedPostFlatWF.of_declare {s s' : parse.Input} {ds : Slice env
   obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   exact hloop _ _ _ h wf
 
+private theorem generate_nested_reply_of_steps {reply : env.Environment → DeclMapReply}
+    {s input1 input2 input3 input4 input5 input6 input7 input8 input9 input10 input11 input12 input13 : parse.Input}
+    {checks checks1 checks4 checks5 checks6 checks7 checks8 checks9 : nbe.Store}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
+    {nst0 nst1 nst2 : inductive.Nested} {goOrd : alloc.vec.Vec Usize}
+    {aux : alloc.vec.Vec U32} {recmap : alloc.vec.Vec (U32 × U32)}
+    {recV reflV : Bool} {resV : U32} {idxV : alloc.vec.Vec U32} {restored vWr : alloc.vec.Vec env.Decl}
+    {cap' : inductive.generate_nested.closure_1}
+    {i0 : inductive.Ind} {aCtx : alloc.sync.Arc synthetic.Context} {cCtx : synthetic.Context}
+    {known : nbe.Known}
+    (hmay : inductive.may_have_nested s inds ctors .Generated = .ok true)
+    (hnew : inductive.Nested.new s checks inds ctors = .ok (.Ok nst0, input1, checks1))
+    (hrc : inductive.Nested.replace_ctors nst0 input1 = .ok (.Ok (), nst1, input2))
+    (hgo : inductive.Nested.group_order nst1 input2 = .ok (.Ok goOrd))
+    (hzero : alloc.vec.Vec.len nst1.mapping ≠ 0#usize)
+    (hcnt : inductive.Nested.set_nested_count nst1 (alloc.vec.Vec.len nst1.mapping) = .ok nst2)
+    (hrn : inductive.Nested.recursor_names nst2 input2 inds recnames = .ok (.Ok (aux, recmap), input3))
+    (haux : withSavedDeclsGenAuxReply (reply input3.env) input3 (checks1, nst2, inds, ctors, aux, recmap) =
+      .ok (.Ok (recV, reflV, resV, idxV, restored), input4, cap'))
+    (hzr : inductive.Nested.check_zero_rank nst2 input4 resV = .ok (.Ok (), input5))
+    (hreset : nbe.Store.reset_keeping_verdicts cap'.1 = .ok checks4)
+    (hdi : inductive.declare_inductives input5 inds recV resV idxV.deref = .ok (.Ok (), input6))
+    (hoc : inductive.Nested.check_original_ctors nst2 input6 checks4 inds ctors resV = .ok (.Ok (), input7, checks5))
+    (hocc : inductive.Nested.check_occurrences nst2 input7 checks5 = .ok (.Ok (), input8, checks6))
+    (hi0 : Slice.index_usize inds 0#usize = .ok i0)
+    (hdc : inductive.declare_constructors input8 ctors i0.params = .ok (.Ok (), input9))
+    (haCtx : parse.views.Input.context input9 = .ok aCtx)
+    (hcCtx : lift (alloc.sync.Arc.deref aCtx) = .ok cCtx)
+    (hkn : synthetic.Context.impl.known cCtx = .ok known)
+    (hdep : inductive.dependencies.check input9 known inds ctors restored.deref = .ok (.Ok ()))
+    (hvWr : inductive.without_rules restored.deref = .ok vWr)
+    (hdec : inductive.declare input9 vWr.deref = .ok (.Ok (), input10))
+    (hcar : inductive.check_all_restored input10 checks6 restored.deref = .ok (.Ok (), input11, checks7))
+    (hccr : inductive.check_computation_rules input11 checks7 restored.deref = .ok (.Ok (), input12, checks8))
+    (hir : inductive.install_rules input12 checks8 restored.deref = .ok (input13, checks9)) :
+    generateNestedReply reply s checks inds ctors recnames .Generated =
+      .ok (.Ok (restored, recV, reflV, alloc.vec.Vec.len nst1.mapping, resV, idxV), input13, checks9) := by
+  unfold generateNestedReply
+  refine EvalPollSim.bind_ok_of hmay ?_
+  refine (ite_eq_left rfl).trans ?_
+  refine EvalPollSim.bind_ok_of hnew ?_
+  refine EvalPollSim.bind_ok_of hrc ?_
+  refine EvalPollSim.bind_ok_of hgo ?_
+  refine EvalPollSim.bind_ok_of rfl ?_
+  refine (ite_eq_right hzero).trans ?_
+  refine EvalPollSim.bind_ok_of hcnt ?_
+  refine EvalPollSim.bind_ok_of hrn ?_
+  refine EvalPollSim.bind_ok_of haux ?_
+  refine EvalPollSim.bind_ok_of hzr ?_
+  refine EvalPollSim.bind_ok_of hreset ?_
+  refine EvalPollSim.bind_ok_of hdi ?_
+  refine EvalPollSim.bind_ok_of rfl ?_
+  refine EvalPollSim.bind_ok_of hoc ?_
+  refine EvalPollSim.bind_ok_of rfl ?_
+  refine EvalPollSim.bind_ok_of hocc ?_
+  refine EvalPollSim.bind_ok_of rfl ?_
+  refine EvalPollSim.bind_ok_of hi0 ?_
+  refine EvalPollSim.bind_ok_of hdc ?_
+  refine EvalPollSim.bind_ok_of rfl ?_
+  refine EvalPollSim.bind_ok_of haCtx ?_
+  refine EvalPollSim.bind_ok_of hcCtx ?_
+  refine EvalPollSim.bind_ok_of hkn ?_
+  refine EvalPollSim.bind_ok_of hdep ?_
+  refine EvalPollSim.bind_ok_of rfl ?_
+  refine EvalPollSim.bind_ok_of hvWr ?_
+  refine EvalPollSim.bind_ok_of hdec ?_
+  refine EvalPollSim.bind_ok_of rfl ?_
+  refine EvalPollSim.bind_ok_of hcar ?_
+  refine EvalPollSim.bind_ok_of rfl ?_
+  refine EvalPollSim.bind_ok_of hccr ?_
+  refine EvalPollSim.bind_ok_of rfl ?_
+  exact EvalPollSim.bind_ok_of hir rfl
+
+private theorem generate_nested_accepted_post_deps {input9 s' : parse.Input} {checks6 checks' : nbe.Store}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {restored generated : alloc.vec.Vec env.Decl} {recV reflV recursive reflexive : Bool}
+    {nnested nested : Usize} {resV result : U32} {idxV idx : alloc.vec.Vec U32}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf9 : NestedPostFlatWF input9)
+    (hL6 : ArenaWF checks6.u.levels) (hM6 : Layered.Nbe.LevelMapFlatOK checks6.u)
+    (hq : AllReplies (LegalReply pureClosures o) q)
+    (hrun : (postDepsBody input9 checks6 inds ctors restored recV reflV nnested resV idxV).eval
+      (postDepsBody input9 checks6 inds ctors restored recV reflV nnested resV idxV).entry q =
+        .ok ((.Ok (generated, recursive, reflexive, nested, result, idx), s', checks'), rest)) :
+    ∃ vWr input10 input11 checks7 input12 checks8,
+      inductive.without_rules restored.deref = .ok vWr ∧
+      inductive.declare input9 vWr.deref = .ok (.Ok (), input10) ∧
+      inductive.check_all_restored input10 checks6 restored.deref = .ok (.Ok (), input11, checks7) ∧
+      inductive.check_computation_rules input11 checks7 restored.deref = .ok (.Ok (), input12, checks8) ∧
+      inductive.install_rules input12 checks8 restored.deref = .ok (s', checks') ∧
+      generated = restored ∧ recursive = recV ∧ reflexive = reflV ∧
+      nested = nnested ∧ result = resV ∧ idx = idxV := by
+  dsimp only [postDepsBody, mapErrBody] at hrun
+  obtain ⟨vWr, hvWr, hrun⟩ := body_bind_lift_ok hrun
+  obtain ⟨⟨r16, input10⟩, _, decRun, hrun⟩ := body_bind_ok hrun
+  have hdecSrc := Leap.Host.Transfer.inductive.declare_src wf9.names wf9.nameMap wf9.decls wf9.closures hq decRun
+  obtain ⟨_, preDec⟩ := body_prefix _ _ decRun
+  have leg13 := allReplies_suffix (preDec ▸ hq)
+  obtain ⟨r17, _, mapDecRun, hrun⟩ := body_bind_ok hrun
+  obtain ⟨_, preMapDec⟩ := body_prefix _ _ mapDecRun
+  have leg13m := allReplies_suffix (preMapDec ▸ leg13)
+  cases r16 with
+  | Err _ =>
+    obtain ⟨_, _, _, mapDecRun⟩ := body_bind_ok mapDecRun
+    cases Result.ok_injective (body_lift_ok mapDecRun).1
+    cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun).1)).1
+  | Ok u16 =>
+    cases u16
+    cases Result.ok_injective (body_lift_ok mapDecRun).1
+    have wf10 := wf9.of_declare hdecSrc
+    obtain ⟨⟨r18, input11, checks7⟩, _, carRun, hrun⟩ := body_bind_ok hrun
+    obtain ⟨_, preCar⟩ := body_prefix _ _ carRun
+    have leg14 := allReplies_suffix (preCar ▸ leg13m)
+    obtain ⟨r19, _, mapCarRun, hrun⟩ := body_bind_ok hrun
+    obtain ⟨_, preMapCar⟩ := body_prefix _ _ mapCarRun
+    have leg14m := allReplies_suffix (preMapCar ▸ leg14)
+    cases r18 with
+    | Err _ =>
+      obtain ⟨_, _, _, mapCarRun⟩ := body_bind_ok mapCarRun
+      cases Result.ok_injective (body_lift_ok mapCarRun).1
+      cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun).1)).1
+    | Ok u18 =>
+      cases u18
+      cases Result.ok_injective (body_lift_ok mapCarRun).1
+      obtain ⟨hcarSrc, henv11, hviews11, hT11, hLM11, hL7, hM7⟩ :=
+        EvalPollSim.inductive_check_all_restored_accepted wf10.terms wf10.levelMap wf10.names
+          wf10.decls wf10.nameMap hL6 hM6 leg13m carRun
+      have wf11 : NestedPostFlatWF input11 :=
+        ⟨hT11, hLM11, henv11.symm ▸ wf10.names, fun fm hf => wf10.decls fm (henv11 ▸ hf),
+          fun fm hf => wf10.nameMap fm (henv11 ▸ hf), hviews11.symm ▸ wf10.closures⟩
+      obtain ⟨⟨r20, input12, checks8⟩, _, ccrRun, hrun⟩ := body_bind_ok hrun
+      obtain ⟨_, preCcr⟩ := body_prefix _ _ ccrRun
+      have leg15 := allReplies_suffix (preCcr ▸ leg14m)
+      obtain ⟨r21, _, mapCcrRun, hrun⟩ := body_bind_ok hrun
+      obtain ⟨_, preMapCcr⟩ := body_prefix _ _ mapCcrRun
+      have leg15m := allReplies_suffix (preMapCcr ▸ leg15)
+      cases r20 with
+      | Err _ =>
+        obtain ⟨_, _, _, mapCcrRun⟩ := body_bind_ok mapCcrRun
+        cases Result.ok_injective (body_lift_ok mapCcrRun).1
+        cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun).1)).1
+      | Ok u20 =>
+        cases u20
+        cases Result.ok_injective (body_lift_ok mapCcrRun).1
+        obtain ⟨hccrSrc, henv12, _⟩ :=
+          EvalPollSim.inductive_check_computation_rules_accepted wf11.terms wf11.levelMap
+            wf11.names wf11.decls wf11.nameMap hL7 hM7 leg14m ccrRun
+        obtain ⟨⟨input13, checks9⟩, _, irRun, hrun⟩ := body_bind_ok hrun
+        have hirSrc := Leap.Host.Transfer.inductive.install_rules_src
+          (fun fm hf => wf11.decls fm (henv12 ▸ hf)) leg15m irRun
+        obtain ⟨hValEq, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok hrun).1)
+        simp only [core.result.Result.Ok.injEq, Prod.mk.injEq] at hValEq
+        rcases hValEq with ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+        exact ⟨vWr, input10, input11, checks7, input12, checks8, hvWr, hdecSrc, hcarSrc, hccrSrc, hirSrc,
+          rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+private theorem generate_nested_accepted_post_zero_rank {input5 s' : parse.Input} {checks3 checks' : nbe.Store}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {nst2 : inductive.Nested}
+    {restored generated : alloc.vec.Vec env.Decl} {recV reflV recursive reflexive : Bool}
+    {nnested nested : Usize} {resV result : U32} {idxV idx : alloc.vec.Vec U32}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (wf5 : NestedPostFlatWF input5)
+    (hq : AllReplies (LegalReply pureClosures o) q)
+    (hrun : (postZeroRankBody input5 checks3 inds ctors nst2 restored recV reflV nnested resV idxV).eval
+      (postZeroRankBody input5 checks3 inds ctors nst2 restored recV reflV nnested resV idxV).entry q =
+        .ok ((.Ok (generated, recursive, reflexive, nested, result, idx), s', checks'), rest)) :
+    ∃ checks4 input6 input7 checks5 input8 checks6 i0 input9 aCtx cCtx known vWr input10 input11 checks7 input12 checks8,
+      nbe.Store.reset_keeping_verdicts checks3 = .ok checks4 ∧
+      inductive.declare_inductives input5 inds recV resV idxV.deref = .ok (.Ok (), input6) ∧
+      inductive.Nested.check_original_ctors nst2 input6 checks4 inds ctors resV = .ok (.Ok (), input7, checks5) ∧
+      inductive.Nested.check_occurrences nst2 input7 checks5 = .ok (.Ok (), input8, checks6) ∧
+      Slice.index_usize inds 0#usize = .ok i0 ∧
+      inductive.declare_constructors input8 ctors i0.params = .ok (.Ok (), input9) ∧
+      parse.views.Input.context input9 = .ok aCtx ∧
+      lift (alloc.sync.Arc.deref aCtx) = .ok cCtx ∧
+      synthetic.Context.impl.known cCtx = .ok known ∧
+      inductive.dependencies.check input9 known inds ctors restored.deref = .ok (.Ok ()) ∧
+      inductive.without_rules restored.deref = .ok vWr ∧
+      inductive.declare input9 vWr.deref = .ok (.Ok (), input10) ∧
+      inductive.check_all_restored input10 checks6 restored.deref = .ok (.Ok (), input11, checks7) ∧
+      inductive.check_computation_rules input11 checks7 restored.deref = .ok (.Ok (), input12, checks8) ∧
+      inductive.install_rules input12 checks8 restored.deref = .ok (s', checks') ∧
+      generated = restored ∧ recursive = recV ∧ reflexive = reflV ∧
+      nested = nnested ∧ result = resV ∧ idx = idxV := by
+  dsimp only [postZeroRankBody, mapErrBody] at hrun
+  obtain ⟨checks4, _, resetRun, hrun⟩ := body_bind_ok hrun
+  obtain ⟨_, preReset⟩ := body_prefix _ _ resetRun
+  have legR := allReplies_suffix (preReset ▸ hq)
+  have hreset : nbe.Store.reset_keeping_verdicts checks3 = .ok checks4 := by
+    rw [Leap.Host.Twin.Body.Kernel.nbe.Store.reset_keeping_verdicts.eq_body] at resetRun
+    unfold nbe.Store.reset_keeping_verdicts
+    obtain ⟨⟨_, _⟩, takeRun, resetRun⟩ := body_bind_lift_ok resetRun
+    obtain ⟨_, _, defaultRun, resetRun⟩ := body_bind_ok resetRun
+    have defaultEq := Leap.Host.Transfer.nbe.Store.Insts.CoreDefaultDefault.default_src hq defaultRun
+    simp only [takeRun, defaultEq, bind_ok]
+    exact (body_lift_ok resetRun).1
+  obtain ⟨hL4, hM4⟩ := reset_keeping_verdicts_universes hreset
+  obtain ⟨⟨r6, input6⟩, _, diRun, hrun⟩ := body_bind_ok hrun
+  have hdiSrc := Leap.Host.Transfer.inductive.declare_inductives_src wf5.names wf5.nameMap wf5.decls wf5.closures legR diRun
+  obtain ⟨_, preDi⟩ := body_prefix _ _ diRun
+  have leg8 := allReplies_suffix (preDi ▸ legR)
+  obtain ⟨r7, _, mapDiRun, hrun⟩ := body_bind_ok hrun
+  obtain ⟨_, preMapDi⟩ := body_prefix _ _ mapDiRun
+  have leg8m := allReplies_suffix (preMapDi ▸ leg8)
+  cases r6 with
+  | Err _ =>
+    obtain ⟨_, _, _, mapDiRun⟩ := body_bind_ok mapDiRun
+    cases Result.ok_injective (body_lift_ok mapDiRun).1
+    cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun).1)).1
+  | Ok u6 =>
+    cases u6
+    cases Result.ok_injective (body_lift_ok mapDiRun).1
+    have wf6 := wf5.of_declare_inductives hdiSrc
+    obtain ⟨⟨r8, input7, checks5⟩, _, ocRun, hrun⟩ := body_bind_ok hrun
+    obtain ⟨_, preOc⟩ := body_prefix _ _ ocRun
+    have leg9 := allReplies_suffix (preOc ▸ leg8m)
+    obtain ⟨r9, _, mapOcRun, hrun⟩ := body_bind_ok hrun
+    obtain ⟨_, preMapOc⟩ := body_prefix _ _ mapOcRun
+    have leg9m := allReplies_suffix (preMapOc ▸ leg9)
+    cases r8 with
+    | Err _ =>
+      obtain ⟨_, _, _, mapOcRun⟩ := body_bind_ok mapOcRun
+      cases Result.ok_injective (body_lift_ok mapOcRun).1
+      cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun).1)).1
+    | Ok u8 =>
+      cases u8
+      cases Result.ok_injective (body_lift_ok mapOcRun).1
+      obtain ⟨hocSrc, henv7, hviews7, hT7, hLM7, hL5, hM5⟩ :=
+        EvalPollSim.inductive_nested_check_original_ctors_accepted wf6.terms wf6.levelMap wf6.names
+          wf6.decls wf6.nameMap hL4 hM4 leg8m ocRun
+      have wf7 : NestedPostFlatWF input7 :=
+        ⟨hT7, hLM7, henv7.symm ▸ wf6.names, fun fm hf => wf6.decls fm (henv7 ▸ hf),
+          fun fm hf => wf6.nameMap fm (henv7 ▸ hf), hviews7.symm ▸ wf6.closures⟩
+      obtain ⟨⟨r10, input8, checks6⟩, _, occRun, hrun⟩ := body_bind_ok hrun
+      obtain ⟨_, preOcc⟩ := body_prefix _ _ occRun
+      have leg10 := allReplies_suffix (preOcc ▸ leg9m)
+      obtain ⟨r11, _, mapOccRun, hrun⟩ := body_bind_ok hrun
+      obtain ⟨_, preMapOcc⟩ := body_prefix _ _ mapOccRun
+      have leg10m := allReplies_suffix (preMapOcc ▸ leg10)
+      cases r10 with
+      | Err _ =>
+        obtain ⟨_, _, _, mapOccRun⟩ := body_bind_ok mapOccRun
+        cases Result.ok_injective (body_lift_ok mapOccRun).1
+        cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun).1)).1
+      | Ok u10 =>
+        cases u10
+        cases Result.ok_injective (body_lift_ok mapOccRun).1
+        obtain ⟨hoccSrc, henv8, hviews8, hT8, hLM8, hL6, hM6⟩ :=
+          EvalPollSim.inductive_nested_check_occurrences_accepted wf7.terms wf7.levelMap wf7.names
+            wf7.decls wf7.nameMap hL5 hM5 leg9m occRun
+        have wf8 : NestedPostFlatWF input8 :=
+          ⟨hT8, hLM8, henv8.symm ▸ wf7.names, fun fm hf => wf7.decls fm (henv8 ▸ hf),
+            fun fm hf => wf7.nameMap fm (henv8 ▸ hf), hviews8.symm ▸ wf7.closures⟩
+        obtain ⟨i0, hi0, hrun⟩ := body_bind_lift_ok hrun
+        obtain ⟨⟨r12, input9⟩, _, dcRun, hrun⟩ := body_bind_ok hrun
+        have hdcSrc := Leap.Host.Transfer.inductive.declare_constructors_src wf8.names wf8.nameMap
+          wf8.decls wf8.closures leg10m dcRun
+        obtain ⟨_, preDc⟩ := body_prefix _ _ dcRun
+        have leg11 := allReplies_suffix (preDc ▸ leg10m)
+        obtain ⟨r13, _, mapDcRun, hrun⟩ := body_bind_ok hrun
+        obtain ⟨_, preMapDc⟩ := body_prefix _ _ mapDcRun
+        have leg11m := allReplies_suffix (preMapDc ▸ leg11)
+        cases r12 with
+        | Err _ =>
+          obtain ⟨_, _, _, mapDcRun⟩ := body_bind_ok mapDcRun
+          cases Result.ok_injective (body_lift_ok mapDcRun).1
+          cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun).1)).1
+        | Ok u12 =>
+          cases u12
+          cases Result.ok_injective (body_lift_ok mapDcRun).1
+          have wf9 := wf8.of_declare_constructors hdcSrc
+          obtain ⟨aCtx, haCtx, hrun⟩ := body_bind_lift_ok hrun
+          obtain ⟨cCtx, hcCtx, hrun⟩ := body_bind_lift_ok hrun
+          obtain ⟨known, hkn, hrun⟩ := body_bind_lift_ok hrun
+          obtain ⟨r14, _, depRun, hrun⟩ := body_bind_ok hrun
+          have hdepSrc := Leap.Host.Transfer.inductive.dependencies.check_src wf9.names.base wf9.decls
+            wf9.nameMap wf9.terms.storeWF.packed.base wf9.terms.storeWF.extra.base
+            wf9.terms.storeWF.strs.base leg11m depRun
+          obtain ⟨_, preDep⟩ := body_prefix _ _ depRun
+          have leg12 := allReplies_suffix (preDep ▸ leg11m)
+          obtain ⟨r15, _, mapDepRun, hrun⟩ := body_bind_ok hrun
+          obtain ⟨_, preMapDep⟩ := body_prefix _ _ mapDepRun
+          have leg12m := allReplies_suffix (preMapDep ▸ leg12)
+          cases r14 with
+          | Err _ =>
+            obtain ⟨_, _, _, mapDepRun⟩ := body_bind_ok mapDepRun
+            cases Result.ok_injective (body_lift_ok mapDepRun).1
+            cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun).1)).1
+          | Ok u14 =>
+            cases u14
+            cases Result.ok_injective (body_lift_ok mapDepRun).1
+            obtain ⟨vWr, input10, input11, checks7, input12, checks8, hvWr, hdecSrc, hcarSrc, hccrSrc, hirSrc,
+                h1, h2, h3, h4, h5, h6⟩ :=
+              generate_nested_accepted_post_deps wf9 hL6 hM6 leg12m hrun
+            exact ⟨checks4, input6, input7, checks5, input8, checks6, i0, input9, aCtx, cCtx, known,
+              vWr, input10, input11, checks7, input12, checks8,
+              hreset, hdiSrc, hocSrc, hoccSrc, hi0, hdcSrc, haCtx, hcCtx, hkn, hdepSrc,
+              hvWr, hdecSrc, hcarSrc, hccrSrc, hirSrc, h1, h2, h3, h4, h5, h6⟩
+
 /-- m3-inductive §1.8: an accepted legal generated `generate_nested` run replays to `generateNestedReply` for some
 observed `ArcReplyOK` borrow reply, on both the flat and nested branches. -/
 private theorem generate_nested_accepted_replay {s₀ s s' : parse.Input} {checks checks' : nbe.Store} {g : RepGhost}
@@ -1870,7 +2169,6 @@ private theorem generate_nested_accepted_replay {s₀ s s' : parse.Input} {check
     obtain ⟨_, preMay⟩ := body_prefix _ _ mayRun
     have leg1 := allReplies_suffix (preMay ▸ hq)
     replace hrun' := (body_dite_pos (rfl : true = true)).symm.trans hrun'
-    -- Step 1: Nested.new
     obtain ⟨⟨rNew, input1, checks1⟩, _, newRun, hrun'⟩ := body_bind_ok hrun'
     obtain ⟨hgrow1, hstage1, hstL1, hstM1, hnst1⟩ := nested_new_twin_frame hstage hwf hstoreLevels hstoreMap leg1 newRun
     obtain ⟨_, preNew⟩ := body_prefix _ _ newRun
@@ -1881,7 +2179,6 @@ private theorem generate_nested_accepted_replay {s₀ s s' : parse.Input} {check
       obtain ⟨hnewSrc, _⟩ := EvalPollSim.inductive_nested_new_accepted
         ⟨hstage.store.terms.store.terms.store, hstage.store.terms.levels.mem⟩ hstage.store.levelMap
         hstage.store.keys.tables.1 hstage.store.declMap hstage.store.nameMap hstoreLevels hstoreMap leg1 newRun
-      -- Step 2: Nested.replace_ctors
       obtain ⟨⟨rRc, nst1, input2⟩, _, rcRun, hrun'⟩ := body_bind_ok hrun'
       have hrcSrc := EvalPollSim.inductive_nested_replace_ctors_src
         ⟨hstage1.store.terms.store.terms.store, hstage1.store.terms.levels.mem⟩ hstage1.store.levelMap
@@ -1895,7 +2192,6 @@ private theorem generate_nested_accepted_replay {s₀ s s' : parse.Input} {check
       | Err _ => cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun').1)).1
       | Ok uRc =>
         cases uRc
-        -- Step 3: Nested.group_order
         obtain ⟨rGo, _, goRun, hrun'⟩ := body_bind_ok hrun'
         have hgoSrc := Leap.Host.Transfer.inductive.Nested.group_order_src
           hstage2.store.terms.store.terms.store.packed.base hstage2.store.terms.store.terms.store.extra.base
@@ -1906,8 +2202,7 @@ private theorem generate_nested_accepted_replay {s₀ s s' : parse.Input} {check
         have leg4 := allReplies_suffix (preGo ▸ leg3)
         cases rGo with
         | Err _ => cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun').1)).1
-        | Ok uGo =>
-          cases uGo
+        | Ok goOrd =>
           dsimp only at hrun'
           obtain ⟨s0, hs0, hrun'⟩ := body_bind_lift_ok hrun'
           cases Result.ok_injective hs0
@@ -1916,7 +2211,6 @@ private theorem generate_nested_accepted_replay {s₀ s s' : parse.Input} {check
             obtain ⟨_, _, hret⟩ := Leap.Refinement.Fixpoint.bind_eq_ok (body_lift_ok hrun').1
             cases (Prod.mk.inj (Result.ok_injective hret)).1
           · replace hrun' := (body_dite_neg hzero).symm.trans hrun'
-            -- Step 4: set_nested_count + recursor_names
             obtain ⟨nst2, hcnt, hrun'⟩ := body_bind_lift_ok hrun'
             obtain ⟨⟨rRn, input3⟩, _, rnRun, hrun'⟩ := body_bind_ok hrun'
             have hrnSrc := Leap.Host.Transfer.inductive.Nested.recursor_names_src
@@ -1926,14 +2220,13 @@ private theorem generate_nested_accepted_replay {s₀ s s' : parse.Input} {check
             have leg5 := allReplies_suffix (preRn ▸ leg4)
             have hwf2 := hwf.extend hstage.store hstage2.store hgrow12
             have hns12 := arenaLen_le_of_extends hstage.store.keys.tables.1 hstage2.store.keys.tables.1 hgrow12.2.2.2.2.1
-            obtain ⟨hgrow3, hstage3, hnst3, _, hallocOK⟩ := nested_recursor_names_stage_core hstage2 hnst2
+            obtain ⟨_, hstage3, hnst3, _, hallocOK⟩ := nested_recursor_names_stage_core hstage2 hnst2
               (fun i hi => (hwf2.1 i hi).2) (fun n hn => (hrecn n hn).trans_le hns12) hcnt hrnSrc
             cases rRn with
             | Err _ => cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun').1)).1
             | Ok allocated =>
               obtain ⟨aux, recmap⟩ := allocated
               obtain ⟨_, hauxB, hmapB⟩ := hallocOK aux recmap rfl
-              -- Step 5: with_saved_decls
               obtain ⟨⟨rAux, input4, cap'⟩, _, auxRun, hrun'⟩ := body_bind_ok hrun'
               obtain ⟨_, preAux⟩ := body_prefix _ _ auxRun
               have leg6 := allReplies_suffix (preAux ▸ leg5)
@@ -1949,7 +2242,6 @@ private theorem generate_nested_accepted_replay {s₀ s s' : parse.Input} {check
                   hstage3.store.keys.tables.1 hstage3.store.keys.tables.2.1.base hstage3.store.nameIntern
                   hstage3.store.declMap hstage3.store.nameMap hstage3.views.closures hstL1 hstM1 leg5 auxRun
                 obtain ⟨_, hstage4, hnst4, _⟩ := hauxOk recV reflV resV idxV restored rfl
-                -- Step 6: check_zero_rank
                 obtain ⟨⟨rZr, input5⟩, _, zrRun, hrun'⟩ := body_bind_ok hrun'
                 obtain ⟨_, preZr⟩ := body_prefix _ _ zrRun
                 have leg7 := allReplies_suffix (preZr ▸ leg6)
@@ -1959,212 +2251,26 @@ private theorem generate_nested_accepted_replay {s₀ s s' : parse.Input} {check
                 | Ok uZr =>
                   cases uZr
                   have hzrSrc := nested_check_zero_rank_accepted hstage4 hnst4.terms leg6 zrRun
-                  dsimp only at hrun'
-                  -- Step 7: reset_keeping_verdicts
-                  obtain ⟨checks4, _, resetRun, hrun'⟩ := body_bind_ok hrun'
-                  obtain ⟨_, preReset⟩ := body_prefix _ _ resetRun
-                  have legR := allReplies_suffix (preReset ▸ leg7)
-                  have hreset : nbe.Store.reset_keeping_verdicts cap'.1 = .ok checks4 := by
-                    rw [Leap.Host.Twin.Body.Kernel.nbe.Store.reset_keeping_verdicts.eq_body] at resetRun
-                    unfold nbe.Store.reset_keeping_verdicts
-                    obtain ⟨⟨_, _⟩, takeRun, resetRun⟩ := body_bind_lift_ok resetRun
-                    obtain ⟨_, _, defaultRun, resetRun⟩ := body_bind_ok resetRun
-                    have defaultEq := Leap.Host.Transfer.nbe.Store.Insts.CoreDefaultDefault.default_src leg7 defaultRun
-                    simp only [takeRun, defaultEq, bind_ok]
-                    exact (body_lift_ok resetRun).1
-                  obtain ⟨hL4, hM4⟩ := reset_keeping_verdicts_universes hreset
                   have wf5 : NestedPostFlatWF input5 :=
                     ⟨⟨hstage5.store.terms.store.terms.store, hstage5.store.terms.levels.mem⟩,
                       hstage5.store.levelMap, hstage5.store.keys.tables.1, hstage5.store.declMap,
                       hstage5.store.nameMap, hstage5.views.closures⟩
-                  -- Step 8: declare_inductives
-                  obtain ⟨⟨r6, input6⟩, _, diRun, hrun'⟩ := body_bind_ok hrun'
-                  have hdiSrc := Leap.Host.Transfer.inductive.declare_inductives_src wf5.names wf5.nameMap
-                    wf5.decls wf5.closures legR diRun
-                  obtain ⟨_, preDi⟩ := body_prefix _ _ diRun
-                  have leg8 := allReplies_suffix (preDi ▸ legR)
-                  obtain ⟨r7, _, mapDiRun, hrun'⟩ := body_bind_ok hrun'
-                  obtain ⟨_, preMapDi⟩ := body_prefix _ _ mapDiRun
-                  have leg8m := allReplies_suffix (preMapDi ▸ leg8)
-                  cases r6 with
-                  | Err _ =>
-                    obtain ⟨_, _, _, mapDiRun⟩ := body_bind_ok mapDiRun
-                    cases Result.ok_injective (body_lift_ok mapDiRun).1
-                    cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun').1)).1
-                  | Ok u6 =>
-                    cases u6
-                    cases Result.ok_injective (body_lift_ok mapDiRun).1
-                    have wf6 := wf5.of_declare_inductives hdiSrc
-                    -- Step 9: check_original_ctors
-                    obtain ⟨⟨r8, input7, checks5⟩, _, ocRun, hrun'⟩ := body_bind_ok hrun'
-                    obtain ⟨_, preOc⟩ := body_prefix _ _ ocRun
-                    have leg9 := allReplies_suffix (preOc ▸ leg8m)
-                    obtain ⟨r9, _, mapOcRun, hrun'⟩ := body_bind_ok hrun'
-                    obtain ⟨_, preMapOc⟩ := body_prefix _ _ mapOcRun
-                    have leg9m := allReplies_suffix (preMapOc ▸ leg9)
-                    cases r8 with
-                    | Err _ =>
-                      obtain ⟨_, _, _, mapOcRun⟩ := body_bind_ok mapOcRun
-                      cases Result.ok_injective (body_lift_ok mapOcRun).1
-                      cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun').1)).1
-                    | Ok u8 =>
-                      cases u8
-                      cases Result.ok_injective (body_lift_ok mapOcRun).1
-                      obtain ⟨hocSrc, henv7, hviews7, hT7, hLM7, hL5, hM5⟩ :=
-                        EvalPollSim.inductive_nested_check_original_ctors_accepted wf6.terms wf6.levelMap wf6.names
-                          wf6.decls wf6.nameMap hL4 hM4 leg8m ocRun
-                      have wf7 : NestedPostFlatWF input7 :=
-                        ⟨hT7, hLM7, henv7.symm ▸ wf6.names, fun fm hf => wf6.decls fm (henv7 ▸ hf),
-                          fun fm hf => wf6.nameMap fm (henv7 ▸ hf), hviews7.symm ▸ wf6.closures⟩
-                      -- Step 10: check_occurrences
-                      obtain ⟨⟨r10, input8, checks6⟩, _, occRun, hrun'⟩ := body_bind_ok hrun'
-                      obtain ⟨_, preOcc⟩ := body_prefix _ _ occRun
-                      have leg10 := allReplies_suffix (preOcc ▸ leg9m)
-                      obtain ⟨r11, _, mapOccRun, hrun'⟩ := body_bind_ok hrun'
-                      obtain ⟨_, preMapOcc⟩ := body_prefix _ _ mapOccRun
-                      have leg10m := allReplies_suffix (preMapOcc ▸ leg10)
-                      cases r10 with
-                      | Err _ =>
-                        obtain ⟨_, _, _, mapOccRun⟩ := body_bind_ok mapOccRun
-                        cases Result.ok_injective (body_lift_ok mapOccRun).1
-                        cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun').1)).1
-                      | Ok u10 =>
-                        cases u10
-                        cases Result.ok_injective (body_lift_ok mapOccRun).1
-                        obtain ⟨hoccSrc, henv8, hviews8, hT8, hLM8, hL6, hM6⟩ :=
-                          EvalPollSim.inductive_nested_check_occurrences_accepted wf7.terms wf7.levelMap wf7.names
-                            wf7.decls wf7.nameMap hL5 hM5 leg9m occRun
-                        have wf8 : NestedPostFlatWF input8 :=
-                          ⟨hT8, hLM8, henv8.symm ▸ wf7.names, fun fm hf => wf7.decls fm (henv8 ▸ hf),
-                            fun fm hf => wf7.nameMap fm (henv8 ▸ hf), hviews8.symm ▸ wf7.closures⟩
-                        -- Step 11: declare_constructors
-                        obtain ⟨i0, hi0, hrun'⟩ := body_bind_lift_ok hrun'
-                        obtain ⟨⟨r12, input9⟩, _, dcRun, hrun'⟩ := body_bind_ok hrun'
-                        have hdcSrc := Leap.Host.Transfer.inductive.declare_constructors_src wf8.names wf8.nameMap
-                          wf8.decls wf8.closures leg10m dcRun
-                        obtain ⟨_, preDc⟩ := body_prefix _ _ dcRun
-                        have leg11 := allReplies_suffix (preDc ▸ leg10m)
-                        obtain ⟨r13, _, mapDcRun, hrun'⟩ := body_bind_ok hrun'
-                        obtain ⟨_, preMapDc⟩ := body_prefix _ _ mapDcRun
-                        have leg11m := allReplies_suffix (preMapDc ▸ leg11)
-                        cases r12 with
-                        | Err _ =>
-                          obtain ⟨_, _, _, mapDcRun⟩ := body_bind_ok mapDcRun
-                          cases Result.ok_injective (body_lift_ok mapDcRun).1
-                          cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun').1)).1
-                        | Ok u12 =>
-                          cases u12
-                          cases Result.ok_injective (body_lift_ok mapDcRun).1
-                          have wf9 := wf8.of_declare_constructors hdcSrc
-                          -- Step 12: dependencies.check
-                          obtain ⟨aCtx, haCtx, hrun'⟩ := body_bind_lift_ok hrun'
-                          obtain ⟨cCtx, hcCtx, hrun'⟩ := body_bind_lift_ok hrun'
-                          obtain ⟨known, hkn, hrun'⟩ := body_bind_lift_ok hrun'
-                          obtain ⟨r14, _, depRun, hrun'⟩ := body_bind_ok hrun'
-                          have hdepSrc := Leap.Host.Transfer.inductive.dependencies.check_src wf9.names.base wf9.decls
-                            wf9.nameMap wf9.terms.storeWF.packed.base wf9.terms.storeWF.extra.base
-                            wf9.terms.storeWF.strs.base leg11m depRun
-                          obtain ⟨_, preDep⟩ := body_prefix _ _ depRun
-                          have leg12 := allReplies_suffix (preDep ▸ leg11m)
-                          obtain ⟨r15, _, mapDepRun, hrun'⟩ := body_bind_ok hrun'
-                          obtain ⟨_, preMapDep⟩ := body_prefix _ _ mapDepRun
-                          have leg12m := allReplies_suffix (preMapDep ▸ leg12)
-                          cases r14 with
-                          | Err _ =>
-                            obtain ⟨_, _, _, mapDepRun⟩ := body_bind_ok mapDepRun
-                            cases Result.ok_injective (body_lift_ok mapDepRun).1
-                            cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun').1)).1
-                          | Ok u14 =>
-                            cases u14
-                            cases Result.ok_injective (body_lift_ok mapDepRun).1
-                            -- Step 13: without_rules + declare
-                            obtain ⟨vWr, hvWr, hrun'⟩ := body_bind_lift_ok hrun'
-                            obtain ⟨⟨r16, input10⟩, _, decRun, hrun'⟩ := body_bind_ok hrun'
-                            have hdecSrc := Leap.Host.Transfer.inductive.declare_src wf9.names wf9.nameMap wf9.decls
-                              wf9.closures leg12m decRun
-                            obtain ⟨_, preDec⟩ := body_prefix _ _ decRun
-                            have leg13 := allReplies_suffix (preDec ▸ leg12m)
-                            obtain ⟨r17, _, mapDecRun, hrun'⟩ := body_bind_ok hrun'
-                            obtain ⟨_, preMapDec⟩ := body_prefix _ _ mapDecRun
-                            have leg13m := allReplies_suffix (preMapDec ▸ leg13)
-                            cases r16 with
-                            | Err _ =>
-                              obtain ⟨_, _, _, mapDecRun⟩ := body_bind_ok mapDecRun
-                              cases Result.ok_injective (body_lift_ok mapDecRun).1
-                              cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun').1)).1
-                            | Ok u16 =>
-                              cases u16
-                              cases Result.ok_injective (body_lift_ok mapDecRun).1
-                              have wf10 := wf9.of_declare hdecSrc
-                              -- Step 14: check_all_restored
-                              obtain ⟨⟨r18, input11, checks7⟩, _, carRun, hrun'⟩ := body_bind_ok hrun'
-                              obtain ⟨_, preCar⟩ := body_prefix _ _ carRun
-                              have leg14 := allReplies_suffix (preCar ▸ leg13m)
-                              obtain ⟨r19, _, mapCarRun, hrun'⟩ := body_bind_ok hrun'
-                              obtain ⟨_, preMapCar⟩ := body_prefix _ _ mapCarRun
-                              have leg14m := allReplies_suffix (preMapCar ▸ leg14)
-                              cases r18 with
-                              | Err _ =>
-                                obtain ⟨_, _, _, mapCarRun⟩ := body_bind_ok mapCarRun
-                                cases Result.ok_injective (body_lift_ok mapCarRun).1
-                                cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun').1)).1
-                              | Ok u18 =>
-                                cases u18
-                                cases Result.ok_injective (body_lift_ok mapCarRun).1
-                                obtain ⟨hcarSrc, henv11, hviews11, hT11, hLM11, hL7, hM7⟩ :=
-                                  EvalPollSim.inductive_check_all_restored_accepted wf10.terms wf10.levelMap wf10.names
-                                    wf10.decls wf10.nameMap hL6 hM6 leg13m carRun
-                                have wf11 : NestedPostFlatWF input11 :=
-                                  ⟨hT11, hLM11, henv11.symm ▸ wf10.names, fun fm hf => wf10.decls fm (henv11 ▸ hf),
-                                    fun fm hf => wf10.nameMap fm (henv11 ▸ hf), hviews11.symm ▸ wf10.closures⟩
-                                -- Step 15: check_computation_rules
-                                obtain ⟨⟨r20, input12, checks8⟩, _, ccrRun, hrun'⟩ := body_bind_ok hrun'
-                                obtain ⟨_, preCcr⟩ := body_prefix _ _ ccrRun
-                                have leg15 := allReplies_suffix (preCcr ▸ leg14m)
-                                obtain ⟨r21, _, mapCcrRun, hrun'⟩ := body_bind_ok hrun'
-                                obtain ⟨_, preMapCcr⟩ := body_prefix _ _ mapCcrRun
-                                have leg15m := allReplies_suffix (preMapCcr ▸ leg15)
-                                cases r20 with
-                                | Err _ =>
-                                  obtain ⟨_, _, _, mapCcrRun⟩ := body_bind_ok mapCcrRun
-                                  cases Result.ok_injective (body_lift_ok mapCcrRun).1
-                                  cases (Prod.mk.inj (Result.ok_injective (body_lift_ok hrun').1)).1
-                                | Ok u20 =>
-                                  cases u20
-                                  cases Result.ok_injective (body_lift_ok mapCcrRun).1
-                                  obtain ⟨hccrSrc, henv12, _⟩ :=
-                                    EvalPollSim.inductive_check_computation_rules_accepted wf11.terms wf11.levelMap
-                                      wf11.names wf11.decls wf11.nameMap hL7 hM7 leg14m ccrRun
-                                  -- Step 16: install_rules
-                                  obtain ⟨⟨input13, checks9⟩, _, irRun, hrun'⟩ := body_bind_ok hrun'
-                                  have hirSrc := Leap.Host.Transfer.inductive.install_rules_src
-                                    (fun fm hf => wf11.decls fm (henv12 ▸ hf)) leg15m irRun
-                                  obtain ⟨hValEq, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok hrun').1)
-                                  simp only [core.result.Result.Ok.injEq, Prod.mk.injEq] at hValEq
-                                  rcases hValEq with ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
-                                  let reply : env.Environment → DeclMapReply :=
-                                    fun ev => @ite _ (ev = input3.env) (Classical.propDecidable _) r0 (deviceReply ev)
-                                  refine ⟨reply, fun ev => ?_, ?_⟩
-                                  · dsimp only [reply]
-                                    split
-                                    · next he => exact he ▸ hr0Ok
-                                    · exact deviceReply_arcReplyOK ev
-                                  · unfold generateNestedReply
-                                    rw [hmay, bind_ok, ite_eq_left rfl, hnewSrc, bind_ok, hrcSrc, bind_ok, hgoSrc, bind_ok]
-                                    dsimp only
-                                    rw [bind_ok, ite_eq_right hzero, hcnt, bind_ok, hrnSrc, bind_ok]
-                                    have hrep : reply input3.env = r0 := by simp [reply]
-                                    rw [hrep, hauxSrc, bind_ok, hzrSrc, bind_ok, hreset, bind_ok, hdiSrc, bind_ok]
-                                    change (do
-                                      let r7 ← core.result.Result.map_err _ (.Ok ()) _
-                                      match r7 with
-                                      | .Ok _ => _
-                                      | .Err e => _) = _
-                                    simp only [core.result.Result.map_err, bind_ok]
-                                    rw [hocSrc, bind_ok, bind_ok, hoccSrc, bind_ok, bind_ok, hi0, bind_ok, hdcSrc, bind_ok,
-                                      bind_ok, haCtx, bind_ok, hcCtx, bind_ok, hkn, bind_ok, hdepSrc, bind_ok, bind_ok,
-                                      hvWr, bind_ok, hdecSrc, bind_ok, bind_ok, hcarSrc, bind_ok, bind_ok, hccrSrc,
-                                      bind_ok, bind_ok, hirSrc, bind_ok]
+                  obtain ⟨checks4, input6, input7, checks5, input8, checks6, i0, input9, aCtx, cCtx, known,
+                      vWr, input10, input11, checks7, input12, checks8,
+                      hreset, hdiSrc, hocSrc, hoccSrc, hi0, hdcSrc, haCtx, hcCtx, hkn, hdepSrc,
+                      hvWr, hdecSrc, hcarSrc, hccrSrc, hirSrc, rfl, rfl, rfl, rfl, rfl, rfl⟩ :=
+                    generate_nested_accepted_post_zero_rank wf5 leg7 hrun'
+                  let reply : env.Environment → DeclMapReply :=
+                    fun ev => @ite _ (ev = input3.env) (Classical.propDecidable _) r0 (deviceReply ev)
+                  refine ⟨reply, fun ev => ?_, ?_⟩
+                  · dsimp only [reply]
+                    split
+                    · next he => exact he ▸ hr0Ok
+                    · exact deviceReply_arcReplyOK ev
+                  · have hrep : reply input3.env = r0 := by simp [reply]
+                    exact generate_nested_reply_of_steps hmay hnewSrc hrcSrc hgoSrc hzero hcnt hrnSrc
+                      (hrep.symm ▸ hauxSrc) hzrSrc hreset hdiSrc hocSrc hoccSrc hi0 hdcSrc haCtx hcCtx
+                      hkn hdepSrc hvWr hdecSrc hcarSrc hccrSrc hirSrc
 
 /-- m3-inductive §2.2 S0: accepted name reservation leaves the formers and constructors untaken, so no caller row
 denotes or holds them. -/

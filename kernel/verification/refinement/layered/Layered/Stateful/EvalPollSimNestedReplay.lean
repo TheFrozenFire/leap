@@ -59,10 +59,11 @@ private theorem inductive_param_locals_loop_false_poll_sim {own : Option InputId
     cases Result.ok_injective hy
     exact ⟨_, rfl, rfl, CheckerStepPost.refl hwfC⟩
   · refine FalsePollSim.lift_bind fun sc hsc => ?_
-    have hscEq : sc = c.en.t.scope := Result.ok_injective hsc
-    subst hscEq
-    erw [show term.Terms.Insts.CoreOpsDerefDerefStorage.deref (withTokenChecker tok₀ c).en.t =
-      .ok c.en.t.scope from rfl, bind_ok]
+    change Result.ok c.en.t.scope = Result.ok sc at hsc
+    cases Result.ok_injective hsc
+    have hderef : term.Terms.Insts.CoreOpsDerefDerefStorage.deref (withTokenChecker tok₀ c).en.t =
+        Result.ok c.en.t.scope := rfl
+    simp only [hderef, bind_ok]
     refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.ofBody fun q nv rest vRun legal _ =>
       ⟨nv, scope_backend.Storage.view_node_src hwfC.storeWF.packed hwfC.storeWF.extra legal vRun, rfl⟩)
       fun nv nv' hnv => ?_
@@ -81,8 +82,9 @@ private theorem inductive_param_locals_loop_false_poll_sim {own : Option InputId
       obtain ⟨rfl, post2⟩ := hr1
       have post12 := post1.trans post2
       rcases r1 with ⟨val | err, c2⟩
-      · refine FalsePollSim.lift_bind fun ps1 hps1 => ?_
-        rw [hps1, bind_ok]
+      · refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun ps1 hps1 => ⟨ps1, hps1, rfl⟩)
+          fun ps1 ps1' hps1 => ?_
+        subst hps1
         refine FalsePollSim.bind (R := CheckerTermsRel c2) hpre
           (FalsePollSim.ofBody fun q r rest sRun legal _ =>
             let ⟨src, wfS, uS, preS⟩ := terms_subst_flat_src (TermsFlatWF.of_evalTransferWF post12.1) legal sRun
@@ -91,9 +93,6 @@ private theorem inductive_param_locals_loop_false_poll_sim {own : Option InputId
         obtain ⟨rfl, post3⟩ := hr2
         rcases r2 with ⟨ty1, t1⟩
         have post123 := post12.trans post3
-        have htok : { withTokenChecker tok₀ c2 with en := { (withTokenChecker tok₀ c2).en with t := t1 } } =
-            withTokenChecker tok₀ { c2 with en := { c2.en with t := t1 } } := rfl
-        rw [htok]
         refine FalsePollSim.call fun q w mid hspec => ?_
         exact (hspec.2 post123.1).mono fun w w' hw => ⟨hw.1, post123.trans hw.2⟩
       · refine FalsePollSim.lift fun y hy => ?_
@@ -156,9 +155,9 @@ private theorem inductive_param_locals_loop_success {own : Option InputId}
       refine SuccessPolls.bind (accept₁ := okResult) (ready₁ := fun r => r.2.en.aborted = false) hpre
         (SuccessPolls.ofBody fun q r rest clRun legal accepted => by
           rcases r with ⟨v | _, ck1⟩
-          · obtain ⟨u, cut⟩ := body_prefix _ _ clRun
-            exact (cut ▸ allFalsePolls_of_cut cut (checker_checked_local_success_control ready1 legal clRun cut).1,
-              (checker_checked_local_success_control ready1 legal clRun cut).2)
+          · exact ⟨fun _ cut => (checker_checked_local_success_control ready1 legal clRun cut).1,
+              let ⟨_, cut⟩ := body_prefix _ _ clRun
+              (checker_checked_local_success_control ready1 legal clRun cut).2⟩
           · obtain ⟨_, h⟩ := accepted; cases h)
         (fun r1 ready2 => ?_) (fun r1 bad => ?_)
       · rcases r1 with ⟨val | err, c2⟩
@@ -235,8 +234,8 @@ private theorem inductive_nested_new_inner_accepted {own : Option InputId}
   obtain ⟨stL, stM⟩ := stage_store_universes storeLevels storeMap hstSrc
   obtain ⟨_, preSt⟩ := body_prefix _ _ stRun
   have leg2 := allReplies_suffix (preSt ▸ leg1)
-  obtain ⟨⟨t1, _⟩, midTk, tkRun, run⟩ := body_bind_ok run
-  have htkSrc : core.mem.take term.Terms.Insts.CoreDefaultDefault t = .ok (t1, _) := by
+  obtain ⟨⟨t1, tRepl⟩, midTk, tkRun, run⟩ := body_bind_ok run
+  have htkSrc : core.mem.take term.Terms.Insts.CoreDefaultDefault t = .ok (t1, tRepl) := by
     obtain ⟨val, _, defRun, liftRun⟩ := body_bind_ok tkRun
     have hdef := term.Terms.Insts.CoreDefaultDefault.default_src leg2 defRun
     cases Result.ok_injective (body_lift_ok liftRun).1
@@ -244,7 +243,7 @@ private theorem inductive_nested_new_inner_accepted {own : Option InputId}
   have ht1Eq : t1 = t := by
     obtain ⟨_, _, _, liftRun⟩ := body_bind_ok tkRun
     exact (Prod.mk.inj (Result.ok_injective (body_lift_ok liftRun).1)).1.symm
-  subst ht1Eq
+  subst t1
   obtain ⟨_, preTk⟩ := body_prefix _ _ tkRun
   have leg3 := allReplies_suffix (preTk ▸ leg2)
   obtain ⟨c1, hc1, run⟩ := body_bind_lift_ok run
@@ -252,12 +251,13 @@ private theorem inductive_nested_new_inner_accepted {own : Option InputId}
   obtain ⟨ck, midCk, ckRun, run⟩ := body_bind_ok run
   obtain ⟨i3, hi3, run⟩ := body_bind_lift_ok run
   obtain ⟨⟨rP, ck1⟩, midP, pRun, run⟩ := body_bind_ok run
-  obtain ⟨s1, hs1, run⟩ := body_bind_lift_ok run
-  obtain ⟨locals, hloc, run⟩ := body_bind_lift_ok run
-  obtain ⟨localBinders, hlb, run⟩ := body_bind_lift_ok run
-  obtain ⟨⟨t2, checks1⟩, hinto, run⟩ := body_bind_lift_ok run
+  have htail := (body_lift_ok run).1
+  obtain ⟨s1, hs1, htail⟩ := bind_eq_ok htail
+  obtain ⟨locals, hloc, htail⟩ := bind_eq_ok htail
+  obtain ⟨localBinders, hlb, htail⟩ := bind_eq_ok htail
+  obtain ⟨⟨t2, checks1⟩, hinto, htail⟩ := bind_eq_ok htail
   cases rP with
-  | Err _ => cases Result.ok_injective (body_lift_ok run).1
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective htail)).1
   | Ok val =>
     have secRun := body_bind_eval_of
       (g := fun ck => Twin.Body.Kernel.inductive.param_locals ck i3.d.ty i.params)
@@ -292,11 +292,10 @@ private theorem inductive_nested_new_inner_accepted {own : Option InputId}
     have hlb' : alloc.vec.CloneVec.clone (BuiltinClone (U32 × U32)) (withTokenChecker tok ck1).en.local_binders =
         .ok localBinders := hlb
     have hinto' : (withTokenChecker tok ck1).into_parts = .ok (t2, checks1) := hinto
-    obtain ⟨rfl, rfl⟩ : t2 = ck1.en.t ∧ checks1 = ck1.en.s := by
+    obtain ⟨rfl, rfl⟩ : ck1.en.t = t2 ∧ ck1.en.s = checks1 := by
       simp only [check.Checker.into_parts, nbe.Engine.into_parts] at hinto
       exact Prod.mk.inj (Result.ok_injective hinto)
-    have hfin := (body_lift_ok run).1
-    obtain ⟨v1, hv1, hfin⟩ := bind_eq_ok hfin
+    obtain ⟨v1, hv1, hfin⟩ := bind_eq_ok htail
     obtain ⟨i4, hi4, hfin⟩ := bind_eq_ok hfin
     obtain ⟨m, hm, hfin⟩ := bind_eq_ok hfin
     obtain ⟨v2, hv2, hfin⟩ := bind_eq_ok hfin
@@ -396,8 +395,8 @@ theorem inductive_nested_check_original_ctors_accepted {own : Option InputId}
   obtain ⟨stL, stM⟩ := stage_store_universes storeLevels storeMap hstSrc
   obtain ⟨_, preSt⟩ := body_prefix _ _ stRun
   have leg1 := allReplies_suffix (preSt ▸ legal)
-  obtain ⟨⟨t0, _⟩, midTk, tkRun, run⟩ := body_bind_ok run
-  have htkSrc : core.mem.take term.Terms.Insts.CoreDefaultDefault input.t = .ok (t0, _) := by
+  obtain ⟨⟨t0, tRepl⟩, midTk, tkRun, run⟩ := body_bind_ok run
+  have htkSrc : core.mem.take term.Terms.Insts.CoreDefaultDefault input.t = .ok (t0, tRepl) := by
     obtain ⟨val, _, defRun, liftRun⟩ := body_bind_ok tkRun
     have hdef := term.Terms.Insts.CoreDefaultDefault.default_src leg1 defRun
     cases Result.ok_injective (body_lift_ok liftRun).1
@@ -413,17 +412,18 @@ theorem inductive_nested_check_original_ctors_accepted {own : Option InputId}
   obtain ⟨ck, midCk, ckRun, run⟩ := body_bind_ok run
   obtain ⟨i1, hi1, run⟩ := body_bind_lift_ok run
   obtain ⟨⟨rP, ck1⟩, midP, pRun, run⟩ := body_bind_ok run
+  dsimp only at run
   cases rP with
   | Err _ =>
-    obtain ⟨⟨t1, checks1⟩, hinto, run⟩ := body_bind_lift_ok run
-    cases Result.ok_injective (body_lift_ok run).1
+    obtain ⟨⟨t1, checks1⟩, hinto, hfin⟩ := bind_eq_ok (body_lift_ok run).1
+    cases (Prod.mk.inj (Result.ok_injective hfin)).1
   | Ok params =>
     obtain ⟨⟨checked, ck2⟩, midC, cRun, run⟩ := body_bind_ok run
-    obtain ⟨⟨t1, checks1⟩, hinto, run⟩ := body_bind_lift_ok run
+    obtain ⟨⟨t1, checks1⟩, hinto, hfin⟩ := bind_eq_ok (body_lift_ok run).1
     cases checked with
-    | Err _ => cases Result.ok_injective (body_lift_ok run).1
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective hfin)).1
     | Ok chVal =>
-      obtain ⟨_, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+      obtain ⟨_, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
       let body := (Twin.Body.Kernel.check.Checker.with_safety input.t input.env c1 store v self.unsafe_).bind fun ck =>
         (Twin.Body.Kernel.inductive.param_locals ck i1.d.ty self.np).bind fun r =>
           match r.1 with
@@ -478,8 +478,8 @@ theorem inductive_nested_check_original_ctors_accepted {own : Option InputId}
       obtain ⟨bC, hsecSrc, ⟨tok, hbC, ck2WF⟩, -⟩ := FalsePollSim.accepted (hsim _ _ _ hsecRun) (hsuc _ _ _ hsecRun)
         leg2 ⟨chVal, rfl⟩
       subst hbC
-      have hinto' : (withTokenChecker tok ck2).into_parts = .ok (t1, checks1) := hinto
-      obtain ⟨rfl, rfl⟩ : t1 = ck2.en.t ∧ checks1 = ck2.en.s := by
+      have hinto' : (withTokenChecker tok ck2).into_parts = .ok (t1, outStore) := hinto
+      obtain ⟨rfl, rfl⟩ : ck2.en.t = t1 ∧ ck2.en.s = outStore := by
         simp only [check.Checker.into_parts, nbe.Engine.into_parts] at hinto
         exact Prod.mk.inj (Result.ok_injective hinto)
       obtain ⟨ck0, hck0, hsecSrc⟩ := bind_eq_ok hsecSrc
@@ -549,17 +549,15 @@ private theorem inductive_nested_check_occurrences_loop_false_poll_sim {own : Op
   refine FalsePollSim.lift_bind fun x hx => ?_
   rw [hx, bind_ok]
   rcases x with ⟨_ | ⟨_, occ⟩, it1⟩
-  · refine FalsePollSim.bind (R := Eq) hpre (FalsePollSim.lift fun y hy => ⟨y, hy, rfl⟩) fun s6 s6' hs6 => ?_
-    subst hs6
-    cases s6 with
-    | inl p =>
-      refine FalsePollSim.lift fun y hy => ?_
-      cases Result.ok_injective hy
-      exact ⟨_, rfl, rfl, rfl, CheckerStepPost.refl hwfC⟩
-    | inr _ =>
-      refine FalsePollSim.lift fun y hy => ?_
-      cases Result.ok_injective hy
-      exact ⟨_, rfl, rfl, rfl, CheckerStepPost.refl hwfC⟩
+  · refine FalsePollSim.bind
+      (R := fun (a b : Sum (check.Checker × core.result.Result Unit (error_ast.Error error.Diagnostic)) _) =>
+        a = Sum.inl (ckA, .Ok ()) ∧ b = Sum.inl (withTokenChecker tok₀ ckA, .Ok ())) hpre
+      (FalsePollSim.lift fun y hy => by cases Result.ok_injective hy; exact ⟨_, rfl, rfl, rfl⟩)
+      fun s6 s6' hs6 => ?_
+    obtain ⟨rfl, rfl⟩ := hs6
+    refine FalsePollSim.lift fun y hy => ?_
+    cases Result.ok_injective hy
+    exact ⟨_, rfl, rfl, rfl, CheckerStepPost.refl hwfC⟩
   · refine FalsePollSim.bind
       (R := fun (a b : Sum (check.Checker × core.result.Result Unit (error_ast.Error error.Diagnostic)) _) =>
         match a, b with
@@ -654,9 +652,9 @@ private theorem inductive_nested_check_occurrences_loop_success {own : Option In
     · refine SuccessPolls.bind (accept₁ := okResult) (ready₁ := fun r => r.2.en.aborted = false) hpre
         (SuccessPolls.ofBody fun q r rest iRun legal accepted => by
           rcases r with ⟨v | _, ck1⟩
-          · obtain ⟨u, cut⟩ := body_prefix _ _ iRun
-            exact (cut ▸ allFalsePolls_of_cut cut (checker_infer_success_control readyC legal iRun cut).1,
-              (checker_infer_success_control readyC legal iRun cut).2)
+          · exact ⟨fun _ cut => (checker_infer_success_control readyC legal iRun cut).1,
+              let ⟨_, cut⟩ := body_prefix _ _ iRun
+              (checker_infer_success_control readyC legal iRun cut).2⟩
           · obtain ⟨_, h⟩ := accepted; cases h)
         (fun r ready1 => ?_) (fun r bad => ?_)
       · rcases r with ⟨_ | err, ck1⟩
@@ -733,23 +731,9 @@ theorem inductive_nested_check_occurrences_accepted {own : Option InputId}
   obtain ⟨v2, hv2, run⟩ := body_bind_lift_ok run
   obtain ⟨iter, hiter, run⟩ := body_bind_lift_ok run
   obtain ⟨⟨iOut, ck2, rOut⟩, midLp, lpRun, run⟩ := body_bind_ok run
-  obtain ⟨⟨t2, checks2⟩, hinto, run⟩ := body_bind_lift_ok run
-  obtain ⟨hrOk, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+  obtain ⟨⟨t2, checks2⟩, hinto, hfin⟩ := bind_eq_ok (body_lift_ok run).1
+  obtain ⟨hrOk, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
   subst hrOk
-  have hinitTok : ∀ tok (en : nbe.Engine), nbe.Engine.initialize_locals en v1 = .ok e →
-      nbe.Engine.initialize_locals (withTokenEngine tok en) v1 = .ok (withTokenEngine tok e) := by
-    intro tok en hinit
-    unfold nbe.Engine.initialize_locals at hinit ⊢
-    obtain ⟨b, hb, hinit⟩ := bind_eq_ok hinit
-    obtain ⟨_, hm, hinit⟩ := bind_eq_ok hinit
-    cases Result.ok_injective hinit
-    exact bind_ok_of hb (bind_ok_of hm rfl)
-  have hinitEq : e = { ck.en with locals := v1 } := by
-    unfold nbe.Engine.initialize_locals at he
-    obtain ⟨b, _, he⟩ := bind_eq_ok he
-    obtain ⟨_, _, he⟩ := bind_eq_ok he
-    exact (Result.ok_injective he).symm
-  let ckInit : check.Checker := { ck with en := { e with local_binders := v2 } }
   let body := (Twin.Body.Kernel.check.Checker.with_safety input.t input.env c1 store v self.unsafe_).bind fun ck0 =>
     (Body.lift (nbe.Engine.initialize_locals ck0.en v1)).bind fun e0 =>
       Twin.Body.Kernel.inductive.Nested.check_occurrences_loop self { input with t := t1 } checks1 context
@@ -762,7 +746,8 @@ theorem inductive_nested_check_occurrences_accepted {own : Option InputId}
       { ck0 with en := { e0 with local_binders := v2 } } iter c1 ck0.en.packed ck0.en.extra ck0.en.decl_meta
       ck0.en.env ck0.en.context e0.packed e0.extra e0.decl_meta e0.env e0.context
   have hsecRun : body.eval body.entry midTk = .ok ((iOut, ck2, .Ok ()), midLp) :=
-    body_bind_eval_of ckRun (body_bind_eval_of (Body.lift_eval_ok_iff.mpr ⟨he, rfl⟩) lpRun)
+    body_bind_eval_of ckRun (body_bind_eval_of
+      (by change (Body.lift _).eval () midCk = _; rw [Body.lift_eval]; simp only [liftCore, he, bind_ok]) lpRun)
   have hsim : BodySim own body src
       (fun a b => ∃ tok, b = (a.1, withTokenChecker tok a.2.1, a.2.2) ∧ a.1 = { input with t := t1 } ∧
         EvalTransferWF a.2.1.en) := by
@@ -771,22 +756,26 @@ theorem inductive_nested_check_occurrences_accepted {own : Option InputId}
         obtain ⟨tok, src0, wf0, -⟩ := checker_with_safety_entry terms levelMap names decls nameMap stL stM legal run
         exact ⟨_, src0, tok, rfl, wf0⟩) fun ck0 b hb => ?_
     obtain ⟨tok, rfl, wf0⟩ := hb
-    refine BodySim.bind (R := fun e0 e0' => e0' = withTokenEngine tok e0 ∧ e0 = { ck0.en with locals := v1 })
+    refine BodySim.bind (R := fun e0 e0' => e0' = { e0 with budget := { e0.budget with cancel := tok } } ∧
+        e0 = { ck0.en with locals := v1 })
       (BodySim.lift fun e0 he0 => by
         have hEq : e0 = { ck0.en with locals := v1 } := by
           unfold nbe.Engine.initialize_locals at he0
           obtain ⟨_, _, he0⟩ := bind_eq_ok he0
           obtain ⟨_, _, he0⟩ := bind_eq_ok he0
           exact (Result.ok_injective he0).symm
-        have hTok : nbe.Engine.initialize_locals (withTokenChecker tok ck0).en v1 = .ok (withTokenEngine tok e0) := by
+        have hTok : nbe.Engine.initialize_locals (withTokenChecker tok ck0).en v1 =
+            .ok { e0 with budget := { e0.budget with cancel := tok } } := by
           unfold nbe.Engine.initialize_locals at he0 ⊢
           obtain ⟨b1, hb1, he0⟩ := bind_eq_ok he0
           obtain ⟨_, hm1, he0⟩ := bind_eq_ok he0
           cases Result.ok_injective he0
           exact bind_ok_of hb1 (bind_ok_of hm1 rfl)
-        exact ⟨withTokenEngine tok e0, hTok, rfl, hEq⟩) fun e0 e0' he0 => ?_
+        exact ⟨{ e0 with budget := { e0.budget with cancel := tok } }, hTok, rfl, hEq⟩) fun e0 e0' he0 => ?_
     obtain ⟨rfl, rfl⟩ := he0
-    have hwfInit : EvalTransferWF ({ ck0 with en := { { ck0.en with locals := v1 } with local_binders := v2 } }).en := wf0
+    have hwfInit : EvalTransferWF ({ ck0 with en := { { ck0.en with locals := v1 } with local_binders := v2 } }).en :=
+      ⟨wf0.storeWF, wf0.termLevelsWF, wf0.termLevelMapFlat, wf0.namesWF, wf0.declsFlat, wf0.nameMapFlat,
+        wf0.storeLevelsWF, wf0.storeLevelMapFlat⟩
     intro q w rest run legal hfalse
     obtain ⟨b, src1, hb, hiOut, post⟩ := inductive_nested_check_occurrences_loop_false_poll_sim tok hwfInit run legal hfalse
     exact ⟨b, src1, tok, hb, hiOut, post.1⟩
@@ -803,16 +792,18 @@ theorem inductive_nested_check_occurrences_accepted {own : Option InputId}
       obtain ⟨_, _, he0⟩ := bind_eq_ok he0
       exact (Result.ok_injective he0).symm
     subst hEq
-    exact fun _ _ _ r => inductive_nested_check_occurrences_loop_success ready r
+    exact fun _ _ _ r => inductive_nested_check_occurrences_loop_success
+      (ck := { ck0 with en := { { ck0.en with locals := v1 } with local_binders := v2 } }) ready r
   obtain ⟨bO, hsecSrc, ⟨tok, hbO, hiOutEq, ck2WF⟩, -⟩ := FalsePollSim.accepted (hsim _ _ _ hsecRun) (hsuc _ _ _ hsecRun)
     leg2 ⟨(), rfl⟩
   subst hbO
-  have hinto' : (withTokenChecker tok ck2).into_parts = .ok (t2, checks2) := hinto
-  obtain ⟨rfl, rfl⟩ : t2 = ck2.en.t ∧ checks2 = ck2.en.s := by
+  have hinto' : (withTokenChecker tok ck2).into_parts = .ok (t2, outStore) := hinto
+  obtain ⟨rfl, rfl⟩ : ck2.en.t = t2 ∧ ck2.en.s = outStore := by
     simp only [check.Checker.into_parts, nbe.Engine.into_parts] at hinto
     exact Prod.mk.inj (Result.ok_injective hinto)
   obtain ⟨ck0, hck0, hsecSrc⟩ := bind_eq_ok hsecSrc
   obtain ⟨e0, he0, hlp0⟩ := bind_eq_ok hsecSrc
+  dsimp only at hiOutEq
   have hFinalIn : { iOut with t := ck2.en.t } = { input with t := ck2.en.t } := by rw [hiOutEq]
   refine ⟨?_, by rw [hFinalIn], by rw [hFinalIn], by rw [hFinalIn]; exact TermsFlatWF.of_evalTransferWF ck2WF,
     by rw [hFinalIn]; exact ck2WF.termLevelMapFlat, ck2WF.storeLevelsWF, ck2WF.storeLevelMapFlat⟩
@@ -876,10 +867,12 @@ private theorem inductive_restored_types_false_poll_sim {own : Option InputId} (
       ⟨_, hsrc, rfl, wf, fr, rm⟩) fun r r' hr => ?_
   obtain ⟨rfl, post1⟩ := hr
   rcases r with ⟨_ | err, c1⟩
-  · cases d.kind with
+  · dsimp only [TokMap.tmap]
+    cases d.kind with
     | Recursor _ _ _ _ rules _ _ =>
       refine BodySim.lift_bind fun it hit => ?_
-      rw [hit, bind_ok]
+      dsimp only
+      simp only [hit, bind_ok]
       refine BodySim.bind (R := TokRel tok₀ c1 (Sum.elim id Prod.snd))
         (fun q s rest lpRun => inductive_restored_types_loop_false_poll_sim tok₀ post1.1 lpRun) fun s s' hs => ?_
       obtain ⟨rfl, post2⟩ := hs
@@ -934,9 +927,9 @@ private theorem inductive_restored_types_loop_success {own : Option InputId}
   · refine SuccessPolls.bind (accept₁ := okResult) (ready₁ := fun r => r.2.en.aborted = false) hpre
       (SuccessPolls.ofBody fun q r rest iRun legal accepted => by
         rcases r with ⟨v | _, ck1⟩
-        · obtain ⟨u, cut⟩ := body_prefix _ _ iRun
-          exact (cut ▸ allFalsePolls_of_cut cut (checker_infer_success_control readyC legal iRun cut).1,
-            (checker_infer_success_control readyC legal iRun cut).2)
+        · exact ⟨fun _ cut => (checker_infer_success_control readyC legal iRun cut).1,
+            let ⟨_, cut⟩ := body_prefix _ _ iRun
+            (checker_infer_success_control readyC legal iRun cut).2⟩
         · obtain ⟨_, h⟩ := accepted; cases h)
       (fun r ready1 => ?_) (fun r bad => ?_)
     · rcases r with ⟨_ | err, c1⟩
@@ -957,9 +950,9 @@ private theorem inductive_restored_types_success {own : Option InputId} {ck : ch
   refine BodySuccess.bind (accept₁ := okResult) (ready₁ := fun r => r.2.en.aborted = false)
     (fun q r rest sRun legal accepted => by
       rcases r with ⟨v | _, ck1⟩
-      · obtain ⟨u, cut⟩ := body_prefix _ _ sRun
-        exact (cut ▸ allFalsePolls_of_cut cut (checker_infer_sort_success_control ready legal sRun cut).1,
-          (checker_infer_sort_success_control ready legal sRun cut).2)
+      · exact ⟨fun _ cut => (checker_infer_sort_success_control ready legal sRun cut).1,
+          let ⟨_, cut⟩ := body_prefix _ _ sRun
+          (checker_infer_sort_success_control ready legal sRun cut).2⟩
       · obtain ⟨_, h⟩ := accepted; cases h)
     (fun r ready1 => ?_) (fun r bad => ?_)
   · rcases r with ⟨_ | err, c1⟩
