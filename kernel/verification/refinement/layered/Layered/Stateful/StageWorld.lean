@@ -717,8 +717,8 @@ theorem stage_world_agrees_pub {P : Model.Pred} {ν : Model.Renaming} {W : World
       (∀ sp, B.support sp = (g.resolve sp).bind fun h => B.resolve h) ∧
       (∀ {ι} (η : Head _ (.inductive ι)), B.indDecor η =
         (Model.pubAxRoles P fe hprimNd hnamesFresh).indDecor η) ∧
-      BindingTableExtends (predBindingTable P ν g decodeName C hc.decodeInj) B
-        (axEnvPrefix P.E fe.pub.A b.types.length (Nat.le_refl b.types.length)) ∧
+      Layered.Check.BindingTableExtends (predBindingTable P ν g decodeName C hc.decodeInj) B
+        (Leap.SessionTheory.axEnvPrefix P.E fe.pub.A b.types.length (Nat.le_refl b.types.length)) ∧
       WorldAgreesC (stageWorld W C decodeName (List.ofFn headOf)) g K
         { ζ := _
           E := fe.pubEnv

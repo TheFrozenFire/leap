@@ -1941,7 +1941,7 @@ private theorem recursor_declarations_cone_core {rows : U32 → Option env.Decl}
     rw [hsT]; exact htys i0 (List.mem_of_getElem? hi0v)
   have hCW_T := hCW.of_quotePost ho hqT
   -- Parameter locals: both `ok` and `cone`
-  obtain ⟨G1, pqs, hq1, hgI1, hst1, hrunP, hfrP, hpeelP, hlenP⟩ :=
+  obtain ⟨G1, pqs, hq1, hgI1, hst1, hrunP, hfrP, hpeelP, hlenP, -⟩ :=
     binder_locals_ok hbl hinvT hoT hty0 (hgI.mono hqT.xN hqT.xL)
   have hblUn : inductive.binder_locals_loop { start := 0#usize, «end» := i0.params }
       { ck with en := { ck.en with t } } i0.d.ty (alloc.vec.Vec.new U32) = Result.ok (.Ok params, ck1) := by
@@ -2174,7 +2174,8 @@ implications:
    (`ConstIn`) in `pqs`, `Is` (indices, major, motive), and `Miv` satisfies `K`;
 2. given only `Δ.unsafe_ = false`, a safe `ConeWorld` for `K0`, and `SafeAllowed` on the former
    types (with no `recnames`, constructor, shape, or `SafeHeads` premises), every constant and
-   projection owner (`ConstIn`) in `pqs` and every sort's index domains `iq.1` satisfies `K0`. -/
+   projection owner (`ConstIn`) in `pqs` and every sort’s index domains `iq.1` satisfies `K0`.
+The same parameter witnesses carry consecutive local IDs along the literal Π prefix. -/
 theorem recursor_inputs_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
     {ck ck' : check.Checker} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))}
@@ -2239,10 +2240,11 @@ theorem recursor_inputs_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : 
         ConeWorld (engineWorld ck.en) K0 True →
         (∀ i ∈ inds.val, RawConstIn ck.en.t.scope i.d.ty (SafeAllowed (engineWorld ck.en) K0)) →
         (∀ q ∈ pqs, ∀ c, ConstIn c q.2 → K0 c) ∧
-        (∀ iq ∈ Is, ∀ q ∈ iq.1, ∀ c, ConstIn c q.2 → K0 c)) := by
+        (∀ iq ∈ Is, ∀ q ∈ iq.1, ∀ c, ConstIn c q.2 → K0 c)) ∧
+      ∀ r, RawTermDenotes (termCell ck.en.t.scope) i0.d.ty r → LiteralBinderIds r ck.en.locals.val.length pqs := by
   obtain ⟨G', self, i0, pqs, infos, Is, qsM, n0, ms, cas, opens, Miv, Rs,
     hq, hgI', hgad, hselfN, hselfU, hselfK, hi0, hlv, hpLen, hPv, hPeel, hMotV, hMotC, hIs, hOrd,
-    hqsM, hMinV, hMiv, hMivLen, hMivSmall, hn0, hMinC, hRs, hpw, hDecls, hTele⟩ :=
+    hqsM, hMinV, hMiv, hMivLen, hMivSmall, hn0, hMinC, hRs, hpw, hDecls, hTele, hlit⟩ :=
     recursor_declarations_ok h hinv ho htys hcr hlen hnames hcls hgI
   have hIsLen : Is.length = inds.val.length := hIs.length_eq.symm.trans hMotC.length_eq.symm
   have h0Lt : 0 < inds.val.length := by
@@ -2252,7 +2254,7 @@ theorem recursor_inputs_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : 
   have h0Is : 0 < Is.length := hIsLen.symm ▸ h0Lt
   refine ⟨G', self, i0, pqs, infos, Is, qsM, n0, ms, cas, opens, Miv, Rs,
     hq, hgI', hgad, hselfN, hselfU, hselfK, hi0, hlv, hpLen, hPv, hPeel, hMotV, hMotC, hIs, hOrd,
-    hqsM, hMinV, hMiv, hMivLen, hMivSmall, hn0, hMinC, hRs, hpw, hDecls, hTele, ?_, ?_⟩
+    hqsM, hMinV, hMiv, hMivLen, hMivSmall, hn0, hMinC, hRs, hpw, hDecls, hTele, ?_, ?_, hlit⟩
   · intro K hu hCW hIndConst hIndName hCtorConst hCtorName hRecK hShapesConst hSafeHeads
     have hCone := recursor_declarations_cone h hinv ho hu hCW htys hcls hcr hlen hnames hgI
       hIndConst hIndName hCtorConst hCtorName (fun n hn _ => hRecK n hn) (fun i0' hi0' => by
