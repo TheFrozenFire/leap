@@ -11899,7 +11899,7 @@ private theorem dag_step_local_session_viewOp {F : List TranscriptM6} {W : DagWi
         have hop : parse.views.Input.declaration_name s n = .ok (ret, out) :=
           Leap.Host.Transfer.parse.views.Input.declaration_name_src
             (fun fm hf => (hpacked.declsFlat.flatOK fm hf).1)
-            hclosFlat
+            (fun _ _ => hclosFlat)
             hpacked.keys.keys.tables.1.base
             hpacked.keys.keys.tables.2.1.base
             (fun fm hf => (hpacked.nameInternFlat.flatOK fm hf).1)
