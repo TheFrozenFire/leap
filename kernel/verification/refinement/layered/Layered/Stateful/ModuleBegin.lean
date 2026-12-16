@@ -1,4 +1,5 @@
 import LeapRefinement.Transfer.Twin.BuiltinsM4
+import LeapRefinement.Transfer.Twin.ParseArtifact
 import Layered.Stateful.Module
 import Layered.Stateful.ModuleCheckpoint
 
@@ -445,74 +446,6 @@ private theorem native_module_name_twin_src {own : Option InputId}
   rw [Leap.Host.Accessors.mapGet_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr hq hg, bind_ok]
   exact (body_lift_ok h).1
 
-private theorem installed_import_twin_src {own : Option InputId}
-    {s : parse.Input} {entry : parse.artifact.manifest.Import} {tc : Array Std.U8 32#usize}
-    {q rest : Cursor pureSignature}
-    {r : core.result.Result (alloc.sync.Arc parse.artifact.Installed) (error_ast.Error error.Diagnostic)}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.parse.artifact.installed_import s entry tc).eval
-      (Twin.Body.Kernel.parse.artifact.installed_import s entry tc).entry q = .ok (r, rest)) :
-    parse.artifact.installed_import s entry tc = .ok r := by
-  rw [Twin.Body.Kernel.parse.artifact.installed_import.eq_body] at h
-  unfold parse.artifact.installed_import
-  obtain ⟨a, _, hg, h⟩ := body_bind_ok h
-  have hg' := Leap.Host.Accessors.mapGet_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled hq hg
-  rw [hg', bind_ok]
-  exact (body_lift_ok h).1
-
-private theorem resolved_imports_new_loop_twin_src {own : Option InputId}
-    {entries : Slice parse.artifact.manifest.Import} {s : parse.Input}
-    {modIdx : U32} {tc : Array Std.U8 32#usize}
-    {mods : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)}
-    {dir : alloc.vec.Vec U32} {i : Usize}
-    {q rest : Cursor pureSignature}
-    {r : core.result.Result parse.artifact.ResolvedImports (error_ast.Error error.Diagnostic)}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.parse.artifact.ResolvedImports.new_loop entries s modIdx tc mods dir i).eval
-      (Twin.Body.Kernel.parse.artifact.ResolvedImports.new_loop entries s modIdx tc mods dir i).entry q =
-      .ok (r, rest)) :
-    parse.artifact.ResolvedImports.new_loop entries s modIdx tc mods dir i = .ok r := by
-  rw [Twin.Body.Kernel.parse.artifact.ResolvedImports.new_loop.eq_body] at h
-  refine (Body.mutual_spec (spec := fun _ (a : _ × _ × _ × _ × _ × _ × _) q r rest =>
-    (∃ used, q = used ++ rest) ∧
-    (AllReplies (LegalReply pureClosures own) q →
-      parse.artifact.ResolvedImports.new_loop a.1 a.2.1 a.2.2.1 a.2.2.2.1 a.2.2.2.2.1
-        a.2.2.2.2.2.1 a.2.2.2.2.2.2 = .ok r))
-    _ ?_ () (entries, s, modIdx, tc, mods, dir, i) q r rest h).2 hq
-  intro _ a calls hcc q r rest run
-  refine ⟨member_prefix (fun i x q w mid hs => (hcc i x q w mid hs).1) _ _ run, ?_⟩
-  intro hq
-  obtain ⟨entries, s, modIdx, tc, mods, dir, i⟩ := a
-  rw [parse.artifact.ResolvedImports.new_loop.eq_1]
-  dsimp only at run ⊢
-  by_cases hlt : i < entries.len
-  · replace run := (evalWith_dite_pos hlt).symm.trans run
-    simp only [hlt, ↓reduceIte]
-    obtain ⟨entry, hentry, run⟩ := bind_lift_ok run
-    rw [hentry, bind_ok]
-    by_cases hself : entry.module = modIdx
-    · replace run := (evalWith_dite_pos hself).symm.trans run
-      simp only [hself, ↓reduceIte]
-      exact (MBody.evalWith_lift_ok run).1
-    · replace run := (evalWith_dite_neg hself).symm.trans run
-      simp only [hself, ↓reduceIte]
-      obtain ⟨r1, mid, himp, run⟩ := bind_body_ok run
-      rw [installed_import_twin_src hq himp, bind_ok]
-      obtain ⟨_, hpre⟩ := body_prefix _ _ himp
-      have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
-      cases r1 with
-      | Err e => dsimp only; exact (MBody.evalWith_lift_ok run).1
-      | Ok art =>
-        dsimp only
-        obtain ⟨mods1, hmods1, run⟩ := bind_lift_ok run
-        obtain ⟨dir1, hdir1, run⟩ := bind_lift_ok run
-        obtain ⟨i1, hi1, run⟩ := bind_lift_ok run
-        rw [hmods1, bind_ok, hdir1, bind_ok, hi1, bind_ok]
-        exact (hcc () _ _ _ _ (MBody.evalWith_call_ok run)).2 hq1
-  · replace run := (evalWith_dite_neg hlt).symm.trans run
-    simp only [hlt, ↓reduceIte]
-    exact (MBody.evalWith_lift_ok run).1
-
 theorem resolve_imports_twin_src {own : Option InputId}
     {rawMod : parse.artifact.Module} {s : parse.Input} {q rest : Cursor pureSignature}
     {r : core.result.Result parse.artifact.ResolvedImports (error_ast.Error error.Diagnostic)}
@@ -520,10 +453,9 @@ theorem resolve_imports_twin_src {own : Option InputId}
     (h : (Twin.Body.Kernel.parse.artifact.Module.resolve_imports rawMod s).eval
       (Twin.Body.Kernel.parse.artifact.Module.resolve_imports rawMod s).entry q = .ok (r, rest)) :
     parse.artifact.Module.resolve_imports rawMod s = .ok r := by
-  rw [Twin.Body.Kernel.parse.artifact.Module.resolve_imports.eq_body,
-      Twin.Body.Kernel.parse.artifact.ResolvedImports.new.eq_body] at h
-  unfold parse.artifact.Module.resolve_imports parse.artifact.ResolvedImports.new
-  exact resolved_imports_new_loop_twin_src hq h
+  rw [Twin.Body.Kernel.parse.artifact.Module.resolve_imports.eq_body] at h
+  unfold parse.artifact.Module.resolve_imports
+  exact Leap.Host.Transfer.parse.artifact.ResolvedImports.new_src hq h
 
 theorem artifact_commit_imports_twin_src {own : Option InputId}
     {s : parse.Input} {rawMod : parse.artifact.Module} {q rest : Cursor pureSignature}
