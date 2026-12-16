@@ -19378,9 +19378,8 @@ private theorem former_container_ctor_ok {logicalRows entryRows : List Model.Row
       ∃ nf, rc.kind = .ctor ((types.map (·.sig.name))[j.val]'hsib) np nf ∧
         OpenTerm.toClosedDExpr rc.type.toOpen = some (cs[m.val]'(Nat.lt_of_lt_of_eq m.isLt hcsLen)) := by
   subst hcs
-  have hmLt : m.val < types[j].ctors.length := by
-    rw [← List.length_map (f := fun c : CtorDecl => c.sig.name)]
-    exact m.isLt
+  have hmLt : m.val < types[j].ctors.length :=
+    Nat.lt_of_lt_of_eq m.isLt (List.length_map _)
   let c := types[j].ctors[m.val]'hmLt
   have hmemFlat : (types[j], c) ∈ types.flatMap (fun t => t.ctors.map (t, ·)) :=
     List.mem_flatMap.mpr ⟨types[j], List.getElem_mem j.isLt,
@@ -19458,9 +19457,9 @@ private theorem former_container_of_inv {k : Model.K} (hinv : Model.Inv k)
       exact hsigSib.1.symm
     have hparamsSib : rsib.params = ci.levelParams :=
       hsigSib.2.1.symm.trans (hSigFlags _ (List.getElem_mem j.isLt)).2.1
-    have hctAt : ci.siblingCtors[j.val]'hct = ctorsAt j := List.getElem_ofFn
+    have hctAt : ci.siblingCtors[j.val]'hct = ctorsAt j := List.getElem_ofFn hct
     have hcsLen0 : (types[j].ctors.map (·.sig.name)).length = (ctorsAt j).length :=
-      (List.length_map _).trans List.length_ofFn.symm
+      (List.length_map _).trans (List.length_ofFn (f := fun m : Fin types[j].ctors.length => Classical.choose (hCtorClosed j m))).symm
     have hcsLen : (types[j].ctors.map (·.sig.name)).length = (ci.siblingCtors[j.val]'hct).length :=
       hcsLen0.trans (congrArg List.length hctAt.symm)
     refine ⟨rsib, hMemLogical rsib hrsibMem, hnameSib, hparamsSib, huSib, hpSib,
