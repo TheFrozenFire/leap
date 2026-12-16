@@ -4219,11 +4219,10 @@ private theorem motive_info_struct_frame {rows : U32 → Option env.Decl} {ck ck
         obtain ⟨hst2, hx2, -, hrit⟩ := Layered.Terms.apps_store_ok hst1 hrcf hrParams ha1
         obtain ⟨⟨it1, t2⟩, ha2, hcall⟩ := bind_eq_ok hcall
         obtain ⟨ht3, hn3, hpre3, hit1⟩ := terms_apps_phys_frame ht2 hn2 ha2
-        obtain ⟨rIdxs, hrIdxs⟩ := decodes_list hst2 (fun p hp' =>
-          (hv1 p (by simpa [alloc.vec.Vec.deref] using hp')).trans_le
+        obtain ⟨rIdxs, hrIdxs⟩ := decodes_list (xs := (alloc.vec.Vec.deref val1).val) hst2 (fun p hp' =>
+          (hv1 p (by simpa [vec_deref_val] using hp')).trans_le
             (terms_prefix_lens hp2.terms.terms ht2 (hpre1.trans hpre2)).1)
-        obtain ⟨-, -, -, hrit1⟩ := Layered.Terms.apps_store_ok hst2 hrit hrIdxs
-          (by unfold alloc.vec.Vec.deref at ha2; exact ha2)
+        obtain ⟨-, -, -, hrit1⟩ := Layered.Terms.apps_store_ok hst2 hrit hrIdxs ha2
         have hit1' : it1.val < termLen t2.scope := hit1 (hit hcf)
         have hsW := ckStep_withTerms hp2 ht3 hn3 (hpre1.trans (hpre2.trans hpre3))
         have hleW : termLen ck2.en.t.scope ≤ termLen t2.scope := hsW.termLen_le hp2
@@ -4903,7 +4902,8 @@ private theorem minor_premise_done_step {rows : U32 → Option env.Decl} {inds :
     have hst1 : StoreOK ck.en.t.u.levels ck.en.t.scope := ht'Eq ▸ hst'
     have hx1' : TermArenasExtend c.en.t.scope ck.en.t.scope := ht'Eq ▸ hx1
     have hrMt2' : RawTermDenotes (termCell ck.en.t.scope) mt2 (bindRaw false (rec0.map Prod.snd) rawMt1) := by
-      simpa [ht'Eq] using hrMt2
+      have hmap : List.map (fun c => c) (List.map Prod.snd rec0) = List.map Prod.snd rec0 := List.map_id _
+      rw [hmap] at hrMt2; exact ht'Eq ▸ hrMt2
     obtain ⟨t'', hck1Eq, -, hx2, -, hrMt3⟩ := Layered.Check.checker_bind_ok hst1
       (by rw [hl1, vec_deref_val]; exact hfieldsVar.imp fun _ _ hv => hv.mono hx1') hFieldsSmall hrMt2' hb2
     have ht''Eq : ck1.en.t = t'' := by rw [hck1Eq]
@@ -5465,11 +5465,10 @@ private theorem minor_premise_struct_frame {rows : U32 → Option env.Decl} {ck 
         obtain ⟨hst2, hx2, -, hrcv⟩ := Layered.Terms.apps_store_ok hst1 hrcf hrParams ha1
         obtain ⟨⟨cv1, t2⟩, ha2, hcall⟩ := bind_eq_ok hcall
         obtain ⟨ht3, hn3, hpre3, hcv1⟩ := terms_apps_phys_frame ht2 hn2 ha2
-        obtain ⟨rFields, hrFields⟩ := decodes_list hst2 (fun f hf' =>
-          (hfs f (by simpa [alloc.vec.Vec.deref] using hf')).trans_le
+        obtain ⟨rFields, hrFields⟩ := decodes_list (xs := (alloc.vec.Vec.deref fields).val) hst2 (fun f hf' =>
+          (hfs f (by simpa [vec_deref_val] using hf')).trans_le
             (terms_prefix_lens ht ht2 (hpre1'.trans hpre2)).1)
-        obtain ⟨hst3, hx3, -, hrcv1⟩ := Layered.Terms.apps_store_ok hst2 hrcv hrFields
-          (by unfold alloc.vec.Vec.deref at ha2; exact ha2)
+        obtain ⟨hst3, hx3, -, hrcv1⟩ := Layered.Terms.apps_store_ok hst2 hrcv hrFields ha2
         obtain ⟨i2, hi2, hcall⟩ := bind_eq_ok hcall
         have hi2Mem : i2 ∈ motives.val := slice_index_mem_fact ck.en.t hi2
         have hi2b : i2.val < termLen ck.en.t.scope := hmot i2 hi2Mem
@@ -5487,11 +5486,10 @@ private theorem minor_premise_struct_frame {rows : U32 → Option env.Decl} {ck 
           obtain ⟨vMot, hvMot⟩ := hmotFree i2 hi2Mem
           have hvMot3 : termCell t2.scope i2.val = some (.Free vMot) :=
             ((hs1.cellsExtend hp).trans ((hx1.trans hx2).trans hx3)).cells _ _ hvMot
-          obtain ⟨rIs, hrIs⟩ := decodes_list hst3 (fun x hx' =>
-            (his x (by simpa [alloc.vec.Vec.deref] using hx')).trans_le
+          obtain ⟨rIs, hrIs⟩ := decodes_list (xs := (alloc.vec.Vec.deref is).val) hst3 (fun x hx' =>
+            (his x (by simpa [vec_deref_val] using hx')).trans_le
               (terms_prefix_lens ht ht3 ((hpre1'.trans hpre2).trans hpre3)).1)
-          obtain ⟨hst4, hx4, -, hrmt⟩ := Layered.Terms.apps_store_ok hst3 (.free hvMot3) hrIs
-            (by unfold alloc.vec.Vec.deref at ha3; exact ha3)
+          obtain ⟨hst4, hx4, -, hrmt⟩ := Layered.Terms.apps_store_ok hst3 (.free hvMot3) hrIs ha3
           obtain ⟨-, -, -, hrmt1⟩ := Layered.Terms.app_store_ok hst4 hrmt (hrcv1.mono hx4.cells) ha4
           refine ⟨.app (rIs.foldl .app (.free vMot)) ((rParams ++ rFields).foldl .app (.const c.d.name levels.val)),
             by rw [List.foldl_append]; exact hrmt1, .appRight (fun c' us' hEq => ?_)
@@ -7979,8 +7977,8 @@ private theorem nested_replace_ctors_loop_mapping (baseInds : List inductive.Ind
             rw [hset, List.map_set]
             have hidxLt : idx.val < mid.ctors.val.length := hlen
             have hc2At : mid.ctors.val[idx.val] = c2 := hc2Eq
-            have hself := List.set_getElem_self
-              (l := mid.ctors.val.map (fun c => (c.d.name, c.d.unsafe_))) (i := idx.val) (by simpa using hidxLt)
+            have hself := @List.set_getElem_self _
+              (mid.ctors.val.map (fun c => (c.d.name, c.d.unsafe_))) idx.val (by simpa using hidxLt)
             simpa [hc2At] using hself
           have hNamesEq : (back { c2 with d := { c2.d with ty := ty' } }).val.map (·.d.name) =
               mid.ctors.val.map (·.d.name) := by
@@ -11064,6 +11062,7 @@ private theorem recursiveArgumentLoopTermFrame {keeps : term.Terms → term.Term
           exact laws.trans step2 hsubF
       all_goals
         obtain ⟨⟨o, after⟩, appCall, chose⟩ := bind_eq_ok chose
+        dsimp only [Prod.casesOn] at chose
         have hckEq := Layered.Check.ind_app_checker appCall
         subst hckEq
         obtain ⟨_, _, chose⟩ := bind_eq_ok chose
@@ -30876,7 +30875,7 @@ private theorem block_stage_ctors {mode : BlockStageMode}
     (hinv : Model.Inv k) (hinputs : BlockStageInputs cur inds ctors first u)
     (hclosed : ∀ c ∈ ctors.val, TermClosed cur.t c.d.ty)
     (hroots : BlockStageRootsDenote roots cur inds ctors priv)
-    (_hIdxLen : idx.val.length = inds.val.length)
+    (hIdxLen : idx.val.length = inds.val.length)
     (hformerNames : ((blockFormerRows first inds names recursive res idx).map (·.name)).Nodup)
     (hlevels : BlockStageLevels cur levels ps)
     (hrec : inductive.has_recursive_ctor pre.t pre.env ctors (alloc.vec.Vec.deref names) = .ok recursive)
@@ -41861,7 +41860,7 @@ private theorem block_flat_rows3_facts {s₁ cur out : parse.Input}
     (hGenNames0 : generated.val.map (·.name) = (alloc.vec.Vec.deref recnames).val)
     (hdsInd : List.Forall₂ (IndRow first.params recursive (alloc.vec.Vec.deref header.names) res)
       ((alloc.vec.Vec.deref inds).val.zip idx.val) ds)
-    (_hIdxLen : idx.val.length = inds.val.length)
+    (hIdxLen : idx.val.length = inds.val.length)
     (ho7 : OuterOK ((alloc.vec.Vec.deref ctors).val.foldl
       (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow first.params c)))
       (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) g.rows)) ck4.en)
@@ -42127,7 +42126,7 @@ private theorem block_flat_coneWorld {s₁ cur before3 out : parse.Input}
     (hGenNames0 : generated.val.map (·.name) = (alloc.vec.Vec.deref recnames).val)
     (hdsInd : List.Forall₂ (IndRow first.params recursive (alloc.vec.Vec.deref header.names) res)
       ((alloc.vec.Vec.deref inds).val.zip idx.val) ds)
-    (_hIdxLen : idx.val.length = inds.val.length)
+    (hIdxLen : idx.val.length = inds.val.length)
     (hCtorsLink : ∀ i ∈ (alloc.vec.Vec.deref inds).val.take idx.val.length,
       i.ctors.val = ((alloc.vec.Vec.deref ctors).val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name))
     (ho7 : OuterOK ((alloc.vec.Vec.deref ctors).val.foldl
@@ -42510,7 +42509,7 @@ private theorem block_flat_refs_cone {s₁ cur before3 out : parse.Input}
       i.ctors.val = ((alloc.vec.Vec.deref ctors).val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name))
     (hdsInd : List.Forall₂ (IndRow first.params recursive (alloc.vec.Vec.deref header.names) res)
       ((alloc.vec.Vec.deref inds).val.zip idx.val) ds)
-    (_hIdxLen : idx.val.length = inds.val.length)
+    (hIdxLen : idx.val.length = inds.val.length)
     (ho3 : OuterOK (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) g.rows) end2.en)
     (hxCur2 : TermArenasExtend cur.t.scope end2.en.t.scope)
     (hx24 : TermArenasExtend end2.en.t.scope t7.scope)
@@ -46081,10 +46080,7 @@ private theorem nested_full_calls {reply : env.Environment → DeclMapReply} {cu
                             cases Result.ok_injective hidxSlice
                             have hc' : inds.val.length ≤ fullIdx.slice.val.length := by
                               simpa [Slice.len, alloc.vec.Vec.deref] using hle
-                            have hlen : inds.val.length ≤ fullIdx.val.length := by
-                              simpa [alloc.vec.Vec.slice, Slice.from_val] using hc'
-                            refine ⟨?_, hlen⟩
-                            simp [List.slice, Slice.len]; rfl
+                            refine ⟨by simp [List.slice, Slice.len]; rfl, hc'⟩
                           · simp at hidxSlice
                         have hv : idxVec.val = idxSlice.val := by
                           unfold alloc.slice.Slice.to_vec at hidxVec
@@ -46250,15 +46246,15 @@ private theorem block_nested_unsafe_closed {reply : env.Environment → DeclMapR
      fun text n h => by
        rw [hEvNames]
        exact hTables3.2.2.2.2.2.1 text n (by unfold nameGet at h ⊢; rwa [← hEvMap]),
-     ⟨fun k n h => by
-        rw [hEvKeys]
-        exact hTables3.2.2.2.2.2.2.1 k n (by unfold internGet at h ⊢; rwa [← hEvIntern]),
-      fun i k h => by
-        obtain ⟨n, h1, h2⟩ := hTables3.2.2.2.2.2.2.2.1 i k (by rwa [← hEvKeys])
-        exact ⟨n, h1, by unfold internGet at h2 ⊢; rwa [hEvIntern]⟩,
-      fun i k hi h => by
-        obtain ⟨d, h1, h2⟩ := hTables3.2.2.2.2.2.2.2.2 i k hi (by rwa [← hEvKeys])
-        exact ⟨d, by unfold keyDisplay at h1 ⊢; rwa [hEvKeys, hEvNames], by rwa [hEvNames]⟩⟩⟩
+     fun k n h => by
+       rw [hEvKeys]
+       exact hTables3.2.2.2.2.2.2.1 k n (by unfold internGet at h ⊢; rwa [← hEvIntern]),
+     fun i k h => by
+       obtain ⟨n, h1, h2⟩ := hTables3.2.2.2.2.2.2.2.1 i k (by rwa [← hEvKeys])
+       exact ⟨n, h1, by unfold internGet at h2 ⊢; rwa [hEvIntern]⟩,
+     fun i k hi h => by
+       obtain ⟨d, h1, h2⟩ := hTables3.2.2.2.2.2.2.2.2 i k hi (by rwa [← hEvKeys])
+       exact ⟨d, by unfold keyDisplay at h1 ⊢; rwa [hEvNames], by rwa [hEvNames]⟩⟩
   have hCtxEq3 : fc.input3.context = cur.context := by
     have h1 := nested_new_terms_only fc.opening
     have h2 := nested_replace_ctors_block_input_frame fc.replaced
@@ -46299,7 +46295,8 @@ private theorem block_nested_unsafe_closed {reply : env.Environment → DeclMapR
           rw [hvis]
           congr 1; funext i
           split_ifs with hif
-          · unfold storage.Map.contains_key
+          · congr 1
+            unfold storage.Map.contains_key
             change (do let item ← lookupDeclInMap fc.ev.decls n; .ok (core.option.Option.is_some item)) =
                    (do let item ← lookupDeclInMap fc.input3.env.decls n; .ok (core.option.Option.is_some item))
             rw [hEvLook n]
@@ -46567,7 +46564,7 @@ private theorem intern_name_journaled_maps {ev ev' : env.Environment} {key : env
       obtain ⟨hmap, _, _, hint⟩ := hbk m'
       obtain ⟨jm', fl'⟩ := journaled_insert _ _ _ _ lawfulKey_arcStr (hm ▸ jm1) hins
       refine ⟨by rw [hmap]; exact jm',
-        fun x hx => (fm1 x hx).trans (by rw [← hm, ← fl', ← hmap]),
+        fun x hx => (fm1 x hx).trans (by rw [hmap, fl', hm]),
         by rw [hint]; exact ji1,
         fun x hx => (fi1 x hx).trans (by rw [hint])⟩
     cases held with
@@ -46665,7 +46662,8 @@ private theorem intern_name_journaled_maps {ev ev' : env.Environment} {key : env
       obtain ⟨⟨_, _⟩, recordRun, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
       cases Result.ok_injective h
       obtain ⟨ji', fl'⟩ := inserted _ slot' add
-      exact hrec hjm hfm ji' (fun x hx => (hfi x hx).trans fl'.symm) recordRun
+      exact hrec (e := { ev with name_intern := back (storage.Entry.Vacant (writeBack slot')) })
+        hjm hfm ji' (fun x hx => (hfi x hx).trans fl'.symm) recordRun
 
 private theorem BlockStageCoreDuringSave.of_fresh_universe {s₀ s s₁ cur : parse.Input}
     {saved : env.SavedDecls} {g : RepGhost} {rowsMid : U32 → Option env.Decl}
@@ -46764,8 +46762,9 @@ private theorem BlockStageCoreDuringSave.of_fresh_universe {s₀ s s₁ cur : pa
       · exact ⟨some n, hfound⟩
     have hroute : SpellingRouteTotal { cur with env := nextEnv } :=
       h.spellingRoute.of_frame rfl (fun text htext => by
-        unfold SpellingText at htext
-        obtain ⟨K, hK, rfl⟩ := List.mem_map.mp htext; exact hspell K hK)
+        obtain ⟨i, hi⟩ := htext
+        have hmem : text ∈ spellingStrings.map toStr := spellings_val ▸ List.mem_of_getElem? hi
+        obtain ⟨K, hK, rfl⟩ := List.mem_map.mp hmem; exact hspell K hK)
     have houter : OuterMarksUntouched s₁ { cur with env := nextEnv } := by
       obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16⟩ := h.outer
       exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, holders.trans h16⟩
@@ -47096,20 +47095,12 @@ private theorem block_generate_during_save_core {s₀ s entry out : parse.Input}
   obtain ⟨_, -, pick3, sh3⟩ := stage_store_fields hSel3
   have hst3 : StorePhysOK end3.en.s before3.t.scope before3.env.names := by
     have pk := storePhysOK_for_context hS4.checksPhys pick3
-    have hck3S : end3.en.s = p3.selected := by
-      have hst := hStart3
-      unfold check.Checker.continuing at hst
-      obtain ⟨e, he, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
-      obtain ⟨e1, hil, hst⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hst
-      cases Result.ok_injective hst
-      unfold nbe.Engine.initialize_locals at hil
-      obtain ⟨_, _, hil⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hil
-      obtain ⟨_, _, hil⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hil
-      cases Result.ok_injective hil
-      unfold nbe.Engine.new at he
-      cases Result.ok_injective he
-      rw [hEnd3Eq]
-    rw [hck3S, sh3]; exact ⟨⟨pk.termsIn.1, pk.termsIn.2⟩, ⟨pk.names.lvlNames, pk.names.valNames⟩⟩
+    have hst3p : StorePhysOK p3.selected before3.t.scope before3.env.names := by
+      rw [sh3]; exact ⟨⟨pk.termsIn.1, pk.termsIn.2⟩, ⟨pk.names.lvlNames, pk.names.valNames⟩⟩
+    have hck3 := checker_continuing_phys hS4.store.reads hS4.contextNames hst3p
+      (hn3Eq.symm ▸ hn2Eq.symm ▸ hParamNames0) (ht3Eq.symm ▸ hEnd2.terms.locals) hStart3
+    rw [hEnd3Eq, ← hck3T, ← hck3E]
+    exact ⟨hck3.terms.storeTerms, hck3.names.storeNames⟩
   have hS5a : BlockStageCoreDuringSave s₀ s saved g entry (rowsAfter g.rows ([] ++ formersRows ++ ctorsRows))
       before3 end3.en.s := { hS4 with checksPhys := hst3 }
   have hS5Step : ArenasExtend before3 { before3 with t := t7, env := e7 } ∧
@@ -47130,14 +47121,13 @@ private theorem block_generate_during_save_core {s₀ s entry out : parse.Input}
       have physFr := hS5Fr.store.reads
       obtain ⟨ht7Phys, htNames7, hpre37, hElimLt⟩ :=
         terms_level_phys_frame (u := .Param nFresh) physFr.terms physFr.termNames hnFreshLt (hEnd3T ▸ hlv)
-      have hsc7 : t7.scope = before3.t.scope := by
-        have h := (terms_level_ok physFr.terms.store physFr.terms.levels physFr.terms.inst (hEnd3T ▸ hlv)).1
-        exact congrArg term.Terms.scope h
+      have hbk7 := terms_level_backing (hEnd3T ▸ hlv)
+      have hsc7 : t7.scope = before3.t.scope := hbk7.1
       have hS5Fin : BlockStageCoreDuringSave s₀ s saved g entry (rowsAfter g.rows ([] ++ formersRows ++ ctorsRows))
           { before3 with t := t7, env := e7 } end3.en.s :=
         BlockStageCoreAt.of_terms_growth (mode := .saved s entry saved) hS5Fr
           ht7Phys htNames7 hpre37
-          (terms_level_backing (hEnd3T ▸ hlv))
+          hbk7.2
           (checkerPackedBases.level (hEnd3T ▸ hlv))
           (checkerUtf8Frame.level (hEnd3T ▸ hlv))
           (by rw [hsc7]; exact hS5Fr.checksPhys)
@@ -47179,9 +47169,9 @@ private theorem block_generate_during_save_core {s₀ s entry out : parse.Input}
       have h0 : DeclHandlesIn t7 c := declHandlesIn_of_prefix (hwf.2 c (by simpa [vec_deref_val] using hc)).1 phys0.terms phys5.terms hExt05.1
       rwa [hck4T])
     (fun sh hsh o ho e n he => hck4T.symm ▸ (hShapeBounds2 sh hsh o ho e n he).trans_le hTermLe25)
-    (fun n hn => hck4E.symm ▸ (hauxBounds n (by simpa [alloc.vec.Vec.deref, alloc.vec.Vec.slice, Slice.from_val] using hn)).trans_le hNameLe05)
-    (fun p hp => hck4E.symm ▸ hRecPsB p (by simpa [alloc.vec.Vec.deref, alloc.vec.Vec.slice, Slice.from_val] using hp))
-    (fun l hl => hck4T.symm ▸ (hlv1 l (by simpa [alloc.vec.Vec.deref, alloc.vec.Vec.slice, Slice.from_val] using hl)).trans_le hLvlLe15)
+    (fun n hn => hck4E.symm ▸ (hauxBounds n hn).trans_le hNameLe05)
+    (fun p hp => hck4E.symm ▸ hRecPsB p hp)
+    (fun l hl => hck4T.symm ▸ (hlv1 l hl).trans_le hLvlLe15)
     (hck4T.symm ▸ hElimB) hRun4
   obtain ⟨-, hGenBounds⟩ := hGenOK generated rfl
   have hGenHandles : ∀ d ∈ generated.val, DeclHandlesIn end4.en.t d := fun d hd => (hGenBounds d hd).1
@@ -48327,8 +48317,10 @@ private theorem nested_full_verdicts_from {reply : env.Environment → DeclMapRe
     obtain ⟨_, hreset, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     cases Result.ok_injective h
     obtain ⟨⟨_, _, hrf⟩, _⟩ := reset_keeping_verdicts_spec hreset
-    have hnat : outStore.native = fc.store12.native := congrArg nbe.Store.native hrf
-    have hvk : outStore.verdict_known = fc.store12.verdict_known := congrArg nbe.Store.verdict_known hrf
+    have hnat : outStore.native = fc.store12.native := by
+      have h1 := congrArg nbe.Store.native hrf; exact h1
+    have hvk : outStore.verdict_known = fc.store12.verdict_known := by
+      have h1 := congrArg nbe.Store.verdict_known hrf; exact h1
     exact VerdictsFrom.of_eq _ hnat hvk
   exact hvOut.trans (hv12.trans (hv11.trans (hv8.trans (hv7.trans (hvFresh.trans (hv4.trans hv1))))))
 
@@ -48901,13 +48893,12 @@ private theorem restore_loop_bodyHasConst {entry : parse.Input} {saved : env.Sav
         dsimp only at hr1
         obtain ⟨-, hrestVecB⟩ := hok1 restVec rfl
         obtain ⟨⟨outH, tOut⟩, happs, hr1⟩ := bind_eq_ok hr1
-        have happs' : inp1.t.apps template1 restVec.slice = .ok (outH, tOut) := by
-          unfold alloc.vec.Vec.deref at happs; exact happs
         cases Result.ok_injective hr1
-        obtain ⟨rArgs, hrArgs⟩ := decodes_list ht1.terms.store (fun x hx => hrestVecB x (by simpa [alloc.vec.Vec.slice] using hx))
-        obtain ⟨-, hxA, -, hrOut⟩ := Layered.Terms.apps_store_ok ht1.terms.store (hrt.mono hext1.2.2.1.cells) hrArgs happs'
+        obtain ⟨rArgs, hrArgs⟩ := decodes_list (xs := (alloc.vec.Vec.deref restVec).val) ht1.terms.store
+          (fun x hx => hrestVecB x (by simpa [vec_deref_val] using hx))
+        obtain ⟨-, hxA, -, hrOut⟩ := Layered.Terms.apps_store_ok ht1.terms.store (hrt.mono hext1.2.2.1.cells) hrArgs happs
         obtain ⟨⟨-, hextA, htOutCore, -⟩, -⟩ := RestoreStorage.apps ht1
-          (rawTermDenotes_lt ht1.terms.store.terms.store (hrt.mono hext1.2.2.1.cells)) happs'
+          (rawTermDenotes_lt ht1.terms.store.terms.store (hrt.mono hext1.2.2.1.cells)) happs
         refine ⟨by rw [hsh1], hext1.trans hextA, htOutCore, _, hrOut, rawHasConst_foldl_app target rArgs hbody⟩
   | succ k ih =>
     intro n inp e f args n1 empty n2 empty1 aux nf template template1 s s1 val outInp
@@ -49062,7 +49053,7 @@ private theorem restore_nonconst_step {nst : inductive.Nested} {recmap : Slice (
     | _ => exact (Result.ok_injective hs1).symm
   rw [hs1Eq] at hcall
   cases inp
-  dsimp only at hcall
+  dsimp only [Prod.casesOn] at hcall
   exact hcall
 
 private theorem restore_exposed_hasConst {entry : parse.Input} {saved : env.SavedDecls}
@@ -49146,7 +49137,7 @@ private theorem restore_exposed_hasConst {entry : parse.Input} {saved : env.Save
         ∃ rOut, RawTermDenotes (termCell outInp.t.scope) val rOut ∧ rawHasConst target rOut = true := by
       intro t1 aux nf rNf hs3Eq hauxNz hext1 ht1 hrNf hhasNf
       rw [hs3Eq] at hs1
-      dsimp only at hs1
+      dsimp only [Prod.casesOn] at hs1
       have hauxNe : aux ≠ 0#u32 := fun heq => hauxNz (congrArg UScalar.val heq)
       split_ifs at hs1 with hauxIf
       · obtain ⟨s4, hs4, hs1⟩ := bind_eq_ok hs1
@@ -50026,10 +50017,10 @@ private theorem restore_rec_apps_unmapped {entry : parse.Input} {saved : env.Sav
           simpa [sliceRest, vec_deref_val, hctorNone] using this
         rw [hoC] at hs3
         cases Result.ok_injective hs3
-        dsimp only at hs1
+        dsimp only [Prod.casesOn] at hs1
         cases Result.ok_injective hs1
         cases inp
-        dsimp only at hcall
+        dsimp only [Prod.casesOn] at hcall
         exact hcall
       | _ => first | (cases hcell'; done) | (obtain ⟨_, hEq⟩ := hcell'; cases hEq)
   intro args
@@ -50605,7 +50596,8 @@ private theorem restore_binders_rule_raw {entry : parse.Input} {saved : env.Save
                         exact ⟨.bound k1, hsh1', hext1', ht1'', hr1', rfl⟩)
                       hrA0 hrcA
                   have hxsEq : xs' = (List.range xp.1.length).reverse.map RawTerm.bound :=
-                    (List.forall₂_eq_eq_eq.mp hF2xs).symm
+                    (show (List.range xp.1.length).reverse.map RawTerm.bound = xs' by
+                      simpa [List.forall₂_eq_eq_eq] using hF2xs).symm
                   rw [hxsEq] at hrMaj'
                   exact RawTermDenotes.functional hrA' hrMaj')
               hrIhB hcallIhB
@@ -51045,7 +51037,7 @@ private theorem restore_recursor_struct {entry : parse.Input} {saved : env.Saved
           subst hKeyEq
           rw [hfm] at hind'
           have hcl5 : inductive.Nested.restore_recursor.closure_5.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32.call_once
-              outInp.t (hKey, base) = .ok ind' := by
+              outInp.t (ind.d.name, base) = .ok ind' := by
             simpa [core.option.Option.map_or] using hind'
           obtain ⟨rBase, hrBase⟩ := ht.terms.store.terms.decodes base (hnst.terms.mapping _ (List.mem_of_find?_eq_some hfm))
           have hBaseHas := restore_recursor_closure5_hasConst
@@ -51069,7 +51061,7 @@ private theorem restore_recursor_struct {entry : parse.Input} {saved : env.Saved
             (hIndCtorDisjRec.1 ind hindMem) hmapNz
             (.inl ⟨base, rBase, hfm, hrBase, hBaseHas⟩)
             (by omega) hdTy hExpBody htyCall
-          exact ⟨.inr (hReach1.mono hext2.2.2.1), fun h => by rw [hfm] at h; cases h⟩
+          exact ⟨.inr (hReach1.mono hext2.2.2.1), fun h => by cases h⟩
       refine ⟨ShellEq.trans hsh1 hsh2, hext1.trans hext2, ht2, hnameEq, hdUnsafe, rfl, newRules, ind', rfl,
         hindReach.1, hindReach.2, ?_⟩
       intro r' hr'
