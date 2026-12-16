@@ -81,6 +81,13 @@ private theorem mem_of_mem_zipIdx {α : Type} {x : α} {i : Nat} :
     · exact List.mem_cons_of_mem _ (mem_of_mem_zipIdx h)
 
 /-- Closing a free variable does not change the constants occurring in a raw term. -/
+private theorem constIn_unannotates {un bin : List (Option U32)} {r r' : RawTerm}
+    (h : Unannotates un bin r r') {c : U32} (hc : ConstIn c r') : ConstIn c r := by
+  induction h with
+  | refl => exact hc
+  | unary _ _ ih => exact .inr (ih hc)
+  | binary _ _ ih => exact .inl (.inr (ih hc))
+
 private theorem constIn_close : ∀ {r : RawTerm} {x : U32} {d : Nat} {c : U32},
     ConstIn c (r.close x d) ↔ ConstIn c r
   | .bound _, _, _, _ => Iff.rfl

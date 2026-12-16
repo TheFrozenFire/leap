@@ -315,7 +315,7 @@ theorem ordinaryField_step {W : World} {g : GenContextC} {T : LocalTable} {Δ : 
     have hmbQ : q2.maxBound ≤ 0 := Nat.le_trans (unannotates_maxBound_le hUn) hmbRa
     have havTy : ∀ i, Avoids W tyExpr i := fun i => avoids_of_maxBound hnd htyRaw hmbQ (Nat.zero_le i)
     obtain ⟨hCleanTy, T_slot, hRepSlot, hEqT⟩ :=
-      binderLocal_of_open_eval S hSubW hKn hStr hkm L (fun u => by rw [hnd, hLnd]) hΓ hβ hPart hFree hCleanT
+      binderLocal_of_open_eval S hSubW hKn (fun _ => hStr) hkm L (fun u => by rw [hnd, hLnd]) hΓ hβ hPart hFree hCleanT
         hEval hL hRes havTy hDenSlot hPtSlot hEqSlot'.right (TypeEq.ofDefEq hEqSlot')
     exact ⟨hb0, hvalNone, hCleanTy, T_slot, hRepSlot, hEqT⟩
   exact ⟨lv, A, hlv, hD, hP, hTy, huniq,
@@ -645,7 +645,7 @@ theorem ctorFields_walk {rows : U32 → Option env.Decl} {W : World} {g : GenCon
           have hmbQ : q.2.maxBound ≤ 0 := Nat.le_trans (unannotates_maxBound_le hUn) hmb0
           have havTy : ∀ i, Avoids W tyExpr i := fun i => avoids_of_maxBound hnd htyRaw hmbQ (Nat.zero_le i)
           obtain ⟨hCleanTy, T_slot, hRepSlot, hEqT⟩ :=
-            binderLocal_of_open_eval S hSubW hKn hStr hkm L (fun u => by rw [hnd, hLnd]) hΓ hβ hPart hFree hCleanT
+            binderLocal_of_open_eval S hSubW hKn (fun _ => hStr) hkm L (fun u => by rw [hnd, hLnd]) hΓ hβ hPart hFree hCleanT
               hEval hL hRes havTy hDenSlot hPtSlot hEqSlot'.right (TypeEq.ofDefEq hEqSlot')
           exact ⟨hb0, hvalNone, hCleanTy, T_slot, hRepSlot, hEqT⟩
         exact hNext lv A hTy hBind
