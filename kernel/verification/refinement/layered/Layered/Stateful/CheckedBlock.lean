@@ -488,6 +488,17 @@ private theorem LoweredBlock.ctors_identity {s₀ s : parse.Input} {block : decl
   obtain ⟨p, -, hsub⟩ := forall₂_exists_left lowered.submitted c hc0
   exact (signature_into_decl_ok hsub.1).2.2.2.2.2.2.1
 
+/-- m3-inductive §1.8: every lowered constructor's field count fits in `U32` (so `≤ 2 ^ 32`), from
+`ordered_ctors_mem`, `lowered.submitted`, and the source `U32` field bound. -/
+private theorem LoweredBlock.ctors_fields {s₀ s : parse.Input} {block : declaration.InductiveBlock}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors0 ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader}
+    (lowered : LoweredBlock s₀ block inds ctors0 ctors header s) : ∀ c ∈ ctors.val, c.fields.val ≤ 2 ^ 32 := by
+  intro c hc
+  have hc0 : c ∈ ctors0.val := ordered_ctors_mem lowered.ordered c hc
+  obtain ⟨p, -, hsub⟩ := forall₂_exists_left lowered.submitted c hc0
+  rw [hsub.2.2.2.2]
+  exact Nat.le_of_lt p.2.2.fields.hBounds
+
 /-- The constructor row built from one source constructor at its position in the former's list. -/
 private def LoweredCtor (s : parse.Input) (np parent : U32)
     (raw : declaration.Constructor × Nat) (ctor : inductive.Ctor) : Prop :=
@@ -2738,9 +2749,10 @@ private theorem check_block_accepted_split {s₀ s taken checked s' : parse.Inpu
     simpa only [vec_deref_val, hrecs] using (reserve_names_sound hreserve).1
   obtain ⟨b, hdenBlock, hdenInputs, hord⟩ := LoweredBlock.denotes hin₀ lowered shape hdistinct
   have hidC := LoweredBlock.ctors_identity lowered
+  have hfieldsC := LoweredBlock.ctors_fields lowered
   exact ⟨b, hdenBlock,
     check_block_split_route hin hinv wf.1 wf.2 hdenInputs
-      (by rw [← hdenBlock.1]; exact block.params.hBounds) hidC hord hsplit hreply hcheck hgenRun hreturn⟩
+      (by rw [← hdenBlock.1]; exact block.params.hBounds) hidC hfieldsC hord hsplit hreply hcheck hgenRun hreturn⟩
 
 /-- m3-inductive §1.6, §1.8: on every result, cancellation included, the generated `check_block` run (`.Generated`)
 from the neutral block input keeps the failed core without the views and the packed storage frame. -/
