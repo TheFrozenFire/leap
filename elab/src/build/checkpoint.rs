@@ -1060,6 +1060,27 @@ impl<'a> Zygote<'a> {
             .count()
     }
 
+    /// Prepare to execute the sole remaining unpublished module directly in-process without forking a lane or kernel.
+    /// Returns `Some(k)` if exactly one unpublished selected module remains and all of its project imports are installed.
+    pub(super) fn prepare_single_in_process(&mut self) -> Option<usize> {
+        if self.remaining_unpublished() != 1 || self.has_pending_exact_repack() {
+            return None;
+        }
+        self.emit_progress();
+        self.install(&mut || false);
+        if self.remaining_unpublished() != 1 || self.has_pending_exact_repack() {
+            return None;
+        }
+        let only_k = (self.layout.deps..self.layout.names.len())
+            .find(|&k| self.lane.selected[k] && !self.lane.is_published(k))?;
+        if self.lane.imports[only_k].iter().any(|&j| j >= self.layout.deps && !self.held.present[j]) {
+            return None;
+        }
+        self.flush_deferred_workspace_kernel();
+        self.finish_pending_ws_kernel_restage();
+        Some(only_k)
+    }
+
     /// Whether this forked lane is running alone with no other module ready to build in parallel
     /// (e.g. a single-file warm edit or a serial bottleneck in the module graph).
     pub(super) fn solo_lane(&self, lane_index: usize) -> bool {
@@ -1868,10 +1889,10 @@ impl<'a> Zygote<'a> {
             }
         } else {
             // Bounded-buffer parallel full cryptographic verification + section prefetch.
-            const WINDOW: usize = 32;
-            let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8).min(batch.len());
+            let window: usize = if remaining_source <= 1 { 4 } else { 8 };
+            let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(window).min(batch.len());
             let total = batch.len();
-            let slots: Vec<Option<Option<PrefetchedArtifact>>> = (0..WINDOW).map(|_| None).collect();
+            let slots: Vec<Option<Option<PrefetchedArtifact>>> = (0..window).map(|_| None).collect();
             struct Shared {
                 next_produce: usize,
                 next_consume: usize,
@@ -1896,7 +1917,7 @@ impl<'a> Zygote<'a> {
                                     if g.cancel || g.next_produce >= total {
                                         return;
                                     }
-                                    if g.next_produce - g.next_consume < WINDOW {
+                                    if g.next_produce - g.next_consume < window {
                                         let i = g.next_produce;
                                         g.next_produce += 1;
                                         break i;
@@ -1917,7 +1938,7 @@ impl<'a> Zygote<'a> {
                             if g.cancel {
                                 return;
                             }
-                            g.slots[idx % WINDOW] = Some(prefetched);
+                            g.slots[idx % window] = Some(prefetched);
                             cv.notify_all();
                         }
                     });
@@ -1927,7 +1948,7 @@ impl<'a> Zygote<'a> {
                     let prefetched = {
                         let mut g = shared.lock().unwrap();
                         loop {
-                            if let Some(val) = g.slots[idx % WINDOW].take() {
+                            if let Some(val) = g.slots[idx % window].take() {
                                 g.next_consume = idx + 1;
                                 cv.notify_all();
                                 break val;

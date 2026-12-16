@@ -200,10 +200,6 @@ pub struct State {
     pending: rustc_hash::FxHashMap<usize, (NativeFn, bool)>,
     /// The native code of a module compiled from its declarations whose function has no declaration yet, by function.
     pending_named: rustc_hash::FxHashMap<u32, (NativeFn, bool)>,
-    /// The functions that run from IR, by the address of their declaration: a library's function is found from the
-    /// declaration compiled, without reading the image. Seeded from the runtime's functions when the first library
-    /// loads, then kept by `Rt::add_decl`; a function leaves it when it gets native code.
-    by_decl: rustc_hash::FxHashMap<usize, u32>,
     /// Slots resolved during this process (`(slot_address, fn_id + 1)`), so `save_resolved_slots`
     /// only inspects newly resolved slots instead of scanning every loaded module's table.
     newly_resolved: Vec<(usize, u32)>,
@@ -244,7 +240,7 @@ impl State {
             file_name_ptr: std::cell::Cell::new(0),
             file_name_observed: std::cell::Cell::new(0),
         });
-        Box::new(State { ctx, tables, libraries: Vec::new(), modules: Vec::new(), by_index: Default::default(), by_table: Default::default(), trap: None, pending: Default::default(), pending_named: Default::default(), by_decl: Default::default(), newly_resolved: Vec::new() })
+        Box::new(State { ctx, tables, libraries: Vec::new(), modules: Vec::new(), by_index: Default::default(), by_table: Default::default(), trap: None, pending: Default::default(), pending_named: Default::default(), newly_resolved: Vec::new() })
     }
 }
 
@@ -330,14 +326,9 @@ impl<H: Host> Rt<H> {
     /// one compiled. Call after the IR is added and the host's replacements are registered.
     pub fn load_native(&mut self, lib: &std::path::Path, source: &mut dyn FnMut(Ref<'_, crate::views::Name>) -> Option<ModuleSource>) -> Result<Loaded, String> {
         if self.native.is_none() {
-            let mut st = State::new::<H>();
+            let st = State::new::<H>();
             st.ctx.file_name_ptr.set(self.file_name_ptr as u64);
             st.ctx.file_name_observed.set(self.file_name_observed as u64);
-            st.by_decl.reserve(self.fns.len());
-            st.by_decl.extend(self.fns.iter().enumerate()
-                .filter(|(f, fun)| fun.native.is_none() && !self.fallback_native.contains_key(&(*f as u32))
-                    && (matches!(fun.kind, Kind::Ir) || fun.host || matches!(fun.kind, Kind::Expand(_))))
-                .filter_map(|(f, fun)| Some((fun.head.as_ref()?.source_addr(), f as u32))));
             self.native = Some(st);
         }
         let before = resident();
@@ -356,6 +347,17 @@ impl<H: Host> Rt<H> {
         let nslots: Vec<usize> = modules.iter().map(LoadedDesc::nslots).collect();
         let resolved = self.directory_key.as_ref().and_then(|key| read_resolved(&resolved_path(lib, key), &nslots));
         self.native.as_mut().unwrap().libraries.push(Library { path: lib.to_path_buf(), nslots, resolved: resolved.unwrap_or_default() });
+        let mut by_decl: rustc_hash::FxHashMap<usize, u32> = if found.iter().any(|(_, im, _)| im.is_some()) {
+            let mut map = rustc_hash::FxHashMap::default();
+            map.reserve(self.fns.len());
+            map.extend(self.fns.iter().enumerate()
+                .filter(|(f, fun)| fun.native.is_none() && !self.fallback_native.contains_key(&(*f as u32))
+                    && (matches!(fun.kind, Kind::Ir) || fun.host || matches!(fun.kind, Kind::Expand(_))))
+                .filter_map(|(f, fun)| Some((fun.head.as_ref()?.source_addr(), f as u32))));
+            map
+        } else {
+            Default::default()
+        };
         let mut checked_prims = rustc_hash::FxHashSet::default();
         for (d, im, position) in found {
             self.check_prims(d, &mut checked_prims)?;
@@ -377,7 +379,7 @@ impl<H: Host> Rt<H> {
                     continue;
                 };
                 let decl = im.begin + fd.decl as usize;
-                match self.native.as_mut().unwrap().by_decl.remove(&decl) {
+                match by_decl.remove(&decl) {
                     // A declaration replaced since (`Rt::replace_decl`) runs other code.
                     Some(f) if self.fns[f as usize].head.as_ref().is_some_and(|h| h.source_addr() == decl) => {
                         let fun = &self.fns[f as usize];
@@ -404,10 +406,7 @@ impl<H: Host> Rt<H> {
             }
             loaded.modules += 1;
         }
-        let by_decl = &mut self.native.as_mut().unwrap().by_decl;
-        if by_decl.len() < by_decl.capacity() / 4 {
-            by_decl.shrink_to_fit();
-        }
+        drop(by_decl);
         // Slots resolved before point at stubs, which reach the new native code too; linking them skips the stub.
         if loaded.functions > 0 {
             self.link_native();
@@ -458,6 +457,9 @@ impl<H: Host> Rt<H> {
             }
             loaded.modules += 1;
         }
+        if let Some(lib_entry) = self.native.as_mut().unwrap().libraries.get_mut(library) {
+            lib_entry.resolved = Vec::new();
+        }
         if loaded.modules > 0 {
             self.link_native();
         }
@@ -471,8 +473,6 @@ impl<H: Host> Rt<H> {
         if fun.host || matches!(fun.kind, Kind::Expand(_)) {
             if let Some((n, _)) = st.pending_named.remove(&f).or_else(|| st.pending.remove(&d_addr)) {
                 self.set_fallback_native(f, n);
-            } else {
-                st.by_decl.insert(d_addr, f);
             }
             return;
         }
@@ -484,7 +484,6 @@ impl<H: Host> Rt<H> {
             return;
         }
         let Some((n, params)) = st.pending.remove(&d_addr) else {
-            st.by_decl.insert(d_addr, f);
             return;
         };
         // Slots resolved to `f` before keep calling it through their stubs, which reach its native code too.

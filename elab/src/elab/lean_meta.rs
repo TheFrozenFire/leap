@@ -2118,6 +2118,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
     }
 }
 
+#[derive(Clone)]
 pub(super) struct WorkerBootstrap {
     native_lib: Option<std::path::PathBuf>,
     native_stale: Vec<String>,
@@ -3781,7 +3782,23 @@ pub(in crate::elab) fn install_worker_import_built<C: Core>(
     entries: Vec<(usize, lean_rt::containers::SendObjs, bool)>,
 ) -> Result<(), String> {
     let Some(mut meta) = Meta::enter(e) else { return Ok(()); };
-    env::install_worker_import_built(&mut meta.rt, entries).map_err(|Trap(t)| format!("meta layer: {t}"))
+    env::install_worker_import_built(&mut meta.rt, &entries).map_err(|Trap(t)| format!("meta layer: {t}"))
+}
+
+/// Drop per-job transient caches in a proof worker's Lean runtime between jobs so worker memory stays bounded.
+pub(in crate::elab) fn trim_worker_caches<C: Core>(e: &mut Elab<C>) {
+    let Some(mut meta) = Meta::enter(e) else { return };
+    let rt = &mut meta.rt;
+    rt.host.frozen_mctxs.clear();
+    rt.host.info_projection = None;
+    rt.host.info_history = Default::default();
+    rt.host.info_conv = None;
+    rt.host.info_lasting_exprs.clear();
+    rt.host.deprecated_args.clear();
+    rt.host.realization_snapshots.clear();
+    rt.host.options_memo.clear();
+    rt.host.eval_envs.clear();
+    rt.host.eval_envs_held.clear();
 }
 
 pub(in crate::elab) fn begin_proof_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: Option<&str>) -> Result<(), String> {

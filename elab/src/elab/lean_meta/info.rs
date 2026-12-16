@@ -1106,6 +1106,8 @@ impl Conv {
         let mut decls = Vec::new();
         let mut assigns = Vec::new();
         let mut delays = Vec::new();
+        let mut inst_pass1_cache = rt.elab().m.st().pool.take();
+        let mut inst_already_norm: FxHashMap<u32, (crate::expr::Expr, bool)> = FxHashMap::default();
         let mut i = 0;
         while i < self.mvars.len() {
             let x = self.mvars[i];
@@ -1131,7 +1133,7 @@ impl Conv {
             // in a tactic's proof); the metavariables it mentions are declared too.
             if let Some(v) = rt.elab().m.assignment(x) {
                 let t_i = std::time::Instant::now();
-                let v = rt.elab().m.instantiate_mvars(v);
+                let v = rt.elab().m.instantiate_mvars_batched(v, &mut inst_pass1_cache, &mut inst_already_norm);
                 WORKER_DECL_INST_US.fetch_add(t_i.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
                 let t_t = std::time::Instant::now();
                 let v = self.recorded_term(rt, v)?;
@@ -1166,7 +1168,7 @@ impl Conv {
                 (d.ty, d.lctx)
             };
             let mut ds = Vec::new();
-            let ty_inst = rt.elab().m.instantiate_mvars(ty);
+            let ty_inst = rt.elab().m.instantiate_mvars_batched(ty, &mut inst_pass1_cache, &mut inst_already_norm);
             for y in rt.elab().m.collect_mvars(ty_inst) {
                 if y != x && declared.contains(&y) {
                     ds.push(y);
@@ -1186,14 +1188,14 @@ impl Conv {
                             (fd.ty, fd.val)
                         };
                         let mut fds = Vec::new();
-                        let t1 = rt.elab().m.instantiate_mvars(fty);
+                        let t1 = rt.elab().m.instantiate_mvars_batched(fty, &mut inst_pass1_cache, &mut inst_already_norm);
                         for m in rt.elab().m.collect_mvars(t1) {
                             if declared.contains(&m) {
                                 fds.push(m);
                             }
                         }
                         if let Some(v) = fval {
-                            let t2 = rt.elab().m.instantiate_mvars(v);
+                            let t2 = rt.elab().m.instantiate_mvars_batched(v, &mut inst_pass1_cache, &mut inst_already_norm);
                             for m in rt.elab().m.collect_mvars(t2) {
                                 if declared.contains(&m) {
                                     fds.push(m);
@@ -1215,6 +1217,7 @@ impl Conv {
             }
             deps.insert(x, ds);
         }
+        rt.elab().m.st().pool.give(inst_pass1_cache);
         let mut order = Vec::with_capacity(decls.len());
         let mut done = rustc_hash::FxHashSet::default();
         let mut open = rustc_hash::FxHashSet::default();

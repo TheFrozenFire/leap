@@ -165,6 +165,8 @@ pub(crate) struct ProofPoolSession {
     capture: ProofStepCapture,
     main_info_verifier: Option<lean_rt::containers::SendVerifier>,
     main_info_pure_cache: PureNodeCache,
+    captured_runtime: Option<ProofRuntime>,
+    step_log_pruned: usize,
     pool: Option<ProofPool>,
     pending_proofs: VecDeque<PendingProof>,
     waiting_lints: VecDeque<WaitingLint>,
@@ -219,6 +221,8 @@ impl ProofPoolSession {
             capture: ProofStepCapture::default(),
             main_info_verifier: None,
             main_info_pure_cache: PureNodeCache::default(),
+            captured_runtime: None,
+            step_log_pruned: 0,
             pool: None,
             pending_proofs: VecDeque::new(),
             waiting_lints: VecDeque::new(),
@@ -278,8 +282,19 @@ impl ProofPoolSession {
     fn ensure_worker_capacity(&mut self, e: &mut Elab<NativeMeta>, extra: usize) -> Result<&mut ProofPool, String> {
         let in_flight = self.in_flight() + extra;
         let pool = self.pool.get_or_insert_with(|| ProofPool::new(self.max_workers));
+        if let Some(min_step) = pool.min_worker_step() && min_step > self.step_log_pruned {
+            let mut log = self.step_log.lock().expect("proof step log lock");
+            let end = min_step.min(log.len());
+            for slot in &mut log[self.step_log_pruned..end] {
+                *slot = None;
+            }
+            self.step_log_pruned = end;
+        }
         if pool.needs_worker(in_flight) {
-            let mut runtime = ProofRuntime::capture(e)?;
+            if self.captured_runtime.is_none() {
+                self.captured_runtime = Some(ProofRuntime::capture(e)?);
+            }
+            let mut runtime = self.captured_runtime.as_ref().expect("captured proof runtime").clone();
             let import_built = runtime.take_import_built();
             let base = self.base.clone();
             let rec_eqn_infos = self.rec_eqn_infos.clone();

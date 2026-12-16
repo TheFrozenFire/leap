@@ -598,6 +598,14 @@ pub trait Core: 'static {
     fn is_class(&mut self, ty: Expr) -> R<Option<Name>>;
     fn fun_info(&mut self, f: Expr, nargs: usize) -> R<FunInfo>;
     fn instantiate_mvars(&mut self, e: Expr) -> Expr;
+    fn instantiate_mvars_batched(
+        &mut self,
+        e: Expr,
+        _pass1_cache: &mut crate::env::TCache,
+        _already_norm: &mut rustc_hash::FxHashMap<u32, (Expr, bool)>,
+    ) -> Expr {
+        self.instantiate_mvars(e)
+    }
     fn instantiate_level(&mut self, l: Level) -> Level;
     fn normalize_level(&mut self, l: Level) -> Level;
     /// `Level.normLt u v` on the levels as they are, assigned metavariables included.
@@ -1995,6 +2003,14 @@ impl Core for Meta {
     }
     fn instantiate_mvars(&mut self, e: Expr) -> Expr {
         Meta::instantiate_mvars(self, e)
+    }
+    fn instantiate_mvars_batched(
+        &mut self,
+        e: Expr,
+        pass1_cache: &mut crate::env::TCache,
+        already_norm: &mut rustc_hash::FxHashMap<u32, (Expr, bool)>,
+    ) -> Expr {
+        Meta::instantiate_mvars_batched(self, e, pass1_cache, already_norm)
     }
     fn instantiate_level(&mut self, l: Level) -> Level {
         Meta::instantiate_level(self, l)

@@ -701,7 +701,7 @@ mod tests {
         );
         let source_meta = crate::meta::Meta::new(source, crate::env::Env::new(Vec::new()), crate::info::Info::default());
         let packet =
-            BranchNativeScope::capture(&scope, &source_meta, &Rc::from("")).unwrap();
+            BranchNativeScope::capture(&scope, &source_meta, &std::sync::Arc::from("")).unwrap();
         let mut worker = Store::empty();
         worker.names.of("unrelated");
         let mut worker_meta = crate::meta::Meta::new(worker, crate::env::Env::new(Vec::new()), crate::info::Info::default());

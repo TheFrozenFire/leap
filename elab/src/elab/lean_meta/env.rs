@@ -222,23 +222,50 @@ impl IrOwnerSlice<'_> {
 
 /// Compact map from 128-bit BLAKE3 hash of dotted IR declaration name to owning build module(s).
 /// Frozen read-only in forked lanes so lanes neither CoW inherited zygote pages nor duplicate IR names.
+pub(super) struct IrOwnersBase {
+    map: FxHashMap<u128, u32>,
+    multi: Vec<Vec<ModuleId>>,
+}
+
 #[derive(Default)]
 struct IrOwners {
-    zygote: FxHashMap<u128, u32>,
+    zygote: Option<std::sync::Arc<IrOwnersBase>>,
     own: FxHashMap<u128, u32>,
-    zygote_multi: Vec<Vec<ModuleId>>,
     multi: Vec<Vec<ModuleId>>,
 }
 
 impl IrOwners {
-    fn len(&self) -> usize { self.zygote.len() + self.own.len() }
+    fn len(&self) -> usize { self.zygote.as_ref().map_or(0, |z| z.map.len()) + self.own.len() }
 
-    fn is_empty(&self) -> bool { self.zygote.is_empty() && self.own.is_empty() }
+    fn is_empty(&self) -> bool { self.zygote.as_ref().map_or(true, |z| z.map.is_empty()) && self.own.is_empty() }
 
     fn layer_for_lane(&mut self) {
-        assert!(self.zygote.is_empty() && self.zygote_multi.is_empty(), "a lane forked from a lane");
-        self.zygote = std::mem::take(&mut self.own);
-        self.zygote_multi = std::mem::take(&mut self.multi);
+        assert!(self.zygote.is_none(), "a lane forked from a lane");
+        if !self.own.is_empty() || !self.multi.is_empty() {
+            self.zygote = Some(std::sync::Arc::new(IrOwnersBase {
+                map: std::mem::take(&mut self.own),
+                multi: std::mem::take(&mut self.multi),
+            }));
+        }
+    }
+
+    fn snapshot_shared(&self) -> Option<std::sync::Arc<IrOwnersBase>> {
+        if self.own.is_empty() && self.multi.is_empty() {
+            return self.zygote.as_ref().map(std::sync::Arc::clone);
+        }
+        let mut map = self.zygote.as_ref().map_or_else(FxHashMap::default, |z| z.map.clone());
+        let mut multi = self.zygote.as_ref().map_or_else(Vec::new, |z| z.multi.clone());
+        for (&k, &v) in &self.own {
+            map.insert(k, v);
+        }
+        multi.extend(self.multi.iter().cloned());
+        Some(std::sync::Arc::new(IrOwnersBase { map, multi }))
+    }
+
+    fn install_shared(&mut self, base: Option<std::sync::Arc<IrOwnersBase>>) {
+        self.zygote = base;
+        self.own.clear();
+        self.multi.clear();
     }
 
     #[inline]
@@ -247,9 +274,9 @@ impl IrOwners {
             IrOwnerSlice::One([ModuleId(v)])
         } else {
             let idx = (v & !IR_OWNER_MULTI_TAG) as usize;
-            let zlen = self.zygote_multi.len();
+            let zlen = self.zygote.as_ref().map_or(0, |z| z.multi.len());
             if idx < zlen {
-                IrOwnerSlice::Many(&self.zygote_multi[idx])
+                IrOwnerSlice::Many(&self.zygote.as_ref().unwrap().multi[idx])
             } else {
                 IrOwnerSlice::Many(&self.multi[idx - zlen])
             }
@@ -258,28 +285,33 @@ impl IrOwners {
 
     #[inline]
     fn get(&self, key: u128) -> Option<IrOwnerSlice<'_>> {
-        self.own.get(&key).or_else(|| self.zygote.get(&key)).map(|&v| self.decode(v))
+        self.own.get(&key)
+            .or_else(|| self.zygote.as_ref().and_then(|z| z.map.get(&key)))
+            .map(|&v| self.decode(v))
     }
 
     fn insert(&mut self, name: &str, id: ModuleId) {
         let key = ir_name_key_str(name);
-        let existing = self.own.get(&key).or_else(|| self.zygote.get(&key)).copied();
+        let existing = self.own.get(&key)
+            .or_else(|| self.zygote.as_ref().and_then(|z| z.map.get(&key)))
+            .copied();
+        let zlen = self.zygote.as_ref().map_or(0, |z| z.multi.len());
         match existing {
             None => {
                 self.own.insert(key, id.0);
             }
             Some(v) if v == id.0 => {}
             Some(v) if v < IR_OWNER_MULTI_TAG => {
-                let idx = self.zygote_multi.len() + self.multi.len();
+                let idx = zlen + self.multi.len();
                 self.multi.push(vec![ModuleId(v), id]);
                 self.own.insert(key, IR_OWNER_MULTI_TAG | u32::try_from(idx).expect("ir_owner multi index"));
             }
             Some(v) => {
                 let idx = (v & !IR_OWNER_MULTI_TAG) as usize;
-                let zlen = self.zygote_multi.len();
                 if idx < zlen {
-                    if !self.zygote_multi[idx].contains(&id) {
-                        let mut cloned = self.zygote_multi[idx].clone();
+                    let zmulti = &self.zygote.as_ref().unwrap().multi[idx];
+                    if !zmulti.contains(&id) {
+                        let mut cloned = zmulti.clone();
                         cloned.push(id);
                         let new_idx = zlen + self.multi.len();
                         self.multi.push(cloned);
@@ -297,7 +329,7 @@ impl IrOwners {
 
     /// Remove `id` from all entries in the mutable (zygote/pre-fork) layer when a stand-in replaces a module.
     fn remove_module(&mut self, id: ModuleId) {
-        assert!(self.zygote.is_empty(), "removing module IR owners in a forked lane");
+        assert!(self.zygote.is_none(), "removing module IR owners in a forked lane");
         let multi = &mut self.multi;
         self.own.retain(|_, v| {
             if *v < IR_OWNER_MULTI_TAG {
@@ -9841,10 +9873,15 @@ const ZYGOTE_PACK_CAP: usize = 16 << 30;
 
 thread_local! {
     static ZYGOTE_ARENA: std::cell::RefCell<Option<Result<lean_rt::region::RegionArena, ()>>> = const { std::cell::RefCell::new(None) };
+    static IN_PROOF_WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(super) fn mark_proof_worker_thread() {
+    IN_PROOF_WORKER.with(|f| f.set(true));
 }
 
 pub(super) fn zygote_pack_append(file: &std::fs::File, offset: usize, len: usize, hash: &[u8; 32]) -> Option<lean_rt::region::Region> {
-    if !super::is_multi_module_build() || crate::build::recovery::in_lane() || std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return None; }
+    if !super::is_multi_module_build() || crate::build::recovery::in_lane() || IN_PROOF_WORKER.with(|f| f.get()) || std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return None; }
     ZYGOTE_ARENA.with(|cell| {
         let mut slot = cell.borrow_mut();
         let arena = slot.get_or_insert_with(|| {
@@ -10128,23 +10165,36 @@ pub(super) fn note_build_entry_source<C: Core>(rt: &mut Rt<H<C>>, src: BuildEntr
     rt.host.exts.build_entry_sources.insert(id, src);
 }
 
-pub(super) fn visible_build_entry_sources<C: Core>(rt: &Rt<H<C>>) -> Vec<BuildEntrySource> {
-    rt.host.exts.project.iter()
-        .filter_map(|&(id, _)| rt.host.exts.build_entry_sources.get(&id).cloned())
-        .collect()
+pub(super) fn visible_build_entry_sources<C: Core>(rt: &Rt<H<C>>) -> std::sync::Arc<[BuildEntrySource]> {
+    let entries: Vec<BuildEntrySource> = rt.host.exts.project.iter()
+        .filter_map(|&(id, _)| {
+            let mut src = rt.host.exts.build_entry_sources.get(&id)?.clone();
+            // Worker threads inherit `ir_owners` directly via `Arc<IrOwnersBase>`, so drop `decls` strings.
+            if let Some(ir) = &mut src.ir && ir.decls.is_some() {
+                ir.decls = Some(Vec::new());
+            }
+            Some(src)
+        })
+        .collect();
+    entries.into()
 }
 
+#[derive(Clone)]
 pub(super) struct WorkerEnvSeed {
-    pub ran_build_inits: Vec<String>,
-    pub build_has_regular_init: Vec<(String, bool)>,
+    pub module_names: std::sync::Arc<[String]>,
+    pub ir_owners: Option<std::sync::Arc<IrOwnersBase>>,
+    pub ran_build_inits: std::sync::Arc<[String]>,
+    pub build_has_regular_init: std::sync::Arc<[(String, bool)]>,
     pub import_built: Vec<(usize, lean_rt::containers::SendObjs, bool)>,
 }
 
 pub(super) fn capture_worker_env_seed<C: Core>(rt: &Rt<H<C>>) -> WorkerEnvSeed {
-    let ran_build_inits = rt.host.exts.ran_build_inits.iter()
+    let module_names: Vec<String> = rt.host.exts.module_names.names.iter().map(|s| s.to_string()).collect();
+    let ir_owners = rt.host.exts.ir_owners.snapshot_shared();
+    let ran_build_inits: Vec<String> = rt.host.exts.ran_build_inits.iter()
         .map(|id| rt.host.exts.module_names.names[id.0 as usize].to_string())
         .collect();
-    let build_has_regular_init = rt.host.exts.project.iter()
+    let build_has_regular_init: Vec<(String, bool)> = rt.host.exts.project.iter()
         .filter_map(|&(id, _)| {
             let has = rt.host.exts.build_has_regular_init.get(&id).copied()?;
             Some((rt.host.exts.module_names.names[id.0 as usize].to_string(), has))
@@ -10159,27 +10209,45 @@ pub(super) fn capture_worker_env_seed<C: Core>(rt: &Rt<H<C>>) -> WorkerEnvSeed {
             }
         }
     }
-    WorkerEnvSeed { ran_build_inits, build_has_regular_init, import_built }
+    WorkerEnvSeed {
+        module_names: module_names.into(),
+        ir_owners,
+        ran_build_inits: ran_build_inits.into(),
+        build_has_regular_init: build_has_regular_init.into(),
+        import_built,
+    }
+}
+
+pub(super) fn install_worker_module_ids_and_ir_owners<C: Core>(
+    rt: &mut Rt<H<C>>,
+    module_names: &[String],
+    ir_owners: Option<std::sync::Arc<IrOwnersBase>>,
+) {
+    for name in module_names {
+        let _ = rt.host.exts.intern_module(name);
+    }
+    rt.host.exts.ir_owners.install_shared(ir_owners);
+    rt.host.exts.owners_revision += 1;
 }
 
 pub(super) fn install_worker_init_flags<C: Core>(
     rt: &mut Rt<H<C>>,
-    ran_build_inits: Vec<String>,
-    build_has_regular_init: Vec<(String, bool)>,
+    ran_build_inits: &[String],
+    build_has_regular_init: &[(String, bool)],
 ) {
     for name in ran_build_inits {
-        let id = rt.host.exts.intern_module(&name);
+        let id = rt.host.exts.intern_module(name);
         rt.host.exts.ran_build_inits.insert(id);
     }
     for (name, has) in build_has_regular_init {
-        let id = rt.host.exts.intern_module(&name);
-        rt.host.exts.build_has_regular_init.insert(id, has);
+        let id = rt.host.exts.intern_module(name);
+        rt.host.exts.build_has_regular_init.insert(id, *has);
     }
 }
 
 pub(super) fn install_worker_import_built<C: Core>(
     rt: &mut Rt<H<C>>,
-    entries: Vec<(usize, lean_rt::containers::SendObjs, bool)>,
+    entries: &[(usize, lean_rt::containers::SendObjs, bool)],
 ) -> R<()> {
     if entries.is_empty() {
         return Ok(());
@@ -10188,8 +10256,8 @@ pub(super) fn install_worker_import_built<C: Core>(
     states.reserve(entries.len());
     for (ext_idx, send, has_taker) in entries {
         let state = State::of(send.as_slice()[0].borrow());
-        let taker = if has_taker { persistent_ext(rt, ext_idx)? } else { None };
-        states.insert(ext_idx, (state, taker));
+        let taker = if *has_taker { persistent_ext(rt, *ext_idx)? } else { None };
+        states.insert(*ext_idx, (state, taker));
     }
     let view = ImportView::current(rt);
     rt.host.exts.import_built = Some(ImportBuilt { view, states });
@@ -14107,7 +14175,7 @@ mod import_tests {
 
         // Freeze for a forked lane: zygote maps become read-only and lane inserts shadow without mutating zygote.
         owners.layer_for_lane();
-        assert_eq!(owners.zygote.len(), 2);
+        assert_eq!(owners.zygote.as_ref().unwrap().map.len(), 2);
         assert!(owners.own.is_empty());
         assert_eq!(owners.get(k_a).unwrap().as_slice(), &[ModuleId(1)]);
         assert_eq!(owners.get(k_b).unwrap().as_slice(), &[ModuleId(3), ModuleId(4)]);
@@ -14119,9 +14187,9 @@ mod import_tests {
         assert_eq!(owners.get(k_b).unwrap().as_slice(), &[ModuleId(3), ModuleId(4), ModuleId(6)]);
         assert_eq!(owners.get(k_c).unwrap().as_slice(), &[ModuleId(7)]);
         // Zygote layer stayed completely untouched.
-        assert_eq!(owners.zygote.len(), 2);
-        assert_eq!(owners.zygote_multi.len(), 1);
-        assert_eq!(owners.zygote_multi[0], vec![ModuleId(3), ModuleId(4)]);
+        assert_eq!(owners.zygote.as_ref().unwrap().map.len(), 2);
+        assert_eq!(owners.zygote.as_ref().unwrap().multi.len(), 1);
+        assert_eq!(owners.zygote.as_ref().unwrap().multi[0], vec![ModuleId(3), ModuleId(4)]);
     }
 
     #[test]

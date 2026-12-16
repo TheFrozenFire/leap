@@ -975,7 +975,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             let cfg = BuildCfg::new(LogStream::Build, &opts);
             let plan = ws.plan(&targets, cfg);
             let modules = plan_modules(&plan);
-            let failed = ws.build_with_exes(&plan, &modules, cfg, true, true);
+            let failed = ws.build_with_exes(plan, &modules, cfg, true, true);
             maybe_hint_update(as_lake, opts.verbosity == Verbosity::Quiet, opts.offline);
             if failed { 1 } else { 0 }
         }
@@ -1069,7 +1069,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                     }
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
                     let plan = ws.plan(std::slice::from_ref(&driver.target), cfg);
-                    if ws.build_with_exes(&plan, &plan_modules(&plan), cfg, true, true) { 1 } else { 0 }
+                    let mods = plan_modules(&plan); if ws.build_with_exes(plan, &mods, cfg, true, true) { 1 } else { 0 }
                 }
                 _ => fail(&driver.message),
             }
@@ -2275,12 +2275,21 @@ fn build_standalone_file(
         .env("LEAP_BUILD_LANES", cfg.jobs.unwrap_or(1).to_string());
     let requested = std::slice::from_ref(&module_name);
     let scope = ReportScope::new(&plan, requested);
+    let files: rustc_hash::FxHashMap<&str, &Path> =
+        plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
+    let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = plan
+        .modules
+        .iter()
+        .filter(|m| !m.warnings.is_empty())
+        .map(|m| (m.name.as_str(), m.warnings.as_slice()))
+        .collect();
     let failed = run_build_streaming(
         build.current_dir(display_root).stdin(Stdio::null()),
         &out,
         &temp.path().join("build.log"),
         display_root,
-        &plan,
+        &files,
+        &plan_warnings,
         0,
         1,
         cfg,
@@ -3358,15 +3367,15 @@ impl Workspace {
     /// `update_set` is true, updates the workspace's set with what this and earlier builds built.
     /// Streams Lake-style progress as modules finish and returns whether any module failed.
     fn build(&self, plan: &Plan, modules: &[String], cfg: BuildCfg, update_set: bool) -> bool {
-        self.build_with_exes(plan, modules, cfg, update_set, false)
+        self.build_with_exes(plan.clone(), modules, cfg, update_set, false)
     }
 
-    fn build_with_exes(&self, plan: &Plan, modules: &[String], cfg: BuildCfg, update_set: bool, link_exes: bool) -> bool {
+    fn build_with_exes(&self, mut plan: Plan, modules: &[String], cfg: BuildCfg, update_set: bool, link_exes: bool) -> bool {
         let (native_files, verified_natives) = if cfg.olean_only {
-            self.available_natives(plan)
+            self.available_natives(&plan)
         } else {
-            let nf = self.natives(plan, cfg);
-            self.custom_targets(plan, cfg);
+            let nf = self.natives(&plan, cfg);
+            self.custom_targets(&plan, cfg);
             let verified: rustc_hash::FxHashSet<(String, String)> =
                 nf.iter().map(|r| (r.package.clone(), r.library.clone())).collect();
             (nf, verified)
@@ -3378,16 +3387,16 @@ impl Workspace {
         let has_ad_hoc = plan.modules.iter().any(|m| m.is_ad_hoc_override());
         let dependencies = plan.dependencies();
         let mut failed: Vec<String> = Vec::new();
-        let mut base = self.dependency_set(plan, &native_keys, cfg.no_olean, true);
+        let mut base = self.dependency_set(&plan, &native_keys, cfg.no_olean, true);
         if !cfg.no_cache && !cfg.olean_only {
             if dependencies.is_empty() {
                 // A workspace that imports none of its dependency packages yet has them ready for when it does.
-                self.fetch_dependencies(plan, cfg);
+                self.fetch_dependencies(&plan, cfg);
             } else if base.is_none() {
                 let what = dependencies_label(&dependencies);
-                match self.fetch_dependencies(plan, cfg) {
+                match self.fetch_dependencies(&plan, cfg) {
                     crate::build::dependency_cache::Got::Missing => log_line(cfg, &format!("{what} not in the leap cache")),
-                    _ => base = self.dependency_set(plan, &native_keys, cfg.no_olean, true),
+                    _ => base = self.dependency_set(&plan, &native_keys, cfg.no_olean, true),
                 }
             }
         }
@@ -3399,7 +3408,6 @@ impl Workspace {
         let _run_targets_guard = TempPath::new(run_out.with_extension("targets"));
         let exact_set = (link_exes && plan.targets.iter().any(|t| t.exe.is_some()))
             || std::env::var_os("LEAP_EXACT_SET").is_some_and(|v| v == "1");
-        let all_wanted: Vec<&crate::build::plan::Module> = plan.modules.iter().collect();
         if base.is_none() && !dependencies.is_empty() {
             // Cold build: build dependencies and workspace targets together in one process over `self.base`
             // so the workspace modules reuse the hot zygote instead of rebuilding a cold dependency snapshot
@@ -3419,8 +3427,9 @@ impl Workspace {
                     all_targets.push(m.clone());
                 }
             }
-            failed = self.run(plan, &native_files, &native_keys, &self.base, &[], &run_out, &all_targets, modules, &all_wanted, cfg, true, exact_set);
-            base = self.dependency_set(plan, &native_keys, cfg.no_olean, true);
+            let all_wanted: Vec<&crate::build::plan::Module> = plan.modules.iter().collect();
+            failed = self.run(&plan, None, &native_files, &native_keys, &self.base, &[], &run_out, &all_targets, modules, &all_wanted, cfg, true, exact_set);
+            base = self.dependency_set(&plan, &native_keys, cfg.no_olean, true);
             if base.is_some() && !has_ad_hoc { self.keep(&dependencies); }
         } else {
             if !dependencies.is_empty() {
@@ -3429,11 +3438,13 @@ impl Workspace {
                 log_progress(cfg, &format!("Dependencies cached ({n} {noun})."));
             }
             if !has_ad_hoc && (base.is_some() || dependencies.is_empty()) { self.keep(&dependencies); }
-            let (base_dir, packed_msgs): (&Path, &[(String, String)]) = match base.as_ref() {
-                Some(p) => (p.dir.as_path(), p.messages.as_slice()),
-                None => (self.base.as_path(), &[]),
+            drop(dependencies);
+            let (base_dir, packed_msgs): (PathBuf, Vec<(String, String)>) = match base.as_mut() {
+                Some(p) => (p.dir.clone(), std::mem::take(&mut p.messages)),
+                None => (self.base.clone(), Vec::new()),
             };
-            let own_failed = self.run(plan, &native_files, &native_keys, base_dir, packed_msgs, &run_out, modules, modules, &all_wanted, cfg, false, exact_set);
+            // Drop plan.modules + native tables in the warm CLI process before waiting on `leap-elab`!
+            let own_failed = self.run_and_drop_plan(&mut plan, native_files, native_keys, &base_dir, packed_msgs, &run_out, modules, modules, cfg, exact_set);
             for m in own_failed {
                 if !failed.contains(&m) {
                     failed.push(m);
@@ -3529,7 +3540,67 @@ impl Workspace {
     /// build process; otherwise the build takes the requested `modules` still missing from the set and streams progress
     /// live as modules finish. Returns the list of failed module names.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
+    fn run_and_drop_plan(
+        &self,
+        plan: &mut Plan,
+        native_files: Vec<crate::build::plan::NativeFile>,
+        native_keys: std::collections::HashMap<String, String>,
+        base: &Path,
+        packed_msgs: Vec<(String, String)>,
+        out: &Path,
+        scheduled: &[String],
+        requested: &[String],
+        cfg: BuildCfg,
+        exact_set: bool,
+    ) -> Vec<String> {
+        let mut prepared = {
+            let all_wanted: Vec<&crate::build::plan::Module> = plan.modules.iter().collect();
+            match self.prepare_run(plan, &native_files, &native_keys, base, &packed_msgs, out, scheduled, requested, &all_wanted, cfg, false, exact_set) {
+                Ok(done) => return done,
+                Err(p) => p,
+            }
+        };
+        // Release the full Plan + native tables while the child `leap-elab` process runs so the CLI holds minimal anon memory.
+        plan.modules = Vec::new();
+        drop(native_files);
+        drop(native_keys);
+        drop(packed_msgs);
+        release_loaded_sets();
+        crate::elab::return_freed_memory();
+        self.join_pack_prewarm();
+        self.finish_streamed_run(&mut prepared, out, cfg, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn run(
+        &self,
+        plan: &Plan,
+        _unused: Option<()>,
+        native_files: &[crate::build::plan::NativeFile],
+        native_keys: &std::collections::HashMap<String, String>,
+        base: &Path,
+        packed_msgs: &[(String, String)],
+        out: &Path,
+        scheduled: &[String],
+        requested: &[String],
+        wanted: &[&crate::build::plan::Module],
+        cfg: BuildCfg,
+        is_deps: bool,
+        exact_set: bool,
+    ) -> Vec<String> {
+        let mut prepared = match self.prepare_run(plan, native_files, native_keys, base, packed_msgs, out, scheduled, requested, wanted, cfg, is_deps, exact_set) {
+            Ok(done) => return done,
+            Err(p) => p,
+        };
+        release_loaded_sets();
+        crate::elab::return_freed_memory();
+        self.join_pack_prewarm();
+        self.finish_streamed_run(&mut prepared, out, cfg, is_deps)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_run(
         &self,
         plan: &Plan,
         native_files: &[crate::build::plan::NativeFile],
@@ -3543,7 +3614,7 @@ impl Workspace {
         cfg: BuildCfg,
         is_deps: bool,
         exact_set: bool,
-    ) -> Vec<String> {
+    ) -> Result<Vec<String>, PreparedStream> {
         // The earlier build's outputs and log go: what the parts' logs hold is this build's.
         if out.exists() { std::fs::remove_dir_all(out).expect("remove the earlier build"); }
         let _ = std::fs::remove_file(out.with_extension("log"));
@@ -3620,7 +3691,7 @@ impl Workspace {
                     dep_failed.push(m);
                 }
             }
-            dep_failed
+            Ok(dep_failed)
         } else {
             let cached: rustc_hash::FxHashSet<&str> = hits.iter().map(|(m, _, _, _)| m.as_str()).collect();
             let (run_plan_guard, oleans) = self.plan_oleans(plan, native_files, &unbuilt, &cached, cfg);
@@ -3632,7 +3703,7 @@ impl Workspace {
                         dep_failed.push(m.name.clone());
                     }
                 }
-                return dep_failed;
+                return Ok(dep_failed);
             }
             if !is_deps && !cfg.olean_only {
                 let n = unbuilt.len();
@@ -3657,44 +3728,68 @@ impl Workspace {
             if exact_set {
                 build.env("LEAP_EXACT_SET", "1");
             }
-            // While the build runs, this process holds none of the sets it read to plan it.
-            let unbuilt = unbuilt.len();
-            let total = replayed_count + unbuilt;
+            let unbuilt_len = unbuilt.len();
+            let total = replayed_count + unbuilt_len;
+            let files: rustc_hash::FxHashMap<String, PathBuf> = unbuilt
+                .iter()
+                .map(|m| (m.name.clone(), m.file.clone()))
+                .collect();
+            let plan_warnings: rustc_hash::FxHashMap<String, Vec<String>> = unbuilt
+                .iter()
+                .filter(|m| !m.warnings.is_empty())
+                .map(|m| (m.name.clone(), m.warnings.clone()))
+                .collect();
+            let scope_owned = scope.into_owned();
             drop(targets);
             drop(cached);
             drop(hits);
             drop(present);
             drop(base_set);
             drop(cache);
-            release_loaded_sets();
-            crate::elab::return_freed_memory();
-            self.join_pack_prewarm();
-            let own_failed = run_build_streaming(
-                build.current_dir(&self.dir).stdin(Stdio::null()),
-                out,
-                &out.with_extension("log"),
-                &self.dir,
-                plan,
+            Err(PreparedStream {
+                build,
+                _run_plan_guard: run_plan_guard,
+                files,
+                plan_warnings,
+                scope: scope_owned,
+                dep_failed,
                 replayed_count,
+                unbuilt: unbuilt_len,
                 total,
-                cfg,
-                is_deps,
-                &scope,
-            );
-            drop(run_plan_guard);
-            // The modules the build took from the user's cache, which it lists only when verbose.
-            let cached = std::fs::read_to_string(out.join("status.jsonl")).map_or(0, |text| text.lines().filter(|l| l.contains("\"cached\":true")).count());
-            if cached > 0 && !cfg.is_verbose() {
-                let built = unbuilt.saturating_sub(cached);
-                log_line(cfg, &format!("{cached} {} cached, {built} built", if cached == 1 { "module" } else { "modules" }));
-            }
-            for m in own_failed {
-                if !dep_failed.contains(&m) {
-                    dep_failed.push(m);
-                }
-            }
-            dep_failed
+            })
         }
+    }
+
+    fn finish_streamed_run(&self, p: &mut PreparedStream, out: &Path, cfg: BuildCfg, is_deps: bool) -> Vec<String> {
+        let files: rustc_hash::FxHashMap<&str, &Path> = p.files.iter().map(|(k, v)| (k.as_str(), v.as_path())).collect();
+        let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = p.plan_warnings.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
+        let scope = p.scope.as_ref();
+        let own_failed = run_build_streaming(
+            p.build.current_dir(&self.dir).stdin(Stdio::null()),
+            out,
+            &out.with_extension("log"),
+            &self.dir,
+            &files,
+            &plan_warnings,
+            p.replayed_count,
+            p.total,
+            cfg,
+            is_deps,
+            &scope,
+        );
+        // Drop run_plan_guard once build completes (by letting caller drop PreparedStream or removing explicitly)
+        let cached = std::fs::read_to_string(out.join("status.jsonl")).map_or(0, |text| text.lines().filter(|l| l.contains("\"cached\":true")).count());
+        if cached > 0 && !cfg.is_verbose() {
+            let built = p.unbuilt.saturating_sub(cached);
+            log_line(cfg, &format!("{cached} {} cached, {built} built", if cached == 1 { "module" } else { "modules" }));
+        }
+        let mut dep_failed = std::mem::take(&mut p.dep_failed);
+        for m in own_failed {
+            if !dep_failed.contains(&m) {
+                dep_failed.push(m);
+            }
+        }
+        dep_failed
     }
 
     /// Build a per-invocation plan file from this caller's in-memory `plan`, `cfg` flags (`leapOnly`, `oleanOnly`),
@@ -5003,6 +5098,12 @@ impl<'a> ReportScope<'a> {
         let needed = transitive_module_closure(plan, requested_targets);
         Self { targets, needed }
     }
+    fn into_owned(self) -> OwnedReportScope {
+        OwnedReportScope {
+            targets: self.targets.into_iter().map(str::to_owned).collect(),
+            needed: self.needed.into_iter().map(str::to_owned).collect(),
+        }
+    }
 }
 
 /// Transitive import closure of `roots` within `plan.modules`, used to scope diagnostic replay and
@@ -5246,13 +5347,40 @@ fn report_build_rows(
 
 /// Run a child `leap-elab build` process in a managed process group while streaming completed module
 /// rows live from `out/progress.jsonl` (multi-lane builds) or `out/status.jsonl` (single-lane builds).
+struct OwnedReportScope {
+    targets: rustc_hash::FxHashSet<String>,
+    needed: rustc_hash::FxHashSet<String>,
+}
+
+impl OwnedReportScope {
+    fn as_ref(&self) -> ReportScope<'_> {
+        ReportScope {
+            targets: self.targets.iter().map(String::as_str).collect(),
+            needed: self.needed.iter().map(String::as_str).collect(),
+        }
+    }
+}
+
+struct PreparedStream {
+    build: Command,
+    _run_plan_guard: TempPath,
+    files: rustc_hash::FxHashMap<String, PathBuf>,
+    plan_warnings: rustc_hash::FxHashMap<String, Vec<String>>,
+    scope: OwnedReportScope,
+    dep_failed: Vec<String>,
+    replayed_count: usize,
+    unbuilt: usize,
+    total: usize,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_build_streaming(
     build: &mut Command,
     out: &Path,
     log_path: &Path,
     display_root: &Path,
-    plan: &Plan,
+    files: &rustc_hash::FxHashMap<&str, &Path>,
+    plan_warnings: &rustc_hash::FxHashMap<&str, &[String]>,
     index_offset: usize,
     total: usize,
     cfg: BuildCfg,
@@ -5269,15 +5397,6 @@ fn run_build_streaming(
         .spawn()
         .expect("run the build");
     let mut guard = ActiveChildGuard::arm(child.id());
-
-    let files: rustc_hash::FxHashMap<&str, &Path> =
-        plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
-    let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = plan
-        .modules
-        .iter()
-        .filter(|m| !m.warnings.is_empty())
-        .map(|m| (m.name.as_str(), m.warnings.as_slice()))
-        .collect();
     let progress_path = out.join("progress.jsonl");
     let status_path = out.join("status.jsonl");
     let mut progress_offset: u64 = 0;
@@ -5302,7 +5421,7 @@ fn run_build_streaming(
                 let Some(module) = row["module"].as_str() else { continue };
                 if !seen_modules.insert(module.to_owned()) { continue; }
                 *seen += 1;
-                if let Some(m) = emit_status_row(display_root, &files, &plan_warnings, out, &row, index_offset + *seen, total, cfg, is_deps, scope) {
+                if let Some(m) = emit_status_row(display_root, files, plan_warnings, out, &row, index_offset + *seen, total, cfg, is_deps, scope) {
                     failed.push(m);
                 }
             }

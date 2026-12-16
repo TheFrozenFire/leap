@@ -7,43 +7,44 @@ use lean_rt::images::Images;
 use lean_rt::interp::{InitializedConstants, SharedImports, Trap};
 use rustc_hash::FxHashMap;
 
+#[derive(Clone)]
 pub(crate) struct ProofRuntime {
-    path: String,
+    path: std::sync::Arc<str>,
     images: Images,
-    expected_extensions: FxHashMap<usize, String>,
+    expected_extensions: std::sync::Arc<FxHashMap<usize, String>>,
     initialized: InitializedConstants,
     imports_directory: SharedImports<MetaHost<NativeMeta>>,
-    bootstrap: super::WorkerBootstrap,
-    imports: Option<Vec<String>>,
-    dependency_images: FxHashMap<String, DependencyImage>,
-    build_modules: rustc_hash::FxHashSet<String>,
-    build_entries: Vec<env::BuildEntrySource>,
+    bootstrap: std::sync::Arc<super::WorkerBootstrap>,
+    imports: Option<std::sync::Arc<[String]>>,
+    dependency_images: std::sync::Arc<FxHashMap<String, DependencyImage>>,
+    build_modules: std::sync::Arc<rustc_hash::FxHashSet<String>>,
+    build_entries: std::sync::Arc<[env::BuildEntrySource]>,
     env_seed: env::WorkerEnvSeed,
-    term_elab_kinds: rustc_hash::FxHashSet<String>,
-    precompiled: super::precompiled::ProofPrecompiled,
+    term_elab_kinds: std::sync::Arc<rustc_hash::FxHashSet<String>>,
+    precompiled: std::sync::Arc<super::precompiled::ProofPrecompiled>,
 }
 
 impl ProofRuntime {
     /// Capture the immutable program and initialized import values while the command runtime is entered.
     pub(crate) fn capture(e: &mut Elab<NativeMeta>) -> Result<Self, String> {
-        let path = super::runtime_search_path().ok_or("no Lean runtime search path")?;
+        let path: std::sync::Arc<str> = super::runtime_search_path().ok_or("no Lean runtime search path")?.into();
         let mut meta = Meta::<NativeMeta>::enter(e).ok_or("no Lean meta layer")?;
         let rt = &mut meta.rt;
-        let expected_extensions = env::extension_names(rt).map_err(|Trap(error)| error)?;
+        let expected_extensions = std::sync::Arc::new(env::extension_names(rt).map_err(|Trap(error)| error)?);
         Ok(Self {
             path,
             images: rt.host.im.clone(),
             expected_extensions,
             initialized: rt.initialized_constants(),
             imports_directory: rt.shared_imports(),
-            bootstrap: super::WorkerBootstrap::capture(rt),
-            imports: IMPORTS.with(|imports| imports.borrow().clone()),
-            dependency_images: DEPENDENCY_IMAGES.with(|images| images.borrow().clone()),
-            build_modules: BUILD_MODULES.with(|modules| modules.borrow().clone()),
+            bootstrap: std::sync::Arc::new(super::WorkerBootstrap::capture(rt)),
+            imports: IMPORTS.with(|imports| imports.borrow().as_ref().map(|v| v.clone().into())),
+            dependency_images: std::sync::Arc::new(DEPENDENCY_IMAGES.with(|images| images.borrow().clone())),
+            build_modules: std::sync::Arc::new(BUILD_MODULES.with(|modules| modules.borrow().clone())),
             build_entries: env::visible_build_entry_sources(rt),
             env_seed: env::capture_worker_env_seed(rt),
-            term_elab_kinds: TERM_ELAB_KINDS.with(|kinds| kinds.borrow().clone()),
-            precompiled: super::precompiled::ProofPrecompiled::capture(),
+            term_elab_kinds: std::sync::Arc::new(TERM_ELAB_KINDS.with(|kinds| kinds.borrow().clone())),
+            precompiled: std::sync::Arc::new(super::precompiled::ProofPrecompiled::capture()),
         })
     }
 
@@ -54,10 +55,11 @@ impl ProofRuntime {
 
     /// Install one runtime on the proof thread before constructing its elaborator.
     pub(crate) fn install(self) -> Result<lend::WorkerRuntimeLifetime, String> {
-        IMPORTS.with(|value| value.replace(self.imports));
-        DEPENDENCY_IMAGES.with(|images| *images.borrow_mut() = self.dependency_images);
-        BUILD_MODULES.with(|value| value.replace(self.build_modules));
-        TERM_ELAB_KINDS.with(|value| value.replace(self.term_elab_kinds));
+        env::mark_proof_worker_thread();
+        IMPORTS.with(|value| value.replace(self.imports.as_deref().map(|s| s.to_vec())));
+        DEPENDENCY_IMAGES.with(|images| *images.borrow_mut() = (*self.dependency_images).clone());
+        BUILD_MODULES.with(|value| value.replace((*self.build_modules).clone()));
+        TERM_ELAB_KINDS.with(|value| value.replace((*self.term_elab_kinds).clone()));
         TERM_ELAB_KIND_CACHE.with(|cache| cache.borrow_mut().clear());
         self.precompiled.install_tls();
         let mut meta = Meta::<NativeMeta>::from_initialized_images(
@@ -65,33 +67,32 @@ impl ProofRuntime {
             self.images,
             self.initialized,
             self.imports_directory,
-            self.bootstrap,
+            (*self.bootstrap).clone(),
         );
         self.precompiled.install_loaded_libs(&mut meta.rt);
-        for src in self.build_entries {
-            let ir_none = src.ir.is_none();
-            let module = src.module;
+        env::install_worker_module_ids_and_ir_owners(
+            &mut meta.rt,
+            &self.env_seed.module_names,
+            self.env_seed.ir_owners.clone(),
+        );
+        for src in self.build_entries.iter() {
             env::install_pending_module_entries(
                 &mut meta.rt,
-                &module,
-                src.entries,
+                &src.module,
+                src.entries.clone(),
                 src.content,
-                src.cold,
+                src.cold.clone(),
                 src.has_cold_split,
-                src.ir,
+                src.ir.clone(),
             );
-            if ir_none {
-                let id = meta.rt.host.exts.intern_module(&module);
-                env::ensure_module_entries_by_id(&mut meta.rt, id);
-            }
         }
         env::install_worker_init_flags(
             &mut meta.rt,
-            self.env_seed.ran_build_inits,
-            self.env_seed.build_has_regular_init,
+            &self.env_seed.ran_build_inits,
+            &self.env_seed.build_has_regular_init,
         );
         let actual = env::extension_names(&mut meta.rt).map_err(|Trap(error)| error)?;
-        if actual != self.expected_extensions {
+        if actual != *self.expected_extensions {
             return Err("proof runtime's extension indices differ".into());
         }
         Ok(lend::install_worker_runtime(meta))

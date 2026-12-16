@@ -135,6 +135,46 @@ impl Meta {
         self.instantiate_mvars_in(self.lctx, e)
     }
 
+    /// Instantiate `e` in `self.lctx` while reusing a caller-owned Pass-1 `TCache` and `already_norm`
+    /// across a batch of queries at a fixed `(assign_epoch, undo_epoch)` (e.g. `InfoTree` conversion).
+    pub fn instantiate_mvars_batched(
+        &mut self,
+        e: Expr,
+        pass1_cache: &mut TCache,
+        already_norm: &mut FxHashMap<u32, (Expr, bool)>,
+    ) -> Expr {
+        let value = self.instantiate_raw_batched(e, pass1_cache, already_norm);
+        if value == e { value } else { self.fvars_in_context(self.lctx, value) }
+    }
+
+    fn instantiate_raw_batched(
+        &mut self,
+        e: Expr,
+        pass1_cache: &mut TCache,
+        already_norm: &mut FxHashMap<u32, (Expr, bool)>,
+    ) -> Expr {
+        if !self.st.ex.has_any_mvar(e) {
+            return e;
+        }
+        if let Some((v, ep, uep, _)) = self.imv_memo.get(e.0)
+            && ((uep == self.undo_epoch && (ep == self.assign_epoch || !self.st.ex.has_any_mvar(Expr(v))))
+                || (ep >= self.last_lassign_change && !self.st.ex.has_mvar(e)))
+        {
+            return Expr(v);
+        }
+        if self.dassign.is_empty() && self.imv_memo.len() < 262_144 {
+            return self.imv_direct_uncached_in::<false>(e);
+        }
+        let (e1, has_updateable_delayed) = self.imv_pass1_in::<false>(e, pass1_cache, already_norm);
+        if !has_updateable_delayed {
+            self.imv_memo.put(e.0, e1.0, self.assign_epoch, self.undo_epoch, true);
+            return e1;
+        }
+        let e2 = self.instantiate_delayed_pass2(e1);
+        self.imv_memo.put(e.0, e2.0, self.assign_epoch, self.undo_epoch, true);
+        e2
+    }
+
     /// An assignment is stored in its goal's context. Substituting it into a term
     /// reads its free variables in the receiving telescope, also on cache hits.
     pub(super) fn instantiate_mvars_in(&mut self, ctx: super::Ctx, e: Expr) -> Expr {

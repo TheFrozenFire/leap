@@ -562,6 +562,7 @@ pub enum ConcreteDiscrTrie<'a, T> {
 }
 
 /// Owned Lean object roots verified free of mutable cells, tasks, and non-`Send` externals, with atomic refcounts.
+#[derive(Clone)]
 pub struct SendObjs(Vec<Obj>);
 
 // SAFETY: `SendObjs::try_new` verifies every reachable object outside immutable mapped images is either a scalar,

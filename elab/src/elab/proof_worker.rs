@@ -116,6 +116,7 @@ pub(super) struct ProofPool {
     queue: Arc<(Mutex<PoolQueue>, Condvar)>,
     max_workers: usize,
     threads: Vec<JoinHandle<()>>,
+    worker_steps: Vec<Arc<std::sync::atomic::AtomicUsize>>,
 }
 
 impl ProofPool {
@@ -124,6 +125,7 @@ impl ProofPool {
             queue: Arc::new((Mutex::new(PoolQueue { jobs: VecDeque::new(), closed: false }), Condvar::new())),
             max_workers: max_workers.max(1),
             threads: Vec::new(),
+            worker_steps: Vec::new(),
         }
     }
 
@@ -140,6 +142,8 @@ impl ProofPool {
     ) -> Result<(), String> {
         let queue = Arc::clone(&self.queue);
         let idx = self.threads.len();
+        let step_progress = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let worker_step = Arc::clone(&step_progress);
         let handle = Builder::new()
             .name(format!("Lean proof-{idx}"))
             .stack_size(crate::stack::STACK_BYTES)
@@ -168,8 +172,13 @@ impl ProofPool {
                     };
                     let Some(job) = job else { break };
                     job(&mut elab, &mut cursor);
-                    let large_scratch = elab.m.st.ex.local_len() >= (1 << 18);
+                    worker_step.store(cursor.step, std::sync::atomic::Ordering::Release);
+                    if cursor.info_pure_cache.len_roots() > 1024 {
+                        cursor.info_pure_cache.clear();
+                    }
+                    let large_scratch = elab.m.st.ex.local_len() >= (1 << 15);
                     elab.reset();
+                    crate::elab::lean_meta::trim_worker_caches(&mut elab);
                     let released_objects = lean_rt::obj::release_unused_small_objects() != 0;
                     if large_scratch {
                         elab.m.st.ex.release_unused_pages();
@@ -181,6 +190,7 @@ impl ProofPool {
             })
             .map_err(|e| format!("spawning proof pool worker: {e}"))?;
         self.threads.push(handle);
+        self.worker_steps.push(step_progress);
         Ok(())
     }
 
@@ -200,6 +210,13 @@ impl ProofPool {
 
     pub(super) fn worker_count(&self) -> usize {
         self.threads.len()
+    }
+
+    pub(super) fn min_worker_step(&self) -> Option<usize> {
+        if self.threads.len() < self.max_workers || self.worker_steps.is_empty() {
+            return None;
+        }
+        self.worker_steps.iter().map(|s| s.load(std::sync::atomic::Ordering::Acquire)).min()
     }
 }
 

@@ -84,7 +84,7 @@ impl ProofStepDelta {
 }
 
 /// Append-only log of permanent module deltas shared by all workers in a module.
-pub(super) type ProofStepLog = Arc<Mutex<Vec<Arc<Mutex<ProofStepDelta>>>>>;
+pub(super) type ProofStepLog = Arc<Mutex<Vec<Option<Arc<Mutex<ProofStepDelta>>>>>>;
 
 /// Command-thread capture state for O(delta) monotonic step emission.
 type RealizationMemoFp = ([usize; 14], u64);
@@ -164,7 +164,7 @@ impl BranchProofSignature {
         }));
         let target_step = {
             let mut log = step_log.lock().expect("proof step log lock");
-            log.push(step);
+            log.push(Some(step));
             log.len()
         };
         Ok((target_step, transient, native_scope, options))
@@ -216,7 +216,7 @@ impl BranchProofSignature {
         }));
         let target_step = {
             let mut log = step_log.lock().expect("proof step log lock");
-            log.push(step);
+            log.push(Some(step));
             log.len()
         };
 
@@ -309,7 +309,7 @@ impl BranchProofSignature {
         }
         let pending: Vec<Arc<Mutex<ProofStepDelta>>> = {
             let log = step_log.lock().expect("proof step log lock");
-            log[cursor.step..target_step].iter().map(Arc::clone).collect()
+            log[cursor.step..target_step].iter().map(|s| Arc::clone(s.as_ref().expect("pruned proof step delta"))).collect()
         };
         for step in pending {
             let guard = step.lock().expect("proof step delta lock");

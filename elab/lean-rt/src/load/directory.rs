@@ -297,7 +297,7 @@ impl Cache {
             row_sig_offsets.push(signature);
         }
         rt.install_imports(functions);
-        rt.imported_names = dir.names;
+        rt.imported_names = std::sync::Arc::new(dir.names);
         rt.inits = dir.inits;
         rt.init_order = dir.init_order;
         rt.init_origins = dir.init_origins;

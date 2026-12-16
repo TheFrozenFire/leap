@@ -285,7 +285,7 @@ mod branch_body_tests {
             modifiers: super::super::predef::Modifiers::default(),
             fork: true,
         };
-        let packet = BranchBodyInputs::capture(&inputs, &source, &std::rc::Rc::from(""));
+        let packet = BranchBodyInputs::capture(&inputs, &source, &std::sync::Arc::from(""));
         let mut target = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
         target.st.names.of("other.first");
         let copied = packet.replay(&mut target);
