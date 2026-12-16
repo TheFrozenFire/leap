@@ -18570,16 +18570,244 @@ structure BlockResolutionWitness (s out : parse.Input) (rows : U32 → Option en
     ∃ h d0, DenotesName out h nm ∧ rows h = some d0 ∧ d0.unsafe_ = false ∧ d0.«partial» = false ∧
       s.views.visible h = .ok true
 
+private abbrev ContainerEntryOK (rows₀ : List Model.Row) (n : Model.Name)
+    (ci : ContainerAt SessionHead Model.Name) : Prop :=
+  ci.occ = n ∧ ci.siblingOccs.length = ci.nsorts ∧ ci.siblingCtors.length = ci.nsorts ∧
+  ci.levelParams.length = ci.nlevels ∧ ci.sortIdx < ci.nsorts ∧
+  ci.siblingOccs[ci.sortIdx]? = some n ∧
+  (∃ r ∈ rows₀, r.name = n ∧ r.params = ci.levelParams ∧
+    r.unsafeFlag = false ∧ r.partialFlag = false ∧
+    ∃ ni cs rec refl nst res idx,
+      r.kind = .former ci.nparams ni cs rec refl nst ci.siblingOccs res idx) ∧
+  ∀ j : Fin ci.nsorts,
+    ∃ (hsib : j.val < ci.siblingOccs.length) (hct : j.val < ci.siblingCtors.length),
+    let sibName := ci.siblingOccs[j.val]'hsib
+    let ctTrees := ci.siblingCtors[j.val]'hct
+    ∃ rsib ∈ rows₀, rsib.name = sibName ∧ rsib.params = ci.levelParams ∧
+      rsib.unsafeFlag = false ∧ rsib.partialFlag = false ∧
+      ∃ ni cs rec refl nst res idx,
+        rsib.kind = .former ci.nparams ni cs rec refl nst ci.siblingOccs res idx ∧
+        ∃ hcsLen : cs.length = ctTrees.length,
+        ∀ m : Fin cs.length,
+          ∃ rc ∈ rows₀, rc.name = cs[m.val] ∧ rc.params = ci.levelParams ∧
+            rc.unsafeFlag = false ∧ rc.partialFlag = false ∧
+            ∃ nf, rc.kind = .ctor sibName ci.nparams nf ∧
+              OpenTerm.toClosedDExpr rc.type.toOpen = some (ctTrees[m.val]'(hcsLen ▸ m.isLt))
+
+private theorem safe_former_block_of_inv {k : Model.K} (hinv : Model.Inv k)
+    {r : Model.Row} (hr : r ∈ logical k.entries) (hformer : r.kind.isFormer = true) :
+    ∃ (i : Nat) (hiLt : i < k.entries.length) (np : Nat) (types : List IndDecl)
+      (syn : BlockSyn ⟨np, types⟩) (s : Fin types.length),
+      SigEq types[s].sig r ∧
+      (∀ t ∈ types, t.unsafeFlag = false ∧ t.sig.params = syn.universes ∧
+        ∀ c ∈ t.ctors, c.unsafeFlag = false ∧ c.sig.params = syn.universes) ∧
+      (∀ x ∈ k.entries[i].rows, x.unsafeFlag = false ∧ x.partialFlag = false) ∧
+      (∀ j : Fin types.length,
+        ∃ row, k.entries[i].rows[j.val]? = some row ∧ SigEq types[j].sig row ∧
+          ∃ idxL, syn.indexLevels[j.val]? = some idxL ∧
+          row.kind = .former np types[j].indices (types[j].ctors.map (·.sig.name))
+            syn.recursive syn.reflexive syn.registry.length (types.map (·.sig.name))
+            syn.resultLevel idxL) ∧
+      List.Forall₂ (fun (ic : IndDecl × CtorDecl) (row : Model.Row) =>
+          SigEq ic.2.sig row ∧ row.kind = .ctor ic.1.sig.name np ic.2.fields)
+        (types.flatMap fun t => t.ctors.map (t, ·))
+        ((k.entries[i].rows.drop types.length).take (totalCtorsT ⟨np, types⟩)) ∧
+      List.Forall₂ (fun (t : IndDecl) (ss : List (DExpr SessionHead)) =>
+        List.Forall₂ (fun (c : CtorDecl) (seed : DExpr SessionHead) =>
+          (OpenTerm.toClosedDExpr c.sig.type.toOpen).bind (DExpr.peelPis np) = some seed)
+          t.ctors ss) types syn.seeds := by
+  obtain ⟨hrAll, hrSafe⟩ := List.mem_filter.mp hr
+  have huns : r.unsafeFlag = false := by
+    cases hu : r.unsafeFlag
+    · rfl
+    · simp only [hu, Bool.not_true, Bool.false_and] at hrSafe
+      cases hrSafe
+  obtain ⟨e, heMem, hrE⟩ := List.mem_flatMap.mp hrAll
+  obtain ⟨i, hiLt, rfl⟩ := List.mem_iff_getElem.mp heMem
+  have hrows := hinv.rows i _ (List.getElem?_eq_getElem hiLt)
+  generalize hdecl : k.entries[i].decl = d at hrows
+  cases d with
+  | «axiom» sig u =>
+    cases u
+    · obtain ⟨_, _, _, hEq⟩ := hrows; rw [hEq] at hrE; simp only [List.mem_singleton] at hrE; subst hrE; cases hformer
+    · obtain ⟨_, _, _, _, hEq⟩ := hrows; rw [hEq] at hrE; simp only [List.mem_singleton] at hrE; subst hrE; cases hformer
+  | definition sig v hs sf =>
+    cases sf
+    · obtain ⟨_, _, _, hEq⟩ := hrows; rw [hEq] at hrE; simp only [List.mem_singleton] at hrE; subst hrE; cases hformer
+    · obtain ⟨_, _, _, _, hEq⟩ := hrows; rw [hEq] at hrE; simp only [List.mem_singleton] at hrE; subst hrE; cases hformer
+    · obtain ⟨_, _, _, _, hEq⟩ := hrows; rw [hEq] at hrE; simp only [List.mem_singleton] at hrE; subst hrE; cases hformer
+  | «theorem» sig v =>
+    obtain ⟨_, _, _, hEq⟩ := hrows; rw [hEq] at hrE; simp only [List.mem_singleton] at hrE; subst hrE; cases hformer
+  | «opaque» sig v u =>
+    cases u
+    · obtain ⟨_, _, _, hEq⟩ := hrows; rw [hEq] at hrE; simp only [List.mem_singleton] at hrE; subst hrE; cases hformer
+    · obtain ⟨_, _, _, _, hEq⟩ := hrows; rw [hEq] at hrE; simp only [List.mem_singleton] at hrE; subst hrE; cases hformer
+  | quotient sig qk =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hEq⟩ := hrows
+    rw [hEq] at hrE; simp only [List.mem_singleton] at hrE; subst hrE; cases hformer
+  | mutualDefs defs sf =>
+    obtain ⟨_, _, _, _, hEq⟩ := hrows
+    rw [hEq] at hrE; obtain ⟨_, _, rfl⟩ := List.mem_map.mp hrE; cases hformer
+  | «inductive» np types =>
+    obtain ⟨_, hshape⟩ := Model.BlockRows.shape hrows
+    have hl := hrows.2.2
+    split at hl
+    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hflags, _⟩ := hl
+      have := (hflags r hrE).1
+      rw [huns] at this; cases this
+    · obtain ⟨syn, hlay⟩ := hl
+      obtain ⟨_, hSigFlags, _, _, _, _, _, _, hSafeAll, _, hFormers, hCtors, _, _, hSeeds, _⟩ := hlay
+      obtain ⟨s, hsig⟩ : ∃ s : Fin types.length, SigEq types[s].sig r := by
+        rcases hshape.cases hrE with ⟨s, hsig, _, _, _, _, _⟩ | ⟨_, _, _, _, _, hk'⟩ |
+            ⟨_, _, _, _, _, _, _, _, hk'⟩
+        · exact ⟨s, hsig⟩
+        · rw [hk'] at hformer; cases hformer
+        · rw [hk'] at hformer; cases hformer
+      exact ⟨i, hiLt, np, types, syn, s, hsig, hSigFlags, hSafeAll, hFormers, hCtors, hSeeds⟩
+
+/-- Every safe former row in `logical k.entries` comes from a safe inductive block under `Model.Inv k`,
+so its sibling formers, constructor rows, and closed constructor `DExpr` trees assemble into a
+`ContainerAt` witness in `logical k.entries`. -/
+private theorem former_container_of_inv {k : Model.K} (hinv : Model.Inv k)
+    {r : Model.Row} (hr : r ∈ logical k.entries) (hformer : r.kind.isFormer = true) :
+    ∃ ci : ContainerAt SessionHead Model.Name, ContainerEntryOK (logical k.entries) r.name ci := by
+  obtain ⟨i, hiLt, np, types, syn, s, hsig, hSigFlags, hSafeAll, hFormers, hCtors, hSeeds⟩ :=
+    safe_former_block_of_inv hinv hr hformer
+  have hMemLogical : ∀ x ∈ k.entries[i].rows, x ∈ logical k.entries := fun x hx =>
+    List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨k.entries[i], List.getElem_mem hiLt, hx⟩,
+      by simp only [(hSafeAll x hx).1, (hSafeAll x hx).2, Bool.not_false, Bool.and_self]⟩
+  have hCtorClosed : ∀ (j : Fin types.length) (m : Fin types[j].ctors.length),
+      ∃ tree, OpenTerm.toClosedDExpr types[j].ctors[m].sig.type.toOpen = some tree := by
+    intro j m
+    obtain ⟨ss, _, hss⟩ := Model.forall₂_mem_left hSeeds (List.getElem_mem j.isLt)
+    obtain ⟨seed, _, hbind⟩ := Model.forall₂_mem_left hss (List.getElem_mem m.isLt)
+    obtain ⟨tree, htree, _⟩ := Option.bind_eq_some_iff.mp hbind
+    exact ⟨tree, htree⟩
+  let siblingCtors : List (List (DExpr SessionHead)) :=
+    List.ofFn fun j : Fin types.length =>
+      List.ofFn fun m : Fin types[j].ctors.length => Classical.choose (hCtorClosed j m)
+  let ci : ContainerAt SessionHead Model.Name :=
+    { occ := r.name
+      sortIdx := s.val
+      nsorts := types.length
+      nlevels := syn.universes.length
+      nparams := np
+      siblingOccs := types.map (·.sig.name)
+      levelParams := syn.universes
+      siblingCtors := siblingCtors }
+  have hSibLen : ci.siblingOccs.length = ci.nsorts := List.length_map _
+  have hCtLen : ci.siblingCtors.length = ci.nsorts := List.length_ofFn
+  refine ⟨ci, rfl, hSibLen, hCtLen, rfl, s.isLt, ?_, ?_, ?_⟩
+  · rw [List.getElem?_eq_getElem (hSibLen.symm ▸ s.isLt)]
+    exact congrArg some (by simp only [ci, List.getElem_map]; exact hsig.1)
+  · obtain ⟨r', hr'Get, hsig', idxL, _, hkind'⟩ := hFormers s
+    have hr'Mem : r' ∈ k.entries[i].rows := List.mem_of_getElem? hr'Get
+    obtain ⟨hu', hp'⟩ := hSafeAll r' hr'Mem
+    have hparams' : r'.params = syn.universes :=
+      hsig'.2.1.symm.trans (hSigFlags _ (List.getElem_mem s.isLt)).2.1
+    exact ⟨r', hMemLogical r' hr'Mem, hsig'.1.symm.trans hsig.1, hparams', hu', hp',
+      _, _, _, _, _, _, _, hkind'⟩
+  · intro j
+    have hsib : j.val < ci.siblingOccs.length := hSibLen.symm ▸ j.isLt
+    have hct : j.val < ci.siblingCtors.length := hCtLen.symm ▸ j.isLt
+    refine ⟨hsib, hct, ?_⟩
+    obtain ⟨rsib, hrsibGet, hsigSib, idxL, _, hkindSib⟩ := hFormers j
+    have hrsibMem : rsib ∈ k.entries[i].rows := List.mem_of_getElem? hrsibGet
+    obtain ⟨huSib, hpSib⟩ := hSafeAll rsib hrsibMem
+    have hnameSib : rsib.name = ci.siblingOccs[j.val]'hsib := by
+      simp only [ci, List.getElem_map]; exact hsigSib.1.symm
+    have hparamsSib : rsib.params = ci.levelParams :=
+      hsigSib.2.1.symm.trans (hSigFlags _ (List.getElem_mem j.isLt)).2.1
+    have hcsLen : (types[j].ctors.map (·.sig.name)).length = (ci.siblingCtors[j.val]'hct).length := by
+      simp only [ci, siblingCtors, List.length_map, List.getElem_ofFn, List.length_ofFn]
+    refine ⟨rsib, hMemLogical rsib hrsibMem, hnameSib, hparamsSib, huSib, hpSib,
+      _, _, _, _, _, _, _, hkindSib, hcsLen, ?_⟩
+    intro m
+    have hmLt : m.val < types[j].ctors.length := by
+      rw [← List.length_map (f := fun c : CtorDecl => c.sig.name)]
+      exact m.isLt
+    let c := types[j].ctors[m.val]'hmLt
+    have hmemFlat : (types[j], c) ∈ types.flatMap (fun t => t.ctors.map (t, ·)) :=
+      List.mem_flatMap.mpr ⟨types[j], List.getElem_mem j.isLt,
+        List.mem_map.mpr ⟨c, List.getElem_mem hmLt, rfl⟩⟩
+    obtain ⟨rc, hrcSub, hsigC, hkindC⟩ := Model.forall₂_mem_left hCtors hmemFlat
+    have hrcMem : rc ∈ k.entries[i].rows := List.mem_of_mem_drop (List.mem_of_mem_take hrcSub)
+    obtain ⟨huC, hpC⟩ := hSafeAll rc hrcMem
+    have hparamsC : rc.params = ci.levelParams :=
+      hsigC.2.1.symm.trans ((hSigFlags _ (List.getElem_mem j.isLt)).2.2 _ (List.getElem_mem hmLt)).2
+    have hnameC : rc.name = (types[j].ctors.map (·.sig.name))[m.val] := by
+      simp only [List.getElem_map]; exact hsigC.1.symm
+    have hkindC' : rc.kind = .ctor (ci.siblingOccs[j.val]'hsib) ci.nparams c.fields := by
+      simp only [ci, List.getElem_map]; exact hkindC
+    refine ⟨rc, hMemLogical rc hrcMem, hnameC, hparamsC, huC, hpC, c.fields, hkindC', ?_⟩
+    rw [← hsigC.2.2]
+    simp only [ci, siblingCtors, List.getElem_ofFn]
+    exact Classical.choose_spec (hCtorClosed j ⟨m.val, hmLt⟩)
+
 /-- m3-inductive §2.1, the catalogue on either route: when every name the seeds mention is a block former or a safe
 row of `logical k.entries` (the acceptance of the stage that checks the submitted constructors: S4 on the flat
-route), the safe formers reachable from the seeds through `DExpr.constNames` and the constructors of rows already
-taken, each with its siblings and constructor trees (`Model.Inv`'s rows), form a `ContainerCatalogueT`. -/
+route), taking every safe former in `logical k.entries` with its siblings and constructor trees (`Model.Inv`'s rows)
+forms a `ContainerCatalogueT` (`ContainerCatalogueT` does not require minimality). -/
 private theorem block_catalogue {k : Model.K} {b : BlockDecl} {seeds : List (List (DExpr SessionHead))}
     (hinv : Model.Inv k) (hrefs : SafeRowRefs (logical k.entries))
     (hfresh : ∀ n ∈ b.types.map (·.sig.name), n ∉ (logical k.entries).map (·.name))
     (hresolved : BlockSeedRefs (logical k.entries) b seeds) :
     ∃ containers, ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds := by
-  sorry
+  let formers := (logical k.entries).filter (·.kind.isFormer)
+  let containers : List (Model.Name × ContainerAt SessionHead Model.Name) :=
+    List.ofFn fun idx : Fin formers.length =>
+      let r := formers[idx]
+      have hr := List.mem_filter.mp (List.getElem_mem idx.isLt)
+      (r.name, Classical.choose (former_container_of_inv hinv hr.1 hr.2))
+  have hKeys : containers.map Prod.fst = formers.map (·.name) := by
+    apply List.ext_getElem
+    · simp only [containers, List.length_map, List.length_ofFn]
+    · intro idx h1 h2
+      simp only [containers, List.getElem_map, List.getElem_ofFn]
+      rfl
+  have hCont : ∀ nc ∈ containers, ContainerEntryOK (logical k.entries) nc.1 nc.2 := by
+    intro nc hnc
+    obtain ⟨idx, rfl⟩ := List.mem_ofFn.mp hnc
+    have hr := List.mem_filter.mp (List.getElem_mem idx.isLt)
+    exact Classical.choose_spec (former_container_of_inv hinv hr.1 hr.2)
+  refine ⟨containers, ?_, ?_, hCont, ?_⟩
+  · rw [hKeys]
+    have hInv0 : Model.Inv ⟨k.entries, List.nil, false⟩ :=
+      ⟨hinv.rows, hinv.checks, hinv.spelled, hinv.refsInCone, ⟨List.Pairwise.nil, by simp⟩⟩
+    exact (Model.Inv.allRows_names_nodup hInv0).sublist
+      (((List.filter_sublist (l := logical k.entries)).trans (List.filter_sublist (l := allRows k.entries))).map _)
+  · intro n hn hmem
+    rw [hKeys] at hmem
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hmem
+    exact hfresh r.name hn (List.mem_map_of_mem (List.mem_filter.mp hr).1)
+  · dsimp only
+    intro n hn hNotPrim hNotCont
+    have hRow : ∃ r ∈ logical k.entries, r.name = n := by
+      obtain ⟨e, heMem, hnE⟩ := List.mem_flatMap.mp hn
+      rcases List.mem_append.mp heMem with heSeed | heCont
+      · obtain ⟨r, hrMem, hrName, _, _⟩ :=
+          hresolved n (List.mem_flatMap.mpr ⟨e, heSeed, hnE⟩) hNotPrim
+        exact ⟨r, hrMem, hrName⟩
+      · obtain ⟨⟨nm, ci⟩, hciMem, heFlat⟩ := List.mem_flatMap.mp heCont
+        obtain ⟨ctTrees, hctMem, heTree⟩ := List.mem_flatten.mp heFlat
+        obtain ⟨j, hjLt, rfl⟩ := List.mem_iff_getElem.mp hctMem
+        obtain ⟨m, hmLt, rfl⟩ := List.mem_iff_getElem.mp heTree
+        have hci := hCont (nm, ci) hciMem
+        have hjNsorts : j < ci.nsorts := hci.2.2.1 ▸ hjLt
+        obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hcsLen, hCtorAt⟩ :=
+          hci.2.2.2.2.2.2.2 ⟨j, hjNsorts⟩
+        obtain ⟨rc, hrcMem, _, _, hrcUns, _, nf, hrcKind, hrcClosed⟩ :=
+          hCtorAt ⟨m, hcsLen.symm ▸ hmLt⟩
+        obtain ⟨r, hrMem, hrName, _, _⟩ :=
+          hrefs rc hrcMem hrcUns (.inr ⟨_, _, _, hrcKind⟩) _ hrcClosed n hnE
+        exact ⟨r, hrMem, hrName⟩
+    obtain ⟨r, hrMem, hrName⟩ := hRow
+    cases hf : r.kind.isFormer
+    · exact ⟨r, hrMem, hrName, hf⟩
+    · exfalso
+      apply hNotCont
+      rw [hKeys, ← hrName]
+      exact List.mem_map_of_mem (List.mem_filter.mpr ⟨hrMem, hf⟩)
 
 /-- m3-inductive §2.4: an accepted `generate_nested` (either route) changes only the fields `BlockInputFrame`
 names; the routes compose it with `BlockFrontOut.frame`. -/
