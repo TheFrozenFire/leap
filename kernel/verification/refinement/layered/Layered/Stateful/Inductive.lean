@@ -31436,56 +31436,6 @@ private def BlockContainerDimensions (P : Pred) (ν : Renaming) {b : BlockDecl} 
           (nst.ctors.val.filter (·.induct == i.d.name))[c.val]? = some ctor ∧
           ctor.fields.val = J.allCtorArity (.inl sort) c ∧ CtorHandlesIn cur.t ctor
 
-/-- m3-inductive §2.2 N1. Discovery produces the catalogue, the registry and the expanded trees.
-Container coordinates and arities are read from the host before N3 builds its constructor evidence.
-The catalogue's queried names are justified after the submitted constructors are checked. -/
-private theorem block_stage_discover {s cur mid out : parse.Input} {k : Model.K} {g : RepGhost}
-    {rows : List Model.Row} {checks checks' : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
-    {hdr : inductive.BlockHeader} {nst nst' : inductive.Nested}
-    {b : BlockDecl} {ps unary binary sp : List Model.Name} {rs : List Model.Row}
-    (hsp : BlockStageSpells s sp)
-    (hin : BlockInputNeutral s k g rows) (hinv : Model.Inv k) (hmid : BlockStageNeutral s g rows List.nil cur checks)
-    (hinputs : BlockInputsWF cur inds.val ctors.val) (hhdr : BlockHeaderWF cur hdr)
-    (hden : DenotesBlockInputs cur inds.val ctors.val hdr b)
-    (hclosedInds : ∀ i ∈ inds.val, TermClosed cur.t i.d.ty)
-    (hclosedCtors : ∀ c ∈ ctors.val, TermClosed cur.t c.d.ty)
-    (hps : List.Forall₂ (DenotesName cur) hdr.ps.val ps)
-    (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
-    (hids : ∀ c ∈ ctors.val, c.d.identity = none)
-    (hfresh : BlockStageFresh g inds ctors List.nil)
-    (hnestedNames : ∀ n ∈ inds.val.map (·.d.name) ++ ctors.val.map (·.d.name),
-      env.Environment.has_root cur.env n (toStr "_nested") = .ok false)
-    (hgadgets : BlockStageGadgets cur unary binary)
-    (hnew : inductive.Nested.new cur checks inds ctors = .ok (.Ok nst, mid, checks'))
-    (hreplace : inductive.Nested.replace_ctors nst mid = .ok (.Ok (), nst', out)) :
-    BlockStageNeutral s g rows List.nil out checks' ∧ NestedWF nst' out ∧
-    (∀ i ∈ nst'.inds.val, TermClosed out.t i.d.ty) ∧
-    (∀ c ∈ nst'.ctors.val, TermClosed out.t c.d.ty) ∧
-    nst'.unsafe_ = false ∧ List.Forall₂ (DenotesName out) nst'.ps.val ps ∧
-    nst'.np.val = b.params ∧ BlockStageLevels out nst'.levels ps ∧ BlockStageGadgets out unary binary ∧
-    inds.val.length = b.types.length ∧ nst'.inds.val.take b.types.length = inds.val ∧
-    (ctors.val.map (·.d.name)) <+: (nst'.ctors.val.map (·.d.name)) ∧
-    (nst'.mapping.val.map Prod.fst).Nodup ∧
-    BlockFormerAbsent g (alloc.vec.Vec.deref nst'.inds) ∧
-    ∃ (containers : List (Model.Name × ContainerAt SessionHead Model.Name))
-      (seeds : List (List (DExpr SessionHead))) (reg : Registry)
-      (roots : BlockExpandedRoots b reg) (priv : Nat → Model.Name)
-      (ctorNames : Fin reg.length → List Model.Name) (P : List OpenBinderT),
-      BlockRegistryDenotes roots out nst' priv ∧ BlockPrimaryRoots roots ∧ BlockSeeds b seeds ∧
-      BlockExpandedRootScope roots out (alloc.vec.Vec.deref nst'.inds) priv ∧
-      (BlockSeedRefs (logical k.entries) b seeds → BlockExpandedRootCone roots k sp rs) ∧
-      (BlockSeedRefs (logical k.entries) b seeds →
-        (∃ gp : GroupPartition (logical k.entries) reg, BlockGroupsMatch nst' gp) ∧
-        BlockAuxCtorMap (logical k.entries) roots out nst' ctorNames ∧
-        BlockDiscoveryLayout (logical k.entries) b ps containers seeds reg roots) ∧
-      P.length = b.params ∧ (P.map Prod.fst).Nodup ∧ BlockStageParams out priv nst'.params nst'.locals P ∧
-      BlockPrimaryFormersDenote out (alloc.vec.Vec.deref nst'.inds) b ∧
-      (BlockSeedRefs (logical k.entries) b seeds →
-        ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds) ∧
-      (BlockSeedRefs (logical k.entries) b seeds →
-        BlockAtHosts k b sp rs (fun P ν => BlockContainerDimensions P ν roots out nst')) := by
-  sorry
-
 private theorem front_fresh_model {s₁ cur : parse.Input} {k : Model.K} {g : RepGhost}
     {rows : List Model.Row} {checks : nbe.Store}
     (hin : BlockInputNeutral s₁ k g rows) (hinv : Model.Inv k)
@@ -36583,6 +36533,56 @@ private theorem block_catalogue {k : Model.K} {b : BlockDecl} {seeds : List (Lis
       apply hNotCont
       rw [hKeys, ← hrName]
       exact List.mem_map_of_mem (List.mem_filter.mpr ⟨hrMem, hf⟩)
+
+/-- m3-inductive §2.2 N1. Discovery produces the catalogue, the registry and the expanded trees.
+Container coordinates and arities are read from the host before N3 builds its constructor evidence.
+The catalogue's queried names are justified after the submitted constructors are checked. -/
+private theorem block_stage_discover {s cur mid out : parse.Input} {k : Model.K} {g : RepGhost}
+    {rows : List Model.Row} {checks checks' : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {hdr : inductive.BlockHeader} {nst nst' : inductive.Nested}
+    {b : BlockDecl} {ps unary binary sp : List Model.Name} {rs : List Model.Row}
+    (hsp : BlockStageSpells s sp)
+    (hin : BlockInputNeutral s k g rows) (hinv : Model.Inv k) (hmid : BlockStageNeutral s g rows List.nil cur checks)
+    (hinputs : BlockInputsWF cur inds.val ctors.val) (hhdr : BlockHeaderWF cur hdr)
+    (hden : DenotesBlockInputs cur inds.val ctors.val hdr b)
+    (hclosedInds : ∀ i ∈ inds.val, TermClosed cur.t i.d.ty)
+    (hclosedCtors : ∀ c ∈ ctors.val, TermClosed cur.t c.d.ty)
+    (hps : List.Forall₂ (DenotesName cur) hdr.ps.val ps)
+    (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
+    (hids : ∀ c ∈ ctors.val, c.d.identity = none)
+    (hfresh : BlockStageFresh g inds ctors List.nil)
+    (hnestedNames : ∀ n ∈ inds.val.map (·.d.name) ++ ctors.val.map (·.d.name),
+      env.Environment.has_root cur.env n (toStr "_nested") = .ok false)
+    (hgadgets : BlockStageGadgets cur unary binary)
+    (hnew : inductive.Nested.new cur checks inds ctors = .ok (.Ok nst, mid, checks'))
+    (hreplace : inductive.Nested.replace_ctors nst mid = .ok (.Ok (), nst', out)) :
+    BlockStageNeutral s g rows List.nil out checks' ∧ NestedWF nst' out ∧
+    (∀ i ∈ nst'.inds.val, TermClosed out.t i.d.ty) ∧
+    (∀ c ∈ nst'.ctors.val, TermClosed out.t c.d.ty) ∧
+    nst'.unsafe_ = false ∧ List.Forall₂ (DenotesName out) nst'.ps.val ps ∧
+    nst'.np.val = b.params ∧ BlockStageLevels out nst'.levels ps ∧ BlockStageGadgets out unary binary ∧
+    inds.val.length = b.types.length ∧ nst'.inds.val.take b.types.length = inds.val ∧
+    (ctors.val.map (·.d.name)) <+: (nst'.ctors.val.map (·.d.name)) ∧
+    (nst'.mapping.val.map Prod.fst).Nodup ∧
+    BlockFormerAbsent g (alloc.vec.Vec.deref nst'.inds) ∧
+    ∃ (containers : List (Model.Name × ContainerAt SessionHead Model.Name))
+      (seeds : List (List (DExpr SessionHead))) (reg : Registry)
+      (roots : BlockExpandedRoots b reg) (priv : Nat → Model.Name)
+      (ctorNames : Fin reg.length → List Model.Name) (P : List OpenBinderT),
+      BlockRegistryDenotes roots out nst' priv ∧ BlockPrimaryRoots roots ∧ BlockSeeds b seeds ∧
+      BlockExpandedRootScope roots out (alloc.vec.Vec.deref nst'.inds) priv ∧
+      (BlockSeedRefs (logical k.entries) b seeds → BlockExpandedRootCone roots k sp rs) ∧
+      (BlockSeedRefs (logical k.entries) b seeds →
+        (∃ gp : GroupPartition (logical k.entries) reg, BlockGroupsMatch nst' gp) ∧
+        BlockAuxCtorMap (logical k.entries) roots out nst' ctorNames ∧
+        BlockDiscoveryLayout (logical k.entries) b ps containers seeds reg roots) ∧
+      P.length = b.params ∧ (P.map Prod.fst).Nodup ∧ BlockStageParams out priv nst'.params nst'.locals P ∧
+      BlockPrimaryFormersDenote out (alloc.vec.Vec.deref nst'.inds) b ∧
+      (BlockSeedRefs (logical k.entries) b seeds →
+        ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds) ∧
+      (BlockSeedRefs (logical k.entries) b seeds →
+        BlockAtHosts k b sp rs (fun P ν => BlockContainerDimensions P ν roots out nst')) := by
+  sorry
 
 /-- The wrapper adds diagnostics to refused runs. On acceptance its call equations are those
 of `generate_inner_calls` (m3-inductive §2.2, S2–S6). -/
