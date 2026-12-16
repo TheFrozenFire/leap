@@ -454,9 +454,10 @@ theorem ps_non_entry_frame {own : Option Leap.EndStatement.InputId} {m : storage
 -- 12. Shaped entry cursor (`r :: q`) -> restricted (Fable #2)
 theorem ps_shaped_cursor {own : Option Leap.EndStatement.InputId} {m : storage.Map U32 U32} {key : U32}
     {r : ReplyAt pureSignature} {q rest : Cursor pureSignature} {o : Option U32}
-    (_hq : AllReplies (LegalReply pureClosures own) (r :: q))
+    (_hq : AllReplies (LegalReply pureClosures own) (r :: q : Cursor pureSignature))
     (_h : (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).eval
-      (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).entry (r :: q) = .ok (o, rest)) :
+      (Twin.Body.Kernel.storage.Map.get.U32_EqU32_Blanket_PairU32U32 m key).entry
+      (r :: q : Cursor pureSignature) = .ok (o, rest)) :
     storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
       U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
       (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord m key = .ok o := sorry
