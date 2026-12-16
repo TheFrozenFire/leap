@@ -104,28 +104,27 @@ private def indexedMembersCallback (family index : Expr) : MetaM (Array (Name ×
   return #[(declName, "indexed-unresolved")]
 
 private partial def bodiesOfCallback (fuel : Nat) (body : Expr) : MetaM (Array (Name × String)) := do
-  if fuel == 0 then return #[]
   let body := body.consumeMData.headBeta
   if let .letE _ _ value body _ := body then
-    return ← bodiesOfCallback (fuel - 1) (body.instantiate1 value)
+    return ← bodiesOfCallback fuel (body.instantiate1 value)
   let head := body.getAppFn.constName?.getD .anonymous
   let args := body.getAppArgs
   if head.toString.startsWith twinPrefix then return #[(head, "callback")]
   if head == `Leap.Host.Occurrence.Body.mutual && args.size == 7 then
     return ← indexedMembersCallback args[4]! args[5]!
   if head == `Leap.Host.Occurrence.MBody.ofBody then
-    return ← bodiesOfCallback (fuel - 1) body.appArg!
+    return ← bodiesOfCallback fuel body.appArg!
   if head == `Leap.Host.Occurrence.Body.bind || head == `Leap.Host.Occurrence.MBody.bind then
     return #[]
   if let some next ← unfoldDefinition? body then
+    if fuel == 0 then return #[(head, "unresolved")]
     return ← bodiesOfCallback (fuel - 1) next
   return #[]
 
 private partial def returningBodyCallback (fuel : Nat) (run : Expr) : MetaM (Array (Name × String)) := do
-  if fuel == 0 then return #[]
   let run := run.consumeMData.headBeta
   if let .letE _ _ value body _ := run then
-    return ← returningBodyCallback (fuel - 1) (body.instantiate1 value)
+    return ← returningBodyCallback fuel (body.instantiate1 value)
   let head := run.getAppFn.constName?.getD .anonymous
   let args := run.getAppArgs
   let bodyPosition :=
@@ -138,29 +137,29 @@ private partial def returningBodyCallback (fuel : Nat) (run : Expr) : MetaM (Arr
     return ← bodiesOfCallback 16 body
   if head == `Aeneas.Std.bind || head == `Leap.Host.bindCore then return #[]
   if let some next ← unfoldDefinition? run then
+    if fuel == 0 then return #[(head, "unresolved")]
     return ← returningBodyCallback (fuel - 1) next
   return #[]
 
 private partial def scanRunsInCallback (fuel : Nat) (expr : Expr) : MetaM (Array (Name × String)) := do
-  if fuel == 0 then return #[]
   let expr := expr.consumeMData.headBeta
   if let .letE _ _ value body _ := expr then
-    return ← scanRunsInCallback (fuel - 1) (body.instantiate1 value)
+    return ← scanRunsInCallback fuel (body.instantiate1 value)
   if expr.isForall then
     return ← forallTelescope expr fun args body => do
       let mut out := #[]
       for arg in args do
-        out := out ++ (← scanRunsInCallback (fuel - 1) (← inferType arg))
-      return out ++ (← scanRunsInCallback (fuel - 1) body)
+        out := out ++ (← scanRunsInCallback fuel (← inferType arg))
+      return out ++ (← scanRunsInCallback fuel body)
   if expr.isAppOfArity ``Exists 2 then
     return ← lambdaTelescope (expr.getArg! 1) fun xs body => do
       let mut out := #[]
       for x in xs do
-        out := out ++ (← scanRunsInCallback (fuel - 1) (← inferType x))
-      return out ++ (← scanRunsInCallback (fuel - 1) body)
+        out := out ++ (← scanRunsInCallback fuel (← inferType x))
+      return out ++ (← scanRunsInCallback fuel body)
   if expr.isAppOfArity ``And 2 then
-    return (← scanRunsInCallback (fuel - 1) (expr.getArg! 0)) ++
-      (← scanRunsInCallback (fuel - 1) (expr.getArg! 1))
+    return (← scanRunsInCallback fuel (expr.getArg! 0)) ++
+      (← scanRunsInCallback fuel (expr.getArg! 1))
   if let some (_, lhs, rhs) := expr.eq? then
     if rhs.isAppOf `Aeneas.Std.Result.ok then
       return ← returningBodyCallback 16 lhs
@@ -170,6 +169,7 @@ private partial def scanRunsInCallback (fuel : Nat) (expr : Expr) : MetaM (Array
   if let some unfolded ← unfoldDefinition? expr then
     let unfolded := unfolded.consumeMData.headBeta
     if unfolded.eq?.isSome || unfolded.isLet then
+      if fuel == 0 then return #[(expr.getAppFn.constName?.getD .anonymous, "unresolved")]
       return ← scanRunsInCallback (fuel - 1) unfolded
   return #[]
 
