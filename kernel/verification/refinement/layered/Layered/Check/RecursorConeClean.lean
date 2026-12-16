@@ -29,7 +29,7 @@ namespace Layered.Check
 private theorem constIn_unannotates {un bin : List (Option U32)} {r r' : RawTerm}
     (h : Unannotates un bin r r') {c : U32} (hc : ConstIn c r') : ConstIn c r := by
   induction h with
-  | refl => exact hc
+  | done _ _ => exact hc
   | unary _ _ ih => exact .inr (ih hc)
   | binary _ _ ih => exact .inl (.inr (ih hc))
 
@@ -332,7 +332,7 @@ theorem ctorCert_shapes_constIn {rows : U32 → Option env.Decl} {W : World} {T 
       · have hge0 : i0'.params.val ≤ s.1.length := Nat.le_of_not_lt hlt
         have hlen0 : s.1.length = i0'.params.val + s.2.2.val.length := hge hge0
         obtain ⟨-, -, -, -, -, hpos⟩ := harg.2 hge0
-        obtain ⟨cA, cB, nm, po, -, hposSt, -, -, -, -, -, -, -, hxN, hxL, hlocB, ⟨hpoOut, -⟩, hpoCases⟩ := hpos rfl
+        obtain ⟨cA, cB, nm, po, -, hposSt, -, -, -, -, -, -, -, hxN, hxL, hlocB, -, ⟨hpoOut, -⟩, hpoCases⟩ := hpos rfl
         rcases hpoCases with ⟨rfl, hshEq, -⟩ | ⟨fam, xsP, i3, pps, rfam, rfl, hshEq, -, hVarP, hFamR, hI3R⟩
         · refine ih hrb0 (fun cn hcn => hreP cn (.inr hcn)) ?_ ?_ ?_
           · intro hle1; rw [hs1, List.length_append, List.length_singleton] at hle1; omega
