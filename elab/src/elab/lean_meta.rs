@@ -1952,12 +1952,25 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
 }
 
 /// The images of the requested modules, `LeapMeta` and their imports, found on the Lean path.
-fn load_images(path: &str, mut names: Vec<String>) -> Images {
-    names.push("LeapMeta".to_string());
-    if !prepare_startup_pack(&names) {
-        prefault_artifact_headers(&names);
+/// Startup roots (`Init`, `Std`, `Lean` for builds, or the program's static imports for `--run-main`) are
+/// traversed first so builtin initializers register in stock `lean`'s import order (for example, `grind`'s
+/// `solverExtensionsRef` where Cutsat precedes AC) regardless of what a project imports.
+fn load_images(path: &str, names: Vec<String>) -> Images {
+    let mut ordered = STARTUP_ROOTS.with(|r| r.borrow().clone())
+        .unwrap_or_else(|| STOCK_STARTUP_ROOTS.iter().map(|s| (*s).to_string()).collect());
+    let mut seen: rustc_hash::FxHashSet<String> = ordered.iter().cloned().collect();
+    if seen.insert("LeapMeta".to_string()) {
+        ordered.push("LeapMeta".to_string());
     }
-    let roots: Vec<_> = names.iter().map(|n| Obj::<lean_rt::views::Name>::of_str(n).persist()).collect();
+    for n in names {
+        if seen.insert(n.clone()) {
+            ordered.push(n);
+        }
+    }
+    if !prepare_startup_pack(&ordered) {
+        prefault_artifact_headers(&ordered);
+    }
+    let roots: Vec<_> = ordered.iter().map(|n| Obj::<lean_rt::views::Name>::of_str(n).persist()).collect();
     let images = image_index::imported(path.split(':').map(Into::into).collect(), &roots, &mut artifact_image);
     save_region_headers();
     images
