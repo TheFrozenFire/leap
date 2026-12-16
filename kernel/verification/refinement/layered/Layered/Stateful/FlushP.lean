@@ -14,6 +14,7 @@ import Layered.Check.DeclsFrame
 import Layered.Check.WriterDecodes
 import LeapRefinement.Host.SessionPoolHandles
 import LeapRefinement.Transfer.Twin.ParseInstallM4
+import LeapRefinement.Transfer.Twin.ParseViewsLoops
 import LeapRefinement.Transfer.Twin.Declaration
 import LeapRefinement.Transfer.Twin.DeclarationM4
 import LeapRefinement.Transfer.Twin.StringSchemaM4
@@ -7821,8 +7822,11 @@ theorem rep_rollback_ownedP
       dependencies := deps, level_masks := masks, expr_param_ok := paramsOk,
       dependency_undo := undoTail, string_package := m.cp.string_package, views := views }
     have idle : ViewsIdle beforeRefresh rest.length := viewsIdle.congr rfl rfl
-    have refreshedSource := Leap.Host.Transfer.parse.views.Input.refresh_context_idle_src
-      (s := beforeRefresh) (force := true) idle.current nameFlat declFlat legal refresh
+    have refreshedSource := Leap.Host.Transfer.parse.views.Input.refresh_context_src
+      (self := beforeRefresh) (force := true)
+      (fun _ hm fm hf => by cases Result.ok_injective hm; change beforeRefresh.env.name_map.flat = some fm at hf; rw [nameFlat] at hf; cases hf)
+      (fun _ hm fm hf => by cases Result.ok_injective hm; change beforeRefresh.env.decls.flat = some fm at hf; rw [declFlat] at hf; cases hf)
+      (fun _ hc => by rw [idle.current] at hc; cases hc) legal refresh
     have done := (body_lift_ok run).1
     have source : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s') := by
       unfold parse.transaction.Input.rollback
