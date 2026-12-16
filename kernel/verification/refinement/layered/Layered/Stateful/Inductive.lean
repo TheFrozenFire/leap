@@ -22219,15 +22219,15 @@ private theorem denotesGeneratedMember_bounds {s : parse.Input} {resolve : GenHe
     rawRules, owner, np, ni, nm, nmin, hkind, howner, _, _, _, _, hrules⟩ := h
   refine ⟨⟨denotesName_lt_names hnt hname, ?_, ?_⟩, ⟨denotesTerm_lt_scope hst hty, ?_⟩, hsafe, hpart, ?_⟩
   · intro p hp
-    obtain ⟨_, hd⟩ := forall₂_mem_right_mem hparams p hp
+    obtain ⟨_, hd⟩ := forall₂_exists_left hparams p hp
     exact denotesName_lt_names hnt hd
   · rw [hkind]
     refine ⟨denotesName_lt_names hnt howner, fun r hr => ?_⟩
-    obtain ⟨_, hd, _, _⟩ := forall₂_mem_right_mem hrules r hr
+    obtain ⟨_, hd, _, _⟩ := forall₂_exists_left hrules r hr
     exact denotesName_lt_names hnt hd
   · rw [hkind]
     intro r hr
-    obtain ⟨_, _, _, _, _, hd⟩ := forall₂_mem_right_mem hrules r hr
+    obtain ⟨_, _, _, _, _, hd⟩ := forall₂_exists_left hrules r hr
     exact denotesTerm_lt_scope hst hd
   · intro str hq
     rw [hkind] at hq
@@ -22429,7 +22429,7 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
       DeclNamesIn (arenaLen cur.env.names) d ∧ DeclHandlesIn cur.t d ∧
         d.unsafe_ = false ∧ d.«partial» = false ∧ ∀ str, d.kind ≠ .Quot str := by
     intro d hd
-    obtain ⟨v, hdv⟩ := forall₂_mem_right_mem hden d hd
+    obtain ⟨v, hdv⟩ := forall₂_exists_left hden d hd
     exact denotesGeneratedMember_bounds hmid.store.keys.tables hmid.store.terms.store hdv
   have hwithoutVal : (alloc.vec.Vec.deref without).val = restored.val.map Layered.Check.clearRules := by
     simpa only [vec_deref_val] using without_rules_val hwithout
@@ -22707,11 +22707,12 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
               intro x hx hxn
               exact hnotW (List.mem_map.mpr ⟨x, hx, hxn⟩)
             have hfold1 : rowsAfter (rowsAfter g.rows ds) restored.val n = rowsAfter g.rows ds n :=
-              foldl_update_eq_of_forall_ne (·.name) id restored.val (rowsAfter g.rows ds) n hm'
+              foldl_update_eq_of_forall_ne (fun d : env.Decl => d.name) id restored.val
+                (rowsAfter g.rows ds) n hm'
             have hfold2 : rowsAfter (rowsAfter g.rows ds) (alloc.vec.Vec.deref without).val n =
                 rowsAfter g.rows ds n :=
-              foldl_update_eq_of_forall_ne (·.name) id (alloc.vec.Vec.deref without).val
-                (rowsAfter g.rows ds) n hnotW'
+              foldl_update_eq_of_forall_ne (fun d : env.Decl => d.name) id
+                (alloc.vec.Vec.deref without).val (rowsAfter g.rows ds) n hnotW'
             simp [rowsAfter_append, rowsDecl, hfold1, hfold2]
         have hck : ∀ n,
             storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
