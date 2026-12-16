@@ -213,7 +213,7 @@ The table groups the remaining work by proof argument. The numbers identify the 
 |---|---|---|---|
 | 3. Check constructor bounds | Evaluator | Prove the physical part of `block_stage_ctors`. Track generations, caches, leases and seed references before assuming the cone. | `block_stage_formers` and `block_stage_declare_formers` |
 | 4. Interpret the constructors | Evaluator | Apply `stage_world_agrees` to the expanded family. Match each annotation strip and its stopping point to the cached gadgets. Complete `block_stage_ctors` with field counts, positivity, exits and return types. | `former_evidence` and 3 |
-| 5. Check elimination | Evaluator | Prove `block_stage_elimination`, including the elimination flags and allowed result universe. Reuse the expanded world. | 4 |
+| 5. Check elimination | Neutral worker | Prove `block_stage_elimination`, including the elimination flags and allowed result universe. Reuse the expanded world. | 4 |
 | 6. Install recursors | Evaluator | Prove the store and installation part of `block_stage_generate`. Follow declarations, computation rules and the returned table in both lease modes. | 3, 5 |
 | 7. Justify generated recursors | Evaluator | Complete `block_stage_generate` by matching generated types and rules to the package and supplying the evidence at each host. | `former_evidence` and 4–6 |
 | 9. Resolve references on both routes | Neutral worker | Prove `block_resolution_witness_accepted` for the names in the submitted block and the installed rows. Check literal support at entry. | `BlockRouteOk` and `block_stage_s7_extract` |
