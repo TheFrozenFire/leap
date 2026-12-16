@@ -3588,7 +3588,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
             ExprProjTeleOK L.E L.B L.nodes e3 e3' ∧
             (L.E[Γ.snoc A] ⊢ e3' : .sort u3) ∧
             (L.E[Γ.snoc A] ⊢ B ≡ e3' typ) := by
-          rcases hwh with rfl | ⟨hcert, hE3Frees, hKE23⟩
+          rcases hwh with rfl | ⟨hcert, -, hE3Frees, hKE23⟩
           · exact ⟨B, uB, havE2, hE2D, hE2P, hB, TypeEq.ofDefEq hB⟩
           · let F1 : Nat → Prop := fun idx => (ρ1.loc idx).isSome
             let T1 := filterMaskLocalTable W S F1 T
@@ -3936,7 +3936,7 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
       ExprProjTeleOK L.E L.B L.nodes w w' ∧
       (L.E[.nil] ⊢ w' : .sort uw) ∧
       (L.E[.nil] ⊢ ty' ≡ w' typ) := by
-    rcases hW with hwEq | ⟨hcert, hWNoFree, hKW⟩
+    rcases hW with hwEq | ⟨hcert, -, hWNoFree, hKW⟩
     · subst hwEq
       obtain ⟨cτ, hInf0'⟩ := replays_strengthen_stage1 hSubW hKn hT0Sub hInf
         ⟨cleanEnvFor_empty _ _ _ _, hCleanTy⟩
@@ -4018,7 +4018,7 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
       | bound _ hc' | free hc' _ | const hc' _ _ _ _ | app hc' _ _ | lam hc' _ _
       | pi hc' _ _ | letE hc' _ _ _ | natLit hc' _ | strLit hc' _ | proj hc' _ _ _ _ _ _ _ _ _ _ =>
         rw [hLnd, hCs] at hc'; cases hc'
-    rcases hS with rfl | ⟨hcert, hKTS⟩
+    rcases hS with rfl | ⟨hcert, -, hKTS⟩
     · obtain ⟨lv, hEq, hDen⟩ := hSortInv tyF' hFD'
       subst hEq
       exact ⟨lv, hDen, TypeEq.ofDefEq hFty'⟩

@@ -255,14 +255,95 @@ theorem OpenedRun.lt_arena {nodes : scope_backend.Storage} {locals : alloc.vec.V
   obtain ⟨q, _, _, hc, _, _⟩ := forall₂_mem_left h.1 hv
   exact termCell_some_lt hw.packed hc
 
-/-- `Checker::ensure_sort` (`check.rs:340-351`): the weak head normal form of `e` is a sort node, and
-either `e` itself or a certified reduct of it. -/
-theorem ensure_sort_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U32}
+/-- A changed telescope reduct starts at a node on which the model permits reduction. -/
+def FormerRedex (nodes : Nat → Option expr_ast.Node) (e : U32) : Prop :=
+  ∃ n, nodes e.val = some n ∧ match n with
+    | .Const .. | .App .. | .Let .. | .Proj .. => True
+    | _ => False
+
+private theorem FormerRedex.grow {a b : scope_backend.Storage} {e : U32}
+    (h : FormerRedex (termCell a) e) (ext : TermArenasExtend a b) : FormerRedex (termCell b) e :=
+  h.imp fun _ p => ⟨ext.cells _ _ p.1, p.2⟩
+
+private theorem former_changed {ck ck' : check.Checker} {e w : U32}
+    (hw : check.Checker.whnf ck e = .ok (.Ok w, ck')) (hne : w ≠ e) :
+    check.Checker.is_whnf ck e = .ok false := by
+  unfold check.Checker.whnf at hw
+  obtain ⟨⟨r0, c0⟩, red, hw⟩ := bind_eq_ok hw
+  unfold check.Checker.reduce at red
+  obtain ⟨b, hb, red⟩ := bind_eq_ok red
+  cases b
+  · exact hb
+  simp only [↓reduceIte, ok.injEq, Prod.mk.injEq] at red
+  obtain ⟨rfl, rfl⟩ := red
+  obtain ⟨⟨r, c⟩, -, hw⟩ := bind_eq_ok hw
+  cases r <;> simp_all
+
+private theorem former_free_whnf {ck : check.Checker} {e i ty : U32}
+    (view : scope_backend.Storage.view_node ck.en.t.scope e = .ok (.Free i))
+    (localEq : ck.en.locals.val[i.val]? = some (ty, none)) :
+    check.Checker.is_whnf ck e = .ok true := by
+  have head : term.Terms.head_arity ck.en.t e = .ok (e, 0#usize) := by
+    unfold term.Terms.head_arity verified_structural.head_arity
+    rw [verified_structural.head_arity_loop.eq_def, view, bind_ok]
+  have atI : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice _)
+      ck.en.locals.deref (UScalar.cast .Usize i) = .ok (some (ty, none)) := by
+    unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+      alloc.vec.Vec.deref
+    simp [localEq]
+  simp only [check.Checker.is_whnf, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, view,
+    bind_ok, Aeneas.Std.uncurry_apply_pair, head, nbe.Engine.impl.locals, lift, atI]
+  rfl
+
+private theorem former_not_pi {s : scope_backend.Storage} {e : U32}
+    {nv : scope_backend.NodeView} {n : expr_ast.Node}
+    (view : scope_backend.Storage.view_node s e = .ok nv)
+    (cell : termCell s e.val = some n) (nonPi : ∀ a b, nv ≠ .Pi a b) :
+    ∀ a b, n ≠ .Pi a b := by
+  intro a b eq
+  subst n
+  have inv := view_node_cell view cell
+  cases nv <;> simp at inv
+  exact nonPi _ _ rfl
+
+private theorem former_redex {ck ck' : check.Checker} {e w : U32}
+    {W : World} {T : LocalTable} {Δ : Ctx} {F : Nat → Prop}
+    (hw : check.Checker.whnf ck e = .ok (.Ok w, ck')) (hne : w ≠ e)
+    (cert : WhnfCert W T Δ e w)
+    (cells : ∀ n, termCell ck.en.t.scope e.val = some n → W.node e = some n)
+    (scope : RawScoped ck.en.t.scope e F)
+    (free : ∀ i, F i → ∃ ty, ck.en.locals.val[i]? = some (ty, none)) :
+    FormerRedex (termCell ck.en.t.scope) e := by
+  have wrong := former_changed hw hne
+  have call := wrong
+  simp only [check.Checker.is_whnf, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at call
+  obtain ⟨v, view, call⟩ := bind_eq_ok call
+  obtain ⟨raw, read, -⟩ := id scope
+  obtain ⟨n, cell⟩ := rawTermDenotes_cell read
+  have eq := view_node_cell view cell
+  refine ⟨n, cell, ?_⟩
+  cases v with
+  | Bound i =>
+    obtain ⟨_, _, _, _, _, _, inf, -⟩ := cert
+    obtain ⟨_, atI, -⟩ := infer_bound_readback (cells _ (eq ▸ cell)) inf.derives_current
+    cases atI
+  | Free i =>
+    obtain ⟨ty, loc⟩ := free i.val (scope.of_raw (.free (eq ▸ cell)) i rfl)
+    rw [former_free_whnf view loc] at wrong
+    cases Result.ok_injective wrong
+  | Const =>
+    obtain ⟨_, _, _, _, _, _, rfl, -⟩ := eq
+    trivial
+  | App | Let | Proj => subst n; trivial
+  | _ => simp only [bind_ok] at call; cases Result.ok_injective call
+
+private theorem former_ensure_sort {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (he : e.val < termLen ck.en.t.scope) (h : check.Checker.ensure_sort ck e = Result.ok (.Ok l, ck')) :
     ∃ G' w, QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
       termCell ck'.en.t.scope w.val = some (.«Sort» l) ∧
       (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) ∧
+      (∃ next, check.Checker.whnf ck e = .ok (.Ok w, next)) ∧
       w.val < termLen ck'.en.t.scope ∧
       ∀ W T S F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
         CleanWorld W T Δ.context S F → CleanTerm W S F e → CleanTerm W S F w := by
@@ -281,10 +362,24 @@ theorem ensure_sort_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U3
       cases hl
       obtain ⟨raw, hraw⟩ := hq.outer.store.terms.decodes w hlt
       obtain ⟨n, hn⟩ := rawTermDenotes_cell hraw
-      exact ⟨G1, w, hq, hck, (view_node_cell hview hn) ▸ hn, hwc, hlt, hclean⟩
+      exact ⟨G1, w, hq, hck, (view_node_cell hview hn) ▸ hn, hwc, ⟨_, hw⟩, hlt, hclean⟩
     | _ =>
       unwind h
       cases (Prod.mk.inj (Result.ok_injective h)).1
+
+/-- `Checker::ensure_sort` (`check.rs:340-351`): the weak head normal form of `e` is a sort node, and
+either `e` itself or a certified reduct of it. -/
+theorem ensure_sort_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U32}
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    (he : e.val < termLen ck.en.t.scope) (h : check.Checker.ensure_sort ck e = Result.ok (.Ok l, ck')) :
+    ∃ G' w, QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
+      termCell ck'.en.t.scope w.val = some (.«Sort» l) ∧
+      (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) ∧
+      w.val < termLen ck'.en.t.scope ∧
+      ∀ W T S F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
+        CleanWorld W T Δ.context S F → CleanTerm W S F e → CleanTerm W S F w := by
+  obtain ⟨G', w, post, eq, cell, cert, -, bound, clean⟩ := former_ensure_sort hinv ho he h
+  exact ⟨G', w, post, eq, cell, cert, bound, clean⟩
 
 /-- `Checker::local` (`check.rs`): appending a checker local writes its free variable; the engine
 invariant moves to the world of the written engine. -/
@@ -409,7 +504,7 @@ inductive TeleStepsClean (W : World) (T : LocalTable) (Δ : Ctx) (nodes : Nat �
       (hrb : RawTermDenotes nodes b rb) (hrx : RawTermDenotes nodes x rx)
       (he2 : RawTermDenotes nodes e2 (rb.substOne rx 0))
       (hstep : e3 = e2 ∨
-        (WhnfCert W T Δ e2 e3 ∧
+        (WhnfCert W T Δ e2 e3 ∧ FormerRedex nodes e2 ∧
           (∀ i, CTermFrees W.node e3 i → F i ∨ ∃ xi : U32, nodes x.val = some (.Free xi) ∧ i = xi.val) ∧
           (∀ c, (CTermNames W.node e2 c ∨ CTermNames W.node e3 c) → K c)))
       (hrest : TeleStepsClean W T Δ nodes K
@@ -455,11 +550,11 @@ theorem TeleStepsClean.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {a b :
         (fun idx => F idx ∨ ∃ xi : U32, termCell a x.val = some (.Free xi) ∧ idx = xi.val) :=
       funext fun idx => by simp only [hxe]
     refine .pi (hx.cells _ _ hc) (hrb.mono hx.cells) (hrx.mono hx.cells) (he2.mono hx.cells) ?_ (by rw [hF]; exact ih)
-    rcases hstep with h | ⟨hw, hfr, hnm⟩
+    rcases hstep with h | ⟨hw, shape, hfr, hnm⟩
     · exact .inl h
     · obtain ⟨n3, hc3⟩ := hrest.start_cell
       obtain ⟨r3, hr3⟩ := hdec e3 (termCell_some_lt hwf.packed hc3)
-      refine .inr ⟨hw.mono hX hg, fun i hi => ?_, fun c hc' => ?_⟩
+      refine .inr ⟨hw.mono hX hg, shape.grow hx, fun i hi => ?_, fun c hc' => ?_⟩
       · rcases hfr i (cTermFrees_back hxW hn hi hr3) with h | ⟨xi, hxi, he⟩
         · exact .inl h
         · exact .inr ⟨xi, (hxe xi).mpr hxi, he⟩
@@ -991,8 +1086,9 @@ local macro "former_tele_clean_post% " Δ:term:max ck:term:max ty1:term:max coun
     TeleScoped F $qs ∧ LocalsScoped ($ckF).en.t.scope ($ckF).en.locals.val (addQs F $qs) ∧
     LocalsNamed ($ckF).en.t.scope ($ckF).en.locals.val S (addQs F $qs) ∧
     RawScoped ($ckF).en.t.scope $tyF (addQs F $qs) ∧ RawNamed ($ckF).en.t.scope $tyF S ∧
+    ((∀ i, F i → ∃ ty, ($ck).en.locals.val[i]? = some (ty, none)) →
     TeleStepsClean (engineWorld ($ckF).en) ($G').locals $Δ (termCell ($ckF).en.t.scope) (fun c => S c = false)
-      F $ty1 $xs $tyF))
+      F $ty1 $xs $tyF)))
 
 local macro "former_tele_lit_post% " rows:term:max ck:term:max ty1:term:max first:term:max
     tyF:term:max ckF:term:max qs:term:max : term => `(
@@ -1054,7 +1150,7 @@ private theorem former_tele_stop {ck : check.Checker} {np count : Usize} {first 
     [], .nil,
     fun _ _ _ hk' => absurd hk' (by simp), fun _ hk' => absurd hk' (by simp), fun _ hq => (by cases hq),
     fun F S _ hL hR _ _ _ hLN hRN => ⟨trivial, by rw [addQs_nil]; exact hL, by rw [addQs_nil]; exact hLN,
-      by rw [addQs_nil]; exact hR, hRN, .stop hcell hnotPi⟩,
+      by rw [addQs_nil]; exact hR, hRN, fun _ => .stop hcell hnotPi⟩,
     fun _ F _ _ hLL _ hRL _ => ⟨fun _ hq => (by cases hq), by rw [addQs_nil]; exact hLL, hRL⟩⟩
   cases il with
   | none =>
@@ -1093,8 +1189,8 @@ theorem former_tele_loop_ok :
   obtain ⟨rty, hrty⟩ := ho.decodes hty1
   obtain ⟨n, hcell⟩ := rawTermDenotes_cell hrty
   have hnv := view_node_cell hview hcell
-  cases nv with
-  | Pi a b =>
+  split at hC
+  · rename_i a b
     subst n
     obtain ⟨ra, rb, hrpi, hra, hrb⟩ := raw_inv hcell hrty
     obtain ⟨s1, hs1, hD⟩ := bind_eq_ok hC
@@ -1193,6 +1289,15 @@ theorem former_tele_loop_ok :
           have h12 := (hq2.trans hq3).locals
           have h02 := hq13.locals
           have hv0F := hv0.grow hq1F.xN hq1F.locals
+          have qnone : ∃ ty, ck1.en.locals.val[q0.1.val]? = some (ty, none) := by
+            rcases hnew1 with ⟨q, added, tyl, hvq, -, -, -, hlocq, hq1v, -, -⟩ | ⟨hf0, -, hxc⟩
+            · obtain rfl := VarOK.functional hvq hv0
+              exact ⟨tyl, by rw [hlocq, hq1v]; simp⟩
+            · obtain ⟨qp, hqp, hvp⟩ := forall₂_mem_left_mem hparams.1 (List.mem_of_getElem? hxc)
+              obtain rfl := VarOK.functional (hvp.grow hq1.xN hq1.locals) hv0
+              obtain ⟨tyq, valq, -, hlq, -⟩ := hvp
+              obtain ⟨add, hadd⟩ := hq1.locals
+              exact ⟨tyq, by rw [hadd, getElem?_append_of_some hlq, hnone0 hf0 _ hqp _ _ hlq]⟩
           refine ⟨G3, (x, a) :: xs, hall, ?_, ?_, hlv, hpF, fun h => ?_, fun hf hle => ?_, hpre1.trans hpreF,
             hgIF, fun g0 h0 => hmonoF g0 (by rw [hgad2]; exact hmono1 g0 h0), fun k hk => ?_, fun k hk => ?_, q0 :: qs', .cons hv0F hqs', fun k k' hk hk' hnk hkk => ?_, fun k' hk' hnk => ?_,
             fun q hq ty' val' hl => ?_, fun F S nativeAuthorizedFrame hL hR hPl hPA hfr hLN hRN => ?_,
@@ -1252,20 +1357,11 @@ theorem former_tele_loop_ok :
               omega
           · -- the bound locals carry no value
             rcases List.mem_cons.mp hq with rfl | hq
-            · rcases hnew1 with ⟨q, added, tyl, hvq, -, -, -, hlocq, hq1v, -, -⟩ | ⟨hf0, -, hxc⟩
-              · obtain rfl := VarOK.functional hvq hv0
-                have h1 : ck1.en.locals.val[q.1.val]? = some (tyl, none) := by rw [hlocq, hq1v]; simp
-                obtain ⟨add, hadd⟩ := hq1F.locals
-                rw [hadd, getElem?_append_of_some h1] at hl
-                cases hl
-                rfl
-              · obtain ⟨qp, hqp, hvp⟩ := forall₂_mem_left_mem hparams.1 (List.mem_of_getElem? hxc)
-                obtain rfl := VarOK.functional (hvp.grow hq1.xN hq1.locals) hv0
-                obtain ⟨tyq, valq, -, hlq, -⟩ := hvp
-                obtain ⟨add, hadd⟩ := hall.locals
-                rw [hadd, getElem?_append_of_some hlq] at hl
-                cases hl
-                exact hnone0 hf0 _ hqp _ _ hlq
+            · obtain ⟨ty, hty⟩ := qnone
+              obtain ⟨add, hadd⟩ := hq1F.locals
+              rw [hadd, getElem?_append_of_some hty] at hl
+              cases hl
+              rfl
             · exact hnone' q hq ty' val' hl
           · -- the bound local is scoped and avoids `S`, and so are the instantiated body and its reduct
             have hpi : ∀ i, FreeIn i (.pi ra rb) → F i.val := by rw [← hrpi]; exact hR.of_raw hrty
@@ -1341,6 +1437,18 @@ theorem former_tele_loop_ok :
               (hfr2.engine hq2.outer.env hq3.env hq3.known hq3.xN) (hLN1.grow hq23.xN hq23.locals hF1) hNv
             refine ⟨⟨hq0F, hT'⟩, by rw [← addQs_cons_eq]; exact hLF, by rw [← addQs_cons_eq]; exact hLNF,
               by rw [← addQs_cons_eq]; exact hRF, hNF, ?_⟩
+            intro free
+            have free1 : ∀ i, F i ∨ i = q0.1.val → ∃ ty, ck1.en.locals.val[i]? = some (ty, none) := by
+              rintro i (hi | rfl)
+              · obtain ⟨ty, hit⟩ := free i hi
+                obtain ⟨_, eq⟩ := hq1.locals
+                exact ⟨ty, by rw [eq, getElem?_append_of_some hit]⟩
+              · exact qnone
+            have free2 : ∀ i, F i ∨ i = q0.1.val → ∃ ty, ck2.en.locals.val[i]? = some (ty, none) := by
+              intro i hi
+              obtain ⟨ty, hit⟩ := free1 i hi
+              obtain ⟨_, eq⟩ := hq23.locals
+              exact ⟨ty, by rw [eq, getElem?_append_of_some hit]⟩
             have hcellx : termCell ckF.en.t.scope x.val = some (.Free q0.1) := by
               obtain ⟨_, _, hc, -, -⟩ := hv0F
               exact hc
@@ -1349,10 +1457,13 @@ theorem former_tele_loop_ok :
               funext fun idx => propext ⟨fun h => h.imp id (fun ⟨xi, hc, he⟩ => by
                 rw [hcellx] at hc; cases hc; exact he), fun h => h.imp id (fun he => ⟨q0.1, hcellx, he⟩)⟩
             refine .pi (hall.xN.cells _ _ hcell) (hrb.mono hall.xN.cells) (hrx.mono ((hq2.trans hq3).trans hq4).xN.cells)
-              (hr2.mono (hq3.trans hq4).xN.cells) ?_ (by rw [hFx]; exact hTSC)
+              (hr2.mono (hq3.trans hq4).xN.cells) ?_ (by rw [hFx]; exact hTSC free2)
             rcases hcert with h | h
             · exact .inl h
-            · refine .inr ⟨h.mono hq4.wx hq4.ghost.locals, fun i hi => ?_, fun c hc => ?_⟩
+            · by_cases same : val = ty2
+              · exact .inl same
+              have shape := former_redex hwh same h (fun _ hc => hq3.xN.cells _ _ hc) hR2 free1
+              refine .inr ⟨h.mono hq4.wx hq4.ghost.locals, shape.grow (hq3.trans hq4).xN, fun i hi => ?_, fun c hc => ?_⟩
               · obtain ⟨rawv, hrv, hfv⟩ := hRv
                 obtain ⟨v, rfl, hv⟩ := freeIn_of_cTermFrees (fun _ => rfl) hi (hrv.mono hq4.xN.cells)
                 rcases hfv v hv with h' | h'
@@ -1414,11 +1525,8 @@ theorem former_tele_loop_ok :
             rcases List.mem_cons.mp hq with rfl | hq
             · exact hq0L
             · exact hqs'L q hq
-  | _ =>
-    have hnotPi : ∀ a b, n ≠ .Pi a b := by
-      intro a b hp
-      rw [hp] at hnv
-      simp at hnv
+  · rename_i nonPi
+    have hnotPi := former_not_pi hview hcell nonPi
     exact former_tele_stop (np := np) (first := first) hinv ho hcell hnotPi hparams hil hgI hC
 
 /-- The locals a former's telescope binds are opened in order: binders at or past the parameters are
@@ -1497,7 +1605,7 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
           RawNamed ck.en.t.scope ty S → (first = false → params.val.length ≤ np.val) →
           (first = false → ParamsAhead ck.en.t.scope ck.en.locals S (fun _ => False) params.val) →
           (w = ty ∨ (WhnfCert (engineWorld ck'.en) G'.locals Δ ty w ∧
-            (∀ i, ¬ CTermFrees (engineWorld ck'.en).node w i) ∧
+            FormerRedex (termCell ck'.en.t.scope) ty ∧ (∀ i, ¬ CTermFrees (engineWorld ck'.en).node w i) ∧
             (∀ c, CTermNames (engineWorld ck'.en).node w c → S c = false))) ∧
           TeleStepsClean (engineWorld ck'.en) G'.locals Δ (termCell ck'.en.t.scope) (fun c => S c = false)
             (fun _ => False) w xs tyF ∧
@@ -1593,9 +1701,8 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
       obtain ⟨-, hLF, hLNF, hRF, hNF, hTSC⟩ := hsc (fun _ => False) S (fun _ h => h.elim)
         (fun _ _ _ _ h => h.elim) hRw hPl (fun hf => by simpa using (hPA hf).grow hq1.xN hq1.locals)
         (hfr.engine ho.env hq1.env hq1.known hq1.xN) (fun _ _ _ _ h => h.elim) hNw
-      refine ⟨hc.imp id fun h => ⟨h.mono hq2.wx hq2.ghost.locals, fun i hi => ?_, fun c hc' => ?_⟩, hTSC, hRF, hNF,
-        hLF, hLNF, fun hf => ?_⟩
-      rotate_left 2
+      refine ⟨?_, hTSC (fun _ h => h.elim), hRF, hNF, hLF, hLNF, fun hf => ?_⟩
+      rotate_left 1
       · have hpair : qs.Pairwise (fun a b => a.1.val < b.1.val) :=
           List.pairwise_iff_getElem.mpr fun i j hi hj hij => hpwQ i j hi hj hij
         obtain ⟨hpe, hpq'⟩ := hpq hf
@@ -1603,6 +1710,11 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
           (by rw [← hpq']; exact hp'.1)
           (by simp only [List.nil_append, List.take_append_drop]; exact hpair) (by simpa using hLF) (by simpa using hLNF)
         exact ParamsAhead.mono (fun i hi => by simp [addQs] at hi) h0
+      by_cases same : w = ty
+      · exact .inl same
+      have cert := hc.resolve_left same
+      have shape := former_redex hw same cert (fun _ h => hq1.xN.cells _ _ h) hRty (fun _ h => h.elim)
+      refine .inr ⟨cert.mono hq2.wx hq2.ghost.locals, shape.grow (hq1.trans hq2).xN, fun i hi => ?_, fun c hc' => ?_⟩
       · obtain ⟨raw, hr, hf⟩ := hRw
         obtain ⟨v, rfl, hv⟩ := freeIn_of_cTermFrees (fun _ => rfl) hi (hr.mono hq2.xN.cells)
         exact hf v hv
@@ -1644,10 +1756,10 @@ def FormerCertClean (W : World) (T : LocalTable) (Δ : Ctx)
   ∃ τ u w tyF s l,
     Replays W T Δ (.infer .full CEnv.empty ty τ) ∧
     Replays W T Δ (.whnf τ (.sort u)) ∧
-    (w = ty ∨ (WhnfCert W T Δ ty w ∧
+    (w = ty ∨ (WhnfCert W T Δ ty w ∧ FormerRedex (termCell en.t.scope) ty ∧
       (∀ i, ¬ CTermFrees W.node w i) ∧ (∀ c, CTermNames W.node w c → K c))) ∧
     TeleStepsClean W T Δ (termCell en.t.scope) K (fun _ => False) w xs tyF ∧
-    (s = tyF ∨ (WhnfCert W T Δ tyF s ∧
+    (s = tyF ∨ (WhnfCert W T Δ tyF s ∧ FormerRedex (termCell en.t.scope) tyF ∧
       (∀ c, (CTermNames W.node tyF c ∨ CTermNames W.node s c) → K c))) ∧
     termCell en.t.scope s.val = some (.«Sort» l) ∧
     LvlEval (arenaCell en.t.u.levels) l ul ∧
@@ -1692,10 +1804,10 @@ theorem FormerCertClean.mono {T T' : LocalTable} {Δ : Ctx} {en en' : nbe.Engine
   obtain ⟨rf, hrf⟩ := hdec tyF (termCell_some_lt hwf.packed hcf)
   obtain ⟨rs, hrs⟩ := hdec s (termCell_some_lt hwf.packed hCs)
   refine ⟨τ, u, w, tyF, s, l, hInf.mono hX hg, hWh.mono hX hg,
-    hW.imp id fun ⟨hc, hf, hnm⟩ => ⟨hc.mono hX hg, fun i hi => hf i (cTermFrees_back hxW (fun _ => rfl) hi hrw),
+    hW.imp id fun ⟨hc, shape, hf, hnm⟩ => ⟨hc.mono hX hg, shape.grow hn, fun i hi => hf i (cTermFrees_back hxW (fun _ => rfl) hi hrw),
       fun c hc' => hnm c (cTermNames_back hxW (fun _ => rfl) hc' hrw)⟩,
     TeleStepsClean.mono hX hg hn (fun _ => rfl) (fun _ => rfl) hwf hdec hTS,
-    hS.imp id fun ⟨hc, hnm⟩ => ⟨hc.mono hX hg, fun c hc' => hnm c (hc'.imp
+    hS.imp id fun ⟨hc, shape, hnm⟩ => ⟨hc.mono hX hg, shape.grow hn, fun c hc' => hnm c (hc'.imp
       (fun h => cTermNames_back hxW (fun _ => rfl) h hrf) (fun h => cTermNames_back hxW (fun _ => rfl) h hrs))⟩,
     hn.cells _ _ hCs, LvlEval.mono hl hLv, fun k hk => (hBfs k hk).mono hX hg hn hloc hp hgs,
     ⟨qs, hqs.imp fun _ _ hv => hv.grow hn hloc, hpw⟩, fun k hk => ?_⟩
@@ -1873,7 +1985,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
               cases hout
             | Ok l =>
               obtain ⟨n0, hc0, -⟩ := hts.last_cell
-              obtain ⟨G3, s, hq3, hck3, hcs, hscert, hslt, hsclw⟩ := ensure_sort_ok hq2.inv hq2.outer
+              obtain ⟨G3, s, hq3, hck3, hcs, hscert, ⟨_, hwhSort⟩, hslt, hsclw⟩ := former_ensure_sort hq2.inv hq2.outer
                 (termCell_some_lt hq2.outer.store.terms.store.packed hc0) hens
               obtain ⟨ul1, hul1⟩ : ∃ ul1, LvlEval (arenaCell ck3.en.t.u.levels) l ul1 := by
                 obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (hq3.inv.world.levelDefined s l hcs)
@@ -1923,21 +2035,31 @@ theorem check_type_formers_loop_ok (np : Usize) :
                 have hok2 := hq2.outer.store
                 have hxW : ∀ e n, (engineWorld ck2.en).node e = some n → (engineWorld ck3.en).node e = some n :=
                   fun e n h => hq3.xN.cells _ _ h
+                have finalStep : s = tyF ∨ WhnfCert (engineWorld ck3.en) G3.locals Δ tyF s ∧
+                    FormerRedex (termCell ck3.en.t.scope) tyF := by
+                  by_cases same : s = tyF
+                  · exact .inl same
+                  have cert := hscert.resolve_left same
+                  refine .inr ⟨cert, (former_redex hwhSort same cert (fun _ h => hq3.xN.cells _ _ h) hRF ?_).grow hq3.xN⟩
+                  rintro i (h | ⟨q, hq, rfl⟩)
+                  · exact h.elim
+                  obtain ⟨_, ty, val, -, hit, -⟩ := forall₂_mem_right hqsF hq
+                  exact ⟨ty, by rw [hit, hvfF q hq ty val hit]⟩
                 refine ⟨⟨τ, u, w, tyF, s, l, hre1.mono (hq2.trans hq3).wx (hq2.trans hq3).ghost.locals,
                   hre2.mono (hq2.trans hq3).wx (hq2.trans hq3).ghost.locals, ?_,
                   TeleStepsClean.mono hq3.wx hq3.ghost.locals hq3.xN (fun _ => rfl) (fun _ => rfl) hok2.terms.store
                     hok2.terms.decodes hTSC,
-                  hscert.imp id fun h => ⟨h, fun c hc => hc.elim
+                  finalStep.imp id fun ⟨h, shape⟩ => ⟨h, shape, fun c hc => hc.elim
                     (fun hc => hnf c (constIn_of_cTermNames (fun _ => rfl) hc hrf))
                     (fun hc => hns c (constIn_of_cTermNames (fun _ => rfl) hc hrs))⟩,
                   hcs, hul1, fun k hk => (hbfs2 k hk).mono hq3.wx hq3.ghost.locals hq3.xN hq3.locals
                     (List.prefix_refl _) (fun g0 h0 => hg3.trans h0),
                   ⟨qsF, hqsF.imp fun _ _ hv => hv.grow hq3.xN hq3.locals, hpwF⟩, fun k hk => ?_⟩, ?_⟩
-                · rcases hwc with h | ⟨hc, hf, hnm⟩
+                · rcases hwc with h | ⟨hc, shape, hf, hnm⟩
                   · exact .inl h
                   · obtain ⟨nw, hcw⟩ := hTSC.start_cell
                     obtain ⟨rw, hrw⟩ := hok2.terms.decodes w (termCell_some_lt hok2.terms.store.packed hcw)
-                    exact .inr ⟨hc.mono hq3.wx hq3.ghost.locals, fun i hi => hf i (cTermFrees_back hxW (fun _ => rfl) hi hrw),
+                    exact .inr ⟨hc.mono hq3.wx hq3.ghost.locals, shape.grow hq3.xN, fun i hi => hf i (cTermFrees_back hxW (fun _ => rfl) hi hrw),
                       fun c hc' => hnm c (cTermNames_back hxW (fun _ => rfl) hc' hrw)⟩
                 · have hlen' : (xs.map (·.1)).length = qsF.length := hqsF.length_eq
                   have hget : ∀ j (hj : j < xs.length), termCell ck3.en.t.scope (xs[j]'hj).1.val =
