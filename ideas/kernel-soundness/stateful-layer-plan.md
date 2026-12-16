@@ -212,7 +212,7 @@ The table groups the remaining work by proof argument. The numbers identify the 
 | Milestone | Owner | Work | Depends on |
 |---|---|---|---|
 | 3. Insert formers and check constructor bounds | Writer 2 | Prove `block_stage_declare_formers` and the physical part of `block_stage_ctors`. Track generations, caches, leases and seed references before assuming the cone. | `block_stage_formers` |
-| 4. Interpret the constructors | Evaluator | Apply `stage_world_agrees` to the expanded family. Complete `block_stage_ctors` with field counts, positivity, exits and return types. | `former_evidence` and 3 |
+| 4. Interpret the constructors | Evaluator | Apply `stage_world_agrees` to the expanded family. Match each annotation strip and its stopping point to the cached gadgets. Complete `block_stage_ctors` with field counts, positivity, exits and return types. | `former_evidence` and 3 |
 | 5. Check elimination | Writer 2 | Prove `block_stage_elimination`, including the elimination flags, allowed result universe and `knownTexts_head` for fresh universes. Reuse the expanded world. | 4 |
 | 6. Install recursors | Writer 2 | Prove the store and installation part of `block_stage_generate`. Follow declarations, computation rules and the returned table in both lease modes. | 3, 5 |
 | 7. Justify generated recursors | Writer 2 | Complete `block_stage_generate` by matching generated types and rules to the package and supplying the evidence at each host. | `former_evidence` and 4–6 |
