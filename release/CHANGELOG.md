@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `leap build` and `leap lean` keep a warm per-user build daemon (180 s idle timeout) on multi-module and dependency-heavy workspaces, reusing the loaded dependency set, compiled parsers, and cached workspace prefix across consecutive edits and sibling targets.
+
 ## 4.36-0.7
 
 - `leap lean` accepts `-Dname=value` and `-D name=value` for the requested file. Changing these flags keeps the project's default build cache separate.
