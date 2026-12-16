@@ -35530,20 +35530,18 @@ private theorem block_public_occ_peel {ζ : Sigs} {E : Env ζ}
     simp only [Bind.bind, Option.bind, Roles.denote, Option.map_eq_some_iff] at hheadEq
     obtain ⟨usEv, hfun, rfl⟩ := hheadEq
     have hlsLen : ls.length = J.nlevels := by
-      simp only [Leap.EndStatement.listToFinFun] at hfun; split at hfun; · assumption; · cases hfun
+      by_cases h : ls.length = J.nlevels
+      · exact h
+      · simp [Leap.EndStatement.listToFinFun, h] at hfun
     have husLen : us.length = J.nlevels := hls.length_eq.trans hlsLen
     have husEv : ∀ i : Fin J.nlevels, usEv i = ls[i.val]'(by rw [hlsLen]; exact i.isLt) := by
-      simp only [Leap.EndStatement.listToFinFun] at hfun; split at hfun
-      · cases Option.some.inj hfun; intro i; rfl
-      · cases hfun
+      simp only [Leap.EndStatement.listToFinFun, hlsLen, ↓reduceDIte, Option.some.injEq] at hfun
+      subst hfun; intro i; rfl
     have hysLen : ys.length = J.nparams := hys.length_eq.symm.trans hargsLen
     let dEv : Fin J.nparams → Expr ζ ps.length n := fun i => ys[i.val]'(by rw [hysLen]; exact i.isLt)
     have happs : List.foldl Expr.app (Metalean.Checker.Value.indHeadSpec E η sort usEv).term.wkClosed ys =
-        (Metalean.Checker.Value.indHeadSpec E η sort usEv).term.wkClosed.apps dEv := by
-      rw [show List.foldl Expr.app (Metalean.Checker.Value.indHeadSpec E η sort usEv).term.wkClosed ys =
-          Layered.Nbe.Sound.applyArgs (Metalean.Checker.Value.indHeadSpec E η sort usEv).term.wkClosed ys from rfl,
-        Layered.Nbe.Sound.applyArgs_eq_apps _ ys hysLen]
-      rfl
+        (Metalean.Checker.Value.indHeadSpec E η sort usEv).term.wkClosed.apps dEv :=
+      Layered.Nbe.Sound.applyArgs_eq_apps _ ys hysLen
     refine ⟨usEv, dEv, ?_, ⟨husLen, ?_⟩, ?_⟩
     · rw [← happs, ← hX]; exact typed
     · intro i
@@ -36606,8 +36604,11 @@ private theorem block_public_entry_host {s cur oState : parse.Input} {k : Model.
   let ρpub := axRoles host.ρ fe.pub.A (blockPublicNames b ν) hi hf _ (Nat.le_refl _)
   have he := namesEq.trans hnames
   have hpubCoords := block_stage_coords_pub (ρ := ρpub) (B := B) (hden.2.2.2.2.2.2.2.2.imp fun _ _ h => h.1.1) he resolve pred localHead
-  have hsupp := block_stage_support (ρ := ρpub) (B := B) (reg := List.nil) hc (fun ne => (ne rfl).elim)
-    (fun n nm dec _ occ hit => hpubCoords n nm dec occ hit) slots
+  have hsupp : ∀ sp ∈ fixedSpellings, sp ∈ Model.fixedNames → ∀ occ, B.support sp = some occ → B.coord occ = ρpub.coord sp := by
+    intro sp fixed model occ hit
+    rw [slots] at hit
+    obtain ⟨h, slot, res⟩ := Option.bind_eq_some_iff.mp hit
+    rw [hpubCoords h sp (hc.spellingsDecode sp fixed h slot) occ res, ν.fixes sp model]
   have kept : ∀ n occ, B.resolve n = some occ → keepOfStage W C (queryDecodeName oState) (List.ofFn headOf) n = true := by
     intro n occ hit
     rw [resolve] at hit
@@ -37216,8 +37217,11 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
   let ρpub := axRoles host.ρ fe.pub.A (blockPublicNames b ν) hi hf _ (Nat.le_refl _)
   have he := namesEq.trans hnames
   have hpubCoords := block_stage_coords_pub (ρ := ρpub) (B := B) (hdenCRows.imp fun _ _ h => h.1.1) he resolve pred localHead
-  have hsupp := block_stage_support (ρ := ρpub) (B := B) (reg := List.nil) hc (fun ne => (ne rfl).elim)
-    (fun n nm dec _ occ hit => hpubCoords n nm dec occ hit) slots
+  have hsupp : ∀ sp ∈ fixedSpellings, sp ∈ Model.fixedNames → ∀ occ, B.support sp = some occ → B.coord occ = ρpub.coord sp := by
+    intro sp fixed model occ hit
+    rw [slots] at hit
+    obtain ⟨h, slot, res⟩ := Option.bind_eq_some_iff.mp hit
+    rw [hpubCoords h sp (hc.spellingsDecode sp fixed h slot) occ res, ν.fixes sp model]
   have kept : ∀ n occ, B.resolve n = some occ → keepOfStage W C (queryDecodeName cState) (List.ofFn headOf) n = true := by
     intro n occ hit
     rw [resolve] at hit
@@ -37327,12 +37331,10 @@ private theorem block_stage_public {s cur fState cState oState out : parse.Input
     (hparamDims : P.length = b.params ∧ (P.map Prod.fst).Nodup ∧ P.map Prod.fst = List.range b.params)
     (hparamOpen : ∀ h0 : 0 < memberCountT b reg, ParamOpenAt unary binary (roots.former ⟨0, h0⟩) 0 P)
     (hpublicP : ∀ p ∈ P, (OpenTerm.close priv p.2).toOpen = p.2)
-    (hrawParams : ∃ qs, List.Forall₂ (VarOK cur.t.scope nst.locals) nst.params.val qs ∧ TeleScoped (fun _ => False) qs)
     (hinputs : BlockStageSafeInputs cur inds ctors first)
     (hclosedInds : ∀ i ∈ inds.val, TermClosed cur.t i.d.ty)
     (hclosedCtors : ∀ c ∈ ctors.val, TermClosed cur.t c.d.ty)
     (hden : DenotesBlockInputs cur inds.val ctors.val hdr b)
-    (hfresh : BlockStageFresh g inds ctors List.nil)
     (hnames : names.val = inds.val.map (·.d.name)) (hidx : idx.val.length = inds.val.length)
     (hres : DenotesLevel cur res result) (hps : ps.Nodup)
     (hidxBounds : ∀ lv ∈ idx.val, lv.val < arenaLen cur.t.u.levels)
