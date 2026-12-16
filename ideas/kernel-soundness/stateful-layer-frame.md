@@ -301,7 +301,7 @@ A signature passes `valid_expr` only if its type has an occupied packed slot. Fo
 
 ## 3. Paper proof of the pure physical `Engine` and `Checker` frame lemma
 
-This section gives the source frames. Apply them at a generated call only through a proved equation for the same result and state, or transport the frame across a proved simulation modulo the cancellation token (§4.1). On a refusal or cancellation prove the physical postcondition on the run itself. The generated checker proofs depend on the evaluator obligations in [plan §4](stateful-layer-plan.md#4-state-per-milestone), row 4.
+This section gives the source frames. Apply them at a generated call only through a proved equation for the same result and state, or transport the frame across a proved simulation modulo the cancellation token (§4.1). On a refusal or cancellation prove the physical postcondition on the run itself. The generated checker proofs depend on the worker induction in [plan §4](stateful-layer-plan.md#4-state-per-milestone), row 4.
 
 ### 3.1 Exact Lean statement (zero `EnvOK`, zero `StoreInv`, zero `Context` resolution semantics)
 
@@ -603,9 +603,11 @@ For a successful submission, `dispatch_step_workReady` gives `WorkReady` for the
 
 ### 4.1 Checker runs and retries
 
-**Open evaluator proofs.** Both exports depend on the two inductions over the 147 evaluator members. For each induction prove the remaining member cases on their own runs. Invoking a child by the induction hypothesis leaves that child’s case to prove. The two obligations and their owner are in [M4](stateful-layer-plan.md#4-state-per-milestone).
+**Evaluator inductions.** Both exports use separate inductions over the 147 evaluator members for cancellation and for the worker frame. The open proof in [M4](stateful-layer-plan.md#4-state-per-milestone) is `worker_member_steps`. Each member must preserve handles and names on its own run, including a refusal that its caller catches.
 
-**Cancellation.** In `EvalPollSimCancel.lean`, `l014_cancel_member_steps` starts with `aborted = false` and a legal cursor. Show that success leaves `aborted = false`. If the consumed prefix contains a true poll, the first such poll must be the last poll in that prefix. Propagate refusal, `aborted = false`, `reached = some .Cancelled` and the corresponding `Unsupported` diagnostic through probes, catches and fallback branches. Other reads may follow the poll. This gives an all-false prefix for a successful invocation. It does not constrain a later attempt or a separate native verification.
+**Cancellation.** In `EvalPollSimCancel.lean`, `l014_cancel_member_steps` supplies one proof per generated member. The dependent table `buildFin147` selects each proof by the member’s index. Applying `Body.mutual_spec` gives `l014_cancel_run`. On a legal cursor with `aborted = false` at entry, `CancelMemberPost` says that success leaves `aborted = false`. If the consumed prefix contains a true poll, the invocation refuses with `aborted = false`, `reached = some .Cancelled` and the `Unsupported` diagnostic from `limits.exceeded .Cancelled`. The first true poll is the last cancellation poll in the prefix. Other reads may follow it.
+
+At a bind, split the replies at the cursor returned by the child. Success rules out a true poll in the child’s segment and gives the next call a clear abort flag. For example, in `infer_compound_loop1` the recursive call starts on the suffix left by inspecting the type and processing the selected Pi branch. A probe that recovers from exhaustion requires `aborted = true`, so it cannot recover from a true poll. Thus a successful invocation has only false polls in its segment. A later attempt or a separate native verification can still consume a true poll.
 
 **The unit of proof.** Split each generated bind at the cursor it returns (`body_bind_ok`, `body_prefix`, `allReplies_suffix`). Keep the same owner, actual terms, store and unread replies for the continuation. Inside the pool use the legal segment supplied by `SimpleReplies`. Induct on the returning loop run, so a retry uses the induction hypothesis on its continuation without assuming that retries terminate. In `L/Stateful/FlushP.lean`, the successful worker checks depend on the receipt proof in [V10](host-native-refinement.md#stateful-receipt-interpretation). The physical job frame and query simulation both depend on the open engine proofs in `EvalPollSimWorkerSpecs.lean`, including weak-head reduction for the telescope and the weak-head query.
 
