@@ -17131,30 +17131,24 @@ private def BlockExpandedRootScope {b : BlockDecl} {reg : Registry}
   (∀ j c a, OpenTerm.mentions [.priv a] (roots.root j c) = true → a < reg.length) ∧
   ∀ a : Fin reg.length, priv a.val ∉ Leap.EndStatement.fixedSpellings
 
-/-- Literal support consulted by the type checker and by host readings of the root. -/
-private def blockRootLiteralHeads : OpenTerm → List Model.Name
-  | .natLit k => `Nat :: Model.natLitUsedNames k
-  | .strLit s => `String :: Model.strLitUsedNames s
-  | .app f a | .lam f a | .pi f a => blockRootLiteralHeads f ++ blockRootLiteralHeads a
-  | .letE t v b => blockRootLiteralHeads t ++ blockRootLiteralHeads v ++ blockRootLiteralHeads b
-  | .proj _ _ recv => blockRootLiteralHeads recv
-  | _ => List.nil
+/-- The source of an ordinary constructor head, including the names of siblings allocated
+together with a reached container. -/
+private def BlockRootOrigin {b : BlockDecl} {reg : Registry} (roots : BlockExpandedRoots b reg)
+    (C : List Model.Row) (n : Model.Name) : Prop :=
+  (∃ i : Fin b.types.length, n ∈ (roots.former (Fin.castAdd reg.length i)).allNames) ∨
+  (∃ i ∈ b.types, ∃ c ∈ i.ctors, n ∈ c.sig.type.mentions) ∨
+  (∃ row ∈ C, (row.kind.isFormer = true ∨ ∃ ind np fields, row.kind = .ctor ind np fields) ∧
+    n ∈ row.type.mentions) ∨
+  ∃ row ∈ C, row.kind.isFormer = true ∧ n = row.name
 
-/-- The nonlocal heads in every expanded root are reached from the entry's dependency cone.
-A supported literal's predecessor rows enter through the captured spelling list. -/
+/-- Discovery bounds names of full roots, including their rebound parameter domains. -/
 private def BlockExpandedRootCone {b : BlockDecl} {reg : Registry}
     (roots : BlockExpandedRoots b reg) (k : Model.K) (sp : List Model.Name) (rs : List Model.Row) : Prop :=
   let decl := Model.Decl.inductive b.params b.types
   let rootRefs (root : OpenTerm) :=
-    (∀ n ∈ root.allNames, n ∈ b.types.map (·.sig.name) ∨ n ∈ Model.coneReach sp k.entries decl rs) ∧
-    (∀ n ∈ blockRootLiteralHeads root, ∀ row ∈ logical k.entries, row.name = n →
-      row ∈ Model.cone sp k.entries decl rs)
+    ∀ n ∈ root.allNames, n ∈ b.types.map (·.sig.name) ∨ n ∈ Model.coneReach sp k.entries decl rs
   (∀ j, rootRefs (roots.former j)) ∧ ∀ j c, rootRefs (roots.root j c) ∧
-    ∀ n ∈ (roots.root j c).allNames,
-      (∃ i : Fin b.types.length, n ∈ (roots.former (Fin.castAdd reg.length i)).allNames) ∨
-      (∃ i ∈ b.types, ∃ c ∈ i.ctors, n ∈ c.sig.type.mentions) ∨
-      ∃ row ∈ Model.cone sp k.entries decl rs,
-        (row.kind.isFormer = true ∨ ∃ ind np fields, row.kind = .ctor ind np fields) ∧ n ∈ row.type.mentions
+    ∀ n ∈ (roots.root j c).allNames, BlockRootOrigin roots (Model.cone sp k.entries decl rs) n
 
 /-- The original constructors resolve without any private auxiliary family in the restored environment. -/
 private def BlockPublicCtorAuxFree (b : BlockDecl) (reg : Registry) (priv : Nat → Model.Name) : Prop :=
@@ -19691,7 +19685,7 @@ private theorem former_reach {b : BlockDecl} {reg : Registry} {roots : BlockExpa
     apply List.mem_append_left
     simp only [Decl.mentions, List.mem_flatMap, List.mem_append]
     exact ⟨b.types[i], List.getElem_mem i.isLt, .inl mem⟩
-  · exact ((expanded flat).1 j |>.1 nm mem).resolve_left ((heads j).2 nm mem).1
+  · exact ((expanded flat).1 j nm mem).resolve_left ((heads j).2 nm mem).1
 
 private theorem former_clean_name {s cur : parse.Input} {k : Model.K} {g : RepGhost}
     {rows : List Model.Row} {en : nbe.Engine} {sp : List Model.Name}
@@ -22908,10 +22902,17 @@ private theorem block_root_out {s cur : parse.Input} {g : RepGhost} {k : Model.K
     ∀ j c n, n ∈ (roots.root j c).allNames → ∀ a : Fin reg.length, n ≠ priv a.val := by
   intro j c n mem a eq
   have ne : reg ≠ List.nil := by intro h; have := a.isLt; simp [h] at this
-  rcases (cone ne).2 j c |>.2 n mem with ⟨i, hi⟩ | ⟨i, hi, x, hx, hit⟩ | ⟨r, hr, _, hit⟩
+  rcases (cone ne).2 j c |>.2 n mem with ⟨i, hi⟩ | ⟨i, hi, x, hx, hit⟩ | origin
   · exact (checked ne _).2 n hi |>.2 a eq
   · exact free i hi x hx a (eq ▸ hit)
-  · obtain ⟨i, d, named, row⟩ := block_row_type_present hin (cone_mem_logical hr) hit
+  · have present : ∃ i d, DenotesName s i n ∧ g.rows i = some d := by
+      rcases origin with ⟨r, hr, _, hit⟩ | ⟨r, hr, _, rfl⟩
+      · exact block_row_type_present hin (cone_mem_logical hr) hit
+      · have memRow := cone_mem_logical hr
+        rw [← hin.rowsSafe] at memRow
+        obtain ⟨i, d, row, den⟩ := hin.forward r (List.mem_filter.mp memRow).1
+        exact ⟨i, d, hin.store.envRows.names i d row ▸ den.name, row⟩
+    obtain ⟨i, d, named, row⟩ := present
     obtain ⟨ind, get, denName, _⟩ := (scope ne).1 a
     rw [DenotesName.inj keys (named.mono grow) (eq.symm ▸ denName), fresh ind (List.mem_of_getElem? get)] at row
     cases row
@@ -25336,13 +25337,14 @@ private theorem block_ctor_names {b : BlockDecl} {reg : Registry} {roots : Block
     obtain ⟨i, hi, hc⟩ := Option.bind_eq_some_iff.mp get
     rw [← eq, openTerm_allNames_toOpen] at mem
     exact .inl ⟨i, List.mem_of_getElem? hi, .inr ⟨ctor, List.mem_of_getElem? hc, mem⟩⟩
-  rcases ((expanded empty).2 j c).2 nm mem with ⟨i, h⟩ | ⟨i, hi, ct, hc, h⟩ | ⟨r, hr, -, h⟩
+  rcases ((expanded empty).2 j c).2 nm mem with ⟨i, h⟩ | ⟨i, hi, ct, hc, h⟩ | ⟨r, hr, -, h⟩ | ⟨r, hr, _, rfl⟩
   · rw [primary, openTerm_allNames_toOpen] at h
     exact .inl ⟨_, List.getElem_mem i.isLt, .inl h⟩
   · exact .inl ⟨i, hi, .inr ⟨ct, hc, h⟩⟩
   · obtain ⟨log, hit⟩ := List.mem_filter.mp hr
     exact .inr (coneReach_refs log (mem_coneReach_of_mem_coneClosed (List.contains_iff_mem.mp hit))
       (List.mem_append_left _ h))
+  · exact .inr (mem_coneReach_of_mem_coneClosed (List.contains_iff_mem.mp (List.mem_filter.mp hr).2))
 
 private theorem block_walk_closed {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg}
     {k : Model.K} {sp ps unary binary : List Model.Name} {rs : List Model.Row} {P : List OpenBinderT}
@@ -31431,6 +31433,8 @@ private def BlockContainerDimensions (P : Pred) (ν : Renaming) {b : BlockDecl} 
     ∃ (J : Metalean.IndSig) (η : Metalean.Head _ (.inductive J)) (sort : Fin J.nsorts),
       P.ρ.coord (ν.f reg[a].key.containerOcc) = some (.ind η sort) ∧
       J.nctors sort = ctorsOfT roots.outss (b.types.length + a.val) ∧
+      reg[a].key.abstractedParams.length = J.nparams ∧
+      roots.arity (b.types.length + a.val) = J.nindices sort ∧
         ∀ c : Fin (J.nctors sort), ∃ i ctor,
           nst.inds.val[b.types.length + a.val]? = some i ∧
           (nst.ctors.val.filter (·.induct == i.d.name))[c.val]? = some ctor ∧
@@ -36470,6 +36474,12 @@ private theorem former_container_of_inv {k : Model.K} (hinv : Model.Inv k)
     exact former_container_ctor_ok hMemLogical hSafeAll (List.getElem_mem j.isLt)
       (hSigFlags _ (List.getElem_mem j.isLt)).2.2 hCtors (hCtorClosed j) hSibName m hctAt hcsLen
 
+private theorem block_logical_nodup {k : Model.K} (hinv : Model.Inv k) :
+    ((logical k.entries).map (·.name)).Nodup := by
+  have hInv0 : Model.Inv ⟨k.entries, List.nil, false⟩ :=
+    ⟨hinv.rows, hinv.checks, hinv.spelled, hinv.refsInCone, ⟨List.Pairwise.nil, by simp⟩⟩
+  exact (Model.Inv.allRows_names_nodup hInv0).sublist ((List.filter_sublist (l := allRows k.entries)).map _)
+
 /-- m3-inductive §2.1, the catalogue on either route: when every name the seeds mention is a block former or a safe
 row of `logical k.entries` (the acceptance of the stage that checks the submitted constructors: S4 on the flat
 route), taking every safe former in `logical k.entries` with its siblings and constructor trees (`Model.Inv`'s rows)
@@ -36497,10 +36507,7 @@ private theorem block_catalogue {k : Model.K} {b : BlockDecl} {seeds : List (Lis
     exact Classical.choose_spec (former_container_of_inv hinv hr.1 hr.2)
   refine ⟨containers, ?_, ?_, hCont, ?_⟩
   · rw [hKeys]
-    have hInv0 : Model.Inv ⟨k.entries, List.nil, false⟩ :=
-      ⟨hinv.rows, hinv.checks, hinv.spelled, hinv.refsInCone, ⟨List.Pairwise.nil, by simp⟩⟩
-    exact (Model.Inv.allRows_names_nodup hInv0).sublist
-      (((List.filter_sublist (l := logical k.entries)).trans (List.filter_sublist (l := allRows k.entries))).map _)
+    exact (block_logical_nodup hinv).sublist ((List.filter_sublist (l := logical k.entries)).map _)
   · intro n hn hmem
     rw [hKeys] at hmem
     obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hmem
@@ -36534,6 +36541,582 @@ private theorem block_catalogue {k : Model.K} {b : BlockDecl} {seeds : List (Lis
       rw [hKeys, ← hrName]
       exact List.mem_map_of_mem (List.mem_filter.mpr ⟨hrMem, hf⟩)
 
+private theorem block_seed_origin {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg}
+    {seeds C} (shape : BlockSeeds b seeds) :
+    ∀ item ∈ seeds, ∀ ct ∈ item, ∀ n ∈ ct.allNames, BlockRootOrigin roots C n := by
+  intro item hi ct hc n hn
+  obtain ⟨i, mem, pairs⟩ := HostBridge.forall₂_mem_right shape hi
+  obtain ⟨c, cmem, eq⟩ := HostBridge.forall₂_mem_right pairs hc
+  obtain ⟨tree, read, peel⟩ := Option.bind_eq_some_iff.mp eq
+  have full := dexpr_peelPis_allNames peel n hn
+  rw [openTerm_toClosedDExpr_allNames read, openTerm_allNames_toOpen] at full
+  exact .inr (.inl ⟨i, mem, c, cmem, full⟩)
+
+private theorem block_discovery_reach {k : Model.K} {b : BlockDecl} {ps sp : List Model.Name}
+    {rs : List Model.Row} {containers : List (Model.Name × ContainerAt SessionHead Model.Name)}
+    {seeds : List (List (DExpr SessionHead))} {reg : Registry} {roots : BlockExpandedRoots b reg}
+    (hcat : ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds)
+    (hdisc : BlockDiscoveryLayout (logical k.entries) b ps containers seeds reg roots) :
+    let S := Model.coneReach sp k.entries (.inductive b.params b.types) rs
+    let C := Model.cone sp k.entries (.inductive b.params b.types) rs
+    (∀ item ∈ roots.outss, ∀ ct ∈ item, ∀ m ∈ ct.allNames, m ∈ S ∧ BlockRootOrigin roots C m) ∧
+    ∀ a : Fin reg.length, reg[a].key.containerOcc ∈ S ∧
+      ∀ p ∈ reg[a].key.abstractedParams, ∀ m ∈ p.allNames, m ∈ S := by
+  classical
+  intro S C
+  let allowed := S.filter fun m => decide (BlockRootOrigin roots C m)
+  have spec (m) : m ∈ allowed ↔ m ∈ S ∧ BlockRootOrigin roots C m := by
+    simp only [allowed, List.mem_filter, decide_eq_true_eq]
+  have seedsCl := (Model.blockLayoutPos_cone_seedsCl (sp := sp) (before := k.entries) (rs := rs)
+    (b := b) hdisc.1).2
+  have reached : ∀ r ∈ C, r.name ∈ S := fun r hr =>
+    mem_coneReach_of_mem_coneClosed (List.contains_iff_mem.mp (List.mem_filter.mp hr).2)
+  have catCl (n ci) (mem : (n, ci) ∈ containers) (hn : n ∈ allowed) :
+      (∀ s ∈ ci.siblingOccs, s ∈ allowed) ∧
+      (∀ ss ∈ ci.siblingCtors, ∀ ct ∈ ss, ∀ m ∈ ct.allNames, m ∈ allowed) := by
+    obtain ⟨siblings, ctors⟩ := Model.cone_container_sources hcat mem ((spec n).mp hn).1
+    constructor
+    · intro s hs
+      obtain ⟨r, hr, hk, rfl⟩ := siblings s hs
+      exact (spec _).mpr ⟨reached r hr, .inr (.inr (.inr ⟨r, hr, hk, rfl⟩))⟩
+    · intro ss hs ct hc m hm
+      obtain ⟨r, hr, hk, eq⟩ := ctors ss hs ct hc
+      rw [eq] at hm
+      exact (spec _).mpr ⟨coneReach_refs (cone_mem_logical hr) (reached r hr) (List.mem_append_left _ hm),
+        .inr (.inr (.inl ⟨r, hr, .inr hk, hm⟩))⟩
+  obtain ⟨outputs, entries, -⟩ := Model.replaceQueueAt_prune_rename (ν := Model.Renaming.id)
+    (S := allowed) (keepFn := fun _ => true) hcat.1 (fun _ _ _ _ => rfl) catCl
+    hdisc.2.1 (fun _ h => nomatch h) (fun item hi ct hc m hm =>
+      (spec m).mpr ⟨seedsCl item hi ct hc m hm, block_seed_origin hdisc.1 item hi ct hc m hm⟩)
+  refine ⟨fun item hi ct hc m hm => (spec m).mp (outputs item hi ct hc m hm), fun a => ?_⟩
+  have fields := entries _ (List.getElem_mem a.isLt)
+  exact ⟨((spec _).mp fields.1).1, fun p hp m hm => ((spec _).mp (fields.2.1 p hp m hm)).1⟩
+
+private theorem block_param_names {unary binary : List Model.Name} {t : OpenTerm}
+    {k : Nat} {P : List OpenBinderT} (opened : ParamOpenAt unary binary t k P) :
+    ∀ n ∈ P.flatMap (fun p => p.2.allNames), n ∈ t.allNames := by
+  induction P generalizing t k with
+  | nil => exact fun _ h => nomatch h
+  | cons p ps ih =>
+    cases t <;> simp only [ParamOpenAt] at opened
+    obtain ⟨_, strip, tail⟩ := opened
+    intro n hn
+    rcases List.mem_append.mp hn with h | h
+    · exact List.mem_append_left _ ((unannotatesT_prune_rename (ν := Model.Renaming.id)
+        (keepFn := fun _ => true) (fun _ _ _ => rfl) (fun _ _ _ => rfl)
+        strip (fun _ h => h)).1 n h)
+    · have h' := ih tail n h
+      exact List.mem_append_right _ ((openTerm_substOne_allNames _ _ _ n h').resolve_right (fun m => nomatch m))
+
+private theorem block_bound_names {params : List OpenBinderT} {e : OpenTerm}
+    {d body : DExpr SessionHead} {np : Nat} (len : params.length = np)
+    (bound : ∃ t, e = OpenTermH.bindRaw false params t)
+    (tree : OpenTerm.toClosedDExpr e = some d) (peeled : DExpr.peelPis np d = some body) :
+    e.allNames = (params.flatMap fun p => p.2.allNames) ++ body.allNames := by
+  obtain ⟨t, rfl⟩ := bound
+  obtain ⟨y, hy, read⟩ := openTerm_peelPis_of_toClosedDExpr np tree peeled
+  obtain ⟨z, hz, names⟩ := openTerm_peelPis_bindRaw_allNames params t
+  rw [len, hy] at hz
+  cases Option.some.inj hz
+  rw [openTerm_bindRaw_allNames, openTerm_toClosedDExpr_allNames read, names]
+
+private theorem block_expanded_root_cone_of_discovery {k : Model.K} {b : BlockDecl}
+    {ps containers seeds} {sp unary binary : List Model.Name} {reg : Registry}
+    {roots : BlockExpandedRoots b reg} {P : List OpenBinderT}
+    (primary : BlockPrimaryRoots roots)
+    (cat : ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds)
+    (disc : BlockDiscoveryLayout (logical k.entries) b ps containers seeds reg roots)
+    (len : P.length = b.params)
+    (opened : ∃ h0 : 0 < b.types.length, ParamOpenAt unary binary (b.types[0]'h0).sig.type.toOpen 0 P)
+    (hf : ∀ a : Fin reg.length, ∃ body, roots.former (Fin.natAdd b.types.length a) =
+      OpenTermH.bindRaw false P body)
+    (hc : ∀ j c, ∃ body, roots.root j c = OpenTermH.bindRaw false P body)
+    (rs : List Model.Row) : BlockExpandedRootCone roots k sp rs := by
+  let S := Model.coneReach sp k.entries (.inductive b.params b.types) rs
+  let C := Model.cone sp k.entries (.inductive b.params b.types) rs
+  obtain ⟨outReach, regReach⟩ := block_discovery_reach (sp := sp) (rs := rs) cat disc
+  have orig (i : Fin b.types.length) : ∀ n ∈ (roots.former (Fin.castAdd reg.length i)).allNames, n ∈ S := by
+    rw [primary, openTerm_allNames_toOpen]
+    exact ((Model.blockLayoutPos_cone_seedsCl (sp := sp) (before := k.entries) (rs := rs)
+      (b := b) disc.1).1 i).1
+  obtain ⟨h0, openP⟩ := opened
+  have params (n) (hn : n ∈ P.flatMap (fun p => p.2.allNames)) : n ∈ S ∧ BlockRootOrigin roots C n := by
+    let i : Fin b.types.length := ⟨0, h0⟩
+    have mem : n ∈ (roots.former (Fin.castAdd reg.length i)).allNames := by
+      rw [primary]
+      exact block_param_names openP n hn
+    exact ⟨orig i n mem, .inl ⟨i, mem⟩⟩
+  constructor
+  · refine Fin.addCases (m := b.types.length) (n := reg.length)
+      (fun i n hn => .inr (orig i n hn)) ?_
+    intro a n hn
+    obtain ⟨r, hr, nameEq, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, read, src, peel, copy, body⟩ :=
+      disc.2.2.2.1 a
+    rw [block_bound_names len (hf a) read body] at hn
+    right
+    rcases List.mem_append.mp hn with hp | hb
+    · exact (params n hp).1
+    rcases dexpr_instTerms_allNames _ _ _ n hb with h | ⟨arg, ha, h⟩
+    · rw [dexpr_copyLevels_allNames _ _ copy] at h
+      have mem := dexpr_peelPis_allNames peel n h
+      rw [openTerm_toClosedDExpr_allNames src, openTerm_allNames_toOpen] at mem
+      exact coneReach_refs hr (by rw [nameEq]; exact (regReach a).1) (List.mem_append_left _ mem)
+    · exact (regReach a).2 arg ha n h
+  · intro j c
+    obtain ⟨_, _, read, peel, slot⟩ := disc.2.2.2.2 j c
+    obtain ⟨item, hi, hit⟩ := Option.bind_eq_some_iff.mp slot
+    have names (n) (hn : n ∈ (roots.root j c).allNames) : n ∈ S ∧ BlockRootOrigin roots C n := by
+      rw [block_bound_names len (hc j c) read peel] at hn
+      exact (List.mem_append.mp hn).elim (params n) (outReach item (List.mem_of_getElem? hi) _
+        (List.mem_of_getElem? hit) n)
+    exact ⟨fun n h => .inr (names n h).1, fun n h => (names n h).2⟩
+
+private theorem block_container_coords {H : Pred} {ν : Model.Renaming}
+    {before : List Model.Entry} {sp : List Model.Name} {d : Model.Decl} {rs : List Model.Row}
+    (hosts : Model.Hosts H ν (cone sp before d rs))
+    {r : Model.Row} (mem : r ∈ logical before) (reach : r.name ∈ coneReach sp before d rs)
+    {np ni cs rec refl nst all res idx} (kind : r.kind = .former np ni cs rec refl nst all res idx) :
+    ∃ (J : Metalean.IndSig) (η : Metalean.Head _ (.inductive J)) (sort : Fin J.nsorts),
+      H.ρ.coord (ν.f r.name) = some (.ind η sort) ∧ np = J.nparams ∧ ni = J.nindices sort ∧
+      J.nctors sort = cs.length ∧
+      ∀ c : Fin (J.nctors sort), ∀ rc ∈ logical before, cs[c.val]? = some rc.name →
+        ∀ ind np' nf, rc.kind = .ctor ind np' nf → nf = J.allCtorArity (.inl sort) c := by
+  obtain ⟨_, _, _, _, coord, _, _, _, _, _, former, -⟩ :=
+    H.denotes.reads _ (hosts r (mem_cone_of_mem_coneReach mem reach))
+  obtain ⟨J, η, sort, _, he, _, par, ar, _, ⟨len, coords⟩, -⟩ :=
+    former np ni (cs.map ν.f) rec refl nst (all.map ν.f) res idx (by rw [Row.rename, kind]; rfl)
+  rw [he] at coord
+  refine ⟨J, η, sort, coord, par, ar, len.symm.trans (List.length_map ..), ?_⟩
+  intro c rc hr hit ind np' nf hk
+  obtain ⟨lt, slot⟩ := List.getElem?_eq_some_iff.mp hit
+  have ref : rc.name ∈ r.refs := by
+    simp only [Row.refs, kind, Kind.refs, List.mem_append]
+    exact .inr (.inl (List.mem_of_getElem? hit))
+  have hrc := hosts rc (mem_cone_of_mem_coneReach hr (coneReach_refs mem reach ref))
+  obtain ⟨_, _, _, _, hcoord, _, _, _, _, _, _, ctor, -⟩ := H.denotes.reads _ hrc
+  obtain ⟨_, _, _, _, e, _, _, fields, -⟩ :=
+    ctor (ν.f ind) np' nf (by rw [Row.rename, hk]; rfl)
+  rw [e] at hcoord
+  have same := coords c.val (by rw [len]; exact c.isLt)
+  rw [List.getElem_map, slot] at same
+  cases Option.some.inj (hcoord.symm.trans same)
+  exact fields
+
+open Leap.SessionTheory (ReplaceBodyAt ReplaceCtorsAt SiblingsAt)
+
+private def BlockBatches (lookup : SessionHead → Option (ContainerAt SessionHead Model.Name))
+    (reg : Registry) : Prop :=
+  ∀ a : Fin reg.length, ∃ start hd ci ls ps entries,
+    lookup hd = some ci ∧ SiblingsAt ls ci ps entries ∧ ps.length = ci.nparams ∧
+    start ≤ a.val ∧ a.val < start + entries.length ∧ start + entries.length ≤ reg.length ∧
+    ∀ j : Fin entries.length, reg[start + j.val]? = some entries[j]
+
+private theorem block_batches_append {lookup : SessionHead → Option (ContainerAt SessionHead Model.Name)}
+    {reg entries : Registry} {hd ci ls ps}
+    (prev : BlockBatches lookup reg) (hit : lookup hd = some ci)
+    (sib : SiblingsAt ls ci ps entries) (len : ps.length = ci.nparams) :
+    BlockBatches lookup (reg ++ entries) := by
+  intro a
+  have lt : a.val < reg.length + entries.length := Nat.lt_of_lt_of_eq a.isLt (List.length_append ..)
+  by_cases h : a.val < reg.length
+  · obtain ⟨start, x, c, us, xs, es, he, hs, hl, lo, hi, bound, atSlot⟩ := prev ⟨a.val, h⟩
+    refine ⟨start, x, c, us, xs, es, he, hs, hl, lo, hi, by rw [List.length_append]; omega, fun j => ?_⟩
+    rw [List.getElem?_append_left (by omega)]
+    exact atSlot j
+  · refine ⟨reg.length, hd, ci, ls, ps, entries, hit, sib, len, by omega, lt,
+      by rw [List.length_append], fun j => ?_⟩
+    rw [List.getElem?_append_right (by omega), Nat.add_sub_cancel_left, List.getElem?_eq_getElem j.isLt]
+    rfl
+
+private theorem block_batches_body {lookup : SessionHead → Option (ContainerAt SessionHead Model.Name)}
+    {primary priv lit np us cb e σ out τ}
+    (run : ReplaceBodyAt lookup primary priv lit np us cb e σ out τ) :
+    BlockBatches lookup σ.1 → BlockBatches lookup τ.1 := by
+  induction run with
+  | existing | leaf => exact id
+  | allocate hit abs _ sib _ =>
+    intro prev
+    refine block_batches_append prev hit.2.1 sib ?_
+    rw [← (List.mapM_eq_some_iff_forall₂.mp abs).length_eq, List.length_take,
+      Nat.min_eq_left hit.2.2.2.1]
+  | app _ _ _ l r | lam _ _ l r | pi _ _ l r => exact fun h => r (l h)
+  | letE _ _ _ l m r => exact fun h => r (m (l h))
+  | proj _ ih => exact ih
+
+private theorem block_batches_queue {lookup : SessionHead → Option (ContainerAt SessionHead Model.Name)}
+    {primary priv lit np us reg q outs final}
+    (run : ReplaceQueueAt lookup primary priv lit np us reg q outs final) :
+    BlockBatches lookup reg → BlockBatches lookup final := by
+  have ctors {cs σ xs τ} (hc : ReplaceCtorsAt lookup primary priv lit np us cs σ xs τ) :
+      BlockBatches lookup σ.1 → BlockBatches lookup τ.1 := by
+    induction hc with
+    | nil => exact id
+    | cons hb _ ih => exact fun h => ih (block_batches_body hb h)
+  induction run with
+  | done => exact id
+  | step hc _ ih => exact fun h => ih (ctors hc h)
+
+private def BlockInterval (rows : List Model.Row) (reg : Registry) (start : Nat)
+    (ci : ContainerAt SessionHead Model.Name) (ls : List RawUniv) (ps : List (DExpr SessionHead)) : Prop :=
+  ContainerEntryOK rows ci.occ ci ∧ ps.length = ci.nparams ∧ start + ci.nsorts ≤ reg.length ∧
+  ∀ j : Fin ci.nsorts, ∃ a : Fin reg.length,
+    a.val = start + j.val ∧ ci.siblingOccs[j.val]? = some reg[a].key.containerOcc ∧
+    reg[a].key.containerSort = j.val ∧ reg[a].key.rawLevels = ls ∧
+    reg[a].key.abstractedParams = ps
+
+private theorem block_interval {rows names containers seeds reg}
+    (cat : ContainerCatalogueT rows names containers seeds)
+    (batches : BlockBatches (fun hd => match hd with
+      | .name n => (containers.find? (·.1 == n)).map Prod.snd
+      | .priv _ => none) reg)
+    (a : Fin reg.length) :
+    ∃ start ci ls ps, BlockInterval rows reg start ci ls ps ∧
+      start ≤ a.val ∧ a.val < start + ci.nsorts := by
+  obtain ⟨start, hd, ci, ls, ps, es, hit, ⟨ho, _, he, sib⟩, len, lo, hi, bound, slots⟩ := batches a
+  rw [he] at hi bound
+  refine ⟨start, ci, ls, ps, ⟨?_, len, bound, ?_⟩, lo, hi⟩
+  · cases hd with
+    | priv => cases hit
+    | «name» n =>
+      obtain ⟨⟨k, v⟩, found, rfl⟩ := Option.map_eq_some_iff.mp hit
+      have entry : ContainerEntryOK rows k v := cat.2.2.1 (k, v) (List.mem_of_find?_eq_some found)
+      exact entry.1.symm ▸ entry
+  · intro j
+    obtain ⟨lt, eq⟩ := List.getElem?_eq_some_iff.mp (slots ⟨j.val, by omega⟩)
+    obtain ⟨key, _⟩ := sib j
+    refine ⟨⟨start + j.val, lt⟩, rfl, ?_⟩
+    simp only [Fin.getElem_fin, eq, key]
+    exact ⟨List.getElem?_eq_getElem (by omega), trivial, trivial, trivial⟩
+
+private theorem block_interval_offset {rows reg start ci ls ps}
+    (batch : BlockInterval rows reg start ci ls ps) (a : Fin reg.length)
+    (lo : start ≤ a.val) (hi : a.val < start + ci.nsorts) :
+    start + reg[a].key.containerSort = a.val := by
+  obtain ⟨b, hb, _, hs, -⟩ := batch.2.2.2 ⟨a.val - start, by omega⟩
+  have eq : b = a := Fin.ext (hb.trans (Nat.add_sub_of_le lo))
+  subst b
+  rw [hs]
+  exact Nat.add_sub_of_le lo
+
+private theorem block_group_offsets {reg : Registry} {starts : List Usize}
+    (h : starts.map (·.val) = (List.finRange reg.length).filterMap fun a =>
+      if reg[a].key.containerSort = 0 then some a.val else none) :
+    starts.Pairwise (fun i j => i.val < j.val) ∧
+    ∀ x, x ∈ starts.map (·.val) ↔ ∃ a : Fin reg.length, a.val = x ∧ reg[a].key.containerSort = 0 := by
+  constructor
+  · have ordered : (List.finRange reg.length).Pairwise (fun i j => i.val < j.val) := by
+      rw [List.pairwise_iff_getElem]
+      intro i j hi hj lt
+      simpa only [List.getElem_finRange, Fin.val_cast] using lt
+    suffices (starts.map (·.val)).Pairwise (· < ·) from List.pairwise_map.mp this
+    rw [h]
+    apply List.Pairwise.filterMap _ _ ordered
+    intro i j lt x hx y hy
+    split at hx <;> cases hx
+    split at hy <;> cases hy
+    exact lt
+  · intro x
+    rw [h, List.mem_filterMap]
+    constructor
+    · rintro ⟨a, _, ha⟩
+      split at ha
+      · exact ⟨a, Option.some.inj ha, by assumption⟩
+      · cases ha
+    · rintro ⟨a, rfl, ha⟩
+      exact ⟨a, List.mem_finRange a, by simp only [ha, ↓reduceIte]⟩
+
+private theorem block_interval_size {rows : List Model.Row} {reg start ci ls ps ci' ls' ps'}
+    (nd : (rows.map (·.name) : List Model.Name).Nodup)
+    (left : BlockInterval rows reg start ci ls ps) (right : BlockInterval rows reg start ci' ls' ps')
+    (pos : 0 < ci.nsorts) (pos' : 0 < ci'.nsorts) : ci.nsorts = ci'.nsorts := by
+  obtain ⟨a, ha, hit, -⟩ := left.2.2.2 ⟨0, pos⟩
+  obtain ⟨b, hb, hit', -⟩ := right.2.2.2 ⟨0, pos'⟩
+  have ab := Fin.ext (ha.trans hb.symm)
+  subst b
+  obtain ⟨lt, _, r, hr, hn, _, _, _, _, _, _, _, _, _, _, hk, -⟩ :=
+    left.1.2.2.2.2.2.2.2 ⟨0, pos⟩
+  obtain ⟨lt', _, r', hr', hn', _, _, _, _, _, _, _, _, _, _, hk', -⟩ :=
+    right.1.2.2.2.2.2.2.2 ⟨0, pos'⟩
+  have same := Model.row_eq_of_name_eq_nodup nd hr hr' (by
+    rw [hn, hn']
+    exact Option.some.inj (((List.getElem?_eq_getElem lt).symm.trans hit).trans
+      (hit'.symm.trans (List.getElem?_eq_getElem lt'))))
+  rw [same, hk'] at hk
+  rw [← left.1.2.1, ← right.1.2.1, (Model.Kind.former.inj hk).2.2.2.2.2.2.1]
+
+private theorem block_group_indices {rows : List Model.Row} {reg : Registry} {starts : List Usize}
+    (ordered : starts.Pairwise (fun i j => i.val < j.val))
+    (zeros : ∀ x, x ∈ starts.map (·.val) ↔ ∃ a : Fin reg.length, a.val = x ∧ reg[a].key.containerSort = 0)
+    (batches : ∀ a : Fin reg.length, ∃ start ci ls ps, BlockInterval rows reg start ci ls ps ∧
+      start ≤ a.val ∧ a.val < start + ci.nsorts) :
+    ∃ group : Fin reg.length → Fin starts.length,
+      (∀ a, starts[group a].val + reg[a].key.containerSort = a.val) ∧
+      (∀ a, a.val < ((starts[(group a).val + 1]?).map (·.val)).getD reg.length) ∧
+      ∀ g, ∃ a : Fin reg.length, a.val = starts[g].val ∧ group a = g := by
+  have atStart (g : Fin starts.length) := (zeros starts[g].val).mp
+    (List.mem_map.mpr ⟨_, List.getElem_mem g.isLt, rfl⟩)
+  have pick (a : Fin reg.length) : ∃ g : Fin starts.length,
+      starts[g].val + reg[a].key.containerSort = a.val := by
+    obtain ⟨start, ci, ls, ps, batch, lo, hi⟩ := batches a
+    obtain ⟨z, hz, _, zero, -⟩ := batch.2.2.2 ⟨0, by omega⟩
+    obtain ⟨x, hx, val⟩ := List.mem_map.mp ((zeros start).mpr ⟨z, hz, zero⟩)
+    obtain ⟨i, lt, rfl⟩ := List.getElem_of_mem hx
+    exact ⟨⟨i, lt⟩, val.symm ▸ block_interval_offset batch a lo hi⟩
+  choose group eq using pick
+  refine ⟨group, eq, ?_, ?_⟩
+  · intro a
+    cases nextSlot : starts[(group a).val + 1]? with
+    | none => exact a.isLt
+    | some x =>
+      obtain ⟨lt, rfl⟩ := List.getElem?_eq_some_iff.mp nextSlot
+      obtain ⟨z, hz, zero⟩ := atStart ⟨_, lt⟩
+      have gt := List.pairwise_iff_getElem.mp ordered _ _ (group a).isLt lt (Nat.lt_succ_self _)
+      obtain ⟨start, ci, ls, ps, batch, lo, hi⟩ := batches a
+      have off := block_interval_offset batch a lo hi
+      have ha := eq a
+      simp only [Fin.getElem_fin] at hz ha off
+      change a.val < starts[(group a).val + 1].val
+      by_contra! h
+      have bz := block_interval_offset batch z (by omega) (by omega)
+      omega
+  · intro g
+    obtain ⟨a, ha, zero⟩ := atStart g
+    refine ⟨a, ha, Fin.ext ?_⟩
+    have same := eq a
+    rw [zero, Nat.add_zero, ha] at same
+    have nd : (starts.map (·.val)).Nodup :=
+      List.pairwise_map.mpr (ordered.imp fun lt => Nat.ne_of_lt lt)
+    exact nd.getElem_inj_iff (i := (group a).val) (j := g.val) (hi := by simp)
+      (hj := by simp) |>.mp (by simpa only [List.getElem_map, Fin.getElem_fin] using same)
+
+private theorem block_group_intervals {rows : List Model.Row} {reg : Registry} {starts : List Usize}
+    (nd : (rows.map (·.name)).Nodup)
+    (batches : ∀ a : Fin reg.length, ∃ start ci ls ps, BlockInterval rows reg start ci ls ps ∧
+      start ≤ a.val ∧ a.val < start + ci.nsorts)
+    (group : Fin reg.length → Fin starts.length)
+    (offset : ∀ a, starts[group a].val + reg[a].key.containerSort = a.val)
+    (first : ∀ g, ∃ a : Fin reg.length, a.val = starts[g].val ∧ group a = g) :
+    ∀ g : Fin starts.length, ∃ ci ls ps, BlockInterval rows reg starts[g].val ci ls ps ∧
+      ∀ a, group a = g → reg[a].key.containerSort < ci.nsorts := by
+  have pick (a : Fin reg.length) : ∃ ci ls ps, BlockInterval rows reg starts[group a].val ci ls ps ∧
+      reg[a].key.containerSort < ci.nsorts := by
+    obtain ⟨start, ci, ls, ps, batch, lo, hi⟩ := batches a
+    have eq := block_interval_offset batch a lo hi
+    have same := Nat.add_right_cancel (eq.trans (offset a).symm)
+    exact ⟨ci, ls, ps, same ▸ batch, by omega⟩
+  intro g
+  obtain ⟨z, _, rfl⟩ := first g
+  obtain ⟨ci, ls, ps, batch, lt⟩ := pick z
+  refine ⟨ci, ls, ps, batch, fun a ha => ?_⟩
+  obtain ⟨c, us, xs, other, bound⟩ := pick a
+  simp only [Fin.getElem_fin, ha] at other
+  rw [block_interval_size nd batch other (by omega) (by omega)]
+  exact bound
+
+private theorem block_key_eq {x y : Leap.SessionTheory.AuxKeyAt SessionHead Model.Name}
+    (occ : x.containerOcc = y.containerOcc) (sort : x.containerSort = y.containerSort)
+    (us : x.rawLevels = y.rawLevels) (ps : x.abstractedParams = y.abstractedParams) : x = y := by
+  cases x
+  cases y
+  simp only at occ sort us ps
+  rw [occ, sort, us, ps]
+
+private theorem block_key_index {reg : Registry} (keys : (reg.map (·.key)).Nodup)
+    {a c : Fin reg.length} (occ : (reg.get a).key.containerOcc = (reg.get c).key.containerOcc)
+    (sort : (reg.get a).key.containerSort = (reg.get c).key.containerSort)
+    (us : (reg.get a).key.rawLevels = (reg.get c).key.rawLevels)
+    (ps : (reg.get a).key.abstractedParams = (reg.get c).key.abstractedParams) : a = c := by
+  have key := block_key_eq occ sort us ps
+  exact Fin.ext ((keys.getElem_inj_iff (i := a.val) (j := c.val)
+    (hi := by simp) (hj := by simp)).mp (by simpa only [List.getElem_map, List.get_eq_getElem] using key))
+
+private theorem block_group_whole {reg : Registry} {n : Nat}
+    (keys : (reg.map (·.key)).Nodup)
+    (group : Fin reg.length → Fin n) (sibs : Fin n → List Model.Name)
+    (occ : ∀ a, (sibs (group a))[(reg.get a).key.containerSort]? = some (reg.get a).key.containerOcc)
+    (agree : ∀ a b, group a = group b → (reg.get a).key.rawLevels = (reg.get b).key.rawLevels ∧
+      (reg.get a).key.abstractedParams = (reg.get b).key.abstractedParams)
+    (complete : ∀ g, ∀ s : Fin (sibs g).length, ∃ a, group a = g ∧ (reg.get a).key.containerSort = s.val)
+    (a b : Fin reg.length) (same : sibs (group a) = sibs (group b))
+    (levels : (reg.get a).key.rawLevels = (reg.get b).key.rawLevels)
+    (params : (reg.get a).key.abstractedParams = (reg.get b).key.abstractedParams) : group a = group b := by
+  have hit := occ a
+  have hit' := (congrArg (fun xs : List Model.Name => xs[(reg.get a).key.containerSort]?) same.symm).trans hit
+  obtain ⟨c, hc, sort⟩ := complete (group b) ⟨_, (List.getElem?_eq_some_iff.mp hit').1⟩
+  have slot := occ c
+  rw [hc, sort] at slot
+  obtain ⟨us, ps⟩ := agree c b hc
+  have eq := block_key_index keys (a := a) (c := c) (Option.some.inj (hit'.symm.trans slot))
+    sort.symm (levels.trans us.symm) (params.trans ps.symm)
+  exact (congrArg group eq).trans hc
+
+private theorem block_sibling_rows {k : Model.K} (hinv : Model.Inv k)
+    {ci : ContainerAt SessionHead Model.Name} (entry : ContainerEntryOK (logical k.entries) ci.occ ci) :
+    ∃ nested, ∀ n ∈ ci.siblingOccs, ∃ r ∈ logical k.entries, r.name = n ∧
+      r.unsafeFlag = false ∧ r.partialFlag = false ∧
+      ∃ np ni cs rec refl res idx, r.kind = .former np ni cs rec refl nested ci.siblingOccs res idx := by
+  obtain ⟨r, mem, _, _, _, _, _, _, _, _, _, _, _, kind⟩ := entry.2.2.2.2.2.2.1
+  obtain ⟨i, hi, np, types, syn, s, hsig, _, safe, formers, -⟩ :=
+    safe_former_block_of_inv hinv mem (by rw [kind]; rfl)
+  have logicalRow {x} (hx : x ∈ k.entries[i].rows) : x ∈ logical k.entries :=
+    List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨_, List.getElem_mem hi, hx⟩,
+      by simp only [(safe x hx).1, (safe x hx).2, Bool.not_false, Bool.and_self]⟩
+  obtain ⟨row, slot, eq, _, _, hk⟩ := formers s
+  have same := Model.row_eq_of_name_eq_nodup (block_logical_nodup hinv) mem
+    (logicalRow (List.mem_of_getElem? slot)) (hsig.1.symm.trans eq.1)
+  have sibs : ci.siblingOccs = types.map (·.sig.name) := by
+    rw [same, hk] at kind
+    exact (Model.Kind.former.inj kind).2.2.2.2.2.2.1.symm
+  refine ⟨syn.registry.length, ?_⟩
+  rw [sibs]
+  intro n hn
+  obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hn
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ht
+  obtain ⟨x, hit, hx, _, _, hkind⟩ := formers ⟨j, hj⟩
+  have memx := List.mem_of_getElem? hit
+  exact ⟨x, logicalRow memx, hx.1.symm, (safe x memx).1, (safe x memx).2, _, _, _, _, _, _, _, hkind⟩
+
+private theorem block_interval_slot {rows reg start ci ls ps} (batch : BlockInterval rows reg start ci ls ps)
+    (a : Fin reg.length) (offset : start + reg[a].key.containerSort = a.val)
+    (lt : reg[a].key.containerSort < ci.nsorts) :
+    ci.siblingOccs[reg[a].key.containerSort]? = some reg[a].key.containerOcc ∧
+    reg[a].key.rawLevels = ls ∧ reg[a].key.abstractedParams = ps := by
+  obtain ⟨x, hx, nameEq, _, u, p⟩ := batch.2.2.2 ⟨_, lt⟩
+  have same : x = a := Fin.ext (hx.trans offset)
+  subst x
+  exact ⟨nameEq, u, p⟩
+
+private theorem block_group_partition {k : Model.K} {reg : Registry} {nst : inductive.Nested}
+    (hinv : Model.Inv k) (keys : (reg.map (·.key)).Nodup)
+    (ordered : nst.groups.val.Pairwise (fun i j => i.val < j.val))
+    (group : Fin reg.length → Fin nst.groups.val.length)
+    (offset : ∀ a, nst.groups.val[group a].val + reg[a].key.containerSort = a.val)
+    (upper : ∀ a, a.val < ((nst.groups.val[(group a).val + 1]?).map (·.val)).getD reg.length)
+    (first : ∀ g, ∃ a : Fin reg.length, a.val = nst.groups.val[g].val ∧ group a = g)
+    (ci : Fin nst.groups.val.length → ContainerAt SessionHead Model.Name)
+    (ls : Fin nst.groups.val.length → List RawUniv)
+    (ps : Fin nst.groups.val.length → List (DExpr SessionHead))
+    (batch : ∀ g : Fin nst.groups.val.length, BlockInterval (logical k.entries) reg nst.groups.val[g].val (ci g) (ls g) (ps g))
+    (bound : ∀ g a, group a = g → reg[a].key.containerSort < (ci g).nsorts) :
+    ∃ gp : GroupPartition (logical k.entries) reg, BlockGroupsMatch nst gp := by
+  have data (a : Fin reg.length) := block_interval_slot (batch (group a)) a (offset a) (bound _ a rfl)
+  have complete (g) (s : Fin (ci g).siblingOccs.length) :
+      ∃ a, group a = g ∧ reg[a].key.containerSort = s.val := by
+    obtain ⟨a, ha, _, sort, -⟩ :=
+      (batch g).2.2.2 ⟨s.val, Nat.lt_of_lt_of_eq s.isLt (batch g).1.2.1⟩
+    refine ⟨a, Fin.ext ?_, sort⟩
+    have eq := (offset a).trans ha
+    rw [sort] at eq
+    have nd : (nst.groups.val.map (·.val)).Nodup := List.pairwise_map.mpr (ordered.imp fun lt => Nat.ne_of_lt lt)
+    exact (nd.getElem_inj_iff (i := (group a).val) (j := g.val) (hi := by simp) (hj := by simp)).mp
+      (by simpa only [List.getElem_map, Fin.getElem_fin] using Nat.add_right_cancel eq)
+  choose nested rows using fun g => block_sibling_rows hinv (batch g).1
+  refine ⟨⟨_, group, nested, fun g => (ci g).siblingOccs, ls, ps, ?_, fun a => (data a).1,
+    block_group_whole keys group _ (fun a => (data a).1) ?_ complete, complete⟩, rfl, ?_, ?_⟩
+  · intro a
+    obtain ⟨r, hr, hn, hu, hp, np, ni, cs, rec, refl, res, idx, hk⟩ :=
+      rows (group a) _ (List.mem_of_getElem? (data a).1)
+    exact ⟨r, hr, hn, hu, hp, np, ni, cs, rec, refl, res, idx, hk, (data a).2⟩
+  · intro a b eq
+    exact ⟨(data a).2.1.trans ((congrArg ls eq).trans (data b).2.1.symm),
+      (data a).2.2.trans ((congrArg ps eq).trans (data b).2.2.symm)⟩
+  · intro a
+    exact ⟨_, List.getElem?_eq_getElem (group a).isLt, Nat.le.intro (offset a), upper a⟩
+  · intro g
+    obtain ⟨a, ha, hg⟩ := first g
+    exact ⟨_, a, List.getElem?_eq_getElem g.isLt, ha, hg⟩
+
+private theorem block_discovery_groups {k : Model.K} {b : BlockDecl} {ps containers seeds}
+    {reg : Registry} {roots : BlockExpandedRoots b reg} {nst : inductive.Nested}
+    (hinv : Model.Inv k)
+    (cat : ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds)
+    (disc : BlockDiscoveryLayout (logical k.entries) b ps containers seeds reg roots)
+    (starts : nst.groups.val.map (·.val) = (List.finRange reg.length).filterMap fun a =>
+      if reg[a].key.containerSort = 0 then some a.val else none) :
+    ∃ gp : GroupPartition (logical k.entries) reg, BlockGroupsMatch nst gp := by
+  have nd := block_logical_nodup hinv
+  have keys := (Model.replaceQueueAt_catalogue_regAllocInv nd cat disc.2.1).1
+  have batches := block_interval cat (block_batches_queue disc.2.1 (fun a => Fin.elim0 a))
+  obtain ⟨ordered, zeros⟩ := block_group_offsets starts
+  obtain ⟨group, offset, upper, first⟩ := block_group_indices ordered zeros batches
+  choose ci ls params batch bound using block_group_intervals nd batches group offset first
+  exact block_group_partition hinv keys ordered group offset upper first ci ls params batch bound
+
+private theorem block_primary_count {rows : List Model.Row} {b : BlockDecl} {ps containers seeds}
+    {reg : Registry} {roots : BlockExpandedRoots b reg}
+    (disc : BlockDiscoveryLayout rows b ps containers seeds reg roots) :
+    ∀ j : Fin b.types.length, b.types[j].ctors.length = ctorsOfT roots.outss j.val := by
+  have seedsLen := disc.1.length_eq
+  obtain ⟨_, _, prim, _⟩ := Model.ReplaceQueueAt.full_spec disc.2.1
+  intro j
+  have lt := Nat.lt_of_lt_of_eq j.isLt seedsLen
+  obtain ⟨ho, _, _, _, _, run⟩ := prim j.val lt
+  rw [ctorsOfT, List.getElem?_eq_getElem ho]
+  exact (disc.1.get j.isLt lt).length_eq.trans run.length_prefix.1.symm
+
+private theorem block_interval_former {rows : List Model.Row} {reg start ci ls ps}
+    (batch : BlockInterval rows reg start ci ls ps)
+    (a : Fin reg.length) (lo : start ≤ a.val) (hi : a.val < start + ci.nsorts) :
+    ∃ r ∈ rows, r.name = reg[a].key.containerOcc ∧
+      ∃ ni cs rec refl nst all res idx,
+        r.kind = .former reg[a].key.abstractedParams.length ni cs rec refl nst all res idx := by
+  have off := block_interval_offset batch a lo hi
+  obtain ⟨x, hx, nameEq, _, _, params⟩ :=
+    batch.2.2.2 ⟨reg[a].key.containerSort, by omega⟩
+  have same : x = a := Fin.ext (hx.trans off)
+  subst x
+  obtain ⟨lt, _, r, hr, hn, _, _, _, ni, cs, rec, refl, nst, res, idx, hk, -⟩ :=
+    batch.1.2.2.2.2.2.2.2 ⟨reg[a].key.containerSort, by omega⟩
+  refine ⟨r, hr, hn.trans (Option.some.inj ((List.getElem?_eq_getElem lt).symm.trans nameEq)),
+    ni, cs, rec, refl, nst, ci.siblingOccs, res, idx, ?_⟩
+  rw [params, batch.2.1, hk]
+
+private theorem block_discovery_arity {rows : List Model.Row} {b : BlockDecl} {ps containers seeds}
+    {reg : Registry} {roots : BlockExpandedRoots b reg} {cur nst ctorNames}
+    (nd : (rows.map (·.name)).Nodup)
+    (cat : ContainerCatalogueT rows (b.types.map (·.sig.name)) containers seeds)
+    (disc : BlockDiscoveryLayout rows b ps containers seeds reg roots)
+    (aux : BlockAuxCtorMap rows roots cur nst ctorNames) (a : Fin reg.length) :
+    ∃ r ∈ rows, r.name = reg[a].key.containerOcc ∧
+      ∃ rec refl nested all res idx,
+        r.kind = .former reg[a].key.abstractedParams.length (roots.arity (b.types.length + a.val))
+          (ctorNames a) rec refl nested all res idx := by
+  obtain ⟨start, ci, ls, pars, batch, lo, hi⟩ :=
+    block_interval cat (block_batches_queue disc.2.1 (fun z => Fin.elim0 z)) a
+  obtain ⟨r, hr, hn, _, _, _, _, _, _, _, _, hk⟩ := block_interval_former batch a lo hi
+  obtain ⟨x, hx, nx, _, _, _, _, _, _, _, _, _, kx, arity, -⟩ := disc.2.2.2.1 a
+  obtain ⟨_, y, hy, ny, _, _, rec, refl, nested, all, res, idx, ky⟩ := aux.1 a
+  rw [Model.row_eq_of_name_eq_nodup nd hr hy (hn.trans ny.symm), ky] at hk
+  rw [Model.row_eq_of_name_eq_nodup nd hx hy (nx.trans ny.symm), ky] at kx
+  refine ⟨y, hy, ny, rec, refl, nested, all, res, idx, ?_⟩
+  rw [ky, arity, ← (Model.Kind.former.inj hk).1, ← (Model.Kind.former.inj kx).2.1]
+
+private theorem block_discovery_dims {k : Model.K} {b : BlockDecl} {ps containers seeds sp rs}
+    {reg : Registry} {roots : BlockExpandedRoots b reg} {cur nst ctorNames}
+    (hinv : Model.Inv k)
+    (cat : ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds)
+    (disc : BlockDiscoveryLayout (logical k.entries) b ps containers seeds reg roots)
+    (aux : BlockAuxCtorMap (logical k.entries) roots cur nst ctorNames)
+    (slots : ∀ a : Fin reg.length, ∀ c : Fin (ctorsOfT roots.outss (b.types.length + a.val)),
+      ∃ i ctor, ∃ rc ∈ logical k.entries,
+        nst.inds.val[b.types.length + a.val]? = some i ∧
+        (nst.ctors.val.filter (·.induct == i.d.name))[c.val]? = some ctor ∧
+        (ctorNames a)[c.val]? = some rc.name ∧
+        (∃ ind np, rc.kind = .ctor ind np ctor.fields.val) ∧ CtorHandlesIn cur.t ctor) :
+    BlockAtHosts k b sp rs (fun P ν => BlockContainerDimensions P ν roots cur nst) := by
+  intro _ _ H ν hosts _ _
+  refine ⟨block_primary_count disc, fun a => ?_⟩
+  obtain ⟨r, hr, hn, _, _, _, _, _, _, hk⟩ :=
+    block_discovery_arity (block_logical_nodup hinv) cat disc aux a
+  have reached := (block_discovery_reach (sp := sp) (rs := rs) cat disc).2 a
+  obtain ⟨J, η, sort, coord, params, indices, count, fields⟩ :=
+    block_container_coords hosts hr (by rw [hn]; exact reached.1) hk
+  rw [hn] at coord
+  have len := count.trans (aux.1 a).1
+  refine ⟨J, η, sort, coord, len, params, indices, fun c => ?_⟩
+  obtain ⟨i, ctor, rc, mem, hi, hc, slot, ⟨ind, np, kind⟩, handles⟩ := slots a (c.cast len)
+  exact ⟨i, ctor, hi, hc, fields c rc mem slot ind np _ kind, handles⟩
+
 /-- m3-inductive §2.2 N1. Discovery produces the catalogue, the registry and the expanded trees.
 Container coordinates and arities are read from the host before N3 builds its constructor evidence.
 The catalogue's queried names are justified after the submitted constructors are checked. -/
@@ -36545,6 +37128,10 @@ private theorem block_stage_discover {s cur mid out : parse.Input} {k : Model.K}
     (hin : BlockInputNeutral s k g rows) (hinv : Model.Inv k) (hmid : BlockStageNeutral s g rows List.nil cur checks)
     (hinputs : BlockInputsWF cur inds.val ctors.val) (hhdr : BlockHeaderWF cur hdr)
     (hden : DenotesBlockInputs cur inds.val ctors.val hdr b)
+    (hfieldsC : ∀ c ∈ ctors.val, c.fields.val ≤ 2 ^ 32)
+    (horder : CtorsFamilyMajor inds.val ctors.val)
+    (hparamEq : ∀ i₀, inds.val[0]? = some i₀ →
+      (∀ i ∈ inds.val, i.d.params = i₀.d.params) ∧ (∀ c ∈ ctors.val, c.d.params = i₀.d.params))
     (hclosedInds : ∀ i ∈ inds.val, TermClosed cur.t i.d.ty)
     (hclosedCtors : ∀ c ∈ ctors.val, TermClosed cur.t c.d.ty)
     (hps : List.Forall₂ (DenotesName cur) hdr.ps.val ps)
@@ -36565,6 +37152,13 @@ private theorem block_stage_discover {s cur mid out : parse.Input} {k : Model.K}
     (ctors.val.map (·.d.name)) <+: (nst'.ctors.val.map (·.d.name)) ∧
     (nst'.mapping.val.map Prod.fst).Nodup ∧
     BlockFormerAbsent g (alloc.vec.Vec.deref nst'.inds) ∧
+    CtorsFamilyMajor nst'.inds.val nst'.ctors.val ∧
+    (∀ i ∈ nst'.inds.val, i.d.unsafe_ = false ∧ i.d.«partial» = false ∧ i.d.params = nst'.ps) ∧
+    (∀ c ∈ nst'.ctors.val, c.d.unsafe_ = false ∧ c.d.«partial» = false ∧ c.d.params = nst'.ps ∧
+      c.d.identity = none ∧ c.fields.val ≤ 2 ^ 32) ∧
+    (nst'.mapping.val ≠ List.nil →
+      ∃ i ∈ inds.val, ∃ c ∈ nst'.ctors.val, c.induct = i.d.name ∧
+        ∃ p ∈ nst'.mapping.val, MentionsName out.t c.d.ty p.1) ∧
     ∃ (containers : List (Model.Name × ContainerAt SessionHead Model.Name))
       (seeds : List (List (DExpr SessionHead))) (reg : Registry)
       (roots : BlockExpandedRoots b reg) (priv : Nat → Model.Name)
@@ -36576,7 +37170,11 @@ private theorem block_stage_discover {s cur mid out : parse.Input} {k : Model.K}
         (∃ gp : GroupPartition (logical k.entries) reg, BlockGroupsMatch nst' gp) ∧
         BlockAuxCtorMap (logical k.entries) roots out nst' ctorNames ∧
         BlockDiscoveryLayout (logical k.entries) b ps containers seeds reg roots) ∧
-      P.length = b.params ∧ (P.map Prod.fst).Nodup ∧ BlockStageParams out priv nst'.params nst'.locals P ∧
+      P.length = b.params ∧ P.map Prod.fst = List.range b.params ∧
+      (∃ h0 : 0 < memberCountT b reg, ParamOpenAt unary binary (roots.former ⟨0, h0⟩) 0 P) ∧
+      BlockStageParams out priv nst'.params nst'.locals P ∧
+      (∃ qs, List.Forall₂ (VarOK out.t.scope nst'.locals) nst'.params.val qs ∧ TeleScoped (fun _ => False) qs) ∧
+      (∀ p ∈ P, (OpenTerm.close priv p.2).toOpen = p.2) ∧
       BlockPrimaryFormersDenote out (alloc.vec.Vec.deref nst'.inds) b ∧
       (BlockSeedRefs (logical k.entries) b seeds →
         ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds) ∧
@@ -44415,8 +45013,8 @@ private theorem block_nested_dims_mono {b : BlockDecl} {reg : Registry}
     BlockContainerDimensions host ν roots z after := by
   obtain ⟨shape, values⟩ := setNestedCount hcount
   refine ⟨hdims.1, fun j => ?_⟩
-  obtain ⟨J, η, sort, coord, arity, hctors⟩ := hdims.2 j
-  refine ⟨J, η, sort, coord, arity, fun c => ?_⟩
+  obtain ⟨J, η, sort, coord, arity, params, indices, hctors⟩ := hdims.2 j
+  refine ⟨J, η, sort, coord, arity, params, indices, fun c => ?_⟩
   obtain ⟨i, ctor, hi, hc, hfields, hh⟩ := hctors c
   refine ⟨{ i with nested := n }, ctor, ?_, ?_, hfields, DeclHandlesIn.grow_bounds ht hl hh⟩
   · rw [values, List.getElem?_map, hi]
@@ -44740,6 +45338,7 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
     {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {nested : Usize} {result : U32}
     {idx : alloc.vec.Vec U32} (rs : List Model.Row)
     (hfront : BlockFrontOut s₁ k g rows inds ctors header b first ps recnames used cur checks)
+    (hfieldsC : ∀ c ∈ ctors.val, c.fields.val ≤ 2 ^ 32)
     (hsafe : blockSafeB b = true)
     (hin : BlockInputNeutral s₁ k g rows) (hinv : Model.Inv k) (hsp : BlockStageSpells s₁ sp)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
@@ -44768,11 +45367,19 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
     originalCtors, occurrences, declareCtors⟩ := calls
   clear hrun
   obtain ⟨stage2, nst2, closedI2, closedC2, safe2, univs2, np2, levels2, gadgets2,
-    ninds2, take2, cPrefix2, mappingNodup2, absent2, containers, seeds, reg, roots, priv, ctorNames, P,
-    reg2, primaryRoots, seedShape, scope2, cone2, discovery2, pLen, pOrder, params2,
+    ninds2, take2, cPrefix2, mappingNodup2, absent2, _, _, _, _, containers, seeds, reg, roots, priv, ctorNames, P,
+    reg2, primaryRoots, seedShape, scope2, cone2, discovery2, pLen, pRange, _, params2, _, _,
     primary2, catalogue2, dims2⟩ :=
     block_stage_discover (rs := rs) hsp hin hinv hst hfront.inputs.1 hhdr
-      hden (by simpa only [is, vec_deref_val] using hfront.closed.1)
+      hden (by simpa only [cs, vec_deref_val] using hfieldsC)
+      (by simpa only [is, cs, vec_deref_val] using hfront.order)
+      (by
+        intro i₀ hi
+        have eq := Option.some.inj (hi.symm.trans hfront.inputs.2.1)
+        subst i₀
+        simpa only [is, cs, vec_deref_val] using
+          And.intro (fun i hi => (hfront.metadata i hi).2.2) (fun c hc => (hfront.ctorMetadata c hc).1))
+      (by simpa only [is, vec_deref_val] using hfront.closed.1)
       (by simpa only [cs, vec_deref_val] using hfront.closed.2) hps hsafe
       (fun c hc => (hfront.inputs.2.2.2 c hc).2.2) hfresh
       (by simpa only [is, cs, vec_deref_val] using hfront.nestedFree) hGadgets opening replaced
@@ -44827,7 +45434,7 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
     restoredModel, pkg, resolve, _, _, _, _, _, _, _, result4, _, _, pLen4, pOrder4, params4, layout4, _, _, _⟩ :=
     block_stage_auxiliary hsp stage3 hin hinv (hreply _) nst3 closedI3 closedC3
       (fun h => (discovery2 h).2.2) reg3 regNonempty primary3 primaryRoots absent3 scope3
-      cone3 (fun h => (group3 h).2) params3 ⟨pLen, pOrder⟩ ⟨ninds2, take3⟩
+      cone3 (fun h => (group3 h).2) params3 ⟨pLen, by rw [pRange]; exact List.nodup_range⟩ ⟨ninds2, take3⟩
       (block_flat_inputs_mono hfront.stage.store stage3.store g13 hinS).1
       safe3 hfront.universes univs3 np3 levels3 gadgets3 recNames3 auxNames recLength recMap
       (dimsAt stage3.store g3) savedEq'
@@ -44854,6 +45461,7 @@ private theorem block_route_nested {reply : env.Environment → DeclMapReply} {o
     {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {nested : Usize} {result : U32}
     {idx : alloc.vec.Vec U32}
     (hfront : BlockFrontOut s₁ k g rows inds ctors header b first ps recnames used cur checks)
+    (hfieldsC : ∀ c ∈ ctors.val, c.fields.val ≤ 2 ^ 32)
     (hsafe : blockSafeB b = true)
     (hin : BlockInputNeutral s₁ k g rows) (hinv : Model.Inv k) (hsp : BlockStageSpells s₁ sp)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
@@ -44963,7 +45571,7 @@ private theorem block_route_ok {reply : env.Environment → DeclMapReply} {o : O
     exact ⟨_, block_route_flat hfront hfrontNeutral hfieldsC hrecGood hin hinv hsp hm hgen⟩
   | true =>
     cases hs : blockSafeB b with
-    | true => exact block_route_nested hfront hs hin hinv hsp hreply hm hrun htwin
+    | true => exact block_route_nested hfront hfieldsC hs hin hinv hsp hreply hm hrun htwin
     | false => exact block_route_nested_unsafe hfront hfieldsC hs hin hinv hsp hreply hm hrun htwin
 
 /-- `parse.Input.return_package_verdicts` writes `package_verdicts` to the returned store's verdicts and leaves
