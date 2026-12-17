@@ -83,15 +83,6 @@ theorem PartialRepl.apps {f f' : OpenTerm} {xs ys : List OpenTerm}
   | nil => exact hf
   | cons hx _ ih => exact ih (.app hf hx)
 
-private theorem openTermH_mapVars_apps {Hd : Type}
-    (onB : Nat → Nat → OpenTermH Hd) (onF : Nat → Nat → OpenTermH Hd) (d : Nat)
-    (f : OpenTermH Hd) (xs : List (OpenTermH Hd)) :
-    (f.apps xs).mapVars onB onF d =
-      (f.mapVars onB onF d).apps (xs.map (OpenTermH.mapVars onB onF d)) := by
-  induction xs generalizing f with
-  | nil => rfl
-  | cons x xs ih => exact ih (.app f x)
-
 private theorem openTermH_mapVars_id_closed {Hd : Type}
     {onB : Nat → Nat → OpenTermH Hd}
     (hb : ∀ d i, i < d → onB d i = .bound i) :
@@ -137,7 +128,7 @@ private theorem openTermH_mapVars_id_scoped {xs : List Nat}
 
 private theorem openTerm_substOne_apps (v : OpenTerm) (d : Nat) (f : OpenTerm) (xs : List OpenTerm) :
     (f.apps xs).substOne v d = (f.substOne v d).apps (xs.map (OpenTermH.substOne · v d)) :=
-  openTermH_mapVars_apps _ _ d f xs
+  OpenTermH.mapVars_apps _ _ d f xs
 
 private theorem openTerm_substOne_of_closedAt {t : OpenTerm} (hcl : t.ClosedAt 0)
     (v : OpenTerm) (d : Nat) : t.substOne v d = t :=
@@ -183,7 +174,7 @@ private theorem partialRepl_shift_aux
       (b.mapVars (fun d' i => .bound (if i < d' then i else i + n)) (fun _ x => .free x) d) := by
   match h with
   | @PartialRepl.hit _ _ _ a rest_s rest_b hrest =>
-    rw [openTermH_mapVars_apps, openTermH_mapVars_apps, List.map_append, List.map_append]
+    rw [OpenTermH.mapVars_apps, OpenTermH.mapVars_apps, List.map_append, List.map_append]
     have hps : ((reg[a].key.abstractedParams.map (dexprOpenAt P)).map
         (OpenTermH.mapVars (fun d' i => .bound (if i < d' then i else i + n)) (fun _ x => .free x) d)) =
         reg[a].key.abstractedParams.map (dexprOpenAt P) := by
@@ -301,7 +292,7 @@ private theorem partialRepl_abstractOne_aux
       (b.mapVars (fun _ i => .bound i) (fun d' j => if j = x then .bound d' else .free j) d) := by
   match hs with
   | @PartialRepl.hit _ _ _ a rest_s rest_b hrest =>
-    rw [openTermH_mapVars_apps, openTermH_mapVars_apps, List.map_append, List.map_append]
+    rw [OpenTermH.mapVars_apps, OpenTermH.mapVars_apps, List.map_append, List.map_append]
     have hps : ((reg[a].key.abstractedParams.map (dexprOpenAt P)).map
         (OpenTermH.mapVars (fun _ i => .bound i) (fun d' j => if j = x then .bound d' else .free j) d)) =
         reg[a].key.abstractedParams.map (dexprOpenAt P) := by
@@ -445,7 +436,7 @@ private theorem dexprToOpen_foldl_app (f : DExpr SessionHead) (xs : List (DExpr 
 
 private theorem openAtDepth_apps (cb : Nat) (xs : List Nat) (f : OpenTerm) (args : List OpenTerm) :
     openAtDepth cb xs (f.apps args) = (openAtDepth cb xs f).apps (args.map (openAtDepth cb xs)) :=
-  openTermH_mapVars_apps _ _ 0 f args
+  OpenTermH.mapVars_apps _ _ 0 f args
 
 private theorem openAtDepth_ofFn_paramBounds {cb : Nat} {P : List OpenBinderT} :
     (List.ofFn (fun j : Fin P.length => DExpr.bound (cb + (P.length - 1 - j.val)))).map

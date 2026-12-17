@@ -4699,7 +4699,8 @@ private theorem openTermH_mapVars_shift {Hd : Type} (f g : Nat → Nat → OpenT
       (openTermH_mapVars_shift f g h d a) (openTermH_mapVars_shift f g h d v) (openTermH_mapVars_shift f g h (d + 1) b)
   | d, .proj o i s => congrArg (OpenTermH.proj o i) (openTermH_mapVars_shift f g h d s)
 
-private theorem openAtDepth_lam (cb : Nat) (xs : List Nat) (t b : OpenTerm) :
+/-- `openAtDepth` steps through a lambda binder by incrementing the cutoff depth. -/
+theorem openAtDepth_lam (cb : Nat) (xs : List Nat) (t b : OpenTerm) :
     openAtDepth cb xs (.lam t b) = .lam (openAtDepth cb xs t) (openAtDepth (cb + 1) xs b) := by
   unfold openAtDepth
   simp only [OpenTermH.mapVars]
@@ -4708,7 +4709,8 @@ private theorem openAtDepth_lam (cb : Nat) (xs : List Nat) (t b : OpenTerm) :
     have hadd : cb + (d + 1) = cb + 1 + d := by omega
     simp only [hadd]) 0 b
 
-private theorem openAtDepth_pi (cb : Nat) (xs : List Nat) (t b : OpenTerm) :
+/-- `openAtDepth` steps through a `Π` binder by incrementing the cutoff depth. -/
+theorem openAtDepth_pi (cb : Nat) (xs : List Nat) (t b : OpenTerm) :
     openAtDepth cb xs (.pi t b) = .pi (openAtDepth cb xs t) (openAtDepth (cb + 1) xs b) := by
   unfold openAtDepth
   simp only [OpenTermH.mapVars]
@@ -4717,7 +4719,8 @@ private theorem openAtDepth_pi (cb : Nat) (xs : List Nat) (t b : OpenTerm) :
     have hadd : cb + (d + 1) = cb + 1 + d := by omega
     simp only [hadd]) 0 b
 
-private theorem openAtDepth_letE (cb : Nat) (xs : List Nat) (t v b : OpenTerm) :
+/-- `openAtDepth` steps through a `let` binder by incrementing the cutoff depth on the body. -/
+theorem openAtDepth_letE (cb : Nat) (xs : List Nat) (t v b : OpenTerm) :
     openAtDepth cb xs (.letE t v b) =
       .letE (openAtDepth cb xs t) (openAtDepth cb xs v) (openAtDepth (cb + 1) xs b) := by
   unfold openAtDepth

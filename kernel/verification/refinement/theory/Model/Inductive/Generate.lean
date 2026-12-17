@@ -37,6 +37,14 @@ def OpenTermH.Simple {Hd : Type} : OpenTermH Hd → Prop
   | .pi d b => d.Simple ∧ b.Simple
   | _ => False
 
+/-- `OpenTermH.mapVars` distributes over iterated applications `OpenTermH.apps`. -/
+theorem OpenTermH.mapVars_apps {Hd : Type} (onB onF : Nat → Nat → OpenTermH Hd) (d : Nat) :
+    ∀ (f : OpenTermH Hd) (xs : List (OpenTermH Hd)),
+      (f.apps xs).mapVars onB onF d =
+        (f.mapVars onB onF d).apps (xs.map (OpenTermH.mapVars onB onF d))
+  | _, [] => rfl
+  | f, x :: xs => OpenTermH.mapVars_apps onB onF d (.app f x) xs
+
 theorem OpenTermH.simple_mapVars {Hd : Type} (onB onF : Nat → Nat → OpenTermH Hd)
     (hB : ∀ d i, (onB d i).Simple) (hF : ∀ d x, (onF d x).Simple) :
     ∀ (d : Nat) {e : OpenTermH Hd}, e.Simple → (e.mapVars onB onF d).Simple

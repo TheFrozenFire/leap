@@ -605,13 +605,6 @@ theorem SpecOrigin.apps {f f' : OpenTerm} {xs xs' : List OpenTerm}
   | nil => exact hf
   | cons ha _ ih => exact ih (.app hf ha)
 
-private theorem openTerm_mapVars_apps_cv (f : Nat → Nat → OpenTerm) (g : Nat → Nat → OpenTerm)
-    (d : Nat) (h : OpenTerm) (xs : List OpenTerm) :
-    (h.apps xs).mapVars f g d = (h.mapVars f g d).apps (xs.map (OpenTermH.mapVars f g d)) := by
-  induction xs generalizing h with
-  | nil => rfl
-  | cons x xs ih => exact ih (.app h x)
-
 private theorem openTerm_mapVars_id_closed_cv {f : Nat → Nat → OpenTerm} {g : Nat → Nat → OpenTerm}
     (hf : ∀ d i, i < d → f d i = .bound i)
     (hg : ∀ d y, g d y = .free y) :
@@ -649,7 +642,7 @@ private theorem openTerm_closedAt_mono_cv {t : OpenTerm} {d₁ d₂ : Nat} (hle 
 
 private theorem openTerm_substOne_apps_cv (v : OpenTerm) (d : Nat) (f : OpenTerm) (xs : List OpenTerm) :
     (f.apps xs).substOne v d = (f.substOne v d).apps (xs.map (OpenTermH.substOne · v d)) :=
-  openTerm_mapVars_apps_cv _ _ d f xs
+  OpenTermH.mapVars_apps _ _ d f xs
 
 private theorem openTerm_substOne_of_closedAt_cv {t : OpenTerm} (hcl : t.ClosedAt 0) (v : OpenTerm) (d : Nat) :
     t.substOne v d = t :=
@@ -693,7 +686,7 @@ private theorem specOrigin_shift_aux
       (x'.mapVars (fun d' i => .bound (if i < d' then i else i + n)) (fun _ y => .free y) d) := by
   match h with
   | @SpecOrigin.occ _ _ _ _ _ _ _ _ _ _ _ nm rest rest' hn hrest =>
-    rw [openTerm_mapVars_apps_cv, openTerm_mapVars_apps_cv, List.map_append, List.map_append]
+    rw [OpenTermH.mapVars_apps, OpenTermH.mapVars_apps, List.map_append, List.map_append]
     have h1 : (P_K.map (OpenTermH.free (Hd := SessionHead))).map
         (OpenTermH.mapVars (fun d' i => .bound (if i < d' then i else i + n)) (fun _ y => .free y) d) =
         P_K.map (OpenTermH.free (Hd := SessionHead)) := by
@@ -720,7 +713,7 @@ private theorem specOrigin_shift_aux
           (ih fun y hy => hsz y (List.mem_cons_of_mem _ hy))
     exact .occ hn (hfa hrest fun y hy => sizeOf_lt_apps_cv (List.mem_append_right _ hy))
   | @SpecOrigin.priv _ _ _ _ _ _ _ _ _ _ _ a₁ lsK rest rest' hrest =>
-    rw [openTerm_mapVars_apps_cv, openTerm_mapVars_apps_cv, List.map_append, List.map_append]
+    rw [OpenTermH.mapVars_apps, OpenTermH.mapVars_apps, List.map_append, List.map_append]
     have h1 : (P_K.map (OpenTermH.free (Hd := SessionHead))).map
         (OpenTermH.mapVars (fun d' i => .bound (if i < d' then i else i + n)) (fun _ y => .free y) d) =
         P_K.map (OpenTermH.free (Hd := SessionHead)) := by
@@ -2094,7 +2087,7 @@ private theorem partialRepl_openAtDepth_aux {P : List OpenBinderT} {lsB : List U
   match h with
   | @PartialRepl.hit _ _ _ a rest_s rest_b hrest =>
     have happs : ∀ f rs, openAtDepth cb xs (f.apps rs) = (openAtDepth cb xs f).apps (rs.map (openAtDepth cb xs)) :=
-      fun f rs => openTerm_mapVars_apps_cv _ _ 0 f rs
+      fun f rs => OpenTermH.mapVars_apps _ _ 0 f rs
     rw [happs, happs, List.map_append, List.map_append]
     have hps : (reg[a].key.abstractedParams.map (dexprOpenAt P)).map (openAtDepth cb xs) =
         reg[a].key.abstractedParams.map (dexprOpenAt P) := by
@@ -2240,7 +2233,8 @@ private theorem replaceCtorsAt_queue_sync {Hd Pl : Type} {containers primary pri
     obtain ⟨e2, h2, q2⟩ := ih
     exact ⟨e1 ++ e2, by rw [h2, h1, List.append_assoc], by rw [q2, q1, List.map_append, List.append_assoc]⟩
 
-private theorem replaceCtorsAt_getElem {Hd Pl : Type} {containers primary privAt litSupport np lsB}
+/-- Elementwise projection of `ReplaceCtorsAt` to each constructor body replacement. -/
+theorem replaceCtorsAt_getElem {Hd Pl : Type} {containers primary privAt litSupport np lsB}
     {cs outs σ τ}
     (hrc : ReplaceCtorsAt (Hd := Hd) (Pl := Pl) containers primary privAt litSupport np lsB cs σ outs τ) :
     outs.length = cs.length ∧
@@ -3666,7 +3660,8 @@ where
 
 /-! ### 7. `abstractParam_copyLevels_instTerms`, `DExprUniformOccs`, `specOrigin_init`, and `aux_recField_isRec` -/
 
-private theorem openAtDepth_lift_closed (xs : List Nat) (amount : Nat) :
+/-- Lifting a `DExpr` closed at `cutoff + xs.length` by `amount` cancels shifting `openAtDepth`'s cutoff by `amount`. -/
+theorem openAtDepth_lift_closed (xs : List Nat) (amount : Nat) :
     ∀ (d : DExpr SessionHead) (cutoff : Nat),
       (dexprToOpen d).ClosedAt (cutoff + xs.length) →
       openAtDepth (cutoff + amount) xs (dexprToOpen (DExpr.lift amount cutoff d)) =
@@ -5391,7 +5386,8 @@ private theorem foldl_app_ne_pi {Hd : Type} {f A B : DExpr Hd} {xs : List (DExpr
   | nil => exact hf A B
   | cons x rest ih => exact ih fun _ _ h => by cases h
 
-private theorem privApp_ne_pi {Hd : Type} (privAt : Nat → Hd) (np : Nat) (lsB : List RawUniv)
+/-- A private auxiliary application `privApp` is never a `Π`-type. -/
+theorem privApp_ne_pi {Hd : Type} (privAt : Nat → Hd) (np : Nat) (lsB : List RawUniv)
     (cb a : Nat) (args : List (DExpr Hd)) (A B : DExpr Hd) :
     privApp privAt np lsB cb a args ≠ .pi A B :=
   foldl_app_ne_pi fun _ _ h => by cases h
