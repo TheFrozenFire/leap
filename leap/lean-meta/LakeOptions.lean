@@ -40,6 +40,13 @@ unsafe def loadWorkspaceHere (installPath : String) : IO Workspace := do
   let some ws := ws? | throw <| IO.userError s!"could not load Lake workspace {config.wsDir}: {log}"
   return ws
 
+/-- Load the workspace for a user-facing command, printing Lake's configuration diagnostics.
+Internal queries such as `options` return only their machine-readable output. -/
+unsafe def loadWorkspaceForCLI (installPath : String) : IO Workspace := do
+  let config ← loadConfigHere installPath
+  let some ws ← withWorkspaceLock config.wsDir (Lake.loadWorkspace config).toBaseIO | IO.Process.exit 1
+  return ws
+
 /-- `lake update PACKAGE…` in the current directory, with the toolchain installed at `installPath`: Lake's
 `updateManifest`, which resolves the root's dependencies (all, or `packages` and what they require), materializes them,
 writes the manifest and runs the packages' post-update hooks, its log printed as Lake prints it. Exits 1 when it fails. -/
@@ -47,6 +54,26 @@ unsafe def update (installPath : String) (packages : List String) : IO Unit := d
   let config ← loadConfigHere installPath
   let toUpdate := packages.foldl (·.insert <| stringToLegalOrSimpleName ·) {}
   let some _ ← withWorkspaceLock config.wsDir (updateManifest config toUpdate).toBaseIO | IO.Process.exit 1
+
+/-- Sorted JSON array of every Lean frontend option name registered in `getOptionDecls`. -/
+def frontendOptionsJson (frontend : OptionDecls) : String :=
+  let names := (frontend.toArray.map (·.1.toString)).qsort (· < ·)
+  (toJson names).compress
+
+/-- Write `frontendOptionsJson` atomically to `LEAP_FRONTEND_OPTIONS_OUT` when set by the driver. -/
+def maybeWriteFrontendOptions (frontend : OptionDecls) : IO Unit := do
+  if let some out ← IO.getEnv "LEAP_FRONTEND_OPTIONS_OUT" then
+    if !out.isEmpty then
+      let outPath := System.FilePath.mk out
+      if let some parent := outPath.parent then
+        IO.FS.createDirAll parent
+      let tmp := System.FilePath.mk (out ++ ".tmp")
+      IO.FS.writeFile tmp (frontendOptionsJson frontend)
+      IO.FS.rename tmp outPath
+
+/-- Print all Lean frontend option names as a sorted JSON array (`bundle-programs`). -/
+def frontendOptions : IO Unit := do
+  IO.println (frontendOptionsJson (← getOptionDecls))
 
 /-- Serialize a `LeanOptions` map, tagging each entry with whether the Lean frontend declares it. -/
 def leanOptionsJ (frontend : OptionDecls) (opts : LeanOptions) : Json :=
@@ -66,6 +93,7 @@ def serverSettingsJ (frontend : OptionDecls) (mod : Lake.Module) : Json :=
 it: the modules listed in the file `targets`. -/
 unsafe def options (ws : Workspace) (targets : String) : IO Unit := do
   let frontend ← getOptionDecls
+  maybeWriteFrontendOptions frontend
   let mut rows := #[]
   for name in ← IO.FS.lines targets do
     let some mod := ws.findTargetModule? name.toName |
@@ -529,6 +557,7 @@ their native inputs inside the already-loaded workspace without a second resolve
 `noBuild` freshness check (`nativesOut ++ ".check"`) so subsequent cached-plan builds skip spawning `natives-check`. -/
 unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : System.FilePath) (specs : List String) : IO Unit := do
   let frontend ← getOptionDecls
+  maybeWriteFrontendOptions frontend
   let noTargets := specs == ["--no-targets"]
   let (targets, custom) ← if noTargets then pure (#[], #[]) else resolveTargets ws specs
   let kept ← if noTargets then pure #[] else if (← keep.pathExists) then IO.FS.lines keep else pure #[]
@@ -717,15 +746,16 @@ date for stock Lean of GITHASH, with their paths, in the file OUT (`stock`);
 `leap-lake-options update PREFIX PACKAGE…`: `lake update` of the PACKAGEs, or of all (`update`). PREFIX is the
 toolchain's installation. -/
 unsafe def runMain : List String → IO Unit
+  | ["frontend-options"] => frontendOptions
   | ["options", targetList, installPath] => do options (← loadWorkspaceHere installPath) targetList
   | "meta" :: out :: installPath :: keep :: nativesSysroot :: nativesOut :: specs => do
-      workspaceMeta (← loadWorkspaceHere installPath) out keep nativesSysroot nativesOut specs
+      workspaceMeta (← loadWorkspaceForCLI installPath) out keep nativesSysroot nativesOut specs
   | ["natives", libraries, out, installPath] => do natives (← loadWorkspaceHere installPath) libraries out
   | ["natives-check", libraries, out, installPath] => do nativesCheck (← loadWorkspaceHere installPath) libraries out
   | ["custom-targets", targetsFile, installPath] => do customTargets (← loadWorkspaceHere installPath) targetsFile
   | ["stock", modules, out, installPath, githash] => do stock (← loadWorkspaceHere installPath) modules out githash
   | ["driver", kind, out, installPath] => do driver (← loadWorkspaceHere installPath) kind out
-  | "script" :: pkg :: name :: installPath :: args => do script (← loadWorkspaceHere installPath) pkg name args
+  | "script" :: pkg :: name :: installPath :: args => do script (← loadWorkspaceForCLI installPath) pkg name args
   | "update" :: installPath :: packages => do update installPath packages
   | _ => throw <| IO.userError <|
       "expected `options TARGETS PREFIX`, `plan OUT PREFIX KEEP TARGET…`, `natives LIBRARIES OUT PREFIX`, " ++
