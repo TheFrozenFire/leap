@@ -79,13 +79,13 @@ struct TrieNode {
 #[derive(Clone)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct TokenTable {
-    set: HashSet<TokenStr>,
+    set: Rc<HashSet<TokenStr>>,
     root: Rc<TrieNode>,
 }
 
 impl Default for TokenTable {
     fn default() -> TokenTable {
-        TokenTable { set: HashSet::default(), root: Rc::new(TrieNode::default()) }
+        TokenTable { set: Rc::new(HashSet::default()), root: Rc::new(TrieNode::default()) }
     }
 }
 
@@ -102,7 +102,7 @@ impl TokenTable {
         if tk.is_empty() || self.set.contains(tk) {
             return;
         }
-        self.set.insert(TokenStr::new(tk));
+        Rc::make_mut(&mut self.set).insert(TokenStr::new(tk));
         let mut node = Rc::make_mut(&mut self.root);
         for &b in tk.as_bytes() {
             let i = match node.next.binary_search_by_key(&b, |&(c, _)| c) {
@@ -122,9 +122,10 @@ impl TokenTable {
         self.set.contains(tk)
     }
     pub fn remove(&mut self, tk: &str) {
-        if self.set.remove(tk).is_none() {
+        if !self.set.contains(tk) {
             return;
         }
+        Rc::make_mut(&mut self.set).remove(tk);
         let all: Vec<TokenStr> = self.set.iter().copied().collect();
         *self = TokenTable::default();
         for t in all {
