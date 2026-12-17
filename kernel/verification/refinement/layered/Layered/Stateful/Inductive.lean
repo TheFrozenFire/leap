@@ -43720,6 +43720,485 @@ private theorem discovery_cursor {ns mid : inductive.Nested} {i : Nat}
       Nat.sub_self, List.append_assoc]
     rfl
 
+private theorem discovery_drop : ∀ {α β : Type} {R : α → β → Prop} {l1 : List α} {l2 : List β} (n : Nat),
+    List.Forall₂ R l1 l2 → List.Forall₂ R (l1.drop n) (l2.drop n) := by
+  intro α β R l1 l2 n h; induction n generalizing l1 l2 with
+  | zero => exact h
+  | succ n ih => cases h with | nil => exact .nil | cons _ h' => exact ih h'
+
+/-- A replacement appends whole sibling groups and can update the result cache. -/
+private def DiscoveryGrowth (ns last : inductive.Nested) (added : List DiscoveryAlloc)
+    (fresh : Registry) : Prop :=
+  DiscoveryDelta {ns with groups := last.groups, replaced := last.replaced} last added ∧
+  added.length = fresh.length ∧
+  last.groups.val.map (·.val) = ns.groups.val.map (·.val) ++ discovery_starts ns.mapping.val.length fresh
+
+private theorem DiscoveryGrowth.refl (ns : inductive.Nested) :
+    DiscoveryGrowth ns ns List.nil List.nil := by
+  exact ⟨DiscoveryDelta.refl ns, rfl, by simp [discovery_starts]⟩
+
+private theorem DiscoveryGrowth.trans {ns mid last : inductive.Nested}
+    {xs ys : List DiscoveryAlloc} {left right : Registry}
+    (h : DiscoveryGrowth ns mid xs left) (g : DiscoveryGrowth mid last ys right) :
+    DiscoveryGrowth ns last (xs ++ ys) (left ++ right) := by
+  obtain ⟨delta, len, groups⟩ := h
+  obtain ⟨more, len', groups'⟩ := g
+  have count : mid.mapping.val.length = ns.mapping.val.length + left.length := by
+    rw [delta.1, List.length_append, List.length_map, len]
+  refine ⟨?_, by rw [List.length_append, List.length_append, len, len'], ?_⟩
+  · apply DiscoveryDelta.trans _ more
+    obtain ⟨m, n, i, c, t, shape⟩ := delta
+    exact ⟨m, n, i, c, t, by rw [shape]⟩
+  · rw [groups', groups, count, discovery_starts_append, List.append_assoc]
+
+private theorem DiscoveryGrowth.cache {ns mid : inductive.Nested}
+    {xs : List DiscoveryAlloc} {fresh : Registry}
+    (h : DiscoveryGrowth ns mid xs fresh) (memo) :
+    DiscoveryGrowth ns {mid with replaced := memo} xs fresh := by
+  obtain ⟨⟨m, n, i, c, t, shape⟩, len, groups⟩ := h
+  exact ⟨⟨m, n, i, c, t, by rw [shape]⟩, len, groups⟩
+
+private theorem discovery_growth_batch {ns last : inductive.Nested}
+    {xs : List DiscoveryAlloc} {fresh : Registry} {groups : alloc.vec.Vec Usize} {ls ci ds}
+    (push : groups.val = ns.groups.val ++ [ns.mapping.len])
+    (delta : DiscoveryDelta {ns with groups} last xs)
+    (len : xs.length = fresh.length)
+    (sib : Leap.SessionTheory.SiblingsAt ls ci ds fresh) (lt : ci.sortIdx < fresh.length) :
+    DiscoveryGrowth ns last xs fresh := by
+  have shape := delta.2.2.2.2.2
+  have eq : last.groups = groups := by rw [shape]
+  have memo : last.replaced = ns.replaced := by rw [shape]
+  refine ⟨by rw [eq, memo]; exact delta, len, ?_⟩
+  rw [eq, push, List.map_append, discovery_starts_batch sib lt]
+  rfl
+
+private theorem DiscoveryRecord.advance {base base' : parse.Input} {rows : U32 → Option env.Decl}
+    {N : U32 → SessionHead} {L : U32 → ULevel} {np : Nat} {ps : alloc.vec.Vec U32}
+    {t : term.Terms} {a : DiscoveryAlloc} {e : AuxEntryAt SessionHead Model.Name}
+    (h : DiscoveryRecord base rows N L np ps t a e) (ext : ArenasExtend base base') :
+    DiscoveryRecord base' rows N L np ps t a e := by
+  obtain ⟨occ, params, names, parents, ctors, j, jd, pars, cs, rec, refl, nested, all,
+    res, idx, dn, row, kind, orig, len, univs, input, body, raw, root, levels, expr, spec, value⟩ := h
+  exact ⟨occ, params, names, parents, ctors, j, jd, pars, cs, rec, refl, nested, all,
+    res, idx, dn.mono ext, row, kind, orig, len, univs, input, body, raw, root,
+    levels.imp fun _ _ h => h.mono ext, expr.mono ext, spec, value⟩
+
+private theorem discovery_pending {base : parse.Input} {rows : U32 → Option env.Decl}
+    {N : U32 → SessionHead} {L : U32 → ULevel} {np : Nat} {ps : alloc.vec.Vec U32}
+    {t : term.Terms} {added : List DiscoveryAlloc} {fresh : Registry}
+    (records : List.Forall₂ (DiscoveryRecord base rows N L np ps t) added fresh) :
+    List.Forall₂ (DiscoveryBody N L np t) (added.flatMap (·.ctors))
+      (fresh.map (·.specializedCtorBodies)).flatten := by
+  induction records with
+  | nil => exact .nil
+  | cons h _ ih => exact Layered.Check.forall₂_append' h.2.2.2.2.1 ih
+
+section DiscoveryRewrite
+
+variable {lookup : SessionHead → Option (ContainerAt SessionHead Model.Name)}
+  {primary : List SessionHead} {np : Nat} {ls : List RawUniv}
+  {reg fresh : Registry} {src dst : OpenTerm}
+
+/-- Replacement is cached by handle. It must decode at each use's binder depth and
+append the same siblings independently of the unprocessed queue. -/
+private def DiscoveryRewrite (lookup : SessionHead → Option (ContainerAt SessionHead Model.Name))
+    (primary : List SessionHead) (np : Nat) (ls : List RawUniv)
+    (reg fresh : Registry) (src dst : OpenTerm) : Prop :=
+  ∀ cb e, closeFreeAt np cb src = some e → dexprNoPriv e →
+    ∃ out, closeFreeAt np cb dst = some out ∧ ∀ q,
+      ReplaceBodyAt lookup primary SessionHead.priv sessionLitSupport np ls cb e (reg, q)
+        out (reg ++ fresh, q ++ fresh.map (·.specializedCtorBodies))
+
+private theorem DiscoveryRewrite.replay
+    (step : DiscoveryRewrite lookup primary np ls reg fresh src dst)
+    (slot : ∀ h ci, lookup h = some ci → ci.siblingOccs[ci.sortIdx]? = some ci.occ)
+    {later : Registry} (grow : reg ++ fresh <+: later) :
+    DiscoveryRewrite lookup primary np ls later List.nil src dst := by
+  intro cb e read clean
+  obtain ⟨out, eq, body⟩ := step cb e read clean
+  refine ⟨out, eq, fun q => ?_⟩
+  rw [List.append_nil, List.map_nil, List.append_nil]
+  exact discovery_replay slot (body q) clean (later, q) grow
+
+private theorem DiscoveryRewrite.app {f a f' a' : OpenTerm} {left right : Registry}
+    (func : DiscoveryRewrite lookup primary np ls reg left f f')
+    (arg : DiscoveryRewrite lookup primary np ls (reg ++ left) right a a')
+    (miss : ∀ cb e, closeFreeAt np cb (.app f a) = some e → dexprNoPriv e →
+      ¬ ∃ hd levels args ci, ContainerHit lookup primary SessionHead.priv sessionLitSupport reg e hd levels args ci) :
+    DiscoveryRewrite lookup primary np ls reg (left ++ right) (.app f a) (.app f' a') := by
+  intro cb e read clean
+  have noHit := miss cb e read clean
+  simp only [closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at read
+  obtain ⟨x, hx, y, hy, rfl⟩ := read
+  obtain ⟨u, hu, hf⟩ := func cb x hx clean.1
+  obtain ⟨v, hv, ha⟩ := arg cb y hy clean.2
+  refine ⟨.app u v, by simp [closeFreeAt, hu, hv], fun q => ?_⟩
+  rw [← List.append_assoc, List.map_append, ← List.append_assoc]
+  exact .app noHit (hf q) (ha _)
+
+private theorem DiscoveryRewrite.lam {t b t' b' : OpenTerm} {left right : Registry}
+    (dom : DiscoveryRewrite lookup primary np ls reg left t t')
+    (body : DiscoveryRewrite lookup primary np ls (reg ++ left) right b b') :
+    DiscoveryRewrite lookup primary np ls reg (left ++ right) (.lam t b) (.lam t' b') := by
+  intro cb e read clean
+  simp only [closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at read
+  obtain ⟨x, hx, y, hy, rfl⟩ := read
+  obtain ⟨u, hu, ht⟩ := dom cb x hx clean.1
+  obtain ⟨v, hv, hb⟩ := body (cb + 1) y hy clean.2
+  refine ⟨.lam u v, by simp [closeFreeAt, hu, hv], fun q => ?_⟩
+  rw [← List.append_assoc, List.map_append, ← List.append_assoc]
+  exact .lam (ht q) (hb _)
+
+private theorem DiscoveryRewrite.pi {t b t' b' : OpenTerm} {left right : Registry}
+    (dom : DiscoveryRewrite lookup primary np ls reg left t t')
+    (body : DiscoveryRewrite lookup primary np ls (reg ++ left) right b b') :
+    DiscoveryRewrite lookup primary np ls reg (left ++ right) (.pi t b) (.pi t' b') := by
+  intro cb e read clean
+  simp only [closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at read
+  obtain ⟨x, hx, y, hy, rfl⟩ := read
+  obtain ⟨u, hu, ht⟩ := dom cb x hx clean.1
+  obtain ⟨v, hv, hb⟩ := body (cb + 1) y hy clean.2
+  refine ⟨.pi u v, by simp [closeFreeAt, hu, hv], fun q => ?_⟩
+  rw [← List.append_assoc, List.map_append, ← List.append_assoc]
+  exact .pi (ht q) (hb _)
+
+private theorem DiscoveryRewrite.letE {t v b t' v' b' : OpenTerm} {xs ys zs : Registry}
+    (dom : DiscoveryRewrite lookup primary np ls reg xs t t')
+    (val : DiscoveryRewrite lookup primary np ls (reg ++ xs) ys v v')
+    (body : DiscoveryRewrite lookup primary np ls (reg ++ xs ++ ys) zs b b') :
+    DiscoveryRewrite lookup primary np ls reg (xs ++ ys ++ zs) (.letE t v b) (.letE t' v' b') := by
+  intro cb e read clean
+  simp only [closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at read
+  obtain ⟨x, hx, y, hy, z, hz, rfl⟩ := read
+  obtain ⟨d, hd, ht⟩ := dom cb x hx clean.1
+  obtain ⟨a, ha, hv⟩ := val cb y hy clean.2.1
+  obtain ⟨u, hu, hb⟩ := body (cb + 1) z hz clean.2.2
+  refine ⟨.letE d a u, by simp [closeFreeAt, hd, ha, hu], fun q => ?_⟩
+  simp only [← List.append_assoc, List.map_append]
+  exact .letE (ht q) (hv _) (hb _)
+
+private theorem DiscoveryRewrite.proj {owner : SessionHead} {i : Nat}
+    (arg : DiscoveryRewrite lookup primary np ls reg fresh src dst) :
+    DiscoveryRewrite lookup primary np ls reg fresh (.proj owner i src) (.proj owner i dst) := by
+  intro cb e read clean
+  simp only [closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at read
+  obtain ⟨x, hx, rfl⟩ := read
+  obtain ⟨y, hy, step⟩ := arg cb x hx (by cases owner <;> simp_all [dexprNoPriv])
+  exact ⟨.proj owner i y, by simp [closeFreeAt, hy], fun q => .proj (step q)⟩
+
+end DiscoveryRewrite
+
+section DiscoveryCache
+
+variable {lookup : SessionHead → Option (ContainerAt SessionHead Model.Name)}
+  {primary : List SessionHead} {np : Nat} {ls : List RawUniv}
+  {N : U32 → SessionHead} {L : U32 → ULevel} {reg fresh : Registry}
+  {nodes : scope_backend.Storage} {ns : inductive.Nested} {i j : U32} {x y : RawTerm}
+
+private def DiscoveryCacheAt (lookup : SessionHead → Option (ContainerAt SessionHead Model.Name))
+    (primary : List SessionHead) (np : Nat) (ls : List RawUniv)
+    (N : U32 → SessionHead) (L : U32 → ULevel) (reg : Registry) (nodes : scope_backend.Storage)
+    (ns : inductive.Nested) : Prop :=
+  ∀ i j, (i, j) ∈ ns.replaced.contents.entries →
+    ∃ x y old added, RawTermDenotes (termCell nodes) i x ∧ RawTermDenotes (termCell nodes) j y ∧
+      old ++ added <+: reg ∧
+      DiscoveryRewrite lookup primary np ls old added (block_decode N L x) (block_decode N L y)
+
+private theorem DiscoveryCacheAt.grow {later : Registry} {next : scope_backend.Storage}
+    {mid : inductive.Nested} (cache : DiscoveryCacheAt lookup primary np ls N L reg nodes ns)
+    (same : mid.replaced = ns.replaced) (grow : reg <+: later)
+    (cells : ∀ i node, termCell nodes i = some node → termCell next i = some node) :
+    DiscoveryCacheAt lookup primary np ls N L later next mid := by
+  intro k v mem
+  rw [same] at mem
+  obtain ⟨x, y, old, added, input, output, pre, step⟩ := cache k v mem
+  exact ⟨x, y, old, added, input.mono cells, output.mono cells, pre.trans grow, step⟩
+
+private theorem DiscoveryCacheAt.get
+    (cache : DiscoveryCacheAt lookup primary np ls N L reg nodes ns)
+    (slot : ∀ h ci, lookup h = some ci → ci.siblingOccs[ci.sortIdx]? = some ci.occ)
+    (read : RawTermDenotes (termCell nodes) i x)
+    (hit : (i, j) ∈ ns.replaced.contents.entries) :
+    ∃ y, RawTermDenotes (termCell nodes) j y ∧
+      DiscoveryRewrite lookup primary np ls reg List.nil (block_decode N L x) (block_decode N L y) := by
+  obtain ⟨_, y, _, _, input, output, pre, step⟩ := cache i j hit
+  cases read.functional input
+  exact ⟨y, output, step.replay slot pre⟩
+
+private theorem DiscoveryCacheAt.insert
+    {memo : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {old : Option U32}
+    (cache : DiscoveryCacheAt lookup primary np ls N L (reg ++ fresh) nodes ns)
+    (input : RawTermDenotes (termCell nodes) i x) (output : RawTermDenotes (termCell nodes) j y)
+    (step : DiscoveryRewrite lookup primary np ls reg fresh (block_decode N L x) (block_decode N L y))
+    (ins : std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher ns.replaced i j = .ok (old, memo)) :
+    DiscoveryCacheAt lookup primary np ls N L (reg ++ fresh) nodes {ns with replaced := memo} := by
+  intro k v mem
+  rcases Layered.Nbe.Physical.hashmap_insert_mem_u32 ins k v mem with ⟨rfl, rfl⟩ | prior
+  · exact ⟨x, y, reg, fresh, input, output, List.prefix_refl _, step⟩
+  · exact cache k v prior
+
+end DiscoveryCache
+
+private theorem discovery_finish_ctor
+    {lookup : SessionHead → Option (ContainerAt SessionHead Model.Name)}
+    {primary : List SessionHead} {ls : List RawUniv} {reg fresh : Registry}
+    {N : U32 → SessionHead} {L : U32 → ULevel} {qs : List (U32 × RawTerm)}
+    {ns : inductive.Nested} {mid next : parse.Input} {i j : U32}
+    {x y : RawTerm} {e : DExpr SessionHead}
+    (pair : qs.Pairwise (fun a b => a.1.val < b.1.val))
+    (tele : TeleScoped (fun _ => False) qs)
+    (ids : qs.map (fun q => q.1.val) = List.range qs.length)
+    (clean : dexprNoPriv e) (input : closeFreeAt qs.length 0 (block_decode N L x) = some e)
+    (step : DiscoveryRewrite lookup primary qs.length ls reg fresh (block_decode N L x) (block_decode N L y))
+    (store : StoreOK mid.t.u.levels mid.t.scope) (restore : NestedRestoreAt mid.t.scope ns qs)
+    (value : RawTermDenotes (termCell mid.t.scope) i y)
+    (bindBody : inductive.Nested.bind ns mid i false = .ok (j, next)) :
+    RestoreStep mid next ∧
+    RawTermDenotes (termCell next.t.scope) j (bindRaw false qs y) ∧
+    ∃ root out, (block_decode N L (bindRaw false qs y)).toClosedDExpr = some root ∧
+      DExpr.peelPis qs.length root = some out ∧ ∀ q,
+      ReplaceBodyAt lookup primary SessionHead.priv sessionLitSupport qs.length ls 0
+        e (reg, q) out (reg ++ fresh, q ++ fresh.map (·.specializedCtorBodies)) := by
+  obtain ⟨post, raw⟩ := nested_bind_raw store restore.1 restore.2.1.1 value bindBody
+  obtain ⟨out, closed, run⟩ := step 0 e input clean
+  obtain ⟨root, read, peel⟩ := discovery_rebind pair tele ids closed
+  exact ⟨post, raw, root, out, read, peel, run⟩
+
+private theorem discovery_param_occ {N : U32 → SessionHead} {L : U32 → ULevel}
+    {names : List U32} {natOcc strOcc : Prop} {T : SessionHead → Prop}
+    {np cb : Nat} {nodes : scope_backend.Storage} {handles : List U32}
+    {raws : List RawTerm} {args : List (DExpr SessionHead)}
+    (nat : natOcc ↔ ∃ h, sessionLitSupport true h ∧ T h)
+    (str : strOcc ↔ ∃ h, sessionLitSupport false h ∧ T h)
+    (heads : ∀ r ∈ raws, ∀ i, ConstIn i r → (i ∈ names ↔ T (N i)))
+    (read : List.Forall₂ (RawTermDenotes (termCell nodes)) handles raws)
+    (decode : List.Forall₂ (fun r d => closeFreeAt np cb (block_decode N L r) = some d) raws args)
+    (count : Nat) :
+    (∃ h ∈ handles.take count, ∃ r, RawTermDenotes (termCell nodes) h r ∧ Occ names natOcc strOcc r) ↔
+      ∃ d ∈ args.take count, d.Mentions T sessionLitSupport := by
+  have hp := forall₂_take' count read
+  have dp := forall₂_take' count decode
+  constructor
+  · rintro ⟨h, mem, r, hr, hit⟩
+    obtain ⟨x, hx, raw⟩ := Model.forall₂_mem_left hp mem
+    cases hr.functional raw
+    obtain ⟨d, hd, eq⟩ := Model.forall₂_mem_left dp hx
+    exact ⟨d, hd, (discovery_occ_decode nat str (heads _ (List.mem_of_mem_take hx)) eq).mp hit⟩
+  · rintro ⟨d, hd, hit⟩
+    obtain ⟨r, hr, eq⟩ := dp.mem_right d hd
+    obtain ⟨h, mem, read⟩ := hp.mem_right r hr
+    exact ⟨h, mem, r, read, (discovery_occ_decode nat str (heads _ (List.mem_of_mem_take hr)) eq).mpr hit⟩
+
+private theorem discovery_hit_spine {N : U32 → SessionHead} {L : U32 → ULevel}
+    {np cb : Nat} {head : U32} {us : List U32} {raws : List RawTerm} {e : DExpr SessionHead}
+    (read : closeFreeAt np cb (block_decode N L (raws.foldl .app (.const head us))) = some e) :
+    e.spine.1 = .const (N head) ((us.map L).map ULevel.toRaw) ∧
+    List.Forall₂ (fun r d => closeFreeAt np cb (block_decode N L r) = some d) raws e.spine.2 := by
+  rw [block_decode_apps] at read
+  obtain ⟨hd, args⟩ := closeFreeAt_spine _ _ _ _ read
+  simp only [block_decode, OpenTermH.spine_apps_gen, OpenTermH.spine, List.nil_append] at hd args
+  exact ⟨(Option.some.inj hd.symm), List.forall₂_map_left_iff.mp
+    (List.mapM_eq_some_iff_forall₂.mp args)⟩
+
+private theorem discovery_hit_rewrite
+    {lookup : SessionHead → Option (ContainerAt SessionHead Model.Name)}
+    {primary : List SessionHead} {reg fresh : Registry}
+    {N : U32 → SessionHead} {L : U32 → ULevel} {qs : List (U32 × RawTerm)}
+    {levels us : List U32} {blockLs : List RawUniv} {ordinal : Nat}
+    {ci : ContainerAt SessionHead Model.Name} {head aux : U32}
+    {ds : List (DExpr SessionHead)} {raws : List RawTerm}
+    {nodes : scope_backend.Storage} {handles names : List U32} {natOcc strOcc : Prop}
+    (ids : qs.map (fun q => q.1.val) = List.range qs.length)
+    (auxName : N aux = .priv ordinal) (lvls : (levels.map L).map ULevel.toRaw = blockLs)
+    (entry : lookup (N head) = some ci) (arity : us.length = ci.nlevels)
+    (count : ci.nparams ≤ handles.length)
+    (read : List.Forall₂ (RawTermDenotes (termCell nodes)) handles raws)
+    (closed : ∀ x ∈ raws.take ci.nparams, x.maxBound = 0)
+    (vals : List.Forall₂ (fun r d => closeFreeAt qs.length 0 (block_decode N L r) = some d)
+      (raws.take ci.nparams) ds)
+    (nat : natOcc ↔ ∃ h, sessionLitSupport true h ∧ (h ∈ primary ∨ ∃ a, a < reg.length ∧ SessionHead.priv a = h))
+    (str : strOcc ↔ ∃ h, sessionLitSupport false h ∧ (h ∈ primary ∨ ∃ a, a < reg.length ∧ SessionHead.priv a = h))
+    (heads : ∀ r ∈ raws, ∀ i, ConstIn i r → (i ∈ names ↔
+      N i ∈ primary ∨ ∃ a, a < reg.length ∧ SessionHead.priv a = N i))
+    (occ : ∃ h ∈ handles.take ci.nparams, ∃ r, RawTermDenotes (termCell nodes) h r ∧ Occ names natOcc strOcc r)
+    (choice :
+      (∃ i : Fin reg.length, ordinal = i.val ∧ fresh = [] ∧
+        reg[i].key = ⟨ci.occ, ci.sortIdx, (us.map L).map ULevel.toRaw, ds⟩) ∨
+      (ordinal = reg.length + ci.sortIdx ∧
+        (∀ ent ∈ reg, ent.key ≠ ⟨ci.occ, ci.sortIdx, (us.map L).map ULevel.toRaw, ds⟩) ∧
+        Leap.SessionTheory.SiblingsAt ((us.map L).map ULevel.toRaw) ci ds fresh ∧ ci.sortIdx < fresh.length)) :
+    DiscoveryRewrite lookup primary qs.length blockLs reg fresh
+      (block_decode N L (raws.foldl .app (.const head us)))
+      (block_decode N L ((raws.drop ci.nparams).foldl .app
+        ((qs.map fun p => RawTerm.free p.1).foldl .app (.const aux levels)))) := by
+  intro cb e dec _
+  obtain ⟨hd, args⟩ := discovery_hit_spine dec
+  have hit : ContainerHit lookup primary SessionHead.priv sessionLitSupport reg e
+      (N head) ((us.map L).map ULevel.toRaw) e.spine.2 ci :=
+    ⟨Prod.ext hd rfl, entry, by simpa using arity,
+      count.trans_eq (read.length_eq.trans args.length_eq),
+      (discovery_param_occ nat str heads read args ci.nparams).mp occ⟩
+  obtain ⟨pars, abs, same⟩ := discovery_abstract_params closed (forall₂_take' _ args)
+  have eq : pars = ds :=
+    Option.some.inj ((List.mapM_eq_some_iff_forall₂.mpr same).symm.trans (List.mapM_eq_some_iff_forall₂.mpr vals))
+  subst pars
+  refine discovery_chosen ids auxName lvls ?_ hit abs choice
+  exact discovery_drop _ args
+
+private theorem discovery_raw_spine {nodes : scope_backend.Storage} {e n : U32}
+    {us : List U32} {r : RawTerm}
+    (read : RawTermDenotes (termCell nodes) e r) (head : (RawTerm.spine r).1 = .const n us) :
+    ∃ h args levels, SpineOf nodes e h args ∧ termCell nodes h.val = some (.Const n levels) ∧
+      List.Forall₂ (RawTermDenotes (termCell nodes)) args (RawTerm.spine r).2 := by
+  induction read with
+  | const cell =>
+    cases head
+    exact ⟨_, _, _, .head (fun _ _ h => by rw [cell] at h; cases h), cell, .nil⟩
+  | app cell _ arg ih _ =>
+    obtain ⟨h, args, levels, sp, hd, den⟩ := ih head
+    exact ⟨h, _, levels, .app cell sp, hd, forall₂_append' den (.cons arg .nil)⟩
+  | _ => cases head
+
+private theorem discovery_model_spine {N : U32 → SessionHead} {L : U32 → ULevel}
+    {np cb : Nat} {raw : RawTerm} {e : DExpr SessionHead}
+    {hd : SessionHead} {ls : List RawUniv} {args : List (DExpr SessionHead)}
+    (read : closeFreeAt np cb (block_decode N L raw) = some e)
+    (sp : e.spine = (.const hd ls, args)) :
+    (∃ i us, (RawTerm.spine raw).1 = .const i us ∧ N i = hd) ∧
+    List.Forall₂ (fun r d => closeFreeAt np cb (block_decode N L r) = some d) (RawTerm.spine raw).2 args := by
+  obtain ⟨h, a⟩ := closeFreeAt_spine _ _ _ _ read
+  rw [block_decode_spine, sp] at h a
+  refine ⟨?_, List.forall₂_map_left_iff.mp (List.mapM_eq_some_iff_forall₂.mp a)⟩
+  change closeFreeAt np cb (block_decode N L (RawTerm.spine raw).1) = some (.const hd ls) at h
+  generalize (RawTerm.spine raw).1 = first at *
+  cases first <;> simp only [block_decode, closeFreeAt, Bind.bind, Option.bind_eq_some_iff,
+    pure, Option.some.injEq] at h <;> grind
+
+private theorem discovery_spine_const {raw r : RawTerm} {i : U32}
+    (mem : r ∈ (RawTerm.spine raw).2) (occ : ConstIn i r) : ConstIn i raw := by
+  induction raw with
+  | app f a ih _ =>
+    rcases List.mem_append.mp mem with h | h
+    · exact .inl (ih h)
+    · cases List.mem_singleton.mp h
+      exact .inr occ
+  | _ => cases mem
+
+private theorem discovery_no_hit
+    {lookup : SessionHead → Option (ContainerAt SessionHead Model.Name)}
+    {primary : List SessionHead} {reg : Registry} {N : U32 → SessionHead} {L : U32 → ULevel}
+    {s : parse.Input} {e : U32} {names : alloc.vec.Vec U32} {skip : Slice U32}
+    {raw : RawTerm} {np cb : Nat} {d : DExpr SessionHead}
+    (table : ∀ i ci, lookup (N i) = some ci →
+      ∃ cd : env.Decl, ∃ pars ix cs rec refl nst all res lv, i ∉ skip.val ∧
+        lookupDeclInMap s.env.decls i = .ok (some cd) ∧
+        cd.kind = .Inductive pars ix cs rec refl nst all res lv ∧ pars.val = ci.nparams)
+    (nat : inductive.literal_has_occ s.env (Array.to_slice term.NAT_LITERAL_NAMES) names.deref = .ok true ↔
+      ∃ h, sessionLitSupport true h ∧ (h ∈ primary ∨ ∃ a, a < reg.length ∧ SessionHead.priv a = h))
+    (str : inductive.literal_has_occ s.env (Array.to_slice term.STRING_LITERAL_NAMES) names.deref = .ok true ↔
+      ∃ h, sessionLitSupport false h ∧ (h ∈ primary ∨ ∃ a, a < reg.length ∧ SessionHead.priv a = h))
+    (heads : ∀ i, ConstIn i raw → (i ∈ names.deref.val ↔
+      N i ∈ primary ∨ ∃ a, a < reg.length ∧ SessionHead.priv a = N i))
+    (read : RawTermDenotes (termCell s.t.scope) e raw)
+    (run : inductive.nested_container_hit
+      inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleShared3SliceU32Bool
+      s.t s.env e skip (s.t, s.env, names) = .ok none)
+    (dec : closeFreeAt np cb (block_decode N L raw) = some d) :
+    ¬ ∃ hd ls args ci, ContainerHit lookup primary SessionHead.priv sessionLitSupport reg d hd ls args ci := by
+  rintro ⟨hd, ls, args, ci, sp, entry, _, le, occ⟩
+  obtain ⟨⟨i, us, head, rfl⟩, vals⟩ := discovery_model_spine dec sp
+  obtain ⟨h, handles, levels, spine, cell, den⟩ := discovery_raw_spine read head
+  obtain ⟨cd, pars, ix, cs, rec, refl, nst, all, res, lv, allowed, row, kind, arity⟩ := table i ci entry
+  have pos : 0 < pars.val := by
+    obtain ⟨x, mem, _⟩ := occ
+    rw [arity]
+    exact Nat.pos_of_ne_zero fun eq => by rw [eq, List.take_zero] at mem; cases mem
+  have count : pars.val ≤ handles.length := by rw [arity, den.length_eq, vals.length_eq]; exact le
+  have miss := discovery_miss run spine cell allowed row kind pos count (fun x hx => by
+    obtain ⟨r, _, value⟩ := Model.forall₂_mem_left den hx
+    exact ⟨r, value⟩)
+  rw [arity] at miss
+  exact miss ((discovery_param_occ nat str
+    (fun _ mem j hj => heads j (discovery_spine_const mem hj)) den vals ci.nparams).mpr occ)
+
+private def DiscoveryInput (N : U32 → SessionHead) (L : U32 → ULevel) (np : Nat)
+    (t : term.Terms) (c : inductive.Ctor) (seed : DExpr SessionHead) : Prop :=
+  ∃ raw root, RawTermDenotes (termCell t.scope) c.d.ty raw ∧
+    (block_decode N L raw).toClosedDExpr = some root ∧ DExpr.peelPis np root = some seed ∧
+    (OpenTerm.ofDExpr seed).ClosedAt np
+
+private theorem discovery_submitted_one {s : parse.Input}
+    {N : U32 → SessionHead} {L : U32 → ULevel} {np : Nat}
+    {c : inductive.Ctor} {t : Model.Term} {seed : DExpr SessionHead}
+    (names : ∀ {i nm}, DenotesName s i nm → N i = .name nm)
+    (levels : ∀ {i u}, DenotesLevel s i u → L i = u)
+    (closed : ValueClosed s.t c.d.ty) (den : DenotesTerm s c.d.ty t)
+    (peel : t.toOpen.toClosedDExpr.bind (DExpr.peelPis np) = some seed) :
+    DiscoveryInput N L np s.t c seed := by
+  obtain ⟨raw, read, _, bound⟩ := closed
+  obtain ⟨_, read', eq⟩ := block_open_den names levels den
+  cases read.functional read'
+  obtain ⟨root, decode, peeled⟩ := Option.bind_eq_some_iff.mp peel
+  rw [← eq] at decode
+  have scope : (OpenTerm.ofDExpr root).ClosedAt 0 := by
+    rw [openTerm_ofDExpr_toClosedDExpr decode]
+    exact block_decode_closed N L bound.le
+  exact ⟨raw, root, read, decode, peeled, by simpa using dexpr_peelPis_closedAt np scope peeled⟩
+
+private theorem discovery_join_families {α β γ δ : Type} {xs : List α} {ys : List β}
+    {zs : List (List γ)} {R : α → β → Prop} {S : β → List γ → Prop} {T : δ → γ → Prop}
+    (f : α → List δ) (left : List.Forall₂ R xs ys) (right : List.Forall₂ S ys zs)
+    (each : ∀ x y z, R x y → S y z → List.Forall₂ T (f x) z) :
+    List.Forall₂ T (xs.flatMap f) zs.flatten := by
+  induction left generalizing zs with
+  | nil => cases right; exact .nil
+  | cons h _ ih =>
+    cases right with
+    | cons h' rest => exact forall₂_append' (each _ _ _ h h') (ih rest)
+
+private theorem discovery_submitted {s : parse.Input} {N : U32 → SessionHead} {L : U32 → ULevel}
+    {inds : List inductive.Ind} {ctors : List inductive.Ctor} {hdr : inductive.BlockHeader}
+    {b : BlockDecl} {seeds : List (List (DExpr SessionHead))}
+    (names : ∀ {i nm}, DenotesName s i nm → N i = .name nm)
+    (levels : ∀ {i u}, DenotesLevel s i u → L i = u)
+    (closed : ∀ c ∈ ctors, ValueClosed s.t c.d.ty)
+    (den : DenotesBlockInputs s inds ctors hdr b) (order : CtorsFamilyMajor inds ctors)
+    (shape : BlockSeeds b seeds) :
+    List.Forall₂ (DiscoveryInput N L b.params s.t) ctors seeds.flatten := by
+  rw [show ctors = _ from order]
+  refine discovery_join_families _ den.2.2.2.2.2.2.2.2 shape ?_
+  intro i family ss hfamily hseeds
+  have cs := hfamily.2.2.2.2.2.2.2.2
+  rw [← List.zipIdx_map_fst (l := ctors.filter (·.induct == i.d.name)), List.forall₂_map_left_iff]
+  refine List.forall₂_iff_get.mpr ⟨cs.length_eq.trans hseeds.length_eq, ?_⟩
+  intro j hj hk
+  have hm := hj.trans_eq cs.length_eq
+  have mem := List.fst_mem_of_mem_zipIdx (List.getElem_mem hj)
+  exact discovery_submitted_one names levels (closed _ (List.mem_of_mem_filter mem))
+    (cs.get hj hm).1.2.2 (hseeds.get hm hk)
+
+private theorem DiscoveryInput.mono {N : U32 → SessionHead} {L : U32 → ULevel} {np : Nat}
+    {s t : term.Terms} {c : inductive.Ctor} {d : DExpr SessionHead}
+    (h : DiscoveryInput N L np s c d) (grow : TermArenasExtend s.scope t.scope) :
+    DiscoveryInput N L np t c d :=
+  let ⟨raw, root, read, facts⟩ := h
+  ⟨raw, root, read.mono grow.cells, facts⟩
+
+private theorem discovery_enqueue {N : U32 → SessionHead} {L : U32 → ULevel} {np : Nat}
+    {base : parse.Input} {rows : U32 → Option env.Decl} {ps : alloc.vec.Vec U32}
+    {s t : term.Terms} {cs : List inductive.Ctor} {ds : List (DExpr SessionHead)}
+    {added : List DiscoveryAlloc} {fresh : Registry}
+    (pending : List.Forall₂ (DiscoveryInput N L np s) cs ds)
+    (grow : TermArenasExtend s.scope t.scope)
+    (records : List.Forall₂ (DiscoveryRecord base rows N L np ps t) added fresh) :
+    List.Forall₂ (DiscoveryInput N L np t) (cs ++ added.flatMap (·.ctors))
+      (ds ++ (fresh.map (·.specializedCtorBodies)).flatten) := by
+  refine forall₂_append' (pending.imp fun _ _ h => h.mono grow) ((discovery_pending records).imp ?_)
+  rintro _ _ ⟨raw, root, read, dec, peel, _, scope⟩
+  exact ⟨raw, root, read, dec, peel, scope⟩
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
@@ -58460,11 +58939,6 @@ private theorem nested_restore_aux_tail_denotes
     intro α β R l1 l2 n h; induction n generalizing l1 l2 with
     | zero => exact .nil
     | succ n ih => cases h with | nil => exact .nil | cons hr h' => exact .cons hr (ih h')
-  have hdropF : ∀ {α β : Type} {R : α → β → Prop} {l1 : List α} {l2 : List β} (n : Nat),
-      List.Forall₂ R l1 l2 → List.Forall₂ R (l1.drop n) (l2.drop n) := by
-    intro α β R l1 l2 n h; induction n generalizing l1 l2 with
-    | zero => exact h
-    | succ n ih => cases h with | nil => exact .nil | cons _ h' => exact ih h'
   obtain ⟨gsTake', gsDrop', instG, hreTake, hreDrop, hinst, hnpOut, hdenOut, hstL⟩ :=
     hl hloop rfl (hmidStep.trans hst0) (hn.mono hst0.grow.2.1)
       (genTermNoPriv_bindRaw_iff.mpr ⟨genTermNoPriv_of_public_genP hgenP hPpub, htplNP⟩)
@@ -58473,7 +58947,7 @@ private theorem nested_restore_aux_tail_denotes
       (by rw [hiterVal, hnp]; exact htakeF genP.length hdenArgs')
       hargsOK
       (fun g hg => hvalArgs g (List.mem_of_mem_drop hg))
-      (by rw [hnp]; exact hdropF genP.length hdenArgs')
+      (by rw [hnp]; exact discovery_drop genP.length hdenArgs')
   have hmapM : argsG.mapM (restoreExprT genP M.template M.recName) = some (gsTake' ++ gsDrop') := by
     rw [← List.take_append_drop genP.length argsG, List.mapM_append, hreTake, hreDrop]; rfl
   refine ⟨instG.apps gsDrop', ?_, hnpOut, hdenOut, hst0.trans hstL⟩

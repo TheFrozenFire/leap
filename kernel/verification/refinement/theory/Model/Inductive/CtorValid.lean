@@ -5351,7 +5351,8 @@ private theorem specOrigin_of_replaceBodyAt
 
 /-! #### Field extraction helpers & `specOrigin_init` -/
 
-private theorem dexpr_peelPis_closedAt :
+/-- Peeling `k` products increases the available binder depth by `k`. -/
+theorem dexpr_peelPis_closedAt :
     ∀ (k : Nat) {n : Nat} {d d' : DExpr SessionHead},
       (dexprToOpen d).ClosedAt n → DExpr.peelPis k d = some d' →
       (dexprToOpen d').ClosedAt (n + k)
