@@ -22,4 +22,13 @@ From the dean README and `dean/docs/benchmark.md`:
 
 ## Relevance
 
-Goal 1 directly, and the base of the [content-addressed store](../ideas/content-addressed-store.md). Also the most complete threat model for what a verifier may skip: `dean/docs/review-guide.md` and `dean/docs/architecture-review-guide.md`.
+Goal 1 directly, and the base of the [content-addressed store](../../lab/ideas/content-addressed-store.md). Also the most complete threat model for what a verifier may skip: `dean/docs/review-guide.md` and `dean/docs/architecture-review-guide.md`.
+
+## Comparison with zklean
+
+
+zklean's identity is close to dean's **statement key**, not to dean's address. Both are proof-irrelevant and fold every dependency by content, a theorem appearing in a statement contributing its own statement-level hash, so a theorem's key is unchanged by any edit to a proof anywhere below it. dean's **address** keeps the value of theorems too, because it caches a kernel verdict on one specific proof. The two schemes cannot coincide byte for byte as they stand: dean folds binder names, `mdata` and universe parameter names (finer than the kernel's equivalence, on purpose) and the toolchain, hashes its own serialization of Lean `Expr`s, and treats only theorems as proof-irrelevant; zklean drops binder names, hashes canonical JSON of the export format, and treats any proposition-typed declaration as proof-irrelevant.
+
+## Production measurements
+
+dean's production measurements give the verifier's view of the same question: on Proximity Prize checks kernel replay is about 6% of a 190 s run, the rest being Mathlib import inside the exporter, while a `decide`-heavy submission spent 755 s single-threaded in replay alone ([dean `docs/benchmark.md`](https://github.com/zksecurity/dean-monorepo/blob/main/dean/docs/benchmark.md)).

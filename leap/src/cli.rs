@@ -851,6 +851,21 @@ fn format_duration_ms(ms: u64) -> String {
     }
 }
 
+/// The caller's `ELAN_HOME` captured before [`configure_release_env`] points `ELAN_HOME` at the bundled `elan/`.
+static CALLER_ELAN_HOME: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+
+/// Configure environment variables that a packaged release provides for itself and its children.
+/// Must be called on the main thread before spawning worker threads.
+pub fn configure_release_env() {
+    let _ = CALLER_ELAN_HOME.set(std::env::var_os("ELAN_HOME").map(PathBuf::from));
+    if let Some(root) = exe_root() {
+        let elan = root.join("elan");
+        if elan.join("toolchains").is_dir() {
+            leap_sys::process::set_env_var("ELAN_HOME", &elan);
+        }
+    }
+}
+
 pub(crate) fn exe_root() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let bin = exe.parent()?;
@@ -1821,8 +1836,11 @@ fn run_toolchain(args: &[String], leading: &CliOptions) -> i32 {
 }
 
 fn elan_leap_linked() -> bool {
-    let elan = std::env::var_os("ELAN_HOME")
-        .map_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".elan"), PathBuf::from);
+    let elan = CALLER_ELAN_HOME
+        .get()
+        .and_then(|v| v.clone())
+        .or_else(|| std::env::var_os("ELAN_HOME").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".elan"));
     elan.join("toolchains/leap").exists()
 }
 
@@ -5237,6 +5255,9 @@ impl Workspace {
     /// file ([`Workspace::seed_lake_configs`]).
     fn store_lake_configs(&self, githash: &str) {
         let Some(_lock) = self.lock_workspace_dir() else { return };
+        // Lake does not replay elaboration diagnostics when importing a configuration olean.
+        // Another workspace must elaborate those configurations on its own first load.
+        if self.lake_config_dir().join("has-messages").exists() { return; }
         let configs = self.lean_configs();
         let Ok(dirs) = std::fs::read_dir(self.lake_config_dir()) else { return };
         for dir in dirs.flatten().map(|d| d.path()) {
@@ -8043,17 +8064,17 @@ fn plan_src_search_path(plan: Option<&Plan>) -> String {
 
 fn try_toolchain_prefix() -> Result<PathBuf, String> {
     let name = toolchain_name();
-    let elan = std::env::var_os("ELAN_HOME")
-        .map_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".elan"), PathBuf::from);
-    let prefix = elan.join("toolchains").join(&name);
-    if prefix.is_dir() {
-        return Ok(prefix);
-    }
     if let Some(root) = exe_root() {
         let bundled = root.join("elan/toolchains").join(&name);
         if bundled.is_dir() {
             return Ok(bundled);
         }
+    }
+    let elan = std::env::var_os("ELAN_HOME")
+        .map_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".elan"), PathBuf::from);
+    let prefix = elan.join("toolchains").join(&name);
+    if prefix.is_dir() {
+        return Ok(prefix);
     }
     Err(format!("toolchain {TOOLCHAIN} is not installed at {}", prefix.display()))
 }
