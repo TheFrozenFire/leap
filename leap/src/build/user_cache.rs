@@ -1038,7 +1038,7 @@ fn no_symlink_ancestors(dir: &Path, up: usize) -> bool {
 /// Normalize `source` to a clean lexical absolute path (removing `.` components) without resolving symlinks.
 /// Compute the package source root of `source` for dotted Lean `module_name` by peeling matching trailing
 /// components (e.g. `.../mathlib/Mathlib/Data/Nat/Basic.lean` for `Mathlib.Data.Nat.Basic` yields `.../mathlib`).
-pub(super) fn module_source_root(source: &Path, module_name: &str) -> Option<PathBuf> {
+pub(crate) fn module_source_root(source: &Path, module_name: &str) -> Option<PathBuf> {
     let parts: Vec<&str> = module_name.split('.').collect();
     if parts.is_empty() {
         return None;
@@ -1153,15 +1153,15 @@ mod tests {
     use super::{ObservedRead, UserCache};
 
     fn src_read(path: std::path::PathBuf) -> ObservedRead {
-        ObservedRead { raw: path.clone(), abs: path, source_relative: true }
+        ObservedRead { raw: path.clone(), abs: path, source_relative: true, redirected_from: None }
     }
 
     fn cwd_read(ws: &std::path::Path, rel: &str) -> ObservedRead {
-        ObservedRead { raw: std::path::PathBuf::from(rel), abs: ws.join(rel), source_relative: false }
+        ObservedRead { raw: std::path::PathBuf::from(rel), abs: ws.join(rel), source_relative: false, redirected_from: None }
     }
 
     fn abs_read(path: std::path::PathBuf) -> ObservedRead {
-        ObservedRead { raw: path.clone(), abs: path, source_relative: false }
+        ObservedRead { raw: path.clone(), abs: path, source_relative: false, redirected_from: None }
     }
 
     /// A module another binary built is not this binary's: its entry is under the other build's key.
@@ -1628,6 +1628,7 @@ mod tests {
             raw: std::path::PathBuf::from("data.txt"),
             abs: ws_real.join("sub/data.txt"),
             source_relative: false,
+            redirected_from: None,
         };
         let cd_pos_key = [50; 32];
         assert!(
@@ -1640,6 +1641,7 @@ mod tests {
             raw: std::path::PathBuf::from("missing-opt.txt"),
             abs: ws_real.join("sub/missing-opt.txt"),
             source_relative: false,
+            redirected_from: None,
         };
         let cd_abs_key = [52; 32];
         assert!(
@@ -1653,6 +1655,7 @@ mod tests {
             raw: std::path::PathBuf::from("data.txt"),
             abs: std::path::PathBuf::from("data.txt"),
             source_relative: false,
+            redirected_from: None,
         };
         assert!(!cache.record(&[54; 32], &[55; 32], &art, "", &[unknown_cwd_read], &src_real, &ws_real, &build, false));
 

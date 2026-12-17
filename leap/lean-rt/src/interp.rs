@@ -1383,10 +1383,33 @@ pub struct Rt<H: Host> {
     pub(crate) file_name_ptr: usize,
     /// Whether Lean code inspected the content, length, hash, or equality of the current module's `fileName`.
     pub(crate) file_name_observed: bool,
+    /// `ST.Ref` undo tracking mode for perturbed-prefix non-interference probes:
+    /// `0` = off, `1` = track writes once `file_name_observed()` is true, `2` = track all writes immediately.
+    pub(crate) ref_undo_mode: u8,
+    /// Pre-existing `ST.Ref` snapshots and newly-created ref/promise addresses for the active probe scope.
+    pub(crate) ref_undo: Option<RefUndoLog>,
+}
+
+/// Undo log of pre-existing `ST.Ref` mutations during a single non-interference probe scope.
+#[derive(Default)]
+pub struct RefUndoLog {
+    /// Addresses of `ST.Ref` / `IO.Promise` cells allocated inside the scope (excluded as local state).
+    pub created: rustc_hash::FxHashSet<usize>,
+    /// Pre-mutation `(ref_obj, original_value)` for each pre-existing `ST.Ref` modified in the scope.
+    pub originals: rustc_hash::FxHashMap<usize, (Obj, Obj)>,
+    /// True if a non-undoable side effect occurred (e.g. resolving a pre-existing `IO.Promise`).
+    pub non_undoable: bool,
 }
 
 thread_local! {
     static FILE_NAME_CAPI: std::cell::Cell<(usize, bool)> = const { std::cell::Cell::new((0, false)) };
+    static REF_UNDO_WATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether `ST.Ref` undo tracking is currently armed on this thread (disables the `Bi::RefTake` fast path).
+#[inline(always)]
+pub(crate) fn ref_undo_watching() -> bool {
+    REF_UNDO_WATCH.with(|c| c.get())
 }
 
 /// Record C-ABI string operations touching the active module's `fileName` object.
@@ -1402,7 +1425,7 @@ pub(crate) fn observe_str_capi(addr: usize) {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Entries::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), learning: None, directory_key: None, file_name_ptr: 0, file_name_observed: false }
+        Rt { registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Entries::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), learning: None, directory_key: None, file_name_ptr: 0, file_name_observed: false, ref_undo_mode: 0, ref_undo: None }
     }
 
     /// Track observations of the current module's `fileName` string object at `addr`.
@@ -1452,6 +1475,69 @@ impl<H: Host> Rt<H> {
         if addr != 0 && addr == self.file_name_ptr {
             self.file_name_observed = true;
         }
+    }
+
+    /// Begin recording pre-existing `ST.Ref` mutations for rollback and non-interference comparison.
+    /// When `only_after_file_name` is `true`, mutations are recorded only once `file_name_observed()` flips true,
+    /// while newly allocated local refs/promises are recorded from scope entry so they are never mistaken for global state.
+    pub fn begin_ref_undo(&mut self, only_after_file_name: bool) {
+        self.ref_undo_mode = if only_after_file_name { 1 } else { 2 };
+        self.ref_undo = None;
+        REF_UNDO_WATCH.with(|c| c.set(true));
+    }
+
+    /// End `ST.Ref` mutation recording and return the collected undo log.
+    pub fn end_ref_undo(&mut self) -> RefUndoLog {
+        self.ref_undo_mode = 0;
+        REF_UNDO_WATCH.with(|c| c.set(false));
+        self.ref_undo.take().unwrap_or_default()
+    }
+
+    /// Record a freshly allocated `ST.Ref` or `IO.Promise` inside the active undo scope.
+    #[inline(always)]
+    pub(crate) fn note_ref_created(&mut self, addr: usize) {
+        if self.ref_undo_mode != 0 {
+            self.ref_undo.get_or_insert_with(RefUndoLog::default).created.insert(addr);
+        }
+    }
+
+    /// Record the pre-mutation value of `reference` if it is a pre-existing `ST.Ref` in the active undo scope.
+    #[inline(always)]
+    pub(crate) fn note_ref_before_write(&mut self, reference: Ref<'_>) {
+        if self.ref_undo_mode == 0 {
+            return;
+        }
+        if self.ref_undo_mode == 1 && !self.file_name_observed() {
+            return;
+        }
+        let log = self.ref_undo.get_or_insert_with(RefUndoLog::default);
+        let addr = reference.addr();
+        if !log.created.contains(&addr) && !log.originals.contains_key(&addr) {
+            log.originals.insert(addr, (reference.to_owned(), reference.read_ref_cell(false)));
+        }
+    }
+
+    /// Record that a pre-existing `IO.Promise` was resolved inside the active undo scope.
+    #[inline(always)]
+    pub(crate) fn note_promise_resolve(&mut self, promise: Ref<'_>) {
+        if self.ref_undo_mode == 0 {
+            return;
+        }
+        if self.ref_undo_mode == 1 && !self.file_name_observed() {
+            return;
+        }
+        let log = self.ref_undo.get_or_insert_with(RefUndoLog::default);
+        if !log.created.contains(&promise.addr()) {
+            log.non_undoable = true;
+        }
+    }
+
+    /// Restore every pre-existing `ST.Ref` recorded in `log` to its pre-scope value.
+    pub fn rollback_ref_undo(&mut self, log: &RefUndoLog) -> R<()> {
+        for (ref_obj, orig_val) in log.originals.values() {
+            crate::prims::sys::ref_set(self, ref_obj.borrow(), orig_val.clone())?;
+        }
+        Ok(())
     }
 
     /// Replace the temporary cold-load name hash map with a compact imported `FunctionIndex` and trim slack.
@@ -3433,6 +3519,9 @@ impl<H: Host> Rt<H> {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
                         let r = ref_at!(reference);
+                        if take {
+                            self.note_ref_before_write(r);
+                        }
                         let value = r.read_ref_cell(take).into_raw();
                         if take && (r.is_shared_cell() || r.cell_context() == crate::obj::ESCAPED_CONTEXT) {
                             self.taken.insert(r.addr(), value as usize);
