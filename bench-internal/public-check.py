@@ -6,7 +6,7 @@ import os, re, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-INTERNAL = ('agents/', 'AGENTS.md', 'bench-internal/', 'lab-internal/')
+INTERNAL = ('agents/', 'AGENTS.md', 'bench-internal/', 'kernel-internal/', 'lab-internal/')
 
 # Infrastructure a public file must not depend on or name: the host's paths, the shared data, the VM pool and the tailnet.
 INFRA = [
@@ -17,7 +17,7 @@ INFRA = [
     ('remote-run', re.compile(r'\bremote-run\b|\bheavy-run\b')),
 ]
 # Repository paths: a token naming something under a top-level directory, or a relative markdown link.
-TOP = r'(?:agents|bench|bench-internal|kernel|lab|lab-internal|leap|release|\.agents)'
+TOP = r'(?:agents|bench|bench-internal|kernel|kernel-internal|lab|lab-internal|leap|release|\.agents)'
 PATH = re.compile(r'(?<![\w.@/-])((?:\.\.?/)*' + TOP + r'/[\w./@+-]*)')
 LINK = re.compile(r'\]\(([^)\s#]+)')
 
