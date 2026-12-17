@@ -224,6 +224,8 @@ The table groups the remaining work by proof argument. The numbers identify the 
 
 **References and cleanup.** Trace the names in accepted rows through the [flat and nested proofs](stateful-layer-m3-inductive.md#29-the-names-in-the-installed-rows-refsincone). In row 13 use `level_eval_eq_of_terms_level_eq` for the container level comparison. Keep the packed frames and the reply frame needed by `block_stage_public` and row 17. Reserve `nestedPrefixFrameAt` for the Transfer lead’s unsafe route in row 17 and `block_nested_aux_spelling` for Binder’s N3 proof in row 13. Check callers before removing a helper. Astra and Fable review each deletion. Prove every needed lemma and delete every unused one before the final audit.
 
+**Definition values in row 7.** The positivity check can unfold a definition before the next flush, so its value must already have no loose de Bruijn indices. HostRef adds this check to `check_closed` for submitted terms. For imported definitions, keep both bounds from [artifact replay](stateful-layer-m6.md#52-named-simulation-lemmas-uniform-34-shape) in `ReplayDeclSyntaxOK.value`. Once the extraction includes the check, Neutral uses both routes to prove `ValueClosed` in `EnvOK.valueClosed`.
+
 **Release boundary.** Wave 1 can separate the DAG statement files before the block proofs close. Once the session export is complete, remove `kernel_sound_of_obligations` and `positional_sound_of_obligations` from the audit. They make [separate conditional claims](#other-proof-modules-and-scope) outside the release statement. Applying the audited theorems to a deployed mode also requires the [production-applicability conditions](production-applicability.md).
 
 ### Readiness of the two exports
