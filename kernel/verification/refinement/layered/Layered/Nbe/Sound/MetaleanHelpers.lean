@@ -1073,60 +1073,9 @@ theorem recrHeadSpecWithPerm_instL {ζ : Sigs} (E : Env ζ) {ι : IndSig}
     rfl
   · simp only [IndSig.recrBody, Inductive.motiveResult_instL, Expr.inst_var, InstLevel.inst_tuple]
 
-theorem publicRuleRedexCtx_instL {ζ : Sigs} (E : Env ζ) {ι : IndSig}
-    (η : Head ζ (.inductive ι)) {ℓ₁ ℓ₂ : Nat} (ls : Fin ι.nlevels → Level ℓ₁) (l : Level ℓ₁)
-    (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) (lsFun : Param ℓ₁ → Level ℓ₂) :
-    (Leap.EndStatement.publicRuleRedexCtx E η ls l d t c){lsFun} =
-      Leap.EndStatement.publicRuleRedexCtx E η (fun i => (ls i){lsFun}) (l{lsFun}) d t c := by
-  unfold Leap.EndStatement.publicRuleRedexCtx Env.primaryMotiveBinders Env.auxMotiveBinders
-    Leap.EndStatement.publicPrimaryCaseBinders Leap.EndStatement.publicAuxCaseBinders
-  simp only [Metalean.Ctx.instL_append, Metalean.Ctx.instL_instL, Metalean.Ctx.ofTypes_instL,
-    Env.allMotiveType_instL, publicCaseType_instL, Metalean.Ctx.instL_substN, Expr.inst_var,
-    InstLevel.inst_tuple]
-  refine congrArg₂ (· ++ ·) (congrArg₂ (· ++ ·) (congrArg (fun x => _ ++ x) ?_) ?_) rfl
-  · congr 1; funext tag; congr 1; funext t; cases t <;> rfl
-  · congr 1; funext tag; congr 1; funext t; cases t <;> rfl
 
-theorem publicRuleRedexRet_instL {ζ : Sigs} (E : Env ζ) {ι : IndSig}
-    (η : Head ζ (.inductive ι)) {ℓ₁ ℓ₂ : Nat} (ls : Fin ι.nlevels → Level ℓ₁)
-    (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) (lsFun : Param ℓ₁ → Level ℓ₂) :
-    (Leap.EndStatement.publicRuleRedexRet E η ls d t c){lsFun} =
-      Leap.EndStatement.publicRuleRedexRet E η (fun i => (ls i){lsFun}) d t c := by
-  unfold Leap.EndStatement.publicRuleRedexRet
-  cases t with
-  | inl s₀ =>
-    simp only [Expr.instL_app, Expr.instL_apps, Env.allTargetIndex_instL, Expr.inst_ctor, Expr.inst_var,
-      InstLevel.inst_tuple]
-  | inr a =>
-    simp only [Expr.instL_app, Expr.instL_apps, Env.allTargetIndex_instL, Expr.inst_ctor, Expr.inst_var,
-      InstLevel.inst_tuple, Inductive.auxParams_instL]
-    congr 2
-    exact Inductive.auxLevels_instL (I := (E.get η).block) (a := a) (ls := ls) (ls' := lsFun)
 
-theorem publicRuleRedexPiType_instL {ζ : Sigs} (E : Env ζ) {ι : IndSig}
-    (η : Head ζ (.inductive ι)) {ℓ₁ ℓ₂ : Nat} (ls : Fin ι.nlevels → Level ℓ₁) (l : Level ℓ₁)
-    (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) (lsFun : Param ℓ₁ → Level ℓ₂) :
-    (Leap.EndStatement.publicRuleRedexPiType E η ls l d t c){lsFun} =
-      Leap.EndStatement.publicRuleRedexPiType E η (fun i => (ls i){lsFun}) (l{lsFun}) d t c := by
-  unfold Leap.EndStatement.publicRuleRedexPiType
-  rw [Metalean.Ctx.pi_instL, publicRuleRedexCtx_instL, publicRuleRedexRet_instL]
 
-theorem publicRuleSaturatedRedex_instL {ζ : Sigs} (E : Env ζ) {ι : IndSig}
-    (η : Head ζ (.inductive ι)) {ℓ₁ ℓ₂ : Nat} (ls : Fin ι.nlevels → Level ℓ₁) (l : Level ℓ₁)
-    (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) (lsFun : Param ℓ₁ → Level ℓ₂) :
-    (Leap.EndStatement.publicRuleSaturatedRedex E η ls l d t c){lsFun} =
-      Leap.EndStatement.publicRuleSaturatedRedex E η (fun i => (ls i){lsFun}) (l{lsFun}) d t c := by
-  unfold Leap.EndStatement.publicRuleSaturatedRedex
-  rw [← recrHeadSpecWithPerm_instL]
-  cases t with
-  | inl s₀ =>
-    simp only [Expr.instL_app, Expr.instL_apps, Expr.wkClosed_instL, Metalean.Checker.Value.HeadSpec.term_instL, Env.allTargetIndex_instL,
-      Expr.inst_ctor, Expr.inst_var, InstLevel.inst_tuple]
-  | inr a =>
-    simp only [Expr.instL_app, Expr.instL_apps, Expr.wkClosed_instL, Metalean.Checker.Value.HeadSpec.term_instL, Env.allTargetIndex_instL,
-      Expr.inst_ctor, Expr.inst_var, InstLevel.inst_tuple, Inductive.auxParams_instL]
-    congr 2
-    exact Inductive.auxLevels_instL (I := (E.get η).block) (a := a) (ls := ls) (ls' := lsFun)
 
 
 

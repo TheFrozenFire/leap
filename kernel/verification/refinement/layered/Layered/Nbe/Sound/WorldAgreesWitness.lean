@@ -523,21 +523,6 @@ theorem witness_D_defeq_P :
 
 /-! ### 4. Concrete Non-Vacuity Witness for `LocalsOK` (Binder + Non-`Prop` Let + Duplicate `lid`) -/
 
-/-- Context `Γ₁ = (h : D)` with one binder variable at index `0` whose syntactic context type is
-`D` (non-normal, definitionally equal to `P : Prop`). -/
-def witnessCtx1 : Metalean.Ctx sig3 0 0 1 :=
-  (Metalean.Ctx.nil : Metalean.Ctx sig3 0 0 0).snoc (.const headD3 ls0)
-
-/-- Three materialized checker locals sharing `witnessWorld`:
-- `lid = 0`: binder local at `Free 0` with type `P` (defeq to `D`, not syntactically `Γ₁.get 0`),
-- `lid = 1`: duplicate `lid` at the same `Free 0` with type `D`,
-- `lid = 2`: let-bound local at `Free 1` with non-`Prop` type `Prop` (`Type 0`) and body `P`
-  (node `4#u32`), exercising `VarMap.loc` mapping to an expression rather than a context variable. -/
-def witnessLocalMap : Nat → Option LocalCode
-  | 0 => some ⟨0, .neutral (.const 1#u32 List.nil .Opaque) List.nil, none⟩
-  | 1 => some ⟨0, .neutral (.const 3#u32 List.nil .Definition) List.nil, none⟩
-  | 2 => some ⟨1, .sort .zero, some 4#u32⟩
-  | _ => none
 
 
 
