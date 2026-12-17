@@ -2232,7 +2232,8 @@ private theorem replaceCtorsAt_queue_sync {Hd Pl : Type} {containers primary pri
     obtain ⟨e2, h2, q2⟩ := ih
     exact ⟨e1 ++ e2, by rw [h2, h1, List.append_assoc], by rw [q2, q1, List.map_append, List.append_assoc]⟩
 
-private theorem replaceCtorsAt_getElem {Hd Pl : Type} {containers primary privAt litSupport np lsB}
+/-- Elementwise projection of `ReplaceCtorsAt` to each constructor body replacement. -/
+theorem replaceCtorsAt_getElem {Hd Pl : Type} {containers primary privAt litSupport np lsB}
     {cs outs σ τ}
     (hrc : ReplaceCtorsAt (Hd := Hd) (Pl := Pl) containers primary privAt litSupport np lsB cs σ outs τ) :
     outs.length = cs.length ∧
@@ -5410,7 +5411,8 @@ private theorem foldl_app_ne_pi {Hd : Type} {f A B : DExpr Hd} {xs : List (DExpr
   | nil => exact hf A B
   | cons x rest ih => exact ih fun _ _ h => by cases h
 
-private theorem privApp_ne_pi {Hd : Type} (privAt : Nat → Hd) (np : Nat) (lsB : List RawUniv)
+/-- A private auxiliary application `privApp` is never a `Π`-type. -/
+theorem privApp_ne_pi {Hd : Type} (privAt : Nat → Hd) (np : Nat) (lsB : List RawUniv)
     (cb a : Nat) (args : List (DExpr Hd)) (A B : DExpr Hd) :
     privApp privAt np lsB cb a args ≠ .pi A B :=
   foldl_app_ne_pi fun _ _ h => by cases h
@@ -7681,7 +7683,8 @@ private theorem partialRepl_spine_constName {P : List OpenBinderT} {lsB : List U
 
 /-! #### Bridging `DExpr.Mentions`, `OpenTerm.mentions`, `ClosedAt`, and `AllPrivGood` -/
 
-private theorem openTerm_mentions_mono {a₁ a₂ : List SessionHead}
+/-- `OpenTerm.mentions` is monotone in the tracked head list. -/
+theorem openTerm_mentions_mono {a₁ a₂ : List SessionHead}
     (hsub : ∀ x ∈ a₁, x ∈ a₂) :
     ∀ {t : OpenTerm}, OpenTerm.mentions a₁ t = true → OpenTerm.mentions a₂ t = true := by
   intro t; induction t with
@@ -7707,7 +7710,8 @@ private theorem openTerm_mentions_mono {a₁ a₂ : List SessionHead}
     · exact Or.inl (Or.inr (ih2 h2))
     · exact Or.inr (ih3 h3)
 
-private theorem openTerm_mentions_lvlMapEq {active : List SessionHead} :
+/-- `OpenTerm.mentions` is invariant under level-only rewrites (`OpenTermH.LvlMapEq`). -/
+theorem openTerm_mentions_lvlMapEq {active : List SessionHead} :
     ∀ {t₁ t₂ : OpenTerm}, OpenTermH.LvlMapEq t₁ t₂ →
       OpenTerm.mentions active t₁ = OpenTerm.mentions active t₂ := by
   intro t₁ t₂ h
