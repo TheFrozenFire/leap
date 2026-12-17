@@ -43705,6 +43705,32 @@ private theorem discovery_starts_batch {entries : Registry} {ls ci ds}
     rw [List.finRange_succ, List.filterMap_cons, List.filterMap_map]
     simp
 
+/-- Replacing the next constructor changes its type and leaves every newly
+allocated constructor at the end of the pending suffix. -/
+private theorem discovery_cursor {ns mid : inductive.Nested} {i : Nat}
+    {done rest extra : List inductive.Ctor} {c atMid : inductive.Ctor}
+    {cs : alloc.vec.Vec inductive.Ctor} {bound : U32}
+    (len : done.length = i) (queue : ns.ctors.val = done ++ rest)
+    (read : ns.ctors.val[i]? = some c)
+    (grow : mid.ctors.val = ns.ctors.val ++ extra)
+    (get : mid.ctors.val[i]? = some atMid)
+    (write : cs.val = mid.ctors.val.set i {atMid with d := {atMid.d with ty := bound}}) :
+    ∃ tail, rest = c :: tail ∧
+      cs.val = (done ++ [{c with d := {c.d with ty := bound}}]) ++ (tail ++ extra) := by
+  subst i
+  rw [queue, List.getElem?_append_right le_rfl, Nat.sub_self] at read
+  cases rest with
+  | nil => cases read
+  | cons first tail =>
+    cases read
+    rw [grow, queue, List.append_assoc, List.cons_append, List.getElem?_append_right le_rfl,
+      Nat.sub_self] at get
+    cases get
+    refine ⟨tail, rfl, ?_⟩
+    rw [write, grow, queue, List.append_assoc, List.cons_append, List.set_append_right _ _ le_rfl,
+      Nat.sub_self, List.append_assoc]
+    rfl
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
