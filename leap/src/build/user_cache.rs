@@ -1946,7 +1946,7 @@ mod tests {
     }
 
     /// Source-derived reads inside a package tree (including sibling/path dependencies outside the workspace root,
-    /// like Mathlib's `headerLinter` reading `Mathlib.lean` and `scripts/forbiddenDirs.json`) are stored portably as
+    /// such as linters reading project metadata files) are stored portably as
     /// `parent_rel`, hardcoded literals in source stay isolated, and out-of-tree fixed reads (like toolchain `cadical`)
     /// are stored as `external_abs` (reusable across worktrees on the same machine, omitted from release packs).
     #[test]
@@ -1985,8 +1985,8 @@ mod tests {
         };
         let art = mk_art(b"mathlib-foo");
 
-        // 1. Package-relative reads marked `source_relative` (as recorded inside `include_str` and Mathlib's
-        // `headerLinter`, including path-deps outside `ws`) hit portably in `wt2` via `parent_rel`.
+        // 1. Package-relative reads marked `source_relative` (as recorded for `include_str` and verified
+        // package-relative reads, including path-deps outside `ws`) hit portably in `wt2` via `parent_rel`.
         let key_hdr = [80; 32];
         let src1 = wt1.join("deps/mathlib/Mathlib/Data/Foo.lean");
         let src2 = wt2.join("deps/mathlib/Mathlib/Data/Foo.lean");
