@@ -1732,8 +1732,7 @@ theorem with_saved_decls_gen_aux_eq_deviceReply
 
 `check_block_literals` runs `check_string_literals` over the formers' and constructors' types and the
 recursors' rules; each of those returns its input with only `string_package` possibly flipped
-(`string_literal_support_sp`). `SPKept` is `SPOnly` in the argument order of the `Kept` frame, so these
-proofs transpose the `*_kept` loop inductions of `Layered.Session.BlockSteps`. -/
+(`string_literal_support_sp`). `SPKept` is `SPOnly` in the argument order of the `Kept` frame. -/
 
 /-- `b` differs from `a` only in its string-package flag. Definitionally `SPOnly b a`. -/
 def SPKept (a b : parse.Input) : Prop := SPOnly b a
