@@ -103,6 +103,15 @@ _Benchmark environment, Lean version, project revisions, and command lines: TBD.
 
 If a parallel build runs out of memory, use `leap -j 2 build` to limit concurrent workers.
 
+## Goals
+
+1. **Fast building and checking.** Individual users and agents build Lean and verify Lean proofs much faster than currently possible, especially during ongoing development.
+2. **Zero-knowledge proofs in Lean.** Prove properties of closed-source software to the outside world: the statement is Lean, the proof is hidden and replaced by a zk proof that anyone can check cheaply.
+3. **Scaling Lean for end-to-end software verification.** Toward verification at the assembly level and formally verified compilers.
+4. **Developer tooling and agent skills.** "Bun, but for Lean": a formatter, fast package and build tooling, skills that make agents better at Lean.
+5. **The formal theory of Lean itself.** Beyond formalized kernels: an end-to-end formalized Lean compiler.
+6. **Formal verification beyond Lean.** Bring formal verification to a wider set of languages and ecosystems.
+
 ## Repository layout
 
 | Path | Contents |
