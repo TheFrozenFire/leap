@@ -1,18 +1,17 @@
 module
+
+public meta import CompPoly.Bivariate.Basic
 public meta import CompPoly.Bivariate.Bytes
 public import CompPoly.Bivariate.Bytes
-public section
 
-open Lean Elab Command
+public section
 
 add_eqns_tag "downstream-string-entry"
 
-elab "check_eqns_tags" : command => do
-  let tags := eqnsAttribute.getState (← getEnv)
-  unless tags.contains "user-string-entry" && tags.contains "downstream-string-entry" do
-    throwError "missing custom eqnsAttribute tags: {tags}"
-
 check_eqns_tags
 
-theorem use_custom_eqn (n : Nat) : myCustomFn n = 1 + n := by
+theorem use_custom_eqn_rw (n : Nat) : myCustomFn n = 1 + n := by
+  rw [myCustomFn]
+
+theorem use_custom_eqn_simp (n : Nat) : myCustomFn n = 1 + n := by
   simp [myCustomFn]
