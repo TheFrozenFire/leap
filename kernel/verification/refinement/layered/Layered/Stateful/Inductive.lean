@@ -43372,6 +43372,25 @@ private theorem discovery_find_key (t : term.Terms) (key : U32) :
     · cases Result.ok_injective run
       exact ⟨List.mem_cons_self, test⟩
 
+private theorem discovery_sort_eq {rows : List Model.Row}
+    {ci other : ContainerAt SessionHead Model.Name} {slot : Nat}
+    (unique : (rows.map (·.name)).Nodup)
+    (entry : ContainerEntryOK rows ci.occ ci) (distinct : ci.siblingOccs.Nodup)
+    (installed : ContainerEntryOK rows other.occ other)
+    (member : other.siblingOccs[slot]? = some ci.occ) :
+    slot = ci.sortIdx := by
+  obtain ⟨le, eq⟩ := List.getElem?_eq_some_iff.mp member
+  obtain ⟨_, _, row, mem, nr, _, _, _, _, _, _, _, _, _, _, kind, _⟩ :=
+    installed.2.2.2.2.2.2.2 ⟨slot, le.trans_eq installed.2.1⟩
+  obtain ⟨r, hr, rn, _, _, _, _, _, _, _, _, _, _, hk⟩ := entry.2.2.2.2.2.2.1
+  have same := Model.row_eq_of_name_eq_nodup unique mem hr (nr.trans (eq.trans rn.symm))
+  rw [same, hk] at kind
+  have sibEq := (Model.Kind.former.inj kind).2.2.2.2.2.2.1
+  rw [← sibEq] at member
+  obtain ⟨hi, iEq⟩ := List.getElem?_eq_some_iff.mp member
+  obtain ⟨hj, jEq⟩ := List.getElem?_eq_some_iff.mp entry.2.2.2.2.2.1
+  exact (distinct.getElem_inj_iff (hi := hi) (hj := hj)).mp (iEq.trans jEq.symm)
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
