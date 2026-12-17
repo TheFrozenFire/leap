@@ -21,6 +21,7 @@ open Leap.EndStatement
     listToFinFun)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
+open Leap.SessionTheory (CtxEquiv ctxEquiv_refl ctxEquiv_get_eq typeEq_ctxEquiv_toRight)
 
 namespace Layered.Check
 
@@ -63,7 +64,7 @@ theorem shape_reopen_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
   have hpi2 : L.E[.nil] ⊢ (Pq ++ ΔA).pi tF ≡ (Pq ++ teleRecast rfl hA Xq).pi (exprRecast rfl hA Fq) typ := by
     refine hpiA.trans ?_
     rw [ctx_pi_append', pi_teleRecast]
-    exact ctxEquiv_pi_typeEq L.hE hPok (CtxEquiv.refl hPok) hTEq
+    exact ctxEquiv_pi_typeEq L.hE hPok (ctxEquiv_refl hPok) hTEq
   obtain ⟨hctx, htF⟩ := ctx_pi_inj L.hE hokA hpi2
   refine ⟨ΔA, tF, hA, hbind, hokA, hctx, htF, hmbq, cEnd, hcR, ?_, hcP'⟩
   rw [liftFreeN_none'] at hcD'; exact hcD'
@@ -393,38 +394,11 @@ theorem spine_const_of_substBlock (args : List RawTerm) (hargs : ∀ a ∈ args,
 
 
 
-theorem typeEq_wk_snoc' {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
-    (D : Expr ζ ℓ n) {t₁ t₂ : Expr ζ ℓ n} (h : E[Γ] ⊢ t₁ ≡ t₂ typ) :
-    E[Γ.snoc D] ⊢ t₁.wk ≡ t₂.wk typ := by
-  induction h using Relation.TransGen.trans_induction_on with
-  | single d =>
-    obtain ⟨u, d⟩ := d
-    exact .ofDefEq (d.wk D)
-  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
-
-/-- Entrywise convertible contexts have convertible variable types. -/
-theorem ctxEquiv_get_typeEq {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
-    {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 n} (h : CtxEquiv E Γ₁ Γ₂) :
-    ∀ v : Var n, E[Γ₁] ⊢ Γ₁.get v ≡ Γ₂.get v typ := by
-  induction h with
-  | nil => intro v; exact v.elim0
-  | snoc hprev ht ih =>
-    intro v
-    cases v using Fin.lastCases with
-    | last => simpa [Ctx.get] using typeEq_wk_snoc' _ ht
-    | cast w => simpa [Ctx.get, Nat.ne_of_lt w.isLt] using typeEq_wk_snoc' _ (ih w)
-
-theorem typeEq_ctxEquiv_toRight' {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 n}
-    (h : CtxEquiv E Γ₁ Γ₂) {t₁ t₂ : Expr ζ ℓ n} (ht : E[Γ₁] ⊢ t₁ ≡ t₂ typ) : E[Γ₂] ⊢ t₁ ≡ t₂ typ := by
-  induction ht using Relation.TransGen.trans_induction_on with
-  | single d => obtain ⟨u, d⟩ := d; exact .ofDefEq (ctxEquiv_toRight h d)
-  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
-
 /-- A substitution typed against a context is typed against any entrywise convertible one. -/
 theorem substWF_of_ctxEquiv {ζ : Sigs} {E : Env ζ} {ℓ n m : Nat} {Δ P : Metalean.Ctx ζ ℓ 0 n}
     {Γ₂ : Metalean.Ctx ζ ℓ 0 m} (h : CtxEquiv E Δ P) {σ : Subst ζ ℓ n m} (hσ : E[Γ₂] ⊢ σ ⊣ P) :
     E[Γ₂] ⊢ σ ⊣ Δ := fun v => by
-  have hg := typeEq_ctxEquiv_toRight' h (ctxEquiv_get_typeEq h v)
+  have hg := typeEq_ctxEquiv_toRight h (ctxEquiv_get_eq h v)
   have hs := TypeEq.substitution hσ hg
   exact hs.symm.conv (hσ v)
 

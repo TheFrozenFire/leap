@@ -19,6 +19,7 @@ open Leap.EndStatement
     denoteCoord litC litN litL litS fixedSpellings arenaCell UnivDenotes)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
+open Leap.SessionTheory (CtxEquiv ctxEquiv_refl ctxEquiv_symm ctxEquiv_trans typeEq_ctxEquiv_toLeft)
 
 namespace Layered.Check
 
@@ -184,7 +185,7 @@ theorem piPeel_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ctx
   | nil =>
     intro pre clos Γ c R t hclos _ _ _ hΓ ht _ _ _ _ _ _
     exact ⟨clos, .nil, t, by simp [hclos], .nil, hΓ,
-      ctxEquiv_pi_typeEq L.hE hΓ (CtxEquiv.refl hΓ) (IsType.typeEq ht), fun _ h => by cases h⟩
+      ctxEquiv_pi_typeEq L.hE hΓ (ctxEquiv_refl hΓ) (IsType.typeEq ht), fun _ h => by cases h⟩
   | @cons e w a b e1 e' ra rb q qs hw hc hra hun hrb he1 _ ih =>
     intro pre clos Γ c R t hclos hpw hfr hloc hΓ ht hcR hmb he hd hpt hlit
     obtain ⟨ra0, rb0, hR⟩ := hlit 0 (by simp)
@@ -268,7 +269,7 @@ theorem piPeel_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ctx
     · rw [hassoc]
       exact .cons (hfr q (by simp)) hnot ha1 hA' hpA' hbind
     · rw [hassoc]
-      exact hEq.trans (ctxEquiv_pi_typeEq L.hE hΓ (CtxEquiv.refl hΓ)
+      exact hEq.trans (ctxEquiv_pi_typeEq L.hE hΓ (ctxEquiv_refl hΓ)
         (TypeEq.forallE_congr' L.hE hΓ hDA.symm (IsType.typeEq hbA)))
     · rcases List.mem_cons.mp hq' with rfl | hq'
       · exact hmbq
@@ -349,16 +350,6 @@ theorem exprDenotes_peel {L : LogicalWorld} {n : Nat} (Γ : Metalean.Ctx L.ζ L.
     rw [liftFree_none] at hdb
     exact ⟨Δ.snoc d', cb, b, b', rawPiPeel_succ hR', hcb, hdb, hpb, heq⟩
 
-
-theorem ctxEquiv_symm {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
-    ∀ {n : Nat} {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 n}, CtxEquiv E Γ₁ Γ₂ → CtxEquiv E Γ₂ Γ₁
-  | _, _, _, .nil => .nil
-  | _, _, _, .snoc h hA => .snoc (ctxEquiv_symm h) (typeEq_ctxEquiv_toRight h hA.symm)
-
-theorem ctxEquiv_trans {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
-    ∀ {n : Nat} {Γ₁ Γ₂ Γ₃ : Metalean.Ctx ζ ℓ 0 n}, CtxEquiv E Γ₁ Γ₂ → CtxEquiv E Γ₂ Γ₃ → CtxEquiv E Γ₁ Γ₃
-  | _, _, _, _, .nil, .nil => .nil
-  | _, _, _, _, .snoc h₁ hA, .snoc h₂ hB => .snoc (ctxEquiv_trans h₁ h₂) (hA.trans (typeEq_ctxEquiv_toLeft h₁ hB))
 
 /-- **A family's type past its parameters.** When a family's closed type, a literal Π chain over `k`
 binders, is convertible to `P.pi B`, its `k`-th tail reads over any telescope `Γ` entrywise convertible to `P`
@@ -857,7 +848,7 @@ theorem fieldPeel_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
   | nil =>
     intro clos Γ c t hclos _ _ _ hΓ ht hcR _ hd hpt
     refine ⟨clos, .nil, t, by simp [hclos], .nil, hΓ,
-      ctxEquiv_pi_typeEq L.hE hΓ (CtxEquiv.refl hΓ) (IsType.typeEq ht), ?_, c, hcR, hd, hpt⟩
+      ctxEquiv_pi_typeEq L.hE hΓ (ctxEquiv_refl hΓ) (IsType.typeEq ht), ?_, c, hcR, hd, hpt⟩
     intro _ h
     cases h
   | @cons ra rb rbF pre qs q hun _ ih =>
@@ -928,7 +919,7 @@ theorem fieldPeel_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
     · rw [hassoc]
       exact .cons (hfr q (by simp)) hnot ha1q hA' hpA hbind
     · rw [hassoc]
-      exact hEq.trans (ctxEquiv_pi_typeEq L.hE hΓ (CtxEquiv.refl hΓ)
+      exact hEq.trans (ctxEquiv_pi_typeEq L.hE hΓ (ctxEquiv_refl hΓ)
         (TypeEq.forallE_congr' L.hE hΓ hDA.symm (IsType.typeEq hbA)))
     · rcases List.mem_cons.mp hq' with rfl | hq'
       · exact hmbq
