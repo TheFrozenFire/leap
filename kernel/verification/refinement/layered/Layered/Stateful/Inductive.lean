@@ -66545,8 +66545,9 @@ private theorem restore_binders_ih_arg {entry : parse.Input} {saved : env.SavedD
     refine ⟨rawLams xdoms' rIhBody', ShellEq.trans hshI1 (ShellEq.trans hsimB.1 hshI2),
       hextI1.trans (hsimB.2.1.trans hextI2), htOut0, hrOut0,
       xdoms', j, ind, dec.1, us', idxRaw', fi, hind, hrn, hIdxLen, hfiLt, ?_⟩
-    rw [hIhBodyEq', hSplit1, hSplit2, hPreId, hMajId, ← hxEq]
-    simp [majorRaw, List.foldl_append, d]
+    rw [hIhBodyEq', hSplit1, hSplit2, hPreId, hMajId]
+    dsimp only [majorRaw, d]
+    rw [List.foldl_append, List.foldl_append, List.foldl_cons, List.foldl_nil, hxEq]
 
 private theorem closeList_ihRestShape {recmap : List (U32 × U32)} {inds : List inductive.Ind}
     {recnames pvs : List U32} {np nm nmin nf : Nat} {ih : RawTerm}
@@ -66664,7 +66665,7 @@ private theorem restore_binders_rule_finish {recmap : List (U32 × U32)} {inds :
   rw [hFieldsCl, show ∀ (as' bs : List RawTerm) (r : RawTerm), rawLams as' (rawLams bs r) = rawLams (as' ++ bs) r from
     fun as' bs r => by simp [rawLams, List.foldr_append]]
   refine ⟨pDomsFinal ++ innerDomsFinal, mIdx, ihRest.map (closeList pvs d),
-    by simp [hpDomsLen, hlenInF, hlenIn, d]; omega, hmIdxLt, rfl, fun ihCl hihCl => ?_⟩
+    by simp [hpDomsLen, hlenInF, hlenIn]; omega, hmIdxLt, rfl, fun ihCl hihCl => ?_⟩
   obtain ⟨ih, hihMem, rfl⟩ := List.mem_map.mp hihCl
   exact closeList_ihRestShape hpvsLen hpvsNd (hIhRestOk ih hihMem)
 
@@ -67192,7 +67193,7 @@ private theorem restore_recursor_rules_ok {entry : parse.Input} {saved : env.Sav
     {entries : List (List (U32 × RawTerm) × List (List (U32 × RawTerm) × (U32 × RawTerm)) × (U32 × RawTerm))}
     {Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec)}
     {iq : List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm)}
-    {np : Usize} {tyVal eTy : U32} {ind : inductive.Ind}
+    {np : Usize} {tyVal eTy : U32} {ind : inductive.Ind} {j : Nat}
     {rawRules newRules : List env.Rule} {inp inp1 outInp : parse.Input}
     (ht : RepStoreCoreDuringSave entry saved inp rows) (hnst : NestedWF nst inp)
     (hrm : ∀ p ∈ recmap.val, p.1.val < arenaLen inp.env.names ∧ p.2.val < arenaLen inp.env.names)
@@ -67214,7 +67215,7 @@ private theorem restore_recursor_rules_ok {entry : parse.Input} {saved : env.Sav
     (hRuleOuts : List.Forall₂ (RuleOut self.levels.val inp.t.scope Pv (Is.map (·.2.2)) (entries.map (·.2.2))
       (Pv.map fun q => RawTerm.free q.1) ((Is.map (·.2.2)).map fun q => RawTerm.free q.1)
       ((entries.map (·.2.2)).map fun q => RawTerm.free q.1))
-      rawRules ((Rs.zipIdx 0).filter fun p => p.1.1.induct == ind.d.name))
+      rawRules ((Rs.filter fun y => decide (y.1.induct = ind.d.name)).zipIdx (prevCtorCount inds Rs j)))
     (hRulesRel : List.Forall₂ (fun r' r =>
       r'.nfields = r.nfields ∧
       r'.ctor = (nst.ctor_mapping.val.find? (fun tr => decide (tr.1 = r.ctor))).elim r.ctor (fun tr => tr.2.1) ∧
@@ -67727,8 +67728,9 @@ private theorem block_nested_unsafe_layout_primary {s₁ cur out : parse.Input} 
     rw [ht] at hind'; exact congrArg (·.d.name) (Option.some.inj hind').symm
   have hNotInMap : ind'.d.name ∉ nst'.mapping.val.map Prod.fst := by
     rw [hindOrig, hNstMapEq, ← hDropInds]
-    have hIndsNd : (nst.inds.val.map (·.d.name)).Nodup := by
-      simpa [hSetInds, List.map_map] using hNodupInds
+    have hNamesEq : nst'.inds.val.map (·.d.name) = nst.inds.val.map (·.d.name) := by
+      rw [hSetInds, List.map_map]; rfl
+    have hIndsNd : (nst.inds.val.map (·.d.name)).Nodup := hNamesEq ▸ hNodupInds
     rw [← List.take_append_drop inds.val.length nst.inds.val, List.map_append, hTakeInds] at hIndsNd
     exact fun hm => (List.nodup_append.mp hIndsNd).2.2 _ (List.mem_map.mpr ⟨_, List.getElem_mem hsI, rfl⟩) _ hm rfl
   have hindHEq : indH = (inds.val[s.val]'hsI).d.name :=
