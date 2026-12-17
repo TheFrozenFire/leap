@@ -369,8 +369,8 @@ fn build_with(
                 &precomputed,
             )
         {
-            let ws_names = pre.manifest_names();
-            if let Some(old_to_new) = layout.align_to_ws_kernel(&ws_names, &mut selected) {
+            let ws_entries = pre.manifest_entries();
+            if let Some(old_to_new) = layout.align_to_ws_kernel(&ws_entries, &mut selected) {
                 precomputed.remap(&old_to_new, layout.names.len());
                 if let Some(l) = lanes.as_deref_mut() {
                     l.names = layout.names.clone();

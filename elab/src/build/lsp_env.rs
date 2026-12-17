@@ -874,13 +874,44 @@ impl LspSession {
         let (_, direct_imports) = plan::parse_imports(text)?;
         let set = DependencySet::load(&config.set_dir);
         let (base, of, extra, rest) = partition_dependency_set(set, &config.module_name, &direct_imports).map_err(unknown_imports)?;
-        // The runtime's roots: what the set's modules after `base`, and the file, import from it; in the base's order and
-        // the set's modules by name, so that every file of the workspace whose imports the set's modules import has
-        // the same base.
-        let suffix = || extra.iter().chain(&rest);
-        let roots = base_roots(&base, suffix().map(|m| m.header.direct.iter().map(|d| d.module.as_str()).collect::<Vec<_>>())
-            .chain([direct_imports.iter().map(|i| i.module.as_str()).collect()]));
-        let mut build_modules: Vec<String> = suffix().map(|m| m.header.module.clone()).collect();
+        // When `base` is a project dependency layer above the toolchain, compute roots from `base` itself
+        // (all leaf modules in `base`) so the template specification depends only on `base` and never misses
+        // when a workspace rebuild changes the subset of workspace modules in `ws.set()`.
+        let roots = if matches!(of, BaseOf::Layer(n) if base.layers.is_some_and(|l| n > l.toolchain)) {
+            let mut imported_in_base = vec![false; base.modules.len()];
+            for imps in base.imports() {
+                for (j, _) in imps {
+                    if j < imported_in_base.len() {
+                        imported_in_base[j] = true;
+                    }
+                }
+            }
+            base.modules
+                .iter()
+                .enumerate()
+                .filter(|&(i, _)| !imported_in_base[i])
+                .map(|(_, m)| m.header.module.clone())
+                .collect()
+        } else {
+            let suffix = || extra.iter().chain(&rest);
+            base_roots(
+                &base,
+                suffix()
+                    .map(|m| m.header.direct.iter().map(|d| d.module.as_str()).collect::<Vec<_>>())
+                    .chain([direct_imports.iter().map(|i| i.module.as_str()).collect()]),
+            )
+        };
+        // `BUILD_MODULES` only excludes base/stock modules from extension entries when building modules
+        // that overlap `base` (e.g. Lean core itself). Restricting it to names present in `base` keeps
+        // it empty and invariant across workspace rebuilds for normal projects.
+        let base_names: FxHashSet<&str> = base.names().collect();
+        let mut build_modules: Vec<String> = extra
+            .iter()
+            .chain(&rest)
+            .map(|m| m.header.module.as_str())
+            .filter(|n| base_names.contains(n))
+            .map(str::to_owned)
+            .collect();
         build_modules.sort();
         Ok(BaseSpec {
             set_dir: config.set_dir.clone(),
@@ -941,6 +972,7 @@ impl LspSession {
             .map(|idx| (layout.deps + idx, idx))
             .collect();
         let mut target_k = old_target_k;
+        let mut target_kernel_name: Option<String> = None;
         let mut ws_kernel_sections: Option<Vec<(u32, crate::artifact::Hash)>> = None;
         let mut ws_kernel_dep_len = 0usize;
 
@@ -953,11 +985,15 @@ impl LspSession {
                 &cache_source,
                 dep_sections,
                 &extra,
-                &config.module_name,
             ) {
+                let target_in_image = pre.manifest.modules.iter().any(|m| m.name == config.module_name);
+                let live_kernel_name = target_in_image.then(|| format!("__leap_lsp_live__{}", config.module_name));
                 let mut aligned_layout = layout.clone();
+                if let Some(ref live_name) = live_kernel_name {
+                    aligned_layout.names[old_target_k] = live_name.clone();
+                }
                 let mut aligned_selected = selected.clone();
-                if let Some(old_to_new) = aligned_layout.align_to_ws_kernel(&pre.manifest_names(), &mut aligned_selected) {
+                if let Some(old_to_new) = aligned_layout.align_to_ws_kernel(&pre.manifest_entries(), &mut aligned_selected) {
                     let ws_img_path = pre.dir.join("kernel.image");
                     if let Some(kernel) = cx.e.m.kernel.as_mut()
                         && kernel.load_bootstrap_image(&ws_img_path, pre.sections.clone()).is_ok()
@@ -966,6 +1002,15 @@ impl LspSession {
                         super::cache::touch_lease(&ws_root, &pre.cache_key);
                         cx.e.m.root_kernels.sources.image = Some((ws_img_path, pre.sections.clone()));
                         cx.e.m.root_kernels.sources.registered.clear();
+                        let new_target_k = old_to_new[old_target_k].expect("remapped target index");
+                        if live_kernel_name.is_some() {
+                            for k in aligned_layout.deps..aligned_layout.names.len() {
+                                if !aligned_selected[k] && aligned_layout.names[k] == config.module_name {
+                                    aligned_layout.names[k] = format!("__leap_ws_placeholder_{k}");
+                                }
+                            }
+                            aligned_layout.names[new_target_k] = config.module_name.clone();
+                        }
                         layout = aligned_layout;
                         selected = aligned_selected;
                         ws_kernel_dep_len = dep_sections.len();
@@ -975,7 +1020,8 @@ impl LspSession {
                             .map(|idx| (old_to_new[layout.deps + idx].expect("remapped extra index"), idx))
                             .collect();
                         extra_order.sort_unstable_by_key(|&(new_k, _)| new_k);
-                        target_k = old_to_new[old_target_k].expect("remapped target index");
+                        target_k = new_target_k;
+                        target_kernel_name = live_kernel_name;
                         lsp_phase("open: ws kernel image");
                     }
                 }
@@ -1021,7 +1067,14 @@ impl LspSession {
         if let Some(kernel) = &mut cx.e.m.kernel {
             let mods: Vec<(u32, String)> = (layout.deps..layout.names.len())
                 .filter(|&k| selected[k] && !in_ws_image.contains(&(k as u32)))
-                .map(|k| (k as u32, layout.names[k].clone()))
+                .map(|k| {
+                    let name = if k == target_k {
+                        target_kernel_name.clone().unwrap_or_else(|| layout.names[k].clone())
+                    } else {
+                        layout.names[k].clone()
+                    };
+                    (k as u32, name)
+                })
                 .collect();
             if !mods.is_empty() {
                 kernel
@@ -1136,11 +1189,22 @@ impl LspSession {
                         reset_ns += t0.elapsed().as_nanos();
                     }
                 }
+                if restore_err.is_none()
+                    && let Some(kernel) = cx.e.m.kernel.as_mut()
+                {
+                    let t_flush0 = log_startup.then(std::time::Instant::now);
+                    if let Err(err) = kernel.flush_imports() {
+                        restore_err = Some((0, format!("kernel import flush: {err}")));
+                    }
+                    if let Some(t0) = t_flush0 {
+                        r_timings.kernel_ns += t0.elapsed().as_nanos();
+                    }
+                }
                 if log_startup {
                     eprintln!(
                         "lsp ws_imports summary: n={} preinstalled={} wait_pf={}ms entries={}ms consts={}ms kernel={}ms records={}ms reset={}ms",
                         extra_order.len(),
-                        in_ws_image.len(),
+                        cx.e.m.ws_kernel_preinstalled.len(),
                         wait_pf_ns / 1_000_000,
                         r_timings.entries_ns / 1_000_000,
                         r_timings.consts_ns / 1_000_000,
@@ -1168,9 +1232,12 @@ impl LspSession {
         }
         lsp_phase("open: enter target module");
 
-        let native_module = cx
+        let mut native_module = cx
             .artifacts
             .native(target_k, cx.e.m.modules.as_ref().expect("session modules"));
+        if let Some(live_name) = target_kernel_name {
+            native_module.name = live_name;
+        }
         let kernel_cp0 = if let Some(kernel) = &mut cx.e.m.kernel {
             kernel
                 .begin_module(native_module.clone())
