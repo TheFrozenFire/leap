@@ -44,7 +44,7 @@ asset() {
   if [ -n "${LEAP_GITHUB_TOKEN:-}" ]; then
     asset_url=$(get "https://api.github.com/repos/zksecurity/leap/releases/tags/$tag" - -sS | awk -v n="\"name\": \"$asset_name\"," '
       /"url": "https:\/\/api\.github\.com\/repos\/[^"]*\/releases\/assets\/[0-9]+"/ {u = $2}
-      index($0, n) && u != "" {gsub(/[",]/, "", u); print u; exit}')
+      index($0, n) && u != "" && !found {gsub(/[",]/, "", u); print u; found = 1}')
     [ -n "$asset_url" ] || fail "release $tag has no $asset_name on GitHub"
     set -- -H 'Accept: application/octet-stream' "$@"
   else
