@@ -90,7 +90,8 @@ cp -a "${ELAN_HOME:-$HOME/.elan}/toolchains/$toolchain/src/lean" "$root/src/lean
 
 # Pre-build `LakeOptions` (workspace resolver) and `LeapServer` (LSP adapter) over this release's toolchain so
 # first-run `leap build` and `lake serve` materialize their sets without compiling from source.
-XDG_CACHE_HOME=$stage/cache LEAP_TOOLCHAIN=$root/toolchain "$root/bin/leap-elab" bundle-programs "$root/programs"
+mkdir -p "$stage/home"
+HOME=$stage/home LEAP_TOOLCHAIN=$root/toolchain "$root/bin/leap-elab" bundle-programs "$root/programs"
 
 python3 - "$root/metadata.json" "$tag" "$revision" "$set" "$lean_toolchain" <<'META'
 import json, sys
