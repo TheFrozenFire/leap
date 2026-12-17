@@ -26,6 +26,47 @@ Paper proofs and designs are idea pages in [`lab/ideas/kernel-soundness/`](../..
 - [Admission of inductive blocks and quotients](../../lab/ideas/kernel-soundness/inductive-admission.md): the specification both kernels implement, step by step on the submitted terms, with the term each rule examines, what it supplies to the soundness argument, the real input that prevents a stricter rule, and what each kernel must change.
 - [The end statement](../../lab/ideas/kernel-soundness/kernel-end-statement-leap.md): the theorem to be proved about the Rust kernel at Leap's entry points, `kernel_sound`: which runs count, what a sound transcript is, and the premises it assumes of the build and the library.
 
+## Extraction toolchain and trusted code base
+
+The refinement proof translates the `leap-kernel` Rust crate into Lean 4.36.0 using zkSecurity's forks of Charon and Aeneas. `charon-pp` extracts the crate from `rustc`'s MIR into LLBC (`.llbc`) for Aeneas and for Leap's opaque-source check, and also produces drop-elaborated MIR (`--mir elaborated`) for Leap's guard-drop, staged-drop, and staging-lock checks. `aeneas-pp` translates that LLBC into `Kernel.Types`, `Kernel.Funs`, and external declaration templates, and supplies the `Aeneas.Std` Lean library that the extracted code and proofs build against.
+
+### Forks and pins
+
+- **Rust toolchain (for Charon):** `nightly-2026-09-17` (`rustc 1.100.0-nightly`) with components `rustc-dev`, `llvm-tools`, `rust-src`, and `miri`.
+- **Charon:** [zksecurity/charon-pp](https://github.com/zksecurity/charon-pp) at commit `90d3f8dc4cce1bfc0be93af508ead6afee833492` (`charon 0.1.308`, branch `leap-kernel`, merged into `main` at `96017cc4be41cdf2eea9f10b42c38c47f7874353`). It adds 5 commits over upstream `AeneasVerif/charon` `a58d159210b3a36fedeaba4437bda896a8b12f0d` for `&mut`-capturing closures and `--monomorphize-mut` partial monomorphization.
+- **Aeneas:** [zksecurity/aeneas-pp](https://github.com/zksecurity/aeneas-pp) at commit `9197b3f6554f9e376013ce15a65cf3917d6ff401` (reachable from `main`, 134 non-merge commits over upstream `AeneasVerif/aeneas` `d1e177bb9fdc17fa62e730d524ac905ba19776ed`), whose `charon-pin` points to `zksecurity/charon-pp` `90d3f8dc4cce1bfc0be93af508ead6afee833492`.
+
+`kernel/verification/refinement/lakefile.toml` and `lake-manifest.json` pin `zksecurity/aeneas-pp` at `9197b3f6554f9e376013ce15a65cf3917d6ff401` (`subDir = "backends/lean"`). `kernel/verification/aeneas/translate.sh` checks the 7-to-40-character revision prefix reported by `aeneas -version` against `lakefile.toml` and by `charon version` against `charon-pin` inside that pinned checkout, refusing to run when either reported prefix does not match. The standalone `backends/lean` Lake files in `aeneas-pp` still name `v4.36.0-rc2`, which Leap's root `v4.36.0` manifest overrides.
+
+### Trusted code base role
+
+**`rustc`, `charon-pp`, `aeneas-pp`, and `Aeneas.Std` are part of the trusted code base.** The Lean soundness theorems prove properties of the extracted Lean definitions (`Kernel.Types`, `Kernel.Funs`) together with the reviewed external models (`TypesExternal.lean`, `FunsExternal.lean`, `models/KernelModel/`) and the `Aeneas.Std` library. Neither Charon nor Aeneas is formally verified. An extraction bug that drops or reorders side effects or mis-translates borrows, arithmetic, or drops, or an unsound `Aeneas.Std` model, could break semantic correspondence between the compiled Rust binary and the proved Lean image.
+
+Five controls narrow this surface without removing the tools from the trusted code base:
+
+- **Opaque call preservation:** `aeneas-pp` removes `simplify_duplicate_calls` from the pass list in `src/pure/PureMicroPasses.ml` (leaving the unreferenced definition in `PureMicroPassesGeneral.ml`), stopping that pass from combining repeated calls. Before every extraction, `extract-refinement.sh` runs `check-two-read-control.sh` against the pinned binaries on two control examples (direct opaque and through a transparent wrapper) to verify that their consecutive identical calls remain distinct monadic binds.
+- **Micro-pass audit:** a written review of `aeneas-pp @ 9197b3f6` in `kernel/verification/aeneas/REPRODUCE.md` §5 covers all 62 numbered pass-list entries and post-list stages of `PureMicroPasses.ml` under the `translate.sh` flags (a static audit rather than a check run on extraction).
+- **Drop, lock, and opaque-source checks:** `translate.sh` runs a second `charon cargo --mir elaborated` pass and executes `check-guard-drops*`, `check-staged-drops*`, and `check-staging-lock*` on the drop-elaborated MIR, `check-opaque-sources.py` (with its control test) on the first LLBC, and `check-opaque-mapped-control.sh` on the kernel directory.
+- **Release codegen parity:** both `charon` passes run with `-Cdebug-assertions=no` and `-Coverflow-checks=no`, matching release builds.
+- **Verbatim output and digest verification:** `extract-refinement.sh` copies `Types.lean`, `Funs.lean`, `TypesExternal_Template.lean`, and `FunsExternal_Template.lean` verbatim with no post-extraction rewrites, checks the templates with `check_external_templates.py`, and writes `Generated.stamp` recording the sources digest, `translate.sh` digest, and generated digest (covering `Types.lean`, `Funs.lean`, and `Monotonicity.lean` via `generated-digest.sh`) together with the Charon version, Aeneas revision, and Lean toolchain identifiers. Separately, `kernel/verification/audit/check-image.py` recomputes those digests against the committed kernel sources, `translate.sh`, `selection.txt`, the generated files, `extractedImage`, and the linked ABI `flat.fingerprint`, and `kernel/verification/audit/check-closure-stamp.py` checks `kernel/verification/refinement/inventory/m1-closure.stamp`.
+
+### Reproducing the extraction
+
+Install the pinned nightly toolchain, build `charon-pp` at `90d3f8dc4cce1bfc0be93af508ead6afee833492` and `aeneas-pp` at `9197b3f6554f9e376013ce15a65cf3917d6ff401` (using `opam` and `make setup-charon` rather than `flake.nix`), then run from the repository root with absolute paths to the built binaries:
+
+```bash
+cd kernel/verification/refinement
+lake env true
+cd -
+CHARON=/path/to/charon AENEAS=/path/to/aeneas kernel/verification/aeneas/extract-refinement.sh
+git diff --exit-code HEAD -- kernel/verification/refinement/generated/Kernel/
+python3 -I kernel/verification/audit/check-image.py HEAD
+cd kernel/verification/refinement
+lake build
+```
+
+See [REPRODUCE.md](aeneas/REPRODUCE.md) for the full extraction instructions and micro-pass audit.
+
 ## Checking the refinement exports
 
 Run `lake build LeapRefinement Layered ReleaseAudit` from `kernel/verification/refinement`. The `Layered` root imports the [release claims](refinement/audit/ReleaseAudit/Claims.lean). [The library axiom audit](refinement/audit/ReleaseAudit/TransferImports.lean) checks every theorem it imports in `Kernel`, `KernelModel`, `SessionTheory`, `Model`, `ModuleTheory`, `LeapRefinement` and `Layered` against the [library axiom boundary](refinement/audit/ReleaseAudit/Boundary.lean). The audit imports `Layered`, `Model`, `ModuleTheory` and `TransferProofs` together. It reports unlisted dependencies and axioms declared in proof modules as errors, and lists the theorems that transitively depend on `sorryAx`, followed by an informational count of them. Register each public claim with `#audit_export`. Use `#audit_conditional` for the two session compositions from open producer obligations. Their types and fields are checked on each build and appear as `conditional` rows in the manifest.
