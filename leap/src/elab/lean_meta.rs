@@ -5404,6 +5404,23 @@ impl<C: Core> Meta<C> {
 }
 
 impl<C: Core> Elab<C> {
+    /// `Term.withoutModifyingElabMetaStateWithInfo`: discard temporary metavariables and term state
+    /// on either outcome, keeping core effects such as messages, info trees and auxiliary declarations.
+    pub(super) fn without_modifying_elab_meta_state_with_info<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let meta = self.m.save();
+        let term = boundary::NativeTermState::capture(self);
+        let levels = self.level_names.len();
+        let next = self.next_param_idx;
+        let recs = self.let_recs_to_lift.len();
+        let result = f(self);
+        term.swap(self);
+        self.level_names.truncate(levels);
+        self.next_param_idx = next;
+        self.let_recs_to_lift.truncate(recs);
+        self.m.restore(meta);
+        result
+    }
+
     /// At the end of a command, before its records are the module's: the record layers its frames selected
     /// (`layers::restore_frame_selection`).
     pub(super) fn restore_frame_selection(&mut self) {
