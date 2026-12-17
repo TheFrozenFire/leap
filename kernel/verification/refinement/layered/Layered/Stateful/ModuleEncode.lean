@@ -1629,7 +1629,7 @@ theorem write_block_encodes {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
   have hNoCopy : ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name := by
     intro r hr fn hfn hcopy
     have hrWire : r ∈ e.wireRows := (e.wireRows_mem_iff r).mpr hr
-    obtain ⟨h, hhMem, hdenH⟩ := Model.forall₂_mem_right hNamesForall hrWire
+    obtain ⟨h, hhMem, hdenH⟩ := forall₂_mem_right_mem hNamesForall _ hrWire
     obtain ⟨row, display, hget, hdispCall, hreloc⟩ := memberWrites_mem_check_relocation hMembers hhMem
     have hgrow : g.rows h = some row :=
       (env_get_rows henc.repInput.packed.envRows h row).mp hget
@@ -3951,7 +3951,7 @@ theorem artifact_encode_sim_strong {H : Type} {inst : parse.artifact.SectionHash
   have hImpsInstalled : ∀ imp ∈ M.imports,
       ∃ mArt, k.artifactOf imp.1 = some mArt ∧ mArt.hash = imp.2 ∧ mArt.toolchain = M.toolchain := by
     intro imp himp
-    obtain ⟨_, _, _, mArt, _, _, hmArt, _, _, hmHash, _, hmTc⟩ := Model.forall₂_mem_right himps.2 himp
+    obtain ⟨_, _, _, mArt, _, _, hmArt, _, _, hmHash, _, hmTc⟩ := forall₂_mem_right_mem himps.2 _ himp
     exact ⟨mArt, hmArt, hmHash, hmTc⟩
   have hOwnDen : ∀ i h, rows.declarations.val[i]? = some h → DenotesName s h (ownFn i) := by
     intro i h hi

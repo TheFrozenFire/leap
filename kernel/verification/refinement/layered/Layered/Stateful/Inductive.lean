@@ -18171,7 +18171,7 @@ private theorem block_reserved_former_shape {rows₀ : List Model.Row} {b : Mode
   rw [hseedsEq] at hqueue
   have hnn : ∀ seed ∈ ss, NoNestedApp seed := by
     intro seed hseedMem
-    obtain ⟨c, hcMem, hseedEq⟩ := Layered.Check.forall₂_mem_right_mem hss seed hseedMem
+    obtain ⟨c, hcMem, hseedEq⟩ := forall₂_mem_right_mem hss seed hseedMem
     have hcPair : (b0, c) ∈ ([b0].flatMap fun i => i.ctors.map (i, ·)) := by
       simpa [List.mem_map] using hcMem
     obtain ⟨rc, hrcMemTake, hrcSig, _⟩ := Layered.Check.forall₂_mem_left_mem hctors0 hcPair
@@ -18786,7 +18786,7 @@ private theorem former_heads {cur : parse.Input} {inds : Slice inductive.Ind}
     refine ⟨?_, fun a eq => aux a (eq ▸ mem)⟩
     intro hit
     obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hit
-    obtain ⟨x, hx, sig⟩ := HostBridge.forall₂_mem_right primary ht
+    obtain ⟨x, hx, sig⟩ := forall₂_mem_right_mem primary _ ht
     exact excludeFormer _ mem x (List.mem_of_mem_take hx) sig.1.1
 
 private theorem former_safe_rows {s cur : parse.Input} {k : Model.K} {g : RepGhost}
@@ -21488,7 +21488,7 @@ private theorem block_gadget_members {cur : parse.Input} {N : U32 → SessionHea
     obtain ⟨n, hn, den⟩ := Layered.Check.forall₂_mem_left_mem rel (mem.mpr hi)
     exact ⟨n, hn, publicG i n hn den⟩
   · rintro ⟨n, hn, hit⟩
-    obtain ⟨j, hj, den⟩ := HostBridge.forall₂_mem_right rel hn
+    obtain ⟨j, hj, den⟩ := forall₂_mem_right_mem rel _ hn
     rw [DenotesName.inj keys (names i n hit) den]
     exact (by simpa using hj : some j ∈ gs)
 
@@ -21507,7 +21507,7 @@ private theorem block_gadget_public {s : parse.Input} {priv : Nat → Model.Name
   intro i n hn den
   refine block_head_name.mpr ⟨den, fun a eq => ?_⟩
   obtain ⟨x, hx, dx⟩ := aux a
-  obtain ⟨j, hj, dj⟩ := HostBridge.forall₂_mem_right rel hn
+  obtain ⟨j, hj, dj⟩ := forall₂_mem_right_mem rel _ hn
   rw [← eq] at dj
   have e := DenotesName.inj keys dj dx
   obtain ⟨d, v, h, _, _, _, _, row, kind, -⟩ := hok j (by simpa using hj)
@@ -21663,7 +21663,7 @@ private theorem ctor_run {mode : BlockStageMode} {s cur : parse.Input}
     exact outer.store.terms.decodes _ (by rw [terms]; exact (inputs.1.2 c hc).1.1))
     valid outer eval (by simpa only [vec_deref_val] using opened) free (fun _ h => by rw [gad] at h; cases h)
   refine ⟨G₀, Δ₀, G', ul, qs, post, ps, safe, part, loc, eval.mono post.xL,
-    opened.grow post.xN post.locals, free.grow post.locals (fun _ h => (HostBridge.forall₂_mem_right opened.1 h).choose_spec.2.lt_len),
+    opened.grow post.xN post.locals, free.grow post.locals (fun _ h => (forall₂_mem_right_mem opened.1 _ h).choose_spec.2.lt_len),
     eq, ?_, certs⟩
   intro gs hgs
   rcases cache with same | ⟨_, g₁, hg₁, find⟩
@@ -23319,7 +23319,7 @@ private theorem block_return_layout {N : U32 → SessionHead} {L : U32 → ULeve
   refine ⟨_, block_target_spine pvars pids head pars, by simp [len], ?_⟩
   intro i hi
   obtain ⟨arg, ha, rfl⟩ := List.mem_map.mp hi
-  obtain ⟨x, hx, hr⟩ := HostBridge.forall₂_mem_right read ha
+  obtain ⟨x, hx, hr⟩ := forall₂_mem_right_mem read _ ha
   refine ⟨avoid _ ha, ?_⟩
   intro y hy
   obtain ⟨v, hv, id, cell, rfl⟩ := covered y hy
@@ -23716,9 +23716,9 @@ private theorem block_seed_handles {cur : parse.Input} {b : BlockDecl}
     ∃ c ∈ ctors.val, ∃ tm, DenotesTerm cur c.d.ty tm ∧ ∃ h, MentionsName cur.t c.d.ty h ∧ DenotesName cur h n := by
   obtain ⟨z, hz, mem⟩ := List.mem_flatMap.mp hn
   obtain ⟨ss, hss, hz⟩ := List.mem_flatten.mp hz
-  obtain ⟨ind, hi, pair⟩ := HostBridge.forall₂_mem_right hs hss
+  obtain ⟨ind, hi, pair⟩ := forall₂_mem_right_mem hs _ hss
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hi
-  obtain ⟨ctor, hc, peel⟩ := HostBridge.forall₂_mem_right pair hz
+  obtain ⟨ctor, hc, peel⟩ := forall₂_mem_right_mem pair _ hz
   obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hc
   obtain ⟨_, c, _, get, den, -⟩ := (flat ⟨j, hj⟩).2 ⟨i, hi⟩
   obtain ⟨d, closed, eq⟩ := Option.bind_eq_some_iff.mp peel
@@ -32774,7 +32774,7 @@ private theorem block_group_order_prefix {s cur : parse.Input} {k : Model.K} {g 
           rw [hparamSliceVal, ← hgpParams]
           simpa [List.map_map, liftD, fvars] using hparamsDen
         obtain ⟨pH, hpHMem, hpHDen⟩ :=
-          HostBridge.forall₂_mem_right hparamsDen' (List.mem_map_of_mem hparam)
+          forall₂_mem_right_mem hparamsDen' _ (List.mem_map_of_mem hparam)
         obtain ⟨pHead, pArgs, hpSp, hpCheck⟩ := hpfxCheck hnst0 paramSlice hparamSlice pH hpHMem
         have hpLift : liftD param = (pfx.map liftD).foldl Model.Term.app (.const sib (ls.map ULevel.ofRaw)) := by
           have h := dexpr_lift_spine priv fvars param
@@ -32784,7 +32784,7 @@ private theorem block_group_order_prefix {s cur : parse.Input} {k : Model.K} {g 
         obtain ⟨hokPArgs, hpHeadDen, hpArgsDen⟩ := denotes_spine_const hpHDen hpSp
         obtain ⟨_, _, hcellP, hsibDen, _⟩ := denotesTerm_const_inv hpHeadDen
         obtain ⟨_, _, _, _, _, hnvP⟩ := denotes_packed_view_of_cell hcellP
-        obtain ⟨sibH, hsibHMem, hsibHDen⟩ := HostBridge.forall₂_mem_right hallDen hsib
+        obtain ⟨sibH, hsibHMem, hsibHDen⟩ := forall₂_mem_right_mem hallDen _ hsib
         have hsibEq : _ = sibH := DenotesName.inj hmid.store.keys hsibDen hsibHDen
         have hsibInAll : _ ∈ all.val := hsibEq ▸ hsibHMem
         obtain ⟨pArgsSlice, hpArgsSlice⟩ := args_as_slice_exists pArgs hokPArgs
@@ -33435,7 +33435,7 @@ private theorem block_stage_group_names {s cur out : parse.Input} {k : Model.K} 
           cases hrawK : raw.kind <;> rw [hrawK] at hkdDen
           case Inductive =>
             obtain ⟨cn', _, hcn'Den⟩ :=
-              HostBridge.forall₂_mem_right hkdDen.2.2.1 (List.mem_of_getElem? hlab)
+              forall₂_mem_right_mem hkdDen.2.2.1 _ (List.mem_of_getElem? hlab)
             have heq : cn = cn' := DenotesName.inj coreOut.keys hcnDen (hcn'Den.mono grow)
             exact heq ▸ hcn'Den
           all_goals cases hkdDen
@@ -35140,13 +35140,13 @@ private theorem front_ctor_sig {s : parse.Input} {inds : List inductive.Ind}
   have parent := parents c mem
   rw [order] at parent
   obtain ⟨i, hi, eq⟩ := List.mem_map.mp parent
-  obtain ⟨t, ht, rel⟩ := HostBridge.forall₂_mem_right sigs.flip hi
+  obtain ⟨t, ht, rel⟩ := forall₂_mem_right_mem sigs.flip _ hi
   have inside : c ∈ ctors.filter (fun d => d.induct == i.d.name) :=
     List.mem_filter.mpr ⟨mem, by simp [eq]⟩
   obtain ⟨j, hj, hjc⟩ := List.mem_iff_getElem.mp inside
   have zipped : (c, j) ∈ (ctors.filter (fun d => d.induct == i.d.name)).zipIdx :=
     List.mem_zipIdx_iff_getElem?.mpr (by simp [hj, hjc])
-  obtain ⟨cd, hcd, h⟩ := HostBridge.forall₂_mem_right rel.2.2.2.2.2.2.2.2.flip zipped
+  obtain ⟨cd, hcd, h⟩ := forall₂_mem_right_mem rel.2.2.2.2.2.2.2.2.flip _ zipped
   exact ⟨t, ht, cd, hcd, h.1, h.2.2.1, h.2.2.2.2.2.2.2⟩
 
 private theorem front_ctor_raw {s : parse.Input} {inds : List inductive.Ind}
@@ -35174,7 +35174,7 @@ private theorem front_metadata {s : parse.Input} {inds : Slice inductive.Ind}
   have cs := check_ctor_params_sound store bound (front_ctor_raw den) ctorRun
   refine ⟨⟨wf, hfirst, ?_, ?_⟩, ?_, ?_⟩
   · intro i hi
-    obtain ⟨_, -, h⟩ := HostBridge.forall₂_mem_right den.2.2.2.2.2.2.2.2.flip hi
+    obtain ⟨_, -, h⟩ := forall₂_mem_right_mem den.2.2.2.2.2.2.2.2.flip _ hi
     exact ⟨(types i hi).1, h.2.2.1⟩
   · intro c hc
     obtain ⟨_, _, _, _, _, part, -⟩ := front_ctor_sig den hc
@@ -35458,7 +35458,7 @@ private theorem front_literal_absent {s : parse.Input} {names : Slice U32} {prim
     (off : inductive.literal_has_occ s.env lits names = .ok false) :
     ∀ n ∈ support, n ∉ primary := by
   intro n mem hit
-  obtain ⟨i, hi, denName⟩ := HostBridge.forall₂_mem_right den hit
+  obtain ⟨i, hi, denName⟩ := forall₂_mem_right_mem den _ hit
   have found := block_literal_hit keys total text sub mem hi denName
   rw [off] at found
   cases Result.ok_injective found
@@ -35467,7 +35467,7 @@ private theorem front_not_primary {s : parse.Input} {names : List U32} {primary 
     (keys : NameKeysOK s.env) (den : List.Forall₂ (DenotesName s) names primary)
     {i : U32} {n : Model.Name} (read : DenotesName s i n) (absent : i ∉ names) : n ∉ primary := by
   intro hit
-  obtain ⟨j, hj, hjn⟩ := HostBridge.forall₂_mem_right den hit
+  obtain ⟨j, hj, hjn⟩ := forall₂_mem_right_mem den _ hit
   exact absent (DenotesName.inj keys hjn read ▸ hj)
 
 private theorem front_spine (r : RawTerm) :
@@ -35500,7 +35500,7 @@ private theorem front_hit {s : parse.Input} {names levels : List U32} {primary p
     (len : (RawTerm.spine raw).2.length = np)
     (args : ∀ j, j < np → (RawTerm.spine raw).2[j]? = some (.bound (np + d - 1 - j))) :
     Term.UniformOccs primary ps np d tm := by
-  obtain ⟨nm, member, named⟩ := HostBridge.forall₂_mem_right nms.flip mem
+  obtain ⟨nm, member, named⟩ := forall₂_mem_right_mem nms.flip _ mem
   let xs := List.ofFn fun j : Fin np => d + (np - 1 - j.val)
   have heq : (RawTerm.spine raw).2 = xs.map RawTerm.bound := by
     apply List.ext_getElem
@@ -35613,8 +35613,8 @@ private theorem front_occurrences {s : parse.Input} {inds : List inductive.Ind}
   have ls := front_levels levels params
   rw [← vec_deref_val header.levels] at ls
   intro syn eq j k
-  obtain ⟨i, -, family⟩ := HostBridge.forall₂_mem_right sigs (List.getElem_mem j.isLt)
-  obtain ⟨p, mem, ctor⟩ := HostBridge.forall₂_mem_right family.2.2.2.2.2.2.2.2 (List.getElem_mem k.isLt)
+  obtain ⟨i, -, family⟩ := forall₂_mem_right_mem sigs _ (List.getElem_mem j.isLt)
+  obtain ⟨p, mem, ctor⟩ := forall₂_mem_right_mem family.2.2.2.2.2.2.2.2 _ (List.getElem_mem k.isLt)
   have member := List.mem_map_of_mem (f := Prod.fst) mem
   rw [List.zipIdx_map_fst] at member
   have hc := (List.mem_filter.mp member).1
@@ -35710,7 +35710,7 @@ private theorem block_stage_front {s₁ s cur input1 : parse.Input} {k : Model.K
     start.store.terms.store.terms.store bound
   obtain ⟨primary, count⟩ := front_primary (inds := inds.deref) finalDen'
   obtain ⟨fresh, usedNames⟩ := front_reserve start stage hrecs order hreserve hrecn hcheckrec
-  obtain ⟨decl, -, firstDen⟩ := HostBridge.forall₂_mem_right den'.2.2.2.2.2.2.2.2.flip
+  obtain ⟨decl, -, firstDen⟩ := forall₂_mem_right_mem den'.2.2.2.2.2.2.2.2.flip _
     (List.mem_of_getElem? hfirst)
   have unique : Relator.BiUnique (DenotesName input1) :=
     ⟨fun _ _ _ a b => DenotesName.inj start.store.keys a b, fun _ _ _ a b => DenotesName.functional a b⟩
@@ -36559,8 +36559,8 @@ private theorem block_seed_origin {b : BlockDecl} {reg : Registry} {roots : Bloc
     {seeds C} (shape : BlockSeeds b seeds) :
     ∀ item ∈ seeds, ∀ ct ∈ item, ∀ n ∈ ct.allNames, BlockRootOrigin roots C n := by
   intro item hi ct hc n hn
-  obtain ⟨i, mem, pairs⟩ := HostBridge.forall₂_mem_right shape hi
-  obtain ⟨c, cmem, eq⟩ := HostBridge.forall₂_mem_right pairs hc
+  obtain ⟨i, mem, pairs⟩ := forall₂_mem_right_mem shape _ hi
+  obtain ⟨c, cmem, eq⟩ := forall₂_mem_right_mem pairs _ hc
   obtain ⟨tree, read, peel⟩ := Option.bind_eq_some_iff.mp eq
   have full := dexpr_peelPis_allNames peel n hn
   rw [openTerm_toClosedDExpr_allNames read, openTerm_allNames_toOpen] at full
@@ -37825,7 +37825,7 @@ private theorem block_discovery_scoped {s cur mid out : parse.Input} {g : RepGho
     exact List.getElem?_eq_getElem lt
   · intro mem
     obtain ⟨d, hd, rfl⟩ := List.mem_map.mp mem
-    obtain ⟨j, hj, rel⟩ := HostBridge.forall₂_mem_right den.2.2.2.2.2.2.2.2 hd
+    obtain ⟨j, hj, rel⟩ := forall₂_mem_right_mem den.2.2.2.2.2.2.2.2 _ hd
     exact distinct j hj (DenotesName.inj keys (rel.1.1.mono growth) named)
   intro c hc parent
   rcases sources c hc with ⟨d, hd, eqParent, _⟩ | ⟨_, _, _, shown⟩
@@ -39669,7 +39669,7 @@ private theorem block_flat_installed_rows {s₁ cur out : parse.Input} {checks o
         intro nodup
         refine List.nodup_cons.mpr ⟨?_, ih (List.nodup_cons.mp nodup).2⟩
         intro hyMem
-        obtain ⟨x', hx', den⟩ := Layered.Check.forall₂_mem_right_mem ht y hyMem
+        obtain ⟨x', hx', den⟩ := forall₂_mem_right_mem ht y hyMem
         have same := DenotesName.inj hpost.store.keys hy den
         apply (List.nodup_cons.mp nodup).1
         rw [same]
@@ -46285,7 +46285,7 @@ private theorem block_public_check_ctors_run {s fState cState : parse.Input}
           exact find
       have opened2 : OpenedRun ck2.en.t.scope ck2.en.locals params.val qs := opened1.grow post2.xN post2.locals
       have free2 : ValueFree ck2.en.locals qs := free1.grow post2.locals
-        (fun _ h => (HostBridge.forall₂_mem_right opened1.1 h).choose_spec.2.lt_len)
+        (fun _ h => (forall₂_mem_right_mem opened1.1 _ h).choose_spec.2.lt_len)
       have pids : P.map Prod.fst = qs.map (fun q => q.1.val) := by
         rw [← hmap1, List.map_map]
         rfl
@@ -47062,7 +47062,7 @@ private theorem replaceBodyAt_noPriv {containers : SessionHead → Option (Conta
       have hi' : i < ci.nsorts := hne ▸ hi
       obtain ⟨hkey, hspecs⟩ := hall ⟨i, hi'⟩
       refine ⟨by rw [hkey]; exact habsNP, fun ct hct => ?_⟩
-      obtain ⟨rawCt, hrawMem, peeled, copied, hpeel, hcopy, rfl⟩ := HostBridge.forall₂_mem_right hspecs hct
+      obtain ⟨rawCt, hrawMem, peeled, copied, hpeel, hcopy, rfl⟩ := forall₂_mem_right_mem hspecs _ hct
       have hrawNP := hcat hd ci hit.2.1 _ (List.getElem_mem (hsc.symm ▸ hi')) rawCt hrawMem
       exact dexpr_noPriv_instTerms habsNP (dexpr_noPriv_copyLevels hcopy (dexpr_noPriv_peelPis hpeel hrawNP))
     refine ⟨fun ent h => ?_, fun item h => ?_⟩
@@ -47235,8 +47235,8 @@ private theorem block_queue_reg_reach_noPriv {k : Model.K} {b : BlockDecl} {ps s
         dexprNoPriv d ∧ ∀ nm ∈ d.allNames, nm ∈ coneReach sp k.entries (.inductive b.params b.types) rs := by
   have hseedsNP : ∀ item ∈ seeds, ∀ ct ∈ item, dexprNoPriv ct := by
     intro item hitem ct hct
-    obtain ⟨_, _, hcs⟩ := HostBridge.forall₂_mem_right hdisc.1 hitem
-    obtain ⟨_, _, hbind⟩ := HostBridge.forall₂_mem_right hcs hct
+    obtain ⟨_, _, hcs⟩ := forall₂_mem_right_mem hdisc.1 _ hitem
+    obtain ⟨_, _, hbind⟩ := forall₂_mem_right_mem hcs _ hct
     obtain ⟨closed, hclosed, hpeel⟩ := Option.bind_eq_some_iff.mp hbind
     exact dexpr_noPriv_peelPis hpeel (dexpr_noPriv_of_toClosedDExpr_term hclosed)
   have hcatNP : ∀ (hd : SessionHead) ci,
@@ -47932,8 +47932,8 @@ private theorem block_public_uncond_checks {s cur fState cState oState : parse.I
     intro seeds' hseeds nm hmem hnotPrim
     obtain ⟨d, hdFlat, hnmD⟩ := List.mem_flatMap.mp hmem
     obtain ⟨ss, hss, hdSS⟩ := List.mem_flatten.mp hdFlat
-    obtain ⟨t, ht, hcs⟩ := HostBridge.forall₂_mem_right hseeds hss
-    obtain ⟨cd, hcd, hbind⟩ := HostBridge.forall₂_mem_right hcs hdSS
+    obtain ⟨t, ht, hcs⟩ := forall₂_mem_right_mem hseeds _ hss
+    obtain ⟨cd, hcd, hbind⟩ := forall₂_mem_right_mem hcs _ hdSS
     obtain ⟨closed, hclosed, hpeel⟩ := Option.bind_eq_some_iff.mp hbind
     have hnmMent : nm ∈ cd.sig.type.mentions := by
       have hm1 := dexpr_peelPis_allNames hpeel nm (dexpr_constNames_sub_allNames hnmD)
@@ -48898,7 +48898,7 @@ private theorem block_nested_front_facts {s₁ cur : parse.Input} {k : Model.K} 
     · rw [headerParams]
       exact (hfront.inputs.1.1 _ (List.mem_of_getElem? hfront.inputs.2.1)).2.1.2.1
     · intro l hl
-      obtain ⟨p, _, hp⟩ := forall₂_mem_right' hden.2.2.2.2.2.1 hl
+      obtain ⟨p, _, hp⟩ := forall₂_mem_right_mem hden.2.2.2.2.2.1 _ hl
       exact hfront.stage.store.terms.levels.mem.some_lt hp
   exact ⟨hden, hfresh, hps, hhdr⟩
 
@@ -52750,8 +52750,8 @@ private theorem block_finish_fresh_model
     intro ic hic
     obtain ⟨t, htMem, hic'⟩ := List.mem_flatMap.mp hic
     obtain ⟨cd, hcdMem, rfl⟩ := List.mem_map.mp hic'
-    obtain ⟨ind, hindMem, hrel⟩ := Layered.Check.forall₂_mem_right_mem hfront.denotes.2.2.2.2.2.2.2.2 _ htMem
-    obtain ⟨p, hpMem, hcsig, -⟩ := Layered.Check.forall₂_mem_right_mem hrel.2.2.2.2.2.2.2.2 _ hcdMem
+    obtain ⟨ind, hindMem, hrel⟩ := forall₂_mem_right_mem hfront.denotes.2.2.2.2.2.2.2.2 _ htMem
+    obtain ⟨p, hpMem, hcsig, -⟩ := forall₂_mem_right_mem hrel.2.2.2.2.2.2.2.2 _ hcdMem
     have hpFilt : p.1 ∈ ctors.val.filter (fun c => c.induct == ind.d.«name») := by
       obtain ⟨j, hj, hpEq⟩ := List.mem_zipIdx hpMem
       exact hpEq ▸ List.getElem_mem (by omega)
@@ -52795,7 +52795,7 @@ private theorem block_finish_fresh_model
           exact hct
       have hrMemSlice : r ∈ (rs.drop b.types.length).take (totalCtorsT b) :=
         List.mem_of_getElem? hdropPos
-      obtain ⟨ic, hicMem, hsig, _⟩ := Layered.Check.forall₂_mem_right_mem hctorRel _ hrMemSlice
+      obtain ⟨ic, hicMem, hsig, _⟩ := forall₂_mem_right_mem hctorRel _ hrMemSlice
       rw [← hsig.1]
       exact hfrontCtor ic hicMem
     · obtain ⟨d, hdGet, hdDen⟩ := List.Forall₂.getElem?_right hdenCur hpos
@@ -52900,7 +52900,7 @@ private theorem block_finish_safe_refs
       have := hunsafeAll hs r hrMem
       rw [hru] at this; cases this
     | true =>
-      obtain ⟨d, hdMem, hdDen⟩ := Layered.Check.forall₂_mem_right_mem hdenS' _ hrMem
+      obtain ⟨d, hdMem, hdDen⟩ := forall₂_mem_right_mem hdenS' _ hrMem
       obtain ⟨m, hment, hmnm⟩ :=
         denotesTerm_mentions_handle hdDen.type nm (toClosedDExpr_constNames_mem_mentions hclosed nm hnm)
       have hdKind : isInductiveKind d.kind ∨ isConstructorKind d.kind := by
@@ -53859,7 +53859,7 @@ private theorem block_stage_finish {s₁ taken cur cur' out s' : parse.Input} {k
     · exact (hclosedGen d hdG).1
   have hresCoreAll : ∀ r ∈ rs, ReservedRowCore (Model.logical k.entries) r := by
     intro r hr
-    obtain ⟨d, hdMem, hdDen⟩ := Layered.Check.forall₂_mem_right_mem hS7.denotesCur' _ hr
+    obtain ⟨d, hdMem, hdDen⟩ := forall₂_mem_right_mem hS7.denotesCur' _ hr
     obtain ⟨t_d, t_d', htPhys, htPre, htScope, _, hvalD⟩ := hS7.eachValidated d hdMem
     let s_d : parse.Input := { cur' with t := t_d }
     have hdenSd : DenotesRow s_d d r :=

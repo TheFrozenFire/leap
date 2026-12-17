@@ -1,4 +1,5 @@
 import Layered.Check.CheckBlockBasics
+import SessionTheory.ListLemmas
 import Layered.Check.LitScoping
 import Layered.Check.BaseLen
 import Layered.Stateful.Phys

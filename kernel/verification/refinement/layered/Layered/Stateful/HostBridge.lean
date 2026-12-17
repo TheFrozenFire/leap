@@ -1342,15 +1342,6 @@ private theorem lv_eq' {lv : U32 → Option level_ast.Univ} {e : U32} {a b : lev
     (h : lv e = some a) (h' : lv e = some b) : a = b :=
   Option.some.inj (h.symm.trans h')
 
-theorem forall₂_mem_right {α β : Type} {R : α → β → Prop} :
-    ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 → ∀ {b}, b ∈ l2 → ∃ a ∈ l1, R a b
-  | _, _, .nil, _, h => absurd h List.not_mem_nil
-  | _, _, .cons hab hrest, b, h => by
-    rcases List.mem_cons.mp h with rfl | h
-    · exact ⟨_, List.mem_cons_self .., hab⟩
-    · obtain ⟨a, ha, hr⟩ := forall₂_mem_right hrest h
-      exact ⟨a, List.mem_cons_of_mem _ ha, hr⟩
-
 /-- A physical level using only `psH` decodes to a model level whose parameters are in `psN`. -/
 theorem physLevel_paramsIn {W : Layered.Nbe.World} {decodeName : U32 → Option Model.Name}
     {psH : List U32} {psN : List Model.Name}
@@ -1407,7 +1398,7 @@ theorem physTermTree_levelsIn {W : Layered.Nbe.World} {decodeName : U32 → Opti
     | const h' hus =>
       cases nd_eq h h'
       intro l hl
-      obtain ⟨x, hx, hxl⟩ := forall₂_mem_right hls hl
+      obtain ⟨x, hx, hxl⟩ := forall₂_mem_right_mem hls _ hl
       exact physLevel_paramsIn hps hxl (hus x hx)
     | _ => exact absurd (nd_eq h ‹_›) (by simp)
   | app h _ _ ihf iha =>

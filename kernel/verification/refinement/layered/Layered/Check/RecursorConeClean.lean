@@ -1,4 +1,5 @@
 import Layered.Check.QuoteRel
+import SessionTheory.ListLemmas
 import Layered.Check.RecursorDeclarations
 import Layered.Check.NameScoping
 import Layered.Check.BlockDecls

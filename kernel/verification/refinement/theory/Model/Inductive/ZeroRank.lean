@@ -2,6 +2,7 @@ module
 
 public import Model.Inductive.ZeroGraph
 public import Model.Inductive.CtorValidProof
+public import SessionTheory.ListLemmas
 
 /-!
 # The rank of the zero graph (milestone 1c §5, `zero-graph.md` §§3–7)
@@ -496,7 +497,7 @@ theorem specOrigin_no_priv
     · cases h1
     · rcases List.mem_append.mp hy with hp | hr
       · exact hps y hp j h1
-      · obtain ⟨x', hx', hrel⟩ := forall₂_mem_right hrest hr
+      · obtain ⟨x', hx', hrel⟩ := forall₂_mem_right_mem hrest _ hr
         have hlt : sizeOf y < sizeOf ((OpenTermH.const (SessionHead.name n) us).apps (ps ++ rest')) :=
           sizeOf_lt_apps_zr _ (List.mem_append_right _ hr)
         exact specOrigin_no_priv hps hθ hrel

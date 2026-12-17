@@ -3,6 +3,7 @@ import Layered.Check.WorldMeta
 import Layered.Terms.AbstractRange
 import Layered.Nbe.LevelPrimitiveBE
 import Layered.Terms.ConstLevels
+import SessionTheory.ListLemmas
 
 /-!
 # Level Instantiation (`term.rs`: `instantiate_levels`)
@@ -207,15 +208,6 @@ theorem _root_.Leap.Refinement.Terms.RawTerm.LevelsOK.and {P Q : U32 → Prop} :
   | .free _, h, _ => h
   | .natLit _, h, _ => h
   | .strLit _, h, _ => h
-
-theorem forall₂_mem_right_mem {α β : Type} {R : α → β → Prop} :
-    ∀ {xs : List α} {ys : List β}, List.Forall₂ R xs ys → ∀ y ∈ ys, ∃ x ∈ xs, R x y
-  | _, _, .nil, _, hy => by cases hy
-  | _, _, .cons hr h, y, hy => by
-    rcases List.mem_cons.mp hy with rfl | hy
-    · exact ⟨_, .head _, hr⟩
-    · obtain ⟨x, hx, hxy⟩ := forall₂_mem_right_mem h y hy
-      exact ⟨x, .tail _ hx, hxy⟩
 
 /-- Levels substituted from levels that denote over `qs` when the substituted levels
 do. -/
