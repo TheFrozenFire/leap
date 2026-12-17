@@ -31,26 +31,6 @@ theorem rawUnivEval_of_lvlEval {levels : Nat → Option level_ast.Univ} {l : U32
   | max h _ _ iha ihb => exact .max h iha ihb
   | imax h _ _ iha ihb => exact .imax h iha ihb
 
-/-- Substituting the parameters `ps₁` by the parameters `ps₂`, position by position. -/
-theorem substOf_paramLevels_get :
-    ∀ (ps₁ ps₂ : List U32), ps₁.Nodup → ps₁.length = ps₂.length → ∀ (φ : Assign) (i : Nat)
-      (h₁ : i < ps₁.length) (h₂ : i < ps₂.length),
-      substOf ps₁ (paramLevels ps₂) φ (ps₁[i]'h₁) = φ (ps₂[i]'h₂) := by
-  intro ps₁
-  induction ps₁ with
-  | nil => intro ps₂ _ _ φ i h₁; exact absurd h₁ (by simp)
-  | cons a xs ih =>
-    intro ps₂ hnd hlen φ i h₁ h₂
-    cases ps₂ with
-    | nil => simp at h₂
-    | cons b bs =>
-      cases i with
-      | zero => simp [substOf, paramLevels, Lvl.param]
-      | succ k =>
-        have hk : k < xs.length := by simpa using h₁
-        have hne : xs[k] ≠ a := fun he => (List.nodup_cons.mp hnd).1 (he ▸ List.getElem_mem hk)
-        have := ih bs (List.nodup_cons.mp hnd).2 (by simpa using hlen) φ k hk (by simpa using h₂)
-        simpa [substOf, paramLevels, List.find?_cons, Ne.symm hne] using this
 
 
 /-! ### Local telescopes -/
