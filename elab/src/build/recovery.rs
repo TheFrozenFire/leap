@@ -797,7 +797,9 @@ impl Drop for PoolSlot {
 /// or crash.
 struct MachineLanePool {
     dir: PathBuf,
-    capacity: usize,
+    solo_capacity: usize,
+    cores: usize,
+    max_slots: usize,
     total_mem: u64,
     build_idx: Option<usize>,
     build_lock: Option<fs::File>,
@@ -813,9 +815,18 @@ impl Drop for MachineLanePool {
     }
 }
 
+/// Combined used-memory thresholds when multiple builds share a machine: keep concurrent peak anon comfortably
+/// below stock's (~18.4 GiB) even after already-running heavy lanes finish ramping, on both 32 GiB and 64+ GiB
+/// hosts.
+const CONCURRENT_HIGH_USED: u64 = 9 << 30;
+const CONCURRENT_MID_USED: u64 = 12 << 30;
+const CONCURRENT_USED_CEILING: u64 = 14 << 30;
+
 impl MachineLanePool {
-    fn open(dir: PathBuf, capacity: usize, total_mem: u64) -> Self {
-        let capacity = capacity.max(1);
+    fn open(dir: PathBuf, solo_capacity: usize, cores: usize, total_mem: u64) -> Self {
+        let solo_capacity = solo_capacity.max(1);
+        let cores = cores.max(1);
+        let max_slots = cores.max(solo_capacity);
         let (mut build_idx, mut build_lock) = (None, None);
         if fs::create_dir_all(&dir).is_ok() {
             for idx in 0..MAX_CONCURRENT_BUILDS {
@@ -829,8 +840,8 @@ impl MachineLanePool {
                 }
             }
         }
-        let next_slot = (std::process::id() as usize) % capacity;
-        Self { dir, capacity, total_mem, build_idx, build_lock, cached_builds: None, next_slot }
+        let next_slot = (std::process::id() as usize) % max_slots;
+        Self { dir, solo_capacity, cores, max_slots, total_mem, build_idx, build_lock, cached_builds: None, next_slot }
     }
 
     /// Number of active `leap build` supervisors currently holding a registration lock in `dir` (at least 1).
@@ -858,34 +869,51 @@ impl MachineLanePool {
         count
     }
 
-    /// Machine-wide concurrent source-lane budget across `active_builds` live builds: each extra build carries its
-    /// own zygote and kernel worker (~2 lanes' fixed working set), so concurrent builds share a reduced slot pool.
-    fn effective_slots(capacity: usize, active_builds: usize) -> usize {
-        let capacity = capacity.max(1);
+    /// Machine-wide concurrent source-lane budget across `active_builds` live builds, scaled dynamically by both
+    /// relative headroom (`avail / total_mem`) and absolute used RAM (`total_mem - avail`): up to 75% of cores
+    /// (`6 + 6 = 12` on 16c, leaving cores for zygotes and kernel workers) while `avail >= 60%` RAM and
+    /// `used <= 9 GiB`, stepping down to `solo_capacity` (`4 + 4 = 8`) at `avail >= 50%` and `used <= 12 GiB`,
+    /// and `solo_capacity / 2` (`2 + 2 = 4`) above that so concurrent heavy waves stay below stock's peak on both
+    /// 32 GiB and 64+ GiB machines.
+    fn effective_slots(solo_capacity: usize, cores: usize, total_mem: u64, active_builds: usize, avail: u64) -> usize {
+        let solo_capacity = solo_capacity.max(1);
+        let cores = cores.max(1);
         if active_builds <= 1 {
-            capacity
+            return solo_capacity;
+        }
+        let used = total_mem.saturating_sub(avail);
+        let high = total_mem.saturating_mul(60) / 100;
+        let mid = total_mem.saturating_mul(50) / 100;
+        if avail >= high && used <= CONCURRENT_HIGH_USED {
+            let high_cap = ((cores * 3) / 4).max(solo_capacity.min(cores));
+            high_cap.min(solo_capacity.saturating_mul(active_builds)).max(active_builds)
+        } else if avail >= mid && used <= CONCURRENT_MID_USED {
+            solo_capacity.max(active_builds)
         } else {
-            capacity.saturating_sub((active_builds - 1) * 2).max(active_builds)
+            (solo_capacity / 2).max(active_builds)
         }
     }
 
-    /// Per-build fair source-lane ceiling when multiple builds run concurrently.
-    fn fair_share(capacity: usize, active_builds: usize) -> usize {
+    /// Per-build fair source-lane ceiling derived from the current `effective_slots` budget.
+    fn fair_share(effective_slots: usize, active_builds: usize) -> usize {
         if active_builds <= 1 {
-            capacity.max(1)
+            effective_slots.max(1)
         } else {
-            Self::effective_slots(capacity, active_builds).div_ceil(active_builds).max(1)
+            effective_slots.div_ceil(active_builds).max(1)
         }
     }
 
-    /// Admission headroom margin: unchanged (`ADMISSION_MARGIN`) for a solo build; tightened to 45% of total
-    /// machine/cgroup RAM when concurrent builds share the host so heavy source waves do not push combined anon
-    /// past stock's peak or into OOM.
+    /// Admission headroom margin: unchanged (`ADMISSION_MARGIN`) for a solo build; when concurrent builds share the
+    /// host, enforces both at least 50% free RAM and a 14 GiB combined used-RAM ceiling so already-forked heavy
+    /// lanes stay below stock's peak on 32 GiB and 64+ GiB machines alike without OOMs.
     fn admission_margin(total_mem: u64, active_builds: usize) -> u64 {
         if active_builds <= 1 {
             ADMISSION_MARGIN
         } else {
-            (total_mem.saturating_mul(45) / 100).max(ADMISSION_MARGIN)
+            total_mem
+                .saturating_sub(CONCURRENT_USED_CEILING)
+                .max(total_mem / 2)
+                .max(ADMISSION_MARGIN)
         }
     }
 
@@ -896,7 +924,7 @@ impl MachineLanePool {
 
     /// Try to acquire one non-blocking machine-wide source-lane slot within `0..limit`.
     fn try_acquire_slot(&mut self, limit: usize) -> Option<PoolSlot> {
-        let limit = limit.clamp(1, self.capacity);
+        let limit = limit.clamp(1, self.max_slots);
         let start = self.next_slot % limit;
         for offset in 0..limit {
             let idx = (start + offset) % limit;
@@ -951,7 +979,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     let total_mem = super::checkpoint::total_memory();
     let pool_cap = lanes::plan_count(cores, total_mem, usize::MAX).max(lanes.source_cap);
-    let mut lane_pool = MachineLanePool::open(crate::elab::lean_meta::cache_dir().join("lane-slots"), pool_cap, total_mem);
+    let mut lane_pool = MachineLanePool::open(crate::elab::lean_meta::cache_dir().join("lane-slots"), pool_cap, cores, total_mem);
     let mut admission = AdmissionController::with_source_cap(lanes.count, lanes.source_cap);
     let works: Vec<PathBuf> = (0..lanes.count).map(|i| {
         let work = lanes.root.join(format!(".recovery-{i}"));
@@ -1156,7 +1184,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 let externs_stale = lane_externs_len[i] != cur_len;
                 lane_externs_len[i] = cur_len;
                 let solo_is_olean = zygote.has_olean(k);
-                let solo_slot = if solo_is_olean { None } else { lane_pool.try_acquire_slot(lane_pool.capacity) };
+                let solo_slot = if solo_is_olean { None } else { lane_pool.try_acquire_slot(lane_pool.max_slots) };
                 if let Some(i) = fork(i, vec![k], solo_is_olean, zygote.olean_size(k), kernel, solo_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, true, &mut oom_tracker, &mut running, &mut watch[i]) {
                     for p in running.values_mut().chain(leaving.values_mut()) {
                         if let Some(s) = p.slot.as_mut() { s.disarm(); }
@@ -1180,13 +1208,24 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             let mut held_by_slot = false;
             let batch_now = std::time::Instant::now();
             let active_builds = lane_pool.active_builds(batch_now);
-            let effective_slots = MachineLanePool::effective_slots(lane_pool.capacity, active_builds);
-            let fair_source_cap = MachineLanePool::fair_share(lane_pool.capacity, active_builds).min(admission.max_source_lanes);
             let target_margin = MachineLanePool::admission_margin(lane_pool.total_mem, active_builds);
             if admission.margin != target_margin {
                 admission.margin = target_margin;
                 admission.cached_high_avail = None;
             }
+            let pool_avail = if active_builds > 1 {
+                *avail_batch.get_or_insert_with(|| admission.available_for_batch(batch_now, super::checkpoint::available_memory))
+            } else {
+                u64::MAX
+            };
+            let effective_slots = MachineLanePool::effective_slots(
+                lane_pool.solo_capacity,
+                lane_pool.cores,
+                lane_pool.total_mem,
+                active_builds,
+                pool_avail,
+            );
+            let fair_source_cap = MachineLanePool::fair_share(effective_slots, active_builds).min(admission.max_source_lanes);
             while let Some(&i) = idle.first() {
                 let now = std::time::Instant::now();
                 let running_forks: Vec<(std::time::Instant, bool)> = running.values().map(|p| (p.forked_at, p.is_olean)).collect();
@@ -2398,41 +2437,60 @@ mod tests {
         let t0 = std::time::Instant::now();
 
         // Solo build keeps full capacity and unchanged ADMISSION_MARGIN.
-        let mut p1 = MachineLanePool::open(dir.clone(), 8, total);
+        let mut p1 = MachineLanePool::open(dir.clone(), 8, 16, total);
         assert_eq!(p1.active_builds(t0), 1);
-        assert_eq!(MachineLanePool::effective_slots(8, 1), 8);
+        assert_eq!(MachineLanePool::effective_slots(8, 16, total, 1, 10 * gib), 8);
         assert_eq!(MachineLanePool::fair_share(8, 1), 8);
         assert_eq!(MachineLanePool::admission_margin(total, 1), ADMISSION_MARGIN);
 
-        // Second concurrent build shrinks effective_slots to 6 (3+3 fair share) and raises margin to 45% of RAM.
-        let mut p2 = MachineLanePool::open(dir.clone(), 8, total);
+        // Two concurrent builds on 16c / 32 GiB:
+        // - High headroom (>= 60% and <= 9 GiB used): 6+6 = 12 lanes (leaving cores for zygotes & kernel workers).
+        // - Medium headroom (>= 50% and <= 12 GiB used): 4+4 = 8 lanes.
+        // - Tight headroom (> 12 GiB used or < 50% avail): 2+2 = 4 lanes + 14 GiB used ceiling.
+        let mut p2 = MachineLanePool::open(dir.clone(), 8, 16, total);
         let t1 = t0 + POOL_BUILD_POLL;
         assert_eq!(p1.active_builds(t1), 2);
         assert_eq!(p2.active_builds(t1), 2);
-        let eff = MachineLanePool::effective_slots(8, 2);
-        assert_eq!(eff, 6);
-        assert_eq!(MachineLanePool::fair_share(8, 2), 3);
-        assert_eq!(MachineLanePool::admission_margin(total, 2), (total * 45) / 100);
+        let eff_high = MachineLanePool::effective_slots(8, 16, total, 2, 24 * gib);
+        assert_eq!(eff_high, 12);
+        assert_eq!(MachineLanePool::fair_share(eff_high, 2), 6);
+        // On an 8-core machine, high headroom stays bounded at 8 total (4+4).
+        assert_eq!(MachineLanePool::effective_slots(8, 8, total, 2, 24 * gib), 8);
+        let eff_mid = MachineLanePool::effective_slots(8, 16, total, 2, 21 * gib);
+        assert_eq!(eff_mid, 8);
+        assert_eq!(MachineLanePool::fair_share(eff_mid, 2), 4);
+        let eff_tight = MachineLanePool::effective_slots(8, 16, total, 2, 18 * gib);
+        assert_eq!(eff_tight, 4);
+        assert_eq!(MachineLanePool::fair_share(eff_tight, 2), 2);
+        assert_eq!(MachineLanePool::admission_margin(total, 2), total - CONCURRENT_USED_CEILING);
 
-        // Two builds take 3 slots each; a 7th acquisition fails until one is dropped.
-        let mut s1: Vec<PoolSlot> = (0..3).map(|_| p1.try_acquire_slot(eff).expect("p1 slot")).collect();
-        let s2: Vec<PoolSlot> = (0..3).map(|_| p2.try_acquire_slot(eff).expect("p2 slot")).collect();
-        assert!(p1.try_acquire_slot(eff).is_none());
-        assert!(p2.try_acquire_slot(eff).is_none());
+        // On a 64 GiB machine, absolute used-RAM thresholds (9 / 12 / 14 GiB) still throttle below stock's peak.
+        let total64 = 64 * gib;
+        assert_eq!(MachineLanePool::effective_slots(8, 16, total64, 2, 56 * gib), 12); // 8 GiB used -> 6+6
+        assert_eq!(MachineLanePool::effective_slots(8, 16, total64, 2, 53 * gib), 8);  // 11 GiB used -> 4+4
+        assert_eq!(MachineLanePool::effective_slots(8, 16, total64, 2, 50 * gib), 4);  // 14 GiB used -> 2+2
+        assert_eq!(MachineLanePool::admission_margin(total64, 2), total64 - CONCURRENT_USED_CEILING);
+
+        // Under medium headroom (eff_mid = 8), two builds take 4 slots each; a 9th fails until one drops.
+        let mut s1: Vec<PoolSlot> = (0..4).map(|_| p1.try_acquire_slot(eff_mid).expect("p1 slot")).collect();
+        let s2: Vec<PoolSlot> = (0..4).map(|_| p2.try_acquire_slot(eff_mid).expect("p2 slot")).collect();
+        assert!(p1.try_acquire_slot(eff_mid).is_none());
+        assert!(p2.try_acquire_slot(eff_mid).is_none());
         drop(s1.pop());
-        let reclaimed = p2.try_acquire_slot(eff);
+        let reclaimed = p2.try_acquire_slot(eff_mid);
         assert!(reclaimed.is_some());
         drop(reclaimed);
         drop(s1);
         drop(s2);
 
-        // Third concurrent build further tightens effective_slots and fair_share while keeping >= 1 per build.
-        let mut p3 = MachineLanePool::open(dir.clone(), 8, total);
+        // Third concurrent build keeps >= 1 lane per build even under tight memory.
+        let mut p3 = MachineLanePool::open(dir.clone(), 8, 16, total);
         let t2 = t1 + POOL_BUILD_POLL;
         assert_eq!(p1.active_builds(t2), 3);
         assert_eq!(p3.active_builds(t2), 3);
-        assert_eq!(MachineLanePool::effective_slots(8, 3), 4);
-        assert_eq!(MachineLanePool::fair_share(8, 3), 2);
+        let eff_3_tight = MachineLanePool::effective_slots(8, 16, total, 3, 12 * gib);
+        assert_eq!(eff_3_tight, 4);
+        assert_eq!(MachineLanePool::fair_share(eff_3_tight, 3), 2);
 
         // Once sibling builds exit, the remaining build returns to solo mode.
         drop(p2);

@@ -8,10 +8,10 @@ use rustc_hash::FxHashMap;
 
 /// The module's text as the parser view holds it, when it is the module's Lean source text (`MetaHost::source`):
 /// compared once per pair, then the pair is kept (`MetaHost::source_text`).
-fn module_text<C: Core>(h: &mut MetaHost<C>) -> Option<std::sync::Arc<str>> {
+fn module_text<C: Core>(h: &mut MetaHost<C>) -> Option<Rc<str>> {
     let view = h.elab_held().parser_view.as_ref().map(|v| v.src.clone())?;
     if let Some((text, source)) = &h.source_text
-        && std::sync::Arc::ptr_eq(text, &view)
+        && Rc::ptr_eq(text, &view)
         && source.borrow().addr() == h.source.borrow().addr()
     {
         return Some(view);
@@ -27,7 +27,7 @@ pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
     h: &mut MetaHost<C>,
     stx: Ref<'_>,
 ) -> R<SyntaxValue> {
-    type Current = Option<(usize, std::sync::Arc<str>)>;
+    type Current = Option<(usize, Rc<str>)>;
     fn name<C: Core>(h: &mut MetaHost<C>, n: Ref<'_, lean::Name>) -> SyntaxName {
         let n = native_name_ref(h, n);
         SyntaxName::capture(&h.elab_held().m.st_ref().names, n)
@@ -37,10 +37,10 @@ pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
         n.to_machine().ok_or_else(|| Trap("syntax position out of range".into()))
     }
     /// `Substring { str, startPos, stopPos }` `o`.
-    fn span(o: Ref<'_>, indexes: &mut FxHashMap<usize, usize>, sources: &mut Vec<std::sync::Arc<str>>, current: &Current) -> R<Substring> {
+    fn span(o: Ref<'_>, indexes: &mut FxHashMap<usize, usize>, sources: &mut Vec<Rc<str>>, current: &Current) -> R<Substring> {
         let text = o.field(0);
         let source = *indexes.entry(text.addr()).or_insert_with(|| {
-            let string: std::sync::Arc<str> = match current {
+            let string = match current {
                 Some((p, shared)) if *p == text.addr() => shared.clone(),
                 _ => text.str().into(),
             };
@@ -48,7 +48,7 @@ pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
         });
         Ok(Substring { source, start: at(o.field(1))?, end: at(o.field(2))? })
     }
-    fn info(i: Ref<'_, lean::SourceInfo>, indexes: &mut FxHashMap<usize, usize>, sources: &mut Vec<std::sync::Arc<str>>, current: &Current) -> R<Source> {
+    fn info(i: Ref<'_, lean::SourceInfo>, indexes: &mut FxHashMap<usize, usize>, sources: &mut Vec<Rc<str>>, current: &Current) -> R<Source> {
         Ok(match i.view() {
             SourceInfoView::None => Source::None,
             SourceInfoView::Original(x) => Source::Original(
@@ -68,7 +68,7 @@ pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
         h: &mut MetaHost<C>,
         s: Ref<'_, lean::Syntax>,
         indexes: &mut FxHashMap<usize, usize>,
-        sources: &mut Vec<std::sync::Arc<str>>,
+        sources: &mut Vec<Rc<str>>,
         current: &Current,
     ) -> R<Tree> {
         Ok(match s.view() {
@@ -96,7 +96,7 @@ pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
     }
     let stx = stx.downcast::<lean::Syntax>().map_err(Trap)?;
     let mut indexes = FxHashMap::default();
-    let mut sources: Vec<std::sync::Arc<str>> = Vec::new();
+    let mut sources = Vec::new();
     let current = module_text(h).map(|text| (h.source.borrow().addr(), text));
     let tree = tree(h, stx, &mut indexes, &mut sources, &current)?;
     Ok(SyntaxValue { sources, tree })
@@ -151,7 +151,7 @@ pub(in crate::elab::lean_meta) fn lean_metadata_syntax<C: Core>(
         .sources
         .iter()
         .map(|s| match &module {
-            Some(text) if text.as_ref() == s.as_ref() => h.source.clone().erase(),
+            Some(text) if Rc::ptr_eq(text, s) => h.source.clone().erase(),
             _ => Obj::string(s),
         })
         .collect();
@@ -175,12 +175,12 @@ mod tests {
             type Native = crate::meta::Meta;
             super::super::super::set_imports(&["Lean".into()]);
             let mut el = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Default::default()));
-            let first: std::sync::Arc<str> = "def f := g".into();
-            let second: std::sync::Arc<str> = "abc d := e".into();
+            let first: Rc<str> = "def f := g".into();
+            let second: Rc<str> = "abc d := e".into();
             let scope = Rc::new(crate::parse::engine::Scope {
-                tokens: Default::default(), cats: Default::default(), scoped: Default::default(), deferred_scoped: Default::default(), active: Default::default(), kinds: Default::default(),
+                tokens: Default::default(), cats: Default::default(), scoped: Default::default(), active: Default::default(), kinds: Default::default(),
             });
-            let current = |el: &mut Elab<Native>, file: &str, text: &std::sync::Arc<str>| {
+            let current = |el: &mut Elab<Native>, file: &str, text: &Rc<str>| {
                 el.set_parser_view(ParserView { scope: scope.clone(), aliases: Default::default(), src: text.clone() });
                 super::super::super::diagnostic_file(el, file, text).unwrap();
             };
@@ -199,7 +199,7 @@ mod tests {
                 let lean = lean_metadata_syntax(h, &value);
                 assert_eq!(raw(&lean), (h.source.borrow().addr(), first.to_string(), 9, 10));
                 let back = metadata_syntax(h, lean.borrow()).unwrap();
-                assert_eq!(back.sources[0].as_ref(), first.as_ref());
+                assert!(Rc::ptr_eq(&back.sources[0], &first));
                 assert!(back.equiv(&value));
             }
             current(&mut el, "B.lean", &second);

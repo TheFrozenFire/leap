@@ -30,7 +30,7 @@ pub struct SyntaxRanges {
 pub struct ParserView {
     pub scope: Rc<Scope>,
     pub aliases: Rc<FxHashMap<Name, AliasInfo>>,
-    pub src: std::sync::Arc<str>,
+    pub src: Rc<str>,
 }
 
 struct ElabHost<'a, C: Core> {
