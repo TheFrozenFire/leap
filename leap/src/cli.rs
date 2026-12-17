@@ -10577,13 +10577,22 @@ package dep
         // Without inline natives sent, pending native stays unverified (`u:`).
         let pessimistic = super::optimistic_native_fingerprints(&plan, &[], &empty_verified, false);
         assert!(pessimistic["Mathlib.Foo"].starts_with("u:"), "got {}", pessimistic["Mathlib.Foo"]);
-        // With inline natives sent on a cold workspace (empty avail_natives), pending native resolves to `v:...=none`.
+        // With inline natives sent on a cold workspace (empty avail_natives), pending native resolves to the
+        // exact same verified fingerprint as an explicit no-link `NativeFile { file: None }`.
         let optimistic = super::optimistic_native_fingerprints(&plan, &[], &empty_verified, true);
-        assert!(
-            optimistic["Mathlib.Foo"].starts_with("v:") && optimistic["Mathlib.Foo"].contains("=none"),
-            "got {}",
-            optimistic["Mathlib.Foo"]
-        );
+        let mut verified_pw = rustc_hash::FxHashSet::default();
+        verified_pw.insert(("pw".into(), "PW".into()));
+        let explicit_none = vec![crate::build::plan::NativeFile {
+            package: "pw".into(),
+            library: "PW".into(),
+            modules: vec!["PW".into()],
+            file: None,
+            hash: String::new(),
+            inputs: Vec::new(),
+        }];
+        let expected = plan.native_fingerprints(&explicit_none, &verified_pw);
+        assert!(optimistic["Mathlib.Foo"].starts_with("v:"), "got {}", optimistic["Mathlib.Foo"]);
+        assert_eq!(optimistic["Mathlib.Foo"], expected["Mathlib.Foo"]);
     }
 
     #[test]
