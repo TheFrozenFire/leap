@@ -33945,6 +33945,292 @@ private theorem same_nested_key_of_denotes_eq {cur : parse.Input} {rows : U32 �
         cases Result.ok_injective hrun
         exact same_nested_key_of_denotes_eq hstore hconstEmpty hb1r ha1 hb1
 
+private theorem key_level_index {levels : verified_arena.Arena level_ast.Univ} {i : U32}
+    {v : level_ast.Univ} (h : arenaCell levels i.val = some v) :
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      level_ast.Univ.Insts.Leap_kernelStoragePageRecord levels (UScalar.cast .Usize i) = .ok v :=
+  index_cell_iff.mpr (by simpa only [cast_usize_val] using h)
+
+private theorem denotes_eq_of_same_level {cur : parse.Input} {u v : Model.ULevel} {a b : U32}
+    (ha : DenotesLevel cur a u) (hb : DenotesLevel cur b v)
+    (run : nested_key.same_level cur.t.u.levels a b = .ok true) : u = v := by
+  have orig := ha
+  induction ha generalizing b v with
+  | zero ca | param ca | succ ca | max ca | imax ca =>
+    rw [nested_key.same_level] at run
+    split at run
+    · subst b; exact orig.functional hb
+    simp only [lift, bind_ok, key_level_index ca] at run
+    cases hb with
+    | zero cb | param cb | succ cb | max cb | imax cb =>
+      simp only [key_level_index cb, bind_ok, core.cmp.impls.PartialEqU32.eq] at run
+      first
+      | rfl
+      | cases Result.ok_injective run
+      | have eq := of_decide_eq_true (Result.ok_injective run)
+        subst eq
+        congr 1
+        apply DenotesName.functional <;> assumption
+      | obtain ⟨r, hr, tail⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+        obtain ⟨c, cmp, last⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hr
+        cases Result.ok_injective last
+        cases Result.ok_injective tail
+        congr 1
+        apply_assumption <;> assumption
+      | obtain ⟨r, hr, tail⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+        cases r
+        · cases Result.ok_injective tail
+        congr 1 <;> apply_assumption <;> assumption
+
+private theorem denotes_eq_of_same_levels_loop {cur : parse.Input}
+    {sa sb : Slice U32} {us vs : List Model.ULevel}
+    (ha : List.Forall₂ (DenotesLevel cur) sa.val us)
+    (hb : List.Forall₂ (DenotesLevel cur) sb.val vs)
+    (len : sa.val.length = sb.val.length) :
+    ∀ (k : Nat) (i : Usize), sa.val.length - i.val = k →
+      nested_key.same_levels_loop sa sb cur.t.u.levels i = .ok (.inr ()) →
+      ∀ j (hu : j < us.length) (hv : j < vs.length), i.val ≤ j → us[j] = vs[j]
+  | 0, i, hk, _, j, hu, _, hij => by have := ha.length_eq; omega
+  | k + 1, i, hk, run, j, hu, hv, hij => by
+    have la : i.val < sa.val.length := by omega
+    have lb : i.val < sb.val.length := by omega
+    have lt : i < Slice.len sa := la
+    have ia : Slice.index_usize sa i = .ok sa.val[i.val] := by simp [Slice.index_usize, la]; rfl
+    have ib : Slice.index_usize sb i = .ok sb.val[i.val] := by simp [Slice.index_usize, lb]
+    rw [nested_key.same_levels_loop] at run
+    simp only [lt, ↓reduceIte, ia, ib, bind_ok] at run
+    obtain ⟨r, hr, tail⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+    cases r
+    · cases Result.ok_injective tail
+    simp only [↓reduceIte, lift, bind_ok] at tail
+    rcases Nat.eq_or_lt_of_le hij with rfl | hlt
+    · exact denotes_eq_of_same_level (ha.get la hu) (hb.get lb hv) hr
+    have succ : (Usize.wrapping_add i 1#usize).val = i.val + 1 :=
+      Leap.Refinement.Models.usize_wrapping_succ_val i la sa.property
+    exact denotes_eq_of_same_levels_loop ha hb len k (Usize.wrapping_add i 1#usize)
+      (by omega) tail j hu hv (by omega)
+
+private theorem denotes_eq_of_same_levels {cur : parse.Input}
+    {sa sb : Slice U32} {us vs : List Model.ULevel}
+    (ha : List.Forall₂ (DenotesLevel cur) sa.val us)
+    (hb : List.Forall₂ (DenotesLevel cur) sb.val vs)
+    (run : nested_key.same_levels cur.t.u.levels sa sb = .ok true) : us = vs := by
+  unfold nested_key.same_levels at run
+  dsimp only at run
+  split at run
+  · cases Result.ok_injective run
+  rename_i eq
+  have len : sa.val.length = sb.val.length := by simpa using eq
+  obtain ⟨r, hr, tail⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  cases r
+  · cases Result.ok_injective tail
+  apply List.ext_getElem (ha.length_eq.symm.trans (len.trans hb.length_eq))
+  intro j hu hv
+  exact denotes_eq_of_same_levels_loop ha hb len sa.val.length 0#usize
+    (by simp) hr j hu hv (Nat.zero_le _)
+
+private theorem key_view {s : parse.Input} {e : U32} {t : Model.Term} {v : scope_backend.NodeView}
+    (h : DenotesTerm s e t) (read : scope_backend.Storage.view_node s.t.scope e = .ok v) :
+    match v with
+    | .Sort l => ∃ u, t = .sort u ∧ DenotesLevel s l u
+    | .Const n empty => ∃ m ls p us, t = .const m ls ∧ DenotesName s n m ∧
+        arenaCell s.t.scope.packed e.val = some p ∧ constLevels s.t.scope p = some us ∧
+        List.Forall₂ (DenotesLevel s) us ls ∧ (empty = true → us = [])
+    | .App x y => ∃ a b, t = .app a b ∧ DenotesTerm s x a ∧ DenotesTerm s y b
+    | .Lam x y => ∃ a b, t = .lam a b ∧ DenotesTerm s x a ∧ DenotesTerm s y b
+    | .Pi x y => ∃ a b, t = .pi a b ∧ DenotesTerm s x a ∧ DenotesTerm s y b
+    | .Let x y z => ∃ a b c, t = .letE a b c ∧ DenotesTerm s x a ∧ DenotesTerm s y b ∧ DenotesTerm s z c
+    | .Proj n i x => ∃ m a, t = .proj m i.val a ∧ DenotesName s n m ∧ DenotesTerm s x a
+    | _ => True := by
+  cases h with
+  | bound hc | free hc | sort hc | const hc | app hc | lam hc | pi hc | letE hc | proj hc | natLit hc | strLit hc =>
+    obtain ⟨p, hp, info⟩ := denotes_packed_view_of_cell hc
+    simp only at info
+    repeat' obtain ⟨left, info⟩ := info
+    rw [info] at read
+    cases Result.ok_injective read
+    first
+    | trivial
+    | exact ⟨_, rfl, by assumption⟩
+    | exact ⟨_, _, rfl, by assumption, by assumption⟩
+    | exact ⟨_, _, _, rfl, by assumption, by assumption, by assumption⟩
+    | refine ⟨_, _, p, _, rfl, ?_, hp, left, ?_, ?_⟩
+      · assumption
+      · assumption
+      · intro emp
+        have h0 := of_decide_eq_true emp
+        simpa [constLevels, h0] using left.symm
+
+private theorem key_node_eq {s : parse.Input} (wf : TermStoreWF s.t.scope)
+    {a b : U32} {t u : Model.Term} (ha : DenotesTerm s a t) (hb : DenotesTerm s b u)
+    (same : scope_backend.Storage.nodes_equal s.t.scope a b = .ok true) : t = u := by
+  obtain ⟨r, hr⟩ : ∃ r, termCell s.t.scope b.val = some r := by
+    cases hb <;> exact ⟨_, by assumption⟩
+  refine DenotesTerm.functional ?_ hb
+  cases ha with
+  | bound hc | free hc | sort hc | const hc | app hc | lam hc | pi hc | letE hc | proj hc | natLit hc | strLit hc =>
+    have eq := nodes_equal_true wf same hc hr
+    cases r <;> simp only [NodeSame] at eq
+    first
+      | (rcases eq with ⟨rfl, rfl, rfl⟩; constructor <;> assumption)
+      | (rcases eq with ⟨rfl, ls⟩; apply DenotesTerm.const hr <;> first | assumption | (rwa [← ls]))
+      | (rw [eq]; constructor; assumption)
+
+private theorem key_const_args {sc : scope_backend.Storage} (wf : TermStoreWF sc)
+    {e : U32} {p : scope_backend.PackedNode} {us : List U32}
+    {x : smallvec.SmallVec (Array U32 4#usize) U32}
+    (hp : arenaCell sc.packed e.val = some p) (hu : constLevels sc p = some us)
+    (read : scope_backend.Storage.const_universe_args sc e = .ok x) : x.data.val = us := by
+  have idx : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord sc.packed
+      (UScalar.cast .Usize e) = .ok p :=
+    index_cell_iff.mpr (by simpa only [cast_usize_val] using hp)
+  unfold scope_backend.Storage.const_universe_args at read
+  simp only [lift, bind_ok, idx] at read
+  exact const_universe_args_spec wf.level_args wf.levelArgsBound hu read
+
+private theorem key_const_eq {s : parse.Input} (wf : TermStoreWF s.t.scope)
+    {a b : U32} {p q : scope_backend.PackedNode} {us vs : List U32}
+    {ls rs : List Model.ULevel}
+    (hp : arenaCell s.t.scope.packed a.val = some p) (hu : constLevels s.t.scope p = some us)
+    (ha : List.Forall₂ (DenotesLevel s) us ls)
+    (hq : arenaCell s.t.scope.packed b.val = some q) (hv : constLevels s.t.scope q = some vs)
+    (hb : List.Forall₂ (DenotesLevel s) vs rs)
+    {x y : smallvec.SmallVec (Array U32 4#usize) U32}
+    (xa : scope_backend.Storage.const_universe_args s.t.scope a = .ok x)
+    (yb : scope_backend.Storage.const_universe_args s.t.scope b = .ok y)
+    (cmp : nested_key.same_levels s.t.u.levels x.data.slice y.data.slice = .ok true) : ls = rs := by
+  rw [← key_const_args wf hp hu xa] at ha
+  rw [← key_const_args wf hq hv yb] at hb
+  exact denotes_eq_of_same_levels ha hb cmp
+
+/-- Structural comparison of nested container keys respects term denotation even when levels use distinct arena handles. -/
+private theorem key_true (s : parse.Input) (wf : TermStoreWF s.t.scope) :
+    ∀ a b r, nested_key.same_key s.t.scope s.t.u.levels a b = .ok r → r = true →
+      ∀ t u, DenotesTerm s a t → DenotesTerm s b u → t = u := by
+  partial_induct nested_key.same_key
+  intro loop ih a b r run hr t u ha hb
+  subst r
+  dsimp only at run
+  split at run
+  · subst b; exact ha.functional hb
+  obtain ⟨av, ra, run⟩ := bind_eq_ok run
+  obtain ⟨bv, rb, run⟩ := bind_eq_ok run
+  have va := key_view ha ra
+  have vb := key_view hb rb
+  obtain ⟨res, step, done⟩ := bind_eq_ok run
+  have fallback : (do
+      let r ← scope_backend.Storage.nodes_equal s.t.scope a b
+      pure (Sum.inr r)) = Result.ok res → t = u := by
+    intro h
+    obtain ⟨r, hr, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    cases Result.ok_injective done
+    exact key_node_eq wf ha hb hr
+  split at step <;> first | exact fallback step | split at step
+  all_goals try exact fallback step
+  all_goals dsimp only at va vb
+  · obtain ⟨l, rfl, dl⟩ := va
+    obtain ⟨m, rfl, dm⟩ := vb
+    obtain ⟨r, hr, tail⟩ := bind_eq_ok step
+    cases Result.ok_injective tail
+    cases Result.ok_injective done
+    exact congrArg Model.Term.sort (denotes_eq_of_same_level dl dm hr)
+  · obtain ⟨n, ls, p, us, rfl, dn, hp, hu, hl, emp⟩ := va
+    obtain ⟨m, rs, q, vs, rfl, dm, hq, hv, hrl, emp'⟩ := vb
+    split at step
+    · cases Result.ok_injective step; cases Result.ok_injective done
+    rename_i hn
+    simp only [bne_iff_ne, not_not] at hn
+    subst hn
+    split at step
+    · cases Result.ok_injective step; cases Result.ok_injective done
+    rename_i he
+    simp only [bne_iff_ne, not_not] at he
+    subst he
+    rw [dn.functional dm]
+    split at step
+    · rename_i h
+      rw [emp h] at hl
+      rw [emp' h] at hrl
+      cases hl; cases hrl; rfl
+    obtain ⟨x, hx, step⟩ := bind_eq_ok step
+    obtain ⟨y, hy, step⟩ := bind_eq_ok step
+    obtain ⟨xs, hxs, step⟩ := bind_eq_ok step
+    obtain ⟨ys, hys, step⟩ := bind_eq_ok step
+    obtain ⟨r, cmp, step⟩ := bind_eq_ok step
+    cases Result.ok_injective step
+    cases Result.ok_injective done
+    unfold smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref at hxs hys
+    cases Result.ok_injective hxs
+    cases Result.ok_injective hys
+    rw [key_const_eq wf hp hu hl hq hv hrl hx hy cmp]
+  all_goals try
+    cases Result.ok_injective step
+    obtain ⟨f, x, rfl, df, dx⟩ := va
+    obtain ⟨g, y, rfl, dg, dy⟩ := vb
+    obtain ⟨r, cmp, tail⟩ := bind_eq_ok done
+    cases r
+    · cases Result.ok_injective tail
+    rw [ih _ _ _ cmp rfl _ _ df dg, ih _ _ _ tail rfl _ _ dx dy]
+  · obtain ⟨a₁, a₂, a₃, rfl, da, db, dc⟩ := va
+    obtain ⟨b₁, b₂, b₃, rfl, de, df, dg⟩ := vb
+    obtain ⟨r, c₁, step⟩ := bind_eq_ok step
+    cases r
+    · cases Result.ok_injective step; cases Result.ok_injective done
+    obtain ⟨r, c₂, step⟩ := bind_eq_ok step
+    cases r
+    · cases Result.ok_injective step; cases Result.ok_injective done
+    obtain ⟨r, c₃, step⟩ := bind_eq_ok step
+    cases Result.ok_injective step
+    cases Result.ok_injective done
+    rw [ih _ _ _ c₁ rfl _ _ da de, ih _ _ _ c₂ rfl _ _ db df, ih _ _ _ c₃ rfl _ _ dc dg]
+  · obtain ⟨n, x, rfl, dn, dx⟩ := va
+    obtain ⟨m, y, rfl, dm, dy⟩ := vb
+    split at step
+    · rename_i he; subst he
+      split at step
+      · rename_i hi; subst hi
+        obtain ⟨r, cmp, step⟩ := bind_eq_ok step
+        cases Result.ok_injective step
+        cases Result.ok_injective done
+        rw [dn.functional dm, ih _ _ _ cmp rfl _ _ dx dy]
+      · cases Result.ok_injective step; cases Result.ok_injective done
+    · cases Result.ok_injective step; cases Result.ok_injective done
+
+private theorem same_nested_key_iff {cur : parse.Input} {rows : U32 → Option env.Decl}
+    (store : RepStoreCore cur rows) {a b : U32} {r : Bool} {t u : Model.Term}
+    (run : term.Terms.same_nested_key cur.t a b = .ok r)
+    (ha : DenotesTerm cur a t) (hb : DenotesTerm cur b u) : r = true ↔ t = u := by
+  constructor
+  · intro eq
+    exact key_true cur store.terms.store.terms.store a b r run eq t u ha hb
+  rintro rfl
+  have hce : ∀ (e : U32) (p : scope_backend.PackedNode), arenaCell cur.t.scope.packed e.val = some p →
+      p.kind = .Const → constLevels cur.t.scope p = some [] → p.b = 0#u32 := by
+    intro e p hp hk hl
+    have hok := store.terms.store.terms
+    obtain ⟨raw, hraw⟩ := hok.decodes e (hok.store.packed.some_lt hp)
+    have hcell : termCell cur.t.scope e.val =
+        (universeArgsOfList []).map (expr_ast.Node.Const p.a) := by
+      rw [termCell_eq, hp, Option.bind_some]
+      simp only [packedTerm, hk, hl, Option.bind_eq_bind, Option.bind_some]
+      cases universeArgsOfList [] <;> rfl
+    cases hraw with
+    | const hc =>
+      rw [hcell] at hc
+      cases hus : universeArgsOfList [] with
+      | none => rw [hus] at hc; cases hc
+      | some us =>
+        rw [hus] at hc
+        cases hc
+        exact (hok.cells e p _ hp (.const (by rw [hcell, hus]; rfl))).constEmpty p.a
+          (by simp [universeArgsOfList, UniverseArgs.toList] at hus ⊢; subst hus; rfl)
+    | bound hc | free hc | sort hc | app hc _ _ | lam hc _ _ | pi hc _ _ | letE hc _ _ _ | proj hc _ | natLit hc | strLit hc =>
+      rw [hcell] at hc
+      cases hus : universeArgsOfList [] <;> rw [hus] at hc <;> cases hc
+  exact same_nested_key_of_denotes_eq store hce run ha hb
+
 private theorem recursor_names_not_ind {inds : Slice inductive.Ind} {new : U32}
     {itInds : core.slice.iter.Iter inductive.Ind} {bInds : Bool} {rest}
     (hitInds : core.slice.Slice.iter inds = .ok itInds)
@@ -34471,30 +34757,7 @@ private theorem block_group_order_prefix {s cur : parse.Input} {k : Model.K} {g 
           simp only [h1Pfx, ↓reduceIte] at this
           exact Option.some.inj this
         rw [hsameD] at hd1
-        have hce : ∀ (e : U32) (p : scope_backend.PackedNode), arenaCell cur.t.scope.packed e.val = some p →
-            p.kind = .Const → constLevels cur.t.scope p = some [] → p.b = 0#u32 := by
-          intro e p hp hk hl
-          have hok := hmid.store.terms.store.terms
-          obtain ⟨raw, hraw⟩ := hok.decodes e (hok.store.packed.some_lt hp)
-          have hcell : termCell cur.t.scope e.val =
-              (universeArgsOfList []).map (expr_ast.Node.Const p.a) := by
-            rw [termCell_eq, hp, Option.bind_some]
-            simp only [packedTerm, hk, hl, Option.bind_eq_bind, Option.bind_some]
-            cases universeArgsOfList [] <;> rfl
-          cases hraw with
-          | const hc =>
-            rw [hcell] at hc
-            cases hus : universeArgsOfList [] with
-            | none => rw [hus] at hc; cases hc
-            | some us =>
-              rw [hus] at hc
-              cases hc
-              exact (hok.cells e p _ hp (.const (by rw [hcell, hus]; rfl))).constEmpty p.a
-                (by simp [universeArgsOfList, UniverseArgs.toList] at hus ⊢; subst hus; rfl)
-          | bound hc | free hc | sort hc | app hc _ _ | lam hc _ _ | pi hc _ _ | letE hc _ _ _ | proj hc _ | natLit hc | strLit hc =>
-            rw [hcell] at hc
-            cases hus : universeArgsOfList [] <;> rw [hus] at hc <;> cases hc
-        have htrue := same_nested_key_of_denotes_eq hmid.store hce hfalse hd1 hd2
+        have htrue := (same_nested_key_iff hmid.store hfalse hd1 hd2).mpr rfl
         cases htrue
       | priv _ => trivial
     | _ => trivial
