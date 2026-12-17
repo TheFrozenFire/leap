@@ -5855,11 +5855,28 @@ impl<C: Core> Elab<C> {
         lsp_server::handle_json_request(&mut meta.rt, fn_name, doc, init_params, params_json)
     }
 
-    pub(crate) fn lean_meta_lsp_collect_module_refs(&mut self, doc: Ref<'_>) -> Result<String, String> {
+    pub(crate) fn lean_meta_lsp_collect_snap_refs(
+        &mut self,
+        file_map: Ref<'_>,
+        snap: Ref<'_>,
+    ) -> Result<lean_rt::obj::Obj, String> {
         let Some(mut meta) = Meta::enter(self) else {
             return Err("meta layer unavailable".into());
         };
-        lsp_server::collect_module_refs(&mut meta.rt, doc)
+        lsp_server::collect_snap_refs(&mut meta.rt, file_map, snap)
+    }
+
+    pub(crate) fn lean_meta_lsp_encode_module_refs(
+        &mut self,
+        version: i64,
+        mod_name: &str,
+        header: Ref<'_>,
+        parts: &[Ref<'_>],
+    ) -> Result<String, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::encode_module_refs(&mut meta.rt, version, mod_name, header, parts)
     }
 
     /// The current declaration's info trees `ts` as Lean's (`info::convert`), which outlive it, with the holes
