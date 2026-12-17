@@ -301,7 +301,7 @@ theorem inductive.LevelCopy.mk_max_src {self : inductive.LevelCopy} {t : term.Te
           have hq6 : AllReplies (LegalReply pureClosures own) mid6 := allReplies_suffix (hp6 ▸ hq5)
           obtain ⟨s1, midS1, s1Run, run⟩ := body_bind_ok run
           have ⟨hs1Eq, hqS1⟩ :
-              (match u with
+              (match (generalizing := false) u with
                | .Max x y => do
                  let b6 ← nested_key.same_level t.u.levels x l1
                  if b6 = true then ok (Sum.inr (l2, self, t))
@@ -346,7 +346,7 @@ theorem inductive.LevelCopy.mk_max_src {self : inductive.LevelCopy} {t : term.Te
             have hq7 : AllReplies (LegalReply pureClosures own) mid7 := allReplies_suffix (hp7 ▸ hqS1)
             obtain ⟨s2, midS2, s2Run, run⟩ := body_bind_ok run
             have ⟨hs2Eq, hqS2⟩ :
-                (match u1 with
+                (match (generalizing := false) u1 with
                  | .Max x y => do
                    let b6 ← nested_key.same_level t.u.levels x l2
                    if b6 = true then ok (Sum.inr (l1, self, t))
