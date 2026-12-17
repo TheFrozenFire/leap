@@ -6,7 +6,7 @@
 - Concurrent `leap build` invocations sharing `~/.cache/leap` coordinate source-elaborating lanes through a `flock`-backed machine lane pool (`lane-slots/`) and a cgroup-aware 45% RAM admission headroom margin when multiple builds run at once, keeping two concurrent worktree builds on a 32 GiB machine below stock's peak anonymous memory with zero OOM kills while leaving solo builds unthrottled.
 - A program that walks every declaration of a project built from source by Leap finds the same declarations as with stock Lean, except one: the walk of one large verification project counts one `NonVacuous` declaration fewer.
 - Removing or reinstalling a Leap release no longer breaks a build that is running on it: active releases stay intact until their builds end.
-- Commands that ran out of heartbeats under Leap where stock Lean finishes at the same limit (for example a kernel-verification module at 20,000) finish within stock's budget.
+- Commands no longer count more heartbeats than stock Lean (none of the measured commands exceeds stock's count).
 - Large kernel-verification modules elaborate faster: term instantiation and abstraction use constant-time lookups and native fast paths, info trees are frozen once per command instead of repeatedly, and command scopes, open declarations and section variables are cached across frames.
 
 ## 4.36-0.8
