@@ -25,6 +25,7 @@ open Leap.EndStatement
     denoteCoord litC litN litL litS fixedSpellings arenaCell UnivDenotes)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
+open Leap.SessionTheory (CtxEquiv SubstEquiv ctxEquiv_refl ctxEquiv_toRight)
 
 namespace Layered.Check
 
@@ -260,7 +261,7 @@ theorem recField_read {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx} 
       · exact absurd (by rw [hb]; rfl) hφa
       · exact hb φa)
     hInf ⟨0, .mk fun _ h => by simp at h⟩ (cleanEnvFor_empty W₀ S F d) hΓ
-    (by rw [varTele_toCtx]; exact CtxEquiv.refl hΓ) (by rw [varTele_letSubst]; exact fun _ => .inl rfl)
+    (by rw [varTele_toCtx]; exact ctxEquiv_refl hΓ) (by rw [varTele_letSubst]; exact fun _ => .inl rfl)
     hLocOK₀ rfl hFree
     (cenvRepOn_empty_of_avoids (envTyped_id hΓ)
       fun i _ => avoids_of_maxBound hnd₀ hrd (by rw [hrdB]) (Nat.zero_le i))
