@@ -46401,6 +46401,122 @@ private theorem discovery_queue_continue
     exact .cons ⟨bound, rfl⟩ same
   · exact den.mono suffix.2.2.1.cells
 
+private theorem discovery_simulate_loop {k : Model.K} (hinv : Model.Inv k)
+    {containers : List (Model.Name × ContainerAt SessionHead Model.Name)}
+    {seeds : List (List (DExpr SessionHead))} {primary : List Model.Name}
+    {rows : U32 → Option env.Decl} {base s out : parse.Input}
+    {initial last : inductive.Nested} {prim : List U32} {N : U32 → SessionHead} {L : U32 → ULevel}
+    {qs : List (U32 × RawTerm)} {ls : List RawUniv} {idx : Usize}
+    (cat : ContainerCatalogueT (logical k.entries) primary containers seeds)
+    (prefixMap : ∀ a b i j c d, inductive.Nested.replace a b i = .ok (.Ok j, c, d) →
+      a.mapping.val <+: c.mapping.val)
+    (installed : ∀ x ∈ logical k.entries, ∃ i d, rows i = some d ∧ DenotesName base i x.name ∧ DenotesRow base d x)
+    (rowClosed : ∀ i d, rows i = some d → TermClosed base.t d.ty)
+    (keys : NameKeysOK base.env)
+    (den : List.Forall₂ (DenotesName base) prim primary)
+    (code : ∀ {i nm}, DenotesName base i nm → N i = .name nm)
+    (real : ∀ i nm, N i = .name nm → DenotesName base i nm)
+    (eq : initial.ind_names.val = prim) (empty : initial.mapping.val = List.nil)
+    (skip : ∀ i nm, DenotesName base i nm → i ∈ initial.skip_containers.val → nm ∈ primary)
+    (skipPrim : ∀ i nm, DenotesName base i nm → nm ∈ primary → i ∈ initial.skip_containers.val ∨ rows i = none)
+    (ids : qs.map (fun q => q.1.val) = List.range qs.length)
+    (count : initial.np.val = qs.length)
+    (lvls : (initial.levels.val.map L).map ULevel.toRaw = ls)
+    (store : DiscoveryReady rows initial s)
+    (run : inductive.Nested.replace_ctors_loop initial s idx = .ok (.Ok (), last, out)) :
+    DiscoveryReady rows last out ∧ DiscoveryPrefix initial s last out ∧
+    ((∀ a i p, last.mapping.val[a]? = some (i, p) → N i = .priv a) →
+    (∀ p ∈ last.mapping.val, ∀ nm, DenotesName out p.1 nm → nm ∉ Leap.EndStatement.fixedSpellings) →
+    (∀ i u, DenotesLevel {base with t := out.t} i u → L i = u) →
+    DiscoveryQueue base rows containers seeds primary ls N L qs initial initial s idx.val last out) := by
+  refine discovery_loop_induct prefixMap (fun ns cur i top finish =>
+    (∀ a j p, top.mapping.val[a]? = some (j, p) → N j = .priv a) →
+    (∀ p ∈ top.mapping.val, ∀ nm, DenotesName finish p.1 nm → nm ∉ Leap.EndStatement.fixedSpellings) →
+    (∀ j u, DenotesLevel {base with t := finish.t} j u → L j = u) →
+    DiscoveryQueue base rows containers seeds primary ls N L qs initial ns cur i top finish)
+    (fun _ _ _ _ stop _ _ _ => discovery_queue_done stop) ?_ store run
+  intro ns cur i c body opened v st mid bound next atMid cs top finish
+    ready start post _ before after suffix limit get inst replace bindBody atGet write ih
+    aux fixed levels old reg done tail rest trail records mapped safe grow restore cache len queue pending clean query
+  have front := get
+  rw [queue, ← len, List.getElem?_append_right le_rfl, Nat.sub_self] at front
+  cases pending with
+  | nil => cases front
+  | @cons ctor e tail rest input pending =>
+    cases Option.some.inj front
+    obtain ⟨raw, root, value, dec, peel, scope, reach⟩ := input
+    obtain ⟨_, r, read, openedEq, valid⟩ := discovery_instantiate ready.terms.store restore ids
+      value dec peel scope reach inst
+    have current := grow.trans before
+    have entries := records.imp (fun _ _ h => (h.mono before).advance (discovery_terms_ext base before))
+    have mapped' : List.Forall₂ (DiscoveryMapped base N L qs.length opened.t) ns.mapping.val reg :=
+      mapped.imp fun _ _ ⟨x, h, reach, eq⟩ =>
+        ⟨x, h.mono before.2.2.1.cells, reach.mono (discovery_terms_ext base before), eq⟩
+    refine discovery_queue_continue start.terms post.terms trail entries mapped' safe current after suffix ids
+      (restore.mono before.2.2.1) len queue get (pending.imp fun _ _ h => h.mono before)
+      clean query openedEq ?_ bindBody atGet write (ih aux fixed levels)
+    obtain ⟨mapping, _, _, _, _, _, np, same, skipEq, _, _, names⟩ := trail
+    have labels : ns.ind_names.val = prim ++ ns.mapping.val.map Prod.fst := by
+      rw [names, mapping, eq, empty, List.nil_append, List.map_map]
+      rfl
+    exact discovery_replace_complete hinv cat prefixMap start limit entries mapped' safe installed rowClosed
+      keys current den code real aux fixed labels (by rw [skipEq]; exact skip)
+      (by rw [skipEq]; exact skipPrim) ids (restore.mono before.2.2.1) (by rw [np, count])
+      (by intro t ext j u h; exact levels j u (h.mono (discovery_terms_ext base ext))) (by rw [same, lvls])
+      (cache.grow rfl (List.prefix_refl _) before.2.2.1.cells)
+      (fun _ h => discovery_seed_query openedEq (query e List.mem_cons_self) h)
+      (discovery_seed_source real valid openedEq (clean e List.mem_cons_self)) read replace
+
+private theorem discovery_replace_ctors {k : Model.K} (hinv : Model.Inv k)
+    {containers : List (Model.Name × ContainerAt SessionHead Model.Name)}
+    {seeds : List (List (DExpr SessionHead))} {primary : List Model.Name}
+    {rows : U32 → Option env.Decl} {base s out : parse.Input}
+    {initial last : inductive.Nested} {prim : List U32} {N : U32 → SessionHead} {L : U32 → ULevel}
+    {qs : List (U32 × RawTerm)} {ls : List RawUniv}
+    (cat : ContainerCatalogueT (logical k.entries) primary containers seeds)
+    (prefixMap : ∀ a b i j c d, inductive.Nested.replace a b i = .ok (.Ok j, c, d) →
+      a.mapping.val <+: c.mapping.val)
+    (installed : ∀ x ∈ logical k.entries, ∃ i d, rows i = some d ∧ DenotesName base i x.name ∧ DenotesRow base d x)
+    (rowClosed : ∀ i d, rows i = some d → TermClosed base.t d.ty)
+    (keys : NameKeysOK base.env)
+    (den : List.Forall₂ (DenotesName base) prim primary)
+    (code : ∀ {i nm}, DenotesName base i nm → N i = .name nm)
+    (real : ∀ i nm, N i = .name nm → DenotesName base i nm)
+    (eq : initial.ind_names.val = prim) (empty : initial.mapping.val = List.nil)
+    (skip : ∀ i nm, DenotesName base i nm → i ∈ initial.skip_containers.val → nm ∈ primary)
+    (skipPrim : ∀ i nm, DenotesName base i nm → nm ∈ primary → i ∈ initial.skip_containers.val ∨ rows i = none)
+    (ids : qs.map (fun q => q.1.val) = List.range qs.length)
+    (count : initial.np.val = qs.length)
+    (lvls : (initial.levels.val.map L).map ULevel.toRaw = ls)
+    (store : DiscoveryReady rows initial s)
+    (start : ArenasExtend base s) (restore : NestedRestoreAt s.t.scope initial qs)
+    (memo : initial.replaced.contents.entries = List.nil)
+    (inputs : List.Forall₂ (DiscoveryInput base N L qs.length s.t) initial.ctors.val seeds.flatten)
+    (clean : ∀ d ∈ seeds.flatten, dexprNoPriv d)
+    (aux : ∀ a i p, last.mapping.val[a]? = some (i, p) → N i = .priv a)
+    (fixedNames : ∀ p ∈ last.mapping.val, ∀ nm, DenotesName out p.1 nm → nm ∉ Leap.EndStatement.fixedSpellings)
+    (levels : ∀ i u, DenotesLevel {base with t := out.t} i u → L i = u)
+    (run : inductive.Nested.replace_ctors initial s = .ok (.Ok (), last, out)) :
+    ∃ added reg outss,
+      ReplaceQueueAt (discovery_lookup containers) (primary.map SessionHead.name) SessionHead.priv
+        sessionLitSupport qs.length ls List.nil seeds outss reg ∧
+      DiscoveryTrail initial last added reg ∧
+      List.Forall₂ (DiscoveryRecord {base with t := out.t} rows N L qs.length last.ps out.t) added reg ∧
+      List.Forall₂ (fun c c' => ∃ v, c' = {c with d := {c.d with ty := v}})
+        (initial.ctors.val ++ added.flatMap (·.ctors)) last.ctors.val ∧
+      List.Forall₂ (DiscoveryOutput N L qs out.t) last.ctors.val outss.flatten := by
+  obtain ⟨_, _, sim⟩ := discovery_simulate_loop (idx := 0#usize) hinv cat prefixMap installed rowClosed
+    keys den code real eq empty skip skipPrim ids count lvls store run
+  obtain ⟨added, reg, finished, outputs, trail, records, same, updated, decoded, runs⟩ :=
+    sim aux fixedNames levels List.nil List.nil List.nil initial.ctors.val seeds.flatten
+      (.refl _) .nil (by rw [empty]; exact .nil) (by simp) start restore
+      (by intro i j h; rw [memo] at h; contradiction) rfl rfl inputs clean discovery_query_seeds
+  obtain ⟨outss, queue, flat⟩ := runs seeds rfl
+  rw [List.nil_append] at same
+  refine ⟨added, reg, outss, queue, trail, records, ?_⟩
+  rw [same, flat]
+  exact ⟨updated, decoded⟩
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
