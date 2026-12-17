@@ -756,3 +756,10 @@ fn info_tree_terms_keep_their_metavariables() {
     let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap_or_default();
     assert!(!messages.contains("Forbidden variable"), "{messages}");
 }
+
+/// Forwarded commands (`elabCommand` inside `withNewMCtxDepth`, such as `ToJson`/`FromJson` deriving)
+/// must preserve the caller's metavariable context depth across `reset_settings`.
+#[test]
+fn nested_command_preserves_mctx_depth() {
+    check_project(&[("Aeneas", include_str!("../fixtures/nested_command_mctx_depth.lean"))]);
+}
