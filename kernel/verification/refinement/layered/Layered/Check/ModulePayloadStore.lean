@@ -71,11 +71,11 @@ private theorem declaration_ctor_fields_bound {block : parse.artifact.decls.Bloc
 
 end
 
-private theorem replay_term_closed {block : parse.artifact.decls.BlockReader} {input : parse.Input}
-    {ref : parse.artifact.wire.Row} {allowed : Bool} {ty : U32}
+private theorem replay_term_value_closed {block : parse.artifact.decls.BlockReader}
+    {input : parse.Input} {ref : parse.artifact.wire.Row} {allowed : Bool} {ty : U32}
     (store : StoreOK input.t.u.levels input.t.scope)
-    (call : block.term input ref allowed = Result.ok (.Ok ty)) : TermClosed input.t ty := by
-  obtain ⟨_, _, metadata, derefAt, metaAt, noFree, _⟩ := block_term_fields call
+    (call : block.term input ref allowed = Result.ok (.Ok ty)) : ValueClosed input.t ty := by
+  obtain ⟨_, _, metadata, derefAt, metaAt, noFree, noLoose⟩ := block_term_fields call
   unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at derefAt
   cases Result.ok_injective derefAt
   have inBounds : ty.val < termLen input.t.scope := by
@@ -91,14 +91,17 @@ private theorem replay_term_closed {block : parse.artifact.decls.BlockReader} {i
     rw [hlen]
     exact (List.getElem?_eq_some_iff.mp hc).1
   obtain ⟨raw, decoded⟩ := store.terms.decodes ty inBounds
-  have free := (store.terms.exact metaAt decoded).free
+  have ex := store.terms.exact metaAt decoded
+  have free := ex.free
   rw [noFree] at free
-  exact ⟨raw, decoded, by simpa using free.symm⟩
+  have loose := ex.loose_ok noLoose
+  rw [← RawTerm.maxBound_eq_looseBound] at loose
+  exact ⟨raw, decoded, by simpa using free.symm, by simpa using loose.symm⟩
 
 /-- Closed term operands and a bounded constructor field count for a decoded payload row. -/
 structure ReplayDeclSyntaxOK (t : term.Terms) (row : env.Decl) : Prop where
   type : TermClosed t row.ty
-  value : ∀ val hints, row.kind = .Definition val hints → TermClosed t val
+  value : ∀ val hints, row.kind = .Definition val hints → ValueClosed t val
   rhs : ∀ np ni nm nmin rules k ind r,
     row.kind = .Recursor np ni nm nmin rules k ind → r ∈ rules.val → TermClosed t r.rhs
   ctorFields : ∀ parent params fields, row.kind = .Constructor parent params fields → fields.val ≤ 2 ^ 32
@@ -113,15 +116,16 @@ private theorem DeclarationReads.terms_closed {block input group start index rea
     intro row member
     rcases List.mem_cons.mp member with rfl | earlier
     · obtain ⟨⟨_, _, typeAt⟩, terms⟩ := declaration_payload_term_reads call
-      refine ⟨replay_term_closed store typeAt, ?_, ?_, fun _ _ _ => declaration_ctor_fields_bound call⟩
+      refine ⟨(replay_term_value_closed store typeAt).toTermClosed, ?_, ?_,
+        fun _ _ _ => declaration_ctor_fields_bound call⟩
       · intro val hints kind
         rw [kind] at terms
         obtain ⟨_, _, valueAt⟩ := terms
-        exact replay_term_closed store valueAt
+        exact replay_term_value_closed store valueAt
       · intro np ni nm nmin rules k ind rule kind mem
         rw [kind] at terms
         obtain ⟨_, rhsAt⟩ := terms rule mem
-        exact replay_term_closed store rhsAt
+        exact (replay_term_value_closed store rhsAt).toTermClosed
     · exact ih row earlier
 
 theorem closed_at_growing_nodes {entry exit : term.Terms} {ty : U32}
@@ -134,7 +138,7 @@ private theorem ReplayDeclSyntaxOK.mono {entry exit : term.Terms} {row : env.Dec
     (closed : ReplayDeclSyntaxOK entry row) (grows : TermCellsExtends entry.scope exit.scope) :
     ReplayDeclSyntaxOK exit row :=
   ⟨closed_at_growing_nodes closed.type grows,
-    fun _ _ kind => closed_at_growing_nodes (closed.value _ _ kind) grows,
+    fun _ _ kind => (closed.value _ _ kind).mono grows,
     fun _ _ _ _ _ _ _ _ kind mem => closed_at_growing_nodes (closed.rhs _ _ _ _ _ _ _ _ kind mem) grows,
     closed.ctorFields⟩
 

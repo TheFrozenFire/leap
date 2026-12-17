@@ -22,6 +22,7 @@ open Aeneas Aeneas.Std Kernel Metalean CategoryTheory
 open Leap.EndStatement
   (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele denoteCoord litC litN litL litS
    StageOwnerOK splitFields ExprDenotes UnivDenotes RawUnivDenotes fixedSpellings)
+open Leap.SessionTheory (CtxEquiv SubstEquiv)
 
 namespace Layered.Nbe
 
@@ -1072,60 +1073,9 @@ theorem recrHeadSpecWithPerm_instL {ζ : Sigs} (E : Env ζ) {ι : IndSig}
     rfl
   · simp only [IndSig.recrBody, Inductive.motiveResult_instL, Expr.inst_var, InstLevel.inst_tuple]
 
-theorem publicRuleRedexCtx_instL {ζ : Sigs} (E : Env ζ) {ι : IndSig}
-    (η : Head ζ (.inductive ι)) {ℓ₁ ℓ₂ : Nat} (ls : Fin ι.nlevels → Level ℓ₁) (l : Level ℓ₁)
-    (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) (lsFun : Param ℓ₁ → Level ℓ₂) :
-    (Leap.EndStatement.publicRuleRedexCtx E η ls l d t c){lsFun} =
-      Leap.EndStatement.publicRuleRedexCtx E η (fun i => (ls i){lsFun}) (l{lsFun}) d t c := by
-  unfold Leap.EndStatement.publicRuleRedexCtx Env.primaryMotiveBinders Env.auxMotiveBinders
-    Leap.EndStatement.publicPrimaryCaseBinders Leap.EndStatement.publicAuxCaseBinders
-  simp only [Metalean.Ctx.instL_append, Metalean.Ctx.instL_instL, Metalean.Ctx.ofTypes_instL,
-    Env.allMotiveType_instL, publicCaseType_instL, Metalean.Ctx.instL_substN, Expr.inst_var,
-    InstLevel.inst_tuple]
-  refine congrArg₂ (· ++ ·) (congrArg₂ (· ++ ·) (congrArg (fun x => _ ++ x) ?_) ?_) rfl
-  · congr 1; funext tag; congr 1; funext t; cases t <;> rfl
-  · congr 1; funext tag; congr 1; funext t; cases t <;> rfl
 
-theorem publicRuleRedexRet_instL {ζ : Sigs} (E : Env ζ) {ι : IndSig}
-    (η : Head ζ (.inductive ι)) {ℓ₁ ℓ₂ : Nat} (ls : Fin ι.nlevels → Level ℓ₁)
-    (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) (lsFun : Param ℓ₁ → Level ℓ₂) :
-    (Leap.EndStatement.publicRuleRedexRet E η ls d t c){lsFun} =
-      Leap.EndStatement.publicRuleRedexRet E η (fun i => (ls i){lsFun}) d t c := by
-  unfold Leap.EndStatement.publicRuleRedexRet
-  cases t with
-  | inl s₀ =>
-    simp only [Expr.instL_app, Expr.instL_apps, Env.allTargetIndex_instL, Expr.inst_ctor, Expr.inst_var,
-      InstLevel.inst_tuple]
-  | inr a =>
-    simp only [Expr.instL_app, Expr.instL_apps, Env.allTargetIndex_instL, Expr.inst_ctor, Expr.inst_var,
-      InstLevel.inst_tuple, Inductive.auxParams_instL]
-    congr 2
-    exact Inductive.auxLevels_instL (I := (E.get η).block) (a := a) (ls := ls) (ls' := lsFun)
 
-theorem publicRuleRedexPiType_instL {ζ : Sigs} (E : Env ζ) {ι : IndSig}
-    (η : Head ζ (.inductive ι)) {ℓ₁ ℓ₂ : Nat} (ls : Fin ι.nlevels → Level ℓ₁) (l : Level ℓ₁)
-    (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) (lsFun : Param ℓ₁ → Level ℓ₂) :
-    (Leap.EndStatement.publicRuleRedexPiType E η ls l d t c){lsFun} =
-      Leap.EndStatement.publicRuleRedexPiType E η (fun i => (ls i){lsFun}) (l{lsFun}) d t c := by
-  unfold Leap.EndStatement.publicRuleRedexPiType
-  rw [Metalean.Ctx.pi_instL, publicRuleRedexCtx_instL, publicRuleRedexRet_instL]
 
-theorem publicRuleSaturatedRedex_instL {ζ : Sigs} (E : Env ζ) {ι : IndSig}
-    (η : Head ζ (.inductive ι)) {ℓ₁ ℓ₂ : Nat} (ls : Fin ι.nlevels → Level ℓ₁) (l : Level ℓ₁)
-    (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) (lsFun : Param ℓ₁ → Level ℓ₂) :
-    (Leap.EndStatement.publicRuleSaturatedRedex E η ls l d t c){lsFun} =
-      Leap.EndStatement.publicRuleSaturatedRedex E η (fun i => (ls i){lsFun}) (l{lsFun}) d t c := by
-  unfold Leap.EndStatement.publicRuleSaturatedRedex
-  rw [← recrHeadSpecWithPerm_instL]
-  cases t with
-  | inl s₀ =>
-    simp only [Expr.instL_app, Expr.instL_apps, Expr.wkClosed_instL, Metalean.Checker.Value.HeadSpec.term_instL, Env.allTargetIndex_instL,
-      Expr.inst_ctor, Expr.inst_var, InstLevel.inst_tuple]
-  | inr a =>
-    simp only [Expr.instL_app, Expr.instL_apps, Expr.wkClosed_instL, Metalean.Checker.Value.HeadSpec.term_instL, Env.allTargetIndex_instL,
-      Expr.inst_ctor, Expr.inst_var, InstLevel.inst_tuple, Inductive.auxParams_instL]
-    congr 2
-    exact Inductive.auxLevels_instL (I := (E.get η).block) (a := a) (ls := ls) (ls' := lsFun)
 
 
 
@@ -1254,142 +1204,6 @@ theorem denoteCoord_instL {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value
         rfl
 
 /-! ### 8. `CtxEquiv`, `SubstEquiv`, `localTeleEmb`, and `World.LevelUsesOnly` Helpers -/
-
-theorem CtxEquiv.refl {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
-    (hΓ : E[Γ] ⊢ ok) : CtxEquiv E Γ Γ := by
-  induction hΓ with
-  | nil => exact .nil
-  | snoc _ ht ih =>
-    obtain ⟨u, hty⟩ := ht
-    exact .snoc ih (.ofDefEq hty)
-
-private theorem typeEq_map_ctx {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 n}
-    (h12 : ∀ {e₁ e₂ t}, E[Γ₁] ⊢ e₁ ≡ e₂ : t → E[Γ₂] ⊢ e₁ ≡ e₂ : t)
-    {t₁ t₂ : Expr ζ ℓ n} (h : E[Γ₁] ⊢ t₁ ≡ t₂ typ) : E[Γ₂] ⊢ t₁ ≡ t₂ typ := by
-  induction h using Relation.TransGen.trans_induction_on with
-  | single d => obtain ⟨u, d⟩ := d; exact .ofDefEq (h12 d)
-  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
-
-private theorem typeEq_wk_snoc {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
-    (D : Expr ζ ℓ n) {t₁ t₂ : Expr ζ ℓ n} (h : E[Γ] ⊢ t₁ ≡ t₂ typ) :
-    E[Γ.snoc D] ⊢ t₁.wk ≡ t₂.wk typ := by
-  induction h using Relation.TransGen.trans_induction_on with
-  | single d =>
-    obtain ⟨u, d⟩ := d
-    exact .ofDefEq (d.wk D)
-  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
-
-private theorem ctxEquiv_get_eq {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
-    {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 n} (h : CtxEquiv E Γ₁ Γ₂) :
-    ∀ v : Var n, E[Γ₁] ⊢ Γ₁.get v ≡ Γ₂.get v typ := by
-  induction h with
-  | nil => intro v; exact v.elim0
-  | snoc hprev ht ih =>
-    intro v
-    cases v using Fin.lastCases with
-    | last => simpa [Ctx.get] using typeEq_wk_snoc _ ht
-    | cast w => simpa [Ctx.get, Nat.ne_of_lt w.isLt] using typeEq_wk_snoc _ (ih w)
-
-private theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
-    {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 n} (h : CtxEquiv E Γ₁ Γ₂) :
-    (∀ {e₁ e₂ t}, E[Γ₁] ⊢ e₁ ≡ e₂ : t → E[Γ₂] ⊢ e₁ ≡ e₂ : t) ∧
-    (∀ {e₁ e₂ t}, E[Γ₂] ⊢ e₁ ≡ e₂ : t → E[Γ₁] ⊢ e₁ ≡ e₂ : t) ∧
-    (E[Γ₁] ⊢ ok → E[Γ₂] ⊢ ok) ∧
-    (E[Γ₂] ⊢ ok → E[Γ₁] ⊢ ok) := by
-  induction h with
-  | nil => exact ⟨id, id, id, id⟩
-  | @snoc n Γ₁ Γ₂ t₁ t₂ hprev ht ih =>
-    obtain ⟨h12, h21, hwf12, hwf21⟩ := ih
-    have ht_in_2 : E[Γ₂] ⊢ t₁ ≡ t₂ typ := typeEq_map_ctx h12 ht
-    have hwf_snoc12 : E[Γ₁.snoc t₁] ⊢ ok → E[Γ₂.snoc t₂] ⊢ ok := by
-      intro hok; cases hok with | snoc hok1 _ => exact .snoc (hwf12 hok1) ht_in_2.right
-    have hwf_snoc21 : E[Γ₂.snoc t₂] ⊢ ok → E[Γ₁.snoc t₁] ⊢ ok := by
-      intro hok; cases hok with | snoc hok2 _ => exact .snoc (hwf21 hok2) ht.left
-    have h12_snoc : ∀ {e₁ e₂ t}, E[Γ₁.snoc t₁] ⊢ e₁ ≡ e₂ : t → E[Γ₂.snoc t₂] ⊢ e₁ ≡ e₂ : t := by
-      intro e₁ e₂ t hd
-      have h1 : E[Γ₁.snoc t₂] ⊢ e₁ ≡ e₂ : t := Defeq.snocConvTy ht hd
-      have hsub : E[Γ₂.snoc t₂] ⊢ (Subst.id : Subst ζ ℓ (n + 1) (n + 1)) ⊣ Γ₁.snoc t₂ := by
-        intro v
-        cases v using Fin.lastCases with
-        | last =>
-          have ⟨u, ht₂⟩ := ht_in_2.right
-          have htwk : E[Γ₂.snoc t₂] ⊢ t₂.wk : .sort u := by
-            exact ht₂.wk t₂
-          have hvar : E[Γ₂.snoc t₂] ⊢ .var (Fin.last n) : t₂.wk := by
-            simpa [Ctx.get] using Defeq.var (Γ := Γ₂.snoc t₂) (v := Fin.last n) (by simpa [Ctx.get] using htwk)
-          change E[Γ₂.snoc t₂] ⊢ .var (Fin.last n) : ((Γ₁.snoc t₂).get (Fin.last n)).subst Subst.id
-          rw [Expr.subst_id]; simpa [Ctx.get] using hvar
-        | cast w =>
-          have hne : w.val ≠ n := Nat.ne_of_lt w.isLt
-          have hget2 : E[Γ₂] ⊢ Γ₁.get w ≡ Γ₂.get w typ := typeEq_map_ctx h12 (ctxEquiv_get_eq hprev w)
-          have ⟨u, hw2⟩ := hget2.right
-          have hw2wk : E[Γ₂.snoc t₂] ⊢ (Γ₂.get w).wk : .sort u := by
-            exact hw2.wk t₂
-          have hvar : E[Γ₂.snoc t₂] ⊢ .var w.castSucc : (Γ₂.get w).wk := by
-            simpa [Ctx.get, hne] using Defeq.var (Γ := Γ₂.snoc t₂) (v := w.castSucc) (by simpa [Ctx.get, hne] using hw2wk)
-          have hconv : E[Γ₂.snoc t₂] ⊢ (Γ₂.get w).wk ≡ (Γ₁.get w).wk typ := typeEq_wk_snoc t₂ hget2.symm
-          change E[Γ₂.snoc t₂] ⊢ .var w.castSucc : ((Γ₁.snoc t₂).get w.castSucc).subst Subst.id
-          rw [Expr.subst_id]; simpa [Ctx.get, hne] using hconv.conv hvar
-      simpa [Expr.subst_id] using h1.substitution hsub
-    have h21_snoc : ∀ {e₁ e₂ t}, E[Γ₂.snoc t₂] ⊢ e₁ ≡ e₂ : t → E[Γ₁.snoc t₁] ⊢ e₁ ≡ e₂ : t := by
-      intro e₁ e₂ t hd
-      have h1 : E[Γ₂.snoc t₁] ⊢ e₁ ≡ e₂ : t := Defeq.snocConvTy ht_in_2.symm hd
-      have hsub : E[Γ₁.snoc t₁] ⊢ (Subst.id : Subst ζ ℓ (n + 1) (n + 1)) ⊣ Γ₂.snoc t₁ := by
-        intro v
-        cases v using Fin.lastCases with
-        | last =>
-          have ⟨u, ht₁⟩ := ht.left
-          have htwk : E[Γ₁.snoc t₁] ⊢ t₁.wk : .sort u := by
-            exact ht₁.wk t₁
-          have hvar : E[Γ₁.snoc t₁] ⊢ .var (Fin.last n) : t₁.wk := by
-            simpa [Ctx.get] using Defeq.var (Γ := Γ₁.snoc t₁) (v := Fin.last n) (by simpa [Ctx.get] using htwk)
-          change E[Γ₁.snoc t₁] ⊢ .var (Fin.last n) : ((Γ₂.snoc t₁).get (Fin.last n)).subst Subst.id
-          rw [Expr.subst_id]; simpa [Ctx.get] using hvar
-        | cast w =>
-          have hne : w.val ≠ n := Nat.ne_of_lt w.isLt
-          have hget : E[Γ₁] ⊢ Γ₁.get w ≡ Γ₂.get w typ := ctxEquiv_get_eq hprev w
-          have ⟨u, hw1⟩ := hget.left
-          have hw1wk : E[Γ₁.snoc t₁] ⊢ (Γ₁.get w).wk : .sort u := by
-            exact hw1.wk t₁
-          have hvar : E[Γ₁.snoc t₁] ⊢ .var w.castSucc : (Γ₁.get w).wk := by
-            simpa [Ctx.get, hne] using Defeq.var (Γ := Γ₁.snoc t₁) (v := w.castSucc) (by simpa [Ctx.get, hne] using hw1wk)
-          have hconv : E[Γ₁.snoc t₁] ⊢ (Γ₁.get w).wk ≡ (Γ₂.get w).wk typ := typeEq_wk_snoc t₁ hget
-          change E[Γ₁.snoc t₁] ⊢ .var w.castSucc : ((Γ₂.snoc t₁).get w.castSucc).subst Subst.id
-          rw [Expr.subst_id]; simpa [Ctx.get, hne] using hconv.conv hvar
-      simpa [Expr.subst_id] using h1.substitution hsub
-    exact ⟨h12_snoc, h21_snoc, hwf_snoc12, hwf_snoc21⟩
-
-theorem ctxEquiv_toRight {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
-    {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 n} (h : CtxEquiv E Γ₁ Γ₂)
-    {e₁ e₂ t} (hd : E[Γ₁] ⊢ e₁ ≡ e₂ : t) : E[Γ₂] ⊢ e₁ ≡ e₂ : t :=
-  (ctxEquiv_transport_all h).1 hd
-
-theorem ctxEquiv_toLeft {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
-    {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 n} (h : CtxEquiv E Γ₁ Γ₂)
-    {e₁ e₂ t} (hd : E[Γ₂] ⊢ e₁ ≡ e₂ : t) : E[Γ₁] ⊢ e₁ ≡ e₂ : t :=
-  (ctxEquiv_transport_all h).2.1 hd
-
-theorem ctxEquiv_wf_left {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
-    {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 n} (h : CtxEquiv E Γ₁ Γ₂)
-    (hΓ₂ : E[Γ₂] ⊢ ok) : E[Γ₁] ⊢ ok :=
-  (ctxEquiv_transport_all h).2.2.2 hΓ₂
-
-theorem substEquiv_symm {ζ : Sigs} {E : Env ζ} {ℓ k n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
-    {σ₁ σ₂ : Subst ζ ℓ k n} (h : SubstEquiv E Γ σ₁ σ₂) : SubstEquiv E Γ σ₂ σ₁ := fun v =>
-  match h v with
-  | .inl heq => .inl heq.symm
-  | .inr ⟨T, hd⟩ => .inr ⟨T, hd.symm⟩
-
-theorem substEquiv_lift {ζ : Sigs} {E : Env ζ} {ℓ k n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
-    {D : Expr ζ ℓ n} {σ₁ σ₂ : Subst ζ ℓ k n} (h : SubstEquiv E Γ σ₁ σ₂) :
-    SubstEquiv E (Γ.snoc D) σ₁.lift σ₂.lift := fun v => by
-  cases v using Fin.lastCases with
-  | last => exact .inl (by simp [Subst.lift])
-  | cast w =>
-    simp only [Subst.lift_castSucc]
-    rcases h w with heq | ⟨T, hd⟩
-    · exact .inl (congrArg Expr.wk heq)
-    · exact .inr ⟨T.wk, Defeq.wk D hd⟩
 
 /-- Right-inverse renaming `emb : Ren m k` of `Ξ.letSubst : Subst ζ ℓ k m`:
 maps each genuine variable in `Ξ.toCtx` back to its position in `Ξ`. -/

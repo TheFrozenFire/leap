@@ -640,9 +640,9 @@ structure KernelImage where
 
 /-- The kernel image `Kernel.Funs` is extracted from (`generated/Kernel/Generated.stamp`). -/
 def extractedImage : KernelImage where
-  commit := "335557a6e23eac9b0edee62265ee8db932f4a9a9"
-  sourceDigest := "d1ef844358f8e20d42043fea69d15b240752113f3a4e2743ef18e577c35dfd6e"
-  generatedDigest := "e9e2739a4efbbebf23ec798cc847b603c90a3c7d2de5629a91f97d8d18be9024"
+  commit := "7a76d29e008cb5172a7dcca59bd6e641e6b9a7d9"
+  sourceDigest := "3813f2bc82bd486123f9f16bff9172066658101376b17f4e224cd614b74d72c9"
+  generatedDigest := "2dfae7e272492f11fcc45ed13b1757fff8d55e32d029c7a65b6f9bf2e1178573"
   charon := "0.1.308 (90d3f8dc4cce1bfc0be93af508ead6afee833492)"
   aeneas := "9197b3f6"
   lean := "leanprover/lean4:v4.36.0"

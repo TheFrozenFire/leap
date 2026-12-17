@@ -220,7 +220,7 @@ theorem generate_inner_decl_count {inp out : parse.Input} {checks checksOut : nb
   obtain ⟨t, i, ps, levels, formerParams, local1, binders1, local2, binders2, formCtorNames, shapes, onlyProp,
     k, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2, before3, p3,
     ck3, end3, t6, checks3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known, without, declared, checked,
-    rulesChecks, -, -, -, -, -, -, -, -, -, -, -, -, formers, -, -, -, ctorsDecl, -, -, -, -, huniv,
+    rulesChecks, -, -, -, -, -, -, -, -, -, -, -, -, formers, -, -, -, -, -, -, -, ctorsDecl, huniv,
     -, -, -, -, -, -, hwithout, declare, rules, install⟩ := generate_inner_calls run
   -- formers
   unfold inductive.declare_checked_inductives at formers
