@@ -63,7 +63,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `applyMatchSplitter`.
     fn apply_match_splitter(&mut self, g: u32, matcher: Name, us: &[crate::level::Level], params: &[Expr], discrs: &[Expr]) -> Result<Goals, SplitMatchError> {
-        let Some(info) = self.m.info().matchers.get(&matcher).cloned() else {
+        let Some(info) = self.m.info().matchers.get(&matcher).map(|m| m.to_owned()) else {
             return Err(self.split_internal_error(crate::md![
                 "Internal error in `split` tactic: `", MsgData::Name(matcher),
                 "` is not an auxiliary declaration used to encode `match`-expressions",
@@ -187,7 +187,7 @@ impl<C: Core> Elab<C> {
             }
             return Ok((discrs.iter().map(|&d| self.m.fvar_id(d)).collect(), Vec::new(), g));
         }
-        let info = self.m.info().matchers.get(&matcher).cloned().expect("known matcher");
+        let info = self.m.info().matchers.get(&matcher).map(|m| m.to_owned()).expect("known matcher");
         let num_discr_eqs = info.discr_hnames.iter().filter(|h| h.is_some()).count();
         let arity = info.num_params as usize + 1 + info.num_discrs as usize + info.alt_num_params.len();
         let target = self.goal_type(g);

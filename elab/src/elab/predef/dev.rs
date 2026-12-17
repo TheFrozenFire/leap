@@ -58,7 +58,7 @@ fn deps_under(m: &Meta, target: Name, es: &[Expr]) -> Vec<Name> {
 /// mutually recursive, with `"predefDev": true`.
 pub fn lines(m: &mut Meta, out: &str) {
     use std::io::Write;
-    let mut names: Vec<Name> = m.info.structural_rec.keys().copied().collect();
+    let mut names: Vec<Name> = m.info.structural_rec.keys();
     names.sort_by_key(|&n| m.st.names.display(n));
     let mut sunfolds: rustc_hash::FxHashMap<Name, Expr> = Default::default();
     for &n in &names {
@@ -113,7 +113,7 @@ pub fn lines(m: &mut Meta, out: &str) {
     }
     // Well-founded recursion: each function's pre-definition is the right side of its `eq_def`; a mutual block,
     // whose functions call the same `_mutual` function, appears once, under its first member.
-    let mut wfs: Vec<Name> = m.info.wf_rec.iter().copied().collect();
+    let mut wfs: Vec<Name> = m.info.wf_rec.to_vec();
     wfs.sort_by_key(|&n| m.st.names.display(n));
     let heads: Vec<(Name, Option<Name>)> = wfs.iter().map(|&n| (n, wf_head(m, n))).collect();
     for &(n, head) in &heads {
@@ -561,7 +561,7 @@ impl<C: Core> Elab<C> {
         if head == target {
             members.push((0, target));
         } else {
-            let wfs: Vec<Name> = self.m.info().wf_rec.iter().copied().collect();
+            let wfs: Vec<Name> = self.m.info().wf_rec.to_vec();
             for g in wfs {
                 if self.dev_wf_head(g) == Some(head) {
                     let idx = self.dev_wf_index(g)?;
@@ -756,7 +756,7 @@ impl<C: Core> Elab<C> {
                 Kind::Thm { value, .. } => (self.m.thm_value(&value), AuxKind::Thm),
                 _ => return err("unexpected dependency kind"),
             };
-            let mi = self.m.info().matchers.get(&c.name).cloned();
+            let mi = self.m.info().matchers.get(&c.name).map(|m| m.to_owned());
             let red = self.m.info().red.get(&c.name).copied();
             let name = c.name;
             self.add_aux_decl(AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported: self.aux_export(name, kind), unsafe_: false, partial: false, check_limit: None, kernel_replacement: None, all: crate::env::Block::Alone }, mi, red)?;
@@ -1123,7 +1123,7 @@ pub fn match_congr_check<C: Core>(e: &mut Elab<C>) {
 /// (`MatcherApp.transform (useSplitter := true) (addEqualities := true)`) and identity callbacks; counts how many
 /// results type-check.
 pub fn matcher_transform_check<C: Core>(e: &mut Elab<C>) {
-    let mut ms: Vec<Name> = e.m.info().matchers.keys().copied().collect();
+    let mut ms: Vec<Name> = e.m.info().matchers.keys();
     ms.sort_by_key(|&m| e.m.st_ref().names.display(m));
     let (mut ok, mut bad, mut failed) = (0, 0, 0);
     let mut reasons: rustc_hash::FxHashMap<String, usize> = Default::default();

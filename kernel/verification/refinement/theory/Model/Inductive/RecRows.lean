@@ -25,6 +25,7 @@ open Leap.SessionTheory (FormerEv EntryEv ExitEv CtorEv PubCtorEv SessionHead Au
   teleTake teleAt closedTele
   RowFieldExchange posFields CtxEquiv rowFieldExchange_map)
 open Layered.Check (famIndTerm famAuxTerm auxParams_here_var CtxEquivNoRec)
+open Leap.SessionTheory (ctxEquiv_refl typeEq_map_ctx ctxEquiv_get_eq ctxEquiv_transport_all ctxEquiv_wf_left ctxEquiv_symm)
 
 /-! ### 1. `pi_apps_typed_closed`, `ctorHeadSpec_wf_of_rfe`, `auxTemplate_reads_ctor`, `genCtor_avoidsPriv`, and `restoreViewsT_unify` -/
 
@@ -1747,33 +1748,6 @@ private theorem ctx_entry_castEnd_rr {ζ : Sigs} {ℓ a b b' : Nat} (h : b = b')
     Ctx.entry (Δ.castEnd h) ha hb = Ctx.entry Δ ha (h ▸ hb) := by
   subst h; rfl
 
-private theorem axMapCtx_entry_rr {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a b : Nat} (pre : ζ₀ ⟶ ζ₁)
-    (T : Fin k → ∀ {ℓ' : Nat}, (Fin ℓ₀ → Level ℓ') → Expr ζ₁ ℓ' 0)
-    (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a b) {p : Nat} (ha : a ≤ p) (hb : p < b) :
-    Ctx.entry (axMapCtx pre T Δ) ha hb = axMap pre T (Ctx.entry Δ ha hb) := by
-  induction Δ with
-  | nil => omega
-  | @snoc b' Δ' A ih =>
-    by_cases hp : p = b'
-    · subst hp; simp [axMapCtx, Ctx.entry]
-    · have hlt : p < b' := by omega
-      change Ctx.entry ((axMapCtx pre T Δ').snoc (axMap pre T A)) ha hb = _
-      simp only [Ctx.entry, hp, ↓reduceDIte]
-      exact ih hlt
-
-private theorem axMapCtx_teleTake_rr {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a n : Nat} (pre : ζ₀ ⟶ ζ₁)
-    (T : Fin k → ∀ {ℓ' : Nat}, (Fin ℓ₀ → Level ℓ') → Expr ζ₁ ℓ' 0)
-    (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a (a + n)) (m : Nat) (hm : m ≤ n) :
-    axMapCtx pre T (teleTake Δ m hm) = teleTake (axMapCtx pre T Δ) m hm := by
-  induction m with
-  | zero => rw [teleTake_zero, teleTake_zero]; rfl
-  | succ m ih =>
-    rw [teleTake_succ Δ ⟨m, hm⟩, teleTake_succ (axMapCtx pre T Δ) ⟨m, hm⟩]
-    change (axMapCtx pre T (teleTake Δ m (Nat.le_of_succ_le hm))).snoc (axMap pre T (teleAt Δ ⟨m, hm⟩)) =
-      (teleTake (axMapCtx pre T Δ) m (Nat.le_of_succ_le hm)).snoc (teleAt (axMapCtx pre T Δ) ⟨m, hm⟩)
-    rw [ih (Nat.le_of_succ_le hm), teleTake_entry Δ ⟨m, hm⟩, teleTake_entry (axMapCtx pre T Δ) ⟨m, hm⟩,
-      axMapCtx_entry_rr pre T Δ]
-
 private theorem teleTake_entry_rr {ζ : Sigs} {ℓ a n : Nat}
     (Φ : Ctx ζ ℓ a (a + n)) (m : Nat) (hm : m ≤ n) {p : Nat} (ha : a ≤ p) (hb : p < a + m) :
     Ctx.entry (teleTake Φ m hm) ha hb = Ctx.entry Φ ha (Nat.lt_of_lt_of_le hb (Nat.add_le_add_left hm a)) := by
@@ -2637,7 +2611,7 @@ private theorem extMapCtx_paramsUp_teleTake_rr (P : Pred) (b : BlockDecl) (syn :
     extMapCtx P b syn bev (bev.fe.paramsUp (b.types.length + syn.registry.length) ++ teleTake Φ m hm) =
       (blockOf P b syn bev).params.map (.step .refl : P.ζ ⟶ P.ζ.snoc (.inductive (blockSig P b syn bev))) ++
         teleTake (extMapCtx P b syn bev Φ) m hm := by
-  rw [extMapCtx, axMapCtx_append, ← extMapCtx, axMapCtx_teleTake_rr]
+  rw [extMapCtx, axMapCtx_append, ← extMapCtx, axMapCtx_teleTake]
   congr 1; simp only [FormerEv.paramsUp, blockOf]
   exact axMapCtx_of_prefix (.step .refl) (extTerm P b syn bev) bev.fe.params
 
@@ -3019,7 +2993,7 @@ private theorem recField_inv_prim_entrySort_rr (P : Pred) (b : BlockDecl) (syn :
       extMapCtx_paramsUp_teleTake_rr P b syn bev ev.Φ g.val g.isLt.le
     have hL : extMap P b syn bev (teleAt ev.Φ g) = teleAt (extMapCtx P b syn bev ev.Φ) g := by
       rw [teleTake_entry ev.Φ g, teleTake_entry (extMapCtx P b syn bev ev.Φ) g]
-      exact (axMapCtx_entry_rr stepSig (extTerm P b syn bev) ev.Φ _ _).symm
+      exact (axMapCtx_entry stepSig (extTerm P b syn bev) ev.Φ _ _).symm
     have hR : extMap P b syn bev ((ev.recTele k).pi
           ((Leap.SessionTheory.famAxConst P.ζ syn.universes.length (b.types.length + syn.registry.length) (ev.recTargetFin k)).apps
             (Fin.append (Leap.SessionTheory.paramVars bev.fe.np (Nat.le_trans (Nat.le_add_right _ _) (Nat.le_add_right _ _))) (ev.recIndices k)))) =

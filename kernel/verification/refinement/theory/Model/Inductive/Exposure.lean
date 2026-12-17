@@ -31,6 +31,7 @@ open Leap.SessionTheory (DExpr SessionHead AuxEntryAt AuxKeyAt univCopy univOffs
   univMaxHas univMkMax univMkImax famAxSigs famAxPrefix famAxHeadOf axEnvPrefix axEnvPrefix_sigs
   CtxEquiv sigsPrefix_eq)
 open Layered.Check (localTeleMap)
+open Leap.SessionTheory (ctxEquiv_refl ctxEquiv_toRight app_typed_congr canonicalProjTerm_typing_inv)
 
 /-! ### 0. `dexprToOpen`, `openAtDepth`, `dexprOpenAt`, and `LvlMapEq` lemmas -/
 

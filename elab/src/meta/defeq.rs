@@ -433,7 +433,7 @@ impl Meta {
                 && let Some(ci) = self.info.classes.get(&c)
                 && !ci.out_params.is_empty()
             {
-                let outs = ci.out_params.clone();
+                let outs = ci.out_params.to_vec();
                 let (_, args) = self.st.app_args(d);
                 for (i, &a) in args.iter().enumerate() {
                     if outs.contains(&(i as u32))

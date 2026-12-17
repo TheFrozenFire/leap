@@ -77,7 +77,7 @@ impl Info {
         self.namespaces.clear();
         self.eqns.clear();
         for i in 0..self.added.len() {
-            let (m, a) = self.added[i].clone();
+            let (m, a) = self.added.get_owned(i);
             let private_name = match &a {
                 Added::DefaultInstance { inst, .. } => names.is_private(*inst),
                 _ => false,
@@ -306,7 +306,7 @@ impl Info {
         let (added, instances) = (self.added.len(), self.instances.len());
         self.apply_record(names, r, module, None, true);
         for i in added..self.added.len() {
-            let a = self.added[i].1.clone();
+            let (_, a) = self.added.get_owned(i);
             self.apply(module, a);
         }
         self.instances.len() > instances
@@ -1176,6 +1176,7 @@ impl Clone for Info {
             default_instance_records: self.default_instance_records,
             inst_keys: self.inst_keys.clone(),
             added: self.added.clone(),
+            namespace_flat: self.namespace_flat.clone(),
             namespace_heads: self.namespace_heads.clone(),
             namespace_links: self.namespace_links.clone(),
             namespace_indexed: self.namespace_indexed,

@@ -1101,8 +1101,8 @@ impl<C: Core> Elab<C> {
     pub(super) fn aux_registrations(&self, from: usize) -> Vec<decl::AuxRestore> {
         let info = self.m.info();
         self.aux_restore[from.min(self.aux_restore.len())..].iter().filter(|r| r.suspended.is_none()).map(|r| match &r.restore {
-            decl::AuxRestore::Matcher(n, _) => decl::AuxRestore::Matcher(*n, info.matchers.get(n).cloned()),
-            decl::AuxRestore::Sparse(n, _) => decl::AuxRestore::Sparse(*n, info.sparse_cases_on.get(n).cloned()),
+            decl::AuxRestore::Matcher(n, _) => decl::AuxRestore::Matcher(*n, info.matchers.get(n).map(|m| m.to_owned())),
+            decl::AuxRestore::Sparse(n, _) => decl::AuxRestore::Sparse(*n, info.sparse_cases_on.get(n).map(|s| s.to_owned())),
             decl::AuxRestore::Red(n, _) => decl::AuxRestore::Red(*n, info.red.get(n).copied()),
         }).collect()
     }
@@ -2968,7 +2968,7 @@ impl<C: Core> Elab<C> {
 /// `recProjTarget`: through the projection functions applied in `e` (`(f a).fst.snd`), the constant at the head of
 /// their innermost structure argument, else `nm`.
 fn rec_proj_target<C: Core>(m: &mut C, e: Expr, nm: Name) -> Name {
-    let Some(info) = m.info().projections.get(&nm).cloned() else { return nm };
+    let Some(info) = m.info().projections.get(&nm) else { return nm };
     let (_, args) = m.st().app_args(e);
     let Some(&target) = args.get(info.nparams as usize) else { return nm };
     let head = m.st().app_fn(target);

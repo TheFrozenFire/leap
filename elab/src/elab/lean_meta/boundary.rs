@@ -1878,8 +1878,10 @@ fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarC
         let mut term = e.to_owned();
         let mut lean_first = None;
         if rt.host.hs.lean_assigned_values && !term.borrow().is_external() {
-            // Lean's context's assignments alone, as a materialized context is read.
-            let lean = terms::instantiate_frozen_mvars(rt, mctx, term.borrow())?;
+            // Substitute only direct assignments whose values Lean code supplied (plain Lean objects,
+            // never engine K_EXPR values or delayed assignments), preserving their object identity for
+            // pointer-keyed tables while letting the native engine handle all other instantiations.
+            let lean = terms::instantiate_lean_assigned(rt, mctx, term.borrow())?;
             if !lean.borrow().same(term.borrow()) {
                 lean_first = Some(terms::instantiate_mvars_in(rt, mctx, lean.borrow())?);
             } else {
@@ -3605,7 +3607,7 @@ fn matcher_info_of<C: Core>(rt: &mut Rt<H<C>>, env: Obj<Any>, name: Obj<lean::Na
         return Ok(r);
     }
     let n = super::syntax::native_name_ref(&mut rt.host, name.borrow());
-    let Some(mi) = rt.elab().m.info().matchers.get(&n).cloned() else { return Ok(r) };
+    let Some(mi) = rt.elab().m.info().matchers.get(&n).map(|m| m.to_owned()) else { return Ok(r) };
     Ok(Obj::some(super::records::matcher_info(rt, &mi)?))
 }
 

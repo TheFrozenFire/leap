@@ -122,7 +122,7 @@ impl Meta {
 
     fn inst_unify_go(&mut self, trie: &InstTrie, body: Expr) -> R<Rc<[u32]>> {
         let mut c = self.dt_get_unify_inst(trie, body)?;
-        c.sort_by_key(|&i| self.info.instances[i as usize].prio);
+        c.sort_by_key(|&i| self.info.instances.at(i as usize).prio);
         Ok(c.into())
     }
 
@@ -137,7 +137,7 @@ impl Meta {
         // inserted in the tree, whose positions are the cached candidates' indices.
         toks.push((self.info.instances.len() - self.local.base) as u32);
         for i in self.local.base..self.info.instances.len() {
-            let entry = &self.info.instances[i];
+            let entry = self.info.instances.at(i);
             toks.extend([entry.name.0, entry.prio]);
         }
         self.ser(body, toks, vars, lvars, MAX_CANDIDATE_KEY_TOKENS)?;

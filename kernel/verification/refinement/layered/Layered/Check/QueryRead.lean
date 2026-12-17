@@ -19,72 +19,8 @@ open Leap.Refinement.Terms Layered.Terms
 
 namespace Layered.Check
 
-/-- `Input::whnf_under` returns the term answer of its query (`parse/query.rs:29-34`). -/
-theorem whnf_under_query {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32} {n : Usize}
-    (h : parse.query.Input.whnf_under inp params e n = Result.ok (.Ok w, inp')) :
-    parse.query.Input.query' inp params (.Whnf e) n = Result.ok (.Ok (.Term w), inp') := by
-  unfold parse.query.Input.whnf_under at h
-  obtain ⟨⟨r, self1⟩, hq, h⟩ := bind_eq_ok h
-  cases r with
-  | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
-  | Ok ans =>
-    cases ans with
-    | DefEq _ => simp at h
-    | Term v =>
-      obtain ⟨h1, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      cases h1
-      exact hq
 
-/-- A weak-head answer with no binders to open (`parse/query.rs:83-102`) is `Checker::reduce` on the operand itself,
-followed by the level check. -/
-theorem answer_whnf_zero {ck ck' : check.Checker} {e w : U32} {n : Usize} (hn : n.val = 0)
-    (h : parse.query.answer ck (.Whnf e) n = Result.ok (.Ok (.Term w), ck')) :
-    check.Checker.reduce ck e = Result.ok (.Ok w, ck') ∧ parse.query.check_levels ck' w = Result.ok (.Ok ()) := by
-  unfold parse.query.answer at h
-  obtain ⟨sl, hsl, h1⟩ := bind_eq_ok h
-  obtain ⟨⟨r2, c2⟩, hop, h2⟩ := bind_eq_ok h1
-  obtain ⟨bodies, hr2, hbv, hck2⟩ := open_zero hn hop
-  rw [hr2, hck2] at h2
-  have hslv : sl.val = [e] := by
-    rw [← Result.ok_injective hsl]
-    rfl
-  obtain ⟨i2, hi2, h3⟩ := bind_eq_ok h2
-  have e2 := vec_index_usize_val hi2
-  rw [hbv, hslv] at e2
-  have he2 : e = i2 := Option.some.inj e2
-  subst he2
-  obtain ⟨⟨r3, c3⟩, hop3, h4⟩ := bind_eq_ok h3
-  cases r3 with
-  | Err _ => cases (Prod.mk.inj (Result.ok_injective h4)).1
-  | Ok val1 =>
-    obtain ⟨rLv, hlv, h5⟩ := bind_eq_ok h4
-    cases rLv with
-    | Err _ => cases (Prod.mk.inj (Result.ok_injective h5)).1
-    | Ok u =>
-      cases u
-      obtain ⟨b, hb, h6⟩ := bind_eq_ok h5
-      have hbt : b = true := by
-        simp only [alloc.vec.Vec.is_empty, alloc.vec.Vec.new] at hb
-        cases Result.ok_injective hb
-        rfl
-      subst hbt
-      simp only [↓reduceIte] at h6
-      obtain ⟨h7, rfl⟩ := Prod.mk.inj (Result.ok_injective h6)
-      cases h7
-      exact ⟨hop3, hlv⟩
 
-/-- `Input::whnf_under` with no binders to open (`parse/query.rs:29-34`) answers with `Checker::reduce` on the operand
-itself in the last pass of its query, whose terms it keeps. -/
-theorem whnf_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32}
-    {n : Usize} (hn : n.val = 0)
-    (h : parse.query.Input.whnf_under inp params e n = Result.ok (.Ok w, inp')) :
-    ∃ ready store t s ck ck', QueryStart inp (.Whnf e) ready store ∧
-      QueryPasses ready.env params (.Whnf e) n ready.t store (t, s) ∧ QueryChecker ready.env params t s ck ∧
-      check.Checker.reduce ck e = Result.ok (.Ok w, ck') ∧ parse.query.check_levels ck' w = Result.ok (.Ok ()) ∧
-      ck'.en.wanted = none ∧ inp' = { ready with t := ck'.en.t } := by
-  obtain ⟨ready, store, t, s, ck, ck', start, passes, ⟨hqc, hans, hw⟩, hout⟩ := query_last_pass (whnf_under_query h)
-  obtain ⟨hop, hlv⟩ := answer_whnf_zero hn hans
-  exact ⟨ready, store, t, s, ck, ck', start, passes, hqc, hop, hlv, hw, hout⟩
 
 
 /-- A checker over a fresh engine starts at binder depth `0`. -/
@@ -159,72 +95,6 @@ theorem whnf_zero_of_reduce {g : GenContextC} {rows : U32 → Option env.Decl}
   have hu := huniq w₂ hw₂ T hty'
   rwa [Expr.subst_id, Expr.subst_id] at hu
 
-/-- `Input::infer_under` returns the term answer of its query (`parse/query.rs:38-43`). -/
-theorem infer_under_query {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32} {n : Usize}
-    (h : parse.query.Input.infer_under inp params e n = Result.ok (.Ok w, inp')) :
-    parse.query.Input.query' inp params (.Infer e) n = Result.ok (.Ok (.Term w), inp') := by
-  unfold parse.query.Input.infer_under at h
-  obtain ⟨⟨r, self1⟩, hq, h⟩ := bind_eq_ok h
-  cases r with
-  | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
-  | Ok ans =>
-    cases ans with
-    | DefEq _ => simp at h
-    | Term v =>
-      obtain ⟨h1, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      cases h1
-      exact hq
-
-/-- A type-inference answer with no binders to open (`parse/query.rs:83-102`) is `Checker::infer` on the operand itself,
-followed by the level check. -/
-theorem answer_infer_zero {ck ck' : check.Checker} {e w : U32} {n : Usize} (hn : n.val = 0)
-    (h : parse.query.answer ck (.Infer e) n = Result.ok (.Ok (.Term w), ck')) :
-    check.Checker.infer ck e true = Result.ok (.Ok w, ck') ∧ parse.query.check_levels ck' w = Result.ok (.Ok ()) := by
-  unfold parse.query.answer at h
-  obtain ⟨sl, hsl, h1⟩ := bind_eq_ok h
-  obtain ⟨⟨r2, c2⟩, hop, h2⟩ := bind_eq_ok h1
-  obtain ⟨bodies, hr2, hbv, hck2⟩ := open_zero hn hop
-  rw [hr2, hck2] at h2
-  have hslv : sl.val = [e] := by
-    rw [← Result.ok_injective hsl]
-    rfl
-  obtain ⟨i2, hi2, h3⟩ := bind_eq_ok h2
-  have e2 := vec_index_usize_val hi2
-  rw [hbv, hslv] at e2
-  have he2 : e = i2 := Option.some.inj e2
-  subst he2
-  obtain ⟨⟨r3, c3⟩, hop3, h4⟩ := bind_eq_ok h3
-  cases r3 with
-  | Err _ => cases (Prod.mk.inj (Result.ok_injective h4)).1
-  | Ok val1 =>
-    obtain ⟨rLv, hlv, h5⟩ := bind_eq_ok h4
-    cases rLv with
-    | Err _ => cases (Prod.mk.inj (Result.ok_injective h5)).1
-    | Ok u =>
-      cases u
-      obtain ⟨b, hb, h6⟩ := bind_eq_ok h5
-      have hbt : b = true := by
-        simp only [alloc.vec.Vec.is_empty, alloc.vec.Vec.new] at hb
-        cases Result.ok_injective hb
-        rfl
-      subst hbt
-      simp only [↓reduceIte] at h6
-      obtain ⟨h7, rfl⟩ := Prod.mk.inj (Result.ok_injective h6)
-      cases h7
-      exact ⟨hop3, hlv⟩
-
-/-- `Input::infer_under` with no binders to open (`parse/query.rs:38-43`) answers with `Checker::infer` on the operand
-itself in the last pass of its query, whose terms it keeps. -/
-theorem infer_under_zero_frame {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32}
-    {n : Usize} (hn : n.val = 0)
-    (h : parse.query.Input.infer_under inp params e n = Result.ok (.Ok w, inp')) :
-    ∃ ready store t s ck ck', QueryStart inp (.Infer e) ready store ∧
-      QueryPasses ready.env params (.Infer e) n ready.t store (t, s) ∧ QueryChecker ready.env params t s ck ∧
-      check.Checker.infer ck e true = Result.ok (.Ok w, ck') ∧ parse.query.check_levels ck' w = Result.ok (.Ok ()) ∧
-      ck'.en.wanted = none ∧ inp' = { ready with t := ck'.en.t } := by
-  obtain ⟨ready, store, t, s, ck, ck', start, passes, ⟨hqc, hans, hw⟩, hout⟩ := query_last_pass (infer_under_query h)
-  obtain ⟨hop, hlv⟩ := answer_infer_zero hn hans
-  exact ⟨ready, store, t, s, ck, ck', start, passes, hqc, hop, hlv, hw, hout⟩
 
 
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in

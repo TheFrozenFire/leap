@@ -1,6 +1,7 @@
 import Layered.Check.WriterDecodes
 import LeapRefinement.Image.FreshProof
 import LeapRefinement.Image.StreamRead
+import LeapRefinement.Terms.Arena
 
 /-!
 # Fresh-Branch Section Decomposition for Row 16 (`WriterDecodes`)
@@ -578,23 +579,6 @@ def WriteExtraFreshSpec : Prop :=
 
 /-! ### 2a. Shared loop helpers for fresh and extending section writers -/
 
-theorem arena_len_eq {T : Type} {a : verified_arena.Arena T} {n : Usize}
-    (hlen : verified_arena.Arena.len a = Result.ok n) (hbd : arenaLen a ≤ Usize.max) :
-    n.val = arenaLen a := by
-  unfold verified_arena.Arena.len storage.Base.impl.len at hlen
-  simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at hlen
-  cases Result.ok_injective hlen
-  unfold arenaLen at hbd ⊢
-  rw [Usize.wrapping_add_val_eq]
-  have hlt : a.base.len.val + a.tail.val.length < 2 ^ UScalarTy.Usize.numBits := by
-    have : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
-      simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
-      have : 0 < 2 ^ System.Platform.numBits := by positivity
-      omega
-    omega
-  have htl : (alloc.vec.Vec.len a.tail).val = a.tail.val.length := rfl
-  rw [htl, UScalar.size_def, Nat.mod_eq_of_lt hlt]
-
 theorem u32_max_le_usize_max : U32.max ≤ Usize.max := by
   rcases System.Platform.numBits_eq with h | h <;>
     simp [U32.max, Usize.max, U32.numBits, Usize.numBits, UScalarTy.numBits, h]
@@ -747,7 +731,7 @@ theorem writeExtraFreshSpec : WriteExtraFreshSpec := by
   simp only [Std.bind_ok] at hcall
   obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
   have hnVal : n.val = arenaLen input.t.scope.extra :=
-    arena_len_eq hn (Nat.le_trans hok.extraBound u32_max_le_usize_max)
+    arena_len_of_bounded (Nat.le_trans hok.extraBound u32_max_le_usize_max) hn
   obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
   have hspec := write_extra_loop_spec wi si abs input hs hok ⟨0#usize, n⟩ x0 s1 hnVal (by simp) hloop
   cases s1 with
@@ -850,7 +834,7 @@ theorem writeLevelArgsFreshSpec : WriteLevelArgsFreshSpec := by
   simp only [Std.bind_ok] at hcall
   obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
   have hnVal : n.val = arenaLen input.t.scope.level_args :=
-    arena_len_eq hn (Nat.le_trans (by have := hok.levelArgsBound; simp only [U32.max, UScalarTy.numBits, U32.numBits]; omega) u32_max_le_usize_max)
+    arena_len_of_bounded (Nat.le_trans (by have := hok.levelArgsBound; simp only [U32.max, UScalarTy.numBits, U32.numBits]; omega) u32_max_le_usize_max) hn
   obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
   have hspec := write_level_args_loop_spec wi si abs input hs hok ⟨0#usize, n⟩ x0 s1 hnVal (by simp) hloop
   cases s1 with
@@ -953,7 +937,7 @@ theorem writeWideMasksFreshSpec : WriteWideMasksFreshSpec := by
   simp only [Std.bind_ok] at hcall
   obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
   have hnVal : n.val = arenaLen input.t.scope.wide_masks :=
-    arena_len_eq hn (Nat.le_trans (by have := hok.wideMasksBound; simp only [U32.max, UScalarTy.numBits, U32.numBits]; omega) u32_max_le_usize_max)
+    arena_len_of_bounded (Nat.le_trans (by have := hok.wideMasksBound; simp only [U32.max, UScalarTy.numBits, U32.numBits]; omega) u32_max_le_usize_max) hn
   obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
   have hspec := write_wide_masks_loop_spec wi si abs input hs hok ⟨0#usize, n⟩ x0 s1 hnVal (by simp) hloop
   cases s1 with
@@ -1147,7 +1131,7 @@ theorem writeNatsFreshSpec : WriteNatsFreshSpec := by
   simp only [Std.bind_ok] at hcall
   obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
   have hnVal : n.val = arenaLen input.t.scope.nats :=
-    arena_len_eq hn (Nat.le_trans hok.natsBound u32_max_le_usize_max)
+    arena_len_of_bounded (Nat.le_trans hok.natsBound u32_max_le_usize_max) hn
   obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
   have hspec := write_nats_loop_spec wi si abs input hs hok ⟨0#usize, n⟩ x0 p0 s1 hnVal (by simp) hloop
   cases s1 with
@@ -1338,7 +1322,7 @@ theorem writeStrsFreshSpec : WriteStrsFreshSpec := by
   simp only [Std.bind_ok] at hcall
   obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
   have hnVal : n.val = arenaLen input.t.scope.strs :=
-    arena_len_eq hn (Nat.le_trans hok.strsBound u32_max_le_usize_max)
+    arena_len_of_bounded (Nat.le_trans hok.strsBound u32_max_le_usize_max) hn
   obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
   have hspec := write_strs_loop_spec wi si abs input hs hok ⟨0#usize, n⟩ x0 p0 s1 hnVal (by simp) hloop
   cases s1 with
@@ -1641,7 +1625,7 @@ theorem writeLevelsFreshSpec : WriteLevelsFreshSpec := by
   intro W wi si abs input x0 x1 lh hs hok hcall
   unfold snapshot.encode.write_levels at hcall
   obtain ⟨total, htotal, hcall⟩ := bind_eq_ok hcall
-  have htotVal : total.val = arenaLen input.t.u.levels := arena_len_eq htotal hok.levelsBound
+  have htotVal : total.val = arenaLen input.t.u.levels := arena_len_of_bounded hok.levelsBound htotal
   dsimp only at hcall
   simp only [Aeneas.Std.bind_assoc, Std.bind_ok] at hcall
   obtain ⟨v0, hv0, hcall⟩ := bind_eq_ok hcall
@@ -4398,7 +4382,7 @@ theorem fresh_writer_decodes_of_sections
   clear hbody
   have hbody := more
   clear more
-  have htnVal := arena_len_eq htn hok.namesBound
+  have htnVal := arena_len_of_bounded hok.namesBound htn
   obtain ⟨⟨r8, x8, pool3⟩, h8, more⟩ := bind_eq_ok hbody
   clear hbody
   have hbody := more
@@ -4443,7 +4427,7 @@ theorem fresh_writer_decodes_of_sections
   have hbody := more
   clear more
   have hnlenVal : nlen.val = arenaLen input.t.scope.packed :=
-    arena_len_eq hnlen hok.termStoreWF.packed.bounded
+    arena_len_of_bounded hok.termStoreWF.packed.bounded hnlen
   obtain ⟨nodeCount, hnodeCount, more⟩ := bind_eq_ok hbody
   clear hbody
   have hbody := more
@@ -5012,7 +4996,7 @@ theorem writePackedNodesFreshSpec : WritePackedNodesFreshSpec := by
   obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
   have hnVal : n.val = arenaLen input.t.scope.packed := by
     unfold scope_backend.Storage.node_len at hn
-    exact arena_len_eq hn hok.termStoreWF.packed.bounded
+    exact arena_len_of_bounded hok.termStoreWF.packed.bounded hn
   obtain ⟨s2, hloop, hcall⟩ := bind_eq_ok hcall
   have h0val : (0#usize : Usize).val = 0 := Usize.ofNatCore_val_eq _
   have hspec := write_packed_nodes_loop1_spec wi si abs input hs hok

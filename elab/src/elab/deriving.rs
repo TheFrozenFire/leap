@@ -1357,7 +1357,7 @@ impl<C: Core> Elab<C> {
 impl<C: Core> Elab<C> {
     /// `getStructureFields`: the fields of structure `t`; none when `t` is no structure.
     fn structure_fields(&mut self, t: Name) -> Option<Vec<Name>> {
-        self.m.info().structures.get(&t).map(|si| si.field_names.clone())
+        self.m.info().structures.get(&t).map(|si| si.field_names.to_vec())
     }
 
     /// Whether `x` is a type or a proof (`isType x <||> isProof x`).

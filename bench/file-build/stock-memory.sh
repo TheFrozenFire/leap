@@ -12,6 +12,7 @@
 # measurement (its `jobs` and `rounds`, by the same sampler: `sampler`, the sampler script's SHA-256) is kept.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+"$here/../vm-only.sh" stock-memory.sh || exit 2
 project=$(cd "$1" && pwd)
 rounds=2 jobs=8
 sampler=$(sha256sum "$here/../cgroup-anon-peak.py" | cut -d' ' -f1)

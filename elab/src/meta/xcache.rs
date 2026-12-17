@@ -174,7 +174,7 @@ impl Meta {
     pub fn prepare_instance_indexes(&mut self) {
         let registered = self.info.instances.len() - self.local.local_count;
         for i in self.local.base..registered {
-            let i = &self.info.instances[i];
+            let i = self.info.instances.at(i);
             let mut n = i.name;
             while n != Name::ANON && !self.xcache.inst_prefixes.contains(&n) {
                 self.xcache.inst_prefixes.insert(n);
