@@ -7399,18 +7399,23 @@ pub(super) fn hold_logged<C: Core>(rt: &mut Rt<H<C>>, versions: &[usize]) {
 }
 
 /// The module's entries after the live log prefix through `since`, and the subset held by `env`.
-pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize, env: Env<'_>) -> R<(State, State)> {
+pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize, env_root: &State, env: Env<'_>) -> R<(State, State)> {
     let module = rt.elab().module;
     let name = rt.elab().m.st_ref().names.display(module).to_string();
-    let env_root = environment(rt, module)?;
+
+    // Match the selection that reading each environment's extension states makes. A nested callback can
+    // publish a layer that the finishing environment sees but the starting environment does not.
     // `retired_view` appends every visible retired entry after the live log, even entries retired by earlier
     // commands. Include that entire suffix when separating the new log entries from the shared prefix.
-    let seen = Env::of(env_root.ref_handle())?.epoch();
+    let base = Env::of(env_root.ref_handle())?;
+    super::layers::select_for_read(rt, base).map_err(Trap)?;
+    let seen = base.epoch();
     let exts = &rt.host.exts;
     let retired = exts.retired.iter()
         .filter(|r| exts.sees_epoch(seen, r.epoch))
         .map(|r| r.record.clone());
     let recs: Vec<std::rc::Rc<super::Logged>> = super::records_after(&name, since).into_iter().chain(retired).collect();
+    super::layers::select_for_read(rt, env).map_err(Trap)?;
     let (mut all, mut held) = (Vec::new(), Vec::new());
     if !recs.is_empty() {
         let holds = holds_records(rt, env, &name, since)?;
