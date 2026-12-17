@@ -383,6 +383,34 @@ theorem push_decimal_eq_toString :
     have hout := push_digit_eq_char (by omega) run
     rw [hout, hcr, hvr, Nat.mod_eq_of_lt hltNat, ← toString_nat_lt10 hltNat]
 
+/-- Formatting `"rec_"` with `push_decimal` at `k + 1` yields the UTF-8 string `s!"rec_{k + 1}"`. -/
+theorem aux_recursor_str_eq {k : Nat} {initial suffix : String} {text : Str} {digits : U64}
+    (seed : alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr "rec_") = Result.ok initial)
+    (num : digits.val = k + 1)
+    (decimal : env.push_decimal initial digits = Result.ok suffix)
+    (deref : alloc.string.String.Insts.CoreOpsDerefDerefStr.deref suffix = Result.ok text) :
+    strToUTF8? text = some s!"rec_{k + 1}" := by
+  have hinit : initial = "rec_" :=
+    (strOfString_eq_toStr (strOfString_stringOfStr seed) "rec_").mp rfl
+  have hsuf := push_decimal_eq_toString initial digits suffix decimal
+  rw [hinit, num] at hsuf
+  have hread : StdModel.strOfString suffix = Result.ok text := deref
+  unfold StdModel.strOfString at hread
+  dsimp only at hread
+  split at hread
+  · cases Result.ok_injective hread
+    unfold strToUTF8?
+    have bytes : ByteArray.mk ((Slice.from _ (by assumption) : Slice U8).val.toArray.map
+        (fun b => b.val.toUInt8)) = suffix.toByteArray := by
+      apply ByteArray.ext
+      apply Array.ext'
+      simp only [Slice.from_val, Array.toList_map, List.map_map]
+      rw [Leap.Refinement.Terms.byteArray_toList_eq_data_toList]
+      simp [Function.comp_def]
+    rw [bytes, hsuf]
+    simp [String.fromUTF8?, String.isValidUTF8]
+  · cases hread
+
 /-- The decimal writer (`env.rs:712-722`) appends decimal digits. -/
 theorem push_decimal_digits : ∀ text n out, env.push_decimal text n = Result.ok out → ∃ D, out = text ++ D ∧ DigitText D := by
   intro text

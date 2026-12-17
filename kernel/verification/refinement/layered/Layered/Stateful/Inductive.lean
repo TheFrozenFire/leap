@@ -9268,175 +9268,6 @@ theorem nested_replace_ctors_sim {nst nst' : inductive.Nested} {s s' : parse.Inp
       exact ⟨ArenasExtend.refl _, phys, BlockPackedFrame.refl _, wf⟩
   exact work _ _ _ _ hcall hp hnst
 
-private theorem push_digit_eq_char {text out : String} {digit : Usize} (bound : digit.val < 10)
-    (run : env.push_digit text digit = Result.ok out) :
-    out = text ++ String.singleton (Nat.digitChar digit.val) := by
-  unfold env.push_digit at run
-  obtain ⟨i, hi, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
-  have hiv : i.val = digit.val + 1 := by
-    rw [← Result.ok_injective hi]
-    exact Leap.Refinement.Models.usize_wrapping_succ_val digit bound (by scalar_tac)
-  obtain ⟨sd, hsd, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
-  simp only [Str.Insts.CoreOpsIndexIndex.index, core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.index,
-    StdModel.strGet] at hsd
-  split at hsd
-  · simp only [bind_ok] at hsd
-    cases Result.ok_injective hsd
-    unfold alloc.string.String.push_str at run
-    obtain ⟨R, hR, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
-    cases Result.ok_injective run
-    have hRs := strOfString_stringOfStr hR
-    have hutfR := strToUTF8_of_bytes (bv_strOfString hRs)
-    have hmap : (((toStr "0123456789").val.take i.val).drop digit.val).map (·.val) = [48 + digit.val] := by
-      simp only [List.map_drop, List.map_take, Layered.Check.digit_table, hiv]
-      have hc : digit.val = 0 ∨ digit.val = 1 ∨ digit.val = 2 ∨ digit.val = 3 ∨ digit.val = 4 ∨
-          digit.val = 5 ∨ digit.val = 6 ∨ digit.val = 7 ∨ digit.val = 8 ∨ digit.val = 9 := by omega
-      rcases hc with h | h | h | h | h | h | h | h | h | h <;> rw [h] <;> rfl
-    have htarget : ∀ d, d < 10 →
-        strToUTF8? (toStr (String.singleton (Nat.digitChar d))) = some (String.singleton (Nat.digitChar d)) ∧
-        (toStr (String.singleton (Nat.digitChar d))).val.map (·.val) = [48 + d] := by
-      intro d hd
-      have h1 : ∀ c : Char, c.toNat < 128 →
-          strToUTF8? (toStr (String.singleton c)) = some (String.singleton c) ∧
-          (toStr (String.singleton c)).val.map (·.val) = [c.toNat] := by
-        intro c hc
-        have hsz : (String.singleton c).toByteArray.size = 1 := by
-          rw [String.size_toByteArray, String.utf8ByteSize_singleton,
-            Char.utf8Size_eq_one_iff.mpr (show c.val ≤ 127 by exact Nat.le_of_lt_succ hc)]
-        have hfit : (String.singleton c).toByteArray.size ≤ U32.max := by rw [hsz, U32.max_eq]; omega
-        have hascii : ∀ c' ∈ (String.singleton c).toList, c'.toNat < 128 := by
-          intro c' hc'
-          rw [String.toList_singleton, List.mem_singleton] at hc'
-          exact hc' ▸ hc
-        refine ⟨strToUTF8_of_bytes (bv_strOfString (strOfString_toStr hfit)), ?_⟩
-        rw [Layered.Check.toStr_ascii hfit hascii, String.toList_singleton]
-        rfl
-      have hc : d = 0 ∨ d = 1 ∨ d = 2 ∨ d = 3 ∨ d = 4 ∨ d = 5 ∨ d = 6 ∨ d = 7 ∨ d = 8 ∨ d = 9 := by omega
-      rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-        exact h1 _ (by decide)
-    obtain ⟨hutfT, hmapT⟩ := htarget digit.val bound
-    have hsliceEq : (Slice.from (((toStr "0123456789").val.take i.val).drop digit.val)
-        (by
-          have hl : (((toStr "0123456789").val.take i.val).drop digit.val).length ≤ (toStr "0123456789").val.length := by
-            simp only [List.length_drop, List.length_take]; omega
-          have hmax := (toStr "0123456789").property
-          omega) : Slice U8) = toStr (String.singleton (Nat.digitChar digit.val)) := by
-      apply Slice.ext
-      apply List.map_injective_iff.mpr (fun a b h => UScalar.eq_of_val_eq h)
-      simpa only [Slice.from_val] using hmap.trans hmapT.symm
-    have hsliceEq' : (Slice.from (((toStr "0123456789").val.take i.val).drop digit.val) _) =
-        toStr (String.singleton (Nat.digitChar digit.val)) := hsliceEq
-    rw [hsliceEq', hutfT, Option.some.injEq] at hutfR
-    rw [hutfR]
-  · simp at hsd
-
-private theorem toDigitsCore_append (fuel n : Nat) (ds : List Char) :
-    Nat.toDigitsCore 10 fuel n ds = Nat.toDigitsCore 10 fuel n List.nil ++ ds := by
-  induction fuel generalizing n ds with
-  | zero => rfl
-  | succ f ih =>
-    rw [Nat.toDigitsCore, Nat.toDigitsCore]
-    by_cases h0 : n / 10 = 0
-    · simp [h0]
-    · simp only [h0, ↓reduceIte]
-      rw [ih (n / 10) (Nat.digitChar (n % 10) :: ds), ih (n / 10) ([Nat.digitChar (n % 10)] : List Char),
-        List.append_assoc, List.singleton_append]
-
-private theorem toString_nat_ge10 {n : Nat} (hge : 10 ≤ n) :
-    toString n = toString (n / 10) ++ String.singleton (Nat.digitChar (n % 10)) := by
-  have h1 : ∀ m, toString m = String.ofList (Nat.toDigits 10 m) := fun _ => rfl
-  rw [h1 n, h1 (n / 10)]
-  unfold Nat.toDigits
-  have hstep : Nat.toDigitsCore 10 (n + 1) n List.nil =
-      Nat.toDigitsCore 10 n (n / 10) ([Nat.digitChar (n % 10)] : List Char) := by
-    rw [Nat.toDigitsCore, ite_eq_right (by omega)]
-  rw [hstep, toDigitsCore_append]
-  have hfuel : Nat.toDigitsCore 10 n (n / 10) List.nil = Nat.toDigitsCore 10 (n / 10 + 1) (n / 10) List.nil := by
-    have hgen : ∀ (f₁ f₂ m : Nat), m < f₁ → m < f₂ →
-        Nat.toDigitsCore 10 f₁ m List.nil = Nat.toDigitsCore 10 f₂ m List.nil := by
-      intro f₁
-      induction f₁ with
-      | zero => intro _ m hm; omega
-      | succ f₁ ih =>
-        intro f₂ m hm₁ hm₂
-        cases f₂ with
-        | zero => omega
-        | succ f₂ =>
-          rw [Nat.toDigitsCore, Nat.toDigitsCore]
-          by_cases h0 : m / 10 = 0
-          · simp [h0]
-          · simp only [h0, ↓reduceIte]
-            rw [toDigitsCore_append f₁, toDigitsCore_append f₂, ih f₂ (m / 10) (by omega) (by omega)]
-    exact hgen n (n / 10 + 1) (n / 10) (by omega) (Nat.lt_succ_self _)
-  rw [hfuel, String.ofList_append]
-  rfl
-
-private theorem toString_nat_lt10 {n : Nat} (hlt : n < 10) :
-    toString n = String.singleton (Nat.digitChar n) := by
-  change String.ofList (Nat.toDigits 10 n) = String.singleton (Nat.digitChar n)
-  unfold Nat.toDigits Nat.toDigitsCore
-  rw [ite_eq_left (by omega), Nat.mod_eq_of_lt hlt]
-  rfl
-
-private theorem push_decimal_eq_toString :
-    ∀ (text : String) (n : U64) (out : String),
-      env.push_decimal text n = Result.ok out → out = text ++ toString n.val := by
-  intro text
-  partial_induct env.push_decimal
-  intro decimal ih n out run
-  dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
-  have hcast : ∀ r : U64, r.val < 10 → (UScalar.cast .Usize r).val = r.val := fun r hr => by
-    rw [UScalar.cast_val_mod_pow_of_inBounds_eq]
-    cases System.Platform.numBits_eq <;> simp_all [UScalarTy.numBits] <;> omega
-  split at run
-  · rename_i hge
-    have hgeNat : 10 ≤ n.val := hge
-    obtain ⟨q, hq, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
-    obtain ⟨wp, hp, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
-    obtain ⟨r, hr, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
-    simp only [lift, bind_ok] at run
-    have hvq : q.val = n.val / 10 := by
-      obtain ⟨z, hz, hvz⟩ := UScalar.div_spec (x := n) (y := 10#u64) (by decide)
-      cases Result.ok_injective (hq.symm.trans hz); exact hvz
-    have hvr : r.val = n.val % 10 := by
-      have hsp := UScalar.rem_spec (x := n) (y := 10#u64) (by decide)
-      rw [hr, WP.spec_ok] at hsp; exact hsp
-    have hwp := ih q wp hp
-    have hrLt : r.val < 10 := by omega
-    have hcr := hcast r hrLt
-    have hout := push_digit_eq_char (by omega) run
-    rw [hout, hwp, hvq, hcr, hvr, String.append_assoc, ← toString_nat_ge10 hgeNat]
-  · rename_i hlt
-    have hltNat : n.val < 10 := by
-      have : ¬ 10 ≤ n.val := hlt
-      omega
-    obtain ⟨r, hr, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
-    simp only [lift, bind_ok] at run
-    have hvr : r.val = n.val % 10 := by
-      have hsp := UScalar.rem_spec (x := n) (y := 10#u64) (by decide)
-      rw [hr, WP.spec_ok] at hsp; exact hsp
-    have hrLt : r.val < 10 := by omega
-    have hcr := hcast r hrLt
-    have hout := push_digit_eq_char (by omega) run
-    rw [hout, hcr, hvr, Nat.mod_eq_of_lt hltNat, ← toString_nat_lt10 hltNat]
-
-/-- Formatting `"rec_"` with `push_decimal` at `k + 1` yields the UTF-8 string `s!"rec_{k + 1}"`. -/
-private theorem aux_recursor_str_eq {k : Nat} {initial suffix : String} {text : Str} {digits : U64}
-    (seed : alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr "rec_") = Result.ok initial)
-    (num : digits.val = k + 1)
-    (decimal : env.push_decimal initial digits = Result.ok suffix)
-    (deref : alloc.string.String.Insts.CoreOpsDerefDerefStr.deref suffix = Result.ok text) :
-    strToUTF8? text = some s!"rec_{k + 1}" := by
-  have hinit : initial = "rec_" := by
-    have h1 := strToUTF8_of_bytes (bv_strOfString (strOfString_stringOfStr seed))
-    have h2 := strToUTF8_of_bytes (bv_strOfString (strOfString_toStr (by rw [U32.max_eq]; decide : "rec_".toByteArray.size ≤ U32.max)))
-    exact Option.some.inj (h1.symm.trans h2)
-  have hsuf := push_decimal_eq_toString initial digits suffix decimal
-  rw [hinit, num] at hsuf
-  have htext := strToUTF8_of_bytes (bv_strOfString deref)
-  rw [hsuf] at htext
-  simpa only [toString] using htext
-
 private theorem nestedRecNamesPhysLoop (inds : Slice inductive.Ind) (nst : inductive.Nested)
     (rows : U32 → Option env.Decl) :
     ∀ (it : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter inductive.Ind))
@@ -51755,17 +51586,13 @@ private structure NestedFullCalls (reply : env.Environment → DeclMapReply) (cu
   start : inductive.Nested
   nst : inductive.Nested
   nst' : inductive.Nested
-  order : alloc.vec.Vec Usize
   aux : alloc.vec.Vec U32
   recmap : alloc.vec.Vec (U32 × U32)
   generatedRaw : alloc.vec.Vec env.Decl
   fullIdx : alloc.vec.Vec U32
-  depCtx : alloc.sync.Arc synthetic.Context
-  depKnown : nbe.Known
   without : alloc.vec.Vec env.Decl
   opening : inductive.Nested.new cur checks inds ctors = .ok (.Ok start, input1, checks1)
   replaced : inductive.Nested.replace_ctors start input1 = .ok (.Ok (), nst, input2)
-  orderEq : inductive.Nested.group_order nst input2 = .ok (.Ok order)
   hNestedEq : nested = alloc.vec.Vec.len nst.mapping
   hNonzero : alloc.vec.Vec.len nst.mapping ≠ 0#usize
   counted : inductive.Nested.set_nested_count nst (alloc.vec.Vec.len nst.mapping) = .ok nst'
@@ -51790,9 +51617,6 @@ private structure NestedFullCalls (reply : env.Environment → DeclMapReply) (cu
     .ok (.Ok (), input7, store7)
   occurrences : inductive.Nested.check_occurrences nst' input7 store7 = .ok (.Ok (), input8, store8)
   declareCtors : inductive.declare_constructors input8 ctors first.params = .ok (.Ok (), input9)
-  hDepCtx : parse.views.Input.context input9 = .ok depCtx
-  hDepKnown : synthetic.Context.impl.known (alloc.sync.Arc.deref depCtx) = .ok depKnown
-  hDeps : inductive.dependencies.check input9 depKnown inds ctors (alloc.vec.Vec.deref restored) = .ok (.Ok ())
   hWithout : inductive.without_rules (alloc.vec.Vec.deref restored) = .ok without
   hDeclareRecs : inductive.declare input9 (alloc.vec.Vec.deref without) = .ok (.Ok (), input10)
   hCheckRestored : inductive.check_all_restored input10 store8 (alloc.vec.Vec.deref restored) =
@@ -51823,10 +51647,10 @@ private theorem nested_full_calls {reply : env.Environment → DeclMapReply} {cu
     | Err _ => cases Result.ok_injective hrun
     | Ok u =>
       cases u
-      obtain ⟨ordered, orderEq, hrun⟩ := bind_eq_ok hrun
+      obtain ⟨ordered, -, hrun⟩ := bind_eq_ok hrun
       cases ordered with
       | Err _ => cases Result.ok_injective hrun
-      | Ok order =>
+      | Ok _ =>
         dsimp only at hrun
         split at hrun
         · obtain ⟨_, _, hrun⟩ := bind_eq_ok hrun; cases Result.ok_injective hrun
@@ -51931,10 +51755,10 @@ private theorem nested_full_calls {reply : env.Environment → DeclMapReply} {cu
                         obtain ⟨⟨declared, input9⟩, declareCtors, hrun⟩ := bind_eq_ok hrun
                         obtain ⟨mapped, map, hrun⟩ := bind_eq_ok hrun
                         obtain ⟨rfl, rfl⟩ := map_err_unit_ok map (fun _ he => by subst he; cases Result.ok_injective hrun)
-                        obtain ⟨depCtx, hDepCtx, hrun⟩ := bind_eq_ok hrun
+                        obtain ⟨_, -, hrun⟩ := bind_eq_ok hrun
                         simp only [lift, bind_ok] at hrun
-                        obtain ⟨depKnown, hDepKnown, hrun⟩ := bind_eq_ok hrun
-                        obtain ⟨rDep, hDeps, hrun⟩ := bind_eq_ok hrun
+                        obtain ⟨_, -, hrun⟩ := bind_eq_ok hrun
+                        obtain ⟨rDep, -, hrun⟩ := bind_eq_ok hrun
                         obtain ⟨mapped, map, hrun⟩ := bind_eq_ok hrun
                         obtain ⟨rfl, rfl⟩ := map_err_unit_ok map (fun _ he => by subst he; cases Result.ok_injective hrun)
                         obtain ⟨without, hWithout, hrun⟩ := bind_eq_ok hrun
@@ -51954,10 +51778,10 @@ private theorem nested_full_calls {reply : env.Environment → DeclMapReply} {cu
                         exact ⟨⟨input1, input2, input3, saved, ev, genOut, lvlOut, restOut', restoredEnv,
                           input4', input5, input6, input7, input8, input9, input10, input11, input12,
                           checks1, checks4', freshChecks, store7, store8, store11, store12,
-                          start, nst, nst', order, aux, recmap, generatedRaw, fullIdx, depCtx, depKnown, without,
-                          opening, replaced, orderEq, hNestedEq.symm, hNonzero, counted, allocation, hsave, hgen, hlvls,
+                          start, nst, nst', aux, recmap, generatedRaw, fullIdx, without,
+                          opening, replaced, hNestedEq.symm, hNonzero, counted, allocation, hsave, hgen, hlvls,
                           hidxTake, hrestoreRec, hrestoreEnv, hrefresh, zero, reset, declareFormers, originalCtors,
-                          occurrences, declareCtors, hDepCtx, hDepKnown, hDeps, hWithout, hDeclareRecs, hCheckRestored,
+                          occurrences, declareCtors, hWithout, hDeclareRecs, hCheckRestored,
                           hCheckRules, hInstall⟩⟩
 
 private theorem block_nested_unsafe_closed {reply : env.Environment → DeclMapReply}
@@ -53478,47 +53302,7 @@ private theorem nested_unsafe_after_save {reply : env.Environment → DeclMapRep
         obtain ⟨journal, _, entryFlat, _, _, _, _, _⟩ := hjour
         obtain ⟨_, overlayEq, flatEq⟩ := journaled_rollback _ _ _ _ lawfulKey_u32 journal rollbackRun
         have hflEq : rolled.flat = fc.input3.env.decls.flat := flatEq.trans entryFlat.symm
-        change (let b := core.option.Option.is_none fc.input3.env.decls.flat;
-          if b then std.collections.hash.map.HashMap.len fc.input3.env.decls.local else .ok fc.input3.env.decls.len) = .ok size at hsize
-        change (let b := core.option.Option.is_none rolled.flat;
-          if b then std.collections.hash.map.HashMap.len rolled.local else .ok rolled.len) = .ok size
-        rw [hflEq]
-        cases hfl : fc.input3.env.decls.flat with
-        | some _ =>
-          simp only [hfl, core.option.Option.is_none, Option.isNone, Bool.false_eq_true, ↓reduceIte] at hsize ⊢
-          have hlenEq : rolled.len = fc.input3.env.decls.len := congrArg Prod.snd overlayEq
-          rw [hlenEq]; exact hsize
-        | none =>
-          simp only [hfl, core.option.Option.is_none, Option.isNone, ↓reduceIte,
-            std.collections.hash.map.HashMap.len] at hsize ⊢
-          have hfmEq : fmLook rolled.local.contents = fmLook fc.input3.env.decls.local.contents :=
-            congrArg (fun x => x.1.1) overlayEq
-          have hlenEq : rolled.local.contents.entries.length = fc.input3.env.decls.local.contents.entries.length := by
-            have hperm : (rolled.local.contents.entries.map Prod.fst).Perm
-                (fc.input3.env.decls.local.contents.entries.map Prod.fst) :=
-              (List.perm_ext_iff_of_nodup rolled.local.contents.unique fc.input3.env.decls.local.contents.unique).mpr fun k => by
-                have hmem : ∀ (m : KernelModel.FiniteMap U32 (alloc.sync.Arc env.Decl)),
-                    k ∈ m.entries.map Prod.fst ↔ (fmLook m k).isSome = true := fun m => by
-                  constructor
-                  · intro hk
-                    obtain ⟨⟨k', v⟩, hmem, rfl⟩ := List.mem_map.mp hk
-                    have hne : m.entries.find? (fun p => decide (p.1 = k')) ≠ none := by
-                      intro hnone; have := List.find?_eq_none.mp hnone (k', v) hmem; simp at this
-                    rw [find_eq_fmLook] at hne
-                    cases hlk : fmLook m k' with
-                    | none => simp [hlk] at hne
-                    | some _ => rfl
-                  · intro hsome
-                    cases hlk : fmLook m k with
-                    | none => simp [hlk] at hsome
-                    | some v =>
-                      have hf := find_eq_fmLook m k
-                      rw [hlk] at hf
-                      exact List.mem_map.mpr ⟨(k, v), List.mem_of_find?_eq_some hf, rfl⟩
-                rw [hmem, hmem, hfmEq]
-            simpa [List.length_map] using hperm.length_eq
-          rw [← Result.ok_injective hsize]
-          congr 1; apply UScalar.eq_of_val_eq; exact hlenEq
+        exact (Layered.Session.mapLen_snap overlayEq hflEq).trans hsize
       | some original =>
         rw [path] at hcall hmode
         obtain ⟨_, hdeclsEq, _⟩ := hmode
@@ -54202,7 +53986,6 @@ private theorem nested_unsafe_tail_core {reply : env.Environment → DeclMapRepl
     (hNst5 : NestedWF fc.nst' fc.input5)
     (hRes5 : result.val < arenaLen fc.input5.t.u.levels)
     (hIdx5 : ∀ lv ∈ idx.val, lv.val < arenaLen fc.input5.t.u.levels)
-    (_hIdxLen : idx.val.length = inds.val.length)
     (hRest5 : ∀ d ∈ restored.val, DeclHandlesIn fc.input5.t d ∧ DeclNamesIn (arenaLen fc.input5.env.names) d ∧
       ∀ q, d.kind ≠ .Quot q)
     (hCnt05 : DeclCountGrowth cur.env fc.input5.env 0)
@@ -54920,10 +54703,6 @@ private theorem restore_nonconst_step {nst : inductive.Nested} {recmap : Slice (
 private theorem ite_ok_pos {α : Type} {c : Prop} [Decidable c] {t e : Result α} {r : α}
     (hc : c) (h : (if c then t else e) = .ok r) : t = .ok r := by
   rwa [ite_eq_left hc] at h
-
-private theorem ite_ok_neg {α : Type} {c : Prop} [Decidable c] {t e : Result α} {r : α}
-    (h : (if c then t else e) = .ok r) (hc : ¬ c) : e = .ok r := by
-  rwa [ite_eq_right hc] at h
 
 private theorem restore_exposed_hasConst {entry : parse.Input} {saved : env.SavedDecls}
     {rows : U32 → Option env.Decl} {nst : inductive.Nested} {recmap : Slice (U32 × U32)}
@@ -56042,7 +55821,7 @@ private theorem restore_rec_apps {entry : parse.Input} {saved : env.SavedDecls}
 
 private theorem restore_binders_loop_lams {entry : parse.Input} {saved : env.SavedDecls}
     {rows : U32 → Option env.Decl} (recmap : Slice (U32 × U32)) (nst : inductive.Nested) (lam : Bool)
-    (pqs : List (U32 × RawTerm)) (_hsmall : nst.params.val.length < 2 ^ 32) :
+    (pqs : List (U32 × RawTerm)) :
     ∀ (it : core.slice.iter.Iter U32) (inp : parse.Input) (e val : U32) (outInp : parse.Input),
       inductive.Nested.restore_binders_loop recmap it nst inp e lam = .ok (.Ok val, outInp) →
       ∀ (remPqs : List (U32 × RawTerm)) (pDoms innerDoms : List RawTerm) (rBody : RawTerm),
@@ -56230,7 +56009,7 @@ private theorem restore_binders_rule_raw {entry : parse.Input} {saved : env.Save
         | Lam _ _ => exact (Result.ok_injective hlam).symm
         | _ => first | (cases hcell0; done) | (obtain ⟨_, _, _, _, _, _, hEq, _⟩ := hcell0; cases hEq) | (obtain ⟨_, hEq⟩ := hcell0; cases hEq)
   obtain ⟨mid1, mid2, eMid, vRest, innerDoms', hlenIn, hshM1, hextM1, htM1, hrMid, hrestCall, hbind⟩ :=
-    restore_binders_loop_lams recmap nst lam nstPqs hsmall _ _ _ _ _ hcall nstPqs
+    restore_binders_loop_lams recmap nst lam nstPqs _ _ _ _ _ hcall nstPqs
       (rdoms.take Pv.length) (rdoms.drop Pv.length) _ ht hnst hrm hopen
       (by change List.Forall₂ _ (nst.params.val.drop 0) _; simpa using hopen.1) htakeLen hrRhs
   rw [hdropLen] at hrMid hlenIn
@@ -57168,7 +56947,7 @@ end NestedRestoreStruct
 /-- m3-inductive §2.2 nested route on an unsafe block (§3.4): the route of `block_route_nested`, which on an unsafe
 block owes the unsafe layout after restoration, `RestoredHeadsOK` of every restored recursor and the common part
 without the stage invariant. -/
-private theorem block_route_nested_unsafe {reply : env.Environment → DeclMapReply} {o : Option InputId}
+private theorem block_route_nested_unsafe {reply : env.Environment → DeclMapReply}
     {s₁ cur out : parse.Input} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
     {checks outStore : nbe.Store} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {b : BlockDecl} {first : inductive.Ind} {ps sp : List Model.Name}
@@ -57180,19 +56959,13 @@ private theorem block_route_nested_unsafe {reply : env.Environment → DeclMapRe
     (hfieldsC : ∀ c ∈ ctors.val, c.fields.val ≤ 2 ^ 32)
     (hrecGood : ∀ rn ∈ recnames.val, RecGood cur.env rn)
     (hunsafe : blockSafeB b = false)
-    (hin : BlockInputNeutral s₁ k g rows) (hinv : Model.Inv k) (_hsp : BlockStageSpells s₁ sp)
+    (hin : BlockInputNeutral s₁ k g rows) (hinv : Model.Inv k)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hmay : inductive.may_have_nested cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) .Generated =
       .ok true)
     (hrun : generateNestedReply reply cur checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
       (alloc.vec.Vec.deref recnames) .Generated =
-      .ok (.Ok (generated, recursive, reflexive, nested, result, idx), out, outStore))
-    (_htwin : ∃ q rest, AllReplies (LegalReply pureClosures o) q ∧
-      (Twin.Body.Kernel.inductive.generate_nested cur checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
-        (alloc.vec.Vec.deref recnames) .Generated).eval
-      (Twin.Body.Kernel.inductive.generate_nested cur checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
-        (alloc.vec.Vec.deref recnames) .Generated).entry q =
-        .ok ((.Ok (generated, recursive, reflexive, nested, result, idx), out, outStore), rest)) :
+      .ok (.Ok (generated, recursive, reflexive, nested, result, idx), out, outStore)) :
     ∃ rs, BlockRouteOk s₁ k g rows sp inds ctors header b first checks generated recursive reflexive nested
       result idx out outStore rs := by
   have hSafeEq : blockSafeB b = !first.d.unsafe_ :=
@@ -57212,7 +56985,7 @@ private theorem block_route_nested_unsafe {reply : env.Environment → DeclMapRe
   have hFrameCurOut : BlockInputFrame cur out := generate_nested_reply_frame hrun
   obtain ⟨hExt5Out, hSOut, hStageFresh, hStageBounds, hStageNodup, hStageNz, hResOut, hIdxOut,
     hCountOut, hEntryOut, hLitOut, hSpkOut, hNatOut⟩ :=
-    nested_unsafe_tail_core hin hfront fc hExt05 hS5 hNst5 hRes5 hIdx5 hIdxLen hRest5 hDecls05 hStage05 hGrow05
+    nested_unsafe_tail_core hin hfront fc hExt05 hS5 hNst5 hRes5 hIdx5 hRest5 hDecls05 hStage05 hGrow05
   have hExtAll : ArenasExtend cur out := hExt05.trans hExt5Out
   have hExtRestOut : TermArenasExtend fc.restOut.t.scope out.t.scope := hExtRest5.trans hExt5Out.2.2.1
   -- Set up `setNestedCount` identities for `fc.nst'` vs `fc.nst`:
@@ -57709,7 +57482,7 @@ private theorem block_route_ok {reply : env.Environment → DeclMapReply} {o : O
   | true =>
     cases hs : blockSafeB b with
     | true => exact block_route_nested hfront hfieldsC hs hin hinv hsp hreply hm hrun htwin
-    | false => exact block_route_nested_unsafe hfront hfrontNeutral hfieldsC hrecGood hs hin hinv hsp hreply hm hrun htwin
+    | false => exact block_route_nested_unsafe hfront hfrontNeutral hfieldsC hrecGood hs hin hinv hreply hm hrun
 
 /-- `parse.Input.return_package_verdicts` writes `package_verdicts` to the returned store's verdicts and leaves
 every other field of `s` unchanged. -/
