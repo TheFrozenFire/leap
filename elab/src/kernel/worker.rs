@@ -2243,7 +2243,6 @@ pub struct KernelCommandCheckpoint {
 }
 
 impl KernelCommandCheckpoint {
-    #[cfg(test)]
     pub(crate) fn empty(env_len: usize) -> Self {
         Self {
             depth: 0,
