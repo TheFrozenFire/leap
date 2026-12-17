@@ -19631,7 +19631,7 @@ private theorem former_param_map {s : parse.Input} {priv : Nat → Model.Name}
     ∀ i, φ i = localMapT (((P.map OpenBinderT.toGen).take k).map Prod.fst) k i.val := by
   have len := List.Forall₂.length_eq paired
   have atJ (j : Nat) (hj : j < k) :=
-    former_free (HostBridge.forall₂_getElem paired j (by omega) (by omega)).1
+    former_free (List.Forall₂.getElem paired j (by omega) (by omega)).1
   apply former_local_map (by simp [List.length_take, hk])
   · intro j hj i hit
     obtain ⟨x, cell, eq⟩ := atJ j hj
@@ -19875,7 +19875,7 @@ private theorem former_par_read {s : parse.Input} {en : nbe.Engine} (ht : en.t =
       (H.E[teleTake (closedTele Γ) i i.isLt.le] ⊢ D ≡ teleAt (closedTele Γ) i : .sort u) := by
   have hp : i.val < P.length := by simpa [List.length_map] using (i.isLt.trans_eq size.symm)
   have hy := hp.trans_eq (List.Forall₂.length_eq paired).symm
-  obtain ⟨free, ty, loc, den⟩ := HostBridge.forall₂_getElem paired i.val hy hp
+  obtain ⟨free, ty, loc, den⟩ := List.Forall₂.getElem paired i.val hy hp
   obtain ⟨idx, cell, eq⟩ := former_free free
   rw [← ht] at cell
   obtain ⟨pt, φ, D, v, hit, hits, miss, hav, read, proj, -, conv⟩ :=
@@ -20059,7 +20059,7 @@ private theorem former_evidence {mode : BlockStageMode} {s cur : parse.Input}
     have lt0 := hi.trans_eq (size.trans np.symm)
     refine ⟨(par ⟨i, lt0⟩).1, (par ⟨i, lt0⟩).2.1, ?_⟩
     have hy := hi.trans_eq (List.Forall₂.length_eq paired).symm
-    obtain ⟨free, ty, loc, dt⟩ := HostBridge.forall₂_getElem paired i hy hi
+    obtain ⟨free, ty, loc, dt⟩ := List.Forall₂.getElem paired i hy hi
     obtain ⟨idx, cell, eq⟩ := former_free free
     let j := atRoot ⟨0,h0⟩
     exact ready _ _ dt (former_param_literal (certs j) (polar j)
@@ -24389,7 +24389,7 @@ private theorem block_ctor_pick {s : parse.Input} {ck : check.Checker} {L : U32 
   have he := beq_iff_eq.mp owner
   obtain ⟨pos, hp, eq⟩ := List.getElem_of_mem hc
   have hs : pos < shapes.val.length := hp.trans_eq certs.length_eq
-  obtain ⟨ck₀, env₀, cert⟩ := HostBridge.forall₂_getElem certs pos hp hs
+  obtain ⟨ck₀, env₀, cert⟩ := List.Forall₂.getElem certs pos hp hs
   rw [eq] at cert
   obtain ⟨r, raw, free⟩ := closed c hc
   obtain ⟨pars, fields, un, ret, exits, args, tails, count, opened, rest⟩ :=
@@ -25200,7 +25200,7 @@ private theorem block_param_host {s : parse.Input} {en : nbe.Engine} (ht : en.t 
   obtain ⟨len, par⟩ := reads
   have hp : i.val < P.length := by simpa only [List.length_map] using i.isLt.trans_eq len.symm
   have hy := hp.trans_eq (List.Forall₂.length_eq pden).symm
-  obtain ⟨free, ty, loc, dt⟩ := HostBridge.forall₂_getElem pden i.val hy hp
+  obtain ⟨free, ty, loc, dt⟩ := List.Forall₂.getElem pden i.val hy hp
   obtain ⟨idx', cell', eq⟩ := former_free free
   rw [List.getElem?_eq_getElem hy] at hit
   cases hit
@@ -25523,7 +25523,7 @@ private theorem block_param_input {s : parse.Input} {en : nbe.Engine} (ht : en.t
       (P.map Prod.fst)[i]? = some xi.val := by
   have hi : i < params.val.length := (List.getElem?_eq_some_iff.mp hit).choose
   have hp := hi.trans_eq (List.Forall₂.length_eq paired)
-  obtain ⟨free, ty, loc, -⟩ := HostBridge.forall₂_getElem paired i hi hp
+  obtain ⟨free, ty, loc, -⟩ := List.Forall₂.getElem paired i hi hp
   obtain ⟨xi, cell, eq⟩ := former_free free
   rw [List.getElem?_eq_getElem hi] at hit
   cases hit
@@ -26200,7 +26200,7 @@ private theorem block_field_input {ck : check.Checker} {rows : U32 → Option en
   rw [List.getElem?_eq_getElem hj] at eq
   cases eq
   obtain ⟨cert, _, ⟨pt, slot⟩, ⟨g, _, gad, un⟩, _⟩ := arg.2 (by omega)
-  obtain ⟨ty, val, _, hit, rd⟩ := HostBridge.forall₂_getElem run.1 j (by rw [run.1.length_eq]; exact hj) hj
+  obtain ⟨ty, val, _, hit, rd⟩ := List.Forall₂.getElem run.1 j (by rw [run.1.length_eq]; exact hj) hj
   rw [slot] at hit
   cases hit
   rw [before] at opened un
@@ -27837,7 +27837,7 @@ private theorem block_result_vars {L : LogicalWorld} {n : Nat}
   · rw [List.length_ofFn, reads.length_eq]
   intro i hi hj
   have h : i < params.length := reads.length_eq.symm ▸ hi
-  obtain ⟨v, atV, eq⟩ := inv (cell i h) (HostBridge.forall₂_getElem reads i h hi).1
+  obtain ⟨v, atV, eq⟩ := inv (cell i h) (List.Forall₂.getElem reads i h hi).1
   rw [freeMapOfList_getElem len pw i (h.trans_le le)] at atV
   cases atV
   rw [eq, List.getElem_ofFn]
@@ -27882,7 +27882,7 @@ private theorem block_result_spine {L : LogicalWorld} {n : Nat}
     · simp [iRead.length_eq]
     intro i hi hj
     rw [List.getElem_ofFn]
-  refine ⟨h, head, ys, ?_, root, read, p, fun i => HostBridge.forall₂_getElem iRead i.val i.isLt
+  refine ⟨h, head, ys, ?_, root, read, p, fun i => List.Forall₂.getElem iRead i.val i.isLt
     (by rw [← iRead.length_eq]; exact i.isLt)⟩
   rw [eq, split, vars, ← foldl_app_ofFn, List.ofFn_fin_append, yr]
 
@@ -27958,7 +27958,7 @@ private theorem block_result_read {L : LogicalWorld} {n : Nat}
   · rw [app, block_result_cast eq le, headEq]
   intro i
   have lt := i.isLt.trans_eq indices.length_eq
-  have arg := HostBridge.forall₂_getElem indices i.val i.isLt lt
+  have arg := List.Forall₂.getElem indices i.val i.isLt lt
   have rd := transport (ψ := localMapT (qs.map (fun q => q.1.val)) n) arg (slots i).1 (slots i).2
   unfold t
   rw [block_decode_spine, ← List.map_drop]
@@ -28010,7 +28010,7 @@ private theorem block_pos_head {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.
     · simp [← lp.length_eq, OpenTermH.vars]
     intro i hi hj
     have lt : i < P.length := by simpa using hj
-    have rd := (HostBridge.forall₂_getElem lp i (by simp [OpenTermH.vars, lt]) hi).1
+    have rd := (List.Forall₂.getElem lp i (by simp [OpenTermH.vars, lt]) hi).1
     simp only [OpenTermH.vars, List.getElem_map, OpenTerm.rename, OpenTermH.mapHead, OpenTerm.close] at rd
     have v := localMapT_getElem_nodup nd len ⟨i, lt.trans_le le⟩
     rw [List.getElem_append_left (by simpa using lt), List.getElem_map] at v
@@ -28025,7 +28025,7 @@ private theorem block_pos_head {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.
     · simp [rp.length_eq]
     intro i hi hj
     rw [List.getElem_ofFn]
-  refine ⟨ys, ?_, fun i hi => HostBridge.forall₂_getElem rp i.val hi (by rw [← rp.length_eq]; exact hi)⟩
+  refine ⟨ys, ?_, fun i hi => List.Forall₂.getElem rp i.val hi (by rw [← rp.length_eq]; exact hi)⟩
   rw [app, split, vars, h, ← foldl_app_ofFn, List.ofFn_fin_append, yr]
 
 private theorem block_result_member {b : BlockDecl} {reg : Registry} {j : Fin (memberCountT b reg)}
@@ -28549,7 +28549,7 @@ private theorem block_result_cell {rows : U32 → Option env.Decl} {W : Layered.
   have hit := walk.param_handles i (by omega) (by simp [start]; omega)
   rw [start, List.length_nil, Nat.zero_add, List.getElem?_eq_getElem hi] at hit
   rw [Option.some.inj hit]
-  obtain ⟨_, _, cell, _⟩ := HostBridge.forall₂_getElem run.1 i (by omega) (by omega)
+  obtain ⟨_, _, cell, _⟩ := List.Forall₂.getElem run.1 i (by omega) (by omega)
   exact cell
 
 private theorem block_field_cert {L : LogicalWorld} {ρ : Model.Roles L.E L.pre}
@@ -29919,8 +29919,8 @@ private theorem block_shape_support {R : U32 → Option env.Decl} {W : Layered.N
   obtain ⟨j, hj, atCr⟩ := List.getElem_of_mem mem
   have hz : j < (ctors.val.zip shapes.val).length := reads.length_eq ▸ hj
   have hc : j < ctors.val.length := by rw [List.length_zip] at hz; exact (lt_min_iff.mp hz).1
-  obtain ⟨ck0, cert⟩ := Model.forall₂_getElem certs j hc (certs.length_eq ▸ hc)
-  have read := Model.forall₂_getElem reads j hz hj
+  obtain ⟨ck0, cert⟩ := List.Forall₂.getElem certs j hc (certs.length_eq ▸ hc)
+  have read := List.Forall₂.getElem reads j hz hj
   rw [List.getElem_zip, atCr] at read
   exact ctorCert_shapes_constIn safe closed cert read hty first head
 
@@ -31680,7 +31680,7 @@ private theorem block_elim_param_frame {s : parse.Input} {ck : check.Checker} (h
       obtain ⟨len, -, fresh, next, prior⟩ := block_param_ids (rest := []) (by simpa using ids) ord atI
       dsimp only
       rw [block_param_snoc step paired.length_eq.symm fe.params i, next]
-      obtain ⟨_, pt, loc, _⟩ := HostBridge.forall₂_getElem pden j lt (lt.trans_eq (List.Forall₂.length_eq pden))
+      obtain ⟨_, pt, loc, _⟩ := List.Forall₂.getElem pden j lt (lt.trans_eq (List.Forall₂.length_eq pden))
       have xid := atI
       rw [List.getElem?_eq_getElem (by rw [size]; exact hj), List.getElem_map] at xid
       rw [Option.some.inj xid] at loc
@@ -37766,7 +37766,7 @@ private theorem route_flat_replace_body {s₁ cur : parse.Input} {g : RepGhost} 
       have hpos : 0 < npR.val := by omega
       have hleU : npR.val ≤ argsU.length := by rw [hallU.length_eq, hnpEq]; exact hlen
       have hjU : j < argsU.length := hallU.length_eq ▸ hjTake.2
-      obtain ⟨ta', hdenTa, hclTa⟩ := forall₂_getElem hallU j hjU hjTake.2
+      obtain ⟨ta', hdenTa, hclTa⟩ := List.Forall₂.getElem hallU j hjU hjTake.2
       have hdEq : (args.take ci'.nparams)[j]'hjLt = args[j]'hjTake.2 := List.getElem_take
       rw [hdEq] at hment
       have hnode := route_flat_mentions_node hstage.store.keys hprim hnat hstr hdenTa hclTa hment
@@ -37831,14 +37831,14 @@ private theorem block_stage_route_flat {s₁ cur : parse.Input} {g : RepGhost} {
   have hindF := hden.2.2.2.2.2.2.2.2
   have hnpEq : (inds.val[0]'hne).params.val = b.params := by
     have h0Lt : 0 < b.types.length := hindF.length_eq ▸ hne
-    exact (forall₂_getElem hindF 0 hne h0Lt).2.2.2.2.2.1
+    exact (List.Forall₂.getElem hindF 0 hne h0Lt).2.2.2.2.2.1
   have hprim : ∀ nm ∈ b.types.map (·.sig.name), ∃ h ∈ inds.val.map (·.d.name), DenotesName cur h nm := by
     intro nm hnm
     obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hnm
     obtain ⟨j, hjLt, rfl⟩ := List.getElem_of_mem ht
     have hjI : j < inds.val.length := hindF.length_eq.symm ▸ hjLt
     exact ⟨(inds.val[j]'hjI).d.name, List.mem_map_of_mem (List.getElem_mem hjI),
-      (forall₂_getElem hindF j hjI hjLt).1.1⟩
+      (List.Forall₂.getElem hindF j hjI hjLt).1.1⟩
   have hnat : ∀ nm ∈ natLiteralNames, nm ∈ b.types.map (·.sig.name) → natLit = true := by
     intro nm hnm hmem
     obtain ⟨h, hh, hdh⟩ := hprim nm hmem
@@ -37852,14 +37852,14 @@ private theorem block_stage_route_flat {s₁ cur : parse.Input} {g : RepGhost} {
   obtain ⟨j, hjSeed, rfl⟩ := List.getElem_of_mem hss
   have hjB : j < b.types.length := hseeds.length_eq.symm ▸ hjSeed
   have hjI : j < inds.val.length := hindF.length_eq.symm ▸ hjB
-  have hseedJ := forall₂_getElem hseeds j hjB hjSeed
+  have hseedJ := List.Forall₂.getElem hseeds j hjB hjSeed
   obtain ⟨k, hkSeed, rfl⟩ := List.getElem_of_mem hseed
   have hkC : k < (b.types[j]'hjB).ctors.length := hseedJ.length_eq.symm ▸ hkSeed
-  have hpeelSeed := forall₂_getElem hseedJ k hkC hkSeed
-  have hctorF := (forall₂_getElem hindF j hjI hjB).2.2.2.2.2.2.2.2
+  have hpeelSeed := List.Forall₂.getElem hseedJ k hkC hkSeed
+  have hctorF := (List.Forall₂.getElem hindF j hjI hjB).2.2.2.2.2.2.2.2
   have hkZip : k < ((ctors.val.filter (fun c => c.induct == (inds.val[j]'hjI).d.name)).zipIdx).length :=
     hctorF.length_eq.symm ▸ hkC
-  have hctorK := forall₂_getElem hctorF k hkZip hkC
+  have hctorK := List.Forall₂.getElem hctorF k hkZip hkC
   let p := ((ctors.val.filter (fun c => c.induct == (inds.val[j]'hjI).d.name)).zipIdx)[k]'hkZip
   have hpMem : p.1 ∈ ctors.val := by
     have hkFilt : k < (ctors.val.filter (fun c => c.induct == (inds.val[j]'hjI).d.name)).length := by
@@ -38953,7 +38953,7 @@ private theorem block_discovery_read_former {b : BlockDecl} {reg : Registry} {cu
   by_cases lt : j.val < b.types.length
   · have pick := (List.getElem?_take_of_lt lt).trans hit
     obtain ⟨le, rfl⟩ := List.getElem?_eq_some_iff.mp pick
-    have sig := (HostBridge.forall₂_getElem primary j.val le lt).1
+    have sig := (List.Forall₂.getElem primary j.val le lt).1
     exact ⟨fun _ => sig.2.2, .name (b.types[j.val]).sig.name, by rw [memberHeadT, dite_eq_left lt], sig.1⟩
   · have bound : j.val - b.types.length < reg.length := by
       have := j.isLt
@@ -39188,7 +39188,7 @@ private theorem block_new_first {cur : parse.Input} {inds : Slice inductive.Ind}
   | cons x xs =>
     cases Option.some.inj hit
     have h0 : 0 < b.types.length := by rw [← all.length_eq]; simp
-    obtain ⟨sig, _, _, _, _, params, _, safe, _⟩ := HostBridge.forall₂_getElem all 0 (by simp) h0
+    obtain ⟨sig, _, _, _, _, params, _, safe, _⟩ := List.Forall₂.getElem all 0 (by simp) h0
     have flag := List.all_eq_true.mp hsafe _ (List.getElem_mem h0)
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at flag
     exact ⟨safe.trans flag.1, params, ps _ _ rfl, h0, sig.2.2⟩
@@ -39479,7 +39479,7 @@ private theorem block_discovery_scoped {s cur mid out : parse.Input} {g : RepGho
   intro a
   have lt := a.isLt.trans_eq pairs.length_eq.symm
   let i := extra[a.val]'lt
-  obtain ⟨eq, _, distinct, _, _, display⟩ := HostBridge.forall₂_getElem pairs a.val lt a.isLt
+  obtain ⟨eq, _, distinct, _, _, display⟩ := List.Forall₂.getElem pairs a.val lt a.isLt
   obtain ⟨nm, named, nonfixed⟩ := block_nonfixed_name (out := out) keys display
   refine ⟨i, nm, ?_, eq, named, ?_, nonfixed, ?_⟩
   · rw [expanded, ← len, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left]
@@ -40169,14 +40169,14 @@ private theorem block_flat_roots_ctor_inputs {cur : parse.Input} {b : BlockDecl}
   have hi : j.val < inds.val.length := hl.symm ▸ j.isLt
   let i := inds.val[j.val]'hi
   refine ⟨hcount j, fun c => ?_⟩
-  have hctors := (forall₂_getElem hsignature j.val hi j.isLt).2.2.2.2.2.2.2.2
+  have hctors := (List.Forall₂.getElem hsignature j.val hi j.isLt).2.2.2.2.2.2.2.2
   let cs := ctors.val.filter (·.induct == i.d.name)
   have hlen : cs.length = (b.types[j.val]'j.isLt).ctors.length :=
     (List.length_zipIdx (l := cs)).symm.trans hctors.length_eq
   have hcL : c.val < cs.length := hlen.symm ▸ c.isLt
   have hcz : c.val < cs.zipIdx.length := (List.length_zipIdx (l := cs)).symm ▸ hcL
   obtain ⟨hsig, _, _, _, _, hparams, hfields, _⟩ :=
-    forall₂_getElem hctors c.val hcz c.isLt
+    List.Forall₂.getElem hctors c.val hcz c.isLt
   refine ⟨i, cs[c.val]'hcL, List.getElem?_eq_getElem hi, List.getElem?_eq_getElem hcL, ?_⟩
   rw [List.getElem_zipIdx] at hsig hfields hparams
   exact ⟨hsig, hfields, hparams⟩
@@ -40197,14 +40197,14 @@ private theorem block_flat_roots_denote_ctors {cur : parse.Input} {b : BlockDecl
   let primary : Fin b.types.length := j.cast (Nat.add_zero _)
   have hi : j.val < inds.val.length := hl.symm ▸ primary.isLt
   let i := inds.val[j.val]'hi
-  have hc := (forall₂_getElem hsignature j.val hi primary.isLt).2.2.2.2.2.2.2.2
+  have hc := (List.Forall₂.getElem hsignature j.val hi primary.isLt).2.2.2.2.2.2.2.2
   let cs := ctors.val.filter (·.induct == i.d.name)
   have hclen : cs.length = ctorsOfT seeds j.val :=
     ((List.length_zipIdx (l := cs)).symm.trans hc.length_eq).trans (hcount primary)
   have hcL : c.val < cs.length := hclen.symm ▸ c.isLt
   have hcR : c.val < (b.types[primary]).ctors.length := (hcount primary).symm ▸ c.isLt
   have hz : c.val < cs.zipIdx.length := (List.length_zipIdx (l := cs)).symm ▸ hcL
-  have hcs := (forall₂_getElem hc c.val hz hcR).1.2.2
+  have hcs := (List.Forall₂.getElem hc c.val hz hcR).1.2.2
   refine ⟨i, cs[c.val]'hcL, List.getElem?_eq_getElem hi, List.getElem?_eq_getElem hcL, ?_⟩
   rw [OpenTerm.close_toOpen]
   rw [List.getElem_zipIdx] at hcs
@@ -40222,7 +40222,7 @@ private theorem block_flat_roots {cur : parse.Input} {b : BlockDecl}
   have hcount : ∀ j : Fin b.types.length, (b.types[j]).ctors.length = ctorsOfT seeds j.val := by
     intro j
     have hj : j.val < seeds.length := hseeds.length_eq ▸ j.isLt
-    have h := forall₂_getElem hseeds j.val j.isLt hj
+    have h := List.Forall₂.getElem hseeds j.val j.isLt hj
     simpa [ctorsOfT, List.getElem?_eq_getElem hj] using h.length_eq
   let primary (j : Fin (memberCountT b List.nil)) : Fin b.types.length := j.cast (Nat.add_zero _)
   let roots : BlockExpandedRoots b List.nil :=
@@ -40237,7 +40237,7 @@ private theorem block_flat_roots {cur : parse.Input} {b : BlockDecl}
     have hi : j.val < inds.val.length := hl.symm ▸ (primary j).isLt
     let i := inds.val[j.val]'hi
     obtain ⟨hsig, _, _, _, _, _, harity, _, _⟩ :=
-      forall₂_getElem hsignature j.val hi (primary j).isLt
+      List.Forall₂.getElem hsignature j.val hi (primary j).isLt
     refine ⟨i, List.getElem?_eq_getElem hi, ?_, ?_, .name (b.types[primary j]).sig.name, ?_, hsig.1⟩
     · change i.indices.val = ((b.types[j.val]?).map (·.indices)).getD 0
       rw [List.getElem?_eq_getElem (show j.val < b.types.length from (primary j).isLt)]
@@ -40248,7 +40248,7 @@ private theorem block_flat_roots {cur : parse.Input} {b : BlockDecl}
   · intro j
     have hi : j.val < inds.val.length := hl.symm ▸ (primary j).isLt
     let i := inds.val[j.val]'hi
-    have hc := (forall₂_getElem hsignature j.val hi (primary j).isLt).2.2.2.2.2.2.2.2
+    have hc := (List.Forall₂.getElem hsignature j.val hi (primary j).isLt).2.2.2.2.2.2.2.2
     refine ⟨i, List.getElem?_eq_getElem hi, ?_⟩
     change _ = ctorsOfT seeds j.val
     exact ((List.length_zipIdx (l := ctors.val.filter (·.induct == i.d.name))).symm.trans hc.length_eq).trans
@@ -40933,7 +40933,7 @@ private theorem block_flat_header_levels {s₁ cur : parse.Input} {checks : nbe.
   subst i
   have hj' : j.val < inds.val.length := hlen.symm ▸ j.isLt
   have hraw := List.getElem_mem (l := inds.val) (n := j.val) hj'
-  have hf := forall₂_getElem hsig j.val hj' j.isLt
+  have hf := List.Forall₂.getElem hsig j.val hj' j.isLt
   have hflags := hin.2.2.1 _ (by simpa only [vec_deref_val] using hraw)
   have he := (hfront.metadata _ hraw).2.2
   have hp := funNames hf.1.2.1 (he.symm ▸ hfront.params.2)
@@ -40946,7 +40946,7 @@ private theorem block_flat_header_levels {s₁ cur : parse.Input} {checks : nbe.
   have hcs := hf.2.2.2.2.2.2.2.2
   have hx' : x.val < (ctors.val.filter (·.induct == inds.val[j.val].d.name)).zipIdx.length :=
     hcs.length_eq.symm ▸ x.isLt
-  have hcx := forall₂_getElem hcs x.val hx' x.isLt
+  have hcx := List.Forall₂.getElem hcs x.val hx' x.isLt
   simp only [List.getElem_zipIdx] at hcx
   have hmem : (ctors.val.filter (·.induct == inds.val[j.val].d.name))[x.val]'(by simpa using hx') ∈
       ctors.val := (List.mem_filter.mp (List.getElem_mem _)).1
@@ -41106,8 +41106,8 @@ private theorem block_flat_installed_rows {s₁ cur out : parse.Input} {checks o
     have hjb : j < b.types.length := fLen ▸ hj'
     have hjl : j < idx.val.length := hcount.symm ▸ hji
     have hjl' : j < indexLevels.length := levelsLen.symm ▸ hjb
-    have hi := forall₂_getElem families j hji hjb
-    have hl := forall₂_getElem hidx j hjl hjl'
+    have hi := List.Forall₂.getElem families j hji hjb
+    have hl := List.Forall₂.getElem hidx j hjl hjl'
     have ct := hi.2.2.2.2.2.2.2.2
     have ctorNames : List.Forall₂ (DenotesName out) inds.val[j].ctors.val (b.types[j].ctors.map (·.sig.name)) := by
       rw [hi.2.2.2.2.1, ← List.zipIdx_map_fst (l := ctors.val.filter (fun c => c.induct == inds.val[j].d.name))]
@@ -41721,7 +41721,7 @@ private theorem ihRaw_to_ihShaped {out : parse.Input} {rs : List Model.Row}
       have hCl : closeList Qv xp.1.length (closeList X 0 (.free ((Pv ++ Mv ++ Miv)[a]'haPre).1)) =
           .bound (xp.1.length + (Qv.length - 1 - a)) := by
         rw [closeList_free_not_mem 0 hNotX, closeList_free_getElem? xp.1.length hQnd hQa]
-      have hRel := forall₂_getElem hPreRel a (by rw [hPreRel.length_eq]; exact ha1) ha1
+      have hRel := List.Forall₂.getElem hPreRel a (by rw [hPreRel.length_eq]; exact ha1) ha1
       obtain ⟨ea, hra, hda⟩ := hRel
       have hra' : RawTermDenotes (termCell out.t.scope) ea (.bound (xp.1.length + (Qv.length - 1 - a))) := by
         have hEq : preRaw[a]'(by rw [hPreRel.length_eq]; exact ha1) =
@@ -41750,7 +41750,7 @@ private theorem ihRaw_to_ihShaped {out : parse.Input} {rs : List Model.Row}
     · intro r hr1 hr2
       have hrX : r < xp.1.length := by simpa [hkEq] using hr2
       have hXr' : X[r]? = some (xp.1[r]'hrX).1 := by simp [X, hrX]
-      have hRel := forall₂_getElem hXsRel r (by rw [hXsRel.length_eq]; exact hr1) hr1
+      have hRel := List.Forall₂.getElem hXsRel r (by rw [hXsRel.length_eq]; exact hr1) hr1
       obtain ⟨ea, hra, hda⟩ := hRel
       have hClX : closeList Qv xp.1.length (closeList X 0 (.free (xp.1[r]'hrX).1)) =
           .bound (xp.1.length - 1 - r) := by
@@ -41853,7 +41853,7 @@ private theorem ruleRaw_to_ruleShaped {out : parse.Input} {rs : List Model.Row}
       have hClFi : closeList Qv 0 (.free (entry.1[fi]'hfiLt).1) = .bound (entry.1.length - 1 - fi) := by
         rw [closeList_free_getElem? 0 hQnd hQfi, hQvLen]
         congr 1; omega
-      have hRel := forall₂_getElem hFRel fi (by rw [hFRel.length_eq]; exact h1) h1
+      have hRel := List.Forall₂.getElem hFRel fi (by rw [hFRel.length_eq]; exact h1) h1
       obtain ⟨ea, hra, hda⟩ := hRel
       have hra' : RawTermDenotes (termCell out.t.scope) ea (closeList Qv 0 (.free (entry.1[fi]'hfiLt).1)) := by
         simpa only [List.getElem_map] using hra
@@ -42591,7 +42591,7 @@ private theorem flat_k_entries_zero {β : Type} {ctors : List inductive.Ctor}
   rw [List.length_zip, hShapesLen, Nat.min_self] at hj
   have hgetZ : (ctors.zip shapes)[j] = (ctors[j], shapes[j]'(hShapesLen.symm ▸ hj)) := List.getElem_zip
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (hgetZ.symm.trans hcsEq)
-  have hShC := forall₂_getElem hShapesF2 j (hShapesLen.symm ▸ hj) hj
+  have hShC := List.Forall₂.getElem hShapesF2 j (hShapesLen.symm ▸ hj) hj
   rw [hEntLenEq, hShC]
   exact hCtorZero _ (List.getElem_mem hj)
 
@@ -42752,7 +42752,7 @@ private theorem block_flat_unsafe_layout {s₁ cur out : parse.Input} {k : Model
   have hFLen : rsF.length = b.types.length := by
     rw [← hdenF.length_eq]; simp [blockFinalFormerRows, hIdxLen, hfront.primaryCount]
   have hF0 : 0 < rsF.length := by rw [hFLen]; exact List.length_pos_iff.mpr hTypesNe
-  have hDenF0 := forall₂_getElem hdenF 0 (by rw [hdenF.length_eq]; exact hF0) hF0
+  have hDenF0 := List.Forall₂.getElem hdenF 0 (by rw [hdenF.length_eq]; exact hF0) hF0
   obtain ⟨resL, hresL⟩ : ∃ resL, DenotesLevel out res resL := by
     have hk0 := hDenF0.kind
     simp only [blockFinalFormerRows, List.getElem_map, List.getElem_zip, blockFinalFormerRow] at hk0
@@ -42762,7 +42762,7 @@ private theorem block_flat_unsafe_layout {s₁ cur out : parse.Input} {k : Model
     have hmem : ∀ lv ∈ idx.val, ∃ l, DenotesLevel out lv l := fun lv hlv => by
       obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hlv
       have hjF : j < rsF.length := by rw [hFLen, ← hfront.primaryCount, ← hIdxLen]; exact hj
-      have hDj := forall₂_getElem hdenF j (by rw [hdenF.length_eq]; exact hjF) hjF
+      have hDj := List.Forall₂.getElem hdenF j (by rw [hdenF.length_eq]; exact hjF) hjF
       have hkj := hDj.kind
       simp only [blockFinalFormerRows, List.getElem_map, List.getElem_zip, blockFinalFormerRow] at hkj
       cases hm : rsF[j].kind <;> simp only [hm, DenotesKind] at hkj
@@ -42808,8 +42808,8 @@ private theorem block_flat_unsafe_layout {s₁ cur out : parse.Input} {k : Model
     have hjb : j < b.types.length := fsLen ▸ hj'
     have hjl : j < idx.val.length := hIdxLen.symm ▸ hji
     have hjl' : j < idxLs.length := levelsLen.symm ▸ hjb
-    have hi := forall₂_getElem families j hji hjb
-    have hl := forall₂_getElem hidxLs j hjl hjl'
+    have hi := List.Forall₂.getElem families j hji hjb
+    have hl := List.Forall₂.getElem hidxLs j hjl hjl'
     have ct := hi.2.2.2.2.2.2.2.2
     have ctorNames : List.Forall₂ (DenotesName out) inds.val[j].ctors.val (b.types[j].ctors.map (·.sig.name)) := by
       rw [hi.2.2.2.2.1, ← List.zipIdx_map_fst (l := ctors.val.filter (fun c => c.induct == inds.val[j].d.name))]
@@ -42866,14 +42866,14 @@ private theorem block_flat_unsafe_layout {s₁ cur out : parse.Input} {k : Model
       hdenF.length_eq ▸ h1
     exact denotesRow_functional_of_nonquot (fun _ hq => by
       simp only [blockFinalFormerRows, List.getElem_map, blockFinalFormerRow] at hq; cases hq)
-      (forall₂_getElem hdenF j hraw h1) (forall₂_getElem readFormers j hraw h2)
+      (List.Forall₂.getElem hdenF j hraw h1) (List.Forall₂.getElem readFormers j hraw h2)
   have hrsCEq : rsC = cs := by
     apply List.ext_getElem (hdenC.length_eq.symm.trans readCtors.length_eq)
     intro j h1 h2
     have hraw : j < (blockCtorRows first (alloc.vec.Vec.deref ctors)).length := hdenC.length_eq ▸ h1
     exact denotesRow_functional_of_nonquot (fun _ hq => by
       simp only [blockCtorRows, List.getElem_map, blockCtorRow] at hq; cases hq)
-      (forall₂_getElem hdenC j hraw h1) (forall₂_getElem readCtors j hraw h2)
+      (List.Forall₂.getElem hdenC j hraw h1) (List.Forall₂.getElem readCtors j hraw h2)
   subst hrsFEq hrsCEq
   have hGLen : rsG.length = b.types.length := by
     rw [← hdenG.length_eq, hDecls.length_eq, List.length_zipIdx, hfront.primaryCount]
@@ -42945,12 +42945,12 @@ private theorem block_flat_unsafe_layout {s₁ cur out : parse.Input} {k : Model
     have hjI : j < inds.val.length := hfront.primaryCount.symm ▸ hj
     have hjG : j < generated.val.length := by rw [hDecls.length_eq, List.length_zipIdx]; exact hjI
     have hjR : j < rsG.length := hGLen.symm ▸ hj
-    have hden := forall₂_getElem hdenG j hjG hjR
-    have hdec := forall₂_getElem hDecls j hjG (by simp [hjI])
+    have hden := List.Forall₂.getElem hdenG j hjG hjR
+    have hdec := List.Forall₂.getElem hDecls j hjG (by simp [hjI])
     have hzip : (inds.val.zipIdx 0)[j]'(by simp [hjI]) = (inds.val[j], j) := by simp [List.getElem_zipIdx]
     rw [hzip] at hdec
     obtain ⟨iq, hiq, hnameSelf, hdParams, hdUnsafe, hdPart, hdTy, rawRules, hdKind, hRuleOuts⟩ := hdec
-    have hfam := forall₂_getElem families j hjI hj
+    have hfam := List.Forall₂.getElem families j hjI hj
     have hiu : inds.val[j].d.unsafe_ = true := (hin.2.2.1 inds.val[j] (by simp only [vec_deref_val]; exact List.getElem_mem hjI)).1
     have hru : rsG[j].unsafeFlag = true := hden.unsafeEq.symm.trans (hdUnsafe.trans hiu)
     have hrp : rsG[j].partialFlag = false := hden.partialEq.symm.trans hdPart
@@ -44986,7 +44986,7 @@ private theorem block_flat_primary_fresh {s₁ cur : parse.Input} {checks : nbe.
   have hsig := hfront.denotes.2.2.2.2.2.2.2.2
   obtain ⟨j, rfl⟩ := List.mem_iff_get.mp hi
   have hj : j.val < inds.val.length := hfront.primaryCount.symm ▸ j.isLt
-  have hd := (forall₂_getElem hsig j.val hj j.isLt).1.1
+  have hd := (List.Forall₂.getElem hsig j.val hj j.isLt).1.1
   have hlookup := hfront.stage.store.envRows.names n raw hrowAfter
   have hk := DenotesName.inj hfront.stage.store.keys hd (hname ▸ hden.name)
   have hn : inds.val[j.val].d.name ∈
@@ -48103,7 +48103,7 @@ private theorem block_stage_agrees_pub {en : nbe.Engine} {cur : parse.Input} {k 
     have fixed := block_reserved_fixed mem
     have key := queryDecodeName_denotes (hc.spellingsDecode nm fixed _ resH)
     have hlt : j.val < inds.val.length := hden.length_eq.symm ▸ j.isLt
-    have hsig := HostBridge.forall₂_getElem hden j.val hlt j.isLt
+    have hsig := List.Forall₂.getElem hden j.val hlt j.isLt
     rw [(hit j _ (List.getElem?_eq_getElem hlt)).1] at key
     rw [DenotesName.functional key hsig.1] at mem
     exact ordinary _ (List.getElem_mem j.isLt) mem
@@ -48120,7 +48120,7 @@ private theorem block_stage_agrees_pub {en : nbe.Engine} {cur : parse.Input} {k 
     intro j d row
     have hlt : j.val < inds.val.length := hden.length_eq.symm ▸ j.isLt
     have hi' : inds.val[j.val]? = some inds.val[j.val] := List.getElem?_eq_getElem hlt
-    have hsig := HostBridge.forall₂_getElem hden j.val hlt j.isLt
+    have hsig := List.Forall₂.getElem hden j.val hlt j.isLt
     obtain ⟨-, l, lookup⟩ := hit j _ hi'
     cases Option.some.inj (row.symm.trans lookup)
     let j' : Fin (memberCountT b reg) := Fin.castAdd reg.length j
@@ -48192,7 +48192,7 @@ private theorem block_stage_coords_pub {cur : parse.Input} {inds : Slice inducti
         have := congrArg (·[j.val]?) namesEq
         simp [hlt] at this
         exact this
-      have hnm := HostBridge.forall₂_getElem hden j.val hlt j.isLt
+      have hnm := List.Forall₂.getElem hden j.val hlt j.isLt
       have hkey : DenotesName cur (headOf j) nm := queryDecodeName_denotes dec
       rw [hhdEq] at hkey
       cases DenotesName.functional hkey hnm
@@ -48244,11 +48244,11 @@ private theorem block_public_occ_peel {ζ : Sigs} {E : Env ζ}
       have hlt : i.val < us.length := by rw [husLen]; exact i.isLt
       have hlt' : i.val < ls.length := by rw [hlsLen]; exact i.isLt
       rw [husEv i]
-      exact HostBridge.forall₂_getElem hls i.val hlt hlt'
+      exact List.Forall₂.getElem hls i.val hlt hlt'
     · intro i
       have hlt : i.val < args.length := by rw [hargsLen]; exact i.isLt
       have hlt' : i.val < ys.length := by rw [hysLen]; exact i.isLt
-      exact HostBridge.forall₂_getElem hys i.val hlt hlt'
+      exact List.Forall₂.getElem hys i.val hlt hlt'
 
 private theorem block_public_ctor_witness_restored {s : parse.Input} {ck : check.Checker} (ht : ck.en.t = s.t)
     (terms : TermsPhysOK ck.en.t)
@@ -48760,7 +48760,7 @@ private theorem block_open_frame_of_params {s : parse.Input} {en : nbe.Engine} (
       obtain ⟨wfPrev, framePrev⟩ := ih (Nat.le_of_succ_le hm)
       have hmlt : m < P.length := by omega
       have hylen : m < params.val.length := hmlt.trans_eq pden.length_eq.symm
-      obtain ⟨hfree, tyH, hslot, -⟩ := HostBridge.forall₂_getElem pden m hylen hmlt
+      obtain ⟨hfree, tyH, hslot, -⟩ := List.Forall₂.getElem pden m hylen hmlt
       obtain ⟨xi, hcell, hxiEq⟩ := former_free hfree
       have hcell' : termCell en.t.scope params.val[m].val = some (.Free xi) := ht ▸ hcell
       have hslot' : en.locals.val[xi.val]? = some (tyH, none) := hxiEq ▸ hslot
@@ -49193,7 +49193,7 @@ private theorem block_public_entry_host {s cur oState : parse.Input} {k : Model.
       have hjP : j < P.length := by simpa using hj
       have hjFe : j < fe.np := hjP.trans_eq (hparamDims.1.trans read.1.symm)
       have hjV : j < nst.params.val.length := hjP.trans_eq hparams.length_eq.symm
-      obtain ⟨hfreeJ, -, -, -⟩ := HostBridge.forall₂_getElem hparams j hjV hjP
+      obtain ⟨hfreeJ, -, -, -⟩ := List.Forall₂.getElem hparams j hjV hjP
       obtain ⟨xi, -, hxiEq⟩ := former_free hfreeJ
       have hxEq : xi.val = x := by rw [← hgetJ, List.getElem_map, hxiEq]
       have hlocSome : localMapT (P.map Prod.fst) fe.np xi.val = some ⟨j, hjFe⟩ := by
@@ -49361,7 +49361,7 @@ private theorem block_public_uncond_checks {s cur fState cState oState : parse.I
           G2.locals Δ₀ ck0 ck2 ctor inds params2.deref nst.levels.deref ul2 .Restored sh := by
     intro j c
     have hjI : j.val < inds.val.length := hdenCRows.length_eq.symm ▸ j.isLt
-    have hrow := HostBridge.forall₂_getElem hdenCRows j.val hjI j.isLt
+    have hrow := List.Forall₂.getElem hdenCRows j.val hjI j.isLt
     have hfilt := hrow.2.2.2.2.2.2.2.2
     have hcZ : c.val < ((ctors.val.filter (·.induct == inds.val[j.val].d.name)).zipIdx).length :=
       hfilt.length_eq.symm ▸ c.isLt
@@ -49369,7 +49369,7 @@ private theorem block_public_uncond_checks {s cur fState cState oState : parse.I
       simpa using hcZ
     let ctor := (ctors.val.filter (·.induct == inds.val[j.val].d.name))[c.val]'hcF
     have hctorMem : ctor ∈ ctors.val := (List.mem_filter.mp (List.getElem_mem hcF)).1
-    have hcd := HostBridge.forall₂_getElem hfilt c.val hcZ c.isLt
+    have hcd := List.Forall₂.getElem hfilt c.val hcZ c.isLt
     have hfst : ((ctors.val.filter (·.induct == inds.val[j.val].d.name)).zipIdx[c.val]'hcZ).1 = ctor := by
       simp [ctor]
     rw [hfst] at hcd
@@ -49524,7 +49524,7 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
   have hnonemptyB : 0 < b.types.length :=
     hdenCRows.length_eq ▸ (List.getElem?_eq_some_iff.mp hinputs.2.1).1
   have hfirstP : first.params.val = b.params := by
-    have h0 := (HostBridge.forall₂_getElem hdenCRows 0 (List.getElem?_eq_some_iff.mp hinputs.2.1).1 hnonemptyB).2.2.2.2.2.1
+    have h0 := (List.Forall₂.getElem hdenCRows 0 (List.getElem?_eq_some_iff.mp hinputs.2.1).1 hnonemptyB).2.2.2.2.2.1
     rwa [(List.getElem?_eq_some_iff.mp hinputs.2.1).2] at h0
   have habsIndsC : BlockFormerAbsent g inds := by
     intro i hi
@@ -49590,7 +49590,7 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
             as'.length = roots.arity (Fin.castAdd reg.length j).val := by
     intro j c
     have hjI : j.val < inds.val.length := hdenCRows.length_eq.symm ▸ j.isLt
-    have hrow := HostBridge.forall₂_getElem hdenCRows j.val hjI j.isLt
+    have hrow := List.Forall₂.getElem hdenCRows j.val hjI j.isLt
     let ind := inds.val[j.val]'hjI
     have hind : inds.val[j.val]? = some ind := List.getElem?_eq_getElem hjI
     have hfilt := hrow.2.2.2.2.2.2.2.2
@@ -49600,7 +49600,7 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
     let ctor := (ctors.val.filter (·.induct == ind.d.name))[c.val]'hcF
     have hget : (ctors.val.filter (·.induct == ind.d.name))[c.val]? = some ctor := List.getElem?_eq_getElem hcF
     have hctorMem : ctor ∈ ctors.val := (List.mem_filter.mp (List.getElem_mem hcF)).1
-    have hcd := HostBridge.forall₂_getElem hfilt c.val hcZ c.isLt
+    have hcd := List.Forall₂.getElem hfilt c.val hcZ c.isLt
     have hfst : ((ctors.val.filter (·.induct == ind.d.name)).zipIdx[c.val]'hcZ).1 = ctor := by simp [ctor]
     rw [hfst] at hcd
     have hty : DenotesTerm cState ctor.d.ty (List.get (List.get b.types j).ctors c).sig.type := hcd.1.2.2
@@ -49652,7 +49652,7 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
           (nst.inds.val.take b.types.length) b.types := by
         simpa [BlockPrimaryFormersDenote, vec_deref_val] using hprimary
       have hjN : j.val < (nst.inds.val.take b.types.length).length := hprim'.length_eq.symm ▸ j.isLt
-      have hpJ := HostBridge.forall₂_getElem hprim' j.val hjN j.isLt
+      have hpJ := List.Forall₂.getElem hprim' j.val hjN j.isLt
       have hiEq : (nst.inds.val.take b.types.length)[j.val]'hjN = i' := by
         simp only [vec_deref_val, Fin.val_castAdd] at hi'
         rw [List.getElem_take]
@@ -49862,7 +49862,7 @@ private theorem block_stage_public {s cur fState cState oState out : parse.Input
   have hnonemptyB : 0 < b.types.length :=
     hdenRows.length_eq ▸ (List.getElem?_eq_some_iff.mp hinputs.2.1).1
   have hfirstTyF : DenotesTerm fState first.d.ty (b.types[0]'hnonemptyB).sig.type := by
-    have h0 := (HostBridge.forall₂_getElem hdenRows 0 (List.getElem?_eq_some_iff.mp hinputs.2.1).1 hnonemptyB).1.2.2
+    have h0 := (List.Forall₂.getElem hdenRows 0 (List.getElem?_eq_some_iff.mp hinputs.2.1).1 hnonemptyB).1.2.2
     rw [(List.getElem?_eq_some_iff.mp hinputs.2.1).2] at h0
     exact h0.mono growF
   have habsInds : BlockFormerAbsent g inds := by

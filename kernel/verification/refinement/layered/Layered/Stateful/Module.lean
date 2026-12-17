@@ -19533,13 +19533,6 @@ theorem recursor_parent_mem_allRows {k : Model.KM} {r : Model.Row} {parNm : Mode
       obtain ⟨rt, hrtInE, hrtNm⟩ := List.mem_map.mp htMem
       exact List.mem_map.mpr ⟨rt, List.mem_flatMap.mpr ⟨k.toK.entries[i]'hi, List.getElem_mem hi, hrtInE⟩, hrtNm⟩
 
-private theorem mod_lit_bv_eq (str : String) (nm : Model.Name)
-    (hlen : str.length ≤ 1000) (hascii : ∀ c ∈ str.toList, c.toNat < 128)
-    (hbytes : str.toList.map Char.toNat = joinBytes nm) :
-    bv (toStr str) = joinBytes nm := by
-  unfold bv
-  rw [toStr_ascii (lit_fits str hlen) hascii, hbytes]
-
 private theorem str_eq_ite_total {α : Type} (a b : Str) (t e : Result α)
     (ht : ∃ x, t = .ok x) (he : ∃ x, e = .ok x) :
     ∃ x, Aeneas.Std.bind (Str.Insts.CoreCmpPartialEqStr.eq a b) (fun c => if c then t else e) = .ok x := by
@@ -19630,19 +19623,19 @@ theorem fixedSupport_protected {s : parse.Input} {h : U32} {nm : Model.Name}
       obtain ⟨x, hx⟩ := h1; rw [hx, bind_ok]; rfl
     simp only [fixedSupportNames, List.mem_cons, List.not_mem_nil, or_false] at hmem
     rcases hmem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-    · exact ⟨toStr "Nat", ⟨11, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "Nat" `Nat (by decide) (by simp) (by decide), hlit _ (by simp)⟩
-    · exact ⟨toStr "Nat.zero", ⟨13, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "Nat.zero" `Nat.zero (by decide) (by simp) (by decide), hlit _ (by simp)⟩
-    · exact ⟨toStr "Nat.succ", ⟨12, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "Nat.succ" `Nat.succ (by decide) (by simp) (by decide), hlit _ (by simp)⟩
-    · exact ⟨toStr "Bool", ⟨1, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "Bool" `Bool (by decide) (by simp) (by decide), hbool _ (by simp)⟩
-    · exact ⟨toStr "Bool.false", ⟨2, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "Bool.false" `Bool.false (by decide) (by simp) (by decide), hbool _ (by simp)⟩
-    · exact ⟨toStr "Bool.true", ⟨3, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "Bool.true" `Bool.true (by decide) (by simp) (by decide), hbool _ (by simp)⟩
-    · exact ⟨toStr "String", ⟨17, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "String" `String (by decide) (by simp) (by decide), hlit _ (by simp)⟩
-    · exact ⟨toStr "String.ofList", ⟨18, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "String.ofList" `String.ofList (by decide) (by simp) (by decide), hlit _ (by simp)⟩
-    · exact ⟨toStr "Char", ⟨4, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "Char" `Char (by decide) (by simp) (by decide), hlit _ (by simp)⟩
-    · exact ⟨toStr "Char.ofNat", ⟨5, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "Char.ofNat" `Char.ofNat (by decide) (by simp) (by decide), hlit _ (by simp)⟩
-    · exact ⟨toStr "List", ⟨8, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "List" `List (by decide) (by simp) (by decide), hlit _ (by simp)⟩
-    · exact ⟨toStr "List.nil", ⟨10, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "List.nil" `List.nil (by decide) (by simp) (by decide), hlit _ (by simp)⟩
-    · exact ⟨toStr "List.cons", ⟨9, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "List.cons" `List.cons (by decide) (by simp) (by decide), hlit _ (by simp)⟩
+    · exact ⟨toStr "Nat", ⟨11, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "Nat" `Nat (by decide) (by simp) (by decide), hlit _ (by simp)⟩
+    · exact ⟨toStr "Nat.zero", ⟨13, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "Nat.zero" `Nat.zero (by decide) (by simp) (by decide), hlit _ (by simp)⟩
+    · exact ⟨toStr "Nat.succ", ⟨12, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "Nat.succ" `Nat.succ (by decide) (by simp) (by decide), hlit _ (by simp)⟩
+    · exact ⟨toStr "Bool", ⟨1, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "Bool" `Bool (by decide) (by simp) (by decide), hbool _ (by simp)⟩
+    · exact ⟨toStr "Bool.false", ⟨2, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "Bool.false" `Bool.false (by decide) (by simp) (by decide), hbool _ (by simp)⟩
+    · exact ⟨toStr "Bool.true", ⟨3, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "Bool.true" `Bool.true (by decide) (by simp) (by decide), hbool _ (by simp)⟩
+    · exact ⟨toStr "String", ⟨17, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "String" `String (by decide) (by simp) (by decide), hlit _ (by simp)⟩
+    · exact ⟨toStr "String.ofList", ⟨18, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "String.ofList" `String.ofList (by decide) (by simp) (by decide), hlit _ (by simp)⟩
+    · exact ⟨toStr "Char", ⟨4, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "Char" `Char (by decide) (by simp) (by decide), hlit _ (by simp)⟩
+    · exact ⟨toStr "Char.ofNat", ⟨5, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "Char.ofNat" `Char.ofNat (by decide) (by simp) (by decide), hlit _ (by simp)⟩
+    · exact ⟨toStr "List", ⟨8, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "List" `List (by decide) (by simp) (by decide), hlit _ (by simp)⟩
+    · exact ⟨toStr "List.nil", ⟨10, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "List.nil" `List.nil (by decide) (by simp) (by decide), hlit _ (by simp)⟩
+    · exact ⟨toStr "List.cons", ⟨9, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "List.cons" `List.cons (by decide) (by simp) (by decide), hlit _ (by simp)⟩
   obtain ⟨text, hspText, hfix, hbv, hfan⟩ := hspec
   obtain ⟨hplain, hne⟩ := Layered.Session.fixed_plain nm hfix
   obtain ⟨disp, hcell, hdispBv⟩ := Layered.Session.denotes_display hnt hden hplain hne
@@ -51891,19 +51884,19 @@ private theorem fixedSupport_spelling_spec {nm : Model.Name} (hnm : nm ∈ fixed
       bv text = joinBytes nm := by
   simp only [fixedSupportNames, List.mem_cons, List.not_mem_nil, or_false] at hnm
   rcases hnm with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-  · exact ⟨toStr "Nat", ⟨11, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "Nat" `Nat (by decide) (by simp) (by decide)⟩
-  · exact ⟨toStr "Nat.zero", ⟨13, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "Nat.zero" `Nat.zero (by decide) (by simp) (by decide)⟩
-  · exact ⟨toStr "Nat.succ", ⟨12, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "Nat.succ" `Nat.succ (by decide) (by simp) (by decide)⟩
-  · exact ⟨toStr "Bool", ⟨1, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "Bool" `Bool (by decide) (by simp) (by decide)⟩
-  · exact ⟨toStr "Bool.false", ⟨2, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "Bool.false" `Bool.false (by decide) (by simp) (by decide)⟩
-  · exact ⟨toStr "Bool.true", ⟨3, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "Bool.true" `Bool.true (by decide) (by simp) (by decide)⟩
-  · exact ⟨toStr "String", ⟨17, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "String" `String (by decide) (by simp) (by decide)⟩
-  · exact ⟨toStr "String.ofList", ⟨18, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "String.ofList" `String.ofList (by decide) (by simp) (by decide)⟩
-  · exact ⟨toStr "Char", ⟨4, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "Char" `Char (by decide) (by simp) (by decide)⟩
-  · exact ⟨toStr "Char.ofNat", ⟨5, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "Char.ofNat" `Char.ofNat (by decide) (by simp) (by decide)⟩
-  · exact ⟨toStr "List", ⟨8, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "List" `List (by decide) (by simp) (by decide)⟩
-  · exact ⟨toStr "List.nil", ⟨10, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "List.nil" `List.nil (by decide) (by simp) (by decide)⟩
-  · exact ⟨toStr "List.cons", ⟨9, by rw [spellings_val]; rfl⟩, by decide, mod_lit_bv_eq "List.cons" `List.cons (by decide) (by simp) (by decide)⟩
+  · exact ⟨toStr "Nat", ⟨11, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "Nat" `Nat (by decide) (by simp) (by decide)⟩
+  · exact ⟨toStr "Nat.zero", ⟨13, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "Nat.zero" `Nat.zero (by decide) (by simp) (by decide)⟩
+  · exact ⟨toStr "Nat.succ", ⟨12, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "Nat.succ" `Nat.succ (by decide) (by simp) (by decide)⟩
+  · exact ⟨toStr "Bool", ⟨1, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "Bool" `Bool (by decide) (by simp) (by decide)⟩
+  · exact ⟨toStr "Bool.false", ⟨2, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "Bool.false" `Bool.false (by decide) (by simp) (by decide)⟩
+  · exact ⟨toStr "Bool.true", ⟨3, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "Bool.true" `Bool.true (by decide) (by simp) (by decide)⟩
+  · exact ⟨toStr "String", ⟨17, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "String" `String (by decide) (by simp) (by decide)⟩
+  · exact ⟨toStr "String.ofList", ⟨18, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "String.ofList" `String.ofList (by decide) (by simp) (by decide)⟩
+  · exact ⟨toStr "Char", ⟨4, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "Char" `Char (by decide) (by simp) (by decide)⟩
+  · exact ⟨toStr "Char.ofNat", ⟨5, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "Char.ofNat" `Char.ofNat (by decide) (by simp) (by decide)⟩
+  · exact ⟨toStr "List", ⟨8, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "List" `List (by decide) (by simp) (by decide)⟩
+  · exact ⟨toStr "List.nil", ⟨10, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "List.nil" `List.nil (by decide) (by simp) (by decide)⟩
+  · exact ⟨toStr "List.cons", ⟨9, by rw [spellings_val]; rfl⟩, by decide, lit_bv_eq "List.cons" `List.cons (by decide) (by simp) (by decide)⟩
 
 theorem visible_fixedSupport_spelling {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (rep : RepM s k g ctr) (inv : Model.KM.Inv k)
