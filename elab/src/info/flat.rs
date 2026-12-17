@@ -2581,11 +2581,12 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
     let mut added_recs: Vec<AddedRec> = Vec::with_capacity(info.added.len());
     let mut added_payload: Vec<u8> = Vec::new();
     let mut red_head_map: FxHashMap<Name, u32> = FxHashMap::default();
+    let mut red_latest: FxHashMap<Name, (u32, Red)> = FxHashMap::default();
     let mut red_links: Vec<RedLinkRec> = Vec::new();
     let mut ns_head_map: FxHashMap<Name, u32> = FxHashMap::default();
     let mut ns_links: Vec<NsLinkRec> = Vec::new();
-    let mut dep_source_runs: std::collections::BTreeMap<u32, (Vec<RunRec>, u32, Vec<RunRec>, u32)> =
-        std::collections::BTreeMap::new();
+    let mut dep_source_runs: FxHashMap<u32, (Vec<RunRec>, u32, Vec<RunRec>, u32)> =
+        FxHashMap::with_capacity_and_hasher(source_order.len(), Default::default());
     let push_run = |runs: &mut Vec<RunRec>, count: &mut u32, i: u32| {
         match runs.last_mut() {
             Some(r) if r.start + r.len == i => r.len += 1,
@@ -2594,28 +2595,35 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
         *count += 1;
     };
 
-    for i in 0..info.added.len() {
-        let (module, entry) = info.added.get_owned(i);
+    let mut encode_added = |i: usize, module: u32, entry: &Added| -> std::io::Result<()> {
         let ds = dep_source_runs.entry(module).or_default();
         push_run(&mut ds.0, &mut ds.1, i as u32);
         let rec = match entry {
-            Added::Red(name, red) => {
+            &Added::Red(name, red) => {
                 if let Some(&pos) = source_pos.get(&module) {
                     let prev = red_head_map.get(&name).copied().unwrap_or(u32::MAX);
                     let link = red_links.len() as u32;
                     red_links.push(RedLinkRec { source: pos, red: red_to_u32(red), prev });
                     red_head_map.insert(name, link);
+                    red_latest
+                        .entry(name)
+                        .and_modify(|cur| {
+                            if pos > cur.0 {
+                                *cur = (pos, red);
+                            }
+                        })
+                        .or_insert((pos, red));
                 }
                 AddedRec { module, tag_and_flags: ADDED_RED | (red_to_u32(red) << 8), a: name.0, b: 0 }
             }
-            Added::ScopedRed { name, status, scope } => AddedRec {
+            &Added::ScopedRed { name, status, scope } => AddedRec {
                 module,
                 tag_and_flags: ADDED_SCOPED_RED | (red_to_u32(status) << 8),
                 a: name.0,
                 b: scope.0,
             },
-            Added::MatchPattern(name) => AddedRec { module, tag_and_flags: ADDED_MATCH_PATTERN, a: name.0, b: 0 },
-            Added::Coe { name, kind, num_args, coercee } if num_args <= u16::MAX as u32 && coercee <= u16::MAX as u32 => {
+            &Added::MatchPattern(name) => AddedRec { module, tag_and_flags: ADDED_MATCH_PATTERN, a: name.0, b: 0 },
+            &Added::Coe { name, kind, num_args, coercee } if num_args <= u16::MAX as u32 && coercee <= u16::MAX as u32 => {
                 AddedRec {
                     module,
                     tag_and_flags: ADDED_COE | (coe_kind_to_u32(kind) << 8),
@@ -2623,8 +2631,8 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
                     b: (num_args << 16) | coercee,
                 }
             }
-            Added::Alias(a, t) => AddedRec { module, tag_and_flags: ADDED_ALIAS, a: a.0, b: t.0 },
-            Added::Namespace(n) => {
+            &Added::Alias(a, t) => AddedRec { module, tag_and_flags: ADDED_ALIAS, a: a.0, b: t.0 },
+            &Added::Namespace(n) => {
                 let prev = ns_head_map.get(&n).copied().unwrap_or(NO_LINK);
                 let link = ns_links.len() as u32;
                 ns_links.push(NsLinkRec { module, prev });
@@ -2633,12 +2641,22 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
             }
             other => {
                 let off = u32::try_from(added_payload.len()).expect("added_payload fits in u32");
-                bincode::serialize_into(&mut added_payload, &other).map_err(std::io::Error::other)?;
+                bincode::serialize_into(&mut added_payload, other).map_err(std::io::Error::other)?;
                 let len = u32::try_from(added_payload.len() - off as usize).expect("added payload len fits in u32");
                 AddedRec { module, tag_and_flags: ADDED_PAYLOAD, a: off, b: len }
             }
         };
         added_recs.push(rec);
+        Ok(())
+    };
+
+    for i in 0..info.added.len() {
+        if let Some((module, entry)) = info.added.extra_ref(i) {
+            encode_added(i, *module, entry)?;
+        } else {
+            let (module, entry) = info.added.get_owned(i);
+            encode_added(i, module, &entry)?;
+        }
     }
 
     for i in 0..info.instance_records.min(inst_recs.len()) {
@@ -2665,8 +2683,10 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
     ns_heads.sort_unstable_by_key(|r| r.name);
     let ns_table = build_name_table(ns_heads.len(), |i| ns_heads[i].name);
 
+    let mut dep_source_vec: Vec<_> = dep_source_runs.into_iter().collect();
+    dep_source_vec.sort_unstable_by_key(|&(module, _)| module);
     let mut dep_runs: Vec<RunRec> = Vec::new();
-    let dep_sources: Vec<DepSourceRec> = dep_source_runs
+    let dep_sources: Vec<DepSourceRec> = dep_source_vec
         .into_iter()
         .map(|(module, (aruns, acnt, iruns, icnt))| {
             let pos = source_pos.get(&module).copied().unwrap_or(u32::MAX);
@@ -2689,27 +2709,15 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
 
     // Keep only `red.entries` that differ from the full-snapshot FlatRedIndex view (empty for normal snapshots).
     let mut red_entries = SharedMap::default();
-    let flat_red_all = |name: Name| -> Option<Red> {
-        let mut cur = *red_head_map.get(&name)?;
-        let mut best: Option<(u32, Red)> = None;
-        while cur != u32::MAX {
-            let l = red_links[cur as usize];
-            if best.is_none_or(|(bs, _)| l.source > bs) {
-                best = Some((l.source, red_from_u32(l.red)));
-            }
-            cur = l.prev;
-        }
-        best.map(|(_, r)| r)
-    };
     for (&name, &val) in &info.red.entries {
-        if val != flat_red_all(name) {
+        if val != red_latest.get(&name).map(|&(_, r)| r) {
             red_entries.insert(name, val);
         }
     }
-    // Also record any name present in `flat_red_all` whose current `info.red.get(&name)` differs (e.g. removed or empty view).
-    for &name in red_head_map.keys() {
+    // Also record any name present in `red_latest` whose current `info.red.get(&name)` differs (e.g. removed or empty view).
+    for (&name, &(_, red)) in &red_latest {
         let current = info.red.get(&name).copied();
-        if current != flat_red_all(name) {
+        if current != Some(red) {
             red_entries.insert(name, current);
         }
     }
