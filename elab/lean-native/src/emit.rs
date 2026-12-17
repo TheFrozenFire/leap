@@ -3112,7 +3112,13 @@ done:
         let _ = writeln!(out, "declare hidden tailcc i64 {sym}(ptr{})", ", i64".repeat(*arity));
     }
     // The module's table: allocated lazily on first use in each runtime thread (`@modidx == 0` hits null slot 0).
-    let _ = writeln!(out, "define internal ptr @lean_table(ptr %ctx) alwaysinline nounwind {{\n  %tabs.p = getelementptr i8, ptr %ctx, i64 {TABLES}\n  %tabs = load ptr, ptr %tabs.p, !invariant.load !3\n  %mi = load atomic i64, ptr @modidx monotonic, align 8\n  %tab.p = getelementptr ptr, ptr %tabs, i64 %mi\n  %tab = load ptr, ptr %tab.p\n  %ready = icmp ne ptr %tab, null\n  br i1 %ready, label %ok, label %init, !prof !2\ninit:\n  %tab2 = call preserve_mostcc ptr @cold.init_table(ptr %ctx, ptr @{symbol})\n  ret ptr %tab2\nok:\n  ret ptr %tab\n}}\n");
+    // Kept out-of-line with `preserve_mostcc` so callers emit a single 5-byte call in `entry:` with no extra blocks.
+    let table_sec = if !layout.hot.is_empty() && codes.iter().any(|(h, _, _, _)| layout.hot.contains(&name_string(h.name()))) {
+        " section \"lean_hot\""
+    } else {
+        ""
+    };
+    let _ = writeln!(out, "define internal preserve_mostcc ptr @lean_table(ptr %ctx) noinline nounwind{table_sec} {{\n  %tabs.p = getelementptr i8, ptr %ctx, i64 {TABLES}\n  %tabs = load ptr, ptr %tabs.p, !invariant.load !3\n  %mi = load atomic i64, ptr @modidx monotonic, align 8\n  %tab.p = getelementptr ptr, ptr %tabs, i64 %mi\n  %tab = load ptr, ptr %tab.p\n  %ready = icmp ne ptr %tab, null\n  br i1 %ready, label %ok, label %init, !prof !2\ninit:\n  %tab2 = call preserve_mostcc ptr @cold.init_table(ptr %ctx, ptr @{symbol})\n  ret ptr %tab2\nok:\n  ret ptr %tab\n}}\n");
     // The runtime's functions native code calls only off its fast paths, through deduplicated thunks that keep every
     // register but the result: the fast path around such a call keeps its values in registers it need not save.
     for (name, off, ret, params) in COLD {
@@ -3252,7 +3258,7 @@ ask:
             }
         }
         if f.used_table {
-            let _ = writeln!(out, "  %mod.tab = call ptr @lean_table(ptr %ctx)");
+            let _ = writeln!(out, "  %mod.tab = call preserve_mostcc ptr @lean_table(ptr %ctx)");
         }
         let _ = writeln!(out, "  br label %start");
         out.push_str(&body);
@@ -3285,7 +3291,7 @@ ask:
         for i in 0..n {
             let _ = writeln!(out, "  %p{i} = getelementptr i64, ptr %buf, i64 {i}\n  store i64 %a{i}, ptr %p{i}");
         }
-        let _ = writeln!(out, "  %tab = call ptr @lean_table(ptr %ctx)\n  %slot = getelementptr i64, ptr %tab, i64 %k\n  %ran.p = getelementptr i64, ptr %slot, i64 3\n  %ran = load i64, ptr %ran.p\n  %first = icmp eq i64 %ran, 0\n  br i1 %first, label %mark, label %known\nmark:\n  store i64 1, ptr %ran.p\n  %rp = getelementptr i8, ptr %ctx, i64 {FIRST}\n  %rf = load ptr, ptr %rp\n  %fid0 = call i64 %rf(ptr %ctx, ptr %slot, ptr %name)\n  br label %call\nknown:\n  %fid.p = getelementptr i64, ptr %slot, i64 1\n  %fid.w = load i64, ptr %fid.p\n  %fid.m = and i64 %fid.w, 4294967295\n  %fid1 = sub i64 %fid.m, 1\n  br label %call\ncall:\n  %fid = phi i64 [ %fid0, %mark ], [ %fid1, %known ]\n  %fp = getelementptr i8, ptr %ctx, i64 {CALL}\n  %f = load ptr, ptr %fp\n  %r = call i64 %f(ptr %ctx, i64 %fid, ptr %buf, i64 {n})\n  ret i64 %r\n}}\n");
+        let _ = writeln!(out, "  %tab = call preserve_mostcc ptr @lean_table(ptr %ctx)\n  %slot = getelementptr i64, ptr %tab, i64 %k\n  %ran.p = getelementptr i64, ptr %slot, i64 3\n  %ran = load i64, ptr %ran.p\n  %first = icmp eq i64 %ran, 0\n  br i1 %first, label %mark, label %known\nmark:\n  store i64 1, ptr %ran.p\n  %rp = getelementptr i8, ptr %ctx, i64 {FIRST}\n  %rf = load ptr, ptr %rp\n  %fid0 = call i64 %rf(ptr %ctx, ptr %slot, ptr %name)\n  br label %call\nknown:\n  %fid.p = getelementptr i64, ptr %slot, i64 1\n  %fid.w = load i64, ptr %fid.p\n  %fid.m = and i64 %fid.w, 4294967295\n  %fid1 = sub i64 %fid.m, 1\n  br label %call\ncall:\n  %fid = phi i64 [ %fid0, %mark ], [ %fid1, %known ]\n  %fp = getelementptr i8, ptr %ctx, i64 {CALL}\n  %f = load ptr, ptr %fp\n  %r = call i64 %f(ptr %ctx, i64 %fid, ptr %buf, i64 {n})\n  ret i64 %r\n}}\n");
     }
     // The descriptor.
     // The descriptor's data is grouped by when the runtime reads it so each group fills its own pages across
