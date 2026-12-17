@@ -35267,9 +35267,6 @@ private theorem expr_cast_roundtrip {ζ : Sigs} {ℓ a b : Nat} (h : a = b) (e :
     h.symm ▸ (h ▸ e) = e := by
   subst h; rfl
 
-private theorem nat_add_one_add (n k : Nat) : (n + 1) + k = n + (k + 1) :=
-  (Nat.add_assoc n 1 k).trans (congrArg (n + ·) (Nat.add_comm 1 k))
-
 private theorem piPeel_sound
     {ck : check.Checker} {G : Ghost} {Δ : Layered.Nbe.Ctx} {g₁ : GenContextC} {L : LogicalWorld}
     {S : U32 → Bool}
@@ -35439,7 +35436,7 @@ private theorem piPeel_sound
       havEnd, hEndD, hEndP, hEndTy, hPiRest, hReadsRest, hPreRest⟩ :=
       ih (Γ.snoc A) ρ1 φ1 B uB (fun r hr => hloc r (List.mem_cons_of_mem _ hr)) hpwRest hfresh1
         hΓA hβ1 hPart1 hFree1 hCleanT1 hStrE1 havE1 hE1D hE1P hB
-    have hdim : n + (q :: qs).length = (n + 1) + qs.length := (nat_add_one_add n qs.length).symm
+    have hdim : n + (q :: qs).length = (n + 1) + qs.length := (Nat.succ_add n qs.length).symm
     let Δ_out : Metalean.Ctx L.ζ L.ps.length n (n + (q :: qs).length) :=
       ((Tele.nil.snoc A) ++ Δ_rest).castEnd hdim.symm
     have hgo : ∀ (m : Nat) (hm : (n + 1) + qs.length = m),
@@ -35530,7 +35527,7 @@ private theorem piPeel_sound
         | succ k =>
           have hk' : k < qs.length := Nat.lt_of_succ_lt_succ hk
           obtain ⟨ty, D, u, φk, hlocK, hrawK, hφK, hDenK, hPtK, hEqK⟩ := hReadsRest ⟨k, hk'⟩
-          have hidx : (n + 1) + k = n + (k + 1) := nat_add_one_add n k
+          have hidx : (n + 1) + k = n + (k + 1) := Nat.succ_add n k
           have hmove : ∀ (a : Nat) (ha : (n + 1) + k = a) (ham : a < (n + 1) + qs.length),
               ∃ (D' : Expr L.ζ L.ps.length a) (φk' : U32 → Option (Var a)),
                 (∀ x : U32, φk' x = (φk x).map (fun v => ⟨v.val, ha ▸ v.isLt⟩)) ∧
@@ -35558,7 +35555,7 @@ private theorem piPeel_sound
         | succ k =>
           have hk' : k < qs.length := Nat.lt_of_succ_lt_succ hk
           obtain ⟨ρk, φk, hφK, hβK, hPartK, hFreeK, hCleanK⟩ := hPreRest ⟨k, hk'⟩
-          have hidx : (n + 1) + k = n + (k + 1) := nat_add_one_add n k
+          have hidx : (n + 1) + k = n + (k + 1) := Nat.succ_add n k
           have hmove : ∀ (a : Nat) (ha : (n + 1) + k = a) (ham : a ≤ (n + 1) + qs.length),
               let Γa := (splitTele0 (p := a) (q := ((n + 1) + qs.length) - a)
                 (((Γ.snoc A) ++ Δ_rest).castEnd (Nat.add_sub_cancel' ham).symm)).1
@@ -36415,54 +36412,6 @@ private theorem block_gen_k0_evalWorld {mode : BlockStageMode} {s cur out : pars
       (by intro _ _ _ h; rw [hk] at h; cases h)
     exact block_old_rec_k_zero hin hinv hOld hk hrl
 
-private theorem openTerm_close_mentions_split (priv : Nat → Model.Name) :
-    ∀ (t : OpenTerm) (nm : Model.Name),
-      nm ∈ (t.close priv).mentions →
-      nm ∈ t.allNames ∨ ∃ a, OpenTerm.mentions [.priv a] t = true ∧ nm = priv a
-  | .bound _, _, h | .free _, _, h | .sort _, _, h | .natLit _, _, h | .strLit _, _, h => by
-      simp [OpenTerm.close, Model.Term.mentions] at h
-  | .const (.name nm') _, nm, h => by
-      simp only [OpenTerm.close, SessionHead.close, Model.Term.mentions, List.mem_singleton] at h
-      exact Or.inl (by simp [OpenTermH.allNames, h])
-  | .const (.priv a) _, nm, h => by
-      simp only [OpenTerm.close, SessionHead.close, Model.Term.mentions, List.mem_singleton] at h
-      exact Or.inr ⟨a, by simp [OpenTerm.mentions], h⟩
-  | .app a b, nm, h | .lam a b, nm, h | .pi a b, nm, h => by
-      simp only [OpenTerm.close, Model.Term.mentions, List.mem_append] at h
-      rcases h with h1 | h2
-      · rcases openTerm_close_mentions_split priv a nm h1 with hn | ⟨p, hp, eq⟩
-        · exact Or.inl (List.mem_append_left _ hn)
-        · exact Or.inr ⟨p, by simp only [OpenTerm.mentions, hp, Bool.true_or], eq⟩
-      · rcases openTerm_close_mentions_split priv b nm h2 with hn | ⟨p, hp, eq⟩
-        · exact Or.inl (List.mem_append_right _ hn)
-        · exact Or.inr ⟨p, by simp only [OpenTerm.mentions, hp, Bool.or_true], eq⟩
-  | .letE a b c, nm, h => by
-      simp only [OpenTerm.close, Model.Term.mentions, List.mem_append] at h
-      rcases h with (h1 | h2) | h3
-      · rcases openTerm_close_mentions_split priv a nm h1 with hn | ⟨p, hp, eq⟩
-        · exact Or.inl (List.mem_append_left _ (List.mem_append_left _ hn))
-        · exact Or.inr ⟨p, by simp only [OpenTerm.mentions, hp, Bool.true_or], eq⟩
-      · rcases openTerm_close_mentions_split priv b nm h2 with hn | ⟨p, hp, eq⟩
-        · exact Or.inl (List.mem_append_left _ (List.mem_append_right _ hn))
-        · exact Or.inr ⟨p, by simp only [OpenTerm.mentions, hp, Bool.or_true, Bool.true_or], eq⟩
-      · rcases openTerm_close_mentions_split priv c nm h3 with hn | ⟨p, hp, eq⟩
-        · exact Or.inl (List.mem_append_right _ hn)
-        · exact Or.inr ⟨p, by simp only [OpenTerm.mentions, hp, Bool.or_true], eq⟩
-  | .proj (.name _) _ s, nm, h => by
-      simp only [OpenTerm.close, SessionHead.close, Model.Term.mentions, List.mem_cons] at h
-      rcases h with rfl | hs
-      · exact Or.inl (by simp [OpenTermH.allNames])
-      · rcases openTerm_close_mentions_split priv s nm hs with hn | ⟨p, hp, eq⟩
-        · exact Or.inl (List.mem_cons_of_mem _ hn)
-        · exact Or.inr ⟨p, by simp [OpenTerm.mentions, hp], eq⟩
-  | .proj (.priv a) _ s, nm, h => by
-      simp only [OpenTerm.close, SessionHead.close, Model.Term.mentions, List.mem_cons] at h
-      rcases h with rfl | hs
-      · exact Or.inr ⟨a, by simp [OpenTerm.mentions], rfl⟩
-      · rcases openTerm_close_mentions_split priv s nm hs with hn | ⟨p, hp, eq⟩
-        · exact Or.inl hn
-        · exact Or.inr ⟨p, by simp [OpenTerm.mentions, hp], eq⟩
-
 private theorem block_gen_coneWorld {mode : BlockStageMode} {s cur out : parse.Input}
     {k : Model.K} {g : RepGhost} {rows : List Model.Row} {checks : nbe.Store}
     {ck : check.Checker} {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg}
@@ -36726,7 +36675,7 @@ private theorem block_gen_coneWorld {mode : BlockStageMode} {s cur out : parse.I
       have hSafe' : r'.safe = true := by
         simp only [Model.Row.safe, ← hden'.unsafeEq, ← hden'.partialEq, hdiSafe.1, hdiSafe.2, Bool.not_false, Bool.and_self]
       have hLog' : r' ∈ Model.logical k.entries := hin.rowsSafe ▸ List.mem_filter.mpr ⟨hr'Rows, hSafe'⟩
-      rcases openTerm_close_mentions_split priv t r'.name hment with hInAll | ⟨a, haMent, haEq⟩
+      rcases block_closed_mentions priv r'.name t hment with hInAll | ⟨a, haMent, haEq⟩
       · rcases hConeT r'.name hInAll with hInB | hReach
         · exact ⟨r'.name, hdnC, Or.inl (Or.inl hInB)⟩
         · have hInC := Model.mem_cone_of_mem_coneReach hLog' hReach
@@ -38023,25 +37972,9 @@ private theorem binderScopeT_freeIn_getElem :
       · exact Or.inr (Or.inl rfl)
       · exact Or.inr (Or.inr h2)
 
-private theorem openTermH_apps_snoc {Hd : Type} (f : OpenTermH Hd) (xs : List (OpenTermH Hd)) (x : OpenTermH Hd) :
-    f.apps (xs ++ [x]) = .app (f.apps xs) x := by
-  induction xs generalizing f with
-  | nil => rfl
-  | cons y ys ih => exact ih (.app f y)
-
-private theorem openTermH_eq_apps_of_spine {Hd : Type} :
-    ∀ (t h0 : OpenTermH Hd) (args' : List (OpenTermH Hd)), t.spine = (h0, args') → t = h0.apps args'
-  | .app f a, h0, args', hsp => by
-      simp only [OpenTermH.spine] at hsp
-      cases hf : f.spine with
-      | mk fh fas =>
-        rw [hf] at hsp
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj hsp
-        rw [openTermH_eq_apps_of_spine f fh fas hf, openTermH_apps_snoc]
-  | .bound _, _, _, hsp | .free _, _, _, hsp | .sort _, _, _, hsp | .const _ _, _, _, hsp
-  | .lam _ _, _, _, hsp | .pi _ _, _, _, hsp | .letE _ _ _, _, _, hsp | .proj _ _ _, _, _, hsp
-  | .natLit _, _, _, hsp | .strLit _, _, _, hsp => by
-      simp only [OpenTermH.spine] at hsp; obtain ⟨rfl, rfl⟩ := Prod.mk.inj hsp; rfl
+private theorem openTermH_apps_append {Hd : Type} (hd : OpenTermH Hd) (xs ys : List (OpenTermH Hd)) :
+    hd.apps (xs ++ ys) = (hd.apps xs).apps ys := by
+  unfold OpenTermH.apps; rw [List.foldl_append]
 
 private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUniverses : List Model.Name}
     {priv : Nat → Model.Name} {resolve : GenHead → Model.Name}
@@ -38360,7 +38293,11 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
           exact rebindVars_mapHead SessionHead.toGen srcIds dstIds (.free b0.1)
         rw [hL, hR] at h2
         exact h2.symm
-      rw [openTermH_eq_apps_of_spine _ _ _ hSpA, List.map_append, hVarsP, ← hIdxGeq]
+      have hSpEq := Model.openTermH_spine_apps_eq (rebindVars srcIds dstIds
+        ((OpenTermH.const (Model.SessionHead.toGen hd) (ps.map ULevel.param)).apps
+          (OpenTermH.vars (P.map OpenBinderT.toGen) ++ indices.map OpenTerm.toGen)))
+      rw [hSpA] at hSpEq
+      rw [← hSpEq, List.map_append, hVarsP, ← hIdxGeq]
     rw [hVarsEq, hRestEq, hBodyEq] at hPreG
     exact hPreG
   -- Now prove the two denotation equalities (ihq.2 and ihRaw) and ConstIn bounds
@@ -38380,7 +38317,7 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
       change OpenTermH.mapHead _ (OpenTermH.app (OpenTerm.toGen _) (OpenTerm.toGen _)) = _
       rw [openTerm_toGen_apps, openTerm_toGen_apps, OpenTermH.mapHead,
         openTermH_mapHead_apps, openTermH_mapHead_apps, openTermH_mapHead_apps,
-        List.map_append, List.map_singleton, openTermH_apps_snoc]
+        List.map_append, List.map_singleton, openTermH_apps_append]
       refine congrArg₂ OpenTermH.app ?_ ?_
       · refine congrArg (OpenTermH.apps (.free mq.1.val)) ?_
         simp only [idxG, List.map_map]
@@ -38408,7 +38345,9 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
     · obtain ⟨nmH, hNmAt, hNmDen⟩ := hResRec ⟨tIdx, htLt⟩
       have hGetD : self.names.val.getD r.2.1 0#u32 = nmH := by
         rw [hr21Eq]; simp only [List.getD, hNmAt, Option.getD_some]
-      rw [hGetD, openTermH_apps_snoc, OpenTermH.mapHead, block_decode, block_decode_apps, block_decode_apps]
+      rw [hGetD, openTermH_apps_append]
+      change _ = OpenTermH.mapHead _ (OpenTermH.app _ _)
+      rw [OpenTermH.mapHead, block_decode, block_decode_apps, block_decode_apps]
       change OpenTermH.mapHead _ (OpenTermH.app (OpenTerm.toGen _) (OpenTerm.toGen _)) = _
       rw [openTerm_toGen_apps, openTerm_toGen_apps, OpenTermH.mapHead,
         openTermH_mapHead_apps, openTermH_mapHead_apps, openTermH_mapHead_apps]
@@ -41140,10 +41079,6 @@ private theorem binderScopeG_of_teleScoped (N : U32 → SessionHead) (L : U32 �
     exact binderScopeG_of_teleScoped N L
       (hqs.mono fun i hi => by rcases hi with h | h; exact List.mem_cons_of_mem _ h; exact h ▸ List.mem_cons_self)
       (fun q' hq' => hmb q' (List.mem_cons_of_mem _ hq'))
-
-private theorem openTermH_apps_append {Hd : Type} (hd : OpenTermH Hd) (xs ys : List (OpenTermH Hd)) :
-    hd.apps (xs ++ ys) = (hd.apps xs).apps ys := by
-  unfold OpenTermH.apps; rw [List.foldl_append]
 
 private theorem block_gen_motive_denote {out : parse.Input} {ps : List Model.Name}
     {priv : Nat → Model.Name} {resolve : GenHead → Model.Name}
