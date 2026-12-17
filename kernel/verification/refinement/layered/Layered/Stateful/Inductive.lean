@@ -51072,11 +51072,138 @@ private theorem former_ctor_rows_logical {k : Model.K} (hinv : Model.Inv k) {r :
   obtain ⟨rc, hrcMem, hrcSig, -⟩ := Layered.Check.forall₂_mem_left_mem hCtors hpair
   exact ⟨rc, hRowInLog rc (List.mem_of_mem_drop (List.mem_of_mem_take hrcMem)), hrcSig.1.symm⟩
 
+/-- The names `RefsInCone` admits for the rows `rs` of the block `b`: a sibling row, a name the block mentions, a
+spelled name, or a row of the cone. -/
+private def NestedConeName (sp : List Model.Name) (k : Model.K) (b : BlockDecl) (rs : List Model.Row)
+    (n : Model.Name) : Prop :=
+  n ∈ rs.map (·.name) ∨ n ∈ (Model.Decl.inductive b.params b.types).mentions ∨ n ∈ sp ∨
+    ∃ row ∈ Model.cone sp k.entries (.inductive b.params b.types) List.nil, row.name = n
+
+private theorem BlockNestedRowsPost.former_name {out : parse.Input} {raw : List env.Decl} {b : BlockDecl}
+    {reg : Registry} {recursive reflexive : Bool} {res : ULevel} {idx : List ULevel} {pkg : GeneratedPackageT}
+    {rs : List Model.Row} (hrows : BlockNestedRowsPost out raw b reg recursive reflexive res idx pkg rs)
+    {n : Model.Name} (hn : n ∈ b.types.map (·.sig.name)) : n ∈ rs.map (·.name) := by
+  obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hn
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hi
+  obtain ⟨r, hr, hsig, -⟩ := hrows.formers ⟨j, hj⟩
+  exact List.mem_map.mpr ⟨r, List.mem_of_getElem? hr, hsig.1.symm⟩
+
+private theorem BlockNestedRowsPost.ctor_name {out : parse.Input} {raw : List env.Decl} {b : BlockDecl}
+    {reg : Registry} {recursive reflexive : Bool} {res : ULevel} {idx : List ULevel} {pkg : GeneratedPackageT}
+    {rs : List Model.Row} (hrows : BlockNestedRowsPost out raw b reg recursive reflexive res idx pkg rs)
+    {i : IndDecl} {c : CtorDecl} (hi : i ∈ b.types) (hc : c ∈ i.ctors) : c.sig.name ∈ rs.map (·.name) := by
+  have hpair : (i, c) ∈ b.types.flatMap fun t => t.ctors.map (t, ·) :=
+    List.mem_flatMap.mpr ⟨i, hi, List.mem_map.mpr ⟨c, hc, rfl⟩⟩
+  obtain ⟨r, hr, hsig, -⟩ := Layered.Check.forall₂_mem_left_mem hrows.ctors hpair
+  exact List.mem_map.mpr ⟨r, List.mem_of_mem_drop (List.mem_of_mem_take hr), hsig.1.symm⟩
+
+/-- The generator's ordinary heads are admitted names of the installed rows. -/
+private theorem block_nested_generator_cone {k : Model.K} {sp : List Model.Name} {b : BlockDecl} {reg : Registry}
+    {genP : List (OpenBinderH GenHead)} {sorts : Fin (memberCountT b reg) → GenSortT (memberCountT b reg)}
+    {out : parse.Input} {raw : List env.Decl} {recursive reflexive : Bool} {res : ULevel} {idx : List ULevel}
+    {pkg : GeneratedPackageT} {rs : List Model.Row}
+    (hGenHeads : BlockGeneratorHeads (BlockGeneratorName k b sp) reg.length genP sorts)
+    (hrows : BlockNestedRowsPost out raw b reg recursive reflexive res idx pkg rs)
+    (hrecNames : ∀ i ∈ b.types, Lean.Name.str i.sig.name "rec" ∈ rs.map (·.name)) :
+    BlockGeneratorHeads (NestedConeName sp k b rs) reg.length genP sorts := by
+  refine blockGeneratorHeads_mono (fun n hn => ?_) hGenHeads
+  rcases hn with hn | ⟨i, hi, c, hc, rfl⟩ | hn | ⟨row, hrow, rfl⟩
+  · exact Or.inl (hrows.former_name hn)
+  · exact Or.inl (hrows.ctor_name hi hc)
+  · obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hn
+    exact Or.inl (hrecNames i hi)
+  · exact Or.inr (Or.inr (Or.inr ⟨row, hrow, rfl⟩))
+
+/-- The registry names restoration writes are admitted names: discovery reaches each container in the cone, the
+container's constructors are rows of its block, the abstracted parameters' names are formers or rows of
+`logical k.entries` reached in the cone, and the auxiliary recursors are installed rows. -/
+private theorem block_nested_registry_cone {k : Model.K} {sp ps : List Model.Name} {b : BlockDecl}
+    {reg : Registry} {roots : BlockExpandedRoots b reg}
+    {containers : List (Model.Name × ContainerAt SessionHead Model.Name)} {seeds : List (List (DExpr SessionHead))}
+    {ctorNames : Fin reg.length → List Model.Name} {rs : List Model.Row}
+    (hinv : Model.Inv k)
+    (hcat : ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds)
+    (hdisc : BlockDiscoveryLayout (logical k.entries) b ps containers seeds reg roots)
+    (hregNames : BlockRegistryNames k b reg)
+    (hctorRows : ∀ a : Fin reg.length, ∃ row ∈ logical k.entries, row.name = reg[a].key.containerOcc ∧
+      ∃ np ni rec refl nst all res idx, row.kind = .former np ni (ctorNames a) rec refl nst all res idx)
+    (htypes : ∀ n ∈ b.types.map (·.sig.name), n ∈ rs.map (·.name))
+    (hauxRecs : ∀ (a : Fin reg.length) (t : IndDecl), b.types[0]? = some t →
+      Lean.Name.str t.sig.name s!"rec_{a.val + 1}" ∈ rs.map (·.name)) :
+    ∀ a : Fin reg.length,
+      NestedConeName sp k b rs reg[a].key.containerOcc ∧ (∀ cn ∈ ctorNames a, NestedConeName sp k b rs cn) ∧
+      (∀ e ∈ reg[a].key.abstractedParams, ∀ n ∈ DExpr.allNames e, NestedConeName sp k b rs n) ∧
+      (∀ t, b.types[0]? = some t → NestedConeName sp k b rs (.str t.sig.name s!"rec_{a.val + 1}")) := by
+  have reach := block_discovery_reach (sp := sp) (rs := List.nil) hcat hdisc
+  intro a
+  obtain ⟨row, hrow, hname, np, ni, rec, refl, nst, all, res', idx', hk⟩ := hctorRows a
+  have hrowReach : row.name ∈ Model.coneReach sp k.entries (.inductive b.params b.types) List.nil :=
+    hname ▸ (reach.2 a).1
+  have hrowCone := Model.mem_cone_of_mem_coneReach hrow hrowReach
+  refine ⟨hname ▸ Or.inr (Or.inr (Or.inr ⟨row, hrowCone, rfl⟩)), fun cn hcn => ?_, fun e he n hn => ?_,
+    fun t ht => Or.inl (hauxRecs a t ht)⟩
+  · obtain ⟨rc, hrc, rfl⟩ := former_ctor_rows_logical hinv hrow hk cn hcn
+    have href : rc.name ∈ row.refs := by
+      simp only [Model.Row.refs, hk, Model.Kind.refs, List.mem_append]
+      exact Or.inr (Or.inl hcn)
+    exact Or.inr (Or.inr (Or.inr ⟨rc, Model.cone_refs_closed hrowCone href hrc, rfl⟩))
+  · rcases hregNames a e he n hn with hn' | ⟨r, hr, rfl⟩
+    · exact Or.inl (htypes _ hn')
+    · exact Or.inr (Or.inr (Or.inr ⟨r, Model.mem_cone_of_mem_coneReach hr ((reach.2 a).2 e he r.name hn), rfl⟩))
+
+/-- A former row refers to its type's names, which the block mentions, and to the block's formers and its own
+constructors. -/
+private theorem block_nested_former_refs {k : Model.K} {sp : List Model.Name} {b : BlockDecl} {reg : Registry}
+    {out : parse.Input} {raw : List env.Decl} {recursive reflexive : Bool} {res : ULevel} {idx : List ULevel}
+    {pkg : GeneratedPackageT} {rs : List Model.Row}
+    (hrows : BlockNestedRowsPost out raw b reg recursive reflexive res idx pkg rs)
+    (i : Nat) (hi : i < rs.length) (hiF : i < b.types.length) :
+    ∀ n ∈ rs[i].refs, NestedConeName sp k b rs n := by
+  intro n hn
+  obtain ⟨r', hr', hsig, _, _, hk⟩ := hrows.formers ⟨i, hiF⟩
+  rw [List.getElem?_eq_getElem hi] at hr'
+  cases Option.some.inj hr'
+  simp only [Model.Row.refs, hk, Model.Kind.refs, List.mem_append] at hn
+  rcases hn with hn | hn | hn
+  · exact Or.inr (Or.inl (List.mem_flatMap.mpr ⟨_, List.getElem_mem hiF, List.mem_append_left _ (hsig.2.2 ▸ hn)⟩))
+  · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hn
+    exact Or.inl (hrows.ctor_name (List.getElem_mem hiF) hc)
+  · exact Or.inl (hrows.former_name hn)
+
+/-- A constructor row refers to its type's names, which the block mentions, and to its family. -/
+private theorem block_nested_ctor_refs {k : Model.K} {sp : List Model.Name} {b : BlockDecl} {reg : Registry}
+    {out : parse.Input} {raw : List env.Decl} {recursive reflexive : Bool} {res : ULevel} {idx : List ULevel}
+    {pkg : GeneratedPackageT} {rs : List Model.Row}
+    (hrows : BlockNestedRowsPost out raw b reg recursive reflexive res idx pkg rs)
+    (i : Nat) (hi : i < rs.length) (hiF : b.types.length ≤ i) (hiC : i < b.types.length + totalCtorsT b) :
+    ∀ n ∈ rs[i].refs, NestedConeName sp k b rs n := by
+  intro n hn
+  have hlenS : ((rs.drop b.types.length).take (totalCtorsT b)).length = totalCtorsT b := by
+    have := hrows.count
+    simp only [List.length_take, List.length_drop]
+    omega
+  have hpairsLen := hrows.ctors.length_eq
+  have hj : i - b.types.length < ((rs.drop b.types.length).take (totalCtorsT b)).length := by omega
+  have hj' : i - b.types.length < (b.types.flatMap fun t => t.ctors.map (t, ·)).length := by omega
+  have hrel := List.Forall₂.getElem hrows.ctors (i - b.types.length) hj' hj
+  have hget : ((rs.drop b.types.length).take (totalCtorsT b))[i - b.types.length] = rs[i] := by
+    simp only [List.getElem_take, List.getElem_drop]
+    congr 1
+    omega
+  rw [hget] at hrel
+  obtain ⟨hsig, hk⟩ := hrel
+  obtain ⟨t, ht, hct⟩ := List.mem_flatMap.mp (List.getElem_mem hj')
+  obtain ⟨c, hc, hpair⟩ := List.mem_map.mp hct
+  rw [← hpair] at hsig hk
+  simp only [Model.Row.refs, hk, Model.Kind.refs, List.mem_append, List.mem_singleton] at hn
+  rcases hn with hn | rfl
+  · exact Or.inr (Or.inl (List.mem_flatMap.mpr ⟨t, ht,
+      List.mem_append_right _ (List.mem_flatMap.mpr ⟨c, hc, hsig.2.2 ▸ hn⟩)⟩))
+  · exact Or.inl (hrows.former_name (List.mem_map_of_mem ht))
+
 /-- m3-inductive §2.9 on the safe nested route (`BlockRouteOk`): every name a final row refers to is a sibling row,
-mentioned by the block, spelled, or a row of the cone. A former or constructor row refers to the names its submitted
-type mentions and to the block's formers and constructors; a restored recursor row to the names
-`restore_package_refs_closed` admits, whose registry names (containers, their constructors and the abstracted
-parameters) discovery reaches in the cone. -/
+mentioned by the block, spelled, or a row of the cone (`block_nested_former_refs`, `block_nested_ctor_refs`, and the
+recursor slice through `restore_package_refs_closed`). -/
 private theorem block_nested_refs_in_cone {k : Model.K} {sp ps : List Model.Name} {b : BlockDecl} {reg : Registry}
     {roots : BlockExpandedRoots b reg}
     {containers : List (Model.Name × ContainerAt SessionHead Model.Name)} {seeds : List (List (DExpr SessionHead))}
@@ -51088,8 +51215,7 @@ private theorem block_nested_refs_in_cone {k : Model.K} {sp ps : List Model.Name
     (hinv : Model.Inv k)
     (hcat : ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds)
     (hdisc : BlockDiscoveryLayout (logical k.entries) b ps containers seeds reg roots)
-    (hregNames : ∀ a : Fin reg.length, ∀ e ∈ reg[a].key.abstractedParams, ∀ nm ∈ e.allNames,
-      nm ∈ b.types.map (·.sig.name) ∨ ∃ r ∈ logical k.entries, r.name = nm)
+    (hregNames : BlockRegistryNames k b reg)
     (hGenHeads : BlockGeneratorHeads (BlockGeneratorName k b sp) reg.length genP sorts)
     (hrest : BlockRestoreLayout (logical k.entries) b reg genP
       (GenerateViewsT genP sorts (ps.map ULevel.param) (recUniverses.map ULevel.param) recUniverses elim kFlag)
@@ -51099,96 +51225,16 @@ private theorem block_nested_refs_in_cone {k : Model.K} {sp ps : List Model.Name
       ∀ (a : Fin reg.length) (t : IndDecl), b.types[0]? = some t →
         Lean.Name.str t.sig.name s!"rec_{a.val + 1}" ∈ rs.map (·.name)) :
     RefsInCone sp k.entries (.inductive b.params b.types) rs := by
-  let dBlock : Model.Decl := .inductive b.params b.types
-  let inCone (n : Model.Name) : Prop :=
-    n ∈ rs.map (·.name) ∨ n ∈ dBlock.mentions ∨ n ∈ sp ∨
-      ∃ row ∈ Model.cone sp k.entries dBlock List.nil, row.name = n
-  have reach := block_discovery_reach (sp := sp) (rs := List.nil) hcat hdisc
-  have coneOf {row : Model.Row} (hrow : row ∈ logical k.entries)
-      (hreach : row.name ∈ Model.coneReach sp k.entries dBlock List.nil) : inCone row.name :=
-    Or.inr (Or.inr (Or.inr ⟨row, Model.mem_cone_of_mem_coneReach hrow hreach, rfl⟩))
-  have formerName (j : Fin b.types.length) : (b.types[j]).sig.name ∈ rs.map (·.name) := by
-    obtain ⟨r, hr, hsig, -⟩ := hrows.formers j
-    exact List.mem_map.mpr ⟨r, List.mem_of_getElem? hr, hsig.1.symm⟩
-  have typeName {n : Model.Name} (hn : n ∈ b.types.map (·.sig.name)) : n ∈ rs.map (·.name) := by
-    obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hn
-    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hi
-    exact formerName ⟨j, hj⟩
-  have ctorName {i : IndDecl} {c : CtorDecl} (hi : i ∈ b.types) (hc : c ∈ i.ctors) :
-      c.sig.name ∈ rs.map (·.name) := by
-    have hpair : (i, c) ∈ b.types.flatMap fun t => t.ctors.map (t, ·) :=
-      List.mem_flatMap.mpr ⟨i, hi, List.mem_map.mpr ⟨c, hc, rfl⟩⟩
-    obtain ⟨r, hr, hsig, -⟩ := Layered.Check.forall₂_mem_left_mem hrows.ctors hpair
-    exact List.mem_map.mpr ⟨r, List.mem_of_mem_drop (List.mem_of_mem_take hr), hsig.1.symm⟩
-  have typeMention {i : IndDecl} (hi : i ∈ b.types) {n : Model.Name} (hn : n ∈ i.sig.type.mentions) :
-      n ∈ dBlock.mentions :=
-    List.mem_flatMap.mpr ⟨i, hi, List.mem_append_left _ hn⟩
-  have ctorMention {i : IndDecl} (hi : i ∈ b.types) {c : CtorDecl} (hc : c ∈ i.ctors) {n : Model.Name}
-      (hn : n ∈ c.sig.type.mentions) : n ∈ dBlock.mentions :=
-    List.mem_flatMap.mpr ⟨i, hi, List.mem_append_right _ (List.mem_flatMap.mpr ⟨c, hc, hn⟩)⟩
-  have heads : BlockGeneratorHeads inCone reg.length genP sorts := by
-    refine blockGeneratorHeads_mono (fun n hn => ?_) hGenHeads
-    rcases hn with hn | ⟨i, hi, c, hc, rfl⟩ | hn | ⟨row, hrow, rfl⟩
-    · exact Or.inl (typeName hn)
-    · exact Or.inl (ctorName hi hc)
-    · obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hn
-      exact Or.inl (hrecNames.1 i hi)
-    · exact Or.inr (Or.inr (Or.inr ⟨row, hrow, rfl⟩))
-  have hreg : ∀ a : Fin reg.length,
-      inCone reg[a].key.containerOcc ∧ (∀ cn ∈ ctorNames a, inCone cn) ∧
-      (∀ e ∈ reg[a].key.abstractedParams, ∀ n ∈ e.allNames, inCone n) ∧
-      (∀ t, b.types[0]? = some t → inCone (.str t.sig.name s!"rec_{a.val + 1}")) := by
-    intro a
-    obtain ⟨row, hrow, hname, np, ni, rec, refl, nst, all, res', idx', hk⟩ := hrest.1 a
-    have hrowReach : row.name ∈ Model.coneReach sp k.entries dBlock List.nil := hname ▸ (reach.2 a).1
-    refine ⟨hname ▸ coneOf hrow hrowReach, fun cn hcn => ?_, fun e he n hn => ?_,
-      fun t ht => Or.inl (hrecNames.2 a t ht)⟩
-    · obtain ⟨rc, hrc, rfl⟩ := former_ctor_rows_logical hinv hrow hk cn hcn
-      have hrowCone := Model.mem_cone_of_mem_coneReach hrow hrowReach
-      have href : rc.name ∈ row.refs := by
-        simp only [Model.Row.refs, hk, Model.Kind.refs, List.mem_append]
-        exact Or.inr (Or.inl hcn)
-      exact Or.inr (Or.inr (Or.inr ⟨rc, Model.cone_refs_closed hrowCone href hrc, rfl⟩))
-    · rcases hregNames a e he n hn with hn' | ⟨r, hr, rfl⟩
-      · exact Or.inl (typeName hn')
-      · exact coneOf hr ((reach.2 a).2 e he r.name hn)
-  have hrecs := restore_package_refs_closed (C := inCone) heads hreg hrest.2.1 hrest.2.2 hrows.package
+  have hrecs := restore_package_refs_closed (C := NestedConeName sp k b rs)
+    (block_nested_generator_cone hGenHeads hrows hrecNames.1)
+    (block_nested_registry_cone hinv hcat hdisc hregNames hrest.1 (fun _ hn => hrows.former_name hn) hrecNames.2)
+    hrest.2.1 hrest.2.2 hrows.package
   intro r hr n hn
   obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hr
   by_cases hiF : i < b.types.length
-  · obtain ⟨r', hr', hsig, _, _, hk⟩ := hrows.formers ⟨i, hiF⟩
-    rw [List.getElem?_eq_getElem hi] at hr'
-    cases Option.some.inj hr'
-    simp only [Model.Row.refs, hk, Model.Kind.refs, List.mem_append] at hn
-    rcases hn with hn | hn | hn
-    · exact Or.inr (Or.inl (typeMention (List.getElem_mem hiF) (hsig.2.2 ▸ hn)))
-    · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hn
-      exact Or.inl (ctorName (List.getElem_mem hiF) hc)
-    · exact Or.inl (typeName hn)
+  · exact block_nested_former_refs hrows i hi hiF n hn
   · by_cases hiC : i < b.types.length + totalCtorsT b
-    · have hlenS : ((rs.drop b.types.length).take (totalCtorsT b)).length = totalCtorsT b := by
-        have := hrows.count
-        simp only [List.length_take, List.length_drop]
-        omega
-      have hpairsLen := hrows.ctors.length_eq
-      have hj : i - b.types.length < ((rs.drop b.types.length).take (totalCtorsT b)).length := by omega
-      have hj' : i - b.types.length < (b.types.flatMap fun t => t.ctors.map (t, ·)).length := by omega
-      have hrel := List.Forall₂.getElem hrows.ctors (i - b.types.length) hj' hj
-      have hget : ((rs.drop b.types.length).take (totalCtorsT b))[i - b.types.length] = rs[i] := by
-        simp only [List.getElem_take, List.getElem_drop]
-        congr 1
-        omega
-      rw [hget] at hrel
-      obtain ⟨hsig, hk⟩ := hrel
-      have hpairMem := List.getElem_mem hj'
-      obtain ⟨t, ht, hct⟩ := List.mem_flatMap.mp hpairMem
-      obtain ⟨c, hc, hpair⟩ := List.mem_map.mp hct
-      rw [← hpair] at hsig hk
-      simp only [Model.Row.refs, hk, Model.Kind.refs, List.mem_append, List.mem_singleton] at hn
-      rcases hn with hn | rfl
-      · exact Or.inr (Or.inl (ctorMention ht hc (hsig.2.2 ▸ hn)))
-      · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ht
-        exact Or.inl (formerName ⟨j, hj⟩)
+    · exact block_nested_ctor_refs hrows i hi (by omega) hiC n hn
     · have hpkgLen := hrows.package.1
       have hjLt : i - (b.types.length + totalCtorsT b) < pkg.length := by omega
       exact hrecs ⟨_, hjLt⟩ rs[i] (by
