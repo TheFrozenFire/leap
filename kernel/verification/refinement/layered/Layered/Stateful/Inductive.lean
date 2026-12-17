@@ -47335,6 +47335,286 @@ private theorem discovery_decoded_root {s : parse.Input} {N : U32 → SessionHea
   · rw [← binders]
     exact discovery_rebind_open _ _ pair tele ids dec
 
+private def DiscoveryOriginal (rows : List Model.Row) (label : Model.Name) (ctor : inductive.Ctor) : Prop :=
+  ∃ rc ∈ rows, rc.name = label ∧ ∃ ind np, rc.kind = .ctor ind np ctor.fields.val
+
+private theorem discovery_originals {k : Model.K} (hinv : Model.Inv k)
+    {r : Model.Row} {np ni nested : Nat} {cs all : List Model.Name}
+    {rec refl : Bool} {res idx : ULevel} {trees bodies : List (DExpr SessionHead)}
+    {ls : List RawUniv} {ds : List (DExpr SessionHead)} {ctors : List inductive.Ctor}
+    (mem : r ∈ logical k.entries) (kind : r.kind = .former np ni cs rec refl nested all res idx)
+    (len : cs.length = trees.length)
+    (decls : ∀ m : Fin cs.length, ∃ rc ∈ logical k.entries, rc.name = cs[m.val] ∧ rc.params = r.params ∧
+      rc.unsafeFlag = false ∧ rc.partialFlag = false ∧ ∃ nf, rc.kind = .ctor r.name np nf ∧
+      rc.type.toOpen.toClosedDExpr = some (trees[m.val]'(len ▸ m.isLt)))
+    (spec : List.Forall₂ (DiscoverySpec r.params ls np ds) trees bodies)
+    (arity : List.Forall₂ (fun c d => discoveryArity (OpenTerm.ofDExpr d) = some c.fields.val) ctors bodies) :
+    List.Forall₂ (DiscoveryOriginal (logical k.entries)) cs ctors := by
+  refine List.forall₂_iff_get.mpr ⟨len.trans (spec.length_eq.trans arity.length_eq.symm), ?_⟩
+  intro j hj hc
+  obtain ⟨rc, hr, nameEq, _, _, _, nf, ck, read⟩ := decls ⟨j, hj⟩
+  obtain ⟨_, _, _, size⟩ := discovery_installed_ctor hinv mem kind hr (nameEq ▸ List.getElem_mem hj) ck read
+  have hb := hc.trans_eq arity.length_eq
+  obtain ⟨peeled, copied, peel, copy, body⟩ := spec.get (hj.trans_eq len) hb
+  have rigid := arity.get hc hb
+  rw [body] at rigid
+  have orig := (discovery_arity_peeled peel).mp size
+  rw [← discovery_arity_copy copy] at orig
+  have eq := Option.some.inj ((discovery_arity_inst ds 0 orig).symm.trans rigid)
+  exact ⟨rc, hr, nameEq, _, _, eq ▸ ck⟩
+
+private theorem discovery_original_family {k : Model.K} (hinv : Model.Inv k)
+    {containers : List (Model.Name × ContainerAt SessionHead Model.Name)}
+    {primary : List Model.Name} {seeds : List (List (DExpr SessionHead))} {reg : Registry}
+    {e : AuxEntryAt SessionHead Model.Name} {ctors : List inductive.Ctor}
+    (cat : ContainerCatalogueT (logical k.entries) primary containers seeds)
+    (inv : Model.RegAllocInv (discovery_lookup containers) reg) (mem : e ∈ reg)
+    (arity : List.Forall₂ (fun c d => discoveryArity (OpenTerm.ofDExpr d) = some c.fields.val) ctors e.specializedCtorBodies) :
+    ∃ r ∈ logical k.entries, r.name = e.key.containerOcc ∧
+      ∃ np ni cs rec refl nested all res idx,
+        r.kind = .former np ni cs rec refl nested all res idx ∧
+        List.Forall₂ (DiscoveryOriginal (logical k.entries)) cs ctors := by
+  obtain ⟨hd, ci, ls, ds, entries, lookup, ⟨_, _, count, batch⟩, occurs, _⟩ := inv.2 e mem
+  cases hd with
+  | priv => cases lookup
+  | «name» nm =>
+    have entry := (discovery_lookup_entry cat lookup).2
+    obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp occurs
+    let i : Fin ci.nsorts := ⟨j, hj.trans_eq count⟩
+    obtain ⟨_, _, r, hr, rn, rp, _, _, ni, cs, rec, refl, nest, res, idx, kind, len, decls⟩ :=
+      entry.2.2.2.2.2.2.2 i
+    obtain ⟨key, specs⟩ := batch i
+    refine ⟨r, hr, ?_, _, _, _, _, _, _, _, _, _, kind, ?_⟩
+    · exact rn.trans (congrArg (·.containerOcc) key).symm
+    · apply discovery_originals hinv hr kind len _ (ls := ls) (ds := ds) _ arity
+      · rw [rp, rn]; exact decls
+      · rw [rp]; exact specs
+
+private theorem discovery_record_origin {k : Model.K} (hinv : Model.Inv k)
+    {containers : List (Model.Name × ContainerAt SessionHead Model.Name)}
+    {primary : List Model.Name} {seeds : List (List (DExpr SessionHead))} {reg : Registry}
+    {e : AuxEntryAt SessionHead Model.Name} {a : DiscoveryAlloc} {out : parse.Input}
+    {rows : U32 → Option env.Decl} {qs : List (U32 × RawTerm)} {ps : alloc.vec.Vec U32}
+    {N : U32 → SessionHead} {L : U32 → ULevel}
+    (cat : ContainerCatalogueT (logical k.entries) primary containers seeds)
+    (inv : Model.RegAllocInv (discovery_lookup containers) reg) (mem : e ∈ reg)
+    (keys : NameKeysOK out.env)
+    (installed : ∀ x ∈ logical k.entries, ∃ i d, rows i = some d ∧ DenotesName out i x.name ∧ DenotesRow out d x)
+    (record : DiscoveryRecord qs out rows N L qs.length ps out.t a e) :
+    ∃ r ∈ logical k.entries, r.name = e.key.containerOcc ∧
+      ∃ np cs rec refl nested all res idx,
+        r.kind = .former np a.ind.indices.val cs rec refl nested all res idx ∧
+        List.Forall₂ (DenotesName out) a.originals cs ∧
+        List.Forall₂ (DiscoveryOriginal (logical k.entries)) cs a.ctors ∧
+        ∃ input body inner, r.type.toOpen.toClosedDExpr = some input ∧
+          DiscoverySpec r.params e.key.rawLevels np e.key.abstractedParams input body ∧
+          RawTermDenotes (termCell out.t.scope) a.ind.d.ty (bindRaw false qs inner) ∧
+          closeFreeAt qs.length 0 (block_decode N L inner) = some body := by
+  obtain ⟨_, _, _, _, ctors, j, jd, pars, original, rec, refl, nest, all, res, idx, dn, row,
+    kind, orig, _, _, _, univs, input, body, raw, root, params, ⟨t, den, tree⟩, spec, value, _, _, inner, rfl, read⟩ := record
+  obtain ⟨r, hr, rn, np, ni, cs, rec', refl', nest', all', res', idx', kr, originals⟩ :=
+    discovery_original_family hinv cat inv mem (ctors.imp fun _ _ h => by
+      obtain ⟨_, _, _, _, _, size, _⟩ := h; exact size)
+  obtain ⟨i, d, present, named, readRow⟩ := installed r hr
+  cases DenotesName.inj keys (rn ▸ named) dn
+  cases Option.some.inj (present.symm.trans row)
+  have kd := readRow.kind
+  rw [kind, kr] at kd
+  obtain ⟨pEq, arity, listed, _⟩ := kd
+  have same := forall₂_functional (R := DenotesName out) (fun _ _ _ l r => DenotesName.functional l r) params readRow.params
+  rw [same, pEq] at spec
+  rw [DenotesTerm.functional den readRow.type] at tree
+  exact ⟨r, hr, rn, np, cs, rec', refl', nest', all', res', idx', arity.symm ▸ kr, orig ▸ listed,
+    originals, input, body, inner, tree, spec, value, read⟩
+
+private def DiscoveryUpdated (c c' : inductive.Ctor) : Prop :=
+  ∃ v, c' = {c with d := {c.d with ty := v}}
+
+private theorem discovery_partition {α β : Type} {R : α → β → Prop}
+    {xs : List (List α)} {ys : List (List β)}
+    (len : xs.map List.length = ys.map List.length)
+    (pairs : List.Forall₂ R xs.flatten ys.flatten) : List.Forall₂ (List.Forall₂ R) xs ys := by
+  induction xs generalizing ys with
+  | nil => cases ys <;> first | exact .nil | contradiction
+  | cons x xs ih =>
+    cases ys with
+    | nil => contradiction
+    | cons y ys =>
+      obtain ⟨eq, rest⟩ := List.cons.inj len
+      rw [List.flatten_cons, List.flatten_cons] at pairs
+      obtain ⟨a, b, split, left, right⟩ := forall₂_append_left_inv pairs
+      have count := eq.symm.trans left.length_eq
+      cases List.append_inj_left split count
+      cases List.append_inj_right split count
+      exact .cons left (ih rest right)
+
+private theorem discovery_update_filter {xs ys : List inductive.Ctor}
+    (pairs : List.Forall₂ DiscoveryUpdated xs ys) (i : U32) :
+    List.Forall₂ DiscoveryUpdated (xs.filter (·.induct == i)) (ys.filter (·.induct == i)) := by
+  induction pairs with
+  | nil => exact .nil
+  | @cons c y _ _ h _ ih =>
+    obtain ⟨v, rfl⟩ := h
+    simp only [List.filter_cons]
+    split <;> first | exact .cons ⟨v, rfl⟩ ih | exact ih
+
+private theorem discovery_group_filter {xs : List (List inductive.Ctor)} {ns : List U32}
+    (paired : List.Forall₂ (fun i cs => ∀ c ∈ cs, c.induct = i) ns xs)
+    (distinct : ns.Nodup) :
+    ns.map (fun i => xs.flatten.filter (·.induct == i)) = xs := by
+  induction paired with
+  | nil => rfl
+  | @cons i cs ns xs parent rest ih =>
+    obtain ⟨fresh, nd⟩ := List.nodup_cons.mp distinct
+    have first : cs.filter (·.induct == i) = cs := List.filter_eq_self.mpr fun c hc => beq_iff_eq.mpr (parent c hc)
+    have tail : xs.flatten.filter (·.induct == i) = [] := by
+      apply List.filter_eq_nil_iff.mpr
+      intro c hc
+      obtain ⟨family, hf, mem⟩ := List.mem_flatten.mp hc
+      obtain ⟨j, hj, hjc⟩ := List.Forall₂.mem_right rest _ hf
+      simp [hjc c mem, show j ≠ i by rintro rfl; contradiction]
+    rw [List.flatten_cons, List.map_cons, List.filter_append, first, tail, List.append_nil]
+    congr 1
+    refine Eq.trans (List.map_congr_left ?_) (ih nd)
+    intro j hj
+    have none : cs.filter (·.induct == j) = [] := by
+      apply List.filter_eq_nil_iff.mpr
+      intro c hc
+      simp [parent c hc, show i ≠ j by rintro rfl; contradiction]
+    rw [List.filter_append, none, List.nil_append]
+
+private theorem discovery_queue_lengths {lookup : SessionHead → Option (ContainerAt SessionHead Model.Name)}
+    {primary : List SessionHead} {np : Nat} {ls : List RawUniv} {seeds outss : List (List (DExpr SessionHead))}
+    {reg : Registry} (queue : ReplaceQueueAt lookup primary SessionHead.priv sessionLitSupport np ls List.nil seeds outss reg) :
+    outss.map List.length = seeds.map List.length ++ reg.map (·.specializedCtorBodies.length) := by
+  obtain ⟨_, len, front, later⟩ := Model.ReplaceQueueAt.full_spec queue
+  simp only [List.length_nil, Nat.sub_zero] at len later
+  apply List.ext_getElem
+  · simp [len]
+  intro j hj _
+  rw [List.getElem_map]
+  by_cases lt : j < seeds.length
+  · obtain ⟨_, _, _, _, _, run⟩ := front j lt
+    rw [List.getElem_append_left (by simpa using lt), List.getElem_map]
+    exact run.length_prefix.1
+  · have fit : j - seeds.length < reg.length := by rw [List.length_map] at hj; omega
+    obtain ⟨_, _, _, _, _, _, run⟩ := later _ (Nat.zero_le _) fit
+    rw [List.getElem_append_right (by simpa using Nat.le_of_not_gt lt), List.getElem_map]
+    simp only [List.length_map]
+    simpa only [List.length_nil, Nat.sub_zero, Nat.add_sub_of_le (Nat.le_of_not_gt lt)] using run.length_prefix.1
+
+private theorem discovery_split_updates {xs : List (List inductive.Ctor)} {ns : List U32}
+    {ys : List inductive.Ctor}
+    (paired : List.Forall₂ (fun i cs => ∀ c ∈ cs, c.induct = i) ns xs)
+    (updated : List.Forall₂ DiscoveryUpdated xs.flatten ys) :
+    ∃ zs, List.Forall₂ (fun i (cs : List inductive.Ctor) => ∀ c ∈ cs, c.induct = i) ns zs ∧ zs.flatten = ys := by
+  induction paired generalizing ys with
+  | nil => cases updated; exact ⟨[], .nil, rfl⟩
+  | cons h _ ih =>
+    rw [List.flatten_cons] at updated
+    obtain ⟨a, b, rfl, left, right⟩ := forall₂_append_left_inv updated
+    obtain ⟨zs, hz, rfl⟩ := ih right
+    refine ⟨a :: zs, .cons ?_ hz, rfl⟩
+    intro c hc
+    obtain ⟨old, mem, _, rfl⟩ := List.Forall₂.mem_right left _ hc
+    exact h old mem
+
+private theorem discovery_group_update {xs : List (List inductive.Ctor)} {ns : List U32}
+    {ys : List inductive.Ctor} {ds : List (List (DExpr SessionHead))}
+    {R : inductive.Ctor → DExpr SessionHead → Prop}
+    (paired : List.Forall₂ (fun i cs => ∀ c ∈ cs, c.induct = i) ns xs)
+    (distinct : ns.Nodup) (len : xs.map List.length = ds.map List.length)
+    (updated : List.Forall₂ DiscoveryUpdated xs.flatten ys)
+    (output : List.Forall₂ R ys ds.flatten) :
+    let groups := ns.map fun i => ys.filter (·.induct == i)
+    List.Forall₂ (List.Forall₂ DiscoveryUpdated) xs groups ∧
+    List.Forall₂ (List.Forall₂ R) groups ds := by
+  intro groups
+  have split := discovery_group_filter paired distinct
+  have same : List.Forall₂ (List.Forall₂ DiscoveryUpdated) xs groups := by
+    conv => lhs; rw [← split]
+    rw [List.forall₂_map_left_iff]
+    unfold groups
+    rw [List.forall₂_map_right_iff]
+    exact List.forall₂_iff_get.mpr ⟨rfl, fun _ _ _ => discovery_update_filter updated _⟩
+  have flat : groups.flatten = ys := by
+    obtain ⟨zs, hz, eq⟩ := discovery_split_updates paired updated
+    unfold groups
+    rw [← eq, discovery_group_filter hz distinct]
+  refine ⟨same, discovery_partition ?_ (flat.symm ▸ output)⟩
+  rw [← len]
+  exact List.ext_getElem (by simp [same.length_eq]) fun i hi hj => by
+    simp only [List.getElem_map]
+    exact (same.get (by simpa using hj) (by simpa using hi)).length_eq.symm
+
+private theorem discovery_primary_lengths {s : parse.Input} {inds : List inductive.Ind}
+    {ctors : List inductive.Ctor} {hdr : inductive.BlockHeader} {b : BlockDecl}
+    {seeds : List (List (DExpr SessionHead))} (den : DenotesBlockInputs s inds ctors hdr b)
+    (shape : BlockSeeds b seeds) :
+    (inds.map (fun i => ctors.filter (·.induct == i.d.name))).map List.length = seeds.map List.length := by
+  have families := den.2.2.2.2.2.2.2.2
+  apply List.ext_getElem
+  · simp [families.length_eq, shape.length_eq]
+  intro j hj hk
+  simp only [List.getElem_map]
+  have hi : j < inds.length := by simpa using hj
+  have ht := hi.trans_eq families.length_eq
+  exact List.length_zipIdx.symm.trans (((families.get hi ht).2.2.2.2.2.2.2.2).length_eq.trans
+    (shape.get ht (by simpa using hk)).length_eq)
+
+private theorem discovery_families {s : parse.Input} {inds : List inductive.Ind}
+    {ctors : List inductive.Ctor} {hdr : inductive.BlockHeader} {b : BlockDecl}
+    {seeds outss : List (List (DExpr SessionHead))} {added : List DiscoveryAlloc} {reg : Registry}
+    {last : inductive.Nested} {R : inductive.Ctor → DExpr SessionHead → Prop}
+    (den : DenotesBlockInputs s inds ctors hdr b) (shape : BlockSeeds b seeds)
+    (order : CtorsFamilyMajor inds ctors)
+    (more : List.Forall₂ (fun a e => (∀ c ∈ a.ctors, c.induct = a.ind.d.name) ∧
+      a.ctors.length = e.specializedCtorBodies.length) added reg)
+    (sizes : outss.map List.length = seeds.map List.length ++ reg.map (·.specializedCtorBodies.length))
+    (distinct : (last.inds.val.map (·.d.name)).Nodup)
+    (expanded : last.inds.val = inds ++ added.map (·.ind))
+    (updated : List.Forall₂ DiscoveryUpdated (ctors ++ added.flatMap (·.ctors)) last.ctors.val)
+    (output : List.Forall₂ R last.ctors.val outss.flatten) :
+    List.Forall₂ (fun i ds => List.Forall₂ R (last.ctors.val.filter (·.induct == i.d.name)) ds)
+      last.inds.val outss ∧
+    ∀ a ∈ added, List.Forall₂ DiscoveryUpdated a.ctors (last.ctors.val.filter (·.induct == a.ind.d.name)) := by
+  let front := inds.map fun i => ctors.filter (·.induct == i.d.name)
+  let xs := front ++ added.map (·.ctors)
+  have paired : List.Forall₂ (fun i cs => ∀ c ∈ cs, c.induct = i) (last.inds.val.map (·.d.name)) xs := by
+    rw [expanded, List.map_append]
+    refine forall₂_append' ?_ ?_
+    · unfold front
+      rw [List.forall₂_map_left_iff, List.forall₂_map_right_iff]
+      exact List.forall₂_iff_get.mpr ⟨rfl, fun _ _ _ _ h => beq_iff_eq.mp (List.mem_filter.mp h).2⟩
+    · rw [List.map_map, List.forall₂_map_left_iff, List.forall₂_map_right_iff]
+      exact List.forall₂_iff_get.mpr ⟨rfl, fun i hi _ => (more.get hi (hi.trans_eq more.length_eq)).1⟩
+  have len : xs.map List.length = outss.map List.length := by
+    rw [sizes, ← discovery_primary_lengths den shape]
+    unfold xs front
+    rw [List.map_append, List.map_map (l := added)]
+    congr 1
+    apply List.ext_getElem
+    · simp [more.length_eq]
+    intro i hi hj
+    simp only [List.getElem_map]
+    exact (more.get (by simpa using hi) (by simpa using hj)).2
+  have flat : xs.flatten = ctors ++ added.flatMap (·.ctors) := by
+    unfold xs front
+    rw [List.flatten_append, ← List.flatMap_def, ← List.flatMap_def, ← show ctors = _ from order]
+  rw [← flat] at updated
+  obtain ⟨same, groups⟩ := discovery_group_update paired distinct len updated output
+  rw [List.forall₂_map_left_iff, List.forall₂_map_left_iff] at groups
+  refine ⟨groups, ?_⟩
+  intro a ha
+  obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp ha
+  have lt : front.length + j < xs.length := by simp [xs, hj]
+  have hit := same.get lt (lt.trans_eq same.length_eq)
+  have count : front.length = inds.length := List.length_map _
+  simp only [List.get_eq_getElem, xs, List.getElem_map,
+    List.getElem_append_right (Nat.le_add_right _ _), Nat.add_sub_cancel_left] at hit
+  simp only [expanded, count, List.getElem_append_right (Nat.le_add_right _ _), Nat.add_sub_cancel_left, List.getElem_map] at hit
+  exact hit
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
