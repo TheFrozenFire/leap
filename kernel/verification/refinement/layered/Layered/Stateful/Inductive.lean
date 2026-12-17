@@ -67661,59 +67661,51 @@ private theorem block_nested_unsafe_rows_nodup {out : parse.Input}
   exact distinct hrel (hrawNames ▸ hStageNodup)
 
 private theorem block_nested_unsafe_layout_primary {cur out : parse.Input}
-    {inds : alloc.vec.Vec inductive.Ind} {b : BlockDecl} {recnames : alloc.vec.Vec U32}
-    {nst nst' : inductive.Nested} {recmap : alloc.vec.Vec (U32 × U32)} {aux : alloc.vec.Vec U32}
-    {generated : alloc.vec.Vec env.Decl} {nested : Usize} {rs rsF rsC rsG : List Model.Row}
-    {npL nmL nminL : Nat}
-    (hPrimLen : inds.val.length = b.types.length)
-    (hRecnames : ∀ s : Fin b.types.length, ∃ rn, recnames.val[s.val]? = some rn ∧
-      DenotesName cur rn (.str (b.types[s]).sig.name "rec"))
-    (hIndNames : ∀ s : Fin b.types.length,
-      DenotesName cur (inds.val[s.val]'(hPrimLen.symm ▸ s.isLt)).d.name (b.types[s]).sig.name)
+    {inds : List inductive.Ind} {nst nst' : inductive.Nested}
+    {recmap : alloc.vec.Vec (U32 × U32)} {aux : alloc.vec.Vec U32}
+    {generated : alloc.vec.Vec env.Decl} {rs rsF rsC rsG : List Model.Row}
+    {npL nmL nminL nTypes totalCtors j : Nat} {tName : Model.Name} {rn : U32} {ind0 : inductive.Ind}
+    (hjI : j < inds.length)
+    (hind0 : inds[j]? = some ind0)
+    (hauxGet : aux.val[j]? = some rn)
+    (hremap : remapRec (alloc.vec.Vec.deref recmap).val rn = rn)
+    (hrnDen : DenotesName cur rn (.str tName "rec"))
+    (hind0Den : DenotesName cur ind0.d.name tName)
     (hExtAll : ArenasExtend cur out)
     (hNodupInds : (nst'.inds.val.map (·.d.name)).Nodup)
     (hSetInds : nst'.inds.val = nst.inds.val.map (fun d => { d with nested := alloc.vec.Vec.len nst.mapping }))
     (hNstMapEq : nst'.mapping = nst.mapping)
-    (hTakeInds : nst.inds.val.take inds.val.length = inds.val)
-    (hDropInds : (nst.inds.val.drop inds.val.length).map (·.d.name) = nst.mapping.val.map Prod.fst)
-    (hRemapPrimary : ∀ j < inds.val.length,
-      ∃ rn, recnames.val[j]? = some rn ∧ aux.val[j]? = some rn ∧
-        remapRec (alloc.vec.Vec.deref recmap).val rn = rn)
-    (hrsSplit : rs = rsF ++ rsC ++ rsG) (fsLen : rsF.length = b.types.length) (csLen : rsC.length = totalCtorsT b)
-    (hRec : ∀ j < b.types.length + nested.val,
-      NestedUnsafeRecRow out nst' recmap aux generated rsG npL nmL nminL j) :
-    ∀ s : Fin b.types.length, ∃ r, rs[b.types.length + totalCtorsT b + s.val]? = some r ∧
-      r.name = .str (b.types[s]).sig.name "rec" ∧
-      ∃ np ni nm nmin rules kf, r.kind = .recursor np ni nm nmin rules kf (b.types[s]).sig.name := by
-  intro s
-  have hsI : s.val < inds.val.length := hPrimLen.symm ▸ s.isLt
+    (hTakeInds : nst.inds.val.take inds.length = inds)
+    (hDropInds : (nst.inds.val.drop inds.length).map (·.d.name) = nst.mapping.val.map Prod.fst)
+    (hrsSplit : rs = rsF ++ rsC ++ rsG) (fsLen : rsF.length = nTypes) (csLen : rsC.length = totalCtors)
+    (hRec : NestedUnsafeRecRow out nst' recmap aux generated rsG npL nmL nminL j) :
+    ∃ r, rs[nTypes + totalCtors + j]? = some r ∧
+      r.name = .str tName "rec" ∧
+      ∃ np ni nm nmin rules kf, r.kind = .recursor np ni nm nmin rules kf tName := by
   obtain ⟨r, d', ind', -, rules, indH, indName, dName, hrGet, -, hind', hdNameGet, hdNameEq,
-    hden, -, -, hindDen, hindNone, hrKind, -, -⟩ := hRec s.val (Nat.lt_of_lt_of_le s.isLt (Nat.le_add_right _ _))
-  obtain ⟨rn, hrnGet, hauxGet, hremap⟩ := hRemapPrimary s.val hsI
+    hden, -, -, hindDen, hindNone, hrKind, -, -⟩ := hRec
   have hdEq : dName = rn := Option.some.inj (hdNameGet.symm.trans hauxGet)
   have hd'NameEq : d'.name = rn := hdNameEq.trans (hdEq ▸ hremap)
-  obtain ⟨rn', hrn'Get, hrnDen⟩ := hRecnames s
-  have hrnEq : rn' = rn := Option.some.inj (hrn'Get.symm.trans hrnGet)
-  have hNameEq : r.name = .str (b.types[s]).sig.name "rec" :=
-    DenotesName.functional hden.name (hd'NameEq.symm ▸ (hrnEq ▸ hrnDen).mono hExtAll)
-  have hindOrig : ind'.d.name = (inds.val[s.val]'hsI).d.name := by
+  have hNameEq : r.name = .str tName "rec" :=
+    DenotesName.functional hden.name (hd'NameEq.symm ▸ hrnDen.mono hExtAll)
+  have hindOrig : ind'.d.name = ind0.d.name := by
     rw [hSetInds, List.getElem?_map] at hind'
-    have ht : nst.inds.val[s.val]? = some (inds.val[s.val]'hsI) := by
-      have h1 : (nst.inds.val.take inds.val.length)[s.val]? = inds.val[s.val]? := congrArg (·[s.val]?) hTakeInds
-      rw [List.getElem?_take_of_lt hsI] at h1
-      exact h1.trans (List.getElem?_eq_getElem hsI)
+    have ht : nst.inds.val[j]? = some ind0 := by
+      have h1 : (nst.inds.val.take inds.length)[j]? = inds[j]? := congrArg (·[j]?) hTakeInds
+      rw [List.getElem?_take_of_lt hjI] at h1
+      exact h1.trans hind0
     rw [ht] at hind'; exact congrArg (·.d.name) (Option.some.inj hind').symm
   have hNotInMap : ind'.d.name ∉ nst'.mapping.val.map Prod.fst := by
     rw [hindOrig, hNstMapEq, ← hDropInds]
     have hNamesEq : nst'.inds.val.map (·.d.name) = nst.inds.val.map (·.d.name) := by
       rw [hSetInds, List.map_map]; rfl
     have hIndsNd : (nst.inds.val.map (·.d.name)).Nodup := hNamesEq ▸ hNodupInds
-    rw [← List.take_append_drop inds.val.length nst.inds.val, List.map_append, hTakeInds] at hIndsNd
-    exact fun hm => (List.nodup_append.mp hIndsNd).2.2 _ (List.mem_map.mpr ⟨_, List.getElem_mem hsI, rfl⟩) _ hm rfl
-  have hindHEq : indH = (inds.val[s.val]'hsI).d.name :=
+    rw [← List.take_append_drop inds.length nst.inds.val, List.map_append, hTakeInds] at hIndsNd
+    exact fun hm => (List.nodup_append.mp hIndsNd).2.2 _ (List.mem_map.mpr ⟨ind0, List.mem_of_getElem? hind0, rfl⟩) _ hm rfl
+  have hindHEq : indH = ind0.d.name :=
     (hindNone (list_find?_eq_none_of_not_mem hNotInMap)).trans hindOrig
-  have hindNameEq : indName = (b.types[s]).sig.name :=
-    DenotesName.functional hindDen (hindHEq.symm ▸ (hIndNames s).mono hExtAll)
+  have hindNameEq : indName = tName :=
+    DenotesName.functional hindDen (hindHEq.symm ▸ hind0Den.mono hExtAll)
   refine ⟨r, ?_, hNameEq, _, _, _, _, rules, false, hindNameEq ▸ hrKind⟩
   rw [hrsSplit, List.getElem?_append_right (by rw [List.length_append, fsLen, csLen]; exact Nat.le_add_right _ _),
     List.length_append, fsLen, csLen, Nat.add_sub_cancel_left]
@@ -67859,12 +67851,7 @@ private theorem block_nested_unsafe_layout {s₁ cur input5 out : parse.Input} {
       obtain ⟨rRaw, hrRaw, hShaped⟩ := hRulesRaw rawRule hrawMem
       exact ⟨restoredRuleRaw_to_ruleShaped hTargets hrRaw hShaped hDenRule, fun h => Bool.noConfusion h⟩
   refine ⟨ps, nested.val, recursive, reflexive, resL, idxLs, hTypesNe, hfront.universes, levelsLen, hBlockFlags,
-    hRsNodup, hAllFlags, by rw [hrsSplit]; simp [fsLen, csLen, hGLen, Nat.add_assoc], ?_, ?_,
-    block_nested_unsafe_layout_primary hfront.primaryCount hfront.recnames.2
-      (fun s => (List.Forall₂.getElem hfront.denotes.2.2.2.2.2.2.2.2 s.val
-        (hfront.primaryCount.symm ▸ s.isLt) s.isLt).1.1)
-      hExtAll hNodupInds hSetInds hNstMapEq hTakeInds hDropInds
-      hRemapPrimary hrsSplit fsLen csLen hRec,
+    hRsNodup, hAllFlags, by rw [hrsSplit]; simp [fsLen, csLen, hGLen, Nat.add_assoc], ?_, ?_, ?_,
     block_nested_unsafe_layout_aux hfront hExt5Out hTypesNe hIndsPos hNestedLen hRecMapLen hFirstNameDen
       hRecMapDen hRemapAux hrsSplit fsLen csLen hRec,
     hUnsafeRules⟩
@@ -67876,6 +67863,15 @@ private theorem block_nested_unsafe_layout {s₁ cur input5 out : parse.Input} {
   · have hSlice : (rs.drop b.types.length).take (totalCtorsT b) = rsC := by
       rw [hrsSplit, List.append_assoc, List.drop_left' fsLen, List.take_left' csLen]
     rw [hSlice]; exact hCtorsAt
+  · intro s
+    have hsI : s.val < inds.val.length := hfront.primaryCount.symm ▸ s.isLt
+    obtain ⟨rn, hrnGet, hauxGet, hremap⟩ := hRemapPrimary s.val hsI
+    obtain ⟨rn', hrn'Get, hrnDen⟩ := hfront.recnames.2 s
+    have hrnEq : rn' = rn := Option.some.inj (hrn'Get.symm.trans hrnGet)
+    have hfam := List.Forall₂.getElem hfront.denotes.2.2.2.2.2.2.2.2 s.val hsI s.isLt
+    exact block_nested_unsafe_layout_primary hsI (List.getElem?_eq_getElem hsI) hauxGet hremap
+      (hrnEq ▸ hrnDen) hfam.1.1 hExtAll hNodupInds hSetInds hNstMapEq hTakeInds hDropInds
+      hrsSplit fsLen csLen (hRec s.val (Nat.lt_of_lt_of_le s.isLt (Nat.le_add_right _ _)))
 
 /-- m3-inductive §2.2 nested route on an unsafe block (§3.4): the route of `block_route_nested`, which on an unsafe
 block owes the unsafe layout after restoration, `RestoredHeadsOK` of every restored recursor and the common part
