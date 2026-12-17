@@ -16,7 +16,7 @@ reads each former (a stage head) as an axiom (`Layered.Check.rekindWorld`).
   with the heads re-kinded to axioms.
 * `keepClosed_stage`, `knownKept_stage`: the restriction is a closed subworld that keeps the
   resolved `Nat`/`Bool` builtins.
-* `stage_world_agrees`, `stage_world_agrees_pub`: the stage world agrees with the family-axiom
+* `stage_world_agrees`: the stage world agrees with the family-axiom
   logical world at a host of the cone. The predecessor rows are coupled in `W` with the heads masked
   (`PhysWorldCoupled (maskWorld W (headSet heads))`), since a fresh head may be a fixed spelling.
   Resolved `Nat`/`Bool` heads are excluded: a successful self-declaration of `Nat` or `Bool` gets its
@@ -673,68 +673,5 @@ theorem stage_world_agrees {P : Model.Pred} {ν : Model.Renaming} {W : World} {g
     exact .inl ⟨η₀, eq⟩
 
 end
-
-/-- **Stage world agreement, primary formers.** The same agreement with the primary formers only,
-read in `fe.pubEnv` through `pubAxRoles` (the stages after nested restoration). -/
-theorem stage_world_agrees_pub {P : Model.Pred} {ν : Model.Renaming} {W : World} {g : GenContextC}
-    {K : U32 → Prop} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
-    {b : Model.BlockDecl} {syn : Model.BlockSyn b}
-    {fe : Leap.SessionTheory.FormerEv P.E syn.universes.length (b.types.length + syn.registry.length)}
-    {hprimNd : (b.types.map (·.sig.name)).Nodup}
-    {hnamesFresh : ∀ n ∈ Model.blockRowNames b syn, n ∉ P.rows.map (·.name)}
-    {hnd : syn.universes.Nodup}
-    {headOf : Fin b.types.length → U32}
-    {ps : List U32} {hpsnd : ps.Nodup} {u p : Bool}
-    (hc : PhysWorldCoupled (maskWorld W (headSet (List.ofFn headOf))) g decodeName C)
-    (hHosts : Model.Hosts P ν C) (hClosed : ConeRefsClosed C)
-    (hNatVer : ConeNativeVerified P ν (maskWorld W (headSet (List.ofFn headOf))) g decodeName C hc)
-    (hheadInj : Function.Injective headOf)
-    (hheadSafe : ∀ s d, W.decl (headOf s) = some d → d.Safe)
-    (hheadsOut : ∀ s, keepOfCone C decodeName (headOf s) = false)
-    (hreserved : ∀ sp ∈ reservedSpellings, ∀ s, g.resolve sp ≠ some (headOf s))
-    (hbare : Stage1World (restrictWorld W (keepOfStage W C decodeName (List.ofFn headOf)))
-      (headSet (List.ofFn headOf)))
-    (hheadTypes : ∀ s d, W.decl (headOf s) = some d →
-      d.params.map decodeName = syn.universes.map some ∧
-      ∃ t : Model.Term,
-        PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName d.ty t ∧
-        (∀ nm ∈ t.mentions, ∃ r ∈ C, r.name = nm) ∧ t.LevelsIn syn.universes ∧
-        (TermHasNatTree t → NatLitInCone (maskWorld W (headSet (List.ofFn headOf))) g C decodeName) ∧
-        (∀ text, TermHasString text t →
-          StrLitHeadsInCone (maskWorld W (headSet (List.ofFn headOf))) g C decodeName text) ∧
-        Model.CertReads P.E P.ρ syn.universes hnd .nil (fun _ => none) (t.rename ν)
-          (fe.A (Fin.castAdd syn.registry.length s))) :
-    ∃ B : BindingTable fe.pubEnv
-        (Model.axPre P.pre (fun s : Fin b.types.length => fe.A (Fin.castAdd syn.registry.length s))
-          b.types.length (Nat.le_refl _)),
-      (∀ n, B.resolve n =
-        if keepOfCone C decodeName n || headSet (List.ofFn headOf) n then some (handleOcc n)
-        else none) ∧
-      (∀ n r, r ∈ C → decodeName n = some r.name →
-        B.coord (handleOcc n) = (Model.pubAxRoles P fe hprimNd hnamesFresh).coord (ν.f r.name)) ∧
-      (∀ s, B.coord (handleOcc (headOf s)) =
-        (Model.pubAxRoles P fe hprimNd hnamesFresh).coord ((b.types[s]).sig.name)) ∧
-      (∀ sp, B.support sp = (g.resolve sp).bind fun h => B.resolve h) ∧
-      (∀ {ι} (η : Head _ (.inductive ι)), B.indDecor η =
-        (Model.pubAxRoles P fe hprimNd hnamesFresh).indDecor η) ∧
-      Layered.Check.BindingTableExtends (predBindingTable P ν g decodeName C hc.decodeInj) B
-        (Leap.SessionTheory.axEnvPrefix P.E fe.pub.A b.types.length (Nat.le_refl b.types.length)) ∧
-      WorldAgreesC (stageWorld W C decodeName (List.ofFn headOf)) g K
-        { ζ := _
-          E := fe.pubEnv
-          hE := Leap.SessionTheory.FormerEv.pubEnv_envWF P.wf fe
-          pre := Model.axPre P.pre (fun s : Fin b.types.length => fe.A (Fin.castAdd syn.registry.length s))
-            b.types.length (Nat.le_refl _)
-          B := B
-          nodes := nodesOfWorld W
-          srcLevels := srcLevelsOfWorld W
-          ps := ps
-          hnodup := hpsnd
-          unsafe_ := u
-          partial_ := p } :=
-  stage_world_agrees (fe := fe.pub) (family := Model.primNamesFn b)
-    (hi := Model.primNamesFn_inj hprimNd)
-    (hf := fun s => Model.coord_none_of_not_mem_rows P (hnamesFresh _ (Model.primNamesFn_mem_blockRowNames b syn s)))
-    hc hHosts hClosed hNatVer hheadInj hheadSafe hheadsOut hreserved hbare hheadTypes
 
 end Layered.Stateful.HostBridge
