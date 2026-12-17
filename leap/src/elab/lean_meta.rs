@@ -3793,7 +3793,7 @@ fn force_new_snapshot_tasks<C: Core>(
         if len <= snap_before {
             return Ok(None);
         }
-        Obj::array_of((snap_before..len).filter_map(|i| arr.get(i).map(|x| x.to_owned())))
+        Obj::array_of((snap_before..len).map(|i| arr.get(i).expect("snapshot task in range").to_owned()))
     };
     let msgs = lean_rt::calls::snapshot_messages(rt, slice, lean_rt::typed::Erased)?;
     Ok(Some(msgs))
