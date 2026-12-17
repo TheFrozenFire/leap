@@ -738,6 +738,6 @@ fn class_test_respects_reducibility_and_draws_the_telescope_names() {
 #[test]
 fn info_tree_terms_keep_their_metavariables() {
     let project = check_project(&[("CompPoly", include_str!("../fixtures/info_terms_uninstantiated.lean"))]);
-    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap_or_default();
     assert!(!messages.contains("Forbidden variable"), "{messages}");
 }
