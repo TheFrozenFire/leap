@@ -44619,6 +44619,7 @@ private theorem discovery_miss_run
     (read : RawTermDenotes (termCell s.t.scope) i x)
     (source : DiscoverySource {base with t := s.t} np x)
     (children : ∀ k r, RawTermDenotes (termCell s.t.scope) k r → sizeOf r < sizeOf x →
+      (∀ h, RawConstHeadIn h r → RawConstHeadIn h x) →
       DiscoverySource {base with t := s.t} np r →
       DiscoveryChild base rows lookup primary np ls N L reg ns s k r)
     (noHit : ∀ cb e, closeFreeAt np cb (block_decode N L x) = some e → dexprNoPriv e →
@@ -44648,9 +44649,9 @@ private theorem discovery_miss_run
     obtain ⟨_, _, _, _, _, hv⟩ := denotes_packed_view_of_cell hc
     rw [hv] at get
     cases Result.ok_injective get
-    have left := children _ _ h₁ (by simp; omega)
+    have left := children _ _ h₁ (by simp; omega) (fun _ h => .inl h)
       ⟨⟨fun i h => source.1.1 i (.inl h), source.1.2.1⟩, fun i h => source.2 i (.inl h)⟩
-    have right := children _ _ h₂ (by simp)
+    have right := children _ _ h₂ (by simp) (fun _ h => .inr h)
       ⟨⟨fun i h => source.1.1 i (.inr h), source.1.2.2⟩, fun i h => source.2 i (.inr h)⟩
     first
     | exact discovery_binary_run .App .app store cache left right
@@ -44663,25 +44664,26 @@ private theorem discovery_miss_run
     obtain ⟨_, _, _, hv⟩ := denotes_packed_view_of_cell hc
     rw [hv] at get
     cases Result.ok_injective get
-    exact discovery_let_run store cache (children _ _ h₁ (by simp; omega)
+    exact discovery_let_run store cache (children _ _ h₁ (by simp; omega) (fun _ h => .inl h)
       ⟨⟨fun i h => source.1.1 i (.inl h), source.1.2.1⟩, fun i h => source.2 i (.inl h)⟩)
-      (children _ _ h₂ (by simp; omega)
-      ⟨⟨fun i h => source.1.1 i (.inr (.inl h)), source.1.2.2.1⟩, fun i h => source.2 i (.inr (.inl h))⟩) (children _ _ h₃ (by simp)
+      (children _ _ h₂ (by simp; omega) (fun _ h => .inr (.inl h))
+      ⟨⟨fun i h => source.1.1 i (.inr (.inl h)), source.1.2.2.1⟩, fun i h => source.2 i (.inr (.inl h))⟩) (children _ _ h₃ (by simp) (fun _ h => .inr (.inr h))
       ⟨⟨fun i h => source.1.1 i (.inr (.inr h)), source.1.2.2.2⟩, fun i h => source.2 i (.inr (.inr h))⟩) run
   | proj hc h =>
     obtain ⟨_, _, _, hv⟩ := denotes_packed_view_of_cell hc
     rw [hv] at get
     cases Result.ok_injective get
-    exact discovery_proj_run store cache (children _ _ h (by simp)
+    exact discovery_proj_run store cache (children _ _ h (by simp) (fun _ h => h)
       ⟨⟨fun i h => source.1.1 i (.inr h), source.1.2⟩, fun i h => source.2 i h⟩) run
 
 /-- Induct on the decoded term. A cache miss inspects the outermost container
 before descending, and each later child starts at the preceding registry added. -/
 private theorem discovery_replace_run
-    {initial : inductive.Nested} {start : parse.Input} {past : Registry}
+    {Q : SessionHead → Prop} {initial : inductive.Nested} {start : parse.Input} {past : Registry}
     (slot : ∀ h ci, lookup h = some ci → ci.siblingOccs[ci.sortIdx]? = some ci.occ)
     (miss : ∀ {st mid added k r}, DiscoveryStore rows st mid →
       DiscoveryEffect base rows N L np initial start st mid added →
+      (∀ h, RawConstHeadIn h r → Q (N h)) →
       DiscoverySource {base with t := mid.t} np r → RawTermDenotes (termCell mid.t.scope) k r →
       inductive.nested_container_hit
         inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleShared3SliceU32Bool
@@ -44692,6 +44694,7 @@ private theorem discovery_replace_run
     (hit : ∀ {st mid added k r result final v found}, DiscoveryStore rows st mid →
       DiscoveryEffect base rows N L np initial start st mid added →
       DiscoveryCacheAt lookup primary np ls N L (reg ++ added) mid.t.scope st →
+      (∀ h, RawConstHeadIn h r → Q (N h)) →
       DiscoverySource {base with t := mid.t} np r → RawTermDenotes (termCell mid.t.scope) k r →
       inductive.nested_container_hit
         inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleShared3SliceU32Bool
@@ -44700,6 +44703,7 @@ private theorem discovery_replace_run
       DiscoveryResult base rows lookup primary np ls N L (reg ++ added) st mid r result final v)
     (store : DiscoveryStore rows ns s)
     (prior : DiscoveryEffect base rows N L np initial start ns s past)
+    (query : ∀ h, RawConstHeadIn h x → Q (N h))
     (cache : DiscoveryCacheAt lookup primary np ls N L (reg ++ past) s.t.scope ns)
     (source : DiscoverySource {base with t := s.t} np x)
     (read : RawTermDenotes (termCell s.t.scope) i x)
@@ -44713,10 +44717,10 @@ private theorem discovery_replace_run
     rw [inductive.Nested.replace_uncached.eq_def] at splitRun
     obtain ⟨opt, probe, _⟩ := bind_eq_ok splitRun
     cases opt with
-    | some found => exact hit store prior cache source read probe uncached
+    | some found => exact hit store prior cache query source read probe uncached
     | none =>
-      refine discovery_miss_run store cache read source ?_ (miss store prior source read probe) probe uncached
-      intro k r den smaller src st mid fresh final result v physical effect memo child
+      refine discovery_miss_run store cache read source ?_ (miss store prior query source read probe) probe uncached
+      intro k r den smaller sub src st mid fresh final result v physical effect memo child
       have den' := den.mono effect.1.2.2.1.cells
       have after := (physical.replace (rawTermDenotes_lt physical.terms.store.terms.store den') child).1
       have grow := arenasExtend_terms_of_prefix (s := {base with t := s.t}) store.terms physical.terms effect.1.1
@@ -44724,7 +44728,7 @@ private theorem discovery_replace_run
       rw [List.append_assoc] at memo
       refine ⟨after, ?_⟩
       rw [List.append_assoc]
-      exact ih _ (by omega) physical more memo (src.mono grow) den' child rfl
+      exact ih _ (by omega) physical more (fun h hh => query h (sub h hh)) memo (src.mono grow) den' child rfl
 
 end DiscoveryReplace
 
@@ -45400,6 +45404,146 @@ private theorem discovery_hit_run {k : Model.K} (hinv : Model.Inv k)
     lvls get le vals closed decoded nat str ?_ occ cache memo whole selected output
   intro r mem i hi
   exact heads i (constIn_foldl_app.mpr (.inr ⟨r, mem, hi⟩))
+
+/-- Only constants can trigger a catalogue lookup. A projection contributes
+the constants of its operand, independently of its owner. -/
+private theorem discovery_seed_query {N : U32 → SessionHead} {L : U32 → ULevel}
+    {np cb : Nat} {raw : RawTerm} {d : DExpr SessionHead} {i : U32} {Q : SessionHead → Prop}
+    (dec : closeFreeAt np cb (block_decode N L raw) = some d) (valid : DExprHeadsIn Q d)
+    (occ : RawConstHeadIn i raw) : Q (N i) := by
+  induction raw generalizing cb d with
+  | const n us =>
+    cases (show n = i from occ)
+    cases dec
+    exact valid
+  | app _ _ ih ig | pi _ _ ih ig | lam _ _ ih ig =>
+    simp only [block_decode, closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at dec
+    obtain ⟨_, hx, _, hy, rfl⟩ := dec
+    exact occ.elim (ih hx valid.1) (ig hy valid.2)
+  | letE _ _ _ it iv ib =>
+    simp only [block_decode, closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at dec
+    obtain ⟨_, ht, _, hv, _, hb, rfl⟩ := dec
+    exact occ.elim (it ht valid.1) fun h => h.elim (iv hv valid.2.1) (ib hb valid.2.2)
+  | proj _ _ _ ih =>
+    simp only [block_decode, closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at dec
+    obtain ⟨_, hx, rfl⟩ := dec
+    exact ih hx valid occ
+  | _ => cases occ
+
+private theorem discovery_query_spine {r : RawTerm} {n : U32} {us : List U32}
+    (head : (RawTerm.spine r).1 = .const n us) : RawConstHeadIn n r := by
+  induction r with
+  | const => cases head; rfl
+  | app _ _ ih _ => exact .inl (ih head)
+  | _ => cases head
+
+private def discovery_lookup (containers : List (Model.Name × ContainerAt SessionHead Model.Name)) :
+    SessionHead → Option (ContainerAt SessionHead Model.Name)
+  | .name n => (containers.find? (·.1 == n)).map Prod.snd
+  | .priv _ => none
+
+private def discovery_query (containers : List (Model.Name × ContainerAt SessionHead Model.Name))
+    (seeds : List (List (DExpr SessionHead))) : SessionHead → Prop
+  | .name n => n ∈ catalogueQueried containers seeds
+  | .priv _ => True
+
+private theorem discovery_query_seeds {containers : List (Model.Name × ContainerAt SessionHead Model.Name)}
+    {seeds : List (List (DExpr SessionHead))} :
+    ∀ x ∈ seeds.flatten, DExprHeadsIn (discovery_query containers seeds) x := by
+  intro x mem
+  exact dexprHeadsIn_of_constNames (Q := fun n => n ∈ catalogueQueried containers seeds) x
+    (fun _ hn => List.mem_flatMap.mpr ⟨x, List.mem_append_left _ mem, hn⟩)
+
+private theorem discovery_query_ctors {containers : List (Model.Name × ContainerAt SessionHead Model.Name)}
+    {seeds : List (List (DExpr SessionHead))} {h : SessionHead} {ci : ContainerAt SessionHead Model.Name}
+    (hit : discovery_lookup containers h = some ci) :
+    ∀ cs ∈ ci.siblingCtors, ∀ ct ∈ cs, DExprHeadsIn (discovery_query containers seeds) ct := by
+  cases h with
+  | priv => cases hit
+  | «name» n =>
+    have mem := Model.find?_fst_mem (containers := containers) (n := n) hit
+    intro cs hs ct hc
+    exact dexprHeadsIn_of_constNames (Q := fun n => n ∈ catalogueQueried containers seeds) ct
+      (fun _ hn => List.mem_flatMap.mpr ⟨ct, List.mem_append_right _
+        (List.mem_flatMap.mpr ⟨(n, ci), mem, List.mem_flatten.mpr ⟨cs, hs, hc⟩⟩), hn⟩)
+
+section DiscoveryCatalogue
+variable {containers : List (Model.Name × ContainerAt SessionHead Model.Name)}
+    {seeds : List (List (DExpr SessionHead))} {primary : List Model.Name}
+    {rs : List Model.Row} {rows : U32 → Option env.Decl} {base : parse.Input}
+    {ci : ContainerAt SessionHead Model.Name} {i : U32} {nm : Model.Name}
+    {skip : List U32}
+
+private theorem discovery_lookup_entry
+    (cat : ContainerCatalogueT rs primary containers seeds)
+    (get : discovery_lookup containers (.name nm) = some ci) :
+    ci.occ = nm ∧ ContainerEntryOK rs ci.occ ci := by
+  have mem := Model.find?_fst_mem (containers := containers) (n := nm) get
+  have entry : ContainerEntryOK rs nm ci := cat.2.2.1 _ mem
+  exact ⟨entry.1, by rw [entry.1]; exact entry⟩
+
+private theorem discovery_lookup_hit {d : env.Decl} {np ix cs rec refl nst all res lv}
+    (cat : ContainerCatalogueT rs primary containers seeds)
+    (installed : ∀ x ∈ rs, ∃ j raw, rows j = some raw ∧ DenotesName base j x.name ∧ DenotesRow base raw x)
+    (keys : NameKeysOK base.env) (den : DenotesName base i nm)
+    (skipPrim : nm ∈ primary → i ∈ skip ∨ rows i = none)
+    (query : discovery_query containers seeds (.name nm))
+    (allowed : i ∉ skip) (row : rows i = some d)
+    (kind : d.kind = .Inductive np ix cs rec refl nst all res lv) :
+    ∃ ci, discovery_lookup containers (.name nm) = some ci ∧ ContainerEntryOK rs ci.occ ci ∧
+      DenotesName base i ci.occ ∧ np.val = ci.nparams ∧
+      List.Forall₂ (DenotesName base) d.params.val ci.levelParams ∧
+      List.Forall₂ (DenotesName base) all.val ci.siblingOccs := by
+  have noPrim : nm ∉ primary := by
+    intro mem
+    have := (skipPrim mem).resolve_left allowed
+    rw [row] at this
+    contradiction
+  have read (x : Model.Row) (mem : x ∈ rs) (eq : x.name = nm) : DenotesRow base d x := by
+    obtain ⟨j, raw, found, named, read⟩ := installed x mem
+    rw [eq] at named
+    cases DenotesName.inj keys den named
+    cases Option.some.inj (row.symm.trans found)
+    exact read
+  have mem : nm ∈ containers.map Prod.fst := by
+    by_contra absent
+    obtain ⟨x, hx, eq, notFormer⟩ := cat.2.2.2 nm query noPrim absent
+    have shape := (read x hx eq).kind
+    rw [kind] at shape
+    cases h : x.kind <;> rw [h] at shape notFormer <;> contradiction
+  obtain ⟨⟨n, ci⟩, hc, eq⟩ := List.mem_map.mp mem
+  change n = nm at eq
+  subst n
+  have get := Model.find?_fst_eq_some cat.1 hc
+  obtain ⟨nameEq, entry⟩ := discovery_lookup_entry cat (nm := nm) (ci := ci) get
+  obtain ⟨r, hr, nr, pr, _, _, _, _, _, _, _, _, _, kr⟩ := entry.2.2.2.2.2.2.1
+  have rd := read r hr (nr.trans nameEq)
+  have shape := rd.kind
+  rw [kind, kr] at shape
+  exact ⟨ci, get, entry, nameEq.symm ▸ den, shape.1, pr ▸ rd.params, shape.2.2.2.2.2.2.1⟩
+
+private theorem discovery_lookup_row {s : parse.Input}
+    (cat : ContainerCatalogueT rs primary containers seeds)
+    (installed : ∀ x ∈ rs, ∃ j raw, rows j = some raw ∧ DenotesName base j x.name ∧ DenotesRow base raw x)
+    (keys : NameKeysOK base.env) (den : DenotesName base i nm)
+    (table : EnvRows s.env rows) (skipped : i ∈ skip → nm ∈ primary)
+    (get : discovery_lookup containers (.name nm) = some ci) :
+    ∃ cd : env.Decl, ∃ pars ix cs rec refl nst all res lv, i ∉ skip ∧
+      lookupDeclInMap s.env.decls i = .ok (some cd) ∧
+      cd.kind = .Inductive pars ix cs rec refl nst all res lv ∧ pars.val = ci.nparams := by
+  obtain ⟨eq, entry⟩ := discovery_lookup_entry cat get
+  have allowed : i ∉ skip := fun h => cat.2.1 nm (skipped h)
+    (List.mem_map.mpr ⟨(nm, ci), Model.find?_fst_mem get, rfl⟩)
+  obtain ⟨r, hr, nr, _, _, _, _, _, _, _, _, _, _, kr⟩ := entry.2.2.2.2.2.2.1
+  obtain ⟨j, cd, row, named, read⟩ := installed r hr
+  rw [nr, eq] at named
+  cases DenotesName.inj keys den named
+  have shape := read.kind
+  rw [kr] at shape
+  cases kind : cd.kind <;> rw [kind] at shape <;> try contradiction
+  exact ⟨cd, _, _, _, _, _, _, _, _, _, allowed, (table.map i).trans (congrArg Result.ok row), kind, shape.1⟩
+
+end DiscoveryCatalogue
 
 end DiscoverySimulation
 
