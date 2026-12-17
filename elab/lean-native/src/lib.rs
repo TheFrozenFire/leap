@@ -282,3 +282,188 @@ pub fn link(bin: &Path, work: &Path, symbols: &[String], objects: &[PathBuf], li
     Ok(())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lean_rt::interp::{Host, R, Rt};
+    use lean_rt::native::{Image, ModuleSource};
+    use lean_rt::view::{Array, Nat, Opt, Str};
+    use lean_rt::views::{IrArg, IrDecl, IrDeclInfo, IrExpr, IrFnBody, IrLitVal, IrParam, IrType, Name};
+
+    struct TestHost;
+    impl Host for TestHost {
+        fn can_hold_local_handles(&self) -> bool { false }
+        fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> R<usize> { unreachable!() }
+        fn ext_proj<'a>(_: &mut Rt<Self>, _: Ref<'a>, _: usize) -> R<Ref<'a>> { unreachable!() }
+        fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { unreachable!() }
+    }
+
+    fn mk_decl_call(name: &str, callee: &str) -> Obj<IrDecl> {
+        let p = Obj::<IrParam>::new(Obj::<Nat>::small(0), true, Obj::<IrType>::object());
+        let xs: Obj<Array<IrParam>> = Obj::array([p.erase()].into_iter()).downcast().unwrap();
+        let arg = Obj::<IrArg>::var(Obj::<Nat>::small(0));
+        let ys: Obj<Array<IrArg>> = Obj::array([arg.erase()].into_iter()).downcast().unwrap();
+        let e = Obj::<IrExpr>::fap(Obj::<Name>::of_str(callee), ys);
+        let body = Obj::<IrFnBody>::vdecl(
+            Obj::<Nat>::small(1),
+            Obj::<IrType>::object(),
+            e,
+            Obj::<IrFnBody>::ret(Obj::<IrArg>::var(Obj::<Nat>::small(1))),
+        );
+        let none: Obj<Opt<Name>> = Obj::scalar(0).downcast().unwrap();
+        let info = Obj::<IrDeclInfo>::new(none, Obj::<Nat>::small(0), Obj::<Nat>::small(1));
+        Obj::<IrDecl>::fdecl(Obj::<Name>::of_str(name), xs, Obj::<IrType>::object(), body, info)
+    }
+
+    fn mk_decl_str_lit(name: &str, text: &str) -> Obj<IrDecl> {
+        let p = Obj::<IrParam>::new(Obj::<Nat>::small(0), true, Obj::<IrType>::object());
+        let xs: Obj<Array<IrParam>> = Obj::array([p.erase()].into_iter()).downcast().unwrap();
+        let s = Obj::<Str>::string_of(text);
+        let e = Obj::<IrExpr>::lit(Obj::<IrLitVal>::str_(s));
+        let body = Obj::<IrFnBody>::vdecl(
+            Obj::<Nat>::small(1),
+            Obj::<IrType>::object(),
+            e,
+            Obj::<IrFnBody>::ret(Obj::<IrArg>::var(Obj::<Nat>::small(1))),
+        );
+        let none: Obj<Opt<Name>> = Obj::scalar(0).downcast().unwrap();
+        let info = Obj::<IrDeclInfo>::new(none, Obj::<Nat>::small(0), Obj::<Nat>::small(1));
+        Obj::<IrDecl>::fdecl(Obj::<Name>::of_str(name), xs, Obj::<IrType>::object(), body, info)
+    }
+
+    #[test]
+    fn zero_reloc_lazy_tables_and_multi_rt_slot_absorption() {
+        let dir = std::env::temp_dir().join(format!("leap-lazy-native-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("work")).unwrap();
+
+        let decl_a = mk_decl_call("ModA.greet", "ModB.suffix");
+        let decl_b = mk_decl_str_lit("ModB.suffix", "hello-lazy-native");
+        let decl_u = mk_decl_str_lit("ModUnused.never", "never-touched");
+
+        // Treat each declaration's heap address as a single-object image range so we exercise
+        // the `Source::Image` lazy `FunDesc` binary search path as well as lazy table init.
+        let img_a = (decl_a.borrow().addr(), 64usize, [1u8; 32]);
+        let img_b = (decl_b.borrow().addr(), 64usize, [2u8; 32]);
+        let img_u = (decl_u.borrow().addr(), 64usize, [3u8; 32]);
+
+        let layout = emit::Layout {
+            profile: false,
+            hot: Default::default(),
+            indirect: Default::default(),
+            exported: Default::default(),
+        };
+        let bin = tools();
+        let mods = [
+            ("ModA", "leap_desc_test_a", img_a, decl_a.borrow()),
+            ("ModB", "leap_desc_test_b", img_b, decl_b.borrow()),
+            ("ModUnused", "leap_desc_test_u", img_u, decl_u.borrow()),
+        ];
+        let mut objects = Vec::new();
+        let mut symbols = Vec::new();
+        for (mname, sym, (begin, size, hash), decl) in mods {
+            let ll = emit::emit_module(
+                Obj::<Name>::of_str(mname).borrow(),
+                &hash,
+                emit::Source::Image(begin, size),
+                &[decl],
+                sym,
+                &layout,
+            );
+            let ll_path = dir.join("work").join(format!("{sym}.ll"));
+            let obj_path = dir.join("work").join(format!("{sym}.o"));
+            std::fs::write(&ll_path, ll).unwrap();
+            compile(&bin, &ll_path, &obj_path, false).unwrap();
+            objects.push(obj_path);
+            symbols.push(sym.to_owned());
+        }
+        let lib = dir.join("test_lazy.so");
+        link(&bin, &dir.join("work"), &symbols, &objects, &lib, false).unwrap();
+
+        // Verify zero dynamic relocations and hidden descriptors in the compiled shared object.
+        let readelf = Command::new("readelf").args(["-r", "-W"]).arg(&lib).output().expect("readelf");
+        assert!(readelf.status.success());
+        let relocs = String::from_utf8_lossy(&readelf.stdout);
+        assert!(relocs.contains("no relocations"), "expected zero dynamic relocations, got:\n{relocs}");
+        let dynsyms = Command::new("readelf").args(["--dyn-syms", "-W"]).arg(&lib).output().expect("readelf");
+        assert!(dynsyms.status.success());
+        let syms = String::from_utf8_lossy(&dynsyms.stdout);
+        assert!(syms.contains(lean_rt::native::INDEX_SYMBOL), "expected index symbol in dynsyms:\n{syms}");
+        assert!(!syms.contains("leap_desc_test_"), "module descriptors must be hidden, got:\n{syms}");
+
+        let setup_rt = || {
+            let mut rt = Rt::new(TestHost);
+            rt.add_ir_decl(decl_a.borrow());
+            rt.add_ir_decl(decl_b.borrow());
+            rt.add_ir_decl(decl_u.borrow());
+            rt.finish_imports();
+            let mut src = |n: Ref<'_, Name>| match lean_rt::name::to_string(n).as_str() {
+                "ModA" => Some(ModuleSource::Image(Image { hash: img_a.2, begin: img_a.0, size: img_a.1 })),
+                "ModB" => Some(ModuleSource::Image(Image { hash: img_b.2, begin: img_b.0, size: img_b.1 })),
+                "ModUnused" => Some(ModuleSource::Image(Image { hash: img_u.2, begin: img_u.0, size: img_u.1 })),
+                _ => None,
+            };
+            let loaded = rt.load_native(&lib, &mut src).expect("load_native");
+            assert_eq!(loaded.modules, 3);
+            assert_eq!(loaded.functions, 3);
+            assert_eq!(rt.initialized_native_tables(), 0, "load_native must not eagerly initialize tables");
+            rt
+        };
+
+        // First runtime: lazily resolves ModA.greet -> ModB.suffix and initializes only ModA & ModB.
+        let mut rt1 = setup_rt();
+        rt1.begin_learning();
+        let f_greet1 = rt1.fun_id_of(Obj::<Name>::of_str("ModA.greet").borrow());
+        let beats_before = lean_rt::obj::heartbeats();
+        let res1 = rt1.call_values(f_greet1, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
+        assert_eq!(lean_rt::obj::heartbeats(), beats_before, "lazy table init must not charge heartbeats");
+        assert_eq!(res1.borrow().str(), "hello-lazy-native");
+        assert_eq!(rt1.initialized_native_tables(), 2, "ModUnused table must remain uninitialized");
+        let learned = rt1.learned_slots();
+        assert_eq!(learned.len(), 1, "cross-module slot resolution should be recorded");
+
+        // Replacing an imported IR declaration invalidates its lazily resolved native code and relinks slots.
+        let decl_b_new = mk_decl_str_lit("ModB.suffix", "replaced-ir-decl");
+        rt1.replace_ir_decl(decl_b_new.borrow());
+        let res1_replaced = rt1.call_values(f_greet1, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
+        assert_eq!(res1_replaced.borrow().str(), "replaced-ir-decl");
+
+        // Second runtime (simulating a proof worker where `@modidx` is already nonzero):
+        // starts with 0 tables and still lazily initializes its own per-thread tables on first call.
+        let mut rt2 = setup_rt();
+        let f_greet2 = rt2.fun_id_of(Obj::<Name>::of_str("ModA.greet").borrow());
+        let res2 = rt2.call_values(f_greet2, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
+        assert_eq!(res2.borrow().str(), "hello-lazy-native");
+        assert_eq!(rt2.initialized_native_tables(), 2);
+
+        // Third runtime: absorbs learned slots before any execution (warming only ModA's table).
+        let mut rt3 = setup_rt();
+        assert_eq!(rt3.absorb_slots(&learned), 1);
+        assert_eq!(rt3.initialized_native_tables(), 1, "absorbing ModA's slot warms only ModA");
+        let f_greet3 = rt3.fun_id_of(Obj::<Name>::of_str("ModA.greet").borrow());
+        let res3 = rt3.call_values(f_greet3, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
+        assert_eq!(res3.borrow().str(), "hello-lazy-native");
+        assert_eq!(rt3.initialized_native_tables(), 2);
+
+        // Fourth runtime: `Source::Declarations` (precompiled module) also uses zero relocs & lazy table init.
+        let decl_pre = mk_decl_str_lit("ModPre.val", "precompiled-lazy");
+        let pre_code = module_code(Obj::<Name>::of_str("ModPre").borrow(), &[decl_pre.borrow()], Default::default());
+        let pre_lib = dir.join("test_pre.so");
+        build_module(&pre_code, &dir.join("pre_work"), &pre_lib).unwrap();
+        let pre_relocs = Command::new("readelf").args(["-r", "-W"]).arg(&pre_lib).output().expect("readelf");
+        assert!(String::from_utf8_lossy(&pre_relocs.stdout).contains("no relocations"));
+        let mut rt4 = Rt::new(TestHost);
+        rt4.add_ir_decl(decl_pre.borrow());
+        let loaded4 = rt4.load_native(&pre_lib, &mut |n| (lean_rt::name::to_string(n) == "ModPre").then_some(ModuleSource::Declarations)).unwrap();
+        assert_eq!(loaded4.modules, 1);
+        assert_eq!(loaded4.functions, 1);
+        assert_eq!(rt4.initialized_native_tables(), 0);
+        let f_pre = rt4.fun_id_of(Obj::<Name>::of_str("ModPre.val").borrow());
+        let res4 = rt4.call_values(f_pre, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
+        assert_eq!(res4.borrow().str(), "precompiled-lazy");
+        assert_eq!(rt4.initialized_native_tables(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
