@@ -5984,8 +5984,8 @@ private theorem templateMapOK_replace_ctors_env {nst nst' : inductive.Nested} {s
   unfold inductive.Nested.replace_ctors at hcall
   exact hloop nst s 0#usize (r, nst', s') hcall hok
 
-/-- A template discovery run preserves `s.env` and assigns distinct synthetic auxiliary handles
-above `arenaLen s.env.names`. -/
+/-- A template discovery run preserves `s.env`, assigns distinct synthetic auxiliary handles, and
+places each handle at or above `arenaLen s.env.names` when `arenaLen s.env.names ≤ Usize.max`. -/
 theorem nested_template_mapping_ok {s s1 s2 : parse.Input} {checks0 checks1 : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {skip : alloc.vec.Vec U32}
     {tmpl0 tmpl : inductive.Nested}

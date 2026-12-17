@@ -3660,7 +3660,8 @@ where
 
 /-! ### 7. `abstractParam_copyLevels_instTerms`, `DExprUniformOccs`, `specOrigin_init`, and `aux_recField_isRec` -/
 
-private theorem openAtDepth_lift_closed (xs : List Nat) (amount : Nat) :
+/-- Lifting a `DExpr` closed at `cutoff + xs.length` by `amount` cancels shifting `openAtDepth`'s cutoff by `amount`. -/
+theorem openAtDepth_lift_closed (xs : List Nat) (amount : Nat) :
     ∀ (d : DExpr SessionHead) (cutoff : Nat),
       (dexprToOpen d).ClosedAt (cutoff + xs.length) →
       openAtDepth (cutoff + amount) xs (dexprToOpen (DExpr.lift amount cutoff d)) =
