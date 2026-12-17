@@ -38170,7 +38170,6 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
       (P.map Prod.fst ++ ((trees.fields j c).take k).map Prod.fst ++ ((trees.args j c gIdx).take i).map Prod.fst)
       ((pqs ++ fqsAll.take k ++ r.2.2.2.take i).map fun q => q.1.val)
       (hArgsNoGad _ (List.getElem_mem (hArgsLenEq.symm ▸ hi)))
-    simp only [List.append_assoc] at hu
     exact unannotatesT_of_gadgetArg_none hnone hu
   let srcIds := P.map Prod.fst ++ ((trees.fields j c).take k).map Prod.fst ++ (trees.args j c gIdx).map Prod.fst
   let dstIds := (pqs ++ fqsAll.take k ++ r.2.2.2).map fun q => q.1.val
@@ -38315,7 +38314,7 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
         OpenTermH.vars genP ++ OpenTermH.vars (gcFields.take k) := by
       simp only [genP, gcFields, OpenTermH.vars, ← List.map_take, List.map_append, List.map_map]; rfl
     have hRestEq : (List.finRange ((trees.args j c gIdx).map OpenBinderT.toGen).length).map (fun i =>
-        ((r.2.2.2.map (·.1.val))[i.val]'(by rw [List.length_map, ← hArgsLenEq]; exact List.length_map _ ▸ i.isLt),
+        ((r.2.2.2.map (·.1.val))[i.val]'((List.length_map _).symm ▸ hArgsLenEq ▸ (List.length_map _ ▸ i.isLt)),
          rebindVars (((P.map OpenBinderT.toGen ++ ((trees.fields j c).take k).map OpenBinderT.toGen).map Prod.fst) ++
            ((((trees.args j c gIdx).map OpenBinderT.toGen).take i.val).map Prod.fst))
            (((pqs ++ fqsAll.take k).map (·.1.val)) ++ ((r.2.2.2.map (·.1.val)).take i.val))
@@ -38512,7 +38511,7 @@ private theorem block_gen_minor_walk {out : parse.Input} {ps unary binary recUni
     {oqs fqsRem : List (U32 × RawTerm)} {shsRem : List (Option (RawTerm × Nat))}
     {w : List (RecRaw × (U32 × RawTerm))}
     (hw : MinorWalk gs pqs.length inds.val levels.val pqs mqs oqs fqsRem shsRem w) :
-    ∀ {k : Nat} (hk : k ≤ fqsAll.length),
+    ∀ {k : Nat}, k ≤ fqsAll.length →
       oqs = pqs ++ fqsAll.take k →
       fqsRem = fqsAll.drop k →
       List.Forall₂ (ShapeDen out.t.scope) (shape.val.drop k) shsRem →
