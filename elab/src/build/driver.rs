@@ -2281,9 +2281,17 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     // Lean's frontend logs a command's parse and elaboration errors and goes on with the next command; a module whose
     // messages have errors fails, at its first.
     let mut first_error: Option<Status> = None;
+    let mut line_pos: usize = 0;
+    let mut line_num: usize = 1;
     for k in 0.. {
         let i0 = crate::instr::raw();
         let start = fe.file.pos as usize;
+        if start >= line_pos {
+            line_num += text[line_pos..start].bytes().filter(|&b| b == b'\n').count();
+        } else {
+            line_num = text[..start].bytes().filter(|&b| b == b'\n').count() + 1;
+        }
+        line_pos = start;
         // The parser reads the scope's `doc.verso` options.
         fe.file.verso = e.scope_option("doc.verso").as_deref() == Some("true");
         fe.file.verso_module = e.scope_option("doc.verso.module").map(|v| v == "true");
@@ -2306,8 +2314,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         }
         let errors = e.command_logged_errors();
         if first_error.is_none() && !errors.is_empty() {
-            let line = text[..start].matches('\n').count() + 1;
-            first_error = Some(Status::Failed { stage: "parse", command: Some(k), line: Some(line), kind: None, reason: errors.join("\n") });
+            first_error = Some(Status::Failed { stage: "parse", command: Some(k), line: Some(line_num), kind: None, reason: errors.join("\n") });
         }
         if Frontend::is_eoi(&cx.ps, &stx) {
             e.enter_top_level_command(&stx, &fe.file.src);
@@ -2329,10 +2336,9 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         let terminal = Frontend::is_terminal(&cx.ps, &stx);
         // The command's first line, after the whitespace and comments before it.
         let cmd_line = {
-            let pre = &text[..start];
             let rest = &text[start..fe.file.pos as usize];
             let lead = rest.lines().take_while(|l| { let t = l.trim(); t.is_empty() || t.starts_with("--") }).count();
-            pre.matches('\n').count() + 1 + lead
+            line_num + lead
         };
         let kind = stx.node_kind().map(|n| e.m.st.names.display(n).to_string());
         let top_ref = stx.to_syntax();
