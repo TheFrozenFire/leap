@@ -1513,7 +1513,11 @@ impl<H: Host> Rt<H> {
         let log = self.ref_undo.get_or_insert_with(RefUndoLog::default);
         let addr = reference.addr();
         if !log.created.contains(&addr) && !log.originals.contains_key(&addr) {
-            log.originals.insert(addr, (reference.to_owned(), reference.read_ref_cell(false)));
+            if reference.cell_value_addr() == 0 {
+                log.non_undoable = true;
+            } else {
+                log.originals.insert(addr, (reference.to_owned(), reference.read_ref_cell(false)));
+            }
         }
     }
 
@@ -1534,8 +1538,9 @@ impl<H: Host> Rt<H> {
 
     /// Restore every pre-existing `ST.Ref` recorded in `log` to its pre-scope value.
     pub fn rollback_ref_undo(&mut self, log: &RefUndoLog) -> R<()> {
+        debug_assert_eq!(self.ref_undo_mode, 0, "rollback_ref_undo expects ref_undo inactive");
         for (ref_obj, orig_val) in log.originals.values() {
-            crate::prims::sys::ref_set(self, ref_obj.borrow(), orig_val.clone())?;
+            let _ = crate::prims::sys::swap_ref(self, ref_obj.borrow(), orig_val.clone())?;
         }
         Ok(())
     }

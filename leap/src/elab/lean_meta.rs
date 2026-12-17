@@ -4181,7 +4181,7 @@ fn verify_command_file_name_non_interference<C: Core>(
     }
 
     for (_, ref_obj, v1) in ref_finals_1 {
-        let _ = lean_rt::prims::sys::ref_set(rt, ref_obj.borrow(), v1);
+        let _ = lean_rt::prims::sys::swap_ref(rt, ref_obj.borrow(), v1);
     }
     if let Some(ckpt) = frontend_ckpt_after_1.as_ref() {
         restore_frontend_linter_refs_rt(rt, ckpt);
