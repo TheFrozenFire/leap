@@ -11,7 +11,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 top=$(git -C "$here" rev-parse --show-toplevel)
 cd "$top"
-source "$top/bench-internal/remote/lib.sh"
+source "$HOME/code/leap-internal/bench-internal/remote/lib.sh"
 base=$(git rev-parse --verify "${1:-$(git merge-base HEAD origin/main)}^{commit}")
 deps=$(cd "${2:-$HOME/code/leap-scratch/deps}" && pwd)
 head=$(git rev-parse --verify "${REMOTE_COMMIT:-HEAD}^{commit}")
@@ -48,7 +48,7 @@ else
   input=
   [ "$deps" = "$HOME/code/leap-scratch/deps" ] || input=$(dirname "$deps")
   env -u REMOTE_SHARED_WRITER -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS ${input:+REMOTE_INPUT="$input"} \
-    "$top/bench-internal/remote/remote-run" bench/file-build/guard-run.sh "$stage" "$base" "$deps" "${tests[@]}" 8>&- || status=$?
+    "$HOME/code/leap-internal/bench-internal/remote/remote-run" bench/file-build/guard-run.sh "$stage" "$base" "$deps" "${tests[@]}" 8>&- || status=$?
   if [ "$status" = 0 ] && [ "$clean" = true ]; then printf '%s\n' "$key" > "$stage/key"; fi
   rm -rf "$out"
   mv "$stage" "$out"

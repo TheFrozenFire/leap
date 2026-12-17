@@ -168,7 +168,7 @@ while read -r name workspace targets key; do
   cp "$targets" "$dir/targets.txt"
   systemctl --user is-active -q "hb-stock-$name" ||
     systemd-run --user --unit="hb-stock-$name" --collect -E PATH="$PATH" -E HOME="$HOME" --working-directory="$HOME/code/leap" \
-      bash -c 'env -u REMOTE_VM REMOTE_TYPE=xlarge REMOTE_INPUT="$2" REMOTE_COMMIT="$3" bench-internal/remote/remote-run bench/heartbeats/stock-rows.sh "$1" "$2/targets.txt" "$2" > "$2/job.log" 2>&1' \
+      bash -c 'env -u REMOTE_VM REMOTE_TYPE=xlarge REMOTE_INPUT="$2" REMOTE_COMMIT="$3" "$HOME/code/leap-internal/bench-internal/remote/remote-run" bench/heartbeats/stock-rows.sh "$1" "$2/targets.txt" "$2" > "$2/job.log" 2>&1' \
       _ "$workspace" "$dir" "$sha"
 done < "$out/heartbeats/pending.txt"
 ended=$(date +%s)

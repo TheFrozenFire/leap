@@ -17,6 +17,6 @@ out=$s/kernel-arena/runs/$(date +%m%d-%H%M)-${sha:0:9}
 mkdir -p "$out"
 echo "$sha" > "$out/revision"
 cd "$tree"
-REMOTE_TYPE=xlarge "$tree/bench-internal/remote/remote-run" bench/kernel-arena/run.sh "$out" > "$out/remote.log" 2>&1
+REMOTE_TYPE=xlarge "$HOME/code/leap-internal/bench-internal/remote/remote-run" bench/kernel-arena/run.sh "$out" > "$out/remote.log" 2>&1
 [ ! -s "$out/result.json" ] || touch "$out/finished"
-python3 -B "$repo/bench-internal/dashboard/collect.py" > /dev/null
+python3 -B "$HOME/code/leap-internal/bench-internal/dashboard/collect.py" > /dev/null

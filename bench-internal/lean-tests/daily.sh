@@ -6,7 +6,7 @@
 # that its builds on the pool's VMs stay warm.
 set -euo pipefail
 repo=$HOME/code/leap
-source "$repo/bench-internal/remote/lib.sh"
+source "$HOME/code/leap-internal/bench-internal/remote/lib.sh"
 runs=$HOME/code/leap-scratch/lean-tests/runs
 mkdir -p "$runs"
 exec 9>"$runs/daily.lock"
@@ -38,7 +38,7 @@ for k in 0 1; do
     for attempt in 1 2; do
       echo "Shard $k, attempt $attempt"
       status=0
-      bench-internal/remote/remote-run python3 -B bench/lean-tests/run.py build "$out" "$k/2" || status=$?
+      "$HOME/code/leap-internal/bench-internal/remote/remote-run" python3 -B bench/lean-tests/run.py build "$out" "$k/2" || status=$?
       [ "$status" != 0 ] || exit 0
       if [ "$status" = 137 ]; then
         export REMOTE_TYPE=xlarge LEAP_TEST_OOM_RETRY=1

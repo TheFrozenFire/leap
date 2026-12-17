@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# bench-internal/remote/release-tag.sh TAG VM builds TAG, a commit on origin/main that passed CI, and publishes it. A release is
-# triggered as soon as such a commit is verified to work on the kernel team's Lean project without crashing, without
-# waiting for the nightly (agents/orchestrator.md).
-# The tagged tree supplies the source, build, cache and footprint scripts. The release site uses main's
-# changelog, with the Unreleased heading renamed to TAG before the build.
+# bench-internal/remote/release-tag.sh TAG VM builds TAG, a commit on origin/main that passed CI, and publishes it as a GitHub
+# Release (release/publish.sh), its binary cache on the server. A release is triggered as soon as such a commit is
+# verified to work on the kernel team's Lean project without crashing, without waiting for the nightly
+# (agents/orchestrator.md).
+# The tagged tree supplies the source, build, cache and footprint scripts. The release's notes are main's changelog
+# section of TAG: its Unreleased heading is renamed to TAG before the build.
 set -euo pipefail
 tag=$1 vm=$2
 repo=$HOME/code/leap
@@ -15,7 +16,7 @@ lean_of() { git -C "$repo" show "$1:leap/lean-meta/lean-toolchain" | sed -n 's/.
 lean=$(lean_of "$revision")
 [ "${tag%%-*}" = "$lean" ] || { echo "release-tag.sh: $tag is on Lean $lean, not ${tag%%-*}" >&2; exit 1; }
 key=$(python3 -B "$repo/bench/leapmeta-key.py" dir "$revision")
-source "$repo/bench-internal/remote/lib.sh"
+source "$HOME/code/leap-internal/bench-internal/remote/lib.sh"
 # The shared data of TAG's Lean version.
 shared_series "$repo" "$revision"
 generation=$(shared_generation)
@@ -43,18 +44,16 @@ dist=$HOME/artifacts/leap-releases/$tag
 [ ! -e "$dist" ] || { echo "release-tag.sh: $dist exists" >&2; exit 1; }
 git -C "$repo" worktree add -q --detach "$tree" "$revision"
 trap 'git -C "$repo" worktree remove --force "$notes"; git -C "$repo" worktree remove --force "$tree"' EXIT
-(cd "$tree" && REMOTE_VM=$vm "$repo/bench-internal/remote/remote-run" bash release/build.sh "$tag" . \
+(cd "$tree" && REMOTE_VM=$vm "$HOME/code/leap-internal/bench-internal/remote/remote-run" bash release/build.sh "$tag" . \
   "$HOME/code/leap-scratch/deps/leap/$key" "$tree/dist")
 # The release's binary cache: its workspaces built on a pool xlarge (network, room and cores for Mathlib).
-(cd "$tree" && env -u REMOTE_VM REMOTE_TYPE=xlarge "$repo/bench-internal/remote/remote-run" bash release/cache.sh "$tree/dist")
+(cd "$tree" && env -u REMOTE_VM REMOTE_TYPE=xlarge "$HOME/code/leap-internal/bench-internal/remote/remote-run" bash release/cache.sh "$tree/dist")
 [ "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["revision"])' "$tree/dist/metadata.json")" = "$revision" ]
 mkdir -p "$(dirname "$dist")"
 mv "$tree/dist" "$dist"
-site=$HOME/sites/leap-release/current
-bash "$notes/release/publish.sh" "$dist" "$site"
-(cd "$tree" && env -u REMOTE_VM "$repo/bench-internal/remote/remote-run" bash release/footprint.sh https://leap.mitscha-baude.at "$tag") \
-  > "$dist/footprint.json"
+bash "$notes/release/publish.sh" "$dist" "$HOME/sites/leap-release/current/cache"
+# The published release as a user gets it: installed from GitHub, then a Mathlib project built from its binary cache.
+# The VM's GitHub token reads the release while the repository is private.
+(cd "$tree" && env -u REMOTE_VM "$HOME/code/leap-internal/bench-internal/remote/remote-run" bash -c 'LEAP_GITHUB_TOKEN=$GH_TOKEN bash release/footprint.sh "$1"' \
+  footprint "$tag") > "$dist/footprint.json"
 python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["tag"] == sys.argv[2]' "$dist/footprint.json" "$tag"
-cp "$dist/footprint.json" "$site/footprint.json.tmp" && chmod 644 "$site/footprint.json.tmp" &&
-  mv "$site/footprint.json.tmp" "$site/footprint.json"
-bash "$notes/release/site.sh" "$site"

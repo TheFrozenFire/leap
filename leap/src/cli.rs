@@ -1370,7 +1370,9 @@ fn dependencies_label(modules: &[&crate::build::plan::Module]) -> String {
     }
 }
 
-const DEFAULT_RELEASE_URL: &str = "https://leap.mitscha-baude.at";
+/// The repository's files that find releases (`install.sh`, `release/tags.txt`,
+/// `release/versions.txt`), on its main branch; the releases themselves are its GitHub Releases.
+const DEFAULT_RELEASE_URL: &str = "https://raw.githubusercontent.com/zksecurity/leap/main";
 const UPDATE_CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
 
 fn leap_home() -> PathBuf {
@@ -1537,7 +1539,7 @@ fn parse_lean_version(arg: &str) -> Result<String, String> {
     }
 }
 
-/// A line of the release site's `versions.txt`: a Lean version leap has releases for, its newest release, and its
+/// A line of `release/versions.txt`: a Lean version leap has releases for, its newest release, and its
 /// status (`active` for the latest release's Lean version, `maintenance` for the others).
 #[derive(Debug, PartialEq, Eq)]
 struct SiteLine {
@@ -1553,20 +1555,39 @@ fn parse_versions(text: &str) -> Result<Vec<SiteLine>, String> {
             [lean, tag, status] if parse_lean_version(lean).as_deref() == Ok(lean) && is_valid_release_tag(tag) => {
                 out.push(SiteLine { lean: lean.to_owned(), tag: tag.to_owned(), status: status.to_owned() });
             }
-            _ => return Err(format!("unexpected line in the release site's versions.txt: `{line}`")),
+            _ => return Err(format!("unexpected line in release/versions.txt: `{line}`")),
         }
     }
     Ok(out)
 }
 
-/// The release site's file `name`.
+/// `curl ARGS URL`, its output captured, with `LEAP_GITHUB_TOKEN`'s authorization when it is set (a token that can read
+/// zksecurity/leap, which a private repository needs): the header goes through curl's stdin, not its command line.
+fn curl(args: &[&str], url: &str) -> Result<std::process::Output, String> {
+    use std::io::Write;
+    let mut child = Command::new("curl")
+        .args(args)
+        .args(["-H", "@-", url])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("failed to run `curl`: {e}"))?;
+    let mut stdin = child.stdin.take().expect("curl's stdin is piped");
+    if let Ok(token) = std::env::var("LEAP_GITHUB_TOKEN")
+        && !token.is_empty()
+    {
+        // A curl that ended before reading it reports its own failure.
+        let _ = stdin.write_all(format!("Authorization: Bearer {token}\n").as_bytes());
+    }
+    drop(stdin);
+    child.wait_with_output().map_err(|e| format!("failed to run `curl`: {e}"))
+}
+
+/// The repository's file `name`.
 fn fetch_site_file(url: &str, name: &str) -> Result<String, String> {
     let file_url = format!("{url}/{name}");
-    let out = Command::new("curl")
-        .args(["-fsSL", "--max-time", "15", &file_url])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("failed to run `curl`: {e}"))?;
+    let out = curl(&["-fsSL", "--max-time", "15"], &file_url)?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(if err.is_empty() {
@@ -1578,9 +1599,9 @@ fn fetch_site_file(url: &str, name: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// The Lean versions leap has releases for, from the release site; the active one's tag is the latest release.
+/// The Lean versions leap has releases for, from `release/versions.txt`; the active one's tag is the latest release.
 fn fetch_versions(url: &str) -> Result<Vec<SiteLine>, String> {
-    let lines = parse_versions(&fetch_site_file(url, "versions.txt")?)?;
+    let lines = parse_versions(&fetch_site_file(url, "release/versions.txt")?)?;
     if let Some(active) = lines.iter().find(|l| l.status == "active") {
         write_latest_check(&active.tag);
     }
@@ -1616,28 +1637,16 @@ fn installed_toolchains(home: &Path) -> Vec<(String, Vec<String>)> {
     out
 }
 
-/// Install the release `tag` with `install.sh` (hosted on GitHub for the default release server, or beside a custom
-/// `LEAP_RELEASE_URL` in tests), which keeps download, SHA256 check, layout, `current`, the toolchain link, the front
-/// and the elan link in one place.
-const DEFAULT_INSTALL_URL: &str = "https://raw.githubusercontent.com/zksecurity/leap/main/install.sh";
-
+/// Install the release `tag` with the repository's `install.sh`, which keeps download, SHA256 check, layout,
+/// `current`, the toolchain link, the front and the elan link in one place.
 fn run_installer(url: &str, home: &Path, tag: &str) -> Result<(), String> {
     let tmp = TempDir::new("leap-update");
     let script = tmp.path().join("install.sh");
-    let install_url = if url == DEFAULT_RELEASE_URL {
-        DEFAULT_INSTALL_URL.to_string()
-    } else {
-        format!("{url}/install.sh")
-    };
-    let dl = Command::new("curl")
-        .args(["-fsSL", "--max-time", "30", "-o"])
-        .arg(&script)
-        .arg(&install_url)
-        .stdin(Stdio::null())
-        .status()
-        .map_err(|e| format!("failed to run `curl`: {e}"))?;
-    if !dl.success() {
-        return Err(format!("failed to download {install_url} ({dl})"));
+    let install_url = format!("{url}/install.sh");
+    let script_path = script.to_string_lossy();
+    let dl = curl(&["-fsSL", "--max-time", "30", "-o", &script_path], &install_url)?;
+    if !dl.status.success() {
+        return Err(format!("failed to download {install_url}: {}", String::from_utf8_lossy(&dl.stderr).trim()));
     }
     let status = Command::new("sh")
         .arg(&script)
@@ -1896,7 +1905,7 @@ fn run_self_update(args: &[String], leading: &CliOptions) -> i32 {
     for (lean, tags) in &installed {
         if !site.iter().any(|l| l.lean == *lean) {
             let tag = tags.last().expect("installed_toolchains lists Lean versions with releases");
-            println!("Lean {lean}: leap {tag} (the release site has no releases for Lean {lean}).");
+            println!("Lean {lean}: leap {tag} (no releases are published for Lean {lean}).");
         }
     }
     let targets = site.iter().filter(|l| l.status == "active" || newest_installed(&l.lean).is_some());
@@ -1975,13 +1984,13 @@ fn maybe_hint_update(as_lake: bool, quiet: bool, offline: bool) {
     if needs_refresh {
         let Some(parent) = path.parent() else { return };
         let _ = std::fs::create_dir_all(parent);
-        let url = format!("{}/latest", release_url());
+        let url = format!("{}/release/versions.txt", release_url());
         let tmp = path.with_extension(format!("json.bg.{}", std::process::id()));
         // Detached best-effort refresh: never blocks the current command.
         let _ = Command::new("sh")
             .args([
                 "-c",
-                "tag=$(curl -fsSL --max-time 3 \"$1\" 2>/dev/null | tr -d '\\r\\n') && case \"$tag\" in v[0-9]*|[0-9]*.*-[0-9]*.*) printf '{\"checked_at\":%s,\"latest\":\"%s\"}\\n' \"$(date +%s)\" \"$tag\" > \"$2\" && mv -f \"$2\" \"$3\" ;; esac",
+                "tag=$({ [ -z \"$LEAP_GITHUB_TOKEN\" ] || printf 'Authorization: Bearer %s\\n' \"$LEAP_GITHUB_TOKEN\"; } | curl -fsSL --max-time 3 -H @- \"$1\" 2>/dev/null | awk '$3 == \"active\" {print $2}') && case \"$tag\" in v[0-9]*|[0-9]*.*-[0-9]*.*) printf '{\"checked_at\":%s,\"latest\":\"%s\"}\\n' \"$(date +%s)\" \"$tag\" > \"$2\" && mv -f \"$2\" \"$3\" ;; esac",
                 "sh",
             ])
             .arg(&url)
@@ -5255,6 +5264,9 @@ impl Workspace {
     /// file ([`Workspace::seed_lake_configs`]).
     fn store_lake_configs(&self, githash: &str) {
         let Some(_lock) = self.lock_workspace_dir() else { return };
+        // Lake does not replay elaboration diagnostics when importing a configuration olean.
+        // Another workspace must elaborate those configurations on its own first load.
+        if self.lake_config_dir().join("has-messages").exists() { return; }
         let configs = self.lean_configs();
         let Ok(dirs) = std::fs::read_dir(self.lake_config_dir()) else { return };
         for dir in dirs.flatten().map(|d| d.path()) {

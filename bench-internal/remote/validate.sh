@@ -414,7 +414,7 @@ wait "${pids[0]}" || true
 for p in "${pids[@]:1}"; do wait "$p" || true; done
 echo "total: $(elapsed $start)" >> "$out/timing.txt"
 [ -e "$products/built" ] || { say "the build failed; see $out/build.log"; exit 1; }
-"$repo/bench-internal/validate-board.sh" "$out"
+"$HOME/code/leap-internal/bench-internal/validate-board.sh" "$out"
 # The stock exports of fixture modules the fixtures part made (fixture-stock.py) join the shared data of the validated
 # revision's series (shared-write's, by the checkout it runs in), so that the next runs and every VM have them.
 if [ -n "$(ls -A "$out/fixture-stock" 2> /dev/null)" ]; then

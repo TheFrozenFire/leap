@@ -78,7 +78,7 @@ stock_baselines() {
       [ "$k" = "$(jq -r .key "$s/baseline-run/guard-memory/$p.json" 2> /dev/null)" ] || stale+=("$p:$k")
     done
     [ "${#stale[@]}" = 0 ] || baseline stock-guard-memory "$s/baseline-run/guard-memory" "${stale[*]}" \
-      "$repo/bench-internal/remote/remote-run" python3 -B bench/file-build/stock-guard-memory.py measure "$s/baseline-run/guard-memory" "${stale[@]%%:*}"
+      "$HOME/code/leap-internal/bench-internal/remote/remote-run" python3 -B bench/file-build/stock-guard-memory.py measure "$s/baseline-run/guard-memory" "${stale[@]%%:*}"
   fi
   if ! systemctl --user is-active -q stock-kernel; then
     stale=()
@@ -87,7 +87,7 @@ stock_baselines() {
       [ "$k" = "$(cat "$s/baseline-run/kernel/$p.key" 2> /dev/null)" ] || stale+=("$p:$k")
     done
     [ "${#stale[@]}" = 0 ] || baseline stock-kernel "$s/baseline-run/kernel" "${stale[*]}" \
-      "$repo/bench-internal/remote/remote-run" bench/file-build/stock-kernel.sh "$s/baseline-run/kernel" "${stale[@]%%:*}"
+      "$HOME/code/leap-internal/bench-internal/remote/remote-run" bench/file-build/stock-kernel.sh "$s/baseline-run/kernel" "${stale[@]%%:*}"
   fi
 }
 
@@ -95,8 +95,8 @@ stock_baselines() {
 # wallet total for it settles.
 spend() {
   local repo=$HOME/code/leap
-  python3 -B "$repo/bench-internal/remote/spend.py" > /dev/null || true
-  [ "$(date -u +%H)" -ge 3 ] || python3 -B "$repo/bench-internal/remote/spend.py" "$(date -ud yesterday +%F)" > /dev/null || true
+  python3 -B "$HOME/code/leap-internal/bench-internal/remote/spend.py" > /dev/null || true
+  [ "$(date -u +%H)" -ge 3 ] || python3 -B "$HOME/code/leap-internal/bench-internal/remote/spend.py" "$(date -ud yesterday +%F)" > /dev/null || true
 }
 
 # leap_set: the complete artifact toolchain set origin/main's head reads (deps/leap/DIR, leapmeta-key.py), when no
@@ -117,7 +117,7 @@ leap_set() {
   [ -e "$tree/.git" ] || git -C "$repo" worktree add -q --detach "$tree" "$head"
   git -C "$tree" checkout -q --detach -f "$head"
   systemd-run --user --unit=leap-set-refresh --collect -q -p RuntimeMaxSec=7200 -p WorkingDirectory="$tree" -E PATH="$PATH" -E HOME="$HOME" \
-    bash -c 'rm -rf "$1" && REMOTE_EXCLUSIVE=1 bench-internal/remote/remote-run bench/lanes/leap-refresh.sh "$1" "$2" && bench-internal/remote/shared-write bench-internal/remote/leap-publish.sh "$1/leapmeta/set" "$3"' \
+    bash -c 'rm -rf "$1" && REMOTE_EXCLUSIVE=1 "$HOME/code/leap-internal/bench-internal/remote/remote-run" bench/lanes/leap-refresh.sh "$1" "$2" && "$HOME/code/leap-internal/bench-internal/remote/shared-write" "$HOME/code/leap-internal/bench-internal/remote/leap-publish.sh" "$1/leapmeta/set" "$3"' \
     _ "$out" "$prev" "$dir" || true
 }
 
@@ -146,26 +146,26 @@ leap_core() {
 leap_prune() {
   local repo=$HOME/code/leap
   systemctl --user is-active -q leap-set-prune && return 0
-  [ -n "$(python3 -B "$repo/bench-internal/remote/leap-prune.py" list 2> /dev/null)" ] || return 0
+  [ -n "$(python3 -B "$HOME/code/leap-internal/bench-internal/remote/leap-prune.py" list 2> /dev/null)" ] || return 0
   systemd-run --user --unit=leap-set-prune --collect -q -p WorkingDirectory="$repo" -E PATH="$PATH" -E HOME="$HOME" \
-    "$repo/bench-internal/remote/shared-write" python3 -B "$repo/bench-internal/remote/leap-prune.py" prune || true
+    "$HOME/code/leap-internal/bench-internal/remote/shared-write" python3 -B "$HOME/code/leap-internal/bench-internal/remote/leap-prune.py" prune || true
 }
 
 # stateless_refresh: refresh the stateless CI/nightly base snapshot (`leap-ci-base`) when the Lean toolchain,
 # Cargo.lock, or stateless-base.sh changed, and ensure pre-packed shard archives exist for the current generation.
 stateless_refresh() {
   local repo=$HOME/code/leap gen
-  if [ -x "$repo/bench-internal/gate/stateless-base.sh" ] && ! systemctl --user is-active -q stateless-base-refresh; then
-    if ! "$repo/bench-internal/gate/stateless-base.sh" check; then
+  if [ -x "$HOME/code/leap-internal/bench-internal/gate/stateless-base.sh" ] && ! systemctl --user is-active -q stateless-base-refresh; then
+    if ! "$HOME/code/leap-internal/bench-internal/gate/stateless-base.sh" check; then
       systemd-run --user --unit=stateless-base-refresh --collect -q -p WorkingDirectory="$repo" -E PATH="$PATH" -E HOME="$HOME" \
-        "$repo/bench-internal/gate/stateless-base.sh" || true
+        "$HOME/code/leap-internal/bench-internal/gate/stateless-base.sh" || true
     fi
   fi
   gen=$(shared_generation)
-  if [ -x "$repo/bench-internal/gate/stateless-archives.sh" ] && [ -d "$GENERATIONS/$gen" ] && [ ! -f "$SR/stateless/gen-$gen-$("$repo/bench/gate/inputs.sh" --key)/.ready" ] &&
+  if [ -x "$HOME/code/leap-internal/bench-internal/gate/stateless-archives.sh" ] && [ -d "$GENERATIONS/$gen" ] && [ ! -f "$SR/stateless/gen-$gen-$("$repo/bench/gate/inputs.sh" --key)/.ready" ] &&
     ! systemctl --user is-active -q stateless-archives; then
     systemd-run --user --unit=stateless-archives --collect -q -p WorkingDirectory="$repo" -E PATH="$PATH" -E HOME="$HOME" \
-      "$repo/bench-internal/gate/stateless-archives.sh" "$(git -C "$repo" rev-parse origin/main)" "$gen" || true
+      "$HOME/code/leap-internal/bench-internal/gate/stateless-archives.sh" "$(git -C "$repo" rev-parse origin/main)" "$gen" || true
   fi
 }
 
@@ -235,7 +235,7 @@ duty_ten_minutes() {
   local repo=$HOME/code/leap
   budget_warn || true
   "$REMOTE_DIR/host-disk.sh" || true
-  python3 -B "$repo/bench-internal/dashboard/collect.py" > /dev/null || true
+  python3 -B "$HOME/code/leap-internal/bench-internal/dashboard/collect.py" > /dev/null || true
   stock_baselines || true
   spend || true
   "$REMOTE_DIR/remote-job" gc || true
@@ -257,7 +257,7 @@ lane() {
   while :; do
     # A fast-forward that changed the runner's scripts takes effect at once: the loop starts again on them (its lanes are
     # units of their own).
-    [ "$(git -C "$repo" rev-parse HEAD:bench-internal/remote)" = "$scripts" ] || exec "$repo/bench-internal/remote/watch-main.sh"
+    [ "$(git -C "$repo" rev-parse HEAD:bench-internal/remote)" = "$scripts" ] || exec "$HOME/code/leap-internal/bench-internal/remote/watch-main.sh"
     head=$(git -C "$repo" rev-parse origin/main)
     short=${head:0:9}
     # Validations in flight: this lane's units and those of validations started by hand (validate-SHORT).

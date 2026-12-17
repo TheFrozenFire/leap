@@ -8,7 +8,7 @@
 set -euo pipefail
 repo=$HOME/code/leap
 d=$HOME/code/leap-scratch/validate-deps
-source "$repo/bench-internal/remote/lib.sh"
+source "$HOME/code/leap-internal/bench-internal/remote/lib.sh"
 mkdir -p "$d"
 set=$(IFS=+; echo "$*")
 exec 9>"$d/$set.lock"
@@ -76,9 +76,9 @@ printf '%s\n' "$out" > "$pending.tmp"
 mv "$pending.tmp" "$pending"
 
 status=0
-"$repo/bench-internal/remote/deps-lane.sh" "$tree" "$out" "${parts[@]}" || status=$?
+"$HOME/code/leap-internal/bench-internal/remote/deps-lane.sh" "$tree" "$out" "${parts[@]}" || status=$?
 touch "$out/ended"
 unlink "$pending"
 # Older runs' dependency sets and checkpoints go: the two latest runs of each part keep theirs.
-python3 -B "$repo/bench-internal/remote/deps-prune.py"
+python3 -B "$HOME/code/leap-internal/bench-internal/remote/deps-prune.py"
 exit "$status"
