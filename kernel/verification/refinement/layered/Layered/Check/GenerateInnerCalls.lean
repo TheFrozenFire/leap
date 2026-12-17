@@ -66,7 +66,8 @@ start_proof generate_inner_calls_parts {inp out : parse.Input} {checks checksOut
       Result.ok (.Ok (decls, recursive, reflexive, result, indexLevels), out, checksOut)) :
     ∃ t i ps levels formerParams local1 binders1 local2 binders2 formCtorNames shapes onlyProp
       k recPs elim, ∃ p1 : PackageCapture { inp with t } checks, ∃ ck1 end1 t2 checks1 before2,
-      ∃ p2 : PackageCapture before2 checks1, ∃ ck2 end2 t4 checks2 before3, ∃ p3 : PackageCapture before3 checks2,
+      ∃ p2 : PackageCapture before2 checks1, ∃ ck2 end2 t4 checks2 before3,
+      ∃ p3 : PackageCapture { before2 with t := t4 } checks2,
       ∃ ck3 end3 t6 checks3 t7 e7, ∃ p4 : PackageCapture { before3 with t := t7, env := e7 } checks3,
       ∃ ck4 end4 t9 checks4 depCtx known without declared checked rulesChecks,
       Slice.index_usize inds 0#usize = Result.ok i ∧
@@ -86,8 +87,7 @@ start_proof generate_inner_calls_parts {inp out : parse.Input} {checks checksOut
       inductive.check_ctors ck2 ctors inds (alloc.vec.Vec.deref formerParams) (alloc.vec.Vec.deref levels)
         result (alloc.vec.Vec.deref formCtorNames) .Positive = Result.ok (.Ok (reflexive, shapes), end2) ∧
       check.Checker.into_parts end2 = Result.ok (t4, checks2) ∧
-      inductive.declare_constructors { before2 with t := t4 } ctors i.params = Result.ok (.Ok (), before3) ∧
-      check.Checker.continuing before3.t before3.env p3.ctx p3.selected ps i.d.unsafe_ local2 binders2 =
+      check.Checker.continuing t4 before2.env p3.ctx p3.selected ps i.d.unsafe_ local2 binders2 =
         Result.ok ck3 ∧
       inductive.eliminates_only_into_prop ck3 inds ctors (alloc.vec.Vec.deref formerParams) result =
         Result.ok (.Ok onlyProp, end3) ∧
@@ -101,10 +101,11 @@ start_proof generate_inner_calls_parts {inp out : parse.Input} {checks checksOut
           else Result.ok (end3, false)
         else Result.ok (end3, false)) = Result.ok (end3, k) ∧
       check.Checker.into_parts end3 = Result.ok (t6, checks3) ∧
-      (if onlyProp then Result.ok (t6, before3.env, ps, 0#u32) else do
+      inductive.declare_constructors { before2 with t := t6 } ctors i.params = Result.ok (.Ok (), before3) ∧
+      (if onlyProp then Result.ok (before3.t, before3.env, ps, 0#u32) else do
           let (freshName, nextEnv) ← inductive.fresh_universe before3.env (alloc.vec.Vec.deref ps)
           let recParams ← alloc.vec.Vec.insert ps 0#usize freshName
-          let (elimLevel, nextTerms) ← term.Terms.level t6 (.Param freshName)
+          let (elimLevel, nextTerms) ← term.Terms.level before3.t (.Param freshName)
           Result.ok (nextTerms, nextEnv, recParams, elimLevel)) = Result.ok (t7, e7, recPs, elim) ∧
       check.Checker.with_safety t7 e7 p4.ctx p4.selected recPs i.d.unsafe_ = Result.ok ck4 ∧
       inductive.recursor_declarations ck4 inds ctors (alloc.vec.Vec.deref shapes) names
@@ -170,10 +171,7 @@ start_proof generate_inner_calls_parts {inp out : parse.Input} {checks checksOut
   subst r2
   rcases v with ⟨refl, shapes⟩
   dsimp only at run
-  obtain ⟨⟨d3, before3⟩, declare3, run⟩ := bind_eq_ok run
-  cases d3
-  case Err => cases (Prod.mk.inj (Result.ok_injective run)).1
-  clear * - inp out checks checksOut inds ctors names decls recursive reflexive result indexLevels run table collectEq i at0 ps clone0 levels t paramsEq ctx1 store1 take1 capEq1 sel1 clone1 ck1 open1 end1 params formers ls lsEq1 local1 localEq1 bs1 bsEq1 t2 checks1 partsEq1 rec recursiveEq before2 declare2 ctx2 store2 take2 capEq2 sel2 clone2 ck2 open2 end2 ctorsEq ls2 lsEq2 local2 localEq2 bs2 bsEq2 t4 checks2 partsEq2 refl shapes before3 declare3
+  clear * - inp out checks checksOut inds ctors names decls recursive reflexive result indexLevels run table collectEq i at0 ps clone0 levels t paramsEq ctx1 store1 take1 capEq1 sel1 clone1 ck1 open1 end1 params formers ls lsEq1 local1 localEq1 bs1 bsEq1 t2 checks1 partsEq1 rec recursiveEq before2 declare2 ctx2 store2 take2 capEq2 sel2 clone2 ck2 open2 end2 ctorsEq ls2 lsEq2 local2 localEq2 bs2 bsEq2 t4 checks2 partsEq2 refl shapes
 
 resume_proof generate_inner_calls_parts := by
   obtain ⟨ctx3, capEq3, run⟩ := bind_eq_ok run
@@ -202,8 +200,32 @@ resume_proof generate_inner_calls_parts := by
     | Err err => cases (Prod.mk.inj (Result.ok_injective run)).1
     | Ok value => exact ⟨value, rfl⟩
   subst r3
+  obtain ⟨⟨d3, before3⟩, declare3, run⟩ := bind_eq_ok run
+  cases d3
+  case Err => cases (Prod.mk.inj (Result.ok_injective run)).1
   obtain ⟨rp0, cloneRps, run⟩ := bind_eq_ok run
-  obtain ⟨⟨t7, e7, rps, elim⟩, branch, run⟩ := bind_eq_ok run
+  obtain ⟨⟨input7, rps, elim⟩, step, run⟩ := bind_eq_ok run
+  obtain ⟨t7, e7, rfl, branch⟩ : ∃ t7 e7, input7 = { before3 with t := t7, env := e7 } ∧
+      (if prop then Result.ok (before3.t, before3.env, rp0, 0#u32) else do
+        let (n, e) ← inductive.fresh_universe before3.env ps.deref
+        let recps ← alloc.vec.Vec.insert rp0 0#usize n
+        let (level, t) ← term.Terms.level before3.t (.Param n)
+        Result.ok (t, e, recps, level)) = Result.ok (t7, e7, rps, elim) := by
+    split at step
+    · rename_i h
+      cases Result.ok_injective step
+      exact ⟨_, _, rfl, by rw [ite_eq_left h]⟩
+    · rename_i h
+      obtain ⟨⟨n, e⟩, fresh, step⟩ := bind_eq_ok step
+      obtain ⟨ps', ins, step⟩ := bind_eq_ok step
+      obtain ⟨⟨level, t'⟩, lvl, step⟩ := bind_eq_ok step
+      cases Result.ok_injective step
+      refine ⟨t', e, rfl, ?_⟩
+      rw [ite_eq_right h, fresh, bind_ok]
+      change Aeneas.Std.bind (alloc.vec.Vec.insert rp0 0#usize n) (fun ps' =>
+        Aeneas.Std.bind (term.Terms.level before3.t (.Param n)) (fun lt =>
+          Result.ok (lt.2, e, ps', lt.1))) = _
+      rw [ins, bind_ok, lvl, bind_ok]
   obtain ⟨ctx4, capEq4, run⟩ := bind_eq_ok run
   obtain ⟨⟨store4, take4⟩, sel4, run⟩ := bind_eq_ok run
   obtain ⟨⟨terms4, empty4⟩, termsEq4, run⟩ := bind_eq_ok run
@@ -273,7 +295,7 @@ finish_proof generate_inner_calls_parts := by
     checked, rulesChecks, at0, (Result.ok_injective clone0).symm, namesEq,
     saved_locals_eq lsEq1 localEq1, (Result.ok_injective bsEq1).symm, saved_locals_eq lsEq2 localEq2,
     (Result.ok_injective bsEq2).symm, paramsEq, open1, formers, partsEq1, recursiveEq, declare2, open2, ctorsEq,
-    partsEq2, declare3, open3, elimProp, flag, partsEq3, branch, open4, recs, partsEq4, depCapture, key, deps,
+    partsEq2, open3, elimProp, flag, partsEq3, declare3, branch, open4, recs, partsEq4, depCapture, key, deps,
     withoutEq, declareD, checkD, install⟩
 
 /-- Successful generation checks four stages, each with a checker on the store `stage_store` selects from the
@@ -284,7 +306,8 @@ theorem generate_inner_calls {inp out : parse.Input} {checks checksOut : nbe.Sto
       Result.ok (.Ok (decls, recursive, reflexive, result, indexLevels), out, checksOut)) :
     ∃ t i ps levels formerParams local1 binders1 local2 binders2 formCtorNames shapes onlyProp
       k recPs elim, ∃ p1 : PackageCapture { inp with t } checks, ∃ ck1 end1 t2 checks1 before2,
-      ∃ p2 : PackageCapture before2 checks1, ∃ ck2 end2 t4 checks2 before3, ∃ p3 : PackageCapture before3 checks2,
+      ∃ p2 : PackageCapture before2 checks1, ∃ ck2 end2 t4 checks2 before3,
+      ∃ p3 : PackageCapture { before2 with t := t4 } checks2,
       ∃ ck3 end3 t6 checks3 t7 e7, ∃ p4 : PackageCapture { before3 with t := t7, env := e7 } checks3,
       ∃ ck4 end4 t9 checks4 depCtx known without declared checked rulesChecks,
       Slice.index_usize inds 0#usize = Result.ok i ∧
@@ -304,8 +327,7 @@ theorem generate_inner_calls {inp out : parse.Input} {checks checksOut : nbe.Sto
       inductive.check_ctors ck2 ctors inds (alloc.vec.Vec.deref formerParams) (alloc.vec.Vec.deref levels)
         result (alloc.vec.Vec.deref formCtorNames) .Positive = Result.ok (.Ok (reflexive, shapes), end2) ∧
       check.Checker.into_parts end2 = Result.ok (t4, checks2) ∧
-      inductive.declare_constructors { before2 with t := t4 } ctors i.params = Result.ok (.Ok (), before3) ∧
-      check.Checker.continuing before3.t before3.env p3.ctx p3.selected ps i.d.unsafe_ local2 binders2 =
+      check.Checker.continuing t4 before2.env p3.ctx p3.selected ps i.d.unsafe_ local2 binders2 =
         Result.ok ck3 ∧
       inductive.eliminates_only_into_prop ck3 inds ctors (alloc.vec.Vec.deref formerParams) result =
         Result.ok (.Ok onlyProp, end3) ∧
@@ -319,10 +341,11 @@ theorem generate_inner_calls {inp out : parse.Input} {checks checksOut : nbe.Sto
           else Result.ok (end3, false)
         else Result.ok (end3, false)) = Result.ok (end3, k) ∧
       check.Checker.into_parts end3 = Result.ok (t6, checks3) ∧
-      (if onlyProp then Result.ok (t6, before3.env, ps, 0#u32) else do
+      inductive.declare_constructors { before2 with t := t6 } ctors i.params = Result.ok (.Ok (), before3) ∧
+      (if onlyProp then Result.ok (before3.t, before3.env, ps, 0#u32) else do
           let (freshName, nextEnv) ← inductive.fresh_universe before3.env (alloc.vec.Vec.deref ps)
           let recParams ← alloc.vec.Vec.insert ps 0#usize freshName
-          let (elimLevel, nextTerms) ← term.Terms.level t6 (.Param freshName)
+          let (elimLevel, nextTerms) ← term.Terms.level before3.t (.Param freshName)
           Result.ok (nextTerms, nextEnv, recParams, elimLevel)) = Result.ok (t7, e7, recPs, elim) ∧
       check.Checker.with_safety t7 e7 p4.ctx p4.selected recPs i.d.unsafe_ = Result.ok ck4 ∧
       inductive.recursor_declarations ck4 inds ctors (alloc.vec.Vec.deref shapes) names
