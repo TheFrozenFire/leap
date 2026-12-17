@@ -18,7 +18,7 @@
 set -uo pipefail
 command=$1 job=$2
 scratch=$HOME/code/leap-scratch
-toolchain=$(cat elab/lean-meta/lean-toolchain)
+toolchain=$(cat leap/lean-meta/lean-toolchain)
 lmkey() { python3 -B bench/remote/leapmeta-key.py dir HEAD; }
 
 needs() {
@@ -49,7 +49,7 @@ result() {
   exit 0
 }
 build() {
-  (cd elab && CARGO_INCREMENTAL=0 cargo build --release -q && cd lean-meta && lake build -q) ||
+  (cd leap && CARGO_INCREMENTAL=0 cargo build --release -q && cd lean-meta && lake build -q) ||
     result failure "Release build failed (cargo build --release or LeapMeta build)"
 }
 inputs() {
@@ -77,21 +77,21 @@ run() {
     checks)
       bash bench/remote/landing-guards.sh "$BASE" HEAD ||
         result failure "Landing guards failed (reversions, generated calls, heartbeat accounting or unsafe budget)"
-      (cd elab && cargo check -q --all-targets && cd lean-meta && lake build -q) ||
+      (cd leap && cargo check -q --all-targets && cd lean-meta && lake build -q) ||
         result failure "Compilation failed (cargo check --all-targets or LeapMeta build)"
       result success "Landing guards and compilation passed"
       ;;
     core-tests)
       build
       inputs
-      (cd elab && ./native.sh target/release/leap-elab) || result failure "Native library link failed (native.sh)"
+      (cd leap && ./native.sh target/release/leap-elab) || result failure "Native library link failed (native.sh)"
       bash bench/gate/shard-core-tests.sh "$out" || status=$?
       verdict core-tests "$status"
       ;;
     projects)
       build
       inputs
-      (set=$scratch/deps/leap/$(lmkey) && cd elab && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
+      (set=$scratch/deps/leap/$(lmkey) && cd leap && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
         result failure "Native library link failed (native.sh)"
       bash bench/gate/shard-projects.sh "$out" || status=$?
       verdict projects "$status"
@@ -99,7 +99,7 @@ run() {
     cli)
       build
       inputs
-      (set=$scratch/deps/leap/$(lmkey) && cd elab && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
+      (set=$scratch/deps/leap/$(lmkey) && cd leap && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
         result failure "Native library link failed (native.sh)"
       bash bench/gate/shard-cli.sh "$out"
       [ -s "$out/samples.json" ] || result error "CLI build or measurement failed before all four pairs completed"
