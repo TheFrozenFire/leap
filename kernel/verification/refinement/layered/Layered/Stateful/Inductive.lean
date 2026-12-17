@@ -68012,42 +68012,6 @@ private theorem openTermH_openAt_close_mentions {xs : List Nat} {priv : Nat → 
   | letE _ _ _ iht ihv ihb => simp [OpenTermH.mapVars, OpenTerm.close, Model.Term.mentions, iht, ihv, ihb]
   | proj h _ _ ihs => cases h <;> simp [OpenTermH.mapVars, OpenTerm.close, Model.Term.mentions, ihs]
 
-private theorem dExpr_constNames_mem_close_mentions {priv : Nat → Model.Name}
-    {d : DExpr SessionHead} {nm : Model.Name} (h : nm ∈ DExpr.constNames d) :
-    nm ∈ (OpenTerm.close priv (OpenTerm.ofDExpr d)).mentions := by
-  induction d with
-  | bound _ | sort _ | natLit _ | strLit _ => simp [DExpr.constNames] at h
-  | const hd ls =>
-    cases hd with
-    | priv _ => simp [DExpr.constNames] at h
-    | «name» n =>
-      simp only [DExpr.constNames, List.mem_singleton] at h
-      subst h
-      simp [OpenTerm.ofDExpr, OpenTerm.close, SessionHead.close, Model.Term.mentions]
-  | app f a ihf iha =>
-    simp only [DExpr.constNames, List.mem_append] at h
-    simp only [OpenTerm.ofDExpr, OpenTerm.close, Model.Term.mentions, List.mem_append]
-    exact h.imp ihf iha
-  | lam ty bd iht ihb =>
-    simp only [DExpr.constNames, List.mem_append] at h
-    simp only [OpenTerm.ofDExpr, OpenTerm.close, Model.Term.mentions, List.mem_append]
-    exact h.imp iht ihb
-  | pi ty bd iht ihb =>
-    simp only [DExpr.constNames, List.mem_append] at h
-    simp only [OpenTerm.ofDExpr, OpenTerm.close, Model.Term.mentions, List.mem_append]
-    exact h.imp iht ihb
-  | letE ty v bd iht ihv ihb =>
-    simp only [DExpr.constNames, List.mem_append] at h
-    simp only [OpenTerm.ofDExpr, OpenTerm.close, Model.Term.mentions, List.mem_append]
-    rcases h with (ht | hv) | hb
-    · exact Or.inl (Or.inl (iht ht))
-    · exact Or.inl (Or.inr (ihv hv))
-    · exact Or.inr (ihb hb)
-  | proj hd _ s ihs =>
-    simp only [DExpr.constNames] at h
-    simp only [OpenTerm.ofDExpr, OpenTerm.close, Model.Term.mentions, List.mem_cons]
-    exact Or.inr (ihs h)
-
 private theorem dExpr_allNames_mem_close_mentions {priv : Nat → Model.Name}
     {d : DExpr SessionHead} {nm : Model.Name} (h : nm ∈ DExpr.allNames d) :
     nm ∈ (OpenTerm.close priv (OpenTerm.ofDExpr d)).mentions := by
@@ -83741,16 +83705,6 @@ section NestedZeroCheck
 open Leap.Refinement.Fixpoint
 open Leap.SessionTheory (ReplaceBodyAt ReplaceCtorsAt RunState AuxEntryAt)
 
-private theorem row_eq_of_mem_nodup {rows : List Model.Row}
-    (hnd : (rows.map (·.name)).Nodup) {r₁ r₂ : Model.Row}
-    (h₁ : r₁ ∈ rows) (h₂ : r₂ ∈ rows) (hnm : r₁.name = r₂.name) : r₁ = r₂ := by
-  obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp h₁
-  obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp h₂
-  have hi' : i < (rows.map (·.name)).length := by simpa using hi
-  have hj' : j < (rows.map (·.name)).length := by simpa using hj
-  have hij : i = j := (@List.Nodup.getElem_inj_iff _ _ hnd i hi' j hj').mp (by rw [List.getElem_map, List.getElem_map]; exact hnm)
-  subst hij; rfl
-
 private theorem containerCatalogueT_mono {rows₀ rows₁ : List Model.Row} {primary : List Model.Name}
     {containers : List (Model.Name × ContainerAt SessionHead Model.Name)}
     {seeds : List (List (DExpr SessionHead))}
@@ -83876,7 +83830,7 @@ private theorem replaceBodyAt_regContiguous {rows : List Model.Row} {primary : L
           hBlocks ⟨i, hi⟩
         have hMemS := hmembers ⟨s, hs'⟩
         obtain ⟨hsibS, _, rS, hrS, hrSName, _, _, _, _, _, _, _, _, _, _, hkS, _⟩ := hMemS
-        have hrEq : rI = rS := row_eq_of_mem_nodup hndRows hrI hrS (by
+        have hrEq : rI = rS := Model.row_eq_of_name_eq_nodup hndRows hrI hrS (by
           have hkeyEq : (σ.1[i]'hi).key.containerOcc = ci.siblingOccs[s]'hsibS :=
             congrArg (·.containerOcc) heq
           exact hrIName.trans (hkeyEq.trans hrSName.symm))
@@ -84004,7 +83958,7 @@ private theorem blockGroupsMatch_entry_offset {rows : List Model.Row} {reg : Reg
   subst start'
   obtain ⟨sibs₀, ⟨r₀, hr₀, hr₀Nm, _, _, _, _, _, _, _, _, hk₀⟩, hSort₀, hBaseLe, hBlk₀⟩ := hcontig.2 a₀
   obtain ⟨rA₀, hrA₀, hrA₀Nm, _, _, _, _, _, _, _, _, _, hkA₀, hLvA₀, hPsA₀⟩ := gp.entriesOK a₀
-  have hr₀Eq : r₀ = rA₀ := row_eq_of_mem_nodup hndRows hr₀ hrA₀ (hr₀Nm.trans hrA₀Nm.symm)
+  have hr₀Eq : r₀ = rA₀ := Model.row_eq_of_name_eq_nodup hndRows hr₀ hrA₀ (hr₀Nm.trans hrA₀Nm.symm)
   subst hr₀Eq
   rw [hk₀] at hkA₀; cases hkA₀
   have hSibsEq : gp.groupSibs (gp.groupOf a₀) = gp.groupSibs g := congrArg gp.groupSibs hgpA₀
@@ -84024,7 +83978,7 @@ private theorem blockGroupsMatch_entry_offset {rows : List Model.Row} {reg : Reg
         rw [hgaS] at hkS
         have hnmEq : rE.name = rS.name :=
           hrENm.trans (hBlkE₀.1.trans ((Option.some.inj hOccS).trans hrSNm.symm))
-        have hrEq := row_eq_of_mem_nodup hndRows hrE hrS hnmEq
+        have hrEq := Model.row_eq_of_name_eq_nodup hndRows hrE hrS hnmEq
         subst hrEq; rw [hkE] at hkS; exact (Model.Kind.former.inj hkS).2.2.2.2.2.2.1
       exact (gp.whole e₀ a₀ (hSibsE₀.trans hSibsEq.symm) hBlkE₀.2.2.1 hBlkE₀.2.2.2).trans hgpA₀
     obtain ⟨stE, hstE, he₀Lo, _⟩ := hmatch.2.1 e₀
@@ -86754,7 +86708,7 @@ private theorem zeroRank_containerSort_eq_of_occ {s₁ cur : parse.Input} {k : M
   have hrF0Mem : rF0 ∈ logical k.entries :=
     List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨(k.entries[iF]'hiFLt), List.getElem_mem hiFLt, hrF0In⟩,
       by simp only [hrF0U, hrF0P]; rfl⟩
-  have hrF0Eq : rF0 = rFam := row_eq_of_mem_nodup hndRows hrF0Mem hrFamMem (hrF0Sig.1.symm.trans hSigF.1)
+  have hrF0Eq : rF0 = rFam := Model.row_eq_of_name_eq_nodup hndRows hrF0Mem hrFamMem (hrF0Sig.1.symm.trans hSigF.1)
   subst hrF0Eq
   rw [hrFamKind] at hrF0Kind
   have hSibsEqF : gp.groupSibs (gp.groupOf famIdx) = typesF.map (·.sig.name) :=
@@ -87148,7 +87102,7 @@ private theorem zeroRank_gpParams_len {k : Model.K} {b : BlockDecl} {syn : Block
       have hlt := (List.getElem?_eq_some_iff.mp hAt).1
       exact ⟨⟨_, hlt⟩, Option.some.inj ((List.getElem?_eq_getElem hlt).symm.trans (by rw [hr0Nm]; simpa only [hjEq, Fin.getElem_fin] using hAt))⟩
     obtain ⟨rfS, hrfSMem, hrfSNm, _, _, _, _, _, _, _, _, _, hrfSKind, _⟩ := htSibsOK s0
-    have hrEq := row_eq_of_mem_nodup hndRows hr0Mem hrfSMem (hs0.symm.trans hrfSNm.symm)
+    have hrEq := Model.row_eq_of_name_eq_nodup hndRows hr0Mem hrfSMem (hs0.symm.trans hrfSNm.symm)
     rw [hrEq, hrfSKind] at hr0Kind
     rw [hgpEq, hlenS]
     exact (Model.Kind.former.inj hr0Kind).1.symm
@@ -87290,7 +87244,7 @@ private theorem zeroRank_template_prim_inputs
         have hSibAt : ((gp.groupSibs grp)[slot.val]'slot.isLt) = (typesB[slot.val]'hslotB).sig.name := by
           have h := List.getElem_of_eq hSibsBEq (i := slot.val) slot.isLt
           simpa only [List.getElem_map] using h
-        have hrfBEq : rfB = rf := row_eq_of_mem_nodup hndRows hrfBLog hrfLog
+        have hrfBEq : rfB = rf := Model.row_eq_of_name_eq_nodup hndRows hrfBLog hrfLog
           (hrfBSig.1.symm.trans (hSibAt.symm.trans hrfNm.symm))
         subst hrfBEq
         rw [hrfKind] at hrfBKind
@@ -87316,7 +87270,7 @@ private theorem zeroRank_template_prim_inputs
         have hcsAt : cs[m]'hmCs = ((typesB[slot.val]'hslotB).ctors[m]'hmCtors).sig.name := by
           have h := List.getElem_of_eq hcsEq (i := m) hmCs
           simpa only [List.getElem_map] using h
-        have hrcBEq : rcB = rc := row_eq_of_mem_nodup hndRows hrcBLog hrcLog
+        have hrcBEq : rcB = rc := Model.row_eq_of_name_eq_nodup hndRows hrcBLog hrcLog
           (hrcBSig.1.symm.trans (hcsAt.symm.trans hrcNm.symm))
         rw [← hrcBEq, ← hrcBSig.2.2]
         exact discovery_root_closed (b := ⟨npB, typesB⟩) hLayB ⟨slot.val, hslotB⟩ ⟨m, hmCtors⟩
@@ -88367,7 +88321,7 @@ private theorem block_nested_zero_check_ok {s₁ cur cur' : parse.Input} {k : Mo
     obtain ⟨aux0, occ0, hMap0, _, _, _, hOcc0Den⟩ := hreg.2.1 a0
     obtain ⟨r0, hr0Mem, hr0Nm, _, _, _, _, _, _, _, _, _, hr0Kind, _, _⟩ := gp.entriesOK a0
     obtain ⟨rA, hrAMem, hrANm, _, _, _, _, _, _, _, _, _, hrAKind, _, _⟩ := gp.entriesOK aTrig
-    have hrAEq : rA = rTrig := row_eq_of_mem_nodup hndRows hrAMem hrTrigMem (hrANm.trans hrTrigNm.symm)
+    have hrAEq : rA = rTrig := Model.row_eq_of_name_eq_nodup hndRows hrAMem hrTrigMem (hrANm.trans hrTrigNm.symm)
     subst hrAEq
     rw [hrTrigKind] at hrAKind
     cases hrAKind
@@ -88560,7 +88514,7 @@ private theorem block_nested_zero_check_ok {s₁ cur cur' : parse.Input} {k : Mo
       have hSafeB := hSafeAllB rowB (List.mem_of_getElem? hrowBGet)
       exact List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨(k.entries[iB]'hiBLt), List.getElem_mem hiBLt,
         List.mem_of_getElem? hrowBGet⟩, by simp [hSafeB.1, hSafeB.2]⟩
-    have hrowBEq : rowB = rStart := row_eq_of_mem_nodup hndRows hrowBMem hrStartMem (hrowBSig.1.symm.trans hSigB.1)
+    have hrowBEq : rowB = rStart := Model.row_eq_of_name_eq_nodup hndRows hrowBMem hrStartMem (hrowBSig.1.symm.trans hSigB.1)
     subst hrowBEq
     rw [hrStartKind] at hrowBKind
     obtain ⟨hNpBEq, _, _, _, _, hNstBEq, hSibsBEq, _, _⟩ := Model.Kind.former.inj hrowBKind
