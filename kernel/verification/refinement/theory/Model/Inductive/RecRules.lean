@@ -3,6 +3,7 @@ module
 public import Model.Inductive.Exports
 public import Model.Inductive.RecFinal
 public import Model.Inductive.Provenance
+public import SessionTheory.ListLemmas
 meta import Model.ProofParts
 
 /-!
@@ -404,14 +405,6 @@ end RuleSkeleton
 section D6Local
 
 open Metalean CategoryTheory Leap.EndStatement
-
-theorem forall₂_getElem {α β : Type _} {R : α → β → Prop} :
-    ∀ {l₁ : List α} {l₂ : List β}, List.Forall₂ R l₁ l₂ →
-      ∀ (i : Nat) (h₁ : i < l₁.length) (h₂ : i < l₂.length), R l₁[i] l₂[i]
-  | _, _, .nil, _, h₁, _ => by cases h₁
-  | _, _, .cons hab _, 0, _, _ => hab
-  | _, _, .cons _ hr, i + 1, h₁, h₂ =>
-    forall₂_getElem hr i (by simp at h₁; omega) (by simp at h₂; omega)
 
 /-- `mapM` of a domain-restoring map keeps the binder ids. -/
 theorem mapM_pair_fst {f : GenTerm → Option GenTerm} :
@@ -1392,7 +1385,7 @@ resume_proof orientedRuleRhs_of_generated_parts := by
     have hxk := (list_mapM_getElem hxs').2 k.val (by rw [List.length_map, List.length_append]; simp [OpenTermH.vars]; omega) hkx
     rw [List.getElem_map, List.getElem_append_left (by simp [OpenTermH.vars]; exact hk), hFabs k.val hk] at hxk
     simp only [GenTerm.toTerm?, Option.some.injEq] at hxk
-    have hik := forall₂_getElem hA k.val hkx hki
+    have hik := List.Forall₂.getElem hA k.val hkx hki
     rw [← hxk] at hik
     rw [List.getElem?_eq_getElem hki, lvlMapEq_bound_inv hik]
     have key2 : ∀ C A k : Nat, k < A → 0 + (C + A - 1 - (C + k)) = A - 1 - k := by intros; omega
@@ -1519,7 +1512,7 @@ resume_proof orientedRuleRhs_of_generated_parts := by
   have hlead2 := OpenTermH.hasLeadBinders_bindRaw true args' (Bs.map Prod.fst) X'
   obtain ⟨gDoms, gIhB, hgpeel, hgIhB⟩ := peelLams_of_hasLeadBinders _ hlead2 hxq
   have hiq : ι.allCtorArity sSort c + q.val < iargs.length := by omega
-  have hLq := forall₂_getElem hA _ hAq hiq
+  have hLq := List.Forall₂.getElem hA _ hAq hiq
   obtain ⟨ihDoms, ihBody, hipeel2, hib2⟩ := lvlMapEq_peelLams _ hLq hgpeel
   rw [hX'Eq, OpenTermH.abstractRev_apps, OpenTermH.abstractRev_const] at hgIhB
   obtain ⟨rh', rys, hrh', hrys, hrsp⟩ := appSpine_of_toTerm?_apps _ hgIhB
@@ -1586,7 +1579,7 @@ resume_proof orientedRuleRhs_of_generated_parts := by
     simp only [OpenTermH.vars, List.getElem_map] at hyb
     rw [habs] at hyb
     simp only [GenTerm.toTerm?, Option.some.injEq] at hyb
-    have hrb := forall₂_getElem hA2 bb.val hbr hbA
+    have hrb := List.Forall₂.getElem hA2 bb.val hbr hbA
     rw [← hyb] at hrb
     rw [List.getElem?_eq_getElem hbA, lvlMapEq_bound_inv hrb, hLenQ, hIhAr']
     have key3 : ∀ C C' A I k : Nat, C = C' → k < C →
@@ -1674,7 +1667,7 @@ finish_proof orientedRuleRhs_of_generated_parts := by
       (by simpa [List.map_map, Function.comp_def] using hmxs)
     simpa [List.map_map, Function.comp_def] using h
   simp only [Term.appSpine, List.nil_append] at hmsp
-  have hLm := forall₂_getElem hA2 _ hm hmA
+  have hLm := List.Forall₂.getElem hA2 _ hm hmA
   obtain ⟨hHm, hAm⟩ := lvlMapEq_appSpine hLm
   rw [hmsp] at hHm hAm
   dsimp only at hHm hAm
@@ -1877,7 +1870,7 @@ resume_proof blockOf_recursor_rules_parts := by
   have hidx_gm : c.val < gm.rules.length := by omega
   have hc_gen : c.val < (syn.genSorts j).ctors.length := by omega
   obtain ⟨hrl_ctor, hrl_nf, hrl_lvl, -, hrl_has⟩ :=
-    forall₂_getElem hr_rules_f2 c.val hidx_lt (by rw [← hr_rules_f2.length_eq]; exact hidx_lt)
+    List.Forall₂.getElem hr_rules_f2 c.val hidx_lt (by rw [← hr_rules_f2.length_eq]; exact hidx_lt)
   have hpr_toM0 := (list_mapM_getElem hrmRulesM).2 c.val (by omega) (by rw [hrmRulesEq]; omega)
   obtain ⟨hpr_lbl, hpr_nf, hpr_rest⟩ := hpm_rules c.val hidx_gm
   let gc := (syn.genSorts j).ctors[c.val]'hc_gen
