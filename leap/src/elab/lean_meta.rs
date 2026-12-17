@@ -2830,7 +2830,7 @@ impl<C: Core> Meta<C> {
             let snap_before = msgs_before.snapshot_tasks.as_ref().map_or(0, |t| t.0.borrow().len());
             let mod_msgs_mark = rt.elab().module_messages.mark();
             let frontend_ckpt = is_frontend_linters.then(|| save_frontend_linter_refs_rt(rt));
-            rt.begin_ref_undo();
+            rt.begin_ref_undo(true);
             (saved_obs, Some(msgs_before), msg_count_before, snap_before, Some(mod_msgs_mark), frontend_ckpt)
         } else {
             (None, None, 0, 0, None, None)
@@ -4038,9 +4038,13 @@ fn verify_command_file_name_non_interference<C: Core>(
     let Ok(snap1_opt) = snap1_raw else {
         return false;
     };
+    let frontend_ref_addrs: Vec<usize> = frontend_ckpt_before
+        .map(|c| c.refs.iter().map(|(r, _)| r.borrow().addr()).collect())
+        .unwrap_or_default();
     if !scopes1_none
         || !scope_frame1.is_unchanged()
         || undo1.non_undoable
+        || undo1.pre_file_name_writes.iter().any(|addr| !frontend_ref_addrs.contains(addr))
         || !observed_is_probe_clean(cmd_obs1)
         || rt.elab().reset_generation != generation
         || rt.elab().m.env().len() != env_len_before
@@ -4089,7 +4093,7 @@ fn verify_command_file_name_non_interference<C: Core>(
             rt,
             frame::FrameIn { lctx: crate::meta::Ctx(0), roots: &[], ref_stx: ref_stx.clone(), command: true },
         );
-        rt.begin_ref_undo();
+        rt.begin_ref_undo(false);
         let (r2, snap2_raw, scope_frame2) = match spec2 {
             Ok(spec2) => {
                 rt.host.command = true;
@@ -4115,10 +4119,6 @@ fn verify_command_file_name_non_interference<C: Core>(
 
         // Snapshot Pass 2's final `ST.Ref` values and messages BEFORE restoring Pass 1's state.
         let mut refs_match = !undo2.non_undoable;
-        let frontend_ref_addrs: Vec<usize> = frontend_ckpt_after_1
-            .as_ref()
-            .map(|c| c.refs.iter().map(|(r, _)| r.borrow().addr()).collect())
-            .unwrap_or_default();
         if refs_match && let Some(after1) = frontend_ckpt_after_1.as_ref() {
             for (r, v1) in &after1.refs {
                 let v2 = r.borrow().get_owned();
