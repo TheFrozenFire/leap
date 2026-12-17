@@ -526,11 +526,12 @@ fn build_with(
         let mut export = crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names);
         // Read the builtin state and resolve its initializer names in the same set as their declarations.
         if let Some((boot, parser)) = bootstrap.as_ref().zip(bootstrap_parser.as_ref()) {
-            let builtin = crate::parse::state::Export::load(parser.to_str().expect("bootstrap parser path"), &mut m.st.names).builtin;
-            export.builtin = boot.renaming(&mut m.st.names).apply(builtin);
+            let builtin = crate::parse::state::Export::load(parser.to_str().expect("bootstrap parser path"), &mut m.st.names).take_builtin();
+            export.set_builtin(boot.renaming(&mut m.st.names).apply(builtin));
         } else {
             let pairs: Vec<_> = set_renamed.iter().map(|(&a, &b)| (a, b)).collect();
-            export.builtin = super::equiv::RecordRenaming::new(&m.st.names, &pairs).apply(std::mem::take(&mut export.builtin));
+            let builtin = export.take_builtin();
+            export.set_builtin(super::equiv::RecordRenaming::new(&m.st.names, &pairs).apply(builtin));
         }
         for (name, module) in set.parser_modules(&mut m.st.names) {
             export.add(name, module);
@@ -600,22 +601,17 @@ fn build_with(
         // export while comparing paths, so only the distinct paths need owned names in the disk plan.
         let mut seen = rustc_hash::FxHashSet::default();
         let mut prefixes = Vec::new();
-        let prefix_targets: &[u32] = if shared_base_ps.is_some() && precomputed_user_cache.is_some() {
-            &planned_modules
-        } else {
-            &[]
-        };
         let order_u32;
         let iter_targets: &[u32] = if shared_base_ps.is_some() && precomputed_user_cache.is_some() {
-            prefix_targets
+            &planned_modules
         } else {
             order_u32 = order.iter().map(|&k| k as u32).collect::<Vec<_>>();
             &order_u32
         };
         for &k_u32 in iter_targets {
             let k = k_u32 as usize;
-            let Some(module) = pexport.modules.get(&layout.names[k]) else { continue };
-            let prefix: Vec<_> = pexport.parser_sources(&module.imports, layout.module[k]).into_iter()
+            let Some(sources) = pexport.parser_sources_of(&layout.names[k], layout.module[k]) else { continue };
+            let prefix: Vec<_> = sources.into_iter()
                 .take_while(|name| dependency_names.contains(name)).collect();
             if !seen.contains(&prefix) {
                 prefixes.push(prefix.iter().map(|&name| name.to_owned()).collect());
@@ -1263,7 +1259,6 @@ fn build_with(
                         Some(m),
                         &cx.artifacts.dir,
                         path_dependent,
-                        file_name_observed.unwrap_or(false),
                     );
                 }
                 // `--run-main`: the elaborated module's `main`, before a stand-in replaces the module.
@@ -2199,9 +2194,8 @@ pub(super) fn cache_key(layout: &Layout, module: &crate::artifact::Hash, set_has
 
 /// Classify whether a built module is path-dependent for `UserCache` publication.
 /// Fails closed (returns `None`, declining to cache) if `observed` is unknown or the artifact cannot be opened for
-/// scanning, so an unverified module is never published as portable. Modules that inspect `fileName` only to locate
-/// package-relative files or strip their checkout prefix without embedding their source, package-root, or workspace
-/// path remain portable across checkouts.
+/// scanning, so an unverified module is never published as portable. Any unexempted observation of `fileName` (even if
+/// only a derived value like its length reaches the artifact) classifies the module as path-dependent.
 fn classify_path_dependence(
     observed: Option<bool>,
     store: &Path,
@@ -2211,7 +2205,10 @@ fn classify_path_dependence(
     workspace: &Path,
     module_name: &str,
 ) -> Option<bool> {
-    let _observed = observed?;
+    let observed = observed?;
+    if observed {
+        return Some(true);
+    }
     embeds_source_path(store, hash, messages, file, workspace, module_name).ok()
 }
 
@@ -2605,7 +2602,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             }
         }
         e.suppress_elab_errors = false;
-        e.leave_top_level_command(e.m.project_opts);
+        e.leave_top_level_command();
         if crate::tactic_dump::enabled() {
             if crate::tactic_dump::done(fe.file.pos) {
                 let refs: Vec<_> = consts.iter().collect();
@@ -4401,15 +4398,15 @@ mod tests {
         let missing_hash = [0xAA; 32];
         assert_eq!(super::classify_path_dependence(None, &store, &missing_hash, "", &src, &root, "Mod"), None);
         assert_eq!(super::classify_path_dependence(Some(false), &store, &missing_hash, "", &src, &root, "Mod"), None);
-        assert_eq!(super::classify_path_dependence(Some(true), &store, &missing_hash, "", &src, &root, "Mod"), None);
+        assert_eq!(super::classify_path_dependence(Some(true), &store, &missing_hash, "", &src, &root, "Mod"), Some(true));
 
         let hdr = Header { module: "Mod".into(), origin: Origin::Built, base: [1; 32], direct: Vec::new() };
         let pure_hash = crate::artifact::store(&store, &hdr, &[], &[(Section::Constants, b"pure body")]).unwrap();
         assert_eq!(super::classify_path_dependence(None, &store, &pure_hash, "", &src, &root, "Mod"), None);
         assert_eq!(super::classify_path_dependence(Some(false), &store, &pure_hash, "", &src, &root, "Mod"), Some(false));
-        assert_eq!(super::classify_path_dependence(Some(true), &store, &pure_hash, "", &src, &root, "Mod"), Some(false));
+        assert_eq!(super::classify_path_dependence(Some(true), &store, &pure_hash, "", &src, &root, "Mod"), Some(true));
         assert_eq!(
-            super::classify_path_dependence(Some(true), &store, &pure_hash, &format!("1:0: info: {}\n", canon.display()), &src, &root, "Mod"),
+            super::classify_path_dependence(Some(false), &store, &pure_hash, &format!("1:0: info: {}\n", canon.display()), &src, &root, "Mod"),
             Some(true),
         );
 
@@ -4418,7 +4415,7 @@ mod tests {
         assert_eq!(super::classify_path_dependence(Some(false), &store, &embed_hash, "", &src, &root, "Mod"), Some(true));
         let ws_embedded = format!("ws {}", root.canonicalize().unwrap().display());
         let ws_hash = crate::artifact::store(&store, &hdr, &[], &[(Section::Constants, ws_embedded.as_bytes())]).unwrap();
-        assert_eq!(super::classify_path_dependence(Some(true), &store, &ws_hash, "", &src, &root, "Mod"), Some(true));
+        assert_eq!(super::classify_path_dependence(Some(false), &store, &ws_hash, "", &src, &root, "Mod"), Some(true));
 
         let _ = std::fs::remove_dir_all(&root);
     }
