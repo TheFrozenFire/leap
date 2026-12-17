@@ -40256,46 +40256,38 @@ private theorem block_gen_readings_idx {mode : BlockStageMode} {s cur out : pars
       rw [List.forall₂_iff_get]
       refine ⟨hLenEq, fun idx hi1 hi2 => ?_⟩
       have hG := List.Forall₂.getElem h1 idx
-        (by rw [List.length_append]; exact Nat.lt_of_lt_of_le hi1 (Nat.le_add_right _ _))
-        (by rw [List.length_append]; exact Nat.lt_of_lt_of_le hi2 (Nat.le_add_right _ _))
-      simpa only [infoJ, List.get_eq_getElem, List.getElem_append_left hi1, List.getElem_append_left hi2] using hG
+        (Nat.lt_of_lt_of_le hi1 (List.length_append ▸ Nat.le_add_right _ _))
+        (Nat.lt_of_lt_of_le hi2 (List.length_append ▸ Nat.le_add_right _ _))
+      rw [List.getElem_append_left hi1, List.getElem_append_left hi2] at hG
+      exact hG
     exact forall₂_varOK_functional hInfoJ.1 hVa
   rw [hQsIEq] at hIdxEqJ hGtPqs
   obtain ⟨iJ', hiJ', hStrJ, hAvJ, hEDJ, hEPJ, hTyJ⟩ := hFormerReady j
   rw [hIndJAt] at hiJ'; cases Option.some.inj hiJ'
+  have hAconv : host.E[.nil] ⊢ (fe.A j){rLs} ≡
+      (Metalean.InstLevel.inst rLs (fe.params ++ fe.indices j)).pi (.sort (fe.level{rLs})) typ := by
+    have h0 := Metalean.TypeEq.ofDefEq ((fe.A_conv j).instLevel rLs)
+    rw [teleInstL_pi] at h0; exact h0
   have hFeConvJ : host.E[.nil] ⊢ (hRecpsQ.length_eq.symm ▸ (fe.A j){rLs} : Expr host.ζ recps.val.length 0) ≡
       (((Metalean.Ctx.nil : Metalean.Ctx host.ζ recps.val.length 0 0) ++ Δ_P).pi (exprRecast rfl hLenP.symm
         (hRecpsQ.length_eq.symm ▸ ((Metalean.InstLevel.inst rLs (fe.indices j)).pi (.sort (fe.level{rLs}))))) ) typ := by
-    have h1 := Metalean.TypeEq.ofDefEq ((fe.A_conv j).instLevel rLs)
-    rw [teleInstL_pi, teleInstL_append, Layered.Check.ctx_pi_append] at h1
+    have h1 := hAconv
+    rw [teleInstL_append, Layered.Check.ctx_pi_append] at h1
     have h2 : host.E[.nil] ⊢ (hRecpsQ.length_eq.symm ▸ (fe.A j){rLs} : Expr host.ζ recps.val.length 0) ≡
         (ctxRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸ Metalean.InstLevel.inst rLs fe.params)).pi
-          (exprRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸ ((Metalean.InstLevel.inst rLs (fe.indices j)).pi (.sort (fe.level{rLs}))))) typ := by
-      exact (show ∀ {a b : Nat} (eqL : a = b) {m1 m2 : Nat} (eqM : m1 = m2)
+          (exprRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸ ((Metalean.InstLevel.inst rLs (fe.indices j)).pi (.sort (fe.level{rLs}))))) typ :=
+      (show ∀ {a b : Nat} (eqL : a = b) {m1 m2 : Nat} (eqM : m1 = m2)
           (x : Expr host.ζ a 0) (G0 : Metalean.Ctx host.ζ a 0 m2) (R0 : Expr host.ζ a m2),
           (host.E[.nil] ⊢ x ≡ G0.pi R0 typ) →
           (host.E[.nil] ⊢ (eqL ▸ x : Expr host.ζ b 0) ≡ (ctxRecast rfl eqM.symm (eqL ▸ G0)).pi (exprRecast rfl eqM.symm (eqL ▸ R0)) typ) from by
         rintro a _ rfl m1 _ rfl _ _ _ h; exact h) hRecpsQ.length_eq.symm hLenP _ _ _ h1
-    have h3 : host.E[.nil] ⊢ ((Metalean.Ctx.nil : Metalean.Ctx host.ζ recps.val.length 0 0) ++ Δ_P).pi (exprRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸
-          ((Metalean.InstLevel.inst rLs (fe.indices j)).pi (.sort (fe.level{rLs}))))) ≡
-        (ctxRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸ Metalean.InstLevel.inst rLs fe.params)).pi
-          (exprRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸ ((Metalean.InstLevel.inst rLs (fe.indices j)).pi (.sort (fe.level{rLs}))))) typ := by
-      have hRty : host.E[ctxRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸ Metalean.InstLevel.inst rLs fe.params)] ⊢
-          exprRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸ ((Metalean.InstLevel.inst rLs (fe.indices j)).pi (.sort (fe.level{rLs})))) typ := by
-        have h0 := (fe.A_conv j).right.instLevel rLs
-        rw [teleInstL_pi, teleInstL_append, Layered.Check.ctx_pi_append] at h0
-        have hBody : host.E[Metalean.InstLevel.inst rLs fe.params] ⊢
-            (Metalean.InstLevel.inst rLs (fe.indices j)).pi (.sort (fe.level{rLs})) typ := by
-          have hb := pi_body_sort (Γ := .nil) h0
-          rw [Tele.nil_append] at hb; exact hb
-        exact (show ∀ {a b : Nat} (eqL : a = b) {m1 m2 : Nat} (eqM : m1 = m2)
-            (G0 : Metalean.Ctx host.ζ a 0 m2) (R0 : Expr host.ζ a m2),
-            (host.E[G0] ⊢ R0 typ) →
-            (host.E[ctxRecast rfl eqM.symm (eqL ▸ G0)] ⊢ exprRecast rfl eqM.symm (eqL ▸ R0) typ) from by
-          rintro a _ rfl m1 _ rfl _ _ h; exact h) hRecpsQ.length_eq.symm hLenP _ _ hBody
-      exact ctxEquiv_pi_typeEq host.wf hΓP_ok hCtxEqP
-        (Metalean.IsType.typeEq (typeEq_ctxEquiv_toLeft hCtxEqP (Metalean.IsType.typeEq hRty)).left)
-    exact h2.trans h3.symm
+    have hRty : host.E[ctxRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸ Metalean.InstLevel.inst rLs fe.params)] ⊢
+        exprRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸ ((Metalean.InstLevel.inst rLs (fe.indices j)).pi (.sort (fe.level{rLs})))) typ := by
+      obtain ⟨_, h2r⟩ := h2.right
+      have hb := pi_body_sort (Γ := .nil) h2r
+      rw [Tele.nil_append] at hb; exact hb
+    exact h2.trans (ctxEquiv_pi_typeEq host.wf hΓP_ok hCtxEqP
+      (Metalean.IsType.typeEq (typeEq_ctxEquiv_toLeft hCtxEqP (Metalean.IsType.typeEq hRty)).left)).symm
   obtain ⟨tyI', uTyI, φP', hInstRes⟩ :=
     instPis_sound hSubW hKnClean hkm hSafe hAgree hResKeep hPar.symm rfl
       (fun _ => rfl) hLnd hInstJ .nil Δ_P (fun _ => none) _ _ _ hPqsPw (fun _ _ => rfl)
@@ -40327,16 +40319,14 @@ private theorem block_gen_readings_idx {mode : BlockStageMode} {s cur out : pars
         (.sort (hRecpsQ.length_eq.symm ▸ (fe.level){rLs})) typ := by
     have h1 := ctxEquiv_pi_typeEq host.wf hΓP_ok (Leap.SessionTheory.ctxEquiv_refl hΓP_ok) hInstRes.2.2.2.2.2.2
     have h2 := hPiI.symm.trans (h1.trans hFeConvJ.symm)
-    have h3 := Metalean.TypeEq.ofDefEq ((fe.A_conv j).instLevel rLs)
-    rw [teleInstL_pi] at h3
     have h4 : host.E[.nil] ⊢ (hRecpsQ.length_eq.symm ▸ (fe.A j){rLs} : Expr host.ζ recps.val.length 0) ≡
         (hRecpsQ.length_eq.symm ▸ (Metalean.InstLevel.inst rLs (fe.params ++ fe.indices j))).pi
-          (.sort (hRecpsQ.length_eq.symm ▸ (fe.level){rLs})) typ := by
-      exact (show ∀ {a b : Nat} (eqL : a = b) (x : Expr host.ζ a 0)
+          (.sort (hRecpsQ.length_eq.symm ▸ (fe.level){rLs})) typ :=
+      (show ∀ {a b : Nat} (eqL : a = b) (x : Expr host.ζ a 0)
           (G0 : Metalean.Ctx host.ζ a 0 (fe.np + fe.nidx j)) (lv : Level a),
           (host.E[.nil] ⊢ x ≡ G0.pi (.sort lv) typ) →
           (host.E[.nil] ⊢ (eqL ▸ x) ≡ (eqL ▸ G0).pi (.sort (eqL ▸ lv)) typ) from by
-        rintro a _ rfl _ _ _ h; exact h) hRecpsQ.length_eq.symm _ _ _ h3
+        rintro a _ rfl _ _ _ h; exact h) hRecpsQ.length_eq.symm _ _ _ hAconv
     exact h2.trans h4
   obtain ⟨hCtxEqPI, _⟩ := ctx_pi_inj_cast host.wf hLenPI hΓI_ok hPiIFull
   let kI : Fin qsI.length := ⟨i.val, hQsILen.symm ▸ i.isLt⟩
@@ -40386,7 +40376,7 @@ private theorem block_gen_readings_idx {mode : BlockStageMode} {s cur out : pars
   have hEnt : (hRecpsQ.length_eq ▸ (ctxRecast rfl hLenPI.symm
       (hRecpsQ.length_eq.symm ▸ Metalean.InstLevel.inst rLs (fe.params ++ fe.indices j))).entry (Nat.zero_le _) hknI) =
       (hN12.symm ▸ Metalean.InstLevel.inst rLs (teleAt (fe.indices j) i) : Expr host.ζ recUniverses.length ((0 + pqs.length) + kI.val)) := by
-    rw [hEntEq, hIdxPrefix.2, ← teleInstL_teleAt]
+    rw [hEntEq, teleInstL_append, hIdxPrefix.2, ← teleInstL_teleAt]
   rw [hCtx] at hCert hDef
   rw [hEnt] at hDef
   have hIdsEq : (pqs.map (·.1.val) ++ (qsI.take kI.val).map (·.1.val)) =
