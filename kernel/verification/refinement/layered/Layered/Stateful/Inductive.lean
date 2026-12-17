@@ -47960,7 +47960,7 @@ private theorem discovery_ordinary_run {s cur mid out : parse.Input} {k : Model.
     (mappingNodup : (nst'.mapping.val.map Prod.fst).Nodup)
     (absent : BlockFormerAbsent g nst'.inds.deref)
     (aux : ∀ a : Fin nst'.mapping.val.length, ∃ i nm,
-      nst'.inds.val[b.types.length + a.val]? = some i ∧ i.d.name = nst'.mapping.val[a].1 ∧
+      nst'.inds.val[b.types.length + a.val]? = some i ∧ i.d.name = (nst'.mapping.val.get a).1 ∧
       DenotesName out i.d.name nm ∧ nm ∉ b.types.map (·.sig.name) ∧ nm ∉ Leap.EndStatement.fixedSpellings)
     (seedShape : BlockSeeds b seeds) (hQ : BlockSeedRefs (logical k.entries) b seeds)
     {L : U32 → ULevel} (l : ∀ {i u}, DenotesLevel out i u → L i = u) :
@@ -47968,7 +47968,7 @@ private theorem discovery_ordinary_run {s cur mid out : parse.Input} {k : Model.
       ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds ∧
       List.Forall₂ (DenotesName out) (inds.val.map (·.d.name)) (b.types.map (·.sig.name)) ∧
       (∀ i nm, N i = .name nm → DenotesName out i nm) ∧
-      (∀ i (a : Fin nst'.mapping.val.length), N i = .priv a.val → i = nst'.mapping.val[a].1) ∧
+      (∀ i (a : Fin nst'.mapping.val.length), N i = .priv a.val → i = (nst'.mapping.val.get a).1) ∧
       ReplaceQueueAt (discovery_lookup containers) ((b.types.map (·.sig.name)).map SessionHead.name) SessionHead.priv
         sessionLitSupport b.params (ps.map RawUniv.param) List.nil seeds outss reg ∧
       DiscoveryTrail nst nst' added reg ∧
@@ -48026,7 +48026,7 @@ private theorem block_discovery_guarded {s cur mid out : parse.Input} {k : Model
     (mappingNodup : (nst'.mapping.val.map Prod.fst).Nodup)
     (absent : BlockFormerAbsent g nst'.inds.deref)
     (aux : ∀ a : Fin nst'.mapping.val.length, ∃ i nm,
-      nst'.inds.val[b.types.length + a.val]? = some i ∧ i.d.name = nst'.mapping.val[a].1 ∧
+      nst'.inds.val[b.types.length + a.val]? = some i ∧ i.d.name = (nst'.mapping.val.get a).1 ∧
       DenotesName out i.d.name nm ∧ nm ∉ b.types.map (·.sig.name) ∧ nm ∉ Leap.EndStatement.fixedSpellings)
     (seedShape : BlockSeeds b seeds) (hQ : BlockSeedRefs (logical k.entries) b seeds) :
     ∃ (containers : List (Model.Name × ContainerAt SessionHead Model.Name))
