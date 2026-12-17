@@ -25,6 +25,7 @@ open Leap.SessionTheory (FormerEv EntryEv ExitEv CtorEv PubCtorEv SessionHead Au
   teleTake teleAt closedTele
   RowFieldExchange posFields CtxEquiv rowFieldExchange_map)
 open Layered.Check (famIndTerm famAuxTerm auxParams_here_var CtxEquivNoRec)
+open Leap.SessionTheory (ctxEquiv_refl typeEq_map_ctx ctxEquiv_get_eq ctxEquiv_transport_all ctxEquiv_wf_left ctxEquiv_symm)
 
 /-! ### 1. `pi_apps_typed_closed`, `ctorHeadSpec_wf_of_rfe`, `auxTemplate_reads_ctor`, `genCtor_avoidsPriv`, and `restoreViewsT_unify` -/
 
