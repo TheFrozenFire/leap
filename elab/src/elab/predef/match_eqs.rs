@@ -206,7 +206,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn match_eqns_core(&mut self, m: Name) -> R<MatchEqns> {
-        let Some(mi) = self.m.info().matchers.get(&m).cloned() else { return err("not a matcher") };
+        let Some(mi) = self.m.info().matchers.get(&m).map(|m| m.to_owned()) else { return err("not a matcher") };
         let base = self.mk_private_name(m);
         let splitter = self.m.st().names.str(base, "splitter");
         let n_alts = mi.alt_num_params.len();
@@ -330,7 +330,7 @@ impl<C: Core> Elab<C> {
     /// hs → m params motive discrs alts ≍ alt_i args`, the discriminants related to the patterns by `heqs`
     /// (`HEq` across types), with proofs retained for file builds.
     pub fn match_congr_eqns(&mut self, m: Name) -> R<Vec<Name>> {
-        let Some(mi) = self.m.info().matchers.get(&m).cloned() else { return err("not a matcher") };
+        let Some(mi) = self.m.info().matchers.get(&m).map(|m| m.to_owned()) else { return err("not a matcher") };
         let n_alts = mi.alt_num_params.len();
         let names: Vec<Name> = (1..=n_alts).map(|i| self.m.st().names.str(m, &format!("congr_eq_{i}"))).collect();
         if self.m.find(names[0]).is_some() {

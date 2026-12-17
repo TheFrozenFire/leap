@@ -84,7 +84,7 @@ impl State {
 #[derive(Clone)]
 pub(crate) struct Cand {
     pub(crate) val: CandVal,
-    pub(crate) synth_order: Rc<Vec<u32>>,
+    pub(crate) synth_order: SmallVec<[u32; 6]>,
 }
 
 /// An instance candidate: a constant (with its number of universe parameters) or a local instance.
@@ -555,7 +555,7 @@ impl Meta {
             }
             let (f, mut nargs) = self.st.app_args(body);
             let E::Const(c, us) = self.st.get(f) else { return Ok((ty2, ty2, false)) };
-            let Some(outs) = self.info.classes.get(&c).map(|ci| ci.out_params.clone()) else { return Ok((ty2, ty2, false)) };
+            let Some(outs) = self.info.classes.get(&c).map(|ci| ci.out_params.to_vec()) else { return Ok((ty2, ty2, false)) };
             let out_levels = self.out_level_params(c);
             if outs.is_empty() && out_levels.is_empty() {
                 return Ok((ty2, ty2, false));
@@ -595,7 +595,7 @@ impl Meta {
             }
             let (f, mut nargs) = self.st.app_args(body);
             let E::Const(c, us) = self.st.get(f) else { return Ok(ty) };
-            let Some(outs) = self.info.classes.get(&c).map(|ci| ci.out_params.clone()) else { return Ok(ty) };
+            let Some(outs) = self.info.classes.get(&c).map(|ci| ci.out_params.to_vec()) else { return Ok(ty) };
             let out_levels = self.out_level_params(c);
             if outs.is_empty() && out_levels.is_empty() {
                 return Ok(ty);
@@ -1086,7 +1086,7 @@ impl Meta {
         let mut out = Vec::with_capacity(found.len());
         let mut hid = false;
         for &i in found.iter() {
-            let e = &self.info.instances[i as usize];
+            let e = self.info.instances.at(i as usize);
             let (name, scope) = (e.name, e.scope);
             if (maybe_hidden && self.is_hidden(name)) || self.hidden_instances.contains(&name) {
                 hid = true;
@@ -1098,7 +1098,7 @@ impl Meta {
             if public && !self.contains_public(name) {
                 continue;
             }
-            let synth_order = self.info.instances[i as usize].synth_order.clone();
+            let synth_order = SmallVec::from_slice(e.synth_order);
             let Some(nl) = self.instance_lparams(i) else { continue };
             out.push(Cand { val: CandVal::Const(name, nl), synth_order });
         }
@@ -1169,7 +1169,7 @@ impl Meta {
                     continue;
                 }
                 let order = self.inst_binder_positions(xt)?;
-                local_cands.push(Cand { val: CandVal::FVar(x), synth_order: Rc::new(order) });
+                local_cands.push(Cand { val: CandVal::FVar(x), synth_order: SmallVec::from_vec(order) });
             }
             Ok(CandList { globals: cands, global_len, locals: local_cands })
         })();

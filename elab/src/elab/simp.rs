@@ -1059,7 +1059,7 @@ impl<C: Core> Elab<C> {
         }
         let (f, args) = self.m.st_ref().app_args(e);
         let Some(c) = self.m.st_ref().const_name(f) else { return Ok(None) };
-        let Some(mi) = self.m.info().matchers.get(&c).cloned() else { return Ok(None) };
+        let Some(mi) = self.m.info().matchers.get(&c).map(|m| m.to_owned()) else { return Ok(None) };
         let arity = mi.num_params as usize + 1 + mi.num_discrs as usize + mi.alt_num_params.len();
         if args.len() < arity {
             return Ok(None);
@@ -1405,7 +1405,7 @@ impl<C: Core> Elab<C> {
             }
         }
         if ctx.cfg.proj && let E::Const(c, _) = self.m.st_ref().get(f)
-            && let Some(proj) = self.m.info().projections.get(&c).copied()
+            && let Some(proj) = self.m.info().projections.get(&c)
             && let Some(r) = self.simp_reduce_proj_fn(ctx, e, c, &args, proj)?
         {
             return Ok(r);
@@ -4741,7 +4741,7 @@ impl<C: Core> Elab<C> {
         let ps = ps?;
         let plain = !inv && eq?;
         // Stock's keys where the statement has `no_index` annotations.
-        let stock = self.m.info().no_index_keys.get(&(c, inv)).filter(|ks| ks.len() == ps.len()).cloned();
+        let stock = self.m.info().no_index_keys.get(&(c, inv)).filter(|ks| ks.len() == ps.len());
         let mut out = Vec::new();
         for i in 0..ps.len() {
             let proof = if plain { LocalProof::Const(c) } else { LocalProof::ConstPre(c, i as u32, inv) };

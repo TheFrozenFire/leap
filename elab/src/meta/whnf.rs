@@ -154,7 +154,7 @@ impl Meta {
         if let Some(&r) = self.syntactic.delta.get(&(n, app)) {
             return Some(r);
         }
-        if let Some(pi) = self.info.projections.get(&n).copied() {
+        if let Some(pi) = self.info.projections.get(&n) {
             let nparams = pi.nparams as usize;
             let us_len = self.st.lv.list_get(us).len();
             if args.len() > nparams
@@ -1316,7 +1316,7 @@ impl Meta {
     pub fn unfold_proj_inst(&mut self, e: Expr) -> R<Option<Expr>> {
         let f = self.st.app_fn(e);
         let E::Const(c, us) = self.st.get(f) else { return Ok(None) };
-        let Some(pi) = self.info.projections.get(&c).copied() else { return Ok(None) };
+        let Some(pi) = self.info.projections.get(&c) else { return Ok(None) };
         if !pi.from_class {
             return Ok(None);
         }
@@ -1395,7 +1395,7 @@ impl Meta {
                     && self.const_kind_tag(sc) == Some(Kind::DEFINITION)
                 {
                     let mut checked_rec = false;
-                    if let Some(&pos) = self.info.structural_rec.get(&c) {
+                    if let Some(pos) = self.info.structural_rec.get(&c) {
                         let pos = pos as usize;
                         if pos >= args.len() {
                             return Ok(None);
@@ -1419,7 +1419,7 @@ impl Meta {
                     }
                     let r = crate::or_none!(self.smart_unfolding_beta(sc, us, &args, e));
                     let r = crate::or_none!(self.smart_unfolding_reduce(r)?);
-                    if !checked_rec && let Some(&pos) = self.info.structural_rec.get(&c) {
+                    if !checked_rec && let Some(pos) = self.info.structural_rec.get(&c) {
                         let pos = pos as usize;
                         let old = self.at_matcher;
                         self.at_matcher = matches!(self.transparency, T::Reducible | T::Instances | T::Implicit);
@@ -1924,7 +1924,7 @@ impl Meta {
                                 if !self.st.has_mvar(e) {
                                     return Ok(None);
                                 }
-                                let Some(&pi) = self.info.projections.get(&c) else {
+                                let Some(pi) = self.info.projections.get(&c) else {
                                     // An auxiliary parent projection, made for a parent that is not a subobject.
                                     let (nparams, from_class) = crate::or_none!(self.aux_parent_projection(c));
                                     if !from_class {
@@ -1971,7 +1971,7 @@ impl Meta {
     /// Lean's `getAuxParentProjectionInfo?`: for the projection `S.toP` to a parent `P` that is not a subobject of
     /// the structure `S`, the number of parameters of `S` and whether `S` and `P` are classes (`fromClass`).
     pub fn aux_parent_projection(&self, c: Name) -> Option<(u32, bool)> {
-        self.info.aux_parent_projections.get(&c).copied()
+        self.info.aux_parent_projections.get(&c)
     }
 
     /// Binder infos of the first `n` binders of a function type.

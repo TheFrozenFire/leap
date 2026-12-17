@@ -837,7 +837,7 @@ impl<C: Core> Elab<C> {
     /// S xs = else h` of the sparse `casesOn` `S` (`else` its catch-all), proved by cases on the major premise: an arm's
     /// constructor refutes `h`, every other constructor reduces `S` to the catch-all.
     pub(crate) fn sparse_cases_on_eq_decl(&mut self, s: Name) -> R<crate::env::Const> {
-        let Some(si) = self.m.info().sparse_cases_on.get(&s).cloned() else { return err("not a sparse casesOn combinator") };
+        let Some(si) = self.m.info().sparse_cases_on.get(&s).map(|s| s.to_owned()) else { return err("not a sparse casesOn combinator") };
         let Some(c) = self.m.find(s).cloned() else { return err("unknown sparse casesOn combinator") };
         let Some(Kind::Induct { nparams, nindices, ctors: all, .. }) = self.m.const_kind(si.ind).cloned() else {
             return err("sparse casesOn of a non-inductive type");
@@ -971,7 +971,7 @@ impl<C: Core> Elab<C> {
                 }
             };
             let matched = if let Some(si) = self.m.info().sparse_cases_on.get(&n) {
-                si.ind == ind && si.ctors.as_slice() == ctors
+                si.ind == ind && si.ctors == ctors
             } else if replay {
                 let found = self.sparse_cases_on_ctors(n)?;
                 if self.trace {

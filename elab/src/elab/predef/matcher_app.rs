@@ -57,13 +57,14 @@ impl<C: Core> Elab<C> {
                 return None;
             }
             let (_, args) = self.m.st_ref().app_args(e);
+            let owned = mi.to_owned();
             return Some(MatcherApp {
                 num_params: np,
                 num_discrs: nd,
-                uelim_pos: mi.uelim_pos.map(|p| p as usize),
-                alt_infos: mi.alt_infos.clone(),
-                discr_eqs: mi.discr_hnames.iter().map(|h| h.is_some()).collect(),
-                alt_num_params: mi.alt_num_params.iter().map(|&k| k as usize).collect(),
+                uelim_pos: owned.uelim_pos.map(|p| p as usize),
+                alt_infos: owned.alt_infos,
+                discr_eqs: owned.discr_hnames.iter().map(|h| h.is_some()).collect(),
+                alt_num_params: owned.alt_num_params.iter().map(|&k| k as usize).collect(),
                 matcher_name: name,
                 matcher_levels: self.m.st_ref().lv.list_get(us).to_vec(),
                 params: args[..np].to_vec(),

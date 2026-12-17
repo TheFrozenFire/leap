@@ -158,7 +158,7 @@ impl Meta {
         } else {
             self.invalidate_instance_scope();
             for index in first..self.info.instances.len() {
-                if self.info.instances[index].scope.is_none_or(|ns| self.active_ns.contains(&ns)) {
+                if self.info.instances.at(index).scope.is_none_or(|ns| self.active_ns.contains(&ns)) {
                     self.activate_instance(index as u32);
                 }
             }
@@ -312,7 +312,7 @@ impl Meta {
     }
 
     fn apply_instance_registration(&mut self, index: u32, scoped: &mut ScopedRegistrations) {
-        if let Some(namespace) = self.info.instances[index as usize].scope {
+        if let Some(namespace) = self.info.instances.at(index as usize).scope {
             scoped.entry(namespace).or_default().push_back(index);
             if !self.active_ns.contains(&namespace) { return; }
         }
@@ -325,14 +325,14 @@ impl Meta {
     }
 
     fn insert_active_instance(&mut self, index: u32, keys: &[Key]) {
-        let name = self.info.instances[index as usize].name;
+        let name = self.info.instances.at(index as usize).name;
         let order = &self.local.order;
         let info = &self.info;
         let rank = &self.import_rank;
         let first = self.inst_trie.edit_leaf(keys, |values| {
             let mut first = None;
             values.retain(|&old| {
-                if info.instances[old as usize].name != name || !info.instance_visible(old) {
+                if info.instances.at(old as usize).name != name || !info.instance_visible(old) {
                     return true;
                 }
                 let position = order.get(&old).copied().unwrap_or_else(|| import_order(info, rank, old));
@@ -441,7 +441,7 @@ fn scope_namespaces(scope: &InstanceScope) -> Vec<Name> {
 }
 
 fn import_order(info: &Info, ranks: &[u32], index: u32) -> InstanceOrder {
-    let module = info.instances[index as usize].module;
+    let module = info.instances.at(index as usize).module;
     let rank = if module == crate::info::ALWAYS {
         0
     } else {
