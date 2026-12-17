@@ -1560,9 +1560,9 @@ impl RegionHeaderCache {
         if let Ok(raw) = std::fs::read(Self::cache_path()) {
             Self::decode_into(&raw, &mut entries);
         }
-        if let Some(tc) = std::env::var_os("LEAP_TOOLCHAIN") {
-            let tc_path = std::path::PathBuf::from(tc).join("startup").join("region-headers.bin");
-            if let Ok(raw) = std::fs::read(tc_path) {
+        for root in crate::build::cache::bundled_startup_roots() {
+            let bundled = root.join("region-headers.bin");
+            if let Ok(raw) = std::fs::read(bundled) {
                 Self::decode_into(&raw, &mut entries);
             }
         }
