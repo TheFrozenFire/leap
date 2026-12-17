@@ -1908,7 +1908,7 @@ mod tests {
 
         assert!(cache.record_with_interface(
             &mod_key, &exact_old, Some(&iface_key), Some(digests),
-            &art_old, "warn\n", std::slice::from_ref(&read), &src, &ws, None, &build, false, false,
+            &art_old, "warn\n", std::slice::from_ref(&read), &src, &ws, None, &build, false,
         ));
         let hit = cache.lookup_in(&iface_key, &src, &ws, false).expect("interface key hits");
         assert_eq!(hit.artifact, art_old);
