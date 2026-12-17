@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# release/test-front.sh LEAP_ELAB: tests install.sh, the front (front.sh) and leap's `update` and `toolchain` commands
-# (LEAP_ELAB, a built leap-elab) against stub releases at file:// URLs, laid out as the repository's files and GitHub's
-# release downloads, in a scratch HOME: an install of the layout before the Lean version was in it moving over, each
-# project running its Lean version's newest release, a missing one installed on first use, an unsupported one refused,
-# `leap update` and `--prune` across Lean versions, and `leap toolchain remove` moving `current`.
+# release/test-front.sh LEAP_ELAB: tests install.sh, the version-free front (leap-launch) and leap's `update` and
+# `toolchain` commands (LEAP_ELAB, a built leap-elab with leap-launch beside it) against stub releases at file:// URLs,
+# laid out as the repository's files and GitHub's release downloads, in a scratch HOME: an install of the layout before
+# the Lean version was in it moving over, each project running its Lean version's newest release, a missing one
+# installed on first use, an unsupported one refused, `leap update` and `--prune` across Lean versions, and
+# `leap toolchain remove` moving `current`.
 set -euo pipefail
 elab=$(realpath "$1")
+launch=$(dirname "$elab")/leap-launch
+[ -x "$launch" ] || { echo "release/test-front.sh: missing leap-launch beside $elab" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -15,7 +18,6 @@ export PATH=/usr/local/bin:/usr/bin:/bin
 unset LEAP_HOME ELAN_HOME LEAP_GITHUB_TOKEN
 mkdir -p "$site/release" "$site/download" "$HOME"
 cp "$here/../install.sh" "$site/"
-cp "$here/front.sh" "$site/release/"
 
 fail() { echo "release/test-front.sh: $*" >&2; exit 1; }
 expect() { [ "$1" = "$2" ] || fail "$3: got '$1', expected '$2'"; }
@@ -44,6 +46,7 @@ STUB
   chmod 755 "$root/bin/leap"
   cp "$root/bin/leap" "$root/bin/lean"
   cp "$root/bin/leap" "$root/bin/lake"
+  cp "$launch" "$root/bin/leap-launch"
   tar -C "$tmp/build" -czf "$dir/$name.tar.gz" "$name"
   (cd "$dir" && sha256sum "$name.tar.gz" > SHA256SUMS)
   bash "$here/index.sh" "$site/release" "$tag" "$lean"
@@ -68,6 +71,7 @@ ln -s ../current/bin/leap "$HOME/.leap/bin/leap"
 sh "$site/install.sh" 4.35-0.6 > /dev/null
 leap=$HOME/.leap/bin/leap
 [ -f "$leap" ] && [ ! -L "$leap" ] || fail "bin/leap is not the front"
+[ "$(head -c 4 "$leap" | od -An -c | tr -d ' ')" = '177ELF' ] || fail "bin/leap is not an ELF binary"
 [ ! -e "$HOME/.leap/releases" ] && [ -x "$HOME/.leap/toolchains/4.35.0/v0.1.5/bin/leap" ] || fail "releases/ did not move"
 expect "$(readlink "$HOME/.leap/current")" toolchains/4.35.0/4.35-0.6 "current after the update"
 for command in leap lean lake; do

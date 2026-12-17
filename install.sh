@@ -6,11 +6,11 @@
 # repository's release/tags.txt lists each release and its Lean version (LEAN, e.g. 4.36.0), newest last. It downloads
 # the release's tarball, checks it against the release's SHA256SUMS, unpacks it into $LEAP_HOME/toolchains/LEAN/TAG, makes
 # it $LEAP_HOME/current when LEAN is the newest line installed, and links its toolchain set where leap reads it
-# (~/.cache/leap/toolchains/leanprover--lean4---vLEAN). It installs the repository's version-free front
-# (release/front.sh) as $LEAP_HOME/bin/leap, which runs each project's Lean version's toolchain, and as the `lean`,
-# `lake` and `leap` of $LEAP_HOME/front/bin; puts $LEAP_HOME/bin on PATH in new shells (the user's POSIX shell profiles,
-# and fish's conf.d), and, with elan installed, links $LEAP_HOME/front as the elan toolchain `leap`. Then `leap build` in
-# a project on a Lean version leap has builds it, as `lake build` does. Releases an earlier install put
+# (~/.cache/leap/toolchains/leanprover--lean4---vLEAN). It installs the version-free front (leap-launch) as
+# $LEAP_HOME/bin/leap, which runs each project's Lean version's toolchain, and links it as the `lean`, `lake` and `leap` of
+# $LEAP_HOME/front/bin; puts $LEAP_HOME/bin on PATH in new shells (the user's POSIX shell profiles, and fish's conf.d),
+# and, with elan installed, links $LEAP_HOME/front as the elan toolchain `leap`. Then `leap build` in a project on a
+# Lean version leap has builds it, as `lake build` does. Releases an earlier install put
 # in $LEAP_HOME/releases/TAG (all of Lean 4.35.0) move to $LEAP_HOME/toolchains/4.35.0/TAG.
 # The repository's files are read at LEAP_RELEASE_URL (its main branch on raw.githubusercontent.com) and the releases'
 # files at LEAP_DOWNLOAD_URL/TAG (GitHub's release downloads). LEAP_GITHUB_TOKEN, a GitHub token that can read
@@ -113,8 +113,8 @@ fi
 mkdir -p "$HOME/.cache/leap/toolchains"
 ln -sfn "$dir/toolchain" "$HOME/.cache/leap/toolchains/$toolchain"
 
-# The front, written beside its place and renamed into it (an earlier install's bin/leap was a link into current).
-get "$repo/release/front.sh" "$home/bin/leap.tmp" -sS || fail "could not download $repo/release/front.sh"
+# The front (`leap-launch`), copied from current beside its place and renamed into it.
+cp "$home/current/bin/leap-launch" "$home/bin/leap.tmp" || fail "missing $home/current/bin/leap-launch"
 chmod 755 "$home/bin/leap.tmp"
 mv -f "$home/bin/leap.tmp" "$home/bin/leap"
 mkdir -p "$home/front/bin"
