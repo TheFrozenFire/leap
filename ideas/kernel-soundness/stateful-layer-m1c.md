@@ -909,7 +909,8 @@ def BlockLayoutPos (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) (rs :
     (syn.P.map Prod.fst ++ (syn.pubFields s c).map Prod.fst).Nodup ∧
     (∀ p ∈ syn.pubParams s c, p.2.ClosedAt 0) ∧
     (∀ f ∈ syn.pubFields s c, f.2.ClosedAt 0) ∧
-    (syn.pubRet s c).ClosedAt 0) ∧
+    (syn.pubRet s c).ClosedAt 0 ∧
+    ∃ hd us, (syn.pubRet s c).spine.1 = .const hd us) ∧
   (∀ j c, OpenedCtorT syn.unaryGadgets syn.binaryGadgets (syn.expandedRoot j c)
     syn.P (syn.ctorParams j c) (syn.fields j c) (syn.unannotated j c) (syn.ret j c)) ∧
   (∀ j c g,
@@ -998,6 +999,8 @@ def BlockRows (rows₀ : List Row) (flagged : List Name) (b : BlockDecl) (rs : L
 (For an unsafe block, `ReservedOK rows₀ r` rejects every reserved name because `r.unsafeFlag = true`; for a safe block, it enforces the canonical shapes of all 7 reserved inductives and 8 constructors and refuses the 4 reserved axioms and 4 quotient names.)
 
 **Scope of primary former types.** Clause 4 of `BlockLayoutPos` requires each primary former type to be closed at depth zero. Every bound variable must have a binder in the type itself. The `SigEq` in clause 2 transfers this fact to the installed row. A later block can therefore specialize the row during nested discovery even when pending definitions prevent us from constructing a host for the dependency cone. Renaming changes heads and preserves binder depths, so `openTerm_rename_toOpen` and `openTermH_closedAt_mapHead` carry the proof through `blockLayoutPos_rows_rename`. The condition concerns only safe blocks.
+
+**Where the public fields end.** In clause 4 the return term `syn.pubRet s c` has a constant at the head of its application spine. The constructor type therefore has exactly the products for `syn.pubParams s c` and `syn.pubFields s c`. Closure alone would let us count a field as part of the return term. For example, we could record zero fields for a constructor with one field by leaving its product in the return term. The condition on `syn.ret` concerns the expanded constructor. We need the condition on the public one when a later block specializes the installed type. Renaming maps the head to another constant by `openTermH_mapHead_spine`.
 
 **What `Model.Inductive` exports about a block's rows.** `BlockRows` is a `public def` without `@[expose]`, so that replacing `Model/Inductive.lean` leaves `Model/Step.lean` untouched; a module that imports it cannot unfold it. The facts other modules need about the rows a block installs are therefore exported lemmas, stated here and proved in that file. `BlockFresh` is exposed (it speaks of lists only), and `Model/Inductive.lean` imports `Model.Host` for `cone` and `RecStable`.
 
