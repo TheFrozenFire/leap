@@ -40503,9 +40503,7 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
         hSupport hHosts hClosed
     have hResOut : ∀ nm ∈ HostBridge.reservedSpellings, ∀ n ∈ heads, gen.resolve nm ≠ some n := by
       intro nm hnm n hn hres
-      have hfixed : nm ∈ Leap.EndStatement.fixedSpellings := by
-        simp only [HostBridge.reservedSpellings, List.mem_cons, List.not_mem_nil, or_false] at hnm
-        rcases hnm with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+      have hfixed := block_reserved_fixed hnm
       have hKey := queryDecodeName_denotes (hc.spellingsDecode nm hfixed n hres)
       obtain ⟨d, hdMem, rfl⟩ := List.mem_map.mp hn
       rcases List.mem_append.mp hdMem with hf | hcM
@@ -40539,7 +40537,7 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
         cases Option.some.inj (hind'.symm.trans hGetI)
         by_cases hPrimJ : jVal < b.types.length
         · have hTakeLt : jVal < (inds.val.take b.types.length).length := by
-            rw [List.length_take, Nat.min_eq_left]; exact hPrimJ; rw [hRoots.1]; unfold memberCountT; omega
+            rw [List.length_take]; exact Nat.lt_min.mpr ⟨hPrimJ, hjLt⟩
           have hP := List.Forall₂.getElem hPrim jVal hTakeLt hPrimJ
           rw [List.getElem_take, hjAt] at hP
           have hCtDen := hP.2.2.2
@@ -40555,8 +40553,8 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
           rw [hEqNm] at hnm
           exact hOrdC _ (List.getElem_mem hPrimJ) _ (List.getElem_mem hCLt) hnm
         · have haLt : jVal - b.types.length < reg.length := by
-            have h := j.isLt; unfold memberCountT at h; dsimp only [j] at h; omega
-          have hjEq : b.types.length + (jVal - b.types.length) = jVal := by omega
+            exact Nat.sub_lt_left_of_lt_add (Nat.le_of_not_gt hPrimJ) j.isLt
+          have hjEq := Nat.add_sub_of_le (Nat.le_of_not_gt hPrimJ)
           let a : Fin reg.length := ⟨jVal - b.types.length, haLt⟩
           let cIdx : Fin (ctorsOfT roots.outss (b.types.length + a.val)) := ⟨cVal, by rw [hjEq]; exact hLenF ▸ hcLt⟩
           obtain ⟨iA, ctA, hiA, hcA, hDenA⟩ := hResAuxCtor a cIdx
@@ -40587,13 +40585,10 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
         exact ⟨d0, hd0⟩
       obtain ⟨d0, hd0⟩ := hUSome
       rw [hUNone] at hd0; cases hd0
+    have hRestrict : maskWorld W S = restrictWorld W keep := by
+      unfold maskWorld restrictWorld S; congr 1; funext m; cases keep m <;> rfl
     have hMaskEq : maskWorld W S = restrictWorld U keepFn := by
-      have h1 : maskWorld W S = restrictWorld W keep := by
-        unfold maskWorld restrictWorld S; congr 1; funext m; cases keep m <;> rfl
-      rw [h1]
-      have h2 : restrictWorld W keep = restrictWorld W keepFn :=
-        restrictWorld_keep_or_isNone W keepFn
-      rw [h2]
+      rw [hRestrict, restrictWorld_keep_or_isNone W keepFn]
       unfold restrictWorld U maskWorld
       congr 1; funext m
       cases hk : keepFn m with
@@ -40602,53 +40597,28 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
     have hKeepW : KeepClosed W keep := by
       have hUdeclOf : ∀ n d, keepFn n = true → W.decl n = some d → U.decl n = some d := by
         intro n d hn hWdecl
-        simp only [U, maskWorld, hOff n hn, Bool.false_eq_true, ↓reduceIte, hWdecl]
+        exact (maskWorld_decl_of_clean (hOff n hn)).trans hWdecl
       have hKW0 : KeepClosed W keepFn :=
         { rowClosed := fun n d m hn hWdecl hedge => by
             have hUdecl := hUdeclOf n d hn hWdecl
-            have hedgeU : CRowEdge U n m := by
-              cases hedge with
-              | ty hd hc =>
-                rw [hWdecl] at hd; cases Option.some.inj hd; exact .ty hUdecl hc
-              | defVal hd hs hk hc =>
-                rw [hWdecl] at hd; cases Option.some.inj hd; exact .defVal hUdecl hs hk hc
-              | recRuleCtor hd hk hr =>
-                rw [hWdecl] at hd; cases Option.some.inj hd; exact .recRuleCtor hUdecl hk hr
-              | recRuleRhs hd hk hr hc =>
-                rw [hWdecl] at hd; cases Option.some.inj hd; exact .recRuleRhs hUdecl hk hr hc
-              | ctorInduct hd hk =>
-                rw [hWdecl] at hd; cases Option.some.inj hd; exact .ctorInduct hUdecl hk
-              | recInduct hd hk =>
-                rw [hWdecl] at hd; cases Option.some.inj hd; exact .recInduct hUdecl hk
-              | indCtor hd hk hc =>
-                rw [hWdecl] at hd; cases Option.some.inj hd; exact .indCtor hUdecl hk hc
-              | indAll hd hk hc =>
-                rw [hWdecl] at hd; cases Option.some.inj hd; exact .indAll hUdecl hk hc
-            exact hKeepU.rowClosed n d m hn hUdecl hedgeU
+            exact hKeepU.rowClosed n d m hn hUdecl
+              (hedge.transfer (fun d => hUdeclOf n d hn) (fun _ _ h => h))
           declSafe := fun n d hn hWdecl => hKeepU.declSafe n d hn (hUdeclOf n d hn hWdecl)
           declNoFree := fun n d hn hWdecl => hKeepU.declNoFree n d hn (hUdeclOf n d hn hWdecl)
           declStrClean := fun n d hn hWdecl => hKeepU.declStrClean n d hn (hUdeclOf n d hn hWdecl) }
       exact hKW0.or_isNone
     have hSubW : WorldSubClosed (maskWorld W S) W S := by
-      have h1 : maskWorld W S = restrictWorld W keep := by
-        unfold maskWorld restrictWorld S; congr 1; funext m; cases keep m <;> rfl
-      rw [h1]; exact worldSubClosed_restrict hKeepW
+      rw [hRestrict]; exact worldSubClosed_restrict hKeepW
     have hKnClean : KnownClean W S := by
       have hKeptU' := knownKept_of_coupled hc
-      have hSameDecl : ∀ nm ∈ reservedSpellings, ∀ n, gen.resolve nm = some n → U.decl n = W.decl n := by
-        intro nm hnm n hres
-        have hnot : headSet heads n = false := by
-          cases hh : headSet heads n with
-          | false => rfl
-          | true => exact (hResOut nm hnm n (List.contains_iff_mem.mp hh) hres).elim
-        simp only [U, maskWorld, hnot, Bool.false_eq_true, ↓reduceIte]
       have hLift : ∀ nm ∈ reservedSpellings, ∀ n,
           (keepFn n || (U.decl n).isNone) = true → gen.resolve nm = some n →
           keep n = true := by
         intro nm hnm n h hres
-        have hsd := hSameDecl nm hnm n hres
-        change keepFn n || (W.decl n).isNone = true
-        rw [← hsd]; exact h
+        have hnot : headSet heads n = false :=
+          Bool.eq_false_iff.mpr fun hh => hResOut nm hnm n (List.contains_iff_mem.mp hh) hres
+        rw [show U.decl n = W.decl n from maskWorld_decl_of_clean hnot] at h
+        exact h
       have hKeptW : KnownKept W keep :=
         ⟨fun n hn => hLift `Nat (by decide) n (hKeptU'.1 n hn) (hc.knownMatch.nat.symm.trans hn),
          fun n hn => hLift `Nat.zero (by decide) n (hKeptU'.2.1 n hn) (hc.knownMatch.nat_zero.symm.trans hn),
@@ -40669,16 +40639,8 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
       hRecps.imp fun _ _ h => h.mono hExtCurCk
     have hRecpsQ : List.Forall₂ (fun h nm => queryDecodeName curCk h = some nm) recps.val recUniverses :=
       hRecpsCk.imp fun _ _ h => queryDecodeName_of h
-    have hRecpsNd : recps.val.Nodup := by
-      rw [List.nodup_iff_injective_getElem]
-      intro i j hij
-      have h1 := List.Forall₂.getElem hRecpsCk i.val i.isLt (hRecpsCk.length_eq ▸ i.isLt)
-      have h2 := List.Forall₂.getElem hRecpsCk j.val j.isLt (hRecpsCk.length_eq ▸ j.isLt)
-      have hij' : recps.val[i.val]'i.isLt = recps.val[j.val]'j.isLt := hij
-      rw [hij'] at h1
-      have hNmEq := DenotesName.functional h1 h2
-      have hEqIdx := (List.Nodup.getElem_inj_iff hndRec).mp hNmEq
-      exact Fin.ext hEqIdx
+    have hRecpsNd : recps.val.Nodup :=
+      forall₂_key_nodup (f := queryDecodeName curCk) (g := id) (fun _ _ h => h) hRecpsQ.flip hndRec
     let Lpred := predLogicalWorld host ν U gen (queryDecodeName curCk) C hc.decodeInj recps.val hRecpsNd false false
     have hAgree : WorldAgreesC (maskWorld W S) gen (fun c => S c = false) Lpred := by
       rw [hMaskEq]
@@ -40702,8 +40664,8 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
       intro hres
       have hSn : S n = false := hResKeep n occ hres
       have hMDecl : (maskWorld W S).decl n = some (declInfo d) := by
-        simp [maskWorld, hSn, W, engineWorld_decl_rows hOuter'.env.table]
-        exact ⟨d, hit, rfl⟩
+        rw [maskWorld_decl_of_clean hSn, engineWorld_decl_rows hOuter'.env.table, hit]
+        rfl
       exact hAgree.declSound n (declInfo d) occ hMDecl hres
     -- Former denotation & typing & string-cleanliness for every j
     have hFormerReady : ∀ j : Fin (memberCountT b reg),
@@ -40815,10 +40777,11 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
       have hiPqs : i.val < pqs.length := (hpqsLen.trans hread.1.symm).symm ▸ i.isLt
       let kP : Fin pqs.length := ⟨i.val, hiPqs⟩
       let qP : U32 × RawTerm := pqs[kP.val]'kP.isLt
-      have hNoP : genTermNoPriv (OpenTerm.toGen (block_decode (block_head out priv reg.length) L qP.2)) := by
-        have hmem : (qP.1.val, OpenTerm.toGen (block_decode (block_head out priv reg.length) L qP.2)) ∈ genP := by
-          rw [hGenPEq]; exact List.mem_map.mpr ⟨qP, List.getElem_mem kP.isLt, rfl⟩
-        exact hNoPrivP _ hmem
+      have hGenPAt : (genP[i.val]'(i.isLt.trans_eq hP_len.symm)).2 =
+          OpenTerm.toGen (block_decode (block_head out priv reg.length) L qP.2) := by
+        simp only [hGenPEq, List.getElem_map, qP, kP]
+      have hNoP := hNoPrivP _ (List.getElem_mem (i.isLt.trans_eq hP_len.symm))
+      rw [hGenPAt] at hNoP
       have hMaxBP : qP.2.maxBound = 0 := hPqsMaxB _ (List.getElem_mem kP.isLt)
       have hknP : 0 + kP.val < 0 + pqs.length := Nat.add_lt_add_left kP.isLt 0
       obtain ⟨D, u, hCert, hDef⟩ := hSlotExtract (m := 0 + pqs.length) (n0 := 0) (φ0 := fun _ => none) (ids0 := List.nil)
@@ -40863,9 +40826,6 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
       have hIdsEq : ([] ++ (pqs.take kP.val).map (·.1.val)) = (genP.take i.val).map Prod.fst := by
         simp only [List.nil_append, hGenPEq, kP, ← List.map_take, List.map_map]; rfl
       rw [hIdsEq] at hCert
-      have hGenPAt : (genP[i.val]'(by rw [hP_len]; exact i.isLt)).2 =
-          OpenTerm.toGen (block_decode (block_head out priv reg.length) L qP.2) := by
-        simp only [hGenPEq, List.getElem_map, qP, kP]
       rw [← hGenPAt] at hCert
       exact ⟨D, u, hCert, hDef⟩
     · exact block_gen_readings_idx (s := s) (cur := cur) (out := out) (k := k) (g := g) (rows := rows)
@@ -40881,11 +40841,9 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
     have hFeNidx : ∀ j, fe.nidx j = 0 := by
       intro j
       have hj0 : j.val < b.types.length := by
-        have h := j.isLt; unfold memberCountT at h
-        have h0 : reg.length = 0 := by rw [hRegNil]; rfl
-        omega
+        simpa only [memberCountT, hRegNil, List.length_nil, Nat.add_zero] using j.isLt
       have hTakeLt : j.val < (inds.val.take b.types.length).length := by
-        rw [List.length_take, Nat.min_eq_left]; exact hj0; rw [hRoots.1]; unfold memberCountT; omega
+        rw [List.length_take]; exact Nat.lt_min.mpr ⟨hj0, j.isLt.trans_eq hRoots.1.symm⟩
       have hPrimJ := List.Forall₂.getElem hPrim j.val hTakeLt hj0
       obtain ⟨ind, hIndAt, hAr, -⟩ := hRoots.2.1 j
       have hTakeAt : (inds.val.take b.types.length)[j.val]'hTakeLt = ind := by
@@ -40893,11 +40851,9 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
         exact Option.some.inj ((List.getElem?_eq_getElem (by rw [hRoots.1]; exact j.isLt)).symm.trans hIndAt)
       rw [hTakeAt] at hPrimJ
       have hTypeIdx : (b.types[j.val]'hj0).indices = 0 := by
-        rcases hResFam with rfl | rfl
-        · have : j.val = 0 := by simp [reservedFamily] at hj0; omega
-          simp [reservedFamily, this]
-        · have : j.val = 0 := by simp [reservedFamily] at hj0; omega
-          simp [reservedFamily, this]
+        rcases hResFam with rfl | rfl <;>
+          have hz : j.val = 0 := Nat.eq_zero_of_le_zero (Nat.le_of_lt_succ hj0)
+        all_goals simp only [reservedFamily, hz, List.getElem_cons_zero]
       rw [hread.2.1 j, ← hAr, hPrimJ.2.2.1, hTypeIdx]
     intro _ _ _
     exact ⟨fun i => Fin.elim0 (hFeNp ▸ i), fun j i => Fin.elim0 (hFeNidx j ▸ i)⟩
