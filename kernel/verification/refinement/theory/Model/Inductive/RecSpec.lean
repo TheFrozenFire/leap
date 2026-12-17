@@ -27,6 +27,7 @@ open Leap.EndStatement (IndBlockDecor publicCaseTele publicCaseType publicPrimar
   publicAuxCaseBinders publicRecrTele recrHeadSpecWithPerm allIhType publicIhCoreIdx publicIhOrder
   publicRuleRedexCtx publicRuleRedexRet publicRuleRedexPiType publicRuleSaturatedRedex)
 open Leap.SessionTheory (RowFieldExchange posFields CtxEquiv)
+open Leap.SessionTheory (ctxEquiv_refl ctxEquiv_toRight ctxEquiv_wf_right ctxEquiv_symm)
 
 /-! ### 1. General telescope application and substitution helpers -/
 

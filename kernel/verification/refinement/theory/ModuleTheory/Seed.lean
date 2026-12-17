@@ -19,40 +19,6 @@ noncomputable def TDiagramM.seed : TDiagramM where
     cases notPush
   world _ _ := freshT
 
-/-- All fresh cuts share the private seed and have empty public catalogues. -/
-theorem module_seed (C : CaptureData Nat) (epoch : Nat) :
-    CutWF C (.fresh epoch) ∧ EnvWF freshT.E ∧ CatOKM (.fresh epoch) freshT ∧
-      LedgerM C TDiagramM.seed (.fresh epoch) ⟨epoch, rfl⟩ ∧ CutSemM id C (.fresh epoch) freshT := by
-  refine ⟨.fresh epoch, punitEnv_wf, ?_, ?_, ?_⟩
-  · constructor
-    · intro o
-      simp [freshT, ModuleCut.safeOccs, ModuleCut.rows]
-    · intro sig η
-      cases η with
-      | here => simp [RolesBound, freshT]
-      | there η => cases η
-  · constructor
-    · intro a ha
-      cases ha
-    · intro nl η
-      cases η with
-      | there η => cases η
-  · constructor
-    · intro wf r hr
-      cases hr
-    · intro r ι η s c hr
-      cases hr
-    · intro q hq
-      cases hq
-    · intro p k η impossible
-      cases impossible
-    · intro o site _
-      have absent : ∀ k, (TWorld.chkAt freshT (capAt id C (.fresh epoch) o site)).support k = none := by
-        intro k
-        simp [TWorld.chkAt, freshT, onCoordinates]
-      refine ⟨fun _ h => ?_, fun _ h => ?_, fun _ h => ?_, fun _ h => ?_, fun _ _ h _ => ?_⟩
-      all_goals rw [absent] at h; cases h
-    · exact propProj_none _ _ _ (fun _ => rfl)
 
 /-- The embedding of the private seed into any catalogued module world. -/
 noncomputable def WMor.fromFresh {h : ModuleCut Nat} {W : TWorld} (cat : CatOKM h W)

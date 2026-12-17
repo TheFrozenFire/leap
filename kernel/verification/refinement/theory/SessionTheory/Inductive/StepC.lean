@@ -77,13 +77,6 @@ def blockRoles {ζ : Sigs} {ι : IndSig} (η : Head ζ (.inductive ι)) (occ : N
     (occ (m + total + m + a.val), RoleCoord.recr η (.inr a))
   formers ++ ctors ++ primary ++ aux
 
-theorem blockRoles_entryIndex {ζ : Sigs} {ι : IndSig} {η : Head ζ (.inductive ι)}
-    {occ : Nat → Placement} {types : List (SubmittedFormer H)}
-    {p : Placement × RoleCoord (ζ := ζ)} (member : p ∈ blockRoles η occ types) :
-    p.2.entryIndex = η.position := by
-  simp only [blockRoles, List.mem_append, List.mem_map, List.mem_flatMap, List.mem_finRange, true_and] at member
-  rcases member with ((⟨_, rfl⟩ | ⟨_, _, rfl⟩) | ⟨_, rfl⟩) | ⟨_, rfl⟩ <;>
-    rfl
 
 /-- The certified step of a safe inductive block record at the readings `R`. -/
 noncomputable def StepBlockC (fullInd : Bool) {W₀ W₁ : TWorld} {Hd : Type} (R : BlockReads H W₀ W₁ Hd)

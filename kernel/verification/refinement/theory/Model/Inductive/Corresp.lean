@@ -30,6 +30,7 @@ open Leap.SessionTheory (SessionHead DExpr ContainerAt AuxKeyAt AuxEntryAt
   PropProjMotiveOKStable envMap_step decor_map_mapHead
   famAxSigs famAxPrefix famAxHeadOf axEnv axEnvAux axEnvPrefix axEnvPrefix_sigs
   teleTake teleAt closedTele sigsPrefix_eq)
+open Leap.SessionTheory (ctxEquiv_toRight ctxEquiv_symm)
 
 /-! ### 1. Row-layout classification helpers -/
 
