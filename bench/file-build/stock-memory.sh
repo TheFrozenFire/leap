@@ -11,6 +11,8 @@
 # round with the lower peakCgroup, and memory.json's `rounds` has every round's peaks. A stored memory.json of this
 # measurement (its `jobs` and `rounds`, by the same sampler: `sampler`, the sampler script's SHA-256) is kept.
 set -euo pipefail
+# It drops the page cache: only on a Boat VM (Boat's agent, ascii-agent, runs there), never on the shared host.
+systemctl cat ascii-agent.service > /dev/null 2>&1 || { echo "stock-memory.sh: runs only on a Boat VM (remote-run), not on the host" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 project=$(cd "$1" && pwd)
 rounds=2 jobs=8
