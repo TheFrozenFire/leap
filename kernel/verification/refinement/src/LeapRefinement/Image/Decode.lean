@@ -7,7 +7,7 @@ public import LeapRefinement.Image.Registry
 /-!
 # The flat image decoder
 
-`decode` of `ideas/kernel-end-statement.md` §4.1 for a flat image: the partial structural format equations on the
+The `decode` specification for a flat image: the partial structural format equations on the
 exact bytes under the format `f`. It decodes the whole projection (`decodeProjection`) and succeeds when the
 derived sections agree with it (`IndexIntegrity`), the node and metadata records satisfy `MetadataAgrees` and, for
 a bootstrap image, the registry's owner table agrees with the declaration records (`RegistryOwnership`) and its

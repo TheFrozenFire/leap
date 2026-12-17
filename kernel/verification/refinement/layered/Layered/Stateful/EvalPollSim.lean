@@ -20,7 +20,7 @@ shared `Body.mutual_spec` run induction over the 147-member evaluator mutual gro
 (`Leap.Host.Twin.Body.Kernel.nbe.*`, `L014_0`), the `check.Checker` wrappers above it, and the
 four polling `check.Checker.telescope` instantiations.
 
-1. **Whole-cursor prefix cutting:** Callers holding a §1.7 run `body.eval body.entry q = .ok (out, rest)`
+1. **Whole-cursor prefix cutting:** Callers holding a run `body.eval body.entry q = .ok (out, rest)`
    cut to its consumed prefix via `Body.eval_truncate` (`Host/SessionPoolBody.lean:286`, re-exported as
    `eval_to_consumed`) and split by `allFalsePolls_or_hasTruePoll`.
 2. **False-poll simulation (`AllFalsePolls used`):** Relates a whole-cursor returning run on a legal
@@ -122,7 +122,7 @@ theorem allFalsePolls_or_hasTruePoll (used : Cursor pureSignature) :
   · exact .inr h
   · exact .inl ((allFalsePolls_iff_not_hasTruePoll used).mpr h)
 
-/-- Cut a §1.7 run `body.eval body.entry q = .ok (out, rest)` to its exact consumed prefix `used`
+/-- Cut a run `body.eval body.entry q = .ok (out, rest)` to its exact consumed prefix `used`
 (`Body.eval_truncate`, `Host/SessionPoolBody.lean:286`), preserving `LegalReply`. -/
 theorem eval_to_consumed {α : Type} {own : Option InputId}
     (body : Body pureSignature α) {q rest : Cursor pureSignature} {out : α}

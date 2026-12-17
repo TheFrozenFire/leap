@@ -9,7 +9,7 @@ public import Metalean.SetSemantics.Consistency.Extension
 public import Metalean.Metatheory.Unique
 
 /-!
-# Flat Inductive Block Support (§4 of `stateful-layer-m1c.md`)
+# Flat Inductive Block Support
 
 Implements:
 - **F1** (`levelOK_of_bound`): `level = .zero ∨ u ≤ level → Level.imax u level ≤ level`

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed M6 consumer-inventory release checker (stateful-layer-m6.md §1).
+"""Fail-closed M6 consumer-inventory release checker.
 
 Who runs this and on what: this script (and `--self-test`) is a **release check run on a
 compiler-inventory capture** (e.g. `4.36-0.6-compiler-inventory.tar.zst` + `release-record/` +
@@ -1662,7 +1662,7 @@ def analyze_worker_and_client_processes(
     cross_dir: Path | None = None,
     kernel_tree: str | None = None,
 ) -> dict:
-    """Per-process worker verdict assessment (stateful-layer-m6.md §1).
+    """Per-process worker verdict assessment.
 
     Evaluates the five blocking obligations for the separate `kernel-worker` process
     (`main.rs:64` -> `kernel::worker::serve`, started as `/proc/self/exe kernel-worker`;
@@ -3231,7 +3231,7 @@ def main() -> int:
         print(f"  per-crate Arc/Weak:       {ar.get('arc_weak_by_crate')}")
         print(f"  remaining_heartbeats:     consumer_hits={len(ar.get('remaining_heartbeats_consumer_hits') or [])}, kernel_internal={len(ar.get('remaining_heartbeats_kernel_internal') or [])}")
         pa = result["process_assessment"]
-        print("\nPer-process worker verdict obligations (5 blocking lines; stateful-layer-m6.md §1):")
+        print("\nPer-process worker verdict obligations (5 blocking lines):")
         for ob in pa["worker_obligations"]:
             print(f"  [{ob['status']}] {ob['detail']}")
         print(

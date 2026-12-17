@@ -52,7 +52,7 @@ noncomputable def meaningOfInput (s : parse.Input) : Meaning where
     open Classical in
     if hex : ∃ t, DenotesTerm s h t then some hex.choose else none
 
-/-- Freeze-on-drop handle meaning across a sequence of host states (`stateful-layer-end.md` §2.1):
+/-- Freeze-on-drop handle meaning across a sequence of host states:
 at step `0`, `defaultMeaning`; at step `i + 1`, `meaningOfInput inp` if `iid` is live in `st (i + 1)`,
 otherwise frozen at `meaningAt st i iid`. -/
 noncomputable def meaningAt (st : Nat → HostState) : Nat → InputId → Meaning

@@ -3531,7 +3531,7 @@ def testStaleNegativeKFuel2 : Bool :=
 1. Omitted `T.rec` freshness collision, `_nested` in def value, mixed vs uniform safety.
 2. Non-literal first former param rejected; former index tail behind `Nat.rec` accepted via full
    kernel WHNF in `E`; canonical `outParam` gadget accepted; `IdT Type ≡ Type` ctor param domain
-   accepted; dead mention of new family `T` in ctor param domain (`admission.md:118`) rejected.
+   accepted; dead mention of new family `T` in ctor param domain rejected.
 3. `Nat` literal dependency in `Nat` constructor rejected; dead-`let` nonuniformity rejected.
 4. Non-literal ctor telescope/return rejected; `Store.staged` disables new-block ι while
    `Store.empty` enables it. -/

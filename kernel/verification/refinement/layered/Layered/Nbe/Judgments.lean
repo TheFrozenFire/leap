@@ -2,23 +2,21 @@ import Layered.Nbe.Code
 import LeapRefinement.Decode
 
 /-!
-# Layered Cache-Free Operational Relation `Derives` (Pin `9f5a5d8b4d` + Item 1 Edits)
+# Layered Cache-Free Operational Relation `Derives`
 
-Lifted from `origin/kernel-proof@163810d336:Proof/Nbe/Judgments.lean` with zero `ConLeche` imports,
-restated for pin `9f5a5d8b4d` (flat spines `List CVal`, `CHead.proj`, and bidirectional `checkValue`)
-and the coordinator-mandated Item 1 edits from `route-attack-neon.md`:
-1. `(unsafe_ : Bool, partial_ : Bool)` added to `Ctx` (`Ctx.rescope` updated); `inferConst` and
-   `headConst` (`.full`) gated on `Δ.unsafe_ = false → d.Safe` (`nbe.rs:4039-4044`).
-2. Safety (`d.Safe`) added to `World.StringTypeSchema` (`nbe/string_schema.rs:141-146`) and
-   `World.ReservedSafe` added for `Nat` (`builtins.rs:68-77`) on `inferNat`, `vNat`, `NatCtor`.
-3. Forward-replay guards deleted: `WhnfEnd`, `DefinitionDeclines`, and `EtaDeclines` removed
-   (`whnfRefl` drops `WhnfEnd`; `convEta` / `convEtaR` drop `EtaDeclines`).
+Cache-free operational relation for the NbE evaluator with flat spines (`List CVal`),
+`CHead.proj`, and bidirectional `checkValue`:
+1. `Ctx` carries `(unsafe_ : Bool, partial_ : Bool)` (propagated by `Ctx.rescope`); `inferConst`
+   and `headConst` (`.full`) gate on `Δ.unsafe_ = false → d.Safe` (`nbe.rs`).
+2. `World.StringTypeSchema` requires `d.Safe` (`nbe/string_schema.rs`) and `World.ReservedSafe`
+   checks `Nat` (`builtins.rs`) on `inferNat`, `vNat`, `NatCtor`.
+3. `whnfRefl`, `convEta`, and `convEtaR` carry no forward-replay decline guards.
 
-Explicitly unchanged beyond Item 1 (held for the logical experiment):
+Additional shape properties:
 - rescoped `.rescope` premises in `structEta`, `bodiesTyped`, `convEta`, `convEtaR`,
   `ctorProjChecked`, `ioOfFull`, `checkFamily`, `quotFamily`;
 - `projType` checks owner `n` safety when `g = .full` (`Δ.unsafe_ = false → d.Safe`) matching
-  `nbe.rs:4209-4234`, and `ctorProjChecked` rescopes both `vtype .full` and `projType .full`;
+  `nbe.rs`, and `ctorProjChecked` rescopes both `vtype .full` and `projType .full`;
 -/
 
 set_option autoImplicit false
@@ -120,7 +118,7 @@ def SchemaListType (W : World) (listName : Std.U32) (e : Std.U32) (u : Std.U32) 
 
 /-- Physical string-expansion schema check (`nbe/string_schema.rs:13-36,108-208`), combining
 safety (`d.Safe`) on all ten bindings with the exact seven syntactic type/shape checks of
-`matches_schema` (Item 1 #2 + `item2-motives-review-neon.md` §4 #2). -/
+`matches_schema`. -/
 def StringTypeSchema (W : World) (e : Std.U32) : Prop :=
   (∃ s, W.node e = some (.Str s)) ∧
   ∃ nStr nOfList nChar nOfNat nList nNil nCons nNat nZero nSucc
@@ -217,8 +215,7 @@ inductive PisTo (W : World) : Std.U32 → Nat → Std.U32 → Prop where
   | succ {e d b k r} : W.node e = some (.Pi d b) → PisTo W b k r → PisTo W e (k + 1) r
 
 /-- Argument `i` of safe definition `n` is absent: its unfolding's lambda body and the rest of its
-type after that argument never mention it (`nbe.rs:5219-5251`, `163810d336:Judgments.lean:544-547`,
-`item2-motives-review-neon.md` §4 #4). -/
+type after that argument never mention it (`nbe.rs`). -/
 def AbsentArg (W : World) (n : Std.U32) (i : Nat) : Prop :=
   ∃ d value hints k body t dom rest, W.decl n = some d ∧ d.kind = .Definition value hints ∧
     d.Safe ∧ LamsTo W value k body ∧ i < k ∧ Avoids W body (k - 1 - i) ∧ PisTo W d.ty i t ∧
