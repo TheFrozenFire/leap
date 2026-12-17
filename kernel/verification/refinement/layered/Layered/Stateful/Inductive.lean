@@ -53210,7 +53210,7 @@ private theorem nested_restore_hcl1 (k : U32) (p : U32 × U32) :
 private theorem nested_restore_hcl2 (k : U32) (p : U32 × U32 × U32) :
     inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool.call_mut k p =
       .ok (decide (p.1 = k), k) := by
-  cases p; simp [inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool.call_mut]
+  rcases p with ⟨_, _, _⟩; simp [inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool.call_mut]
 
 private theorem nested_restore_all_loop_step
     {mid inp inp' : parse.Input} {nst : inductive.Nested} {pqs : List (U32 × RawTerm)}
@@ -53580,6 +53580,73 @@ private theorem nested_restore_privCtor_lookup
         obtain ⟨_, _, hcellF1, _, _⟩ := denotesTerm_const_inv hdenF1
         exact False.elim (view_node_not_const_false hnv1 hcellF1 (by intro _ _ he; rw [hnv1Eq] at he; cases he))
 
+private theorem nested_restore_const_privRec_step
+    {mid inp inp' : parse.Input} {f nU new v : U32}
+    {args : small_args.Arguments} {eEmpty : Bool}
+    {b : BlockDecl} {reg : Registry} {ctorNames : Fin reg.length → List Model.Name}
+    {genP : List (OpenBinderH GenHead)} {resolve : GenHead → Model.Name}
+    {C : Model.Name → Prop} {pqs : List (U32 × RawTerm)} {nst : inductive.Nested}
+    {first : IndDecl} {a : Nat} {usG : List ULevel} {argsG : List GenTerm} {g : GenTerm}
+    {usU : expr_ast.universe_args.UniverseArgs}
+    {s1 : Sum (inductive.Nested × term.Terms) (core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input)}
+    {fAll : inductive.Nested → parse.Input → Slice U32 →
+      Result ((core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)) × parse.Input)}
+    (hok : StoreOK inp.t.u.levels inp.t.scope)
+    (hmidStep : Layered.Check.RestoreStep mid inp)
+    (hn : Layered.Check.NestedRestoreAt inp.t.scope nst pqs)
+    (hfirst : b.types[0]? = some first)
+    (hnewDen : DenotesName mid new (.str first.sig.name s!"rec_{a + 1}"))
+    (hcellF : termCell inp.t.scope f.val = some (.Const nU usU))
+    (hnv : scope_backend.Storage.view_node inp.t.scope f = .ok (.Const nU eEmpty))
+    (hdenUs : List.Forall₂ (DenotesLevel inp) (UniverseArgs.toList usU) usG)
+    (hargsOK : Layered.Terms.ArgsOK args)
+    (hvalArgs : ∀ x ∈ argsG, RestoreHeadValid C reg.length (fun a => (ctorNames a).length) x)
+    (hdenArgs : List.Forall₂ (fun x g => DenotesTerm inp x (genClose resolve g)) (Layered.Terms.argsVal args) argsG)
+    (hspG : g.spine = (.const (.privRec a) usG, argsG))
+    (hs1 : ((if eEmpty then smallvec.SmallVec.new (ArrayT4.Insts.SmallvecArray U32)
+        else do
+          let s2 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref inp.t
+          scope_backend.Storage.const_universe_args s2 f) >>= fun us => do
+      let s2 ← smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref (ArrayT4.Insts.SmallvecArray U32) us
+      let (nf, t) ← term.Terms.constant inp.t new s2
+      let s3 ← small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref args
+      let (r, input1) ← fAll nst { inp with t } s3
+      match r with
+      | .Ok val => do
+        let s4 := alloc.vec.Vec.deref val
+        let (i1, t1) ← term.Terms.apps input1.t nf s4
+        Result.ok (Sum.inr (core.result.Result.Ok i1, { input1 with t := t1 }))
+      | .Err e1 => Result.ok (Sum.inr (core.result.Result.Err e1, input1))) = .ok s1)
+    (h : ∀ r, s1 = .inr r → r = (.Ok v, inp'))
+    (hal : let M := blockStageRestoreMaps b reg genP ctorNames
+      ∀ {inp0 inp2 : parse.Input} {es : Slice U32} {outV : alloc.vec.Vec U32} {gs : List GenTerm},
+        fAll nst inp0 es = .ok (.Ok outV, inp2) →
+        Layered.Check.RestoreStep mid inp0 →
+        Layered.Check.NestedRestoreAt inp0.t.scope nst pqs →
+        (∀ x ∈ gs, RestoreHeadValid C reg.length (fun a => (ctorNames a).length) x) →
+        List.Forall₂ (fun x g => DenotesTerm inp0 x (genClose resolve g)) es.val gs →
+        ∃ gs', gs.mapM (restoreExprT genP M.template M.recName) = some gs' ∧
+          (∀ x ∈ gs', genTermNoPriv x) ∧
+          List.Forall₂ (fun x g => DenotesTerm inp2 x (genClose (GenHead.close (fun _ => .anonymous)) g)) outV.val gs' ∧
+          Layered.Check.RestoreStep inp0 inp2) :
+    let M := blockStageRestoreMaps b reg genP ctorNames
+    ∃ g', restoreExprT genP M.template M.recName g = some g' ∧
+      genTermNoPriv g' ∧ DenotesTerm inp' v (genClose (GenHead.close (fun _ => .anonymous)) g') ∧
+      Layered.Check.RestoreStep inp inp' := by
+  obtain ⟨usV, husV, hs1⟩ := bind_eq_ok hs1
+  obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+  obtain ⟨⟨nf, t0⟩, hcon, hs1⟩ := bind_eq_ok hs1
+  obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
+  obtain ⟨⟨rA, inp1⟩, hral, hs1⟩ := bind_eq_ok hs1
+  cases rA with
+  | Err _ => cases (Prod.mk.inj (h _ (Result.ok_injective hs1).symm)).1
+  | Ok valA =>
+    obtain ⟨⟨i1, t1⟩, happs, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨hOk, rfl⟩ := Prod.mk.inj (h _ (Result.ok_injective hs1).symm)
+    exact nested_restore_privRec_tail_denotes hok hmidStep hn hfirst hnewDen hcellF hnv hdenUs
+      hargsOK hvalArgs hdenArgs hspG husV hs2 hcon hs3 hral happs
+      ⟨(core.result.Result.Ok.inj hOk).symm, rfl⟩ hal
+
 private theorem nested_restore_denotes_restoreExprT
     {mid : parse.Input} {nst : inductive.Nested} {recmap : Slice (U32 × U32)}
     {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg}
@@ -53768,20 +53835,10 @@ private theorem nested_restore_denotes_restoreExprT
                 have hpEq : p = (nU, new) :=
                   list_mem_eq_of_map_nodup hdisj.2.2.2.1 hpIn (List.mem_of_getElem? hrmAt) (by simpa using hpeq)
                 subst hpEq
-                obtain ⟨usV, husV, hs1⟩ := bind_eq_ok hs1
-                obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
-                obtain ⟨⟨nf, t0⟩, hcon, hs1⟩ := bind_eq_ok hs1
-                obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
-                obtain ⟨⟨rA, inp1⟩, hral, hs1⟩ := bind_eq_ok hs1
-                cases rA with
-                | Err _ => cases Result.ok_injective hs1; cases (Prod.mk.inj (Result.ok_injective h)).1
-                | Ok valA =>
-                  obtain ⟨⟨i1, t1⟩, happs, hs1⟩ := bind_eq_ok hs1
-                  cases Result.ok_injective hs1
-                  obtain ⟨hOk, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                  exact nested_restore_privRec_tail_denotes hok hmidStep hn hfirst hnewDen hcellF hnv hdenUs
-                    hargsOK hvalArgs hdenArgs hspG husV hs2 hcon hs3 hral happs
-                    ⟨(core.result.Result.Ok.inj hOk).symm, rfl⟩ (fun h' => hal h' rfl)
+                exact nested_restore_const_privRec_step hok hmidStep hn hfirst hnewDen hcellF hnv hdenUs
+                  hargsOK hvalArgs hdenArgs hspG hs1
+                  (fun _ hs1Eq => Result.ok_injective (by rw [hs1Eq] at h; exact h))
+                  (fun h' => hal h' rfl)
             | none =>
               obtain ⟨i1, hi1, hs1⟩ := bind_eq_ok hs1
               unfold core.slice.Slice.iter at hi1; cases Result.ok_injective hi1
@@ -53865,7 +53922,7 @@ private theorem nested_restore_denotes_restoreExprT
                   exact hauxStep (Result.ok_injective hs3).symm (hauxNz (nU, occ) hauxMem)
                     (Layered.Check.RestoreStep.refl hok) (genTermNoPriv_auxTemplate (habsNoPriv ⟨a, haLt⟩))
                     (restoreStep_denotesTerm_mono hmidStep hoccDen)
-                    ⟨rfl, by simp only [blockStageRestoreMaps, haLt, ↓reduceDIte]; rfl⟩
+                    ⟨rfl, by simp only [M, blockStageRestoreMaps, haLt, ↓reduceDIte]; rfl⟩
               | privCtor a c =>
                 obtain ⟨haLt, hcLt⟩ := hvalHd
                 obtain ⟨aux, occ, newU, oldU, hmapAt, hcmMem, hnewDen, holdDen, hcmUniq⟩ :=
@@ -53884,7 +53941,7 @@ private theorem nested_restore_denotes_restoreExprT
                       habsNoPriv hdisj.2.2.2.2 hok hmidStep hmapAt hcmMem holdDen hcmUniq hs3
                   exact hauxStep hs3Eq (hauxNz (aux, occ) (List.mem_of_getElem? hmapAt)) hstPre
                     (genTermNoPriv_auxTemplate (habsNoPriv ⟨a, haLt⟩)) hdenI4Tpl
-                    ⟨rfl, by simp only [blockStageRestoreMaps, haLt, ↓reduceDIte, List.getElem?_eq_getElem hcLt, Option.map]; rfl⟩
+                    ⟨rfl, by simp only [M, blockStageRestoreMaps, haLt, ↓reduceDIte, List.getElem?_eq_getElem hcLt, Option.map]; rfl⟩
           | _ =>
             exact False.elim (view_node_not_const_false hnv hcellF (by intro _ _ he; cases he))
         | bound _ | free _ | sort _ | app _ _ | lam _ _ | pi _ _ | letE _ _ _ | proj _ _ _ | natLit _ | strLit _ =>
