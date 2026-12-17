@@ -2957,7 +2957,7 @@ mod tests {
         assert!(!ok);
         assert!(m.assign_epoch > epoch_before);
         assert_eq!(m.state_id(), state_before);
-        let key = (m.defeq_key(lhs, rhs), m.lctx, m.depth);
+        let key = (m.defeq_key(lhs, rhs), m.lctx, m.depth, m.level_assign_depth);
         assert_eq!(m.caches.defeq_local.values.get(&key), Some(&(state_before, false)));
 
         // Rolling back past `id := zero` and assigning `id := one` must NOT reuse the old state_id.
