@@ -519,7 +519,7 @@ impl<C: Core> Elab<C> {
         let ng = self.new_goal_of(g, new_ty);
         let u1 = self.m.get_level(alpha)?;
         let mt = self.m.infer(motive)?;
-        let u2 = self.motive_level(mt)?;
+        let u2 = self.motive_level(mt, if dep { 2 } else { 1 })?;
         let rec = if dep { "Eq.rec" } else { "Eq.ndrec" };
         let rc = self.m.n(rec);
         let rc = self.m.st().cnst(rc, &[u2, u1]);
@@ -663,20 +663,40 @@ impl<C: Core> Elab<C> {
     }
 
     /// The universe of the sort a motive `∀ xs, Sort u` returns.
-    fn motive_level(&mut self, mt: Expr) -> R<crate::level::Level> {
+    /// Peel exactly `arity` leading `Pi` binders from `mt` and return the resulting `Sort` level,
+    /// matching Lean's `mkEqNDRec` (1 binder) and `mkEqRec` (2 binders). Rejects `let`-bound motives
+    /// whose inferred type is a `Sort` directly rather than a function into `Sort`.
+    fn motive_level(&mut self, mt: Expr, arity: usize) -> R<crate::level::Level> {
         let mut t = mt;
         let saved = self.m.lctx();
-        let r = loop {
-            t = self.m.whnf(t)?;
-            match self.m.st_ref().get(t) {
-                E::Pi(n, bi, d, b) => {
-                    let x = self.m.push_local(n, d, None, bi, false);
-                    t = self.m.st().instantiate1(b, x);
+        let mut r = Ok(crate::level::Level::ZERO);
+        for _ in 0..arity {
+            match self.m.whnf(t) {
+                Ok(w) => match self.m.st_ref().get(w) {
+                    E::Pi(n, bi, d, b) => {
+                        let x = self.m.push_local(n, d, None, bi, false);
+                        t = self.m.st().instantiate1(b, x);
+                    }
+                    _ => {
+                        r = err("invalid motive");
+                        break;
+                    }
+                },
+                Err(e) => {
+                    r = Err(e);
+                    break;
                 }
-                E::Sort(l) => break Ok(l),
-                _ => break err("motive: sort expected"),
             }
-        };
+        }
+        if r.is_ok() {
+            r = match self.m.whnf(t) {
+                Ok(w) => match self.m.st_ref().get(w) {
+                    E::Sort(l) => Ok(l),
+                    _ => err("invalid motive"),
+                },
+                Err(e) => Err(e),
+            };
+        }
         self.m.set_lctx(saved);
         r
     }
