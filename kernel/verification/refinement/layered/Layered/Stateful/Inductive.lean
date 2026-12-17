@@ -70833,13 +70833,13 @@ private theorem block_nested_unsafe_closed {reply : env.Environment → DeclMapR
   have hfs : ∀ ind ∈ (alloc.vec.Vec.deref inds).val, DeclFacts cur.t cur.env ind.d := by
     intro ind hind
     have hind' : ind ∈ inds.val := by simpa [vec_deref_val] using hind
-    exact ⟨hfront.closed.1 ind hind',
+    exact ⟨(hfront.closed.1 ind hind').toTermClosed,
       fun text hcell hres => (hnoResI ind hind' text (hExtAll.2.2.2.2.1 _ _ hcell) hres).elim,
       (hfront.inputs.1.1 ind hind).2.1.1⟩
   have hcfs : ∀ c ∈ (alloc.vec.Vec.deref ctors).val, DeclFacts cur.t cur.env c.d ∧ c.fields.val ≤ 2 ^ 32 := by
     intro c hc
     have hc' : c ∈ ctors.val := by simpa [vec_deref_val] using hc
-    exact ⟨⟨hfront.closed.2 c hc',
+    exact ⟨⟨(hfront.closed.2 c hc').toTermClosed,
       fun text hcell hres => (hnoResC c hc' text (hExtAll.2.2.2.2.1 _ _ hcell) hres).elim,
       (hfront.inputs.1.2 c hc).2.1.1⟩, hfieldsC c hc'⟩
   have hsafeI : ∀ ind ∈ (alloc.vec.Vec.deref inds).val, ind.d.unsafe_ = true := fun ind hind =>
