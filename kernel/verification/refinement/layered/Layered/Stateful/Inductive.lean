@@ -41895,6 +41895,112 @@ private theorem discovery_seed_scope {np : Nat} {t : OpenTerm} {d : DExpr Sessio
   simpa only [Nat.zero_add, List.length_range] using
     closedAt_of_openAt_closedAt (xs := List.range np) (t := OpenTerm.ofDExpr d) (d := 0) opened
 
+private def DiscoveryReach (s : parse.Input) (r : RawTerm) : Prop :=
+  r.LevelsOK (fun l => ∃ u, DenotesLevel s l u)
+
+private theorem discovery_den_levels {s : parse.Input} {i : U32} {t : Model.Term}
+    (den : DenotesTerm s i t) :
+    ∃ r, RawTermDenotes (termCell s.t.scope) i r ∧ DiscoveryReach s r := by
+  induction den with
+  | bound h => exact ⟨_, .bound h, trivial⟩
+  | free h => exact ⟨_, .free h, trivial⟩
+  | sort h l => exact ⟨_, .sort h, _, l⟩
+  | const h _ us =>
+    refine ⟨_, .const h, fun l hl => ?_⟩
+    obtain ⟨u, _, hu⟩ := Model.forall₂_mem_left us hl
+    exact ⟨u, hu⟩
+  | app h _ _ ihf iha | pi h _ _ ihf iha | lam h _ _ ihf iha =>
+    obtain ⟨_, hf, eqf⟩ := ihf
+    obtain ⟨_, ha, eqa⟩ := iha
+    first | exact ⟨_, .app h hf ha, eqf, eqa⟩ | exact ⟨_, .pi h hf ha, eqf, eqa⟩ | exact ⟨_, .lam h hf ha, eqf, eqa⟩
+  | letE h _ _ _ a b c =>
+    obtain ⟨_, ha, aa⟩ := a
+    obtain ⟨_, hb, bb⟩ := b
+    obtain ⟨_, hc, cc⟩ := c
+    exact ⟨_, .letE h ha hb hc, aa, bb, cc⟩
+  | proj h _ _ a =>
+    obtain ⟨_, ha, aa⟩ := a
+    exact ⟨_, .proj h ha, aa⟩
+  | natLit h => exact ⟨_, .natLit h, trivial⟩
+  | strLit h => exact ⟨_, .strLit h, trivial⟩
+
+private theorem DiscoveryReach.subst {s : parse.Input} {args : List RawTerm}
+    (closed : ∀ x ∈ args, x.maxBound = 0) (valid : ∀ x ∈ args, DiscoveryReach s x)
+    {r : RawTerm} (h : DiscoveryReach s r) (d : Nat) :
+    DiscoveryReach s (r.substBlock args d) := by
+  induction r generalizing d with
+  | bound i =>
+    simp only [RawTerm.substBlock]
+    split
+    · trivial
+    · split
+      · rw [RawTerm.shift_of_maxBound_le (closed _ (List.getElem_mem _)).le]
+        exact valid _ (List.getElem_mem _)
+      · trivial
+  | app _ _ a b | pi _ _ a b | lam _ _ a b => exact ⟨a h.1 _, b h.2 _⟩
+  | letE _ _ _ a b c => exact ⟨a h.1 _, b h.2.1 _, c h.2.2 _⟩
+  | proj _ _ _ a => exact a h _
+  | _ => exact h
+
+private def DiscoveryPeeled (s : parse.Input) (n : Nat) (r : RawTerm) : Prop :=
+  ∀ b, rawPiPeel r n = some b → DiscoveryReach s b
+
+private theorem DiscoveryReach.peel {s : parse.Input} {r : RawTerm} (h : DiscoveryReach s r) (n : Nat) :
+    DiscoveryPeeled s n r := by
+  intro b peel
+  induction n generalizing r with
+  | zero => cases r <;> cases peel <;> exact h
+  | succ n ih =>
+    cases r <;> simp only [rawPiPeel] at peel <;> try contradiction
+    exact ih h.2 peel
+
+private theorem DiscoveryPeeled.close {s : parse.Input} {r : RawTerm} {n : Nat}
+    (h : DiscoveryPeeled s n r) (x : U32) (d : Nat) :
+    DiscoveryPeeled s n (r.close x d) := by
+  induction n generalizing r d with
+  | zero =>
+    have reach : DiscoveryReach s r := h r (by cases r <;> rfl)
+    apply DiscoveryReach.peel
+    clear h
+    induction r generalizing d with
+    | free i => simp only [RawTerm.close]; split <;> trivial
+    | app _ _ a b | pi _ _ a b | lam _ _ a b => exact ⟨a _ reach.1, b _ reach.2⟩
+    | letE _ _ _ a b c => exact ⟨a _ reach.1, b _ reach.2.1, c _ reach.2.2⟩
+    | proj _ _ _ a => exact a _ reach
+    | _ => exact reach
+  | succ n ih =>
+    intro b peel
+    cases r <;> simp only [RawTerm.close, rawPiPeel] at peel <;> try contradiction
+    · split at peel <;> contradiction
+    · exact ih (fun t ht => h t ht) _ b peel
+
+private theorem DiscoveryReach.rebind {s : parse.Input} {r : RawTerm} (h : DiscoveryReach s r)
+    (qs : List (U32 × RawTerm)) : DiscoveryPeeled s qs.length (bindRaw false qs r) := by
+  induction qs with
+  | nil => exact h.peel 0
+  | cons q qs ih => exact fun b hb => ih.close q.1 0 b hb
+
+private theorem DiscoveryReach.mono {s t : parse.Input} {r : RawTerm}
+    (h : DiscoveryReach s r) (ext : ArenasExtend s t) : DiscoveryReach t r :=
+  RawTerm.LevelsOK.mono (fun _ ⟨_, hl⟩ => ⟨_, hl.mono ext⟩) _ h
+
+private theorem DiscoveryReach.apps {s : parse.Input} {r : RawTerm} {xs : List RawTerm}
+    (h : DiscoveryReach s r) (valid : ∀ x ∈ xs, DiscoveryReach s x) :
+    DiscoveryReach s (xs.foldl .app r) := by
+  induction xs generalizing r with
+  | nil => exact h
+  | cons a xs ih =>
+    exact ih (r := .app r a) ⟨h, valid _ List.mem_cons_self⟩ fun x hx => valid _ (List.mem_cons_of_mem _ hx)
+
+private theorem discovery_terms_ext {s t : parse.Input} (base : parse.Input) (e : ArenasExtend s t) :
+    ArenasExtend {base with t := s.t} {base with t := t.t} :=
+  ⟨e.1, (ArenasExtend.refl base).2.1, e.2.2.1, e.2.2.2.1, (ArenasExtend.refl base).2.2.2.2⟩
+
+private theorem discovery_names_ext {s t : parse.Input} (u : term.Terms) (e : ArenasExtend s t) :
+    ArenasExtend {s with t := u} {t with t := u} :=
+  let same := ArenasExtend.refl {s with t := u}
+  ⟨same.1, e.2.1, same.2.2.1, same.2.2.2.1, e.2.2.2.2⟩
+
 private theorem discovery_prepare {N : U32 → SessionHead} {L : U32 → ULevel}
     {s out : parse.Input} {nest : inductive.Nested} {e r v : U32} {params : Slice U32}
     {inp : parse.Input} {source : parse.Input}
@@ -41911,6 +42017,7 @@ private theorem discovery_prepare {N : U32 → SessionHead} {L : U32 → ULevel}
       ∃ n, discoveryArity (OpenTerm.ofDExpr d) = some n)
     (scope : (OpenTerm.ofDExpr d).ClosedAt 0)
     (paramsDen : List.Forall₂ (RawTermDenotes (termCell s.t.scope)) params.val args)
+    (reachable : ∀ x ∈ args, DiscoveryReach s x)
     (closed : ∀ x ∈ args, x.maxBound = 0)
     (vals : List.Forall₂ (fun x z => closeFreeAt qs.length 0 (block_decode N L x) = some z) args ds)
     (inst : inductive.Nested.instantiate_params nest {source with t := s.t} e params = .ok (.Ok v, inp))
@@ -41920,7 +42027,8 @@ private theorem discovery_prepare {N : U32 → SessionHead} {L : U32 → ULevel}
       RawTermDenotes (termCell out.t.scope) r raw ∧
       (block_decode N L raw).toClosedDExpr = some root ∧
       DExpr.peelPis qs.length root = some (seed'.instTerms ds 0) ∧
-        (OpenTerm.ofDExpr (seed'.instTerms ds 0)).ClosedAt qs.length := by
+        (OpenTerm.ofDExpr (seed'.instTerms ds 0)).ClosedAt qs.length ∧
+        DiscoveryPeeled {s with t := out.t} qs.length raw := by
   obtain ⟨_, tm, eq⟩ := den
   let _ : Nonempty ULevel := ⟨.zero⟩
   obtain ⟨L₀, initial⟩ := former_selector (R := DenotesLevel s) DenotesLevel.functional
@@ -41960,8 +42068,13 @@ private theorem discovery_prepare {N : U32 → SessionHead} {L : U32 → ULevel}
   have decoded := discovery_subst closed vals bodyScope bodyEq
   obtain ⟨root, rootEq, peeled⟩ := discovery_rebind restore.2.1.2 restore.2.2.1 ids decoded
   have appliedScope := rawTerm_substBlock_maxBound closed _ 0 bodyScope
-  exact ⟨full, seed, peel, seed', copy', _, root, boundDen, rootEq, peeled,
-    discovery_seed_scope (block_decode_closed N L appliedScope) decoded⟩
+  refine ⟨full, seed, peel, seed', copy', _, root, boundDen, rootEq, peeled,
+    discovery_seed_scope (block_decode_closed N L appliedScope) decoded, ?_⟩
+  obtain ⟨_, value, validLevels⟩ := discovery_den_levels tm
+  cases read.functional value
+  have reached := (validLevels.peel args.length body peelRaw).subst closed reachable 0
+  apply DiscoveryReach.rebind
+  exact RawTerm.LevelsOK.mono (fun _ ⟨_, hu⟩ => ⟨_, discovery_levels_after full hu⟩) _ reached
 
 private theorem discovery_append_ctor {self next : inductive.Nested} {base s out : parse.Input}
     {j aux cn an : U32} {idx : Usize} {us params : Slice U32} {cd : env.Decl}
@@ -41980,6 +42093,7 @@ private theorem discovery_append_ctor {self next : inductive.Nested} {base s out
     (peel : DExpr.peelPis args.length d = some seed)
     (scope : (OpenTerm.ofDExpr d).ClosedAt 0)
     (paramsDen : List.Forall₂ (RawTermDenotes (termCell s.t.scope)) params.val args)
+    (reachable : ∀ x ∈ args, DiscoveryReach {base with t := s.t} x)
     (closed : ∀ x ∈ args, x.maxBound = 0)
     (vals : List.Forall₂ (fun x z => closeFreeAt qs.length 0 (block_decode N L x) = some z) args ds)
     (run : inductive.Nested.add_auxiliary_ctor self s j aux idx cn us params = .ok (.Ok an, next, out)) :
@@ -41994,7 +42108,8 @@ private theorem discovery_append_ctor {self next : inductive.Nested} {base s out
         RawTermDenotes (termCell out.t.scope) ctor.d.ty raw ∧
         (block_decode N L raw).toClosedDExpr = some root ∧
         DExpr.peelPis qs.length root = some (seed'.instTerms ds 0) ∧
-        (OpenTerm.ofDExpr (seed'.instTerms ds 0)).ClosedAt qs.length := by
+        (OpenTerm.ofDExpr (seed'.instTerms ds 0)).ClosedAt qs.length ∧
+        DiscoveryPeeled {base with t := out.t} qs.length raw := by
   obtain ⟨cd', ns, ev, ty, t, v, inp, ctor, read, same, copy, inst, bound, fields, push,
     mapping, family, nm, index, arity⟩ := discovery_aux_calls run
   cases core.result.Result.Ok.inj (Result.ok_injective (entry.symm.trans read))
@@ -42006,7 +42121,7 @@ private theorem discovery_append_ctor {self next : inductive.Nested} {base s out
     exact restore.mono ext.2.2.1
   obtain ⟨grow, _, peel₀, body⟩ := discovery_prepare (s := {base with t := t}) (source := {s with env := ev})
     names levels phys'.store rest ids den copiedEq (.inl ⟨seed, peel⟩) scope
-    (paramsDen.imp fun _ _ h => h.mono ext.2.2.1.cells) closed vals inst bound
+    (paramsDen.imp fun _ _ h => h.mono ext.2.2.1.cells) (fun x hx => (reachable x hx).mono ext) closed vals inst bound
   obtain ⟨store, wf, valid, _, _⟩ := grow.termsGrow phys'.store phys'.levels phys'.inst
   cases Option.some.inj (peel₀.symm.trans peel)
   rw [same] at fields
@@ -42056,11 +42171,12 @@ private def DiscoveryCtor (base : parse.Input) (rows : U32 → Option env.Decl)
     DiscoveryExpr base cd.ty d ∧ (OpenTerm.ofDExpr d).ClosedAt 0 ∧ ∃ seed, DExpr.peelPis np d = some seed ∧
       ∃ nf : Usize, discoveryArity (OpenTerm.ofDExpr d) = some (np + nf.val)
 
-private def DiscoveryBody (N : U32 → SessionHead) (L : U32 → ULevel) (np : Nat)
+private def DiscoveryBody (base : parse.Input) (N : U32 → SessionHead) (L : U32 → ULevel) (np : Nat)
     (t : term.Terms) (c : inductive.Ctor) (body : DExpr SessionHead) : Prop :=
   ∃ raw root, RawTermDenotes (termCell t.scope) c.d.ty raw ∧
     (block_decode N L raw).toClosedDExpr = some root ∧ DExpr.peelPis np root = some body ∧
-    discoveryArity (OpenTerm.ofDExpr body) = some c.fields.val ∧ (OpenTerm.ofDExpr body).ClosedAt np
+    discoveryArity (OpenTerm.ofDExpr body) = some c.fields.val ∧ (OpenTerm.ofDExpr body).ClosedAt np ∧
+    DiscoveryPeeled {base with t} np raw
 
 private def DiscoverySpec (ps : List Model.Name) (ls : List RawUniv) (np : Nat)
     (ds : List (DExpr SessionHead)) (d body : DExpr SessionHead) : Prop :=
@@ -42076,6 +42192,7 @@ private theorem discovery_ctor_loop (us params : Slice U32) (j aux : U32)
     (names : ∀ {i nm}, DenotesName base i nm → N i = .name nm)
     (ids : qs.map (fun q => q.1.val) = List.range qs.length)
     (uden : List.Forall₂ (fun i l => ∃ u, DenotesLevel base i u ∧ u.toRaw = l) us.val ls)
+    (reachable : ∀ x ∈ args, DiscoveryReach base x)
     (closed : ∀ x ∈ args, x.maxBound = 0)
     (vals : List.Forall₂ (fun x z => closeFreeAt qs.length 0 (block_decode N L x) = some z) args ds) :
     ∀ it self s cs res, inductive.Nested.add_auxiliary_loop us params it self s j aux cs = .ok res →
@@ -42097,7 +42214,7 @@ private theorem discovery_ctor_loop (us params : Slice U32) (j aux : U32)
           (added.zip (sliceRest it.iter)).map (fun p => (p.1.d.name, p.2, aux)) ∧
         (∀ c ∈ added, c.induct = aux) ∧
         List.Forall₂ (DiscoverySpec ps ls args.length ds) trees bodies ∧
-        List.Forall₂ (DiscoveryBody N L qs.length out.t) added bodies := by
+        List.Forall₂ (DiscoveryBody base N L qs.length out.t) added bodies := by
   partial_induct inductive.Nested.add_auxiliary_loop
   intro loop ih it self s cs res run next out result accepted trees inputs phys pre restore count auxIn usIn psIn paramsDen levels
   subst res
@@ -42132,11 +42249,11 @@ private theorem discovery_ctor_loop (us params : Slice U32) (j aux : U32)
         have first := arenasExtend_terms_of_prefix (s := base) before phys.terms pre
         have last := arenasExtend_terms_of_prefix (s := {base with t := sin.t}) post.terms finalStore.terms later.1
         obtain ⟨cd, row, pden, den, scope, seed, peel, nf, orig⟩ := hd
-        obtain ⟨_, _, shape, mapStep, ctor, ctorStep, family, nmEq, _, arity, copy, copied, raw, root, rawDen, dec, peeled, scopedBody⟩ :=
+        obtain ⟨_, _, shape, mapStep, ctor, ctorStep, family, nmEq, _, arity, copy, copied, raw, root, rawDen, dec, peeled, scopedBody, reaches⟩ :=
           discovery_append_ctor keys phys.terms names (fun h => levels (h.mono last)) restore ids
             ((env_get_rows phys.table _ _).mpr row) pden
             (uden.imp fun _ _ ⟨u, hu, eq⟩ => ⟨u, hu.mono first, eq⟩)
-            (den.mono first) peel scope paramsDen closed vals call
+            (den.mono first) peel scope paramsDen (fun x hx => (reachable x hx).mono first) closed vals call
         have size := discovery_specialized_count (ctor := ctor) orig peel copied rawDen dec
           (by rw [count]; exact peeled) arity
         have rigid : discoveryArity (OpenTerm.ofDExpr (copy.instTerms ds 0)) = some ctor.fields.val := by
@@ -42146,7 +42263,7 @@ private theorem discovery_ctor_loop (us params : Slice U32) (j aux : U32)
           exact (discovery_arity_peeled peel).mp orig
         refine ⟨ext.trans later, finalStore, ?_, ctor :: added, copy.instTerms ds 0 :: bodies, ?_, ?_, ?_,
           List.forall_mem_cons.mpr ⟨family, families⟩, .cons ⟨seed, copy, peel, copied, rfl⟩ specs,
-          .cons ⟨raw, root, rawDen.mono later.2.2.1.cells, dec, peeled, rigid, scopedBody⟩ decoded⟩
+          .cons ⟨raw, root, rawDen.mono later.2.2.1.cells, dec, peeled, rigid, scopedBody, fun b hb => (reaches b hb).mono last⟩ decoded⟩
         · rw [shape] at finalFields
           exact finalFields
         · rw [ctors, ctorStep, List.append_assoc]; rfl
@@ -42484,6 +42601,7 @@ private theorem discovery_finish_family {ns : inductive.Nested} {base s inp read
     (levels : ∀ {i u}, DenotesLevel {base with t := out.t} i u → L i = u)
     (ids : qs.map (fun q => q.1.val) = List.range qs.length)
     (uden : List.Forall₂ (fun i l => ∃ u, DenotesLevel base i u ∧ u.toRaw = l) us.val ls)
+    (reachable : ∀ x ∈ args, DiscoveryReach base x)
     (closed : ∀ x ∈ args, x.maxBound = 0)
     (vals : List.Forall₂ (fun x z => closeFreeAt qs.length 0 (block_decode N L x) = some z) args ds)
     (phys : DiscoveryStore rows ns s) (pre : TermsPrefix base.t s.t)
@@ -42515,12 +42633,12 @@ private theorem discovery_finish_family {ns : inductive.Nested} {base s inp read
         (added.zip (sliceRest it.iter)).map (fun p => (p.1.d.name, p.2, aux)) ∧
       (∀ c ∈ added, c.induct = aux) ∧
       List.Forall₂ (DiscoverySpec ps ls args.length ds) trees bodies ∧
-      List.Forall₂ (DiscoveryBody N L qs.length out.t) added bodies := by
+      List.Forall₂ (DiscoveryBody base N L qs.length out.t) added bodies := by
   obtain ⟨ext, post⟩ := discovery_ready phys row usIn psIn copy inst bound
   have lu := arenaLen_le_of_extends phys.terms.levels.mem post.terms.levels.mem ext.2.2.2.1
   have lt := arenaLen_le_of_extends phys.terms.store.terms.store.packed post.terms.store.terms.store.packed ext.2.2.1.packed
   obtain ⟨later, finalStore, fields, rest⟩ :=
-    discovery_ctor_loop us params j aux keys before names ids uden closed vals _ _ _ _ _ run _ _ _ rfl
+    discovery_ctor_loop us params j aux keys before names ids uden reachable closed vals _ _ _ _ _ run _ _ _ rfl
       trees inputs post (pre.trans ext.1) (restore.mono ext.2.2.1) count (discovery_aux_bound phys post ext auxIn)
       (fun l h => (usIn l h).trans_le lu) (fun p h => (psIn p h).trans_le lt)
       (read.imp fun _ _ h => h.mono ext.2.2.1.cells) levels
@@ -42534,7 +42652,7 @@ private theorem discovery_finish_family {ns : inductive.Nested} {base s inp read
   obtain ⟨_, seed, peel, body, bodyEq, raw, root, value, dec, peeled, _⟩ :=
     discovery_prepare (s := {base with t := t}) (source := s) names (fun h => levels (h.mono last))
       phys'.store (restore.mono grow.2.2.1) ids den' copiedEq (.inr rigid) scope
-      (read.imp fun _ _ h => h.mono grow.2.2.1.cells) closed vals inst bound
+      (read.imp fun _ _ h => h.mono grow.2.2.1.cells) (fun x hx => (reachable x hx).mono (first.trans grow)) closed vals inst bound
   exact ⟨levelCount, _, ⟨seed, body, peel, bodyEq, rfl⟩, raw, root, value.mono later.2.2.1.cells, dec, peeled⟩
 
 private theorem discovery_add_family {self next : inductive.Nested} {base s out : parse.Input}
@@ -42549,6 +42667,7 @@ private theorem discovery_add_family {self next : inductive.Nested} {base s out 
     (levels : ∀ {i u}, DenotesLevel {base with t := out.t} i u → L i = u)
     (ids : qs.map (fun q => q.1.val) = List.range qs.length)
     (uden : List.Forall₂ (fun i l => ∃ u, DenotesLevel base i u ∧ u.toRaw = l) us.val ls)
+    (reachable : ∀ x ∈ args, DiscoveryReach base x)
     (closed : ∀ x ∈ args, x.maxBound = 0)
     (vals : List.Forall₂ (fun x z => closeFreeAt qs.length 0 (block_decode N L x) = some z) args ds)
     (phys : DiscoveryStore rows self s) (pre : TermsPrefix base.t s.t)
@@ -42587,7 +42706,7 @@ private theorem discovery_add_family {self next : inductive.Nested} {base s out 
         (added.zip cs.val).map (fun p => (p.1.d.name, p.2, aux)) ∧
       (∀ c ∈ added, c.induct = aux) ∧
       List.Forall₂ (DiscoverySpec ps ls args.length ds) trees bodies ∧
-      List.Forall₂ (DiscoveryBody N L qs.length out.t) added bodies := by
+      List.Forall₂ (DiscoveryBody base N L qs.length out.t) added bodies := by
   obtain ⟨ns, sin, jf, t₁, occ, t₂, mapped, ty, t₃, applied, inp, ind, ready, it, mid,
     fresh, constant, apps, push, copy, inst, bound, slice, loop, update, labels, inds, nmEq, ar, psEq⟩ :=
     discovery_family_calls ((env_get_rows phys.table _ _).mpr row) kind run
@@ -42595,7 +42714,7 @@ private theorem discovery_add_family {self next : inductive.Nested} {base s out 
     read closed vals fresh constant apps push
   have lu := arenaLen_le_of_extends phys.terms.levels.mem post.terms.levels.mem ext.2.2.2.1
   have lt := arenaLen_le_of_extends phys.terms.store.terms.store.packed post.terms.store.terms.store.packed ext.2.2.1.packed
-  obtain ⟨later, _, shape, former, ctors⟩ := discovery_finish_family keys before names levels ids uden closed
+  obtain ⟨later, _, shape, former, ctors⟩ := discovery_finish_family keys before names levels ids uden reachable closed
     vals post (pre.trans ext.1) rest (by rw [same]; exact count) fit (fun l h => (usIn l h).trans_le lu)
     (fun p h => (psIn p h).trans_le lt) (read.imp fun _ _ h => h.mono ext.2.2.1.cells)
     row pden den rigid scope copy inst bound (it := it) (trees := trees) (by rw [slice]; exact inputs) loop
@@ -43095,13 +43214,13 @@ private theorem DiscoveryDelta.first {ns last : inductive.Nested} {a : Discovery
 private def DiscoveryRecord (base : parse.Input) (rows : U32 → Option env.Decl)
     (N : U32 → SessionHead) (L : U32 → ULevel) (np : Nat) (ps : alloc.vec.Vec U32)
     (t : term.Terms) (a : DiscoveryAlloc) (e : AuxEntryAt SessionHead Model.Name) : Prop :=
-  (∃ raw, RawTermDenotes (termCell t.scope) a.occ raw ∧
+  (∃ raw, RawTermDenotes (termCell t.scope) a.occ raw ∧ DiscoveryReach base raw ∧
     block_decode N L raw = OpenTermH.apps
       (.const (.name e.key.containerOcc) (e.key.rawLevels.map ULevel.ofRaw))
       (e.key.abstractedParams.map OpenTerm.ofDExpr |>.map (OpenTermH.openAt (List.range np)))) ∧
   a.ind.d.params = ps ∧ a.ind.ctors.val = a.ctors.map (·.d.name) ∧
   (∀ c ∈ a.ctors, c.induct = a.ind.d.name) ∧
-  List.Forall₂ (DiscoveryBody N L np t) a.ctors e.specializedCtorBodies ∧
+  List.Forall₂ (DiscoveryBody base N L np t) a.ctors e.specializedCtorBodies ∧
   ∃ j jd pars original rec refl nested all res idx,
     DenotesName base j e.key.containerOcc ∧ rows j = some jd ∧
     jd.kind = .Inductive pars a.ind.indices original rec refl nested all res idx ∧
@@ -43142,6 +43261,7 @@ private theorem discovery_record_one {k : Model.K} (hinv : Model.Inv k)
     (levels : ∀ {i u}, DenotesLevel {base with t := out.t} i u → L i = u)
     (ids : qs.map (fun q => q.1.val) = List.range qs.length)
     (uden : List.Forall₂ (fun i l => ∃ u, DenotesLevel base i u ∧ u.toRaw = l) us.val ls)
+    (reachable : ∀ x ∈ args, DiscoveryReach base x)
     (closed : ∀ x ∈ args, x.maxBound = 0)
     (vals : List.Forall₂ (fun x z => closeFreeAt qs.length 0 (block_decode N L x) = some z) args ds)
     (arity : args.length = ci.nparams)
@@ -43162,15 +43282,19 @@ private theorem discovery_record_one {k : Model.K} (hinv : Model.Inv k)
   rw [← arity] at inputs pars
   obtain ⟨_, rest, shape, occ, ind, mapping, value, eq, labels, inds, nmEq, ix, psEq,
     ⟨levelCount, body, spec, raw, root, value', dec, peel⟩, added, bodies, ctors, listed, triples,
-    parent, specs, decoded⟩ := discovery_add_family keys before names levels ids uden closed vals
+    parent, specs, decoded⟩ := discovery_add_family keys before names levels ids uden reachable closed vals
       phys pre restore count usIn psIn read row pden den rigid scope (names named) lvls kind inputs run
   subst aux
   refine ⟨rest, ⟨occ, ind, added, cs.val⟩, bodies, rfl, ?_, arity ▸ specs,
-    ⟨_, value, eq⟩, psEq, listed, parent, decoded, j, jd, np, cs, rec, refl, nested, all,
+    ⟨_, value, ?_, eq⟩, psEq, listed, parent, decoded, j, jd, np, cs, rec, refl, nested, all,
     res, idx, named, row, ?_, rfl, pars.trans vals.length_eq, pden.length_eq.trans levelCount,
     discovery_sibling_handle keys named sibs sib, ci.levelParams, d, body,
     raw, root, pden, den, ?_, value', dec, peel⟩
   · exact ⟨mapping, labels, inds, by simpa using ctors, by simpa [DiscoveryAlloc.triples] using triples, shape⟩
+  · refine DiscoveryReach.apps ?_ reachable
+    intro l hl
+    obtain ⟨_, _, u, hu, _⟩ := Model.forall₂_mem_left uden hl
+    exact ⟨u, hu⟩
   · exact ix.symm ▸ kind
   · exact pars.symm ▸ spec
 
@@ -43184,8 +43308,8 @@ private theorem DiscoveryRecord.mono {base s out : parse.Input} {rows : U32 → 
   refine ⟨⟨occ, den.mono ext.2.2.1.cells, eq⟩, params, names, parents, ctors.imp ?_,
     j, jd, pars, cs, rec, refl, nested, all, res, idx, dn, row, kind, orig, len, count, slot, univs,
     input, body, raw, root, levels, expr, spec, value.mono ext.2.2.1.cells, dec, peel⟩
-  rintro _ _ ⟨r, t, read, decoded, peeled, arity⟩
-  exact ⟨r, t, read.mono ext.2.2.1.cells, decoded, peeled, arity⟩
+  rintro _ _ ⟨r, t, read, decoded, peeled, arity, scope, reach⟩
+  exact ⟨r, t, read.mono ext.2.2.1.cells, decoded, peeled, arity, scope, fun b hb => (reach b hb).mono (discovery_terms_ext base ext)⟩
 
 private theorem discovery_slot_read {base : parse.Input} {ci : ContainerAt SessionHead Model.Name}
     {all : List U32} {j target : U32} {slot : Nat}
@@ -43250,6 +43374,7 @@ private theorem discovery_batch_step {k : Model.K} (hinv : Model.Inv k)
     (names : ∀ {i nm}, DenotesName base i nm → N i = .name nm)
     (ids : qs.map (fun q => q.1.val) = List.range qs.length)
     (uden : List.Forall₂ (fun i l => ∃ u, DenotesLevel base i u ∧ u.toRaw = l) us.val ls)
+    (reachable : ∀ x ∈ args, DiscoveryReach base x)
     (closed : ∀ x ∈ args, x.maxBound = 0)
     (vals : List.Forall₂ (fun x z => closeFreeAt qs.length 0 (block_decode N L x) = some z) args ds)
     (arity : args.length = ci.nparams)
@@ -43274,7 +43399,7 @@ private theorem discovery_batch_step {k : Model.K} (hinv : Model.Inv k)
   have mono := arenasExtend_terms_of_prefix (s := {base with t := mid.t}) store.terms post.terms after.1
   obtain ⟨rest, a, bodies, auxEq, delta, specs, record⟩ :=
     discovery_record_one hinv keys before lookup rowClosed entry sib cts named names
-      (fun h => levels (h.mono mono)) ids uden closed vals arity phys pre restore count usIn psIn read lvls run
+      (fun h => levels (h.mono mono)) ids uden reachable closed vals arity phys pre restore count usIn psIn read lvls run
   have shape := delta.2.2.2.2.2
   have offset' : ns'.mapping.val.length = start + (slot + 1) := by
     rw [delta.1, List.length_append, offset, Nat.add_assoc]
@@ -43314,6 +43439,7 @@ private theorem discovery_batch_loop {k : Model.K} (hinv : Model.Inv k)
     (names : ∀ {i nm}, DenotesName base i nm → N i = .name nm)
     (ids : qs.map (fun q => q.1.val) = List.range qs.length)
     (uden : List.Forall₂ (fun i l => ∃ u, DenotesLevel base i u ∧ u.toRaw = l) us.data.val ls)
+    (reachable : ∀ x ∈ args, DiscoveryReach base x)
     (closed : ∀ x ∈ args, x.maxBound = 0)
     (vals : List.Forall₂ (fun x z => closeFreeAt qs.length 0 (block_decode N L x) = some z) args ds)
     (arity : args.length = ci.nparams)
@@ -43333,7 +43459,7 @@ private theorem discovery_batch_loop {k : Model.K} (hinv : Model.Inv k)
   · intro _ _ _ _ _ levels params _ _ _ _ _ _ _ _ hj hl hp call sel ih
     rw [← hl, ← hp] at ih ⊢
     exact discovery_batch_step hinv keys before lookup rowClosed entry distinct head siblings names ids
-      (hl.symm ▸ uden) closed vals arity (hl.symm ▸ lvls) hj call sel ih
+      (hl.symm ▸ uden) reachable closed vals arity (hl.symm ▸ lvls) hj call sel ih
 
 private theorem DiscoveryBatch.allocate {base s out : parse.Input} {rows : U32 → Option env.Decl}
     {N : U32 → SessionHead} {L : U32 → ULevel} {ci : ContainerAt SessionHead Model.Name}
@@ -43473,7 +43599,7 @@ private theorem discovery_open_seed {N : U32 → SessionHead} {L : U32 → ULeve
     simp only [RawTerm.substBlock, block_decode, OpenTermH.mapVars, ih d h]
   | _ => intros; rfl
 
-private theorem discovery_instantiate {s out : parse.Input} {ns : inductive.Nested}
+private theorem discovery_instantiate {base s out : parse.Input} {ns : inductive.Nested}
     {N : U32 → SessionHead} {L : U32 → ULevel} {e y : U32} {raw : RawTerm}
     {qs : List (U32 × RawTerm)} {root seed : DExpr SessionHead}
     (store : StoreOK s.t.u.levels s.t.scope)
@@ -43483,9 +43609,10 @@ private theorem discovery_instantiate {s out : parse.Input} {ns : inductive.Nest
     (eq : (block_decode N L raw).toClosedDExpr = some root)
     (peel : DExpr.peelPis qs.length root = some seed)
     (scope : (OpenTerm.ofDExpr seed).ClosedAt qs.length)
+    (reach : DiscoveryPeeled {base with t := s.t} qs.length raw)
     (run : inductive.Nested.instantiate_params ns s e ns.params.deref = .ok (.Ok y, out)) :
     ScopeGrow s.t out.t ∧ ∃ body, RawTermDenotes (termCell out.t.scope) y body ∧
-      closeFreeAt qs.length 0 (block_decode N L body) = some seed := by
+      closeFreeAt qs.length 0 (block_decode N L body) = some seed ∧ DiscoveryReach {base with t := out.t} body := by
   obtain ⟨body, peeled, read⟩ := discovery_peel_raw eq peel
   rw [openTerm_ofDExpr_toClosedDExpr read] at scope
   have bounded := discovery_bound scope
@@ -43499,8 +43626,12 @@ private theorem discovery_instantiate {s out : parse.Input} {ns : inductive.Nest
   obtain ⟨grow, _, applyBody⟩ := discovery_inst_loop _ _ _ _ loop y rfl store _ _ den
     (by simpa only [sliceRest, List.drop_zero, vec_deref_val] using args)
     (by intro x hx; obtain ⟨_, _, rfl⟩ := List.mem_map.mp hx; rfl)
-  exact ⟨grow, _, applyBody body (by rw [List.length_map]; exact peeled),
-    discovery_open_seed ids bounded read⟩
+  refine ⟨grow, _, applyBody body (by rw [List.length_map]; exact peeled),
+    discovery_open_seed ids bounded read, ?_⟩
+  have reached := (reach body peeled).subst (args := qs.map fun p => RawTerm.free p.1)
+    (by intro x hx; obtain ⟨_, _, rfl⟩ := List.mem_map.mp hx; rfl)
+    (by intro x hx; obtain ⟨_, _, rfl⟩ := List.mem_map.mp hx; trivial) 0
+  exact RawTerm.LevelsOK.mono (fun _ ⟨_, hu⟩ => ⟨_, discovery_levels_after (s := {base with t := s.t}) grow hu⟩) _ reached
 
 private def discovery_key_term (np : Nat) (key : Leap.SessionTheory.AuxKeyAt SessionHead Model.Name) :
     OpenTerm :=
@@ -43789,15 +43920,18 @@ private theorem DiscoveryRecord.advance {base base' : parse.Input} {rows : U32 �
     DiscoveryRecord base' rows N L np ps t a e := by
   obtain ⟨occ, params, names, parents, ctors, j, jd, pars, cs, rec, refl, nested, all,
     res, idx, dn, row, kind, orig, len, count, slot, univs, input, body, raw, root, levels, expr, spec, value⟩ := h
-  exact ⟨occ, params, names, parents, ctors, j, jd, pars, cs, rec, refl, nested, all,
+  obtain ⟨r, read, reach, eq⟩ := occ
+  refine ⟨⟨r, read, reach.mono ext, eq⟩, params, names, parents, ctors.imp ?_, j, jd, pars, cs, rec, refl, nested, all,
     res, idx, dn.mono ext, row, kind, orig, len, count, slot, univs, input, body, raw, root,
     levels.imp fun _ _ h => h.mono ext, expr.mono ext, spec, value⟩
+  rintro _ _ ⟨r, root, read, dec, peeled, arity, scope, reach⟩
+  exact ⟨r, root, read, dec, peeled, arity, scope, fun b hb => (reach b hb).mono (discovery_names_ext t ext)⟩
 
 private theorem discovery_pending {base : parse.Input} {rows : U32 → Option env.Decl}
     {N : U32 → SessionHead} {L : U32 → ULevel} {np : Nat} {ps : alloc.vec.Vec U32}
     {t : term.Terms} {added : List DiscoveryAlloc} {fresh : Registry}
     (records : List.Forall₂ (DiscoveryRecord base rows N L np ps t) added fresh) :
-    List.Forall₂ (DiscoveryBody N L np t) (added.flatMap (·.ctors))
+    List.Forall₂ (DiscoveryBody base N L np t) (added.flatMap (·.ctors))
       (fresh.map (·.specializedCtorBodies)).flatten := by
   induction records with
   | nil => exact .nil
@@ -44128,11 +44262,11 @@ private theorem discovery_no_hit
   exact miss ((discovery_param_occ nat str
     (fun _ mem j hj => heads j (discovery_spine_const mem hj)) den vals ci.nparams).mpr occ)
 
-private def DiscoveryInput (N : U32 → SessionHead) (L : U32 → ULevel) (np : Nat)
+private def DiscoveryInput (base : parse.Input) (N : U32 → SessionHead) (L : U32 → ULevel) (np : Nat)
     (t : term.Terms) (c : inductive.Ctor) (seed : DExpr SessionHead) : Prop :=
   ∃ raw root, RawTermDenotes (termCell t.scope) c.d.ty raw ∧
     (block_decode N L raw).toClosedDExpr = some root ∧ DExpr.peelPis np root = some seed ∧
-    (OpenTerm.ofDExpr seed).ClosedAt np
+    (OpenTerm.ofDExpr seed).ClosedAt np ∧ DiscoveryPeeled {base with t} np raw
 
 private theorem discovery_submitted_one {s : parse.Input}
     {N : U32 → SessionHead} {L : U32 → ULevel} {np : Nat}
@@ -44141,7 +44275,7 @@ private theorem discovery_submitted_one {s : parse.Input}
     (levels : ∀ {i u}, DenotesLevel s i u → L i = u)
     (closed : ValueClosed s.t c.d.ty) (den : DenotesTerm s c.d.ty t)
     (peel : t.toOpen.toClosedDExpr.bind (DExpr.peelPis np) = some seed) :
-    DiscoveryInput N L np s.t c seed := by
+    DiscoveryInput s N L np s.t c seed := by
   obtain ⟨raw, read, _, bound⟩ := closed
   obtain ⟨_, read', eq⟩ := block_open_den names levels den
   cases read.functional read'
@@ -44150,7 +44284,9 @@ private theorem discovery_submitted_one {s : parse.Input}
   have scope : (OpenTerm.ofDExpr root).ClosedAt 0 := by
     rw [openTerm_ofDExpr_toClosedDExpr decode]
     exact block_decode_closed N L bound.le
-  exact ⟨raw, root, read, decode, peeled, by simpa using dexpr_peelPis_closedAt np scope peeled⟩
+  obtain ⟨_, value, reach⟩ := discovery_den_levels den
+  cases read.functional value
+  exact ⟨raw, root, read, decode, peeled, by simpa using dexpr_peelPis_closedAt np scope peeled, reach.peel np⟩
 
 private theorem discovery_join_families {α β γ δ : Type} {xs : List α} {ys : List β}
     {zs : List (List γ)} {R : α → β → Prop} {S : β → List γ → Prop} {T : δ → γ → Prop}
@@ -44171,7 +44307,7 @@ private theorem discovery_submitted {s : parse.Input} {N : U32 → SessionHead} 
     (closed : ∀ c ∈ ctors, ValueClosed s.t c.d.ty)
     (den : DenotesBlockInputs s inds ctors hdr b) (order : CtorsFamilyMajor inds ctors)
     (shape : BlockSeeds b seeds) :
-    List.Forall₂ (DiscoveryInput N L b.params s.t) ctors seeds.flatten := by
+    List.Forall₂ (DiscoveryInput s N L b.params s.t) ctors seeds.flatten := by
   rw [show ctors = _ from order]
   refine discovery_join_families _ den.2.2.2.2.2.2.2.2 shape ?_
   intro i family ss hfamily hseeds
@@ -44184,21 +44320,21 @@ private theorem discovery_submitted {s : parse.Input} {N : U32 → SessionHead} 
   exact discovery_submitted_one names levels (closed _ (List.mem_of_mem_filter mem))
     (cs.get hj hm).1.2.2 (hseeds.get hm hk)
 
-private theorem DiscoveryInput.mono {N : U32 → SessionHead} {L : U32 → ULevel} {np : Nat}
-    {s t : term.Terms} {c : inductive.Ctor} {d : DExpr SessionHead}
-    (h : DiscoveryInput N L np s c d) (grow : TermArenasExtend s.scope t.scope) :
-    DiscoveryInput N L np t c d :=
-  let ⟨raw, root, read, facts⟩ := h
-  ⟨raw, root, read.mono grow.cells, facts⟩
+private theorem DiscoveryInput.mono {base : parse.Input} {N : U32 → SessionHead} {L : U32 → ULevel} {np : Nat}
+    {s t : parse.Input} {c : inductive.Ctor} {d : DExpr SessionHead}
+    (h : DiscoveryInput base N L np s.t c d) (grow : ArenasExtend s t) :
+    DiscoveryInput base N L np t.t c d :=
+  let ⟨raw, root, read, eq, peel, scope, reach⟩ := h
+  ⟨raw, root, read.mono grow.2.2.1.cells, eq, peel, scope, fun b hb => (reach b hb).mono (discovery_terms_ext base grow)⟩
 
 private theorem discovery_enqueue {N : U32 → SessionHead} {L : U32 → ULevel} {np : Nat}
     {base : parse.Input} {rows : U32 → Option env.Decl} {ps : alloc.vec.Vec U32}
-    {s t : term.Terms} {cs : List inductive.Ctor} {ds : List (DExpr SessionHead)}
+    {s t : parse.Input} {cs : List inductive.Ctor} {ds : List (DExpr SessionHead)}
     {added : List DiscoveryAlloc} {fresh : Registry}
-    (pending : List.Forall₂ (DiscoveryInput N L np s) cs ds)
-    (grow : TermArenasExtend s.scope t.scope)
-    (records : List.Forall₂ (DiscoveryRecord base rows N L np ps t) added fresh) :
-    List.Forall₂ (DiscoveryInput N L np t) (cs ++ added.flatMap (·.ctors))
+    (pending : List.Forall₂ (DiscoveryInput base N L np s.t) cs ds)
+    (grow : ArenasExtend s t)
+    (records : List.Forall₂ (DiscoveryRecord {base with t := t.t} rows N L np ps t.t) added fresh) :
+    List.Forall₂ (DiscoveryInput base N L np t.t) (cs ++ added.flatMap (·.ctors))
       (ds ++ (fresh.map (·.specializedCtorBodies)).flatten) := by
   refine forall₂_append' (pending.imp fun _ _ h => h.mono grow) ((discovery_pending records).imp ?_)
   rintro _ _ ⟨raw, root, read, dec, peel, _, scope⟩
@@ -44345,16 +44481,16 @@ private theorem DiscoveryEffect.advance_queue
     (read : ns.ctors.val[i]? = some c)
     (get : last.ctors.val[i]? = some atMid)
     (write : cs.val = last.ctors.val.set i {atMid with d := {atMid.d with ty := bound}})
-    (pending : List.Forall₂ (DiscoveryInput N L np s.t) tail rest)
+    (pending : List.Forall₂ (DiscoveryInput base N L np s.t) tail rest)
     (clean : ∀ d ∈ rest, dexprNoPriv d) :
     let remaining := rest ++ (fresh.map (·.specializedCtorBodies)).flatten
     (∀ d ∈ remaining, dexprNoPriv d) ∧ ∃ more,
       cs.val = (done ++ [{c with d := {c.d with ty := bound}}]) ++ more ∧
-      List.Forall₂ (DiscoveryInput N L np mid.t) more remaining := by
+      List.Forall₂ (DiscoveryInput base N L np mid.t) more remaining := by
   obtain ⟨ext, safe, added, delta, records⟩ := effect
   obtain ⟨_, eq, set⟩ := discovery_cursor len queue read delta.1.2.2.2.1 get write
   cases List.cons.inj eq |>.2
-  refine ⟨?_, _, set, discovery_enqueue pending ext.2.2.1 records⟩
+  refine ⟨?_, _, set, discovery_enqueue pending ext records⟩
   intro d mem
   rcases List.mem_append.mp mem with old | new
   · exact clean d old
@@ -44782,22 +44918,22 @@ private theorem discovery_replace_run
 
 end DiscoveryReplace
 
-private def DiscoveryMapped (N : U32 → SessionHead) (L : U32 → ULevel) (np : Nat)
+private def DiscoveryMapped (base : parse.Input) (N : U32 → SessionHead) (L : U32 → ULevel) (np : Nat)
     (t : term.Terms) (p : U32 × U32) (e : AuxEntryAt SessionHead Model.Name) : Prop :=
-  ∃ r, RawTermDenotes (termCell t.scope) p.2 r ∧ block_decode N L r = discovery_key_term np e.key
+  ∃ r, RawTermDenotes (termCell t.scope) p.2 r ∧ DiscoveryReach {base with t} r ∧ block_decode N L r = discovery_key_term np e.key
 
 private theorem DiscoveryEffect.mapping
     {base s out : parse.Input} {rows : U32 → Option env.Decl} {np : Nat}
     {N : U32 → SessionHead} {L : U32 → ULevel} {ns last : inductive.Nested}
     {reg fresh : Registry}
     (effect : DiscoveryEffect base rows N L np ns s last out fresh)
-    (prior : List.Forall₂ (DiscoveryMapped N L np s.t) ns.mapping.val reg) :
-    List.Forall₂ (DiscoveryMapped N L np out.t) last.mapping.val (reg ++ fresh) := by
+    (prior : List.Forall₂ (DiscoveryMapped base N L np s.t) ns.mapping.val reg) :
+    List.Forall₂ (DiscoveryMapped base N L np out.t) last.mapping.val (reg ++ fresh) := by
   obtain ⟨ext, _, added, delta, records⟩ := effect
   rw [delta.1.1]
   refine forall₂_append' (prior.imp ?_) (List.forall₂_map_left_iff.mpr (records.imp ?_))
-  · rintro p e ⟨r, read, eq⟩
-    exact ⟨r, read.mono ext.2.2.1.cells, eq⟩
+  · rintro p e ⟨r, read, reach, eq⟩
+    exact ⟨r, read.mono ext.2.2.1.cells, reach.mono (discovery_terms_ext base ext), eq⟩
   · exact fun _ _ h => h.1
 
 private theorem discovery_clean_seeds {b : BlockDecl} {seeds : List (List (DExpr SessionHead))}
@@ -45254,19 +45390,6 @@ private theorem discovery_same_levels {s : parse.Input} {t : term.Terms} {l : U3
   | max cell _ _ ih ig => exact .max (by rw [← same]; exact cell) ih ig
   | imax cell _ _ ih ig => exact .imax (by rw [← same]; exact cell) ih ig
 
-private theorem discovery_read_levels {s : parse.Input} {raw : RawTerm} {e : U32}
-    (phys : TermsPhysOK s.t)
-    (levels : ∀ l : U32, l.val < arenaLen s.t.u.levels → ∃ u, DenotesLevel s l u)
-    (read : RawTermDenotes (termCell s.t.scope) e raw) :
-    raw.LevelsOK (fun l => ∃ u, DenotesLevel s l u) := by
-  refine RawTerm.LevelsOK.mono levels _ ?_
-  induction read with
-  | sort cell | const cell => exact phys.store.terms.levelsIn _ _ cell
-  | app _ _ _ a b | pi _ _ _ a b | lam _ _ _ a b => exact ⟨a, b⟩
-  | letE _ _ _ _ a b c => exact ⟨a, b, c⟩
-  | proj _ _ a => exact a
-  | _ => trivial
-
 private theorem discovery_seed_name {N : U32 → SessionHead} {L : U32 → ULevel}
     {np cb : Nat} {raw : RawTerm} {d : DExpr SessionHead} {i : U32}
     (dec : closeFreeAt np cb (block_decode N L raw) = some d) (clean : dexprNoPriv d)
@@ -45295,14 +45418,12 @@ private theorem discovery_seed_name {N : U32 → SessionHead} {L : U32 → ULeve
   | _ => cases occ
 
 private theorem discovery_seed_source {s : parse.Input} {N : U32 → SessionHead} {L : U32 → ULevel}
-    {np : Nat} {raw : RawTerm} {d : DExpr SessionHead} {e : U32}
-    (phys : TermsPhysOK s.t)
+    {np : Nat} {raw : RawTerm} {d : DExpr SessionHead}
     (names : ∀ i nm, N i = .name nm → DenotesName s i nm)
-    (levels : ∀ l : U32, l.val < arenaLen s.t.u.levels → ∃ u, DenotesLevel s l u)
-    (read : RawTermDenotes (termCell s.t.scope) e raw)
+    (reach : DiscoveryReach s raw)
     (dec : closeFreeAt np 0 (block_decode N L raw) = some d) (clean : dexprNoPriv d) :
     DiscoverySource s np raw := by
-  refine ⟨⟨?_, discovery_read_levels phys levels read⟩, fun _ h => discovery_free_lt dec h⟩
+  refine ⟨⟨?_, reach⟩, fun _ h => discovery_free_lt dec h⟩
   intro i hi
   obtain ⟨nm, eq⟩ := discovery_seed_name dec clean hi
   exact ⟨_, names _ nm eq⟩
@@ -45435,7 +45556,7 @@ private theorem discovery_hit_run {k : Model.K} (hinv : Model.Inv k)
     entry clean mapped.length_eq phys.terms store usOk ext.1 (restore.mono ext.2.2.1) count
     argsOK (vals.imp fun _ _ h => h.mono ext.2.2.1.cells) (out := out) (last := last) (r := y)
     levels (fun groups loop => discovery_batch_loop hinv keys phys.terms installed rowClosed entry distinct
-      head siblings names ids levelsRead closed decoded (by rw [List.length_take, Nat.min_eq_left
+      head siblings names ids levelsRead (fun x hx => ((discovery_readable_spine.mp source.1).2 x (List.mem_of_mem_take hx)).2) closed decoded (by rw [List.length_take, Nat.min_eq_left
         (le.trans_eq vals.length_eq), arity]) (by
           rw [List.map_map, List.forall₂_map_right_iff]
           exact List.forall₂_iff_get.mpr ⟨rfl, fun _ _ _ => rfl⟩) argsOK loop) (by cases cached <;> exact found) (by
@@ -45813,15 +45934,13 @@ private theorem discovery_private_const {N : U32 → SessionHead} {L : U32 → U
   | _ => cases occ
 
 private theorem discovery_key_readable {s : parse.Input} {N : U32 → SessionHead} {L : U32 → ULevel}
-    {np : Nat} {raw : RawTerm} {i : U32} {key : AuxKeyAt SessionHead Model.Name}
-    (phys : TermsPhysOK s.t)
+    {np : Nat} {raw : RawTerm} {key : AuxKeyAt SessionHead Model.Name}
     (names : ∀ i nm, N i = .name nm → DenotesName s i nm)
-    (levels : ∀ l : U32, l.val < arenaLen s.t.u.levels → ∃ u, DenotesLevel s l u)
-    (read : RawTermDenotes (termCell s.t.scope) i raw)
+    (reach : DiscoveryReach s raw)
     (dec : block_decode N L raw = discovery_key_term np key)
     (clean : ∀ d ∈ key.abstractedParams, dexprNoPriv d) :
     DiscoveryReadable s raw := by
-  refine ⟨?_, discovery_read_levels phys levels read⟩
+  refine ⟨?_, reach⟩
   intro j hj
   cases eq : N j with
   | «name» nm => exact ⟨nm, names _ _ eq⟩
@@ -45839,19 +45958,17 @@ private theorem discovery_key_readable {s : parse.Input} {N : U32 → SessionHea
 private theorem discovery_mapped_keys {s : parse.Input} {np : Nat}
     {N : U32 → SessionHead} {L : U32 → ULevel}
     {mapping : List (U32 × U32)} {reg : Registry}
-    (phys : TermsPhysOK s.t)
     (names : ∀ {i nm}, DenotesName s i nm → N i = .name nm)
     (real : ∀ i nm, N i = .name nm → DenotesName s i nm)
     (levels : ∀ {i u}, DenotesLevel s i u → L i = u)
-    (total : ∀ l : U32, l.val < arenaLen s.t.u.levels → ∃ u, DenotesLevel s l u)
     (clean : ∀ e ∈ reg, ∀ d ∈ e.key.abstractedParams, dexprNoPriv d)
-    (mapped : List.Forall₂ (DiscoveryMapped N L np s.t) mapping reg) :
+    (mapped : List.Forall₂ (DiscoveryMapped s N L np s.t) mapping reg) :
     List.Forall₂ (fun p e => DiscoveryKey s np p.2 e.key) mapping reg := by
   induction mapped with
   | nil => exact .nil
   | cons h _ ih =>
-    obtain ⟨r, read, eq⟩ := h
-    have readable := discovery_key_readable phys real total read eq (clean _ List.mem_cons_self)
+    obtain ⟨r, read, reach, eq⟩ := h
+    have readable := discovery_key_readable real reach eq (clean _ List.mem_cons_self)
     exact .cons (discovery_read_key names levels readable read eq)
       (ih fun e mem => clean e (List.mem_cons_of_mem _ mem))
 
@@ -45912,13 +46029,13 @@ private theorem openTerm_openAt_freeIn_mem {xs : List Nat} {x : Nat} :
     · exact ih3 (d := d + 1) (fun y => by have := hno y; simp [OpenTermH.freeIn] at this; exact this.2.2) h3
   | proj _ _ _ ih => intro _ hno h; exact ih hno h
 
-private theorem discovery_restore_keys {ns last : inductive.Nested} {qs : List (U32 × RawTerm)}
+private theorem discovery_restore_keys {base : parse.Input} {ns last : inductive.Nested} {qs : List (U32 × RawTerm)}
     {s out : parse.Input} {reg fresh : Registry} {added : List DiscoveryAlloc}
     {N : U32 → SessionHead} {L : U32 → ULevel}
     (restore : NestedRestoreAt s.t.scope ns qs) (ext : ArenasExtend s out)
     (ids : qs.map (fun q => q.1.val) = List.range qs.length)
     (delta : DiscoveryGrowth ns last added fresh)
-    (mapped : List.Forall₂ (DiscoveryMapped N L qs.length out.t) last.mapping.val reg) :
+    (mapped : List.Forall₂ (DiscoveryMapped base N L qs.length out.t) last.mapping.val reg) :
     NestedRestoreAt out.t.scope last qs := by
   have same := delta.1.2.2.2.2.2
   have locals : last.locals = ns.locals := by rw [same]
@@ -45926,7 +46043,7 @@ private theorem discovery_restore_keys {ns last : inductive.Nested} {qs : List (
   have start := restore.mono ext.2.2.1
   refine ⟨by rw [params]; exact start.1, by rw [locals, params]; exact start.2.1, start.2.2.1, ?_⟩
   intro p hp
-  obtain ⟨_, _, raw, read, eq⟩ := Model.forall₂_mem_left mapped hp
+  obtain ⟨_, _, raw, read, _, eq⟩ := Model.forall₂_mem_left mapped hp
   refine ⟨raw, read, fun i hi => ?_⟩
   have free := (block_decode_free N L).mpr hi
   rw [eq] at free
@@ -45969,7 +46086,7 @@ private theorem discovery_replace_complete {k : Model.K} (hinv : Model.Inv k)
       a.mapping.val <+: c.mapping.val)
     (store : DiscoveryReady rows ns s) (limit : DiscoveryPrefix last out top finish)
     (prior : List.Forall₂ (DiscoveryRecord {base with t := s.t} rows N L qs.length ns.ps s.t) old reg)
-    (mapped : List.Forall₂ (DiscoveryMapped N L qs.length s.t) ns.mapping.val reg)
+    (mapped : List.Forall₂ (DiscoveryMapped base N L qs.length s.t) ns.mapping.val reg)
     (clean : ∀ a ∈ reg, ∀ d ∈ a.key.abstractedParams, dexprNoPriv d)
     (installed : ∀ x ∈ logical k.entries, ∃ i d, rows i = some d ∧ DenotesName base i x.name ∧ DenotesRow base d x)
     (rowClosed : ∀ i d, rows i = some d → TermClosed base.t d.ty)
@@ -45986,8 +46103,6 @@ private theorem discovery_replace_complete {k : Model.K} (hinv : Model.Inv k)
     (restore : NestedRestoreAt s.t.scope ns qs) (count : ns.np.val = qs.length)
     (levels : ∀ {t : parse.Input}, ArenasExtend t finish →
       ∀ {i u}, DenotesLevel {base with t := t.t} i u → L i = u)
-    (total : ∀ {t : parse.Input}, TermsPhysOK t.t → ArenasExtend t finish →
-      ∀ l : U32, l.val < arenaLen t.t.u.levels → ∃ u, DenotesLevel {base with t := t.t} l u)
     (lvls : (ns.levels.val.map L).map ULevel.toRaw = blockLs)
     (cache : DiscoveryCacheAt (discovery_lookup containers) (primary.map SessionHead.name) qs.length blockLs N L reg s.t.scope ns)
     (query : ∀ i, RawConstHeadIn i raw → discovery_query containers seeds (N i))
@@ -46017,8 +46132,8 @@ private theorem discovery_replace_complete {k : Model.K} (hinv : Model.Inv k)
     have clean' : ∀ a ∈ reg ++ fresh, ∀ d ∈ a.key.abstractedParams, dexprNoPriv d := by
       intro a ha
       exact (List.mem_append.mp ha).elim (clean a) (fun h => (effect.2.1 a h).2)
-    have mappedKeys := discovery_mapped_keys (s := {base with t := mid.t}) ready.terms
-      code real (levels (t := mid) endAt.2) (total (t := mid) ready.terms endAt.2) clean' mapped'
+    have mappedKeys := discovery_mapped_keys (s := {base with t := mid.t})
+      code real (levels (t := mid) endAt.2) clean' mapped'
     have grow := ext.trans effect.1
     have shape := delta.1.2.2.2.2.2
     refine discovery_hit_complete hinv cat ready.1 post entries ?_
