@@ -12641,7 +12641,7 @@ pub(super) fn wrap_header_linter<C: Core>(rt: &mut Rt<H<C>>, before_len: usize) 
         }
     }
     if changed {
-        let next = Obj::<lean_rt::view::Array<Any>>::array_of(entries).erase();
+        let next = Obj::<lean_rt::view::Array<Any>>::array_of(entries.into_iter()).erase();
         drop(lean_rt::prims::sys::swap_ref(rt, r.borrow(), next)?);
     }
     Ok(())
