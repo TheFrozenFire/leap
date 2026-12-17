@@ -797,6 +797,14 @@ theorem generate_inner_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
     cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hg)).2).1
     exact f1
   | Ok _ =>
+  iterate 5 obtain ⟨_, -, hg⟩ := bind_eq_ok hg
+  obtain ⟨⟨r3, _⟩, -, hg⟩ := bind_eq_ok hg
+  obtain ⟨_, -, hg⟩ := bind_eq_ok hg
+  cases r3 with
+  | Err _ =>
+    cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hg)).2).1
+    exact f1
+  | Ok val2 =>
   obtain ⟨⟨d3, input2⟩, hd3, hg⟩ := bind_eq_ok hg
   have f2 := (declare_constructors_outer_eq hd3).trans f1
   clear hd3 f1
@@ -805,29 +813,36 @@ theorem generate_inner_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
     cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hg)).2).1
     exact f2
   | Ok _ =>
-  iterate 5 obtain ⟨_, -, hg⟩ := bind_eq_ok hg
-  obtain ⟨⟨r3, _⟩, -, hg⟩ := bind_eq_ok hg
   obtain ⟨_, -, hg⟩ := bind_eq_ok hg
-  cases r3 with
-  | Err _ =>
-    cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hg)).2).1
-    exact f2
-  | Ok _ =>
-  iterate 7 obtain ⟨_, -, hg⟩ := bind_eq_ok hg
+  obtain ⟨⟨input3, _, _⟩, hbranch, hg⟩ := bind_eq_ok hg
+  have f3 : GenFrame input3 s := by
+    cases val2 with
+    | true =>
+      simp only [↓reduceIte] at hbranch
+      cases (Prod.mk.inj (Result.ok_injective hbranch)).1
+      exact f2
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hbranch
+      obtain ⟨⟨_, _⟩, -, hbranch⟩ := bind_eq_ok hbranch
+      obtain ⟨_, -, hbranch⟩ := bind_eq_ok hbranch
+      obtain ⟨⟨_, _⟩, -, hbranch⟩ := bind_eq_ok hbranch
+      cases (Prod.mk.inj (Result.ok_injective hbranch)).1
+      exact f2
+  iterate 5 obtain ⟨_, -, hg⟩ := bind_eq_ok hg
   obtain ⟨⟨r4, _⟩, -, hg⟩ := bind_eq_ok hg
   cases r4 with
   | Err _ =>
     cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hg)).2).1
-    exact f2
+    exact f3
   | Ok _ =>
   iterate 2 obtain ⟨_, -, hg⟩ := bind_eq_ok hg
   obtain ⟨dep, -, hg⟩ := bind_eq_ok hg
   cases dep with
   | Err _ =>
     cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective hg)).2).1
-    exact f2
+    exact f3
   | Ok _ =>
-    exact (generate_inner_tail_outer_eq hg).trans f2
+    exact (generate_inner_tail_outer_eq hg).trans f3
 
 /-- `restore_all`'s loop keeps the generator frame. -/
 private abbrev RestoreAllLoopFrame (f : core.slice.iter.Iter U32 → inductive.Nested → parse.Input → alloc.vec.Vec U32 →

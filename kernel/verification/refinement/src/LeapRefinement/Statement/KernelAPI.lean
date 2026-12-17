@@ -18,7 +18,8 @@ namespace Leap.EndStatement
 
 /-! ### Handles and kernel types -/
 
-/-- Fresh logical identifier assigned to each normally returned `Input::new` creation (§1.1). -/
+/-- Logical identifier of a Rust kernel state object (`Input`).
+Fresh logical identifier assigned to each normally returned `Input::new` creation (§1.1). -/
 abbrev InputId := Nat
 
 /-- Fresh logical identifier `(eventIdx, slot)` assigned to each owned checkpoint token (§1.1). -/
@@ -128,6 +129,7 @@ structure Event where
   call : Call
   ret : CallReturn call
 
+/-- A return-ordered sequence of completed single-session kernel calls. -/
 abbrev Transcript := List Event
 
 /-- The input targeted by a call (`none` for `newInput`, whose created `InputId` is its return). -/
@@ -140,6 +142,7 @@ def Call.targetInput : Call → Option InputId
   | .inspect iid _ | .viewOp iid _
   | .releaseMem iid | .takeRelease iid => some iid
 
+/-- The kernel state identifier associated with an event (the created handle for `newInput`, otherwise the call's target handle). -/
 def Event.input (ev : Event) : InputId :=
   match ev.call, ev.ret with
   | .newInput _, iid => iid

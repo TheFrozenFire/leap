@@ -27,6 +27,7 @@ open Aeneas Aeneas.Std Kernel Metalean CategoryTheory
 open Leap.EndStatement
   (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele denoteCoord litC litN litL litS
    StageOwnerOK splitFields ExprDenotes UnivDenotes RawUnivDenotes fixedSpellings)
+open Leap.SessionTheory (ctxEquiv_toLeft substEquiv_symm canonicalProjTerm_typing_inv)
 
 namespace Layered.Nbe.Sound
 

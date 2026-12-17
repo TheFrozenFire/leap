@@ -13514,7 +13514,7 @@ theorem import_replay_env_invariants
   }, ?_⟩
   · rcases fromInput h d read with old | new
     · exact closed_at_growing_nodes (rep.live.valueClosed h d val hints old kind) growth.2.2.1.cells
-    · exact (decodedRows d new).value val hints kind
+    · exact ((decodedRows d new).value val hints kind).toTermClosed
   · rcases fromInput h d read with old | new
     · exact closed_at_growing_nodes
         (rep.live.rhsClosed h d np ni nm nmin rules kindFlag ind rule old kind mem) growth.2.2.1.cells

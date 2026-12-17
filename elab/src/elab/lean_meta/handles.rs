@@ -136,7 +136,40 @@ impl Drop for Renames {
 #[derive(Default)]
 pub(super) struct NamedLevels {
     pub(super) log: Vec<u32>,
-    pub(super) seen: FxHashSet<u32>,
+    /// Universe metavariable id → epoch in which it was last recorded for writeback.
+    pub(super) seen: FxHashMap<u32, u32>,
+    pub(super) epoch: u32,
+}
+
+impl NamedLevels {
+    /// Start a new empty-context baseline at the current tail of `log`, so prior frames' named
+    /// universe metavariables are not re-declared into unrelated fresh contexts while any universe
+    /// metavariable subsequently reached or projected is logged again.
+    pub(super) fn advance(&mut self) -> usize {
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            self.seen.clear();
+            self.epoch = 1;
+        }
+        self.log.len()
+    }
+
+    #[inline(always)]
+    pub(super) fn is_seen(&self, i: u32) -> bool {
+        self.seen.get(&i).copied() == Some(self.epoch)
+    }
+
+    #[inline(always)]
+    pub(super) fn mark_seen(&mut self, i: u32) -> bool {
+        self.seen.insert(i, self.epoch) != Some(self.epoch)
+    }
+
+    #[inline(always)]
+    pub(super) fn record(&mut self, i: u32) {
+        if self.mark_seen(i) {
+            self.log.push(i);
+        }
+    }
 }
 
 /// The active Lean context's bindings are materialized in hash maps. A saved context holds the
@@ -359,6 +392,11 @@ impl Handles {
         fields!(conv, conv_held, conv_volatile, conv_collected, mvar_name, lmvar_name, metavariable_names, named_levels,
             rebound_names, level_seen, scoped_aliases);
     }
+    pub(super) fn advance_named_levels(&mut self) -> usize {
+        self.level_seen = None;
+        self.named_levels.advance()
+    }
+
     pub(super) fn mvar_bindings(&self) -> &NameMap<u32> { &self.metavariable_names.exprs }
     pub(super) fn lmvar_bindings(&self) -> &NameMap<u32> { &self.metavariable_names.levels }
     pub(super) fn renames(&self) -> Renames { self.metavariable_names.history.clone() }
@@ -537,7 +575,8 @@ impl Handles {
         crate::shared::clear_map(&mut self.lmvar_name);
         crate::shared::clear_name_map(&mut self.metavariable_names.levels);
         crate::shared::clear_vec(&mut self.named_levels.log);
-        crate::shared::clear_set(&mut self.named_levels.seen);
+        crate::shared::clear_map(&mut self.named_levels.seen);
+        self.named_levels.epoch = 0;
         self.metavariable_names.history = Renames::default();
         crate::shared::clear_name_map(&mut self.metavariable_names.retired_exprs);
         crate::shared::clear_name_map(&mut self.metavariable_names.retired_levels);
@@ -1243,9 +1282,7 @@ pub fn mvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj<lean_rt::views::Na
 }
 /// The Lean name of the engine's universe metavariable `i`, as [`fvar_name`].
 pub fn lmvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj<lean_rt::views::Name> {
-    if h.hs.named_levels.seen.insert(i) {
-        h.hs.named_levels.log.push(i);
-    }
+    h.hs.named_levels.record(i);
     var_name(&mut h.hs.lmvar_name, &mut h.hs.metavariable_names.levels, &mut h.hs.generated_names[2], &mut h.hs.generated_prefixes[2], "_leap_lmvar", i).into_inner()
 }
 
@@ -1702,7 +1739,7 @@ fn mvar_name_hash<C: Core>(h: &mut MetaHost<C>, i: u32) -> u64 {
 }
 
 fn lmvar_name_hash<C: Core>(h: &mut MetaHost<C>, i: u32) -> u64 {
-    if h.hs.named_levels.seen.contains(&i) && let Some(name) = h.hs.lmvar_name.get(&i) {
+    if h.hs.named_levels.is_seen(i) && let Some(name) = h.hs.lmvar_name.get(&i) {
         return name.name().hash();
     }
     lmvar_name(h, i).borrow().hash()
@@ -2649,7 +2686,7 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Level> {
                     let LNode::MVar(m) = h.elab_held().m.st_ref().lv.get(l) else { unreachable!("a universe metavariable") };
                     let key = NameKey::of(id);
                     h.hs.lmvar_name.insert(m, key.clone());
-                    h.hs.named_levels.seen.insert(m);
+                    h.hs.named_levels.mark_seen(m);
                     h.hs.bind_lean_mvar(key, m, true);
                     l
                 }

@@ -956,7 +956,8 @@ structure StdLibraryLaws : Prop where
   /-- Assumes `slice::sort_unstable_by` sorts into a permutation, non-descending by comparator. -/
   sortUnstableByLaw : SortUnstableByLaw
 
-/-- Closed set of premises for the fixed Aeneas translation and Rust/host primitive implementations
+/-- Premises of both soundness theorems: the Rust standard-library laws (`StdLibraryLaws`) plus equality between `b.kernel` and `extractedImage`.
+Closed set of premises for the fixed Aeneas translation and Rust/host primitive implementations
 (`ideas/kernel-end-statement.md` §5): the kernel of build `b` is the extracted image, and the
 standard-library laws hold. -/
 structure ExtractionAndHostPremises (b : BuildIdentity) : Prop extends StdLibraryLaws where

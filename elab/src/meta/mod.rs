@@ -695,6 +695,7 @@ pub(super) const LAZY_TY_BASE: u32 = 0xF000_0000;
 
 #[derive(Clone, Copy)]
 pub(super) struct LazyMVarTy {
+    pub(super) mvar: u32,
     pub(super) raw_ty: Expr,
     pub(super) apps_start: u32,
     pub(super) apps_len: u32,
@@ -737,11 +738,11 @@ impl LazyMVarTys {
         (start, ps.len() as u32)
     }
     #[inline]
-    pub(super) fn push_entry(&mut self, raw_ty: Expr, apps: &[Expr], lparams_start: u32, lparams_len: u32) -> Expr {
+    pub(super) fn push_entry(&mut self, mvar: u32, raw_ty: Expr, apps: &[Expr], lparams_start: u32, lparams_len: u32) -> Expr {
         let apps_start = self.apps.len() as u32;
         self.apps.extend_from_slice(apps);
         let idx = self.entries.len() as u32;
-        self.entries.push(LazyMVarTy { raw_ty, apps_start, apps_len: apps.len() as u32, lparams_start, lparams_len });
+        self.entries.push(LazyMVarTy { mvar, raw_ty, apps_start, apps_len: apps.len() as u32, lparams_start, lparams_len });
         Expr(LAZY_TY_BASE + idx)
     }
 }
@@ -3270,6 +3271,26 @@ impl Meta {
     }
 
     // Metavariables.
+
+    /// Materialize every pending lazy metavariable type before a diagnostic or tactic snapshot
+    /// captures `mvars`, so later `lazy_mvar_tys.truncate` never leaves a captured sentinel dangling.
+    #[inline]
+    pub(crate) fn materialize_lazy_mvar_tys(&mut self) {
+        if !self.lazy_mvar_tys.entries.is_empty() {
+            self.materialize_lazy_mvar_tys_slow();
+        }
+    }
+
+    #[inline(never)]
+    fn materialize_lazy_mvar_tys_slow(&mut self) {
+        for i in 0..self.lazy_mvar_tys.entries.len() {
+            let m = self.lazy_mvar_tys.entries[i].mvar;
+            let ty = self.mvars[m as usize].ty;
+            if ty.0 >= LAZY_TY_BASE {
+                self.materialize_mvar_ty(m, ty);
+            }
+        }
+    }
 
     /// Type of metavariable `m`, materializing deferred typeclass-candidate binder types on first read.
     #[inline(always)]
