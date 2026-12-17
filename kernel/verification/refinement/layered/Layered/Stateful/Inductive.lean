@@ -44374,21 +44374,21 @@ private theorem DiscoveryReady.replace {rows : U32 → Option env.Decl} {ns last
     {s out : parse.Input} {i j : U32}
     (store : DiscoveryReady rows ns s) (bound : i.val < termLen s.t.scope)
     (run : inductive.Nested.replace ns s i = .ok (.Ok j, last, out)) :
-    DiscoveryReady rows last out ∧ ArenasExtend s out := by
+    DiscoveryReady rows last out ∧ ArenasExtend s out ∧ j.val < termLen out.t.scope := by
   obtain ⟨phys, keys, total⟩ := store
   rcases phys with ⟨core, wf⟩ | ⟨phys, table, handles, wf, localNames⟩
   · have pass := nestedReplaceNames _ _ _ _ run wf.noLocalNames keys.tables core.compactNone
     unfold inductive.Nested.replace at run
-    obtain ⟨grow, post, _, valid, _⟩ := nested_replace_cache_step
+    obtain ⟨grow, post, _, valid, inside⟩ := nested_replace_cache_step
       nestedReplaceUncachedNeutral _ _ _ _ _ run core wf bound
-    exact ⟨⟨.inl ⟨post, valid⟩, post.keys, pass.1.env.total total⟩, grow⟩
-  · obtain ⟨shape, post, pre, _, valid, names, _⟩ :=
+    exact ⟨⟨.inl ⟨post, valid⟩, post.keys, pass.1.env.total total⟩, grow, inside j rfl⟩
+  · obtain ⟨shape, post, pre, _, valid, names, inside⟩ :=
       nested_replace_terms_frame phys table handles wf localNames bound run
     have kept := envHandlesIn_mono_terms phys.store.terms.store post.store.terms.store
       phys.levels.mem post.levels.mem handles pre
     have env : out.env = s.env := by rw [shape]
     refine ⟨⟨.inr ⟨post, by rw [env]; exact table, kept, valid, names⟩,
-      by rw [env]; exact keys, by rw [env]; exact total⟩, ?_⟩
+      by rw [env]; exact keys, by rw [env]; exact total⟩, ?_, inside j rfl⟩
     exact shape.symm ▸ arenasExtend_terms_of_prefix (s := s) phys post pre
 
 /-- Later allocations extend the mapping and the arenas. These prefixes let
@@ -44759,7 +44759,7 @@ private theorem discovery_replace_run
     refine discovery_replace_cache slot cache read ?_ run
     intro next same uncached
     have bound : DiscoveryPrefix next out top finish := ⟨by rw [same]; exact limit.1, limit.2⟩
-    obtain ⟨post, grow⟩ := store.replace (rawTermDenotes_lt store.terms.store.terms.store read) run
+    obtain ⟨post, grow, _⟩ := store.replace (rawTermDenotes_lt store.terms.store.terms.store read) run
     have here : DiscoveryPrefix ns s top finish := (show DiscoveryPrefix ns s last out from
       ⟨prefixMap _ _ _ _ _ _ run, grow⟩).trans limit
     have splitRun := uncached
@@ -44771,7 +44771,7 @@ private theorem discovery_replace_run
       refine discovery_miss_run bound store cache read source ?_ (miss store here prior query source read probe) probe uncached
       intro k r den smaller sub src st mid final result v physical pre child
       have den' := den.mono pre.2.2.1.cells
-      obtain ⟨after, ext⟩ := physical.replace (rawTermDenotes_lt physical.terms.store.terms.store den') child
+      obtain ⟨after, ext, _⟩ := physical.replace (rawTermDenotes_lt physical.terms.store.terms.store den') child
       refine ⟨after, ⟨prefixMap _ _ _ _ _ _ child, ext⟩, ?_⟩
       intro fresh effect memo tail
       have grow := arenasExtend_terms_of_prefix (s := {base with t := s.t}) store.terms physical.terms effect.1.1
@@ -46033,6 +46033,101 @@ private theorem discovery_replace_complete {k : Model.K} (hinv : Model.Inv k)
     obtain ⟨j, d, row, named, reading⟩ := installed x hx
     exact ⟨j, d, row, named, DenotesRow.mono (s := {base with t := mid.t})
       ⟨grow.1, (ArenasExtend.refl base).2.1, grow.2.2.1, grow.2.2.2.1, (ArenasExtend.refl base).2.2.2.2⟩ reading⟩
+
+private theorem DiscoveryReady.instantiate {rows : U32 → Option env.Decl} {ns : inductive.Nested}
+    {s opened : parse.Input} {c : inductive.Ctor} {body : U32}
+    (ready : DiscoveryReady rows ns s) (mem : c ∈ ns.ctors.val)
+    (run : inductive.Nested.instantiate_params ns s c.d.ty ns.params.deref = .ok (.Ok body, opened)) :
+    DiscoveryReady rows ns opened ∧ ArenasExtend s opened ∧ body.val < termLen opened.t.scope := by
+  obtain ⟨phys, keys, total⟩ := ready
+  have wf : NestedTermsWF ns s.t := phys.elim (fun h => h.2.terms) (fun h => h.2.2.2.1)
+  have ps : ∀ p ∈ ns.params.deref.val, p.val < termLen s.t.scope := by
+    rw [vec_deref_val]
+    exact wf.params
+  obtain ⟨shape, post, pre, _, inside⟩ := nested_instantiate_params_frame
+    (s := s) phys.terms (wf.ctors c mem).1 ps run
+  have env : opened.env = s.env := by rw [shape]
+  refine ⟨⟨?_, by rw [env]; exact keys, by rw [env]; exact total⟩,
+    shape.symm ▸ arenasExtend_terms_of_prefix (s := s) phys.terms post pre, inside body rfl⟩
+  rcases phys with ⟨core, valid⟩ | ⟨ht, table, handles, _, localNames⟩
+  · obtain ⟨grow, core', _, _⟩ := nested_instantiate_params_core core (wf.ctors c mem).1 ps run
+    exact .inl ⟨core', valid.of_core_growth core core' grow⟩
+  · exact .inr ⟨post, by rw [env]; exact table,
+      envHandlesIn_mono_terms ht.store.terms.store post.store.terms.store ht.levels.mem post.levels.mem handles pre,
+      nestedTermsWF_grow wf ht post pre, localNames⟩
+
+private theorem DiscoveryReady.rebind {rows : U32 → Option env.Decl} {ns : inductive.Nested}
+    {s next : parse.Input} {v bound : U32} {i : Nat} {c : inductive.Ctor} {cs : alloc.vec.Vec inductive.Ctor}
+    (ready : DiscoveryReady rows ns s) (inside : v.val < termLen s.t.scope)
+    (run : inductive.Nested.bind ns s v false = .ok (bound, next))
+    (get : ns.ctors.val[i]? = some c)
+    (write : cs.val = ns.ctors.val.set i {c with d := {c.d with ty := bound}}) :
+    DiscoveryReady rows {ns with ctors := cs} next ∧ ArenasExtend s next := by
+  obtain ⟨phys, keys, total⟩ := ready
+  have wf : NestedTermsWF ns s.t := phys.elim (fun h => h.2.terms) (fun h => h.2.2.2.1)
+  obtain ⟨shape, post, pre, _, boundIn⟩ := nested_bind_terms_frame phys.terms wf inside run
+  have env : next.env = s.env := by rw [shape]
+  have valid := nestedTermsWF_grow wf phys.terms post pre
+  have updated : NestedTermsWF {ns with ctors := cs} next.t := by
+    refine { valid with ctors := ?_ }
+    intro x hx
+    change x ∈ cs.val at hx
+    rw [write] at hx
+    rcases List.mem_or_eq_of_mem_set hx with h | rfl
+    · exact valid.ctors x h
+    · exact ⟨boundIn, (valid.ctors c (List.mem_of_getElem? get)).2⟩
+  refine ⟨⟨?_, by rw [env]; exact keys, by rw [env]; exact total⟩,
+    shape.symm ▸ arenasExtend_terms_of_prefix (s := s) phys.terms post pre⟩
+  rcases phys with ⟨core, full⟩ | ⟨ht, table, handles, _, localNames⟩
+  · obtain ⟨core', grow, _, _⟩ := nested_bind_packed_frame core wf inside run
+    have postWF := full.of_core_growth core core' grow
+    refine .inl ⟨core', { postWF with terms := updated, ctors := ?_ }⟩
+    intro x hx
+    change x ∈ cs.val at hx
+    rw [write] at hx
+    rcases List.mem_or_eq_of_mem_set hx with h | rfl
+    · exact postWF.ctors x h
+    · exact postWF.ctors c (List.mem_of_getElem? get)
+  · exact .inr ⟨post, by rw [env]; exact table,
+      envHandlesIn_mono_terms ht.store.terms.store post.store.terms.store ht.levels.mem post.levels.mem handles pre,
+      updated, localNames⟩
+
+private theorem discovery_loop_induct {rows : U32 → Option env.Decl}
+    (prefixMap : ∀ a b i j c d, inductive.Nested.replace a b i = .ok (.Ok j, c, d) →
+      a.mapping.val <+: c.mapping.val)
+    (P : inductive.Nested → parse.Input → Nat → inductive.Nested → parse.Input → Prop)
+    (done : ∀ ns s i, DiscoveryReady rows ns s → ns.ctors.val.length ≤ i → P ns s i ns s)
+    (step : ∀ ns s i (c : inductive.Ctor) body opened replaced mid rewritten bound next
+        (atMid : inductive.Ctor) (cs : alloc.vec.Vec inductive.Ctor) last out,
+      DiscoveryReady rows ns s → DiscoveryReady rows ns opened → DiscoveryReady rows mid rewritten →
+      DiscoveryReady rows {mid with ctors := cs} next →
+      ArenasExtend s opened → ArenasExtend rewritten next → DiscoveryPrefix mid rewritten last out →
+      ns.ctors.val[i]? = some c →
+      inductive.Nested.instantiate_params ns s c.d.ty ns.params.deref = .ok (.Ok body, opened) →
+      inductive.Nested.replace ns opened body = .ok (.Ok replaced, mid, rewritten) →
+      inductive.Nested.bind mid rewritten replaced false = .ok (bound, next) →
+      mid.ctors.val[i]? = some atMid →
+      cs.val = mid.ctors.val.set i {atMid with d := {atMid.d with ty := bound}} →
+      P {mid with ctors := cs} next (i+1) last out → P ns s i last out)
+    {ns last : inductive.Nested} {s out : parse.Input} {idx : Usize}
+    (ready : DiscoveryReady rows ns s)
+    (run : inductive.Nested.replace_ctors_loop ns s idx = .ok (.Ok (), last, out)) :
+    DiscoveryReady rows last out ∧ DiscoveryPrefix ns s last out ∧ P ns s idx.val last out := by
+  refine discovery_ctors_induct (fun st t i top finish => DiscoveryReady rows st t →
+    DiscoveryReady rows top finish ∧ DiscoveryPrefix st t top finish ∧ P st t i top finish)
+    ?_ ?_ ns s idx last out run ready
+  · intro st t i stop store
+    exact ⟨store, ⟨List.prefix_refl _, .refl _⟩, done _ _ _ store stop⟩
+  · intro st t i c body opened replaced mid rewritten bound next atMid cs top finish
+      get inst replace bind atGet write ih store
+    obtain ⟨start, first, inside⟩ := store.instantiate (List.mem_of_getElem? get) inst
+    obtain ⟨post, second, result⟩ := start.replace inside replace
+    obtain ⟨again, third⟩ := post.rebind result bind atGet write
+    obtain ⟨final, tail, more⟩ := ih again
+    have limit : DiscoveryPrefix mid rewritten top finish := ⟨tail.1, third.trans tail.2⟩
+    exact ⟨final, ⟨(prefixMap _ _ _ _ _ _ replace).trans limit.1, (first.trans second).trans limit.2⟩,
+      step _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ store start post again first third limit
+        get inst replace bind atGet write more⟩
 
 end DiscoverySimulation
 
