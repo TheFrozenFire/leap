@@ -290,9 +290,36 @@ pub struct Loaded {
 
 /// The table of a module of descriptor `d` mapped at `begin`, its slots starting at their stubs or at the callees an
 /// earlier run under the same function directory resolved them to (`resolved`).
+fn cached_big_int(s: &str) -> u64 {
+    static BIG_INTS: std::sync::OnceLock<std::sync::Mutex<rustc_hash::FxHashMap<Box<str>, u64>>> =
+        std::sync::OnceLock::new();
+    let cache = BIG_INTS.get_or_init(Default::default);
+    if let Some(&raw) = cache.lock().unwrap().get(s) {
+        return raw;
+    }
+    let o = Obj::big_int(s.parse().expect("a numeral"));
+    o.mark_persistent();
+    let raw = o.into_raw() as u64;
+    let mut guard = cache.lock().unwrap();
+    *guard.entry(s.into()).or_insert(raw)
+}
+
+fn cached_static_string(s: &'static str) -> u64 {
+    static STRS: std::sync::OnceLock<std::sync::Mutex<rustc_hash::FxHashMap<&'static str, u64>>> =
+        std::sync::OnceLock::new();
+    let cache = STRS.get_or_init(Default::default);
+    if let Some(&raw) = cache.lock().unwrap().get(s) {
+        return raw;
+    }
+    let raw = cached_string(s).addr() as u64;
+    let mut guard = cache.lock().unwrap();
+    *guard.entry(s).or_insert(raw)
+}
+
 fn make_table<H: Host>(rt: &Rt<H>, d: LoadedDesc, begin: usize, resolved: Option<&[u32]>) -> Box<[u64]> {
     let ns = d.nslots();
-    let mut table = vec![0u64; SLOT_WORDS * ns + d.lits().len()].into_boxed_slice();
+    let lits = d.lits();
+    let mut table = vec![0u64; SLOT_WORDS * ns + lits.len()].into_boxed_slice();
     for k in 0..ns {
         let stub = d.slot_stub(k);
         table[SLOT_WORDS * k] = stub;
@@ -302,17 +329,15 @@ fn make_table<H: Host>(rt: &Rt<H>, d: LoadedDesc, begin: usize, resolved: Option
             table[SLOT_WORDS * k + 1] = w as u64;
         }
     }
-    for (j, l) in d.lits().iter().enumerate() {
-        table[SLOT_WORDS * ns + j] = if l.kind == 2 {
+    for (k, l) in lits.iter().enumerate() {
+        table[SLOT_WORDS * ns + k] = if l.kind == 2 {
             (begin + l.len as usize) as u64
         } else {
             let s = std::str::from_utf8(l.bytes()).expect("UTF-8 literal");
             if l.kind == 0 {
-                cached_string(s).addr() as u64
+                cached_static_string(s)
             } else {
-                let o = Obj::big_int(s.parse().expect("a numeral"));
-                o.mark_persistent();
-                o.into_raw() as u64
+                cached_big_int(s)
             }
         };
     }
@@ -435,6 +460,55 @@ impl<H: Host> Rt<H> {
         drop(resolved_slots);
         // Slots resolved before point at stubs, which reach the new native code too; linking them skips the stub.
         if loaded.functions > 0 {
+            self.link_native();
+        }
+        Ok(loaded)
+    }
+
+    /// Install per-module native dispatch tables for a library whose imported functions are already
+    /// populated in the shared function directory (`SharedImports`), avoiding per-worker `by_decl`
+    /// and `pending` table construction.
+    pub fn load_native_tables(&mut self, lib: &std::path::Path, source: &mut dyn FnMut(Ref<'_, crate::views::Name>) -> Option<ModuleSource>) -> Result<Loaded, String> {
+        if self.native.is_none() {
+            let st = State::new::<H>();
+            st.ctx.file_name_ptr.set(self.file_name_ptr as u64);
+            st.ctx.file_name_observed.set(self.file_name_observed as u64);
+            self.native = Some(st);
+        }
+        let before = resident();
+        let modules = Index::load(lib)?;
+        let mut loaded = Loaded { resident_open: resident().saturating_sub(before), ..Loaded::default() };
+        let mut found = Vec::new();
+        for (i, &d) in modules.iter().enumerate() {
+            let name = decode_name(d.name());
+            match source(name) {
+                Some(ModuleSource::Image(im)) if Some(&im.hash) == d.image_hash() => found.push((d, Some(im), i)),
+                Some(ModuleSource::Declarations) => found.push((d, None, i)),
+                _ => loaded.stale.push(crate::name::to_string(name)),
+            }
+        }
+        let library = self.native.as_ref().unwrap().libraries.len();
+        let nslots: Vec<usize> = modules.iter().map(LoadedDesc::nslots).collect();
+        let resolved_slots = self.directory_key.as_ref().and_then(|key| read_resolved(&resolved_path(lib, key), &nslots)).unwrap_or_default();
+        self.native.as_mut().unwrap().libraries.push(Library { path: lib.to_path_buf(), nslots });
+        let mut checked_prims = rustc_hash::FxHashSet::default();
+        for (d, im, position) in found {
+            self.check_prims(d, &mut checked_prims)?;
+            let mi = module_index(d);
+            if !self.native.as_ref().unwrap().by_index.contains_key(&mi) {
+                let begin = im.as_ref().map_or(0, |im| im.begin);
+                let resolved = resolved_slots.get(position).filter(|r| !r.is_empty()).map(|r| &r[..]);
+                let mut table = make_table(self, d, begin, resolved);
+                let st = self.native.as_mut().unwrap();
+                st.tables[mi as usize].set(table.as_mut_ptr());
+                st.by_table.insert(table.as_ptr() as usize, st.modules.len());
+                st.by_index.insert(mi, st.modules.len());
+                st.modules.push(Module { desc: d, begin, table, library, position });
+            }
+            loaded.modules += 1;
+        }
+        drop(resolved_slots);
+        if loaded.modules > 0 {
             self.link_native();
         }
         Ok(loaded)

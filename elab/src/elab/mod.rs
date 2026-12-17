@@ -25,6 +25,8 @@ pub mod conv;
 pub mod decl;
 mod branch_result;
 mod branch_scope;
+pub(crate) mod proof_pool;
+pub(crate) mod proof_signature;
 mod proof_worker;
 pub mod deriving;
 mod deprecated_syntax;
@@ -191,16 +193,16 @@ pub(super) struct CommandAuxCommit {
 
 #[derive(Clone)]
 pub(super) struct CompileGroup {
-    names: Vec<Name>,
-    errors: CompileErrors,
-    reference: Syntax,
-    realized_for: Option<Name>,
+    pub(super) names: Vec<Name>,
+    pub(super) errors: CompileErrors,
+    pub(super) reference: Syntax,
+    pub(super) realized_for: Option<Name>,
 }
 
 /// Compiler diagnostics for a declaration group. The variants match `Leap.CompileErrors`.
 #[derive(Clone, Copy, Debug)]
 #[repr(u8)]
-enum CompileErrors {
+pub(super) enum CompileErrors {
     Report,
     Ignore,
     MetaOnly,
@@ -495,7 +497,7 @@ pub struct Elab<C: Core> {
     /// The parser state the current command was parsed in, for syntax commands and quotations.
     pub parser_view: Option<syntax_cmds::elab_host::ParserView>,
     /// The source of the file being elaborated (Lean's `FileMap` text), which positions in commands refer to.
-    pub file_text: std::rc::Rc<str>,
+    pub file_text: std::sync::Arc<str>,
     pub file_lines: Vec<u32>,
     /// The deriving clause class a deriving handler runs for: the reference of the commands it makes.
     pub(crate) deriving_ref: Syntax,
@@ -640,7 +642,7 @@ pub struct Elab<C: Core> {
     /// The macros of a kind that apply, by module, kind and the active namespaces' hash (`macro_candidates`).
     pub macro_candidates_of: rustc_hash::FxHashMap<(Name, Name, u64), std::rc::Rc<[(u32, bool, Name)]>>,
     /// The entries their matcher, sparse-case and reducibility registrations replaced, restored at `reset`.
-    aux_restore: Vec<AuxRegistration>,
+    pub(super) aux_restore: Vec<AuxRegistration>,
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
     pub module_matchers: ModuleList<matcher::ModuleMatcher>,
@@ -657,7 +659,9 @@ pub struct Elab<C: Core> {
     pub module_aux_lemmas: ModuleList<AuxLemma>,
     /// The structural and well-founded recursive definitions the file made (Lean's `Structural.eqnInfoExt` and
     /// `WF.eqnInfoExt`), under each function of their clique.
-    pub(in crate::elab) rec_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<predef::fun_ind::RecEqnInfo>>,
+    pub(crate) proof_pool: Option<Box<proof_pool::ProofPoolSession>>,
+    pub(crate) pending_proof_names: rustc_hash::FxHashSet<Name>,
+    pub(in crate::elab) rec_eqn_infos: rustc_hash::FxHashMap<Name, std::sync::Arc<predef::fun_ind::RecEqnInfo>>,
     /// The fresh names Lean's `mkAppM` would have drawn in the engine's application builder (`app_builder.rs`).
     pub(in crate::elab) app_builder_fresh: u64,
     /// The fixpoint information of the functions defined by `partial_fixpoint` and its lattice variants
@@ -801,6 +805,18 @@ pub struct Elab<C: Core> {
 
 
 impl<C: Core> Elab<C> {
+    /// Blocking drain of any pending async theorem proofs on the production pool (used at barriers).
+    pub(crate) fn drain_pending_proofs_barrier(&mut self) -> Result<Vec<String>, String> {
+        if self.pending_proof_names.is_empty() {
+            return Ok(Vec::new());
+        }
+        if let Some(native) = (&mut *self as &mut dyn std::any::Any).downcast_mut::<Elab<crate::meta::Meta>>() {
+            proof_pool::drain_pending_proofs(native, None, 0)
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
     /// Roll the auxiliary declarations, auxiliary lemmas and module matchers back to these lengths.
     pub(crate) fn truncate_module_lists(&mut self, aux_decls: usize, aux_lemmas: usize, matchers: usize) {
         self.aux_decls.truncate(aux_decls);
@@ -1025,6 +1041,8 @@ impl<C: Core> Elab<C> {
             macro_seq: 0,
             module_aux_lemmas: ModuleList::new(&module_marks, ListKind::Lemmas),
             module_marks,
+            proof_pool: None,
+            pending_proof_names: Default::default(),
             rec_eqn_infos: Default::default(),
             pf_eqn_infos: Default::default(),
             app_builder_fresh: 0,
@@ -1279,8 +1297,12 @@ impl<C: Core> Elab<C> {
         self.simp_const_thms_decl.clear();
         self.omega_heads.clear();
         self.simp_param_deps.clear();
-        let released_objects = self.in_file && lean_rt::obj::release_unused_small_objects() != 0;
-        if large_scratch {
+        // Sweep after the command's projections and info trees have both been dropped.
+        // Sweeping while either still holds them advances the geometric scan interval
+        // past the point where these chunks become free.
+        let released_objects = self.in_file && self.info_readers == 0 && !forwarded
+            && lean_rt::obj::release_unused_small_objects() != 0;
+        if self.in_file && !forwarded {
             self.m.st().ex.release_unused_pages();
         }
         if large_scratch || released_objects {
@@ -3055,8 +3077,8 @@ fn expand_coe_node<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &m
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::elab) struct RealizationOwner {
-    name: Name,
-    installation: Option<u32>,
+    pub(in crate::elab) name: Name,
+    pub(in crate::elab) installation: Option<u32>,
 }
 
 /// Branch-local state before a realization was added or replayed.

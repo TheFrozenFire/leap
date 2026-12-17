@@ -628,8 +628,8 @@ impl LspBase {
                     &mut m.st.names,
                 );
                 let pairs: Vec<_> = set_renamed.iter().map(|(&a, &b)| (a, b)).collect();
-                export.builtin = super::equiv::RecordRenaming::new(&m.st.names, &pairs)
-                    .apply(std::mem::take(&mut export.builtin));
+                let builtin = export.take_builtin();
+                export.set_builtin(super::equiv::RecordRenaming::new(&m.st.names, &pairs).apply(builtin));
                 for (name, module) in base.parser_modules(&mut m.st.names) {
                     export.add(name, module);
                 }
@@ -664,6 +664,7 @@ impl LspBase {
 
         let mut cx = Cx {
             e,
+            solo_lane: false,
             ps: Lent::new(ps),
             parser_boot: None,
             export: pexport,
@@ -1459,7 +1460,7 @@ impl LspSession {
                 }
                 self.consts.extend(effects.consts);
                 self.cx.e.module_records.extend(effects.entries.into_records());
-                let handler: Rc<str> = "".into();
+                let handler: std::sync::Arc<str> = "".into();
                 for (at, (c, scope)) in effects.commands.into_iter().enumerate() {
                     todo.insert(at, (c, handler.clone(), Some(scope)));
                 }
@@ -1475,7 +1476,7 @@ impl LspSession {
             }
 
             self.cx.e.suppress_elab_errors = false;
-            self.cx.e.leave_top_level_command(self.cx.e.m.project_opts);
+            self.cx.e.leave_top_level_command();
 
             // Submit all declarations of this command to the kernel and collect refusals immediately
             // so each command's snapshot owns its full diagnostic set (parse + elab + lint + kernel).
