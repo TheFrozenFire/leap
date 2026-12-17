@@ -36589,13 +36589,13 @@ private theorem block_gen_coneWorld {mode : BlockStageMode} {s cur out : parse.I
       have hCtorsDen := hPrimJ.2.2.2
       rw [hLists ind hind] at hCtorsDen
       have hMapLt : cVal < ((ctors.val.filter (·.induct == ind.d.name)).map (·.d.name)).length :=
-        List.length_map.symm ▸ hcLt
+        (List.length_map _).symm ▸ hcLt
       have hDcLt : cVal < ((b.types[jVal]'hPrim).ctors.map (·.sig.name)).length := hCtorsDen.length_eq ▸ hMapLt
       have hDenC := List.Forall₂.getElem hCtorsDen cVal hMapLt hDcLt
       rw [List.getElem_map, hcAt, List.getElem_map] at hDenC
-      refine ⟨((b.types[jVal]'hPrim).ctors[cVal]'(List.length_map ▸ hDcLt)).sig.name, hDenC.mono hExtCurOut,
-        Or.inl (Or.inr (Or.inl ⟨b.types[jVal]'hPrim, List.getElem_mem hPrim, _, List.getElem_mem (List.length_map ▸ hDcLt), rfl⟩))⟩
-    · have hjLtM : jVal < b.types.length + reg.length := hRoots.1 ▸ hjLt
+      refine ⟨((b.types[jVal]'hPrim).ctors[cVal]'(List.length_map _ ▸ hDcLt)).sig.name, hDenC.mono hExtCurOut,
+        Or.inl (Or.inr (Or.inl ⟨b.types[jVal]'hPrim, List.getElem_mem hPrim, _, List.getElem_mem (List.length_map _ ▸ hDcLt), rfl⟩))⟩
+    · have hjLtM : jVal < b.types.length + reg.length := by rw [← hRoots.1]; exact hjLt
       let a : Fin reg.length := ⟨jVal - b.types.length, Nat.sub_lt_left_of_lt_add (Nat.le_of_not_lt hPrim) hjLtM⟩
       have hAdd : b.types.length + a.val = jVal := Nat.add_sub_cancel' (Nat.le_of_not_lt hPrim)
       let cIdx' : Fin (ctorsOfT roots.outss (b.types.length + a.val)) := ⟨cVal, by rw [hAdd]; exact hLenFilt ▸ hcLt⟩
@@ -36715,7 +36715,7 @@ private theorem block_gen_coneWorld {mode : BlockStageMode} {s cur out : parse.I
     · obtain ⟨_, _, _, _, _, _, hKc⟩ := hCtorSlot ct hct; exact hKc
     · exact hIndK ind (List.of_mem_zip hmemZ).1
     · have hcOut : Layered.Nbe.CTermNames (fun x => termCell out.t.scope x.val) e c :=
-        cTermNames_sub (fun e' x hcell => hExtCurOut.2.2.1.cells e' x (hWNode ▸ hcell)) hc
+        cTermNames_sub (fun e' x hcell => hExtCurOut.2.2.1.cells e' x (congrFun hWNode e' ▸ hcell)) hc
       obtain ⟨nm, hdnC, hment⟩ := denotesTerm_cTermNames_mentions hdenE hcOut
       obtain ⟨r', hr'Rows, hden'⟩ := hin.backward c d' hOld'
       have hd'Nm : d'.name = c := hin.store.envRows.names c d' hOld'
@@ -36791,7 +36791,7 @@ private theorem block_gen_coneWorld {mode : BlockStageMode} {s cur out : parse.I
         simp only [declInfo, Layered.Nbe.DeclInfo.Safe] at hSafe
         have hr0C := hOldInCone n d r0 hOld hr0Rows hden0 hSafe.1 hSafe.2 hKn
         have hcOut : Layered.Nbe.CTermNames (fun x => termCell out.t.scope x.val) d.ty c :=
-          cTermNames_sub (fun e x hcell => hExtCurOut.2.2.1.cells e x (hWNode ▸ hcell))
+          cTermNames_sub (fun e x hcell => hExtCurOut.2.2.1.cells e x (congrFun hWNode e ▸ hcell))
             (cTermConsts_to_names hc)
         obtain ⟨nm, hdn, hment⟩ := denotesTerm_cTermNames_mentions (hden0.type.mono hExtSOut) hcOut
         exact hOldMentionSafe r0 hr0C c ⟨nm, hdn, List.mem_append_left _ hment⟩
@@ -36812,7 +36812,7 @@ private theorem block_gen_coneWorld {mode : BlockStageMode} {s cur out : parse.I
         rw [hk] at hdk
         cases hm : r0.kind <;> simp only [hm, DenotesKind] at hdk
         have hcOut : Layered.Nbe.CTermNames (fun x => termCell out.t.scope x.val) val c :=
-          cTermNames_sub (fun e x hcell => hExtCurOut.2.2.1.cells e x (hWNode ▸ hcell))
+          cTermNames_sub (fun e x hcell => hExtCurOut.2.2.1.cells e x (congrFun hWNode e ▸ hcell))
             (cTermConsts_to_names hc)
         obtain ⟨nm, hdn, hment⟩ := denotesTerm_cTermNames_mentions (hdk.1.mono hExtSOut) hcOut
         exact hOldMentionSafe r0 hr0C c ⟨nm, hdn, List.mem_append_right _ (by simpa [Model.Kind.refs, hm] using hment)⟩
@@ -36835,7 +36835,7 @@ private theorem block_gen_coneWorld {mode : BlockStageMode} {s cur out : parse.I
         obtain ⟨-, -, -, -, hRulesDen, -, -⟩ := hdk
         obtain ⟨mrl, hmrlMem, hDenR⟩ := forall₂_mem_left_mem hRulesDen hrl
         have hcOut : Layered.Nbe.CTermNames (fun x => termCell out.t.scope x.val) rl.rhs c :=
-          cTermNames_sub (fun e x hcell => hExtCurOut.2.2.1.cells e x (hWNode ▸ hcell))
+          cTermNames_sub (fun e x hcell => hExtCurOut.2.2.1.cells e x (congrFun hWNode e ▸ hcell))
             (cTermConsts_to_names hc)
         obtain ⟨nmC, hdnC, hment⟩ := denotesTerm_cTermNames_mentions (hDenR.2.2.mono hExtSOut) hcOut
         exact hOldMentionSafe r0 hr0C c ⟨nmC, hdnC, List.mem_append_right _ (by
@@ -38118,14 +38118,14 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
       (OpenTerm.toGen (block_decode N L ihq.2)).mapHead (GenHead.name ∘ GenHead.close priv) =
         (OpenTermH.bindRaw false args
           (OpenTermH.apps (.free mq.1.val)
-            (idxG ++ [OpenTermH.apps (.free (gcFields[k]'(List.length_map.symm ▸ hk)).1)
+            (idxG ++ [OpenTermH.apps (.free (gcFields[k]'((List.length_map _).symm ▸ hk)).1)
               (OpenTermH.vars args)]))).mapHead (GenHead.name ∘ resolve) ∧
       (OpenTerm.toGen (block_decode N L (ihRaw self.levels.val preRaw (recDec self.names.val r)))).mapHead
           (GenHead.name ∘ GenHead.close priv) =
         (OpenTermH.bindRaw true args
           (OpenTermH.apps (.const (genRecHeadOf b reg ⟨tIdx, htLt⟩) (recUniverses.map ULevel.param))
             (OpenTermH.vars preGen ++ idxG ++
-              [OpenTermH.apps (.free (gcFields[k]'(List.length_map.symm ▸ hk)).1)
+              [OpenTermH.apps (.free (gcFields[k]'((List.length_map _).symm ▸ hk)).1)
                 (OpenTermH.vars args)]))).mapHead (GenHead.name ∘ resolve) ∧
       (∀ q ∈ r.2.2.2, ∀ cn, ConstIn cn q.2 → ∃ rb, PeelRaw rsh (pqs.length + k) rb ∧ ConstIn cn rb) ∧
       (∀ rt ∈ r.2.2.1, ∀ cn, ConstIn cn rt → ∃ rb, PeelRaw rsh (pqs.length + k) rb ∧ ConstIn cn rb) := by
@@ -38225,7 +38225,7 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
   have hArgsScope : BinderScopeG (genP.map Prod.fst ++ (gcFields.take k).map Prod.fst) args := by
     apply binderScopeG_of_getElem
     intro i hi
-    have hi' : i < r.2.2.2.length := List.length_map ▸ hi
+    have hi' : i < r.2.2.2.length := List.length_map _ ▸ hi
     have hBiSc := binderScopeT_freeIn_getElem _ _ hWalk.2.2.2 i (hArgsLenEq.symm ▸ hi')
     have hA := hArgEq i hi'
     simp only [args, List.getElem_map]
@@ -38283,7 +38283,7 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
           exact openTerm_toGen_closedAt (hIdxCl e0 he0))
       (by
         intro i hi x hx
-        have hi' : i < (trees.args j c gIdx).length := List.length_map ▸ hi
+        have hi' : i < (trees.args j c gIdx).length := List.length_map _ ▸ hi
         simp only [List.getElem_map] at hx
         have h1 := binderScopeT_freeIn_getElem _ _ hWalk.2.2.2 i hi' x (openTerm_toGen_freeIn _ x ▸ hx)
         have hEqFst : ∀ (bs : List OpenBinderT), (bs.map OpenBinderT.toGen).map Prod.fst = bs.map Prod.fst := fun bs => by
@@ -38361,10 +38361,10 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
   have hIhqEq : (OpenTerm.toGen (block_decode N L ihq.2)).mapHead (GenHead.name ∘ GenHead.close priv) =
       (OpenTermH.bindRaw false args
         (OpenTermH.apps (.free mq.1.val)
-          (idxG ++ [OpenTermH.apps (.free (gcFields[k]'(List.length_map.symm ▸ hk)).1)
+          (idxG ++ [OpenTermH.apps (.free (gcFields[k]'((List.length_map _).symm ▸ hk)).1)
             (OpenTermH.vars args)]))).mapHead (GenHead.name ∘ resolve) := by
     rw [hIhq2, block_decode_bindRaw, openTerm_toGen_bindRaw, openTermH_mapHead_bindRaw, openTermH_mapHead_bindRaw, hArgsMap]
-    congr 1
+    refine congrArg₂ (OpenTermH.bindRaw false) ?_ ?_
     · apply List.map_congr_left; intro b hb
       obtain ⟨q, _, rfl⟩ := List.mem_map.mp hb
       exact Prod.ext rfl (openTerm_toGen_mapHead_resolve hResN hResF _).symm
@@ -38373,13 +38373,13 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
       rw [openTerm_toGen_apps, openTerm_toGen_apps, OpenTermH.mapHead,
         openTermH_mapHead_apps, openTermH_mapHead_apps, openTermH_mapHead_apps,
         List.map_append, List.map_singleton, openTermH_apps_snoc]
-      congr 1
-      · congr 1
+      refine congrArg₂ OpenTermH.app ?_ ?_
+      · refine congrArg (OpenTermH.apps (.free mq.1.val)) ?_
         simp only [idxG, List.map_map]
         apply List.map_congr_left; intro rt _
         exact (openTerm_toGen_mapHead_resolve hResN hResF _).symm
       · rw [openTermH_mapHead_apps]
-        congr 1
+        refine congrArg₂ OpenTermH.apps ?_ ?_
         · simp only [gcFields, List.getElem_map]; rfl
         · simp only [args, OpenTermH.vars, List.map_map]
           apply List.map_congr_left; intro q _; rfl
@@ -38388,33 +38388,33 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
       (OpenTermH.bindRaw true args
         (OpenTermH.apps (.const (genRecHeadOf b reg ⟨tIdx, htLt⟩) (recUniverses.map ULevel.param))
           (OpenTermH.vars preGen ++ idxG ++
-            [OpenTermH.apps (.free (gcFields[k]'(List.length_map.symm ▸ hk)).1)
+            [OpenTermH.apps (.free (gcFields[k]'((List.length_map _).symm ▸ hk)).1)
               (OpenTermH.vars args)]))).mapHead (GenHead.name ∘ resolve) := by
     unfold ihRaw recDec
     dsimp only
     rw [block_decode_bindRaw, openTerm_toGen_bindRaw, openTermH_mapHead_bindRaw, openTermH_mapHead_bindRaw, hArgsMap]
-    congr 1
+    refine congrArg₂ (OpenTermH.bindRaw true) ?_ ?_
     · apply List.map_congr_left; intro b hb
       obtain ⟨q, _, rfl⟩ := List.mem_map.mp hb
       exact Prod.ext rfl (openTerm_toGen_mapHead_resolve hResN hResF _).symm
     · obtain ⟨nmH, hNmAt, hNmDen⟩ := hResRec ⟨tIdx, htLt⟩
       have hGetD : self.names.val.getD r.2.1 0#u32 = nmH := by
-        rw [hr21Eq]; simp [List.getD, hNmAt]
+        rw [hr21Eq]; simp only [List.getD, hNmAt, Option.getD_some]
       rw [hGetD, openTermH_apps_snoc, OpenTermH.mapHead, block_decode, block_decode_apps, block_decode_apps]
       change OpenTermH.mapHead _ (OpenTermH.app (OpenTerm.toGen _) (OpenTerm.toGen _)) = _
       rw [openTerm_toGen_apps, openTerm_toGen_apps, OpenTermH.mapHead,
         openTermH_mapHead_apps, openTermH_mapHead_apps, openTermH_mapHead_apps]
-      congr 1
-      · congr 1
+      refine congrArg₂ OpenTermH.app ?_ ?_
+      · refine congrArg₂ OpenTermH.apps ?_ ?_
         · simp only [block_decode, OpenTerm.toGen, OpenTermH.mapHead, hRecLvlList, Function.comp_apply]
           have hCl := block_head_close priv reg.length hNmDen
-          congr 1
+          refine congrArg (fun h => OpenTermH.const (GenHead.name h) (recUniverses.map ULevel.param)) ?_
           change SessionHead.close priv (N nmH) = _ at hCl
           cases hN : N nmH with
-          | «name» nm => rw [hN] at hCl; simpa [SessionHead.toGen, GenHead.close, SessionHead.close] using hCl
-          | priv a => rw [hN] at hCl; simpa [SessionHead.toGen, GenHead.close, SessionHead.close] using hCl
+          | «name» nm => rw [hN] at hCl; exact hCl
+          | priv a => rw [hN] at hCl; exact hCl
         · rw [List.map_append, List.map_append, List.map_append, List.map_append]
-          congr 1
+          refine congrArg₂ List.append ?_ ?_
           · have hPre1 : List.map (OpenTermH.mapHead (GenHead.name ∘ GenHead.close priv))
                 (List.map OpenTerm.toGen (List.map (block_decode N L) preRaw)) =
                 List.map (fun rt => OpenTermH.mapHead (GenHead.name ∘ GenHead.close priv) (block_decode N L rt).toGen) preRaw := by
@@ -38424,7 +38424,7 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
             apply List.map_congr_left; intro rt _
             exact (openTerm_toGen_mapHead_resolve hResN hResF _).symm
       · rw [openTermH_mapHead_apps]
-        congr 1
+        refine congrArg₂ OpenTermH.apps ?_ ?_
         · simp only [gcFields, hr1, List.getElem_map]; rfl
         · simp only [args, OpenTermH.vars, List.map_map]
           apply List.map_congr_left; intro q _; rfl
@@ -38542,14 +38542,14 @@ private theorem block_gen_minor_walk {out : parse.Input} {ps unary binary recUni
             (OpenTerm.toGen (block_decode N L p.2.2)).mapHead (GenHead.name ∘ GenHead.close priv) =
               (OpenTermH.bindRaw false ih.args
                 (OpenTermH.apps (.free mq.1.val)
-                  (ih.indices ++ [OpenTermH.apps (.free (gcFields[ih.field.val]'(List.length_map.symm ▸ ih.field.isLt)).1)
+                  (ih.indices ++ [OpenTermH.apps (.free (gcFields[ih.field.val]'((List.length_map _).symm ▸ ih.field.isLt)).1)
                     (OpenTermH.vars ih.args)]))).mapHead (GenHead.name ∘ resolve)) ∧
           (OpenTerm.toGen (block_decode N L (ihRaw self.levels.val preRaw (recDec self.names.val p.1)))).mapHead
               (GenHead.name ∘ GenHead.close priv) =
             (OpenTermH.bindRaw true ih.args
               (OpenTermH.apps (.const (genRecHeadOf b reg ih.target) (recUniverses.map ULevel.param))
                 (OpenTermH.vars preGen ++ ih.indices ++
-                  [OpenTermH.apps (.free (gcFields[ih.field.val]'(List.length_map.symm ▸ ih.field.isLt)).1)
+                  [OpenTermH.apps (.free (gcFields[ih.field.val]'((List.length_map _).symm ▸ ih.field.isLt)).1)
                     (OpenTermH.vars ih.args)]))).mapHead (GenHead.name ∘ resolve) ∧
           (∀ q ∈ p.1.2.2.2, ∀ cn, ConstIn cn q.2 → ∃ idx rsh n rb, shsRem[idx]? = some (some (rsh, n)) ∧ PeelRaw rsh (pqs.length + (k + idx)) rb ∧ ConstIn cn rb) ∧
           (∀ rt ∈ p.1.2.2.1, ∀ cn, ConstIn cn rt → ∃ idx rsh n rb, shsRem[idx]? = some (some (rsh, n)) ∧ PeelRaw rsh (pqs.length + (k + idx)) rb ∧ ConstIn cn rb))
