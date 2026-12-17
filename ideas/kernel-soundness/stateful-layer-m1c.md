@@ -878,7 +878,8 @@ def BlockLayoutPos (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) (rs :
   -- 4. Member arities, formers, roots, opened constructors, field walks, and return spines
   (∀ s : Fin b.types.length,
     syn.arity s.val = (b.types[s]).indices ∧
-    syn.former (Fin.castAdd syn.registry.length s) = (b.types[s]).sig.type.toOpen) ∧
+    syn.former (Fin.castAdd syn.registry.length s) = (b.types[s]).sig.type.toOpen ∧
+    (b.types[s]).sig.type.toOpen.ClosedAt 0) ∧
   (∀ a : Fin syn.registry.length,
     ∃ r ∈ rows₀, r.name = syn.registry[a].key.containerOcc ∧
       ∃ np ni cs rec refl nst all res idx,
@@ -995,6 +996,8 @@ def BlockRows (rows₀ : List Row) (flagged : List Name) (b : BlockDecl) (rs : L
 ```
 
 (For an unsafe block, `ReservedOK rows₀ r` rejects every reserved name because `r.unsafeFlag = true`; for a safe block, it enforces the canonical shapes of all 7 reserved inductives and 8 constructors and refuses the 4 reserved axioms and 4 quotient names.)
+
+**Scope of primary former types.** Clause 4 of `BlockLayoutPos` requires each primary former type to be closed at depth zero. Every bound variable must have a binder in the type itself. The `SigEq` in clause 2 transfers this fact to the installed row. A later block can therefore specialize the row during nested discovery even when pending definitions prevent us from constructing a host for the dependency cone. Renaming changes heads and preserves binder depths, so `openTerm_rename_toOpen` and `openTermH_closedAt_mapHead` carry the proof through `blockLayoutPos_rows_rename`. The condition concerns only safe blocks.
 
 **What `Model.Inductive` exports about a block's rows.** `BlockRows` is a `public def` without `@[expose]`, so that replacing `Model/Inductive.lean` leaves `Model/Step.lean` untouched; a module that imports it cannot unfold it. The facts other modules need about the rows a block installs are therefore exported lemmas, stated here and proved in that file. `BlockFresh` is exposed (it speaks of lists only), and `Model/Inductive.lean` imports `Model.Host` for `cone` and `RecStable`.
 
