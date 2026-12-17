@@ -10,8 +10,8 @@ Two formal theorems cover different scopes. The single-session theorem (`kernel_
 
 The source checks below support [four uses of the kernel](#6-what-each-result-means), provided four conditions hold.
 
-1. **Finish the remaining proofs.** The build theorem still depends on unfinished steps in the [inductive declaration proofs](stateful-layer-m3-inductive.md#open-proofs-behind-the-checked-block). Until those steps are proved, the guarantee is conditional.
-2. **Accept the trusted base and hash assumption.** You must trust the Rust compiler and the [assumptions about the computer and operating system](stateful-layer-premises.md). The theorem also allows an explicit alternative outcome, `HasBlake3CollisionM6`, in which two different kernel sections committed in the runs under consideration have the same BLAKE3 hash. Concluding soundness requires ruling out that outcome.
+1. **Finish the remaining proofs.** The build theorem still depends on unfinished steps in the inductive declaration proofs. Until those steps are proved, the guarantee is conditional.
+2. **Accept the trusted base and hash assumption.** You must trust the Rust compiler and the assumptions about the computer and operating system. The theorem also allows an explicit alternative outcome, `HasBlake3CollisionM6`, in which two different kernel sections committed in the runs under consideration have the same BLAKE3 hash. Concluding soundness requires ruling out that outcome.
 3. **Assume no external tampering.** Outside actors must leave Leap’s files and processes on the machine alone. Leap’s own code must still preserve the bytes it writes and reads.
 4. **Trace every import and saved state to a compatible producer (§4).** Every imported kernel section and every load of saved kernel state must match the exact bytes produced by an earlier operation in the same run or another run at the same kernel revision. This includes local files, the libraries shipped with Leap, and downloaded archives reused in later builds. For distributed files, you must trust both their production and their delivery, even on a machine that builds offline.
 
@@ -23,7 +23,7 @@ Application source paths below are relative to `leap/src/` unless noted otherwis
 git log -1 --no-merges --grep='^Production-source: ' --format='%(trailers:key=Production-source,valueonly)' -- lab/ideas/kernel-soundness/production-applicability.md ideas/kernel-soundness/production-applicability.md
 ```
 
-For a release, compare that revision against the release sources under `kernel/`, `leap/`, and `release/build.sh`. Inspect every change that affects the evidence below and renew the four verdicts for that release, following the [deployment checks](stateful-layer-plan.md#deployment-coverage) and [list of kernel operations](stateful-layer-m6.md#1-call-alphabet-and-release-coverage).
+For a release, compare that revision against the release sources under `kernel/`, `leap/`, and `release/build.sh`. Inspect every change that affects the evidence below and renew the four verdicts for that release, following the deployment checks and list of kernel operations.
 
 | Question | Source check |
 |---|---|

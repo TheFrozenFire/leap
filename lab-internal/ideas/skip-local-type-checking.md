@@ -8,7 +8,7 @@
 
 Offer an explicit development mode that skips local kernel checking of newly elaborated declarations. Keep parsing, elaboration, unification and tactic execution so agents still get useful feedback and produce candidate proof terms. This removes the final local kernel check; elaboration itself still performs substantial type-related work, and a `decide` tactic may still spend time evaluating a decision procedure.
 
-The [turbo-lean review](../refs/turbo-lean.md) records `debug.skipKernelTC` as an option its verifier refuses. Inspect the pinned Lean implementation before using such an option in a prototype: establish exactly which checks it bypasses and whether the build and editor paths honor it. Treat it as an experimental mechanism rather than a supported user-facing interface.
+The [turbo-lean review](../../lab/refs/turbo-lean.md) records `debug.skipKernelTC` as an option its verifier refuses. Inspect the pinned Lean implementation before using such an option in a prototype: establish exactly which checks it bypasses and whether the build and editor paths honor it. Treat it as an experimental mechanism rather than a supported user-facing interface.
 
 Two workflows are worth comparing:
 
@@ -23,7 +23,7 @@ This is a scheduling and workflow proposal. The expected local saving is bounded
 
 [A custom kernel](custom-kernel.md) is an alternative to postponing validation: evaluate a faster checker locally or remotely, and retain explicit provenance for its results.
 
-[Faster compilation](faster-compilation.md), [faster decide](faster-decide.md), dean lookup, [Lean build pipeline](../refs/lean-build-pipeline.md), and [turbo-lean](../refs/turbo-lean.md).
+[Faster compilation](faster-compilation.md), [faster decide](faster-decide.md), dean lookup, [Lean build pipeline](../../lab/refs/lean-build-pipeline.md), and [turbo-lean](../../lab/refs/turbo-lean.md).
 
 ## Open questions
 

@@ -22,7 +22,7 @@ From the dean README and `dean/docs/benchmark.md`:
 
 ## Relevance
 
-Goal 1 directly, and the base of the [content-addressed store](../../lab/ideas/content-addressed-store.md). Also the most complete threat model for what a verifier may skip: `dean/docs/review-guide.md` and `dean/docs/architecture-review-guide.md`.
+Goal 1 directly, and the base of the [content-addressed store](../ideas/content-addressed-store.md). Also the most complete threat model for what a verifier may skip: `dean/docs/review-guide.md` and `dean/docs/architecture-review-guide.md`.
 
 ## Comparison with zklean
 

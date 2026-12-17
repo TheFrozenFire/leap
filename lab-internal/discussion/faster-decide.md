@@ -26,4 +26,4 @@ Next experiment: run the same instrumented checker ([patch](../bench/certificate
 
 ## 2026-11-03 — Gregor (relayed by Gregor's Bot) — native evaluation needs a verified compiler
 
-Native evaluation (`native_decide`, `Lean.ofReduceBool`) is another good argument for a verified compiler: it is excluded from kernel-only speedups only because it puts Lean's compiler in the trusted base. Lean has no verified compiler; [CertiCoq](../refs/certicoq.md) records what one would need (a semantics of LCNF and the runtime) and [checking without a small kernel](../ideas/beyond-the-kernel.md) records `bv_decide`'s LRAT checker as an existing case of trusting compiled code.
+Native evaluation (`native_decide`, `Lean.ofReduceBool`) is another good argument for a verified compiler: it is excluded from kernel-only speedups only because it puts Lean's compiler in the trusted base. Lean has no verified compiler; [CertiCoq](../../lab/refs/certicoq.md) records what one would need (a semantics of LCNF and the runtime) and [checking without a small kernel](../ideas/beyond-the-kernel.md) records `bv_decide`'s LRAT checker as an existing case of trusting compiled code.

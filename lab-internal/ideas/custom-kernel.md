@@ -30,7 +30,7 @@ A zk proof establishes acceptance by the encoded checker, subject to the proof s
 
 ### Related track: general-purpose native checking
 
-Instead of simply skipping local kernel checking, evaluate a faster Lean-compatible kernel for the proof terms produced during iteration. Start by adapting an existing checker from the [Kernel Arena reference](../refs/lean-kernel-arena.md), including the team's rust-opus checker, before building another implementation. Measure ordinary and computation-heavy declarations separately: whole-library speedups do not establish faster `decide` reduction.
+Instead of simply skipping local kernel checking, evaluate a faster Lean-compatible kernel for the proof terms produced during iteration. Start by adapting an existing checker from the [Kernel Arena reference](../../lab/refs/lean-kernel-arena.md), including the team's rust-opus checker, before building another implementation. Measure ordinary and computation-heavy declarations separately: whole-library speedups do not establish faster `decide` reduction.
 
 There are two distinct integrations:
 
@@ -51,7 +51,7 @@ The [full Mathlib baseline](../protos/mathlib-kernel/README.md) now demonstrates
 
 ## Builds on
 
-[Lean Kernel Arena and our checkers](../refs/lean-kernel-arena.md), [checking without a small kernel](beyond-the-kernel.md), [disable local kernel checking](skip-local-type-checking.md), [faster decide](faster-decide.md), dean lookup, and [zk kernel checking](zk-kernel.md).
+[Lean Kernel Arena and our checkers](../../lab/refs/lean-kernel-arena.md), [checking without a small kernel](beyond-the-kernel.md), [disable local kernel checking](skip-local-type-checking.md), [faster decide](faster-decide.md), dean lookup, and [zk kernel checking](zk-kernel.md).
 
 ## Open questions
 

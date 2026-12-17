@@ -13,4 +13,4 @@ From the paper:
 
 ## Relevance
 
-Goals 1 and 5, as the extreme point of the [beyond-the-kernel](../ideas/beyond-the-kernel.md) design space: if proofs are explicit enough, checking is nearly free and the checker small enough to verify at the machine-code level. Lean proof terms leave definitional unfolding and reduction to the kernel, which is what makes Lean checking expensive and Lean proofs compact. A Lean-to-explicit-derivation compiler would trade proof size for checking time and checker simplicity, which matters for zk (goal 2), where every step of the checker is paid for in the prover.
+Goals 1 and 5, as the extreme point of the beyond-the-kernel design space: if proofs are explicit enough, checking is nearly free and the checker small enough to verify at the machine-code level. Lean proof terms leave definitional unfolding and reduction to the kernel, which is what makes Lean checking expensive and Lean proofs compact. A Lean-to-explicit-derivation compiler would trade proof size for checking time and checker simplicity, which matters for zk (goal 2), where every step of the checker is paid for in the prover.

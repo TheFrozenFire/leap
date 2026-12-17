@@ -47,7 +47,7 @@ Functions live in one monad `M` with four outcomes: a value, a thrown JavaScript
 - `defined` takes an `Option T` to a `T`, is stuck on `none` and lowers to nothing: the model does not describe arithmetic and comparisons on `undefined`. The lifter puts it where an `Option T` is used as a `T`: at a `!`, and wherever `tsc` under its strictest settings reports a possibly `undefined` value.
 - A write outside an array is stuck, where JavaScript appends, leaves holes or sets an ordinary property; a second primitive that appends at the length lowers to the same assignment.
 - Several primitives may lower to the same JavaScript and differ in where they are stuck. The lifter picks the simplest one the code needs; a wrong choice costs provability, not soundness.
-- A user who wants a guarantee proves that the model returns a value under their preconditions, as one proves the absence of overflow and panics for Rust in [Aeneas](../refs/aeneas.md).
+- A user who wants a guarantee proves that the model returns a value under their preconditions, as one proves the absence of overflow and panics for Rust in [Aeneas](../../lab/refs/aeneas.md).
 
 An array or record that the JavaScript updates in place is a value the Lean function takes and returns. The lowering emits the in-place update when the Lean function uses the value linearly, that is, never uses the old value after an update, and rejects the function otherwise. Objects that are mutated while shared are state of the monad: a store that maps references to objects, where a reference is an opaque identity as JavaScript's own, created with its object and compared with `===` (see the open questions).
 
@@ -75,7 +75,7 @@ Compiler correctness is one statement in plain Lean ([`TS/Correct.lean`](../type
 
 The proof has two parts. Each clean-up pass is an equivalence of programs of the imperative language, whose meaning is in `M`: Lean against Lean, without JavaScript. Only emission is proved against the JavaScript semantics.
 
-The compiler that runs at import is part of [leap's Rust stack](rust-stack.md) and works natively on the elaborated term. It is verified as leap-kernel is: translated to Lean with Charon and the extended Aeneas, and proved to refine the specification, that is, to compute what the specification computes.
+The compiler that runs at import is part of [leap's Rust stack](../../lab/ideas/rust-stack.md) and works natively on the elaborated term. It is verified as leap-kernel is: translated to Lean with Charon and the extended Aeneas, and proved to refine the specification, that is, to compute what the specification computes.
 
 Trusted: the kernel, the JavaScript semantics (validated against test262, Node and fuzzing), the statement of correctness with `denote`, and the TypeScript parser. Not trusted: the lifter, the reifier and the hints.
 
@@ -110,7 +110,7 @@ A TypeScript-like syntax for all of Lean: dependent types, propositions and proo
 
 ## Builds on
 
-[Aeneas](../refs/aeneas.md) for functional models of imperative code in a result monad, and its extension here for verifying the Rust compiler as the [kernel](../../kernel/README.md) is verified. CompCert and CakeML for compilers proved correct pass by pass. Proof by reflection, where terms are represented as data and the kernel checks an equation between the data's meaning and the term. Lean's `Std.Do` for verification conditions of monadic programs. JSCert (Bodin et al., POPL 2014), KJS (Park, Stefănescu and Roşu, PLDI 2015) and ESMeta for mechanized JavaScript semantics, and test262 to validate ours. JaVerT and Gillian (Gardner et al.) for separation logic over JavaScript. [The Rust stack](rust-stack.md), whose elaborator, extern table and verified backend this joins.
+[Aeneas](../../lab/refs/aeneas.md) for functional models of imperative code in a result monad, and its extension here for verifying the Rust compiler as the [kernel](../../kernel/README.md) is verified. CompCert and CakeML for compilers proved correct pass by pass. Proof by reflection, where terms are represented as data and the kernel checks an equation between the data's meaning and the term. Lean's `Std.Do` for verification conditions of monadic programs. JSCert (Bodin et al., POPL 2014), KJS (Park, Stefănescu and Roşu, PLDI 2015) and ESMeta for mechanized JavaScript semantics, and test262 to validate ours. JaVerT and Gillian (Gardner et al.) for separation logic over JavaScript. [The Rust stack](../../lab/ideas/rust-stack.md), whose elaborator, extern table and verified backend this joins.
 
 ## Open questions
 

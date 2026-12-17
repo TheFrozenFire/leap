@@ -18,7 +18,6 @@ Measurements:
 - [Verification projects' exports](verif-elab.md): CompPoly, CompStark and the Aeneas Lean library, pinned, with their environments exported.
 - [File builds](file-build.md): the end-to-end milestone; our stack builds every module of CompPoly, CompStark and the Aeneas Lean library from source (own parser, every command, leap-kernel, own module outputs, no fallback to stock), measured by modules built, equivalence to stock and instructions against stock `lean`.
 
-One-off exploratory measurement write-ups (`kernel-share`, `certificate-size`, `edit-loop`, `elaboration-profile`, `elaborator-sensitivity`) live in [`lab/bench/`](../lab/bench).
 
 Large runs (file builds, boards, the validation's suites, the kernel's proof builds) run on Boat VMs through [remote-run](remote/README.md), the remote counterpart of the host's `heavy-run`.
 

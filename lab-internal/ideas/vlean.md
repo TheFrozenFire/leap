@@ -34,7 +34,7 @@ Why this saves work over re-checking (and beats `dean` on trust):
 
 Where it does **not** save work:
 
-- **Not in the local edit loop:** Kernel checking is only 5–20% of building from source ([kernel share](../../lab/bench/kernel-share.md)), and `vlean` proving is orders of magnitude slower than `leap-kernel` (hours for `Init` vs seconds natively). Proving runs offline on CI/prover machines; local `leap` builds only verify.
+- **Not in the local edit loop:** Kernel checking is only 5–20% of building from source ([kernel share](../bench/kernel-share.md)), and `vlean` proving is orders of magnitude slower than `leap-kernel` (hours for `Init` vs seconds natively). Proving runs offline on CI/prover machines; local `leap` builds only verify.
 - **No cross-name citation out of the box:** Because `vlean` hashes declaration names into addresses, it directly gives attested bases and same-name incremental reuse, not `dean`-style cross-name citation (`MyMod.foo` citing `Donor.bar`).
 - **Elaboration data stays untrusted:** `vlean` certifies only the `kernel` section of an artifact, not `data`/`entries`/`parser` (simp sets, instances, notations, IR, `unsafe`/`partial` code). That preserves logical soundness—the elaborator is already untrusted—but does not sandbox untrusted meta/IR code.
 
@@ -90,4 +90,4 @@ Two properties are required to make `hidden` genuinely private and meaningful:
 
 ## Builds on
 
-[zk proofs of kernel checking](../../lab/ideas/zk-kernel.md), [native module artifacts](../../lab/ideas/module-artifacts.md), [content-addressed declaration store](../../lab/ideas/content-addressed-store.md), [`leap build`](../../lab/ideas/leap-build.md), [dean](../refs/dean.md), [look up checked work in dean](dean-lookup.md), [leap-kernel](../../kernel/README.md).
+[zk proofs of kernel checking](zk-kernel.md), [native module artifacts](../../lab/ideas/module-artifacts.md), [content-addressed declaration store](content-addressed-store.md), [`leap build`](leap-build.md), [dean](../refs/dean.md), [look up checked work in dean](dean-lookup.md), [leap-kernel](../../kernel/README.md).

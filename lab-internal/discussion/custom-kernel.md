@@ -6,7 +6,7 @@
 
 Initial interpretation: evaluate a custom kernel for the local iteration workflow, with signed results. The user's clarification below makes zk verification the primary motivation and retains native checking as a related track.
 
-Start with an existing implementation, including rust-opus or another checker in the [existing comparison](../refs/lean-kernel-arena.md). Run the same valid and invalid inputs as the skipped-checking experiment. Measure export, loading and checking as well as core checker time. A fast Mathlib replay does not by itself establish a fast `decide` path.
+Start with an existing implementation, including rust-opus or another checker in the [existing comparison](../../lab/refs/lean-kernel-arena.md). Run the same valid and invalid inputs as the skipped-checking experiment. Measure export, loading and checking as well as core checker time. A fast Mathlib replay does not by itself establish a fast `decide` path.
 
 External replay is the cheapest first integration. In-process replacement is a separate experiment because `decide +kernel` needs a synchronous admission verdict to preserve its tactic feedback. Signed receipts can bind content, checker build, policy and base for dean reuse; they attest the issuer's claim, not mathematical soundness or verified execution.
 
