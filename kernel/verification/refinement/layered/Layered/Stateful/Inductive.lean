@@ -36595,7 +36595,8 @@ private theorem block_gen_coneWorld {mode : BlockStageMode} {s cur out : parse.I
       rw [List.getElem_map, hcAt, List.getElem_map] at hDenC
       refine ⟨((b.types[jVal]'hPrim).ctors[cVal]'(List.length_map _ ▸ hDcLt)).sig.name, hDenC.mono hExtCurOut,
         Or.inl (Or.inr (Or.inl ⟨b.types[jVal]'hPrim, List.getElem_mem hPrim, _, List.getElem_mem (List.length_map _ ▸ hDcLt), rfl⟩))⟩
-    · have hjLtM : jVal < b.types.length + reg.length := by rw [← hRoots.1]; exact hjLt
+    · have hjLtM : jVal < b.types.length + reg.length := by
+        change jVal < memberCountT b reg; rw [← hRoots.1]; exact hjLt
       let a : Fin reg.length := ⟨jVal - b.types.length, Nat.sub_lt_left_of_lt_add (Nat.le_of_not_lt hPrim) hjLtM⟩
       have hAdd : b.types.length + a.val = jVal := Nat.add_sub_cancel' (Nat.le_of_not_lt hPrim)
       let cIdx' : Fin (ctorsOfT roots.outss (b.types.length + a.val)) := ⟨cVal, by rw [hAdd]; exact hLenFilt ▸ hcLt⟩
@@ -38131,8 +38132,13 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
       (∀ rt ∈ r.2.2.1, ∀ cn, ConstIn cn rt → ∃ rb, PeelRaw rsh (pqs.length + k) rb ∧ ConstIn cn rb) := by
   intro N genP gcFields tIdx args idxG
   obtain ⟨hr1, rbM, rbF, indT, mq, hPeel, hFPeel, hArgsLenR, hIndT, hMqT, hSpHd, hSpLen, hSpTake, hSpDrop, hIhq2⟩ := hRecIH
-  have hOqsLen : (pqs ++ fqsAll.take k).length = P.length + k := by
-    simp [hpqsLen, Nat.min_eq_left hk.le]
+  have hTakeFqs : (fqsAll.take k).length = k := List.length_take_of_le hk.le
+  have hTakeFlds : ((trees.fields j c).take k).length = k := List.length_take_of_le (hFqsLen ▸ hk).le
+  have hEqFst : ∀ (bs : List OpenBinderT), (bs.map OpenBinderT.toGen).map Prod.fst = bs.map Prod.fst := fun bs => by
+    simp only [OpenBinderT.toGen, List.map_map, Function.comp_def]
+  have hOqsLen0 : (pqs ++ fqsAll.take k).length = pqs.length + k := by
+    rw [List.length_append, hTakeFqs]
+  have hOqsLen : (pqs ++ fqsAll.take k).length = P.length + k := hOqsLen0.trans (hpqsLen ▸ rfl)
   let gIdx : Fin (trees.fields j c).length := ⟨k, hFqsLen ▸ hk⟩
   obtain ⟨hd, hhd, hRbM⟩ := block_gen_shape_peel_decode hInjPriv hLevels hScope hUnLen hIhPub hIhOut hfs hShRead
     (hOqsLen ▸ hPeel)
@@ -38145,7 +38151,7 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
       UnannotatesT unary binary (block_decode N L ra) (block_decode N L rb) := fun g hg _ _ hu =>
     block_strip L (hGad g hg).1 (hGad g hg).2 hu
   have hPreIdsLen : (P.map Prod.fst ++ ((trees.fields j c).take k).map Prod.fst).length = (pqs ++ fqsAll.take k).length := by
-    simp [hpqsLen, Nat.min_eq_left hk.le, Nat.min_eq_left (hFqsLen ▸ hk).le]
+    rw [List.length_append, List.length_map, List.length_map, hTakeFlds, hOqsLen]
   obtain ⟨hArgUn, hRbF⟩ := fieldPeel_bindRaw_abstractRev N L hStrip (trees.args j c gIdx)
     ((OpenTermH.const hd (ps.map ULevel.param)).apps (OpenTermH.vars P ++ indices))
     (P.map Prod.fst ++ ((trees.fields j c).take k).map Prod.fst)
@@ -38164,7 +38170,8 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
       (P.map Prod.fst ++ ((trees.fields j c).take k).map Prod.fst ++ ((trees.args j c gIdx).take i).map Prod.fst)
       ((pqs ++ fqsAll.take k ++ r.2.2.2.take i).map fun q => q.1.val)
       (hArgsNoGad _ (List.getElem_mem (hArgsLenEq.symm ▸ hi)))
-    exact unannotatesT_of_gadgetArg_none hnone (by simpa [List.append_assoc] using hu)
+    simp only [List.append_assoc] at hu
+    exact unannotatesT_of_gadgetArg_none hnone hu
   let srcIds := P.map Prod.fst ++ ((trees.fields j c).take k).map Prod.fst ++ (trees.args j c gIdx).map Prod.fst
   let dstIds := (pqs ++ fqsAll.take k ++ r.2.2.2).map fun q => q.1.val
   have hBodyCl0 : ((OpenTermH.const hd (ps.map ULevel.param)).apps (OpenTermH.vars P ++ indices)).ClosedAt 0 := by
@@ -38174,12 +38181,15 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
     · obtain ⟨_, _, rfl⟩ := List.mem_map.mp ha; trivial
     · exact hIdxCl a ha
   have hSrcDstLen0 : srcIds.length = (pqs ++ fqsAll.take k ++ r.2.2.2).length := by
-    simp [srcIds, hpqsLen, hArgsLenEq, Nat.min_eq_left hk.le, Nat.min_eq_left (hFqsLen ▸ hk).le]
+    dsimp only [srcIds]
+    rw [List.length_append, List.length_append, List.length_map, List.length_map, List.length_map,
+      hTakeFlds, List.length_append, List.length_append, hpqsLen, hTakeFqs, hArgsLenEq]
   have hSubBody : block_decode N L (rbF.substBlock ((pqs ++ fqsAll.take k ++ r.2.2.2).map fun q => RawTerm.free q.1) 0) =
       rebindVars srcIds dstIds
         ((OpenTermH.const hd (ps.map ULevel.param)).apps (OpenTermH.vars P ++ indices)) := by
     rw [dec_substBlock_frees_openAt (hcl := by
-      rw [hRbF, ← hSrcDstLen0]; simpa [srcIds, Nat.zero_add] using OpenTermH.closedAt_abstractRev (xs := srcIds) hBodyCl0), hRbF]; rfl
+      rw [hRbF, ← hSrcDstLen0]
+      exact Nat.zero_add srcIds.length ▸ OpenTermH.closedAt_abstractRev (xs := srcIds) hBodyCl0), hRbF]; rfl
   have hSpineDec := congrArg OpenTermH.spine hSubBody
   rw [block_decode_spine, hSpHd, rebindVars_spine_const srcIds dstIds (openTermH_spine_apps_const _ _ _)] at hSpineDec
   have hHdEq : N indT.d.name = hd := by
@@ -38205,14 +38215,16 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
     have h2 : tIdx < inds.val.length := hRoots.1 ▸ htLt
     have hG1 : inds.val[r.2.1]'h1 = indT := Option.some.inj ((List.getElem?_eq_getElem h1).symm.trans hIndT)
     have hG2 : inds.val[tIdx]'h2 = ind2 := Option.some.inj ((List.getElem?_eq_getElem h2).symm.trans hInd2)
-    have hMapEq : (inds.val.map (·.d.name))[r.2.1]'(by simpa using h1) =
-        (inds.val.map (·.d.name))[tIdx]'(by simpa using h2) := by
+    have hMapEq : (inds.val.map (·.d.name))[r.2.1]'((List.length_map _).symm ▸ h1) =
+        (inds.val.map (·.d.name))[tIdx]'((List.length_map _).symm ▸ h2) := by
       simp only [List.getElem_map, hG1, hG2, hNmEq]
     exact (List.Nodup.getElem_inj_iff hIndNodup).mp hMapEq
   have hArgsSpEq : (RawTerm.spine (rbF.substBlock ((pqs ++ fqsAll.take k ++ r.2.2.2).map fun q => RawTerm.free q.1) 0)).2.map (block_decode N L) =
       (OpenTermH.vars P ++ indices).map (rebindVars srcIds dstIds) := congrArg Prod.snd hSpineDec
+  have hVarsPLen : ((OpenTermH.vars P).map (rebindVars srcIds dstIds)).length = pqs.length := by
+    rw [List.length_map, OpenTermH.vars, List.length_map, hpqsLen]
   have hIdxDec : r.2.2.1.map (block_decode N L) = indices.map (rebindVars srcIds dstIds) := by
-    rw [← hSpDrop, List.map_drop, hArgsSpEq, List.map_append, List.drop_left' (by simp [OpenTermH.vars, hpqsLen])]
+    rw [← hSpDrop, List.map_drop, hArgsSpEq, List.map_append, List.drop_left' hVarsPLen]
   have hIdxGeq : idxG = (indices.map OpenTerm.toGen).map (rebindVars srcIds dstIds) := by
     have h0 : idxG = (r.2.2.1.map (block_decode N L)).map OpenTerm.toGen := by
       simp only [idxG, List.map_map]; rfl
@@ -38220,8 +38232,7 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
     apply List.map_congr_left
     intro e _
     exact rebindVars_mapHead SessionHead.toGen srcIds dstIds e
-  have hSrcDstLen : srcIds.length = dstIds.length := by
-    simp [srcIds, dstIds, hpqsLen, hArgsLenEq, Nat.min_eq_left hk.le, Nat.min_eq_left (hFqsLen ▸ hk).le]
+  have hSrcDstLen : srcIds.length = dstIds.length := hSrcDstLen0.trans (List.length_map _).symm
   have hArgsScope : BinderScopeG (genP.map Prod.fst ++ (gcFields.take k).map Prod.fst) args := by
     apply binderScopeG_of_getElem
     intro i hi
@@ -38238,8 +38249,9 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
       simp only [genP, gcFields, ← List.map_take, List.map_append, List.map_map]; rfl
     rw [hDstEq]
     apply rebindVars_scopedG
-    · simp [hpqsLen, Nat.min_eq_left hk.le, Nat.min_eq_left (hFqsLen ▸ hk).le,
-        Nat.min_eq_left hi'.le, Nat.min_eq_left (hArgsLenEq.symm ▸ hi').le]
+    · rw [List.length_append, List.length_append, List.length_map, List.length_map, List.length_map,
+        hTakeFlds, List.length_take_of_le (hArgsLenEq.symm ▸ hi').le,
+        List.length_map, List.length_append, List.length_append, hpqsLen, hTakeFqs, List.length_take_of_le hi'.le]
     · exact openTerm_toGen_closedAt (hArgsCl _ (List.getElem_mem (hArgsLenEq.symm ▸ hi')))
     · intro x hx
       exact hBiSc x (openTerm_toGen_freeIn _ x ▸ hx)
@@ -38270,9 +38282,9 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
       (zs := r.2.2.2.map (·.1.val))
       (body := (OpenTermH.const (Model.SessionHead.toGen hd) (ps.map ULevel.param)).apps
         (OpenTermH.vars (P.map OpenBinderT.toGen) ++ indices.map OpenTerm.toGen))
-      (by simp [hpqsLen, Nat.min_eq_left hk.le, Nat.min_eq_left (hFqsLen ▸ hk).le])
-      (by simpa using hArgsLenEq)
-      (by simpa [List.map_append] using hOqsNd)
+      (by rw [List.length_append, List.length_map, List.length_map, hTakeFlds, List.length_map, hOqsLen])
+      (by rw [List.length_map, List.length_map, hArgsLenEq])
+      (by simpa only [← List.map_append, List.append_assoc] using hOqsNd)
       (fun _ hb => let ⟨q, hq, heq⟩ := List.mem_map.mp hb; heq ▸ openTerm_toGen_closedAt (hArgsCl q hq))
       (by
         apply openTermH_closedAt_apps (f := .const (Model.SessionHead.toGen hd) (ps.map ULevel.param)) trivial
@@ -38286,35 +38298,31 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
         have hi' : i < (trees.args j c gIdx).length := List.length_map _ ▸ hi
         simp only [List.getElem_map] at hx
         have h1 := binderScopeT_freeIn_getElem _ _ hWalk.2.2.2 i hi' x (openTerm_toGen_freeIn _ x ▸ hx)
-        have hEqFst : ∀ (bs : List OpenBinderT), (bs.map OpenBinderT.toGen).map Prod.fst = bs.map Prod.fst := fun bs => by
-          simp only [OpenBinderT.toGen, List.map_map, Function.comp_def]
         rw [List.map_append, hEqFst, hEqFst, ← List.map_take, hEqFst]
         exact List.append_assoc _ _ _ ▸ h1)
       (by
         intro x hx
         rcases openTermH_freeIn_apps hx with hhdF | ⟨a, ha, hax⟩
-        · simp [OpenTermH.freeIn] at hhdF
+        · cases hhdF
         · rcases List.mem_append.mp ha with ha | ha
           · obtain ⟨b0, hb0, rfl⟩ := List.mem_map.mp ha
             simp only [OpenTermH.freeIn, beq_iff_eq] at hax; subst hax
             rw [List.map_append]; exact List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨b0, hb0, rfl⟩))
           · obtain ⟨e0, he0, rfl⟩ := List.mem_map.mp ha
-            have hEqFst : ∀ (bs : List OpenBinderT), (bs.map OpenBinderT.toGen).map Prod.fst = bs.map Prod.fst := fun bs => by
-              simp [OpenBinderT.toGen, List.map_map, Function.comp]
             rw [List.map_append, hEqFst, hEqFst, hEqFst]
-            simpa [List.append_assoc] using hIdxSc e0 he0 x (openTerm_toGen_freeIn _ x ▸ hax))
+            exact List.append_assoc _ _ _ ▸ hIdxSc e0 he0 x (openTerm_toGen_freeIn _ x ▸ hax))
     have hVarsEq : ((pqs ++ fqsAll.take k).map (·.1.val)).map (OpenTermH.free (Hd := GenHead)) =
         OpenTermH.vars genP ++ OpenTermH.vars (gcFields.take k) := by
       simp only [genP, gcFields, OpenTermH.vars, ← List.map_take, List.map_append, List.map_map]; rfl
     have hRestEq : (List.finRange ((trees.args j c gIdx).map OpenBinderT.toGen).length).map (fun i =>
-        ((r.2.2.2.map (·.1.val))[i.val]'(by simpa [hArgsLenEq] using i.isLt),
+        ((r.2.2.2.map (·.1.val))[i.val]'(by rw [List.length_map, ← hArgsLenEq]; exact List.length_map _ ▸ i.isLt),
          rebindVars (((P.map OpenBinderT.toGen ++ ((trees.fields j c).take k).map OpenBinderT.toGen).map Prod.fst) ++
            ((((trees.args j c gIdx).map OpenBinderT.toGen).take i.val).map Prod.fst))
            (((pqs ++ fqsAll.take k).map (·.1.val)) ++ ((r.2.2.2.map (·.1.val)).take i.val))
            (((trees.args j c gIdx).map OpenBinderT.toGen)[i.val]'i.isLt).2)) = args := by
-      apply List.ext_getElem (by simp [args, hArgsLenEq])
+      apply List.ext_getElem (by rw [List.length_map, List.length_finRange, List.length_map, List.length_map, hArgsLenEq])
       intro i hi1 hi2
-      have hiR : i < r.2.2.2.length := by simpa [args] using hi2
+      have hiR : i < r.2.2.2.length := List.length_map _ ▸ hi2
       simp only [List.getElem_map, List.getElem_finRange, args]
       refine Prod.ext rfl ?_
       rw [hArgEq i hiR]
@@ -38332,7 +38340,7 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
           ((trees.args j c gIdx).map OpenBinderT.toGen).map Prod.fst = srcIds := by
         simp only [srcIds, List.map_append, List.map_map, List.append_assoc]; rfl
       have hDstEq : (pqs ++ fqsAll.take k).map (·.1.val) ++ r.2.2.2.map (·.1.val) = dstIds := by
-        simp [dstIds]
+        simp only [dstIds, List.map_append, List.append_assoc]
       rw [hSrcEq, hDstEq]
       have hSpA := rebindVars_spine_const srcIds dstIds
         (openTermH_spine_apps_const (Model.SessionHead.toGen hd) (ps.map ULevel.param)
@@ -38340,8 +38348,8 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
       have hVarsP : (OpenTermH.vars (P.map OpenBinderT.toGen)).map (rebindVars srcIds dstIds) = OpenTermH.vars genP := by
         have hTake1 := congrArg (List.take pqs.length) hArgsSpEq
         rw [← List.map_take, hSpTake, List.map_append,
-          List.take_append_of_le_length (by simp [OpenTermH.vars, hpqsLen]),
-          List.take_of_length_le (by simp [OpenTermH.vars, hpqsLen])] at hTake1
+          List.take_append_of_le_length hVarsPLen.ge,
+          List.take_of_length_le hVarsPLen.le] at hTake1
         have h2 := congrArg (List.map OpenTerm.toGen) hTake1
         have hL : ((pqs.map fun q => RawTerm.free q.1).map (block_decode N L)).map OpenTerm.toGen = OpenTermH.vars genP := by
           simp only [genP, OpenTermH.vars, List.map_map]
@@ -38354,7 +38362,8 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
         rw [hL, hR] at h2
         exact h2.symm
       rw [openTermH_eq_apps_of_spine _ _ _ hSpA, List.map_append, hVarsP, ← hIdxGeq]
-    simpa only [recShapeT, hVarsEq, hRestEq, hBodyEq] using hPreG
+    rw [hVarsEq, hRestEq, hBodyEq] at hPreG
+    exact hPreG
   -- Now prove the two denotation equalities (ihq.2 and ihRaw) and ConstIn bounds
   have hArgsMap : (r.2.2.2.map (block_binder N L)).map OpenBinderT.toGen = args := by
     simp only [args, block_binder, OpenBinderT.toGen, List.map_map, Function.comp_def]
@@ -38438,12 +38447,12 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
     rw [List.length_map, ← hSpDrop, List.length_drop, hSpLen, hIndIdx, Nat.add_sub_cancel_left]
   obtain ⟨hFPQ, hFPR⟩ := constIn_of_fieldPeel hFPeel
   have hhd_out : memberHeadT b reg tIdx = some hd := by cases tgt <;> exact hhd
-  refine ⟨hr21Eq, htLt, mq, hd, hr21Eq ▸ hMqT, hhd_out, by simpa [args] using hArgsLenEq.symm, hIdxGLen,
+  refine ⟨hr21Eq, htLt, mq, hd, hr21Eq ▸ hMqT, hhd_out, (List.length_map _).trans hArgsLenEq.symm, hIdxGLen,
     hArgsScope, hIdxScope, hOpenPis, hIhqEq, hIhRawEq,
-    fun q hq cn hcn => ⟨_, (show (pqs ++ fqsAll.take k).length = pqs.length + k by simp [Nat.min_eq_left hk.le]) ▸ hPeel, hFPQ q hq cn hcn⟩,
+    fun q hq cn hcn => ⟨_, hOqsLen0 ▸ hPeel, hFPQ q hq cn hcn⟩,
     fun rt hrt cn hcn => ?_⟩
   rw [← hSpDrop] at hrt
-  exact ⟨_, (show (pqs ++ fqsAll.take k).length = pqs.length + k by simp [Nat.min_eq_left hk.le]) ▸ hPeel,
+  exact ⟨_, hOqsLen0 ▸ hPeel,
     hFPR cn (constIn_of_substBlock_frees
       (constIn_of_spine_arg (List.mem_of_mem_drop hrt) hcn))⟩
 
