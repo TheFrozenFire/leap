@@ -53,72 +53,11 @@ private theorem dense_get {P : U32 → Prop} {m : parse.IndexMap} (h : IndexMapO
     (hg : (m.dense.val[i.val]? : Option U32) = some v) : P v :=
   h.1 v (List.mem_of_getElem? hg)
 
-private theorem dense_slice_get {P : U32 → Prop} {m : parse.IndexMap} (h : IndexMapOK P m) {i : Usize} {w : U32}
-    (hg : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice U32) (alloc.vec.Vec.deref m.dense) i =
-      Result.ok (some w)) : P w := by
-  unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice at hg
-  dsimp only at hg
-  unfold core.slice.index.Usize.get at hg
-  exact dense_get h (i := i) (by simpa [alloc.vec.Vec.deref] using (Result.ok_injective hg))
-
-private theorem sparse_copied {P : U32 → Prop} {m : parse.IndexMap} (h : IndexMapOK P m) (q : ingest.Index)
-    {o : Option U32} {v : U32}
-    (hg : std.collections.hash.map.HashMap.get ingest.Index.Insts.CoreCmpEq ingest.Index.Insts.CoreHashHash
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher (core.borrow.Borrow.Blanket ingest.Index)
-      ingest.Index.Insts.CoreHashHash ingest.Index.Insts.CoreCmpEq m.sparse q = Result.ok o)
-    (hc : core.option.OptionShared0T.copied core.marker.CopyU32 o = Result.ok (some v)) : P v := by
-  simp only [core.option.OptionShared0T.copied] at hc
-  exact sparse_get h q hg v (Result.ok_injective hc)
-
-/-- An index map looks an index up to a handle it holds. -/
-theorem indexMap_get_ok {P : U32 → Prop} {m : parse.IndexMap} {i : ingest.Index} {v : U32}
-    (h : IndexMapOK P m) (hg : parse.IndexMap.get m i = Result.ok (some v)) : P v := by
-  unfold parse.IndexMap.get at hg
-  split at hg
-  · obtain ⟨r, -, hg⟩ := bind_eq_ok hg
-    split at hg
-    · split at hg
-      · rename_i n1 hlt
-        obtain ⟨c, hc, hg⟩ := bind_eq_ok hg
-        simp only [lift] at hc
-        cases Result.ok_injective hc
-        cases Result.ok_injective hg
-        exact h.2.2 n1 hlt
-      · obtain ⟨k, -, hg⟩ := bind_eq_ok hg
-        obtain ⟨o, ho, hg⟩ := bind_eq_ok hg
-        split at hg
-        · obtain ⟨o1, ho1, hg⟩ := bind_eq_ok hg
-          exact sparse_copied h _ ho1 hg
-        · cases Result.ok_injective hg
-          rename_i w
-          exact dense_slice_get h ho
-    · obtain ⟨o, ho, hg⟩ := bind_eq_ok hg
-      exact sparse_copied h _ ho hg
-  · obtain ⟨o, ho, hg⟩ := bind_eq_ok hg
-    exact sparse_copied h _ ho hg
 
 
 
-/-- A dense index map lookup returns a handle the map holds. -/
-theorem indexMap_next_ok {P : U32 → Prop} {m : parse.IndexMap} {n : U64} {v : U32}
-    (h : IndexMapOK P m) (hg : parse.IndexMap.next m n = Result.ok (some v)) : P v := by
-  unfold parse.IndexMap.next at hg
-  obtain ⟨r, -, hg⟩ := bind_eq_ok hg
-  obtain ⟨o, -, hg⟩ := bind_eq_ok hg
-  split at hg
-  · split at hg
-    · rename_i n1 hlt
-      obtain ⟨c, hc, hg⟩ := bind_eq_ok hg
-      simp only [lift] at hc
-      cases Result.ok_injective hc
-      cases Result.ok_injective hg
-      exact h.2.2 n1 hlt
-    · obtain ⟨k, -, hg⟩ := bind_eq_ok hg
-      obtain ⟨o1, ho1, hg⟩ := bind_eq_ok hg
-      simp only [core.option.OptionShared0T.copied] at hg
-      cases Result.ok_injective hg
-      exact dense_slice_get h ho1
-  · cases Result.ok_injective hg
+
+
 
 private theorem dense_set {P : U32 → Prop} {l : List U32} (hl : ∀ v ∈ l, P v) {x : U32} (hx : P x) (i : Nat) :
     ∀ v ∈ l.set i x, P v := fun v hv => (List.mem_or_eq_of_mem_set hv).elim (hl v) (fun e => e ▸ hx)

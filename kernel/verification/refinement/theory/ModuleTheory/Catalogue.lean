@@ -70,37 +70,5 @@ theorem rolesBound_map {Ws Wt : TWorld} {φ : Placement → Placement} (m : WMor
     (h.push x).safeOccs id = h.safeOccs id ++ ((x.rows id).filter (·.safeRecord)).map (·.occ) := by
   simp [ModuleCut.safeOccs, ModuleCut.rows]
 
-/-- Every safe row of the placed item gains its role, and every new role comes from that item. -/
-theorem catalogue_transported {s₁ t₀ : ModuleCut Nat} {y : ModuleItem Nat}
-    {Ws₀ Ws₁ Wt₀ Wt₁ : TWorld} {φ : Placement → Placement}
-    {m : WMor Ws₀ Wt₀ φ} {m₁ : WMor Ws₁ Wt₁ φ}
-    {exts : Ws₀.E.as ⟶ Ws₁.E.as} {extt : Wt₀.E.as ⟶ Wt₁.E.as}
-    {added : List (Placement × RoleCoord (ζ := Ws₁.ζ))}
-    (placed : ExtAt m exts added Wt₁ extt m₁)
-    (source : CatOKM s₁ Ws₁) (target : CatOKM t₀ Wt₀)
-    (coverage : ∀ o, (∃ p ∈ added, φ p.1 = o) ↔
-      o ∈ ((y.rows id).filter (·.safeRecord)).map (·.occ)) :
-    CatOKM (t₀.push y) Wt₁ := by
-  have binds := placed.2.1
-  let keep :=  WMor.ofPrefix binds placed.2.2.2
-  constructor
-  · intro o
-    rw [ModuleCut.safeOccs_push, List.mem_append, ← coverage o, ← target.dom o]
-    constructor
-    · rintro ⟨rc, lookup⟩
-      rcases binds.2.2.2.2.1 o rc lookup with ⟨prior, hPrior, _⟩ | new
-      · exact .inl ⟨prior, hPrior⟩
-      · obtain ⟨⟨o', role⟩, inAdded, eq⟩ := List.mem_map.mp new
-        exact .inr ⟨(o', role), inAdded, congrArg Prod.fst eq⟩
-    · rintro (⟨rc, old⟩ | ⟨⟨o', rc⟩, new, rfl⟩)
-      · exact ⟨_, keep.coord _ _ old⟩
-      · have member : (φ o', roleCoordMapHead m₁.ρ rc) ∈
-            added.map (fun (o, role) => (φ o, roleCoordMapHead m₁.ρ role)) :=
-          List.mem_map_of_mem new
-        exact ⟨_, (bindingsExtend_mem_iff binds).mp member |>.2⟩
-  · intro sig η
-    rcases placed.2.2.1 η with ⟨prior, rfl⟩ | ⟨origin, rfl, _⟩
-    · exact rolesBound_map keep (target.roles sig prior)
-    · exact rolesBound_map m₁ (source.roles sig origin)
 
 end Leap.ModuleTheory
