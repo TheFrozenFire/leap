@@ -744,6 +744,27 @@ fn syntax_match_splices_keep_generated_references() {
 }
 
 #[test]
+fn kernel_check_closes_over_the_current_declaration_of_a_dependency() {
+    check_project(&[("Aeneas", include_str!("../fixtures/kernel_check_local_alias.lean"))]);
+}
+
+/// Lean linters read the terms of a declaration's info trees uninstantiated, as Lean records them: the index variable
+/// linter flags no variable that unification put in place after the term was recorded, as stock flags none.
+#[test]
+fn info_tree_terms_keep_their_metavariables() {
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/info_terms_uninstantiated.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap_or_default();
+    assert!(!messages.contains("Forbidden variable"), "{messages}");
+}
+
+/// Forwarded commands (`elabCommand` inside `withNewMCtxDepth`, such as `ToJson`/`FromJson` deriving)
+/// must preserve the caller's metavariable context depth across `reset_settings`.
+#[test]
+fn nested_command_preserves_mctx_depth() {
+    check_project(&[("Aeneas", include_str!("../fixtures/nested_command_mctx_depth.lean"))]);
+}
+
+#[test]
 fn custom_eqns_extension_and_reused_eqns_attribute_name_are_generic() {
     check_project(&[
         ("CompPoly.Bivariate.Basic", include_str!("../fixtures/custom_eqns_ext_def.lean")),
