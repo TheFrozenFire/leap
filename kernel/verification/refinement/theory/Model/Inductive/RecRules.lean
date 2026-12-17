@@ -475,8 +475,7 @@ theorem restoreExprT_apps_recConst (P : List (OpenBinderH GenHead))
     obtain ⟨xs', hxs', rfl⟩ := h
     exact ⟨xs', hxs', rfl⟩
 
-/-- Opening leading binders at terms in `LevelsIn ps` preserves `LevelsIn ps`. -/
-theorem openBindersT_levelsIn {ps : List Name} :
+private theorem openBindersT_levelsIn {ps : List Name} :
     ∀ {e : GenTerm} {vs : List GenTerm} {body : GenTerm},
       openBindersT e vs = some body → e.LevelsIn ps →
       (∀ v ∈ vs, v.LevelsIn ps) → body.LevelsIn ps
@@ -497,8 +496,7 @@ theorem openBindersT_levelsIn {ps : List Name} :
   | .proj _ _ _, _ :: _, _, h, _, _ | .natLit _, _ :: _, _, h, _, _
   | .strLit _, _ :: _, _, h, _, _ => by simp [openBindersT] at h
 
-/-- Instantiating leading lambdas at terms in `LevelsIn ps` preserves `LevelsIn ps`. -/
-theorem instLamsT_levelsIn {ps : List Name} :
+private theorem instLamsT_levelsIn {ps : List Name} :
     ∀ {t : GenTerm} {vs : List GenTerm} {out : GenTerm},
       instLamsT t vs = some out → t.LevelsIn ps →
       (∀ v ∈ vs, v.LevelsIn ps) → out.LevelsIn ps
@@ -515,8 +513,7 @@ theorem instLamsT_levelsIn {ps : List Name} :
   | .natLit _, _ :: _, _, h, _, _ | .strLit _, _ :: _, _, h, _, _ => by
     simp [instLamsT] at h
 
-/-- Restoration preserves `OpenTermH.LevelsIn ps` when parameter domains and templates lie in `ps`. -/
-theorem restoreExprT_levelsIn (P : List (OpenBinderH GenHead))
+private theorem restoreExprT_levelsIn (P : List (OpenBinderH GenHead))
     (template : GenHead → Option GenTerm) (recName : GenHead → Option GenHead)
     {ps : List Name}
     (hP : ∀ p ∈ P, p.2.LevelsIn ps)
@@ -705,6 +702,7 @@ private theorem genTerm_hasConst_abstractOne {h : GenHead} {ls : List ULevel}
   · exact False.elim hb
   · split at hf <;> exact False.elim hf
 
+/-- Opening bound variables introduces no new constant occurrences. -/
 theorem GenTerm.hasConst_openAt {h : GenHead} {ls : List ULevel}
     {xs : List Nat} {t : GenTerm} (hc : GenTerm.HasConst h ls (t.openAt xs)) : GenTerm.HasConst h ls t := by
   unfold OpenTermH.openAt at hc
@@ -713,6 +711,7 @@ theorem GenTerm.hasConst_openAt {h : GenHead} {ls : List ULevel}
   · split at hb <;> exact False.elim hb
   · exact False.elim hf
 
+/-- A constant occurs in `f.apps xs` iff it occurs in `f` or in some argument in `xs`. -/
 theorem GenTerm.hasConst_apps_iff {h : GenHead} {ls : List ULevel} :
     ∀ {f : GenTerm} {xs : List GenTerm},
       GenTerm.HasConst h ls (f.apps xs) ↔ GenTerm.HasConst h ls f ∨ ∃ x ∈ xs, GenTerm.HasConst h ls x
@@ -731,13 +730,13 @@ theorem GenTerm.hasConst_apps_iff {h : GenHead} {ls : List ULevel} :
         · exact Or.inl (Or.inr hyc)
         · exact Or.inr ⟨y, hy', hyc⟩
 
-theorem GenTerm.hasConst_of_spine_head {h : GenHead} {ls : List ULevel} :
+private theorem GenTerm.hasConst_of_spine_head {h : GenHead} {ls : List ULevel} :
     ∀ {e : GenTerm}, GenTerm.HasConst h ls e.spine.1 → GenTerm.HasConst h ls e
   | .app f _, hc => Or.inl (GenTerm.hasConst_of_spine_head (e := f) (by simpa [OpenTermH.spine] using hc))
   | .bound _, hc | .free _, hc | .sort _, hc | .const _ _, hc | .lam _ _, hc | .pi _ _, hc
   | .letE _ _ _, hc | .proj _ _ _, hc | .natLit _, hc | .strLit _, hc => hc
 
-theorem GenTerm.hasConst_of_spine_arg {h : GenHead} {ls : List ULevel} :
+private theorem GenTerm.hasConst_of_spine_arg {h : GenHead} {ls : List ULevel} :
     ∀ {e a : GenTerm}, a ∈ e.spine.2 → GenTerm.HasConst h ls a → GenTerm.HasConst h ls e
   | .app f x, a, ha, hc => by
     simp only [OpenTermH.spine, List.mem_append, List.mem_singleton] at ha
@@ -806,9 +805,7 @@ private theorem genTerm_hasConst_instLamsT {h : GenHead} {ls : List ULevel} :
   | .letE _ _ _, _ :: _, _, hi, _ | .proj _ _ _, _ :: _, _, hi, _
   | .natLit _, _ :: _, _, hi, _ | .strLit _, _ :: _, _, hi, _ => by simp [instLamsT] at hi
 
-/-- Any constant occurrence in a restored expression comes either verbatim from the input or from
-a head renamed by `recName`, provided neither the parameter domains nor any template contains it. -/
-theorem restoreExprT_hasConst (P : List (OpenBinderH GenHead))
+private theorem restoreExprT_hasConst (P : List (OpenBinderH GenHead))
     (template : GenHead → Option GenTerm) (recName : GenHead → Option GenHead)
     {h : GenHead} {ls : List ULevel}
     (hP : ∀ p ∈ P, ¬ GenTerm.HasConst h ls p.2)

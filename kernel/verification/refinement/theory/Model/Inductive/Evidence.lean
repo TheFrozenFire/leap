@@ -75,6 +75,7 @@ def GenTerm.close (priv : Nat → Name) : GenTerm → Term
   | .natLit k => .natLit k
   | .strLit s => .strLit s
 
+/-- Closing an open term preserves membership of all universe parameters in `ps`. -/
 theorem openTerm_levelsIn_close_iff (priv : Nat → Name) (ps : List Name) :
     ∀ t : OpenTerm, Term.LevelsIn ps (OpenTerm.close priv t) ↔ t.LevelsIn ps
   | .bound _ | .free _ | .natLit _ | .strLit _ | .sort _ | .const _ _ => Iff.rfl
@@ -85,6 +86,7 @@ theorem openTerm_levelsIn_close_iff (priv : Nat → Name) (ps : List Name) :
       (and_congr (openTerm_levelsIn_close_iff priv ps v) (openTerm_levelsIn_close_iff priv ps b))
   | .proj _ _ s => openTerm_levelsIn_close_iff priv ps s
 
+/-- Closing a generated term preserves membership of all universe parameters in `ps`. -/
 theorem genTerm_levelsIn_close_iff (priv : Nat → Name) (ps : List Name) :
     ∀ t : GenTerm, Term.LevelsIn ps (GenTerm.close priv t) ↔ t.LevelsIn ps
   | .bound _ | .free _ | .natLit _ | .strLit _ | .sort _ | .const _ _ => Iff.rfl

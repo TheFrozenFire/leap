@@ -342,6 +342,7 @@ def OpenTermH.LevelsIn {Hd : Type} (ps : List Name) : OpenTermH Hd → Prop
   | .letE t v b => t.LevelsIn ps ∧ v.LevelsIn ps ∧ b.LevelsIn ps
   | .proj _ _ s => s.LevelsIn ps
 
+/-- Mapping heads preserves universe parameter membership in `ps`. -/
 theorem OpenTermH.levelsIn_mapHead {Hd₁ Hd₂ : Type} (f : Hd₁ → Hd₂) {ps : List Name} :
     ∀ {t : OpenTermH Hd₁}, (t.mapHead f).LevelsIn ps ↔ t.LevelsIn ps
   | .bound _ | .free _ | .natLit _ | .strLit _ | .sort _ | .const _ _ => Iff.rfl
@@ -352,6 +353,7 @@ theorem OpenTermH.levelsIn_mapHead {Hd₁ Hd₂ : Type} (f : Hd₁ → Hd₂) {p
       (and_congr (OpenTermH.levelsIn_mapHead f (t := v)) (OpenTermH.levelsIn_mapHead f (t := b)))
   | .proj _ _ s => OpenTermH.levelsIn_mapHead f (t := s)
 
+/-- Variable substitution preserves `LevelsIn ps` when all replacements lie in `ps`. -/
 theorem OpenTermH.levelsIn_mapVars {Hd : Type} {ps : List Name}
     {fb ff : Nat → Nat → OpenTermH Hd}
     (hfb : ∀ d i, (fb d i).LevelsIn ps) (hff : ∀ d x, (ff d x).LevelsIn ps) :
@@ -375,11 +377,13 @@ theorem OpenTermH.levelsIn_mapVars {Hd : Type} {ps : List Name}
   | .proj _ _ s, d, h => OpenTermH.levelsIn_mapVars hfb hff (t := s) d h
   | .natLit _, _, _ | .strLit _, _, _ => trivial
 
+/-- Shifting bound indices preserves `LevelsIn ps`. -/
 theorem OpenTermH.levelsIn_shift {Hd : Type} {ps : List Name}
     {t : OpenTermH Hd} (k : Nat) (ht : t.LevelsIn ps) : (t.shift k).LevelsIn ps :=
   OpenTermH.levelsIn_mapVars (fun _ _ => by dsimp [OpenTermH.LevelsIn])
     (fun _ _ => by dsimp [OpenTermH.LevelsIn]) 0 ht
 
+/-- Substituting a term in `LevelsIn ps` for a bound variable preserves `LevelsIn ps`. -/
 theorem OpenTermH.levelsIn_substOne {Hd : Type} {ps : List Name} {v : OpenTermH Hd}
     (hv : v.LevelsIn ps) {t : OpenTermH Hd} (d : Nat) (ht : t.LevelsIn ps) :
     (t.substOne v d).LevelsIn ps :=
@@ -392,16 +396,18 @@ theorem OpenTermH.levelsIn_substOne {Hd : Type} {ps : List Name} {v : OpenTermH 
         · simp [h1, h2, OpenTermH.LevelsIn])
     (fun _ _ => by dsimp [OpenTermH.LevelsIn]) d ht
 
-theorem OpenTermH.levelsIn_abstractOne {Hd : Type} {ps : List Name}
+private theorem OpenTermH.levelsIn_abstractOne {Hd : Type} {ps : List Name}
     (x : Nat) {t : OpenTermH Hd} (ht : t.LevelsIn ps) : (t.abstractOne x).LevelsIn ps :=
   OpenTermH.levelsIn_mapVars (fun _ _ => by dsimp [OpenTermH.LevelsIn])
     (fun _ _ => by split <;> dsimp [OpenTermH.LevelsIn]) 0 ht
 
+/-- Opening bound variables to free variables preserves `LevelsIn ps`. -/
 theorem OpenTermH.levelsIn_openAt {Hd : Type} {ps : List Name}
     (xs : List Nat) {t : OpenTermH Hd} (ht : t.LevelsIn ps) : (t.openAt xs).LevelsIn ps :=
   OpenTermH.levelsIn_mapVars (fun _ _ => by split <;> dsimp [OpenTermH.LevelsIn])
     (fun _ _ => by dsimp [OpenTermH.LevelsIn]) 0 ht
 
+/-- An iterated application lies in `LevelsIn ps` iff its head and every argument do. -/
 theorem OpenTermH.levelsIn_apps_iff {Hd : Type} {ps : List Name} :
     ∀ {f : OpenTermH Hd} {xs : List (OpenTermH Hd)},
       (f.apps xs).LevelsIn ps ↔ f.LevelsIn ps ∧ ∀ x ∈ xs, x.LevelsIn ps
@@ -415,6 +421,7 @@ theorem OpenTermH.levelsIn_apps_iff {Hd : Type} {ps : List Name} :
       exact (OpenTermH.levelsIn_apps_iff (f := .app f x) (xs := xs)).mpr
         ⟨⟨hf, hxs x (List.mem_cons_self ..)⟩, fun z hz => hxs z (List.mem_cons_of_mem _ hz)⟩
 
+/-- Splitting a term in `LevelsIn ps` into its spine preserves `LevelsIn ps` on head and arguments. -/
 theorem OpenTermH.levelsIn_spine {Hd : Type} {ps : List Name} :
     ∀ {e : OpenTermH Hd}, e.LevelsIn ps →
       e.spine.1.LevelsIn ps ∧ ∀ x ∈ e.spine.2, x.LevelsIn ps
@@ -426,6 +433,7 @@ theorem OpenTermH.levelsIn_spine {Hd : Type} {ps : List Name} :
   | .pi _ _, h | .letE _ _ _, h | .proj _ _ _, h | .natLit _, h | .strLit _, h =>
     ⟨h, fun _ hx => nomatch hx⟩
 
+/-- Binding raw open binders over a body in `LevelsIn ps` preserves `LevelsIn ps`. -/
 theorem OpenTermH.levelsIn_bindRaw {Hd : Type} {ps : List Name} {isLam : Bool} :
     ∀ {bs : List (OpenBinderH Hd)} {body : OpenTermH Hd},
       (∀ b ∈ bs, b.2.LevelsIn ps) → body.LevelsIn ps →
