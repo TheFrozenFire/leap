@@ -24,6 +24,7 @@ open scoped Model.ProofParts
 
 open Metalean Metalean.Checker.Value CategoryTheory Leap.EndStatement Leap.SessionTheory
 open Layered.Check (localTeleMap)
+open Leap.SessionTheory (ctxEquiv_refl typeEq_map_ctx ctxEquiv_toRight ctxEquiv_toLeft ctxEquiv_symm app_typed_congr ctxEquiv_trans)
 
 /-! ### 0. Reusable helpers: `LevelsIn`, `openToDExpr`, `reads_collapse_ord`, `defAuxOrdCtx_wf` -/
 

@@ -1051,9 +1051,24 @@ sync_shared() {
 
 # vm_push ID REPO SHA REF: commit SHA of REPO pushed to ref REF of the VM's clone. A push whose connection drops (the
 # VM's receive-pack ends mid-stream: "unexpected disconnect while reading sideband packet") is tried again, three
-# times in all: a session's VM, minutes of setup in, would otherwise be lost to one dropped connection.
+# times in all: a session's VM, minutes of setup in, would otherwise be lost to one dropped connection. A clone whose
+# automatic gc failed (its gc.log: a disk restore lost an object its history needs) is repaired first: gc runs again,
+# and when it still cannot repack, the clone is made anew, empty, so that the push sends the whole history (its
+# worktrees are made again on their next checkout, vm_tree).
 vm_push() {
   local id=$1 repo=$2 sha=$3 ref=$4 i
+  vm_ssh "$id" bash -s -- "${LEASE_SLOT:-0}" <<'SH' || return 1
+c=/home/agent/code/leap
+[ -e $c/.git/gc.log ] || exit 0
+# Only while no other slot's job runs on the VM: its checkout reads the clone.
+for m in /home/agent/.remote-jobs/slot-*/lease; do
+  [ -e "$m" ] && [ "$m" != "/home/agent/.remote-jobs/slot-$1/lease" ] && exit 0
+done
+rm -f $c/.git/gc.log
+git -C $c gc -q --prune=now 2> /dev/null && exit 0
+echo "the clone lost objects its history needs; making it anew" >&2
+rm -rf $c/.git && git init -q $c && git -C $c config receive.shallowUpdate true
+SH
   for i in 1 2 3; do
     GIT_SSH_COMMAND="ssh -F $R/ssh/$id" git -C "$repo" push -q -f "$id:/home/agent/code/leap" "$sha:$ref" && return 0
     [ "$i" = 3 ] || { say "$id: the push of ${sha:0:12} failed; trying again"; sleep 10; }
@@ -1072,8 +1087,9 @@ vm_tree() {
   vm_ssh "$id" bash -s -- "$tree" "$ref" "$target" "$sha" <<'SH'
 set -euo pipefail
 tree=$1 ref=$2 target=$3 sha=$4
-# A directory at TREE that is no worktree any more (its .git gone, a disk trim's or a lost VM's leftover) is made again.
-if [ ! -e "$tree/.git" ]; then
+# A directory at TREE that is no worktree any more (its .git gone or its clone made anew, a disk trim's, a lost VM's or a
+# repair's leftover) is made again.
+if ! git -C "$tree" rev-parse --git-dir > /dev/null 2>&1; then
   rm -rf "$tree"
   git -C /home/agent/code/leap worktree prune
   git -C /home/agent/code/leap worktree add -q --detach "$tree" "$ref"

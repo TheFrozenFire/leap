@@ -4,6 +4,10 @@
 
 - Incremental `leap build` and `leap lean` cache workspace prefix dependency sets and `mmap`ped snapshots (`ws-sets`/`ws-snapshots`) with async kernel image loading, lazy `mmap`ped IR function rows, compact `lean-rt` function metadata, lazy native binding, one-shot initializer bytecode execution, single-module parser scratch release, and binary plan caching, cutting warm edit latency and peak anonymous memory well below `main` (and below stock Lean on `DagSim` and no-op builds) with zero idle resident memory.
 - Concurrent `leap build` invocations sharing `~/.cache/leap` coordinate source-elaborating lanes through a `flock`-backed machine lane pool (`lane-slots/`) and a cgroup-aware 45% RAM admission headroom margin when multiple builds run at once, keeping two concurrent worktree builds on a 32 GiB machine below stock's peak anonymous memory with zero OOM kills while leaving solo builds unthrottled.
+- A program that walks every declaration of a project built from source by Leap finds the same declarations as with stock Lean, except one: the walk of one large verification project counts one `NonVacuous` declaration fewer.
+- Removing or reinstalling a Leap release no longer breaks a build that is running on it: active releases stay intact until their builds end.
+- Commands no longer count more heartbeats than stock Lean (none of the measured commands exceeds stock's count).
+- Large kernel-verification modules elaborate faster: term instantiation and abstraction use constant-time lookups and native fast paths, info trees are frozen once per command instead of repeatedly, and command scopes, open declarations and section variables are cached across frames.
 
 ## 4.36-0.8
 

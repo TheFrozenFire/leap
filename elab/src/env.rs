@@ -2278,14 +2278,14 @@ pub fn env_names(dir: &Path) -> Names {
 }
 
 const LAZY_DEPS_FILE: &str = "lazy_deps.bin";
-const LAZY_DEPS_MAGIC: &[u8; 8] = b"LDEPS001";
+const LAZY_DEPS_MAGIC: &[u8; 8] = b"LDEPS002";
 
 /// Inputs for [`save_lazy_deps`]: a dependency snapshot backed directly by `.oleap` `Section::Constants`
 /// without materializing `nodes.bin`, `info.bin`, `table.bin`, `consts.bin`, or a term index.
 pub struct LazyDepsSpec<'a> {
     pub fallback_artifacts_dir: &'a Path,
     pub modules: &'a [([u8; 32], u64, u64)],
-    /// `(name, mapped_mod_idx, const_idx, lparams)` in build order (deduplicated).
+    /// `(name, mapped_mod_idx, const_idx, lparams)` in build order, including independent copies.
     pub consts: &'a [(Name, u32, u32, u32)],
     /// `(name, mapped_mod_idx, wf_idx, module_idx)`.
     pub wf_lazy: &'a [(Name, u32, u32, u32)],
@@ -2293,7 +2293,8 @@ pub struct LazyDepsSpec<'a> {
     pub structural_lazy: &'a [(Name, u32, u32, u32)],
     pub const_index: &'a [u32],
     pub module_recs: &'a [ModuleRec],
-    pub dups: &'a [[u32; 2]],
+    /// Pairs of successive constant indices for each repeated name.
+    pub repeated: &'a [[u32; 2]],
     pub modules_txt: &'a str,
     pub imports_txt: &'a str,
     pub visibility_jsonl: &'a str,
@@ -2315,7 +2316,7 @@ pub fn save_lazy_deps(dir: &Path, names: &Names, env_names: u32, spec: &LazyDeps
     }
     replace(&dir.join("const_index.bin"), bytemuck::cast_slice(spec.const_index))?;
     replace(&dir.join("modules.bin"), bytemuck::cast_slice(spec.module_recs))?;
-    replace(&dir.join("dups.bin"), bytemuck::cast_slice(spec.dups))?;
+    replace(&dir.join("dups.bin"), &[])?;
     replace(&dir.join("modules.txt"), spec.modules_txt.as_bytes())?;
     replace(&dir.join("imports.txt"), spec.imports_txt.as_bytes())?;
     replace(&dir.join("visibility.jsonl"), spec.visibility_jsonl.as_bytes())?;
@@ -2353,6 +2354,11 @@ pub fn save_lazy_deps(dir: &Path, names: &Names, env_names: u32, spec: &LazyDeps
         w.u32(struct_idx);
         w.u32(module);
     }
+    w.u32(spec.repeated.len().try_into().expect("repeated declarations fit in u32"));
+    for &[prev, next] in spec.repeated {
+        w.u32(prev);
+        w.u32(next);
+    }
     replace(&dir.join(LAZY_DEPS_FILE), &w.0)?;
     Ok(stamp)
 }
@@ -2360,6 +2366,7 @@ pub fn save_lazy_deps(dir: &Path, names: &Names, env_names: u32, spec: &LazyDeps
 fn read_lazy_deps(
     path: &Path,
     artifacts_dir: Option<&Path>,
+    repeated: &mut rustc_hash::FxHashMap<Name, Vec<u32>>,
 ) -> (ImportedConstants, Vec<Rc<MappedModule>>, rustc_hash::FxHashMap<Name, LazyWf>, rustc_hash::FxHashMap<Name, LazyStructural>) {
     let map = snapshot_mapping(path).unwrap_or_else(|| panic!("{}: empty lazy_deps", path.display()));
     let (consts_offset, n_consts, mapped, wf_lazy, structural_lazy) = {
@@ -2398,6 +2405,12 @@ fn read_lazy_deps(
             let name = Name(r.u32());
             let source = (r.u32(), r.u32(), r.u32());
             structural_lazy.insert(name, LazyStructural { source, decoded: OnceLock::new() });
+        }
+        for _ in 0..r.u32() {
+            let (prev, next) = (r.u32(), r.u32());
+            assert!(prev < next && (next as usize) < n_consts);
+            let name = Name(R(data, consts_offset + 16 * next as usize).u32());
+            repeated.entry(name).or_insert_with(|| vec![prev]).push(next);
         }
         assert!(r.done(), "{}: trailing bytes", path.display());
         (consts_offset, n_consts, mapped, wf_lazy, structural_lazy)
@@ -2447,9 +2460,10 @@ pub fn load_in(dir: &Path, artifacts_dir: Option<&Path>) -> (Store, Env, u64) {
     let index_path = dir.join("const_index.bin");
     let index_file = std::fs::File::open(&index_path).unwrap_or_else(|e| panic!("{}: {e}", index_path.display()));
     let index = MapVec::from_file(&index_file);
+    let mut repeated = Default::default();
     let lazy_path = dir.join(LAZY_DEPS_FILE);
     let (imported, mapped, wf_lazy, structural_lazy) = if lazy_path.is_file() {
-        let (imp, mods, wf, st_lazy) = read_lazy_deps(&lazy_path, artifacts_dir);
+        let (imp, mods, wf, st_lazy) = read_lazy_deps(&lazy_path, artifacts_dir, &mut repeated);
         (Arc::new(imp), mods, wf.into(), st_lazy.into())
     } else {
         (Arc::new(ImportedConstants::read(const_records(dir))), Vec::new(), Default::default(), Default::default())
@@ -2458,7 +2472,7 @@ pub fn load_in(dir: &Path, artifacts_dir: Option<&Path>) -> (Store, Env, u64) {
         mapped, index, index_base: Arc::new(IndexBase::File(index_file)), wf: read_wf(dir).expect("wf.bin").into(),
         structural: read_structural(dir).expect("structural.bin").into(), wf_lazy,
         structural_lazy, lane_decoded: None, lane_memos: None, lane_wf: None, lane_structural: None, revisions: MapVec::default(),
-        revision: 0, last_walk: None, repeated: Default::default(), kernel_only: Default::default() };
+        revision: 0, last_walk: None, repeated, kernel_only: Default::default() };
     (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default(), aliased_roots: Default::default(), fvar_alias_ver: 0, aliased_root_events: Vec::new() }, env, stamp)
 }
 
@@ -2763,6 +2777,56 @@ mod structural_source_tests {
     }
 
     #[test]
+    fn lazy_snapshot_keeps_independent_proofs_in_import_order() {
+        let mut st = Store::empty();
+        let name = st.names.of("sharedProof");
+        let proofs = [st.names.of("firstProof"), st.names.of("secondProof")];
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("leap-proof-order-{}-{nonce}", std::process::id()));
+        let store = root.join("artifacts");
+        let mut modules = Vec::new();
+        for (module, proof) in ["First", "Second"].into_iter().zip(proofs) {
+            let c = Const { name, lparams: vec![], ty: st.prop(), unsafe_: false,
+                kind: Kind::Thm { value: st.cnst(proof, &[]).into(), all: Block::Alone } };
+            let bytes = crate::build::const_section::write(&st, &[&c], &Env::new(vec![]));
+            let header = crate::artifact::Header {
+                module: module.into(), origin: crate::artifact::Origin::Built, base: [0; 32], direct: vec![],
+            };
+            let section = crate::artifact::Section::Constants;
+            let hash = crate::artifact::store(&store, &header, &[], &[(section, &bytes)]).unwrap();
+            let art = crate::artifact::Artifact::open(&store, &hash).unwrap();
+            let (off, len, _) = art.place(section).unwrap();
+            modules.push((hash, off as u64, len as u64));
+        }
+        let mut index = vec![u32::MAX; name.0 as usize + 1];
+        index[name.0 as usize] = 1;
+        let snap = root.join("snap");
+        save_lazy_deps(&snap, &st.names, st.names.len() as u32, &LazyDepsSpec {
+            fallback_artifacts_dir: &store, modules: &modules,
+            consts: &[(name, 0, 0, 0), (name, 1, 0, 0)],
+            wf_lazy: &[], structural_lazy: &[], const_index: &index,
+            module_recs: &[1, 2].map(|n| ModuleRec { hash: 0, bounds: [0, 0, 0, 0, 0, 0, 0, n] }),
+            repeated: &[[0, 1]], modules_txt: "First\nSecond\n", imports_txt: "\n\n",
+            visibility_jsonl: &"{\"module\":false}\n".repeat(2), export_format: "leap-artifact-test\n",
+        }).unwrap();
+        let (mut st, env, _) = load_in(&snap, Some(&store));
+        let mut modules = crate::modules::Modules::load(&snap, &mut st.names, &env);
+        let mut meta = crate::meta::Meta::new(st, env, crate::info::Info::default());
+        let ab = meta.st.names.of("Forward");
+        let ba = meta.st.names.of("Backward");
+        modules.add_module(ab, &[(0, true, false, false), (1, true, false, false)], false);
+        modules.add_module(ba, &[(1, true, false, false), (0, true, false, false)], false);
+        meta.modules = Some(modules);
+        for (module, expected) in [(ab, proofs[1]), (ba, proofs[0]), (ab, proofs[1])] {
+            meta.enter_module(module);
+            let c = meta.env.get(&meta.st, name).unwrap();
+            let proof = meta.env.value(&meta.st, c).unwrap();
+            assert_eq!(meta.st.ex.get(proof), expr::E::Const(expected, Levels(0)));
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn lazy_deps_snapshot_decodes_constants_and_proofs_on_demand() {
         let mut st = Store::empty();
         let u = st.names.of("u");
@@ -2807,7 +2871,7 @@ mod structural_source_tests {
             structural_lazy: &[],
             const_index: &const_index,
             module_recs: &[ModuleRec { hash: 0, bounds: [0, 0, 0, 0, 0, 0, 0, 2] }],
-            dups: &[],
+            repeated: &[],
             modules_txt: "LazyDeps\n",
             imports_txt: "\n",
             visibility_jsonl: "{\"module\":false,\"absent\":[],\"axioms\":[]}\n",

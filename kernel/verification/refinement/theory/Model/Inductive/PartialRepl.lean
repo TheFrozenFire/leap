@@ -24,6 +24,7 @@ namespace Model
 
 open Metalean Metalean.Checker.Value CategoryTheory Leap.EndStatement Leap.SessionTheory
 open Layered.Check (localTeleMap)
+open Leap.SessionTheory (SubstEquiv ctxEquiv_refl ctxEquiv_toRight substEquiv_lift substEquiv_extend app_typed_congr canonicalProjTerm_typing_inv)
 
 /-! ### 1. Definition -/
 

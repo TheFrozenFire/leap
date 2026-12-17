@@ -1486,6 +1486,9 @@ impl Modules {
                 for n in v[key].as_array().into_iter().flatten() {
                     let n = crate::info::name(names, n);
                     let Some(i) = env.index_of(n) else { continue };
+                    let i = env.copies(n).and_then(|copies| copies.iter().copied()
+                        .find(|&j| of_const.get(j as usize) == Some(&(k as u32))))
+                        .map_or(i, |j| j as usize);
                     if of_const.get(i) == Some(&(k as u32)) {
                         form[i] = f;
                     } else if let Some(a) = adopted.get_mut(&(i as u32)).and_then(|a| a.iter_mut().find(|(m, _)| *m == k as u32)) {

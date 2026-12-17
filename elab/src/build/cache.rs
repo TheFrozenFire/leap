@@ -468,7 +468,7 @@ pub(super) fn dependencies(dirs: &[&Path]) -> String {
 
 /// The snapshot of a dependency set: the set's key, its modules' artifact hashes in build order.
 pub(super) fn dependency_set(set: &crate::artifact::Hash) -> String {
-    let mut key = Key::new(b"dependency set snapshot");
+    let mut key = Key::new(b"dependency set snapshot with repeated declarations");
     key.bytes(set);
     key.finish()
 }
