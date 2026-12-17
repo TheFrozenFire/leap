@@ -44470,6 +44470,25 @@ private theorem discovery_result_binary {mid next : parse.Input} {st : inductive
 
 end DiscoveryReplace
 
+/-- A recursive replacement leaves a usable store for the next child, including
+when auxiliary names are allocated from the template counter. -/
+private theorem DiscoveryStore.replace {rows : U32 → Option env.Decl} {ns last : inductive.Nested}
+    {s out : parse.Input} {i j : U32}
+    (store : DiscoveryStore rows ns s) (bound : i.val < termLen s.t.scope)
+    (run : inductive.Nested.replace ns s i = .ok (.Ok j, last, out)) :
+    DiscoveryStore rows last out ∧ j.val < termLen out.t.scope := by
+  rcases store with ⟨core, wf⟩ | ⟨phys, table, handles, wf, localNames⟩
+  · unfold inductive.Nested.replace at run
+    obtain ⟨_, post, _, valid, result⟩ := nested_replace_cache_step
+      nestedReplaceUncachedNeutral _ _ _ _ _ run core wf bound
+    exact ⟨.inl ⟨post, valid⟩, result j rfl⟩
+  · obtain ⟨shape, post, pre, _, valid, names, result⟩ :=
+      nested_replace_terms_frame phys table handles wf localNames bound run
+    have kept := envHandlesIn_mono_terms phys.store.terms.store post.store.terms.store
+      phys.levels.mem post.levels.mem handles pre
+    have table' : EnvRows out.env rows := by rw [shape]; exact table
+    exact ⟨.inr ⟨post, table', kept, valid, names⟩, result j rfl⟩
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the

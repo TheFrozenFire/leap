@@ -5107,7 +5107,8 @@ private theorem nestedReplaceTermsNeutral :
   rw [inductive.Nested.replace.eq_def] at hcall
   exact replaceTermsCacheStep nestedReplaceUncachedTermsNeutral nst s e out rows hcall her heh ht hwf hloc bound
 
-private theorem nested_replace_terms_frame {nst nst' : inductive.Nested} {s s' : parse.Input}
+/-- Name-blind frame for a template replacement with locally numbered auxiliary families. -/
+theorem nested_replace_terms_frame {nst nst' : inductive.Nested} {s s' : parse.Input}
     {rows : U32 → Option env.Decl} {e : U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (ht : TermsPhysOK s.t) (her : EnvRows s.env rows) (heh : EnvHandlesIn s.t rows)
