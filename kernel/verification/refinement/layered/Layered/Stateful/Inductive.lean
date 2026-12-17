@@ -48710,9 +48710,9 @@ private theorem block_public_check_ctors_run {s fState cState : parse.Input}
         simpa [IndHandlesIn] using declHandlesIn_of_prefix (hinputs.1.1 i hi).1 fPhys.terms ck1Phys.terms.terms pre1
       have hh1 : EnvHandlesIn ck1.en.t (rowsAfter g.rows ds) := ckStep_envHandles initPhys pStep.1 (startT.symm ▸ fPhys.envHandles)
       obtain ⟨ck2Phys, pre2, env2, _⟩ := check_ctors_phys_core ck1Phys hh1 hctors1 hinds1 hps1 hls1 hres1 hcheck
-      have back2 := check_ctors_restored_frame checkerBackingFrame hcheck
-      have bases2 := check_ctors_restored_frame checkerPackedBases hcheck
-      have utf82 := check_ctors_restored_frame checkerUtf8Frame hcheck
+      have back2 := check_ctors_term_frame checkerBackingFrame (fun h => checker_bind_backing (res := _) h) (.inl rfl) hcheck
+      have bases2 := check_ctors_term_frame checkerPackedBases (fun h => (checkerBindPacked h).1) (.inl rfl) hcheck
+      have utf82 := check_ctors_term_frame checkerUtf8Frame (fun h => (checkerBindPacked h).2) (.inl rfl) hcheck
       have finalEnv : ck2.en.env = fState.env := env2.trans (pStep.1.2.2.trans startE)
       have pre : TermsPrefix fState.t ck2.en.t := pre1.trans pre2
       have backing : TermsBackingKept fState.t ck2.en.t := (startT ▸ pBack).trans back2
@@ -52153,8 +52153,8 @@ private theorem block_nested_unsafe_closed {reply : env.Environment → DeclMapR
     kFlag, recPs, elim, p1, ck1, end1, t2, checks1', before2, p2, ck2, end2, t4, checks2, before3,
     p3, ck3, end3, t6, checks3, t7, e7, p4, ck4, end4, t9, checks4', depCtx, known, without,
     declared, checked, rulesChecks, hi, hUnivs, hNames, hl1, hb1, hl2, hb2, hLevels, hStart1,
-    hRun1, hParts1, hRecursive, hDeclare2, hStart2, hRun2, hParts2, hDeclare3, hStart3, hRun3,
-    hK, hParts3, hUniv, hStart4, hRun4, hParts4, hDepCtx, hKnown, hDeps, hWithout, hDeclare4,
+    hRun1, hParts1, hRecursive, hDeclare2, hStart2, hRun2, hParts2, hStart3, hRun3,
+    hK, hParts3, hDeclare3, hUniv, hStart4, hRun4, hParts4, hDepCtx, hKnown, hDeps, hWithout, hDeclare4,
     hRules, hInstall⟩ := generate_inner_calls (block_flat_generate_accepted fc.hgen)
   subst univs locals1 binders1 locals2 binders2
   simp only [check.Checker.into_parts] at hParts1 hParts2 hParts3 hParts4
@@ -52191,8 +52191,8 @@ private theorem block_nested_unsafe_closed {reply : env.Environment → DeclMapR
     (fun ind hind => (hInds3 ind (by simpa [vec_deref_val] using hind)).1)
     (fun c hc => (hCtors3 c (by simpa [vec_deref_val] using hc)).1)
     hfsE hcfsE hflagsE (by simpa [vec_deref_val] using hrlen3) hrnE hrsvE
-    p1 p2 p3 p4 hi0 hLevels hStart1 hRun1 hRecursive hDeclare2 hStart2 hRun2 hDeclare3
-    hStart3 hRun3 hK hUniv hStart4 hRun4 hDepCtx hWithout hDeclare4 hRules hInstall
+    p1 p2 p3 p4 hi0 hLevels hStart1 hRun1 hRecursive hDeclare2 hStart2 hRun2 hStart3
+    hRun3 hK hDeclare3 hUniv hStart4 hRun4 hDepCtx hWithout hDeclare4 hRules hInstall
     hTE hHolderE hBaseE hW3E hstE
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
     _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
@@ -52970,16 +52970,17 @@ private theorem block_generate_during_save_core {s₀ s entry out : parse.Input}
       exact ⟨hExtFr.trans hExtLv, hS5Fin, hrecPsB, hElimLt⟩
   obtain ⟨hExt35, hS5, hRecPsB, hElimB⟩ := hS5Step
   -- S6: recursor_declarations + declare + check_computation_rules + install_rules
+  have hExt23b' : ArenasExtend { before2 with t := end2.en.t } before3 := hEnd3T ▸ hExt23b
   have phys5 := hS5.store.reads
   have hExt05 : ArenasExtend entry { before3 with t := t7, env := e7 } :=
-    (((hExt01.trans hExt12).trans hExt23a).trans hExt23b).trans hExt35
+    (((hExt01.trans hExt12).trans hExt23a).trans hExt23b').trans hExt35
   have hNameLe05 : arenaLen entry.env.names ≤ arenaLen e7.names :=
     arenaLen_le_of_extends phys0.keys.tables.1 phys5.keys.tables.1 hExt05.2.2.2.2.1
   have hLvlLe15 : arenaLen end1.en.t.u.levels ≤ arenaLen t7.u.levels :=
     arenaLen_le_of_extends hstep1.1.terms.terms.levels.mem phys5.terms.levels.mem
-      (((hExt12.trans hExt23a).trans hExt23b).trans hExt35).2.2.2.1
+      (((hExt12.trans hExt23a).trans hExt23b').trans hExt35).2.2.2.1
   have hTermLe25 : termLen end2.en.t.scope ≤ termLen t7.scope :=
-    (terms_prefix_lens hEnd2.terms.terms phys5.terms (ht3Eq ▸ hExt35.1)).1
+    (terms_prefix_lens hEnd2.terms.terms phys5.terms ((ht3Eq.trans hEnd3T) ▸ hExt35.1)).1
   obtain ⟨_, -, pick4, sh4⟩ := stage_store_fields hSel4
   have hst4 : StorePhysOK p4.selected t7.scope e7.names := by
     have pk := storePhysOK_for_context hS5.checksPhys pick4
@@ -53104,7 +53105,7 @@ private theorem block_generate_during_save_core {s₀ s entry out : parse.Input}
   have hExtAll : ArenasExtend entry out :=
     ((hExt05.trans hExt56a).trans hExt6ab).trans (hExtDeclChecked.trans hExtInstall)
   have hLvlLe1Out := arenaLen_le_of_extends hstep1.1.terms.terms.levels.mem hS6d.store.reads.terms.levels.mem
-    ((((hExt12.trans hExt23a).trans hExt23b).trans hExt35).trans (hExt56a.trans (hExt6ab.trans (hExtDeclChecked.trans hExtInstall)))).2.2.2.1
+    ((((hExt12.trans hExt23a).trans hExt23b').trans hExt35).trans (hExt56a.trans (hExt6ab.trans (hExtDeclChecked.trans hExtInstall)))).2.2.2.1
   have hAllNodup : (inds.val.map (·.d.name) ++ ctors.val.map (·.d.name) ++ generated.val.map (·.name)).Nodup := by
     have hFN : formersRows.map (·.name) = inds.val.map (·.d.name) := by
       simp only [formersRows, blockFormerRows, blockFormerRow, vec_deref_val, List.map_map, Function.comp_def]
@@ -53918,10 +53919,8 @@ private theorem BlockStageCore.install_rules {s₀ cur out : parse.Input} {g : R
                       rw [rowsAfter_append, ← Layered.Check.clearRules_name (d := d)]
                       simpa [rowsAfter] using hx2
                     rw [h1, h2]
-                    have hb : ∀ (a : Option env.Decl),
-                        (do let x ← (.ok a : Result (Option env.Decl)); .ok (core.option.Option.is_some x)) =
-                          .ok (core.option.Option.is_some a) := fun a => bind_ok a _
-                    rw [hb, hb]; rfl
+                    simp only [bind_ok]
+                    rfl
                   · have hmw : n ∉ (recs.val.map Layered.Check.clearRules).map (·.name) := by
                       simpa [List.map_map, Function.comp_def, Layered.Check.clearRules_name] using hm
                     have hne1 : ∀ d ∈ recs.val, d.name ≠ n := fun d hd he => hm (List.mem_map.mpr ⟨d, hd, he⟩)
@@ -55889,8 +55888,7 @@ private theorem restore_rec_apps_unmapped {entry : parse.Input} {saved : env.Sav
           simpa [sliceRest, vec_deref_val, hctorNone] using this
         rw [hoC] at hs3
         cases Result.ok_injective hs3
-        dsimp only at hs1
-        have hs1 := ite_ok_neg hs1 (by decide)
+        simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hs1
         cases Result.ok_injective hs1
         cases inp
         exact hcall
