@@ -1523,12 +1523,13 @@ impl<H: Host> Rt<H> {
         if self.ref_undo_mode == 0 {
             return;
         }
+        let before_file_name = self.ref_undo_mode == 1 && !self.file_name_observed();
         let log = self.ref_undo.get_or_insert_with(RefUndoLog::default);
         let addr = reference.addr();
         if log.created.contains(&addr) || log.originals.contains_key(&addr) {
             return;
         }
-        if self.ref_undo_mode == 1 && !self.file_name_observed() {
+        if before_file_name {
             log.pre_file_name_writes.insert(addr);
             return;
         }
