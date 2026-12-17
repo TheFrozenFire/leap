@@ -53197,6 +53197,14 @@ private theorem result_bind5_inr_err {α₁ α₂ α₃ α₄ α₅ σ : Type}
   obtain ⟨a₅, -, h⟩ := bind_eq_ok h
   exact ⟨a₅, (Result.ok_injective h).symm⟩
 
+private theorem nested_restore_nonconst_s1 {α : Type} {f : U32 → Bool → Result α} {dflt : Result α}
+    {nv : scope_backend.NodeView} {s1 : α}
+    (hnc : ∀ c e, nv ≠ .Const c e)
+    (hs1 : (match nv with | .Const c e => f c e | _ => dflt) = .ok s1) : dflt = .ok s1 := by
+  cases nv with
+  | Const c e => exact False.elim (hnc c e rfl)
+  | _ => exact hs1
+
 private theorem nested_restore_hcl0 (k : U32) (p : U32 × U32) :
     inductive.Nested.restore.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut k p =
       .ok (decide (p.1 = k), k) := by
@@ -53794,8 +53802,8 @@ private theorem nested_restore_denotes_restoreExprT
       cases hspG : g.spine with
       | mk hdG argsG =>
         obtain ⟨hargsOK, hdenF, hdenArgs⟩ := denotesTerm_spine_inv hden hsp hspG
-        cases hdG with
-        | const hd usG =>
+        by_cases hIsConst : ∃ hd usG, hdG = .const hd usG
+        · obtain ⟨hd, usG, rfl⟩ := hIsConst
           obtain ⟨nU, usU, hcellF, hdenHd, hdenUs⟩ := denotesTerm_const_inv hdenF
           cases nv with
           | Const nU' empty =>
@@ -53946,13 +53954,12 @@ private theorem nested_restore_denotes_restoreExprT
                     ⟨rfl, by simp only [M, blockStageRestoreMaps, haLt, ↓reduceDIte, List.getElem?_eq_getElem hcLt, Option.map]; rfl⟩
           | _ =>
             exact False.elim (view_node_not_const_false hnv hcellF (by intro _ _ he; cases he))
-        | bound _ | free _ | sort _ | app _ _ | lam _ _ | pi _ _ | letE _ _ _ | proj _ _ _ | natLit _ | strLit _ =>
-          have hhs1 : s1 = .inl (nst, inp.t) := by
-            cases nv with
-            | Const _ _ =>
-              exact False.elim (nested_restore_nonconst_head_false hnv hdenF (by intro _ _ he; cases he))
-            | _ => exact (Result.ok_injective hs1).symm
-          exact hrebuild hhs1 (fun hd' us' args' hsp' => by rw [hspG] at hsp'; cases hsp')
+        · have hnc : ∀ hd us, hdG ≠ .const hd us := fun hd us he => hIsConst ⟨hd, us, he⟩
+          have hhs1 : s1 = .inl (nst, inp.t) :=
+            (Result.ok_injective (nested_restore_nonconst_s1
+              (fun c e he => nested_restore_nonconst_head_false (he ▸ hnv) hdenF hnc) hs1)).symm
+          exact hrebuild hhs1 (fun hd' us' args' hsp' => by
+            rw [hspG] at hsp'; exact False.elim (hnc hd' us' (Prod.mk.inj hsp').1.symm))
     · -- Case 3: `restore_all`
       intro _ hal nst' inp inp' es outV gs h hnstEq hmidStep hn hval hden
       subst nst'
