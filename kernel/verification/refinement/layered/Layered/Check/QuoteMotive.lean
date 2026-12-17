@@ -22,6 +22,7 @@ open Aeneas Aeneas.Std Result Kernel KernelModel Leap.EndStatement Leap.Refineme
 open Leap.Refinement.Terms Layered.Terms
 open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Physical
 open Layered.Nbe.Sound
+open Leap.SessionTheory (CtxEquiv SubstEquiv ctxEquiv_toLeft substEquiv_symm substEquiv_lift canonicalProjTerm_typing_inv)
 
 namespace Layered.Check
 

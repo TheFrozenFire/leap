@@ -37,6 +37,7 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std CategoryTheory Kernel Metalean Metalean.Checker.Value
 open Layered.Nbe Layered.Nbe.Sound
 open Leap.EndStatement hiding World
+open Leap.SessionTheory (CtxEquiv SubstEquiv)
 
 namespace Layered.Check
 
