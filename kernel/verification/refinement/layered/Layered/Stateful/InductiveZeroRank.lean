@@ -3508,6 +3508,7 @@ private theorem levelCopyMaxTerms {self : inductive.LevelCopy} {t : term.Terms} 
     exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
   | inl u =>
     simp only at run
+    obtain ⟨bEq, _, run⟩ := bind_eq_ok run
     split at run
     · cases Result.ok_injective run
       exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
@@ -3528,9 +3529,11 @@ private theorem levelCopyMaxTerms {self : inductive.LevelCopy} {t : term.Terms} 
               cases u0 with
               | Max x y =>
                 simp only at s1Call
+                obtain ⟨b6, _, s1Call⟩ := bind_eq_ok s1Call
                 split at s1Call
                 · cases Result.ok_injective s1Call; rfl
-                · split at s1Call
+                · obtain ⟨b7, _, s1Call⟩ := bind_eq_ok s1Call
+                  split at s1Call
                   · cases Result.ok_injective s1Call; rfl
                   · cases Result.ok_injective s1Call
               | Zero => simp only at s1Call; cases Result.ok_injective s1Call
@@ -3553,9 +3556,11 @@ private theorem levelCopyMaxTerms {self : inductive.LevelCopy} {t : term.Terms} 
                 cases u1 with
                 | Max x y =>
                   simp only at s2Call
+                  obtain ⟨b6, _, s2Call⟩ := bind_eq_ok s2Call
                   split at s2Call
                   · cases Result.ok_injective s2Call; rfl
-                  · split at s2Call
+                  · obtain ⟨b7, _, s2Call⟩ := bind_eq_ok s2Call
+                    split at s2Call
                     · cases Result.ok_injective s2Call; rfl
                     · cases Result.ok_injective s2Call
                 | Zero => simp only at s2Call; cases Result.ok_injective s2Call
@@ -3569,6 +3574,7 @@ private theorem levelCopyMaxTerms {self : inductive.LevelCopy} {t : term.Terms} 
               exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
             | inl u2 =>
               simp only at run
+              obtain ⟨b6, _, run⟩ := bind_eq_ok run
               split at run
               · split at run
                 · cases Result.ok_injective run
@@ -3617,6 +3623,7 @@ private theorem levelCopyIMaxTerms {self : inductive.LevelCopy} {t : term.Terms}
         exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
       | inl self2 =>
         simp only at run
+        obtain ⟨b3, _, run⟩ := bind_eq_ok run
         split at run
         · cases Result.ok_injective run
           exact ⟨ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _⟩
