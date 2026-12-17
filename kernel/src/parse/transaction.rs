@@ -237,7 +237,7 @@ mod tests {
         };
         i.declare(Declaration::Inductive(block)).unwrap();
         let bad = i.env.name("Bad");
-        let ty = i.t.node(Node::Bound(0));
+        let ty = i.t.app(ty, ty); // Closed, but applying a sort fails at flush.
         i.declare(Declaration::Axiom {
             signature: Signature { name: bad, params: vec![], ty }, unsafe_: false,
         }).unwrap();
@@ -254,7 +254,9 @@ mod tests {
     #[test]
     fn rollback_discards_queued_jobs_without_spawning_workers() {
         let mut i = input();
-        let bad = i.t.node(Node::Bound(0));
+        let sort = i.t.node(Node::Sort(0));
+        let bad = i.t.app(sort, sort);
+        let terms = i.t.checkpoint();
         let cp = i.checkpoint().unwrap();
         for n in 0..64 {
             let name = i.env.name(&format!("D{n}"));
@@ -273,7 +275,7 @@ mod tests {
         assert!(i.jobs.is_empty() && !i.t.leased() && !i.env.held());
         assert_eq!(i.env.decls().len(), 0);
         assert_eq!(i.count, 0);
-        assert_eq!(i.t.node_len(), 1);
+        assert_eq!(i.t.checkpoint(), terms);
     }
 
     #[test]

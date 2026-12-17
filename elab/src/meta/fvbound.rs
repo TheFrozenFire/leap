@@ -35,6 +35,12 @@ impl FvBound {
 }
 
 impl Meta {
+    /// Cached upper bound on `Expr.0` of every `E::FVar` subterm in `e`, if known.
+    #[inline(always)]
+    pub(crate) fn fvbound_get(&self, e: Expr) -> Option<u32> {
+        self.fvbound.get(e)
+    }
+
     /// `abstract_fvars`, leaving alone the subterms whose free variables are all older than `xs`.
     #[inline]
     pub(crate) fn abstract_fvars_newer(&mut self, e: Expr, xs: &[u32]) -> Expr {
@@ -57,6 +63,26 @@ impl Meta {
         let mut cache = self.st.pool.take();
         let r = self.absn_go(e, off, xs, lower_bound, &mut cache).0;
         self.st.pool.give(cache);
+        r
+    }
+
+    /// `abstract_fvars_newer_at` with caller-precomputed `lower_bound` and a reusable traversal cache.
+    #[inline]
+    pub(crate) fn abstract_fvars_with_cache(
+        &mut self, e: Expr, off: u32, xs: &[u32], lower_bound: u32, cache: &mut Option<Box<TCache>>,
+    ) -> Expr {
+        if e.0 < lower_bound || !self.st.ex.has_fvar(e) {
+            return e;
+        }
+        if let Some(b) = self.fvbound.get(e) && b < lower_bound {
+            return e;
+        }
+        let mut c = match cache.take() {
+            Some(c) => c,
+            None => self.st.pool.take(),
+        };
+        let r = self.absn_go(e, off, xs, lower_bound, &mut c).0;
+        *cache = Some(c);
         r
     }
 

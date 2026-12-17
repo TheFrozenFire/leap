@@ -185,37 +185,42 @@ pub fn phm_find_last<'a, K, V, E>(mut node: Ref<'a, PhmNode<K, V>>, mut hash: u6
 /// Lean's `eraseAux`, consuming the map and borrowing the key. A unary child is promoted into its
 /// parent's entry; collision arrays retain the order of their remaining keys and values.
 pub fn phm_erase<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash: u64, key: Ref<K>) -> Result<Obj<PhmNode<K, V>>, S::Error> {
-    let index = (hash & 31) as usize;
-    match node.borrow().view() {
-        PhmNodeView::Collision(c) => {
+    if phm_find(node.borrow(), hash, |k| keys.equal(key, k))?.is_none() {
+        return Ok(node);
+    }
+    phm_erase_present(keys, node, hash, key)
+}
+
+fn phm_erase_present<K, V, S: Keys<K>>(keys: &mut S, node: Obj<PhmNode<K, V>>, hash: u64, key: Ref<K>) -> Result<Obj<PhmNode<K, V>>, S::Error> {
+    match node.into_mut() {
+        PhmNodeMut::Collision(mut c) => {
+            let (ks, vs) = (c.replace_ks(Obj::empty()), c.replace_vs(Obj::empty()));
             let mut found = None;
-            for (i, k) in c.ks().iter().enumerate() {
+            for (i, k) in ks.borrow().iter().enumerate() {
                 if keys.equal(key, k)? { found = Some(i); break; }
             }
-            let Some(i) = found else { return Ok(node) };
-            let PhmNodeMut::Collision(mut c) = node.into_mut() else { unreachable!("a collision node") };
-            let (ks, vs) = (c.replace_ks(Obj::empty()), c.replace_vs(Obj::empty()));
+            let Some(i) = found else {
+                c.set_ks(ks);
+                c.set_vs(vs);
+                return Ok(c.into_obj());
+            };
             c.set_ks(Obj::array_of(ks.borrow().iter().enumerate().filter(|&(j, _)| j != i).map(|(_, k)| k.to_owned()).collect::<Vec<_>>().into_iter()));
             c.set_vs(Obj::array_of(vs.borrow().iter().enumerate().filter(|&(j, _)| j != i).map(|(_, v)| v.to_owned()).collect::<Vec<_>>().into_iter()));
-            return Ok(c.into_obj());
+            Ok(c.into_obj())
         }
-        PhmNodeView::Entries(e) => match e.es().get(index).expect("a node of 32 entries").view() {
-            PhmEntryView::Null => return Ok(node),
-            PhmEntryView::Entry(x) if !keys.equal(key, x.key())? => return Ok(node),
-            PhmEntryView::Ref(r) if phm_find(r.node(), hash >> 5, |k| keys.equal(key, k))?.is_none() => return Ok(node),
-            _ => {}
-        },
+        PhmNodeMut::Entries(e) => {
+            let index = (hash & 31) as usize;
+            e.try_update_es(|entries| entries.try_update(index, |entry| Ok(match entry.into_mut() {
+                PhmEntryMut::Ref(r) => {
+                    let r = r.try_update_node(|node| phm_erase_present(keys, node, hash >> 5, key))?;
+                    let PhmEntryView::Ref(updated) = r.get().view() else { unreachable!("a reference entry") };
+                    let promoted = unary(updated.node()).map(|(k, v)| Obj::<Entry<K, V>>::entry(k.to_owned(), v.to_owned()));
+                    promoted.unwrap_or_else(|| r.into_obj())
+                }
+                _ => null(),
+            }))).map(|e| e.into_obj())
+        }
     }
-    let PhmNodeMut::Entries(e) = node.into_mut() else { unreachable!("an entries node") };
-    e.try_update_es(|entries| entries.try_update(index, |entry| Ok(match entry.into_mut() {
-        PhmEntryMut::Ref(r) => {
-            let r = r.try_update_node(|node| phm_erase(keys, node, hash >> 5, key))?;
-            let PhmEntryView::Ref(updated) = r.get().view() else { unreachable!("a reference entry") };
-            let promoted = unary(updated.node()).map(|(k, v)| Obj::<Entry<K, V>>::entry(k.to_owned(), v.to_owned()));
-            promoted.unwrap_or_else(|| r.into_obj())
-        }
-        _ => null(),
-    }))).map(|e| e.into_obj())
 }
 
 /// The one entry of a node that has exactly one, not in a nested node.
