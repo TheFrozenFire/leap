@@ -391,7 +391,7 @@ theorem aux_recursor_str_eq {k : Nat} {initial suffix : String} {text : Str} {di
     (deref : alloc.string.String.Insts.CoreOpsDerefDerefStr.deref suffix = Result.ok text) :
     strToUTF8? text = some s!"rec_{k + 1}" := by
   have hinit : initial = "rec_" :=
-    (strOfString_eq_toStr (strOfString_stringOfStr seed) "rec_").mp rfl
+    stringOfStr_toStr (b := "rec_") (by rw [U32.max_eq]; decide) seed
   have hsuf := push_decimal_eq_toString initial digits suffix decimal
   rw [hinit, num] at hsuf
   have hread : StdModel.strOfString suffix = Result.ok text := deref
@@ -407,9 +407,12 @@ theorem aux_recursor_str_eq {k : Nat} {initial suffix : String} {text : Str} {di
       simp only [Slice.from_val, Array.toList_map, List.map_map]
       rw [Leap.Refinement.Terms.byteArray_toList_eq_data_toList]
       simp [Function.comp_def]
-    rw [bytes, hsuf]
-    simp [String.fromUTF8?, String.isValidUTF8]
-  · cases hread
+    rw [bytes]
+    have hRound : String.fromUTF8? suffix.toByteArray = some suffix := by
+      simp [String.fromUTF8?, suffix.isValidUTF8]
+    rw [hRound, hsuf]
+    rfl
+  · simp at hread
 
 /-- The decimal writer (`env.rs:712-722`) appends decimal digits. -/
 theorem push_decimal_digits : ∀ text n out, env.push_decimal text n = Result.ok out → ∃ D, out = text ++ D ∧ DigitText D := by
