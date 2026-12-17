@@ -163,7 +163,12 @@ lane() {
     (
       t=$(date +%s)
       oom=$(vm_ssh "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat") || oom=
+      # The CPU time the hypervisor gave other guests over the part (/proc/stat's steal, of all ticks): a part's wall
+      # time compares with another's only at low steal on the same CPU model (cpus.txt), as stock's baselines do.
+      steal0=$(vm_ssh "$id" "awk '\$1 == \"cpu\" {print \$9, \$2 + \$3 + \$4 + \$5 + \$6 + \$7 + \$8 + \$9}' /proc/stat") || steal0=
       status=$(run_part "$id" "$part") || status=1
+      steal1=$(vm_ssh "$id" "awk '\$1 == \"cpu\" {print \$9, \$2 + \$3 + \$4 + \$5 + \$6 + \$7 + \$8 + \$9}' /proc/stat") || steal1=
+      [ -z "$steal0" ] || [ -z "$steal1" ] || echo "$part $steal0 $steal1" | awk '{printf "%s %.2f\n", $1, 100 * ($4 - $2) / ($5 - $3 > 0 ? $5 - $3 : 1)}' >> "$out/steal.txt"
       # Lost with its VM (unreachable for 10 minutes): the VM's failure; the part runs again on another slot (below).
       [ "$status" != 255 ] || vm_failed "$id" "validation part $part lost its connection"
       why=$(part_incomplete "$id" "$part" "$status") || why="its completeness check failed"
