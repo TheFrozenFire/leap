@@ -6868,7 +6868,16 @@ pub(super) fn environments_equivalent<C: Core>(
     let e0 = Env::of(env0)?;
     let e1 = Env::of(c1.borrow())?;
     let e2 = Env::of(c2.borrow())?;
-    if !e1.constants().same(e0.constants()) || !e2.constants().same(e0.constants()) {
+    let consts_unchanged = |e: Env<'_>| {
+        e.constants().same(e0.constants())
+            || (e.engine()
+                && e0.engine()
+                && e.epoch() == e0.epoch()
+                && e.scope() == e0.scope()
+                && constants_ref(e.constants()).extra.is_none()
+                && constants_ref(e0.constants()).extra.is_none())
+    };
+    if !consts_unchanged(e1) || !consts_unchanged(e2) {
         return Ok(false);
     }
     for f in 1..8 {
