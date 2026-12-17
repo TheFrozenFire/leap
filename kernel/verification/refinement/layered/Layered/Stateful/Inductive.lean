@@ -44686,6 +44686,15 @@ private theorem discovery_mapped_keys {s : parse.Input} {np : Nat}
     exact .cons (discovery_read_key names levels (real _ List.mem_cons_self r read) read eq)
       (ih fun p mem => real p (List.mem_cons_of_mem _ mem))
 
+private theorem discovery_clean_seeds {b : BlockDecl} {seeds : List (List (DExpr SessionHead))}
+    (shape : BlockSeeds b seeds) : ∀ d ∈ seeds.flatten, dexprNoPriv d := by
+  intro d mem
+  obtain ⟨ss, family, hd⟩ := List.mem_flatten.mp mem
+  obtain ⟨_, _, ctors⟩ := List.Forall₂.mem_right shape _ family
+  obtain ⟨_, _, eq⟩ := List.Forall₂.mem_right ctors _ hd
+  obtain ⟨_, read, peel⟩ := Option.bind_eq_some_iff.mp eq
+  exact dexpr_noPriv_peelPis peel (dexpr_noPriv_of_toClosedDExpr_term read)
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
