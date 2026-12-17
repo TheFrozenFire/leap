@@ -3380,7 +3380,8 @@ private theorem declHandlesIn_of_termsPrefix {t t' : term.Terms} {d : env.Decl}
   envHandlesIn_mono_terms (rows := fun _ => some d) ht.store.terms.store ht'.store.terms.store
     ht.levels.mem ht'.levels.mem (fun _ _ hd => by cases hd; exact h) hpre 0#u32 d rfl
 
-private theorem nestedTermsWF_grow {nst : inductive.Nested} {t t' : term.Terms}
+/-- A term prefix preserves all term and level bounds of a nested pass. -/
+theorem nestedTermsWF_grow {nst : inductive.Nested} {t t' : term.Terms}
     (h : NestedTermsWF nst t) (ht : TermsPhysOK t) (ht' : TermsPhysOK t')
     (hpre : TermsPrefix t t') : NestedTermsWF nst t' := by
   have termsLe := termLen_le_of_termsPrefix ht ht' hpre
@@ -3428,7 +3429,8 @@ private theorem terms_level_meta_frame {t t' : term.Terms} {u : level_ast.Univ} 
      mapKeep⟩
   exact ⟨phys, pre, termsMeta_of_backings backing bases, bound⟩
 
-private theorem terms_constant_terms_frame {t t' : term.Terms} {n : U32} {args : Slice U32}
+/-- Building a constant preserves the term metadata and bounds its handle without a name bound. -/
+theorem terms_constant_terms_frame {t t' : term.Terms} {n : U32} {args : Slice U32}
     {out : U32} (ht : TermsPhysOK t) (hcall : term.Terms.constant t n args = .ok (out, t')) :
     TermsPhysOK t' ∧ TermsPrefix t t' ∧ TermsMetaKept t t' ∧ out.val < termLen t'.scope := by
   unfold term.Terms.constant at hcall
@@ -3459,7 +3461,8 @@ private theorem terms_apps_loop_terms_frame :
     obtain ⟨ht2, pre2, meta2, bound2⟩ := ih _ _ _ _ hcall ht1
     exact ⟨ht2, pre1.trans pre2, meta1.trans meta2, fun _ => bound2 bound1⟩
 
-private theorem terms_apps_terms_frame {t t' : term.Terms} {f e : U32} {args : Slice U32}
+/-- Building applications preserves the metadata without name bounds. The result needs a bounded head for the empty spine. -/
+theorem terms_apps_terms_frame {t t' : term.Terms} {f e : U32} {args : Slice U32}
     (ht : TermsPhysOK t) (hcall : term.Terms.apps t f args = .ok (e, t')) :
     TermsPhysOK t' ∧ TermsPrefix t t' ∧ TermsMetaKept t t' ∧
       (f.val < termLen t.scope → e.val < termLen t'.scope) := by
