@@ -96,7 +96,7 @@ theorem cases (h : BlockShape b rs nst) {r : Row} (hr : r ∈ rs) :
       ∃ p i m mi rules kk T, r.kind = .recursor p i m mi rules kk T) := by
   rcases mem_take_drop_split b.types.length (totalCtorsT b) hr with h1 | h2 | h3
   · exact Or.inl (h.mem_take h1)
-  · obtain ⟨⟨t, c⟩, hic, hsig, hk⟩ := forall₂_mem_right_mem h.ctors _ h2
+  · obtain ⟨⟨t, c⟩, hic, hsig, hk⟩ := List.Forall₂.mem_right h.ctors _ h2
     simp only [List.mem_flatMap, List.mem_map, Prod.mk.injEq] at hic
     obtain ⟨t', ht', c', hc', rfl, rfl⟩ := hic
     exact Or.inr (Or.inl ⟨t', ht', c', hc', hsig, hk⟩)

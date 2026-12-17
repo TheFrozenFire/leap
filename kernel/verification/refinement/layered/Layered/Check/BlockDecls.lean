@@ -213,7 +213,7 @@ theorem block_tail_declsClosed {input out4 input5 out : parse.Input}
   refine DeclsClosed.of_rows hdc henv hx hrowsOut (fun n d hd => ?_) hspell (fun n d hR' hrn => ?_)
   · have hne : ∀ x ∈ ds, x.name ≠ n := by
       intro x hx hxn
-      obtain ⟨ik, hik, ident, rfl⟩ := forall₂_mem_right_mem hds x hx
+      obtain ⟨ik, hik, ident, rfl⟩ := List.Forall₂.mem_right hds x hx
       have hi : ik.1 ∈ inds.val := (List.of_mem_zip hik).1
       rw [hfreshB _ (by simpa [← hxn] using indName ik.1 hi)] at hd
       cases hd
@@ -221,7 +221,7 @@ theorem block_tail_declsClosed {input out4 input5 out : parse.Input}
   · rcases foldl_update_cases (·.name) id ds (R := R) hR' with ⟨x, hx, hxn, hxd⟩ | hRn
     · simp only [id] at hxd
       subst hxd
-      obtain ⟨ik, hik, ident, rfl⟩ := forall₂_mem_right_mem hds x hx
+      obtain ⟨ik, hik, ident, rfl⟩ := List.Forall₂.mem_right hds x hx
       have hi : ik.1 ∈ inds.val := (List.of_mem_zip hik).1
       obtain ⟨hp, hctors, hall⟩ := hindMeta ik.1 hi
       refine ⟨fun h => (by rw [hp] at h; cases h), fun m hm => ?_, ?_⟩

@@ -2921,7 +2921,7 @@ resume_proof generateRows := by
 resume_proof generateRows := by
   have hdsNames : ∀ d ∈ ds, d.name ∈ inds.val.map (·.d.name) := by
     intro d hd
-    obtain ⟨⟨ind, il⟩, hmem, hrow⟩ := forall₂_mem_right_mem hds1 _ hd
+    obtain ⟨⟨ind, il⟩, hmem, hrow⟩ := List.Forall₂.mem_right hds1 _ hd
     obtain ⟨_, _, -, rfl⟩ := hrow
     exact List.mem_map.mpr ⟨ind, List.of_mem_zip hmem |>.1, rfl⟩
   have hpCast : TeleWF L₀.E (fun _ => True) .nil (hnlevels ▸ hnparams ▸ I.params) := by

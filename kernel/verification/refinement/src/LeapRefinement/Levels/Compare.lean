@@ -546,7 +546,7 @@ theorem increment_spec {poly out : Slice Mono} (hne : poly.val ≠ [])
     simp [he] at this
     exact hne this
   · intro m hm
-    obtain ⟨a, _, ha⟩ := forall₂_mem_right_mem hr _ hm
+    obtain ⟨a, _, ha⟩ := List.Forall₂.mem_right hr _ hm
     omega
 
 /-! ### Natural handle valuations and branch choices (`Valuation.lean`, `Choices.lean`) -/

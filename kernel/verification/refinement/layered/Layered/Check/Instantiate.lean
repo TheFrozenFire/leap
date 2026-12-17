@@ -225,7 +225,7 @@ theorem RawLvlMap.levelsOK_inst {levels : Nat → Option level_ast.Univ} {R : U3
   | sort hr => exact one _ _ hr
   | const hf =>
     intro ha l' hl'
-    obtain ⟨l, hl, hr⟩ := forall₂_mem_right_mem hf l' hl'
+    obtain ⟨l, hl, hr⟩ := List.Forall₂.mem_right hf l' hl'
     exact one _ _ hr (ha l hl)
   | app _ _ ih1 ih2 | lam _ _ ih1 ih2 | pi _ _ ih1 ih2 => exact fun ha => ⟨ih1 ha.1, ih2 ha.2⟩
   | letE _ _ _ ih1 ih2 ih3 => exact fun ha => ⟨ih1 ha.1, ih2 ha.2.1, ih3 ha.2.2⟩

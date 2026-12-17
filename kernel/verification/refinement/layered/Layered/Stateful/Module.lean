@@ -9837,7 +9837,7 @@ theorem enter_module_view_ok_repM
       · rw [reg.orderedParents] at hpMem
         obtain ⟨⟨pOrd', bits⟩, hpPairMem, hpEq⟩ := List.mem_map.mp hpMem
         dsimp only at hpEq; subst hpEq
-        obtain ⟨imp, himpMem, hpair⟩ := forall₂_mem_right_mem reg.orderedImports _ hpPairMem
+        obtain ⟨imp, himpMem, hpair⟩ := List.Forall₂.mem_right reg.orderedImports _ hpPairMem
         obtain ⟨idx₂, hidx₂Mod, hidx₂Clo⟩ := hrep.views.closureSupport imp pOrd' ord hpair.1 hincP
         have hidx₂Ne : idx₂ ≠ modIdx := by
           intro heq; subst heq
@@ -17276,7 +17276,7 @@ theorem append_inactive_block_views {s out : parse.Input} {k : Model.KM}
     rcases List.mem_append.mp mem with old | new
     · obtain ⟨h, d, found, den⟩ := prior.effectiveForward r old
       exact ⟨h, d, keeps h d found, den.mono grow⟩
-    · obtain ⟨d, member, den⟩ := forall₂_mem_right_mem ordered _ new
+    · obtain ⟨d, member, den⟩ := List.Forall₂.mem_right ordered _ new
       exact ⟨d.name, d, (lookup _ _).mpr (.inr ⟨member, rfl⟩), den⟩
   · intro h d atRow
     rw [effective]
@@ -17601,7 +17601,7 @@ theorem append_inactive_block_views_grow {s out : parse.Input} {k : Model.KM}
     rcases List.mem_append.mp mem with old | new
     · obtain ⟨h, d, found, den⟩ := prior.effectiveForward r old
       exact ⟨h, d, keeps h d found, den.mono grow⟩
-    · obtain ⟨d, member, den⟩ := forall₂_mem_right_mem ordered _ new
+    · obtain ⟨d, member, den⟩ := List.Forall₂.mem_right ordered _ new
       exact ⟨d.name, d, (lookup _ _).mpr (.inr ⟨member, rfl⟩), den⟩
   · intro h d atRow
     rw [effective]
@@ -23226,7 +23226,7 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
         keeps key dEq atRow, hnoAx, hnoOp, (visible key).trans seen,
         fun hne => copyPositive key disp (hco hne)⟩
     · have member : model ∈ entry.rows := by simpa using (List.mem_filter.mp new).1
-      obtain ⟨raw, atRaw, denoted⟩ := forall₂_mem_right_mem ordered _ member
+      obtain ⟨raw, atRaw, denoted⟩ := List.Forall₂.mem_right ordered _ member
       exact (noQuotient raw atRaw .type fam eqName (kind ▸ denoted.kind)).elim
   · intro c disp hmi hdisp hrow
     rw [mintedCol] at hmi
@@ -23279,7 +23279,7 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
     rcases List.mem_append.mp member with earlier | appended
     · obtain ⟨h, raw, found, meaning⟩ := prior.views.effectiveForward row earlier
       exact ⟨h, raw, keeps h raw found, meaning.mono grow⟩
-    · obtain ⟨raw, mem, den⟩ := forall₂_mem_right_mem ordered _ appended
+    · obtain ⟨raw, mem, den⟩ := List.Forall₂.mem_right ordered _ appended
       exact ⟨raw.name, raw, (lookup _ _).mpr (.inr ⟨mem, rfl⟩), den⟩
   · intro h raw atRow
     rw [effective]

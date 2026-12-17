@@ -393,8 +393,8 @@ theorem recursor_rows_closed {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.E
   have hMvS : ∀ q ∈ Is.map (·.2.2), ∀ j, FreeIn j q.2 → addQs (fun _ => False) pqs j.val := by
     intro q hq j hj
     obtain ⟨iq, hiq, rfl⟩ := List.mem_map.mp hq
-    obtain ⟨info, hinfo, hI⟩ := forall₂_mem_right_mem hIs _ hiq
-    obtain ⟨i, -, n, hc⟩ := forall₂_mem_right_mem hcertsM _ hinfo
+    obtain ⟨info, hinfo, hI⟩ := List.Forall₂.mem_right hIs _ hiq
+    obtain ⟨i, -, n, hc⟩ := List.Forall₂.mem_right hcertsM _ hinfo
     exact (hc.scoped hI).2.2 j hj
   have hMiS : ∀ q ∈ Miv, ∀ j, FreeIn j q.2 → addQs (addQs (fun _ => False) pqs) (Is.map (·.2.2)) j.val := by
     intro q hq j hj
@@ -409,8 +409,8 @@ theorem recursor_rows_closed {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.E
   obtain ⟨ik, hik, hdo⟩ := forall₂_mem_left' hdecls hd
   obtain ⟨iq, hiq, -, -, -, -, hty, rules, hkind, hrules⟩ := hdo
   have hiqm : iq ∈ Is := List.mem_of_getElem? hiq
-  obtain ⟨info, hinfo, hI⟩ := forall₂_mem_right_mem hIs _ hiqm
-  obtain ⟨i, -, n, hc⟩ := forall₂_mem_right_mem hcertsM _ hinfo
+  obtain ⟨info, hinfo, hI⟩ := List.Forall₂.mem_right hIs _ hiqm
+  obtain ⟨i, -, n, hc⟩ := List.Forall₂.mem_right hcertsM _ hinfo
   obtain ⟨hIT, hmaj, -⟩ := hc.scoped hI
   refine ⟨⟨_, hty, freeBound_eq_zero_iff.mpr
     (recTyRaw_closed hTP hMvS hMiS hIT hmaj (List.mem_map_of_mem hiqm))⟩, ?_⟩

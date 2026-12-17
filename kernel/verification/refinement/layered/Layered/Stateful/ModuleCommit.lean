@@ -7406,7 +7406,7 @@ private theorem no_fixed_copy_at_publication
     (p := fun (e : Model.MEntry) => e.rows.any (fun row => row.name == copiedName)) found
   obtain ⟨row, inEntry, sameName⟩ := List.any_eq_true.mp hasRow
   have inPayload := List.mem_flatMap.mpr ⟨entry, member, (entry.wireRows_mem_iff row).mpr inEntry⟩
-  obtain ⟨key, keyMem, denotes⟩ := forall₂_mem_right_mem hdeclsDen _ inPayload
+  obtain ⟨key, keyMem, denotes⟩ := List.Forall₂.mem_right hdeclsDen _ inPayload
   have rowName : row.name = copiedName := by simpa using sameName
   have sameKey := DenotesName.inj keys (rowName ▸ denotes) (copied.mono hExt1)
   exact distinctive (noFixedRelocation actual disp nm (sameKey ▸ keyMem) hco named fixed)

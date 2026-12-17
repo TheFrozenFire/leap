@@ -1398,7 +1398,7 @@ theorem physTermTree_levelsIn {W : Layered.Nbe.World} {decodeName : U32 → Opti
     | const h' hus =>
       cases nd_eq h h'
       intro l hl
-      obtain ⟨x, hx, hxl⟩ := forall₂_mem_right_mem hls _ hl
+      obtain ⟨x, hx, hxl⟩ := List.Forall₂.mem_right hls _ hl
       exact physLevel_paramsIn hps hxl (hus x hx)
     | _ => exact absurd (nd_eq h ‹_›) (by simp)
   | app h _ _ ihf iha =>
