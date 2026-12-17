@@ -53918,7 +53918,7 @@ private theorem BlockStageCore.install_rules {s₀ cur out : parse.Input} {g : R
                       rw [rowsAfter_append, ← Layered.Check.clearRules_name (d := d)]
                       simpa [rowsAfter] using hx2
                     rw [h1, h2]
-                    dsimp only [bind, Aeneas.Std.Result.bind, core.option.Option.is_some]
+                    simp only [bind_tc_ok]
                     rfl
                   · have hmw : n ∉ (recs.val.map Layered.Check.clearRules).map (·.name) := by
                       simpa [List.map_map, Function.comp_def, Layered.Check.clearRules_name] using hm
