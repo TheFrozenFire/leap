@@ -4738,7 +4738,8 @@ theorem checkerVerdictFrame {T : Type} {en : nbe.Engine} {r : core.result.Result
   all_goals checker_frame_return h keeps laws
 
 include laws in
-private theorem checkerInferTermFrame {en : nbe.Engine} {e : U32} {checked : Bool}
+/-- Inference preserves the checker term frame through the diagnostic verdict. -/
+theorem checkerInferTermFrame {en : nbe.Engine} {e : U32} {checked : Bool}
     {out : core.result.Result nbe.V (error_ast.Error error.Diagnostic) × nbe.Engine}
     (call : nbe.Engine.infer_term en checked e = .ok out) : keeps en.t out.2.t := by
   unfold nbe.Engine.infer_term at call
@@ -6347,7 +6348,8 @@ private theorem minorCallbackFrame : RuleTelescopeFrameCallback keeps
   all_goals rec_terms_return call keeps laws
 
 include laws in
-private theorem ctorFieldsFrame {ck : check.Checker} {ctor : inductive.Ctor}
+/-- Opening constructor parameters and fields preserves the checker term frame. -/
+theorem ctorFieldsFrame {ck : check.Checker} {ctor : inductive.Ctor}
     {params : Slice U32} {out}
     (h : inductive.ctor_fields ck ctor params = .ok out) : keeps ck.en.t out.2.en.t := by
   rw [inductive.ctor_fields.eq_def] at h
