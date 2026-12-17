@@ -3100,14 +3100,18 @@ impl Workspace {
                         }
                     }
                     let staging = diag_plan_path.with_extension(format!("tmp-{}", unique_suffix()));
+                    let mut staging_guard = TempPath::new(staging.clone());
                     let linked = std::fs::hard_link(&cached_plan, &staging).is_ok()
                         || std::fs::copy(&cached_plan, &staging).is_ok();
                     if linked {
-                        if std::fs::rename(&staging, &diag_plan_path).is_err() {
-                            let _ = std::fs::remove_file(&staging);
+                        if std::fs::rename(&staging, &diag_plan_path).is_ok() {
+                            staging_guard.disarm();
                         }
-                    } else if let Ok(json) = serde_json::to_vec(&plan) {
-                        let _ = write_atomic(&diag_plan_path, &json);
+                    } else {
+                        drop(staging_guard);
+                        if let Ok(json) = serde_json::to_vec(&plan) {
+                            let _ = write_atomic(&diag_plan_path, &json);
+                        }
                     }
                 }
             }
