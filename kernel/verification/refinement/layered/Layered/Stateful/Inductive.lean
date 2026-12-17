@@ -55306,8 +55306,8 @@ private theorem block_generate_inner_leaf
     kFlag, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2, before3,
     p3, ck3, end3, t6, checks3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known, without,
     declared, checked, rulesChecks, hi, hUnivs, hNames, hl1, hb1, hl2, hb2, hLevels, hStart1,
-    hRun1, hParts1, hRecursive, hDeclare2, hStart2, hRun2, hParts2, hDeclare3, hStart3, hRun3,
-    hK, hParts3, hUniv, hStart4, hRun4, hParts4, hDepCtx, hKnown, hDeps, hWithout, hDeclare4,
+    hRun1, hParts1, hRecursive, hDeclare2, hStart2, hRun2, hParts2, hStart3, hRun3,
+    hK, hParts3, hDeclare3, hUniv, hStart4, hRun4, hParts4, hDepCtx, hKnown, hDeps, hWithout, hDeclare4,
     hRules, hInstall⟩ := generate_inner_calls (block_flat_generate_accepted hgen)
   have heFirst : i = first := Option.some.inj ((Layered.Nbe.slice_index_usize_eq hi).symm.trans hfirst)
   subst i univs locals1 binders1 locals2 binders2
@@ -55324,8 +55324,8 @@ private theorem block_generate_inner_leaf
     (fun c hc ind hind => by rw [(hCtorFacts c hc).2.2, (hIndFacts ind hind).2])
     hRecLen hRecBounds
     (fun _ _ ind _ hind _ _ _ => (hIndFacts ind (List.mem_of_getElem? hind)).2)
-    p1 p2 p3 p4 hfirst hLevels hStart1 hRun1 hRecursive hDeclare2 hStart2 hRun2 hDeclare3 hStart3 hRun3
-    hK hUniv hStart4 hRun4 hDepCtx hWithout hDeclare4 hRules hInstall hT hHolder hBase hW0 hstW0
+    p1 p2 p3 p4 hfirst hLevels hStart1 hRun1 hRecursive hDeclare2 hStart2 hRun2 hStart3 hRun3
+    hK hDeclare3 hUniv hStart4 hRun4 hDepCtx hWithout hDeclare4 hRules hInstall hT hHolder hBase hW0 hstW0
   obtain ⟨G1, Δ1, ul, pqs, ds, G3, Δ3, G5, Δ5, G7, Δ7,
     -, -, -, -, -, -, -, -, -, -, -, -, -, hrun1, -, hTP1, -, -, -, hCtorsLink, hdsInd, hIdxLen,
     ⟨_, ho3, -, -, -, hloc3⟩, -, -, -, -, -, hxNi1, hxN13, -, -, hΔ3u, -, hCtorCerts,
