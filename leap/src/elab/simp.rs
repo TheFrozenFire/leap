@@ -2075,7 +2075,9 @@ impl<C: Core> Elab<C> {
         let v = self.m.get_level(et)?;
         let ft = self.m.infer(f)?;
         let ft = self.m.with_transparency(T::Default, |m| m.whnf(ft))?;
-        let E::Pi(x, _, _, bx) = self.m.st_ref().get(ft) else { return err("failed to build congruence proof, function expected") };
+        let E::Pi(x, _, _, bx) = self.m.st_ref().get(ft) else {
+            return self.throw_msg(crate::md!["failed to build congruence proof, function expected", crate::meta::msg_data::MsgData::Indent(f)]);
+        };
         let beta = self.m.st().lam(x, BI::Default, alpha, bx);
         let proof = self.mk_const_app("congrFun", &[u, v], &[alpha, beta, f, r.expr, hf, a]);
         Ok(SRes::new(e2, Some(proof)))
