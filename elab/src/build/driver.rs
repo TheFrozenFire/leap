@@ -1567,7 +1567,7 @@ pub(crate) fn deps_snapshot_with_progress(
         let mut lazy_modules = Vec::with_capacity(set.modules.len());
         let mut lazy_consts: Vec<(Name, u32, u32, u32)> = Vec::new();
         let mut const_index_map: FxHashMap<Name, u32> = FxHashMap::default();
-        let mut dups: Vec<[u32; 2]> = Vec::new();
+        let mut repeated: Vec<[u32; 2]> = Vec::new();
         let mut module_recs: Vec<crate::env::ModuleRec> = Vec::with_capacity(set.modules.len());
         let mut wf_map: FxHashMap<Name, (u32, u32, u32)> = FxHashMap::default();
         let mut structural_map: FxHashMap<Name, (u32, u32, u32)> = FxHashMap::default();
@@ -1596,13 +1596,13 @@ pub(crate) fn deps_snapshot_with_progress(
                 for i in 0..sec.const_count() {
                     let (name_id, lparams) = sec.const_name_and_lparams(i);
                     let name = sec.decode_name(name_id, &mut sink, &mut memo);
-                    if let Some(&existing) = const_index_map.get(&name) {
-                        dups.push([k as u32, existing]);
-                    } else {
-                        let idx = lazy_consts.len() as u32;
-                        const_index_map.insert(name, idx);
-                        lazy_consts.push((name, k as u32, i as u32, lparams));
+                    // Independent imports may prove the same theorem with different dependencies.
+                    // Preserve each row so the importing module can select the last subsuming proof.
+                    let idx = lazy_consts.len() as u32;
+                    if let Some(prev) = const_index_map.insert(name, idx) {
+                        repeated.push([prev, idx]);
                     }
+                    lazy_consts.push((name, k as u32, i as u32, lparams));
                 }
                 for i in 0..sec.wf_count() {
                     let name = sec.decode_name(sec.wf_name_id(i), &mut sink, &mut memo);
@@ -1643,7 +1643,7 @@ pub(crate) fn deps_snapshot_with_progress(
                 structural_lazy: &structural_lazy,
                 const_index: &const_index,
                 module_recs: &module_recs,
-                dups: &dups,
+                repeated: &repeated,
                 modules_txt: &modules_txt,
                 imports_txt: &imports_txt,
                 visibility_jsonl: &visibility_jsonl,
@@ -1651,7 +1651,7 @@ pub(crate) fn deps_snapshot_with_progress(
             };
             crate::env::save_lazy_deps(temp, &st.names, env_names, &spec).expect("save the dependencies' lazy snapshot")
         };
-        drop((lazy_modules, lazy_consts, wf_lazy, structural_lazy, const_index, module_recs, dups, modules_txt, imports_txt, visibility_jsonl, export_format, st));
+        drop((lazy_modules, lazy_consts, wf_lazy, structural_lazy, const_index, module_recs, repeated, modules_txt, imports_txt, visibility_jsonl, export_format, st));
         info.save(temp, stamp).expect("save the dependencies' elaboration data");
         drop(info);
         std::fs::write(temp.join(SET_DATA), serde_json::to_vec(&set_data).expect("the set's module data")).expect("write the set's module data");

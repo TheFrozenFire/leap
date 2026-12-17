@@ -4805,7 +4805,7 @@ mod tests {
             structural_lazy: &[],
             const_index: &const_index,
             module_recs: &[crate::env::ModuleRec { hash: 0, bounds: [0, 0, 0, 0, 0, 0, 0, 1] }],
-            dups: &[],
+            repeated: &[],
             modules_txt: "LazyKernel\n",
             imports_txt: "\n",
             visibility_jsonl: "{\"module\":false,\"absent\":[],\"axioms\":[]}\n",
