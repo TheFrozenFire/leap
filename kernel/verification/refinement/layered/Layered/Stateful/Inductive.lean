@@ -8506,6 +8506,84 @@ private theorem discovery_occ_any {t : term.Terms} {ev : env.Environment} {names
       cases h : es.val <;> simp [h] at test ⊢
     simp [nil]
 
+private theorem nested_miss_prefix {T : Type} {fn : core.ops.function.FnOnce T (Slice U32) Bool}
+    {s : parse.Input} {e : U32} {mentions : T} {skip : Slice U32}
+    (hnone : inductive.nested_container_hit fn s.t s.env e skip mentions = .ok none) :
+    ∀ hd args container ls (cd : env.Decl) np ix cs rec refl nst all res lv,
+      SpineOf s.t.scope e hd args →
+      termCell s.t.scope hd.val = some (.Const container ls) →
+      container ∉ skip.val →
+      lookupDeclInMap s.env.decls container = .ok (some cd) →
+      cd.kind = .Inductive np ix cs rec refl nst all res lv →
+      0 < np.val → np.val ≤ args.length →
+      ∃ pre, pre.val = args.take np.val ∧ fn.call_once mentions pre = .ok false := by
+  intro hd args container ls cd np ix cs rec refl nst all res lv hsp hhd allowed hrow hkind hpos hle
+  unfold inductive.nested_container_hit at hnone
+  obtain ⟨⟨f, a⟩, hspine, hnone⟩ := bind_eq_ok hnone
+  obtain ⟨hArgsOK, hspA⟩ := terms_spine_SpineOf hspine
+  obtain ⟨rfl, hargsEq⟩ := spineOf_unique hspA hsp
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hnone
+  obtain ⟨nv, hview, hnone⟩ := bind_eq_ok hnone
+  have hcg := view_node_cell hview hhd
+  cases nv with
+  | Const n emp =>
+    obtain ⟨_, _, _, _, _, _, hceq, _⟩ := hcg
+    cases hceq
+    obtain ⟨bskip, hskip, hnone⟩ := bind_eq_ok hnone
+    have hbskip : bskip = false := by simp [contains_val hskip, allowed]
+    subst hbskip
+    simp only [Bool.false_eq_true, ↓reduceIte, env.Environment.impl.decls, lift,
+      alloc.sync.Arc.deref, bind_ok] at hnone
+    obtain ⟨entry, hget, hnone⟩ := bind_eq_ok hnone
+    change lookupDeclInMap s.env.decls container = .ok entry at hget
+    rw [hrow] at hget
+    cases Result.ok_injective hget
+    simp only [hkind] at hnone
+    have hgt : np > 0#usize := by change (0 : Nat) < np.val; exact hpos
+    simp only [hgt, ↓reduceIte] at hnone
+    obtain ⟨s1, hs1, hnone⟩ := bind_eq_ok hnone
+    have hs1v : s1.val = args := (args_deref hArgsOK hs1).trans hargsEq
+    have hge : Slice.len s1 ≥ np := by
+      change np.val ≤ (Slice.len s1).val
+      simpa [hs1v] using hle
+    simp only [hge, ↓reduceIte] at hnone
+    obtain ⟨s2, hs2, hnone⟩ := bind_eq_ok hnone
+    have hs2v : s2.val = args := (args_deref hArgsOK hs2).trans hargsEq
+    obtain ⟨s3, hs3, hnone⟩ := bind_eq_ok hnone
+    have hs3v := (Layered.Nbe.Physical.slice_range_to_val hs3).1
+    rw [hs2v] at hs3v
+    obtain ⟨b1, hb1, hnone⟩ := bind_eq_ok hnone
+    cases b1 with
+    | true => simp at hnone
+    | false =>
+      exact ⟨s3, hs3v, hb1⟩
+  | _ => simp at hcg
+
+private theorem discovery_miss {s : parse.Input} {e : U32}
+    {skip : Slice U32} {names : alloc.vec.Vec U32}
+    (run : inductive.nested_container_hit
+      inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleShared3SliceU32Bool
+      s.t s.env e skip (s.t, s.env, names) = .ok none)
+    {hd : U32} {args : List U32} {container ls} {cd : env.Decl} {np ix cs rec refl nst all res lv}
+    (sp : SpineOf s.t.scope e hd args)
+    (head : termCell s.t.scope hd.val = some (.Const container ls))
+    (allowed : container ∉ skip.val) (row : lookupDeclInMap s.env.decls container = .ok (some cd))
+    (kind : cd.kind = .Inductive np ix cs rec refl nst all res lv)
+    (pos : 0 < np.val) (le : np.val ≤ args.length)
+    (den : ∀ x ∈ args, ∃ d, RawTermDenotes (termCell s.t.scope) x d) :
+    ¬ ∃ x ∈ args.take np.val, ∃ d, RawTermDenotes (termCell s.t.scope) x d ∧
+      Occ names.deref.val (inductive.literal_has_occ s.env (Array.to_slice term.NAT_LITERAL_NAMES) names.deref = .ok true)
+        (inductive.literal_has_occ s.env (Array.to_slice term.STRING_LITERAL_NAMES) names.deref = .ok true) d := by
+  obtain ⟨pre, eq, call⟩ := nested_miss_prefix run hd args container ls cd np ix cs rec refl nst all res lv
+    sp head allowed row kind pos le
+  change inductive.has_occ_any s.t s.env pre names.deref = .ok false at call
+  rw [← eq]
+  intro hit
+  have decoded : ∀ x ∈ pre.val, ∃ d, RawTermDenotes (termCell s.t.scope) x d := by
+    rw [eq]
+    exact fun x hx => den x (List.mem_of_mem_take hx)
+  exact Bool.false_ne_true ((discovery_occ_any call decoded).mpr hit)
+
 private theorem discovery_hit {s : parse.Input} {e head container : U32}
     {empty : Bool} {decl : alloc.sync.Arc env.Decl} {np : Usize} {args : small_args.Arguments}
     {skip : Slice U32} {names : alloc.vec.Vec U32} {raw : RawTerm}
@@ -11920,78 +11998,31 @@ private theorem mayHave_nested_hit_none {s : parse.Input} {rows : U32 → Option
       s.t s.env e (Array.to_slice (Std.Array.empty U32)) mentions = .ok none) :
     NoHitAt s rows bn nl sl e := by
   intro hd args container ls cd np ix cs rec refl nst all res lv hsp hhd hrow hkind hpos hle hocc
-  unfold inductive.nested_container_hit at hnone
-  obtain ⟨⟨f, a⟩, hspine, hnone⟩ := bind_eq_ok hnone
-  obtain ⟨hArgsOK, hspA⟩ := terms_spine_SpineOf hspine
-  obtain ⟨rfl, hargsEq⟩ := spineOf_unique hspA hsp
-  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hnone
-  obtain ⟨nv, hview, hnone⟩ := bind_eq_ok hnone
-  have hcg := view_node_cell hview hhd
-  cases nv with
-  | Const n emp =>
-    obtain ⟨_, _, _, _, _, _, hceq, _⟩ := hcg
-    cases hceq
-    obtain ⟨bskip, hskip, hnone⟩ := bind_eq_ok hnone
-    have hbskip : bskip = false := by
-      cases bskip with
-      | false => rfl
-      | true =>
-        have hmem := (mayHave_slice_contains_iff hskip).mp rfl
-        simp [Array.to_slice, Std.Array.empty] at hmem
-    subst hbskip
-    simp only [Bool.false_eq_true, ↓reduceIte, env.Environment.impl.decls, lift,
-      alloc.sync.Arc.deref, bind_ok] at hnone
-    obtain ⟨entry, hget, hnone⟩ := bind_eq_ok hnone
-    change lookupDeclInMap s.env.decls container = .ok entry at hget
-    rw [hp.envRows.map container, hrow] at hget
-    cases Result.ok_injective hget
-    simp only [hkind] at hnone
-    have hgt : np > 0#usize := by change (0 : Nat) < np.val; exact hpos
-    simp only [hgt, ↓reduceIte] at hnone
-    obtain ⟨s1, hs1, hnone⟩ := bind_eq_ok hnone
-    have hs1v : s1.val = args := (args_deref hArgsOK hs1).trans hargsEq
-    have hge : Slice.len s1 ≥ np := by
-      change np.val ≤ (Slice.len s1).val
-      simpa [hs1v] using hle
-    simp only [hge, ↓reduceIte] at hnone
-    obtain ⟨s2, hs2, hnone⟩ := bind_eq_ok hnone
-    have hs2v : s2.val = args := (args_deref hArgsOK hs2).trans hargsEq
-    obtain ⟨s3, hs3, hnone⟩ := bind_eq_ok hnone
-    have hs3v : s3.val = args.take np.val := by
-      unfold core.slice.index.Slice.index at hs3
-      dsimp only [core.slice.index.SliceIndexRangeToUsizeSlice] at hs3
-      unfold core.slice.index.SliceIndexRangeToUsizeSlice.index at hs3
-      split at hs3
-      · cases Result.ok_injective hs3
-        simp [Slice.from_val, List.slice, hs2v]
-      · simp at hs3
-    obtain ⟨b1, hb1, hnone⟩ := bind_eq_ok hnone
-    cases b1 with
-    | true => simp at hnone
-    | false =>
-      dsimp only [inductive.may_have_nested.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1SliceU32Bool,
-        inductive.may_have_nested.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1SliceU32Bool.call_once] at hb1
-      obtain ⟨it, hit, hb1⟩ := bind_eq_ok hb1
-      obtain ⟨⟨b2, _⟩, hany, hb1⟩ := bind_eq_ok hb1
-      cases Result.ok_injective hb1
-      unfold core.slice.Slice.iter at hit; cases Result.ok_injective hit
-      unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any at hany
-      have hall := Layered.Check.any_false (Q := fun u : U32 => mentions.contents.lookup u = some false)
-        slice_pops
-        (fun x bv p' hcall => by
-          dsimp only [inductive.may_have_nested.closure_2.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool,
-            inductive.may_have_nested.closure_2.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut] at hcall
-          obtain ⟨b3, hb3, hcall⟩ := bind_eq_ok hcall
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-          exact ⟨rfl, fun hbf => hbf ▸ mayHave_hm_index hb3⟩)
-        _ _ _ hany rfl
-      obtain ⟨r, hr, x, hrx, hx⟩ := hocc
-      have hr' : r ∈ sliceRest ⟨s3, 0⟩ := by simpa [sliceRest, hs3v] using hr
-      have hlook := hall r hr'
-      have hnm := (hm r false hlook).2.1
-      have hff : false = true := hnm.mpr ⟨x, hrx, hx⟩
-      cases hff
-  | _ => simp at hcg
+  obtain ⟨s3, hs3v, hb1⟩ := nested_miss_prefix hnone hd args container ls cd np ix cs rec refl nst all res lv
+    hsp hhd (by simp [Array.to_slice, Std.Array.empty]) (by rw [hp.envRows.map container, hrow])
+    hkind hpos hle
+  dsimp only [inductive.may_have_nested.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1SliceU32Bool,
+    inductive.may_have_nested.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1SliceU32Bool.call_once] at hb1
+  obtain ⟨it, hit, hb1⟩ := bind_eq_ok hb1
+  obtain ⟨⟨b2, _⟩, hany, hb1⟩ := bind_eq_ok hb1
+  cases Result.ok_injective hb1
+  unfold core.slice.Slice.iter at hit; cases Result.ok_injective hit
+  unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any at hany
+  have hall := Layered.Check.any_false (Q := fun u : U32 => mentions.contents.lookup u = some false)
+    slice_pops
+    (fun x bv p' hcall => by
+      dsimp only [inductive.may_have_nested.closure_2.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool,
+        inductive.may_have_nested.closure_2.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut] at hcall
+      obtain ⟨b3, hb3, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact ⟨rfl, fun hbf => hbf ▸ mayHave_hm_index hb3⟩)
+    _ _ _ hany rfl
+  obtain ⟨r, hr, x, hrx, hx⟩ := hocc
+  have hr' : r ∈ sliceRest ⟨s3, 0⟩ := by simpa [sliceRest, hs3v] using hr
+  have hlook := hall r hr'
+  have hnm := (hm r false hlook).2.1
+  have hff : false = true := hnm.mpr ⟨x, hrx, hx⟩
+  cases hff
 
 private theorem mayHaveMemoInv_insert {s : parse.Input} {rows : U32 → Option env.Decl}
     {bn : List U32} {nl sl : Bool} {m m' : MayHaveMemo} {e : U32} {v : Bool} {old : Option Bool}
@@ -39838,6 +39869,596 @@ private theorem block_discovery_ctor_spelling {out : parse.Input} {nst' : induct
   obtain ⟨mem, parent⟩ := List.mem_filter.mp (List.mem_of_getElem? hc)
   obtain ⟨nm, named⟩ := ctors ctor mem (eq_of_beq parent)
   exact ⟨_, ctor, nm, slot, hc, named⟩
+
+section DiscoverySimulation
+
+open Model
+open Leap.SessionTheory (SessionHead DExpr)
+private def closeFreeAt (np : Nat) : Nat → OpenTerm → Option (DExpr SessionHead)
+  | _, .bound i => some (.bound i)
+  | cb, .free k => if k < np then some (.bound (cb + (np - 1 - k))) else none
+  | _, .sort l => some (.sort l.toRaw)
+  | _, .const hd us => some (.const hd (us.map ULevel.toRaw))
+  | cb, .app f a => do return .app (← closeFreeAt np cb f) (← closeFreeAt np cb a)
+  | cb, .lam t b => do return .lam (← closeFreeAt np cb t) (← closeFreeAt np (cb + 1) b)
+  | cb, .pi t b => do return .pi (← closeFreeAt np cb t) (← closeFreeAt np (cb + 1) b)
+  | cb, .letE t v b => do
+    return .letE (← closeFreeAt np cb t) (← closeFreeAt np cb v) (← closeFreeAt np (cb + 1) b)
+  | cb, .proj o i s => do return .proj o i (← closeFreeAt np cb s)
+  | _, .natLit k => some (.natLit k)
+  | _, .strLit s => some (.strLit s)
+
+private def OpenBoundBelow : Nat → OpenTerm → Prop
+  | d, .bound i => i < d
+  | _, .free _ | _, .sort _ | _, .const _ _ | _, .natLit _ | _, .strLit _ => True
+  | d, .app f a => OpenBoundBelow d f ∧ OpenBoundBelow d a
+  | d, .lam t b | d, .pi t b => OpenBoundBelow d t ∧ OpenBoundBelow (d + 1) b
+  | d, .letE t v b => OpenBoundBelow d t ∧ OpenBoundBelow d v ∧ OpenBoundBelow (d + 1) b
+  | d, .proj _ _ s => OpenBoundBelow d s
+
+private theorem closeFreeAt_abstractParam (np cb : Nat) :
+    ∀ (depth : Nat) (oe : OpenTerm) (d : DExpr SessionHead),
+      OpenBoundBelow depth oe →
+      closeFreeAt np (cb + depth) oe = some d →
+      DExpr.abstractParam np cb depth d = closeFreeAt np depth oe
+  | depth, .bound i, d, hbd, hcl => by
+    simp only [closeFreeAt, Option.some.injEq] at hcl; subst hcl
+    simp only [OpenBoundBelow] at hbd
+    simp only [DExpr.abstractParam, hbd, ↓reduceIte, closeFreeAt]
+  | depth, .free k, d, _, hcl => by
+    simp only [closeFreeAt] at hcl
+    split at hcl
+    · rename_i hk
+      cases Option.some.inj hcl
+      have h1 : ¬ (cb + depth + (np - 1 - k) < depth) := by omega
+      have h2 : ¬ (cb + depth + (np - 1 - k) < depth + cb) := by omega
+      have h3 : cb + depth + (np - 1 - k) < depth + cb + np := by omega
+      have hsub : cb + depth + (np - 1 - k) - cb = depth + (np - 1 - k) := by omega
+      simp only [DExpr.abstractParam, h1, h2, h3, ↓reduceIte, hsub, closeFreeAt, hk]
+    · cases hcl
+  | depth, .sort l, d, _, hcl => by
+    simp only [closeFreeAt, Option.some.injEq] at hcl; subst hcl; rfl
+  | depth, .const hd us, d, _, hcl => by
+    simp only [closeFreeAt, Option.some.injEq] at hcl; subst hcl; rfl
+  | depth, .natLit k, d, _, hcl => by
+    simp only [closeFreeAt, Option.some.injEq] at hcl; subst hcl; rfl
+  | depth, .strLit s, d, _, hcl => by
+    simp only [closeFreeAt, Option.some.injEq] at hcl; subst hcl; rfl
+  | depth, .app f a, d, hbd, hcl => by
+    simp only [closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hcl
+    obtain ⟨df, hdf, da, hda, rfl⟩ := hcl
+    have ihf := closeFreeAt_abstractParam np cb depth f df hbd.1 hdf
+    have iha := closeFreeAt_abstractParam np cb depth a da hbd.2 hda
+    simp only [DExpr.abstractParam, ihf, iha, closeFreeAt, Option.pure_def]
+  | depth, .lam t b, d, hbd, hcl => by
+    simp only [closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hcl
+    obtain ⟨dt, hdt, db, hdb, rfl⟩ := hcl
+    have iht := closeFreeAt_abstractParam np cb depth t dt hbd.1 hdt
+    have ihb := closeFreeAt_abstractParam np cb (depth + 1) b db hbd.2 (by simpa [Nat.add_assoc] using hdb)
+    simp only [DExpr.abstractParam, iht, ihb, closeFreeAt, Option.pure_def]
+  | depth, .pi t b, d, hbd, hcl => by
+    simp only [closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hcl
+    obtain ⟨dt, hdt, db, hdb, rfl⟩ := hcl
+    have iht := closeFreeAt_abstractParam np cb depth t dt hbd.1 hdt
+    have ihb := closeFreeAt_abstractParam np cb (depth + 1) b db hbd.2 (by simpa [Nat.add_assoc] using hdb)
+    simp only [DExpr.abstractParam, iht, ihb, closeFreeAt, Option.pure_def]
+  | depth, .letE t v b, d, hbd, hcl => by
+    simp only [closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hcl
+    obtain ⟨dt, hdt, dv, hdv, db, hdb, rfl⟩ := hcl
+    have iht := closeFreeAt_abstractParam np cb depth t dt hbd.1 hdt
+    have ihv := closeFreeAt_abstractParam np cb depth v dv hbd.2.1 hdv
+    have ihb := closeFreeAt_abstractParam np cb (depth + 1) b db hbd.2.2 (by simpa [Nat.add_assoc] using hdb)
+    simp only [DExpr.abstractParam, iht, ihv, ihb, closeFreeAt, Option.pure_def]
+  | depth, .proj o i s, d, hbd, hcl => by
+    simp only [closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hcl
+    obtain ⟨ds, hds, rfl⟩ := hcl
+    have ihs := closeFreeAt_abstractParam np cb depth s ds hbd hds
+    simp only [DExpr.abstractParam, ihs, closeFreeAt, Option.pure_def]
+
+private theorem closeFreeAt_apps (np cb : Nat) (f : OpenTerm) (xs : List OpenTerm)
+    (df : DExpr SessionHead) (dxs : List (DExpr SessionHead))
+    (hf : closeFreeAt np cb f = some df) (hxs : xs.mapM (closeFreeAt np cb) = some dxs) :
+    closeFreeAt np cb (OpenTermH.apps f xs) = some (dxs.foldl .app df) := by
+  induction xs generalizing f df dxs with
+  | nil =>
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hxs
+    subst hxs; exact hf
+  | cons x xs ih =>
+    simp only [List.mapM_cons, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hxs
+    obtain ⟨dx, hdx, drest, hdrest, rfl⟩ := hxs
+    exact ih (.app f x) (.app df dx) drest (by simp [closeFreeAt, hf, hdx]) hdrest
+
+private theorem closeFreeAt_spine (np cb : Nat) (oe : OpenTerm) (d : DExpr SessionHead)
+    (hcl : closeFreeAt np cb oe = some d) :
+    closeFreeAt np cb oe.spine.1 = some d.spine.1 ∧
+    oe.spine.2.mapM (closeFreeAt np cb) = some d.spine.2 := by
+  induction oe generalizing d with
+  | app f a ihf _ =>
+    simp only [closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hcl
+    obtain ⟨df, hdf, da, hda, rfl⟩ := hcl
+    obtain ⟨h1, h2⟩ := ihf df hdf
+    simp only [OpenTermH.spine, DExpr.spine, h1, true_and]
+    rw [List.mapM_append, h2]
+    simp [hda]
+  | free j =>
+    by_cases hj : j < np
+    · simp [closeFreeAt, hj] at hcl
+      subst d
+      simp [OpenTermH.spine, DExpr.spine, closeFreeAt, hj]
+    · simp [closeFreeAt, hj] at hcl
+  | bound _ | sort _ | const _ _ | lam _ _ | pi _ _ | letE _ _ _ | proj _ _ _ | natLit _ | strLit _ =>
+    simp only [closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hcl
+    first
+      | (subst hcl; simp [OpenTermH.spine, DExpr.spine, closeFreeAt])
+      | (obtain ⟨_, h1, _, h2, rfl⟩ := hcl; simp [OpenTermH.spine, DExpr.spine, closeFreeAt, h1, h2])
+      | (obtain ⟨_, h1, _, h2, _, h3, rfl⟩ := hcl; simp [OpenTermH.spine, DExpr.spine, closeFreeAt, h1, h2, h3])
+      | (obtain ⟨_, h1, rfl⟩ := hcl; simp [OpenTermH.spine, DExpr.spine, closeFreeAt, h1])
+
+private theorem closeFreeAt_abstractOne (np cb : Nat) (oe : OpenTerm) :
+    closeFreeAt np (cb + 1) (oe.abstractAt np cb) = closeFreeAt (np + 1) cb oe := by
+  unfold OpenTermH.abstractAt
+  induction oe generalizing cb with
+  | free j =>
+    simp only [OpenTermH.mapVars, closeFreeAt]
+    split
+    · subst j; simp [closeFreeAt]
+    · simp only [closeFreeAt]
+      split <;> split <;> first | rfl | omega | (congr 2; omega)
+  | _ => simp_all only [OpenTermH.mapVars, closeFreeAt]
+
+private theorem closeFreeAt_zero_eq_toClosedDExpr :
+    ∀ (cb : Nat) (oe : OpenTerm), closeFreeAt 0 cb oe = OpenTerm.toClosedDExpr oe
+  | _, .bound _ | _, .sort _ | _, .const _ _ | _, .natLit _ | _, .strLit _ => rfl
+  | _, .free _ => by simp [closeFreeAt, OpenTerm.toClosedDExpr]
+  | cb, .app f a => by simp [closeFreeAt, OpenTerm.toClosedDExpr, closeFreeAt_zero_eq_toClosedDExpr cb f, closeFreeAt_zero_eq_toClosedDExpr cb a]
+  | cb, .lam t b => by simp [closeFreeAt, OpenTerm.toClosedDExpr, closeFreeAt_zero_eq_toClosedDExpr cb t, closeFreeAt_zero_eq_toClosedDExpr (cb + 1) b]
+  | cb, .pi t b => by simp [closeFreeAt, OpenTerm.toClosedDExpr, closeFreeAt_zero_eq_toClosedDExpr cb t, closeFreeAt_zero_eq_toClosedDExpr (cb + 1) b]
+  | cb, .letE t v b => by simp [closeFreeAt, OpenTerm.toClosedDExpr, closeFreeAt_zero_eq_toClosedDExpr cb t, closeFreeAt_zero_eq_toClosedDExpr cb v, closeFreeAt_zero_eq_toClosedDExpr (cb + 1) b]
+  | cb, .proj o i s => by simp [closeFreeAt, OpenTerm.toClosedDExpr, closeFreeAt_zero_eq_toClosedDExpr cb s]
+
+private theorem toClosedDExpr_bindRaw_peelPis :
+    ∀ (P : List OpenBinderT) (body : OpenTerm) (dBody : DExpr SessionHead),
+      P.map Prod.fst = List.range P.length →
+      (∀ (i : Fin P.length), ∃ d, closeFreeAt i.val 0 (P[i]).2 = some d) →
+      closeFreeAt P.length 0 body = some dBody →
+      ∃ root, OpenTerm.toClosedDExpr (OpenTermH.bindRaw false P body) = some root ∧
+        DExpr.peelPis P.length root = some dBody := by
+  intro P
+  induction P using List.reverseRecOn with
+  | nil =>
+    intro body dBody _ _ hcl
+    change closeFreeAt 0 0 body = some dBody at hcl
+    rw [closeFreeAt_zero_eq_toClosedDExpr] at hcl
+    exact ⟨dBody, hcl, rfl⟩
+  | append_singleton ps p ih =>
+    intro body dBody hrange htele hcl
+    have hpsRange : ps.map Prod.fst = List.range ps.length := by
+      rw [List.map_append, List.map_singleton, List.length_append, List.length_singleton, List.range_succ] at hrange
+      exact List.append_inj_left hrange (by simp)
+    have hpId : p.1 = ps.length := by
+      rw [List.map_append, List.map_singleton, List.length_append, List.length_singleton, List.range_succ] at hrange
+      have := (List.append_inj_right hrange (by simp))
+      exact List.singleton_inj.mp this
+    have hpsTele : ∀ (i : Fin ps.length), ∃ d, closeFreeAt i.val 0 (ps[i]).2 = some d := by
+      intro i
+      have h := htele ⟨i.val, by simp⟩
+      simpa [List.getElem_append_left i.isLt] using h
+    have hpDom : ∃ d, closeFreeAt ps.length 0 p.2 = some d := by
+      have h := htele ⟨ps.length, by simp⟩
+      simpa [List.getElem_append_right (Nat.le_refl _)] using h
+    obtain ⟨dp, hdp⟩ := hpDom
+    have hbody1 : closeFreeAt ps.length 1 (body.abstractOne p.1) = some dBody := by
+      rw [List.length_append, List.length_singleton] at hcl
+      rw [OpenTermH.abstractOne_eq_abstractAt, hpId]
+      exact (closeFreeAt_abstractOne ps.length 0 body).trans hcl
+    have hpi : closeFreeAt ps.length 0 (.pi p.2 (body.abstractOne p.1)) = some (.pi dp dBody) := by
+      simp [closeFreeAt, hdp, hbody1]
+    obtain ⟨root, hroot, hpeel⟩ := ih (.pi p.2 (body.abstractOne p.1)) (.pi dp dBody) hpsRange hpsTele hpi
+    refine ⟨root, ?_, ?_⟩
+    · simpa [OpenTermH.bindRaw, List.foldr_append] using hroot
+    · rw [List.length_append, List.length_singleton]
+      have hpeel_succ : ∀ k (e d1 d2 : DExpr SessionHead),
+          DExpr.peelPis k e = some (.pi d1 d2) → DExpr.peelPis (k + 1) e = some d2 := by
+        intro k
+        induction k with
+        | zero => intro e d1 d2 h; simp only [DExpr.peelPis, Option.some.injEq] at h; subst h; rfl
+        | succ k ihk =>
+          intro e d1 d2 h
+          cases e with
+          | pi a b => exact ihk b d1 d2 h
+          | _ => simp [DExpr.peelPis] at h
+      exact hpeel_succ ps.length root dp dBody hpeel
+
+private theorem closeFreeAt_openAtDepth (np cb : Nat) (d : DExpr SessionHead) :
+    closeFreeAt np cb (openAtDepth cb (List.range np) (OpenTerm.ofDExpr d)) = some d := by
+  let f : Nat → Nat → OpenTerm := fun dep i =>
+    if h : cb + dep ≤ i ∧ i - (cb + dep) < (List.range np).length then
+      .free ((List.range np)[(List.range np).length - 1 - (i - (cb + dep))]'(by omega))
+    else .bound i
+  suffices ∀ dep, closeFreeAt np (cb + dep)
+      ((OpenTerm.ofDExpr d).mapVars f (fun _ x => .free x) dep) = some d from this 0
+  induction d with
+  | bound i =>
+    intro dep
+    simp only [OpenTerm.ofDExpr, OpenTermH.mapVars, f]
+    split
+    · rename_i h
+      rw [List.length_range] at h
+      simp only [List.getElem_range, List.length_range, closeFreeAt]
+      split
+      · congr 2; omega
+      · omega
+    · rfl
+  | const n us =>
+    intro dep
+    simp [OpenTerm.ofDExpr, OpenTermH.mapVars, closeFreeAt, List.map_map,
+      Function.comp_def, ULevel.toRaw_ofRaw]
+  | _ =>
+    intro dep
+    simp_all [OpenTerm.ofDExpr, OpenTermH.mapVars, closeFreeAt, ULevel.toRaw_ofRaw, Nat.add_assoc]
+
+open Leap.SessionTheory (SessionHead sessionLitSupport natLiteralNames stringLiteralNames)
+private theorem discovery_literal {s : parse.Input} {names : Slice U32}
+    {T : SessionHead → Prop} {isNat : Bool}
+    (keys : NameKeysOK s.env) (total : NameMapTotal s.env)
+    (active : ∀ n, T (.name n) ↔ ∃ i ∈ names.val, DenotesName s i n) :
+    inductive.literal_has_occ s.env
+      (if isNat then Array.to_slice term.NAT_LITERAL_NAMES else Array.to_slice term.STRING_LITERAL_NAMES)
+      names = .ok true ↔ ∃ h, sessionLitSupport isNat h ∧ T h := by
+  let support := if isNat then natLiteralNames else stringLiteralNames
+  let lits := if isNat then Array.to_slice term.NAT_LITERAL_NAMES else Array.to_slice term.STRING_LITERAL_NAMES
+  have text : lits.val = support.map (fun n => toStr (n.toStringWithSep "." false)) := by
+    cases isNat
+    · unfold lits term.STRING_LITERAL_NAMES
+      rfl
+    · unfold lits term.NAT_LITERAL_NAMES
+      rfl
+  have sub : ∀ n ∈ support, n ∈ Layered.Check.strLitNames := by
+    cases isNat
+    · exact fun _ h => h
+    · exact natLit_strLit
+  change inductive.literal_has_occ s.env lits names = .ok true ↔ _
+  have spec : ∀ h, sessionLitSupport isNat h ↔ ∃ n ∈ support, h = .name n := by
+    intro h
+    cases isNat <;> rfl
+  simp only [spec]
+  constructor
+  · intro run
+    unfold inductive.literal_has_occ at run
+    obtain ⟨iter, init, loop⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+    unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at init
+    cases Result.ok_injective init
+    obtain ⟨t, mem, i, read, hi⟩ := (literal_has_occ_loop_spec names s.env _ true loop).mp rfl
+    have present : t ∈ lits.val := by simpa [sliceRest] using mem
+    rw [text] at present
+    obtain ⟨n, hn, rfl⟩ := List.mem_map.mp present
+    obtain ⟨plain, ne⟩ := fixed_plain n (strLit_fixed n (sub n hn))
+    have cell := keys.tables.2.2.2.2.2.1 _ _ read
+    exact ⟨.name n, ⟨n, hn, rfl⟩, (active n).mpr ⟨i, hi,
+      display_denotes keys.tables plain ne cell (bv_strLit (sub n hn))⟩⟩
+  · rintro ⟨_, ⟨n, hn, rfl⟩, hit⟩
+    obtain ⟨i, hi, named⟩ := (active n).mp hit
+    exact block_literal_hit keys total text sub hn hi named
+
+open Leap.SessionTheory (sessionLitSupport)
+
+private theorem discovery_occ_decode {N : U32 → SessionHead} {L : U32 → ULevel}
+    {names : List U32} {natOcc strOcc : Prop} {T : SessionHead → Prop}
+    (nat : natOcc ↔ ∃ h, sessionLitSupport true h ∧ T h)
+    (str : strOcc ↔ ∃ h, sessionLitSupport false h ∧ T h)
+    {np cb : Nat} {raw : RawTerm} {d : DExpr SessionHead}
+    (heads : ∀ i, ConstIn i raw → (i ∈ names ↔ T (N i)))
+    (decode : closeFreeAt np cb (block_decode N L raw) = some d) :
+    Occ names natOcc strOcc raw ↔ d.Mentions T sessionLitSupport := by
+  induction raw generalizing cb d with
+  | free =>
+    simp only [block_decode, closeFreeAt] at decode
+    split at decode
+    · cases Option.some.inj decode
+      constructor <;> intro h <;> cases h
+    · cases decode
+  | bound | sort =>
+    cases Option.some.inj decode
+    constructor <;> intro h <;> cases h
+  | const n _ =>
+    cases Option.some.inj decode
+    exact ⟨fun | .const h => (heads n rfl).mp h, fun h => .const ((heads n rfl).mpr h)⟩
+  | natLit =>
+    cases Option.some.inj decode
+    exact ⟨fun | .natLit h => nat.mp h, fun h => .natLit (nat.mpr h)⟩
+  | strLit =>
+    cases Option.some.inj decode
+    exact ⟨fun | .strLit h => str.mp h, fun h => .strLit (str.mpr h)⟩
+  | proj n _ _ ih =>
+    simp only [block_decode, closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at decode
+    obtain ⟨x, hx, rfl⟩ := decode
+    rw [DExpr.Mentions, ← heads n (.inl rfl), ← ih (fun i h => heads i (.inr h)) hx]
+    exact ⟨fun | .projOwner h => .inl h | .projS h => .inr h, fun h => h.elim .projOwner .projS⟩
+  | app _ _ ih₁ ih₂ | lam _ _ ih₁ ih₂ | pi _ _ ih₁ ih₂ =>
+    simp only [block_decode, closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at decode
+    obtain ⟨x, hx, y, hy, rfl⟩ := decode
+    rw [DExpr.Mentions, ← ih₁ (fun i h => heads i (.inl h)) hx, ← ih₂ (fun i h => heads i (.inr h)) hy]
+    constructor
+    · intro h
+      cases h <;> first | exact .inl (by assumption) | exact .inr (by assumption)
+    · rintro (h|h) <;> solve_by_elim [Occ.appF, Occ.appA, Occ.lamT, Occ.lamB, Occ.piT, Occ.piB]
+  | letE _ _ _ ih₁ ih₂ ih₃ =>
+    simp only [block_decode, closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at decode
+    obtain ⟨x, hx, y, hy, z, hz, rfl⟩ := decode
+    rw [DExpr.Mentions, ← ih₁ (fun i h => heads i (.inl h)) hx,
+      ← ih₂ (fun i h => heads i (.inr (.inl h))) hy, ← ih₃ (fun i h => heads i (.inr (.inr h))) hz]
+    exact ⟨fun | .letT h => .inl h | .letV h => .inr (.inl h) | .letB h => .inr (.inr h),
+      fun h => h.elim .letT fun k => k.elim .letV .letB⟩
+
+open Model
+open Leap.SessionTheory (SessionHead DExpr ContainerAt ReplaceBodyAt ContainerHit sessionLitSupport RunState)
+
+section DiscoveryReplay
+
+variable {lookup : SessionHead → Option (ContainerAt SessionHead Model.Name)}
+  {primary : List SessionHead} {np : Nat} {ls : List RawUniv}
+  {e out : DExpr SessionHead} {σ τ : RunState SessionHead Model.Name} {cb : Nat}
+
+private theorem discovery_mentions {n m : Nat} (clean : dexprNoPriv e)
+    (hit : e.Mentions (fun x => x ∈ primary ∨ ∃ a, a < n ∧ SessionHead.priv a = x) sessionLitSupport) :
+    e.Mentions (fun x => x ∈ primary ∨ ∃ a, a < m ∧ SessionHead.priv a = x) sessionLitSupport := by
+  induction e with
+  | bound | sort => exact hit
+  | const h _ =>
+    cases h
+    · exact .inl (hit.elim id fun ⟨_, _, eq⟩ => nomatch eq)
+    · exact False.elim clean
+  | app _ _ ih₁ ih₂ | lam _ _ ih₁ ih₂ | pi _ _ ih₁ ih₂ =>
+    exact Or.imp (ih₁ clean.1) (ih₂ clean.2) hit
+  | letE _ _ _ ih₁ ih₂ ih₃ =>
+    exact Or.imp (ih₁ clean.1) (Or.imp (ih₂ clean.2.1) (ih₃ clean.2.2)) hit
+  | proj h _ _ ih =>
+    cases h
+    · exact Or.imp (fun mem => .inl (mem.elim id fun ⟨_, _, eq⟩ => nomatch eq)) (ih clean) hit
+    · exact False.elim clean
+  | natLit | strLit =>
+    obtain ⟨hd, support, mem⟩ := hit
+    refine ⟨hd, support, .inl (mem.elim id ?_)⟩
+    rintro ⟨a, _, rfl⟩
+    obtain ⟨_, _, eq⟩ := support
+    cases eq
+
+private theorem discovery_hit_registry {r r' : Registry} {hd levels args ci} (clean : dexprNoPriv e)
+    (hit : ContainerHit lookup primary SessionHead.priv sessionLitSupport r e hd levels args ci) :
+    ContainerHit lookup primary SessionHead.priv sessionLitSupport r' e hd levels args ci := by
+  obtain ⟨sp, read, len, count, d, mem, occ⟩ := hit
+  have cleanArgs := (dexpr_noPriv_spine clean).2
+  rw [sp] at cleanArgs
+  exact ⟨sp, read, len, count, d, mem, discovery_mentions (cleanArgs d (List.mem_of_mem_take mem)) occ⟩
+
+private theorem discovery_prefix_get {α : Type} {a b : List α} (pre : a <+: b)
+    {i : Nat} (lt : i < a.length) : b[i]'(lt.trans_le pre.length_le) = a[i] := by
+  obtain ⟨xs, rfl⟩ := pre
+  exact List.getElem_append_left lt
+
+private theorem discovery_grow
+    (step : ReplaceBodyAt lookup primary SessionHead.priv sessionLitSupport np ls cb e σ out τ) :
+    σ.1 <+: τ.1 := by
+  obtain ⟨new, eq, -⟩ := Model.ReplaceBodyAt.delta_spec step
+  exact ⟨new, eq.symm⟩
+
+/-- After an allocation, repeating the same replacement takes only existing-key branches.
+The unmodified constructor inputs contain no private heads, so misses also remain misses. -/
+private theorem discovery_replay
+    (slot : ∀ h ci, lookup h = some ci → ci.siblingOccs[ci.sortIdx]? = some ci.occ)
+    (step : ReplaceBodyAt lookup primary SessionHead.priv sessionLitSupport np ls cb e σ out τ)
+    (clean : dexprNoPriv e) (later : RunState SessionHead Model.Name) (grow : τ.1 <+: later.1) :
+    ReplaceBodyAt lookup primary SessionHead.priv sessionLitSupport np ls cb e later out later := by
+  induction step with
+  | @existing cb e hd levels args ci pars st hit abs i key =>
+    have lt := i.isLt.trans_le grow.length_le
+    refine .existing (discovery_hit_registry clean hit) abs ⟨i.val, lt⟩ ?_
+    change (later.1[i.val]'lt).key = _
+    rw [discovery_prefix_get grow i.isLt]
+    exact key
+  | @allocate cb e hd levels args ci pars st entries hit abs _ sib bound =>
+    obtain ⟨hso, _, len, all⟩ := sib
+    have ilt : ci.sortIdx < ci.nsorts := len ▸ bound
+    have isib : ci.sortIdx < ci.siblingOccs.length := hso.symm ▸ ilt
+    have occ := slot hd ci hit.2.1
+    rw [List.getElem?_eq_getElem isib] at occ
+    have key := (all ⟨ci.sortIdx, ilt⟩).1
+    rw [Option.some.inj occ] at key
+    have lt : st.1.length + ci.sortIdx < (st.1 ++ entries).length := by simp [bound]
+    refine .existing (discovery_hit_registry clean hit) abs
+      ⟨_, lt.trans_le grow.length_le⟩ ?_
+    change (later.1[st.1.length + ci.sortIdx]'(lt.trans_le grow.length_le)).key = _
+    rw [discovery_prefix_get grow lt, List.getElem_append_right (Nat.le_add_right _ _)]
+    simpa using key
+  | app miss _ b iha ihb =>
+    refine .app ?_ (iha clean.1 ((discovery_grow b).trans grow)) (ihb clean.2 grow)
+    rintro ⟨hd, levels, args, ci, hit⟩
+    exact miss ⟨hd, levels, args, ci, discovery_hit_registry clean hit⟩
+  | pi _ b iha ihb =>
+    exact .pi (iha clean.1 ((discovery_grow b).trans grow)) (ihb clean.2 grow)
+  | lam _ b iha ihb =>
+    exact .lam (iha clean.1 ((discovery_grow b).trans grow)) (ihb clean.2 grow)
+  | letE _ b c iha ihb ihc =>
+    have pre := (discovery_grow c).trans grow
+    exact .letE (iha clean.1 ((discovery_grow b).trans pre)) (ihb clean.2.1 pre) (ihc clean.2.2 grow)
+  | proj _ ih =>
+    apply ReplaceBodyAt.proj
+    apply ih _ grow
+    rename_i owner _ _ _ _ _ _
+    cases owner <;> simp_all [dexprNoPriv]
+  | leaf h => exact .leaf h
+end DiscoveryReplay
+
+open Model
+open Leap.SessionTheory (SessionHead DExpr ContainerAt ReplaceQueueAt ReplaceBodyAt ReplaceCtorsAt sessionLitSupport)
+
+section DiscoveryQueue
+
+variable {lookup : SessionHead → Option (ContainerAt SessionHead Model.Name)}
+  {primary : List SessionHead} {np : Nat} {ls : List RawUniv}
+  {reg final : Registry}
+
+/-- The physical cursor can pass a family with no constructors without taking a step. -/
+private theorem discovery_empty_queue (q : List (List (DExpr SessionHead))) (empty : q.flatten = []) :
+    ReplaceQueueAt lookup primary SessionHead.priv sessionLitSupport np ls reg q q reg := by
+  induction q with
+  | nil => exact .done
+  | cons cs q ih =>
+    obtain ⟨rfl, h⟩ := List.append_eq_nil_iff.mp (List.flatten_cons ▸ empty)
+    exact .step .nil (ih h)
+
+/-- The generated loop consumes one constructor at a time. Reinsert that step at the
+front of its family, preserving zero-constructor families and the FIFO order of siblings. -/
+private theorem discovery_queue_cons {e out : DExpr SessionHead}
+    {rest outputs : List (DExpr SessionHead)} {fresh : Registry}
+    (body : ∀ q, ReplaceBodyAt lookup primary SessionHead.priv sessionLitSupport np ls 0
+      e (reg, q) out (reg ++ fresh, q ++ fresh.map (·.specializedCtorBodies)))
+    (more : ∀ pending : List (List (DExpr SessionHead)),
+      pending.flatten = rest ++ (fresh.map (·.specializedCtorBodies)).flatten →
+      ∃ outss, ReplaceQueueAt lookup primary SessionHead.priv sessionLitSupport np ls
+        (reg ++ fresh) pending outss final ∧ outss.flatten = outputs)
+    (q : List (List (DExpr SessionHead))) (front : q.flatten = e :: rest) :
+    ∃ outss, ReplaceQueueAt lookup primary SessionHead.priv sessionLitSupport np ls
+      reg q outss final ∧ outss.flatten = out :: outputs := by
+  induction q with
+  | nil => cases front
+  | cons cs q ih =>
+    cases cs with
+    | nil =>
+      obtain ⟨os, run, eq⟩ := ih front
+      exact ⟨[] :: os, .step .nil run, eq⟩
+    | cons h cs =>
+      rw [List.flatten_cons, List.cons_append, List.cons.injEq] at front
+      obtain ⟨rfl, rfl⟩ := front
+      obtain ⟨os, run, eq⟩ := more (cs :: (q ++ fresh.map (·.specializedCtorBodies))) (by
+        rw [List.flatten_cons, List.flatten_append, List.append_assoc])
+      cases run with
+      | step ctors tail =>
+        exact ⟨_, .step (.cons (body q) ctors) tail, by rw [← eq]; rfl⟩
+end DiscoveryQueue
+
+open Model
+open Leap.SessionTheory (univOffset)
+private theorem univOffset_le_handle {cur : parse.Input}
+    (hear : LevelArenaEarlier cur.t.u.levels) {l : U32} {u : Model.ULevel}
+    (hd : DenotesLevel cur l u) : (univOffset u.toRaw).2 ≤ l.val := by
+  induction hd with
+  | zero | param | max | imax => simp [ULevel.toRaw, univOffset]
+  | succ cell _ ih =>
+    exact Nat.lt_of_le_of_lt ih (hear _ _ cell)
+
+private theorem is_zero_denotes {cur : parse.Input} {l : U32} {u : Model.ULevel} {b : Bool}
+    (hd : DenotesLevel cur l u)
+    (hrun : inductive.is_zero cur.t l = .ok b) :
+    b = decide (u.toRaw = .zero) := by
+  unfold inductive.is_zero at hrun
+  simp only [lift, bind_ok] at hrun
+  cases hd with
+  | zero cell | param cell | succ cell | max cell | imax cell =>
+    rw [key_level_index cell] at hrun
+    simp only [bind_ok] at hrun
+    cases Result.ok_injective hrun
+    rfl
+
+private theorem offset_loop_denotes {cur : parse.Input}  :
+    ∀ {l k base kOut : U32} {u : Model.ULevel},
+      DenotesLevel cur l u →
+      k.val + (univOffset u.toRaw).2 ≤ 4294967295 →
+      inductive.offset_loop cur.t l k = .ok (base, kOut) →
+      ∃ ub, DenotesLevel cur base ub ∧
+        (univOffset u.toRaw).1 = ub.toRaw ∧
+        kOut.val = k.val + (univOffset u.toRaw).2 := by
+  intro l k base kOut u hd hfit hrun
+  have orig := hd
+  induction hd generalizing k base kOut with
+  | zero hcell | param hcell _ | max hcell _ _ | imax hcell _ _ =>
+    rw [inductive.offset_loop] at hrun
+    simp only [lift, bind_ok] at hrun
+    rw [key_level_index hcell] at hrun
+    simp only [bind_ok] at hrun
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hrun)
+    exact ⟨_, orig, rfl, rfl⟩
+  | succ hcell hd' ih =>
+    rw [inductive.offset_loop] at hrun
+    simp only [lift, bind_ok] at hrun
+    rw [key_level_index hcell] at hrun
+    simp only [bind_ok] at hrun
+    simp only [ULevel.toRaw, univOffset] at hfit ⊢
+    have hk1 : (Std.U32.wrapping_add k 1#u32).val = k.val + 1 := by
+      have hlt : k.val < 4294967295 := by omega
+      exact u32_add_one_val hlt
+    obtain ⟨ub, hub, hbase, hkout⟩ := ih (k := U32.wrapping_add k 1#u32) (by omega) hrun hd'
+    exact ⟨ub, hub, hbase, by omega⟩
+
+private theorem offset_denotes {cur : parse.Input} (hear : LevelArenaEarlier cur.t.u.levels)
+    {l base kOut : U32} {u : Model.ULevel}
+    (hd : DenotesLevel cur l u)
+    (hrun : inductive.offset cur.t l = .ok (base, kOut)) :
+    ∃ ub, DenotesLevel cur base ub ∧
+      (univOffset u.toRaw).1 = ub.toRaw ∧
+      kOut.val = (univOffset u.toRaw).2 := by
+  have hle := univOffset_le_handle hear hd
+  have hfit : (0#u32).val + (univOffset u.toRaw).2 ≤ 4294967295 := by
+    have : l.val ≤ 4294967295 := by have := l.hBounds; simp at this; omega
+    simpa using hle.trans this
+  obtain ⟨ub, hub, hb, hk⟩ := offset_loop_denotes hd hfit hrun
+  exact ⟨ub, hub, hb, by simpa using hk⟩
+
+open Leap.Refinement.Fixpoint
+open Leap.SessionTheory (univMaxHas univMkMax)
+private theorem discovery_same {cur : parse.Input} (keys : NameKeysOK cur.env)
+    {a b : U32} {u v : Model.ULevel} {res : Bool}
+    (da : DenotesLevel cur a u) (db : DenotesLevel cur b v)
+    (test : nested_key.same_level cur.t.u.levels a b = .ok res) :
+    res = true ↔ u.toRaw = v.toRaw := by
+  constructor
+  · intro hit
+    subst res
+    rw [denotes_eq_of_same_level da db test]
+  · intro eq
+    have same := congrArg ULevel.ofRaw eq
+    rw [ULevel.ofRaw_toRaw, ULevel.ofRaw_toRaw] at same
+    subst v
+    exact Result.ok_injective (test.symm.trans (same_level_of_denotes_eq keys da db))
+
+private def discovery_max_has (cur : parse.Input) (a b : U32) (c : inductive.LevelCopy) :
+    Result (Unit ⊕ U32 × inductive.LevelCopy × term.Terms) := do
+  let i ← lift (UScalar.cast .Usize a)
+  let u ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+    level_ast.Univ.Insts.Leap_kernelStoragePageRecord cur.t.u.levels i
+  match u with
+  | .Max x y =>
+    let left ← nested_key.same_level cur.t.u.levels x b
+    if left then .ok (.inr (a, c, cur.t))
+    else do
+      let right ← nested_key.same_level cur.t.u.levels y b
+      if right then .ok (.inr (a, c, cur.t)) else .ok (.inl ())
+  | _ => .ok (.inl ())
+
+private theorem discovery_max_has_spec {cur : parse.Input} (keys : NameKeysOK cur.env)
+    {a b : U32} {u v : Model.ULevel} {c : inductive.LevelCopy} {r}
+    (da : DenotesLevel cur a u) (db : DenotesLevel cur b v)
+    (run : discovery_max_has cur a b c = .ok r) :
+    r = if univMaxHas u.toRaw v.toRaw then .inr (a, c, cur.t) else .inl () := by
+  cases da with
+  | zero cell | param cell | succ cell | imax cell =>
+    simp only [discovery_max_has, lift, bind_ok, key_level_index cell] at run
+    exact (Result.ok_injective run).symm
+  | max cell dx dy =>
+    simp only [discovery_max_has, lift, bind_ok, key_level_index cell] at run
+    obtain ⟨l, hl, run⟩ := bind_eq_ok run
+    simp only [ULevel.toRaw, univMaxHas, Bool.or_eq_true, decide_eq_true_eq,
+      ← discovery_same keys dx db hl]
+    split at run
+    · rename_i hit
+      simp only [hit, true_or, ↓reduceIte]
+      exact (Result.ok_injective run).symm
+    · rename_i miss
+      obtain ⟨r', hr, run⟩ := bind_eq_ok run
+      simp only [miss, ← discovery_same keys dy db hr]
+      split at run <;> simp_all only <;> exact (Result.ok_injective run).symm
+
+end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
 catalogue and queue layout on the same registry as the expanded roots and constructor slots.
