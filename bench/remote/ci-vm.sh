@@ -2,9 +2,9 @@
 # bench/remote/ci-vm.sh JOB TYPE COMMIT OUT: run the CI job JOB of COMMIT (a commit of the main checkout: a pull
 # request's merge with main) on a fresh Boat VM of TYPE that holds nothing of ours, made from the base snapshot
 # leap-ci-base with no environment (--no-env: no GitHub token, no agent credentials) and deleted at the end. COMMIT's
-# code runs only on the VM, as the user ci (no sudo, no access to the VM user's home and its Boat token) in a transient
-# unit with a clean environment and the VM's memory less 3 GiB; this host only orchestrates and parses its data
-# (ci-host.py):
+# code runs only on the VM, as the user ci (no sudo but to drop the page cache, no access to the VM user's home and its
+# Boat token) under ci's own systemd user manager, with a clean environment and the VM's memory less 3 GiB; this host
+# only orchestrates and parses its data (ci-host.py):
 #   1. the VM: its disk local, perf counters on, COMMIT checked out at /home/agent/land, /home/agent ci's;
 #   2. `bench/ci/job.sh needs JOB` (COMMIT's) names the job's Lean toolchain and the shared data it reads: paths of the
 #      newest generation of that toolchain's series (pinned for the run; a path it lacks comes from the working copy),
@@ -86,10 +86,12 @@ tar -C "$clone/.git" -cf - . | zstd -T4 -1 -q | vm_ssh_stream "$vm" 'set -e
   git -C /home/agent/land clean -fdq -e "*/target" -e "*/.lake"' || { rm -rf "$clone"; runner_failed "could not check out $commit"; }
 rm -rf "$clone"
 # ci runs everything under its own systemd user manager (lingering), in user-UID.slice, capped at the VM's memory less
-# 3 GiB.
+# 3 GiB. Its one root command drops the page cache, as a cold build's measurement starts (bench/validate-builds.sh).
 vm_ssh "$vm" 'set -e
   sudo sysctl -q kernel.perf_event_paranoid=1
   sudo useradd --home-dir /home/agent --no-create-home --shell /bin/bash ci
+  echo "ci ALL=(root) NOPASSWD: /usr/bin/tee /proc/sys/vm/drop_caches" | sudo tee /etc/sudoers.d/ci > /dev/null
+  sudo chmod 440 /etc/sudoers.d/ci
   sudo chmod 750 /home/user
   mkdir -p /home/agent/code/leap-scratch /home/agent/.cache/leap/native/objects /home/agent/.ci /home/agent/ci-out
   [ ! -d /home/agent/leap-native ] || cp -al /home/agent/leap-native/. /home/agent/.cache/leap/native/objects/
