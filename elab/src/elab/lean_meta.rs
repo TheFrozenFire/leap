@@ -5938,6 +5938,13 @@ impl<C: Core> Elab<C> {
         &mut self,
         stx: &crate::syntax::Syntax,
     ) -> R<Vec<crate::elab::info_tree::LeanTree>> {
+        self.with_command_aux_names(|me| me.lean_meta_frontend_linters_with_trees_inner(stx))
+    }
+
+    fn lean_meta_frontend_linters_with_trees_inner(
+        &mut self,
+        stx: &crate::syntax::Syntax,
+    ) -> R<Vec<crate::elab::info_tree::LeanTree>> {
         // The frontend's trees stay the elaborator's; the conversion reads them while the elaborator is the runtime's.
         let (trees, holes) = (std::mem::take(&mut self.info.trees), std::mem::take(&mut self.info.assignment));
         let Some(mut meta) = Meta::enter(self) else {
