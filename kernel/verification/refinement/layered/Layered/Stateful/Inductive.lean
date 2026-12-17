@@ -20159,7 +20159,7 @@ private theorem block_decode_closed (N : U32 → SessionHead) (L : U32 → ULeve
 
 private theorem former_primary_closed {cur : parse.Input} {inds : Slice inductive.Ind}
     {b : BlockDecl} {en : nbe.Engine} {T : Layered.Nbe.Physical.LocalTable} {Δ : Layered.Nbe.Ctx}
-    {gs : Option inductive.Gadgets} {params : alloc.vec.Vec U32} {np : Nat} {ul : Lvl}
+    {gs : Option inductive.Gadgets} {params : alloc.vec.Vec U32} {np : Nat} {ul : Layered.Nbe.Lvl}
     {resolveN : U32 → Model.Name} {resolveL : U32 → ULevel}
     (names : ∀ {i nm}, DenotesName {cur with t := en.t} i nm → resolveN i = nm)
     (levels : ∀ {i u}, DenotesLevel {cur with t := en.t} i u → resolveL i = u)
