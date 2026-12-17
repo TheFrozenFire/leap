@@ -742,3 +742,8 @@ fn variable_binders_use_scoped_instances() {
 fn syntax_match_splices_keep_generated_references() {
     check_project(&[("Aeneas", include_str!("../fixtures/quotation_splice_references.lean"))]);
 }
+
+#[test]
+fn kernel_check_closes_over_the_current_declaration_of_a_dependency() {
+    check_project(&[("Aeneas", include_str!("../fixtures/kernel_check_local_alias.lean"))]);
+}
