@@ -44327,6 +44327,35 @@ private theorem discovery_read_key {s : parse.Input} {N : U32 → SessionHead} {
   cases read.functional raw
   exact ⟨t, den, eq.symm.trans decode⟩
 
+/-- After rebinding the current body, the unprocessed suffix consists of the
+remaining old constructors followed by the new sibling groups in allocation order. -/
+private theorem DiscoveryEffect.advance_queue
+    {base s mid : parse.Input} {rows : U32 → Option env.Decl} {np i : Nat}
+    {N : U32 → SessionHead} {L : U32 → ULevel} {ns last : inductive.Nested}
+    {fresh : Registry} {done tail : List inductive.Ctor} {c atMid : inductive.Ctor}
+    {cs : alloc.vec.Vec inductive.Ctor} {bound : U32} {rest : List (DExpr SessionHead)}
+    (effect : DiscoveryEffect base rows N L np ns s last mid fresh)
+    (len : done.length = i) (queue : ns.ctors.val = done ++ c :: tail)
+    (read : ns.ctors.val[i]? = some c)
+    (get : last.ctors.val[i]? = some atMid)
+    (write : cs.val = last.ctors.val.set i {atMid with d := {atMid.d with ty := bound}})
+    (pending : List.Forall₂ (DiscoveryInput N L np s.t) tail rest)
+    (clean : ∀ d ∈ rest, dexprNoPriv d) :
+    let remaining := rest ++ (fresh.map (·.specializedCtorBodies)).flatten
+    (∀ d ∈ remaining, dexprNoPriv d) ∧ ∃ more,
+      cs.val = (done ++ [{c with d := {c.d with ty := bound}}]) ++ more ∧
+      List.Forall₂ (DiscoveryInput N L np mid.t) more remaining := by
+  obtain ⟨ext, safe, added, delta, records⟩ := effect
+  obtain ⟨_, eq, set⟩ := discovery_cursor len queue read delta.1.2.2.2.1 get write
+  cases List.cons.inj eq |>.2
+  refine ⟨?_, _, set, discovery_enqueue pending ext.2.2.1 records⟩
+  intro d mem
+  rcases List.mem_append.mp mem with old | new
+  · exact clean d old
+  obtain ⟨_, family, hd⟩ := List.mem_flatten.mp new
+  obtain ⟨e, he, rfl⟩ := List.mem_map.mp family
+  exact safe e he d hd
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
