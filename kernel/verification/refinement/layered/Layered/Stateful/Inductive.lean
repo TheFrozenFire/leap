@@ -43920,7 +43920,7 @@ private theorem block_flat_unsafe_layout {s₁ cur out : parse.Input} {k : Model
       obtain ⟨r', _, hr'get, _, _, hfk⟩ := hFormersAt ⟨j, fsLen ▸ hj⟩
       rw [List.getElem?_eq_getElem hj] at hr'get; cases Option.some.inj hr'get
       rw [hfk] at hkind; cases hkind
-    · obtain ⟨⟨_, _⟩, _, -, hck⟩ := forall₂_mem_right_mem hCtorsAt r hr
+    · obtain ⟨⟨_, _⟩, _, -, hck⟩ := List.Forall₂.mem_right hCtorsAt r hr
       rw [hck] at hkind; cases hkind
     · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hr
       obtain ⟨r', -, ind, rawRules, rules', hr'get, -, -, -, -, -, -, -, htKind, hRulesDen, hRuleOuts⟩ :=
@@ -56283,7 +56283,7 @@ private theorem restore_binders_rule_raw {entry : parse.Input} {saved : env.Save
     intro idx0 h1 h2
     exact (List.Forall₂.getElem hF2F idx0 h2 h1).1 (List.getElem_mem h2)
   have hIhRestOk : ∀ ih ∈ ihRest, IhRestShape ih := fun ih hih => by
-    obtain ⟨orig, horig, hrel⟩ := forall₂_mem_right_mem hF2Ih ih hih
+    obtain ⟨orig, horig, hrel⟩ := List.Forall₂.mem_right hF2Ih ih hih
     exact hrel.2 horig
   -- Finish with `Nested.bind`:
   have hExtM1M2 := (nested_restore_term_sim htM1 hnstM1 hrmM1
@@ -56378,7 +56378,7 @@ private theorem restoredRuleRaw_to_ruleShaped {out : parse.Input} {rs : List Mod
     by omega, by omega, fun i hi => by simp only [List.mem_reverse, List.mem_range] at hi; exact hi,
     by rw [hbodyEq, htMinEq, htAllEq, htFieldsEq], ?_⟩
   intro ih hih
-  obtain ⟨rawIh, hrawIhMem, ea, hra, hda⟩ := forall₂_mem_right_mem hIhRel ih hih
+  obtain ⟨rawIh, hrawIhMem, ea, hra, hda⟩ := List.Forall₂.mem_right hIhRel ih hih
   obtain ⟨xdoms, j, ind, rn, us, idxRaw, fi, hind, hrn, hidxLen, hfiLt, rfl⟩ := hIhs rawIh hrawIhMem
   obtain ⟨txdoms, tibody, eibody, htxLen, hihEq, hrib, hdib⟩ := denotesTerm_of_raw_lams hra hda
   obtain ⟨eRec, eMaj, tRec, tMaj, hibEq, hrRec, hdRec, hrMaj, hdMaj⟩ := denotesTerm_of_raw_app hrib hdib
@@ -57241,7 +57241,7 @@ private theorem block_route_nested_unsafe {reply : env.Environment → DeclMapRe
           intro nodup
           refine List.nodup_cons.mpr ⟨?_, ih (List.nodup_cons.mp nodup).2⟩
           intro hyMem
-          obtain ⟨x', hx', den⟩ := forall₂_mem_right_mem ht y hyMem
+          obtain ⟨x', hx', den⟩ := List.Forall₂.mem_right ht y hyMem
           exact (List.nodup_cons.mp nodup).1 (DenotesName.inj hSOut.store.keys hy den ▸ hx')
       exact distinct hrel (hrawNames ▸ hStageNodup)
     have hIndUnsafe : ∀ i ∈ fc.nst'.inds.val, i.d.unsafe_ = true := by
@@ -57333,14 +57333,14 @@ private theorem block_route_nested_unsafe {reply : env.Environment → DeclMapRe
         obtain ⟨r', _, hr'get, _, _, hfk⟩ := hFormersAt ⟨j, fsLen ▸ hj⟩
         rw [List.getElem?_eq_getElem hj] at hr'get; cases Option.some.inj hr'get
         rw [hfk] at hkind; cases hkind
-      · obtain ⟨⟨_, _⟩, _, -, hck⟩ := forall₂_mem_right_mem hCtorsAt r hr
+      · obtain ⟨⟨_, _⟩, _, -, hck⟩ := List.Forall₂.mem_right hCtorsAt r hr
         rw [hck] at hkind; cases hkind
       · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hr
         obtain ⟨r', _, _, newRules, rules', _, _, _, hr'get, _, _, _, _, _, _, _, _, _, htKind,
           hRulesDen, hRulesRaw⟩ := hRecRow j (hGLen ▸ hj)
         rw [List.getElem?_eq_getElem hj] at hr'get; cases Option.some.inj hr'get
         rw [htKind] at hkind; cases hkind
-        obtain ⟨rawRule, hrawMem, hDenRule⟩ := forall₂_mem_right_mem hRulesDen ru hru
+        obtain ⟨rawRule, hrawMem, hDenRule⟩ := List.Forall₂.mem_right hRulesDen ru hru
         obtain ⟨rRaw, hrRaw, hShaped⟩ := hRulesRaw rawRule hrawMem
         exact ⟨restoredRuleRaw_to_ruleShaped hTargets hrRaw hShaped hDenRule, fun h => Bool.noConfusion h⟩
     refine ⟨ps, nested.val, recursive, reflexive, resL, idxLs, hTypesNe, hfront.universes, levelsLen, hBlockFlags,
