@@ -40341,14 +40341,16 @@ private theorem block_gen_readings_idx {mode : BlockStageMode} {s cur out : pars
   have hknI : (0 + pqs.length) + kI.val < (0 + pqs.length) + qsI.length :=
     Nat.add_lt_add_left kI.isLt (0 + pqs.length)
   obtain ⟨D, u, hCert, hDef⟩ := block_gen_readings_slot
+    (privHost := privHost) (hndRec := hndRec)
     hExtCkOut hOutDen hStageCk hLevels (hc := hc) hRecpsQ
+    (Γ_tgt := ctxRecast rfl hLenPI.symm (hRecpsQ.length_eq.symm ▸ Metalean.InstLevel.inst rLs (fe.params ++ fe.indices j)))
     hknI ((List.length_map _).trans (Nat.zero_add _).symm) hQsIPw hDisjI hφP_local (hSlotsI kI) hΓI_ok hCtxEqPI hMaxBI hNoI
   have hIdxPrefix := former_prefix (Metalean.InstLevel.inst rLs fe.params) (Metalean.InstLevel.inst rLs (fe.indices j)) i
   have hN12 : (0 + pqs.length) + kI.val = fe.np + i.val := congrArg (· + i.val) hLenP
   obtain ⟨hSpEq, hEntEq⟩ := recastMove_splitTele0_entry hRecpsQ.length_eq hLenPI hN12
     (Metalean.InstLevel.inst rLs (fe.params ++ fe.indices j)) hknI (Nat.add_lt_add_left i.isLt fe.np)
-  rw [teleInstL_append, hIdxPrefix.1, ← teleInstL_teleTake, ← teleInstL_append] at hSpEq
-  rw [teleInstL_append, hIdxPrefix.2, ← teleInstL_teleAt] at hEntEq
+  conv_rhs at hSpEq => rw [teleInstL_append, hIdxPrefix.1, ← teleInstL_teleTake, ← teleInstL_append]
+  conv_rhs at hEntEq => rw [teleInstL_append, hIdxPrefix.2, ← teleInstL_teleAt]
   rw [hSpEq] at hCert hDef
   rw [hEntEq] at hDef
   have hIdsEq : (pqs.map (·.1.val) ++ (qsI.take kI.val).map (·.1.val)) =
