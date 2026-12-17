@@ -664,7 +664,6 @@ impl LspBase {
 
         let mut cx = Cx {
             e,
-            solo_lane: false,
             ps: Lent::new(ps),
             parser_boot: None,
             export: pexport,
@@ -1460,7 +1459,7 @@ impl LspSession {
                 }
                 self.consts.extend(effects.consts);
                 self.cx.e.module_records.extend(effects.entries.into_records());
-                let handler: std::sync::Arc<str> = "".into();
+                let handler: Rc<str> = "".into();
                 for (at, (c, scope)) in effects.commands.into_iter().enumerate() {
                     todo.insert(at, (c, handler.clone(), Some(scope)));
                 }
