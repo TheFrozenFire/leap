@@ -1421,7 +1421,7 @@ REVIEWED_CROSS_DISPOSITION_PIN: dict = {
             "index": 459014,
             "symbol": "leap_kernel[435e]::storage::{impl#1}::get_packed::{closure#0}",
             "path": "leap_kernel::storage::Base::<T>::get_packed::{closure#0}",
-            "span": "/build/release/kernel/src/storage.rs:200:46: 200:49",
+            "span_sha256": "79e0b2dda83c131e802e24bb42a06627f222a821c3c04a2b7273ca70c61b0110",
             "instance": (
                 "Fn(Instance { def: Item(DefId(59:3882 ~ leap_kernel[435e]::storage::{impl#1}::get_packed::{closure#0})), "
                 "args: [leap_kernel::term::Univ, i16, Binder { value: extern \"RustCall\" fn((&'^0 leap_kernel::storage::Chunk<leap_kernel::term::Univ>,)) -> bool, "
@@ -1430,6 +1430,19 @@ REVIEWED_CROSS_DISPOSITION_PIN: dict = {
         },
     ],
 }
+
+
+def _reconciled_node_matches(node: dict, rec: dict) -> bool:
+    for k, expected in rec.items():
+        if k == "span_sha256":
+            span = node.get("span")
+            if type(span) is not str:
+                return False
+            if hashlib.sha256(span.encode("utf-8")).hexdigest() != expected:
+                return False
+        elif type(node.get(k)) is not type(expected) or node.get(k) != expected:
+            return False
+    return True
 
 
 def _require_nonneg_int(obj: dict, key: str, ctx: str, errs: list[str]) -> int | None:
@@ -1570,10 +1583,7 @@ def load_cross_crate_evidence(
         if not isinstance(node, dict):
             unexplained.append(f"malformed unmatched node entry: {node!r}")
             continue
-        exact_match = any(
-            all(node.get(k) == rec[k] and type(node.get(k)) is type(rec[k]) for k in rec)
-            for rec in reconciled_records
-        )
+        exact_match = any(_reconciled_node_matches(node, rec) for rec in reconciled_records)
         desc = f"({node.get('crate')}, {node.get('index')}) {node.get('symbol')} @ {node.get('span')}"
         if exact_match:
             manually_explained.append(desc)
@@ -3169,6 +3179,21 @@ def run_self_test(repo: Path) -> int:
         (cdir / "summary.json").write_text(json.dumps({'Some("kernel-worker")': bad_kw["summary"]}))
         _, errs_bad = load_cross_crate_evidence(cdir, AUDITED_KERNEL_TREE)
         assert any("positive identification failed" in x for x in errs_bad) and any("without candidates" in x for x in errs_bad), f"10f failed: {errs_bad}"
+
+        # 10g: Exact span_sha256 matching accepts exact span and rejects changed prefix or non-string span
+        syn_span = "/prefix-a/release/kernel/src/storage.rs:200:46: 200:49"
+        syn_rec = dict(REVIEWED_CROSS_DISPOSITION_PIN["reconciled_nodes"][0])
+        syn_rec["span_sha256"] = hashlib.sha256(syn_span.encode("utf-8")).hexdigest()
+        syn_node = {k: v for k, v in syn_rec.items() if k != "span_sha256"}
+        syn_node["span"] = syn_span
+        assert _reconciled_node_matches(syn_node, syn_rec), "10g positive exact span_sha256 match failed"
+        changed_prefix_node = dict(syn_node, span="/prefix-b/release/kernel/src/storage.rs:200:46: 200:49")
+        assert not _reconciled_node_matches(changed_prefix_node, syn_rec), "10g changed-prefix span was accepted"
+        assert not _reconciled_node_matches(dict(syn_node, span=None), syn_rec), "10g non-string span was accepted"
+        assert not _reconciled_node_matches(
+            dict(syn_node, span="/build/release/kernel/src/storage.rs:200:46: 200:49"),
+            REVIEWED_CROSS_DISPOSITION_PIN["reconciled_nodes"][0],
+        ), "10g changed-prefix span matched production pin"
 
     print("check-consumer-m6.py --self-test: ALL END-TO-END POSITIVE & CORRUPTED-EVIDENCE CHECKS PASSED")
     return 0
