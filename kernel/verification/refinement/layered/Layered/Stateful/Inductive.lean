@@ -44452,7 +44452,7 @@ private def DiscoveryChild (base : parse.Input) (rows : U32 → Option env.Decl)
     (primary : List SessionHead) (np : Nat) (ls : List RawUniv)
     (N : U32 → SessionHead) (L : U32 → ULevel) (reg : Registry)
     (ns : inductive.Nested) (s : parse.Input) (i : U32) (x : RawTerm) : Prop :=
-  ∀ {st mid fresh last out j},
+  ∀ ⦃st mid fresh last out j⦄,
     DiscoveryStore rows st mid →
     DiscoveryEffect base rows N L np ns s st mid fresh →
     DiscoveryCacheAt lookup primary np ls N L (reg ++ fresh) mid.t.scope st →
@@ -44577,6 +44577,60 @@ private theorem discovery_proj_run {a owner idx : U32}
     obtain ⟨post, _, y, eff, hy, step, memo⟩ := arg.first store cache first
     exact discovery_result_node (y := .proj owner idx y) post.terms eff memo
       (DiscoveryRewrite.proj step) build ⟨y, rfl, hy⟩
+
+private theorem discovery_miss_run
+    (store : DiscoveryStore rows ns s)
+    (cache : DiscoveryCacheAt lookup primary np ls N L reg s.t.scope ns)
+    (read : RawTermDenotes (termCell s.t.scope) i x)
+    (children : ∀ k r, RawTermDenotes (termCell s.t.scope) k r → sizeOf r < sizeOf x →
+      DiscoveryChild base rows lookup primary np ls N L reg ns s k r)
+    (noHit : ∀ cb e, closeFreeAt np cb (block_decode N L x) = some e → dexprNoPriv e →
+      ¬ ∃ hd levels args ci, ContainerHit lookup primary SessionHead.priv sessionLitSupport reg e hd levels args ci)
+    (miss : inductive.nested_container_hit
+      inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleShared3SliceU32Bool
+      s.t s.env i ns.skip_containers.deref (s.t, s.env, ns.ind_names) = .ok none)
+    (run : inductive.Nested.replace_uncached ns s i = .ok (.Ok j, last, out)) :
+    DiscoveryResult base rows lookup primary np ls N L reg ns s x last out j := by
+  rw [inductive.Nested.replace_uncached.eq_def] at run
+  simp only [miss, bind_ok, term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at run
+  obtain ⟨view, get, run⟩ := bind_eq_ok run
+  cases read with
+  | bound hc | free hc | sort hc | const hc | natLit hc | strLit hc =>
+    obtain ⟨_, _, info⟩ := denotes_packed_view_of_cell hc
+    simp only at info
+    repeat' obtain ⟨_, info⟩ := info
+    rw [info] at get
+    cases Result.ok_injective get
+    obtain ⟨node, unpack, run⟩ := bind_eq_ok run
+    obtain ⟨⟨_, _⟩, build, run⟩ := bind_eq_ok run
+    cases Result.ok_injective run
+    apply discovery_result_leaf store.terms cache _ _ unpack build
+    · first | exact .bound hc | exact .free hc | exact .sort hc | exact .const hc | exact .natLit hc | exact .strLit hc
+    · trivial
+  | app hc h₁ h₂ | lam hc h₁ h₂ | pi hc h₁ h₂ =>
+    obtain ⟨_, _, _, _, _, hv⟩ := denotes_packed_view_of_cell hc
+    rw [hv] at get
+    cases Result.ok_injective get
+    have left := children _ _ h₁ (by simp; omega)
+    have right := children _ _ h₂ (by simp)
+    first
+    | exact discovery_binary_run .App .app store cache left right
+        (fun _ _ _ _ _ ha hb => ⟨_, _, rfl, ha, hb⟩) (fun _ _ _ _ l r => l.app r noHit) run
+    | exact discovery_binary_run .Lam .lam store cache left right
+        (fun _ _ _ _ _ ha hb => ⟨_, _, rfl, ha, hb⟩) (fun _ _ _ _ l r => l.lam r) run
+    | exact discovery_binary_run .Pi .pi store cache left right
+        (fun _ _ _ _ _ ha hb => ⟨_, _, rfl, ha, hb⟩) (fun _ _ _ _ l r => l.pi r) run
+  | letE hc h₁ h₂ h₃ =>
+    obtain ⟨_, _, _, hv⟩ := denotes_packed_view_of_cell hc
+    rw [hv] at get
+    cases Result.ok_injective get
+    exact discovery_let_run store cache (children _ _ h₁ (by simp; omega))
+      (children _ _ h₂ (by simp; omega)) (children _ _ h₃ (by simp)) run
+  | proj hc h =>
+    obtain ⟨_, _, _, hv⟩ := denotes_packed_view_of_cell hc
+    rw [hv] at get
+    cases Result.ok_injective get
+    exact discovery_proj_run store cache (children _ _ h (by simp)) run
 
 end DiscoveryReplace
 
