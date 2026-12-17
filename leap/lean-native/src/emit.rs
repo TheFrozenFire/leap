@@ -2027,7 +2027,7 @@ impl Fun<'_> {
 
     /// A host form (`Bi::for_host`) on argument words `vs`, as the interpreter runs it; external objects go to the
     /// replacement through slot `k`.
-    fn inline_host(&mut self, bi: Bi, k: u32, vs: &[String]) -> String {
+    fn inline_host(&mut self, bi: Bi, _k: u32, vs: &[String]) -> String {
         let helper = |me: &mut Self, off: u32, args: &[&str]| {
             let f = me.rt_fn(off);
             let r = me.t();
@@ -2777,7 +2777,14 @@ pub fn exported(modules: &[(Vec<Ref<'_, IrDecl>>, (usize, usize))], indirect: &F
     declared.into_iter().filter(|(n, (count, _))| *count == 1 && !indirect.contains(n)).map(|(n, (_, arity))| (n, arity)).collect()
 }
 
-pub fn emit_module(name: Ref<'_, lean_rt::views::Name>, image_hash: &[u8; 32], source: Source, decls: &[Ref<'_, IrDecl>], symbol: &str, layout: &Layout) -> String {
+/// Output of [`emit_module`]: the module's LLVM IR and the inline-primitive assumptions it relies on,
+/// deduplicated at link time into the library's [`lean_rt::native::Index`].
+pub struct EmittedModule {
+    pub ll: String,
+    pub prims: Vec<(String, String)>,
+}
+
+pub fn emit_module(name: Ref<'_, lean_rt::views::Name>, image_hash: &[u8; 32], source: Source, decls: &[Ref<'_, IrDecl>], symbol: &str, layout: &Layout) -> EmittedModule {
     // A module compiled from its declarations has no image: every declaration given is the module's, and literals are
     // made from their bytes.
     let image = match source { Source::Image(begin, size) => (begin, size), Source::Declarations => (0, 0) };
@@ -3296,8 +3303,9 @@ ask:
     // The descriptor.
     // The descriptor's data is grouped by when the runtime reads it so each group fills its own pages across
     // the library's modules: module identity at load (`lean_load`), function tables on first lookup (`lean_funs`),
-    // and slots/literals/inline-prim rules when a module's code first runs (`lean_lazy`). Every reference is a
-    // self-relative offset so loading performs zero dynamic relocations.
+    // and slots/literals when a module's code first runs (`lean_lazy`). Inline-primitive rules are deduplicated
+    // across the library in `emit_index` (`lean_load`). Every reference is a self-relative offset so loading
+    // performs zero dynamic relocations.
     let cstr = |out: &mut String, id: &str, bytes: &[u8], section: &str| {
         let _ = writeln!(out, "@{id} = private unnamed_addr constant [{} x i8] c\"{}\", section \"{section}\", align 1", bytes.len(), bytes_lit(bytes));
     };
@@ -3311,10 +3319,6 @@ ask:
     }
     for (j, (kind, s)) in lits.items.iter().enumerate() {
         if *kind != 2 { cstr(&mut out, &format!("lit.{j}"), s.as_bytes(), "lean_lazy"); }
-    }
-    for (i, (p, rule)) in prims.iter().enumerate() {
-        cstr(&mut out, &format!("prim.{i}"), &encode_name(Obj::<lean_rt::views::Name>::of_str(p).borrow()), "lean_lazy");
-        cstr(&mut out, &format!("prim.rule.{i}"), format!("{rule}\0").as_bytes(), "lean_lazy");
     }
     // Arrays of self-relative offsets (`lean_rt::native::rel`): the offset of a field is its target's address minus its own.
     let rel = |target: &str, at: String| format!("i64 sub (i64 ptrtoint (ptr {target} to i64), i64 ptrtoint (ptr {at} to i64))");
@@ -3351,19 +3355,10 @@ ask:
         }).collect();
         let _ = writeln!(out, "@lits = private constant [{nl} x {lty}] [{}], section \"lean_lazy\"", lit_entries.join(", "));
     }
-    let np = prims.len();
-    let pty = "{ i64, i64 }";
-    if np > 0 {
-        let prim_entries: Vec<String> = (0..np).map(|i| {
-            let at = |f: u32| format!("getelementptr ([{np} x {pty}], ptr @prims, i64 0, i64 {i}, i32 {f})");
-            format!("{pty} {{ {}, {} }}", rel(&format!("@prim.{i}"), at(0)), rel(&format!("@prim.rule.{i}"), at(1)))
-        }).collect();
-        let _ = writeln!(out, "@prims = private constant [{np} x {pty}] [{}], section \"lean_lazy\"", prim_entries.join(", "));
-    }
     if layout.profile && nf > 0 {
         let _ = writeln!(out, "@hits = internal global [{nf} x i8] zeroinitializer");
     }
-    let dty = "{ i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }";
+    let dty = "{ i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }";
     let at_desc = |f: u32| format!("getelementptr ({dty}, ptr @{symbol}, i32 0, i32 {f})");
     let f_index = rel("@modidx", at_desc(0));
     let f_name = rel("@mod.name", at_desc(1));
@@ -3371,24 +3366,26 @@ ask:
     let f_funs = if nf > 0 { rel("@funs", at_desc(4)) } else { "i64 0".into() };
     let f_stubs = if nslots > 0 { rel("@slot.stubs", at_desc(6)) } else { "i64 0".into() };
     let f_lits = if nl > 0 { rel("@lits", at_desc(8)) } else { "i64 0".into() };
-    let f_prims = if np > 0 { rel("@prims", at_desc(10)) } else { "i64 0".into() };
-    let f_hits = if layout.profile && nf > 0 { rel("@hits", at_desc(11)) } else { "i64 0".into() };
+    let f_hits = if layout.profile && nf > 0 { rel("@hits", at_desc(9)) } else { "i64 0".into() };
     let _ = writeln!(
         out,
-        "@{symbol} = hidden constant {dty} {{ {f_index}, {f_name}, {f_hash}, i64 {nf}, {f_funs}, i64 {nslots}, {f_stubs}, i64 {nl}, {f_lits}, i64 {np}, {f_prims}, {f_hits} }}, section \"lean_load\""
+        "@{symbol} = hidden constant {dty} {{ {f_index}, {f_name}, {f_hash}, i64 {nf}, {f_funs}, i64 {nslots}, {f_stubs}, i64 {nl}, {f_lits}, {f_hits} }}, section \"lean_load\""
     );
-    out
+    EmittedModule { ll: out, prims }
 }
 
-/// The LLVM IR of a library's index of the module descriptors `symbols`.
-pub fn emit_index(symbols: &[String]) -> String {
+/// The LLVM IR of a library's index of the module descriptors `symbols` and deduplicated inline-primitive rules `prims`.
+pub fn emit_index(symbols: &[String], prims: &[(String, String)]) -> String {
     let mut out = String::from("target triple = \"x86_64-unknown-linux-gnu\"\n");
     for s in symbols {
         let _ = writeln!(out, "@{s} = external hidden constant i8");
     }
+    let cstr = |out: &mut String, id: &str, bytes: &[u8]| {
+        let _ = writeln!(out, "@{id} = private unnamed_addr constant [{} x i8] c\"{}\", section \"lean_load\", align 1", bytes.len(), bytes_lit(bytes));
+    };
     let n = symbols.len();
     let rel = |target: &str, at: String| format!("i64 sub (i64 ptrtoint (ptr {target} to i64), i64 ptrtoint (ptr {at} to i64))");
-    let ity = "{ i64, i64, i64 }";
+    let ity = "{ i64, i64, i64, i64, i64 }";
     let mods_rel = if n > 0 {
         let entries: Vec<String> = symbols.iter().enumerate().map(|(i, s)| {
             rel(&format!("@{s}"), format!("getelementptr ([{n} x i64], ptr @modules, i64 0, i64 {i})"))
@@ -3398,9 +3395,25 @@ pub fn emit_index(symbols: &[String]) -> String {
     } else {
         "i64 0".into()
     };
+    let np = prims.len();
+    let pty = "{ i64, i64 }";
+    let prims_rel = if np > 0 {
+        for (i, (p, rule)) in prims.iter().enumerate() {
+            cstr(&mut out, &format!("prim.{i}"), &encode_name(Obj::<lean_rt::views::Name>::of_str(p).borrow()));
+            cstr(&mut out, &format!("prim.rule.{i}"), format!("{rule}\0").as_bytes());
+        }
+        let prim_entries: Vec<String> = (0..np).map(|i| {
+            let at = |f: u32| format!("getelementptr ([{np} x {pty}], ptr @prims, i64 0, i64 {i}, i32 {f})");
+            format!("{pty} {{ {}, {} }}", rel(&format!("@prim.{i}"), at(0)), rel(&format!("@prim.rule.{i}"), at(1)))
+        }).collect();
+        let _ = writeln!(out, "@prims = private constant [{np} x {pty}] [{}], section \"lean_load\"", prim_entries.join(", "));
+        rel("@prims", format!("getelementptr ({ity}, ptr @{}, i32 0, i32 4)", lean_rt::native::INDEX_SYMBOL))
+    } else {
+        "i64 0".into()
+    };
     let _ = writeln!(
         out,
-        "@{} = constant {ity} {{ i64 {}, i64 {n}, {mods_rel} }}, section \"lean_load\"",
+        "@{} = constant {ity} {{ i64 {}, i64 {n}, {mods_rel}, i64 {np}, {prims_rel} }}, section \"lean_load\"",
         lean_rt::native::INDEX_SYMBOL,
         lean_rt::native::VERSION
     );

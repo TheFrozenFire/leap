@@ -2301,7 +2301,7 @@ impl<C: Core> Meta<C> {
             let before = lean_rt::native::resident();
             let loaded = rt.load_native(&lib, &mut image).unwrap_or_else(|e| panic!("native code: {e}"));
             if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
-                eprintln!("[native] {} modules, {} functions, resident +{} MB at load (+{} MB mapping the library); {} stale: {}", loaded.modules, loaded.functions,
+                eprintln!("[native] {} modules, {} functions indexed, resident +{} MB at load (+{} MB mapping the library); {} stale: {}", loaded.modules, loaded.functions,
                     lean_rt::native::resident().saturating_sub(before) >> 20, loaded.resident_open >> 20, loaded.stale.len(), loaded.stale.join(" "));
             }
             rt.host.native_lib = Some(lib);

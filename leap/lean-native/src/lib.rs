@@ -53,12 +53,15 @@ pub fn build_env(images: &Images, image_hash: &dyn Fn(&str, &Path) -> Result<[u8
     let t = std::time::Instant::now();
     let mut objects = Vec::new();
     let mut symbols = Vec::new();
+    let mut all_prims = std::collections::BTreeSet::new();
     let mut jobs = Vec::new();
     for (name, n, path, image, decls) in &modules {
         let image_hash = image_hash(name, path).map_err(|e| format!("{name}: {e}"))?;
         // A module's object depends on the functions of the others it calls directly: it is kept by its LLVM IR.
         let symbol = format!("leap_desc_{}", hex(&blake3::hash(name.as_bytes()).as_bytes()[..16]));
-        let ll_text = emit::emit_module(*n, &image_hash, emit::Source::Image(image.0, image.1), decls, &symbol, &layout);
+        let emitted = emit::emit_module(*n, &image_hash, emit::Source::Image(image.0, image.1), decls, &symbol, &layout);
+        all_prims.extend(emitted.prims);
+        let ll_text = emitted.ll;
         let mut h = blake3::Hasher::new();
         h.update(&id);
         h.update(&[layout.profile as u8]);
@@ -91,7 +94,8 @@ pub fn build_env(images: &Images, image_hash: &dyn Fn(&str, &Path) -> Result<[u8
     if !failed.is_empty() {
         return Err(failed.join("\n"));
     }
-    link(&bin, &work, &symbols, &objects, lib, layout.profile)?;
+    let prims: Vec<(String, String)> = all_prims.into_iter().collect();
+    link(&bin, &work, &symbols, &prims, &objects, lib, layout.profile)?;
     prune(dir);
     eprintln!("[native] {}: {} modules, {compiled} compiled, in {:.0?}", lib.display(), objects.len(), t.elapsed());
     Ok(())
@@ -103,6 +107,7 @@ pub struct ModuleCode {
     pub ll: String,
     pub key: String,
     symbol: String,
+    prims: Vec<(String, String)>,
 }
 
 /// Module `name`'s code from its IR declarations `decls`, the functions the runtime does not run from their IR
@@ -110,18 +115,18 @@ pub struct ModuleCode {
 pub fn module_code(name: Ref<'_, lean_rt::views::Name>, decls: &[Ref<'_, IrDecl>], indirect: rustc_hash::FxHashSet<String>) -> ModuleCode {
     let symbol = format!("leap_desc_{}", hex(&blake3::hash(lean_rt::name::to_string(name).as_bytes()).as_bytes()[..16]));
     let layout = emit::Layout { profile: false, hot: Default::default(), indirect, exported: Default::default() };
-    let ll = emit::emit_module(name, &[0; 32], emit::Source::Declarations, decls, &symbol, &layout);
+    let emitted = emit::emit_module(name, &[0; 32], emit::Source::Declarations, decls, &symbol, &layout);
     let mut h = blake3::Hasher::new();
     h.update(&compiler_id());
-    h.update(ll.as_bytes());
-    ModuleCode { key: hex(&h.finalize().as_bytes()[..16]), ll, symbol }
+    h.update(emitted.ll.as_bytes());
+    ModuleCode { key: hex(&h.finalize().as_bytes()[..16]), ll: emitted.ll, symbol, prims: emitted.prims }
 }
 
 /// Compile `code` to the library `lib`, its object kept in `dir/objects` by its key.
 pub fn build_module(code: &ModuleCode, dir: &Path, lib: &Path) -> Result<(), String> {
     let bin = tools();
     let obj = object(&bin, &code.ll, &code.key, dir)?;
-    link(&bin, &dir.join("work"), std::slice::from_ref(&code.symbol), &[obj], lib, false)
+    link(&bin, &dir.join("work"), std::slice::from_ref(&code.symbol), &code.prims, &[obj], lib, false)
 }
 
 /// The C definitions of a module's `@[export]` declarations (`emit::emit_exports`): its LLVM IR and the key its library
@@ -268,11 +273,11 @@ pub fn compile(bin: &Path, ll: &Path, obj: &Path, frame_pointers: bool) -> Resul
 /// Link the index of the modules `symbols` (compiled through `work`) and their `objects` into the library `lib`,
 /// through a temporary next to it. A profiling library (`profile`) keeps its symbol table for perf; any other has none
 /// (the loader needs only the dynamic symbols), so that the file is the code and data it maps.
-pub fn link(bin: &Path, work: &Path, symbols: &[String], objects: &[PathBuf], lib: &Path, profile: bool) -> Result<(), String> {
+pub fn link(bin: &Path, work: &Path, symbols: &[String], prims: &[(String, String)], objects: &[PathBuf], lib: &Path, profile: bool) -> Result<(), String> {
     static LINKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = LINKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let ll = work.join(format!("index-{}-{n}.ll", std::process::id()));
-    std::fs::write(&ll, emit::emit_index(symbols)).map_err(|e| e.to_string())?;
+    std::fs::write(&ll, emit::emit_index(symbols, prims)).map_err(|e| e.to_string())?;
     let index = ll.with_extension("o");
     compile(bin, &ll, &index, false)?;
     let tmp = lib.with_extension(format!("so.tmp{}-{n}", std::process::id()));
@@ -361,8 +366,9 @@ mod tests {
         ];
         let mut objects = Vec::new();
         let mut symbols = Vec::new();
+        let mut all_prims = std::collections::BTreeSet::new();
         for (mname, sym, (begin, size, hash), decl) in mods {
-            let ll = emit::emit_module(
+            let emitted = emit::emit_module(
                 Obj::<Name>::of_str(mname).borrow(),
                 &hash,
                 emit::Source::Image(begin, size),
@@ -370,15 +376,17 @@ mod tests {
                 sym,
                 &layout,
             );
+            all_prims.extend(emitted.prims);
             let ll_path = dir.join("work").join(format!("{sym}.ll"));
             let obj_path = dir.join("work").join(format!("{sym}.o"));
-            std::fs::write(&ll_path, ll).unwrap();
+            std::fs::write(&ll_path, emitted.ll).unwrap();
             compile(&bin, &ll_path, &obj_path, false).unwrap();
             objects.push(obj_path);
             symbols.push(sym.to_owned());
         }
+        let prims: Vec<(String, String)> = all_prims.into_iter().collect();
         let lib = dir.join("test_lazy.so");
-        link(&bin, &dir.join("work"), &symbols, &objects, &lib, false).unwrap();
+        link(&bin, &dir.join("work"), &symbols, &prims, &objects, &lib, false).unwrap();
 
         // Verify zero dynamic relocations and hidden descriptors in the compiled shared object.
         let readelf = Command::new("readelf").args(["-r", "-W"]).arg(&lib).output().expect("readelf");
@@ -462,6 +470,243 @@ mod tests {
         let res4 = rt4.call_values(f_pre, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
         assert_eq!(res4.borrow().str(), "precompiled-lazy");
         assert_eq!(rt4.initialized_native_tables(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn mk_decl_u64_call(name: &str, callee: &str, borrow: bool) -> Obj<IrDecl> {
+        let p = Obj::<IrParam>::new(Obj::<Nat>::small(0), borrow, Obj::<IrType>::object());
+        let xs: Obj<Array<IrParam>> = Obj::array([p.erase()].into_iter()).downcast().unwrap();
+        let arg = Obj::<IrArg>::var(Obj::<Nat>::small(0));
+        let ys: Obj<Array<IrArg>> = Obj::array([arg.erase()].into_iter()).downcast().unwrap();
+        let e = Obj::<IrExpr>::fap(Obj::<Name>::of_str(callee), ys);
+        let body = Obj::<IrFnBody>::vdecl(
+            Obj::<Nat>::small(1),
+            Obj::<IrType>::uint64(),
+            e,
+            Obj::<IrFnBody>::ret(Obj::<IrArg>::var(Obj::<Nat>::small(1))),
+        );
+        let none: Obj<Opt<Name>> = Obj::scalar(0).downcast().unwrap();
+        let info = Obj::<IrDeclInfo>::new(none, Obj::<Nat>::small(0), Obj::<Nat>::small(1));
+        Obj::<IrDecl>::fdecl(Obj::<Name>::of_str(name), xs, Obj::<IrType>::uint64(), body, info)
+    }
+
+    fn mk_extern_u64(name: &str, borrow: bool) -> Obj<IrDecl> {
+        let p = Obj::<IrParam>::new(Obj::<Nat>::small(0), borrow, Obj::<IrType>::object());
+        let xs: Obj<Array<IrParam>> = Obj::array([p.erase()].into_iter()).downcast().unwrap();
+        let ext = Obj::scalar(0).downcast().unwrap();
+        Obj::<IrDecl>::extern_(Obj::<Name>::of_str(name), xs, Obj::<IrType>::uint64(), ext)
+    }
+
+    #[test]
+    fn direct_tailcc_call_rejects_incompatible_callee_inline_prim_at_load() {
+        let dir = std::env::temp_dir().join(format!("leap-lazy-native-prim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("work")).unwrap();
+
+        // ModA.call_b makes a direct `tailcc` call to exported ModB.hash_it, whose body only
+        // inlines `Lean.Name.hash` (rule "B") and uses no module table, slots, or literals.
+        let decl_a = mk_decl_u64_call("ModA.call_b", "ModB.hash_it", true);
+        let decl_b = mk_decl_u64_call("ModB.hash_it", "Lean.Name.hash", true);
+        let img_a = (decl_a.borrow().addr(), 64usize, [11u8; 32]);
+        let img_b = (decl_b.borrow().addr(), 64usize, [12u8; 32]);
+
+        let exported = emit::exported(
+            &[
+                (vec![decl_a.borrow()], (img_a.0, img_a.1)),
+                (vec![decl_b.borrow()], (img_b.0, img_b.1)),
+            ],
+            &Default::default(),
+        );
+        assert!(exported.contains_key("ModB.hash_it"), "ModB.hash_it must be exported for direct tailcc");
+        let layout = emit::Layout {
+            profile: false,
+            hot: Default::default(),
+            indirect: Default::default(),
+            exported,
+        };
+        let bin = tools();
+        let mods = [
+            ("ModA", "leap_desc_prim_a", img_a, decl_a.borrow()),
+            ("ModB", "leap_desc_prim_b", img_b, decl_b.borrow()),
+        ];
+        let mut objects = Vec::new();
+        let mut symbols = Vec::new();
+        let mut all_prims = std::collections::BTreeSet::new();
+        for (mname, sym, (begin, size, hash), decl) in mods {
+            let emitted = emit::emit_module(
+                Obj::<Name>::of_str(mname).borrow(),
+                &hash,
+                emit::Source::Image(begin, size),
+                &[decl],
+                sym,
+                &layout,
+            );
+            if mname == "ModB" {
+                assert!(!emitted.ll.contains("%mod.tab = call preserve_mostcc ptr @lean_table"), "ModB.hash_it must not touch its table");
+                assert!(emitted.prims.iter().any(|(n, r)| n == "Lean.Name.hash" && r == "B"));
+            }
+            all_prims.extend(emitted.prims);
+            let ll_path = dir.join("work").join(format!("{sym}.ll"));
+            let obj_path = dir.join("work").join(format!("{sym}.o"));
+            std::fs::write(&ll_path, emitted.ll).unwrap();
+            compile(&bin, &ll_path, &obj_path, false).unwrap();
+            objects.push(obj_path);
+            symbols.push(sym.to_owned());
+        }
+        let prims: Vec<(String, String)> = all_prims.into_iter().collect();
+        let lib = dir.join("test_prim.so");
+        link(&bin, &dir.join("work"), &symbols, &prims, &objects, &lib, false).unwrap();
+
+        // Runtime declares `Lean.Name.hash` with an OWNED argument (`borrow = false`), violating rule "B".
+        let bad_hash = mk_extern_u64("Lean.Name.hash", false);
+        let mut rt = Rt::new(TestHost);
+        rt.add_ir_decl(decl_a.borrow());
+        rt.add_ir_decl(decl_b.borrow());
+        rt.add_ir_decl(bad_hash.borrow());
+        rt.finish_imports();
+        let mut src = |n: Ref<'_, Name>| match lean_rt::name::to_string(n).as_str() {
+            "ModA" => Some(ModuleSource::Image(Image { hash: img_a.2, begin: img_a.0, size: img_a.1 })),
+            "ModB" => Some(ModuleSource::Image(Image { hash: img_b.2, begin: img_b.0, size: img_b.1 })),
+            _ => None,
+        };
+        let err1 = rt.load_native(&lib, &mut src).expect_err("incompatible callee inline prim must be rejected");
+        assert!(err1.contains("Lean.Name.hash"), "unexpected error: {err1}");
+        // Failed check must not poison the runtime's positive cache: a second attempt must also fail.
+        let err2 = rt.load_native(&lib, &mut src).expect_err("failed prim check must not be cached");
+        assert!(err2.contains("Lean.Name.hash"), "unexpected error: {err2}");
+
+        // Missing prim at first load must not be cached positively either: if added incompatibly later,
+        // loading another library relying on the same rule must still reject it.
+        let mut rt_missing = Rt::new(TestHost);
+        rt_missing.add_ir_decl(decl_a.borrow());
+        rt_missing.add_ir_decl(decl_b.borrow());
+        rt_missing.load_native(&lib, &mut src).expect("missing prim skips check without caching");
+        rt_missing.add_ir_decl(bad_hash.borrow());
+        let lib2 = dir.join("test_prim_2.so");
+        std::fs::copy(&lib, &lib2).unwrap();
+        let err3 = rt_missing.load_native(&lib2, &mut src).expect_err("previously missing prim must be checked once registered");
+        assert!(err3.contains("Lean.Name.hash"), "unexpected error: {err3}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn simultaneous_first_calls_and_post_learning_descriptor_filtering() {
+        let dir = std::env::temp_dir().join(format!("leap-lazy-native-mt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("work")).unwrap();
+
+        let decl_a = mk_decl_call("ModMT.call", "ModMT.leaf");
+        let decl_b = mk_decl_str_lit("ModMT.leaf", "mt-ok");
+        let decl_late = mk_decl_call("ModLate.call", "ModMT.leaf");
+        let img_a = (decl_a.borrow().addr(), 64usize, [21u8; 32]);
+        let img_b = (decl_b.borrow().addr(), 64usize, [22u8; 32]);
+        let img_late = (decl_late.borrow().addr(), 64usize, [23u8; 32]);
+        // Mark the heap objects thread-safe so sibling test threads can borrow them cleanly.
+        decl_a.borrow().mark_mt();
+        decl_b.borrow().mark_mt();
+
+        let layout = emit::Layout {
+            profile: false,
+            hot: Default::default(),
+            indirect: Default::default(),
+            exported: Default::default(),
+        };
+        let bin = tools();
+        let build_so = |name: &str, mods: &[(&str, &str, (usize, usize, [u8; 32]), Ref<'_, IrDecl>)]| {
+            let mut objects = Vec::new();
+            let mut symbols = Vec::new();
+            let mut all_prims = std::collections::BTreeSet::new();
+            for &(mname, sym, (begin, size, hash), decl) in mods {
+                let emitted = emit::emit_module(
+                    Obj::<Name>::of_str(mname).borrow(),
+                    &hash,
+                    emit::Source::Image(begin, size),
+                    &[decl],
+                    sym,
+                    &layout,
+                );
+                all_prims.extend(emitted.prims);
+                let ll_path = dir.join("work").join(format!("{sym}.ll"));
+                let obj_path = dir.join("work").join(format!("{sym}.o"));
+                std::fs::write(&ll_path, emitted.ll).unwrap();
+                compile(&bin, &ll_path, &obj_path, false).unwrap();
+                objects.push(obj_path);
+                symbols.push(sym.to_owned());
+            }
+            let prims: Vec<(String, String)> = all_prims.into_iter().collect();
+            let lib = dir.join(name);
+            link(&bin, &dir.join("work"), &symbols, &prims, &objects, &lib, false).unwrap();
+            lib
+        };
+        let lib1 = build_so("mt1.so", &[
+            ("ModMT", "leap_desc_mt_a", img_a, decl_a.borrow()),
+            ("ModMTLeaf", "leap_desc_mt_b", img_b, decl_b.borrow()),
+        ]);
+        let lib2 = build_so("mt2.so", &[
+            ("ModLate", "leap_desc_mt_late", img_late, decl_late.borrow()),
+        ]);
+
+        // 1. Truly simultaneous first calls across 8 threads sharing the same `.so` and `@modidx`.
+        let threads = 8;
+        let barrier = std::sync::Barrier::new(threads);
+        std::thread::scope(|s| {
+            for _ in 0..threads {
+                let lib1 = &lib1;
+                let decl_a = lean_rt::obj::PublishedObj::pure(decl_a.borrow().to_owned()).unwrap();
+                let decl_b = lean_rt::obj::PublishedObj::pure(decl_b.borrow().to_owned()).unwrap();
+                let barrier = &barrier;
+                s.spawn(move || {
+                    let decl_a = decl_a.into_obj();
+                    let decl_b = decl_b.into_obj();
+                    let mut rt = Rt::new(TestHost);
+                    rt.add_ir_decl(decl_a.borrow());
+                    rt.add_ir_decl(decl_b.borrow());
+                    rt.finish_imports();
+                    let mut src = |n: Ref<'_, Name>| match lean_rt::name::to_string(n).as_str() {
+                        "ModMT" => Some(ModuleSource::Image(Image { hash: img_a.2, begin: img_a.0, size: img_a.1 })),
+                        "ModMTLeaf" => Some(ModuleSource::Image(Image { hash: img_b.2, begin: img_b.0, size: img_b.1 })),
+                        _ => None,
+                    };
+                    rt.load_native(lib1, &mut src).unwrap();
+                    assert_eq!(rt.initialized_native_tables(), 0);
+                    let f = rt.fun_id_of(Obj::<Name>::of_str("ModMT.call").borrow());
+                    barrier.wait();
+                    let res = rt.call_values(f, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
+                    assert_eq!(res.borrow().str(), "mt-ok");
+                    assert_eq!(rt.initialized_native_tables(), 2);
+                });
+            }
+        });
+
+        // 2. Post-`begin_learning` loaded modules must not leak their descriptor addresses via `learned_slots`.
+        let mut rt = Rt::new(TestHost);
+        rt.add_ir_decl(decl_a.borrow());
+        rt.add_ir_decl(decl_b.borrow());
+        rt.add_ir_decl(decl_late.borrow());
+        rt.finish_imports();
+        let mut src1 = |n: Ref<'_, Name>| match lean_rt::name::to_string(n).as_str() {
+            "ModMT" => Some(ModuleSource::Image(Image { hash: img_a.2, begin: img_a.0, size: img_a.1 })),
+            "ModMTLeaf" => Some(ModuleSource::Image(Image { hash: img_b.2, begin: img_b.0, size: img_b.1 })),
+            _ => None,
+        };
+        rt.load_native(&lib1, &mut src1).unwrap();
+        assert_eq!(rt.initialized_native_tables(), 0);
+        rt.begin_learning();
+        // Load `lib2` AFTER `begin_learning()`.
+        let mut src2 = |n: Ref<'_, Name>| match lean_rt::name::to_string(n).as_str() {
+            "ModLate" => Some(ModuleSource::Image(Image { hash: img_late.2, begin: img_late.0, size: img_late.1 })),
+            _ => None,
+        };
+        rt.load_native(&lib2, &mut src2).unwrap();
+        let f_inherited = rt.fun_id_of(Obj::<Name>::of_str("ModMT.call").borrow());
+        let f_late = rt.fun_id_of(Obj::<Name>::of_str("ModLate.call").borrow());
+        assert_eq!(rt.call_values(f_inherited, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap().borrow().str(), "mt-ok");
+        assert_eq!(rt.call_values(f_late, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap().borrow().str(), "mt-ok");
+        let learned = rt.learned_slots();
+        // Only the inherited module (`ModMT`) may be exported; `ModLate` loaded post-fork is filtered out.
+        assert_eq!(learned.len(), 1, "expected only inherited module slot, got {learned:?}");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

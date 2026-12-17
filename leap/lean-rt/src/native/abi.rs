@@ -130,13 +130,18 @@ impl NativeFn {
 
 pub type Adapter = unsafe extern "C" fn(*mut NativeCtx, *const (), *const u64) -> u64;
 
-/// A library's index of module descriptors, using self-relative offsets so loading relocates nothing.
+/// A library's index of module descriptors and deduplicated inline-primitive rules,
+/// using self-relative offsets so loading relocates nothing.
 #[repr(C)]
 pub struct Index {
     pub version: u64,
     pub n: u64,
     /// Self-relative offset to `[i64; n]`, where each element is a self-relative offset to a [`Desc`].
     pub modules: i64,
+    /// Deduplicated inline-primitive assumptions across the library, checked once at load.
+    pub nprims: u64,
+    /// Self-relative offset to `[PrimDesc; nprims]`.
+    pub prims: i64,
 }
 
 /// A module's native code. Every field and array refers to code and data by self-relative offsets ([`rel`]),
@@ -158,11 +163,6 @@ pub struct Desc {
     pub nlits: u64,
     /// Self-relative offset to `[LitDesc; nlits]`.
     pub lits: i64,
-    /// The functions whose common case the code runs inline on objects: they must take their arguments as the rule
-    /// says.
-    pub nprims: u64,
-    /// Self-relative offset to `[PrimDesc; nprims]`.
-    pub prims: i64,
     /// In a profiling build, self-relative offset to `[u8; nfuns]` in `.bss`; 0 otherwise.
     pub hits: i64,
 }
@@ -181,13 +181,22 @@ pub struct FunDesc {
 }
 
 /// The address the self-relative offset `*p` refers to (null for offset 0).
+/// Uses exposed provenance because self-relative offsets span separate ELF globals/sections.
 fn rel(p: &i64) -> *const u8 {
-    if *p == 0 { std::ptr::null() } else { (p as *const i64 as *const u8).wrapping_offset(*p as isize) }
+    if *p == 0 {
+        std::ptr::null()
+    } else {
+        std::ptr::with_exposed_provenance((p as *const i64 as usize).wrapping_add_signed(*p as isize))
+    }
 }
 
 /// [`rel`] of a 32-bit offset.
 fn rel32(p: &i32) -> *const u8 {
-    if *p == 0 { std::ptr::null() } else { (p as *const i32 as *const u8).wrapping_offset(*p as isize) }
+    if *p == 0 {
+        std::ptr::null()
+    } else {
+        std::ptr::with_exposed_provenance((p as *const i32 as usize).wrapping_add_signed(*p as isize))
+    }
 }
 
 /// A function native code runs inline in its common case, and how it must take its arguments: by argument, `b`
@@ -402,7 +411,6 @@ pub(crate) struct LoadedDesc {
     funs: &'static [FunDesc],
     slot_stubs: &'static [i64],
     lits: &'static [LitDesc],
-    prims: &'static [PrimDesc],
     hits: Option<&'static [std::sync::atomic::AtomicU8]>,
 }
 
@@ -418,7 +426,6 @@ impl LoadedDesc {
     pub(crate) fn nslots(&self) -> usize { self.slot_stubs.len() }
     pub(crate) fn slot_stub(&self, k: usize) -> u64 { rel(&self.slot_stubs[k]) as u64 }
     pub(crate) fn lits(&self) -> &'static [LitDesc] { self.lits }
-    pub(crate) fn prims(&self) -> &'static [PrimDesc] { self.prims }
     pub(crate) fn ran(&self, k: usize) -> Option<bool> {
         Some(self.hits?[k].load(std::sync::atomic::Ordering::Relaxed) != 0)
     }
@@ -426,8 +433,8 @@ impl LoadedDesc {
 
 impl Index {
     /// Load the native library at `lib` for good (a library is never unloaded), verify its [`VERSION`],
-    /// and decode all module descriptors into safe slice-backed [`LoadedDesc`] views.
-    pub(crate) fn load(lib: &std::path::Path) -> Result<Vec<LoadedDesc>, String> {
+    /// and decode all module descriptors and library-wide inline-primitive rules into safe slice-backed views.
+    pub(crate) fn load(lib: &std::path::Path) -> Result<(Vec<LoadedDesc>, &'static [PrimDesc]), String> {
         let path = std::ffi::CString::new(lib.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
         let sym = std::ffi::CString::new(INDEX_SYMBOL).unwrap();
         // SAFETY: `lib` is a native library leap compiled; its `INDEX_SYMBOL` points to an `Index`
@@ -447,18 +454,35 @@ impl Index {
             if index.version != VERSION {
                 return Err(format!("{} is of native version {}, not {VERSION}", lib.display(), index.version));
             }
+            let nprims = index.nprims as usize;
+            let prims: &'static [PrimDesc] = if nprims == 0 || index.prims == 0 {
+                &[]
+            } else {
+                let prims_ptr: *const PrimDesc = std::ptr::with_exposed_provenance(
+                    (p as usize + std::mem::offset_of!(Index, prims)).wrapping_add_signed(index.prims as isize),
+                );
+                std::slice::from_raw_parts(prims_ptr, nprims)
+            };
             let nmods = index.n as usize;
             if nmods == 0 {
-                return Ok(Vec::new());
+                return Ok((Vec::new(), prims));
             }
-            let mods_ptr = (p as *const u8).wrapping_add(std::mem::offset_of!(Index, modules)).wrapping_offset(index.modules as isize) as *const i64;
+            let mods_ptr: *const i64 = std::ptr::with_exposed_provenance(
+                (p as usize + std::mem::offset_of!(Index, modules)).wrapping_add_signed(index.modules as isize),
+            );
             let mut out = Vec::with_capacity(nmods);
             for i in 0..nmods {
                 let slot = mods_ptr.add(i);
-                let dp = (slot as *const u8).wrapping_offset(*slot as isize) as *const Desc;
+                let dp: *const Desc = std::ptr::with_exposed_provenance(
+                    (slot as usize).wrapping_add_signed(*slot as isize),
+                );
                 let d = &*dp;
                 let raw_rel = |field_off: usize, rel_off: i64| -> *const u8 {
-                    if rel_off == 0 { std::ptr::null() } else { (dp as *const u8).wrapping_add(field_off).wrapping_offset(rel_off as isize) }
+                    if rel_off == 0 {
+                        std::ptr::null()
+                    } else {
+                        std::ptr::with_exposed_provenance((dp as usize + field_off).wrapping_add_signed(rel_off as isize))
+                    }
                 };
                 let index_ptr = raw_rel(std::mem::offset_of!(Desc, index), d.index) as *const std::sync::atomic::AtomicU64;
                 let name_ptr = raw_rel(std::mem::offset_of!(Desc, name), d.name);
@@ -466,12 +490,10 @@ impl Index {
                 let funs_ptr = raw_rel(std::mem::offset_of!(Desc, funs), d.funs) as *const FunDesc;
                 let stubs_ptr = raw_rel(std::mem::offset_of!(Desc, slot_stubs), d.slot_stubs) as *const i64;
                 let lits_ptr = raw_rel(std::mem::offset_of!(Desc, lits), d.lits) as *const LitDesc;
-                let prims_ptr = raw_rel(std::mem::offset_of!(Desc, prims), d.prims) as *const PrimDesc;
                 let hits_ptr = raw_rel(std::mem::offset_of!(Desc, hits), d.hits) as *const std::sync::atomic::AtomicU8;
                 let nfuns = d.nfuns as usize;
                 let nslots = d.nslots as usize;
                 let nlits = d.nlits as usize;
-                let nprims = d.nprims as usize;
                 out.push(LoadedDesc {
                     raw_addr: dp as usize,
                     index: &*index_ptr,
@@ -480,13 +502,12 @@ impl Index {
                     funs: if nfuns == 0 { &[] } else { std::slice::from_raw_parts(funs_ptr, nfuns) },
                     slot_stubs: if nslots == 0 { &[] } else { std::slice::from_raw_parts(stubs_ptr, nslots) },
                     lits: if nlits == 0 { &[] } else { std::slice::from_raw_parts(lits_ptr, nlits) },
-                    prims: if nprims == 0 { &[] } else { std::slice::from_raw_parts(prims_ptr, nprims) },
                     hits: (!hits_ptr.is_null()).then(|| {
                         if nfuns == 0 { &[] } else { std::slice::from_raw_parts(hits_ptr, nfuns) }
                     }),
                 });
             }
-            Ok(out)
+            Ok((out, prims))
         }
     }
 }

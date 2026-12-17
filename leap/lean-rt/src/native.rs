@@ -157,7 +157,6 @@ struct Module {
     table: Option<Box<[u64]>>,
     library: usize,
     position: usize,
-    prims_checked: bool,
 }
 
 /// A mapped IR image range owned by one loaded native module, kept sorted by `begin` for O(log M)
@@ -310,6 +309,7 @@ pub fn mapped_resident(lib: &std::path::Path) -> usize {
 #[derive(Debug, Default)]
 pub struct Loaded {
     pub modules: usize,
+    /// Functions exposed by matched modules (indexed lazily for image-backed modules; installed eagerly for precompiled modules).
     pub functions: usize,
     /// Resident bytes the process gained mapping the library, before installing its code.
     pub resident_open: usize,
@@ -343,14 +343,19 @@ fn cached_static_string(s: &'static str) -> u64 {
     *guard.entry(s).or_insert(raw)
 }
 
-fn make_table<H: Host>(rt: &mut Rt<H>, d: LoadedDesc, begin: usize, resolved: Option<&[u32]>) -> Box<[u64]> {
+fn make_table<H: Host>(rt: &mut Rt<H>, d: LoadedDesc, begin: usize, lib_idx: usize, position: usize) -> Box<[u64]> {
     let ns = d.nslots();
     let mut table = vec![0u64; SLOT_WORDS * ns + d.lits().len()].into_boxed_slice();
     for k in 0..ns {
         let stub = d.slot_stub(k);
         table[SLOT_WORDS * k] = stub;
+        // Borrow persisted resolved slots without mutating inherited buffers (preserves COW pages in forked lanes).
         // Resolved as on its first use, which still marks a primitive's slot (`n_first`) when it reaches the stub.
-        if let Some(&w) = resolved.and_then(|r| r.get(k)) && w != 0 {
+        let w = rt.native.as_ref().unwrap().libraries[lib_idx]
+            .resolved_slots.as_ref()
+            .and_then(|v| v[position].get(k).copied())
+            .unwrap_or(0);
+        if w != 0 {
             table[SLOT_WORDS * k] = rt.resolve_slot_native(w - 1).map_or(stub, NativeFn::direct);
             table[SLOT_WORDS * k + 1] = w as u64;
         }
@@ -372,8 +377,9 @@ fn make_table<H: Host>(rt: &mut Rt<H>, d: LoadedDesc, begin: usize, resolved: Op
 
 impl<H: Host> Rt<H> {
     /// Load the native code of the library at `lib` for the functions of modules whose IR image `source` gives as the
-    /// one compiled. Image-backed modules are indexed by their IR address range without touching `lean_funs` or
-    /// `lean_lazy` pages; each module's call/literal table and inline-prim rules are initialized lazily on first use.
+    /// one compiled. Library-wide inline-primitive assumptions are validated up front before admitting any module.
+    /// Image-backed modules are indexed by their IR address range without touching `lean_funs` or `lean_lazy` pages;
+    /// each module's call/literal table is initialized lazily on first use.
     pub fn load_native(&mut self, lib: &std::path::Path, source: &mut dyn FnMut(Ref<'_, crate::views::Name>) -> Option<ModuleSource>) -> Result<Loaded, String> {
         if self.native.is_none() {
             let st = State::new::<H>();
@@ -382,7 +388,7 @@ impl<H: Host> Rt<H> {
             self.native = Some(st);
         }
         let before = resident();
-        let modules = Index::load(lib)?;
+        let (modules, lib_prims) = Index::load(lib)?;
         let mut loaded = Loaded { resident_open: resident().saturating_sub(before), ..Loaded::default() };
         let mut found = Vec::new();
         for (i, &d) in modules.iter().enumerate() {
@@ -392,6 +398,12 @@ impl<H: Host> Rt<H> {
                 Some(ModuleSource::Declarations) => found.push((d, None, i)),
                 _ => loaded.stale.push(crate::name::to_string(name)),
             }
+        }
+        if !found.is_empty() {
+            let mut checked = std::mem::take(&mut self.native.as_mut().unwrap().checked_prims);
+            let res = self.check_prims(lib_prims, &mut checked);
+            self.native.as_mut().unwrap().checked_prims = checked;
+            res?;
         }
         let library = self.native.as_ref().unwrap().libraries.len();
         let nslots: Vec<usize> = modules.iter().map(LoadedDesc::nslots).collect();
@@ -415,7 +427,6 @@ impl<H: Host> Rt<H> {
                         table: None,
                         library,
                         position,
-                        prims_checked: false,
                     });
                     if im.size > 0 && d.nfuns() > 0 {
                         st.image_ranges.push(ImageRange {
@@ -430,10 +441,6 @@ impl<H: Host> Rt<H> {
                 loaded.modules += 1;
             } else {
                 // Precompiled module matched by function name: small, eager by name.
-                let mut checked = std::mem::take(&mut self.native.as_mut().unwrap().checked_prims);
-                let res = self.check_prims(d, &mut checked);
-                self.native.as_mut().unwrap().checked_prims = checked;
-                res?;
                 for fd in d.funs() {
                     let n = fd.native();
                     let f = self.fun_id_encoded(fd.name().expect("a function's name"));
@@ -458,7 +465,6 @@ impl<H: Host> Rt<H> {
                         table: None,
                         library,
                         position,
-                        prims_checked: true,
                     });
                 }
                 loaded.modules += 1;
@@ -493,21 +499,6 @@ impl<H: Host> Rt<H> {
         Some((r.module, fd.native(), fd.nparams > 0))
     }
 
-    /// Validate a module's inline primitive assumptions at most once per runtime before running its code.
-    fn ensure_prims_checked(&mut self, m_idx: usize) {
-        let Some(st) = self.native.as_mut() else { return };
-        if st.modules[m_idx].prims_checked {
-            return;
-        }
-        let d = st.modules[m_idx].desc;
-        let mut checked = std::mem::take(&mut st.checked_prims);
-        let res = self.check_prims(d, &mut checked);
-        let st = self.native.as_mut().unwrap();
-        st.checked_prims = checked;
-        res.unwrap_or_else(|e| panic!("native code: {e}"));
-        st.modules[m_idx].prims_checked = true;
-    }
-
     /// Lazily initialize the per-thread call/literal table for the module described by `desc_addr` on first use.
     pub(crate) fn ensure_table(&mut self, desc_addr: usize) -> *mut u64 {
         let m_idx = *self.native.as_ref().expect("native state").by_desc.get(&desc_addr)
@@ -518,25 +509,18 @@ impl<H: Host> Rt<H> {
             self.native.as_ref().unwrap().tables[mi as usize].set(ptr);
             return ptr;
         }
-        self.ensure_prims_checked(m_idx);
         let (d, begin, lib_idx, position) = {
             let m = &self.native.as_ref().unwrap().modules[m_idx];
             (m.desc, m.begin, m.library, m.position)
         };
-        let resolved = {
+        if !self.native.as_ref().unwrap().libraries[lib_idx].resolved_loaded {
             let key = self.directory_key;
             let st = self.native.as_mut().unwrap();
             let lib = &mut st.libraries[lib_idx];
-            if !lib.resolved_loaded {
-                lib.resolved_loaded = true;
-                lib.resolved_slots = key.as_ref().and_then(|k| read_resolved(&resolved_path(&lib.path, k), &lib.nslots));
-            }
-            lib.resolved_slots.as_mut().and_then(|v| {
-                let slot = &mut v[position];
-                (!slot.is_empty()).then(|| std::mem::take(slot))
-            })
-        };
-        let mut table = make_table(self, d, begin, resolved.as_deref());
+            lib.resolved_loaded = true;
+            lib.resolved_slots = key.as_ref().and_then(|k| read_resolved(&resolved_path(&lib.path, k), &lib.nslots));
+        }
+        let mut table = make_table(self, d, begin, lib_idx, position);
         let ptr = table.as_mut_ptr();
         let mi = module_index(d);
         let st = self.native.as_mut().unwrap();
@@ -546,11 +530,10 @@ impl<H: Host> Rt<H> {
         ptr
     }
 
-    /// Resolve native code for a pure-IR function `f` from loaded image modules (checking inline prims once).
+    /// Resolve native code for a pure-IR function `f` from loaded image modules.
     pub(crate) fn resolve_image_native(&mut self, f: u32) -> Option<(NativeFn, bool)> {
         let decl_addr = self.fns.quick_decl_addr(f as usize)?;
-        let (m_idx, n, has_params) = self.lookup_image_native_at(decl_addr)?;
-        self.ensure_prims_checked(m_idx);
+        let (_, n, has_params) = self.lookup_image_native_at(decl_addr)?;
         Some((n, has_params))
     }
 
@@ -560,8 +543,7 @@ impl<H: Host> Rt<H> {
             return Some(n);
         }
         let decl_addr = self.fns.quick_decl_addr(f as usize)?;
-        let (m_idx, n, _) = self.lookup_image_native_at(decl_addr)?;
-        self.ensure_prims_checked(m_idx);
+        let (_, n, _) = self.lookup_image_native_at(decl_addr)?;
         self.set_fallback_native(f, n);
         Some(n)
     }
@@ -752,12 +734,12 @@ impl<H: Host> Rt<H> {
         table[i + 1] |= PRIM_BIT;
     }
 
-    /// Check each distinct name and inline rule once per library load. Installing native code
-    /// leaves the linked function's kind and signature unchanged.
-    fn check_prims(&self, d: LoadedDesc, checked: &mut rustc_hash::FxHashSet<(&'static [u8], &'static [u8])>) -> Result<(), String> {
-        for p in d.prims() {
+    /// Validate library-wide inline primitive assumptions before admitting any native code.
+    /// Only rules that resolve and pass verification are recorded in `checked`.
+    fn check_prims(&self, prims: &'static [PrimDesc], checked: &mut rustc_hash::FxHashSet<(&'static [u8], &'static [u8])>) -> Result<(), String> {
+        for p in prims {
             let (name, rule) = p.name_and_rule();
-            if !checked.insert((name, rule)) {
+            if checked.contains(&(name, rule)) {
                 continue;
             }
             let Some(f) = self.find_encoded(name) else { continue };
@@ -766,6 +748,7 @@ impl<H: Host> Rt<H> {
                 if self.builtin(f).map(|b| format!("{b:?}")).as_deref().map(str::as_bytes) != Some(form) {
                     return Err(format!("native code runs {} as {}, which this runtime does not", self.name_of(f), String::from_utf8_lossy(form)));
                 }
+                checked.insert((name, rule));
                 continue;
             }
             // How the primitive takes its arguments: its typed signature, or, for one not typed yet, its declaration's.
@@ -789,6 +772,7 @@ impl<H: Host> Rt<H> {
             if !ok {
                 return Err(format!("native code runs {} inline, which here does not take its arguments as {}", self.name_of(f), String::from_utf8_lossy(rule)));
             }
+            checked.insert((name, rule));
         }
         Ok(())
     }
@@ -855,13 +839,28 @@ impl<H: Host> Rt<H> {
         self.native.as_ref().map_or(0, |st| st.newly_resolved.len())
     }
 
-    /// The slots this process resolved to imported functions since [`Rt::begin_learning`], for the process it was
-    /// forked from ([`Rt::absorb_slots`]): an imported function has the same id in both, and a library loaded before
-    /// `fork` keeps each module's descriptor address.
+    /// Number of native modules loaded so far in this process, snapshotted at [`Rt::begin_learning`]
+    /// so post-fork `dlopen`s never export uninherited descriptor addresses to the parent.
+    pub(crate) fn loaded_modules_count(&self) -> usize {
+        self.native.as_ref().map_or(0, |st| st.modules.len())
+    }
+
+    /// The slots this process resolved to imported functions since [`Rt::begin_learning`] in modules already
+    /// loaded before the fork, for the process it was forked from ([`Rt::absorb_slots`]): an imported function
+    /// has the same id in both, and a library loaded before `fork` keeps each module's descriptor address even
+    /// when its call table is initialized lazily after `fork`.
     pub fn learned_slots(&self) -> Vec<(usize, u32, u32)> {
         let (Some(st), Some(l)) = (self.native.as_ref(), self.learning.as_ref()) else { return Vec::new() };
         let imported = self.fns.imported_len() as u64;
-        st.newly_resolved[l.slots_at_fork..].iter().copied().filter(|&(_, _, w)| w != 0 && (w as u64) <= imported).collect()
+        st.newly_resolved[l.slots_at_fork..]
+            .iter()
+            .copied()
+            .filter(|&(desc_addr, _, w)| {
+                w != 0
+                    && (w as u64) <= imported
+                    && st.by_desc.get(&desc_addr).is_some_and(|&m_idx| m_idx < l.modules_at_fork)
+            })
+            .collect()
     }
 
     /// Resolve in this process's tables the slots that processes forked from it resolved ([`Rt::learned_slots`]), so
