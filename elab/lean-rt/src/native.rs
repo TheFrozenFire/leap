@@ -474,7 +474,6 @@ impl<H: Host> Rt<H> {
         Ok(loaded)
     }
 
-<<<<<<< HEAD
     /// Look up the native function for an IR declaration address `decl_addr` in a loaded image module.
     #[inline]
     pub(crate) fn lookup_image_native_at(&self, decl_addr: usize) -> Option<(usize, NativeFn, bool)> {
@@ -496,10 +495,6 @@ impl<H: Host> Rt<H> {
 
     /// Validate a module's inline primitive assumptions at most once per runtime before running its code.
     fn ensure_prims_checked(&mut self, m_idx: usize) {
-=======
-    /// Install the native code of `f`, whose declaration `d` was just added, if a library has some for it.
-    pub(crate) fn native_for_added(&mut self, f: u32, d_addr: usize) {
->>>>>>> origin/main
         let Some(st) = self.native.as_mut() else { return };
         if st.modules[m_idx].prims_checked {
             return;
