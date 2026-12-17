@@ -53959,7 +53959,7 @@ private theorem nested_restore_denotes_restoreExprT
             (Result.ok_injective (nested_restore_nonconst_s1
               (fun c e he => nested_restore_nonconst_head_false (he ▸ hnv) hdenF hnc) hs1)).symm
           exact hrebuild hhs1 (fun hd' us' args' hsp' => by
-            rw [hspG] at hsp'; exact False.elim (hnc hd' us' (Prod.mk.inj hsp').1.symm))
+            rw [hspG] at hsp'; exact False.elim (hnc hd' us' (Prod.mk.inj hsp').1))
     · -- Case 3: `restore_all`
       intro _ hal nst' inp inp' es outV gs h hnstEq hmidStep hn hval hden
       subst nst'
