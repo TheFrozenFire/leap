@@ -32,6 +32,7 @@ open Aeneas Aeneas.Std Kernel
 open Metalean Metalean.Checker.Value
 open Leap.EndStatement hiding World
 open Layered.Nbe
+open Leap.SessionTheory (CtxEquiv SubstEquiv)
 
 namespace Layered.Check
 

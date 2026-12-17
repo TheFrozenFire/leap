@@ -25,6 +25,7 @@ open Aeneas Aeneas.Std Result Kernel Metalean
 open Leap.EndStatement (LocalTele ExprDenotes arenaCell arenaLen termCell)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
+open Leap.SessionTheory (CtxEquiv)
 
 namespace Layered.Check
 
