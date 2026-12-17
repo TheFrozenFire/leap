@@ -4827,8 +4827,8 @@ pub(super) fn select_reusable_ws_kernel(
     find_ws_kernel(cache_source, dep_sections, &selected_by_name, MIN_WS_KERNEL_IMAGE_MODULES)
 }
 
-/// A full hit lets the CLI keep the dependency set unchanged. Only the worker
-/// aligns the layout and makes image modules visible through import views.
+/// A full hit lets the CLI pack a single edit's entire common prefix or
+/// leave a multi-module plan intact for the lane scheduler.
 pub(crate) fn covers_workspace_hits(
     base: &super::deps::DependencySet,
     hits: &[(&str, &super::user_cache::Entry)],
@@ -4841,7 +4841,7 @@ pub(crate) fn covers_workspace_hits(
     find_ws_kernel(&source, &sections, &selected, hits.len()).is_some()
 }
 
-fn find_ws_kernel(
+pub(super) fn find_ws_kernel(
     cache_source: &Path,
     dep_sections: &[(u32, crate::artifact::Hash)],
     selected_by_name: &rustc_hash::FxHashMap<&str, Option<crate::artifact::Hash>>,
@@ -5428,7 +5428,7 @@ mod tests {
         assert_eq!(chosen.cache_key, key);
         assert_eq!(chosen.manifest.modules.len(), n_shared + 2);
 
-        // The CLI can bypass prefix packing only for full coverage. The worker
+        // The CLI requires full coverage. The worker
         // can still reuse a partial image and replay the missing artifacts.
         let mut wanted: rustc_hash::FxHashMap<_, _> = layout.names[2..2 + n_shared].iter().enumerate()
             .map(|(i, name)| (name.as_str(), Some(make_hash(0x10 + i as u8)))).collect();

@@ -426,20 +426,7 @@ fn build_with(
     startup_phase("input plan", &mut phase);
     let snap = deps.join("snap");
     // Held to the end of the build, so that no other process prunes the snapshot meanwhile.
-    // A conversion can leave a workspace kernel image without the external
-    // dependency snapshot. Build its independent region pack alongside the
-    // snapshot so the first edit doesn't wait for both in sequence.
-    let _cache_lease = if preselected_ws_kernel.is_some() && {
-        let key = super::cache::dependency_set(&set.key());
-        !super::cache::snapshot_complete(&super::cache::cache_root(cache_source).join(&key), &key)
-    } {
-        std::thread::scope(|scope| {
-            scope.spawn(|| crate::elab::lean_meta::prewarm_startup_pack_from_set(&set));
-            deps_snapshot(&set, &snap, cache_source)
-        })
-    } else {
-        deps_snapshot(&set, &snap, cache_source)
-    };
+    let _cache_lease = deps_snapshot(&set, &snap, cache_source);
     startup_phase("dependency snapshot", &mut phase);
     let partial_axioms = bincode::deserialize(&std::fs::read(snap.join(SET_PARTIAL_AXIOMS)).expect("the set's partial axiom exports"))
         .expect("the set's partial axiom exports");
@@ -491,7 +478,10 @@ fn build_with(
     let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
     let mut bootstrap_lease_early: Option<DependencyImage> = None;
     let kernel_prep = if kernel_worker.is_ok() {
-        let prep = start_prepare_dependencies(&mut artifacts, &modules, &set, cache_source);
+        let projected = if is_ws_set && lanes.is_none() && stripe.is_none() && run_main.is_none() {
+            packed_kernel_image(&set, &layout, &mut m.root_kernels.sources, &mut artifacts)
+        } else { None };
+        let prep = projected.unwrap_or_else(|| start_prepare_dependencies(&mut artifacts, &modules, &set, cache_source));
         if lanes.is_none() && (prep.is_cached() || is_ws_set) {
             let dep_img = prep.finish();
             let path = dep_img.lease.path.join("kernel.image");
@@ -720,7 +710,7 @@ fn build_with(
         if let Some(kernel) = &mut cx.e.m.kernel {
             // The kernel knows the build's own modules by their index here, which their sections name.
             let mods: Vec<(u32, String)> = (layout.deps..layout.names.len())
-                .map(|k| (k as u32, layout.names[k].clone()))
+                .map(|k| (cx.e.m.root_kernels.sources.image_index(k as u32), layout.names[k].clone()))
                 .collect();
             kernel.register_modules(&mods).expect("register the build's modules");
             cx.e.m.root_kernels.sources.registered.extend(mods);
@@ -1837,30 +1827,27 @@ fn find_base_kernel_image(
 /// order; when missing, a kernel worker of its own makes it. Lanes share it from the process they are forked from.
 /// In-flight (or cached) preparation of the dependencies' kernel image, started right after `Modules::load_cached`
 /// so cold `kernel.image` replay overlaps with parser/runtime loading on another core.
-enum KernelImagePrepState {
+enum KernelImagePrep {
+    Projected(DependencyImage),
     /// Shared lease already acquired at hit-check time so concurrent pruning cannot evict `kernel.image`
     /// before [`KernelImagePrep::finish`] uses it.
-    Cached(super::cache::Lease),
+    Cached(super::cache::Lease, Vec<crate::kernel::worker::SectionAt>),
     Building(std::thread::JoinHandle<DependencyImage>),
-}
-
-struct KernelImagePrep {
-    placed: Vec<crate::kernel::worker::SectionAt>,
-    state: KernelImagePrepState,
 }
 
 impl KernelImagePrep {
     fn is_cached(&self) -> bool {
-        matches!(self.state, KernelImagePrepState::Cached(_))
+        !matches!(self, Self::Building(_))
     }
 
     fn finish(self) -> DependencyImage {
-        match self.state {
-            KernelImagePrepState::Building(bg) => bg.join().expect("prepare the dependencies' kernel image"),
-            KernelImagePrepState::Cached(mut lease) => {
+        match self {
+            Self::Projected(image) => image,
+            Self::Building(bg) => bg.join().expect("prepare the dependencies' kernel image"),
+            Self::Cached(mut lease, placed) => {
                 lease.published();
-                let sections = read_kernel_sections(&lease.path, &self.placed, self.placed.len())
-                    .unwrap_or_else(|| self.placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
+                let sections = read_kernel_sections(&lease.path, &placed, placed.len())
+                    .unwrap_or_else(|| placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
                 DependencyImage { lease, sections }
             }
         }
@@ -1883,6 +1870,40 @@ pub(super) fn try_read_dep_kernel_sections(
     (secs.len() == set.modules.len()).then_some(secs)
 }
 
+/// A packed workspace set contains only imports common to the edit. The
+/// kernel image may also hold siblings, invisible through the module view.
+/// Keep the compact elaborator layout and translate only at kernel entry.
+fn packed_kernel_image(
+    set: &super::deps::DependencySet, layout: &Layout,
+    sources: &mut crate::kernel::worker::KernelSources,
+    artifacts: &mut super::artifacts::Artifacts,
+) -> Option<KernelImagePrep> {
+    let base = set.layers?.base;
+    let suffix = set.modules.get(base..)?;
+    if suffix.is_empty() { return None; }
+    let sections = set.modules.iter().enumerate().map(|(k, m)| {
+        let (_, _, hash) = m.directory.place(crate::artifact::Section::Kernel).ok()?;
+        Some((k as u32, hash))
+    }).collect::<Option<Vec<_>>>()?;
+    let wanted = suffix.iter().map(|m| (m.header.module.as_str(), Some(m.hash)))
+        .chain(layout.names[set.modules.len()..].iter().map(|name| (name.as_str(), None))).collect();
+    let source = crate::elab::lean_meta::cache_dir();
+    let pre = super::checkpoint::find_ws_kernel(&source, &sections[..base], &wanted, suffix.len())?;
+    let by_name: FxHashMap<_, _> = pre.manifest.modules.iter().map(|m| (m.name.as_str(), m)).collect();
+    let mut slots: Vec<u32> = (0..base as u32).collect();
+    for (m, &(_, hash)) in suffix.iter().zip(&sections[base..]) {
+        let image = by_name.get(m.header.module.as_str())?;
+        if image.artifact != m.hash || image.kernel_hash != hash { return None; }
+        slots.push(image.index);
+    }
+    for (k, hash) in sections { artifacts.set_kernel(k as usize, hash); }
+    sources.image_slots = Some((slots, pre.sections.len() as u32));
+    super::cache::touch_lease(&super::cache::ws_kernel_root(&source), &pre.cache_key);
+    let lease = super::cache::Lease::reader(pre.dir, pre.lease_file);
+    let image = DependencyImage { lease, sections: pre.sections };
+    Some(KernelImagePrep::Projected(image))
+}
+
 fn start_prepare_dependencies(
     artifacts: &mut super::artifacts::Artifacts,
     modules: &crate::modules::Modules,
@@ -1899,13 +1920,13 @@ fn start_prepare_dependencies(
     }
     let key = format!("{}-image-{abi}", crate::artifact::hex(&set.key()));
     if let Some(lease) = super::cache::Lease::try_acquire_existing(source, &key) {
-        return KernelImagePrep { placed, state: KernelImagePrepState::Cached(lease) };
+        return KernelImagePrep::Cached(lease, placed);
     }
     let sections = artifacts.bootstrap_sections(&placed, modules);
     let base = find_base_kernel_image(set, source, &abi, &placed);
     let source_bg = source.to_path_buf();
     let key_bg = key.clone();
-    let placed_bg = placed.clone();
+    let placed_bg = placed;
     let bg = std::thread::spawn(move || {
         let mut lease = super::cache::Lease::acquire(&source_bg, &key_bg);
         lease.prepare_snapshot(|staging| {
@@ -1934,7 +1955,7 @@ fn start_prepare_dependencies(
             .unwrap_or_else(|| placed_bg.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
         DependencyImage { lease, sections: secs }
     });
-    KernelImagePrep { placed, state: KernelImagePrepState::Building(bg) }
+    KernelImagePrep::Building(bg)
 }
 
 pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet, source: &Path) -> DependencyImage {
@@ -2247,7 +2268,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let i0 = crate::instr::count_with_workers();
     if let Some(kernel) = &mut cx.e.m.kernel {
         let modules = cx.e.m.modules.as_ref().expect("the build's modules");
-        if let Err(reason) = kernel.begin_module(cx.artifacts.native(k, modules)) {
+        if let Err(reason) = kernel.begin_module(cx.e.m.root_kernels.sources.image_module(cx.artifacts.native(k, modules))) {
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
     }
@@ -3471,7 +3492,7 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
         let native = cx.artifacts.native(k, meta.modules.as_ref().expect("the build's modules"));
         let section = match (&mut meta.kernel, &cx.unloaded) {
             (Some(kernel), _) => {
-                let res = kernel.begin_module(native)
+                let res = kernel.begin_module(meta.root_kernels.sources.image_module(native))
                     .map_err(OleanError::retryable)
                     .and_then(|()| kernel.check_stand_in(&meta.st, &meta.env, &added, limits).map_err(OleanError::kernel))
                     .and_then(|()| kernel.commit_module(crate::kernel::worker::Provenance::StandIn).map_err(OleanError::retryable));

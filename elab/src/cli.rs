@@ -3830,10 +3830,16 @@ impl Workspace {
                 && !cfg.olean_only
                 && has_uncovered_scheduled
                 && exact_hits.len() >= WS_PREFIX_MIN_MODULES
-                && !crate::build::covers_workspace_hits(&base_set, &exact_hits, &uncached_names)
             {
                 let prefix_hits = common_ws_prefix_hits(&unbuilt, &exact_hits, &uncached_names);
-                select_or_create_ws_prefix_set(&self.dir, &base_set, &cache, &prefix_hits, cfg.no_olean)
+                let covered = crate::build::covers_workspace_hits(&base_set, &exact_hits, &uncached_names);
+                if covered && (uncached_names.len() != 1 || prefix_hits.len() != exact_hits.len()) {
+                    None
+                } else {
+                    let min = if covered { prefix_hits.len() } else { WS_PREFIX_MIN_MODULES };
+                    select_or_create_ws_prefix_set_in(&ws_sets_root(), workspace_hash(&self.dir), &base_set,
+                        cache.store(), &prefix_hits, cfg.no_olean, min)
+                }
             } else {
                 None
             };
@@ -6512,24 +6518,6 @@ fn common_ws_prefix_hits<'a>(
         .copied()
         .filter(|&(m, _)| closed_exact.contains(m) && common.contains(m))
         .collect()
-}
-
-fn select_or_create_ws_prefix_set(
-    workspace_dir: &Path,
-    base_set: &crate::build::deps::DependencySet,
-    cache: &crate::build::user_cache::UserCache,
-    prefix_hits: &[(&str, &crate::build::user_cache::Entry)],
-    no_olean: bool,
-) -> Option<SelectedWsSet> {
-    select_or_create_ws_prefix_set_in(
-        &ws_sets_root(),
-        workspace_hash(workspace_dir),
-        base_set,
-        cache.store(),
-        prefix_hits,
-        no_olean,
-        WS_PREFIX_MIN_MODULES,
-    )
 }
 
 fn select_or_create_ws_prefix_set_in(

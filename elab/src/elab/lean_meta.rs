@@ -1746,18 +1746,47 @@ fn prune_region_packs(dir: &std::path::Path, keep_stem: &str, max_packs: usize) 
     }
 }
 
-/// Compute the region-pack key and on-disk `.pack` / `.idx` paths for `raw` (sorts `raw` by hash).
-fn startup_pack_location(raw: &mut [([u8; 32], std::path::PathBuf, usize, usize)]) -> ([u8; 32], std::path::PathBuf, std::path::PathBuf, String) {
-    raw.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+fn startup_pack_key<'a>(sections: impl Iterator<Item = (&'a [u8; 32], usize)>) -> [u8; 32] {
     let mut h = blake3::Hasher::new();
     h.update(REGION_PACK_MAGIC);
     h.update(lean_rt::region::lean_version().as_bytes());
     h.update(&STARTUP_PACK_BASE.to_le_bytes());
-    for (hash, _, _, len) in raw.iter() {
+    for (hash, len) in sections {
         h.update(hash);
-        h.update(&(*len as u64).to_le_bytes());
+        h.update(&(len as u64).to_le_bytes());
     }
-    let key = *h.finalize().as_bytes();
+    *h.finalize().as_bytes()
+}
+
+/// Sibling edits can extend a packed workspace by just a few imports. Map the
+/// shared sections at their original offsets and load the delta by artifact.
+/// Verify the pack's own versioned key before using any of its packed pointers.
+fn workspace_subpack(
+    dir: &std::path::Path, hashes: &rustc_hash::FxHashSet<[u8; 32]>, bytes: usize,
+) -> Option<([u8; 32], std::path::PathBuf, std::path::PathBuf)> {
+    let mut best = None;
+    let mut covered = 0;
+    for file in std::fs::read_dir(dir).ok()?.flatten() {
+        let path = file.path();
+        if path.extension().is_none_or(|ext| ext != "idx") { continue; }
+        let Ok(index) = std::fs::read(&path) else { continue };
+        let Ok((key, _, entries)) = bincode::deserialize::<([u8; 32], usize, Vec<([u8; 32], PackedSection)>)>(&index) else { continue };
+        if entries.len() * 4 < hashes.len() * 3 || entries.iter().any(|(hash, _)| !hashes.contains(hash)) { continue; }
+        let size = entries.iter().map(|(_, e)| e.size).sum::<usize>();
+        if size <= covered || size * 4 < bytes * 3 { continue; }
+        let pack = path.with_extension("pack");
+        if pack.is_file() && key == startup_pack_key(entries.iter().map(|(hash, e)| (hash, e.size))) {
+            covered = size;
+            best = Some((key, pack, path));
+        }
+    }
+    best
+}
+
+/// Compute the region-pack key and on-disk `.pack` / `.idx` paths for `raw` (sorts `raw` by hash).
+fn startup_pack_location(raw: &mut [([u8; 32], std::path::PathBuf, usize, usize)]) -> ([u8; 32], std::path::PathBuf, std::path::PathBuf, String) {
+    raw.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let key = startup_pack_key(raw.iter().map(|(hash, _, _, len)| (hash, *len)));
     let dir = cache_dir().join("region-packs");
     let stem = lean_rt::native::hex(&key[..16]);
     let pack_path = dir.join(format!("{stem}.pack"));
@@ -1958,6 +1987,11 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
     }
     let (key, pack_path, idx_path) = if pack_path.is_file() && idx_path.is_file() {
         (key, pack_path, idx_path)
+    } else if ALLOW_STARTUP_PACK_CREATE.with(std::cell::Cell::get)
+        && let Some(paths) = workspace_subpack(pack_path.parent().expect("region-packs dir"), &seen_hashes,
+            raw.iter().map(|r| r.3).sum())
+    {
+        paths
     } else if allow_create {
         let Some(paths) = write_startup_pack_if_missing(raw, 16) else { return false; };
         paths
@@ -4402,6 +4436,30 @@ mod trace_messages_tests {
 #[cfg(test)]
 mod startup_cache_tests {
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn workspace_subpack_requires_compatible_sections_and_version() {
+        use super::{PackedSection, startup_pack_key, workspace_subpack};
+        let root = std::env::temp_dir().join(format!("leap-subpack-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let entries: Vec<_> = (0..3u8).map(|i| ([i; 32], PackedSection {
+            offset: i as usize * 4096, size: 4096, root_rel: 0, parts_rel: [0; 4],
+        })).collect();
+        let key = startup_pack_key(entries.iter().map(|(h, e)| (h, e.size)));
+        let requested = (0..4u8).map(|i| [i; 32]).collect();
+        let write = |version: [u8; 32]| {
+            std::fs::write(root.join("test.idx"), bincode::serialize(&(version, 12288usize, &entries)).unwrap()).unwrap();
+        };
+        write(key);
+        assert!(workspace_subpack(&root, &requested, 16384).is_none());
+        std::fs::File::create(root.join("test.pack")).unwrap().set_len(12288).unwrap();
+        assert_eq!(workspace_subpack(&root, &requested, 16384).unwrap().0, key);
+        let unrelated = (1..5u8).map(|i| [i; 32]).collect();
+        assert!(workspace_subpack(&root, &unrelated, 16384).is_none());
+        write([0; 32]);
+        assert!(workspace_subpack(&root, &requested, 16384).is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     /// Of directories idle for two days, the 8 most recently used stay; a directory used within the day stays
     /// whatever its rank.
