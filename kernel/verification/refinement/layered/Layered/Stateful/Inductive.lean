@@ -44199,6 +44199,134 @@ private theorem discovery_enqueue {N : U32 → SessionHead} {L : U32 → ULevel}
   rintro _ _ ⟨raw, root, read, dec, peel, _, scope⟩
   exact ⟨raw, root, read, dec, peel, scope⟩
 
+private theorem discovery_clean_siblings {rows : List Model.Row} {entries : Registry}
+    {ci : ContainerAt SessionHead Model.Name} {ls : List RawUniv} {ds : List (DExpr SessionHead)}
+    (entry : ContainerEntryOK rows ci.occ ci)
+    (clean : ∀ d ∈ ds, dexprNoPriv d)
+    (batch : Leap.SessionTheory.SiblingsAt ls ci ds entries) :
+    ∀ e ∈ entries, ∀ d ∈ e.specializedCtorBodies, dexprNoPriv d := by
+  obtain ⟨_, _, count, spec⟩ := batch
+  intro e mem d hd
+  obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp mem
+  let j : Fin ci.nsorts := ⟨i, hi.trans_eq count⟩
+  obtain ⟨_, _, _, _, _, _, _, _, _, cs, _, _, _, _, _, _, len, all⟩ :=
+    entry.2.2.2.2.2.2.2 j
+  obtain ⟨ctor, hc, peeled, copied, peel, copy, rfl⟩ :=
+    List.Forall₂.mem_right (spec j).2 _ hd
+  obtain ⟨k, hk, rfl⟩ := List.mem_iff_getElem.mp hc
+  obtain ⟨_, _, _, _, _, _, _, _, read⟩ := all ⟨k, hk.trans_eq len.symm⟩
+  exact dexpr_noPriv_instTerms clean
+    (dexpr_noPriv_copyLevels copy (dexpr_noPriv_peelPis peel (dexpr_noPriv_of_toClosedDExpr_term read)))
+
+private theorem discovery_clean_params {np cb : Nat} {e : DExpr SessionHead}
+    {hd : SessionHead} {ls : List RawUniv} {args ds : List (DExpr SessionHead)} {n : Nat}
+    (clean : dexprNoPriv e) (sp : e.spine = (.const hd ls, args))
+    (abs : (args.take n).mapM (DExpr.abstractParam np cb 0) = some ds) :
+    ∀ d ∈ ds, dexprNoPriv d := by
+  intro d hd
+  have all := (dexpr_noPriv_spine clean).2
+  rw [sp] at all
+  obtain ⟨x, hx, read⟩ := List.Forall₂.mem_right (List.mapM_eq_some_iff_forall₂.mp abs) _ hd
+  exact dexpr_noPriv_abstractParam read (all x (List.mem_of_mem_take hx))
+
+section DiscoveryEffects
+
+variable {base : parse.Input} {rows : U32 → Option env.Decl} {N : U32 → SessionHead} {L : U32 → ULevel}
+    {np : Nat} {s mid out : parse.Input} {ns next last : inductive.Nested} {left right : Registry}
+
+/-- The tables and pending bodies appended while replacing a single subterm. -/
+private def DiscoveryEffect (base : parse.Input) (rows : U32 → Option env.Decl)
+    (N : U32 → SessionHead) (L : U32 → ULevel) (np : Nat)
+    (ns : inductive.Nested) (s : parse.Input) (last : inductive.Nested) (out : parse.Input)
+    (fresh : Registry) : Prop :=
+  ArenasExtend s out ∧
+  (∀ e ∈ fresh, ∀ d ∈ e.specializedCtorBodies, dexprNoPriv d) ∧
+  ∃ added, DiscoveryGrowth ns last added fresh ∧
+    List.Forall₂ (DiscoveryRecord {base with t := out.t} rows N L np ns.ps out.t) added fresh
+
+private theorem discovery_effect_empty (ext : ArenasExtend s out) :
+    DiscoveryEffect base rows N L np ns s ns out List.nil :=
+  ⟨ext, by simp, [], DiscoveryGrowth.refl ns, .nil⟩
+
+private theorem DiscoveryEffect.cache
+    (h : DiscoveryEffect base rows N L np ns s last out left) (memo) :
+    DiscoveryEffect base rows N L np ns s {last with replaced := memo} out left := by
+  obtain ⟨ext, clean, added, delta, records⟩ := h
+  exact ⟨ext, clean, added, delta.cache memo, records⟩
+
+private theorem DiscoveryEffect.trans
+    (h : DiscoveryEffect base rows N L np ns s next mid left)
+    (g : DiscoveryEffect base rows N L np next mid last out right)
+    (phys : TermsPhysOK mid.t) (post : TermsPhysOK out.t) :
+    DiscoveryEffect base rows N L np ns s last out (left ++ right) := by
+  obtain ⟨first, clean, xs, delta, records⟩ := h
+  obtain ⟨second, clean', ys, more, records'⟩ := g
+  have ps : next.ps = ns.ps := by rw [delta.1.2.2.2.2.2]
+  rw [ps] at records'
+  have grow := arenasExtend_terms_of_prefix (s := {base with t := mid.t}) phys post second.1
+  refine ⟨first.trans second, ?_, xs ++ ys, delta.trans more, forall₂_append' ?_ records'⟩
+  · intro e mem
+    exact (List.mem_append.mp mem).elim (clean e) (clean' e)
+  · exact records.imp fun _ _ h => (h.mono second).advance grow
+
+end DiscoveryEffects
+
+/-- Only handles originating in the predecessor environment occur in registry keys,
+including during template replacement with locally numbered auxiliary families. -/
+private def DiscoveryReadable (s : parse.Input) (r : RawTerm) : Prop :=
+  (∀ i, ConstIn i r → ∃ nm, DenotesName s i nm) ∧ r.LevelsOK (fun l => ∃ u, DenotesLevel s l u)
+
+private theorem DiscoveryReadable.denotes {s : parse.Input} {r : RawTerm} {e : U32}
+    (h : DiscoveryReadable s r) (read : RawTermDenotes (termCell s.t.scope) e r) :
+    ∃ t, DenotesTerm s e t := by
+  induction read with
+  | bound cell => exact ⟨_, .bound cell⟩
+  | free cell => exact ⟨_, .free cell⟩
+  | natLit cell => exact ⟨_, .natLit cell⟩
+  | strLit cell => exact ⟨_, .strLit cell⟩
+  | sort cell =>
+    obtain ⟨_, level⟩ := h.2
+    exact ⟨_, .sort cell level⟩
+  | @const e n us cell =>
+    obtain ⟨_, nm⟩ := h.1 n rfl
+    have build : ∀ ls : List U32, (∀ l ∈ ls, ∃ u, DenotesLevel s l u) →
+        ∃ vs, List.Forall₂ (DenotesLevel s) ls vs := by
+      intro ls
+      induction ls with
+      | nil => exact fun _ => ⟨_, .nil⟩
+      | cons a tail ih =>
+        intro all
+        obtain ⟨_, ha⟩ := all a List.mem_cons_self
+        obtain ⟨_, rest⟩ := ih (fun l hl => all l (List.mem_cons_of_mem _ hl))
+        exact ⟨_, .cons ha rest⟩
+    obtain ⟨_, vals⟩ := build _ h.2
+    exact ⟨_, .const cell nm vals⟩
+  | app cell _ _ ih₁ ih₂ | lam cell _ _ ih₁ ih₂ | pi cell _ _ ih₁ ih₂ =>
+    obtain ⟨_, a⟩ := ih₁ ⟨fun i hi => h.1 i (.inl hi), h.2.1⟩
+    obtain ⟨_, b⟩ := ih₂ ⟨fun i hi => h.1 i (.inr hi), h.2.2⟩
+    first | exact ⟨_, .app cell a b⟩ | exact ⟨_, .lam cell a b⟩ | exact ⟨_, .pi cell a b⟩
+  | letE cell _ _ _ it iv ib =>
+    obtain ⟨_, t⟩ := it ⟨fun i hi => h.1 i (.inl hi), h.2.1⟩
+    obtain ⟨_, v⟩ := iv ⟨fun i hi => h.1 i (.inr (.inl hi)), h.2.2.1⟩
+    obtain ⟨_, b⟩ := ib ⟨fun i hi => h.1 i (.inr (.inr hi)), h.2.2.2⟩
+    exact ⟨_, .letE cell t v b⟩
+  | proj cell _ ih =>
+    obtain ⟨_, nm⟩ := h.1 _ (.inl rfl)
+    obtain ⟨_, a⟩ := ih ⟨fun i hi => h.1 i (.inr hi), h.2⟩
+    exact ⟨_, .proj cell nm a⟩
+
+private theorem discovery_read_key {s : parse.Input} {N : U32 → SessionHead} {L : U32 → ULevel}
+    {r : RawTerm} {i : U32} {np : Nat} {key : Leap.SessionTheory.AuxKeyAt SessionHead Model.Name}
+    (names : ∀ {i nm}, DenotesName s i nm → N i = .name nm)
+    (levels : ∀ {i u}, DenotesLevel s i u → L i = u)
+    (real : DiscoveryReadable s r) (read : RawTermDenotes (termCell s.t.scope) i r)
+    (decode : block_decode N L r = discovery_key_term np key) :
+    DiscoveryKey s np i key := by
+  obtain ⟨t, den⟩ := real.denotes read
+  obtain ⟨_, raw, eq⟩ := block_open_den names levels den
+  cases read.functional raw
+  exact ⟨t, den, eq.symm.trans decode⟩
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
