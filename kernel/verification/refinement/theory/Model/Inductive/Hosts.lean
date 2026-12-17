@@ -6764,7 +6764,7 @@ private theorem blockLayoutPos_rows_rename_prim_aux {rows' : List Row} {ν : Ren
     dsimp only [IndDecl.rename, Signature.rename] at hty
     refine ⟨?_, ?_⟩
     swap
-    · rw [hty, ← openTerm_rename_toOpen]
+    · erw [hty, ← openTerm_rename_toOpen]
       exact openTermH_closedAt_mapHead _ closed
     change OpenTerm.rename ν (syn.former _) = (((b.rename ν).types[s]).sig.type).toOpen
     rw [hty, ← openTerm_rename_toOpen]
