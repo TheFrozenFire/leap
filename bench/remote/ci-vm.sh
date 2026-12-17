@@ -69,15 +69,22 @@ done
 [ "$st" = "ext2/ext3|" ] || runner_failed "the disk of $vm did not become local ($st)"
 timing vm "$t"
 
-# 2. COMMIT checked out (git push sends what the VM's shallow clone lacks), then /home/agent ci's. ci is no member of the
-# VM user's group: that user's home and its Boat token stay out of its reach.
+# 2. COMMIT checked out with its last 500 commits of history (the landing guards read main's last two weeks): a
+# clone of its own, its repository swapped in for the snapshot's under the work tree, whose index it keeps, so that
+# unchanged files keep their times and the build its artifacts. Then /home/agent is ci's. ci is no member of the VM
+# user's group: that user's home and its Boat token stay out of its reach.
 phase=sync
 t=$(now)
-vm_ssh "$vm" 'git -C /home/agent/land config receive.shallowUpdate true' || runner_failed "no clone on $vm"
-GIT_SSH_COMMAND="ssh -F $R/ssh/$vm" git -C "$HOME/code/leap" push -q -f "$vm:/home/agent/land" "$commit:refs/ci/head" ||
-  runner_failed "could not push $commit"
-vm_ssh "$vm" 'git -C /home/agent/land checkout -q --detach -f refs/ci/head && git -C /home/agent/land clean -fdq -e "*/target" -e "*/.lake"' ||
-  runner_failed "could not check out $commit"
+clone=$(mktemp -d)
+git -C "$clone" init -q && git -C "$clone" fetch -q --depth=500 "file://$HOME/code/leap" "$commit" &&
+  git -C "$clone" update-ref refs/ci/head "$commit" || { rm -rf "$clone"; runner_failed "could not clone $commit"; }
+tar -C "$clone/.git" -cf - . | zstd -T4 -1 -q | vm_ssh_stream "$vm" 'set -e
+  rm -rf /home/agent/land.git && mkdir /home/agent/land.git && zstd -d | tar -xf - -C /home/agent/land.git
+  [ ! -f /home/agent/land/.git/index ] || mv /home/agent/land/.git/index /home/agent/land.git/index
+  rm -rf /home/agent/land/.git && mv /home/agent/land.git /home/agent/land/.git
+  git -C /home/agent/land checkout -q -f --detach refs/ci/head
+  git -C /home/agent/land clean -fdq -e "*/target" -e "*/.lake"' || { rm -rf "$clone"; runner_failed "could not check out $commit"; }
+rm -rf "$clone"
 # ci runs everything under its own systemd user manager (lingering), in user-UID.slice, capped at the VM's memory less
 # 3 GiB.
 vm_ssh "$vm" 'set -e
@@ -148,15 +155,21 @@ send() {
   done
 }
 inputs=ready
-# The native objects the host's cache has beyond the base snapshot's (stateless-base.sh's base.native).
-native_tar -cnewer "$R/stateless/base.native" | zstd -T2 -1 -q |
-  vm_ssh_stream "$vm" 'sudo -u ci bash -c "zstd -d | tar -xf - -C /home/agent/.cache/leap/native/objects"' || inputs=failed
+# A job that links the native library gets the native objects the host's cache has beyond the base snapshot's
+# (stateless-base.sh's base.native), alongside its data.
+native=
+if grep -qx native <<< "$needs"; then
+  native_tar -cnewer "$R/stateless/base.native" | zstd -T2 -1 -q |
+    vm_ssh_stream "$vm" 'sudo -u ci bash -c "zstd -d | tar -xf - -C /home/agent/.cache/leap/native/objects"' &
+  native=$!
+fi
 for _ in 1 2 3; do
   [ "$inputs" = ready ] || break
   send "$needs" || { inputs=failed; break; }
   needs=$(needs) || { inputs=failed; break; }
   [ "$(awk '$1 == "path" {print $2}' <<< "$needs" | while read -r p; do [[ $sent == *" $p "* ]] || echo "$p"; done)" != "" ] || break
 done
+[ -z "$native" ] || wait "$native" || inputs=failed
 vm_ssh "$vm" "echo $inputs | sudo -u ci tee /home/agent/.ci/inputs > /dev/null" || runner_failed "could not mark the data"
 timing data "$t"
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # bench/ci/job.sh needs JOB | run JOB OUT: a pull request's CI job (bench/ci/pr.json's), in this checkout of the PR's merge
 # with main on a VM of its own (bench/remote/ci-vm.sh, which runs it as an unprivileged user with no credentials).
-#   needs JOB     the job's Lean toolchain and the shared data it reads, as JSON: {"toolchain", "inputs": paths relative
-#                 to ~/code/leap-scratch (bench/gate/inputs.txt's), "exclude": tar patterns}. Asked again after each
-#                 round of data until it names nothing new.
+#   needs JOB     the job's Lean toolchain and the shared data it reads, as JSON: {"toolchain", "native": whether it
+#                 links the native library (then the host's native objects come along), "inputs": paths relative to
+#                 ~/code/leap-scratch (bench/gate/inputs.txt's), "exclude": tar patterns}. Asked again after each round
+#                 of data until it names nothing new.
 #   run JOB OUT   builds, waits for the data (~/.ci/inputs: ready or failed), runs the job into OUT and writes its result,
 #                 OUT/status.json: {"state": "success|failure|error", "description"}. BASE is the merge's first parent
 #                 (main).
@@ -21,9 +22,9 @@ toolchain=$(cat elab/lean-meta/lean-toolchain)
 lmkey() { python3 -B bench/remote/leapmeta-key.py dir HEAD; }
 
 needs() {
-  local paths=()
+  local paths=() native=true
   case $job in
-    checks) ;;
+    checks) native=false ;;
     core-tests | cli) mapfile -t paths < <(bash bench/gate/inputs.sh "$job" lmkey="$(lmkey)") ;;
     projects)
       mapfile -t paths < <(bash bench/gate/inputs.sh projects lmkey="$(lmkey)")
@@ -38,7 +39,8 @@ needs() {
       ;;
     *) echo "job.sh: no job $job" >&2; exit 2 ;;
   esac
-  python3 -c 'import json, sys; print(json.dumps({"toolchain": sys.argv[1], "inputs": sys.argv[2:], "exclude": []}))' "$toolchain" "${paths[@]}"
+  python3 -c 'import json, sys; print(json.dumps({"toolchain": sys.argv[1], "native": sys.argv[2] == "true", "inputs": sys.argv[3:], "exclude": []}))' \
+    "$toolchain" "$native" "${paths[@]}"
 }
 
 out=

@@ -3,7 +3,8 @@
   plan COMMIT            the commit's CI plan (bench/ci/pr.json, read with git show): a line per job, "NAME TYPE
                          CONTEXT", after a line per context, "context CONTEXT\tSUCCESS DESCRIPTION"
   needs                  a job's needs (`bench/ci/job.sh needs JOB`'s JSON on stdin): its Lean toolchain on the first
-                         line, then "path PATH" and "exclude PATTERN" lines
+                         line, then "native" when it links the native library from the host's objects, then "path PATH"
+                         and "exclude PATTERN" lines
   extract DEST           a job's output (a tar stream on stdin) into DEST: regular files and directories only, at most
                          2 GiB and 100,000 entries
   status OUT             the job's result, OUT/status.json, as "STATE\tDESCRIPTION"; a missing or malformed one is the
@@ -65,6 +66,8 @@ def needs():
     if not isinstance(toolchain, str) or not TOOLCHAIN.fullmatch(toolchain):
         fail(f'needs: bad toolchain {toolchain!r}')
     lines = [toolchain]
+    if data['native'] is True:
+        lines.append('native')
     for path in data['inputs']:
         if not relative(path, PATH):
             fail(f'needs: bad input path {path!r}')
