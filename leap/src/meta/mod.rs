@@ -1876,6 +1876,7 @@ pub struct Meta {
     /// Recycled memo buffers for scoped cache switches (`enter_zeta_delta`, `enter_can_unfold`, etc.)
     /// so nested/repeated switches reuse memory in place instead of allocating fresh 384 KiB slices.
     free_whnf_memos: Vec<WhnfMemo>,
+    free_custom_caches: Vec<Box<inst::Caches>>,
     free_infer_memos: Vec<InferMemo>,
     pub trace_tc: bool,
     pub trace_defeq: bool,
@@ -2170,6 +2171,7 @@ impl Meta {
             whnf_memo,
             infer_memo,
             free_whnf_memos: Vec::new(),
+            free_custom_caches: Vec::new(),
             free_infer_memos: Vec::new(),
             trace_tc: TRACE_FLAGS.0,
             trace_defeq: TRACE_FLAGS.1,
@@ -2275,6 +2277,7 @@ impl Meta {
         crate::shared::clear_map(&mut self.dq.transient);
         crate::shared::clear_map(&mut self.dq.fun_info);
         self.caches.clear();
+        self.free_custom_caches.clear();
         self.syntactic.clear();
         crate::shared::clear_map(&mut self.closed_let_to_have);
         // The memos are by term, and the declaration's terms go.
@@ -2399,6 +2402,7 @@ impl Meta {
     fn clear_aux_dependent_caches(&mut self) {
         self.view_epoch += 1;
         self.caches.clear();
+        self.free_custom_caches.clear();
         self.syntactic.clear();
         crate::shared::clear_map(&mut self.closed_let_to_have);
         self.whnf_memo.clear();
@@ -4461,11 +4465,26 @@ impl Meta {
         self.exit_eta_struct(saved);
         r
     }
+    fn take_custom_caches(&mut self) -> Box<inst::Caches> {
+        if let Some(mut caches) = self.free_custom_caches.pop() {
+            caches.clear();
+            caches
+        } else {
+            Box::default()
+        }
+    }
+    fn return_custom_caches(&mut self, mut caches: Box<inst::Caches>) {
+        if self.free_custom_caches.len() < 2 {
+            caches.clear();
+            self.free_custom_caches.push(caches);
+        }
+    }
     /// Unfold definitions as `p` says (Lean's `withCanUnfoldPred`) until `exit_can_unfold`, on fresh caches: the
     /// caches hold results of the transparency's predicate.
     pub fn enter_can_unfold(&mut self, p: CanUnfold) -> CanUnfoldSaved {
         let ticks = self.caches.ticks;
-        let caches = std::mem::take(&mut self.caches);
+        let fresh_c = self.take_custom_caches();
+        let caches = std::mem::replace(&mut self.caches, fresh_c);
         self.caches.ticks = ticks;
         let fresh_w = self.take_whnf_memo();
         let fresh_i = self.take_infer_memo();
@@ -4478,7 +4497,8 @@ impl Meta {
     pub fn suspend_can_unfold(&mut self) -> Option<CanUnfoldSaved> {
         self.can_unfold_custom.as_ref()?;
         let ticks = self.caches.ticks;
-        let caches = std::mem::take(&mut self.caches);
+        let fresh_c = self.take_custom_caches();
+        let caches = std::mem::replace(&mut self.caches, fresh_c);
         self.caches.ticks = ticks;
         let fresh_w = self.take_whnf_memo();
         let fresh_i = self.take_infer_memo();
@@ -4488,8 +4508,9 @@ impl Meta {
     }
     pub fn exit_can_unfold(&mut self, saved: CanUnfoldSaved) {
         let ticks = self.caches.ticks;
-        self.caches = saved.caches;
+        let old_c = std::mem::replace(&mut self.caches, saved.caches);
         self.caches.ticks = ticks;
+        self.return_custom_caches(old_c);
         let old_w = std::mem::replace(&mut self.whnf_memo, saved.memo);
         let old_i = std::mem::replace(&mut self.infer_memo, saved.infer_memo);
         self.return_whnf_memo(old_w);
