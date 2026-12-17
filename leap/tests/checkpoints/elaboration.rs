@@ -763,3 +763,8 @@ fn info_tree_terms_keep_their_metavariables() {
 fn nested_command_preserves_mctx_depth() {
     check_project(&[("Aeneas", include_str!("../fixtures/nested_command_mctx_depth.lean"))]);
 }
+
+#[test]
+fn tactic_diagnostics_keep_enclosing_term_and_command_macros() {
+    check_project(&[("Aeneas", include_str!("../fixtures/term_macro_diagnostics.lean"))]);
+}
