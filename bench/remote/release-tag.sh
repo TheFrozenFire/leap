@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# bench/remote/release-tag.sh TAG VM builds TAG, a commit on origin/main that passed CI, and publishes it. A release is
-# triggered as soon as such a commit is verified to work on the kernel team's Lean project without crashing, without
-# waiting for the nightly (agents/orchestrator.md).
-# The tagged tree supplies the source, build, cache and footprint scripts. The release site uses main's
-# changelog, with the Unreleased heading renamed to TAG before the build.
+# bench/remote/release-tag.sh TAG VM builds TAG, a commit on origin/main that passed CI, and publishes it as a GitHub
+# Release (release/publish.sh), its binary cache on the server. A release is triggered as soon as such a commit is
+# verified to work on the kernel team's Lean project without crashing, without waiting for the nightly
+# (agents/orchestrator.md).
+# The tagged tree supplies the source, build, cache and footprint scripts. The release's notes are main's changelog
+# section of TAG: its Unreleased heading is renamed to TAG before the build.
 set -euo pipefail
 tag=$1 vm=$2
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -50,11 +51,9 @@ trap 'git -C "$repo" worktree remove --force "$notes"; git -C "$repo" worktree r
 [ "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["revision"])' "$tree/dist/metadata.json")" = "$revision" ]
 mkdir -p "$(dirname "$dist")"
 mv "$tree/dist" "$dist"
-site=$HOME/sites/leap-release/current
-bash "$notes/release/publish.sh" "$dist" "$site"
-(cd "$tree" && env -u REMOTE_VM "$repo/bench/remote/remote-run" bash release/footprint.sh https://leap.mitscha-baude.at "$tag") \
-  > "$dist/footprint.json"
+bash "$notes/release/publish.sh" "$dist" "$HOME/sites/leap-release/current/cache"
+# The published release as a user gets it: installed from GitHub, then a Mathlib project built from its binary cache.
+# The VM's GitHub token reads the release while the repository is private.
+(cd "$tree" && env -u REMOTE_VM "$repo/bench/remote/remote-run" bash -c 'LEAP_GITHUB_TOKEN=$GH_TOKEN bash release/footprint.sh "$1"' \
+  footprint "$tag") > "$dist/footprint.json"
 python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["tag"] == sys.argv[2]' "$dist/footprint.json" "$tag"
-cp "$dist/footprint.json" "$site/footprint.json.tmp" && chmod 644 "$site/footprint.json.tmp" &&
-  mv "$site/footprint.json.tmp" "$site/footprint.json"
-bash "$notes/release/site.sh" "$site"
