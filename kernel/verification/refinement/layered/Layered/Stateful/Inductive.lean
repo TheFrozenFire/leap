@@ -38314,7 +38314,7 @@ private theorem block_gen_recIH_step {out : parse.Input} {ps unary binary recUni
         OpenTermH.vars genP ++ OpenTermH.vars (gcFields.take k) := by
       simp only [genP, gcFields, OpenTermH.vars, ← List.map_take, List.map_append, List.map_map]; rfl
     have hRestEq : (List.finRange ((trees.args j c gIdx).map OpenBinderT.toGen).length).map (fun i =>
-        ((r.2.2.2.map (·.1.val))[i.val]'((List.length_map _).symm ▸ hArgsLenEq ▸ (List.length_map _ ▸ i.isLt)),
+        ((r.2.2.2.map (·.1.val))[i.val]'(Nat.lt_of_lt_of_eq i.isLt ((List.length_map _).trans (hArgsLenEq.trans (List.length_map _).symm))),
          rebindVars (((P.map OpenBinderT.toGen ++ ((trees.fields j c).take k).map OpenBinderT.toGen).map Prod.fst) ++
            ((((trees.args j c gIdx).map OpenBinderT.toGen).take i.val).map Prod.fst))
            (((pqs ++ fqsAll.take k).map (·.1.val)) ++ ((r.2.2.2.map (·.1.val)).take i.val))
