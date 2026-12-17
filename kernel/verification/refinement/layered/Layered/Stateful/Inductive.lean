@@ -15483,11 +15483,11 @@ private theorem generate_inner_context {inp out : parse.Input} {checks checks' :
     shapes, onlyProp, k, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2,
     ck2, end2, t4, checks2, before3, p3, ck3, end3, t6, checks3, t7, e7, p4,
     ck4, end4, t9, checks4, depCtx, known, without, declared, checked, ruleChecks,
-    _, _, _, _, _, _, _, _, _, _, _, _, placedFormers, _, _, _, placedCtors, _, _, _,
-    _, fresh, _, _, _, _, _, _, _, placedRows, checkedRows, installed⟩ := generate_inner_calls h
+    _, _, _, _, _, _, _, _, _, _, _, _, placedFormers, _, _, _, _, _, _, _,
+    placedCtors, fresh, _, _, _, _, _, _, _, placedRows, checkedRows, installed⟩ := generate_inner_calls h
   have beforeFormers : StageContextFrame inp { inp with t := t2 } := stage_context_fixed rfl rfl rfl rfl
   have afterFormers := beforeFormers.trans (declare_formers_context placedFormers)
-  have beforeCtors : StageContextFrame before2 { before2 with t := t4 } := stage_context_fixed rfl rfl rfl rfl
+  have beforeCtors : StageContextFrame before2 { before2 with t := t6 } := stage_context_fixed rfl rfl rfl rfl
   have afterCtors := (afterFormers.trans beforeCtors).trans (declare_ctors_context placedCtors)
   have growNames : NamesGrow before3.env e7 := by
     split at fresh
@@ -15545,7 +15545,7 @@ theorem generate_inner_verdicts_from_phys {inp out : parse.Input} {checks checks
     ck2, end2, t4, checks2, before3, p3, ck3, end3, t6, checks3, t7, e7, p4,
     ck4, end4, t9, checks4, depCtx, known, without, declared, checked, ruleChecks,
     _, _, _, _, _, _, _, _, start1, body1, parts1, _, placeFormers, start2, body2, parts2,
-    placeCtors, start3, body3, _, parts3, _, start4, body4, parts4, _, _, _, _, placeRecs,
+    start3, body3, _, parts3, placeCtors, _, start4, body4, parts4, _, _, _, _, placeRecs,
     checkRules, installed⟩ := generate_inner_calls hcall
   have base2 : before2.base_verdicts = inp.base_verdicts := (declare_formers_context placeFormers).base_verdicts
   have base3 : before3.base_verdicts = inp.base_verdicts := (declare_ctors_context placeCtors).base_verdicts.trans base2
@@ -15564,18 +15564,18 @@ theorem generate_inner_verdicts_from_phys {inp out : parse.Input} {checks checks
     exact (Prod.mk.inj (Result.ok_injective h)).2.symm
   have stage1 := stage_store_from p1.selectStore
   have stage2 := stage_store_from p2.selectStore
-  have stage3 := stage_store_from p3.selectStore
+  have stage3 : VerdictsFrom p3.selected checks2 inp.base_verdicts :=
+    base2 ▸ (stage_store_from p3.selectStore).2
   have stage4 : VerdictsFrom p4.selected checks3 inp.base_verdicts :=
     base3 ▸ (stage_store_from p4.selectStore).2
   change _ ∧ VerdictsFrom _ _ inp.base_verdicts at stage1
   rw [base2] at stage2
-  rw [base3] at stage3
   have h1 : VerdictsFrom checks1 checks inp.base_verdicts :=
     (readParts parts1).symm ▸ (VerdictsFrom.of_eq _ native1 key1).trans (from1.trans stage1.2)
   have h2 : VerdictsFrom checks2 checks inp.base_verdicts :=
     (readParts parts2).symm ▸ (VerdictsFrom.of_eq _ native2 key2).trans (from2.trans (stage2.2.trans h1))
   have h3 : VerdictsFrom checks3 checks inp.base_verdicts :=
-    (readParts parts3).symm ▸ (VerdictsFrom.of_eq _ native3 key3).trans (from3.trans (stage3.2.trans h2))
+    (readParts parts3).symm ▸ (VerdictsFrom.of_eq _ native3 key3).trans (from3.trans (stage3.trans h2))
   have h4 : VerdictsFrom checks4 checks inp.base_verdicts :=
     (readParts parts4).symm ▸ (VerdictsFrom.of_eq _ native4 key4).trans (from4.trans (stage4.trans h3))
   have rule := computation_rules_verdicts_from checkRules
@@ -40465,8 +40465,8 @@ private theorem block_flat_inserted_names {cur out : parse.Input} {checks outSto
     kFlag, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2, before3,
     p3, ck3, end3, t6, checks3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known, without,
     declared, checked, rulesChecks, hi, hUnivs, hNames, hl1, hb1, hl2, hb2, hLevels, hStart1,
-    hRun1, hParts1, hRecursive, hDeclare2, hStart2, hRun2, hParts2, hDeclare3, hStart3, hRun3,
-    hK, hParts3, hUniv, hStart4, hRun4, hParts4, hDepCtx, hKnown, hDeps, hWithout, hDeclare4,
+    hRun1, hParts1, hRecursive, hDeclare2, hStart2, hRun2, hParts2, hStart3, hRun3,
+    hK, hParts3, hDeclare3, hUniv, hStart4, hRun4, hParts4, hDepCtx, hKnown, hDeps, hWithout, hDeclare4,
     hRules, hInstall⟩ := generate_inner_calls (block_flat_generate_accepted hgen)
   have namesEq := (recursor_declarations_layout hRun4).1
   rw [← hcount, List.take_length] at namesEq
@@ -42115,8 +42115,8 @@ private theorem block_flat_generate_recursor_struct {s₁ cur out : parse.Input}
         ((entries.map (·.2.2)).map fun q => RawTerm.free q.1) Rs Is i0.params (Slice.len (alloc.vec.Vec.deref inds)) kFlag)
         generated.val (inds.val.zipIdx 0) := by
   obtain ⟨t, i, univs, levels, params, locals1, binders1, locals2, binders2, names, shapes, onlyProp,
-    kFlag, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2,
-    p3, ck3, end3, t6, checks3, before3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known, without,
+    kFlag, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2, before3,
+    p3, ck3, end3, t6, checks3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known, without,
     declared, checked, rulesChecks, hi, hUnivs, hNames, hl1, hb1, hl2, hb2, hLevels, hStart1,
     hRun1, hParts1, hRecursive, hDeclare2, hStart2, hRun2, hParts2, hStart3, hRun3,
     hK, hParts3, hDeclare3, hUniv, hStart4, hRun4, hParts4, hDepCtx, hKnown, hDeps, hWithout, hDeclare4,
@@ -44331,8 +44331,8 @@ private theorem block_flat_reference_post {s₁ cur out : parse.Input}
   have hstN := hfront.safe hsafe
   have hinS := hfront.safeInputs hsafe
   obtain ⟨t, i, univs, levels, params, locals1, binders1, locals2, binders2, names, shapes, onlyProp,
-    kFlag, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2,
-    p3, ck3, end3, t6, checks3, before3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known, without,
+    kFlag, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2, before3,
+    p3, ck3, end3, t6, checks3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known, without,
     declared, checked, rulesChecks, hi, hUnivs, hNames, hl1, hb1, hl2, hb2, hLevels, hStart1,
     hRun1, hParts1, hRecursive, hDeclare2, hStart2, hRun2, hParts2, hStart3, hRun3,
     hK, hParts3, hDeclare3, hUniv, hStart4, hRun4, hParts4, hDepCtx, hKnown, hDeps, hWithout, hDeclare4,
@@ -44431,7 +44431,7 @@ private theorem block_flat_reference_post {s₁ cur out : parse.Input}
   obtain ⟨G1, Δ1, ul, pqs, ds, G3, Δ3, G5, Δ5, G7, Δ7,
     hinv1, -, hEnv1, -, -, hΔ1u, -, -, -, -, hFormerCerts, -, -, -, -, -, -, -, -, hCtorsLink, hdsInd, hIdxLen,
     ⟨hinv3, ho3, -, -, -, -⟩, -, -, -, -, -, hxNi1, hxN13, -, -, hΔ3u, -, hCtorCerts,
-    hinv5, -, -, hxN35, -, -, -, -, -, ht7sc, -, -, hinv7, hWE57, ho7, hck7t, hck7e, hck7c, -, -,
+    hinv5, -, -, hxN35, -, -, -, -, -, ht7sc, -, -, hinv7, -, ho7, hck7t, hck7e, hck7c, -, -,
     -, hIndTys, hIndScoped, hCrsEx, hShLen, -, -, -, -, -, -, -,
     hxNO, hxLO, hxN5O, -, hxN8O, -, -, hxNamesCO, -, -, -, -, hkeepO, hEOLive, hGenRec, -, -, hxKeysCO, hOutEq, -, -,
     -, -, -, hSpAg4, hSafeO⟩ := hPost
@@ -46311,8 +46311,8 @@ private theorem block_route_flat_unsafe {s₁ cur out : parse.Input} {k : Model.
   have hInputs0 : BlockStageInputs cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) first true :=
     hunsafe ▸ hfront.inputs
   obtain ⟨t, i, univs, levels, params, locals1, binders1, locals2, binders2, names, shapes, onlyProp,
-    kFlag, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2,
-    p3, ck3, end3, t6, checks3, before3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known, without,
+    kFlag, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2, before3,
+    p3, ck3, end3, t6, checks3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known, without,
     declared, checked, rulesChecks, hi, hUnivs, hNames, hl1, hb1, hl2, hb2, hLevels, hStart1,
     hRun1, hParts1, hRecursive, hDeclare2, hStart2, hRun2, hParts2, hStart3, hRun3,
     hK, hParts3, hDeclare3, hUniv, hStart4, hRun4, hParts4, hDepCtx, hKnown, hDeps, hWithout, hDeclare4,
@@ -46489,8 +46489,8 @@ private theorem block_route_flat_safe {s₁ cur out : parse.Input}
   have hst := hfront.safe hsafe
   have hinS := hfront.safeInputs hsafe
   obtain ⟨t, i, univs, levels, params, locals1, binders1, locals2, binders2, names, shapes, onlyProp,
-    kFlag, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2,
-    p3, ck3, end3, t6, checks3, before3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known, without,
+    kFlag, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2, before3,
+    p3, ck3, end3, t6, checks3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known, without,
     declared, checked, rulesChecks, hi, hUnivs, hNames, hl1, hb1, hl2, hb2, hLevels, hStart1,
     hRun1, hParts1, hRecursive, hDeclare2, hStart2, hRun2, hParts2, hStart3, hRun3,
     hK, hParts3, hDeclare3, hUniv, hStart4, hRun4, hParts4, hDepCtx, hKnown, hDeps, hWithout, hDeclare4,
