@@ -178,15 +178,15 @@ theorem InstPis.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {a b : scope_
     exact .cons (hw.mono hX hg hn) (hn.cells _ _ hc) (hrb.mono hn.cells) (he1.mono hn.cells) ih
 
 
-/-- Every `(ty, none)` local appended to the checker during a step has a full-checking inference
-replay in the final engine world and ghost local table. -/
+/-- Every local appended to the checker during a step is value-free (`val = none`) and has a
+full-checking inference replay in the final engine world and ghost local table. -/
 def NewLocalsReplayed (en en' : nbe.Engine) (G' : Ghost) (Δ : Ctx) : Prop :=
-  ∀ i ty, en.locals.val.length ≤ i → en'.locals.val[i]? = some (ty, none) →
-    ∃ τ, Replays (engineWorld en') G'.locals Δ (.infer .full CEnv.empty ty τ)
+  ∀ i ty val, en.locals.val.length ≤ i → en'.locals.val[i]? = some (ty, val) →
+    val = none ∧ ∃ τ, Replays (engineWorld en') G'.locals Δ (.infer .full CEnv.empty ty τ)
 
 theorem NewLocalsReplayed.of_same_locals {en en' : nbe.Engine} {G' : Ghost} {Δ : Ctx}
     (h : en'.locals = en.locals) : NewLocalsReplayed en en' G' Δ := by
-  intro i ty hi hget
+  intro i ty val hi hget
   rw [h] at hget
   exact absurd (List.getElem?_eq_some_iff.mp hget).1 (Nat.not_lt_of_ge hi)
 
@@ -198,19 +198,19 @@ theorem NewLocalsReplayed.trans {G1 G2 : Ghost} {Δ : Ctx} {en en1 en2 : nbe.Eng
     (hq2 : QuotePost rows G1 Δ en1 en2 G2)
     (h1 : NewLocalsReplayed en en1 G1 Δ) (h2 : NewLocalsReplayed en1 en2 G2 Δ) :
     NewLocalsReplayed en en2 G2 Δ := by
-  intro i ty hi hget
+  intro i ty val hi hget
   by_cases hlt : i < en1.locals.val.length
   · obtain ⟨ad, had⟩ := hq2.locals
     rw [had, List.getElem?_append_left hlt] at hget
-    obtain ⟨τ, hR⟩ := h1 i ty hi hget
-    exact ⟨τ, hR.mono hq2.wx hq2.ghost.locals⟩
-  · exact h2 i ty (Nat.le_of_not_lt hlt) hget
+    obtain ⟨hval, τ, hR⟩ := h1 i ty val hi hget
+    exact ⟨hval, τ, hR.mono hq2.wx hq2.ghost.locals⟩
+  · exact h2 i ty val (Nat.le_of_not_lt hlt) hget
 
 theorem NewLocalsReplayed.of_push {en en' : nbe.Engine} {G' : Ghost} {Δ : Ctx} {ty : U32}
     (hloc : en'.locals.val = en.locals.val ++ [(ty, none)])
     (hR : ∃ τ, Replays (engineWorld en') G'.locals Δ (.infer .full CEnv.empty ty τ)) :
     NewLocalsReplayed en en' G' Δ := by
-  intro i ty' hi hget
+  intro i ty' val hi hget
   rw [hloc] at hget
   have hlt := (List.getElem?_eq_some_iff.mp hget).1
   simp only [List.length_append, List.length_singleton] at hlt
@@ -218,8 +218,8 @@ theorem NewLocalsReplayed.of_push {en en' : nbe.Engine} {G' : Ghost} {Δ : Ctx} 
   subst heq
   simp only [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self, List.getElem?_cons_zero,
     Option.some.injEq, Prod.mk.injEq] at hget
-  obtain ⟨rfl, -⟩ := hget
-  exact hR
+  obtain ⟨rfl, rfl⟩ := hget
+  exact ⟨rfl, hR⟩
 
 theorem NewLocalsReplayed.step_push_same {G1 G2 G' : Ghost} {Δ : Ctx}
     {en0 en1 en2 en3 en' : nbe.Engine} {ty : U32}
