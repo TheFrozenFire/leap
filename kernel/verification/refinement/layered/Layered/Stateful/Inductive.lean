@@ -44653,6 +44653,39 @@ private theorem DiscoveryStore.replace {rows : U32 → Option env.Decl} {ns last
     have table' : EnvRows out.env rows := by rw [shape]; exact table
     exact ⟨.inr ⟨post, table', kept, valid, names⟩, result j rfl⟩
 
+private def DiscoveryMapped (N : U32 → SessionHead) (L : U32 → ULevel) (np : Nat)
+    (t : term.Terms) (p : U32 × U32) (e : AuxEntryAt SessionHead Model.Name) : Prop :=
+  ∃ r, RawTermDenotes (termCell t.scope) p.2 r ∧ block_decode N L r = discovery_key_term np e.key
+
+private theorem DiscoveryEffect.mapping
+    {base s out : parse.Input} {rows : U32 → Option env.Decl} {np : Nat}
+    {N : U32 → SessionHead} {L : U32 → ULevel} {ns last : inductive.Nested}
+    {reg fresh : Registry}
+    (effect : DiscoveryEffect base rows N L np ns s last out fresh)
+    (prior : List.Forall₂ (DiscoveryMapped N L np s.t) ns.mapping.val reg) :
+    List.Forall₂ (DiscoveryMapped N L np out.t) last.mapping.val (reg ++ fresh) := by
+  obtain ⟨ext, _, added, delta, records⟩ := effect
+  rw [delta.1.1]
+  refine forall₂_append' (prior.imp ?_) (List.forall₂_map_left_iff.mpr (records.imp ?_))
+  · rintro p e ⟨r, read, eq⟩
+    exact ⟨r, read.mono ext.2.2.1.cells, eq⟩
+  · exact fun _ _ h => h.1
+
+private theorem discovery_mapped_keys {s : parse.Input} {np : Nat}
+    {N : U32 → SessionHead} {L : U32 → ULevel}
+    {mapping : List (U32 × U32)} {reg : Registry}
+    (names : ∀ {i nm}, DenotesName s i nm → N i = .name nm)
+    (levels : ∀ {i u}, DenotesLevel s i u → L i = u)
+    (real : ∀ p ∈ mapping, ∀ r, RawTermDenotes (termCell s.t.scope) p.2 r → DiscoveryReadable s r)
+    (mapped : List.Forall₂ (DiscoveryMapped N L np s.t) mapping reg) :
+    List.Forall₂ (fun p e => DiscoveryKey s np p.2 e.key) mapping reg := by
+  induction mapped with
+  | nil => exact .nil
+  | cons h _ ih =>
+    obtain ⟨r, read, eq⟩ := h
+    exact .cons (discovery_read_key names levels (real _ List.mem_cons_self r read) read eq)
+      (ih fun p mem => real p (List.mem_cons_of_mem _ mem))
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
