@@ -6,7 +6,7 @@
 # baseline.sh's).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-elab=$(cd "$here/../../leap" && pwd)
+leap=$(cd "$here/../../leap" && pwd)
 if [[ -z ${REMOTE_SHARED_GENERATION:-} ]]; then
   cd "$here/../.."
   exec "$HOME/code/leap/bench/remote/remote-run" "$here/board.sh" "$@"
@@ -16,7 +16,7 @@ mkdir -p "$1"
 out=$(cd "$1" && pwd)
 shift
 projects=${*:-comppoly compstark aeneas}
-(cd "$elab" && cargo build --release -q)
+(cd "$leap" && cargo build --release -q)
 (cd "$leap/lean-meta" && lake build -q)
 "$leap/native.sh"
 declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
