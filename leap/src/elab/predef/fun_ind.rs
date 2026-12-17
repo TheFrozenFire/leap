@@ -1280,9 +1280,11 @@ impl<C: Core> Elab<C> {
     /// `withoutExporting`, so their principles derive from the bodies the module sees, not from the exported view in
     /// which those are axioms.
     fn in_definition_context<T>(&mut self, owner: Name, key: Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        let exporting = self.realization_exporting(owner, key) && self.has_exposed_body(owner);
-        let saved = self.replace_exporting(exporting);
-        let view = self.m.enter_view(exporting);
+        if !self.realization_exporting(owner, key) || self.has_exposed_body(owner) {
+            return f(self);
+        }
+        let saved = self.replace_exporting(false);
+        let view = self.m.enter_view(false);
         let r = f(self);
         self.m.leave_view(view);
         self.set_exporting(saved);
