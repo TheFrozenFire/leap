@@ -327,38 +327,7 @@ theorem view_class_rows (h : EnvRows en.env rows)
   rw [agreement.classEq (engineView en) direct n rfl rfl rfl rfl] at hc
   exact view_class_rows_env h rfl rfl hc
 
-private theorem str_eq_val {a b : Str} :
-    Str.Insts.CoreCmpPartialEqStr.eq a b = Result.ok (decide (a = b)) := by
-  unfold Str.Insts.CoreCmpPartialEqStr.eq; rfl
 
-private theorem kind_class_total (k : env.Kind)
-    (hq : ∀ q, k = .Quot q → ∃ x, StdModel.strOfString q = Result.ok x) :
-    ∃ c, (match k with
-      | env.Kind.Definition _ _ => Result.ok nbe.Class.Definition
-      | env.Kind.Inductive _ _ _ _ _ _ _ _ _ => Result.ok nbe.Class.Inductive
-      | env.Kind.Constructor _ _ _ => Result.ok nbe.Class.Constructor
-      | env.Kind.Recursor _ _ _ _ _ _ _ => Result.ok nbe.Class.Recursor
-      | env.Kind.Quot kind => do
-        let s ← alloc.string.String.as_str kind
-        let b ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "lift")
-        if b then Result.ok nbe.Class.QuotLift
-        else
-          let b1 ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "ind")
-          if b1 then Result.ok nbe.Class.QuotInd
-          else
-            let b2 ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "ctor")
-            if b2 then Result.ok nbe.Class.QuotMk else Result.ok nbe.Class.Opaque
-      | _ => Result.ok nbe.Class.Opaque : Result nbe.Class) = Result.ok c := by
-  cases k with
-  | Quot q =>
-    obtain ⟨x, hx⟩ := hq q rfl
-    simp only [alloc.string.String.as_str, hx, bind_ok, str_eq_val]
-    split
-    · exact ⟨_, rfl⟩
-    · split
-      · exact ⟨_, rfl⟩
-      · split <;> exact ⟨_, rfl⟩
-  | _ => exact ⟨_, rfl⟩
 
 
 private theorem containsDeclExact {ev : env.Environment} (h : EnvRows ev rows) (n : U32) :
