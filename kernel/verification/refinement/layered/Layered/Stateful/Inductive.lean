@@ -53169,6 +53169,20 @@ private theorem nested_restore_all_loop_some_denotes
     · exact hnp1 g hg
   · simpa [List.append_assoc] using hdenOut
 
+private theorem result_ite_eq_ok_true {α : Type} {c : Bool} {a b : Result α} {r : α}
+    (hc : c = true) (h : (if c = true then a else b) = .ok r) : a = .ok r := by
+  cases hc; exact h
+
+private theorem result_ite_eq_ok_false {α : Type} {c : Bool} {a b : Result α} {r : α}
+    (hc : c = false) (h : (if c = true then a else b) = .ok r) : b = .ok r := by
+  cases hc; exact h
+
+private theorem result_dite_prop_ok {α : Type} {P : Prop} [Decidable P] {a b : Result α} {r : α}
+    (h : (if P then a else b) = .ok r) : (P ∧ a = .ok r) ∨ (¬ P ∧ b = .ok r) := by
+  by_cases hp : P
+  · exact Or.inl ⟨hp, by simpa [hp] using h⟩
+  · exact Or.inr ⟨hp, by simpa [hp] using h⟩
+
 private theorem nested_restore_privCtor_lookup
     {mid inp : parse.Input} {nst : inductive.Nested}
     {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg}
@@ -53214,11 +53228,10 @@ private theorem nested_restore_privCtor_lookup
           let nv1 ← scope_backend.Storage.view_node s6 f1
           match nv1 with
           | .Const _ base_empty =>
-            let us ←
-              if base_empty then smallvec.SmallVec.new (ArrayT4.Insts.SmallvecArray U32)
+            (if base_empty then smallvec.SmallVec.new (ArrayT4.Insts.SmallvecArray U32)
               else do
                 let s7 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref inp.t
-                scope_backend.Storage.const_universe_args s7 f1
+                scope_backend.Storage.const_universe_args s7 f1) >>= fun us => do
             let s7 ← smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref (ArrayT4.Insts.SmallvecArray U32) us
             let (cf, t1) ← term.Terms.constant inp.t old s7
             let s8 ← small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref args1
@@ -53227,7 +53240,7 @@ private theorem nested_restore_privCtor_lookup
           | _ => Result.fail .panic
         | .Err e1 =>
           let e2 ← error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from» e1
-          Result.ok (Sum.inr (.Err e2, inp))) = .ok s3) :
+          Result.ok (Sum.inr (core.result.Result.Err e2, inp))) = .ok s3) :
     ∃ (t2 : term.Terms) (i4 : U32),
       s3 = .inl (t2, aux, i4) ∧
       DenotesTerm { inp with t := t2 } i4
@@ -53556,24 +53569,19 @@ private theorem nested_restore_denotes_restoreExprT
                     Layered.Check.RestoreStep inp inp' := by
                 intro t1 aux nf tplG hs3Eq hauxNe0 hstPre htplNP hnfDen hmaps
                 subst hs3Eq
-                change (if (aux != 0#u32) = true then _ else _) = Result.ok s1 at hs1
-                rw [ite_eq_left (bne_iff_ne.mpr hauxNe0)] at hs1
+                have hs1 := result_ite_eq_ok_true (bne_iff_ne.mpr hauxNe0) hs1
                 obtain ⟨s4, hs4, hs1⟩ := bind_eq_ok hs1
-                by_cases hltNp : Slice.len s4 < nst.np
-                · rw [ite_eq_left hltNp] at hs1
-                  obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+                rcases result_dite_prop_ok hs1 with ⟨hltNp, hs1⟩ | ⟨hltNp, hs1⟩
+                · obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
                   obtain ⟨⟨b0, _⟩, -, hs1⟩ := bind_eq_ok hs1
                   cases b0
-                  · change (if false = true then _ else _) = Result.ok s1 at hs1
-                    rw [ite_eq_right Bool.false_ne_true] at hs1
+                  · have hs1 := result_ite_eq_ok_false rfl hs1
                     iterate 5 obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
                     cases Result.ok_injective hs1; cases (Prod.mk.inj (Result.ok_injective h)).1
-                  · change (if true = true then _ else _) = Result.ok s1 at hs1
-                    rw [ite_eq_left rfl] at hs1
+                  · have hs1 := result_ite_eq_ok_true rfl hs1
                     iterate 5 obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
                     cases Result.ok_injective hs1; cases (Prod.mk.inj (Result.ok_injective h)).1
-                · rw [ite_eq_right hltNp] at hs1
-                  obtain ⟨⟨tpl, inp1⟩, hbind, hs1⟩ := bind_eq_ok hs1
+                · obtain ⟨⟨tpl, inp1⟩, hbind, hs1⟩ := bind_eq_ok hs1
                   obtain ⟨s5, hs5, hs1⟩ := bind_eq_ok hs1
                   obtain ⟨s6, hs6, hs1⟩ := bind_eq_ok hs1
                   obtain ⟨iter, hiter, hs1⟩ := bind_eq_ok hs1
