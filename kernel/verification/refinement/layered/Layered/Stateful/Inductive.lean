@@ -17556,7 +17556,7 @@ private def BlockSeeds (b : BlockDecl) (seeds : List (List (DExpr SessionHead)))
 
 private def BlockSeedRefs (rows : List Model.Row) (b : BlockDecl)
     (seeds : List (List (DExpr SessionHead))) : Prop :=
-  ∀ n ∈ seeds.flatten.flatMap DExpr.constNames, n ∉ b.types.map (·.sig.name) →
+  ∀ n ∈ seeds.flatten.flatMap DExpr.allNames, n ∉ b.types.map (·.sig.name) →
     ∃ r ∈ rows, r.name = n ∧ r.unsafeFlag = false ∧ r.partialFlag = false
 
 /-- The primary and expanded role names used by the same host's two family-axiom worlds. -/
@@ -24134,19 +24134,11 @@ theorem toClosedDExpr_constNames_mem_mentions :
     obtain ⟨es, hs, rfl⟩ := h
     exact List.mem_cons_of_mem o (toClosedDExpr_constNames_mem_mentions hs n hn)
 
-private theorem block_peel_names {d z : DExpr SessionHead} {k : Nat}
-    (eq : DExpr.peelPis k d = some z) : ∀ n ∈ Model.DExpr.constNames z, n ∈ Model.DExpr.constNames d := by
-  induction k generalizing d with
-  | zero => cases Option.some.inj eq; exact fun _ h => h
-  | succ k ih =>
-    cases d <;> simp [DExpr.peelPis] at eq
-    exact fun n h => List.mem_append_right _ (ih eq n h)
-
 private theorem block_seed_handles {cur : parse.Input} {b : BlockDecl}
     {roots : BlockExpandedRoots b List.nil} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {seeds : List (List (DExpr SessionHead))}
     (flat : BlockFlatCtorInputs cur roots inds ctors)
-    (hs : BlockSeeds b seeds) {n : Model.Name} (hn : n ∈ seeds.flatten.flatMap Model.DExpr.constNames) :
+    (hs : BlockSeeds b seeds) {n : Model.Name} (hn : n ∈ seeds.flatten.flatMap Model.DExpr.allNames) :
     ∃ c ∈ ctors.val, ∃ tm, DenotesTerm cur c.d.ty tm ∧ ∃ h, MentionsName cur.t c.d.ty h ∧ DenotesName cur h n := by
   obtain ⟨z, hz, mem⟩ := List.mem_flatMap.mp hn
   obtain ⟨ss, hss, hz⟩ := List.mem_flatten.mp hz
@@ -24157,8 +24149,9 @@ private theorem block_seed_handles {cur : parse.Input} {b : BlockDecl}
   obtain ⟨_, c, _, get, den, -⟩ := (flat ⟨j, hj⟩).2 ⟨i, hi⟩
   obtain ⟨d, closed, eq⟩ := Option.bind_eq_some_iff.mp peel
   refine ⟨c, (List.mem_filter.mp (List.mem_of_getElem? get)).1, _, den.2.2, ?_⟩
-  exact denotesTerm_mentions_handle den.2.2 n
-    (toClosedDExpr_constNames_mem_mentions closed n (block_peel_names eq n mem))
+  apply denotesTerm_mentions_handle den.2.2 n
+  have all := dexpr_peelPis_allNames eq n mem
+  rwa [openTerm_toClosedDExpr_allNames closed, openTerm_allNames_toOpen] at all
 
 private theorem block_seed_refs {s cur : parse.Input} {k : Model.K} {g : RepGhost}
     {rows : List Model.Row} {b : BlockDecl} {roots : BlockExpandedRoots b List.nil} {priv : Nat → Model.Name}
@@ -38862,7 +38855,7 @@ private theorem block_catalogue {k : Model.K} {b : BlockDecl} {seeds : List (Lis
       obtain ⟨e, heMem, hnE⟩ := List.mem_flatMap.mp hn
       rcases List.mem_append.mp heMem with heSeed | heCont
       · obtain ⟨r, hrMem, hrName, _, _⟩ :=
-          hresolved n (List.mem_flatMap.mpr ⟨e, heSeed, hnE⟩) hNotPrim
+          hresolved n (List.mem_flatMap.mpr ⟨e, heSeed, dexpr_constNames_sub_allNames hnE⟩) hNotPrim
         exact ⟨r, hrMem, hrName⟩
       · obtain ⟨⟨nm, ci⟩, hciMem, heFlat⟩ := List.mem_flatMap.mp heCont
         obtain ⟨ctTrees, hctMem, heTree⟩ := List.mem_flatten.mp heFlat
@@ -56490,7 +56483,7 @@ private theorem block_public_uncond_checks {s cur fState cState oState : parse.I
     obtain ⟨cd, hcd, hbind⟩ := List.Forall₂.mem_right hcs _ hdSS
     obtain ⟨closed, hclosed, hpeel⟩ := Option.bind_eq_some_iff.mp hbind
     have hnmMent : nm ∈ cd.sig.type.mentions := by
-      have hm1 := dexpr_peelPis_allNames hpeel nm (dexpr_constNames_sub_allNames hnmD)
+      have hm1 := dexpr_peelPis_allNames hpeel nm hnmD
       rwa [openTerm_toClosedDExpr_allNames hclosed, openTerm_allNames_toOpen] at hm1
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ht
     obtain ⟨c, hc, rfl⟩ := List.getElem_of_mem hcd
