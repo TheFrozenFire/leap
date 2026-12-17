@@ -31681,7 +31681,7 @@ private theorem block_elim_param_frame {s : parse.Input} {ck : check.Checker} (h
       obtain ⟨len, -, fresh, next, prior⟩ := block_param_ids (rest := []) (by simpa using ids) ord atI
       dsimp only
       rw [block_param_snoc step paired.length_eq.symm fe.params i, next]
-      obtain ⟨_, pt, loc, _⟩ := HostBridge.forall₂_getElem pden j lt (lt.trans_eq (List.Forall₂.length_eq pden))
+      obtain ⟨_, pt, loc, _⟩ := List.Forall₂.getElem pden j lt (lt.trans_eq (List.Forall₂.length_eq pden))
       have xid := atI
       rw [List.getElem?_eq_getElem (by rw [size]; exact hj), List.getElem_map] at xid
       rw [Option.some.inj xid] at loc
