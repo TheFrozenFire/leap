@@ -2378,6 +2378,11 @@ impl Info {
         }
     }
 
+    /// Release cached multi-module import views once the sole module in a single-module build has entered its view.
+    pub fn clear_views(&mut self) {
+        self.views = Default::default();
+    }
+
     /// Mark this `Info` as belonging to a forked single-module lane: freeze layered base maps and keep inherited
     /// view caches read-only so the lane neither mutates nor retires zygote pages.
     pub fn layer_for_lane(&mut self) {
