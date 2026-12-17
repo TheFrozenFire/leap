@@ -6280,7 +6280,8 @@ private theorem generate_inner_stage3_accepted {own : Option InputId} {input1 ou
   obtain ⟨_, preU⟩ := body_prefix _ _ uRun
   have legal9 := allReplies_suffix (preU ▸ legal8')
   obtain ⟨h45, hT, hLM, hN, hback45⟩ := generate_inner_stage45_accepted wf7 legal9 run
-  have hback2 : GenBackingEq input2 input1 := declare_constructors_backing hd2
+  have hback2 : GenBackingEq input2 input1 :=
+    declare_constructors_backing (input := { input1 with t := t6 }) hd2
   refine ⟨?_, hT, hLM, hN, (hback45.trans hbackU).trans hback2⟩
   refine bind_ok_of hctx2 (bind_ok_of hc4 (bind_ok_of hst2 (bind_ok_of htake2 (bind_ok_of hc5 (bind_ok_of hv2 ?_)))))
   rw [← Aeneas.Std.bind_assoc]
