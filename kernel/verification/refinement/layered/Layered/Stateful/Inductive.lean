@@ -44847,6 +44847,20 @@ private theorem discovery_probe_key {N : U32 → SessionHead} {L : U32 → ULeve
   rw [List.map_map, List.forall₂_map_right_iff]
   exact List.forall₂_iff_get.mpr ⟨rfl, fun _ _ _ => rfl⟩
 
+private theorem DiscoveryStore.apps {rows : U32 → Option env.Decl} {ns : inductive.Nested}
+    {s : parse.Input} {f i : U32} {args : Slice U32} {t : term.Terms}
+    (store : DiscoveryStore rows ns s) (bound : f.val < termLen s.t.scope)
+    (call : term.Terms.apps s.t f args = .ok (i, t)) :
+    ArenasExtend s {s with t} ∧ DiscoveryStore rows ns {s with t} ∧ i.val < termLen t.scope := by
+  rcases store with ⟨core, wf⟩ | ⟨phys, table, handles, wf, localNames⟩
+  · obtain ⟨ext, post, _, fit⟩ := terms_apps_store_core core bound call
+    exact ⟨ext, .inl ⟨post, wf.of_core_growth core post ext⟩, fit⟩
+  · obtain ⟨post, pre, _, fit⟩ := terms_apps_terms_frame phys call
+    have kept := envHandlesIn_mono_terms phys.store.terms.store post.store.terms.store
+      phys.levels.mem post.levels.mem handles pre
+    exact ⟨arenasExtend_terms_of_prefix phys post pre,
+      .inr ⟨post, table, kept, nestedTermsWF_grow wf phys post pre, localNames⟩, fit bound⟩
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
