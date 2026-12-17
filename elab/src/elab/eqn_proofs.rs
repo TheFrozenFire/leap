@@ -221,12 +221,14 @@ impl<C: Core> Elab<C> {
         }
         self.dropped_realized.remove(&n);
         let old = (self.branch_realized.contains(&n), self.async_realized.contains(&n));
+        let mut export = None;
+        let mut proof_only = false;
         self.branch_realized.insert(n);
         if self.async_proof {
             self.async_realized.insert(n);
             self.async_log.push(n);
         } else if !self.in_example && self.async_realized.remove(&n) {
-            self.branch_only_realized.remove(&n);
+            proof_only = self.branch_only_realized.remove(&n);
             // Realized again on the main branch: its public view is this realization's (`asyncConstsMap.public`),
             // found before the asynchronous one's original info (`allRealizations`). Not in an `example`, whose
             // environment is discarded.
@@ -236,11 +238,31 @@ impl<C: Core> Elab<C> {
                 && let Some(c) = self.m.env_get(n).cloned()
                 && matches!(c.kind, Kind::Thm { .. })
             {
+                export = self.m.loaded_copy(n).and_then(|i| {
+                    let modules = self.m.engine().modules.as_ref()?;
+                    modules.exported_form(modules.current?, i)
+                });
                 self.m.adopt_const(&c, Exported::Axiom);
             }
         }
         if old != (self.branch_realized.contains(&n), self.async_realized.contains(&n)) {
-            self.realized_undo.push((n, old.0, old.1));
+            self.realized_undo.push(super::RealizationUndo {
+                name: n, branch: old.0, asynchronous: old.1, proof_only, export,
+            });
+        }
+    }
+
+    /// Returning the command's original environment drops its main-branch view of theorems
+    /// already realized in asynchronous proofs. Their original installations stay visible.
+    pub(super) fn restore_async_views(&mut self, mark: usize) {
+        for undo in self.realized_undo.iter().skip(mark).rev() {
+            let n = undo.name;
+            if !undo.asynchronous || !self.async_realized.insert(n) { continue; }
+            if !undo.branch { self.branch_realized.remove(&n); }
+            if undo.proof_only { self.branch_only_realized.insert(n); }
+            if let Some(export) = undo.export && let Some(c) = self.m.env_get(n).cloned() {
+                self.m.adopt_const(&c, export);
+            }
         }
     }
 

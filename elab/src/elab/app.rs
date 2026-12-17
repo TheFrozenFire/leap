@@ -208,7 +208,7 @@ pub(super) struct EnvForward {
     implemented_by: Vec<(Name, Name)>,
     marked_meta: Vec<Name>,
     effects: (Vec<crate::env::Const>, super::command::TaggedEntries, Vec<super::command::ParserEffect>, Vec<(super::command::HandlerCommand, super::command::HandlerScope)>),
-    realized: Vec<(Name, bool, bool)>,
+    realized: Vec<super::RealizationUndo>,
     realized_now: Vec<(Name, bool, bool)>,
     branch_decls: Vec<Name>,
     registrations: Vec<super::decl::AuxRestore>,
@@ -316,8 +316,8 @@ impl<C: Core> Elab<C> {
     }
     /// What was added to the environment since `base`, to replay with [`Self::replay_env`].
     pub(super) fn env_forward(&self, base: &EnvSaved) -> EnvForward {
-        let realized: Vec<(Name, bool, bool)> = self.realized_undo[base.realized.min(self.realized_undo.len())..].to_vec();
-        let realized_now = realized.iter().map(|&(n, _, _)| (n, self.branch_realized.contains(&n), self.async_realized.contains(&n))).collect();
+        let realized: Vec<super::RealizationUndo> = self.realized_undo[base.realized.min(self.realized_undo.len())..].to_vec();
+        let realized_now = realized.iter().map(|&super::RealizationUndo { name: n, .. }| (n, self.branch_realized.contains(&n), self.async_realized.contains(&n))).collect();
         let command_aux_commits: Vec<super::CommandAuxCommit> =
             self.command_aux_commits[base.command_aux_commits.min(self.command_aux_commits.len())..].to_vec();
         let (aux_decls, compile_queue, inline_marks, implemented_by) = if command_aux_commits.is_empty() {
@@ -459,7 +459,7 @@ impl<C: Core> Elab<C> {
         self.effects.commands.truncate(s.effects.3);
         let mut undone = Vec::new();
         while self.realized_undo.len() > s.realized {
-            let (n, branch, asynchronous) = self.realized_undo.pop().expect("a realization mark past the checkpoint");
+            let super::RealizationUndo { name: n, branch, asynchronous, .. } = self.realized_undo.pop().expect("a realization mark past the checkpoint");
             if branch { self.branch_realized.insert(n); } else { self.branch_realized.remove(&n); }
             if asynchronous { self.async_realized.insert(n); } else { self.async_realized.remove(&n); }
             undone.push(n);

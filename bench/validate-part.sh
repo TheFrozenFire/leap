@@ -36,6 +36,7 @@
 #                   with MODULEs the tests of them so named: OUT/fixtures/results.jsonl (a row per test run, and whether it passed), OUT/fixtures/TEST.report
 #                   (a failed test's output), fixtures.log, and OUT/fixtures/build.report when the suite did not build.
 set -euo pipefail
+"$(dirname "$0")/vm-only.sh" validate-part.sh || exit 2
 tree=$(cd "$1" && pwd)
 mkdir -p "$2"
 out=$(cd "$2" && pwd)

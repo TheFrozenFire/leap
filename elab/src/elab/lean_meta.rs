@@ -2737,6 +2737,7 @@ impl<C: Core> Meta<C> {
         let epoch0 = rt.host.exts.newest_epoch();
         let xcache_stored0 = rt.elab().m.engine().xcache_stored();
         let forwarded0 = env::forwarded_mark(rt);
+        let mark0 = rt.elab().realized_undo.len();
         // A command starts in an empty local context. If it does not run a native declaration that
         // resets the arena, restore the caller's context and metavariable baseline afterward.
         let lctx = rt.elab().m.lctx();
@@ -2773,6 +2774,9 @@ impl<C: Core> Meta<C> {
         // traps is discarded (the one it started from is kept), and the one a command leaves, with or without errors,
         // drops what it restored away (`withoutModifyingEnv`).
         let drop = |rt: &mut Rt<MetaHost<C>>, env: Ref<'_>| -> Result<(), String> {
+            if env.same(env0_root.ref_handle()) && rt.elab().reset_generation == generation {
+                rt.elab().restore_async_views(mark0);
+            }
             env::end_forwarded(rt, forwarded0, env::Env::of(env).map_err(|lean_rt::interp::Trap(t)| t)?);
             if forget_unseen(rt, epoch0, env)? {
                 rt.elab().m.engine().xcache_keep_stored_by(xcache_stored0);

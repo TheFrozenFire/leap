@@ -35,7 +35,6 @@ file_build() {
   # The modules Lake precompiles are compiled to native code in the build that first imports them, as stock's build
   # compiles their shared libraries; a library kept from an earlier build on this VM would spare the build that work.
   rm -rf "$HOME/.cache/leap/native/precompiled"
-  "$(dirname "${BASH_SOURCE[0]}")/vm-only.sh" validate-builds.sh || exit 2
   # WARM=1: the page cache as the previous build left it; otherwise dropped, as stock's cold build starts.
   [ -n "${WARM:-}" ] || { sync && echo 3 | sudo -n tee /proc/sys/vm/drop_caches > /dev/null; } ||
     { echo "build failed: the page cache could not be dropped" > "$d.log"; return 0; }

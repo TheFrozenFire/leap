@@ -671,6 +671,10 @@ impl<C: Core> Elab<C> {
                 }
             } else {
                 for &eq in &eqs {
+                    // Each numbered equation has its own memo, including any nested realizations.
+                    if eq != eq1 && !self.held_realizations.is_empty() {
+                        self.replay_realization_of(eq);
+                    }
                     self.note_replay(eq);
                 }
             }
