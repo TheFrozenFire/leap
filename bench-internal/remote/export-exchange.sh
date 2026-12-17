@@ -5,7 +5,7 @@
 # resolved in the shared checkout land runs from.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-cd "$here/../.."
+cd "$HOME/code/leap"
 projects=(comppoly compstark aeneas mathlib)
 modules() {
   if [[ $1 == mathlib ]]; then echo "$s/term-elab/mathlib-modules"; else echo "$s/verif-elab/$1-env/modules"; fi
