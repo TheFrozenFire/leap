@@ -9022,7 +9022,9 @@ mod tests {
         active.lock_shared().unwrap();
         assert_eq!(super::prune_old_releases_in(tmp.path(), &links).unwrap(), (0, 0));
         assert!(r0.join("bin").is_file());
-        drop(active);
+        // A concurrent test can fork while this descriptor is open. Unlock
+        // the shared file description even if a child still has a copy.
+        active.unlock().unwrap();
         let (removed, freed) = super::prune_old_releases_in(tmp.path(), &links).unwrap();
         assert_eq!(removed, 1);
         assert_eq!(freed, on_disk);
@@ -9094,7 +9096,7 @@ mod tests {
         busy.lock_shared().unwrap();
         assert!(super::remove_toolchain_in(home, "4.37.0", &links).unwrap_err().contains("in use"));
         assert_eq!(std::fs::read_link(home.join("current")).unwrap(), std::path::Path::new("toolchains/4.37.0/4.37-0.7"));
-        drop(busy);
+        busy.unlock().unwrap();
         super::remove_toolchain_in(home, "4.37.0", &links).unwrap();
         assert!(!home.join("toolchains/4.37.0").exists());
         assert_eq!(std::fs::read_link(home.join("current")).unwrap(), std::path::Path::new("toolchains/4.36.0/4.36-0.7"));
