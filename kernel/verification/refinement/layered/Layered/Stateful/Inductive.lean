@@ -59360,6 +59360,44 @@ private theorem old_safe_row_find {s₁ : parse.Input} {k : Model.K} {g : RepGho
   subst hhEq
   exact ⟨d1, hg1, hden1.unsafeEq.trans hu', hden1.partialEq.trans hp', hden1⟩
 
+private theorem old_former_members {k : Model.K} (hinv : Model.Inv k) {r0 : Model.Row}
+    (hr0Log : r0 ∈ Model.logical k.entries)
+    {np ni nst : Nat} {cs all : List Model.Name} {r rf : Bool} {rs idx : Model.ULevel}
+    (hk0 : r0.kind = .former np ni cs r rf nst all rs idx) :
+    (∀ n ∈ all, ∃ row ∈ Model.logical k.entries, row.unsafeFlag = false ∧ row.partialFlag = false ∧ row.name = n) ∧
+    (∀ n ∈ cs, ∃ row ∈ Model.logical k.entries, row.unsafeFlag = false ∧ row.partialFlag = false ∧ row.name = n ∧
+      ∃ ind np nf, row.kind = .ctor ind np nf) := by
+  obtain ⟨iIdx, hiLt, npM, typesM, synM, sFin, hSig, layoutM⟩ :=
+    safe_former_block_of_inv hinv hr0Log (by rw [hk0]; rfl)
+  have hEntrySafe := layoutM.2.2.2.2.2.2.2.2.1
+  have hFormersM := layoutM.2.2.2.2.2.2.2.2.2.2.1
+  have hCtorsM := layoutM.2.2.2.2.2.2.2.2.2.2.2.1
+  have heMem : k.entries[iIdx]'hiLt ∈ k.entries := List.getElem_mem hiLt
+  have hRowInLog : ∀ row ∈ (k.entries[iIdx]'hiLt).rows, row ∈ Model.logical k.entries := fun row hrow =>
+    List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨_, heMem, hrow⟩, by
+      obtain ⟨hu', hp'⟩ := hEntrySafe row hrow; simp only [hu', hp', Bool.not_false, Bool.and_self]⟩
+  obtain ⟨rowS, hrowSGet, hSigS, _, _, hrowSKind⟩ := hFormersM sFin
+  have hrowSMem : rowS ∈ Model.logical k.entries := hRowInLog rowS (List.mem_of_getElem? hrowSGet)
+  have hrowSEq : rowS = r0 := Model.row_eq_of_name_eq_nodup (block_logical_nodup hinv) hrowSMem hr0Log (hSigS.1.symm.trans hSig.1)
+  subst hrowSEq
+  rw [hrowSKind] at hk0
+  cases hk0
+  constructor
+  · intro nm hnmMem
+    obtain ⟨tM, htMMem, rfl⟩ := List.mem_map.mp hnmMem
+    obtain ⟨jFin, hjLt, rfl⟩ := List.getElem_of_mem htMMem
+    obtain ⟨rowJ, hrowJGet, hSigJ, -⟩ := hFormersM ⟨jFin, hjLt⟩
+    have mem := List.mem_of_getElem? hrowJGet
+    exact ⟨rowJ, hRowInLog rowJ mem, (hEntrySafe _ mem).1, (hEntrySafe _ mem).2, hSigJ.1.symm⟩
+  · intro nm hnmMem
+    obtain ⟨cM, hcMMem, rfl⟩ := List.mem_map.mp hnmMem
+    have hpairMem : (typesM[sFin], cM) ∈ typesM.flatMap (fun t => t.ctors.map (t, ·)) :=
+      List.mem_flatMap.mpr ⟨typesM[sFin], List.getElem_mem sFin.isLt, List.mem_map.mpr ⟨cM, hcMMem, rfl⟩⟩
+    obtain ⟨rowC, hrowCMem, hSigC, hKindC⟩ := forall₂_mem_left_mem hCtorsM hpairMem
+    have hrowCEntry : rowC ∈ (k.entries[iIdx]'hiLt).rows := List.mem_of_mem_drop (List.mem_of_mem_take hrowCMem)
+    exact ⟨rowC, hRowInLog _ hrowCEntry, (hEntrySafe _ hrowCEntry).1, (hEntrySafe _ hrowCEntry).2,
+      hSigC.1.symm, _, _, _, hKindC⟩
+
 private theorem old_ind_siblings_safe {s₁ : parse.Input} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
     (hin : BlockInputNeutral s₁ k g rows) (hinv : Model.Inv k)
     {n : U32} {d : env.Decl} {p ni : Usize} {cs : alloc.vec.Vec U32} {r rf : Bool} {nst' : Usize}
@@ -59376,39 +59414,17 @@ private theorem old_ind_siblings_safe {s₁ : parse.Input} {k : Model.K} {g : Re
   have hr0Log : r0 ∈ Model.logical k.entries := hin.rowsSafe ▸ List.mem_filter.mpr ⟨hr0R, hr0Safe⟩
   have hdk := hden0.kind
   cases hk0 : r0.kind <;> simp only [hk0, hkind, DenotesKind] at hdk
-  have hformer : r0.kind.isFormer = true := by rw [hk0]; rfl
-  obtain ⟨iIdx, hiLt, npM, typesM, synM, sFin, hSig, layoutM⟩ :=
-    safe_former_block_of_inv hinv hr0Log hformer
-  have hEntrySafe := layoutM.2.2.2.2.2.2.2.2.1
-  have hFormersM := layoutM.2.2.2.2.2.2.2.2.2.2.1
-  have hCtorsM := layoutM.2.2.2.2.2.2.2.2.2.2.2.1
-  have heMem : k.entries[iIdx]'hiLt ∈ k.entries := List.getElem_mem hiLt
-  have hRowInLog : ∀ row ∈ (k.entries[iIdx]'hiLt).rows, row ∈ Model.logical k.entries := fun row hrow =>
-    List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨_, heMem, hrow⟩, by
-      obtain ⟨hu', hp'⟩ := hEntrySafe row hrow; simp only [hu', hp', Bool.not_false, Bool.and_self]⟩
-  obtain ⟨rowS, hrowSGet, hSigS, _, _, hrowSKind⟩ := hFormersM sFin
-  have hrowSMem : rowS ∈ Model.logical k.entries := hRowInLog rowS (List.mem_of_getElem? hrowSGet)
-  have hrowSEq : rowS = r0 := Model.row_eq_of_name_eq_nodup (block_logical_nodup hinv) hrowSMem hr0Log (hSigS.1.symm.trans hSig.1)
-  subst hrowSEq
-  rw [hrowSKind] at hk0
-  cases hk0
+  obtain ⟨siblings, constructors⟩ := old_former_members hinv hr0Log hk0
   obtain ⟨-, -, hCtDen, -, -, -, hAllDen, -, -⟩ := hdk
-  have hFind := fun row hrow h => @old_safe_row_find _ _ _ _ hin row (hRowInLog row hrow) (hEntrySafe row hrow) h
   refine ⟨fun j hj => ?_, fun c hc => ?_⟩
-  · obtain ⟨nm, hnmMem, hdnJ⟩ := forall₂_mem_left_mem hAllDen hj
-    obtain ⟨tM, htMMem, rfl⟩ := List.mem_map.mp hnmMem
-    obtain ⟨jFin, hjLt, rfl⟩ := List.getElem_of_mem htMMem
-    obtain ⟨rowJ, hrowJGet, hSigJ, -⟩ := hFormersM ⟨jFin, hjLt⟩
-    obtain ⟨d', hg', hu', hp', -⟩ := hFind rowJ (List.mem_of_getElem? hrowJGet) j (hSigJ.1.symm ▸ hdnJ)
-    exact ⟨d', hg', hu', hp'⟩
-  · obtain ⟨nm, hnmMem, hdnC⟩ := forall₂_mem_left_mem hCtDen hc
-    obtain ⟨cM, hcMMem, rfl⟩ := List.mem_map.mp hnmMem
-    have hpairMem : (typesM[sFin], cM) ∈ typesM.flatMap (fun t => t.ctors.map (t, ·)) :=
-      List.mem_flatMap.mpr ⟨typesM[sFin], List.getElem_mem sFin.isLt, List.mem_map.mpr ⟨cM, hcMMem, rfl⟩⟩
-    obtain ⟨rowC, hrowCMem, hSigC, hKindC⟩ := forall₂_mem_left_mem hCtorsM hpairMem
-    have hrowCEntry : rowC ∈ (k.entries[iIdx]'hiLt).rows := List.mem_of_mem_drop (List.mem_of_mem_take hrowCMem)
-    obtain ⟨dc, hgc, huc, hpc, hdenC⟩ := hFind rowC hrowCEntry c (hSigC.1.symm ▸ hdnC)
-    exact ⟨dc, rowC, hgc, huc, hpc, hRowInLog rowC hrowCEntry, hdenC, _, _, _, hKindC⟩
+  · obtain ⟨nm, mem, named⟩ := forall₂_mem_left_mem hAllDen hj
+    obtain ⟨row, hr, u, p, rfl⟩ := siblings nm mem
+    obtain ⟨d', eq, hu', hp', -⟩ := old_safe_row_find hin hr ⟨u, p⟩ named
+    exact ⟨d', eq, hu', hp'⟩
+  · obtain ⟨nm, mem, named⟩ := forall₂_mem_left_mem hCtDen hc
+    obtain ⟨row, hr, u, p, rfl, kind⟩ := constructors nm mem
+    obtain ⟨dc, eq, hu', hp', den⟩ := old_safe_row_find hin hr ⟨u, p⟩ named
+    exact ⟨dc, row, eq, hu', hp', hr, den, kind⟩
 
 /-- Old-environment closure facts (`hRowsNL` and `hRowsInd`) needed by `nested_prefix_lit` when
 no safe prior row contains a `.Str` literal. -/
