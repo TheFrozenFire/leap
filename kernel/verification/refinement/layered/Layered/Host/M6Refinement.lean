@@ -338,7 +338,7 @@ private theorem m6CoarseBody_pure_commitModuleArtifact_source (iid : InputId) (c
   rcases out with ⟨inp', raw⟩
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
     m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6, SimpleOutputM6,
-    Layered.Stateful.abiProvenance, Leap.EndStatement.abiProvenance] at h ⊢
+    Layered.Stateful.abiProvenance] at h ⊢
   exact h
 
 private theorem m6CoarseBody_pure_commitModuleArtifact_standIn (iid : InputId) (cp : ModuleTokenId) (arg : AbiModuleArg)
@@ -353,7 +353,7 @@ private theorem m6CoarseBody_pure_commitModuleArtifact_standIn (iid : InputId) (
   rcases out with ⟨inp', raw⟩
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
     m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6, SimpleOutputM6,
-    Layered.Stateful.abiProvenance, Leap.EndStatement.abiProvenance] at h ⊢
+    Layered.Stateful.abiProvenance] at h ⊢
   exact h
 
 private theorem m6CoarseBody_pure_commitModuleArtifact_stockBootstrap (iid : InputId) (cp : ModuleTokenId) (arg : AbiModuleArg)
@@ -368,7 +368,7 @@ private theorem m6CoarseBody_pure_commitModuleArtifact_stockBootstrap (iid : Inp
   rcases out with ⟨inp', raw⟩
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
     m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6, SimpleOutputM6,
-    Layered.Stateful.abiProvenance, Leap.EndStatement.abiProvenance] at h ⊢
+    Layered.Stateful.abiProvenance] at h ⊢
   exact h
 
 private theorem m6CoarseBody_pure_commitModuleArtifact (iid : InputId) (cp : ModuleTokenId) (arg : AbiModuleArg) (prov : Model.Provenance)

@@ -22,12 +22,24 @@ with (out/'owner-and-payload.tsv').open('w') as f:
         if x!=y:
             change=('added' if n not in a else 'removed' if n not in b else 'owner only' if x[1]==y[1] else 'payload' if x[0]==y[0] else 'owner and payload')
             w.writerow([n,change,x[0],y[0],x[1],y[1]])
-keys=['commit','sources','generated','charon','aeneas','lean']
-assert len(ai)==len(bi)==len(keys)
-stamp=dict(l.split(' ',1) for l in subprocess.check_output(['git','show',new+':kernel/verification/refinement/generated/Kernel/Generated.stamp'],text=True).splitlines())
+def identity(revision, values):
+    path = revision + ':kernel/verification/refinement/generated/Kernel/Generated.stamp'
+    lines = subprocess.check_output(['git', 'show', path], text=True).splitlines()
+    stamp = dict(line.split(' ', 1) for line in lines)
+    keys = ['sources', 'generated', 'charon', 'aeneas', 'lean']
+    if 'commit' in stamp:
+        keys.insert(0, 'commit')
+    compiled = dict(zip(keys, values, strict=True))
+    for key, value in compiled.items():
+        assert value == stamp[key], (revision, key, value, stamp[key])
+    return compiled, stamp
+
+
+before, _ = identity(old, ai)
+after, stamp = identity(new, bi)
 with (out/'elaborated-identity.tsv').open('w') as f:
-    w=csv.writer(f,delimiter='\t',lineterminator='\n');w.writerow(['field','compiled_before','compiled_after','stamp_after'])
-    for key,x,y in zip(keys,ai,bi,strict=True):
-        w.writerow([key,x,y,stamp[key]])
-        assert y==stamp[key],(key,y,stamp[key])
+    w = csv.writer(f, delimiter='\t', lineterminator='\n')
+    w.writerow(['field', 'compiled_before', 'compiled_after', 'stamp_after'])
+    for key in before | after:
+        w.writerow([key, before.get(key, '<added>'), after.get(key, '<removed>'), stamp.get(key, '')])
 print(len(a),'→',len(b),'records; checked compiled image fields against the stamp')
