@@ -717,7 +717,7 @@ pub struct Elab<C: Core> {
     /// (`publish_refused`): the module's constant of each is `addAsAxiom`'s axiom.
     pub(crate) refused_consts: Vec<Name>,
     /// Realization marks changed since the declaration began, for restoring failed branches.
-    pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
+    pub(in crate::elab) realized_undo: Vec<RealizationUndo>,
     /// What each realization key made: `realizeConst`'s memoized result.
     pub(in crate::elab) realized_by: rustc_hash::FxHashMap<Name, Realization>,
     /// The owners of the realizations running (`realizeConst`'s action), native and Lean code's, innermost last. A
@@ -3057,6 +3057,16 @@ fn expand_coe_node<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &m
 pub(in crate::elab) struct RealizationOwner {
     name: Name,
     installation: Option<u32>,
+}
+
+/// Branch-local state before a realization was added or replayed.
+#[derive(Clone, Copy)]
+pub(in crate::elab) struct RealizationUndo {
+    name: Name,
+    branch: bool,
+    asynchronous: bool,
+    proof_only: bool,
+    export: Option<crate::modules::Exported>,
 }
 
 /// A memoized realization: the constants it made (its nested realizations' among them) and the records it took, one
