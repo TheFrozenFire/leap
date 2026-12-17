@@ -44445,28 +44445,138 @@ private theorem discovery_result_leaf {node : expr_ast.Node} {t : term.Terms}
     (raw_inv (termCell_of_unpack_ok phys.store.terms unpack) read)
   cases x <;> trivial
 
-/-- The right child sees the registry and cache resulting from the left child. -/
-private theorem discovery_result_binary {mid next : parse.Input} {st : inductive.Nested}
-    {a b : U32} {u v : RawTerm} {node : expr_ast.Node} {t : term.Terms}
-    (join : RawTerm → RawTerm → RawTerm)
-    (left : DiscoveryResult base rows lookup primary np ls N L reg ns s u st mid a)
-    (right : ∀ fresh, DiscoveryEffect base rows N L np ns s st mid fresh →
-      DiscoveryCacheAt lookup primary np ls N L (reg ++ fresh) mid.t.scope st →
-      DiscoveryResult base rows lookup primary np ls N L (reg ++ fresh) st mid v last next b)
-    (phy : TermsPhysOK mid.t) (post : TermsPhysOK next.t)
-    (build : term.Terms.node next.t node = .ok (j, t))
-    (shape : ∀ r w, RawTermDenotes (termCell next.t.scope) a r →
-      RawTermDenotes (termCell next.t.scope) b w → RawOfNode (termCell next.t.scope) node (join r w))
+/-- A child can be called after any sequence of preceding children has extended the
+parent's state. The cache and registry both refer to that extended state. -/
+private def DiscoveryChild (base : parse.Input) (rows : U32 → Option env.Decl)
+    (lookup : SessionHead → Option (ContainerAt SessionHead Model.Name))
+    (primary : List SessionHead) (np : Nat) (ls : List RawUniv)
+    (N : U32 → SessionHead) (L : U32 → ULevel) (reg : Registry)
+    (ns : inductive.Nested) (s : parse.Input) (i : U32) (x : RawTerm) : Prop :=
+  ∀ {st mid fresh last out j},
+    DiscoveryStore rows st mid →
+    DiscoveryEffect base rows N L np ns s st mid fresh →
+    DiscoveryCacheAt lookup primary np ls N L (reg ++ fresh) mid.t.scope st →
+    inductive.Nested.replace st mid i = .ok (.Ok j, last, out) →
+    DiscoveryStore rows last out ∧
+    DiscoveryResult base rows lookup primary np ls N L (reg ++ fresh) st mid x last out j
+
+private theorem DiscoveryChild.first
+    (child : DiscoveryChild base rows lookup primary np ls N L reg ns s i x)
+    (store : DiscoveryStore rows ns s)
+    (cache : DiscoveryCacheAt lookup primary np ls N L reg s.t.scope ns)
+    (run : inductive.Nested.replace ns s i = .ok (.Ok j, last, out)) :
+    DiscoveryStore rows last out ∧ DiscoveryResult base rows lookup primary np ls N L reg ns s x last out j := by
+  simpa only [List.append_nil] using child store (discovery_effect_empty (.refl _)) (by simpa using cache) run
+
+private theorem discovery_binary_run {a b : U32} {u v : RawTerm}
+    (mk : U32 → U32 → expr_ast.Node) (join : RawTerm → RawTerm → RawTerm)
+    (store : DiscoveryStore rows ns s)
+    (cache : DiscoveryCacheAt lookup primary np ls N L reg s.t.scope ns)
+    (left : DiscoveryChild base rows lookup primary np ls N L reg ns s a u)
+    (right : DiscoveryChild base rows lookup primary np ls N L reg ns s b v)
+    (shape : ∀ nodes i j r w, RawTermDenotes nodes i r →
+      RawTermDenotes nodes j w → RawOfNode nodes (mk i j) (join r w))
     (combine : ∀ xs ys r w,
       DiscoveryRewrite lookup primary np ls reg xs (block_decode N L u) (block_decode N L r) →
       DiscoveryRewrite lookup primary np ls (reg ++ xs) ys (block_decode N L v) (block_decode N L w) →
-      DiscoveryRewrite lookup primary np ls reg (xs ++ ys) (block_decode N L x) (block_decode N L (join r w))) :
-    DiscoveryResult base rows lookup primary np ls N L reg ns s x last {next with t} j := by
-  obtain ⟨xs, r, first, ha, l, memo⟩ := left
-  obtain ⟨ys, w, second, hb, rstep, valid⟩ := right xs first memo
-  rw [List.append_assoc] at valid
-  exact discovery_result_node post (first.trans second phy post) valid (combine xs ys r w l rstep)
-    build (shape r w (ha.mono second.1.2.2.1.cells) hb)
+      DiscoveryRewrite lookup primary np ls reg (xs ++ ys) (block_decode N L x) (block_decode N L (join r w)))
+    (run : (do
+      let (r, updated, mid) ← inductive.Nested.replace ns s a
+      match r with
+      | .Ok av =>
+        let (r, updated, mid) ← inductive.Nested.replace updated mid b
+        match r with
+        | .Ok bv =>
+          let (value, t) ← term.Terms.node mid.t (mk av bv)
+          Result.ok (core.result.Result.Ok value, updated, { mid with t })
+        | .Err _ => Result.ok (r, updated, mid)
+      | .Err _ => Result.ok (r, updated, mid)) = .ok (.Ok j, last, out)) :
+    DiscoveryResult base rows lookup primary np ls N L reg ns s x last out j := by
+  obtain ⟨⟨answer, st, mid⟩, first, run⟩ := bind_eq_ok run
+  cases answer with
+  | Err _ => cases Result.ok_injective run
+  | Ok av =>
+    obtain ⟨⟨answer, state, next⟩, second, run⟩ := bind_eq_ok run
+    cases answer with
+    | Err _ => cases Result.ok_injective run
+    | Ok bv =>
+      obtain ⟨⟨value, t⟩, build, run⟩ := bind_eq_ok run
+      cases Result.ok_injective run
+      obtain ⟨phy, xs, r, eff, ha, l, memo⟩ := left.first store cache first
+      obtain ⟨post, ys, w, more, hb, rstep, valid⟩ := right phy eff memo second
+      rw [List.append_assoc] at valid
+      exact discovery_result_node post.terms (eff.trans more phy.terms post.terms) valid
+        (combine xs ys r w l rstep) build (shape _ _ _ _ _ (ha.mono more.1.2.2.1.cells) hb)
+
+private theorem discovery_let_run {a b c : U32} {u v w : RawTerm}
+    (store : DiscoveryStore rows ns s)
+    (cache : DiscoveryCacheAt lookup primary np ls N L reg s.t.scope ns)
+    (ty : DiscoveryChild base rows lookup primary np ls N L reg ns s a u)
+    (val : DiscoveryChild base rows lookup primary np ls N L reg ns s b v)
+    (body : DiscoveryChild base rows lookup primary np ls N L reg ns s c w)
+    (run : (do
+      let (r, st, mid) ← inductive.Nested.replace ns s a
+      match r with
+      | .Ok av =>
+        let (r, st, mid) ← inductive.Nested.replace st mid b
+        match r with
+        | .Ok bv =>
+          let (r, st, mid) ← inductive.Nested.replace st mid c
+          match r with
+          | .Ok cv =>
+            let (value, t) ← term.Terms.node mid.t (.Let av bv cv)
+            Result.ok (core.result.Result.Ok value, st, { mid with t })
+          | .Err _ => Result.ok (r, st, mid)
+        | .Err _ => Result.ok (r, st, mid)
+      | .Err _ => Result.ok (r, st, mid)) = .ok (.Ok j, last, out)) :
+    DiscoveryResult base rows lookup primary np ls N L reg ns s (.letE u v w) last out j := by
+  obtain ⟨⟨r, st, mid⟩, first, run⟩ := bind_eq_ok run
+  cases r with
+  | Err _ => cases Result.ok_injective run
+  | Ok av =>
+    obtain ⟨⟨r, st', next⟩, second, run⟩ := bind_eq_ok run
+    cases r with
+    | Err _ => cases Result.ok_injective run
+    | Ok bv =>
+      obtain ⟨⟨r, state, final⟩, third, run⟩ := bind_eq_ok run
+      cases r with
+      | Err _ => cases Result.ok_injective run
+      | Ok cv =>
+        obtain ⟨⟨_, _⟩, build, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        obtain ⟨p, xs, x, left, hx, dx, m⟩ := ty.first store cache first
+        obtain ⟨q, ys, y, middle, hy, dy, memo⟩ := val p left m second
+        have both := left.trans middle p.terms q.terms
+        rw [List.append_assoc] at memo
+        obtain ⟨post, zs, z, right, hz, dz, valid⟩ := body q both memo third
+        rw [← List.append_assoc reg xs ys] at dz
+        rw [List.append_assoc reg (xs ++ ys)] at valid
+        refine discovery_result_node (y := .letE x y z) post.terms (both.trans right q.terms post.terms)
+          valid (DiscoveryRewrite.letE dx dy dz) build ?_
+        exact ⟨x, y, z, rfl, hx.mono (middle.1.trans right.1).2.2.1.cells,
+          hy.mono right.1.2.2.1.cells, hz⟩
+
+private theorem discovery_proj_run {a owner idx : U32}
+    (store : DiscoveryStore rows ns s)
+    (cache : DiscoveryCacheAt lookup primary np ls N L reg s.t.scope ns)
+    (arg : DiscoveryChild base rows lookup primary np ls N L reg ns s a x)
+    (run : (do
+      let (r, st, mid) ← inductive.Nested.replace ns s a
+      match r with
+      | .Ok av =>
+        let (value, t) ← term.Terms.node mid.t (.Proj owner idx av)
+        Result.ok (core.result.Result.Ok value, st, { mid with t })
+      | .Err _ => Result.ok (r, st, mid)) = .ok (.Ok j, last, out)) :
+    DiscoveryResult base rows lookup primary np ls N L reg ns s (.proj owner idx x) last out j := by
+  obtain ⟨⟨r, st, mid⟩, first, run⟩ := bind_eq_ok run
+  cases r with
+  | Err _ => cases Result.ok_injective run
+  | Ok av =>
+    obtain ⟨⟨_, _⟩, build, run⟩ := bind_eq_ok run
+    cases Result.ok_injective run
+    obtain ⟨post, _, y, eff, hy, step, memo⟩ := arg.first store cache first
+    exact discovery_result_node (y := .proj owner idx y) post.terms eff memo
+      (DiscoveryRewrite.proj step) build ⟨y, rfl, hy⟩
 
 end DiscoveryReplace
 
