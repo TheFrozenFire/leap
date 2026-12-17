@@ -45855,6 +45855,185 @@ private theorem discovery_mapped_keys {s : parse.Input} {np : Nat}
     exact .cons (discovery_read_key names levels readable read eq)
       (ih fun e mem => clean e (List.mem_cons_of_mem _ mem))
 
+private theorem openTerm_ofDExpr_noFree : ∀ (d : DExpr SessionHead) (y : Nat), (OpenTerm.ofDExpr d).freeIn y = false
+  | .bound _, _ | .sort _, _ | .const _ _, _ | .natLit _, _ | .strLit _, _ => rfl
+  | .app f a, y | .lam f a, y | .pi f a, y => by
+    simp [OpenTerm.ofDExpr, OpenTermH.freeIn, openTerm_ofDExpr_noFree f y, openTerm_ofDExpr_noFree a y]
+  | .letE t v b, y => by
+    simp [OpenTerm.ofDExpr, OpenTermH.freeIn, openTerm_ofDExpr_noFree t y,
+      openTerm_ofDExpr_noFree v y, openTerm_ofDExpr_noFree b y]
+  | .proj _ _ s, y => openTerm_ofDExpr_noFree s y
+
+private theorem openTerm_apps_freeIn {x : Nat} {f : OpenTerm} {args : List OpenTerm}
+    (hf : (OpenTermH.apps f args).freeIn x = true) :
+    f.freeIn x = true ∨ ∃ a ∈ args, a.freeIn x = true := by
+  induction args generalizing f with
+  | nil => exact Or.inl hf
+  | cons a rest ih =>
+    rcases ih hf with hfa | ⟨y, hy, hfy⟩
+    · simp only [OpenTermH.freeIn, Bool.or_eq_true] at hfa
+      exact hfa.imp id fun h => ⟨a, List.mem_cons_self .., h⟩
+    · exact Or.inr ⟨y, List.mem_cons_of_mem _ hy, hfy⟩
+
+private theorem openTerm_openAt_freeIn_mem {xs : List Nat} {x : Nat} :
+    ∀ {t : OpenTerm} {d : Nat}, (∀ y, t.freeIn y = false) →
+      (t.mapVars (fun d' i => if h : d' ≤ i ∧ i - d' < xs.length then .free (xs[xs.length - 1 - (i - d')]'(by omega)) else .bound i)
+        (fun _ z => .free z) d).freeIn x = true → x ∈ xs := by
+  intro t
+  induction t with
+  | bound i =>
+    intro d _ h
+    simp only [OpenTermH.mapVars] at h
+    split at h
+    · simp only [OpenTermH.freeIn, beq_iff_eq] at h
+      subst h
+      exact List.getElem_mem _
+    · simp [OpenTermH.freeIn] at h
+  | free y => intro _ hno _; simp [OpenTermH.freeIn] at hno
+  | sort _ | const _ _ | natLit _ | strLit _ => intro _ _ h; simp [OpenTermH.mapVars, OpenTermH.freeIn] at h
+  | app _ _ ih1 ih2 =>
+    intro d hno h
+    simp only [OpenTermH.mapVars, OpenTermH.freeIn, Bool.or_eq_true] at h
+    rcases h with h1 | h2
+    · exact ih1 (fun y => by have := hno y; simp [OpenTermH.freeIn] at this; exact this.1) h1
+    · exact ih2 (fun y => by have := hno y; simp [OpenTermH.freeIn] at this; exact this.2) h2
+  | lam _ _ ih1 ih2 | pi _ _ ih1 ih2 =>
+    intro d hno h
+    simp only [OpenTermH.mapVars, OpenTermH.freeIn, Bool.or_eq_true] at h
+    rcases h with h1 | h2
+    · exact ih1 (fun y => by have := hno y; simp [OpenTermH.freeIn] at this; exact this.1) h1
+    · exact ih2 (d := d + 1) (fun y => by have := hno y; simp [OpenTermH.freeIn] at this; exact this.2) h2
+  | letE _ _ _ ih1 ih2 ih3 =>
+    intro d hno h
+    simp only [OpenTermH.mapVars, OpenTermH.freeIn, Bool.or_eq_true] at h
+    rcases h with (h1 | h2) | h3
+    · exact ih1 (fun y => by have := hno y; simp [OpenTermH.freeIn] at this; exact this.1) h1
+    · exact ih2 (fun y => by have := hno y; simp [OpenTermH.freeIn] at this; exact this.2.1) h2
+    · exact ih3 (d := d + 1) (fun y => by have := hno y; simp [OpenTermH.freeIn] at this; exact this.2.2) h3
+  | proj _ _ _ ih => intro _ hno h; exact ih hno h
+
+private theorem discovery_restore_keys {ns last : inductive.Nested} {qs : List (U32 × RawTerm)}
+    {s out : parse.Input} {reg fresh : Registry} {added : List DiscoveryAlloc}
+    {N : U32 → SessionHead} {L : U32 → ULevel}
+    (restore : NestedRestoreAt s.t.scope ns qs) (ext : ArenasExtend s out)
+    (ids : qs.map (fun q => q.1.val) = List.range qs.length)
+    (delta : DiscoveryGrowth ns last added fresh)
+    (mapped : List.Forall₂ (DiscoveryMapped N L qs.length out.t) last.mapping.val reg) :
+    NestedRestoreAt out.t.scope last qs := by
+  have same := delta.1.2.2.2.2.2
+  have locals : last.locals = ns.locals := by rw [same]
+  have params : last.params = ns.params := by rw [same]
+  have start := restore.mono ext.2.2.1
+  refine ⟨by rw [params]; exact start.1, by rw [locals, params]; exact start.2.1, start.2.2.1, ?_⟩
+  intro p hp
+  obtain ⟨_, _, raw, read, eq⟩ := Model.forall₂_mem_left mapped hp
+  refine ⟨raw, read, fun i hi => ?_⟩
+  have free := (block_decode_free N L).mpr hi
+  rw [eq] at free
+  rcases openTerm_apps_freeIn free with bad | ⟨a, ha, used⟩
+  · contradiction
+  obtain ⟨_, ht, rfl⟩ := List.mem_map.mp ha
+  obtain ⟨d, _, rfl⟩ := List.mem_map.mp ht
+  have mem := openTerm_openAt_freeIn_mem (openTerm_ofDExpr_noFree d) used
+  rw [← ids] at mem
+  exact Or.inr (List.mem_map.mp mem)
+
+private theorem discovery_ind_names {ns last : inductive.Nested} {prim : List U32}
+    {added : List DiscoveryAlloc} {fresh : Registry}
+    (eq : ns.ind_names.val = prim ++ ns.mapping.val.map Prod.fst)
+    (delta : DiscoveryGrowth ns last added fresh) :
+    last.ind_names.val = prim ++ last.mapping.val.map Prod.fst := by
+  rw [delta.1.2.1, delta.1.1, List.map_append, List.map_map]
+  change ns.ind_names.val ++ _ = prim ++ (ns.mapping.val.map Prod.fst ++ _)
+  rw [eq, List.append_assoc]
+  rfl
+
+private theorem discovery_aux_prefix {ns last : inductive.Nested} {N : U32 → SessionHead}
+    (aux : ∀ a i p, last.mapping.val[a]? = some (i, p) → N i = .priv a)
+    (pre : ns.mapping.val <+: last.mapping.val) :
+    ∀ a i p, ns.mapping.val[a]? = some (i, p) → N i = .priv a := by
+  intro a i p get
+  obtain ⟨tail, eq⟩ := pre
+  apply aux a i p
+  rw [← eq, List.getElem?_append_left (List.getElem?_eq_some_iff.mp get).1, get]
+
+private theorem discovery_replace_complete {k : Model.K} (hinv : Model.Inv k)
+    {containers : List (Model.Name × ContainerAt SessionHead Model.Name)}
+    {seeds : List (List (DExpr SessionHead))} {primary : List Model.Name}
+    {rows : U32 → Option env.Decl} {base s out finish : parse.Input}
+    {ns last top : inductive.Nested} {prim : List U32} {N : U32 → SessionHead} {L : U32 → ULevel}
+    {reg : Registry} {raw : RawTerm} {e y : U32} {qs : List (U32 × RawTerm)} {blockLs : List RawUniv}
+    {old : List DiscoveryAlloc}
+    (cat : ContainerCatalogueT (logical k.entries) primary containers seeds)
+    (prefixMap : ∀ a b i j c d, inductive.Nested.replace a b i = .ok (.Ok j, c, d) →
+      a.mapping.val <+: c.mapping.val)
+    (store : DiscoveryReady rows ns s) (limit : DiscoveryPrefix last out top finish)
+    (prior : List.Forall₂ (DiscoveryRecord {base with t := s.t} rows N L qs.length ns.ps s.t) old reg)
+    (mapped : List.Forall₂ (DiscoveryMapped N L qs.length s.t) ns.mapping.val reg)
+    (clean : ∀ a ∈ reg, ∀ d ∈ a.key.abstractedParams, dexprNoPriv d)
+    (installed : ∀ x ∈ logical k.entries, ∃ i d, rows i = some d ∧ DenotesName base i x.name ∧ DenotesRow base d x)
+    (rowClosed : ∀ i d, rows i = some d → TermClosed base.t d.ty)
+    (keys : NameKeysOK base.env) (ext : ArenasExtend base s)
+    (den : List.Forall₂ (DenotesName base) prim primary)
+    (code : ∀ {i nm}, DenotesName base i nm → N i = .name nm)
+    (real : ∀ i nm, N i = .name nm → DenotesName base i nm)
+    (aux : ∀ a i p, top.mapping.val[a]? = some (i, p) → N i = .priv a)
+    (fixedNames : ∀ p ∈ top.mapping.val, ∀ nm, DenotesName finish p.1 nm → nm ∉ Leap.EndStatement.fixedSpellings)
+    (eq : ns.ind_names.val = prim ++ ns.mapping.val.map Prod.fst)
+    (skip : ∀ i nm, DenotesName base i nm → i ∈ ns.skip_containers.val → nm ∈ primary)
+    (skipPrim : ∀ i nm, DenotesName base i nm → nm ∈ primary → i ∈ ns.skip_containers.val ∨ rows i = none)
+    (ids : qs.map (fun q => q.1.val) = List.range qs.length)
+    (restore : NestedRestoreAt s.t.scope ns qs) (count : ns.np.val = qs.length)
+    (levels : ∀ {t : parse.Input}, ArenasExtend t finish →
+      ∀ {i u}, DenotesLevel {base with t := t.t} i u → L i = u)
+    (total : ∀ {t : parse.Input}, TermsPhysOK t.t → ArenasExtend t finish →
+      ∀ l : U32, l.val < arenaLen t.t.u.levels → ∃ u, DenotesLevel {base with t := t.t} l u)
+    (lvls : (ns.levels.val.map L).map ULevel.toRaw = blockLs)
+    (cache : DiscoveryCacheAt (discovery_lookup containers) (primary.map SessionHead.name) qs.length blockLs N L reg s.t.scope ns)
+    (query : ∀ i, RawConstHeadIn i raw → discovery_query containers seeds (N i))
+    (source : DiscoverySource {base with t := s.t} qs.length raw)
+    (read : RawTermDenotes (termCell s.t.scope) e raw)
+    (run : inductive.Nested.replace ns s e = .ok (.Ok y, last, out)) :
+    DiscoveryResult base rows (discovery_lookup containers) (primary.map SessionHead.name)
+      qs.length blockLs N L reg ns s raw last out y := by
+  have empty : DiscoveryEffect base rows N L qs.length ns s ns s List.nil :=
+    discovery_effect_empty (.refl _)
+  rw [← List.append_nil reg] at cache ⊢
+  refine discovery_replace_run (Q := discovery_query containers seeds) ?_ prefixMap ?_ ?_
+    limit store empty query cache source read run
+  · intro h ci get
+    cases h with
+    | priv => contradiction
+    | «name» n => exact (discovery_lookup_entry cat get).2.2.2.2.2.2.1
+  · intro st mid fresh i r ready endAt effect _ src rawRead miss cb d dec _
+    obtain ⟨_, delta, _⟩ := effect.2.2
+    exact discovery_miss_complete cat installed keys ready.2.1 ready.2.2 ready.1.table den
+      (DenotesName.mono (ext.trans effect.1)) code (discovery_aux_prefix aux endAt.1)
+      (fun p hp nm h => fixedNames p (endAt.1.subset hp) nm (DenotesName.mono endAt.2 h))
+      (discovery_ind_names eq delta) (by rw [delta.1.2.2.2.2.2]; exact skip) src rawRead miss dec
+  · intro st mid fresh i r result final v found ready endAt effect memo q src rawRead hit post later step
+    obtain ⟨_, delta, entries⟩ := effect.records store.terms ready.terms prior
+    have mapped' := effect.mapping mapped
+    have clean' : ∀ a ∈ reg ++ fresh, ∀ d ∈ a.key.abstractedParams, dexprNoPriv d := by
+      intro a ha
+      exact (List.mem_append.mp ha).elim (clean a) (fun h => (effect.2.1 a h).2)
+    have mappedKeys := discovery_mapped_keys (s := {base with t := mid.t}) ready.terms
+      code real (levels (t := mid) endAt.2) (total (t := mid) ready.terms endAt.2) clean' mapped'
+    have grow := ext.trans effect.1
+    have shape := delta.1.2.2.2.2.2
+    refine discovery_hit_complete hinv cat ready.1 post entries ?_
+      (fun i d h => termClosed_mono (rowClosed i d h) grow.2.2.1)
+      keys ready.2.1 ready.2.2 den (DenotesName.mono grow) code (discovery_aux_prefix aux endAt.1)
+      (fun p hp nm h => fixedNames p (endAt.1.subset hp) nm (DenotesName.mono endAt.2 h))
+      (discovery_ind_names eq delta) (by rw [shape]; exact skipPrim) ids
+      (discovery_restore_keys restore effect.1 ids delta mapped') (by rw [shape]; exact count)
+      (levels (t := mid) endAt.2) (levels (t := final) later.2) (discovery_aux_prefix aux later.1) (by rw [shape]; exact lvls)
+      mappedKeys memo q src rawRead hit step
+    intro x hx
+    obtain ⟨j, d, row, named, reading⟩ := installed x hx
+    exact ⟨j, d, row, named, DenotesRow.mono (s := {base with t := mid.t})
+      ⟨grow.1, (ArenasExtend.refl base).2.1, grow.2.2.1, grow.2.2.2.1, (ArenasExtend.refl base).2.2.2.2⟩ reading⟩
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
@@ -54832,15 +55011,6 @@ private theorem openTerm_ofDExpr_noPriv_mentions {priv : Nat → Model.Name} {xs
       exact hm.imp id (ih h)
     | priv _ => exact False.elim h
 
-private theorem openTerm_ofDExpr_noFree : ∀ (d : DExpr SessionHead) (y : Nat), (OpenTerm.ofDExpr d).freeIn y = false
-  | .bound _, _ | .sort _, _ | .const _ _, _ | .natLit _, _ | .strLit _, _ => rfl
-  | .app f a, y | .lam f a, y | .pi f a, y => by
-    simp [OpenTerm.ofDExpr, OpenTermH.freeIn, openTerm_ofDExpr_noFree f y, openTerm_ofDExpr_noFree a y]
-  | .letE t v b, y => by
-    simp [OpenTerm.ofDExpr, OpenTermH.freeIn, openTerm_ofDExpr_noFree t y,
-      openTerm_ofDExpr_noFree v y, openTerm_ofDExpr_noFree b y]
-  | .proj _ _ s, y => openTerm_ofDExpr_noFree s y
-
 private theorem openTermH_mapHead_openAt {Hd₁ Hd₂ : Type} (f : Hd₁ → Hd₂) (xs : List Nat) :
     ∀ (t : OpenTermH Hd₁) (d : Nat),
       (t.mapVars (fun d' i => if h : d' ≤ i ∧ i - d' < xs.length then .free (xs[xs.length - 1 - (i - d')]'(by omega)) else .bound i)
@@ -55033,54 +55203,6 @@ private theorem openTerm_close_freeIn {priv : Nat → Model.Name} {x : Nat} :
     simp [OpenTerm.close, Model.Term.toOpen, OpenTermH.freeIn,
       openTerm_close_freeIn a, openTerm_close_freeIn v, openTerm_close_freeIn b]
   | .proj _ _ s => openTerm_close_freeIn s
-
-private theorem openTerm_apps_freeIn {x : Nat} {f : OpenTerm} {args : List OpenTerm}
-    (hf : (OpenTermH.apps f args).freeIn x = true) :
-    f.freeIn x = true ∨ ∃ a ∈ args, a.freeIn x = true := by
-  induction args generalizing f with
-  | nil => exact Or.inl hf
-  | cons a rest ih =>
-    rcases ih hf with hfa | ⟨y, hy, hfy⟩
-    · simp only [OpenTermH.freeIn, Bool.or_eq_true] at hfa
-      exact hfa.imp id fun h => ⟨a, List.mem_cons_self .., h⟩
-    · exact Or.inr ⟨y, List.mem_cons_of_mem _ hy, hfy⟩
-
-private theorem openTerm_openAt_freeIn_mem {xs : List Nat} {x : Nat} :
-    ∀ {t : OpenTerm} {d : Nat}, (∀ y, t.freeIn y = false) →
-      (t.mapVars (fun d' i => if h : d' ≤ i ∧ i - d' < xs.length then .free (xs[xs.length - 1 - (i - d')]'(by omega)) else .bound i)
-        (fun _ z => .free z) d).freeIn x = true → x ∈ xs := by
-  intro t
-  induction t with
-  | bound i =>
-    intro d _ h
-    simp only [OpenTermH.mapVars] at h
-    split at h
-    · simp only [OpenTermH.freeIn, beq_iff_eq] at h
-      subst h
-      exact List.getElem_mem _
-    · simp [OpenTermH.freeIn] at h
-  | free y => intro _ hno _; simp [OpenTermH.freeIn] at hno
-  | sort _ | const _ _ | natLit _ | strLit _ => intro _ _ h; simp [OpenTermH.mapVars, OpenTermH.freeIn] at h
-  | app _ _ ih1 ih2 =>
-    intro d hno h
-    simp only [OpenTermH.mapVars, OpenTermH.freeIn, Bool.or_eq_true] at h
-    rcases h with h1 | h2
-    · exact ih1 (fun y => by have := hno y; simp [OpenTermH.freeIn] at this; exact this.1) h1
-    · exact ih2 (fun y => by have := hno y; simp [OpenTermH.freeIn] at this; exact this.2) h2
-  | lam _ _ ih1 ih2 | pi _ _ ih1 ih2 =>
-    intro d hno h
-    simp only [OpenTermH.mapVars, OpenTermH.freeIn, Bool.or_eq_true] at h
-    rcases h with h1 | h2
-    · exact ih1 (fun y => by have := hno y; simp [OpenTermH.freeIn] at this; exact this.1) h1
-    · exact ih2 (d := d + 1) (fun y => by have := hno y; simp [OpenTermH.freeIn] at this; exact this.2) h2
-  | letE _ _ _ ih1 ih2 ih3 =>
-    intro d hno h
-    simp only [OpenTermH.mapVars, OpenTermH.freeIn, Bool.or_eq_true] at h
-    rcases h with (h1 | h2) | h3
-    · exact ih1 (fun y => by have := hno y; simp [OpenTermH.freeIn] at this; exact this.1) h1
-    · exact ih2 (fun y => by have := hno y; simp [OpenTermH.freeIn] at this; exact this.2.1) h2
-    · exact ih3 (d := d + 1) (fun y => by have := hno y; simp [OpenTermH.freeIn] at this; exact this.2.2) h3
-  | proj _ _ _ ih => intro _ hno h; exact ih hno h
 
 private theorem openTerm_closedAt_of_close_avoids {priv : Nat → Model.Name} :
     ∀ {t : OpenTerm} {d : Nat}, (∀ i, (OpenTerm.close priv t).avoids (d + i) = true) → t.ClosedAt d := by
