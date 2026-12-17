@@ -1384,7 +1384,10 @@ impl LspSession {
         let mut resubmitted = 0;
         let need_kernel = force_kernel_rollback || dropped_cmds || self.consts.len() > snap.consts_len;
         self.consts.truncate(snap.consts_len);
-        if need_kernel && let Some(kernel) = &mut self.cx.e.m.kernel {
+        if need_kernel && self.cx.e.m.kernel.is_some() {
+            let own_refs: Vec<&crate::env::Const> =
+                self.consts.iter().filter(|c| self.cx.e.m.is_own_const(c.name)).collect();
+            let kernel = self.cx.e.m.kernel.as_mut().expect("checked kernel");
             let fast_ok = match &snap.kernel {
                 Some(cp) => kernel.rollback_to_command(cp)?,
                 None => false,
@@ -1392,12 +1395,11 @@ impl LspSession {
             if !fast_ok {
                 kernel.rollback_module()?;
                 kernel.begin_module(self.native_module.clone())?;
-                if !self.consts.is_empty() {
-                    let refs: Vec<&crate::env::Const> = self.consts.iter().collect();
-                    kernel.submit(&self.cx.e.m.st, &self.cx.e.m.env, &refs)?;
+                if !own_refs.is_empty() {
+                    kernel.submit(&self.cx.e.m.st, &self.cx.e.m.env, &own_refs)?;
                     kernel.finish()?;
                     let _ = kernel.take_refusals();
-                    resubmitted = refs.len();
+                    resubmitted = own_refs.len();
                 }
                 if let Ok(cp) = kernel.command_checkpoint(self.cx.e.m.env.len()) {
                     self.snapshots[keep].kernel = Some(cp);
