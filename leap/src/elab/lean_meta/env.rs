@@ -6868,16 +6868,51 @@ pub(super) fn environments_equivalent<C: Core>(
     let e0 = Env::of(env0)?;
     let e1 = Env::of(c1.borrow())?;
     let e2 = Env::of(c2.borrow())?;
-    let consts_unchanged = |e: Env<'_>| {
-        e.constants().same(e0.constants())
-            || (e.engine()
-                && e0.engine()
-                && e.epoch() == e0.epoch()
-                && e.scope() == e0.scope()
-                && constants_ref(e.constants()).extra.is_none()
-                && constants_ref(e0.constants()).extra.is_none())
+    let same_engine_consts = |e: Env<'_>| {
+        if e.constants().same(e0.constants()) {
+            return true;
+        }
+        if !e.engine() || !e0.engine() || e.scope() != e0.scope() {
+            return false;
+        }
+        let epochs = &rt.host.exts.epochs;
+        if e.epoch() != e0.epoch() {
+            let bindings_unchanged = rt.host.exts.added_at.iter().all(|(_, b)| {
+                match (b.seen_by(epochs, e0.epoch()), b.seen_by(epochs, e.epoch())) {
+                    (None, None) => true,
+                    (Some(a), Some(c)) => a.epoch == c.epoch && a.installation == c.installation,
+                    _ => false,
+                }
+            });
+            if !bindings_unchanged {
+                return false;
+            }
+            let new_layers_visible = rt.host.exts.record_layers.bound.iter().any(|b| {
+                b.epoch > e0.epoch() && epochs.sees(e.epoch(), b.epoch)
+            });
+            if new_layers_visible {
+                return false;
+            }
+        }
+        true
     };
-    if !consts_unchanged(e1) || !consts_unchanged(e2) {
+    let extra_eq = |a: &Option<ExtraConsts>, b: &Option<ExtraConsts>| match (a, b) {
+        (None, None) => true,
+        (Some(ea), Some(eb)) => ea.len() == eb.len() && ea.iter().all(|(k, va)| {
+            eb.get(k).is_some_and(|vb| match (&va.0, &vb.0) {
+                (None, None) => true,
+                (Some(oa), Some(ob)) => oa.borrow().structurally_equal(ob.borrow()),
+                _ => false,
+            })
+        }),
+        _ => false,
+    };
+    if !same_engine_consts(e1)
+        || !same_engine_consts(e2)
+        || (e1.engine()
+            && e2.engine()
+            && !extra_eq(&constants_ref(e1.constants()).extra, &constants_ref(e2.constants()).extra))
+    {
         return Ok(false);
     }
     for f in 1..8 {
