@@ -44876,6 +44876,32 @@ private theorem DiscoveryRecord.level_count {base : parse.Input} {rows : U32 →
   cases Option.some.inj (row.symm.trans get)
   exact count.symm
 
+private theorem discovery_hit_level_count {base : parse.Input} {rows : U32 → Option env.Decl}
+    {N : U32 → SessionHead} {L : U32 → ULevel} {np : Nat} {ps : alloc.vec.Vec U32}
+    {t : term.Terms} {added : List DiscoveryAlloc} {reg : Registry}
+    {ci : ContainerAt SessionHead Model.Name} {rs : List Model.Row} {us : List U32}
+    {i : U32} {d : env.Decl} {ds : List (DExpr SessionHead)}
+    (records : List.Forall₂ (DiscoveryRecord base rows N L np ps t) added reg)
+    (keys : NameKeysOK base.env) (den : DenotesName base i ci.occ) (row : rows i = some d)
+    (params : List.Forall₂ (DenotesName base) d.params.val ci.levelParams)
+    (entry : ContainerEntryOK rs ci.occ ci)
+    (found : ∃ e ∈ reg, e.key = ⟨ci.occ, ci.sortIdx, (us.map L).map ULevel.toRaw, ds⟩) :
+    us.length = ci.nlevels := by
+  obtain ⟨e, mem, eq⟩ := found
+  obtain ⟨_, _, record⟩ := List.Forall₂.mem_right records _ mem
+  have count := record.level_count keys (i := i) (by rw [eq]; exact den) row
+  rw [eq] at count
+  simpa only [List.length_map] using count.trans (params.length_eq.trans entry.2.2.2.1)
+
+private theorem discovery_allocated_key {ci : ContainerAt SessionHead Model.Name}
+    {us : List RawUniv} {ds : List (DExpr SessionHead)} {fresh : Registry}
+    (target : ci.siblingOccs[ci.sortIdx]? = some ci.occ)
+    (batch : Leap.SessionTheory.SiblingsAt us ci ds fresh) (lt : ci.sortIdx < fresh.length) :
+    fresh[ci.sortIdx].key = ⟨ci.occ, ci.sortIdx, us, ds⟩ := by
+  obtain ⟨_, _, len, spec⟩ := batch
+  have eq := (spec ⟨ci.sortIdx, lt.trans_eq len⟩).1
+  exact eq.trans (by rw [(List.getElem?_eq_some_iff.mp target).2])
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
