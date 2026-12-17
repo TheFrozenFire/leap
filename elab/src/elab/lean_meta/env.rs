@@ -12627,9 +12627,14 @@ pub(super) fn wrap_header_linter<C: Core>(rt: &mut Rt<H<C>>, before_len: usize) 
     let mut entries: Vec<Obj> = Vec::with_capacity(len);
     for i in 0..len {
         let entry = arr.borrow().array_get(i);
-        if i >= start
+        let is_header_linter = i >= start
             && !entry.is_scalar()
-            && name_text(entry.field(1)) == "Mathlib.Linter.Style.Header.headerLinter"
+            && matches!(
+                name_text(entry.field(1)).as_str(),
+                "Mathlib.Linter.Style.Header.headerLinter"
+                    | "_private.Mathlib.Tactic.Linter.Header.0.Mathlib.Linter.Style.Header.headerLinter"
+            );
+        if is_header_linter
             && let orig = entry.field(0)
             && orig.closure_info().is_some_and(|(fun, _, _)| fun != scoped)
         {
