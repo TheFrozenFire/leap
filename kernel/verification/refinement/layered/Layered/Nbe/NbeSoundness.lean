@@ -33,6 +33,7 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel Metalean
 open Leap.EndStatement (LocalTele ExprDenotes)
 open Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
+open Leap.SessionTheory (CtxEquiv SubstEquiv)
 
 namespace Layered.Nbe
 

@@ -22,6 +22,7 @@ open Leap.EndStatement
     denoteCoord litC litN litL litS fixedSpellings arenaCell UnivDenotes termCell)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
+open Leap.SessionTheory (CtxEquiv SubstEquiv ctxEquiv_refl ctxEquiv_toRight)
 
 namespace Layered.Check
 
@@ -191,7 +192,7 @@ theorem fieldCert_sound {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx
     rw [varTele_letSubst]; exact fun _ => .inl rfl
   obtain ⟨lv, a', hlv, hD, hP, hTy, huniq⟩ :=
     replays_infer_sort_sound (GenKnownMatch.maskWorld S hkm) hInf' hWh' huns L hLTy hLps hLu d Γ ρ (varTele Γ) φ Subst.id hΓ
-      (by rw [varTele_toCtx]; exact CtxEquiv.refl hΓ) hSubEq (envTyped_id hΓ) hβ (LocalsOK.node_congr (W₁ := W) (W₂ := maskWorld W S) rfl hLocOK)
+      (by rw [varTele_toCtx]; exact ctxEquiv_refl hΓ) hSubEq (envTyped_id hΓ) hβ (LocalsOK.node_congr (W₁ := W) (W₂ := maskWorld W S) rfl hLocOK)
       hFree (fun i _ => (avoids_world_eq (W₁ := W) (W₂ := maskWorld W S) rfl).mp (hav i))
   exact ⟨lv, a', hlv, hD, hP, by simpa [Expr.subst_id] using hTy,
     fun a₂ h₂ => by simpa [Expr.subst_id] using huniq a₂ h₂⟩

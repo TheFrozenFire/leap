@@ -812,14 +812,6 @@ private theorem generate_inner_trackP_stage2 {P : parse.Input → Prop} (hP : Tr
     exact withTerms T2 _
   | Ok v =>
   obtain ⟨refl, shapes⟩ := v
-  obtain ⟨⟨d3, before3⟩, declare3, run⟩ := bind_eq_ok run
-  have T3 := declare_constructors_trackP hP declare3 (withTerms T2 _)
-  have hc3 : before3.env.compact_name_intern = none := (declare_constructors_compact declare3).trans hc2
-  cases d3 with
-  | Err err =>
-    cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective run)).2).1
-    exact T3
-  | Ok u =>
   obtain ⟨_, -, run⟩ := bind_eq_ok run
   obtain ⟨_, -, run⟩ := bind_eq_ok run
   obtain ⟨_, -, run⟩ := bind_eq_ok run
@@ -831,14 +823,22 @@ private theorem generate_inner_trackP_stage2 {P : parse.Input → Prop} (hP : Tr
   cases r3 with
   | Err err =>
     cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective run)).2).1
-    exact withTerms T3 _
+    exact withTerms T2 _
   | Ok prop =>
+  obtain ⟨⟨d3, before3⟩, declare3, run⟩ := bind_eq_ok run
+  have T3 := declare_constructors_trackP hP declare3 (withTerms T2 _)
+  have hc3 : before3.env.compact_name_intern = none := (declare_constructors_compact declare3).trans hc2
+  cases d3 with
+  | Err err =>
+    cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective run)).2).1
+    exact T3
+  | Ok u =>
   obtain ⟨_, -, run⟩ := bind_eq_ok run
-  obtain ⟨⟨t4, e4, rps, elim⟩, branch, run⟩ := bind_eq_ok run
-  have T4 : P { before3 with t := t4, env := e4 } := by
+  obtain ⟨⟨input3, rps, elim⟩, branch, run⟩ := bind_eq_ok run
+  have T4 : P input3 := by
     split at branch
     · cases Result.ok_injective branch
-      exact withTerms T3 _
+      exact T3
     · obtain ⟨⟨n, e1⟩, hfu, branch⟩ := bind_eq_ok branch
       obtain ⟨_, -, branch⟩ := bind_eq_ok branch
       obtain ⟨⟨_, _⟩, -, branch⟩ := bind_eq_ok branch

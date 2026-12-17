@@ -1817,7 +1817,7 @@ impl Meta {
             let mut apps: SmallVec<[Expr; 16]> = SmallVec::new();
             let mut start = 0;
             let mut lists = Vec::new();
-            let use_lazy = xs.is_empty() && !self.opts.trace_meta.any_enabled();
+            let use_lazy = xs.is_empty() && !self.opts.trace_meta.any_enabled() && !self.opts.trace_profiler;
             let (mut lparams_start, mut lparams_len) = if use_lazy && !ps.is_empty() {
                 self.lazy_mvar_tys.push_lparams(&ps, us)
             } else {
@@ -1832,7 +1832,9 @@ impl Meta {
                         if !has_bvar && !has_lp {
                             d
                         } else {
+                            let next_mvar = self.mvars.len() as u32;
                             self.lazy_mvar_tys.push_entry(
+                                next_mvar,
                                 d,
                                 if has_bvar { slice } else { &[] },
                                 if has_lp { lparams_start } else { 0 },
@@ -2532,5 +2534,59 @@ mod tests {
         // Also test when only `xcache` is warm.
         warm.synth.clear_answers();
         assert_eq!(warm.synth_instance(top_cls).unwrap(), Some(expected_top));
+    }
+
+    #[test]
+    fn profiler_threshold_zero_keeps_synthesized_mvar_types_materialized() {
+        use crate::env::{Const, Kind};
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let prop = m.st.prop();
+        let one = m.st.lv.one();
+        let type0 = m.st.sort(one);
+        let tag = m.n("Tag");
+        m.env.push(Const { name: tag, lparams: vec![], ty: type0, kind: Kind::Axiom, unsafe_: false });
+        let tag_e = m.st.cnst(tag, &[]);
+        let t1 = m.n("t1");
+        m.env.push(Const { name: t1, lparams: vec![], ty: tag_e, kind: Kind::Axiom, unsafe_: false });
+        let t1_e = m.st.cnst(t1, &[]);
+
+        let cls = m.n("ProfCls");
+        let cls_ty = m.st.pi(Name::ANON, BI::Default, tag_e, prop);
+        m.env.push(Const { name: cls, lparams: vec![], ty: cls_ty, kind: Kind::Axiom, unsafe_: false });
+        m.info.classes.insert(cls, crate::info::ClassInfo::default());
+        let cls_e = m.st.cnst(cls, &[]);
+
+        let sub = m.n("ProfSub");
+        m.env.push(Const { name: sub, lparams: vec![], ty: cls_ty, kind: Kind::Axiom, unsafe_: false });
+        m.info.classes.insert(sub, crate::info::ClassInfo::default());
+        let sub_e = m.st.cnst(sub, &[]);
+
+        // inst : (x : Tag) -> [ProfSub x] -> ProfCls x (dependent binder so lazy_mvar_tys would fire)
+        let x = m.n("x");
+        let b0 = m.st.bvar(0);
+        let b1 = m.st.bvar(1);
+        let sub_b0 = m.st.app(sub_e, b0);
+        let cls_b1 = m.st.app(cls_e, b1);
+        let inner = m.st.pi(Name::ANON, BI::Inst, sub_b0, cls_b1);
+        let inst_ty = m.st.pi(x, BI::Implicit, tag_e, inner);
+        add_test_inst(&mut m, "prof_inst", cls, inst_ty, 1000, vec![1], vec!["const:ProfCls:1".into(), "*".into()]);
+        m.prepare_instance_indexes();
+
+        // Enable profiler with threshold 0 and no trace.Meta.* classes: synthesis fails and truncates lazy_mvar_tys,
+        // while trace_journal retains captured tryResolve events referencing candidate metavariables.
+        m.opts.trace_profiler = true;
+        m.opts.trace_profiler_heartbeats = true;
+        m.opts.trace_profiler_threshold = 0;
+
+        let goal = m.st.app(cls_e, t1_e);
+        assert_eq!(m.synth_instance(goal).unwrap(), None);
+        assert!(m.lazy_mvar_tys.entries.is_empty());
+
+        let events = m.trace_journal.take();
+        assert!(!events.is_empty(), "profiler threshold 0 should record trace events");
+        for i in 0..m.mvars.len() {
+            let ty = m.mvar_ty(i as u32);
+            assert!(ty.0 < super::super::LAZY_TY_BASE, "mvar {i} still had unmaterialized lazy type");
+        }
     }
 }

@@ -43,6 +43,7 @@ def Decl.value? : Decl → Option (Term × Bool)
   | .theorem _ v | .opaque _ v _ => some (v, false)
   | _ => none
 
+/-- Returns `true` when `d` is a theorem declaration. -/
 def Decl.isTheorem : Decl → Bool
   | .theorem .. => true
   | _ => false
@@ -60,6 +61,7 @@ def Declared {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (s : Signature) (val : Opti
     ∀ v unfolds, val = some (v, unfolds) →
       ∃ w, TypedReads E ρ s.params .nil v w A ∧ (unfolds = true → (E[.nil] ⊢ h ≡ w : A))
 
+/-- Maps a quotient member kind (`type`, `ctor`, `lift`, `ind`) to its role coordinate in quotient entry `η`. -/
 def quotRole {ζ : Sigs} (η : Head ζ .quot) : QuotKind → RoleCoord (ζ := ζ)
   | .type => .quotTy η
   | .ctor => .quotMk η
@@ -97,7 +99,8 @@ def KindOK {ζ : Sigs} (E : Env ζ) (ρ : Roles E) : Decl → Prop
   | .inductive np types => BlockOK E ρ np types
   | .mutualDefs .. => True
 
-/-- `E` is the environment of exactly the safe declarations of `ds`, in order (§1.8). -/
+/-- Environment `(E, ρ)` faithfully implements every safe declaration of `ds` in order and excludes unsafe or partial ones.
+`E` is the environment of exactly the safe declarations of `ds`, in order (§1.8). -/
 structure Realizes {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl) : Prop where
   declared : ∀ d ∈ ds, Decl.safe d = true → ∀ s ∈ Decl.sigs d, Declared E ρ s (Decl.value? d) (Decl.isTheorem d)
   kinds : ∀ d ∈ ds, Decl.safe d = true → KindOK E ρ d

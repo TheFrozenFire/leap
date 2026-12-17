@@ -278,7 +278,8 @@ inductive ExecPinnedM6 (b : BuildIdentity) : List CallEventM6 → Prop where
   | snoc {p : List CallEventM6} {ev : CallEventM6} :
       ExecPinnedM6 b p → StepGraphM6 (endStateM6 p) ev → ExecPinnedM6 b (p ++ [ev])
 
-/-- The transcripts of one process's runs of build `b`: the returns of a concurrent host run whose relied
+/-- The calls and returns of one process in a multi-process build `b`, in return order, for a concurrent run whose relied-on snapshot writes satisfy `StagingUnmodifiedM6`.
+The transcripts of one process's runs of build `b`: the returns of a concurrent host run whose relied
 bootstrap writes satisfy `StagingUnmodifiedM6`. -/
 def RunsM6 (b : BuildIdentity) (relied : Nat → Prop) (tr : TranscriptM6) : Prop :=
   ∃ pref, (∃ σ, ExecToConcurrentM6 b relied pref σ) ∧ tr = pref.map fun ev => ⟨ev.call, ev.ret⟩
@@ -2526,7 +2527,7 @@ def CallM6.entry : CallM6 → AbiEntry
   | .cloneCheckers _ => .checkersClone
   | .bindCheckers .. => .bindCheckers
 
-/-- Every `leap-kernel` entry point invoked by either consumer of build `b` is modeled by `CallM6`,
+/-- Every `leap-kernel` entry point listed in either consumer inventory of build `b` is modeled by `CallM6`,
 except the stateless ABI-fingerprint helper `snapshot::path`. -/
 def InventoryModeledM6 (b : BuildIdentity) : Prop :=
   ∀ e, e ∈ b.elaborator.inventory ∨ e ∈ b.cli.inventory →
@@ -2558,6 +2559,7 @@ def cpStep (iid : InputId) (ev : EventM6) (s : List OpenCp) : List OpenCp :=
   | .thaw _ _, _ | .loadBootstrapMapped .., .Ok _ | .loadBootstrapMappedRoot .., .Ok _ => []
   | _, _ => s
 
+/-- Open-checkpoint stack of kernel state `iid` just before event `i` of transcript `tr`. -/
 def cpStackAt (tr : TranscriptM6) (i : Nat) (iid : InputId) : List OpenCp :=
   (tr.take i).foldl (fun s ev => cpStep iid ev s) ([] : List _)
 
@@ -2572,7 +2574,8 @@ def emittedSectionsM6 (F : List TranscriptM6) : List (List UInt8) :=
     | .commitModuleArtifact .., .Ok (bytes, _) => some bytes
     | _, _ => none
 
-/-- Explicit BLAKE3 collision between two distinct module sections written by runs in `F`. -/
+/-- Two distinct module kernel sections committed across the process family `F` share the same BLAKE3 digest.
+Explicit BLAKE3 collision between two distinct module sections written by runs in `F`. -/
 def HasBlake3CollisionM6 (F : List TranscriptM6) : Prop :=
   ∃ s₁ ∈ emittedSectionsM6 F, ∃ s₂ ∈ emittedSectionsM6 F,
     s₁ ≠ s₂ ∧ blake3M6 s₁ = blake3M6 s₂
@@ -2608,10 +2611,12 @@ def RollsBackToM6 (tr : TranscriptM6) (i j : Nat) : Prop :=
             OwnsModule tr i iid cp) ∧
         tr[j]? = some (⟨.beginModuleArtifact iid M, .Ok cp⟩ : EventM6)))
 
+/-- Holds when no rollback on kernel state `iid` occurs in `tr` at any index `k` with `i₀ ≤ k < i`. -/
 def NoRollbackBetweenM6 (tr : TranscriptM6) (iid : InputId) (i₀ i : Nat) : Prop :=
   ∀ (k : Nat) (ev : EventM6), i₀ ≤ k → k < i →
     tr[k]? = some ev → ev.input? = some iid → ¬ IsRollbackAtM6 tr k
 
+/-- Holds when no rollback on kernel state `iid` occurred strictly between event `j` and index `i`. -/
 def SinceLastRollbackM6 (tr : TranscriptM6) (iid : InputId) (j i : Nat) : Prop :=
   NoRollbackBetweenM6 tr iid (j + 1) i
 
@@ -2620,7 +2625,8 @@ def viewCallOpOperand : ViewCallOp → U32
   | .declarationName n => n
   | .displayName n => n
 
-/-- Single-run `ReadableM6` (`stateful-layer-m6.md` §4.1). -/
+/-- Valid handle interpretation along one multi-process transcript `tr`, extending `Readable` with view-naming calls and module rollbacks.
+Single-run `ReadableM6` (`stateful-layer-m6.md` §4.1). -/
 structure ReadableM6 (tr : TranscriptM6) (ms : Nat → InputId → Meaning) : Prop where
   base : ∀ i iid, (ms i iid).name 0#u32 = some .anonymous ∧ (ms i iid).level 0#u32 = some .zero
   built : ∀ (i : Nat) (c : Call) (r : CallReturn c),
@@ -2668,9 +2674,11 @@ structure AcceptedStateM6 where
   decls : List (Model.Decl × Bool)
   saved : List (OpenCp × List (Model.Decl × Bool))
 
+/-- Marks all pending declarations in `st` as settled (checked). -/
 def AcceptedStateM6.settle (st : AcceptedStateM6) : AcceptedStateM6 :=
   { st with decls := st.decls.map fun (d, _) => (d, true) }
 
+/-- Produces the settled, checkpoint-free state inherited when thawing a frozen state or loading a saved image. -/
 def AcceptedStateM6.inherit (st : AcceptedStateM6) : AcceptedStateM6 :=
   { st.settle with saved := [] }
 
@@ -2795,7 +2803,8 @@ decreasing_by
     | exact Nat.lt_trans (W.acyclic ⟨k, i⟩ t (Or.inr hsrc)) (W.rankStep k i)
     | exact Nat.lt_trans (W.acyclic ⟨k, i⟩ t (Or.inl hsrc)) (W.rankStep k i)
 
-/-- Settled-declaration pass over an acyclic M6 family `F` wired under `W : DagWiring F`. -/
+/-- Ordered list of settled declarations on kernel state `iid` after `i` steps of run `k` across the wired process family `F`.
+Settled-declaration pass over an acyclic M6 family `F` wired under `W : DagWiring F`. -/
 def acceptedDag (F : List TranscriptM6) (W : DagWiring F)
     (ms : Nat → Nat → InputId → Meaning) (importRen : Model.DagSite → Model.Renaming)
     (k i : Nat) (iid : InputId) : List Model.Decl :=
@@ -2968,7 +2977,8 @@ theorem acceptedDagState_saved (F : List TranscriptM6) (W : DagWiring F)
           rw [stepOwn_saved_map _ _ _ _ hinp ⟨(fun _ _ _ h => by cases h),
             (fun _ _ _ _ _ h => by cases h), (fun _ _ _ _ _ h => by cases h)⟩, ih]
 
-/-- `DepClosed` lifted to M6: a quotient type brings every inductive declaration of `Eq` or a copy
+/-- Multi-process dependency closure extending `DepClosed` so any quotient type also includes every inductive declaration of `Eq` or a copy of `Eq`.
+`DepClosed` lifted to M6: a quotient type brings every inductive declaration of `Eq` or a copy
 of `Eq` into `ds'` (`stateful-layer-m6.md` §4.1). -/
 def DepClosedM6 (ds ds' : List Model.Decl) : Prop :=
   DepClosed ds ds' ∧
@@ -16362,7 +16372,8 @@ def SoundDagTranscript (F : List TranscriptM6) (W : DagWiring F) (ms : Nat → N
       EnvExtends (envAt i₀ hi₀ iid).2.1 (envAt i₀ hi₀ iid).2.2
         (envAt i hi iid).2.1 (envAt i hi iid).2.2)
 
-/-- Conclusion of the unconditional multi-process DAG soundness theorem over rank-based
+/-- Conclusion of the multi-process soundness theorem: single-session runs are non-vacuous, and every wired family of runs either has a BLAKE3 collision between committed sections or makes every process transcript sound.
+Conclusion of the unconditional multi-process DAG soundness theorem over rank-based
 `DagWiring` (`stateful-layer-m6.md` §4.1). -/
 def KernelSoundDagConclusion (b : BuildIdentity) : Prop :=
   NonVacuous (Runs b) ∧
@@ -16676,7 +16687,8 @@ theorem runsM6_to_simpleSystem {b : BuildIdentity}
     Layered.Host.SimpleSystem.RunsOf pureM6Program F W :=
   fun k tr hk => runsM6_to_simpleHost (hruns k tr hk)
 
-/-- Unconditional multi-process DAG soundness theorem (`stateful-layer-m6.md` §4.1) over rank-based
+/-- Main multi-process soundness theorem establishing `KernelSoundDagConclusion b` under `StdLibraryLaws` and `b.kernel = extractedImage`.
+Unconditional multi-process DAG soundness theorem (`stateful-layer-m6.md` §4.1) over rank-based
 `DagWiring`, composed from Layer (B) (`runsM6_to_simpleSystem`) and Layer (A)
 (`pure_kernel_sound_multi_process`). -/
 theorem kernel_sound_dag (b : BuildIdentity) (host : ExtractionAndHostPremises b) :

@@ -2656,9 +2656,12 @@ private theorem levelCopyMax {self : inductive.LevelCopy} {t : term.Terms} {a b 
     · exact ⟨.refl, rfl, rfl, fun _ _ _ => hb⟩
   | inl _ =>
     dsimp only at run
-    split at run
-    · cases Result.ok_injective run; exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
-    · obtain ⟨b3, -, run⟩ := bind_eq_ok run
+    obtain ⟨bEq, -, run⟩ := bind_eq_ok run
+    cases bEq with
+    | true => simp only [↓reduceIte] at run; cases Result.ok_injective run; exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at run
+      obtain ⟨b3, -, run⟩ := bind_eq_ok run
       cases b3 with
       | true => simp only [↓reduceIte] at run; cases Result.ok_injective run; exact ⟨.refl, rfl, rfl, fun _ _ _ => hb⟩
       | false =>
@@ -2677,9 +2680,11 @@ private theorem levelCopyMax {self : inductive.LevelCopy} {t : term.Terms} {a b 
           cases u with
           | Max x y =>
             dsimp only at hs1
+            obtain ⟨b6, -, hs1⟩ := bind_eq_ok hs1
             split at hs1
             · cases Result.ok_injective hs1; rfl
-            · split at hs1
+            · obtain ⟨b7, -, hs1⟩ := bind_eq_ok hs1
+              split at hs1
               · cases Result.ok_injective hs1; rfl
               · cases Result.ok_injective hs1
           | _ => cases Result.ok_injective hs1
@@ -2695,9 +2700,11 @@ private theorem levelCopyMax {self : inductive.LevelCopy} {t : term.Terms} {a b 
             cases u1 with
             | Max x y =>
               dsimp only at hs2
+              obtain ⟨b6, -, hs2⟩ := bind_eq_ok hs2
               split at hs2
               · cases Result.ok_injective hs2; rfl
-              · split at hs2
+              · obtain ⟨b7, -, hs2⟩ := bind_eq_ok hs2
+                split at hs2
                 · cases Result.ok_injective hs2; rfl
                 · cases Result.ok_injective hs2
             | _ => cases Result.ok_injective hs2
@@ -2705,6 +2712,7 @@ private theorem levelCopyMax {self : inductive.LevelCopy} {t : term.Terms} {a b 
           subst hres; exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
         | inl _ =>
           dsimp only at run
+          obtain ⟨b6, -, run⟩ := bind_eq_ok run
           split at run
           · split at run
             · cases Result.ok_injective run; exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
@@ -5283,9 +5291,12 @@ private theorem levelCopyMaxBase {self : inductive.LevelCopy} {t : term.Terms} {
         split at hs <;> (cases Result.ok_injective hs; rfl)
   | inl _ =>
     dsimp only at h
-    split at h
-    · cases Result.ok_injective h; rfl
-    · obtain ⟨b3, -, h⟩ := bind_eq_ok h
+    obtain ⟨bEq, -, h⟩ := bind_eq_ok h
+    cases bEq with
+    | true => simp only [↓reduceIte] at h; cases Result.ok_injective h; rfl
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨b3, -, h⟩ := bind_eq_ok h
       cases b3 with
       | true => simp only [↓reduceIte] at h; cases Result.ok_injective h; rfl
       | false =>
@@ -5304,9 +5315,11 @@ private theorem levelCopyMaxBase {self : inductive.LevelCopy} {t : term.Terms} {
         cases u with
         | Max x y =>
           dsimp only at hs1
+          obtain ⟨b6, -, hs1⟩ := bind_eq_ok hs1
           split at hs1
           · cases Result.ok_injective hs1; rfl
-          · split at hs1
+          · obtain ⟨b7, -, hs1⟩ := bind_eq_ok hs1
+            split at hs1
             · cases Result.ok_injective hs1; rfl
             · cases Result.ok_injective hs1
         | _ => cases Result.ok_injective hs1
@@ -5320,14 +5333,17 @@ private theorem levelCopyMaxBase {self : inductive.LevelCopy} {t : term.Terms} {
           cases u1 with
           | Max x y =>
             dsimp only at hs2
+            obtain ⟨b6, -, hs2⟩ := bind_eq_ok hs2
             split at hs2
             · cases Result.ok_injective hs2; rfl
-            · split at hs2
+            · obtain ⟨b7, -, hs2⟩ := bind_eq_ok hs2
+              split at hs2
               · cases Result.ok_injective hs2; rfl
               · cases Result.ok_injective hs2
           | _ => cases Result.ok_injective hs2
         | inl _ =>
           dsimp only at h
+          obtain ⟨b6, -, h⟩ := bind_eq_ok h
           split at h
           · split at h <;> (cases Result.ok_injective h; rfl)
           · obtain ⟨⟨_, _⟩, hlev, h⟩ := bind_eq_ok h
