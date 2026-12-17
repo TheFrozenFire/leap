@@ -9421,7 +9421,7 @@ private theorem push_decimal_eq_toString :
     rw [hout, hcr, hvr, Nat.mod_eq_of_lt hltNat, ← toString_nat_lt10 hltNat]
 
 /-- Formatting `"rec_"` with `push_decimal` at `k + 1` yields the UTF-8 string `s!"rec_{k + 1}"`. -/
-theorem aux_recursor_str_eq {k : Nat} {initial suffix : String} {text : Str} {digits : U64}
+private theorem aux_recursor_str_eq {k : Nat} {initial suffix : String} {text : Str} {digits : U64}
     (seed : alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr "rec_") = Result.ok initial)
     (num : digits.val = k + 1)
     (decimal : env.push_decimal initial digits = Result.ok suffix)
@@ -52794,7 +52794,6 @@ private theorem block_generate_during_save_core {s₀ s entry out : parse.Input}
     (hmulti : inds.val.length ≠ 1)
     (hctorsUnsafe : ∀ c ∈ ctors.val, c.d.unsafe_ = true)
     (hauxBounds : ∀ n ∈ aux.val, n.val < arenaLen entry.env.names)
-    (hauxLen : inds.val.length ≤ aux.val.length)
     (hgen : inductive.generate entry checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
       (alloc.vec.Vec.deref aux) = .ok (.Ok (generated, recursive, reflexive, res, idx), out, outStore)) :
     ∃ rowsMid, ArenasExtend entry out ∧
@@ -53393,7 +53392,7 @@ private theorem nested_unsafe_after_save {reply : env.Environment → DeclMapRep
      fun c hc => ⟨hNst3.terms.ctors c hc, hEvNames.symm ▸ hNst3.ctors c hc⟩⟩
   obtain ⟨rowsMid', hExtGen, hSGen, hResGen, hIdxGen, hGenBounds, hAllNodup, -, hIndsNz⟩ :=
     block_generate_during_save_core (rows := rows) hSave hwfEntry hFirstAt hMulti hCtorsUnsafe
-      (fun n hn => hEvNames.symm ▸ hAuxBounds3 n hn) hAuxLen fc.hgen
+      (fun n hn => hEvNames.symm ▸ hAuxBounds3 n hn) fc.hgen
   -- check_container_levels
   obtain ⟨hLvlShape, hExtLvl, hStoreLvl, hPackLvl⟩ :=
     nested_check_container_levels_sim (repStoreCoreDuringSave_iff_in.mpr hSGen.store) fc.hlvls
@@ -53919,7 +53918,7 @@ private theorem BlockStageCore.install_rules {s₀ cur out : parse.Input} {g : R
                       rw [rowsAfter_append, ← Layered.Check.clearRules_name (d := d)]
                       simpa [rowsAfter] using hx2
                     rw [h1, h2]
-                    simp only [bind_ok]
+                    dsimp only [bind, Aeneas.Std.Result.bind, core.option.Option.is_some]
                     rfl
                   · have hmw : n ∉ (recs.val.map Layered.Check.clearRules).map (·.name) := by
                       simpa [List.map_map, Function.comp_def, Layered.Check.clearRules_name] using hm
@@ -55888,7 +55887,7 @@ private theorem restore_rec_apps_unmapped {entry : parse.Input} {saved : env.Sav
           simpa [sliceRest, vec_deref_val, hctorNone] using this
         rw [hoC] at hs3
         cases Result.ok_injective hs3
-        simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hs1
+        simp only [] at hs1
         cases Result.ok_injective hs1
         cases inp
         exact hcall
