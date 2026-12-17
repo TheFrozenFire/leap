@@ -140,7 +140,7 @@ fn parse_front_args(name: &str, args: &[OsString]) -> FrontAction {
 }
 
 fn parse_toolchain_line(line: &str) -> Option<String> {
-    let cleaned: String = line.chars().filter(|c| !matches!(c, ' ' | '\r' | '\t')).collect();
+    let cleaned: String = line.chars().filter(|c| !c.is_ascii_whitespace()).collect();
     let after_colon = match cleaned.split_once(':') {
         Some((_, rhs)) => rhs,
         None => cleaned.as_str(),
