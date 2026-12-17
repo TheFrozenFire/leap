@@ -40458,6 +40458,524 @@ private theorem discovery_max_has_spec {cur : parse.Input} (keys : NameKeysOK cu
       simp only [miss, ← discovery_same keys dy db hr]
       split at run <;> simp_all only <;> exact (Result.ok_injective run).symm
 
+private theorem discovery_max_run {s : parse.Input} {a b : U32}
+    {u v : Model.ULevel} {c c' : inductive.LevelCopy} {r : U32} {t' : term.Terms}
+    (keys : NameKeysOK s.env) (earlier : LevelArenaEarlier s.t.u.levels)
+    (da : DenotesLevel s a u) (db : DenotesLevel s b v)
+    (run : inductive.LevelCopy.mk_max c s.t a b = .ok (r,c',t')) :
+    c' = c ∧ ((t' = s.t ∧ ∃ w, DenotesLevel s r w ∧ univMkMax u.toRaw v.toRaw = w.toRaw) ∨
+      (term.Terms.level s.t (.Max a b) = .ok (r, t') ∧
+        univMkMax u.toRaw v.toRaw = .max u.toRaw v.toRaw)) := by
+  unfold inductive.LevelCopy.mk_max at run
+  obtain ⟨⟨b₁, k₁⟩, o₁, run⟩ := bind_eq_ok run
+  obtain ⟨⟨b₂, k₂⟩, o₂, run⟩ := bind_eq_ok run
+  obtain ⟨x, dx, bx, kx⟩ := offset_denotes earlier da o₁
+  obtain ⟨y, dy, by', ky⟩ := offset_denotes earlier db o₂
+  simp only [Aeneas.Std.uncurry_apply_pair] at run
+  obtain ⟨z, test, run⟩ := bind_eq_ok run
+  obtain ⟨res, check, run⟩ := bind_eq_ok run
+  simp only [is_zero_denotes dx test, decide_eq_true_eq] at check
+  unfold univMkMax
+  rw [bx, by', ← kx, ← ky]
+  have first : res = (if x.toRaw = .zero ∧ y.toRaw = .zero then
+      .inr (if k₂.val ≤ k₁.val then a else b, c, s.t) else .inl ()) := by
+    split at check
+    · rename_i h
+      obtain ⟨z', hz', check⟩ := bind_eq_ok check
+      simp only [is_zero_denotes dy hz', decide_eq_true_eq] at check
+      simp only [h, true_and]
+      split at check
+      · rename_i hy
+        rw [ite_eq_left hy]
+        change (if k₂.val ≤ k₁.val then _ else _) = _ at check
+        split at check <;> (rename_i hle; simp only [hle, ↓reduceIte]; exact (Result.ok_injective check).symm)
+      · rename_i hy
+        rw [ite_eq_right hy]
+        exact (Result.ok_injective check).symm
+    · rename_i h
+      rw [ite_eq_right (fun p => h p.1)]
+      exact (Result.ok_injective check).symm
+  rw [first] at run
+  by_cases h : x.toRaw = .zero ∧ y.toRaw = .zero
+  · rw [ite_eq_left h] at run ⊢
+    cases Result.ok_injective run
+    split
+    · exact ⟨rfl, .inl ⟨rfl, _, da, rfl⟩⟩
+    · exact ⟨rfl, .inl ⟨rfl, _, db, rfl⟩⟩
+  rw [ite_eq_right h] at run ⊢
+  dsimp only at run
+  obtain ⟨same, hs, run⟩ := bind_eq_ok run
+  simp only [discovery_same keys da db hs] at run
+  split at run
+  · rename_i eq
+    rw [ite_eq_left eq]
+    cases Result.ok_injective run
+    exact ⟨rfl, .inl ⟨rfl, _, da, rfl⟩⟩
+  rename_i ne
+  rw [ite_eq_right ne]
+  obtain ⟨za, ha, run⟩ := bind_eq_ok run
+  simp only [is_zero_denotes da ha, decide_eq_true_eq] at run
+  split at run
+  · rename_i eq
+    rw [ite_eq_left eq]
+    cases Result.ok_injective run
+    exact ⟨rfl, .inl ⟨rfl, _, db, rfl⟩⟩
+  rename_i na
+  rw [ite_eq_right na]
+  obtain ⟨zb, hb, run⟩ := bind_eq_ok run
+  simp only [is_zero_denotes db hb, decide_eq_true_eq] at run
+  split at run
+  · rename_i eq
+    rw [ite_eq_left eq]
+    cases Result.ok_injective run
+    exact ⟨rfl, .inl ⟨rfl, _, da, rfl⟩⟩
+  rename_i nb
+  rw [ite_eq_right nb]
+  simp only [lift, bind_ok] at run
+  obtain ⟨ub, idx, run⟩ := bind_eq_ok run
+  obtain ⟨s₁, hs₁, run⟩ := bind_eq_ok run
+  have one := discovery_max_has_spec (c := c) (r := s₁) keys db da (by
+    simp only [discovery_max_has, lift, bind_ok, idx]
+    exact hs₁)
+  rw [one] at run
+  by_cases no : univMaxHas v.toRaw u.toRaw = true
+  · rw [ite_eq_left no] at run ⊢
+    cases Result.ok_injective run
+    exact ⟨rfl, .inl ⟨rfl, _, db, rfl⟩⟩
+  rw [ite_eq_right no] at run ⊢
+  dsimp only at run
+  obtain ⟨ua, idx', run⟩ := bind_eq_ok run
+  obtain ⟨s₂, hs₂, run⟩ := bind_eq_ok run
+  have two := discovery_max_has_spec (c := c) (r := s₂) keys da db (by
+    simp only [discovery_max_has, lift, bind_ok, idx']
+    exact hs₂)
+  rw [two] at run
+  by_cases no' : univMaxHas u.toRaw v.toRaw = true
+  · rw [ite_eq_left no'] at run ⊢
+    cases Result.ok_injective run
+    exact ⟨rfl, .inl ⟨rfl, _, da, rfl⟩⟩
+  rw [ite_eq_right no'] at run ⊢
+  dsimp only at run
+  obtain ⟨sb, hsb, run⟩ := bind_eq_ok run
+  simp only [discovery_same keys dx dy hsb] at run
+  split at run
+  · rename_i eq
+    rw [ite_eq_left eq]
+    split at run
+    · rename_i gt
+      rw [ite_eq_left (show k₂.val < k₁.val from gt)]
+      cases Result.ok_injective run
+      exact ⟨rfl, .inl ⟨rfl, _, da, rfl⟩⟩
+    · rename_i le
+      rw [ite_eq_right (show ¬ k₂.val < k₁.val from le)]
+      cases Result.ok_injective run
+      exact ⟨rfl, .inl ⟨rfl, _, db, rfl⟩⟩
+  · rename_i ne'
+    rw [ite_eq_right ne']
+    obtain ⟨⟨_, _⟩, alloc, run⟩ := bind_eq_ok run
+    cases Result.ok_injective run
+    exact ⟨rfl, .inr ⟨alloc, rfl⟩⟩
+
+open Leap.SessionTheory (univIsNotZero)
+open Layered.Nbe.Physical (hashmap_get_mem_u32 hashmap_insert_mem_u32)
+
+private def DiscoveryPos (s : parse.Input) (c : inductive.LevelCopy) : Prop :=
+  ∀ i b, (i,b) ∈ c.not_zero.contents.entries → ∃ u, DenotesLevel s i u ∧ b = univIsNotZero u.toRaw
+
+private theorem DiscoveryPos.insert {s : parse.Input} {c : inductive.LevelCopy}
+    {i : U32} {u : ULevel} {b : Bool} {old memo}
+    (valid : DiscoveryPos s c) (di : DenotesLevel s i u) (eq : b = univIsNotZero u.toRaw)
+    (ins : std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher c.not_zero i b = .ok (old, memo)) :
+    DiscoveryPos s {c with not_zero := memo} := by
+  intro j r mem
+  rcases hashmap_insert_mem_u32 ins j r mem with ⟨rfl, rfl⟩ | prior
+  · exact ⟨_, di, eq⟩
+  · exact valid _ _ prior
+
+private theorem discovery_nonzero {s : parse.Input} {i : U32} {u : ULevel} {b : Bool}
+    {c c' : inductive.LevelCopy} (valid : DiscoveryPos s c) (den : DenotesLevel s i u)
+    (run : inductive.LevelCopy.is_not_zero c s.t i = .ok (b,c')) :
+    b = univIsNotZero u.toRaw ∧ DiscoveryPos s c' ∧ c'.ps = c.ps ∧ c'.ls = c.ls ∧ c'.copied = c.copied := by
+  have orig := den
+  induction den generalizing c c' b with
+  | zero cell | param cell _ | succ cell _ _ | max cell dx dy ihx ihy | imax cell dx dy _ ihy =>
+    rw [inductive.LevelCopy.is_not_zero] at run
+    obtain ⟨hit, get, run⟩ := bind_eq_ok run
+    cases hit with
+    | some res =>
+      cases Result.ok_injective run
+      obtain ⟨v, dv, eq⟩ := valid _ _ (hashmap_get_mem_u32 get)
+      exact ⟨eq.trans (congrArg (fun w : ULevel => univIsNotZero w.toRaw) (dv.functional orig)),
+        valid, rfl, rfl, rfl⟩
+    | none =>
+      simp only [lift, bind_ok, key_level_index cell] at run
+      first
+      | obtain ⟨⟨_, _⟩, ins, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        exact ⟨rfl, valid.insert orig rfl ins, rfl, rfl, rfl⟩
+      | obtain ⟨⟨r, cx⟩, step, run⟩ := bind_eq_ok run
+        obtain ⟨eq, vx, px, lx, mx⟩ := ihx valid step dx
+        simp only [Aeneas.Std.uncurry_apply_pair] at run
+        cases r
+        · simp only [Bool.false_eq_true, ↓reduceIte] at run
+          obtain ⟨⟨q, cy⟩, step', run⟩ := bind_eq_ok run
+          obtain ⟨eq', vy, py, ly, my⟩ := ihy vx step' dy
+          obtain ⟨⟨_, _⟩, ins, run⟩ := bind_eq_ok run
+          cases Result.ok_injective run
+          refine ⟨?_, vy.insert (.max cell dx dy) ?_ ins, py.trans px, ly.trans lx, my.trans mx⟩ <;>
+            simp only [ULevel.toRaw, univIsNotZero, ← eq, Bool.false_or, eq']
+        · simp only [↓reduceIte] at run
+          obtain ⟨⟨_, _⟩, ins, run⟩ := bind_eq_ok run
+          cases Result.ok_injective run
+          refine ⟨?_, vx.insert (.max cell dx dy) ?_ ins, px, lx, mx⟩ <;>
+            simp only [ULevel.toRaw, univIsNotZero, ← eq, Bool.true_or]
+      | obtain ⟨⟨q, cy⟩, step, run⟩ := bind_eq_ok run
+        obtain ⟨eq, vy, py, ly, my⟩ := ihy valid step dy
+        obtain ⟨⟨_, _⟩, ins, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        exact ⟨eq, vy.insert (.imax cell dx dy) eq ins, py, ly, my⟩
+
+open Leap.SessionTheory (univMkImax)
+
+private theorem discovery_max {s : parse.Input} {a b : U32}
+    {u v : ULevel} {c c' : inductive.LevelCopy} {r : U32} {t' : term.Terms}
+    (keys : NameKeysOK s.env) (phys : TermsPhysOK s.t)
+    (da : DenotesLevel s a u) (db : DenotesLevel s b v)
+    (run : inductive.LevelCopy.mk_max c s.t a b = .ok (r,c',t')) :
+    c' = c ∧ LevelSteps s.t t' ∧
+    ∃ w, DenotesLevel {s with t := t'} r w ∧ univMkMax u.toRaw v.toRaw = w.toRaw := by
+  obtain ⟨eq, (⟨rfl, w, dw, val⟩ | ⟨alloc, val⟩)⟩ := discovery_max_run keys phys.levels.earlier da db run
+  · exact ⟨eq, .refl, w, dw, val⟩
+  have step : LevelSteps s.t t' := .step .refl alloc
+  have ext := reserved_terms_extend (s := s) phys (step.privExt phys.store phys.levels phys.inst)
+  obtain ⟨_, _, _, _, _, cell⟩ := terms_level_ok phys.store phys.levels phys.inst alloc
+  exact ⟨eq, step, _, .max cell (da.mono ext) (db.mono ext), val⟩
+
+private theorem discovery_imax {s : parse.Input} {a b : U32}
+    {u v : ULevel} {c c' : inductive.LevelCopy} {r : U32} {t' : term.Terms}
+    (keys : NameKeysOK s.env) (phys : TermsPhysOK s.t)
+    (valid : DiscoveryPos s c) (da : DenotesLevel s a u) (db : DenotesLevel s b v)
+    (run : inductive.LevelCopy.mk_imax c s.t a b = .ok (r,c',t')) :
+    DiscoveryPos s c' ∧ c'.ps = c.ps ∧ c'.ls = c.ls ∧ c'.copied = c.copied ∧
+    LevelSteps s.t t' ∧ ∃ w, DenotesLevel {s with t := t'} r w ∧ univMkImax u.toRaw v.toRaw = w.toRaw := by
+  unfold inductive.LevelCopy.mk_imax at run
+  obtain ⟨⟨pos, c₁⟩, test, run⟩ := bind_eq_ok run
+  obtain ⟨eq, good, ps, ls, copied⟩ := discovery_nonzero valid db test
+  simp only [Aeneas.Std.uncurry_apply_pair, eq] at run
+  unfold univMkImax
+  split at run
+  · rename_i h
+    rw [ite_eq_left h]
+    obtain ⟨rfl, post⟩ := discovery_max keys phys da db run
+    exact ⟨good, ps, ls, copied, post⟩
+  rename_i h
+  rw [ite_eq_right h]
+  obtain ⟨z, tst, run⟩ := bind_eq_ok run
+  simp only [is_zero_denotes db tst, decide_eq_true_eq] at run
+  split at run
+  · rename_i zero
+    rw [ite_eq_left zero]
+    cases Result.ok_injective run
+    exact ⟨good, ps, ls, copied, .refl, _, db, rfl⟩
+  rename_i nz
+  rw [ite_eq_right nz]
+  obtain ⟨⟨base, k⟩, off, run⟩ := bind_eq_ok run
+  obtain ⟨x, dx, bx, kx⟩ := offset_denotes phys.levels.earlier da off
+  obtain ⟨bz, test', run⟩ := bind_eq_ok run
+  obtain ⟨res, check, run⟩ := bind_eq_ok run
+  simp only [is_zero_denotes dx test', decide_eq_true_eq] at check
+  rw [bx, ← kx]
+  have first : res = (if x.toRaw = .zero ∧ k.val ≤ 1 then .inr (b,c₁,s.t) else .inl c₁) := by
+    split at check
+    · rename_i zero
+      simp only [zero, true_and]
+      split at check
+      · rename_i le
+        rw [ite_eq_left (show k.val ≤ 1 from le)]
+        exact (Result.ok_injective check).symm
+      · rename_i gt
+        rw [ite_eq_right (show ¬ k.val ≤ 1 from gt)]
+        exact (Result.ok_injective check).symm
+    · rename_i nz'
+      rw [ite_eq_right (fun p => nz' p.1)]
+      exact (Result.ok_injective check).symm
+  rw [first] at run
+  by_cases small : x.toRaw = .zero ∧ k.val ≤ 1
+  · rw [ite_eq_left small] at run ⊢
+    cases Result.ok_injective run
+    exact ⟨good, ps, ls, copied, .refl, _, db, rfl⟩
+  rw [ite_eq_right small] at run ⊢
+  dsimp only at run
+  obtain ⟨same, hs, run⟩ := bind_eq_ok run
+  simp only [discovery_same keys da db hs] at run
+  split at run
+  · rename_i eq'
+    rw [ite_eq_left eq']
+    cases Result.ok_injective run
+    exact ⟨good, ps, ls, copied, .refl, _, da, rfl⟩
+  rename_i ne
+  rw [ite_eq_right ne]
+  obtain ⟨⟨_, _⟩, alloc, run⟩ := bind_eq_ok run
+  cases Result.ok_injective run
+  have step : LevelSteps s.t t' := .step .refl alloc
+  have ext := reserved_terms_extend (s := s) phys (step.privExt phys.store phys.levels phys.inst)
+  obtain ⟨_, _, _, _, _, cell⟩ := terms_level_ok phys.store phys.levels phys.inst alloc
+  exact ⟨good, ps, ls, copied, step, _, .imax cell (da.mono ext) (db.mono ext), rfl⟩
+
+open Leap.Refinement.Fixpoint
+private theorem discovery_position_loop {s : parse.Input} (keys : NameKeysOK s.env)
+    {p : U32} {n : Model.Name} (den : DenotesName s p n) :
+    ∀ (iter out : core.slice.iter.Iter U32) (start : Usize) (found : Option Usize),
+      StdModel.positionLoop (core.iter.traits.iterator.IteratorSliceIter U32)
+        inductive.LevelCopy.level.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool iter p start =
+          .ok (found, out) →
+      start.val + (sliceRest iter).length ≤ Usize.max →
+      ∀ ns, List.Forall₂ (DenotesName s) (sliceRest iter) ns →
+        found.map UScalar.val = (ns.idxOf? n).map (start.val + ·) := by
+  partial_induct StdModel.positionLoop
+  intro loop ih iter out start found call fits ns named
+  beta_reduce at call
+  obtain ⟨⟨o, iter'⟩, next, call⟩ := bind_eq_ok call
+  obtain ⟨head, tail⟩ := slice_next_rest next
+  cases h : sliceRest iter with
+  | nil =>
+    rw [h] at head named
+    cases named
+    subst o
+    cases Result.ok_injective call
+    rfl
+  | cons nm rest =>
+    rw [h] at head tail named
+    simp only [List.head?_cons, List.tail_cons] at head tail
+    subst o
+    obtain ⟨⟨keep, p'⟩, tested, call⟩ := bind_eq_ok call
+    simp only [inductive.LevelCopy.level.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut] at tested
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective tested)
+    cases named with
+    | @cons _ m _ ms dm dms =>
+      by_cases same : nm = p
+      · subst nm
+        have eq := dm.functional den
+        subst m
+        simp at call
+        simp [call.1.symm, List.idxOf?_cons]
+      · have ne : m ≠ n := fun eq => same (DenotesName.inj keys dm (eq.symm ▸ den))
+        simp only [same, decide_false] at call
+        have fits' : start.val + (rest.length + 1) ≤ Usize.max := by simpa [h] using fits
+        have inc := Leap.Refinement.Models.usize_wrapping_succ_val start
+          (len := start.val + (rest.length + 1)) (by omega) fits'
+        have rec' := ih iter' out _ found call (by rw [tail, inc]; omega) ms (tail.symm ▸ dms)
+        rw [rec', inc]
+        simp only [List.idxOf?_cons, beq_iff_eq, ite_eq_right ne, Option.map_map]
+        cases ms.idxOf? n <;> simp [Nat.add_comm]
+
+private theorem discovery_position {s : parse.Input} (keys : NameKeysOK s.env)
+    {p : U32} {n : Model.Name} (den : DenotesName s p n)
+    {params : Slice U32} {ns : List Model.Name} {found : Option Usize} {out}
+    (named : List.Forall₂ (DenotesName s) params.val ns)
+    (call : core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.position
+      inductive.LevelCopy.level.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool
+      ⟨params, 0⟩ p = .ok (found, out)) : found.map UScalar.val = ns.idxOf? n := by
+  unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.position StdModel.position at call
+  have eq := discovery_position_loop keys den _ _ _ _ call
+    (by have h := params.property; simp only [sliceRest, List.drop_zero]; change 0 + _ ≤ _; omega)
+    ns (by simpa [sliceRest] using named)
+  simpa using eq
+
+open Leap.SessionTheory (univCopy)
+
+section DiscoveryLevels
+variable {ps : List Model.Name} {ls : List RawUniv} {s : parse.Input} {c : inductive.LevelCopy}
+
+private def DiscoveryLevels (s : parse.Input) (ps : List Model.Name) (ls : List RawUniv)
+    (c : inductive.LevelCopy) : Prop :=
+  List.Forall₂ (DenotesName s) c.ps.val ps ∧
+  List.Forall₂ (fun i l => ∃ u, DenotesLevel s i u ∧ u.toRaw = l) c.ls.val ls ∧
+  DiscoveryPos s c ∧
+  ∀ i j r, (i,(j,r)) ∈ c.copied.contents.entries → ∃ u v,
+    DenotesLevel s i u ∧ DenotesLevel s j v ∧ univCopy ps ls u.toRaw = some (v.toRaw,r)
+
+private theorem DiscoveryLevels.mono {s' : parse.Input} (h : DiscoveryLevels s ps ls c)
+    (grow : ArenasExtend s s') : DiscoveryLevels s' ps ls c := by
+  refine ⟨h.1.imp (fun _ _ d => d.mono grow), h.2.1.imp ?_, ?_, ?_⟩
+  · rintro _ _ ⟨u, d, eq⟩
+    exact ⟨u, d.mono grow, eq⟩
+  · intro i b mem
+    obtain ⟨u, d, eq⟩ := h.2.2.1 _ _ mem
+    exact ⟨u, d.mono grow, eq⟩
+  · intro i j r mem
+    obtain ⟨u, v, d, e, eq⟩ := h.2.2.2 _ _ _ mem
+    exact ⟨u, v, d.mono grow, e.mono grow, eq⟩
+
+private theorem DiscoveryLevels.insert {i j : U32} {u v : ULevel} {r : Bool} {old memo}
+    (h : DiscoveryLevels s ps ls c) (di : DenotesLevel s i u) (dj : DenotesLevel s j v)
+    (eq : univCopy ps ls u.toRaw = some (v.toRaw,r))
+    (ins : std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher c.copied i (j,r) = .ok (old, memo)) :
+    DiscoveryLevels s ps ls {c with copied := memo} := by
+  refine ⟨h.1, h.2.1, h.2.2.1, ?_⟩
+  intro k a flag mem
+  rcases hashmap_insert_mem_u32 ins _ _ mem with ⟨rfl, e⟩ | prior
+  · cases e
+    exact ⟨_, _, di, dj, eq⟩
+  · exact h.2.2.2 _ _ _ prior
+
+private theorem discovery_level_grow {t : term.Terms}
+    (phys : TermsPhysOK s.t) (steps : LevelSteps s.t t) :
+    TermsPhysOK t ∧ ArenasExtend s {s with t := t} := by
+  obtain ⟨_, store, levels, inst, _⟩ := steps.ok phys.store phys.levels phys.inst
+  exact ⟨⟨store,levels,inst⟩, reserved_terms_extend phys (steps.privExt phys.store phys.levels phys.inst)⟩
+
+end DiscoveryLevels
+
+private theorem discovery_copy_level {ps : List Model.Name} {ls : List RawUniv} :
+    ∀ (c : inductive.LevelCopy) (t : term.Terms) (i : U32)
+      (out : (U32 × Bool) × inductive.LevelCopy × term.Terms),
+      inductive.LevelCopy.level c t i = .ok out →
+      ∀ (s : parse.Input) (u : ULevel), s.t = t → NameKeysOK s.env → TermsPhysOK t →
+        DiscoveryLevels s ps ls c → DenotesLevel s i u →
+        LevelSteps t out.2.2 ∧ DiscoveryLevels {s with t := out.2.2} ps ls out.2.1 ∧
+        ∃ v, DenotesLevel {s with t := out.2.2} out.1.1 v ∧
+          univCopy ps ls u.toRaw = some (v.toRaw, out.1.2) := by
+  partial_induct inductive.LevelCopy.level
+  intro loop ih c t i out run s u eq keys phys valid den
+  subst t
+  obtain ⟨hit, get, run⟩ := bind_eq_ok run
+  cases hit with
+  | some entry =>
+    obtain ⟨j,r⟩ := entry
+    cases Result.ok_injective run
+    obtain ⟨u', v, du, dv, spec⟩ := valid.2.2.2 _ _ _ (hashmap_get_mem_u32 get)
+    rw [den.functional du]
+    exact ⟨.refl, valid, v, dv, spec⟩
+  | none =>
+    have orig := den
+    cases den with
+    | zero cell =>
+      simp only [lift, bind_ok, key_level_index cell] at run
+      obtain ⟨⟨_, _⟩, ins, run⟩ := bind_eq_ok run
+      cases Result.ok_injective run
+      exact ⟨.refl, valid.insert orig orig rfl ins, _, orig, rfl⟩
+    | param cell named =>
+      simp only [lift, bind_ok, key_level_index cell, core.slice.Slice.iter] at run
+      obtain ⟨⟨idx, _⟩, pos, run⟩ := bind_eq_ok run
+      have index := discovery_position keys named valid.1 pos
+      cases idx with
+      | none =>
+        obtain ⟨⟨_, _⟩, ins, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        refine ⟨.refl, valid.insert orig orig ?_ ins, _, orig, ?_⟩ <;>
+          simp only [ULevel.toRaw, univCopy, ← index, Option.map_none]
+      | some k =>
+        obtain ⟨j, read, run⟩ := bind_eq_ok run
+        obtain ⟨⟨_, _⟩, ins, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        obtain ⟨_, slot, v, dv, rfl⟩ := Layered.Check.forall₂_getElem?_some valid.2.1 (slice_index_usize_val read)
+        refine ⟨.refl, valid.insert orig dv ?_ ins, _, dv, ?_⟩ <;>
+          simp only [ULevel.toRaw, univCopy, ← index, Option.map_some, slot]
+    | succ cell dx =>
+      simp only [lift, bind_ok, key_level_index cell] at run
+      obtain ⟨⟨⟨x,changed⟩,c₁,t₁⟩, call, run⟩ := bind_eq_ok run
+      obtain ⟨steps, kept, v, dv, spec⟩ := ih _ _ _ _ call s _ rfl keys phys valid dx
+      obtain ⟨phys₁, grow⟩ := discovery_level_grow phys steps
+      by_cases yes : changed = true
+      · simp only [yes] at run
+        obtain ⟨⟨r,t₂⟩, alloc, run⟩ := bind_eq_ok run
+        obtain ⟨⟨_, _⟩, ins, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        have step : LevelSteps t₁ t₂ := .step .refl alloc
+        have ext := reserved_terms_extend (s := {s with t := t₁}) phys₁ (step.privExt phys₁.store phys₁.levels phys₁.inst)
+        obtain ⟨_, _, _, _, _, newCell⟩ := terms_level_ok phys₁.store phys₁.levels phys₁.inst alloc
+        have newDen : DenotesLevel {s with t := t₂} r (.succ v) := .succ newCell (dv.mono ext)
+        refine ⟨steps.trans step, (kept.mono ext).insert ((orig.mono grow).mono ext) newDen ?_ ins,
+          _, newDen, ?_⟩ <;> simp only [ULevel.toRaw, univCopy, spec, Option.map_some, yes, ↓reduceIte]
+      · simp only [yes] at run
+        obtain ⟨⟨_, _⟩, ins, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        have old := orig.mono grow
+        refine ⟨steps, kept.insert old old ?_ ins, _, old, ?_⟩ <;>
+          simp only [ULevel.toRaw, univCopy, spec, Option.map_some, yes, Bool.false_eq_true, ↓reduceIte]
+    | max cell dx dy | imax cell dx dy =>
+      simp only [lift, bind_ok, key_level_index cell] at run
+      obtain ⟨⟨⟨x,rx⟩,c₁,t₁⟩, call, run⟩ := bind_eq_ok run
+      obtain ⟨sx, vx, u₁, d₁, sp₁⟩ := ih _ _ _ _ call s _ rfl keys phys valid dx
+      obtain ⟨phys₁, ex⟩ := discovery_level_grow phys sx
+      obtain ⟨⟨⟨y,ry⟩,c₂,t₂⟩, call', run⟩ := bind_eq_ok run
+      obtain ⟨sy, vy, u₂, d₂, sp₂⟩ := ih _ _ _ _ call' {s with t := t₁} _ rfl keys phys₁ vx (dy.mono ex)
+      obtain ⟨phys₂, ey⟩ := discovery_level_grow (s := {s with t := t₁}) phys₁ sy
+      have old := (orig.mono ex).mono ey
+      by_cases yes : (rx || ry) = true
+      · have take : ∀ {α : Type} (x y : α), (if rx then x else if ry then x else y) = x := by
+          intro α x y
+          cases rx <;> cases ry <;> simp_all only [Bool.false_eq_true, Bool.or_self, ↓reduceIte]
+        simp only [Aeneas.Std.uncurry_apply_pair, take] at run
+        obtain ⟨⟨r,c₃,t₃⟩, build, run⟩ := bind_eq_ok run
+        obtain ⟨⟨_, _⟩, ins, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        first
+        | obtain ⟨rfl, st, w, dw, val⟩ := discovery_max (s := {s with t := t₂}) keys phys₂ (d₁.mono ey) d₂ build
+          have ext := (discovery_level_grow (s := {s with t := t₂}) phys₂ st).2
+          refine ⟨(sx.trans sy).trans st, (vy.mono ext).insert (old.mono ext) dw ?_ ins, _, dw, ?_⟩ <;>
+            simp only [ULevel.toRaw, univCopy, sp₁, sp₂, Option.bind_some, Option.map_some, yes, ↓reduceIte, val]
+        | obtain ⟨good, hp, hl, hm, st, w, dw, val⟩ := discovery_imax (s := {s with t := t₂}) keys phys₂ vy.2.2.1 (d₁.mono ey) d₂ build
+          have kept₃ : DiscoveryLevels {s with t := t₂} ps ls c₃ :=
+            ⟨hp.symm ▸ vy.1, hl.symm ▸ vy.2.1, good, hm.symm ▸ vy.2.2.2⟩
+          have ext := (discovery_level_grow (s := {s with t := t₂}) phys₂ st).2
+          refine ⟨(sx.trans sy).trans st, (kept₃.mono ext).insert (old.mono ext) dw ?_ ins, _, dw, ?_⟩ <;>
+            simp only [ULevel.toRaw, univCopy, sp₁, sp₂, Option.bind_some, Option.map_some, yes, ↓reduceIte, val]
+      · simp only [Bool.or_eq_true, not_or] at yes
+        simp only [Aeneas.Std.uncurry_apply_pair, yes.1, yes.2] at run
+        obtain ⟨⟨_, _⟩, ins, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        refine ⟨sx.trans sy, vy.insert old old ?_ ins, _, old, ?_⟩ <;>
+          simp only [ULevel.toRaw, univCopy, sp₁, sp₂, Option.bind_some, Option.map_some, Bool.or_eq_true,
+            yes.1, yes.2, Bool.false_eq_true, or_self, ↓reduceIte]
+
+private theorem discovery_copy_many {ps : List Model.Name} {ls : List RawUniv}
+    (e c c1 : U32) (empty empty1 : Bool)
+    (us : smallvec.SmallVec (Array U32 4#usize) U32)
+    (memo : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global) :
+    ∀ (it : core.slice.iter.Iter U32) (t : term.Terms) (copy : inductive.LevelCopy)
+      (acc : alloc.vec.Vec U32) (out : term.Terms × inductive.LevelCopy × alloc.vec.Vec U32),
+      inductive.copy_levels.go_loop it t e copy memo c empty c1 empty1 us acc = .ok out →
+      ∀ (s : parse.Input) (src accLs : List ULevel), s.t = t → NameKeysOK s.env → TermsPhysOK t →
+        DiscoveryLevels s ps ls copy → List.Forall₂ (DenotesLevel s) (sliceRest it) src →
+        List.Forall₂ (DenotesLevel s) acc.val accLs →
+        LevelSteps t out.1 ∧ DiscoveryLevels {s with t := out.1} ps ls out.2.1 ∧
+        ∃ vs, List.Forall₂ (DenotesLevel {s with t := out.1}) out.2.2.val (accLs ++ vs) ∧
+          (src.map ULevel.toRaw).mapM (fun u => (univCopy ps ls u).map Prod.fst) = some (vs.map ULevel.toRaw) := by
+  partial_induct inductive.copy_levels.go_loop
+  intro loop ih it t copy acc out run s src accLs eq keys phys valid den start
+  subst t
+  obtain ⟨⟨step, it1⟩, next, run⟩ := bind_eq_ok run
+  obtain ⟨head, tail⟩ := slice_next_rest next
+  cases h : sliceRest it with
+  | nil =>
+    rw [h] at head den
+    cases den
+    subst step
+    cases Result.ok_injective run
+    exact ⟨.refl, valid, [], by simpa using start, rfl⟩
+  | cons l rest =>
+    rw [h] at head tail den
+    simp only [List.head?_cons, List.tail_cons] at head tail
+    subst step
+    cases den with
+    | cons dl ds =>
+      obtain ⟨⟨⟨value, changed⟩, copy1, t1⟩, call, run⟩ := bind_eq_ok run
+      obtain ⟨steps, kept, v, dv, spec⟩ := discovery_copy_level _ _ _ _ call s _ rfl keys phys valid dl
+      obtain ⟨phys1, ext⟩ := discovery_level_grow phys steps
+      obtain ⟨acc1, push, run⟩ := bind_eq_ok run
+      have den1 : List.Forall₂ (DenotesLevel {s with t := t1}) acc1.val (accLs ++ [v]) := by
+        rw [Layered.Nbe.vec_push push]
+        exact forall₂_append' (start.imp (fun _ _ d => d.mono ext)) (.cons dv .nil)
+      obtain ⟨more, final, vs, outDen, copied⟩ := ih _ _ _ _ _ run {s with t := t1} _ _ rfl keys phys1 kept
+        (by rw [tail]; exact ds.imp fun _ _ d => d.mono ext) den1
+      refine ⟨steps.trans more, final, v :: vs, by simpa using outDen, ?_⟩
+      simp only [List.map_cons, List.mapM_cons, spec, Option.map_some, copied, pure]
+      rfl
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
