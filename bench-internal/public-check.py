@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""public-check.py [PATH...]: every reference a public file makes to our infrastructure or to an internal file. The
-public repository is this tree without INTERNAL. Checks the tracked public files under each PATH (default: all of them)
-and prints one finding per line, FILE:LINE: KIND: TEXT; exits 1 if it printed any."""
+"""public-check.py [PATH...]: every reference a public file makes to our infrastructure or to an internal file, in the
+code checkout it runs in (the current directory's). Checks the tracked public files under each PATH (default: all of
+them; INTERNAL is not public) and prints one finding per line, FILE:LINE: KIND: TEXT; exits 1 if it printed any."""
 import os, re, subprocess, sys
 from pathlib import Path
 
-ROOT = Path.home() / 'code/leap'
+ROOT = Path(subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True, check=True).stdout.strip())
 INTERNAL = ('agents/', 'AGENTS.md', 'bench-internal/', 'kernel-internal/', 'lab-internal/')
 
 # Infrastructure a public file must not depend on or name: the host's paths, the shared data, the VM pool and the tailnet.
