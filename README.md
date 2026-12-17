@@ -45,3 +45,7 @@ Full Mathlib from-source build (Lean 4.36.0, Mathlib v4.36.0, 8 cores on an AMD 
 | [`lab/`](lab/) | Design notes, literature references, discussions, prototypes, and exploratory write-ups |
 
 [Changelog](CHANGELOG.md) · [Published Lean versions](https://leap.mitscha-baude.at/versions.txt) · [Release list](https://leap.mitscha-baude.at/tags.txt) · [Contributing](CONTRIBUTING.md)
+
+## License
+
+leap is licensed under the [Apache License 2.0](LICENSE); see [NOTICE](NOTICE).
