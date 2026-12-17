@@ -25,7 +25,7 @@ theorem quotHeadSpec_instL {ζ : Sigs} {ℓ ℓ' : Nat} (E : Env ζ) (η : Head 
     simp [quotHeadSpec, HeadSpec.instL]
 
 /-- From the conversion at the record's own universe parameters, the conversion at every
-universe instance (the premise `hHeadTy` of `rowReads_new_quot`). -/
+universe instance. -/
 theorem quotHeadTy {ζ : Sigs} {E : Env ζ} {η : Head ζ .quot} {kq : KQuotKind} {n : Nat}
     {Hs₀ : HeadSpec ζ n} {A : Expr ζ n 0}
     (hH : quotHeadSpec E η kq ((List.finRange n).map Level.param) = some Hs₀)

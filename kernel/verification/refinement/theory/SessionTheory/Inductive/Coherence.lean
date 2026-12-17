@@ -14,7 +14,7 @@ not known to be well formed, so the convertibility of two readings of one tree c
 successor's metatheory. It comes from the predecessor's, through the slot interpretation of the stage
 metatheory (inductive theory, section 10, L1–L7): any reading of a tree is convertible at `K` to a chosen
 reading whose projections carry their predecessor certificates (`ExprDenotesC`). This is L8, the stage
-form of `exprDenotes_unique_defeq_gen`, and it gives the universal conjunct of `TypedReadC`.
+form of `exprDenotes_unique_defeq_gen`.
 -/
 
 namespace Leap.SessionTheory
