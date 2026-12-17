@@ -25,15 +25,14 @@ For the full CLI reference, flags, toolchains, caches, editor setup, platform de
 
 ## Benchmarks
 
-> **Placeholder:** benchmark numbers to be filled from the release benchmark matrix.
+Full Mathlib from-source build (Lean 4.36.0, Mathlib v4.36.0, 8 cores on an AMD EPYC family 26 model 68 / 96 MiB L3 Linux VM, kernel 7.0.0-44):
 
-| Workload | Metric | Stock Lean | Leap | Ratio |
+| Workload | Metric | Stock Lean | Leap | Speedup / ratio |
 | --- | --- | ---: | ---: | ---: |
-| Full project build (cold) | Wall time | TBD | TBD | TBD |
-| Full project build (cold) | Peak memory | TBD | TBD | TBD |
-| Incremental proof edit | Wall time | TBD | TBD | TBD |
-| Editor open / edit loop | Wall time | TBD | TBD | TBD |
-| Dependency build (Mathlib) | Wall time / peak memory | TBD | TBD | TBD |
+| Mathlib from source (root workspace) | Wall time | 50m 52s | 20m 39s | 2.46× faster |
+| Mathlib from source (root workspace) | Peak memory (anon / PSS) | 3.55 / 5.20 GiB | 3.31 / 4.51 GiB | 0.93× / 0.87× |
+| Mathlib from source (project dependency) | Wall time | 46m 55s | 20m 20s | 2.31× faster |
+| Mathlib from source (project dependency) | Peak memory (anon / PSS) | 3.26 / 7.35 GiB | 3.28 / 4.57 GiB | 1.01× / 0.62× |
 
 ## Layout
 

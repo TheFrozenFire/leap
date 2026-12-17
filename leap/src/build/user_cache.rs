@@ -35,6 +35,15 @@ struct StampEntry {
     file: VerifiedFile,
 }
 
+// Parallel validators can each encounter large stock artifacts. Keep only a
+// streaming buffer per thread, independent of artifact size.
+fn file_digest(path: &Path) -> Option<Hash> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut hasher = blake3::Hasher::new();
+    hasher.update_reader(file).ok()?;
+    Some(*hasher.finalize().as_bytes())
+}
+
 fn path_stamp_key(path: &Path) -> Hash {
     *blake3::hash(path.as_os_str().as_encoded_bytes()).as_bytes()
 }
@@ -98,8 +107,7 @@ impl FileStampStore {
             return rec.hash == expected;
         }
         let before = crate::build::plan_cache::now();
-        let Ok(bytes) = std::fs::read(path) else { return false };
-        let actual = *blake3::hash(&bytes).as_bytes();
+        let Some(actual) = file_digest(path) else { return false };
         if cur_stat.settled(before)
             && cur_lstat.settled(before)
             && crate::build::plan_cache::file_stamps(path) == Some((cur_lstat, cur_stat))
@@ -275,7 +283,7 @@ impl UserCache {
             }
         }
         std::fs::metadata(path).is_ok_and(|m| m.is_file())
-            && std::fs::read(path).is_ok_and(|bytes| blake3::hash(&bytes).to_hex().as_str() == expected_hex)
+            && file_digest(path).is_some_and(|hash| blake3::Hash::from(hash).to_hex().as_str() == expected_hex)
     }
 
     /// The module key of module `module`, built over the toolchain's set `base` (its identity), with source `source` and

@@ -164,6 +164,68 @@ impl<'de> serde::Deserialize<'de> for Children {
 /// Nodes with at least this many children also index them by key.
 const INDEX_MIN: usize = 8;
 
+/// Subtree visibility flags for shared discrimination tries (`InstTrie`, `SimpMatchTree`).
+const VIS_COMPUTED: u8 = 1;
+const VIS_SUBTREE: u8 = 2;
+const VIS_CHILDREN: u8 = 4;
+
+/// Lazy per-node subtree visibility cache for one trie and view.
+#[derive(Default)]
+pub(crate) struct FlatVisCache {
+    key: (usize, usize, u64),
+    states: Vec<u8>,
+}
+
+impl FlatVisCache {
+    fn prepare(&mut self, key: (usize, usize, u64), len: usize) -> &mut [u8] {
+        if self.key != key || self.states.len() != len {
+            self.key = key;
+            self.states.clear();
+            self.states.resize(len, 0);
+        }
+        &mut self.states
+    }
+    fn clear(&mut self) {
+        self.key = (0, 0, 0);
+        self.states.clear();
+    }
+}
+
+/// Per-view lazy subtree visibility caches for shared discrimination tries.
+#[derive(Default)]
+pub(crate) struct TrieVisCaches {
+    inst_base: FlatVisCache,
+    inst_added: FlatVisCache,
+    simp: FxHashMap<(usize, usize, u8), Vec<u8>>,
+    simp_stamp: u64,
+}
+
+impl TrieVisCaches {
+    pub(crate) fn clear(&mut self) {
+        self.inst_base.clear();
+        self.inst_added.clear();
+        crate::shared::clear_map(&mut self.simp);
+        self.simp_stamp = 0;
+    }
+    fn simp_states(&mut self, stamp: u64, key: (usize, usize, u8), len: usize) -> &mut [u8] {
+        if self.simp_stamp != stamp {
+            self.simp.clear();
+            self.simp_stamp = stamp;
+        }
+        let states = self.simp.entry(key).or_default();
+        if states.len() != len {
+            states.clear();
+            states.resize(len, 0);
+        }
+        states
+    }
+}
+
+fn next_trie_version() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// What the matchers read of a discrimination tree, whose root is node 0: an in-memory [`Trie`] or a
 /// [`FlatTrie`] mapped from a snapshot.
 pub trait TrieRead {
@@ -174,6 +236,15 @@ pub trait TrieRead {
     fn child(&self, n: u32, k: Key) -> Option<u32>;
     /// Whether `n` has no children, the star included.
     fn is_leaf(&self, n: u32) -> bool;
+
+    fn may_match_prefix(&self, k: Key) -> bool {
+        match k {
+            Key::Const(c, a) => (0..a).any(|i| self.child(0, Key::Const(c, i)).is_some()),
+            Key::FVar(x, a) => (0..a).any(|i| self.child(0, Key::FVar(x, i)).is_some()),
+            Key::Proj(s, j, a) => (0..a).any(|i| self.child(0, Key::Proj(s, j, i)).is_some()),
+            _ => false,
+        }
+    }
 }
 
 impl TrieRead for Trie {
@@ -199,6 +270,22 @@ impl TrieRead for Trie {
     }
 }
 
+trait InstTrieVis: TrieRead {
+    fn node_vis(&self, m: &mut Meta, n: u32) -> u8;
+}
+
+impl InstTrieVis for FlatTrie<'_> {
+    fn node_vis(&self, m: &mut Meta, n: u32) -> u8 {
+        m.flat_inst_vis(*self, n)
+    }
+}
+
+impl InstTrieVis for Trie {
+    fn node_vis(&self, m: &mut Meta, n: u32) -> u8 {
+        m.added_inst_vis(self, n)
+    }
+}
+
 /// The part of a discrimination tree used by `getMatch`, including trees
 /// whose nodes and values are stored in several backing indexes.
 pub trait MatchTree {
@@ -207,16 +294,16 @@ pub trait MatchTree {
 
     fn root(&self) -> Self::Node;
     fn push_values(&self, node: Self::Node, out: &mut Vec<Self::Value>);
-    fn edge(&self, node: Self::Node, key: Key) -> Option<Self::Node>;
-    fn has_children(&self, node: Self::Node) -> bool;
-    fn push_child_keys(&self, node: Self::Node, out: &mut Vec<Key>);
+    fn edge(&self, m: &mut Meta, node: Self::Node, key: Key) -> Option<Self::Node>;
+    fn has_children(&self, m: &mut Meta, node: Self::Node) -> bool;
+    fn push_child_keys(&self, m: &mut Meta, node: Self::Node, out: &mut Vec<Key>);
 
-    fn may_match_prefix(&self, k: Key) -> bool {
+    fn may_match_prefix(&self, m: &mut Meta, k: Key) -> bool {
         let root = self.root();
         match k {
-            Key::Const(c, a) => (0..a).any(|i| self.edge(root, Key::Const(c, i)).is_some()),
-            Key::FVar(x, a) => (0..a).any(|i| self.edge(root, Key::FVar(x, i)).is_some()),
-            Key::Proj(s, j, a) => (0..a).any(|i| self.edge(root, Key::Proj(s, j, i)).is_some()),
+            Key::Const(c, a) => (0..a).any(|i| self.edge(m, root, Key::Const(c, i)).is_some()),
+            Key::FVar(x, a) => (0..a).any(|i| self.edge(m, root, Key::FVar(x, i)).is_some()),
+            Key::Proj(s, j, a) => (0..a).any(|i| self.edge(m, root, Key::Proj(s, j, i)).is_some()),
             _ => false,
         }
     }
@@ -237,9 +324,9 @@ impl<Tr: TrieRead + ?Sized> MatchTree for Tr {
 
     fn root(&self) -> u32 { 0 }
     fn push_values(&self, node: u32, out: &mut Vec<u32>) { out.extend_from_slice(self.vals(node)); }
-    fn edge(&self, node: u32, key: Key) -> Option<u32> { match_edge(self, node, key) }
-    fn has_children(&self, node: u32) -> bool { !self.is_leaf(node) }
-    fn push_child_keys(&self, node: u32, out: &mut Vec<Key>) { push_child_keys(self, node, out) }
+    fn edge(&self, _m: &mut Meta, node: u32, key: Key) -> Option<u32> { match_edge(self, node, key) }
+    fn has_children(&self, _m: &mut Meta, node: u32) -> bool { !self.is_leaf(node) }
+    fn push_child_keys(&self, _m: &mut Meta, node: u32, out: &mut Vec<Key>) { push_child_keys(self, node, out) }
 }
 
 #[derive(Clone, Copy)]
@@ -249,12 +336,132 @@ pub(crate) enum SimpMatch {
 }
 
 /// A simp theorem tree can contain mapped imports, new entries in that set, and
-/// local arguments. Walk their shared paths together, in insertion order at a leaf.
+/// local arguments. Walk their shared visible paths together, in insertion order at a leaf.
 pub(crate) struct SimpMatchTree<'a> {
-    pub mapped: Option<FlatTrie<'a>>,
-    pub added: Option<&'a Trie>,
+    pub mapped: Option<crate::info::FlatSet<'a>>,
+    pub added: Option<&'a crate::info::SimpSet>,
     pub local: Option<&'a Trie>,
-    pub added_from: u32,
+    pub post: bool,
+    pub active: &'a [Name],
+    pub scope_hash: u64,
+}
+
+impl<'a> SimpMatchTree<'a> {
+    fn mapped_trie(&self) -> Option<FlatTrie<'a>> {
+        self.mapped.map(|f| if self.post { f.post } else { f.pre })
+    }
+    fn added_trie(&self) -> Option<&'a Trie> {
+        self.added.map(|s| if self.post { &s.post } else { &s.pre }).filter(|t| !t.is_empty())
+    }
+    fn added_from(&self) -> u32 {
+        self.mapped.map_or(0, |f| f.len())
+    }
+    fn stamp(&self, m: &Meta) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = rustc_hash::FxHasher::default();
+        m.view_epoch.hash(&mut h);
+        m.environment_generation.hash(&mut h);
+        (m.view as u8).hash(&mut h);
+        self.scope_hash.hash(&mut h);
+        h.finish()
+    }
+    fn mapped_vis(&self, m: &mut Meta, n: u32) -> u8 {
+        let Some(set) = self.mapped else { return VIS_COMPUTED };
+        let flat = if self.post { set.post } else { set.pre };
+        let stamp = self.stamp(m);
+        let key = (flat.nodes.as_ptr() as usize, flat.nodes.len(), 0);
+        let active = self.active;
+        let visible = &m.visible;
+        let modules = &m.modules;
+        let names = &m.st.names;
+        let states = m.caches.flat_vis.simp_states(stamp, key, flat.nodes.len());
+        fn compute(
+            flat: FlatTrie<'_>,
+            set: crate::info::FlatSet<'_>,
+            n: u32,
+            states: &mut [u8],
+            active: &[Name],
+            visible: &Option<crate::modules::ModuleSet>,
+            modules: &Option<crate::modules::Modules>,
+            names: &Names,
+        ) -> u8 {
+            let s = states[n as usize];
+            if s != 0 {
+                return s;
+            }
+            let has_child = flat.star(n).is_some_and(|c| compute(flat, set, c, states, active, visible, modules, names) & VIS_SUBTREE != 0)
+                || flat.children(n).any(|(_, c)| compute(flat, set, c, states, active, visible, modules, names) & VIS_SUBTREE != 0);
+            let has_sub = has_child
+                || flat.vals(n).iter().any(|&i| {
+                    let t = set.thm(i);
+                    t.scope.is_none_or(|ns| active.contains(&ns)) && entry_visible(visible, modules, names, t.module, t.origin)
+                });
+            let s = VIS_COMPUTED | (if has_sub { VIS_SUBTREE } else { 0 }) | (if has_child { VIS_CHILDREN } else { 0 });
+            states[n as usize] = s;
+            s
+        }
+        compute(flat, set, n, states, active, visible, modules, names)
+    }
+    fn added_vis(&self, m: &mut Meta, n: u32) -> u8 {
+        let Some(set) = self.added else { return VIS_COMPUTED };
+        let trie = if self.post { &set.post } else { &set.pre };
+        if trie.is_empty() {
+            return VIS_COMPUTED;
+        }
+        let stamp = self.stamp(m);
+        let key = (trie.version as usize, trie.nodes.len(), 1);
+        let active = self.active;
+        let visible = &m.visible;
+        let modules = &m.modules;
+        let names = &m.st.names;
+        let states = m.caches.flat_vis.simp_states(stamp, key, trie.nodes.len());
+        fn compute(
+            trie: &Trie,
+            set: &crate::info::SimpSet,
+            n: u32,
+            states: &mut [u8],
+            active: &[Name],
+            visible: &Option<crate::modules::ModuleSet>,
+            modules: &Option<crate::modules::Modules>,
+            names: &Names,
+        ) -> u8 {
+            let s = states[n as usize];
+            if s != 0 {
+                return s;
+            }
+            let has_child = trie.star(n).is_some_and(|c| compute(trie, set, c, states, active, visible, modules, names) & VIS_SUBTREE != 0)
+                || trie.children(n).any(|(_, c)| compute(trie, set, c, states, active, visible, modules, names) & VIS_SUBTREE != 0);
+            let has_sub = has_child
+                || trie.vals(n).iter().any(|&i| {
+                    let t = set.thm(i);
+                    t.scope.is_none_or(|ns| active.contains(&ns)) && entry_visible(visible, modules, names, t.module, t.origin)
+                });
+            let s = VIS_COMPUTED | (if has_sub { VIS_SUBTREE } else { 0 }) | (if has_child { VIS_CHILDREN } else { 0 });
+            states[n as usize] = s;
+            s
+        }
+        compute(trie, set, n, states, active, visible, modules, names)
+    }
+}
+
+#[inline]
+fn entry_visible(
+    visible: &Option<crate::modules::ModuleSet>,
+    modules: &Option<crate::modules::Modules>,
+    names: &Names,
+    module: u32,
+    origin: Name,
+) -> bool {
+    if module == crate::info::ALWAYS {
+        return true;
+    }
+    let Some(v) = visible.as_ref() else {
+        return true;
+    };
+    let Some(ms) = modules.as_ref() else {
+        return v.contains(module);
+    };
+    ms.sees_entry(v, module, || names.is_private(origin))
 }
 
 impl MatchTree for SimpMatchTree<'_> {
@@ -263,41 +470,62 @@ impl MatchTree for SimpMatchTree<'_> {
     type Value = (SimpMatch, usize);
 
     fn root(&self) -> Self::Node {
-        (self.mapped.map(|_| 0), self.added.map(|_| 0), self.local.map(|_| 0))
+        (self.mapped_trie().map(|_| 0), self.added_trie().map(|_| 0), self.local.map(|_| 0))
     }
 
     fn push_values(&self, (mapped, added, local): Self::Node, out: &mut Vec<Self::Value>) {
         let leaf = out.len();
-        if let Some((trie, node)) = self.mapped.zip(mapped) {
+        if let Some((trie, node)) = self.mapped_trie().zip(mapped) {
             out.extend(trie.vals(node).iter().map(|&i| (SimpMatch::Set(i), leaf)));
         }
-        if let Some((trie, node)) = self.added.zip(added) {
-            out.extend(trie.vals(node).iter().map(|&i| (SimpMatch::Set(self.added_from + i), leaf)));
+        let added_from = self.added_from();
+        if let Some((trie, node)) = self.added_trie().zip(added) {
+            out.extend(trie.vals(node).iter().map(|&i| (SimpMatch::Set(added_from + i), leaf)));
         }
         if let Some((trie, node)) = self.local.zip(local) {
             out.extend(trie.vals(node).iter().map(|&i| (SimpMatch::Local(i), leaf)));
         }
     }
 
-    fn edge(&self, (mapped, added, local): Self::Node, key: Key) -> Option<Self::Node> {
-        let mapped = self.mapped.zip(mapped).and_then(|(trie, node)| match_edge(&trie, node, key));
-        let added = self.added.zip(added).and_then(|(trie, node)| match_edge(trie, node, key));
+    fn edge(&self, m: &mut Meta, (mapped, added, local): Self::Node, key: Key) -> Option<Self::Node> {
+        let mapped = self.mapped_trie().zip(mapped).and_then(|(trie, node)| {
+            let c = match_edge(&trie, node, key)?;
+            (self.mapped_vis(m, c) & VIS_SUBTREE != 0).then_some(c)
+        });
+        let added = self.added_trie().zip(added).and_then(|(trie, node)| {
+            let c = match_edge(trie, node, key)?;
+            (self.added_vis(m, c) & VIS_SUBTREE != 0).then_some(c)
+        });
         let local = self.local.zip(local).and_then(|(trie, node)| match_edge(trie, node, key));
         (mapped.is_some() || added.is_some() || local.is_some()).then_some((mapped, added, local))
     }
 
-    fn has_children(&self, (mapped, added, local): Self::Node) -> bool {
-        self.mapped.zip(mapped).is_some_and(|(trie, node)| !trie.is_leaf(node))
-            || self.added.zip(added).is_some_and(|(trie, node)| !trie.is_leaf(node))
+    fn has_children(&self, m: &mut Meta, (mapped, added, local): Self::Node) -> bool {
+        mapped.is_some_and(|node| self.mapped_vis(m, node) & VIS_CHILDREN != 0)
+            || added.is_some_and(|node| self.added_vis(m, node) & VIS_CHILDREN != 0)
             || self.local.zip(local).is_some_and(|(trie, node)| !trie.is_leaf(node))
     }
 
-    fn push_child_keys(&self, (mapped, added, local): Self::Node, out: &mut Vec<Key>) {
-        if let Some((trie, node)) = self.mapped.zip(mapped) {
-            push_child_keys(&trie, node, out);
+    fn push_child_keys(&self, m: &mut Meta, (mapped, added, local): Self::Node, out: &mut Vec<Key>) {
+        if let Some((trie, node)) = self.mapped_trie().zip(mapped) {
+            if let Some(s) = trie.star(node) && self.mapped_vis(m, s) & VIS_SUBTREE != 0 {
+                out.push(Key::Star);
+            }
+            for (k, c) in trie.children(node) {
+                if self.mapped_vis(m, c) & VIS_SUBTREE != 0 {
+                    out.push(k);
+                }
+            }
         }
-        if let Some((trie, node)) = self.added.zip(added) {
-            push_child_keys(trie, node, out);
+        if let Some((trie, node)) = self.added_trie().zip(added) {
+            if let Some(s) = trie.star(node) && self.added_vis(m, s) & VIS_SUBTREE != 0 {
+                out.push(Key::Star);
+            }
+            for (k, c) in trie.children(node) {
+                if self.added_vis(m, c) & VIS_SUBTREE != 0 {
+                    out.push(k);
+                }
+            }
         }
         if let Some((trie, node)) = self.local.zip(local) {
             push_child_keys(trie, node, out);
@@ -405,6 +633,9 @@ pub struct Trie {
     /// A replay's contiguous read index, updated with the persistent tree on edits.
     #[serde(skip)]
     reads: Option<Rc<Vec<Node>>>,
+    /// Monotonic version bumped on every mutation (for visibility cache invalidation).
+    #[serde(skip, default = "next_trie_version")]
+    version: u64,
 }
 
 impl Default for Trie {
@@ -495,7 +726,7 @@ pub fn parse_key(names: &mut Names, big_lits: &mut FxHashMap<num_bigint::BigUint
 impl Trie {
     pub fn new() -> Trie {
         thread_local! {
-            static EMPTY: Trie = Trie { nodes: std::iter::once(Rc::new(Node::default())).collect(), reads: None };
+            static EMPTY: Trie = Trie { nodes: std::iter::once(Rc::new(Node::default())).collect(), reads: None, version: 0 };
         }
         EMPTY.with(Clone::clone)
     }
@@ -515,6 +746,7 @@ impl Trie {
     }
     fn edit<R>(&mut self, n: u32, f: impl FnOnce(&mut Node) -> R) -> R {
         self.own_reads();
+        self.version = next_trie_version();
         let node = Rc::make_mut(&mut self.nodes[n as usize]);
         let result = f(node);
         if let Some(reads) = &mut self.reads { Rc::get_mut(reads).expect("owned read index")[n as usize] = node.clone(); }
@@ -531,6 +763,7 @@ impl Trie {
         let n = self.nodes.len() as u32;
         let node = Node::default();
         self.own_reads();
+        self.version = next_trie_version();
         if let Some(reads) = &mut self.reads { Rc::get_mut(reads).expect("owned read index").push(node.clone()); }
         self.nodes.push_back(Rc::new(node));
         n
@@ -1409,6 +1642,7 @@ impl Meta {
         let mk = (e, root as u32 | (is_match as u32) << 1 | (self.transparency as u32) << 2
             | (!self.opts.reducible_class_field as u32) << 7 | self.cfg.bits() << 8);
         if let Some(r) = self.caches.dt_key.get(&mk) {
+            crate::units::unit(crate::units::Path::Traverse);
             return Ok(r.clone());
         }
         let r = self.dt_key_args_mode_go(e, root, is_match)?;
@@ -1468,35 +1702,93 @@ impl Meta {
         }
     }
 
+    fn flat_inst_vis(&mut self, flat: FlatTrie<'_>, n: u32) -> u8 {
+        let key = (flat.nodes.as_ptr() as usize, flat.nodes.len(), self.info.instance_view_id());
+        let states = self.caches.flat_vis.inst_base.prepare(key, flat.nodes.len());
+        let info = &self.info;
+        fn compute(flat: FlatTrie<'_>, n: u32, states: &mut [u8], info: &crate::info::Info) -> u8 {
+            let s = states[n as usize];
+            if s != 0 {
+                return s;
+            }
+            let has_child = flat.star(n).is_some_and(|c| compute(flat, c, states, info) & VIS_SUBTREE != 0)
+                || flat.children(n).any(|(_, c)| compute(flat, c, states, info) & VIS_SUBTREE != 0);
+            let has_sub = has_child || flat.vals(n).iter().any(|&v| info.instance_visible(v));
+            let s = VIS_COMPUTED | (if has_sub { VIS_SUBTREE } else { 0 }) | (if has_child { VIS_CHILDREN } else { 0 });
+            states[n as usize] = s;
+            s
+        }
+        compute(flat, n, states, info)
+    }
+
+    fn added_inst_vis(&mut self, trie: &Trie, n: u32) -> u8 {
+        let key = (trie.version as usize, trie.nodes.len(), self.info.instance_view_id());
+        let states = self.caches.flat_vis.inst_added.prepare(key, trie.nodes.len());
+        let info = &self.info;
+        fn compute(trie: &Trie, n: u32, states: &mut [u8], info: &crate::info::Info) -> u8 {
+            let s = states[n as usize];
+            if s != 0 {
+                return s;
+            }
+            let has_child = trie.star(n).is_some_and(|c| compute(trie, c, states, info) & VIS_SUBTREE != 0)
+                || trie.children(n).any(|(_, c)| compute(trie, c, states, info) & VIS_SUBTREE != 0);
+            let has_sub = has_child || trie.vals(n).iter().any(|&v| info.instance_visible(v));
+            let s = VIS_COMPUTED | (if has_sub { VIS_SUBTREE } else { 0 }) | (if has_child { VIS_CHILDREN } else { 0 });
+            states[n as usize] = s;
+            s
+        }
+        compute(trie, n, states, info)
+    }
+
+    fn inst_node_vis(&mut self, trie: &InstTrie, base: FlatTrie<'_>, node: (Option<u32>, Option<u32>)) -> u8 {
+        match node {
+            (None, None) => VIS_COMPUTED,
+            (Some(b), None) => self.flat_inst_vis(base, b),
+            (None, Some(a)) => self.added_inst_vis(&trie.added, a),
+            (Some(b), Some(a)) => {
+                let mut has_child = false;
+                let star = (base.star(b), trie.added.star(a));
+                if (star.0.is_some() || star.1.is_some()) && self.inst_node_vis(trie, base, star) & VIS_SUBTREE != 0 {
+                    has_child = true;
+                }
+                if !has_child {
+                    for (k, ac) in trie.added.children(a) {
+                        if self.inst_node_vis(trie, base, (base.child(b, k), Some(ac))) & VIS_SUBTREE != 0 {
+                            has_child = true;
+                            break;
+                        }
+                    }
+                }
+                if !has_child {
+                    for (k, bc) in base.children(b) {
+                        if trie.added.child(a, k).is_some() {
+                            continue;
+                        }
+                        if self.flat_inst_vis(base, bc) & VIS_SUBTREE != 0 {
+                            has_child = true;
+                            break;
+                        }
+                    }
+                }
+                let has_sub = has_child
+                    || trie.added.vals(a).iter().any(|&v| self.info.instance_visible(v))
+                    || (!trie.overridden.contains(&a) && base.vals(b).iter().any(|&v| self.info.instance_visible(v)));
+                VIS_COMPUTED | (if has_sub { VIS_SUBTREE } else { 0 }) | (if has_child { VIS_CHILDREN } else { 0 })
+            }
+        }
+    }
+
     /// Candidates of the instance trie (mapped base + overlay) that may unify with `e`, in Lean's traversal order.
     pub fn dt_get_unify_inst(&mut self, trie: &InstTrie, e: Expr) -> R<Vec<u32>> {
-        let found = self.uncounted_match(|m| m.dt_get_unify_inst_go(trie, e))?;
-        // The candidates are the visible instances.
-        for _ in &found {
-            crate::units::unit(crate::units::Path::Discr);
-        }
-        Ok(found)
-    }
-
-    /// A match in a trie counts one unit, and what it does inside counts nothing: a lane process's tries hold the
-    /// entries of every module it loaded, filtered by visibility only at the leaves, so the probes, the keys computed
-    /// on the way down and their reductions depend on the modules the process ran before (ideas/heartbeats.md,
-    /// rule 6). The callers that filter by visibility count a unit per visible candidate.
-    fn uncounted_match<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        let saved = crate::units::by_path();
-        let r = f(self);
-        crate::units::restore(saved);
-        crate::units::unit(crate::units::Path::Discr);
-        r
-    }
-
-    fn dt_get_unify_inst_go(&mut self, trie: &InstTrie, e: Expr) -> R<Vec<u32>> {
         let Some(base) = &trie.base else {
-            return self.dt_get_unify(&trie.added, e);
+            return self.dt_get_unify_vis(&trie.added, e);
         };
         let flat = base.flat();
         if trie.added.is_empty() && trie.overridden.is_empty() {
-            return self.dt_get_unify(&flat, e);
+            return self.dt_get_unify_vis(&flat, e);
+        }
+        if self.inst_node_vis(trie, flat, (Some(0), Some(0))) & VIS_SUBTREE == 0 {
+            return Ok(Vec::new());
         }
         self.with_transparency(T::Reducible, |m| {
             let (k, args) = m.dt_key_args(e, true)?;
@@ -1512,7 +1804,7 @@ impl Meta {
             }
             let bc = flat.child(0, k);
             let ac = trie.added.child(0, k);
-            if bc.is_some() || ac.is_some() {
+            if (bc.is_some() || ac.is_some()) && m.inst_node_vis(trie, flat, (bc, ac)) & VIS_SUBTREE != 0 {
                 let mut todo = args;
                 m.dt_process_inst(trie, flat, 0, &mut todo, (bc, ac), &mut out)?;
             }
@@ -1530,32 +1822,37 @@ impl Meta {
         self.dt_push_leaf_pair(b_vals, a_vals, out);
     }
 
-    fn dt_sorted_inst_children(&self, base: FlatTrie<'_>, added: &Trie, (bn, an): (Option<u32>, Option<u32>)) -> Vec<(Key, (Option<u32>, Option<u32>))> {
+    fn dt_sorted_inst_children(&mut self, trie: &InstTrie, base: FlatTrie<'_>, (bn, an): (Option<u32>, Option<u32>)) -> Vec<(Key, (Option<u32>, Option<u32>))> {
         let mut cs: Vec<(Key, (Option<u32>, Option<u32>))> = Vec::new();
         if let Some(b) = bn {
             for (k, bc) in base.children(b) {
-                let ac = an.and_then(|a| added.child(a, k));
-                cs.push((k, (Some(bc), ac)));
+                let ac = an.and_then(|a| trie.added.child(a, k));
+                if self.inst_node_vis(trie, base, (Some(bc), ac)) & VIS_SUBTREE != 0 {
+                    cs.push((k, (Some(bc), ac)));
+                }
             }
         }
         if let Some(a) = an {
-            for (k, ac) in added.children(a) {
+            for (k, ac) in trie.added.children(a) {
                 if bn.is_some_and(|b| base.child(b, k).is_some()) { continue; }
-                cs.push((k, (None, Some(ac))));
+                if self.inst_node_vis(trie, base, (None, Some(ac))) & VIS_SUBTREE != 0 {
+                    cs.push((k, (None, Some(ac))));
+                }
             }
         }
         cs.sort_by(|x, y| self.dt_key_cmp(x.0, y.0));
         cs
     }
 
-    fn dt_all_inst(&self, trie: &InstTrie, base: FlatTrie<'_>, node: (Option<u32>, Option<u32>), out: &mut Vec<u32>) {
+    fn dt_all_inst(&mut self, trie: &InstTrie, base: FlatTrie<'_>, node: (Option<u32>, Option<u32>), out: &mut Vec<u32>) {
+        crate::units::unit(crate::units::Path::Traverse);
         self.dt_push_inst_leaf(trie, base, node, out);
         let bs = node.0.and_then(|n| base.star(n));
         let as_ = node.1.and_then(|n| trie.added.star(n));
-        if bs.is_some() || as_.is_some() {
+        if (bs.is_some() || as_.is_some()) && self.inst_node_vis(trie, base, (bs, as_)) & VIS_SUBTREE != 0 {
             self.dt_all_inst(trie, base, (bs, as_), out);
         }
-        for (_, c) in self.dt_sorted_inst_children(base, &trie.added, node) {
+        for (_, c) in self.dt_sorted_inst_children(trie, base, node) {
             self.dt_all_inst(trie, base, c, out);
         }
     }
@@ -1570,12 +1867,13 @@ impl Meta {
         out: &mut Vec<u32>,
     ) -> R<()> {
         if skip > 0 {
+            crate::units::unit(crate::units::Path::Traverse);
             let bs = node.0.and_then(|n| base.star(n));
             let as_ = node.1.and_then(|n| trie.added.star(n));
-            if bs.is_some() || as_.is_some() {
+            if (bs.is_some() || as_.is_some()) && self.inst_node_vis(trie, base, (bs, as_)) & VIS_SUBTREE != 0 {
                 self.dt_process_inst(trie, base, skip - 1, todo, (bs, as_), out)?;
             }
-            for (k, c) in self.dt_sorted_inst_children(base, &trie.added, node) {
+            for (k, c) in self.dt_sorted_inst_children(trie, base, node) {
                 self.dt_process_inst(trie, base, skip - 1 + k.arity(), todo, c, out)?;
             }
             return Ok(());
@@ -1584,24 +1882,24 @@ impl Meta {
             self.dt_push_inst_leaf(trie, base, node, out);
             return Ok(());
         }
-        if node.0.is_none_or(|n| base.is_leaf(n)) && node.1.is_none_or(|n| trie.added.is_leaf(n)) {
+        if self.inst_node_vis(trie, base, node) & VIS_CHILDREN == 0 {
             return Ok(());
         }
         let e = todo.pop().unwrap();
         let (k, args) = self.dt_key_args(e, false)?;
         let bs = node.0.and_then(|n| base.star(n));
         let as_ = node.1.and_then(|n| trie.added.star(n));
-        if bs.is_some() || as_.is_some() {
+        if (bs.is_some() || as_.is_some()) && self.inst_node_vis(trie, base, (bs, as_)) & VIS_SUBTREE != 0 {
             self.dt_process_inst(trie, base, 0, todo, (bs, as_), out)?;
         }
         if k == Key::Star {
-            for (k2, c) in self.dt_sorted_inst_children(base, &trie.added, node) {
+            for (k2, c) in self.dt_sorted_inst_children(trie, base, node) {
                 self.dt_process_inst(trie, base, k2.arity(), todo, c, out)?;
             }
         } else {
             let bc = node.0.and_then(|n| base.child(n, k));
             let ac = node.1.and_then(|n| trie.added.child(n, k));
-            if bc.is_some() || ac.is_some() {
+            if (bc.is_some() || ac.is_some()) && self.inst_node_vis(trie, base, (bc, ac)) & VIS_SUBTREE != 0 {
                 let len = todo.len();
                 todo.extend(args);
                 self.dt_process_inst(trie, base, 0, todo, (bc, ac), out)?;
@@ -1612,20 +1910,23 @@ impl Meta {
         Ok(())
     }
 
-    /// Candidates of the instance trie that may unify with `e`, in Lean's traversal order.
-    pub fn dt_get_unify<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<u32>> {
+    /// Candidates of a single instance trie that may unify with `e`, pruned to visible subtrees.
+    fn dt_get_unify_vis<Tr: InstTrieVis>(&mut self, trie: &Tr, e: Expr) -> R<Vec<u32>> {
+        if trie.node_vis(self, 0) & VIS_SUBTREE == 0 {
+            return Ok(Vec::new());
+        }
         self.with_transparency(T::Reducible, |m| {
             let (k, args) = m.dt_key_args(e, true)?;
             let mut out = Vec::new();
             if k == Key::Star {
-                // Every entry.
+                // Every visible entry.
                 m.dt_all(trie, 0, &mut out);
                 return Ok(out);
             }
             if let Some(s) = trie.star(0) {
                 m.dt_push_leaf(trie.vals(s), &mut out);
             }
-            if let Some(c) = trie.child(0, k) {
+            if let Some(c) = trie.child(0, k) && trie.node_vis(m, c) & VIS_SUBTREE != 0 {
                 let mut todo = args;
                 m.dt_process(trie, 0, &mut todo, c, &mut out)?;
             }
@@ -1660,9 +1961,10 @@ impl Meta {
         }
         out.truncate(next);
     }
-    fn dt_all<Tr: TrieRead + ?Sized>(&self, trie: &Tr, n: u32, out: &mut Vec<u32>) {
+    fn dt_all<Tr: InstTrieVis>(&mut self, trie: &Tr, n: u32, out: &mut Vec<u32>) {
+        crate::units::unit(crate::units::Path::Traverse);
         self.dt_push_leaf(trie.vals(n), out);
-        if let Some(s) = trie.star(n) {
+        if let Some(s) = trie.star(n) && trie.node_vis(self, s) & VIS_SUBTREE != 0 {
             self.dt_all(trie, s, out);
         }
         for (_, c) in self.dt_sorted_children(trie, n) {
@@ -1670,10 +1972,10 @@ impl Meta {
         }
     }
 
-    /// The children of `n` but the star in the order Lean's trie keeps them (`binInsertM` by `Key.lt`), which
+    /// The visible children of `n` but the star in the order Lean's trie keeps them (`binInsertM` by `Key.lt`), which
     /// `getUnify` visits when every edge matches.
-    fn dt_sorted_children<Tr: TrieRead + ?Sized>(&self, trie: &Tr, n: u32) -> Vec<(Key, u32)> {
-        let mut cs: Vec<(Key, u32)> = trie.children(n).collect();
+    fn dt_sorted_children<Tr: InstTrieVis>(&mut self, trie: &Tr, n: u32) -> Vec<(Key, u32)> {
+        let mut cs: Vec<(Key, u32)> = trie.children(n).filter(|&(_, c)| trie.node_vis(self, c) & VIS_SUBTREE != 0).collect();
         cs.sort_by(|a, b| self.dt_key_cmp(a.0, b.0));
         cs
     }
@@ -1710,9 +2012,10 @@ impl Meta {
         }
     }
     /// Lean's `getUnify` traversal from node `n`, with `todo` the terms still to match (restored on return).
-    fn dt_process<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, skip: u32, todo: &mut Vec<Expr>, n: u32, out: &mut Vec<u32>) -> R<()> {
+    fn dt_process<Tr: InstTrieVis>(&mut self, trie: &Tr, skip: u32, todo: &mut Vec<Expr>, n: u32, out: &mut Vec<u32>) -> R<()> {
         if skip > 0 {
-            if let Some(s) = trie.star(n) {
+            crate::units::unit(crate::units::Path::Traverse);
+            if let Some(s) = trie.star(n) && trie.node_vis(self, s) & VIS_SUBTREE != 0 {
                 self.dt_process(trie, skip - 1, todo, s, out)?;
             }
             for (k, c) in self.dt_sorted_children(trie, n) {
@@ -1724,20 +2027,20 @@ impl Meta {
             self.dt_push_leaf(trie.vals(n), out);
             return Ok(());
         }
-        if trie.is_leaf(n) {
+        if trie.node_vis(self, n) & VIS_CHILDREN == 0 {
             return Ok(());
         }
         let e = todo.pop().unwrap();
         let (k, args) = self.dt_key_args(e, false)?;
-        if let Some(s) = trie.star(n) {
+        if let Some(s) = trie.star(n) && trie.node_vis(self, s) & VIS_SUBTREE != 0 {
             self.dt_process(trie, 0, todo, s, out)?;
         }
         if k == Key::Star {
-            // The star edge was visited above; now every other edge, skipping its arguments.
+            // The star edge was visited above; now every other visible edge, skipping its arguments.
             for (k2, c) in self.dt_sorted_children(trie, n) {
                 self.dt_process(trie, k2.arity(), todo, c, out)?;
             }
-        } else if let Some(c) = trie.child(n, k) {
+        } else if let Some(c) = trie.child(n, k) && trie.node_vis(self, c) & VIS_SUBTREE != 0 {
             let len = todo.len();
             todo.extend(args);
             self.dt_process(trie, 0, todo, c, out)?;
@@ -1750,34 +2053,34 @@ impl Meta {
     /// Lean's `getMatch`: the values of patterns that `e` is an instance of, at reducible
     /// transparency.
     pub fn dt_get_match<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<u32>> {
-        self.uncounted_match(|m| Ok(m.dt_get_match_core(trie, e)?.1))
+        Ok(self.dt_get_match_core(trie, e)?.1)
     }
 
     /// Lean's `getMatchLiberal` visits the star root and then every leaf beneath the matching root.
     pub fn dt_get_match_liberal<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<(Tr::Value, u32)>> {
-        self.uncounted_match(|m| m.dt_get_match_liberal_go(trie, e))
-    }
-
-    fn dt_get_match_liberal_go<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<(Tr::Value, u32)>> {
+        let root = trie.root();
+        if !trie.has_children(self, root) {
+            return Ok(Vec::new());
+        }
         self.with_transparency(T::Reducible, |m| {
             let reduced = m.dt_reduce(e, true)?;
             let (_, args) = m.st.app_args(reduced);
             let num_args = args.len() as u32;
             let (key, _) = m.dt_key_args_mode(reduced, true, true)?;
             let mut out = Vec::new();
-            let root = trie.root();
-            if let Some(star) = trie.edge(root, Key::Star) {
+            if let Some(star) = trie.edge(m, root, Key::Star) {
                 trie.push_values(star, &mut out);
             }
             if key != Key::Star {
-                let mut todo = trie.edge(root, key).into_iter().collect::<Vec<_>>();
+                let mut todo = trie.edge(m, root, key).into_iter().collect::<Vec<_>>();
                 let mut keys = Vec::new();
                 while let Some(node) = todo.pop() {
+                    crate::units::unit(crate::units::Path::Traverse);
                     trie.push_values(node, &mut out);
-                    trie.push_child_keys(node, &mut keys);
+                    trie.push_child_keys(m, node, &mut keys);
                     keys.sort_unstable_by(|&a, &b| m.dt_key_cmp(a, b));
                     keys.dedup();
-                    todo.extend(keys.drain(..).rev().filter_map(|key| trie.edge(node, key)));
+                    todo.extend(keys.drain(..).rev().filter_map(|key| trie.edge(m, node, key)));
                 }
             }
             Ok(out.into_iter().map(|value| (value, num_args)).collect())
@@ -1785,14 +2088,17 @@ impl Meta {
     }
     /// The matches of `e` and the key of `e` (Lean's `getMatchCore`).
     fn dt_get_match_core<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<(Key, Vec<Tr::Value>)> {
+        let root = trie.root();
+        if !trie.has_children(self, root) {
+            return Ok((Key::Other, Vec::new()));
+        }
         self.with_transparency(T::Reducible, |m| {
             let mut out = Vec::new();
-            let root = trie.root();
-            if let Some(s) = trie.edge(root, Key::Star) {
+            if let Some(s) = trie.edge(m, root, Key::Star) {
                 trie.push_values(s, &mut out);
             }
             let (k, mut args) = m.dt_key_args_mode(e, true, true)?;
-            if k != Key::Star && let Some(c) = trie.edge(root, k) {
+            if k != Key::Star && let Some(c) = trie.edge(m, root, k) {
                 m.dt_match_loop(trie, &mut args, c, &mut out)?;
             }
             Ok((k, out))
@@ -1804,15 +2110,15 @@ impl Meta {
             trie.push_values(n, out);
             return Ok(());
         }
-        if !trie.has_children(n) {
+        if !trie.has_children(self, n) {
             return Ok(());
         }
         let e = todo.pop().unwrap();
         let (k, args) = self.dt_key_args_mode(e, false, true)?;
-        if let Some(s) = trie.edge(n, Key::Star) {
+        if let Some(s) = trie.edge(self, n, Key::Star) {
             self.dt_match_loop(trie, todo, s, out)?;
         }
-        if k != Key::Star && let Some(c) = trie.edge(n, k) {
+        if k != Key::Star && let Some(c) = trie.edge(self, n, k) {
             let len = todo.len();
             todo.extend(args);
             self.dt_match_loop(trie, todo, c, out)?;
@@ -1825,13 +2131,12 @@ impl Meta {
     /// Lean's `getMatchWithExtra`: matches of `e` and of its application prefixes, with the number of
     /// arguments left out.
     pub(crate) fn dt_get_match_with_extra<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<(Tr::Value, u32)>> {
-        self.uncounted_match(|m| m.dt_get_match_with_extra_go(trie, e))
-    }
-
-    fn dt_get_match_with_extra_go<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<(Tr::Value, u32)>> {
+        if !trie.has_children(self, trie.root()) {
+            return Ok(Vec::new());
+        }
         let (k, found) = self.dt_get_match_core(trie, e)?;
         let mut out: Vec<_> = found.into_iter().map(|v| (v, 0)).collect();
-        if !matches!(self.st.get(e), E::App(..)) || !trie.may_match_prefix(k) {
+        if !matches!(self.st.get(e), E::App(..)) || !trie.may_match_prefix(self, k) {
             return Ok(out);
         }
         let (mut p, mut extra) = (e, 0);

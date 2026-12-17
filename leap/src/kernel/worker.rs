@@ -134,6 +134,8 @@ pub struct SectionAt {
 /// modules it installed or committed, in order, and the partial definitions the modules export as axioms.
 #[derive(Clone, Default)]
 pub struct KernelSources {
+    /// Packed dependency slots in the kernel image, and its first free slot.
+    pub(crate) image_slots: Option<(Vec<u32>, u32)>,
     pub image: Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>,
     pub registered: Vec<(u32, String)>,
     /// Each without its partial axioms, which grow with the build: an import root computes those of the sections it
@@ -146,6 +148,20 @@ pub struct KernelSources {
 }
 
 impl KernelSources {
+    pub(crate) fn image_index(&self, index: u32) -> u32 {
+        let Some((slots, end)) = &self.image_slots else { return index };
+        slots.get(index as usize).copied().unwrap_or_else(|| end + (index - slots.len() as u32))
+    }
+
+    pub(crate) fn image_module(&self, mut module: NativeModule) -> NativeModule {
+        if self.image_slots.is_some() {
+            module.index = self.image_index(module.index);
+            for (i, _) in &mut module.imports { *i = self.image_index(*i); }
+            for (i, _) in &mut module.partial_axioms { *i = self.image_index(*i); }
+        }
+        module
+    }
+
     /// The imported sections in the closure of `imports`, in installation order.
     pub(crate) fn closure(&self, imports: &[u32]) -> Vec<&(NativeModule, SectionAt)> {
         let mut wanted: rustc_hash::FxHashSet<u32> = imports.iter().copied().collect();
@@ -1399,7 +1415,7 @@ impl BuildKernel {
             .collect();
         kernel.register_modules(&pending)?;
         for (module, at) in imported {
-            kernel.import_section_async(module, at)?;
+            kernel.import_section_async(sources.image_module(module), at)?;
         }
         kernel.publish_frozen()?;
         Ok(kernel)
@@ -1463,14 +1479,18 @@ impl BuildKernel {
                 w.done()?;
                 in_flight -= 1;
             }
-            w.request(&Request::ImportSection(module.clone(), at.clone()));
+            w.request(&Request::ImportSection(sources.image_module(module.clone()), at.clone()));
             in_flight += 1;
         }
         while in_flight > 0 {
             w.done()?;
             in_flight -= 1;
         }
-        w.request(&Request::EnterRoot { index: root, name: name.to_owned(), imports: imports.to_vec(), partial_axioms: partial_axioms.to_vec() });
+        w.request(&Request::EnterRoot {
+            index: sources.image_index(root), name: name.to_owned(),
+            imports: imports.iter().map(|&i| sources.image_index(i)).collect(),
+            partial_axioms: partial_axioms.iter().map(|(i, n)| (sources.image_index(*i), n.clone())).collect(),
+        });
         w.done()?;
         Ok(kernel)
     }
@@ -4326,6 +4346,24 @@ pub fn serve() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_kernel_slots_preserve_imports_and_partial_owners() {
+        let module = NativeModule {
+            index: 4, name: "Target".into(),
+            imports: vec![(0, [1; 32]), (1, [2; 32]), (2, [3; 32]), (3, [4; 32])],
+            partial_axioms: vec![(2, vec![]), (3, vec![])],
+        };
+        let mut sources = KernelSources::default();
+        assert_eq!(sources.image_module(module.clone()), module);
+        // The image has siblings at 1 and 3. The packed set orders its imports
+        // differently and the first newly built module follows all five slots.
+        sources.image_slots = Some((vec![0, 4, 2], 5));
+        let mapped = sources.image_module(module);
+        assert_eq!(mapped.index, 6);
+        assert_eq!(mapped.imports, vec![(0, [1; 32]), (4, [2; 32]), (2, [3; 32]), (5, [4; 32])]);
+        assert_eq!(mapped.partial_axioms, vec![(2, vec![]), (5, vec![])]);
+    }
 
     /// A kernel for a test's checks, on the calling thread as an endpoint of its own (its cancellation flag).
     fn test_kernel() -> Kernel {

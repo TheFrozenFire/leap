@@ -132,6 +132,7 @@ pub struct HostFns {
     has_tag: u32,
     linters_ref: u32,
     scoped_header_linter: u32,
+    scoped_aeneas_extract_attr: u32,
     /// `Simp.preDefault`, whose closures carry the simprocs `Simp.mkMethods` runs.
     simp_pre_default: Option<lean_rt::typed::IrFn<lean_rt::overrides::SimpPreDefaultBoxed>>,
 }
@@ -166,6 +167,9 @@ pub struct MetaHost<C: Core> {
     source_text: Option<(std::rc::Rc<str>, Obj<lean_rt::view::Str>)>,
     /// Extra reference keeping the current module's `fileName` string object alive and unshared while tracked.
     file_name_obj: Option<Obj<lean_rt::view::Str>>,
+    /// True only while initializing `Aeneas.Extract.Extract`, so `Lean.registerBuiltinAttribute` wraps its five
+    /// `mkAttribute` attributes in `leap.macro.scopedAeneasExtractAttr`.
+    in_aeneas_extract_init: bool,
     diagnostic_file: Option<Obj<messages::DiagnosticFile>>,
     /// The LeapMeta functions building Lean's info trees, and the number of info tree conversions so far.
     /// The term primitives' Lean functions, resolved at load.
@@ -1746,18 +1750,47 @@ fn prune_region_packs(dir: &std::path::Path, keep_stem: &str, max_packs: usize) 
     }
 }
 
-/// Compute the region-pack key and on-disk `.pack` / `.idx` paths for `raw` (sorts `raw` by hash).
-fn startup_pack_location(raw: &mut [([u8; 32], std::path::PathBuf, usize, usize)]) -> ([u8; 32], std::path::PathBuf, std::path::PathBuf, String) {
-    raw.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+fn startup_pack_key<'a>(sections: impl Iterator<Item = (&'a [u8; 32], usize)>) -> [u8; 32] {
     let mut h = blake3::Hasher::new();
     h.update(REGION_PACK_MAGIC);
     h.update(lean_rt::region::lean_version().as_bytes());
     h.update(&STARTUP_PACK_BASE.to_le_bytes());
-    for (hash, _, _, len) in raw.iter() {
+    for (hash, len) in sections {
         h.update(hash);
-        h.update(&(*len as u64).to_le_bytes());
+        h.update(&(len as u64).to_le_bytes());
     }
-    let key = *h.finalize().as_bytes();
+    *h.finalize().as_bytes()
+}
+
+/// Sibling edits can extend a packed workspace by just a few imports. Map the
+/// shared sections at their original offsets and load the delta by artifact.
+/// Verify the pack's own versioned key before using any of its packed pointers.
+fn workspace_subpack(
+    dir: &std::path::Path, hashes: &rustc_hash::FxHashSet<[u8; 32]>, bytes: usize,
+) -> Option<([u8; 32], std::path::PathBuf, std::path::PathBuf)> {
+    let mut best = None;
+    let mut covered = 0;
+    for file in std::fs::read_dir(dir).ok()?.flatten() {
+        let path = file.path();
+        if path.extension().is_none_or(|ext| ext != "idx") { continue; }
+        let Ok(index) = std::fs::read(&path) else { continue };
+        let Ok((key, _, entries)) = bincode::deserialize::<([u8; 32], usize, Vec<([u8; 32], PackedSection)>)>(&index) else { continue };
+        if entries.len() * 4 < hashes.len() * 3 || entries.iter().any(|(hash, _)| !hashes.contains(hash)) { continue; }
+        let size = entries.iter().map(|(_, e)| e.size).sum::<usize>();
+        if size <= covered || size * 4 < bytes * 3 { continue; }
+        let pack = path.with_extension("pack");
+        if pack.is_file() && key == startup_pack_key(entries.iter().map(|(hash, e)| (hash, e.size))) {
+            covered = size;
+            best = Some((key, pack, path));
+        }
+    }
+    best
+}
+
+/// Compute the region-pack key and on-disk `.pack` / `.idx` paths for `raw` (sorts `raw` by hash).
+fn startup_pack_location(raw: &mut [([u8; 32], std::path::PathBuf, usize, usize)]) -> ([u8; 32], std::path::PathBuf, std::path::PathBuf, String) {
+    raw.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let key = startup_pack_key(raw.iter().map(|(hash, _, _, len)| (hash, *len)));
     let dir = cache_dir().join("region-packs");
     let stem = lean_rt::native::hex(&key[..16]);
     let pack_path = dir.join(format!("{stem}.pack"));
@@ -1958,6 +1991,11 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
     }
     let (key, pack_path, idx_path) = if pack_path.is_file() && idx_path.is_file() {
         (key, pack_path, idx_path)
+    } else if ALLOW_STARTUP_PACK_CREATE.with(std::cell::Cell::get)
+        && let Some(paths) = workspace_subpack(pack_path.parent().expect("region-packs dir"), &seen_hashes,
+            raw.iter().map(|r| r.3).sum())
+    {
+        paths
     } else if allow_create {
         let Some(paths) = write_startup_pack_if_missing(raw, 16) else { return false; };
         paths
@@ -2032,6 +2070,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         source: persistent_source(""),
         source_text: None,
         file_name_obj: None,
+        in_aeneas_extract_init: false,
         diagnostic_file: None,
         term_fns: None,
         info_epoch: 0,
@@ -2141,6 +2180,8 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         rt.over_typed("leap.macro.resolveNamespace", m_resolve_namespace::<C>());
         rt.over_typed("leap.macro.resolveGlobalName", m_resolve_global_name::<C>());
         rt.over_typed("leap.macro.scopedHeaderLinter", m_scoped_header_linter::<C>());
+        rt.over_typed("leap.macro.scopedAeneasExtractAttr", m_scoped_aeneas_extract_attr::<C>());
+        rt.over_typed("Lean.registerBuiltinAttribute", m_register_builtin_attribute::<C>());
         boundary::register(rt);
         discr_tree::register(rt);
         library_search::register(rt);
@@ -2353,6 +2394,7 @@ impl<C: Core> Meta<C> {
             has_tag: fun(&mut rt, "Lean.TagAttribute.hasTag"),
             linters_ref: fun(&mut rt, "Lean.Elab.Command.lintersRef"),
             scoped_header_linter: rt.fun_id_of(Obj::<lean_rt::views::Name>::of_str("leap.macro.scopedHeaderLinter").borrow()),
+            scoped_aeneas_extract_attr: rt.fun_id_of(Obj::<lean_rt::views::Name>::of_str("leap.macro.scopedAeneasExtractAttr").borrow()),
             simp_pre_default: Some(rt.ir_fn().unwrap_or_else(|e| panic!("meta layer: {}", e.0))),
         };
         // The functions the host calls through `lean_rt::calls`, each as its stub passes it.
@@ -2403,7 +2445,11 @@ impl<C: Core> Meta<C> {
             }
             let t = std::time::Instant::now();
             let n = rt.init_order.len();
+            let has_aeneas_extract_init = runs.iter().enumerate()
+                .any(|(i, &ran)| ran && name_string(rt.host.im.module_name(i)) == "Aeneas.Extract.Extract");
+            rt.host.in_aeneas_extract_init = has_aeneas_extract_init;
             let failed = rt.run_inits();
+            rt.host.in_aeneas_extract_init = false;
             if runs.iter().enumerate().any(|(i, &ran)| ran && name_string(rt.host.im.module_name(i)) == "Mathlib.Tactic.Linter.Header") {
                 let _ = env::wrap_header_linter(&mut rt, 0);
             }
@@ -4402,6 +4448,30 @@ mod trace_messages_tests {
 #[cfg(test)]
 mod startup_cache_tests {
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn workspace_subpack_requires_compatible_sections_and_version() {
+        use super::{PackedSection, startup_pack_key, workspace_subpack};
+        let root = std::env::temp_dir().join(format!("leap-subpack-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let entries: Vec<_> = (0..3u8).map(|i| ([i; 32], PackedSection {
+            offset: i as usize * 4096, size: 4096, root_rel: 0, parts_rel: [0; 4],
+        })).collect();
+        let key = startup_pack_key(entries.iter().map(|(h, e)| (h, e.size)));
+        let requested = (0..4u8).map(|i| [i; 32]).collect();
+        let write = |version: [u8; 32]| {
+            std::fs::write(root.join("test.idx"), bincode::serialize(&(version, 12288usize, &entries)).unwrap()).unwrap();
+        };
+        write(key);
+        assert!(workspace_subpack(&root, &requested, 16384).is_none());
+        std::fs::File::create(root.join("test.pack")).unwrap().set_len(12288).unwrap();
+        assert_eq!(workspace_subpack(&root, &requested, 16384).unwrap().0, key);
+        let unrelated = (1..5u8).map(|i| [i; 32]).collect();
+        assert!(workspace_subpack(&root, &unrelated, 16384).is_none());
+        write([0; 32]);
+        assert!(workspace_subpack(&root, &requested, 16384).is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     /// Of directories idle for two days, the 8 most recently used stay; a directory used within the day stays
     /// whatever its rank.
@@ -7905,6 +7975,105 @@ lean_rt::prim! {
         let out = rt.apply_objs(orig, [stx, ctx, state, world]);
         rt.io.set_source_relative_read(prev_src_rel);
         if let Ok(ref res) = out && !res.borrow().is_scalar() && res.borrow().obj_tag() == 0 {
+            rt.set_file_name_observed(prev_obs);
+        }
+        out
+    }
+}
+
+/// Whether `Aeneas.Extract.getLocalFileName` is proven checkout-independent for `module` at `file_name`:
+/// `module` starts with `Aeneas.` (no empty or path-separator segments) and normalized `file_name` equals
+/// `{module with . -> /}.lean` or ends with `/{module with . -> /}.lean`, so scanning path segments in reverse for
+/// `"Aeneas"` always stops within the module's relative path and never inspects any checkout prefix.
+fn is_canonical_aeneas_module_path(module: &str, file_name: &str) -> bool {
+    let Some(rest) = module.strip_prefix("Aeneas.") else { return false };
+    if rest.is_empty() || rest.split('.').any(|c| c.is_empty() || c.contains('/') || c.contains('\\')) {
+        return false;
+    }
+    let rel = format!("{}.lean", module.replace('.', "/"));
+    let norm = file_name.replace('\\', "/");
+    norm == rel || norm.ends_with(&format!("/{rel}"))
+}
+
+/// Whether a Lean `Syntax` tree contains a `by` tactic block or `include_str` term.
+fn stx_has_unsafe_eval(stx: Ref<'_>) -> bool {
+    if stx.is_scalar() || stx.obj_tag() != 1 {
+        return false;
+    }
+    if let Ok(kind) = stx.field(1).downcast::<lean_rt::views::Name>() {
+        let name = name_string(kind);
+        if matches!(name.as_str(), "Lean.Parser.Term.byTactic" | "Lean.includeStr") {
+            return true;
+        }
+    }
+    let args = stx.field(2);
+    if !args.is_scalar() {
+        for i in 0..args.array_size() {
+            if stx_has_unsafe_eval(args.array_get(i)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+lean_rt::prim! {
+    /// Wrap `Aeneas.Extract`'s five `mkAttribute` attributes (`rustType`, `rustTraitDecl`, `rustFun`, `rustTraitImpl`,
+    /// `rustConst`) when registered during `Aeneas.Extract.Extract` initialization so `getLocalFileName` stays
+    /// portable for canonical `Aeneas.*` modules while failing closed everywhere else.
+    fn m_register_builtin_attribute[C: Core](rt: MetaHost<C>, attr: Obj, world: lean_rt::typed::Erased) -> Obj {
+        let attr = if rt.host.in_aeneas_extract_init && !attr.borrow().is_scalar() {
+            let core = attr.borrow().field(0);
+            let is_aeneas_extract_attr = !core.is_scalar()
+                && core.field(0).downcast::<lean_rt::views::Name>().is_ok_and(|n| name_string(n) == "Aeneas.Extract.mkAttribute")
+                && core.field(1).downcast::<lean_rt::views::Name>().is_ok_and(|n| {
+                    matches!(
+                        name_string(n).as_str(),
+                        "rustType" | "rustTraitDecl" | "rustFun" | "rustTraitImpl" | "rustConst"
+                    )
+                });
+            if is_aeneas_extract_attr {
+                let orig_add = attr.borrow().field(1);
+                let scoped = rt.host.fns.scoped_aeneas_extract_attr;
+                if orig_add.closure_info().is_none_or(|(fun, _, _)| fun != scoped) {
+                    let wrapped_add = Obj::closure_of(scoped, 7, vec![orig_add.to_owned()]);
+                    Obj::ctor(0, [core.to_owned(), wrapped_add, attr.borrow().field(2).to_owned()], 0)
+                } else {
+                    attr
+                }
+            } else {
+                attr
+            }
+        } else {
+            attr
+        };
+        rt.fallback_fn((attr, world))
+    }
+}
+
+lean_rt::prim! {
+    /// Scoped wrapper around `Aeneas.Extract.mkAttribute`'s `AttributeImpl.add`: preserves `file_name_observed` only
+    /// when elaborating a canonical `Aeneas.*` module with unmodified `Core.Context.fileName`, no tactic/`include_str`
+    /// syntax in `stx`, zero IO observations during the call, and normal `EStateM.Result.ok` completion.
+    fn m_scoped_aeneas_extract_attr[C: Core](
+        rt: MetaHost<C>, orig: Obj, decl: Obj, stx: Obj, kind: Obj, core_ctx: Obj, core_st: Obj, world: Obj,
+    ) -> Obj {
+        let module = rt.elab().module;
+        let module_name = rt.elab().m.st_ref().names.display(module);
+        let canonical = rt.host.file_name_obj.as_ref().is_some_and(|f| {
+            core_ctx.borrow().downcast::<lean_rt::views::CoreContext>().is_ok_and(|ctx| {
+                ctx.to_cold().file_name().addr() == f.borrow().addr()
+            }) && is_canonical_aeneas_module_path(&module_name, f.borrow().as_str())
+        }) && !stx_has_unsafe_eval(stx.borrow());
+        let prev_obs = rt.file_name_observed();
+        let reads_before = rt.io.observed_count();
+        let out = rt.apply_objs(orig, [decl, stx, kind, core_ctx, core_st, world]);
+        if canonical
+            && rt.io.observed_count() == reads_before
+            && let Ok(ref res) = out
+            && !res.borrow().is_scalar()
+            && res.borrow().obj_tag() == 0
+        {
             rt.set_file_name_observed(prev_obs);
         }
         out

@@ -104,6 +104,10 @@ fn project_cache(source: &Path) -> (PathBuf, Retention) {
 }
 
 impl Lease {
+    pub(super) fn reader(path: PathBuf, file: File) -> Self {
+        Self { path, file, writer: None }
+    }
+
     pub fn acquire(source: &Path, key: &str) -> Self {
         let (root, retention) = project_cache(source);
         Self::in_project(&root, key, retention)

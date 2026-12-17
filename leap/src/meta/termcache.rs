@@ -112,6 +112,7 @@ impl<const ALPHA: bool> ShapeKeys<ALPHA> {
     /// promote a closed term to persistent storage while this cache is live.
     pub(crate) fn key(&mut self, st: &Store, e: Expr) -> Expr {
         if let Some(&key) = self.expr_keys.get(&e) { return key; }
+        crate::units::unit(crate::units::Path::Traverse);
         let shape = match st.get(e) {
             E::App(f, a) => E::App(self.key(st, f), self.key(st, a)),
             E::Lam(name, bi, t, b) => {

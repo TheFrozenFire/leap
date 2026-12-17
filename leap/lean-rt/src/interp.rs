@@ -1455,8 +1455,8 @@ impl<H: Host> Rt<H> {
     }
 
     /// Replace the temporary cold-load name hash map with a compact imported `FunctionIndex` and trim slack.
-    pub(crate) fn compact_imported_index(&mut self, saved_names: Option<crate::load::FunctionIndex>) {
-        self.imported_names = saved_names.unwrap_or_else(|| crate::load::FunctionIndex::new_prefix(&self.fns, self.fns.imported_len()));
+    pub(crate) fn compact_imported_index(&mut self) {
+        self.imported_names = crate::load::FunctionIndex::new_prefix(&self.fns, self.fns.imported_len());
         self.by_name = Default::default();
         self.entry.shrink_to_fit();
     }
@@ -2028,7 +2028,10 @@ impl<H: Host> Rt<H> {
         rows: crate::load::MappedRows,
         registered: FxHashMap<u32, (Kind<H>, bool)>,
     ) {
-        debug_assert!(self.fns.is_empty() && self.entry.is_empty());
+        debug_assert!(self.fns.imported.is_empty());
+        debug_assert!(self.fns.added.is_empty() || self.fns.added.len() == rows.len());
+        self.fns.added = Vec::new();
+        self.by_name = Default::default();
         self.entry.resize_slow(rows.len());
         self.fns.install_mapped(rows, registered);
     }
@@ -6008,7 +6011,7 @@ mod tests {
         let a = ir(&mut rt, "CompactA", 1, vec![], vec![]);
         let b = ir(&mut rt, "CompactB", 1, vec![], vec![]);
         rt.fns.finish_imports();
-        rt.compact_imported_index(None);
+        rt.compact_imported_index();
         assert!(rt.fns.changed.is_empty());
         assert!(rt.by_name.is_empty());
         assert_eq!(rt.find_str("CompactA"), Some(a));
