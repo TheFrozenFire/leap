@@ -815,11 +815,12 @@ impl Drop for MachineLanePool {
     }
 }
 
-/// Combined used-memory thresholds when multiple builds share a machine: keep concurrent peak anon at or below
-/// stock's (~18.4 GiB) regardless of whether the host has 32 GiB or 64+ GiB of RAM.
-const CONCURRENT_HIGH_USED: u64 = 12 << 30;
-const CONCURRENT_MID_USED: u64 = 15 << 30;
-const CONCURRENT_USED_CEILING: u64 = 17 << 30;
+/// Combined used-memory thresholds when multiple builds share a machine: keep concurrent peak anon comfortably
+/// below stock's (~18.4 GiB) even after already-running heavy lanes finish ramping, on both 32 GiB and 64+ GiB
+/// hosts.
+const CONCURRENT_HIGH_USED: u64 = 9 << 30;
+const CONCURRENT_MID_USED: u64 = 12 << 30;
+const CONCURRENT_USED_CEILING: u64 = 14 << 30;
 
 impl MachineLanePool {
     fn open(dir: PathBuf, solo_capacity: usize, cores: usize, total_mem: u64) -> Self {
@@ -869,10 +870,11 @@ impl MachineLanePool {
     }
 
     /// Machine-wide concurrent source-lane budget across `active_builds` live builds, scaled dynamically by both
-    /// relative headroom (`avail / total_mem`) and absolute used RAM (`total_mem - avail`): full core parallelism
-    /// (`cores`-bounded) while `avail >= 60%` RAM and `used <= 12 GiB`, stepping down to `solo_capacity` at
-    /// `avail >= 50%` and `used <= 15 GiB`, and `solo_capacity / 2` above that so concurrent heavy waves stay at or
-    /// below stock's peak on both 32 GiB and 64+ GiB machines.
+    /// relative headroom (`avail / total_mem`) and absolute used RAM (`total_mem - avail`): up to 75% of cores
+    /// (`6 + 6 = 12` on 16c, leaving cores for zygotes and kernel workers) while `avail >= 60%` RAM and
+    /// `used <= 9 GiB`, stepping down to `solo_capacity` (`4 + 4 = 8`) at `avail >= 50%` and `used <= 12 GiB`,
+    /// and `solo_capacity / 2` (`2 + 2 = 4`) above that so concurrent heavy waves stay below stock's peak on both
+    /// 32 GiB and 64+ GiB machines.
     fn effective_slots(solo_capacity: usize, cores: usize, total_mem: u64, active_builds: usize, avail: u64) -> usize {
         let solo_capacity = solo_capacity.max(1);
         let cores = cores.max(1);
@@ -883,7 +885,8 @@ impl MachineLanePool {
         let high = total_mem.saturating_mul(60) / 100;
         let mid = total_mem.saturating_mul(50) / 100;
         if avail >= high && used <= CONCURRENT_HIGH_USED {
-            cores.min(solo_capacity.saturating_mul(active_builds)).max(active_builds)
+            let high_cap = ((cores * 3) / 4).max(solo_capacity.min(cores));
+            high_cap.min(solo_capacity.saturating_mul(active_builds)).max(active_builds)
         } else if avail >= mid && used <= CONCURRENT_MID_USED {
             solo_capacity.max(active_builds)
         } else {
@@ -901,15 +904,15 @@ impl MachineLanePool {
     }
 
     /// Admission headroom margin: unchanged (`ADMISSION_MARGIN`) for a solo build; when concurrent builds share the
-    /// host, enforces both at least 45% free RAM and a 17 GiB combined used-RAM ceiling so heavy waves stay below
-    /// stock's peak on 32 GiB and 64+ GiB machines alike without OOMs.
+    /// host, enforces both at least 50% free RAM and a 14 GiB combined used-RAM ceiling so already-forked heavy
+    /// lanes stay below stock's peak on 32 GiB and 64+ GiB machines alike without OOMs.
     fn admission_margin(total_mem: u64, active_builds: usize) -> u64 {
         if active_builds <= 1 {
             ADMISSION_MARGIN
         } else {
             total_mem
                 .saturating_sub(CONCURRENT_USED_CEILING)
-                .max(total_mem.saturating_mul(45) / 100)
+                .max(total_mem / 2)
                 .max(ADMISSION_MARGIN)
         }
     }
@@ -2441,31 +2444,31 @@ mod tests {
         assert_eq!(MachineLanePool::admission_margin(total, 1), ADMISSION_MARGIN);
 
         // Two concurrent builds on 16c / 32 GiB:
-        // - High headroom (>= 60% = 19.2 GiB): full 8+8 = 16 lanes (no slowdown on light/medium waves).
-        // - Medium headroom (50-60% = 16-19.2 GiB): 4+4 = 8 lanes.
-        // - Tight headroom (< 50% = < 16 GiB): 2+2 = 4 lanes + 45% admission margin.
+        // - High headroom (>= 60% and <= 9 GiB used): 6+6 = 12 lanes (leaving cores for zygotes & kernel workers).
+        // - Medium headroom (>= 50% and <= 12 GiB used): 4+4 = 8 lanes.
+        // - Tight headroom (> 12 GiB used or < 50% avail): 2+2 = 4 lanes + 14 GiB used ceiling.
         let mut p2 = MachineLanePool::open(dir.clone(), 8, 16, total);
         let t1 = t0 + POOL_BUILD_POLL;
         assert_eq!(p1.active_builds(t1), 2);
         assert_eq!(p2.active_builds(t1), 2);
-        let eff_high = MachineLanePool::effective_slots(8, 16, total, 2, 22 * gib);
-        assert_eq!(eff_high, 16);
-        assert_eq!(MachineLanePool::fair_share(eff_high, 2), 8);
-        // On an 8-core machine, high headroom caps at 8 total (4+4).
-        assert_eq!(MachineLanePool::effective_slots(8, 8, total, 2, 22 * gib), 8);
-        let eff_mid = MachineLanePool::effective_slots(8, 16, total, 2, 17 * gib);
+        let eff_high = MachineLanePool::effective_slots(8, 16, total, 2, 24 * gib);
+        assert_eq!(eff_high, 12);
+        assert_eq!(MachineLanePool::fair_share(eff_high, 2), 6);
+        // On an 8-core machine, high headroom stays bounded at 8 total (4+4).
+        assert_eq!(MachineLanePool::effective_slots(8, 8, total, 2, 24 * gib), 8);
+        let eff_mid = MachineLanePool::effective_slots(8, 16, total, 2, 21 * gib);
         assert_eq!(eff_mid, 8);
         assert_eq!(MachineLanePool::fair_share(eff_mid, 2), 4);
-        let eff_tight = MachineLanePool::effective_slots(8, 16, total, 2, 14 * gib);
+        let eff_tight = MachineLanePool::effective_slots(8, 16, total, 2, 18 * gib);
         assert_eq!(eff_tight, 4);
         assert_eq!(MachineLanePool::fair_share(eff_tight, 2), 2);
         assert_eq!(MachineLanePool::admission_margin(total, 2), total - CONCURRENT_USED_CEILING);
 
-        // On a 64 GiB machine, absolute used-RAM thresholds (12 / 15 / 17 GiB) still throttle past stock's peak.
+        // On a 64 GiB machine, absolute used-RAM thresholds (9 / 12 / 14 GiB) still throttle below stock's peak.
         let total64 = 64 * gib;
-        assert_eq!(MachineLanePool::effective_slots(8, 16, total64, 2, 54 * gib), 16); // 10 GiB used -> full speed
-        assert_eq!(MachineLanePool::effective_slots(8, 16, total64, 2, 50 * gib), 8);  // 14 GiB used -> 4+4
-        assert_eq!(MachineLanePool::effective_slots(8, 16, total64, 2, 48 * gib), 4);  // 16 GiB used -> 2+2
+        assert_eq!(MachineLanePool::effective_slots(8, 16, total64, 2, 56 * gib), 12); // 8 GiB used -> 6+6
+        assert_eq!(MachineLanePool::effective_slots(8, 16, total64, 2, 53 * gib), 8);  // 11 GiB used -> 4+4
+        assert_eq!(MachineLanePool::effective_slots(8, 16, total64, 2, 50 * gib), 4);  // 14 GiB used -> 2+2
         assert_eq!(MachineLanePool::admission_margin(total64, 2), total64 - CONCURRENT_USED_CEILING);
 
         // Under medium headroom (eff_mid = 8), two builds take 4 slots each; a 9th fails until one drops.
