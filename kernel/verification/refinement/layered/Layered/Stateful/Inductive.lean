@@ -7718,37 +7718,6 @@ private theorem nested_replace_mapping_prefix :
       cases Result.ok_injective run
       exact hpre
 
-private theorem template_synthetic_not_denotesName {s s1 s2 : parse.Input}
-    {checks0 checks1 : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
-    {skip : alloc.vec.Vec U32} {tmpl0 tmpl : inductive.Nested}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hkeys : NameKeysOK s.env)
-    (hnew : inductive.Nested.new_template s checks0 inds ctors skip = .ok (.Ok tmpl0, s1, checks1))
-    (hrep : inductive.Nested.replace_ctors tmpl0 s1 = .ok (r, tmpl, s2)) :
-    s1.env = s.env ∧ s2.env = s.env ∧ (tmpl.mapping.val.map Prod.fst).Nodup ∧
-    (∀ p ∈ tmpl.mapping.val, arenaLen s.env.names ≤ p.1.val) ∧
-    ∀ p ∈ tmpl.mapping.val, ∀ nm, ¬ DenotesName s2 p.1 nm := by
-  obtain ⟨hs1, hs2, hnd, hge⟩ := nested_template_mapping_ok hnew hrep
-  have hge' : ∀ p ∈ tmpl.mapping.val, arenaLen s.env.names ≤ p.1.val :=
-    fun p hp => hge p hp hkeys.tables.1.bounded
-  refine ⟨hs1, hs2, hnd, hge', fun p hp nm hden => ?_⟩
-  have hgeP : arenaLen s.env.names ≤ p.1.val := hge' p hp
-  have hcell : ∃ k, arenaCell s.env.name_keys p.1.val = some k := by
-    unfold DenotesName at hden
-    rw [hs2] at hden
-    cases hden with
-    | root hc => exact ⟨_, hc⟩
-    | str hc _ _ => exact ⟨_, hc⟩
-    | num hc _ => exact ⟨_, hc⟩
-  obtain ⟨k, hk⟩ := hcell
-  have hwf := hkeys.tables.2.1
-  rw [arenaCell_eq_vals hwf] at hk
-  have hlt : p.1.val < arenaLen s.env.name_keys := by
-    rw [← arenaVals_length hwf]
-    exact (List.getElem?_eq_some_iff.mp hk).1
-  rw [← hkeys.tables.2.2.1] at hlt
-  omega
-
 end
 
 section
@@ -48200,8 +48169,8 @@ private theorem block_stage_discover {s cur mid out : parse.Input} {k : Model.K}
       (BlockSeedRefs (logical k.entries) b seeds →
         BlockAtHosts k b sp rs (fun P ν => BlockContainerDimensions P ν roots out nst')) := by
   obtain ⟨stage, wf, grow, state, is, cs, names, mapping, ctorMap, groups, _, skip, memo, safe,
-    ⟨i₀, first, ps0⟩, psEq, np, levels, gadgets, localCount, P, len, ids, opened, params,
-    ⟨qs, raw, tele, free, rawIds⟩, publicP⟩ :=
+    ⟨i₀, first, ps0⟩, psEq, np, levels, gadgets, _, P, len, ids, opened, params,
+    ⟨qs, raw, tele, _, rawIds⟩, publicP⟩ :=
     nested_new_discover_params hmid hinputs hden hclosedInds hps hsafe hgadgets hnew
   obtain ⟨extend, post, wf', gadgets'⟩ := block_discovery_stage stage wf gadgets hreplace
   have growth := grow.trans extend
