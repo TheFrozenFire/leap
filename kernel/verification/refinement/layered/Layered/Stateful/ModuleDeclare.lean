@@ -1,4 +1,5 @@
 import Layered.Stateful.ModuleImport
+import SessionTheory.ListLemmas
 import Layered.Stateful.ModuleBegin
 import Layered.Stateful.DeclareP
 import Layered.Stateful.DeclareMutualP
@@ -39,7 +40,7 @@ private theorem lowered_mutual_members {s : parse.Input}
   have member : (q, value) ∈ built.zip values := by
     refine List.mem_iff_getElem.mpr ⟨i, by simp only [List.length_zip, lt_min_iff]; exact ⟨bounded, valueBound⟩, ?_⟩
     rw [List.getElem_zip, atQ]
-  obtain ⟨raw, _, _, denoted, kind, _, _, _, _⟩ := Model.forall₂_mem_right lowered member
+  obtain ⟨raw, _, _, denoted, kind, _, _, _, _⟩ := List.Forall₂.mem_right lowered _ member
   have valueDenoted : DenotesTerm s q.2 value.value := by
     have denKind := denoted.kind
     rw [kind] at denKind
@@ -888,7 +889,7 @@ private theorem quotient_type_checked_nonroot {s out : parse.Input}
     rw [validation] at insert
     unfold parse.Input.insert_decl
     simpa only [lift, bind_ok, alloc.sync.Arc.new] using insert
-  have tyClosed := check_closed_ok rep.packed.terms.phys.store closed
+  have tyClosed := (check_closed_ok rep.packed.terms.phys.store closed).toTermClosed
   exact ⟨checked, checkedRep, grown, viewEq, declsEq, denoted.mono grown, canonicalName,
     termClosed_mono tyClosed grown.2.2.1, arity, canonicalEq, modelVisibility, schema, final⟩
 
@@ -1527,7 +1528,7 @@ private theorem mutual_definitions_model_rows {s out : parse.Input}
       exact den
   refine ⟨values.map row, denoted, relation, modelNonempty, sfOk, uniqueNames, ?_, ?_⟩
   · intro v mem
-    obtain ⟨q, inBuilt, paired⟩ := Model.forall₂_mem_right ready mem
+    obtain ⟨q, inBuilt, paired⟩ := List.Forall₂.mem_right ready _ mem
     obtain ⟨⟨_, _, den, _, _, _, _, nodup⟩, checked⟩ := paired
     obtain ⟨vacant, named, _⟩ := valid q inBuilt
     have fresh := fresh_name_from_vacant rep.views rep.packed.keys.keys rep.packed.envRows inv den.name named vacant
@@ -1547,7 +1548,7 @@ private theorem mutual_member_model_refs {s : parse.Input} {k : Model.KM}
       (n ∈ (Model.allRows k.toK.entries).map Model.Row.name ∧ Model.Visible k n) ∨
       n ∈ values.map (·.sig.name) := by
   intro v mem n mentions
-  obtain ⟨q, rawMem, den, val⟩ := Model.forall₂_mem_right aligned mem
+  obtain ⟨q, rawMem, den, val⟩ := List.Forall₂.mem_right aligned _ mem
   obtain ⟨tyRoots, valRoots, _, _⟩ := roots q rawMem
   rcases List.mem_append.mp mentions with ty | value
   · obtain ⟨key, named, read⟩ := denotes_mentions_reach den.2.2 ty
@@ -1800,7 +1801,7 @@ private theorem mutual_declaration_inner_success {blake3 : List UInt8 → Model.
     intro q v related
     obtain ⟨⟨_, _, den, kind, unsafeEq, partialEq, _, _⟩, ty, value, ctx, validated⟩ := related
     have ordinary : plainKind q.1.kind := by rw [kind]; trivial
-    have valueClosed (val : U32) (hints : env.Hints) (eq : q.1.kind = .Definition val hints) : TermClosed s.t val := by
+    have valueClosed (val : U32) (hints : env.Hints) (eq : q.1.kind = .Definition val hints) : ValueClosed s.t val := by
       rw [kind] at eq
       cases eq
       exact value
@@ -1906,7 +1907,7 @@ private theorem mutual_declaration_inner_success {blake3 : List UInt8 → Model.
         ⟨next, no, nextCount, viewsEq.symm ▸ ro, length, by omega⟩
     have hprefixSafe : PrefixSafeRowRefs (k.toK.entries ++ [entry.toEntry]) :=
       rep.prefixSafeRowRefs.append_non_former_ctor fun r hr _ _ hkind => by
-        obtain ⟨rawRow, rawMem, den⟩ := Model.forall₂_mem_right rowOrder hr
+        obtain ⟨rawRow, rawMem, den⟩ := List.Forall₂.mem_right rowOrder _ hr
         obtain ⟨_, _, hk⟩ := definitions rawRow rawMem
         have hdk := den.kind; rw [hk] at hdk
         rcases hkind with hf | ⟨_, _, _, hc⟩
@@ -1947,7 +1948,7 @@ private theorem mutual_declaration_inner_success {blake3 : List UInt8 → Model.
     have owned : entry.owner = some v.module := by simp [entry, view]
     have hprefixSafe : PrefixSafeRowRefs (k.toK.entries ++ [entry.toEntry]) :=
       rep.prefixSafeRowRefs.append_non_former_ctor fun r hr _ _ hkind => by
-        obtain ⟨rawRow, rawMem, den⟩ := Model.forall₂_mem_right rowOrder hr
+        obtain ⟨rawRow, rawMem, den⟩ := List.Forall₂.mem_right rowOrder _ hr
         obtain ⟨_, _, hk⟩ := definitions rawRow rawMem
         have hdk := den.kind; rw [hk] at hdk
         rcases hkind with hf | ⟨_, _, _, hc⟩
@@ -2663,7 +2664,7 @@ private theorem quotient_member_checked_nonroot {s out : parse.Input}
     rw [validation] at insert
     unfold parse.Input.insert_decl
     simpa only [lift, bind_ok, alloc.sync.Arc.new] using insert
-  have tyClosed := check_closed_ok rep.packed.terms.phys.store closed
+  have tyClosed := (check_closed_ok rep.packed.terms.phys.store closed).toTermClosed
   exact ⟨checked, checkedRep, grown, viewEq, declsEq, denoted.mono grown, canonicalName,
     termClosed_mono tyClosed grown.2.2.1, arity, canonicalEq, eqVis, schema,
     ⟨modelFamily, inFamily, familyName, familyKind⟩, familyVis, familyOwner, mkFacts,
@@ -3567,7 +3568,7 @@ private theorem quotient_member_checked_root {s out : parse.Input}
       installed_quotient_row (q := .ctor) eqRep atRow ctorAtEq isCtor safe total
     have indCheck : quotient.check_primitive atEq d (toStr "ind") family mk (.some eq) = .ok (.Ok (), checked) := by
       simpa only [ind, quotientTag] using primitive
-    have atType := termClosed_mono (check_closed_ok rep.packed.terms.phys.store closed) namesGrow.2.2.1
+    have atType := termClosed_mono (check_closed_ok rep.packed.terms.phys.store closed).toTermClosed namesGrow.2.2.1
     have agrees := quotient_root_constructor_matches eqRep inv indCheck atType familyAtEq familyAt rawFamilyKind
       inFamily familyNamed familyRow modelFamilyKind atRow mem ctorRow ctorKind
     have visible := visible_of_dependency_check (visibleMk tag)
@@ -3582,7 +3583,7 @@ private theorem quotient_member_checked_root {s out : parse.Input}
     rw [validation] at insert
     unfold parse.Input.insert_decl
     simpa only [lift, bind_ok, alloc.sync.Arc.new] using insert
-  have tyClosed := check_closed_ok rep.packed.terms.phys.store closed
+  have tyClosed := (check_closed_ok rep.packed.terms.phys.store closed).toTermClosed
   have famRouteAt : parse.views.Input.visible_constant checked famDisp = .ok family := by
     have checkedViews : checked.views = selected.views := by rw [shape, shapeEq, shapeMk]
     simpa only [parse.views.Input.visible_constant, checkedViews] using famRoute
@@ -4118,7 +4119,7 @@ private theorem quotient_type_checked_root {s out : parse.Input}
     rw [validation] at insert
     unfold parse.Input.insert_decl
     simpa only [lift, bind_ok, alloc.sync.Arc.new] using insert
-  have tyClosed := check_closed_ok rep.packed.terms.phys.store closed
+  have tyClosed := (check_closed_ok rep.packed.terms.phys.store closed).toTermClosed
   have shapeEqTy : sig.type = Model.canonicalQuotTypeAt .type sig.name `Quot.mk eqName sig.params :=
     schema.trans (by cases sig.params with | nil => rfl | cons u tail => cases tail <;> rfl)
   exact ⟨checked, eqName, eq, eqDisp, checkedRep, grown, viewEq, declsEq, denoted.mono grown,
@@ -4627,7 +4628,7 @@ private theorem inductive_rowsOf_no_quotient_and_nonempty {es : List Model.Entry
               rw [List.getElem_take, List.getElem_drop]
               congr 1; omega
             rw [← hget]; exact List.getElem_mem hsub
-          obtain ⟨ic, _, _, hk⟩ := Model.forall₂_mem_right hctors hmemC
+          obtain ⟨ic, _, _, hk⟩ := List.Forall₂.mem_right hctors _ hmemC
           rw [hrAt, hq] at hk; cases hk
         · obtain ⟨_, _, _, _, _, _, _, hinst⟩ := hgen
           obtain ⟨hlenG, hrecs⟩ := hinst
@@ -4648,7 +4649,7 @@ private theorem inductive_rowsOf_no_quotient_and_nonempty {es : List Model.Entry
               rw [List.getElem_take, List.getElem_drop]
               congr 1; omega
             rw [← hget]; exact List.getElem_mem hsub
-          obtain ⟨ic, _, _, hk⟩ := Model.forall₂_mem_right hctors hmemC
+          obtain ⟨ic, _, _, hk⟩ := List.Forall₂.mem_right hctors _ hmemC
           rw [hrAt, hq] at hk; cases hk
         · by_cases h3 : idx < b.types.length + Model.totalCtorsT b + b.types.length
           · have hsub : idx - (b.types.length + Model.totalCtorsT b) < b.types.length := by omega
@@ -6997,7 +6998,7 @@ private theorem registered_recDisplaySuffix
                   show b.types.length + (idx - b.types.length) = idx by omega]
                 exact Option.some.inj ((List.getElem?_eq_getElem (by omega)).symm.trans hr0)
               rw [← hget]; exact List.getElem_mem hsub
-            obtain ⟨_, _, _, hkc⟩ := Model.forall₂_mem_right hctorsRs hmemC
+            obtain ⟨_, _, _, hkc⟩ := List.Forall₂.mem_right hctorsRs _ hmemC
             rw [hk] at hkc; cases hkc
         -- `r.name = nm0` comes from `names.val`, hence from `b.types.flatMap (fun i => i.sig.name :: i.ctors.map ...)`
         have hnmInFC : r.name ∈ (rs.take (b.types.length + Model.totalCtorsT b)).map (·.name) := by
@@ -7928,7 +7929,7 @@ private theorem registered_active_views
       rcases List.mem_append.mp hmem with hold | hnew
       · obtain ⟨h, raw, hfound, hmean⟩ := rep.views.effectiveForward row hold
         exact ⟨h, raw, hkeeps h raw hfound, hmean.mono hgrowOut⟩
-      · obtain ⟨raw, hrm, hden⟩ := Model.forall₂_mem_right horderedOut hnew
+      · obtain ⟨raw, hrm, hden⟩ := List.Forall₂.mem_right horderedOut _ hnew
         exact ⟨raw.name, raw, htableRaws raw hrm, hden⟩
     · -- effectiveBackward
       intro h raw hrow
@@ -8328,7 +8329,7 @@ private theorem inductive_names_fresh {s s₁ : parse.Input} {g : RepGhost}
       obtain ⟨r, hrMem, hnmEq, _⟩ := Model.forall₂_mem_left hctorsRs hicM
       exact ⟨r, List.mem_of_mem_drop (List.mem_of_mem_take hrMem), hnmEq⟩
   obtain ⟨r, hrMem, hrNm⟩ := hrowIn
-  obtain ⟨raw, hrawMem, hrawDen⟩ := Model.forall₂_mem_right hfor2 hrMem
+  obtain ⟨raw, hrawMem, hrawDen⟩ := List.Forall₂.mem_right hfor2 _ hrMem
   have hkeyEq : key = raw.name := DenotesName.inj hkeys₁ (hdnS.mono hgrow) (hrNm.symm ▸ hrawDen.name)
   exact hkeyEq ▸ hfresh raw hrawMem
 
@@ -10695,9 +10696,9 @@ private theorem deferred_single_install_repM {blake3 : List UInt8 → Model.Dige
   have modelFresh := install_fresh_name_repM hrepP.views hrepP.packed.keys.keys hrepP.packed.envRows hinv
     denPrep.name envInsert
   have typeClosedPrep : TermClosed prep.t rowRaw.ty :=
-    termClosed_mono (check_closed_ok hrepS.packed.terms.phys.store htypeClosed) hgrowFwd.2.2.1
-  have valClosedPrep : ∀ v hints, rowRaw.kind = .Definition v hints → TermClosed prep.t v := fun v hints hk =>
-    termClosed_mono (check_closed_ok hrepS.packed.terms.phys.store (hvalClosed v (defValue v hints hk))) hgrowFwd.2.2.1
+    termClosed_mono (check_closed_ok hrepS.packed.terms.phys.store htypeClosed).toTermClosed hgrowFwd.2.2.1
+  have valClosedPrep : ∀ v hints, rowRaw.kind = .Definition v hints → ValueClosed prep.t v := fun v hints hk =>
+    (check_closed_ok hrepS.packed.terms.phys.store (hvalClosed v (defValue v hints hk))).mono hgrowFwd.2.2.1.cells
   obtain ⟨namesOK, handlesOK, rowOK⟩ :=
     plain_row_admissible_of_arenas hrepP.packed.keys.keys hrepP.packed.terms.phys denPrep ordinary
       typeClosedPrep valClosedPrep (fun _ _ _ => flags)
@@ -10707,7 +10708,7 @@ private theorem deferred_single_install_repM {blake3 : List UInt8 → Model.Dige
         obtain ⟨nm, hdn, hcell, hall, _⟩ := repM_cached_resolve_row hrepB hinv fixed hr
         exact ⟨nm, hdn, hcell, hall⟩)
       ((rowDen o).mono hgrowB) ordinary
-      (termClosed_mono (check_closed_ok hrepS.packed.terms.phys.store htypeClosed) hgrowB.2.2.1)
+      (termClosed_mono (check_closed_ok hrepS.packed.terms.phys.store htypeClosed).toTermClosed hgrowB.2.2.1)
       flags hvalSig
   have hrowsOf : Model.RowsOf k.toK.entries d ([row]) := layout k.toK.entries modelFresh hreserved
   obtain ⟨sp, hspProps, hspIff⟩ := repM_cached_spelled hrepP hinv
@@ -10822,7 +10823,7 @@ private theorem deferred_single_install_repM {blake3 : List UInt8 → Model.Dige
       intro root hmem
       have hokS := hrepS.packed.terms.phys.store
       have hltTy : rowRaw.ty.val < termLen s.t.scope :=
-        (check_closed_ok hokS htypeClosed).lt (TermArenasExtend.refl _) hokS.terms.store
+        (check_closed_ok hokS htypeClosed).toTermClosed.lt (TermArenasExtend.refl _) hokS.terms.store
       cases kd : rawRow.kind with
       | Axiom =>
         simp only [rowRaw, kd, declRoots, List.mem_cons, List.not_mem_nil, or_false] at hmem
@@ -10834,7 +10835,7 @@ private theorem deferred_single_install_repM {blake3 : List UInt8 → Model.Dige
         · rw [hEq]
           have hv := defValue vDef hints kd
           have hltV : vDef.val < termLen s.t.scope :=
-            (check_closed_ok hokS (hvalClosed vDef hv)).lt (TermArenasExtend.refl _) hokS.terms.store
+            (check_closed_ok hokS (hvalClosed vDef hv)).toTermClosed.lt (TermArenasExtend.refl _) hokS.terms.store
           exact rootOK_mono_terms hokS hgrowFwd.2.2.1 hltV hprepEnv hprepViews (hvalRoot vDef hv)
       | Opaque =>
         simp only [rowRaw, kd, declRoots, List.mem_cons, List.not_mem_nil, or_false] at hmem
@@ -10880,7 +10881,7 @@ private theorem deferred_single_install_repM {blake3 : List UInt8 → Model.Dige
       htermsIns.symm ▸ hctxEnv.insert envInsert rowOK,
       ⟨htermsIns.symm ▸ typeClosedPrep, fun e he => htermsIns.symm ▸
         termClosed_mono (check_closed_ok hrepS.packed.terms.phys.store
-          (hvalClosed e (Option.mem_toList.mp he))) hgrowFwd.2.2.1⟩⟩
+          (hvalClosed e (Option.mem_toList.mp he))).toTermClosed hgrowFwd.2.2.1⟩⟩
     intro i text key hs hm
     rw [resolve_nonlive_env hdead text (ev := prep.env)]
     exact hrepP.caches.cached.1 i text key hs hm
