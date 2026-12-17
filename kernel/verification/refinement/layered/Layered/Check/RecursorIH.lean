@@ -1,5 +1,4 @@
 import Layered.Check.RecursorMinor
-import Layered.Check.ShapePerm
 
 /-!
 # A Recursor's Induction Hypotheses
@@ -21,52 +20,10 @@ open Leap.EndStatement
     listToFinFun)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
+open Leap.SessionTheory (CtxEquiv ctxEquiv_get_eq typeEq_ctxEquiv_toRight)
 
 namespace Layered.Check
 
-/-- **A reopened shape in its own frame.** A shape's body past the reopening locals `oqs`, whose reading over a frame
-`Pq` is convertible to `Xq.pi Fq`, walked over its argument locals `args`, reads over `Pq`: the arguments bind as a
-telescope convertible over it to `Xq` and the family as a type convertible to `Fq`. -/
-theorem shape_reopen_read {L : LogicalWorld} {gs : Option inductive.Gadgets}
-    (hG : ∀ g, gs = some g → GadgetsSound L g.unary.val g.binary.val)
-    {oqs args : List (U32 × RawTerm)} {a : Nat}
-    {Pq : Metalean.Ctx L.ζ L.ps.length 0 (0 + ((oqs.map (·.1)).reverse).length)}
-    {Xq : Metalean.Ctx L.ζ L.ps.length (0 + ((oqs.map (·.1)).reverse).length)
-      (0 + ((oqs.map (·.1)).reverse).length + a)}
-    {Fq : Expr L.ζ L.ps.length (0 + ((oqs.map (·.1)).reverse).length + a)}
-    {rbM rbF : RawTerm} (hmbM : rbM.maxBound ≤ oqs.length)
-    {c' : U32} {T : Expr L.ζ L.ps.length (0 + ((oqs.map (·.1)).reverse).length)}
-    (hc' : RawTermDenotes L.nodes c' rbM)
-    (hcD : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Pq) (fun _ => none) c' T)
-    (hcP : ExprProjTeleOK L.E L.B L.nodes c' T) (hPok : L.E[Pq] ⊢ ok) (hTEq : L.E[Pq] ⊢ T ≡ Xq.pi Fq typ)
-    (hfp : FieldPeel gs rbM oqs args rbF)
-    (ha : args.length = a) (hpw : (oqs ++ args).Pairwise (fun a b => a.1.val < b.1.val))
-    (hloc : ∀ q ∈ args, ∃ h, RawTermDenotes L.nodes h q.2) :
-    ∃ (ΔA : Metalean.Ctx L.ζ L.ps.length (0 + ((oqs.map (·.1)).reverse).length)
-        (0 + (((oqs ++ args).map (·.1)).reverse).length))
-      (tF : Expr L.ζ L.ps.length (0 + (((oqs ++ args).map (·.1)).reverse).length))
-      (hA : 0 + ((oqs.map (·.1)).reverse).length + a = 0 + (((oqs ++ args).map (·.1)).reverse).length),
-      BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (k := 0) (fun _ => none)
-        ((oqs.map (·.1)).reverse) (varTele Pq) args (((oqs ++ args).map (·.1)).reverse) ΔA (varTele (Pq ++ ΔA)) ∧
-      L.E[Pq ++ ΔA] ⊢ ok ∧ CtxEquiv L.E (Pq ++ ΔA) (Pq ++ teleRecast rfl hA Xq) ∧
-      L.E[Pq ++ ΔA] ⊢ tF ≡ exprRecast rfl hA Fq typ ∧ (∀ q ∈ args, q.2.maxBound = 0) ∧
-      ∃ cEnd, RawTermDenotes L.nodes cEnd rbF ∧
-        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Pq ++ ΔA)) (fun _ => none) cEnd tF ∧
-        ExprProjTeleOK L.E L.B L.nodes cEnd tF := by
-  obtain ⟨clos', ΔA, tF, hclos', hbind, hokA, hpiA, hmbq, cEnd, hcR, hcD', hcP'⟩ :=
-    fieldPeel_read (k := 0) (φ₀ := fun _ => none) hG hfp ((oqs.map (·.1)).reverse) Pq c' T rfl hpw
-      (fun _ _ => rfl) hloc hPok hTEq.left hc' hmbM (by rw [liftFreeN_none']; exact hcD) hcP
-  subst hclos'
-  have hA : 0 + ((oqs.map (·.1)).reverse).length + a = 0 + (((oqs ++ args).map (·.1)).reverse).length := by
-    simp [ha]; omega
-  -- the opened telescope against the field's telescope
-  have hpi2 : L.E[.nil] ⊢ (Pq ++ ΔA).pi tF ≡ (Pq ++ teleRecast rfl hA Xq).pi (exprRecast rfl hA Fq) typ := by
-    refine hpiA.trans ?_
-    rw [ctx_pi_append', pi_teleRecast]
-    exact ctxEquiv_pi_typeEq L.hE hPok (CtxEquiv.refl hPok) hTEq
-  obtain ⟨hctx, htF⟩ := ctx_pi_inj L.hE hokA hpi2
-  refine ⟨ΔA, tF, hA, hbind, hokA, hctx, htF, hmbq, cEnd, hcR, ?_, hcP'⟩
-  rw [liftFreeN_none'] at hcD'; exact hcD'
 
 
 /-- Stacked locals over `S` read as locals stacked over a base that stacks `S`. -/
@@ -242,114 +199,8 @@ theorem bindRaw_rename_base {L : LogicalWorld} {n₁ n₂ : Nat} {Γ₁ : Metale
     exact .cons (hfr _ List.mem_cons_self) hxiNot hTyR hA' hpA' hbindR
 
 
-/-- **A typed family application.** The head of a family applied to a list of its parameters and indices,
-when typed, is convertible at its type to the family at those arguments. -/
-theorem indHead_foldl_defeq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
-    (hΓ : E[Γ] ⊢ ok) {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {ls : Fin ι.nlevels → Level ℓ}
-    (args : List (Expr ζ ℓ n)) (hlen : args.length = ι.nparams + ι.nindices s) {T : Expr ζ ℓ n}
-    (h : E[Γ] ⊢ args.foldl .app (indHeadSpec E η s ls).term.wkClosed : T) :
-    E[Γ] ⊢ args.foldl .app (indHeadSpec E η s ls).term.wkClosed ≡
-      .ind η s ls (fun p => args[p.val]'(by omega)) (fun i => args[ι.nparams + i.val]'(by omega)) : T := by
-  have happ : args.foldl .app (indHeadSpec E η s ls).term.wkClosed =
-      (indHeadSpec E η s ls).term.wkClosed.apps (fun i : Fin (ι.nparams + ι.nindices s) => args[i.val]'(by omega)) :=
-    applyArgs_eq_apps _ args hlen
-  rw [happ] at h ⊢
-  have hsat := HeadSpec.term_saturate_defeq (indHeadSpec E η s ls) hE hΓ h
-  have hbody : (indHeadSpec E η s ls).body.subst
-      (fun i : Fin (ι.nparams + ι.nindices s) => args[i.val]'(by omega)) =
-      .ind η s ls (fun p => args[p.val]'(by omega)) (fun i => args[ι.nparams + i.val]'(by omega)) := by
-    rfl
-  exact hbody ▸ hsat
 
 
-/-- **A family application's indices.** A reading of a family constant applied to arguments, convertible to the
-family `t` at indices `idx'`, reads its arguments past the parameters as terms convertible to `idx'`. -/
-theorem family_spine_indices {L : LogicalWorld} {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
-    (hΓ : L.E[Γ] ⊢ ok) {φ : U32 → Option (Var n)} {e : U32} {r : RawTerm} {tF : Expr L.ζ L.ps.length n}
-    (hr : RawTermDenotes L.nodes e r)
-    (hd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ e tF)
-    (hp : ExprProjTeleOK L.E L.B L.nodes e tF)
-    {ι : IndSig} {η : Head L.ζ (.inductive ι)} {t : Fin ι.nsorts} {ls : Fin ι.nlevels → Level L.ps.length}
-    {ps' : Fin ι.nparams → Expr L.ζ L.ps.length n} {idx' : Fin (ι.nindices t) → Expr L.ζ L.ps.length n}
-    (hT : L.E[Γ] ⊢ tF ≡ .ind η t ls ps' idx' typ)
-    {nI : U32} {us : List U32} (hhead : (RawTerm.spine r).1 = .const nI us)
-    (hlen : (RawTerm.spine r).2.length = ι.nparams + ι.nindices t)
-    {occ : Occurrence} (hres : L.B.resolve nI = some occ) (hco : L.B.coord occ = some (.ind η t)) :
-    ∃ (argHs : List U32) (args' : List (Expr L.ζ L.ps.length n)) (hargs : args'.length = ι.nparams + ι.nindices t),
-      List.Forall₂ (RawTermDenotes L.nodes) argHs (RawTerm.spine r).2 ∧
-      List.Forall₂ (ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Γ) φ) argHs args' ∧
-      List.Forall₂ (ExprProjTeleOK L.E L.B L.nodes) argHs args' ∧
-      ∀ i : Fin (ι.nindices t), ∃ T, L.E[Γ] ⊢ args'[ι.nparams + i.val]'(by omega) ≡ idx' i : T := by
-  obtain ⟨eH, h', argHs, args', heq, hrH, hdH, -, hfr, hfd, hfp⟩ := exprDenotes_spine_decomp r hr hd hp
-  rw [hhead] at hrH
-  cases hrH with
-  | const hc =>
-  have hinv : ∃ (lsL : List (Level L.ps.length)) (t₀ : Expr L.ζ L.ps.length 0),
-      denoteCoord L.E L.B (.ind η t) lsL = some t₀ ∧ h' = t₀.wkClosed := by
-    cases hdH with
-    | const hc' hres' hco' _ hdt =>
-      rw [hc] at hc'; cases hc'
-      rw [hres] at hres'; cases hres'
-      rw [hco] at hco'; cases hco'
-      exact ⟨_, _, hdt, rfl⟩
-    | _ => simp_all
-  obtain ⟨lsL, t₀, hden, rfl⟩ := hinv
-  simp only [denoteCoord, Option.map_eq_some_iff] at hden
-  obtain ⟨lsF, -, rfl⟩ := hden
-  have hargsLen : args'.length = ι.nparams + ι.nindices t := by
-    rw [← hfd.length_eq, hfr.length_eq, hlen]
-  obtain ⟨l, hl⟩ := hT.left
-  rw [heq] at hl
-  have hsat := indHead_foldl_defeq L.hE hΓ args' hargsLen hl
-  have hind : L.E[Γ] ⊢ .ind η t lsF (fun p => args'[p.val]'(by omega)) (fun i => args'[ι.nparams + i.val]'(by omega))
-      ≡ .ind η t ls ps' idx' typ :=
-    (TypeEq.ofDefEq hsat.symm).trans (heq ▸ hT)
-  obtain ⟨-, hidx⟩ := typeEq_ind_inj L.hE hΓ hind
-  exact ⟨argHs, args', hargsLen, hfr, hfd, hfp, hidx⟩
-
-
-
-
-/-- A binder list read over a variable frame ends at the frame extended by its telescope. -/
-theorem BindRawDenotes.final_eq {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
-    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
-    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnodup : ps.Nodup} {k : Nat} {φ₀ : U32 → Option (Var k)}
-    {m m' : Nat} {clos clos' : List U32} {Ξ : LocalTele ζ ps.length (k + clos.length) m}
-    {xs : List (U32 × RawTerm)} {Δ : Metalean.Ctx ζ ps.length (k + clos.length) (k + clos'.length)}
-    {Ξ' : LocalTele ζ ps.length (k + clos'.length) m'}
-    (h : BindRawDenotes E K B nodes levels ps hnodup φ₀ clos Ξ xs clos' Δ Ξ') :
-    ∀ (Γ : Metalean.Ctx ζ ps.length 0 (k + clos.length)), m = k + clos.length → HEq Ξ (varTele Γ) →
-      HEq Ξ' (varTele (Γ ++ Δ)) := by
-  induction h with
-  | nil => intro Γ _ hΞ; exact hΞ
-  | @cons m₀ _ _ Ξ _ _ _ A _ _ Δ_rest _ _ _ _ _ _ _ ih =>
-    intro Γ hm hΞ
-    subst hm
-    have hΓ : Ξ = varTele Γ := eq_of_heq hΞ
-    subst hΓ
-    have h1 := ih (Γ.snoc A) (by simp only [List.length_cons]; omega) HEq.rfl
-    have hassoc : Γ ++ ((Tele.nil.snoc A) ++ Δ_rest) = (Γ.snoc A) ++ Δ_rest := by
-      rw [← Tele.append_assoc]; rfl
-    rw [hassoc]; exact h1
-
-/-- Context extension cancels on the left. -/
-theorem ctx_append_cancel_left {ζ : Sigs} {ℓ n : Nat} (Γ : Metalean.Ctx ζ ℓ 0 n) {m : Nat}
-    (Δ₁ : Metalean.Ctx ζ ℓ n m) : ∀ {Δ₂ : Metalean.Ctx ζ ℓ n m}, Γ ++ Δ₁ = Γ ++ Δ₂ → Δ₁ = Δ₂ := by
-  induction Δ₁ with
-  | nil =>
-    intro Δ₂ _
-    cases Δ₂ with
-    | nil => rfl
-    | snoc Δ₂ _ => exact absurd (Tele.le Δ₂) (by omega)
-  | snoc Δ₁ A ih =>
-    intro Δ₂ h
-    cases Δ₂ with
-    | nil => exact absurd (Tele.le Δ₁) (by omega)
-    | snoc Δ₂ B =>
-      have h' : (Γ ++ Δ₁).snoc A = (Γ ++ Δ₂).snoc B := h
-      injection h' with _ h1 h2
-      rw [ih h1, h2]
 
 
 
@@ -393,38 +244,11 @@ theorem spine_const_of_substBlock (args : List RawTerm) (hargs : ∀ a ∈ args,
 
 
 
-theorem typeEq_wk_snoc' {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
-    (D : Expr ζ ℓ n) {t₁ t₂ : Expr ζ ℓ n} (h : E[Γ] ⊢ t₁ ≡ t₂ typ) :
-    E[Γ.snoc D] ⊢ t₁.wk ≡ t₂.wk typ := by
-  induction h using Relation.TransGen.trans_induction_on with
-  | single d =>
-    obtain ⟨u, d⟩ := d
-    exact .ofDefEq (d.wk D)
-  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
-
-/-- Entrywise convertible contexts have convertible variable types. -/
-theorem ctxEquiv_get_typeEq {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
-    {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 n} (h : CtxEquiv E Γ₁ Γ₂) :
-    ∀ v : Var n, E[Γ₁] ⊢ Γ₁.get v ≡ Γ₂.get v typ := by
-  induction h with
-  | nil => intro v; exact v.elim0
-  | snoc hprev ht ih =>
-    intro v
-    cases v using Fin.lastCases with
-    | last => simpa [Ctx.get] using typeEq_wk_snoc' _ ht
-    | cast w => simpa [Ctx.get, Nat.ne_of_lt w.isLt] using typeEq_wk_snoc' _ (ih w)
-
-theorem typeEq_ctxEquiv_toRight' {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 n}
-    (h : CtxEquiv E Γ₁ Γ₂) {t₁ t₂ : Expr ζ ℓ n} (ht : E[Γ₁] ⊢ t₁ ≡ t₂ typ) : E[Γ₂] ⊢ t₁ ≡ t₂ typ := by
-  induction ht using Relation.TransGen.trans_induction_on with
-  | single d => obtain ⟨u, d⟩ := d; exact .ofDefEq (ctxEquiv_toRight h d)
-  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
-
 /-- A substitution typed against a context is typed against any entrywise convertible one. -/
 theorem substWF_of_ctxEquiv {ζ : Sigs} {E : Env ζ} {ℓ n m : Nat} {Δ P : Metalean.Ctx ζ ℓ 0 n}
     {Γ₂ : Metalean.Ctx ζ ℓ 0 m} (h : CtxEquiv E Δ P) {σ : Subst ζ ℓ n m} (hσ : E[Γ₂] ⊢ σ ⊣ P) :
     E[Γ₂] ⊢ σ ⊣ Δ := fun v => by
-  have hg := typeEq_ctxEquiv_toRight' h (ctxEquiv_get_typeEq h v)
+  have hg := typeEq_ctxEquiv_toRight h (ctxEquiv_get_eq h v)
   have hs := TypeEq.substitution hσ hg
   exact hs.symm.conv (hσ v)
 
@@ -438,15 +262,6 @@ theorem foldl_app_rename {ζ : Sigs} {ℓ m n : Nat} (ρ : Ren m n) :
     rw [foldl_app_rename ρ rest (.app h a)]
     rfl
 
-private theorem rename_bound_args_wk {ζ : Sigs} {ℓ n k : Nat} :
-    (List.ofFn fun i : Fin k => (Expr.var (Fin.natAdd n i) : Expr ζ ℓ (n + k))).map
-      (fun e => e.rename (Ren.wkFrom (n + k))) =
-    List.ofFn fun i : Fin k => (Expr.var (Fin.natAdd n i.castSucc) : Expr ζ ℓ (n + k + 1)) := by
-  rw [List.map_ofFn]
-  apply congrArg List.ofFn
-  funext i
-  change Expr.var (Ren.wkFrom (n + k) (Fin.natAdd n i)) = Expr.var (Fin.natAdd n i.castSucc)
-  exact congrArg Expr.var ((Ren.wkFrom_of_lt _ (Fin.isLt _)).trans (Fin.ext rfl))
 
 
 

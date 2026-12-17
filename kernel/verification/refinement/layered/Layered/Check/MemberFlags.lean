@@ -344,13 +344,13 @@ theorem generate_inner_flags {inp out : parse.Input} {inds : Slice inductive.Ind
   obtain ⟨t, i, ps, levels, formerParams, local1, binders1, local2, binders2, formCtorNames, shapes, onlyProp, k,
     recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2, before3, p3, ck3, end3, t6,
     checks3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known, without, declared, checked, rulesChecks, -, -, -,
-    -, -, -, -, -, -, -, -, -, hdci, -, -, -, hdc, -, -, -, -, hbr, -, hrd, -, -, -, hdep, hwr, hdcl, hcr, hir⟩ :=
+    -, -, -, -, -, -, -, -, -, hdci, -, -, -, -, -, -, -, hdc, hbr, -, hrd, -, -, -, hdep, hwr, hdcl, hcr, hir⟩ :=
     generate_inner_calls run
   have hR1 : EnvRows { inp with t := t2 }.env R := hR
   obtain ⟨⟨R2, hR2⟩, hw2, hn2⟩ :=
     declare_checked_inductives_flags hU (R := R) hR1 hdci
   obtain ⟨⟨R3, hR3⟩, hw3, hn3⟩ :=
-    declare_constructors_flags (inp := { before2 with t := t4 }) hUc (R := R2) hR2 hdc
+    declare_constructors_flags (inp := { before2 with t := t6 }) hUc (R := R2) hR2 hdc
   have hk4 : DeclsKept before3.env e7 ∧ NamesKeep before3.env e7 := by
     split at hbr
     · cases Result.ok_injective hbr

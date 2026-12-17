@@ -640,9 +640,9 @@ structure KernelImage where
 
 /-- The kernel image `Kernel.Funs` is extracted from (`generated/Kernel/Generated.stamp`). -/
 def extractedImage : KernelImage where
-  commit := "335557a6e23eac9b0edee62265ee8db932f4a9a9"
-  sourceDigest := "d1ef844358f8e20d42043fea69d15b240752113f3a4e2743ef18e577c35dfd6e"
-  generatedDigest := "e9e2739a4efbbebf23ec798cc847b603c90a3c7d2de5629a91f97d8d18be9024"
+  commit := "2b47e6351d2e1f9e96cd180055bf497a4a991adc"
+  sourceDigest := "313d87f0e338113305f6be96e301b56d91c33f1ff81e6930bb3d2c0de9a08bf3"
+  generatedDigest := "bf4f75308d1b979b7de76cbbf54a6c9d4e2aeacee12976227bab886eef2e52b9"
   charon := "0.1.308 (90d3f8dc4cce1bfc0be93af508ead6afee833492)"
   aeneas := "9197b3f6"
   lean := "leanprover/lean4:v4.36.0"
@@ -691,7 +691,8 @@ structure ConsumerBuild where
   executable : ExecutableIdentity
   inventory : List AbiEntry
 
-/-- A deployed build (§§1, 5): its kernel image and its two consumers, the elaborator with its
+/-- Identity of a Leap build pairing its kernel image with its elaborator and CLI consumer builds (whose inventories are read by the coverage predicates `InventoryModeled` and `InventoryModeledM6`).
+A deployed build (§§1, 5): its kernel image and its two consumers, the elaborator with its
 worker and the `leap` CLI. The two may share an executable. -/
 structure BuildIdentity where
   kernel : KernelImage

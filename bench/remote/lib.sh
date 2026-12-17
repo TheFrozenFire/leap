@@ -7,14 +7,21 @@
 # leases.log.
 R=${REMOTE_STATE:-$HOME/code/leap-scratch/remote}
 REMOTE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# The Lean version the pool's VMs carry: main's (the host's main checkout's elab/lean-meta/lean-toolchain, the version's
+# Crate directory for a checkout or commit (`leap` after the rename, `elab` before).
+crate_dir_rev() {
+  if git -C "$1" cat-file -e "$2:leap/Cargo.toml" 2>/dev/null; then echo leap; else echo elab; fi
+}
+crate_dir_tree() {
+  if [ -f "$1/leap/Cargo.toml" ]; then echo leap; else echo elab; fi
+}
+# The Lean version the pool's VMs carry: main's (the host's main checkout's lean-meta/lean-toolchain, the version's
 # one source), as LEAN_TOOLCHAIN (leanprover/lean4:vX.Y.Z) and LEAN_ELAN (elan's directory name of the toolchain).
-LEAN_TOOLCHAIN=$(cat "$HOME/code/leap/elab/lean-meta/lean-toolchain")
+LEAN_TOOLCHAIN=$(cat "$HOME/code/leap/$(crate_dir_tree "$HOME/code/leap")/lean-meta/lean-toolchain")
 LEAN_ELAN=leanprover--lean4---v${LEAN_TOOLCHAIN#leanprover/lean4:v}
 # The Lean toolchains the VMs carry, space-separated: main's, then each version branch's (the lean-toolchain at the head
 # of origin/next and origin/lean-*), so that a job on such a branch runs its own (vm-setup.sh installs them all).
 LEAN_TOOLCHAINS=$( { echo "$LEAN_TOOLCHAIN"; git -C "$HOME/code/leap" for-each-ref --format='%(refname)' refs/remotes/origin/next 'refs/remotes/origin/lean-*' |
-  while read -r ref; do git -C "$HOME/code/leap" show "$ref:elab/lean-meta/lean-toolchain"; done; } | awk '!seen[$0]++' | paste -sd' ')
+  while read -r ref; do git -C "$HOME/code/leap" show "$ref:$(crate_dir_rev "$HOME/code/leap" "$ref")/lean-meta/lean-toolchain"; done; } | awk '!seen[$0]++' | paste -sd' ')
 mkdir -p "$R/lock" "$R/ssh" "$R/shared" "$R/affinity"
 
 # Leases are refused once the compute credit left (the plan's included compute plus purchased credit packs) falls
@@ -221,7 +228,7 @@ vm_up() {
   # for the running kernel (the build windows' counters: validation, probes, qualified sessions).
   local perf=
   [ -z "$(ready_paths "$role")" ] || perf='perf stat -e instructions:u true > /dev/null 2>&1 || echo "perf for kernel $(uname -r)"'
-  missing=$(vm_ssh "$id" ". /home/agent/.remote-env && cd /home/agent/code/leap/elab/lean-meta && for c in lake lean cargo rustc; do \$c --version > /dev/null 2>&1 || echo \$c; done
+  missing=$(vm_ssh "$id" ". /home/agent/.remote-env && cd /home/agent/code/leap/\$([ -f /home/agent/code/leap/leap/Cargo.toml ] && echo leap || echo elab)/lean-meta && for c in lake lean cargo rustc; do \$c --version > /dev/null 2>&1 || echo \$c; done
     $perf
     for f in $(ready_paths "$role" | of_roots "$id" | of_series "$id" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") || { say "$id: no ssh for the check after setup"; return 1; }
   [ -z "$missing" ] || { say "$id is not ready after setup: $(echo $missing)"; return 1; }
@@ -671,25 +678,36 @@ busy_sample() {
 # vm_resume ID: resume VM ID, stopped while idle, and wait until it runs with its disk local and restored (no lazily
 # restored mount still live, which vm_up's seed check would refuse): an hour at most, and on while Boat's restore of its
 # disk reports progress (a disk of many files takes longer; a restore's sysdelta phase runs for tens of minutes without
-# moving its counters), until 20 minutes pass without any. How long the resume took goes to R/resume-seconds/ID, for
-# stop_idle. When
-# the restored disk lost hard links (/home/agent/.link-probe has one link), it drops the VM's Lake artifact cache
+# moving its counters), until 20 minutes pass without any. A resume in which nothing moves (no state change, no restore
+# progress, the disk not local) for ten minutes, thirty while a restore is reported, hangs: vm_resume stops the VM and
+# fails, and the lease takes another VM of its role. How long the resume took goes to R/resume-seconds/ID, for
+# stop_idle. When the restored disk lost hard links (/home/agent/.link-probe has one link), it drops the VM's Lake artifact cache
 # (rk-lake), whose hard links into the builds a restore without them would turn into stale copies. Its resume line in
 # leases.log gives the VM 30 minutes before stop_idle may stop it again.
 vm_resume() {
-  local id=$1 i=0 status start=$SECONDS end=$((SECONDS + 3600)) restored last= state seen= moved=$SECONDS
+  local id=$1 i=0 status start=$SECONDS end=$((SECONDS + 3600)) restored last= state seen= moved=$SECONDS info hydrated
   say "resuming $id, stopped while idle"
   bo resume "$id" --ttl 2592000 > /dev/null 2>&1 || true
   while [ "$SECONDS" -lt "$end" ]; do
     i=$((i + 1))
-    state=$(vm_state "$id")
-    # A VM that has not come to run and whose state and restore have not moved for ten minutes hangs (one stayed
-    # `starting` with no restore for half an hour): it fails this lease, and the lease takes another VM of the role. One
-    # that runs waits out its disk's restore, which can take most of the hour.
-    case $state in ready|idle|running) moved=$SECONDS ;; esac
+    info=$(bo info "$id" 2> /dev/null)
+    state=$(jq -r .sandbox.state <<< "$info")
+    hydrated=$(jq -r .sandbox.hydrated <<< "$info")
+    restored=$(jq -r '.sandbox.hydration | select(.) | "\(.phase) \(.entriesDone) \(.percent)"' <<< "$info")
+    # A resume hangs when nothing moves: its state, its disk's restore (Boat's hydration report) or, once the disk is
+    # local, the VM's coming up for ssh. Ten minutes of no move hang it while no restore is reported (one stayed
+    # `starting` for half an hour; one reported `idle` with no restore, its disk never local), thirty while a restore
+    # is (its sysdelta phase runs for tens of minutes without moving its counters). A hung resume stops the VM (a fresh
+    # resume later starts over) and fails this lease, which takes another VM of the role.
     [ "$state" = "$seen" ] || { seen=$state; moved=$SECONDS; }
-    if [ $((SECONDS - moved)) -ge 600 ]; then
-      say "$id hangs while resuming: $state for $(( (SECONDS - moved) / 60 )) minutes, its disk's restore ${last:-not started}"
+    if [ -n "$restored" ] && [ "$restored" != "$last" ]; then
+      last=$restored moved=$SECONDS
+      [ "$end" -ge $((SECONDS + 1200)) ] || end=$((SECONDS + 1200))
+    fi
+    [ "$hydrated" != true ] || moved=$SECONDS
+    if [ $((SECONDS - moved)) -ge "$([ -n "$restored" ] && echo 1800 || echo 600)" ]; then
+      say "$id hangs while resuming: $state for $(( (SECONDS - moved) / 60 )) minutes, its disk's restore ${last:-not started}; stopping it"
+      bo stop "$id" > /dev/null 2>&1 || true
       return 1
     fi
     case $state in
@@ -719,11 +737,6 @@ vm_resume() {
         return 0
       fi ;;
     esac
-    restored=$(bo info "$id" 2> /dev/null | jq -r '.sandbox.hydration | select(.) | "\(.phase) \(.entriesDone) \(.percent)"')
-    if [ -n "$restored" ] && [ "$restored" != "$last" ]; then
-      last=$restored moved=$SECONDS
-      [ "$end" -ge $((SECONDS + 1200)) ] || end=$((SECONDS + 1200))
-    fi
     sleep 20
   done
   say "$id did not come back within $(( (SECONDS - start) / 60 )) minutes (its disk's restore: ${last:-no progress reported})"
@@ -1077,7 +1090,7 @@ SH
 }
 
 # vm_tree ID REPO SHA TREE TARGET: commit SHA of REPO checked out at TREE on the VM (a worktree of its clone, cleaned),
-# with elab/target a link to TARGET, where the builds' artifacts persist across checkouts. Fails unless TREE ends at
+# with leap/target a link to TARGET, where the builds' artifacts persist across checkouts. Fails unless TREE ends at
 # SHA (a push that failed would leave the clone's ref at an older revision).
 vm_tree() {
   local id=$1 repo=$2 sha=$3 tree=$4 target=$5 ref
@@ -1099,7 +1112,8 @@ git -C "$tree" clean -fdq
 head=$(git -C "$tree" rev-parse HEAD)
 [ "$head" = "$sha" ] || { echo "vm_tree: $tree is at $head, not $sha" >&2; exit 1; }
 mkdir -p "$target"
-ln -sfn "$target" "$tree/elab/target"
+crate=elab; [ -f "$tree/leap/Cargo.toml" ] && crate=leap
+ln -sfn "$target" "$tree/$crate/target"
 SH
 }
 
@@ -1138,19 +1152,19 @@ sync_kernel_data() {
 shared_root() {
   local old=$HOME/code/leap-scratch-$(sed -n 's/.*:v\([0-9]*\.[0-9]*\)\..*/\1/p' <<< "$1")
   if [ "$1" = "$LEAN_TOOLCHAIN" ]; then echo "$HOME/code/leap-scratch"
-  elif [ "$1" = "$(git -C "$HOME/code/leap" show origin/next:elab/lean-meta/lean-toolchain 2> /dev/null)" ]; then echo "$HOME/code/leap-scratch-next"
+  elif [ "$1" = "$(git -C "$HOME/code/leap" show "origin/next:$(crate_dir_rev "$HOME/code/leap" origin/next)/lean-meta/lean-toolchain" 2> /dev/null)" ]; then echo "$HOME/code/leap-scratch-next"
   elif [ -d "$old" ]; then echo "$old"
   else say "no shared-data series for Lean toolchain '$1' (main's is $LEAN_TOOLCHAIN)"; return 1
   fi
 }
 
-# shared_series REPO REV: select the series commit REV of repository REPO reads, by its elab/lean-meta/lean-toolchain
+# shared_series REPO REV: select the series commit REV of repository REPO reads, by its lean-meta/lean-toolchain
 # (shared_root): SHARED (its working copy), SR (its state: shared-generation, pins/, generations.lock, generations.log,
 # shared-write.lock, deps-pending/, stateless/), GENERATIONS, and SHARED_REV (REV's commit).
 shared_series() {
   local root
   SHARED_REV=$(git -C "$1" rev-parse --verify "$2^{commit}") &&
-    root=$(shared_root "$(git -C "$1" show "$SHARED_REV:elab/lean-meta/lean-toolchain")") || return 1
+    root=$(shared_root "$(git -C "$1" show "$SHARED_REV:$(crate_dir_rev "$1" "$SHARED_REV")/lean-meta/lean-toolchain")") || return 1
   SHARED=$root SR=$root/remote GENERATIONS=$root/generations
   mkdir -p "$SR"
 }

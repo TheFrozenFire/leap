@@ -112,8 +112,6 @@ theorem exprProjTeleOK_rename {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.V
       | proj hc₁ hs₁ => exact .proj hc₁ hres hco hdec huniq hlt hfi (ihs _ _ _ hs₁ hs hms) hpt
 
 
-/-- The positional renaming between two parameter lists of the same length. -/
-def posRename {n m : Nat} (h : n = m) : Param n → Level m := fun j => Level.param (Fin.cast h j)
 
 
 

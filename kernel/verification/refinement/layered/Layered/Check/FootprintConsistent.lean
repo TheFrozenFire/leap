@@ -32,6 +32,7 @@ open Aeneas Aeneas.Std Kernel
 open Metalean Metalean.Checker.Value
 open Leap.EndStatement hiding World
 open Layered.Nbe
+open Leap.SessionTheory (CtxEquiv SubstEquiv)
 
 namespace Layered.Check
 
@@ -2044,8 +2045,6 @@ private theorem wLevel_eval (l : U32) (u : Lvl) (h : wLevel l = some u) :
     · next h1 => subst h1; cases h; exact .param rfl
     · cases h
 
-def strSeed : SeedData S0 :=
-  SeedData.ofEmpty (fun _ => rfl) (fun _ => rfl) (fun _ _ h => h) wLevel_eval rfl
 
 
 private def emptyCtx (ps : List U32) : Ctx where
@@ -2369,24 +2368,6 @@ private def tr2 : RawOpTrace S0 S2 :=
       rfl, rfl, by simp [UniverseArgs.toList]⟩)
     (fun hauth => hauth.elim)
 
-def strTrace : RawOpTrace S0 S3 :=
-  RawOpTrace.snocAxiom tr2 nSorry dSorry occSorry (List.nodup_singleton pU) ⟨rfl, rfl⟩ rfl
-    (by simp [S3, mkWorld, decl3]) (by simp [S3, resOcc3])
-    mono23 ⟨rfl, rfl, rfl⟩
-    ⟨by simp [S3, gen2], by simp [S3, gen2], by simp [S3, gen2],
-     by simp [S3, gen2], by simp [S3, gen2], by simp [S3, gen2],
-     by simp [S3, gen2, nStrOfList, nSorry]⟩
-    (emptyCtx [pU]) (fun _ => rfl) rfl rfl
-    (.sort ((Lvl.param pU).succ.imax (Lvl.param pU)))
-    ((Lvl.param pU).succ.imax (Lvl.param pU))
-    (.inferPi (W := S2.W) (k := 0) rfl
-      (.inferSort rfl rfl (fun _ => ⟨fun _ _ h => h pU (List.mem_singleton.mpr rfl),
-        fun _ => .param rfl (by simp [emptyCtx])⟩))
-      .whnfRefl
-      (.sort rfl rfl rfl)
-      (CEnv.Below.mk (k := 0) fun _ h => nomatch h) (CVal.Below.sort (k := 0))
-      (.inferBound rfl (by rfl) (.vNeutral .headRigid .spineNil)) .whnfRefl)
-    .whnfRefl
 
 private theorem cleanTerm_eProp (W : World) (S_drop : U32 → Bool) (hNode : W.node eProp = some (.«Sort» lZero)) :
     CleanTerm W S_drop (fun _ => False) eProp :=
@@ -2758,8 +2739,6 @@ private theorem wLevel_eval (l : U32) (u : Lvl) (h : wLevel l = some u) :
       · next h2 => subst h2; cases h; exact .param rfl
       · cases h
 
-def qSeed : SeedData S0 :=
-  SeedData.ofEmpty (fun _ => rfl) (fun _ => rfl) (fun _ _ h => h) wLevel_eval rfl
 
 
 private def emptyCtx (ps : List U32) : Ctx where
@@ -5159,41 +5138,8 @@ private theorem stateClosed_S2 : StatePreErasureClosed S2 quotKeep := by
   · exact ⟨.inl rfl, rfl⟩
   · exact ⟨.inr (.inl rfl), rfl⟩
 
-private theorem stateClosed_S3 : StatePreErasureClosed S3 quotKeep := by
-  apply stateClosed (fun _ => rfl) rfl rfl
-  intro n d hd
-  simp only [S3, mkWorld, decl3, decl2, decl1] at hd
-  repeat' split at hd
-  all_goals cases hd
-  · exact ⟨.inr (.inr ⟨_, rfl⟩), rfl⟩
-  · exact ⟨.inr (.inr ⟨_, rfl⟩), rfl⟩
-  · exact ⟨.inl rfl, rfl⟩
-  · exact ⟨.inr (.inl rfl), rfl⟩
 
-private theorem stateClosed_S4 : StatePreErasureClosed S4 quotKeep := by
-  apply stateClosed (fun _ => rfl) rfl rfl
-  intro n d hd
-  simp only [S4, mkWorld, decl4, decl3, decl2, decl1] at hd
-  repeat' split at hd
-  all_goals cases hd
-  · exact ⟨.inr (.inr ⟨_, rfl⟩), rfl⟩
-  · exact ⟨.inr (.inr ⟨_, rfl⟩), rfl⟩
-  · exact ⟨.inr (.inr ⟨_, rfl⟩), rfl⟩
-  · exact ⟨.inl rfl, rfl⟩
-  · exact ⟨.inr (.inl rfl), rfl⟩
 
-private theorem stateClosed_S5 : StatePreErasureClosed S5 quotKeep := by
-  apply stateClosed (fun _ => rfl) rfl rfl
-  intro n d hd
-  simp only [S5, mkWorld, decl5, decl4, decl3, decl2, decl1] at hd
-  repeat' split at hd
-  all_goals cases hd
-  · exact ⟨.inr (.inr ⟨_, rfl⟩), rfl⟩
-  · exact ⟨.inr (.inr ⟨_, rfl⟩), rfl⟩
-  · exact ⟨.inr (.inr ⟨_, rfl⟩), rfl⟩
-  · exact ⟨.inr (.inr ⟨_, rfl⟩), rfl⟩
-  · exact ⟨.inl rfl, rfl⟩
-  · exact ⟨.inr (.inl rfl), rfl⟩
 
 
 

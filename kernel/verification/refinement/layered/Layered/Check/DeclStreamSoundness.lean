@@ -772,46 +772,7 @@ def DeclStream.prefix {S₀ S₁ : CheckedWorld} : DeclStream S₀ S₁ → (S�
   | .snoc prev step => prev.prefix ≫ step.stepPre
 
 
-/-- Per-step `Env.Prefix.ForallEnv` predicate lifted across a `DeclStream`. -/
-inductive DeclStream.AllStepOK (p : ∀ {ζ sig}, Env ζ → Entry ζ sig → Prop) :
-    {S₀ S₁ : CheckedWorld} → DeclStream S₀ S₁ → Prop where
-  | nil (S : CheckedWorld) : DeclStream.AllStepOK p (.nil S)
-  | snoc {S₀ S₁ S₂ : CheckedWorld} {prev : DeclStream S₀ S₁} {step : DeclStreamStep S₁ S₂} :
-      DeclStream.AllStepOK p prev →
-      Env.Prefix.ForallEnv p step.stepPre →
-      DeclStream.AllStepOK p (.snoc prev step)
 
-private theorem forallEnv_comp {p : ∀ {ζ sig}, Env ζ → Entry ζ sig → Prop}
-    {ζ₀ ζ₁ ζ₂ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
-    {p₁ : E₀.as ⟶ E₁.as} {p₂ : E₁.as ⟶ E₂.as}
-    (h₁ : Env.Prefix.ForallEnv p p₁) (h₂ : Env.Prefix.ForallEnv p p₂) :
-    Env.Prefix.ForallEnv p (p₁ ≫ p₂) := by
-  induction h₂ with
-  | refl => exact h₁
-  | step _ hp ih => exact .step (ih h₁) hp
-
-/-- Fold per-step `ForallEnv` witnesses along a `DeclStream` to obtain `ForallEnv p S₁.L.pre`. -/
-theorem DeclStream.forallEnv_of_allStepOK {p : ∀ {ζ sig}, Env ζ → Entry ζ sig → Prop}
-    {S₀ S₁ : CheckedWorld} {tr : DeclStream S₀ S₁}
-    (hPre₀ : Env.Prefix.ForallEnv p S₀.L.pre)
-    (hSteps : tr.AllStepOK p) :
-    Env.Prefix.ForallEnv p S₁.L.pre := by
-  induction hSteps with
-  | nil => exact hPre₀
-  | @snoc _ _ _ step _ hstep ih =>
-    rw [← step.preEq]
-    exact forallEnv_comp ih hstep
-
-/-- **Multi-step declaration-stream soundness:** any verified declaration stream starting from a
-valid initial world (in particular `input_new_worldAgreesC`) preserves `EnvWF` and
-`WorldAgreesC` at the final state. -/
-theorem declStream_worldAgreesC {S₀ S₁ : CheckedWorld} (tr : DeclStream S₀ S₁)
-    (h₀ : WorldAgreesC S₀.W S₀.g S₀.K S₀.L) :
-    EnvWF S₁.L.E ∧ WorldAgreesC S₁.W S₁.g S₁.K S₁.L := by
-  induction tr with
-  | nil => exact ⟨S₀.L.hE, h₀⟩
-  | @snoc _ S₂ _ step ih =>
-    exact ⟨S₂.L.hE, step.preserves ih.2⟩
 
 
 

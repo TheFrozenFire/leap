@@ -2,12 +2,12 @@
 # Dispositions: D=linked transparent def, H=host/runtime/opaque axiom or choice, I=in-house pool delivery/catch boundary, O=open (closure-reachable behind unproved dead guard), U=mechanically unreachable from M1-M3 roots (or proved unreachable)
 
 [generated_stamp]
-commit 335557a6e23eac9b0edee62265ee8db932f4a9a9
+commit 2b47e6351d2e1f9e96cd180055bf497a4a991adc
 patches none
 mode whole
-sources d1ef844358f8e20d42043fea69d15b240752113f3a4e2743ef18e577c35dfd6e
+sources 313d87f0e338113305f6be96e301b56d91c33f1ff81e6930bb3d2c0de9a08bf3
 translate f84fa51c626f659242298fe108f05ca4b9df1686727a66d3194772742743a297
-generated e9e2739a4efbbebf23ec798cc847b603c90a3c7d2de5629a91f97d8d18be9024
+generated bf4f75308d1b979b7de76cbbf54a6c9d4e2aeacee12976227bab886eef2e52b9
 charon 0.1.308 (90d3f8dc4cce1bfc0be93af508ead6afee833492)
 aeneas 9197b3f6
 lean leanprover/lean4:v4.36.0
@@ -39,12 +39,12 @@ closure.m1_m3_callbacks:
   lib_opaque    reachable= 51  D= 12  H= 37  I=  0  O=  2  U=  0
 
 [sha256]
-014b40b58e2f9f6a8d5e1c99b020fb0f8b773c8c052c1dec09981fd1aa5d2561  generated/Kernel/Funs.lean
-df40f942e46f070d52ab209538bc4fee7ba3cd6c32a26aa04e500a8eff4905e7  generated/Kernel/FunsExternal.lean
-1523fed335b3ea3ace43ebd2e4318a0bdf6eee1d761d380db68e791bbf5b6f83  generated/Kernel/FunsExternal_Template.lean
-1f2d1ecd9cf2879d2f1e4bdab25f2d938f56f3b2c71580716128ed1821b71b1d  generated/Kernel/Generated.stamp
+9594daabf65e6bc0ee9ee416c630352607e122fc75ad06537655b0967e9fd5ee  generated/Kernel/Funs.lean
+49073ba05f337ab8f993d6b5c98007ba28b4edc24a39ff3b160e50dfad4af359  generated/Kernel/FunsExternal.lean
+8b6d8481d8de05f3bc21869afea874127b04cd719d8a009f488b1e0dc0b9aae0  generated/Kernel/FunsExternal_Template.lean
+309154b7ed6b965264b58d73c6c0287af439b55af8073ee593d64a58790f3bfa  generated/Kernel/Generated.stamp
 dfe12bcb2e966db7a5d5dd135560ecd5a0abaa4227070281a328c9add7c17845  generated/Kernel/Monotonicity.lean
-2eb338dfa71d7a59c3c128d6348552331e72220429058499c6da46decaea34f6  generated/Kernel/Types.lean
+738c7b86add2b605e35693ee091c0e5e7532c16978aa60af295293f9310472ef  generated/Kernel/Types.lean
 273d92de5844099e3420595078d5a0e317afee69067ad5dfa0a5026b087a9c5e  generated/Kernel/TypesExternal.lean
 218ccf55222fd61dbaf46d7a1e3ad3473225dbcd20a54f9007f9ecbfdee6b212  generated/Kernel/TypesExternal_Template.lean
 06bee6ec51cae9d217082667ad5710f3bd5e7234380cfa3811af456930a07ed2  inventory/m1-callsites.tsv
