@@ -40063,7 +40063,7 @@ open Leap.SessionTheory (SessionHead sessionLitSupport natLiteralNames stringLit
 private theorem discovery_literal {s : parse.Input} {names : Slice U32}
     {T : SessionHead → Prop} {isNat : Bool}
     (keys : NameKeysOK s.env) (total : NameMapTotal s.env)
-    (active : ∀ n, T (.name n) ↔ ∃ i ∈ names.val, DenotesName s i n) :
+    (active : ∀ n ∈ Leap.EndStatement.fixedSpellings, T (.name n) ↔ ∃ i ∈ names.val, DenotesName s i n) :
     inductive.literal_has_occ s.env
       (if isNat then Array.to_slice term.NAT_LITERAL_NAMES else Array.to_slice term.STRING_LITERAL_NAMES)
       names = .ok true ↔ ∃ h, sessionLitSupport isNat h ∧ T h := by
@@ -40096,10 +40096,10 @@ private theorem discovery_literal {s : parse.Input} {names : Slice U32}
     obtain ⟨n, hn, rfl⟩ := List.mem_map.mp present
     obtain ⟨plain, ne⟩ := fixed_plain n (strLit_fixed n (sub n hn))
     have cell := keys.tables.2.2.2.2.2.1 _ _ read
-    exact ⟨.name n, ⟨n, hn, rfl⟩, (active n).mpr ⟨i, hi,
+    exact ⟨.name n, ⟨n, hn, rfl⟩, (active n (strLit_fixed n (sub n hn))).mpr ⟨i, hi,
       display_denotes keys.tables plain ne cell (bv_strLit (sub n hn))⟩⟩
   · rintro ⟨_, ⟨n, hn, rfl⟩, hit⟩
-    obtain ⟨i, hi, named⟩ := (active n).mp hit
+    obtain ⟨i, hi, named⟩ := (active n (strLit_fixed n (sub n hn))).mp hit
     exact block_literal_hit keys total text sub hn hi named
 
 open Leap.SessionTheory (sessionLitSupport)
@@ -45544,6 +45544,154 @@ private theorem discovery_lookup_row {s : parse.Input}
   exact ⟨cd, _, _, _, _, _, _, _, _, _, allowed, (table.map i).trans (congrArg Result.ok row), kind, shape.1⟩
 
 end DiscoveryCatalogue
+
+private theorem discovery_active {base s : parse.Input} {prim : List U32} {names : Slice U32}
+    {primary : List Model.Name} {N : U32 → SessionHead} {mapping : List (U32 × U32)}
+    {reg : Registry} {raw : RawTerm}
+    (keys : NameKeysOK base.env)
+    (den : List.Forall₂ (DenotesName base) prim primary)
+    (grow : ∀ {i nm}, DenotesName base i nm → DenotesName s i nm)
+    (code : ∀ {i nm}, DenotesName base i nm → N i = .name nm)
+    (aux : ∀ a i p, mapping[a]? = some (i, p) → N i = .priv a)
+    (fixedNames : ∀ p ∈ mapping, ∀ nm, DenotesName s p.1 nm → nm ∉ Leap.EndStatement.fixedSpellings)
+    (eq : names.val = prim ++ mapping.map Prod.fst)
+    (read : DiscoveryReadable base raw) :
+    let T := fun h => h ∈ primary.map SessionHead.name ∨ ∃ a, a < reg.length ∧ SessionHead.priv a = h
+    (∀ i, ConstIn i raw → (i ∈ names.val ↔ T (N i))) ∧
+    (∀ n ∈ Leap.EndStatement.fixedSpellings, T (.name n) ↔ ∃ i ∈ names.val, DenotesName s i n) := by
+  intro T
+  have named (n) : T (.name n) ↔ n ∈ primary := by simp [T]
+  constructor
+  · intro i hi
+    obtain ⟨nm, dn⟩ := read.1 i hi
+    rw [code dn, named, eq, List.mem_append]
+    constructor
+    · rintro (mem | mem)
+      · obtain ⟨_, hn, h⟩ := Model.forall₂_mem_left den mem
+        exact (dn.functional h).symm ▸ hn
+      · obtain ⟨⟨j, p⟩, hp, rfl⟩ := List.mem_map.mp mem
+        obtain ⟨a, atSlot⟩ := List.mem_iff_getElem?.mp hp
+        have h := aux a j p atSlot
+        have real : N j = .name nm := code dn
+        rw [real] at h
+        contradiction
+    · intro mem
+      obtain ⟨j, hj, h⟩ := List.Forall₂.mem_right den _ mem
+      exact .inl ((DenotesName.inj keys dn h).symm ▸ hj)
+  · intro n fixed
+    rw [named, eq]
+    constructor
+    · intro mem
+      obtain ⟨i, hi, h⟩ := List.Forall₂.mem_right den _ mem
+      exact ⟨i, List.mem_append_left _ hi, grow h⟩
+    · rintro ⟨i, hi, h⟩
+      rcases List.mem_append.mp hi with mem | mem
+      · obtain ⟨_, hn, h'⟩ := Model.forall₂_mem_left den mem
+        exact (h.functional (grow h')).symm ▸ hn
+      · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp mem
+        exact (fixedNames p hp _ h fixed).elim
+
+private theorem discovery_miss_complete
+    {containers : List (Model.Name × ContainerAt SessionHead Model.Name)}
+    {seeds : List (List (DExpr SessionHead))} {primary : List Model.Name}
+    {rs : List Model.Row} {rows : U32 → Option env.Decl} {base s : parse.Input}
+    {ns : inductive.Nested} {prim : List U32} {N : U32 → SessionHead} {L : U32 → ULevel}
+    {reg : Registry} {raw : RawTerm} {e : U32} {np cb : Nat} {d : DExpr SessionHead}
+    (cat : ContainerCatalogueT rs primary containers seeds)
+    (installed : ∀ x ∈ rs, ∃ j raw, rows j = some raw ∧ DenotesName base j x.name ∧ DenotesRow base raw x)
+    (keys : NameKeysOK base.env) (current : NameKeysOK s.env) (total : NameMapTotal s.env)
+    (table : EnvRows s.env rows)
+    (den : List.Forall₂ (DenotesName base) prim primary)
+    (grow : ∀ {i nm}, DenotesName base i nm → DenotesName s i nm)
+    (code : ∀ {i nm}, DenotesName base i nm → N i = .name nm)
+    (aux : ∀ a i p, ns.mapping.val[a]? = some (i, p) → N i = .priv a)
+    (fixedNames : ∀ p ∈ ns.mapping.val, ∀ nm, DenotesName s p.1 nm → nm ∉ Leap.EndStatement.fixedSpellings)
+    (eq : ns.ind_names.val = prim ++ ns.mapping.val.map Prod.fst)
+    (skip : ∀ i nm, DenotesName base i nm → i ∈ ns.skip_containers.val → nm ∈ primary)
+    (source : DiscoverySource {base with t := s.t} np raw)
+    (read : RawTermDenotes (termCell s.t.scope) e raw)
+    (run : inductive.nested_container_hit
+      inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleShared3SliceU32Bool
+      s.t s.env e ns.skip_containers.deref (s.t, s.env, ns.ind_names) = .ok none)
+    (dec : closeFreeAt np cb (block_decode N L raw) = some d) :
+    ¬ ∃ hd ls args ci, ContainerHit (discovery_lookup containers) (primary.map SessionHead.name)
+      SessionHead.priv sessionLitSupport reg d hd ls args ci := by
+  obtain ⟨heads, active⟩ := discovery_active (names := ns.ind_names.deref)
+    (base := {base with t := s.t}) (reg := reg) keys den grow code aux fixedNames
+    (by rw [vec_deref_val, eq]) source.1
+  refine discovery_no_hit (s := s) (skip := ns.skip_containers.deref) (names := ns.ind_names)
+    ?_ (discovery_literal (isNat := true) current total active)
+    (discovery_literal (isNat := false) current total active) heads read run dec
+  intro i ci occ hit
+  obtain ⟨nm, named⟩ := source.1.1 i occ
+  rw [code named] at hit
+  exact discovery_lookup_row (s := s) cat installed keys named table
+    (by rw [vec_deref_val]; exact skip _ _ named) hit
+
+private theorem discovery_hit_complete {k : Model.K} (hinv : Model.Inv k)
+    {containers : List (Model.Name × ContainerAt SessionHead Model.Name)}
+    {seeds : List (List (DExpr SessionHead))} {primary : List Model.Name}
+    {rows : U32 → Option env.Decl} {base s out : parse.Input}
+    {ns last : inductive.Nested} {prim : List U32} {N : U32 → SessionHead} {L : U32 → ULevel}
+    {reg : Registry} {raw : RawTerm} {e y : U32} {qs : List (U32 × RawTerm)} {blockLs : List RawUniv}
+    {old : List DiscoveryAlloc} {found}
+    (cat : ContainerCatalogueT (logical k.entries) primary containers seeds)
+    (phys : DiscoveryStore rows ns s) (post : TermsPhysOK out.t)
+    (prior : List.Forall₂ (DiscoveryRecord {base with t := s.t} rows N L qs.length ns.ps s.t) old reg)
+    (installed : ∀ x ∈ logical k.entries, ∃ i d, rows i = some d ∧ DenotesName base i x.name ∧
+      DenotesRow {base with t := s.t} d x)
+    (rowClosed : ∀ i d, rows i = some d → TermClosed s.t d.ty)
+    (keys : NameKeysOK base.env) (current : NameKeysOK s.env) (total : NameMapTotal s.env)
+    (den : List.Forall₂ (DenotesName base) prim primary)
+    (grow : ∀ {i nm}, DenotesName base i nm → DenotesName s i nm)
+    (code : ∀ {i nm}, DenotesName base i nm → N i = .name nm)
+    (aux : ∀ a i p, ns.mapping.val[a]? = some (i, p) → N i = .priv a)
+    (fixedNames : ∀ p ∈ ns.mapping.val, ∀ nm, DenotesName s p.1 nm → nm ∉ Leap.EndStatement.fixedSpellings)
+    (eq : ns.ind_names.val = prim ++ ns.mapping.val.map Prod.fst)
+    (skipPrim : ∀ i nm, DenotesName base i nm → nm ∈ primary → i ∈ ns.skip_containers.val ∨ rows i = none)
+    (ids : qs.map (fun q => q.1.val) = List.range qs.length)
+    (restore : NestedRestoreAt s.t.scope ns qs) (count : ns.np.val = qs.length)
+    (now : ∀ {i u}, DenotesLevel {base with t := s.t} i u → L i = u)
+    (levels : ∀ {i u}, DenotesLevel {base with t := out.t} i u → L i = u)
+    (auxName : ∀ a i p, last.mapping.val[a]? = some (i, p) → N i = .priv a)
+    (lvls : (ns.levels.val.map L).map ULevel.toRaw = blockLs)
+    (mapped : List.Forall₂ (fun p e => DiscoveryKey {base with t := s.t} qs.length p.2 e.key) ns.mapping.val reg)
+    (cache : DiscoveryCacheAt (discovery_lookup containers) (primary.map SessionHead.name) qs.length blockLs N L reg s.t.scope ns)
+    (query : ∀ i, RawConstHeadIn i raw → discovery_query containers seeds (N i))
+    (source : DiscoverySource {base with t := s.t} qs.length raw)
+    (read : RawTermDenotes (termCell s.t.scope) e raw)
+    (hit : inductive.nested_container_hit
+      inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleShared3SliceU32Bool
+      s.t s.env e ns.skip_containers.deref (s.t, s.env, ns.ind_names) = .ok (some found))
+    (run : inductive.Nested.replace_uncached ns s e = .ok (.Ok y, last, out)) :
+    DiscoveryResult base rows (discovery_lookup containers) (primary.map SessionHead.name)
+      qs.length blockLs N L reg ns s raw last out y := by
+  obtain ⟨f, n, empty, decl, np, args⟩ := found
+  obtain ⟨spine, view, allowed, loaded, ⟨_, _, _, _, _, _, _, _, kind⟩, _⟩ := discovery_hit (s := s) read hit
+  obtain ⟨_, hd, _⟩ := terms_spine_spec read spine
+  obtain ⟨node, cell⟩ := rawTermDenotes_cell hd
+  obtain ⟨_, _, _, _, _, _, rfl, _⟩ := view_node_cell view cell
+  have headEq := hd.functional (.const cell)
+  have present := discovery_query_spine headEq
+  obtain ⟨nm, named⟩ := source.1.1 n (by
+    rw [← front_spine raw, headEq]
+    exact constIn_foldl_app.mpr (.inl rfl))
+  have valid := query n present
+  rw [code named] at valid
+  rw [phys.table.map] at loaded
+  rw [vec_deref_val] at allowed
+  have row := Result.ok_injective loaded
+  obtain ⟨ci, get, entry, nameEq, arity, params, siblings⟩ :=
+    discovery_lookup_hit (base := {base with t := s.t}) cat installed keys named
+      (skipPrim _ _ named) valid allowed row kind
+  obtain ⟨heads, active⟩ := discovery_active (names := ns.ind_names.deref)
+    (base := {base with t := s.t}) (reg := reg) keys den grow code aux fixedNames
+    (by rw [vec_deref_val, eq]) source.1
+  exact discovery_hit_run hinv phys post prior keys installed rowClosed entry
+    (block_sibling_rows hinv entry).1 nameEq row params kind siblings (by rw [code named]; exact get)
+    arity ids restore count code now levels auxName lvls mapped
+    (discovery_literal (isNat := true) current total active)
+    (discovery_literal (isNat := false) current total active) heads cache source read hit run
 
 end DiscoverySimulation
 
