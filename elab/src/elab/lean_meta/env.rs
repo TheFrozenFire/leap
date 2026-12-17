@@ -222,50 +222,23 @@ impl IrOwnerSlice<'_> {
 
 /// Compact map from 128-bit BLAKE3 hash of dotted IR declaration name to owning build module(s).
 /// Frozen read-only in forked lanes so lanes neither CoW inherited zygote pages nor duplicate IR names.
-pub(super) struct IrOwnersBase {
-    map: FxHashMap<u128, u32>,
-    multi: Vec<Vec<ModuleId>>,
-}
-
 #[derive(Default)]
 struct IrOwners {
-    zygote: Option<std::sync::Arc<IrOwnersBase>>,
+    zygote: FxHashMap<u128, u32>,
     own: FxHashMap<u128, u32>,
+    zygote_multi: Vec<Vec<ModuleId>>,
     multi: Vec<Vec<ModuleId>>,
 }
 
 impl IrOwners {
-    fn len(&self) -> usize { self.zygote.as_ref().map_or(0, |z| z.map.len()) + self.own.len() }
+    fn len(&self) -> usize { self.zygote.len() + self.own.len() }
 
-    fn is_empty(&self) -> bool { self.zygote.as_ref().map_or(true, |z| z.map.is_empty()) && self.own.is_empty() }
+    fn is_empty(&self) -> bool { self.zygote.is_empty() && self.own.is_empty() }
 
     fn layer_for_lane(&mut self) {
-        assert!(self.zygote.is_none(), "a lane forked from a lane");
-        if !self.own.is_empty() || !self.multi.is_empty() {
-            self.zygote = Some(std::sync::Arc::new(IrOwnersBase {
-                map: std::mem::take(&mut self.own),
-                multi: std::mem::take(&mut self.multi),
-            }));
-        }
-    }
-
-    fn snapshot_shared(&self) -> Option<std::sync::Arc<IrOwnersBase>> {
-        if self.own.is_empty() && self.multi.is_empty() {
-            return self.zygote.as_ref().map(std::sync::Arc::clone);
-        }
-        let mut map = self.zygote.as_ref().map_or_else(FxHashMap::default, |z| z.map.clone());
-        let mut multi = self.zygote.as_ref().map_or_else(Vec::new, |z| z.multi.clone());
-        for (&k, &v) in &self.own {
-            map.insert(k, v);
-        }
-        multi.extend(self.multi.iter().cloned());
-        Some(std::sync::Arc::new(IrOwnersBase { map, multi }))
-    }
-
-    fn install_shared(&mut self, base: Option<std::sync::Arc<IrOwnersBase>>) {
-        self.zygote = base;
-        self.own.clear();
-        self.multi.clear();
+        assert!(self.zygote.is_empty() && self.zygote_multi.is_empty(), "a lane forked from a lane");
+        self.zygote = std::mem::take(&mut self.own);
+        self.zygote_multi = std::mem::take(&mut self.multi);
     }
 
     #[inline]
@@ -274,9 +247,9 @@ impl IrOwners {
             IrOwnerSlice::One([ModuleId(v)])
         } else {
             let idx = (v & !IR_OWNER_MULTI_TAG) as usize;
-            let zlen = self.zygote.as_ref().map_or(0, |z| z.multi.len());
+            let zlen = self.zygote_multi.len();
             if idx < zlen {
-                IrOwnerSlice::Many(&self.zygote.as_ref().unwrap().multi[idx])
+                IrOwnerSlice::Many(&self.zygote_multi[idx])
             } else {
                 IrOwnerSlice::Many(&self.multi[idx - zlen])
             }
@@ -285,33 +258,28 @@ impl IrOwners {
 
     #[inline]
     fn get(&self, key: u128) -> Option<IrOwnerSlice<'_>> {
-        self.own.get(&key)
-            .or_else(|| self.zygote.as_ref().and_then(|z| z.map.get(&key)))
-            .map(|&v| self.decode(v))
+        self.own.get(&key).or_else(|| self.zygote.get(&key)).map(|&v| self.decode(v))
     }
 
     fn insert(&mut self, name: &str, id: ModuleId) {
         let key = ir_name_key_str(name);
-        let existing = self.own.get(&key)
-            .or_else(|| self.zygote.as_ref().and_then(|z| z.map.get(&key)))
-            .copied();
-        let zlen = self.zygote.as_ref().map_or(0, |z| z.multi.len());
+        let existing = self.own.get(&key).or_else(|| self.zygote.get(&key)).copied();
         match existing {
             None => {
                 self.own.insert(key, id.0);
             }
             Some(v) if v == id.0 => {}
             Some(v) if v < IR_OWNER_MULTI_TAG => {
-                let idx = zlen + self.multi.len();
+                let idx = self.zygote_multi.len() + self.multi.len();
                 self.multi.push(vec![ModuleId(v), id]);
                 self.own.insert(key, IR_OWNER_MULTI_TAG | u32::try_from(idx).expect("ir_owner multi index"));
             }
             Some(v) => {
                 let idx = (v & !IR_OWNER_MULTI_TAG) as usize;
+                let zlen = self.zygote_multi.len();
                 if idx < zlen {
-                    let zmulti = &self.zygote.as_ref().unwrap().multi[idx];
-                    if !zmulti.contains(&id) {
-                        let mut cloned = zmulti.clone();
+                    if !self.zygote_multi[idx].contains(&id) {
+                        let mut cloned = self.zygote_multi[idx].clone();
                         cloned.push(id);
                         let new_idx = zlen + self.multi.len();
                         self.multi.push(cloned);
@@ -329,7 +297,7 @@ impl IrOwners {
 
     /// Remove `id` from all entries in the mutable (zygote/pre-fork) layer when a stand-in replaces a module.
     fn remove_module(&mut self, id: ModuleId) {
-        assert!(self.zygote.is_none(), "removing module IR owners in a forked lane");
+        assert!(self.zygote.is_empty(), "removing module IR owners in a forked lane");
         let multi = &mut self.multi;
         self.own.retain(|_, v| {
             if *v < IR_OWNER_MULTI_TAG {
@@ -351,18 +319,6 @@ pub struct PendingModuleEntries {
     pub len: usize,
     pub hash: [u8; 32],
     pub immutable: Option<bool>,
-}
-
-/// Artifact-backed entry/IR descriptors for a restored build module, retained so proof workers can lazily map
-/// the current module's imported build modules without copying regions across threads.
-#[derive(Clone)]
-pub(super) struct BuildEntrySource {
-    pub module: String,
-    pub entries: PendingModuleEntries,
-    pub content: [u8; 32],
-    pub cold: Option<PendingModuleColdEntries>,
-    pub has_cold_split: bool,
-    pub ir: Option<PendingModuleIr>,
 }
 
 /// Unmapped `Section::ColdEntries` descriptor for a build module, mapped lazily on first cold extension access.
@@ -414,7 +370,6 @@ fn ignores_imported_entries(name: &str) -> bool {
             | "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTypeExt"
             | "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTrivialStructureInfoExt"
             | "Lean.Compiler.LCNF.specExtension"
-            | "_private.Lean.Compiler.LCNF.Specialize.0.Lean.Compiler.LCNF.Specialize.specCacheExt"
             | "_private.Lean.Compiler.ModPkgExt.0.Lean.modPkgExt"
             | "Lean.Compiler.LCNF.ctorLayoutExt"
             | "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.ctorLayoutExt"
@@ -1119,8 +1074,6 @@ pub struct Exts {
     forwarded_prefix: Option<usize>,
     /// The explicit extension states of the current forwarded command's Lean environment.
     forwarded_exts: Option<State>,
-    /// Persistent checked-kernel extension states retained across incremental worker step advances.
-    worker_checked_exts: Option<State>,
     /// The epoch at which Lean code, or a command it elaborated natively, added each constant.
     added_at: BoundConstants,
     /// The highest constants epoch the environments of the Lean frames that finished during the running native call
@@ -1167,8 +1120,6 @@ pub struct Exts {
     lane_source_map_states: FxHashMap<(usize, usize), State>,
     /// Per-lane overlays for import caches after `fork()` so lanes never CoW zygote tables.
     lane_mode: bool,
-    /// Single-module in-process build: no sibling modules will reuse intermediate import checkpoints.
-    single_module_mode: bool,
     lane_ignore_zygote_deps: bool,
     lane_invalidated_deps: rustc_hash::FxHashSet<usize>,
     lane_dependency_states: FxHashMap<(usize, usize), State>,
@@ -1247,7 +1198,6 @@ pub struct Exts {
     pub(super) module_entries: crate::shared::LaneMap<ModuleId, [ModuleEntryPart; 3]>,
     /// Unmapped `Section::Entries` descriptors for installed build modules, read-only in forked lanes.
     pending_module_entries: crate::shared::LaneMap<ModuleId, PendingModuleEntries>,
-    build_entry_sources: crate::shared::LaneMap<ModuleId, BuildEntrySource>,
     /// Whether an installed build module may carry `Lean.regularInitAttr` entries in its entries or IR sections.
     build_has_regular_init: crate::shared::LaneMap<ModuleId, bool>,
     /// Build modules whose `Lean.regularInitAttr` initializers already ran in this process.
@@ -1389,7 +1339,7 @@ impl Exts {
         self.record_layers.bound.is_empty()
     }
 
-    pub(super) fn intern_module(&mut self, name: &str) -> ModuleId {
+    fn intern_module(&mut self, name: &str) -> ModuleId {
         if let Some(&id) = self.module_names.ids.get(name) { return id; }
         let id = ModuleId(u32::try_from(self.module_names.names.len()).expect("module name index"));
         let name: std::rc::Rc<str> = name.into();
@@ -1403,8 +1353,6 @@ impl Exts {
 
     #[inline]
     pub(super) fn in_lane_mode(&self) -> bool { self.lane_mode }
-
-    pub(super) fn set_single_module_mode(&mut self) { self.single_module_mode = true; }
 
     pub(super) fn mapped_build_regions(&self) -> &[lean_rt::region::Region] {
         &self.mapped_build_regions
@@ -1421,7 +1369,6 @@ impl Exts {
         self.empty_import_states.layer_for_lane();
         self.module_entries.layer_for_lane();
         self.pending_module_entries.layer_for_lane();
-        self.build_entry_sources.layer_for_lane();
         self.build_has_regular_init.layer_for_lane();
         self.module_cold_entries.layer_for_lane();
         self.pending_module_cold_entries.layer_for_lane();
@@ -1747,7 +1694,7 @@ fn sync_const_gen<C: Core>(rt: &mut Rt<H<C>>, env: State) -> State {
 
 /// The module's changed extension roots and the two version overlays visible at a proof signature.
 /// Records and scope operations are installed before this packet, so a carried state replaces their replayed value.
-pub(in crate::elab) struct BranchExtensionStates {
+pub(super) struct BranchExtensionStates {
     local_decls: lean_rt::interp::LocalDecls,
     graph: super::proof_graph::BranchLeanGraph,
     base: Vec<(usize, usize)>,
@@ -1777,7 +1724,7 @@ pub(super) fn with_proof_objects<C: Core, T>(rt: &mut Rt<H<C>>,
 }
 
 impl BranchExtensionStates {
-    pub(in crate::elab) fn capture<C: Core>(rt: &mut Rt<H<C>>) -> Result<Self, String> {
+    pub(super) fn capture<C: Core>(rt: &mut Rt<H<C>>) -> Result<Self, String> {
         let tr = |Trap(message)| message;
         let module = rt.elab().module;
         let env = environment(rt, module).map_err(tr)?;
@@ -1788,12 +1735,7 @@ impl BranchExtensionStates {
         let Some(checked_kernel) = env.ref_handle().field(2).task_result() else {
             return Err("a proof signature has a pending checked environment".into());
         };
-        let current_kernel = Env::of(env.ref_handle()).map_err(tr)?.kernel;
-        let current_constants = checked_constants_count(&rt.host.exts, current_kernel)?;
         let checked_constants = checked_constants_count(&rt.host.exts, checked_kernel)?;
-        if checked_constants != current_constants {
-            return Err(format!("proof checked environment lags current constants ({checked_constants} vs {current_constants})"));
-        }
         let checked_version = exts_version(checked_kernel.field(3)).map_err(tr)?;
         if checked_version & realize::FROZEN != 0 {
             return Err("a proof's checked environment is in a realization context".into());
@@ -1837,7 +1779,7 @@ impl BranchExtensionStates {
     }
 
     /// Install after the record and scope packets, including the checked environment the proof sees.
-    pub(in crate::elab) fn install<C: Core>(self, rt: &mut Rt<H<C>>) -> Result<(), String> {
+    pub(super) fn install<C: Core>(self, rt: &mut Rt<H<C>>) -> Result<(), String> {
         if !rt.host.exts.carried.is_empty() || rt.host.exts.forwarded_exts.is_some() {
             return Err("proof runtime has a preceding module extension view".into());
         }
@@ -1845,8 +1787,7 @@ impl BranchExtensionStates {
             return Err("proof scope operations differ at extension install".into());
         }
         let function_ids = rt.install_local_decls(&self.local_decls);
-        let mut empty_cache = FxHashMap::default();
-        let values = self.graph.replay(rt, &function_ids, &mut empty_cache);
+        let values = self.graph.replay(rt, &function_ids);
         let state = |index: usize| State::of(values[index].borrow());
         let revision = super::record_revision();
         for (i, index) in self.base {
@@ -1872,354 +1813,11 @@ impl BranchExtensionStates {
         let Some(kernel) = env.ref_handle().field(2).task_result() else {
             return Err("proof runtime has a pending checked environment".into());
         };
-        let cur_kernel = Env::of(env.ref_handle()).map_err(|Trap(message)| message)?.kernel;
-        let cur_count = checked_constants_count(&rt.host.exts, cur_kernel)?;
         let count = checked_constants_count(&rt.host.exts, kernel)?;
-        if count != cur_count {
-            return Err(format!("proof worker checked constants lag: current {cur_count}, checked {count}"));
+        if count != self.checked_constants {
+            return Err(format!("proof checked constants differ: source {}, worker {count}", self.checked_constants));
         }
         if let Some(checked) = checked {
-            let checked_kernel = replace_field(kernel, 3, checked.into_obj());
-            let checked_task = Obj::completed_task(checked_kernel, rt.tasks.owner_id());
-            let bound = State::from(replace_field(env.ref_handle(), 2, checked_task));
-            rt.host.exts.envs.insert(module.0, bound);
-        }
-        Ok(())
-    }
-}
-
-/// Command-thread watermarks for O(delta) incremental `BranchExtensionStates` capture.
-/// Retaining `State` references keeps tracked Lean objects shared (`rc >= 2`), preventing both
-/// in-place mutation and allocator address reuse (ABA) so pointer equality is sound.
-#[derive(Default)]
-pub(in crate::elab) struct BranchExtensionStateTracker {
-    base_states: FxHashMap<usize, State>,
-    current_states: FxHashMap<usize, State>,
-    checked_states: FxHashMap<usize, State>,
-    checked_is_current: bool,
-    local_decls_fp: Option<u64>,
-    cached_refused: rustc_hash::FxHashSet<u32>,
-    seen_record_id: u64,
-    lean_record_exts: rustc_hash::FxHashSet<usize>,
-    send_verifier: Option<lean_rt::containers::SendVerifier>,
-    graph_cache: super::proof_graph::GraphCaptureCache,
-    initialized: bool,
-}
-
-/// Incremental extension-state delta between two monotonic module checkpoints.
-pub(in crate::elab) struct BranchExtensionStatesDelta {
-    local_decls: Option<lean_rt::interp::LocalDecls>,
-    graph: Option<super::proof_graph::BranchLeanGraph>,
-    base_updates: Vec<(usize, usize)>,
-    base_removed: Vec<usize>,
-    all_carried: Vec<usize>,
-    current_changed: bool,
-    current_updates: Vec<(usize, usize)>,
-    current_removed: Vec<usize>,
-    checked_changed: bool,
-    checked_is_current: bool,
-    checked_updates: Vec<(usize, usize)>,
-    checked_removed: Vec<usize>,
-    scope_len: usize,
-}
-
-impl BranchExtensionStatesDelta {
-    pub(in crate::elab) fn capture_incremental<C: Core>(
-        rt: &mut Rt<H<C>>,
-        tracker: &mut BranchExtensionStateTracker,
-    ) -> Result<Self, String> {
-        let tr = |Trap(message)| message;
-        let module = rt.elab().module;
-        let env = environment(rt, module).map_err(tr)?;
-        let current = exts_version(Env::of(env.ref_handle()).map(|e| e.exts()).map_err(tr)?).map_err(tr)?;
-        if current & realize::FROZEN != 0 || rt.host.exts.realizations.active() != 0 {
-            return Err("a proof signature is in a realization context".into());
-        }
-        let Some(checked_kernel) = env.ref_handle().field(2).task_result() else {
-            return Err("a proof signature has a pending checked environment".into());
-        };
-        let current_kernel = Env::of(env.ref_handle()).map_err(tr)?.kernel;
-        let current_constants = checked_constants_count(&rt.host.exts, current_kernel)?;
-        let checked_constants = checked_constants_count(&rt.host.exts, checked_kernel)?;
-        if checked_constants != current_constants {
-            return Err(format!("proof checked environment lags current constants ({checked_constants} vs {current_constants})"));
-        }
-        let checked_version = exts_version(checked_kernel.field(3)).map_err(tr)?;
-        if checked_version & realize::FROZEN != 0 {
-            return Err("a proof's checked environment is in a realization context".into());
-        }
-        if rt.host.exts.checked_views.contains_key(&checked_version) {
-            return Err("a proof's checked environment is a diagnostic view".into());
-        }
-        sync_version(rt, current).map_err(tr)?;
-        sync_version(rt, checked_version).map_err(tr)?;
-        // Extensions that received Lean-only records (GrindEmatch, Simproc) are not in `carried`
-        // because they are record-backed, yet workers cannot synthesize those records natively.
-        // Sync their caught-up base states alongside `carried`.
-        let mod_name = rt.elab().m.st_ref().names.display(module).to_string();
-        let mut new_lean_ext_names: Vec<String> = Vec::new();
-        let mut max_seen_id = tracker.seen_record_id;
-        super::RECORDS.with(|r| {
-            let map = r.borrow();
-            if let Some(log) = map.get(&mod_name) {
-                for logged in log.entries.iter().rev() {
-                    if logged.id <= tracker.seen_record_id { break; }
-                    if logged.id > max_seen_id { max_seen_id = logged.id; }
-                    if matches!(logged.record, crate::record::Record::GrindEmatch { .. } | crate::record::Record::Simproc { .. }) {
-                        if let Some(entries) = logged.lean_entries.get() {
-                            let arr = entries.ref_handle();
-                            for k in 0..arr.array_size() {
-                                let nm = name_text(arr.array_get(k).field(0));
-                                if !new_lean_ext_names.contains(&nm) {
-                                    new_lean_ext_names.push(nm);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        });
-        let mut extra_lean_exts: Vec<usize> = Vec::new();
-        if !new_lean_ext_names.is_empty() {
-            let pexts_ref = lean_rt::calls::pexts_ref(rt).map_err(tr)?;
-            let pexts = pexts_ref.borrow().get_owned().erase();
-            let pexts_b = pexts.borrow();
-            for k in 0..pexts_b.array_size() {
-                let p = pexts_b.array_get(k);
-                let nm = name_text(p.field(1));
-                if new_lean_ext_names.iter().any(|x| x == &nm) {
-                    let ext_base = p.field(0);
-                    let idx = ext_idx(ext_base);
-                    if !rt.host.exts.base.contains_key(&idx) {
-                        let _ = state(rt, ext_base, 0).map_err(tr)?;
-                    }
-                    extra_lean_exts.push(idx);
-                }
-            }
-        }
-        let mut synced_set: rustc_hash::FxHashSet<usize> = rt.host.exts.carried.iter().copied().collect();
-        synced_set.extend(tracker.lean_record_exts.iter().copied());
-        synced_set.extend(extra_lean_exts.iter().copied());
-        let carried: Vec<usize> = synced_set.into_iter().collect();
-        let mut next_base_states = FxHashMap::default();
-        let mut base_changed: Vec<(usize, State)> = Vec::new();
-        for &i in &carried {
-            let Some(s) = rt.host.exts.base.get(&i).cloned() else { continue };
-            let s = if pending_records(rt, i) { catch_up(rt, i, s).map_err(tr)? } else { s };
-            let s = scope_catch_up(rt, i, s).map_err(tr)?;
-            rt.host.exts.base.insert(i, s.clone());
-            let changed = tracker.base_states.get(&i).is_none_or(|prev| prev.addr() != s.addr());
-            next_base_states.insert(i, s.clone());
-            if changed {
-                base_changed.push((i, s));
-            }
-        }
-        let base_removed: Vec<usize> = tracker.base_states.keys()
-            .copied()
-            .filter(|i| !next_base_states.contains_key(i))
-            .collect();
-
-        let cur_list = realize::version_states(rt, current);
-        let mut next_current_states = FxHashMap::default();
-        for (&i, s) in &cur_list {
-            next_current_states.insert(i, s.clone());
-        }
-        let same_map = |a: &FxHashMap<usize, State>, b: &FxHashMap<usize, State>| {
-            a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| w.addr() == v.addr()))
-        };
-        let current_changed = !tracker.initialized || !same_map(&next_current_states, &tracker.current_states);
-
-        let checked_is_current = checked_version == current;
-        let chk_list = if checked_is_current { Default::default() } else { realize::version_states(rt, checked_version) };
-        let mut next_checked_states = FxHashMap::default();
-        for (&i, s) in &chk_list {
-            next_checked_states.insert(i, s.clone());
-        }
-        let checked_changed = !tracker.initialized
-            || checked_is_current != tracker.checked_is_current
-            || !same_map(&next_checked_states, &tracker.checked_states);
-
-        let mut roots: Vec<State> = Vec::new();
-        let mut indices = FxHashMap::default();
-        let mut add = |s: State| *indices.entry(s.addr()).or_insert_with(|| {
-            let index = roots.len();
-            roots.push(s);
-            index
-        });
-        let mut base_updates = Vec::with_capacity(base_changed.len());
-        for (i, s) in base_changed {
-            base_updates.push((i, add(s)));
-        }
-        let mut current_updates = Vec::new();
-        let mut current_removed = Vec::new();
-        if current_changed {
-            for (&i, s) in &next_current_states {
-                if !tracker.initialized || tracker.current_states.get(&i).is_none_or(|prev| prev.addr() != s.addr()) {
-                    current_updates.push((i, add(s.clone())));
-                }
-            }
-            if tracker.initialized {
-                for &i in tracker.current_states.keys() {
-                    if !next_current_states.contains_key(&i) {
-                        current_removed.push(i);
-                    }
-                }
-            }
-        }
-        let mut checked_updates = Vec::new();
-        let mut checked_removed = Vec::new();
-        if checked_changed && !checked_is_current {
-            let from_scratch = !tracker.initialized || tracker.checked_is_current;
-            for (&i, s) in &next_checked_states {
-                if from_scratch || tracker.checked_states.get(&i).is_none_or(|prev| prev.addr() != s.addr()) {
-                    checked_updates.push((i, add(s.clone())));
-                }
-            }
-            if !from_scratch {
-                for &i in tracker.checked_states.keys() {
-                    if !next_checked_states.contains_key(&i) {
-                        checked_removed.push(i);
-                    }
-                }
-            }
-        }
-
-        let fp = rt.local_decls_fingerprint();
-        let (local_decls, next_refused) = if tracker.local_decls_fp != Some(fp) {
-            let ld = rt.local_decls();
-            let refused: rustc_hash::FxHashSet<u32> = ld.refused().iter().map(|&(id, _)| id).collect();
-            (Some(ld), Some(refused))
-        } else {
-            (None, None)
-        };
-
-        let graph = if roots.is_empty() {
-            None
-        } else {
-            let refused = next_refused.as_ref().unwrap_or(&tracker.cached_refused);
-            let root_refs: Vec<_> = roots.iter().map(|s| s.ref_handle()).collect();
-            let verifier = tracker.send_verifier.get_or_insert_with(|| lean_rt::containers::SendVerifier::new(&rt.host.im));
-            Some(super::proof_graph::BranchLeanGraph::capture_with_cache(rt, &root_refs, refused, verifier, &mut tracker.graph_cache)?)
-        };
-
-        // Commit tracker updates only after capture succeeds.
-        tracker.base_states = next_base_states;
-        tracker.current_states = next_current_states;
-        tracker.checked_states = next_checked_states;
-        tracker.checked_is_current = checked_is_current;
-        tracker.local_decls_fp = Some(fp);
-        if let Some(refused) = next_refused {
-            tracker.cached_refused = refused;
-        }
-        tracker.seen_record_id = max_seen_id;
-        tracker.lean_record_exts.extend(extra_lean_exts);
-        tracker.initialized = true;
-
-        Ok(Self {
-            local_decls,
-            graph,
-            base_updates,
-            base_removed,
-            all_carried: carried,
-            current_changed,
-            current_updates,
-            current_removed,
-            checked_changed,
-            checked_is_current,
-            checked_updates,
-            checked_removed,
-            scope_len: rt.host.exts.scope_log.len(),
-        })
-    }
-
-    pub(in crate::elab) fn debug_counts(&self) -> (usize, usize, usize) {
-        (self.base_updates.len(), usize::from(self.current_changed), usize::from(self.local_decls.is_some()))
-    }
-
-    /// Apply this incremental delta to a worker runtime advancing monotonically.
-    pub(in crate::elab) fn install_incremental<C: Core>(
-        &self,
-        rt: &mut Rt<H<C>>,
-        function_ids: &mut FxHashMap<u32, u32>,
-        cached_nodes: &mut FxHashMap<u32, Obj>,
-    ) -> Result<(), String> {
-        if rt.host.exts.scope_log.len() != self.scope_len {
-            return Err(format!(
-                "proof scope operations differ at incremental extension install (worker {}, expected {})",
-                rt.host.exts.scope_log.len(),
-                self.scope_len
-            ));
-        }
-        if let Some(local_decls) = &self.local_decls {
-            *function_ids = rt.install_local_decls(local_decls);
-        }
-        let values = match &self.graph {
-            Some(g) => g.replay(rt, function_ids, cached_nodes),
-            None => Vec::new(),
-        };
-        let state = |index: usize| State::of(values[index].borrow());
-        let revision = super::record_revision();
-        for &i in &self.base_removed {
-            rt.host.exts.base.remove(&i);
-            rt.host.exts.carried.remove(&i);
-        }
-        for &(i, index) in &self.base_updates {
-            rt.host.exts.base.insert(i, state(index));
-            rt.host.exts.carried.insert(i);
-        }
-        for &i in &self.all_carried {
-            rt.host.exts.scope_seen.insert(i, self.scope_len);
-            if let Some((p, _)) = record_taker(rt, i).map_err(|Trap(message)| message)? {
-                rt.host.exts.applied.insert(i, (p, revision));
-            }
-        }
-        if self.current_changed {
-            let mut states = match &rt.host.exts.forwarded_exts {
-                Some(prev) => {
-                    let prev_v = exts_version(prev.ref_handle()).map_err(|Trap(m)| m)?;
-                    realize::version_states(rt, prev_v)
-                }
-                None => ExtensionStates::default(),
-            };
-            for &i in &self.current_removed {
-                states.remove(&i);
-            }
-            for &(i, index) in &self.current_updates {
-                states.insert(i, state(index));
-            }
-            rt.host.exts.forwarded_exts = if states.is_empty() {
-                None
-            } else {
-                Some(State::from(rt.host.exts.push_version(states, 0)))
-            };
-        }
-        if self.checked_changed {
-            rt.host.exts.worker_checked_exts = if self.checked_is_current {
-                None
-            } else {
-                let mut states = match &rt.host.exts.worker_checked_exts {
-                    Some(prev) => {
-                        let prev_v = exts_version(prev.ref_handle()).map_err(|Trap(m)| m)?;
-                        realize::version_states(rt, prev_v)
-                    }
-                    None => ExtensionStates::default(),
-                };
-                for &i in &self.checked_removed {
-                    states.remove(&i);
-                }
-                for &(i, index) in &self.checked_updates {
-                    states.insert(i, state(index));
-                }
-                Some(State::from(rt.host.exts.push_version(states, 0)))
-            };
-        }
-        rt.host.exts.envs.clear();
-        let module = rt.elab().module;
-        let env = environment(rt, module).map_err(|Trap(message)| message)?;
-        let Some(kernel) = env.ref_handle().field(2).task_result() else {
-            return Err("proof runtime has a pending checked environment".into());
-        };
-        if let Some(checked) = rt.host.exts.worker_checked_exts.clone() {
             let checked_kernel = replace_field(kernel, 3, checked.into_obj());
             let checked_task = Obj::completed_task(checked_kernel, rt.tasks.owner_id());
             let bound = State::from(replace_field(env.ref_handle(), 2, checked_task));
@@ -5418,7 +5016,6 @@ lean_rt::prim! {
         } else {
             with_kernel_environment(rt, checked_env, |rt| {
                 if hidden(rt, checked_env, n) || rt.elab().m.find_kernel(n).is_none() { return Ok(None); }
-                if !rt.elab().pending_proof_names.is_empty() { let _ = rt.elab().drain_pending_proofs_barrier(); }
                 let replacement = rt.elab().m.checked_kernel_replacement(n).map_err(|e| lean_rt::interp::Trap(format!("{e:?}")))?;
                 if let Some(c) = replacement {
                     return Ok(Some(c.map_or_else(|| Obj::scalar(0), |c| some_obj(encode_constant_info(&mut rt.host, &c)))));
@@ -6798,7 +6395,6 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean::Lo
         if let Some(result) = query_projection(&mut rt.elab().m, &mut terms, op) {
             return Ok(result);
         }
-        if !rt.elab().pending_proof_names.is_empty() { let _ = rt.elab().drain_pending_proofs_barrier(); }
         Ok(rt.elab().m.kernel_query(&terms, op).map_err(KernelRefusal::Engine))
     });
     rt.elab().m.set_lctx(saved);
@@ -6848,7 +6444,6 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean:
                 _ => {}
             }
         }
-        if !rt.elab().pending_proof_names.is_empty() { let _ = rt.elab().drain_pending_proofs_barrier(); }
         Ok(rt.elab().m.check_with_kernel(e).map_err(KernelRefusal::Engine))
     });
     rt.elab().m.set_lctx(saved);
@@ -8104,7 +7699,6 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     }
     ensure_scoped_imports(rt, i, p, descr)?;
     let in_lane = rt.host.exts.lane_mode || crate::build::recovery::in_lane();
-    let single_use = in_lane || rt.host.exts.single_module_mode;
     let is_parser = if let Some(pi) = rt.host.exts.parser_ext_idx {
         pi == i
     } else {
@@ -8164,10 +7758,10 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             if !entries.same(empty) && entries.array_size() > 0 {
                 key = rt.host.exts.entry_key(i, key, entries, !matches!(source, ImportSource::Image(..)));
             }
-            if !single_use || layer == target {
+            if !in_lane || layer == target {
                 rt.host.exts.cache_entry_key(i, layer, key);
             }
-            if !single_use {
+            if !in_lane {
                 rt.host.exts.plan_project_key(i, layer, key, layer == target);
             }
         }
@@ -8321,7 +7915,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             } else {
                 let out = rt.apply_obj(decode.clone(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
                 let decoded = est_value_obj(rt, out, "scoped imported entry")?;
-                if !single_use && is_keyed_decode && realize::is_certified(rt, alpha) {
+                if !in_lane && is_keyed_decode && realize::is_certified(rt, alpha) {
                     decoded.borrow().lasting();
                     if let Ok(published) = realize::imported_state(rt, decoded.borrow(), Ref::scalar(0)) {
                         published.borrow().lasting();
@@ -8381,20 +7975,6 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                     rt.host.exts.lane_simp_inv1.insert((i, next), set.clone());
                 }
             }
-        } else if rt.host.exts.single_module_mode {
-            if next == key && !do_finalize {
-                super::simp::trie::lazy::seal(rt)?;
-                if pure && !lean_rt::obj::global_has_impure() {
-                    realize::certify_pure_root(rt, state.borrow());
-                    realize::certify_pure_root(rt, scoped.borrow());
-                }
-                let saved = (State::from(state.clone()), State::from(scoped.clone()));
-                let imports = rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports");
-                imports.states.insert(next, saved);
-                if let Some(set) = &inv1_hashes {
-                    imports.simp_inv1.insert(next, set.clone());
-                }
-            }
         } else if next == key
             || ((do_finalize || rt.host.exts.scoped_imports[&i].lifetime.is_planned())
                 && rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth))
@@ -8439,9 +8019,6 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").finalized.insert(key, state.clone());
     }
     rt.host.exts.dependency_state_insert((target, i), state.clone());
-    if single_use && lean_rt::obj::release_unused_small_objects() != 0 {
-        crate::elab::return_freed_memory();
-    }
     Ok((state, pure))
 }
 
@@ -8456,7 +8033,6 @@ fn source_map_dep_state<C: Core>(
     rt: &mut Rt<H<C>>, p: Ref<'_>, i: usize, name: &str, image_table: &ImageEntryTable, ctx: Ref<'_>,
 ) -> R<State> {
     let in_lane = rt.host.exts.lane_mode || crate::build::recovery::in_lane();
-    let single_use = in_lane || rt.host.exts.single_module_mode;
     let dep_layer = rt.host.exts.dependency_layer;
     let mut chain = Vec::new();
     let mut layer = dep_layer;
@@ -8471,7 +8047,7 @@ fn source_map_dep_state<C: Core>(
         };
         let entries = image_table.get(m, private).unwrap_or_else(Persistent::empty_array).get();
         key = rt.host.exts.entry_key(i, key, entries, false);
-        if !single_use || l == dep_layer {
+        if !in_lane || l == dep_layer {
             rt.host.exts.cache_entry_key(i, l, key);
         }
     }
@@ -8499,14 +8075,10 @@ fn source_map_dep_state<C: Core>(
         let empty = Persistent::empty_array().get().to_owned();
         let out = rt.apply_obj(add_imp, [empty, ctx.to_owned(), Obj::scalar(0)])?;
         let base = State::from(est_value_obj(rt, out, name)?);
-        if !single_use {
+        if !in_lane {
             base.ref_handle().lasting();
             let pub_base = State::from(realize::imported_state(rt, base.ref_handle(), Ref::scalar(0))?);
             pub_base.ref_handle().lasting();
-            rt.host.exts.source_map_states.insert((i, 0), pub_base.clone());
-            pub_base
-        } else if !in_lane {
-            let pub_base = State::from(realize::imported_state(rt, base.ref_handle(), Ref::scalar(0))?);
             rt.host.exts.source_map_states.insert((i, 0), pub_base.clone());
             pub_base
         } else {
@@ -8533,17 +8105,12 @@ fn source_map_dep_state<C: Core>(
         if pure && lean_rt::obj::impure_epoch() != epoch {
             pure = false;
         }
-        if !single_use && next == key {
+        if !in_lane && next == key {
             st.ref_handle().lasting();
             let published = State::from(realize::imported_state(rt, st.ref_handle(), Ref::scalar(0))?);
             published.ref_handle().lasting();
             rt.host.exts.source_map_states.insert((i, next), published.clone());
             st = published;
-        } else if single_use && !in_lane && next == key {
-            if pure && !lean_rt::obj::global_has_impure() {
-                realize::certify_pure_root(rt, st.ref_handle());
-            }
-            rt.host.exts.source_map_states.insert((i, next), st.clone());
         } else if in_lane && next == key {
             if pure && !lean_rt::obj::global_has_impure() {
                 realize::certify_pure_root(rt, st.ref_handle());
@@ -8680,7 +8247,6 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
         previous_state = Some(base_st.clone());
         let mut st = base_st.into_obj();
         let in_lane = rt.host.exts.lane_mode || crate::build::recovery::in_lane();
-    let single_use = in_lane || rt.host.exts.single_module_mode;
         let final_layer = pending.first().copied();
         let add_entry = p.ref_handle().field(3).to_owned();
         let steps: Vec<(Option<usize>, Ref<'static>)> = if in_lane && from_entries && target == rt.host.exts.dependency_layer {
@@ -8692,7 +8258,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
             pending.into_iter().rev().map(|layer| {
                 let ImportSource::Entries(module, private) = rt.host.exts.imports.node(layer).1 else { unreachable!("a build module's entries") };
                 let es = module_entries(rt, module, private, &name);
-                let save = (!single_use || Some(layer) == final_layer).then_some(layer);
+                let save = (!in_lane || Some(layer) == final_layer).then_some(layer);
                 (save, es)
             }).collect()
         };
@@ -9095,40 +8661,6 @@ pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, idxs: &[usize]) -> R<()> 
 /// (`in`) make it: each extension's state takes it when it is next read ([`scope_catch_up`]).
 pub fn scope_op<C: Core>(rt: &mut Rt<H<C>>, op: ScopeOp) {
     rt.host.exts.scope_log.push(op);
-}
-
-pub(in crate::elab) fn capture_proof_scope<C: Core>(rt: &mut Rt<H<C>>) -> crate::elab::branch_scope::BranchExtensionScope {
-    let ops = rt.host.exts.scope_log.clone();
-    crate::elab::branch_scope::BranchExtensionScope::capture(rt.elab().m.st_ref(), &ops)
-}
-
-pub(in crate::elab) fn install_proof_scope<C: Core>(rt: &mut Rt<H<C>>, packet: crate::elab::branch_scope::BranchExtensionScope) {
-    let ops = packet.replay(rt.elab().m.st());
-    for op in ops { scope_op(rt, op); }
-}
-
-pub(in crate::elab) fn capture_proof_scope_from<C: Core>(
-    rt: &mut Rt<H<C>>,
-    from_len: usize,
-) -> (crate::elab::branch_scope::BranchExtensionScope, usize) {
-    let total = rt.host.exts.scope_log.len();
-    let ops = if from_len < total {
-        rt.host.exts.scope_log[from_len..total].to_vec()
-    } else {
-        Vec::new()
-    };
-    (crate::elab::branch_scope::BranchExtensionScope::capture(rt.elab().m.st_ref(), &ops), total)
-}
-
-pub(in crate::elab) fn install_proof_scope_ref<C: Core>(
-    rt: &mut Rt<H<C>>,
-    packet: &crate::elab::branch_scope::BranchExtensionScope,
-) {
-    if packet.is_empty() {
-        return;
-    }
-    let ops = packet.replay_ref(rt.elab().m.st());
-    for op in ops { scope_op(rt, op); }
 }
 
 /// The module state `s` of extension `i` with the scope changes it has not had applied, through Lean's own
@@ -9822,9 +9354,6 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut AxiomCtx<'_>, c: Name) -> R<(
         }
     }
     ctx.in_progress.insert(c);
-    if rt.elab().pending_proof_names.contains(&c) {
-        let _ = rt.elab().drain_pending_proofs_barrier();
-    }
     let (axiom, roots, ctors) = {
         let m = &rt.elab().m;
         match m.find(c) {
@@ -9922,15 +9451,10 @@ const ZYGOTE_PACK_CAP: usize = 16 << 30;
 
 thread_local! {
     static ZYGOTE_ARENA: std::cell::RefCell<Option<Result<lean_rt::region::RegionArena, ()>>> = const { std::cell::RefCell::new(None) };
-    static IN_PROOF_WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-pub(super) fn mark_proof_worker_thread() {
-    IN_PROOF_WORKER.with(|f| f.set(true));
 }
 
 pub(super) fn zygote_pack_append(file: &std::fs::File, offset: usize, len: usize, hash: &[u8; 32]) -> Option<lean_rt::region::Region> {
-    if !super::is_multi_module_build() || crate::build::recovery::in_lane() || IN_PROOF_WORKER.with(|f| f.get()) || std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return None; }
+    if !super::is_multi_module_build() || std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return None; }
     ZYGOTE_ARENA.with(|cell| {
         let mut slot = cell.borrow_mut();
         let arena = slot.get_or_insert_with(|| {
@@ -10209,116 +9733,6 @@ fn install_pending_cold<C: Core>(
 
 /// Install a build module's deferred `Section::Entries`, `Section::ColdEntries`, and `Section::Ir` descriptors
 /// without mapping any of them in the zygote; each section is mapped lazily in the first lane that reads it.
-pub(super) fn note_build_entry_source<C: Core>(rt: &mut Rt<H<C>>, mut src: BuildEntrySource) {
-    // Workers inherit `ir_owners` directly via `Arc<IrOwnersBase>`, so drop IR decl name strings eagerly.
-    if let Some(ir) = &mut src.ir && ir.decls.is_some() {
-        ir.decls = Some(Vec::new());
-    }
-    let id = rt.host.exts.intern_module(&src.module);
-    rt.host.exts.build_entry_sources.insert(id, src);
-}
-
-pub(super) fn visible_build_entry_sources<C: Core>(rt: &Rt<H<C>>) -> std::sync::Arc<[BuildEntrySource]> {
-    let entries: Vec<BuildEntrySource> = rt.host.exts.project.iter()
-        .filter_map(|&(id, _)| {
-            let mut src = rt.host.exts.build_entry_sources.get(&id)?.clone();
-            // Worker threads inherit `ir_owners` directly via `Arc<IrOwnersBase>`, so drop `decls` strings.
-            if let Some(ir) = &mut src.ir && ir.decls.is_some() {
-                ir.decls = Some(Vec::new());
-            }
-            Some(src)
-        })
-        .collect();
-    entries.into()
-}
-
-#[derive(Clone)]
-pub(super) struct WorkerEnvSeed {
-    pub module_names: std::sync::Arc<[String]>,
-    pub ir_owners: Option<std::sync::Arc<IrOwnersBase>>,
-    pub ran_build_inits: std::sync::Arc<[String]>,
-    pub build_has_regular_init: std::sync::Arc<[(String, bool)]>,
-    pub import_built: Vec<(usize, lean_rt::containers::SendObjs, bool)>,
-}
-
-pub(super) fn capture_worker_env_seed<C: Core>(rt: &Rt<H<C>>) -> WorkerEnvSeed {
-    let module_names: Vec<String> = rt.host.exts.module_names.names.iter().map(|s| s.to_string()).collect();
-    let ir_owners = rt.host.exts.ir_owners.snapshot_shared();
-    let ran_build_inits: Vec<String> = rt.host.exts.ran_build_inits.iter()
-        .map(|id| rt.host.exts.module_names.names[id.0 as usize].to_string())
-        .collect();
-    let build_has_regular_init: Vec<(String, bool)> = rt.host.exts.project.iter()
-        .filter_map(|&(id, _)| {
-            let has = rt.host.exts.build_has_regular_init.get(&id).copied()?;
-            Some((rt.host.exts.module_names.names[id.0 as usize].to_string(), has))
-        })
-        .collect();
-    let mut import_built = Vec::new();
-    if let Some(built) = &rt.host.exts.import_built {
-        for (&ext_idx, (state, taker)) in &built.states {
-            if let Ok(send) = lean_rt::containers::SendObjs::try_new(vec![state.ref_handle().to_owned()], &rt.host.im) {
-                send.as_slice()[0].mark_persistent();
-                import_built.push((ext_idx, send, taker.is_some()));
-            }
-        }
-    }
-    WorkerEnvSeed {
-        module_names: module_names.into(),
-        ir_owners,
-        ran_build_inits: ran_build_inits.into(),
-        build_has_regular_init: build_has_regular_init.into(),
-        import_built,
-    }
-}
-
-pub(super) fn install_worker_module_ids_and_ir_owners<C: Core>(
-    rt: &mut Rt<H<C>>,
-    module_names: &[String],
-    ir_owners: Option<std::sync::Arc<IrOwnersBase>>,
-) {
-    // Populate `module_indices` before interning so `module_names.images[id]` resolves every dependency image.
-    module_indices(rt);
-    for name in module_names {
-        let _ = rt.host.exts.intern_module(name);
-    }
-    rt.host.exts.ir_owners.install_shared(ir_owners);
-    rt.host.exts.owners_revision += 1;
-}
-
-pub(super) fn install_worker_init_flags<C: Core>(
-    rt: &mut Rt<H<C>>,
-    ran_build_inits: &[String],
-    build_has_regular_init: &[(String, bool)],
-) {
-    for name in ran_build_inits {
-        let id = rt.host.exts.intern_module(name);
-        rt.host.exts.ran_build_inits.insert(id);
-    }
-    for (name, has) in build_has_regular_init {
-        let id = rt.host.exts.intern_module(name);
-        rt.host.exts.build_has_regular_init.insert(id, *has);
-    }
-}
-
-pub(super) fn install_worker_import_built<C: Core>(
-    rt: &mut Rt<H<C>>,
-    entries: &[(usize, lean_rt::containers::SendObjs, bool)],
-) -> R<()> {
-    if entries.is_empty() {
-        return Ok(());
-    }
-    let mut states = FxHashMap::default();
-    states.reserve(entries.len());
-    for (ext_idx, send, has_taker) in entries {
-        let state = State::of(send.as_slice()[0].borrow());
-        let taker = if *has_taker { persistent_ext(rt, *ext_idx)? } else { None };
-        states.insert(*ext_idx, (state, taker));
-    }
-    let view = ImportView::current(rt);
-    rt.host.exts.import_built = Some(ImportBuilt { view, states });
-    Ok(())
-}
-
 pub fn install_pending_module_entries<C: Core>(
     rt: &mut Rt<H<C>>, module: &str, pending_entries: PendingModuleEntries, content: [u8; 32],
     pending_cold: Option<PendingModuleColdEntries>, has_cold_split: bool, pending_ir: Option<PendingModuleIr>,
@@ -12550,9 +11964,17 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
                 continue;
             }
             let m = modules.get(k).ok_or_else(|| Trap("missing effective import".into()))?;
+            let linters_before = if name_text(m.to_import().module().erase()) == "Mathlib.Tactic.Linter.Header" {
+                Some(linters_count(rt)?)
+            } else {
+                None
+            };
             if let Src::Image(i) = src {
                 if let Err(e) = run_image_initializers(rt, *i as usize, env_root.ref_handle(), opts, m)? {
                     return Ok(Err(e));
+                }
+                if let Some(before) = linters_before {
+                    wrap_header_linter(rt, before)?;
                 }
                 continue;
             }
@@ -12561,6 +11983,9 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
             // `EST.Out.ok ()` or `EST.Out.error e`.
             if out.borrow().obj_tag() != 0 {
                 return Ok(Err(out.borrow().erase().field(0).to_owned().into_raw()));
+            }
+            if let Some(before) = linters_before {
+                wrap_header_linter(rt, before)?;
             }
             // Only record full completion when `mod.irPhases != .runtime`, so a later `meta` or `inServer`
             // import of the same build module still runs any runtime-phase initializers skipped here.
@@ -12593,6 +12018,52 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
     forget_states(rt);
     rt.host.exts.realizations.finish_initializers(module);
     r
+}
+
+/// How many command linters are currently registered in `Lean.Elab.Command.lintersRef`.
+fn linters_count<C: Core>(rt: &mut Rt<H<C>>) -> R<usize> {
+    let f = rt.host.fns.linters_ref;
+    let r = rt.call_objs(f, Vec::new())?;
+    let arr = r.borrow().read_ref_cell(false);
+    Ok(arr.borrow().array_size())
+}
+
+/// Wrap `Mathlib.Linter.Style.Header.headerLinter` entries added to `Lean.Elab.Command.lintersRef` at or after
+/// `before_len` (when initializing `Mathlib.Tactic.Linter.Header`) in `leap.macro.scopedHeaderLinter`.
+pub(super) fn wrap_header_linter<C: Core>(rt: &mut Rt<H<C>>, before_len: usize) -> R<()> {
+    let f = rt.host.fns.linters_ref;
+    let scoped = rt.host.fns.scoped_header_linter;
+    let r = rt.call_objs(f, Vec::new())?;
+    let arr = r.borrow().read_ref_cell(false);
+    let len = arr.borrow().array_size();
+    let start = before_len.min(len);
+    let mut changed = false;
+    let mut entries: Vec<Obj> = Vec::with_capacity(len);
+    for i in 0..len {
+        let entry = arr.borrow().array_get(i);
+        let is_header_linter = i >= start
+            && !entry.is_scalar()
+            && matches!(
+                name_text(entry.field(1)).as_str(),
+                "Mathlib.Linter.Style.Header.headerLinter"
+                    | "_private.Mathlib.Tactic.Linter.Header.0.Mathlib.Linter.Style.Header.headerLinter"
+            );
+        if is_header_linter
+            && let orig = entry.field(0)
+            && orig.closure_info().is_some_and(|(fun, _, _)| fun != scoped)
+        {
+            let wrapped = Obj::closure_of(scoped, 5, vec![orig.to_owned()]);
+            entries.push(Obj::ctor(0, [wrapped, entry.field(1).to_owned()], 0));
+            changed = true;
+        } else {
+            entries.push(entry.to_owned());
+        }
+    }
+    if changed {
+        let next = Obj::<lean_rt::view::Array<Any>>::array_of(entries.into_iter()).erase();
+        drop(lean_rt::prims::sys::swap_ref(rt, r.borrow(), next)?);
+    }
+    Ok(())
 }
 
 /// First non-empty extension name in a stock `.olean`'s private `ModuleData.entries` that is not yet registered in
@@ -13281,7 +12752,6 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             if !async_check {
                 // An asynchronous predecessor owns its refusal and its recovery.
                 // Keep it out of the synchronous candidate's atomic check.
-                let _ = elab.drain_pending_proofs_barrier();
                 elab.m.submit_pending_kernel_declarations()?;
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
                 if let Err(e) = elab.m.check_declaration_batch(&batch, mutual, &limits) {
@@ -14261,7 +13731,7 @@ mod import_tests {
 
         // Freeze for a forked lane: zygote maps become read-only and lane inserts shadow without mutating zygote.
         owners.layer_for_lane();
-        assert_eq!(owners.zygote.as_ref().unwrap().map.len(), 2);
+        assert_eq!(owners.zygote.len(), 2);
         assert!(owners.own.is_empty());
         assert_eq!(owners.get(k_a).unwrap().as_slice(), &[ModuleId(1)]);
         assert_eq!(owners.get(k_b).unwrap().as_slice(), &[ModuleId(3), ModuleId(4)]);
@@ -14273,9 +13743,9 @@ mod import_tests {
         assert_eq!(owners.get(k_b).unwrap().as_slice(), &[ModuleId(3), ModuleId(4), ModuleId(6)]);
         assert_eq!(owners.get(k_c).unwrap().as_slice(), &[ModuleId(7)]);
         // Zygote layer stayed completely untouched.
-        assert_eq!(owners.zygote.as_ref().unwrap().map.len(), 2);
-        assert_eq!(owners.zygote.as_ref().unwrap().multi.len(), 1);
-        assert_eq!(owners.zygote.as_ref().unwrap().multi[0], vec![ModuleId(3), ModuleId(4)]);
+        assert_eq!(owners.zygote.len(), 2);
+        assert_eq!(owners.zygote_multi.len(), 1);
+        assert_eq!(owners.zygote_multi[0], vec![ModuleId(3), ModuleId(4)]);
     }
 
     #[test]

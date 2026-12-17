@@ -345,8 +345,7 @@ fn cached_static_string(s: &'static str) -> u64 {
 
 fn make_table<H: Host>(rt: &mut Rt<H>, d: LoadedDesc, begin: usize, resolved: Option<&[u32]>) -> Box<[u64]> {
     let ns = d.nslots();
-    let lits = d.lits();
-    let mut table = vec![0u64; SLOT_WORDS * ns + lits.len()].into_boxed_slice();
+    let mut table = vec![0u64; SLOT_WORDS * ns + d.lits().len()].into_boxed_slice();
     for k in 0..ns {
         let stub = d.slot_stub(k);
         table[SLOT_WORDS * k] = stub;
@@ -356,8 +355,8 @@ fn make_table<H: Host>(rt: &mut Rt<H>, d: LoadedDesc, begin: usize, resolved: Op
             table[SLOT_WORDS * k + 1] = w as u64;
         }
     }
-    for (k, l) in lits.iter().enumerate() {
-        table[SLOT_WORDS * ns + k] = if l.kind == 2 {
+    for (j, l) in d.lits().iter().enumerate() {
+        table[SLOT_WORDS * ns + j] = if l.kind == 2 {
             (begin + l.len as usize) as u64
         } else {
             let s = std::str::from_utf8(l.bytes()).expect("UTF-8 literal");
@@ -475,6 +474,7 @@ impl<H: Host> Rt<H> {
         Ok(loaded)
     }
 
+<<<<<<< HEAD
     /// Look up the native function for an IR declaration address `decl_addr` in a loaded image module.
     #[inline]
     pub(crate) fn lookup_image_native_at(&self, decl_addr: usize) -> Option<(usize, NativeFn, bool)> {
@@ -496,6 +496,10 @@ impl<H: Host> Rt<H> {
 
     /// Validate a module's inline primitive assumptions at most once per runtime before running its code.
     fn ensure_prims_checked(&mut self, m_idx: usize) {
+=======
+    /// Install the native code of `f`, whose declaration `d` was just added, if a library has some for it.
+    pub(crate) fn native_for_added(&mut self, f: u32, d_addr: usize) {
+>>>>>>> origin/main
         let Some(st) = self.native.as_mut() else { return };
         if st.modules[m_idx].prims_checked {
             return;
