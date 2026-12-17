@@ -602,11 +602,9 @@ fn install_prefetched_artifact(
     if !has_parser_entries {
         cx.export.mark_empty_built(module);
     }
-    if cx.reference.is_some() && !output.renames.is_empty() {
-        cx.renamed.insert(index, output.renames.iter().map(|(stock, ours)| {
-            (crate::info::name(&mut meta.st.names, stock), crate::info::name(&mut meta.st.names, ours))
-        }).collect());
-    }
+    cx.renamed.insert(index, output.renames.iter().map(|(stock, ours)| {
+        (crate::info::name(&mut meta.st.names, stock), crate::info::name(&mut meta.st.names, ours))
+    }).collect());
     cx.artifacts.set(k, final_hash, artifact.header.origin);
     let is_module = output.visibility.get("module").and_then(|v| v.as_bool()).unwrap_or(false);
     let self_d = output.self_digests.unwrap_or_else(|| super::interface::SelfDigests::opaque(final_hash));
@@ -1119,40 +1117,6 @@ impl<'a> Zygote<'a> {
         (self.layout.deps..self.layout.names.len())
             .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k))
             .count()
-    }
-
-    /// Prepare to execute the sole remaining unpublished module directly in-process without forking a lane or kernel.
-    /// Returns `Some(k)` if exactly one unpublished selected module remains and all of its project imports are installed.
-    pub(super) fn prepare_single_in_process(&mut self) -> Option<usize> {
-        if self.remaining_unpublished() != 1 || self.has_pending_exact_repack() {
-            return None;
-        }
-        self.emit_progress();
-        self.install(&mut || false);
-        if self.remaining_unpublished() != 1 || self.has_pending_exact_repack() {
-            return None;
-        }
-        let only_k = (self.layout.deps..self.layout.names.len())
-            .find(|&k| self.lane.selected[k] && !self.lane.is_published(k))?;
-        if self.lane.imports[only_k].iter().any(|&j| j >= self.layout.deps && !self.held.present[j]) {
-            return None;
-        }
-        self.flush_deferred_workspace_kernel();
-        self.finish_pending_ws_kernel_restage();
-        Some(only_k)
-    }
-
-    /// Whether this forked lane is running alone with no other module ready to build in parallel
-    /// (e.g. a single-file warm edit or a serial bottleneck in the module graph).
-    pub(super) fn solo_lane(&self, lane_index: usize) -> bool {
-        let other_active = self.lane_modules.iter().enumerate().any(|(i, ms)| i != lane_index && !ms.is_empty());
-        if other_active {
-            return false;
-        }
-        let ready = (self.layout.deps..self.layout.names.len())
-            .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k) && self.lane.unpublished_imports[k] == 0)
-            .count();
-        ready <= 1
     }
 
     /// Collect the closed topological prefix of published workspace modules needed by at least one unpublished
@@ -2396,10 +2360,10 @@ impl<'a> Zygote<'a> {
             }
         } else {
             // Bounded-buffer parallel full cryptographic verification + section prefetch.
-            let window: usize = if remaining_source <= 1 { 4 } else { 8 };
-            let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(window).min(batch.len());
+            const WINDOW: usize = 32;
+            let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8).min(batch.len());
             let total = batch.len();
-            let slots: Vec<Option<Option<PrefetchedArtifact>>> = (0..window).map(|_| None).collect();
+            let slots: Vec<Option<Option<PrefetchedArtifact>>> = (0..WINDOW).map(|_| None).collect();
             struct Shared {
                 next_produce: usize,
                 next_consume: usize,
@@ -2424,7 +2388,7 @@ impl<'a> Zygote<'a> {
                                     if g.cancel || g.next_produce >= total {
                                         return;
                                     }
-                                    if g.next_produce - g.next_consume < window {
+                                    if g.next_produce - g.next_consume < WINDOW {
                                         let i = g.next_produce;
                                         g.next_produce += 1;
                                         break i;
@@ -2445,7 +2409,7 @@ impl<'a> Zygote<'a> {
                             if g.cancel {
                                 return;
                             }
-                            g.slots[idx % window] = Some(prefetched);
+                            g.slots[idx % WINDOW] = Some(prefetched);
                             cv.notify_all();
                         }
                     });
@@ -2455,7 +2419,7 @@ impl<'a> Zygote<'a> {
                     let prefetched = {
                         let mut g = shared.lock().unwrap();
                         loop {
-                            if let Some(val) = g.slots[idx % window].take() {
+                            if let Some(val) = g.slots[idx % WINDOW].take() {
                                 g.next_consume = idx + 1;
                                 cv.notify_all();
                                 break val;
@@ -4146,7 +4110,7 @@ impl Lane {
     pub(super) fn next(&mut self, stripe: &Stripe) -> Option<usize> {
         loop {
             if let Some(k) = self.queue.pop_front() { return Some(k); }
-            if super::recovery::in_lane() || self.watch.is_none() { return None; }
+            if super::recovery::in_lane() { return None; }
             self.drain(stripe);
             match self.best(stripe, |_| true, 0) {
                 (Some(k), _) => match self.admission(stripe) {
