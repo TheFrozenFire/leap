@@ -9,6 +9,7 @@
 - Commands no longer count more heartbeats than stock Lean (none of the measured commands exceeds stock's count).
 - Large kernel-verification modules elaborate faster: term instantiation and abstraction use constant-time lookups and native fast paths, info trees are frozen once per command instead of repeatedly, and command scopes, open declarations and section variables are cached across frames.
 - Cache path-dependence classification fails closed on any unverified `getFileName` observation (including derived non-path values such as `utf8ByteSize`, parity branches, and cross-command `IO.Ref` memoization leaks); commands, attributes, and linters that observe `Core.Context.fileName` stay portable across checkouts (with package-relative file reads tracked for edit invalidation) only when an isolated perturbed-prefix replay proves their environment updates, messages, global `ST.Ref` writes, and package-relative IO are independent of the checkout prefix, alongside static relative `include_str` expressions.
+- Tactic subgoal tag suffixes (`split` `isTrue`/`isFalse`, `refine`/`calc`/`change`/`show` numbered tags, `match` `match_i`, `calc.step`, and `conv` `congr` tags) append before hygienic macro scopes matching Lean's `Name.append`/`appendTag`, fixing `Case tag not found` errors after hygienic tactics such as `by_cases`.
 
 ## 4.36-0.8
 
