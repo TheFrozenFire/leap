@@ -2808,7 +2808,7 @@ impl<C: Core> Meta<C> {
         let commits_before = rt.elab().command_aux_commits.len();
         let parser_before = rt.elab().effects.parser.len();
         let applied_before = rt.host.applied_parser_effects.len();
-        let env_len_before = rt.elab().m.env.len();
+        let env_len_before = rt.elab().m.env().len();
         let aux = std::mem::replace(&mut rt.host.command_aux, queued);
         let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
         let parent_scope_frame = rt.host.scope_frame.replace(scopes::CommandFrame::default());
@@ -3793,7 +3793,7 @@ fn force_new_snapshot_tasks<C: Core>(
         if len <= snap_before {
             return Ok(None);
         }
-        Obj::array_of((snap_before..len).map(|i| arr.get(i).to_owned()))
+        Obj::array_of((snap_before..len).filter_map(|i| arr.get(i).map(|x| x.to_owned())))
     };
     let msgs = lean_rt::calls::snapshot_messages(rt, slice, lean_rt::typed::Erased)?;
     Ok(Some(msgs))
@@ -3840,7 +3840,8 @@ fn render_snapshot_msgs<C: Core>(
     let len = arr.borrow().len();
     let mut out = Vec::with_capacity(len);
     for i in 0..len {
-        let msg = arr.borrow().get(i).to_owned();
+        let Some(msg_ref) = arr.borrow().get(i) else { continue };
+        let msg = msg_ref.to_owned();
         let parts = lean_rt::calls::message_parts(rt, msg.clone())?;
         let text = lean_rt::calls::message_text(rt, msg, lean_rt::typed::Erased)?;
         let nat = |n: Ref<'_, lean_rt::view::Nat>| {
@@ -4028,7 +4029,7 @@ fn verify_command_file_name_non_interference<C: Core>(
         || undo1.non_undoable
         || !observed_is_probe_clean(cmd_obs1)
         || rt.elab().reset_generation != generation
-        || rt.elab().m.env.len() != env_len_before
+        || rt.elab().m.env().len() != env_len_before
         || rt.elab().aux_decls.len() != queued
         || rt.elab().effects.parser.len() != parser_before
         || rt.host.applied_parser_effects.len() != applied_before
@@ -4146,7 +4147,7 @@ fn verify_command_file_name_non_interference<C: Core>(
         let pass2_clean = refs_match
             && scope_frame2.is_unchanged()
             && rt.elab().reset_generation == generation
-            && rt.elab().m.env.len() == env_len_before
+            && rt.elab().m.env().len() == env_len_before
             && rt.elab().aux_decls.len() == queued
             && rt.elab().effects.parser.len() == parser_before
             && rt.host.applied_parser_effects.len() == applied_before
