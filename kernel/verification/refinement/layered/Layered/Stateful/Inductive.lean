@@ -20174,6 +20174,13 @@ private theorem former_primary_closed {cur : parse.Input} {inds : Slice inductiv
   exact block_decode_closed _ _ (maxBound_le_of_avoids (W := engineWorld en) (fun _ => rfl) raw
     (fun x _ => avoids_of_replays_infer_empty inf x))
 
+private def BlockPrimaryLayoutFields {b : BlockDecl} {reg : Registry}
+    (roots : BlockExpandedRoots b reg) : Prop :=
+  ∀ j : Fin b.types.length,
+    roots.arity j.val = (b.types[j.val]'j.isLt).indices ∧
+    roots.former (Fin.castAdd reg.length j) = (b.types[j.val]'j.isLt).sig.type.toOpen ∧
+    (b.types[j.val]'j.isLt).sig.type.toOpen.ClosedAt 0
+
 /-- m3-inductive §2.2 S2. The checker returns its parameter handles and its actual locals
 for S4, together with the generation selected by `stage_store`. The telescope readings use
 the locals of this check, in the predecessor world. Normalize the extracted context reads
@@ -20226,10 +20233,7 @@ private theorem block_stage_formers {mode : BlockStageMode} {s cur : parse.Input
       DenotesLevel { cur with t := ck'.en.t } res result ∧
       List.Forall₂ (DenotesLevel { cur with t := ck'.en.t }) (idx.val.take b.types.length) indexLevels ∧
       indexLevels.length = b.types.length ∧
-      (∀ j : Fin b.types.length,
-        roots.arity j.val = (b.types[j]).indices ∧
-        roots.former (Fin.castAdd reg.length j) = (b.types[j]).sig.type.toOpen ∧
-        (b.types[j]).sig.type.toOpen.ClosedAt 0) ∧
+      BlockPrimaryLayoutFields roots ∧
       P.length = b.params ∧ (P.map Prod.fst).Pairwise (· < ·) ∧
       BlockStageParams { cur with t := ck'.en.t } priv params ck'.en.locals P ∧
       (∃ qs, List.Forall₂ (VarOK ck'.en.t.scope ck'.en.locals) params.val qs ∧ TeleScoped (fun _ => False) qs) ∧
@@ -46426,10 +46430,7 @@ private theorem block_route_flat_from_s5 {s₁ cur end1 before3 declared checked
     (hIndices : List.Forall₂ (DenotesLevel end1) (idx.val.take b.types.length) indices)
     (hIndicesLen : indices.length = b.types.length)
     (hIdxLen : idx.val.length = (alloc.vec.Vec.deref inds).val.length)
-    (hRootsFields : ∀ j : Fin b.types.length,
-      roots.arity j.val = (b.types[j.val]'j.isLt).indices ∧
-      roots.former (Fin.castAdd (List.nil : Registry).length j) = (b.types[j.val]'j.isLt).sig.type.toOpen ∧
-      (b.types[j.val]'j.isLt).sig.type.toOpen.ClosedAt 0)
+    (hRootsFields : BlockPrimaryLayoutFields roots)
     (hPCount : P.length = b.params) (hPNodup : (P.map Prod.fst).Nodup)
     (hReads2 : BlockAtHosts k b sp (blockFlatRows out (blockFlatFinalRaw first inds ctors generated recursive reflexive result idx))
       (fun host ν => ∀ priv, ∃ fe, BlockFormerReadings host ν ps roots priv res hfront.universes fe ∧
