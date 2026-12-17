@@ -42505,7 +42505,7 @@ private theorem discovery_finish_family {ns : inductive.Nested} {base s inp read
       (alloc.vec.Vec.new U32) = .ok (.inl (mid,out,result))) :
     ArenasExtend s out ∧ DiscoveryStore rows mid out ∧
     mid = {ns with ctors := mid.ctors, ctor_mapping := mid.ctor_mapping, local_names := mid.local_names} ∧
-    (∃ body, DiscoverySpec ps ls args.length ds d body ∧ ∃ raw root,
+    (ps.length = ls.length ∧ ∃ body, DiscoverySpec ps ls args.length ds d body ∧ ∃ raw root,
       RawTermDenotes (termCell out.t.scope) r raw ∧
       (block_decode N L raw).toClosedDExpr = some root ∧ DExpr.peelPis qs.length root = some body) ∧
     ∃ (added : List inductive.Ctor) (bodies : List (DExpr SessionHead)),
@@ -42527,7 +42527,7 @@ private theorem discovery_finish_family {ns : inductive.Nested} {base s inp read
   refine ⟨ext.trans later, finalStore, fields, ?_, rest⟩
   have first := arenasExtend_terms_of_prefix (s := base) before phys.terms pre
   have last := arenasExtend_terms_of_prefix (s := {base with t := ready.t}) post.terms finalStore.terms later.1
-  obtain ⟨_, phys', grow, copied, den', copiedEq⟩ :=
+  obtain ⟨levelCount, phys', grow, copied, den', copiedEq⟩ :=
     discovery_copy_levels (s := {base with t := s.t}) (params := jd.params.deref) (ps := ps) keys phys.terms
       (by rw [vec_deref_val]; exact pden) (uden.imp fun _ _ ⟨u, hu, eq⟩ => ⟨u, hu.mono first, eq⟩)
       (den.mono first) copy
@@ -42535,7 +42535,7 @@ private theorem discovery_finish_family {ns : inductive.Nested} {base s inp read
     discovery_prepare (s := {base with t := t}) (source := s) names (fun h => levels (h.mono last))
       phys'.store (restore.mono grow.2.2.1) ids den' copiedEq (.inr rigid) scope
       (read.imp fun _ _ h => h.mono grow.2.2.1.cells) closed vals inst bound
-  exact ⟨_, ⟨seed, body, peel, bodyEq, rfl⟩, raw, root, value.mono later.2.2.1.cells, dec, peeled⟩
+  exact ⟨levelCount, _, ⟨seed, body, peel, bodyEq, rfl⟩, raw, root, value.mono later.2.2.1.cells, dec, peeled⟩
 
 private theorem discovery_add_family {self next : inductive.Nested} {base s out : parse.Input}
     {rows : U32 → Option env.Decl} {j aux : U32} {us params : Slice U32} {jd : env.Decl}
@@ -42577,7 +42577,7 @@ private theorem discovery_add_family {self next : inductive.Nested} {base s out 
           (ds.map OpenTerm.ofDExpr |>.map (OpenTermH.openAt (List.range qs.length))) ∧
       next.ind_names.val = self.ind_names.val ++ [aux] ∧ next.inds.val = self.inds.val ++ [ind] ∧
       ind.d.name = aux ∧ ind.indices = ni ∧ ind.d.params = self.ps ∧
-    (∃ body, DiscoverySpec ps ls args.length ds d body ∧ ∃ raw root,
+    (ps.length = ls.length ∧ ∃ body, DiscoverySpec ps ls args.length ds d body ∧ ∃ raw root,
       RawTermDenotes (termCell out.t.scope) ind.d.ty raw ∧
       (block_decode N L raw).toClosedDExpr = some root ∧ DExpr.peelPis qs.length root = some body) ∧
     ∃ (added : List inductive.Ctor) (bodies : List (DExpr SessionHead)),
@@ -43106,6 +43106,7 @@ private def DiscoveryRecord (base : parse.Input) (rows : U32 → Option env.Decl
     DenotesName base j e.key.containerOcc ∧ rows j = some jd ∧
     jd.kind = .Inductive pars a.ind.indices original rec refl nested all res idx ∧
     original.val = a.originals ∧ pars.val = e.key.abstractedParams.length ∧
+    jd.params.val.length = e.key.rawLevels.length ∧
     ∃ univs input body raw root,
       List.Forall₂ (DenotesName base) jd.params.val univs ∧
       DiscoveryExpr base jd.ty input ∧
@@ -43148,13 +43149,14 @@ private theorem discovery_record_one {k : Model.K} (hinv : Model.Inv k)
     discovery_member hinv keys lookup rowClosed entry sib cts named
   rw [← arity] at inputs pars
   obtain ⟨_, rest, shape, occ, ind, mapping, value, eq, labels, inds, nmEq, ix, psEq,
-    ⟨body, spec, raw, root, value', dec, peel⟩, added, bodies, ctors, listed, triples,
+    ⟨levelCount, body, spec, raw, root, value', dec, peel⟩, added, bodies, ctors, listed, triples,
     parent, specs, decoded⟩ := discovery_add_family keys before names levels ids uden closed vals
       phys pre restore count usIn psIn read row pden den rigid scope (names named) lvls kind inputs run
   subst aux
   refine ⟨rest, ⟨occ, ind, added, cs.val⟩, bodies, rfl, ?_, arity ▸ specs,
     ⟨_, value, eq⟩, psEq, listed, parent, decoded, j, jd, np, cs, rec, refl, nested, all,
-    res, idx, named, row, ?_, rfl, pars.trans vals.length_eq, ci.levelParams, d, body,
+    res, idx, named, row, ?_, rfl, pars.trans vals.length_eq, pden.length_eq.trans levelCount,
+    ci.levelParams, d, body,
     raw, root, pden, den, ?_, value', dec, peel⟩
   · exact ⟨mapping, labels, inds, by simpa using ctors, by simpa [DiscoveryAlloc.triples] using triples, shape⟩
   · exact ix.symm ▸ kind
@@ -43166,9 +43168,9 @@ private theorem DiscoveryRecord.mono {base s out : parse.Input} {rows : U32 → 
     (h : DiscoveryRecord base rows N L np ps s.t a e) (ext : ArenasExtend s out) :
     DiscoveryRecord base rows N L np ps out.t a e := by
   obtain ⟨⟨occ, den, eq⟩, params, names, parents, ctors, j, jd, pars, cs, rec, refl, nested, all,
-    res, idx, dn, row, kind, orig, len, univs, input, body, raw, root, levels, expr, spec, value, dec, peel⟩ := h
+    res, idx, dn, row, kind, orig, len, count, univs, input, body, raw, root, levels, expr, spec, value, dec, peel⟩ := h
   refine ⟨⟨occ, den.mono ext.2.2.1.cells, eq⟩, params, names, parents, ctors.imp ?_,
-    j, jd, pars, cs, rec, refl, nested, all, res, idx, dn, row, kind, orig, len, univs,
+    j, jd, pars, cs, rec, refl, nested, all, res, idx, dn, row, kind, orig, len, count, univs,
     input, body, raw, root, levels, expr, spec, value.mono ext.2.2.1.cells, dec, peel⟩
   rintro _ _ ⟨r, t, read, decoded, peeled, arity⟩
   exact ⟨r, t, read.mono ext.2.2.1.cells, decoded, peeled, arity⟩
@@ -43789,9 +43791,9 @@ private theorem DiscoveryRecord.advance {base base' : parse.Input} {rows : U32 �
     (h : DiscoveryRecord base rows N L np ps t a e) (ext : ArenasExtend base base') :
     DiscoveryRecord base' rows N L np ps t a e := by
   obtain ⟨occ, params, names, parents, ctors, j, jd, pars, cs, rec, refl, nested, all,
-    res, idx, dn, row, kind, orig, len, univs, input, body, raw, root, levels, expr, spec, value⟩ := h
+    res, idx, dn, row, kind, orig, len, count, univs, input, body, raw, root, levels, expr, spec, value⟩ := h
   exact ⟨occ, params, names, parents, ctors, j, jd, pars, cs, rec, refl, nested, all,
-    res, idx, dn.mono ext, row, kind, orig, len, univs, input, body, raw, root,
+    res, idx, dn.mono ext, row, kind, orig, len, count, univs, input, body, raw, root,
     levels.imp fun _ _ h => h.mono ext, expr.mono ext, spec, value⟩
 
 private theorem discovery_pending {base : parse.Input} {rows : U32 → Option env.Decl}
@@ -44860,6 +44862,19 @@ private theorem DiscoveryStore.apps {rows : U32 → Option env.Decl} {ns : induc
       phys.levels.mem post.levels.mem handles pre
     exact ⟨arenasExtend_terms_of_prefix phys post pre,
       .inr ⟨post, table, kept, nestedTermsWF_grow wf phys post pre, localNames⟩, fit bound⟩
+
+/-- A key has exactly the universe arity of the declaration whose type was copied. -/
+private theorem DiscoveryRecord.level_count {base : parse.Input} {rows : U32 → Option env.Decl}
+    {N : U32 → SessionHead} {L : U32 → ULevel} {np : Nat} {ps : alloc.vec.Vec U32}
+    {t : term.Terms} {a : DiscoveryAlloc} {e : AuxEntryAt SessionHead Model.Name}
+    {i : U32} {d : env.Decl}
+    (record : DiscoveryRecord base rows N L np ps t a e)
+    (keys : NameKeysOK base.env) (den : DenotesName base i e.key.containerOcc) (row : rows i = some d) :
+    e.key.rawLevels.length = d.params.val.length := by
+  obtain ⟨_, _, _, _, _, j, jd, _, _, _, _, _, _, _, _, named, get, _, _, _, count, _⟩ := record
+  cases DenotesName.inj keys den named
+  cases Option.some.inj (row.symm.trans get)
+  exact count.symm
 
 end DiscoverySimulation
 
