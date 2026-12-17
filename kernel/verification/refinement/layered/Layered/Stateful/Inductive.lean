@@ -61266,23 +61266,6 @@ private structure BlockFlatRowsPost (out : parse.Input) (raw : List env.Decl)
     (((blockFlatRows out raw).drop b.types.length).take (totalCtorsT b))
   package : InstalledPackageT (blockFlatRows out raw) b.types.length (totalCtorsT b) pkg
 
-/-- S6's installed rows must be read back in layout order. S3 describes the provisional former
-kinds before S7's metadata update, S4 checks constructor shapes, and S6 relates the concrete
-recursor vector to the generated member views. The installed formers, constructors and recursors
-have unique denotations by `denotesRow_functional_of_nonquot`, so `blockFlatRows` reads each row
-independently of the choice of its denotation witness. -/
-private theorem nodup_of_forall₂_denotesName {out : parse.Input} (hkeys : NameKeysOK out.env)
-    {xs : List U32} {ys : List Model.Name} (paired : List.Forall₂ (DenotesName out) xs ys)
-    (hnodup : xs.Nodup) : ys.Nodup := by
-  induction paired with
-  | nil => exact List.nodup_nil
-  | @cons x y xs ys hy ht ih =>
-    have ⟨hxNotMem, hxsNd⟩ := List.nodup_cons.mp hnodup
-    refine List.nodup_cons.mpr ⟨?_, ih hxsNd⟩
-    intro hyMem
-    obtain ⟨x', hx', den⟩ := List.Forall₂.mem_right ht y hyMem
-    exact hxNotMem (DenotesName.inj hkeys hy den ▸ hx')
-
 /-- Shared safe front-row reading for both flat (`nested = 0`) and nested (`nested = reg.length`) blocks:
 denotes the final former and constructor rows, relates their raw and model name lists, proves their flags are
 clear, and establishes the former and constructor layout clauses for any recursor tail `tail`. -/
@@ -61463,6 +61446,11 @@ private theorem block_safe_front_rows_core {s₁ cur out : parse.Input} {checks 
     apply List.forall₂_iff_get.mpr
     exact ⟨rfl, fun _ _ _ => ⟨⟨rfl, rfl, rfl⟩, rfl⟩⟩
 
+/-- S6's installed rows must be read back in layout order. S3 describes the provisional former
+kinds before S7's metadata update, S4 checks constructor shapes, and S6 relates the concrete
+recursor vector to the generated member views. The installed formers, constructors and recursors
+have unique denotations by `denotesRow_functional_of_nonquot`, so `blockFlatRows` reads each row
+independently of the choice of its denotation witness. -/
 private theorem block_flat_installed_rows {s₁ cur out : parse.Input} {checks outStore : nbe.Store}
     {k : Model.K} {g : RepGhost} {rows : List Model.Row}
     {b : BlockDecl} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
@@ -61572,7 +61560,7 @@ private theorem block_flat_installed_rows {s₁ cur out : parse.Input} {checks o
       exact rawDen.imp fun _ _ h => h.name
     have nd : (inds.val.map (·.d.name) ++ ctors.val.map (·.d.name) ++ recnames.val).Nodup := by
       simpa only [vec_deref_val] using hfront.fresh.1
-    exact nodup_of_forall₂_denotesName hpost.store.keys rel nd
+    exact DenotesName.nodup hpost.store.keys rel nd
   · intro r hr
     rcases List.mem_append.mp hr with hr | hr
     · exact frontFlags r hr
@@ -80967,7 +80955,7 @@ private theorem block_nested_installed_rows {s₁ cur out : parse.Input} {checks
         ((fs ++ cs ++ rsRec).map (·.name)) := by
       rw [← names, List.forall₂_map_left_iff, List.forall₂_map_right_iff]
       exact rawDen.imp fun _ _ h => h.name
-    exact nodup_of_forall₂_denotesName hkeys rel hnodup
+    exact DenotesName.nodup hkeys rel hnodup
   refine ⟨rawDen, distinct, ?_, ?_, ?_, formersClause rsRec, ctorsClause rsRec, hpkg⟩
   · have h := distinct
     simp only [List.map_append, fNames] at h
