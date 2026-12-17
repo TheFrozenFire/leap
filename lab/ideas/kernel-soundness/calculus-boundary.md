@@ -12,7 +12,7 @@ For a successful check of a safe source declaration in a checked prefix, constru
 
 ## Builds on
 
-- The rule, metatheory, Lean evaluator and Rust refinement layers are specified in the [kernel verification design](../../kernel/verification/README.md). The calculus baseline here is Result A, with the declaration interface in Specification B and the separate consistency problem in §4.1 of the [nested-inductive metatheory](nested-inductive-metatheory.md).
+- The rule, metatheory, Lean evaluator and Rust refinement layers are specified in the [kernel verification design](../../../kernel/verification/README.md). The calculus baseline here is Result A, with the declaration interface in Specification B and the separate consistency problem in §4.1 of the [nested-inductive metatheory](nested-inductive-metatheory.md).
 - Metalean citations below are relative to `Metalean/` at [8b370d94471efbf806ea2027ccc08d4e5271d47d](https://github.com/intgrah/metalean/tree/8b370d94471efbf806ea2027ccc08d4e5271d47d/Metalean). Lean citations use [leanprover/lean4 v4.36.0-rc2](https://github.com/leanprover/lean4/tree/v4.36.0-rc2). Leap citations use [a446dd3263ebaf429f249cf7c6cce996613d70ff](https://github.com/zksecurity/leap/tree/a446dd3263ebaf429f249cf7c6cce996613d70ff) and include the `kernel/src/` prefix.
 
 ## Open questions

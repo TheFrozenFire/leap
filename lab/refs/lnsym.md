@@ -11,4 +11,4 @@
 
 ## Relevance
 
-Goal 3: the Lean precedent for proofs about assembly, and a workload where elaboration and kernel cost come from symbolic simulation of long instruction sequences, a different shape from Mathlib. Worth a [`bench/`](../bench) entry. turbo-lean's `LNSym`-named ARM64 model is an unrelated in-repo stand-in.
+Goal 3: the Lean precedent for proofs about assembly, and a workload where elaboration and kernel cost come from symbolic simulation of long instruction sequences, a different shape from Mathlib. Worth a [`bench/`](../../bench) entry. turbo-lean's `LNSym`-named ARM64 model is an unrelated in-repo stand-in.

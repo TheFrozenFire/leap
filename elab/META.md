@@ -1,6 +1,6 @@
 # The meta layer
 
-The slow path of [the Rust stack](../ideas/rust-stack.md#metaprogramming-slow-path-lean): tactics, macros and elaborators written in Lean run from the IR stock Lean 4.35 compiles them to, interpreted inside leap-elab, with `MetaM`'s core operations dispatched to the engine. No stock Lean process and no Lean C++ runtime is involved.
+The slow path of [the Rust stack](../lab/ideas/rust-stack.md#metaprogramming-slow-path-lean): tactics, macros and elaborators written in Lean run from the IR stock Lean 4.35 compiles them to, interpreted inside leap-elab, with `MetaM`'s core operations dispatched to the engine. No stock Lean process and no Lean C++ runtime is involved.
 
 ## Targets
 
@@ -16,7 +16,7 @@ Another 21 declarations combine several of these tactics, among them `natify` wi
 
 ## Where the IR is
 
-Lean core, Batteries, Mathlib and Aeneas are all built with the module system, so every module has a `.ir` file next to its `.olean` (Mathlib: 8,643 modules, 0.24 GB of `.ir`). A `.ir` file has the [`.olean` format](../refs/olean.md): the 88-byte header, then one compacted `ModuleData` whose `entries` hold the entries of `Lean.IR.declMapExt`, the module's IR declarations (`Lean.IR.Decl`) sorted by name, after all compiler passes, including boxing and explicit reference counting (`inc`/`dec`, `reset`/`reuse`). The entries of every other environment extension (tactic and macro tables, simp sets, attributes, the `export` and `init` attributes, Aeneas's lemma databases) are in the `.olean`, `.olean.server` and `.olean.private` parts. Modules without the module system keep their IR among the `.olean`'s entries instead.
+Lean core, Batteries, Mathlib and Aeneas are all built with the module system, so every module has a `.ir` file next to its `.olean` (Mathlib: 8,643 modules, 0.24 GB of `.ir`). A `.ir` file has the [`.olean` format](../lab/refs/olean.md): the 88-byte header, then one compacted `ModuleData` whose `entries` hold the entries of `Lean.IR.declMapExt`, the module's IR declarations (`Lean.IR.Decl`) sorted by name, after all compiler passes, including boxing and explicit reference counting (`inc`/`dec`, `reset`/`reuse`). The entries of every other environment extension (tactic and macro tables, simp sets, attributes, the `export` and `init` attributes, Aeneas's lemma databases) are in the `.olean`, `.olean.server` and `.olean.private` parts. Modules without the module system keep their IR among the `.olean`'s entries instead.
 
 Both are images of Lean runtime objects at a base address the header names, so a reader that maps them and keeps Lean's object layout uses IR declarations and extension entries in place, without conversion.
 

@@ -13,4 +13,4 @@ From the abstract:
 
 ## Relevance
 
-Goals 1 and 3. The elastic elaboration service is a design reference for distributed elaboration, and Aegis is a candidate [benchmark](../bench) workload with implementation-level obligations: fixed-width arithmetic, explicit failure, loops, casts and functionalized mutation.
+Goals 1 and 3. The elastic elaboration service is a design reference for distributed elaboration, and Aegis is a candidate [benchmark](../../bench) workload with implementation-level obligations: fixed-width arithmetic, explicit failure, loops, casts and functionalized mutation.

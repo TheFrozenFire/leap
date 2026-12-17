@@ -1,6 +1,6 @@
 # leap-elab
 
-An elaborator for Lean 4 in Rust, part of [a Lean stack in Rust](../ideas/rust-stack.md). It builds whole files of Lean projects from their source ([file builds](../bench/file-build.md)), and leap-kernel checks the results.
+An elaborator for Lean 4 in Rust, part of [a Lean stack in Rust](../lab/ideas/rust-stack.md). It builds whole files of Lean projects from their source ([file builds](../bench/file-build.md)), and leap-kernel checks the results.
 
 When changing kernel calls, worker sessions or artifact replay, see [Calling the kernel from the elaborator](KERNEL-CALLERS.md).
 

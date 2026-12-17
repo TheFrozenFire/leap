@@ -28,7 +28,7 @@
 # changes to it since, stops the landing unless a `Reverts: COMMIT` trailer names each commit it undoes; for the unsafe
 # ratchet (bench/gate/unsafe-budget.py): a Rust file above its budget stops it; and for the heartbeat ratchet
 # (bench/gate/heartbeat-check.py): heartbeat sites that differ from bench/gate/heartbeats.tsv, or a table change without a
-# reason naming ideas/heartbeats.md, stop it. Exits nonzero,
+# reason naming lab/ideas/heartbeats.md, stop it. Exits nonzero,
 # saying why, on a merge conflict, a revert, a failed check or a push rejected for another reason.
 # The whole script is one compound command, which bash reads in full before running it: an update of this file
 # (a pull, a merge) then cannot change what a running copy executes next.

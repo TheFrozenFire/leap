@@ -1,5 +1,5 @@
 # bench/gate/heartbeats.tsv: the heartbeat sites heartbeat-check.py finds (its docstring says what they are): FILE, FUNCTION, KIND,
-# ARGUMENT, COUNT, tab-separated. Each change of its sites adds a `# reason:` line naming ideas/heartbeats.md; changes go through
+# ARGUMENT, COUNT, tab-separated. Each change of its sites adds a `# reason:` line naming lab/ideas/heartbeats.md; changes go through
 # the orchestrator.
 # reason: the first record of leap's heartbeat sites, as they are at landing; from now on a change moves the count toward the metric of ideas/heartbeats.md
 # reason: Lean code counts the object kinds stock's runtime counts (rule 2 of ideas/heartbeats.md): count_object (one add_heartbeats) at the kinds' constructors replaces the per-allocation beats of raw_alloc and permanent_alloc; profile_command reads the count for the per-command comparison with stock

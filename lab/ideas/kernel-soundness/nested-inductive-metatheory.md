@@ -6,7 +6,7 @@
 
 ## Sketch
 
-This document presents an extension of `metalean`'s core calculus and coherent-shape domain model to **certified, self-free nested inductive blocks**, formalised in [`kernel/verification/metalean/`](../../kernel/verification/metalean). All source citations are relative to its `Metalean/` directory. An inventory of what remains open beyond Result A is given in §4.1.
+This document presents an extension of `metalean`'s core calculus and coherent-shape domain model to **certified, self-free nested inductive blocks**, formalised in [`kernel/verification/metalean/`](../../../kernel/verification/metalean). All source citations are relative to its `Metalean/` directory. An inventory of what remains open beyond Result A is given in §4.1.
 
 The presentation separates two parts:
 
@@ -18,7 +18,7 @@ The presentation separates two parts:
 - [metalean](https://github.com/intgrah/metalean), which proves the three theorem groups for Lean's idealised type theory with mutual inductives and declines nested ones.
 - The domain-theoretic method of *Definitional Inversion, Without Normalisation* ([arXiv:2607.13662](https://arxiv.org/abs/2607.13662)), formalised for a small theory in [domain-semantics-lean](https://github.com/digama0/domain-semantics-lean).
 - [Lean4Lean](https://arxiv.org/abs/2403.14064), which states unique typing and definitional inversion for Lean as conjectures.
-- [The status of the kernel correctness proof](../../kernel/verification/PROOF-STATUS.md), which names subject reduction as the input it could not discharge.
+- [The status of the kernel correctness proof](../../../kernel/verification/PROOF-STATUS.md), which names subject reduction as the input it could not discharge.
 
 ## Open questions
 

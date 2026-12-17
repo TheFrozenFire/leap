@@ -22,7 +22,7 @@ An additional workflow experiment is to [disable local kernel type checking](ski
 
 ## Builds on
 
-[Lean build pipeline](../refs/lean-build-pipeline.md), [turbo-lean](../refs/turbo-lean.md), [EasyProver](../refs/easyprover.md), [content-addressed store](content-addressed-store.md), and the shared [benchmarks](../bench/README.md).
+[Lean build pipeline](../refs/lean-build-pipeline.md), [turbo-lean](../refs/turbo-lean.md), [EasyProver](../refs/easyprover.md), [content-addressed store](content-addressed-store.md), and the shared [benchmarks](../../bench/README.md).
 
 ## Open questions
 

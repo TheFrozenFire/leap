@@ -22,5 +22,5 @@ Several goals reduce to operations on that store:
 ## Open questions
 
 - Can dean's addresses and zklean's fingerprints be the same thing? zklean's identity is the analogue of dean's statement key (proof-irrelevant, dependencies folded by content), not of its value-bearing address; the two differ on binder names, toolchain, serialization and which declarations count as proof-irrelevant ([comparison](../refs/zklean.md#comparison-with-dean)). A store wants both levels from one term hash: a proof-relevant address for cached verdicts and a statement key for citation and zk claims. The cheapest experiment is to compute both schemes on the same export and count where they split declarations differently.
-- What dominates real workloads: elaboration, kernel replay, loading compiled files or Lake? Measure on [`bench/`](../bench) before choosing what to cache.
+- What dominates real workloads: elaboration, kernel replay, loading compiled files or Lake? Measure on [`bench/`](../../bench) before choosing what to cache.
 - Elaboration results are not addressable the way kernel verdicts are. Is there a sound notion of a cached elaboration?

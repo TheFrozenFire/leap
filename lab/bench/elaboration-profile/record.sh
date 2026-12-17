@@ -9,7 +9,7 @@ mathlib=$(cd "$1" && pwd) out=$2
 : "${LEAN_PATH:?run under lake env}"
 mkdir -p "$out"
 opts=$(cat "$here/mathlib-options")
-nl -nln "$here/../mathlib-slices/check-files.txt" | while read -r n f; do
+nl -nln "$here/../../../bench/mathlib-slices/check-files.txt" | while read -r n f; do
   perf record -q -F 499 -e cycles:u --call-graph dwarf,16384 -o "$out/p$n.data" -- \
     lean $opts "$mathlib/$f" > "$out/p$n.log" 2>&1
   perf script -i "$out/p$n.data" -F tid,period,ip,sym --no-inline 2>/dev/null | gzip -1 > "$out/p$n.txt.gz"

@@ -6,7 +6,7 @@
 
 ## Sketch
 
-A new elaborator for Lean's surface language, written in Rust around one engine that it shares with [leap-kernel](../kernel/README.md). Time-critical work runs natively in the engine; metaprogramming stays in Lean, as a slower path that calls into the engine.
+A new elaborator for Lean's surface language, written in Rust around one engine that it shares with [leap-kernel](../../kernel/README.md). Time-critical work runs natively in the engine; metaprogramming stays in Lean, as a slower path that calls into the engine.
 
 ### Why a new elaborator
 
@@ -88,7 +88,7 @@ The stack imports Mathlib's elaborated results rather than re-elaborating its so
 
 ## Builds on
 
-[smalltt](../refs/smalltt.md), [leap-kernel](../kernel/README.md), [Lean's build pipeline](../refs/lean-build-pipeline.md) (including what is not written in Lean), [the `.olean` format](../refs/olean.md), [content-addressed declaration store](content-addressed-store.md), [zk proofs of kernel checking](zk-kernel.md), [elaboration profile](../bench/elaboration-profile.md), [elaborator sensitivity](../bench/elaborator-sensitivity.md), [Mathlib slices](../bench/mathlib-slices.md).
+[smalltt](../refs/smalltt.md), [leap-kernel](../../kernel/README.md), [Lean's build pipeline](../refs/lean-build-pipeline.md) (including what is not written in Lean), [the `.olean` format](../refs/olean.md), [content-addressed declaration store](content-addressed-store.md), [zk proofs of kernel checking](zk-kernel.md), [elaboration profile](../bench/elaboration-profile.md), [elaborator sensitivity](../bench/elaborator-sensitivity.md), [Mathlib slices](../../bench/mathlib-slices.md).
 
 ## Open questions
 

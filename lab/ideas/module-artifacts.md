@@ -30,7 +30,7 @@ A header, a section directory and the sections. Sections start on 64-byte bounda
 
 ### The kernel section
 
-leap-kernel writes it from its own state after it commits the module's transaction, and reads it back with its own code. Writer and reader are safe Rust over a `&[u8]`, in the style the [Aeneas translation](../kernel/README.md) can model. Mapping files and computing BLAKE3 happen outside, in one narrow boundary that hands the kernel the section's bytes and its hash. The proved property is a round trip: importing a section gives the environment delta of the accepted run that wrote it.
+leap-kernel writes it from its own state after it commits the module's transaction, and reads it back with its own code. Writer and reader are safe Rust over a `&[u8]`, in the style the [Aeneas translation](../../kernel/README.md) can model. Mapping files and computing BLAKE3 happen outside, in one narrow boundary that hands the kernel the section's bytes and its hash. The proved property is a round trip: importing a section gives the environment delta of the accepted run that wrote it.
 
 - **Content.** A version and a provenance tag (a module built from source, or stock's declarations for a stand-in or bootstrap module), then a manifest: the direct imports in source order, repeats included, each by name and kernel section hash, which pins that section's own imports in turn; and the modules of the closure the section references, by name and section hash. Then counted, tagged little-endian tables of names, universes, terms and declaration blocks. Each block is one accepted submission: a declaration, an inductive package with its generated constructors and recursors, or a mutual block of unsafe or partial definitions. A block carries its flags and its identity data for typed redeclaration.
 - **References.** A row reference is (manifest slot, row), with one reserved slot for the section itself. Structural name, universe and term edges point backward within the section. Constant and projection references and declaration metadata use declaration identity, (manifest slot, block row), plus the display name. `_leap_copy` names, which depend on what a process installed before, never appear. The importer mints them from display names in manifest order, so two processes that import one closure get the same names. Rows the writer's process shares with modules outside the closure are written into the section itself.
@@ -56,7 +56,7 @@ A lane's memory then grows with the index entries and replayed data of the modul
 
 ### In the build
 
-A lane publishes a module's artifact by writing it to a temporary file and renaming it into the build's artifact store, named by its artifact hash. The build's module table maps the module to that hash, and is published after the file. A dependent lane imports it only after the publication, and reports the instructions it spends as the module's `restore` records in `trace.jsonl`, which the [8-core span](../bench/file-build.md) charges to that lane. The dependency lane's artifacts are shared data: a build that produces them publishes them as a generation of the shared data, and project builds import their dependencies from there.
+A lane publishes a module's artifact by writing it to a temporary file and renaming it into the build's artifact store, named by its artifact hash. The build's module table maps the module to that hash, and is published after the file. A dependent lane imports it only after the publication, and reports the instructions it spends as the module's `restore` records in `trace.jsonl`, which the [8-core span](../../bench/file-build.md) charges to that lane. The dependency lane's artifacts are shared data: a build that produces them publishes them as a generation of the shared data, and project builds import their dependencies from there.
 
 A module the stack fails to build, or whose output differs from stock's, is stood in for by stock's version of it, so that every module is built and measured on imports equivalent to stock's. The kernel installs stock's declarations, checked as any submission, under the module's own index, entered again after the failed build's rollback. The build writes the module's artifact from that committed state, marked as a stand-in, and every importer reads the artifact. Stock's export is read once per stand-in, where the artifact is produced.
 
@@ -74,7 +74,7 @@ A complete `LEAP_TOOLCHAIN` set includes Lean core and `LeapMeta`. The runtime m
 
 ## Builds on
 
-[A Lean stack in Rust](rust-stack.md), [content-addressed declaration store](content-addressed-store.md), [the `.olean` format](../refs/olean.md), [leap-kernel](../kernel/README.md), [file builds](../bench/file-build.md).
+[A Lean stack in Rust](rust-stack.md), [content-addressed declaration store](content-addressed-store.md), [the `.olean` format](../refs/olean.md), [leap-kernel](../../kernel/README.md), [file builds](../../bench/file-build.md).
 
 ## Open questions
 

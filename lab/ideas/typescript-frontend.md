@@ -110,7 +110,7 @@ A TypeScript-like syntax for all of Lean: dependent types, propositions and proo
 
 ## Builds on
 
-[Aeneas](../refs/aeneas.md) for functional models of imperative code in a result monad, and its extension here for verifying the Rust compiler as the [kernel](../kernel/README.md) is verified. CompCert and CakeML for compilers proved correct pass by pass. Proof by reflection, where terms are represented as data and the kernel checks an equation between the data's meaning and the term. Lean's `Std.Do` for verification conditions of monadic programs. JSCert (Bodin et al., POPL 2014), KJS (Park, Stefănescu and Roşu, PLDI 2015) and ESMeta for mechanized JavaScript semantics, and test262 to validate ours. JaVerT and Gillian (Gardner et al.) for separation logic over JavaScript. [The Rust stack](rust-stack.md), whose elaborator, extern table and verified backend this joins.
+[Aeneas](../refs/aeneas.md) for functional models of imperative code in a result monad, and its extension here for verifying the Rust compiler as the [kernel](../../kernel/README.md) is verified. CompCert and CakeML for compilers proved correct pass by pass. Proof by reflection, where terms are represented as data and the kernel checks an equation between the data's meaning and the term. Lean's `Std.Do` for verification conditions of monadic programs. JSCert (Bodin et al., POPL 2014), KJS (Park, Stefănescu and Roşu, PLDI 2015) and ESMeta for mechanized JavaScript semantics, and test262 to validate ours. JaVerT and Gillian (Gardner et al.) for separation logic over JavaScript. [The Rust stack](rust-stack.md), whose elaborator, extern table and verified backend this joins.
 
 ## Open questions
 

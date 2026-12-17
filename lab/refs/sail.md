@@ -12,4 +12,4 @@
 
 ## Relevance
 
-Goal 3. Assembly-level verification in Lean needs a trusted ISA semantics, and Sail is where the authoritative ones are maintained; generating them into Lean avoids hand-written models that drift. Whether the generated RISC-V model is usable for proofs at scale (term size, elaboration time, how its monad reduces) is the open question, and a natural [`bench/`](../bench) workload. [LNSym](lnsym.md) is the hand-written alternative for Arm.
+Goal 3. Assembly-level verification in Lean needs a trusted ISA semantics, and Sail is where the authoritative ones are maintained; generating them into Lean avoids hand-written models that drift. Whether the generated RISC-V model is usable for proofs at scale (term size, elaboration time, how its monad reduces) is the open question, and a natural [`bench/`](../../bench) workload. [LNSym](lnsym.md) is the hand-written alternative for Arm.

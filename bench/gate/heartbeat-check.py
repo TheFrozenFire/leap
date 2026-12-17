@@ -20,11 +20,11 @@ count, set or read heartbeats, and charge instructions to a thread's totals:
 
 as FILE, FUNCTION, KIND, ARGUMENT (the call's argument text, whitespace collapsed) and COUNT (sites alike in that
 function), tab-separated, after `#` lines: the header and one `# reason:` line per change of the table, each naming
-ideas/heartbeats.md (the metric the change moves the count toward). Line numbers are not recorded, so moving code
+lab/ideas/heartbeats.md (the metric the change moves the count toward). Line numbers are not recorded, so moving code
 changes nothing.
 
 check: exits 1 when commit HEAD's sites differ from its table (naming the sites added, removed or changed), or when its
-table's sites differ from BASE's and the table has no `# reason:` line naming ideas/heartbeats.md that BASE's lacks (BASE
+table's sites differ from BASE's and the table has no `# reason:` line naming lab/ideas/heartbeats.md that BASE's lacks (BASE
 and HEAD commits of the working directory's repository). Land runs it; changes to the table go
 through the orchestrator.
 seed: writes the table's site lines from the working tree, keeping its `#` lines.
@@ -37,7 +37,7 @@ from collections import Counter
 from pathlib import Path
 
 TABLE = 'bench/gate/heartbeats.tsv'
-REASON = re.compile(r'^# reason:.*ideas/heartbeats\.md')
+REASON = re.compile(r'^# reason:.*(?:lab/)?ideas/heartbeats\.md')
 # Comments, raw and plain string literals and character literals (as unsafe-budget.py strips them).
 LITERALS = re.compile('|'.join([r'//[^\n]*', r'/\*.*?\*/', r'(?<!\w)b?r(#*)".*?"\1', r'"(?:\\.|[^"\\])*"',
                                  r"'(?:\\.|[^'\\])'"]), re.S)
@@ -246,7 +246,7 @@ def main():
         print('\n'.join(problems))
         print(f'Heartbeat differences are fixed by measuring leap\'s own work (WORKER-RULES: Heartbeats), never by tuning '
               f'a charge for a case. A change the orchestrator approved updates {TABLE} in the same landing '
-              f'(heartbeat-check.py seed) with a `# reason:` line naming ideas/heartbeats.md.')
+              f'(heartbeat-check.py seed) with a `# reason:` line naming lab/ideas/heartbeats.md.')
         sys.exit(1)
     shown = subprocess.run(['git', 'show', f'{base}:{TABLE}'], capture_output=True, text=True)
     base_sites, base_comments = read_table(shown.stdout) if shown.returncode == 0 else (Counter(), [])
@@ -254,7 +254,7 @@ def main():
         new = [c for c in comments if REASON.match(c) and c not in base_comments]
         if not new:
             print(f'{TABLE} changes its sites against {base[:12]} without a new `# reason:` line naming '
-                  'ideas/heartbeats.md: add one (changes to the table go through the orchestrator)')
+                  'lab/ideas/heartbeats.md: add one (changes to the table go through the orchestrator)')
             sys.exit(1)
 
 

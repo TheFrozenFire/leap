@@ -1,6 +1,6 @@
 # Rules for leap workers
 
-leap (`~/code/leap`, zksecurity/leap, push to `main`) is a fast Lean 4.35 stack in Rust: parser, elaborator, the Lean meta layer (lean-rt runs Lean code from `.ir`) and leap-kernel. It builds all of Mathlib and our projects end to end from source, compatible with stock Lean. The long-run design is `ideas/rust-stack.md`.
+leap (`~/code/leap`, zksecurity/leap, push to `main`) is a fast Lean 4.35 stack in Rust: parser, elaborator, the Lean meta layer (lean-rt runs Lean code from `.ir`) and leap-kernel. It builds all of Mathlib and our projects end to end from source, compatible with stock Lean. The long-run design is `lab/ideas/rust-stack.md`.
 
 ## Goals
 
