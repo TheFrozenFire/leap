@@ -541,7 +541,7 @@ It has no `MarkOK` and no forward relation over the unmasked `allRows`. Under `R
 
 On acceptance the session takes the physical output from the `RepPhys` implication and updates only the ghost’s row table. `RepMarks.of_block_frame` transports the marks, then `RepMarks.append_entry` uses the old cut bounds to preserve the saved prefixes. The checker supplies the output `RepStoreCore` and `DeclIdentityOK`.
 
-`RepRows.of_checked_block` proves both directions of the correspondence between the extended table and `Model.allRows` after the append. The table equation keeps every old entry, and `DenotesRow.mono` transports its denotation to the larger arenas. For the new rows, `HostBridge.forall₂_mem_right` finds a raw declaration for each model row in the block’s `Forall₂` pairing. Applying the same lemma to the flipped pairing accounts for every new raw declaration.
+`RepRows.of_checked_block` proves both directions of the correspondence between the extended table and `Model.allRows` after the append. The table equation keeps every old entry, and `DenotesRow.mono` transports its denotation to the larger arenas. For the new rows, `List.Forall₂.mem_right` finds a raw declaration for each model row in the block’s `Forall₂` pairing. Applying the same lemma to the flipped pairing accounts for every new raw declaration.
 
 For an old former or constructor with `unsafe_ = false`, `RepRows.sound` supplies the type denotation. `MentionsName.iff_of_denotes_mono` carries a mention at the output back to the input, where `safeBlockRefs` gives the referenced row. The table equation keeps that row. For a new former or constructor with the same flag, the checker supplies the reference directly.
 
