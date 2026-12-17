@@ -12352,7 +12352,7 @@ fn add_decl_in<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>) -> R<Obj> {
         }
         _ => false,
     };
-    let key = Obj::<lean::Name>::of_str("Elab.async");
+    let key = lean_rt::name::mk_str(Obj::<lean::Name>::of_str("Elab"), "async");
     let nested_frontend = call.state.with_value(rt, |st| realize::in_import_root(rt, Env::lean(st.env()).scope()));
     let default = !nested_frontend && rt.elab().m.opts().elab_async;
     let async_check = can_fork && super::options::bool_in(opts.borrow(), key.borrow(), default);
@@ -13448,7 +13448,7 @@ mod import_tests {
                                     rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
                                     rt.fns[f as usize].host = false;
                                     let expected = rt.call_values_scalar(f, mk_args(level)).unwrap();
-                                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(native.imp, Own::Typed(native.sig));
+                                    rt.fns[f as usize].kind = lean_rt::interp::Kind::prim(native.imp, Own::Typed(native.sig));
                                     rt.fns[f as usize].host = true;
                                     let actual = rt.call_values_scalar(f, mk_args(level)).unwrap();
                                     assert_eq!(actual, expected, "{ext_name} {query}");
@@ -13456,7 +13456,7 @@ mod import_tests {
                                     rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
                                     rt.fns[f as usize].host = false;
                                     let expected = rt.call_values(f, mk_args(level)).unwrap();
-                                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(native.imp, Own::Typed(native.sig));
+                                    rt.fns[f as usize].kind = lean_rt::interp::Kind::prim(native.imp, Own::Typed(native.sig));
                                     rt.fns[f as usize].host = true;
                                     let actual = rt.call_values(f, mk_args(level)).unwrap();
                                     assert!(same(actual.borrow(), expected.borrow()), "{ext_name} {query}");

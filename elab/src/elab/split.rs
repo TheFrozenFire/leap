@@ -127,7 +127,7 @@ impl<C: Core> Elab<C> {
             "conjunction"
         } else if head == self.m.n("Prod") {
             "pair"
-        } else if self.m.info().structures.get(&head).is_some_and(|info| !info.fields.is_empty()) {
+        } else if self.m.info().structures.get(&head).is_some_and(|info| !info.fields_is_empty()) {
             "structure"
         } else {
             return "".into();

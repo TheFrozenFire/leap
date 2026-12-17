@@ -717,7 +717,7 @@ pub struct Elab<C: Core> {
     /// (`publish_refused`): the module's constant of each is `addAsAxiom`'s axiom.
     pub(crate) refused_consts: Vec<Name>,
     /// Realization marks changed since the declaration began, for restoring failed branches.
-    pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
+    pub(in crate::elab) realized_undo: Vec<RealizationUndo>,
     /// What each realization key made: `realizeConst`'s memoized result.
     pub(in crate::elab) realized_by: rustc_hash::FxHashMap<Name, Realization>,
     /// The owners of the realizations running (`realizeConst`'s action), native and Lean code's, innermost last. A
@@ -1101,8 +1101,8 @@ impl<C: Core> Elab<C> {
     pub(super) fn aux_registrations(&self, from: usize) -> Vec<decl::AuxRestore> {
         let info = self.m.info();
         self.aux_restore[from.min(self.aux_restore.len())..].iter().filter(|r| r.suspended.is_none()).map(|r| match &r.restore {
-            decl::AuxRestore::Matcher(n, _) => decl::AuxRestore::Matcher(*n, info.matchers.get(n).cloned()),
-            decl::AuxRestore::Sparse(n, _) => decl::AuxRestore::Sparse(*n, info.sparse_cases_on.get(n).cloned()),
+            decl::AuxRestore::Matcher(n, _) => decl::AuxRestore::Matcher(*n, info.matchers.get(n).map(|m| m.to_owned())),
+            decl::AuxRestore::Sparse(n, _) => decl::AuxRestore::Sparse(*n, info.sparse_cases_on.get(n).map(|s| s.to_owned())),
             decl::AuxRestore::Red(n, _) => decl::AuxRestore::Red(*n, info.red.get(n).copied()),
         }).collect()
     }
@@ -1525,9 +1525,6 @@ impl<C: Core> Elab<C> {
                 }
             }
             SynthKind::Tactic { stx, context, kind, delay_on_mvars } => {
-                if self.m.is_assigned(id) {
-                    return Ok(true);
-                }
                 if !self.run_tactics {
                     return Ok(false);
                 }
@@ -2971,7 +2968,7 @@ impl<C: Core> Elab<C> {
 /// `recProjTarget`: through the projection functions applied in `e` (`(f a).fst.snd`), the constant at the head of
 /// their innermost structure argument, else `nm`.
 fn rec_proj_target<C: Core>(m: &mut C, e: Expr, nm: Name) -> Name {
-    let Some(info) = m.info().projections.get(&nm).cloned() else { return nm };
+    let Some(info) = m.info().projections.get(&nm) else { return nm };
     let (_, args) = m.st().app_args(e);
     let Some(&target) = args.get(info.nparams as usize) else { return nm };
     let head = m.st().app_fn(target);
@@ -3060,6 +3057,16 @@ fn expand_coe_node<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &m
 pub(in crate::elab) struct RealizationOwner {
     name: Name,
     installation: Option<u32>,
+}
+
+/// Branch-local state before a realization was added or replayed.
+#[derive(Clone, Copy)]
+pub(in crate::elab) struct RealizationUndo {
+    name: Name,
+    branch: bool,
+    asynchronous: bool,
+    proof_only: bool,
+    export: Option<crate::modules::Exported>,
 }
 
 /// A memoized realization: the constants it made (its nested realizations' among them) and the records it took, one

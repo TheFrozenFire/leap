@@ -29,6 +29,7 @@
 # grow by up to 10%). The cold line also reports the sum of `dependency snapshot prepared:` and
 # `dependencies loaded:` instructions per side.
 set -euo pipefail
+"$(dirname "$(readlink -f "$0")")/../vm-only.sh" kernel-arena/elab-ab.sh || exit 2
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 rounds=${2:-3}

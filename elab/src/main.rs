@@ -293,24 +293,7 @@ pub fn load_with_artifacts(env_dir: &str, artifacts_dir: &std::path::Path) -> me
 
 fn load_from(dir: &std::path::Path, artifacts_dir: Option<&std::path::Path>) -> meta::Meta {
     let (st, env, stamp) = env::load_in(dir, artifacts_dir);
-    let mut info = info::Info::read(dir, stamp);
-    // Deserialized maps are at their exact capacity, where the misses most lookups are probe far: room for as
-    // many entries again.
-    macro_rules! reserve {
-        ($($field:ident),*) => { $(let map = &mut *info.$field; map.reserve(map.len());)* };
-    }
-    reserve!(big_lits);
-    info.aux_recursors.reserve_imported();
-    for set in [&mut info.no_confusion, &mut info.elab_as_elim, &mut info.elab_without_expected_type,
-        &mut info.coe_decls, &mut info.protected, &mut info.defeq, &mut info.wf_rec, &mut info.partial_fixpoint]
-    {
-        set.reserve_imported();
-    }
-    info.classes.reserve_imported();
-    info.structures.reserve_imported();
-    info.projections.reserve_imported();
-    info.structural_rec.reserve_imported();
-    info.no_index_keys.reserve_imported();
+    let info = info::Info::read(dir, stamp);
     let data_names = st.names.len() as u32;
     let mut m = meta::Meta::new(st, env, info);
     m.data_names = data_names;

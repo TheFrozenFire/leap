@@ -1663,12 +1663,6 @@ theorem typeEqR_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r) (hK 
     exact .single ⟨u, by simpa using defeqR_mapHead hE hK h⟩
   | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
 
-theorem substWFR_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
-    (hK : MapsToHeadRen K₁ r K₂) {Δ : Ctx ζ₁ ℓ 0 m} {σ : Subst ζ₁ ℓ n m}
-    (h : SubstWFR E₁ K₁ Γ Δ σ) :
-    SubstWFR E₂ K₂ (Γ.mapHead r) (Δ.mapHead r) (fun v => (σ v).mapHead r) := by
-  intro v
-  simpa only [Expr.mapHead_subst, ctx_get_mapHead] using defeqR_mapHead hE hK (h v)
 
 theorem typeEq_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r) {t₁ t₂ : Expr ζ₁ ℓ n} :
     E₁[Γ] ⊢ t₁ ≡ t₂ typ →
@@ -1860,10 +1854,5 @@ theorem entryWF_mapHead {sig : Sig} {e : Entry ζ₁ sig}
 
 end TypingMapHead
 
-#print axioms EnvSub.toEnvMap
-#print axioms SigsEmb.toHeadRen_inj
-#print axioms defeqR_mapHead
-#print axioms inductiveBlockWF_mapHead
-#print axioms entryWF_mapHead
 
 end Layered.Check

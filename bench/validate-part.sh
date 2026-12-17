@@ -36,6 +36,7 @@
 #                   with MODULEs the tests of them so named: OUT/fixtures/results.jsonl (a row per test run, and whether it passed), OUT/fixtures/TEST.report
 #                   (a failed test's output), fixtures.log, and OUT/fixtures/build.report when the suite did not build.
 set -euo pipefail
+"$(dirname "$0")/vm-only.sh" validate-part.sh || exit 2
 tree=$(cd "$1" && pwd)
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
@@ -105,6 +106,10 @@ case $part in
     mkdir -p "$d"
     (cd "$tree" && bash bench/leap-build/smoke.sh) > "$d/log" 2>&1 || true
     [ "$(tail -1 "$d/log")" = 'leap-build smoke: pass' ] || tail -40 "$d/log" > "$d/smoke.report"
+    if [ -f "$tree/bench/leap-build/early-cutoff.sh" ]; then
+      (cd "$tree" && bash bench/leap-build/early-cutoff.sh) > "$d/early-cutoff.log" 2>&1 || true
+      [ "$(tail -1 "$d/early-cutoff.log")" = 'leap-build early-cutoff: pass' ] || tail -40 "$d/early-cutoff.log" > "$d/early-cutoff.report"
+    fi
     # Standalone Lean regressions run against both CLIs, outside any workspace and with a fresh Leap cache.
     # A stock failure invalidates the reference. A Leap failure is a measured coverage miss.
     if [ -d "$tree/bench/leap-build/regressions" ]; then

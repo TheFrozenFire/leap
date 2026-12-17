@@ -638,10 +638,7 @@ impl<C: Core> Elab<C> {
         self.m.leave_view(view);
         self.set_exporting(exporting);
         if fresh {
-            self.note_realized(key);
-            if let Some(made) = &fresh_made {
-                for &n in made.iter() { self.note_realized(n); }
-            }
+            self.merge_realized(key, fresh_made.as_deref().unwrap_or_default());
             self.aux_name_idx += 1;
         }
         // The memoized realization replayed here: one a branch the environment left made is the module's again,
@@ -2111,12 +2108,7 @@ impl<C: Core> Elab<C> {
         // The branch's name generator, which its pre-definitions continue (`addPreDefinitions` runs on the branch).
         let (body, branch_idx) = body;
         let branch = fork.then_some(branch_idx);
-        if fork {
-            self.truncate_module_lists(self.aux_decls.len(), aux_lemmas, matchers);
-            if let Some(mark) = lean_aux_lemmas {
-                self.restore_aux_lemma_cache(mark);
-            }
-        }
+        let result = (|| -> R<Elaborated> {
         let outer = self.m.ctx_erase(saved, &header_ids);
         self.m.set_lctx(outer);
         let header = self.m.instantiate_mvars(header);
@@ -2191,6 +2183,14 @@ impl<C: Core> Elab<C> {
             termination,
         };
         self.add_on_branch(branch, |me| me.add_pre_definitions(vec![pd]))
+        })();
+        if fork {
+            self.truncate_module_lists(self.aux_decls.len(), aux_lemmas, matchers);
+            if let Some(mark) = lean_aux_lemmas {
+                self.restore_aux_lemma_cache(mark);
+            }
+        }
+        result
     }
 
     /// `pushMain` checks a theorem's type once its body and section variables have been elaborated.

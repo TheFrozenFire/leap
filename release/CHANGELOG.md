@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Incremental `leap build` and `leap lean` cache workspace prefix dependency sets and `mmap`ped snapshots (`ws-sets`/`ws-snapshots`) with async kernel image loading, lazy `mmap`ped IR function rows, compact `lean-rt` function metadata, lazy native binding, one-shot initializer bytecode execution, single-module parser scratch release, and binary plan caching, cutting warm edit latency and peak anonymous memory well below `main` (and below stock Lean on `DagSim` and no-op builds) with zero idle resident memory.
+- Concurrent `leap build` invocations sharing `~/.cache/leap` coordinate source-elaborating lanes through a `flock`-backed machine lane pool (`lane-slots/`) and a cgroup-aware 45% RAM admission headroom margin when multiple builds run at once, keeping two concurrent worktree builds on a 32 GiB machine below stock's peak anonymous memory with zero OOM kills while leaving solo builds unthrottled.
+- A program that walks every declaration of a project built from source by Leap finds the same declarations as with stock Lean, except one: the walk of one large verification project counts one `NonVacuous` declaration fewer.
+- Removing or reinstalling a Leap release no longer breaks a build that is running on it: active releases stay intact until their builds end.
+- Commands no longer count more heartbeats than stock Lean (none of the measured commands exceeds stock's count).
+- Large kernel-verification modules elaborate faster: term instantiation and abstraction use constant-time lookups and native fast paths, info trees are frozen once per command instead of repeatedly, and command scopes, open declarations and section variables are cached across frames.
+
 ## 4.36-0.8
 
 - Switching to a sibling target in the same workspace reuses the cached kernel state of shared modules instead of replaying every upstream module from scratch.
@@ -15,6 +24,7 @@
 - Parallel builds wake the zygote installer whenever `publish_cached` marks a ready module uncached, a stale checkpoint is withdrawn, or a deferred import settles synchronously, preventing `no lane running and no module ready while some are unpublished` panics on partial-cache worktree builds.
 - Auxiliary declaration naming matches stock Lean 4.36's `auxDeclNGen` semantics across `where finally`, `realizeConst` and memoized cross-branch realization replays, `autoParam`, `unsafe` elaboration, `fun_induction`/`fun_cases`, structure/elaborator command-level forks, and MData-preserving `auxLemmasExt` caching, eliminating stock `.olean` conversion mismatches such as `ByteArray.utf8DecodeChar?.assemble₁._proof_3`.
 - A program that walks every declaration of a project built from source by Leap can find a few more declarations than with stock Lean: 87 more of about 182,600 on one large verification project. Commands still exit normally; only the declaration count differs.
+- Removing an installed release while a build that uses it is running makes that build stop with a panic naming a missing `.oleap` file under the removed release's directory. Run the build again: it resolves the installed release afresh.
 
 ## 4.36-0.7
 

@@ -344,246 +344,417 @@ fn variable<'a, C: Core>(rt: &mut Rt<H<C>>, e: E<'a>) -> R<Option<(usize, Ref<'a
     })
 }
 
+struct AbstractKeys<'a> {
+    single: Option<(usize, u64, Ref<'a, lean::Name>)>,
+    keys: smallvec::SmallVec<[Option<(usize, u64, Ref<'a, lean::Name>)>; 8]>,
+    index: Option<FxHashMap<(usize, u64), smallvec::SmallVec<[usize; 2]>>>,
+}
+
+impl<'a> AbstractKeys<'a> {
+    #[inline(always)]
+    fn find(&self, kind: usize, id: Ref<'_, lean::Name>) -> Option<usize> {
+        let h = id.hash();
+        if let Some((k, kh, kn)) = self.single {
+            return if k == kind && kh == h && lean_rt::name::eq(kn, id) { Some(0) } else { None };
+        }
+        self.find_multi(kind, h, id)
+    }
+
+    #[inline]
+    fn find_multi(&self, kind: usize, h: u64, id: Ref<'_, lean::Name>) -> Option<usize> {
+        let n = self.keys.len();
+        if let Some(index) = &self.index {
+            let bucket = index.get(&(kind, h))?;
+            for &i in bucket.iter().rev() {
+                if let Some((_, _, kn)) = self.keys[i] && lean_rt::name::eq(kn, id) {
+                    return Some(n - i - 1);
+                }
+            }
+            return None;
+        }
+        for i in (0..n).rev() {
+            if let Some((k, kh, kn)) = self.keys[i] && k == kind && kh == h && lean_rt::name::eq(kn, id) {
+                return Some(n - i - 1);
+            }
+        }
+        None
+    }
+}
+
+struct AbstractCtx<'a, 'b> {
+    need_mask: u64,
+    keys: &'b AbstractKeys<'a>,
+    known_fvars: &'b [u32],
+    native_lower_bound: u32,
+    cache: FxHashMap<(usize, u32), Option<Obj<lean::Expr>>>,
+    native_cache: Option<Box<crate::env::TCache>>,
+}
+
 /// `abstract e xs`: occurrences of the free variables or metavariables `xs[i]` become loose bound variables,
 /// `xs[n - 1]` the innermost.
 pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: E, xs: &[E]) -> R<Obj<lean::Expr>> {
     if xs.is_empty() {
         return Ok(e.to_owned());
     }
-    let mut keys: smallvec::SmallVec<[Option<(usize, u64, Ref<'_, lean::Name>)>; 8]> = smallvec::SmallVec::with_capacity(xs.len());
+    let mut keys: smallvec::SmallVec<[Option<(usize, u64, Ref<'_, lean::Name>)>; 8]> = smallvec::SmallVec::new();
+    let mut single = None;
     let mut need_mask: u64 = 0;
-    let mut all_fvars = true;
-    for &x in xs {
-        match variable(rt, x)? {
-            Some((k, id)) => {
-                if k == FVAR { need_mask |= 1 << 40; } else { need_mask |= 1 << 41; all_fvars = false; }
-                keys.push(Some((k, id.hash(), id)));
-            }
-            None => {
-                all_fvars = false;
-                keys.push(None);
+    if xs.len() == 1 {
+        if let Some((k, id)) = variable(rt, xs[0])? {
+            if k == FVAR { need_mask |= 1 << 40; } else { need_mask |= 1 << 41; }
+            single = Some((k, id.hash(), id));
+        }
+    } else {
+        keys.reserve(xs.len());
+        for &x in xs {
+            match variable(rt, x)? {
+                Some((k, id)) => {
+                    if k == FVAR { need_mask |= 1 << 40; } else { need_mask |= 1 << 41; }
+                    keys.push(Some((k, id.hash(), id)));
+                }
+                None => {
+                    keys.push(None);
+                }
             }
         }
     }
     if need_mask == 0 || expr_flags(rt, e)? & need_mask == 0 {
         return Ok(e.to_owned());
     }
-    // Pre-resolve native FVar IDs when all abstracted variables are known engine FVars, so any K_EXPR handle
-    // subtree can run directly in Store::abstract_fvars_at without projecting handles into Lean heap objects.
-    let known_fvars: Option<smallvec::SmallVec<[u32; 8]>> = if all_fvars {
-        let mut ids = smallvec::SmallVec::with_capacity(xs.len());
-        let mut ok = true;
-        for &x in xs {
-            match known_expr(&mut rt.host, x)? {
-                Some(ex) => match rt.elab().m.st_ref().get(ex) {
-                    crate::expr::E::FVar(i) => ids.push(i),
-                    _ => { ok = false; break; }
-                },
-                None => { ok = false; break; }
+    // Pre-resolve native FVar IDs (using `u32::MAX` for non-engine entries) and their lower bound once,
+    // so `K_EXPR` handle subtrees without abstracted MVars prune in O(1) or share one `TCache`.
+    let mut known_fvars: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::with_capacity(xs.len());
+    for &x in xs {
+        let id = match known_expr(&mut rt.host, x)? {
+            Some(ex) => match rt.elab().m.st_ref().get(ex) {
+                crate::expr::E::FVar(i) => i,
+                _ => u32::MAX,
+            },
+            None => u32::MAX,
+        };
+        known_fvars.push(id);
+    }
+    let native_lower_bound = {
+        let st = rt.elab().m.st_ref();
+        known_fvars.iter().map(|&x| st.fvar_lower_bound(x)).min().unwrap_or(u32::MAX)
+    };
+    let index = (keys.len() > 8).then(|| {
+        let mut map: FxHashMap<(usize, u64), smallvec::SmallVec<[usize; 2]>> = FxHashMap::default();
+        map.reserve(keys.len());
+        for (i, entry) in keys.iter().enumerate() {
+            if let Some((k, kh, _)) = *entry {
+                map.entry((k, kh)).or_default().push(i);
             }
         }
-        ok.then_some(ids)
-    } else {
-        None
+        map
+    });
+    let lookup = AbstractKeys { single, keys, index };
+    let mut ctx = AbstractCtx {
+        need_mask,
+        keys: &lookup,
+        known_fvars: &known_fvars,
+        native_lower_bound,
+        cache: FxHashMap::default(),
+        native_cache: None,
     };
-    let mut cache: FxHashMap<(usize, u32), Obj<lean::Expr>> = FxHashMap::default();
-    abstract_go(rt, e, 0, need_mask, &keys, known_fvars.as_deref(), &mut cache, true)
+    let res = abstract_go(rt, &mut ctx, e, 0, true);
+    if let Some(c) = ctx.native_cache {
+        rt.elab().m.st().pool.give(c);
+    }
+    Ok(res?.unwrap_or_else(|| e.to_owned()))
 }
 
 fn abstract_go<C: Core>(
     rt: &mut Rt<H<C>>,
+    ctx: &mut AbstractCtx<'_, '_>,
     e: E,
     off: u32,
-    need_mask: u64,
-    keys: &[Option<(usize, u64, Ref<'_, lean::Name>)>],
-    known_fvars: Option<&[u32]>,
-    cache: &mut FxHashMap<(usize, u32), Obj<lean::Expr>>,
     root: bool,
-) -> R<Obj<lean::Expr>> {
+) -> R<Option<Obj<lean::Expr>>> {
     let er = e.erase();
     if !er.is_external() {
         let data = er.scalar_field::<u64>(er.num_objs(), 0);
-        if data & need_mask == 0 {
-            return Ok(e.to_owned());
+        if data & ctx.need_mask == 0 {
+            return Ok(None);
         }
-        match e.view(rt)? {
-            ExprView::Fvar(v) => {
-                let id = v.fvar_id(rt)?;
-                let h = id.hash();
-                let n = keys.len();
-                for i in (0..n).rev() {
-                    if let Some((k, kh, kn)) = keys[i] && k == FVAR && kh == h && lean_rt::name::eq(kn, id) {
-                        return mk_bvar(rt, off as usize + n - i - 1);
-                    }
-                }
-                return Ok(e.to_owned());
+        let tag = er.tag();
+        if tag == 5 {
+            let shared = !root && e.is_shared();
+            let key = (e.addr(), off);
+            if shared && !ctx.cache.is_empty() && let Some(r) = ctx.cache.get(&key) {
+                return Ok(r.clone());
             }
-            ExprView::Mvar(v) => {
-                let id = v.mvar_id(rt)?;
-                let h = id.hash();
-                let n = keys.len();
-                for i in (0..n).rev() {
-                    if let Some((k, kh, kn)) = keys[i] && k == MVAR && kh == h && lean_rt::name::eq(kn, id) {
-                        return mk_bvar(rt, off as usize + n - i - 1);
+            let mut spine: smallvec::SmallVec<[(E<'_>, E<'_>); 16]> = smallvec::SmallVec::new();
+            let mut cur = e;
+            let mut head_pruned = false;
+            loop {
+                let ExprView::App(v) = cur.view(rt)? else { unreachable!() };
+                let (f, a) = (v.fn_(rt)?, v.arg(rt)?);
+                spine.push((f, a));
+                let fer = f.erase();
+                if !fer.is_external() && fer.tag() == 5 && !f.is_shared() {
+                    let fdata = fer.scalar_field::<u64>(fer.num_objs(), 0);
+                    if fdata & ctx.need_mask == 0 {
+                        head_pruned = true;
+                        break;
                     }
+                    cur = f;
+                } else {
+                    cur = f;
+                    break;
                 }
-                return Ok(e.to_owned());
             }
-            view => {
-                let shared = !root && e.is_shared();
-                let key = (e.addr(), off);
-                if shared && !cache.is_empty() && let Some(r) = cache.get(&key) {
-                    return Ok(r.clone());
-                }
-                let r = match view {
-                    ExprView::App(v) => {
-                        let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
-                        let a = abstract_go(rt, x, off, need_mask, keys, known_fvars, cache, false)?;
-                        let b = abstract_go(rt, y, off, need_mask, keys, known_fvars, cache, false)?;
-                        if a.borrow().same(x) && b.borrow().same(y) { drop((a, b)); e.to_owned() }
-                        else { mk_app(rt, a, b)? }
-                    }
-                    ExprView::Lam(v) => {
-                        let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-                        let ty = abstract_go(rt, x, off, need_mask, keys, known_fvars, cache, false)?;
-                        let b = abstract_go(rt, y, off + 1, need_mask, keys, known_fvars, cache, false)?;
-                        if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
-                        else { let n = v.binder_name(rt)?.to_owned(); let bi = v.binder_info(rt)?; mk_binding(rt, LAM, n, ty, b, bi)? }
-                    }
-                    ExprView::ForallE(v) => {
-                        let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-                        let ty = abstract_go(rt, x, off, need_mask, keys, known_fvars, cache, false)?;
-                        let b = abstract_go(rt, y, off + 1, need_mask, keys, known_fvars, cache, false)?;
-                        if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
-                        else { let n = v.binder_name(rt)?.to_owned(); let bi = v.binder_info(rt)?; mk_binding(rt, FORALL, n, ty, b, bi)? }
-                    }
-                    ExprView::LetE(v) => {
-                        let (x, y, z) = (v.type_(rt)?, v.value(rt)?, v.body(rt)?);
-                        let ty = abstract_go(rt, x, off, need_mask, keys, known_fvars, cache, false)?;
-                        let val = abstract_go(rt, y, off, need_mask, keys, known_fvars, cache, false)?;
-                        let b = abstract_go(rt, z, off + 1, need_mask, keys, known_fvars, cache, false)?;
-                        if ty.borrow().same(x) && val.borrow().same(y) && b.borrow().same(z) { drop((ty, val, b)); e.to_owned() }
-                        else { let n = v.decl_name(rt)?.to_owned(); let nd = v.nondep(rt)?; mk_let(rt, n, ty, val, b, nd)? }
-                    }
-                    ExprView::Mdata(v) => {
-                        let old = v.expr(rt)?;
-                        let x = abstract_go(rt, old, off, need_mask, keys, known_fvars, cache, false)?;
-                        if x.borrow().same(old) { drop(x); e.to_owned() }
-                        else { let d = v.data(rt)?.to_owned(); mk_mdata(rt, d, x)? }
-                    }
-                    ExprView::Proj(v) => {
-                        let old = v.struct_(rt)?;
-                        let x = abstract_go(rt, old, off, need_mask, keys, known_fvars, cache, false)?;
-                        if x.borrow().same(old) { drop(x); e.to_owned() }
-                        else { let sn = v.type_name(rt)?.to_owned(); let i = v.idx(rt)?.to_owned(); mk_proj(rt, sn, i, x)? }
-                    }
-                    _ => return Ok(e.to_owned()),
+            let mut acc = if head_pruned { None } else { abstract_go(rt, ctx, cur, off, false)? };
+            for (f, a) in spine.into_iter().rev() {
+                let b = abstract_go(rt, ctx, a, off, false)?;
+                acc = match (acc, b) {
+                    (None, None) => None,
+                    (f_r, a_r) => Some(mk_app(rt, f_r.unwrap_or_else(|| f.to_owned()), a_r.unwrap_or_else(|| a.to_owned()))?),
                 };
-                if shared {
-                    cache.insert(key, r.clone());
-                }
-                return Ok(r);
             }
+            if shared {
+                ctx.cache.insert(key, acc.clone());
+            }
+            return Ok(acc);
+        }
+        if tag == 1 {
+            let ExprView::Fvar(v) = e.view(rt)? else { unreachable!() };
+            let id = v.fvar_id(rt)?;
+            if let Some(rel) = ctx.keys.find(FVAR, id) {
+                return Ok(Some(mk_bvar(rt, off as usize + rel)?));
+            }
+            return Ok(None);
+        }
+        if tag == 2 {
+            let ExprView::Mvar(v) = e.view(rt)? else { unreachable!() };
+            let id = v.mvar_id(rt)?;
+            if let Some(rel) = ctx.keys.find(MVAR, id) {
+                return Ok(Some(mk_bvar(rt, off as usize + rel)?));
+            }
+            return Ok(None);
+        }
+        return abstract_go_plain_other(rt, ctx, e, off, root);
+    }
+    if let Some((k, _)) = er.external_word()
+        && k & 0xff == super::handles::K_EXPR
+        && !rt.host.hs.has_rebound_names()
+    {
+        let native = crate::expr::Expr((k >> 32) as u32);
+        if ctx.need_mask & (1 << 41) == 0 || !rt.elab().m.st_ref().ex.has_mvar(native) {
+            if native.0 < ctx.native_lower_bound {
+                return Ok(None);
+            }
+            let r = rt.elab().m.abstract_fvars_with_cache(
+                native, off, ctx.known_fvars, ctx.native_lower_bound, &mut ctx.native_cache,
+            );
+            return Ok(if r == native { None } else { Some(expr(&mut rt.host, r)) });
         }
     }
-    if expr_flags(rt, e)? & need_mask == 0 {
-        return Ok(e.to_owned());
-    }
-    if let Some(ids) = known_fvars
-        && let Some(native) = super::handles::expr_handle(&mut rt.host, er)?
-    {
-        let r = rt.elab().m.abstract_fvars_newer_at(native, off, ids);
-        return Ok(if r == native { e.to_owned() } else { expr(&mut rt.host, r) });
-    }
+    abstract_go_ext(rt, ctx, e, off, root)
+}
+
+#[inline(never)]
+fn abstract_go_plain_other<C: Core>(
+    rt: &mut Rt<H<C>>,
+    ctx: &mut AbstractCtx<'_, '_>,
+    e: E,
+    off: u32,
+    root: bool,
+) -> R<Option<Obj<lean::Expr>>> {
     let shared = !root && e.is_shared();
     let key = (e.addr(), off);
-    if shared && !cache.is_empty() && let Some(r) = cache.get(&key) {
+    if shared && !ctx.cache.is_empty() && let Some(r) = ctx.cache.get(&key) {
         return Ok(r.clone());
     }
     let r = match e.view(rt)? {
-        ExprView::Fvar(v) => {
-            let id = v.fvar_id(rt)?;
-            let h = id.hash();
-            let n = keys.len();
-            let mut found = None;
-            for i in (0..n).rev() {
-                if let Some((k, kh, kn)) = keys[i] && k == FVAR && kh == h && lean_rt::name::eq(kn, id) {
-                    found = Some(mk_bvar(rt, off as usize + n - i - 1)?);
-                    break;
-                }
-            }
-            match found { Some(b) => b, None => return Ok(e.to_owned()) }
-        }
-        ExprView::Mvar(v) => {
-            let id = v.mvar_id(rt)?;
-            let h = id.hash();
-            let n = keys.len();
-            let mut found = None;
-            for i in (0..n).rev() {
-                if let Some((k, kh, kn)) = keys[i] && k == MVAR && kh == h && lean_rt::name::eq(kn, id) {
-                    found = Some(mk_bvar(rt, off as usize + n - i - 1)?);
-                    break;
-                }
-            }
-            match found { Some(b) => b, None => return Ok(e.to_owned()) }
-        }
-        ExprView::App(v) => {
-            let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
-            let a = abstract_go(rt, x, off, need_mask, keys, known_fvars, cache, false)?;
-            let b = abstract_go(rt, y, off, need_mask, keys, known_fvars, cache, false)?;
-            if a.borrow().same(x) && b.borrow().same(y) { drop((a, b)); e.to_owned() }
-            else { mk_app(rt, a, b)? }
-        }
         ExprView::Lam(v) => {
             let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-            let ty = abstract_go(rt, x, off, need_mask, keys, known_fvars, cache, false)?;
-            let b = abstract_go(rt, y, off + 1, need_mask, keys, known_fvars, cache, false)?;
-            if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
-            else {
-                let n = v.binder_name(rt)?.to_owned();
-                let bi = v.binder_info(rt)?;
-                mk_binding(rt, LAM, n, ty, b, bi)?
+            let ty = abstract_go(rt, ctx, x, off, false)?;
+            let b = abstract_go(rt, ctx, y, off + 1, false)?;
+            match (ty, b) {
+                (None, None) => None,
+                (ty, b) => {
+                    let n = v.binder_name(rt)?.to_owned();
+                    let bi = v.binder_info(rt)?;
+                    Some(mk_binding(rt, LAM, n, ty.unwrap_or_else(|| x.to_owned()), b.unwrap_or_else(|| y.to_owned()), bi)?)
+                }
             }
         }
         ExprView::ForallE(v) => {
             let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-            let ty = abstract_go(rt, x, off, need_mask, keys, known_fvars, cache, false)?;
-            let b = abstract_go(rt, y, off + 1, need_mask, keys, known_fvars, cache, false)?;
-            if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
-            else {
-                let n = v.binder_name(rt)?.to_owned();
-                let bi = v.binder_info(rt)?;
-                mk_binding(rt, FORALL, n, ty, b, bi)?
+            let ty = abstract_go(rt, ctx, x, off, false)?;
+            let b = abstract_go(rt, ctx, y, off + 1, false)?;
+            match (ty, b) {
+                (None, None) => None,
+                (ty, b) => {
+                    let n = v.binder_name(rt)?.to_owned();
+                    let bi = v.binder_info(rt)?;
+                    Some(mk_binding(rt, FORALL, n, ty.unwrap_or_else(|| x.to_owned()), b.unwrap_or_else(|| y.to_owned()), bi)?)
+                }
             }
         }
         ExprView::LetE(v) => {
             let (x, y, z) = (v.type_(rt)?, v.value(rt)?, v.body(rt)?);
-            let ty = abstract_go(rt, x, off, need_mask, keys, known_fvars, cache, false)?;
-            let val = abstract_go(rt, y, off, need_mask, keys, known_fvars, cache, false)?;
-            let b = abstract_go(rt, z, off + 1, need_mask, keys, known_fvars, cache, false)?;
-            if ty.borrow().same(x) && val.borrow().same(y) && b.borrow().same(z) { drop((ty, val, b)); e.to_owned() }
-            else {
-                let n = v.decl_name(rt)?.to_owned();
-                let nd = v.nondep(rt)?;
-                mk_let(rt, n, ty, val, b, nd)?
+            let ty = abstract_go(rt, ctx, x, off, false)?;
+            let val = abstract_go(rt, ctx, y, off, false)?;
+            let b = abstract_go(rt, ctx, z, off + 1, false)?;
+            match (ty, val, b) {
+                (None, None, None) => None,
+                (ty, val, b) => {
+                    let n = v.decl_name(rt)?.to_owned();
+                    let nd = v.nondep(rt)?;
+                    Some(mk_let(rt, n, ty.unwrap_or_else(|| x.to_owned()), val.unwrap_or_else(|| y.to_owned()), b.unwrap_or_else(|| z.to_owned()), nd)?)
+                }
             }
         }
         ExprView::Mdata(v) => {
             let old = v.expr(rt)?;
-            let x = abstract_go(rt, old, off, need_mask, keys, known_fvars, cache, false)?;
-            if x.borrow().same(old) { drop(x); e.to_owned() }
-            else { let d = v.data(rt)?.to_owned(); mk_mdata(rt, d, x)? }
+            match abstract_go(rt, ctx, old, off, false)? {
+                None => None,
+                Some(x) => {
+                    let d = v.data(rt)?.to_owned();
+                    Some(mk_mdata(rt, d, x)?)
+                }
+            }
         }
         ExprView::Proj(v) => {
             let old = v.struct_(rt)?;
-            let x = abstract_go(rt, old, off, need_mask, keys, known_fvars, cache, false)?;
-            if x.borrow().same(old) { drop(x); e.to_owned() }
-            else { let s = v.type_name(rt)?.to_owned(); let i = v.idx(rt)?.to_owned(); mk_proj(rt, s, i, x)? }
+            match abstract_go(rt, ctx, old, off, false)? {
+                None => None,
+                Some(x) => {
+                    let sn = v.type_name(rt)?.to_owned();
+                    let i = v.idx(rt)?.to_owned();
+                    Some(mk_proj(rt, sn, i, x)?)
+                }
+            }
         }
-        _ => return Ok(e.to_owned()),
+        _ => return Ok(None),
     };
     if shared {
-        cache.insert(key, r.clone());
+        ctx.cache.insert(key, r.clone());
+    }
+    Ok(r)
+}
+
+#[cold]
+#[inline(never)]
+fn abstract_go_ext<C: Core>(
+    rt: &mut Rt<H<C>>,
+    ctx: &mut AbstractCtx<'_, '_>,
+    e: E,
+    off: u32,
+    root: bool,
+) -> R<Option<Obj<lean::Expr>>> {
+    let er = e.erase();
+    if expr_flags(rt, e)? & ctx.need_mask == 0 {
+        return Ok(None);
+    }
+    let shared = !root && e.is_shared();
+    let key = (e.addr(), off);
+    if shared && !ctx.cache.is_empty() && let Some(r) = ctx.cache.get(&key) {
+        return Ok(r.clone());
+    }
+    if let Some(native) = super::handles::expr_handle(&mut rt.host, er)?
+        && (ctx.need_mask & (1 << 41) == 0 || !rt.elab().m.st_ref().ex.has_mvar(native))
+    {
+        let r = rt.elab().m.abstract_fvars_with_cache(
+            native, off, ctx.known_fvars, ctx.native_lower_bound, &mut ctx.native_cache,
+        );
+        let out = if r == native { None } else { Some(expr(&mut rt.host, r)) };
+        if shared {
+            ctx.cache.insert(key, out.clone());
+        }
+        return Ok(out);
+    }
+    let r = match e.view(rt)? {
+        ExprView::Fvar(v) => {
+            let id = v.fvar_id(rt)?;
+            match ctx.keys.find(FVAR, id) {
+                Some(rel) => Some(mk_bvar(rt, off as usize + rel)?),
+                None => return Ok(None),
+            }
+        }
+        ExprView::Mvar(v) => {
+            let id = v.mvar_id(rt)?;
+            match ctx.keys.find(MVAR, id) {
+                Some(rel) => Some(mk_bvar(rt, off as usize + rel)?),
+                None => return Ok(None),
+            }
+        }
+        ExprView::App(v) => {
+            let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
+            let a = abstract_go(rt, ctx, x, off, false)?;
+            let b = abstract_go(rt, ctx, y, off, false)?;
+            match (a, b) {
+                (None, None) => None,
+                (a, b) => Some(mk_app(rt, a.unwrap_or_else(|| x.to_owned()), b.unwrap_or_else(|| y.to_owned()))?),
+            }
+        }
+        ExprView::Lam(v) => {
+            let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
+            let ty = abstract_go(rt, ctx, x, off, false)?;
+            let b = abstract_go(rt, ctx, y, off + 1, false)?;
+            match (ty, b) {
+                (None, None) => None,
+                (ty, b) => {
+                    let n = v.binder_name(rt)?.to_owned();
+                    let bi = v.binder_info(rt)?;
+                    Some(mk_binding(rt, LAM, n, ty.unwrap_or_else(|| x.to_owned()), b.unwrap_or_else(|| y.to_owned()), bi)?)
+                }
+            }
+        }
+        ExprView::ForallE(v) => {
+            let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
+            let ty = abstract_go(rt, ctx, x, off, false)?;
+            let b = abstract_go(rt, ctx, y, off + 1, false)?;
+            match (ty, b) {
+                (None, None) => None,
+                (ty, b) => {
+                    let n = v.binder_name(rt)?.to_owned();
+                    let bi = v.binder_info(rt)?;
+                    Some(mk_binding(rt, FORALL, n, ty.unwrap_or_else(|| x.to_owned()), b.unwrap_or_else(|| y.to_owned()), bi)?)
+                }
+            }
+        }
+        ExprView::LetE(v) => {
+            let (x, y, z) = (v.type_(rt)?, v.value(rt)?, v.body(rt)?);
+            let ty = abstract_go(rt, ctx, x, off, false)?;
+            let val = abstract_go(rt, ctx, y, off, false)?;
+            let b = abstract_go(rt, ctx, z, off + 1, false)?;
+            match (ty, val, b) {
+                (None, None, None) => None,
+                (ty, val, b) => {
+                    let n = v.decl_name(rt)?.to_owned();
+                    let nd = v.nondep(rt)?;
+                    Some(mk_let(rt, n, ty.unwrap_or_else(|| x.to_owned()), val.unwrap_or_else(|| y.to_owned()), b.unwrap_or_else(|| z.to_owned()), nd)?)
+                }
+            }
+        }
+        ExprView::Mdata(v) => {
+            let old = v.expr(rt)?;
+            match abstract_go(rt, ctx, old, off, false)? {
+                None => None,
+                Some(x) => {
+                    let d = v.data(rt)?.to_owned();
+                    Some(mk_mdata(rt, d, x)?)
+                }
+            }
+        }
+        ExprView::Proj(v) => {
+            let old = v.struct_(rt)?;
+            match abstract_go(rt, ctx, old, off, false)? {
+                None => None,
+                Some(x) => {
+                    let s = v.type_name(rt)?.to_owned();
+                    let i = v.idx(rt)?.to_owned();
+                    Some(mk_proj(rt, s, i, x)?)
+                }
+            }
+        }
+        _ => return Ok(None),
+    };
+    if shared {
+        ctx.cache.insert(key, r.clone());
     }
     Ok(r)
 }
@@ -1820,34 +1991,34 @@ pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, subst: &[E], rev: b
     if n == 0 || s >= expr_lbr(rt, e)? {
         return Ok(e.to_owned());
     }
-    let mut cache: FxHashMap<(usize, u32), Obj<lean::Expr>> = FxHashMap::default();
-    instantiate_go(rt, e, s, 0, subst, rev, &mut cache, true)
+    let mut cache: FxHashMap<(usize, u32), Option<Obj<lean::Expr>>> = FxHashMap::default();
+    Ok(instantiate_go(rt, e, s, 0, subst, rev, &mut cache, true)?.unwrap_or_else(|| e.to_owned()))
 }
 
 fn instantiate_go<C: Core>(
     rt: &mut Rt<H<C>>, e: E, s: u32, off: u32, subst: &[E], rev: bool,
-    cache: &mut FxHashMap<(usize, u32), Obj<lean::Expr>>, root: bool,
-) -> R<Obj<lean::Expr>> {
-    let Some(s1) = s.checked_add(off) else { return Ok(e.to_owned()) };
+    cache: &mut FxHashMap<(usize, u32), Option<Obj<lean::Expr>>>, root: bool,
+) -> R<Option<Obj<lean::Expr>>> {
+    let Some(s1) = s.checked_add(off) else { return Ok(None) };
     let er = e.erase();
     if !er.is_external() {
         let lbr = (er.scalar_field::<u64>(er.num_objs(), 0) >> 44) as u32;
         if s1 >= lbr {
-            return Ok(e.to_owned());
+            return Ok(None);
         }
         match e.view(rt)? {
             ExprView::Bvar(v) => {
                 if let Some(i) = v.de_bruijn_index(rt)?.to_machine::<u32>() && i >= s1 {
                     let n = subst.len();
                     let k = (i - s1) as usize;
-                    return if k < n {
+                    return Ok(Some(if k < n {
                         let sv = if rev { subst[n - 1 - k] } else { subst[k] };
-                        if off == 0 { Ok(sv.to_owned()) } else { lift(rt, sv, 0, off) }
+                        if off == 0 { sv.to_owned() } else { lift(rt, sv, 0, off)? }
                     } else {
-                        mk_bvar(rt, i as usize - n)
-                    };
+                        mk_bvar(rt, i as usize - n)?
+                    }));
                 }
-                return Ok(e.to_owned());
+                return Ok(None);
             }
             view => {
                 let shared = !root && e.is_shared();
@@ -1860,44 +2031,73 @@ fn instantiate_go<C: Core>(
                         let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
                         let a = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
                         let b = instantiate_go(rt, y, s, off, subst, rev, cache, false)?;
-                        if a.borrow().same(x) && b.borrow().same(y) { drop((a, b)); e.to_owned() }
-                        else { mk_app(rt, a, b)? }
+                        match (a, b) {
+                            (None, None) => None,
+                            (a, b) => Some(mk_app(rt, a.unwrap_or_else(|| x.to_owned()), b.unwrap_or_else(|| y.to_owned()))?),
+                        }
                     }
                     ExprView::Lam(v) => {
                         let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
                         let ty = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
                         let b = instantiate_go(rt, y, s, off + 1, subst, rev, cache, false)?;
-                        if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
-                        else { let n = v.binder_name(rt)?.to_owned(); let bi = v.binder_info(rt)?; mk_binding(rt, LAM, n, ty, b, bi)? }
+                        match (ty, b) {
+                            (None, None) => None,
+                            (ty, b) => {
+                                let n = v.binder_name(rt)?.to_owned();
+                                let bi = v.binder_info(rt)?;
+                                Some(mk_binding(rt, LAM, n, ty.unwrap_or_else(|| x.to_owned()), b.unwrap_or_else(|| y.to_owned()), bi)?)
+                            }
+                        }
                     }
                     ExprView::ForallE(v) => {
                         let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
                         let ty = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
                         let b = instantiate_go(rt, y, s, off + 1, subst, rev, cache, false)?;
-                        if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
-                        else { let n = v.binder_name(rt)?.to_owned(); let bi = v.binder_info(rt)?; mk_binding(rt, FORALL, n, ty, b, bi)? }
+                        match (ty, b) {
+                            (None, None) => None,
+                            (ty, b) => {
+                                let n = v.binder_name(rt)?.to_owned();
+                                let bi = v.binder_info(rt)?;
+                                Some(mk_binding(rt, FORALL, n, ty.unwrap_or_else(|| x.to_owned()), b.unwrap_or_else(|| y.to_owned()), bi)?)
+                            }
+                        }
                     }
                     ExprView::LetE(v) => {
                         let (x, y, z) = (v.type_(rt)?, v.value(rt)?, v.body(rt)?);
                         let ty = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
                         let val = instantiate_go(rt, y, s, off, subst, rev, cache, false)?;
                         let b = instantiate_go(rt, z, s, off + 1, subst, rev, cache, false)?;
-                        if ty.borrow().same(x) && val.borrow().same(y) && b.borrow().same(z) { drop((ty, val, b)); e.to_owned() }
-                        else { let n = v.decl_name(rt)?.to_owned(); let nd = v.nondep(rt)?; mk_let(rt, n, ty, val, b, nd)? }
+                        match (ty, val, b) {
+                            (None, None, None) => None,
+                            (ty, val, b) => {
+                                let n = v.decl_name(rt)?.to_owned();
+                                let nd = v.nondep(rt)?;
+                                Some(mk_let(rt, n, ty.unwrap_or_else(|| x.to_owned()), val.unwrap_or_else(|| y.to_owned()), b.unwrap_or_else(|| z.to_owned()), nd)?)
+                            }
+                        }
                     }
                     ExprView::Mdata(v) => {
                         let old = v.expr(rt)?;
-                        let x = instantiate_go(rt, old, s, off, subst, rev, cache, false)?;
-                        if x.borrow().same(old) { drop(x); e.to_owned() }
-                        else { let d = v.data(rt)?.to_owned(); mk_mdata(rt, d, x)? }
+                        match instantiate_go(rt, old, s, off, subst, rev, cache, false)? {
+                            None => None,
+                            Some(x) => {
+                                let d = v.data(rt)?.to_owned();
+                                Some(mk_mdata(rt, d, x)?)
+                            }
+                        }
                     }
                     ExprView::Proj(v) => {
                         let old = v.struct_(rt)?;
-                        let x = instantiate_go(rt, old, s, off, subst, rev, cache, false)?;
-                        if x.borrow().same(old) { drop(x); e.to_owned() }
-                        else { let sn = v.type_name(rt)?.to_owned(); let i = v.idx(rt)?.to_owned(); mk_proj(rt, sn, i, x)? }
+                        match instantiate_go(rt, old, s, off, subst, rev, cache, false)? {
+                            None => None,
+                            Some(x) => {
+                                let sn = v.type_name(rt)?.to_owned();
+                                let i = v.idx(rt)?.to_owned();
+                                Some(mk_proj(rt, sn, i, x)?)
+                            }
+                        }
                     }
-                    _ => return Ok(e.to_owned()),
+                    _ => return Ok(None),
                 };
                 if shared {
                     cache.insert(key, r.clone());
@@ -1907,7 +2107,7 @@ fn instantiate_go<C: Core>(
         }
     }
     if s1 >= range(rt, e)? {
-        return Ok(e.to_owned());
+        return Ok(None);
     }
     let shared = !root && e.is_shared();
     let key = (e.addr(), off);
@@ -1919,43 +2119,49 @@ fn instantiate_go<C: Core>(
             if let Some(i) = v.de_bruijn_index(rt)?.to_machine::<u32>() && i >= s1 {
                 let n = subst.len();
                 let k = (i - s1) as usize;
-                if k < n {
+                Some(if k < n {
                     let sv = if rev { subst[n - 1 - k] } else { subst[k] };
                     if off == 0 { sv.to_owned() } else { lift(rt, sv, 0, off)? }
                 } else {
                     mk_bvar(rt, i as usize - n)?
-                }
+                })
             } else {
-                return Ok(e.to_owned());
+                return Ok(None);
             }
         }
         ExprView::App(v) => {
             let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
             let a = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
             let b = instantiate_go(rt, y, s, off, subst, rev, cache, false)?;
-            if a.borrow().same(x) && b.borrow().same(y) { drop((a, b)); e.to_owned() }
-            else { mk_app(rt, a, b)? }
+            match (a, b) {
+                (None, None) => None,
+                (a, b) => Some(mk_app(rt, a.unwrap_or_else(|| x.to_owned()), b.unwrap_or_else(|| y.to_owned()))?),
+            }
         }
         ExprView::Lam(v) => {
             let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
             let ty = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
             let b = instantiate_go(rt, y, s, off + 1, subst, rev, cache, false)?;
-            if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
-            else {
-                let name = v.binder_name(rt)?.to_owned();
-                let bi = v.binder_info(rt)?;
-                mk_binding(rt, LAM, name, ty, b, bi)?
+            match (ty, b) {
+                (None, None) => None,
+                (ty, b) => {
+                    let name = v.binder_name(rt)?.to_owned();
+                    let bi = v.binder_info(rt)?;
+                    Some(mk_binding(rt, LAM, name, ty.unwrap_or_else(|| x.to_owned()), b.unwrap_or_else(|| y.to_owned()), bi)?)
+                }
             }
         }
         ExprView::ForallE(v) => {
             let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
             let ty = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
             let b = instantiate_go(rt, y, s, off + 1, subst, rev, cache, false)?;
-            if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
-            else {
-                let name = v.binder_name(rt)?.to_owned();
-                let bi = v.binder_info(rt)?;
-                mk_binding(rt, FORALL, name, ty, b, bi)?
+            match (ty, b) {
+                (None, None) => None,
+                (ty, b) => {
+                    let name = v.binder_name(rt)?.to_owned();
+                    let bi = v.binder_info(rt)?;
+                    Some(mk_binding(rt, FORALL, name, ty.unwrap_or_else(|| x.to_owned()), b.unwrap_or_else(|| y.to_owned()), bi)?)
+                }
             }
         }
         ExprView::LetE(v) => {
@@ -1963,26 +2169,37 @@ fn instantiate_go<C: Core>(
             let ty = instantiate_go(rt, x, s, off, subst, rev, cache, false)?;
             let val = instantiate_go(rt, y, s, off, subst, rev, cache, false)?;
             let b = instantiate_go(rt, z, s, off + 1, subst, rev, cache, false)?;
-            if ty.borrow().same(x) && val.borrow().same(y) && b.borrow().same(z) { drop((ty, val, b)); e.to_owned() }
-            else {
-                let name = v.decl_name(rt)?.to_owned();
-                let nd = v.nondep(rt)?;
-                mk_let(rt, name, ty, val, b, nd)?
+            match (ty, val, b) {
+                (None, None, None) => None,
+                (ty, val, b) => {
+                    let name = v.decl_name(rt)?.to_owned();
+                    let nd = v.nondep(rt)?;
+                    Some(mk_let(rt, name, ty.unwrap_or_else(|| x.to_owned()), val.unwrap_or_else(|| y.to_owned()), b.unwrap_or_else(|| z.to_owned()), nd)?)
+                }
             }
         }
         ExprView::Mdata(v) => {
             let old = v.expr(rt)?;
-            let x = instantiate_go(rt, old, s, off, subst, rev, cache, false)?;
-            if x.borrow().same(old) { drop(x); e.to_owned() }
-            else { let d = v.data(rt)?.to_owned(); mk_mdata(rt, d, x)? }
+            match instantiate_go(rt, old, s, off, subst, rev, cache, false)? {
+                None => None,
+                Some(x) => {
+                    let d = v.data(rt)?.to_owned();
+                    Some(mk_mdata(rt, d, x)?)
+                }
+            }
         }
         ExprView::Proj(v) => {
             let old = v.struct_(rt)?;
-            let x = instantiate_go(rt, old, s, off, subst, rev, cache, false)?;
-            if x.borrow().same(old) { drop(x); e.to_owned() }
-            else { let sn = v.type_name(rt)?.to_owned(); let i = v.idx(rt)?.to_owned(); mk_proj(rt, sn, i, x)? }
+            match instantiate_go(rt, old, s, off, subst, rev, cache, false)? {
+                None => None,
+                Some(x) => {
+                    let sn = v.type_name(rt)?.to_owned();
+                    let i = v.idx(rt)?.to_owned();
+                    Some(mk_proj(rt, sn, i, x)?)
+                }
+            }
         }
-        _ => return Ok(e.to_owned()),
+        _ => return Ok(None),
     };
     if shared {
         cache.insert(key, r.clone());
@@ -2038,6 +2255,157 @@ pub fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarC
 /// a later engine operation has translated some of the same names into native metavariables.
 pub(super) fn instantiate_frozen_mvars<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
     instantiate_assignments::<C, true>(rt, mctx, e)
+}
+
+/// Substitute only direct metavariable assignments whose values Lean code itself supplied as plain Lean objects
+/// (`rt.host.hs.lean_assigned_names`, `!v.is_external()`), preserving their exact object identity for pointer-keyed
+/// tables (e.g. `grind`) while leaving engine `K_EXPR` assignments and delayed assignments to the native engine.
+pub(super) fn instantiate_lean_assigned<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
+    if rt.host.hs.lean_assigned_names.is_empty() {
+        return Ok(e.to_owned());
+    }
+    if expr_flags(rt, e)? & (1 << 41) == 0 {
+        return Ok(e.to_owned());
+    }
+    let mut done: FxHashMap<usize, (Obj<lean::Expr>, Option<Obj<lean::Expr>>)> = FxHashMap::default();
+    Ok(inst_lean_assigned_go(rt, mctx, e, &mut done, false, true)?.unwrap_or_else(|| e.to_owned()))
+}
+
+fn try_subst_lean_assigned_head<C: Core>(
+    rt: &mut Rt<H<C>>,
+    mctx: Ref<lean::MetavarContext>,
+    m: E,
+    done: &mut FxHashMap<usize, (Obj<lean::Expr>, Option<Obj<lean::Expr>>)>,
+) -> R<Option<Obj<lean::Expr>>> {
+    let Some(h) = head_mvar(rt, m)? else { return Ok(None) };
+    let ExprView::Mvar(v) = h.view(rt)? else { unreachable!("head_mvar returns Mvar") };
+    let name = v.mvar_id(rt)?;
+    if !rt.host.hs.lean_assigned_names.contains(&lean_rt::name::NameRef(name)) {
+        return Ok(None);
+    }
+    let Some(value) = super::phm::id_value(mctx.e_assignment(), name) else {
+        return Ok(None);
+    };
+    if value.erase().is_external() {
+        return Ok(None);
+    }
+    let value = inst_lean_assigned_go(rt, mctx, value, done, false, false)?.unwrap_or_else(|| value.to_owned());
+    if h.same(m) {
+        return Ok(Some(value));
+    }
+    let args = spine_args(rt, m)?;
+    let args = args.iter()
+        .map(|&a| Ok(inst_lean_assigned_go(rt, mctx, a, done, false, false)?.unwrap_or_else(|| a.to_owned())))
+        .collect::<R<smallvec::SmallVec<[Obj<lean::Expr>; 8]>>>()?;
+    let args: smallvec::SmallVec<[E; 8]> = args.iter().map(Obj::borrow).collect();
+    beta(rt, value.borrow(), &args).map(Some)
+}
+
+fn inst_lean_assigned_go<C: Core>(
+    rt: &mut Rt<H<C>>,
+    mctx: Ref<lean::MetavarContext>,
+    m: E,
+    done: &mut FxHashMap<usize, (Obj<lean::Expr>, Option<Obj<lean::Expr>>)>,
+    in_app_head: bool,
+    root: bool,
+) -> R<Option<Obj<lean::Expr>>> {
+    let er = m.erase();
+    let flags = if !er.is_external() {
+        er.scalar_field::<u64>(er.num_objs(), 0)
+    } else {
+        expr_flags(rt, m)?
+    };
+    if flags & (1 << 41) == 0 {
+        return Ok(None);
+    }
+    let cacheable = !root && m.is_shared();
+    if cacheable && !done.is_empty() && let Some((_, r)) = done.get(&m.addr()) {
+        return Ok(r.clone());
+    }
+    let r = match m.view(rt)? {
+        ExprView::Mvar(_) => try_subst_lean_assigned_head(rt, mctx, m, done)?,
+        ExprView::App(v) => {
+            if !in_app_head
+                && let Some(sub) = try_subst_lean_assigned_head(rt, mctx, m, done)?
+            {
+                Some(sub)
+            } else {
+                let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
+                let a = inst_lean_assigned_go(rt, mctx, x, done, true, false)?;
+                let b = inst_lean_assigned_go(rt, mctx, y, done, false, false)?;
+                match (a, b) {
+                    (None, None) => None,
+                    (a, b) => Some(mk_app(rt, a.unwrap_or_else(|| x.to_owned()), b.unwrap_or_else(|| y.to_owned()))?),
+                }
+            }
+        }
+        ExprView::Lam(v) => {
+            let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
+            let ty = inst_lean_assigned_go(rt, mctx, x, done, false, false)?;
+            let b = inst_lean_assigned_go(rt, mctx, y, done, false, false)?;
+            match (ty, b) {
+                (None, None) => None,
+                (ty, b) => {
+                    let n = v.binder_name(rt)?.to_owned();
+                    let bi = v.binder_info(rt)?;
+                    Some(mk_binding(rt, LAM, n, ty.unwrap_or_else(|| x.to_owned()), b.unwrap_or_else(|| y.to_owned()), bi)?)
+                }
+            }
+        }
+        ExprView::ForallE(v) => {
+            let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
+            let ty = inst_lean_assigned_go(rt, mctx, x, done, false, false)?;
+            let b = inst_lean_assigned_go(rt, mctx, y, done, false, false)?;
+            match (ty, b) {
+                (None, None) => None,
+                (ty, b) => {
+                    let n = v.binder_name(rt)?.to_owned();
+                    let bi = v.binder_info(rt)?;
+                    Some(mk_binding(rt, FORALL, n, ty.unwrap_or_else(|| x.to_owned()), b.unwrap_or_else(|| y.to_owned()), bi)?)
+                }
+            }
+        }
+        ExprView::LetE(v) => {
+            let (x, y, z) = (v.type_(rt)?, v.value(rt)?, v.body(rt)?);
+            let ty = inst_lean_assigned_go(rt, mctx, x, done, false, false)?;
+            let val = inst_lean_assigned_go(rt, mctx, y, done, false, false)?;
+            let b = inst_lean_assigned_go(rt, mctx, z, done, false, false)?;
+            match (ty, val, b) {
+                (None, None, None) => None,
+                (ty, val, b) => {
+                    let n = v.decl_name(rt)?.to_owned();
+                    let nd = v.nondep(rt)?;
+                    Some(mk_let(rt, n, ty.unwrap_or_else(|| x.to_owned()), val.unwrap_or_else(|| y.to_owned()), b.unwrap_or_else(|| z.to_owned()), nd)?)
+                }
+            }
+        }
+        ExprView::Mdata(v) => {
+            let old = v.expr(rt)?;
+            match inst_lean_assigned_go(rt, mctx, old, done, false, false)? {
+                None => None,
+                Some(x) => {
+                    let d = v.data(rt)?.to_owned();
+                    Some(mk_mdata(rt, d, x)?)
+                }
+            }
+        }
+        ExprView::Proj(v) => {
+            let old = v.struct_(rt)?;
+            match inst_lean_assigned_go(rt, mctx, old, done, false, false)? {
+                None => None,
+                Some(x) => {
+                    let s = v.type_name(rt)?.to_owned();
+                    let i = v.idx(rt)?.to_owned();
+                    Some(mk_proj(rt, s, i, x)?)
+                }
+            }
+        }
+        _ => None,
+    };
+    if cacheable {
+        done.insert(m.addr(), (m.to_owned(), r.clone()));
+    }
+    Ok(r)
 }
 
 pub(super) use levels::instantiate_frozen_level;
@@ -2421,7 +2789,7 @@ mod tests {
         let mut rt = Rt::new(FindHost { target: target.addr(), skip: 0, extended: false, visited: Vec::new() });
         let f = rt.fun_id_of(Obj::<lean::Name>::of_str("findPredicate").borrow());
         let typed = predicate();
-        rt.fns[f as usize].kind = Kind::Prim(typed.imp, Own::Decl);
+        rt.fns[f as usize].kind = Kind::prim(typed.imp, Own::Decl);
         let p = Obj::closure(f, 1);
         (rt, p)
     }

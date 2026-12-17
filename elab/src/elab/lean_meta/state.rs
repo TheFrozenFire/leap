@@ -37,52 +37,70 @@ pub(super) mod mctx {
     pub const DASSIGNMENT: usize = 9;
 }
 
-/// A set of native (universe) metavariable IDs, as bits of words that the versions holding it share: a version's
-/// copy writes one word per ID it adds or removes, and extending the ID range writes one word per 64 IDs, instead of
-/// a path of a persistent hash trie per ID. The words start at the lowest one it covers (`base`): a set made for a
-/// context of a long run holds no words for the IDs below its own.
+const IDSET_PAGE_WORDS: usize = 16;
+const IDSET_PAGE_BITS: usize = IDSET_PAGE_WORDS * 64;
+
+/// A set of native (universe) metavariable IDs, as persistent non-atomic pages of 16 `u64` words (1,024 IDs per
+/// page): a version's copy clones one `Rc` in O(1), and writes copy only the touched 128-byte page. The pages start
+/// at the lowest one it covers (`base`): a set made for a context of a long run holds no pages for IDs below its own.
 #[derive(Clone, Default)]
 pub struct IdSet {
-    words: im::Vector<u64>,
+    words: Rc<Vec<Rc<[u64; IDSET_PAGE_WORDS]>>>,
     base: usize,
     len: usize,
 }
 
 impl IdSet {
+    #[inline]
     pub fn len(&self) -> usize {
         self.len
     }
 
+    #[inline]
     pub fn contains(&self, id: &u32) -> bool {
-        let i = *id as usize / 64;
-        i >= self.base && self.words.get(i - self.base).is_some_and(|word| word & (1 << (id % 64)) != 0)
+        let p = *id as usize / IDSET_PAGE_BITS;
+        if p < self.base { return false; }
+        self.words.get(p - self.base).is_some_and(|page| {
+            let w = (*id as usize / 64) & (IDSET_PAGE_WORDS - 1);
+            page[w] & (1u64 << (*id & 63)) != 0
+        })
     }
 
-    /// The position of word `i` in `words`, which then covers it: an empty set starts at it, and a lower or higher
-    /// word extends the range with zero words.
-    fn cover(&mut self, i: usize) -> usize {
-        if self.words.is_empty() {
-            self.base = i;
-            self.words.push_back(0);
+    /// The position of page `p` in `words`, which then covers it: an empty set starts at it, and a lower or higher
+    /// page extends the range with shared zero pages.
+    fn cover(&mut self, p: usize) -> usize {
+        let pages = Rc::make_mut(&mut self.words);
+        if pages.is_empty() {
+            self.base = p;
+            pages.push(Rc::new([0u64; IDSET_PAGE_WORDS]));
             return 0;
         }
-        if i < self.base {
-            for _ in i..self.base { self.words.push_front(0); }
-            self.base = i;
+        if p < self.base {
+            let add = self.base - p;
+            let zero = Rc::new([0u64; IDSET_PAGE_WORDS]);
+            pages.splice(0..0, std::iter::repeat_n(zero, add));
+            self.base = p;
             return 0;
         }
-        let k = i - self.base;
-        while self.words.len() <= k { self.words.push_back(0); }
+        let k = p - self.base;
+        if pages.len() <= k {
+            let zero = Rc::new([0u64; IDSET_PAGE_WORDS]);
+            pages.resize(k + 1, zero);
+        }
         k
     }
 
     /// Add `id`; whether the set lacked it.
     pub fn insert(&mut self, id: u32) -> bool {
-        let bit = 1u64 << (id % 64);
-        let k = self.cover(id as usize / 64);
-        let word = self.words[k];
-        if word & bit != 0 { return false; }
-        self.words.set(k, word | bit);
+        let p = id as usize / IDSET_PAGE_BITS;
+        let w = (id as usize / 64) & (IDSET_PAGE_WORDS - 1);
+        let bit = 1u64 << (id & 63);
+        if p >= self.base && let Some(page) = self.words.get(p - self.base) && page[w] & bit != 0 {
+            return false;
+        }
+        let k = self.cover(p);
+        let pages = Rc::make_mut(&mut self.words);
+        Rc::make_mut(&mut pages[k])[w] |= bit;
         self.len += 1;
         true
     }
@@ -90,29 +108,42 @@ impl IdSet {
     /// Add the IDs from `start` up to `end`.
     fn insert_range(&mut self, start: u32, end: u32) {
         if start >= end { return }
-        let first = start as usize / 64;
-        let last = (end as usize - 1) / 64;
-        for i in first..=last {
-            let low = if i == first { start % 64 } else { 0 };
-            let high = if i == last { (end - 1) % 64 + 1 } else { 64 };
-            let mask = (u64::MAX << low) & (u64::MAX >> (64 - high));
-            let k = self.cover(i);
-            let word = self.words[k];
-            if word | mask != word {
-                self.len += (mask & !word).count_ones() as usize;
-                self.words.set(k, word | mask);
+        let first_w = start as usize / 64;
+        let last_w = (end as usize - 1) / 64;
+        let first_p = first_w / IDSET_PAGE_WORDS;
+        let last_p = last_w / IDSET_PAGE_WORDS;
+        let _ = self.cover(first_p);
+        let _ = self.cover(last_p);
+        let pages = Rc::make_mut(&mut self.words);
+        for p in first_p..=last_p {
+            let page_first_w = first_w.max(p * IDSET_PAGE_WORDS);
+            let page_last_w = last_w.min((p + 1) * IDSET_PAGE_WORDS - 1);
+            let page = Rc::make_mut(&mut pages[p - self.base]);
+            for gw in page_first_w..=page_last_w {
+                let low = if gw == first_w { start % 64 } else { 0 };
+                let high = if gw == last_w { (end - 1) % 64 + 1 } else { 64 };
+                let mask = (u64::MAX << low) & (u64::MAX >> (64 - high));
+                let lw = gw & (IDSET_PAGE_WORDS - 1);
+                let word = page[lw];
+                if word | mask != word {
+                    self.len += (mask & !word).count_ones() as usize;
+                    page[lw] = word | mask;
+                }
             }
         }
     }
 
     /// Remove `id`; whether the set had it.
     pub fn remove(&mut self, id: &u32) -> bool {
-        let i = *id as usize / 64;
-        if i < self.base { return false; }
-        let Some(&word) = self.words.get(i - self.base) else { return false };
-        let value = word & !(1 << (id % 64));
-        if value == word { return false; }
-        self.words.set(i - self.base, value);
+        let p = *id as usize / IDSET_PAGE_BITS;
+        if p < self.base { return false; }
+        let w = (*id as usize / 64) & (IDSET_PAGE_WORDS - 1);
+        let bit = 1u64 << (*id & 63);
+        let k = p - self.base;
+        let Some(page) = self.words.get(k) else { return false };
+        if page[w] & bit == 0 { return false; }
+        let pages = Rc::make_mut(&mut self.words);
+        Rc::make_mut(&mut pages[k])[w] &= !bit;
         self.len -= 1;
         true
     }
@@ -120,13 +151,16 @@ impl IdSet {
     /// The IDs in ascending order.
     pub fn iter(&self) -> impl Iterator<Item = u32> + '_ {
         let base = self.base;
-        self.words.iter().enumerate().flat_map(move |(i, &word)| {
-            let mut rest = word;
-            std::iter::from_fn(move || {
-                if rest == 0 { return None; }
-                let bit = rest.trailing_zeros();
-                rest &= rest - 1;
-                Some((base + i) as u32 * 64 + bit)
+        self.words.iter().enumerate().flat_map(move |(p, page)| {
+            page.iter().enumerate().flat_map(move |(w, &word)| {
+                let mut rest = word;
+                let word_base = ((base + p) * IDSET_PAGE_WORDS + w) as u32 * 64;
+                std::iter::from_fn(move || {
+                    if rest == 0 { return None; }
+                    let bit = rest.trailing_zeros();
+                    rest &= rest - 1;
+                    Some(word_base + bit)
+                })
             })
         })
     }
@@ -1935,6 +1969,18 @@ pub(super) fn with_user_names(m: Obj<lean::MetavarContext>, source: Ref<'_, lean
     m.into_obj()
 }
 
+/// Replace `field` of `m` (owned) with that of `source` (used to reset a map before rebuilding it unshared).
+pub(super) fn with_map_field(m: Obj<lean::MetavarContext>, field: usize, source: Ref<'_, lean::MetavarContext>) -> Obj<lean::MetavarContext> {
+    let mut m = m.into_mut();
+    match field {
+        mctx::EASSIGNMENT => m.set_e_assignment(source.e_assignment().to_owned()),
+        mctx::DASSIGNMENT => m.set_d_assignment(source.d_assignment().to_owned()),
+        mctx::LASSIGNMENT => m.set_l_assignment(source.l_assignment().to_owned()),
+        _ => panic!("a metavariable map field"),
+    }
+    m.into_obj()
+}
+
 pub(super) fn with_depth(m: Obj<lean::MetavarContext>, depth: u32) -> Obj<lean::MetavarContext> {
     if m.borrow().depth().to_machine::<u32>() == Some(depth) { return m; }
     let mut m = m.into_mut();
@@ -2545,7 +2591,10 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
             return trap(format!("assignment of unknown metavariable {}", key.to_string()));
         };
         let ctx = rt.elab().m.mdecl(j).lctx;
-        rt.host.hs.lean_assigned_values |= !v.is_external();
+        if !v.is_external() {
+            rt.host.hs.lean_assigned_values = true;
+            rt.host.hs.lean_assigned_names.insert(NameKey::of(key));
+        }
         let v = to_expr_moved(rt, ctx, v.erase(), &moved)?;
         rt.elab().m.set_assignment(j, v);
         open.remove(&j);

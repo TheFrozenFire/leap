@@ -407,7 +407,11 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: Ref<'_, l
     let impls: Vec<_> = impls_idx.into_iter().map(|(_, x)| x).collect();
     let (inlines, impls, groups) = super::compile_arguments(rt, &groups, &inlines, &impls);
     // The compiler opens its own MetaM while the command may still be elaborating a term.
-    let result = state::isolated(rt, |rt| lean_rt::calls::compile_declarations(rt, inlines.borrow(), impls.borrow(), groups.borrow(), core_ctx, core_ref, Erased))?;
+    // `fork_on_add` already advanced `auxDeclNGen` for compiling these auxiliary declarations.
+    let saved_ngen = core_ref.with_value(rt, |st| st.aux_decl_n_gen().to_owned());
+    let result = state::isolated(rt, |rt| lean_rt::calls::compile_declarations(rt, inlines.borrow(), impls.borrow(), groups.borrow(), core_ctx, core_ref, Erased));
+    set_core_decl_ngen(rt, core_ref, saved_ngen)?;
+    let result = result?;
     match result.into_result() {
         Ok(_) => Ok(Ok(())),
         Err(ex) => Ok(Err(super::frame::exception(rt, ex.borrow())?)),
@@ -1874,8 +1878,10 @@ fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarC
         let mut term = e.to_owned();
         let mut lean_first = None;
         if rt.host.hs.lean_assigned_values && !term.borrow().is_external() {
-            // Lean's context's assignments alone, as a materialized context is read.
-            let lean = terms::instantiate_frozen_mvars(rt, mctx, term.borrow())?;
+            // Substitute only direct assignments whose values Lean code supplied (plain Lean objects,
+            // never engine K_EXPR values or delayed assignments), preserving their object identity for
+            // pointer-keyed tables while letting the native engine handle all other instantiations.
+            let lean = terms::instantiate_lean_assigned(rt, mctx, term.borrow())?;
             if !lean.borrow().same(term.borrow()) {
                 lean_first = Some(terms::instantiate_mvars_in(rt, mctx, lean.borrow())?);
             } else {
@@ -2130,18 +2136,26 @@ fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, xs: &[Ref<'_,
     }
     if let Some(native) = handles::expr_handle(&mut rt.host, e.erase())? {
         let mut ids: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::with_capacity(xs.len());
-        let mut all_known_fvars = true;
+        let has_mvar = rt.elab().m.st_ref().ex.has_mvar(native);
+        let mut ok = true;
         for &x in xs {
             match handles::known_expr(&mut rt.host, x.erase())? {
                 Some(ex) => match rt.elab().m.st_ref().get(ex) {
                     E::FVar(i) => ids.push(i),
-                    _ => { all_known_fvars = false; break; }
+                    E::MVar(_) if has_mvar => { ok = false; break; }
+                    _ => ids.push(u32::MAX),
                 },
-                None => { all_known_fvars = false; break; }
+                None => {
+                    if has_mvar && matches!(x.view(rt)?, lean::ExprView::Mvar(_)) {
+                        ok = false;
+                        break;
+                    }
+                    ids.push(u32::MAX);
+                }
             }
         }
-        if all_known_fvars {
-            let r = rt.elab().m.st().abstract_fvars(native, &ids);
+        if ok {
+            let r = rt.elab().m.abstract_fvars_newer_at(native, 0, &ids);
             return Ok(lean_expr(&mut rt.host, r));
         }
     }
@@ -3593,7 +3607,7 @@ fn matcher_info_of<C: Core>(rt: &mut Rt<H<C>>, env: Obj<Any>, name: Obj<lean::Na
         return Ok(r);
     }
     let n = super::syntax::native_name_ref(&mut rt.host, name.borrow());
-    let Some(mi) = rt.elab().m.info().matchers.get(&n).cloned() else { return Ok(r) };
+    let Some(mi) = rt.elab().m.info().matchers.get(&n).map(|m| m.to_owned()) else { return Ok(r) };
     Ok(Obj::some(super::records::matcher_info(rt, &mi)?))
 }
 
@@ -4513,7 +4527,7 @@ mod expression_tests {
                 nodes.push(lean_rt::calls::expr_fvar(rt, Obj::<lean::Name>::of_str("unknown")).unwrap());
                 for (extended, handler) in [(false, predicate::<false>()), (true, predicate::<true>())] {
                     let f = rt.fun_id_of(Obj::<lean::Name>::of_str(if extended { "testFindExt" } else { "testFind" }).borrow());
-                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(handler.imp, lean_rt::interp::Own::Typed(handler.sig));
+                    rt.fns[f as usize].kind = lean_rt::interp::Kind::prim(handler.imp, lean_rt::interp::Own::Typed(handler.sig));
                     let p = lean_rt::obj::Obj::closure_of(f, 1, Vec::new());
                     for e in &nodes {
                         let expected = terms::find(rt, e.borrow(), p.borrow(), extended).unwrap();
@@ -4596,7 +4610,7 @@ mod expression_tests {
                 }
                 for (name, handler) in [("search_yes", yes::<H<Native>>()), ("search_found", found::<H<Native>>())] {
                     let f = rt.fun_id_of(Obj::<lean::Name>::of_str(name).borrow());
-                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(handler.imp, lean_rt::interp::Own::Typed(handler.sig));
+                    rt.fns[f as usize].kind = lean_rt::interp::Kind::prim(handler.imp, lean_rt::interp::Own::Typed(handler.sig));
                 }
                 let term = rt.elab().m.st.prop();
                 let input = handles::term(&mut rt.host, term);
