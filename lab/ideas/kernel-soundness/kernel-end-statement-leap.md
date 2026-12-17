@@ -132,7 +132,7 @@ theorem kernel_sound (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
 
 Nothing about the kernel's behaviour and nothing about how leap calls it. It rests on the base named in [stateful-layer-premises.md](stateful-layer-premises.md), section 0: the toolchain and the extraction, the laws of the Rust library code the kernel calls, the thread and atomic primitives, and the metatheory's axioms.
 
-Two conditions do appear, and both are about what is asked, not about the kernel. Every query answer is claimed for a well-formed local context (the first `n` binders of the input), and a `whnfUnder` or `defEqUnder` answer for input that is well typed under it, because the kernel, like Lean's, does not check a query's local context (`parse/query.rs:1-4`). And consistency is claimed for the standard axioms; for any other axiom leap declares, clauses 1 to 3 still hold and clause 4 claims nothing.
+Two conditions do appear, and both are about what is asked, not about the kernel. Every query answer is claimed for a well-formed local context (the first `n` binders of the input), and a `whnfUnder` or `defEqUnder` answer for input that is well typed under it, because the kernel, like Lean's, does not check a query's local context (`kernel/src/parse/query.rs`). And consistency is claimed for the standard axioms; for any other axiom leap declares, clauses 1 to 3 still hold and clause 4 claims nothing.
 
 **Why clause 4 is stated per part.** Lean's prelude declares the axiom `sorryAx : (α : Sort u) → Bool → α` (`Init/Prelude.lean`), which is not a standard axiom and has no model. An environment that contains it is inconsistent (`sorryAx False false`), whether or not any theorem uses it, so a clause about the whole accepted list would claim nothing on any build that has declared the prelude. Clause 4 therefore speaks of each dependency-closed part with standard axioms; the whole list is one such part when its axioms are standard. Clauses 1 to 3 hold regardless of the axioms. The proof states what each kernel check establishes for every dependency-closed part of the rows before it and carries that through the simulation (`Layered/Stateful/PureSim.lean` and `theory/Model/Consistency.lean`). It takes no premise.
 
@@ -146,18 +146,18 @@ The theorem never asserts universal collision-freeness (which is false by pigeon
 
 ### 1.7 `Roles` and `Reads` in full
 
-The trees (`Name`, `ULevel`, `Term`, `Signature`, `Decl`) are defined in `theory/Model/Syntax.lean`. Everything else below is over metalean's calculus: `Env`, `Head`, `Expr`, `Level`, the judgments `E[Γ] ⊢ e : T` and `E[Γ] ⊢ e₁ ≡ e₂ : T` at all rules (`M/Typing/Defs.lean`), and these definitions about an environment:
+The trees (`Name`, `ULevel`, `Term`, `Signature`, `Decl`) are defined in `theory/Model/Syntax.lean`. Everything else below is over metalean's calculus: `Env`, `Head`, `Expr`, `Level`, the judgments `E[Γ] ⊢ e : T` and `E[Γ] ⊢ e₁ ≡ e₂ : T` at all rules (`Metalean/Typing/Defs.lean`), and these definitions about an environment:
 
 | Definition | What it is | Where |
 |---|---|---|
-| `punitEnv` | the seed: the environment of one inductive type `PUnit` | `M/Checker/Value/RawSound.lean:63-65` |
-| `RoleCoord` | an entry of the environment and one of its components: a constant; a type, constructor or recursor of an inductive block; one of the four quotient primitives | `T/Heads.lean:25-34` |
-| `IndBlockDecor` | per inductive block, the order of each constructor's fields as submitted (`ctorPerm`, `srcFields`) and whether its recursors eliminate into `Prop` only (`onlyProp`) | `T/Heads.lean:48-52` |
-| `LocalTele`, `toCtx`, `letSubst` | a local context whose entries are variables or `let` definitions, the context of its variables, and the substitution that unfolds its definitions | `T/Heads.lean:79-92` |
-| `HeadSpec`, `indHeadSpec`, `ctorHeadSpec`, `quotHeadSpec` | the closed λ-term and type of a type former, a constructor with its fields in submitted order, and a quotient primitive | `M/Checker/Value/PartialHead.lean:149-161, 707-715, 779-797, 1096-1140` |
-| `recrHeadSpecWithPerm` | the closed λ-term of a recursor, minors taking fields and induction hypotheses in submitted order | `T/Heads.lean:238-275` |
-| `splitFields`, `TelescopeProjOK`, `canonicalProjTerm` | a structure projection as a term of the calculus (which has no projection node): an application of the recursor, and the condition under which the field can be projected | `T/Heads.lean:427-455`, `M/Checker/Value/Projection.lean:1502-1510` |
-| `listToFinFun` | a list of the right length as a function on `Fin n` | `T/Heads.lean:95-99` |
+| `punitEnv` | the seed: the environment of one inductive type `PUnit` | `Metalean/Checker/Value/RawSound.lean` |
+| `RoleCoord` | an entry of the environment and one of its components: a constant; a type, constructor or recursor of an inductive block; one of the four quotient primitives | `theory/SessionTheory/Heads.lean` |
+| `IndBlockDecor` | per inductive block, the order of each constructor's fields as submitted (`ctorPerm`, `srcFields`) and whether its recursors eliminate into `Prop` only (`onlyProp`) | `theory/SessionTheory/Heads.lean` |
+| `LocalTele`, `toCtx`, `letSubst` | a local context whose entries are variables or `let` definitions, the context of its variables, and the substitution that unfolds its definitions | `theory/SessionTheory/Heads.lean` |
+| `HeadSpec`, `indHeadSpec`, `ctorHeadSpec`, `quotHeadSpec` | the closed λ-term and type of a type former, a constructor with its fields in submitted order, and a quotient primitive | `Metalean/Checker/Value/PartialHead.lean` |
+| `recrHeadSpecWithPerm` | the closed λ-term of a recursor, minors taking fields and induction hypotheses in submitted order | `theory/SessionTheory/Heads.lean` |
+| `splitFields`, `TelescopeProjOK`, `canonicalProjTerm` | a structure projection as a term of the calculus (which has no projection node): an application of the recursor, and the condition under which the field can be projected | `theory/SessionTheory/Heads.lean`, `Metalean/Checker/Value/Projection.lean` |
+| `listToFinFun` | a list of the right length as a function on `Fin n` | `theory/SessionTheory/Heads.lean` |
 
 ```lean
 namespace Leap.Statement
@@ -395,14 +395,14 @@ What each clause rests on in the model (m1a):
 
 | Clause | From |
 |---|---|
-| `declared` | `RowsDenote.reads` at the row of each submitted name: the typed reading of its type, the typed head term, and by kind the value's typed reading and the unfolding (`ConstCheckEv`, `extendAxiom`, `extendDef`, `extendOpaque`, `extendQuot` in `theory/Model/Step.lean:717–725`; `block_wf` for a block's formers and constructors) |
+| `declared` | `RowsDenote.reads` at the row of each submitted name: the typed reading of its type, the typed head term, and by kind the value's typed reading and the unfolding (`ConstCheckEv`, `extendAxiom`, `extendDef`, `extendOpaque`, `extendQuot` in `theory/Model/Step.lean`; `block_wf` for a block's formers and constructors) |
 | `kinds` | the role each extension lemma binds: `.const ck` by `extendAxiom`, `extendDef`, and `extendOpaque`, the quotient roles by `extendQuot`, the block's roles by `block_wf` with `RolesExtend` |
 | `count`, `position` | each extension lemma adds exactly one entry, except a flagged declaration and the three later quotient members, which add none (m1a 5, 6.3, 6.4) |
 | `named` | `RowsDenote.dom`: a role exactly for the names of the safe rows, which are the submitted names and the recursor rows |
 | `axioms` | `RowsDenote.axioms` |
 | `outside` | `RowsDenote.dom` with the uniqueness of names over all rows, flagged ones included (`FreshName`, m1a 6.2) |
 
-Three structural invariants tie a block declaration to its installed roles: a block's unsafe flags are uniform over its types and constructors (`kernel/src/inductive.rs:796–798, 969, 989`), and `BlockOK` (`Statement/Realizes.lean:75–90`, especially `:88–90`) binds the `k`-th auxiliary recursor name to the `k`-th auxiliary sort of the block and equates `allCtorArity` at each primary constructor to the submitted field count.
+Three structural invariants tie a block declaration to its installed roles: a block's unsafe flags are uniform over its types and constructors (`check_ind_metadata` and `check_ctor_params` in `kernel/src/inductive.rs`), and `BlockOK` (`Statement/Realizes.lean`) binds the `k`-th auxiliary recursor name to the `k`-th auxiliary sort of the block and equates `allCtorArity` at each primary constructor to the submitted field count.
 
 ### 1.9 `accepted` and transcript helpers in full
 
@@ -528,7 +528,7 @@ structure AcceptedState where
 
 def AcceptedState.empty : AcceptedState := ⟨[], []⟩
 
-/-- All primary names submitted by a declaration (`Declaration::names`, `declaration.rs:138-163`). -/
+/-- All primary names submitted by a declaration (`Declaration::names`, `kernel/src/declaration.rs`). -/
 def Decl.primaryNames (d : Decl) : List Name := d.sigs.map (·.name)
 
 /-- One step of the transcript pass on event `i` for input `iid`. -/
@@ -897,7 +897,7 @@ def StandardAxioms (ds : List Decl) : Prop :=
     (∃ u, s.name = `Classical.choice ∧ s.params = [u] ∧ s.type = choiceType u) ∨
     (∃ u, s.name = `Quot.sound ∧ s.params = [u] ∧ s.type = quotSoundType u)
 
-/-- No closed term has type `∀ P : Prop, P` (`Expr.falseTy`, `M/SetSemantics/Soundness.lean:242`,
+/-- No closed term has type `∀ P : Prop, P` (`Expr.falseTy`, `Metalean/SetSemantics/Soundness.lean`,
 strictly stronger than `Env.Con` which only asks that some closed type be uninhabited). -/
 def Consistent {ζ : Sigs} (E : Env ζ) : Prop :=
   ¬ ∃ e : Expr ζ 0 0, E[.nil] ⊢ e : .falseTy
