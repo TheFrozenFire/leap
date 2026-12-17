@@ -2823,7 +2823,8 @@ impl<C: Core> Meta<C> {
             None
         };
         let watch = probe_target.is_some();
-        let (saved_obs, msgs_before, msg_count_before, snap_before, mod_msgs_mark, frontend_ckpt_before, saved_inv, aux_name_before) = if watch {
+        let spec_for_probe = watch.then(|| spec.clone());
+        let (saved_obs, msgs_before, msg_count_before, snap_before, mod_msgs_mark, frontend_ckpt_before, saved_inv, aux_name_before, quot_next_before) = if watch {
             let saved_obs = rt.io.swap_observed(Some(Default::default()));
             let msgs_before = rt.elab().messages.clone();
             let msg_count_before = msgs_before.len();
@@ -2834,11 +2835,12 @@ impl<C: Core> Meta<C> {
                 let e = rt.elab();
                 (e.aux_name_base, e.aux_name_idx, e.aux_name_parents.clone())
             };
+            let quot_next_before = crate::elab::hygiene::next_scope();
             let (saved_inv, cmd_inv) = env::enter_cell_invocation(rt);
             rt.begin_ref_undo(Some((cmd_inv, env::BOOTSTRAP_CONTEXT)));
-            (saved_obs, Some(msgs_before), msg_count_before, snap_before, Some(mod_msgs_mark), frontend_ckpt, Some(saved_inv), Some(aux_name_before))
+            (saved_obs, Some(msgs_before), msg_count_before, snap_before, Some(mod_msgs_mark), frontend_ckpt, Some(saved_inv), Some(aux_name_before), quot_next_before)
         } else {
-            (None, None, 0, 0, None, None, None, None)
+            (None, None, 0, 0, None, None, None, None, 0)
         };
         rt.host.lean_commands += 1;
         let r = run(rt, spec);
@@ -2870,8 +2872,8 @@ impl<C: Core> Meta<C> {
                     mod_obs.extend_from(cmd_obs);
                 }
             }
-        } else if let (Some(target), Some(undo1), Some(mut cmd_obs1), Some(msgs_before), Some(mod_msgs_mark), Some(aux_name_before)) =
-            (probe_target, undo1, cmd_obs1, msgs_before, mod_msgs_mark, aux_name_before)
+        } else if let (Some(target), Some(spec_for_probe), Some(undo1), Some(mut cmd_obs1), Some(msgs_before), Some(mod_msgs_mark), Some(aux_name_before)) =
+            (probe_target, spec_for_probe, undo1, cmd_obs1, msgs_before, mod_msgs_mark, aux_name_before)
         {
             // Slow path: `fileName` flipped false -> true inside this command. Run an isolated perturbed-prefix
             // replay to verify whether the command's outputs, extension updates, global `ST.Ref` writes, and
@@ -2882,7 +2884,9 @@ impl<C: Core> Meta<C> {
                 &env0_root,
                 epoch0,
                 xcache_stored0,
-                &ref_stx,
+                &spec_for_probe,
+                lctx,
+                quot_next_before,
                 forwarded0,
                 mark0,
                 generation,
@@ -4024,7 +4028,9 @@ fn verify_command_file_name_non_interference<C: Core>(
     env0_root: &env::State,
     epoch0: usize,
     xcache_stored0: u64,
-    ref_stx: &Obj<lean_rt::views::Syntax>,
+    spec: &Obj<lean_rt::views::FrameSpec>,
+    lctx: crate::meta::Ctx,
+    quot_next_before: u64,
     forwarded0: usize,
     mark0: usize,
     generation: u64,
@@ -4084,6 +4090,7 @@ fn verify_command_file_name_non_interference<C: Core>(
         let e = rt.elab();
         (e.aux_name_base, e.aux_name_idx, e.aux_name_parents.clone())
     };
+    let quot_next_after_1 = crate::elab::hygiene::next_scope();
     let msgs_after_1 = rt.elab().messages.clone();
     let sync_msgs1 = render_sync_msgs_since(rt, msg_count_before);
     let Ok(snap_msgs1) = render_snapshot_msgs(rt, snap1_opt.as_ref()) else {
@@ -4104,6 +4111,12 @@ fn verify_command_file_name_non_interference<C: Core>(
     if let Some(ckpt) = frontend_ckpt_before {
         restore_frontend_linter_refs_rt(rt, ckpt);
     }
+    crate::elab::hygiene::set_next_scope(quot_next_before);
+    if rt.elab().reset_generation == generation {
+        state::restore_base(rt);
+        rt.elab().m.set_lctx(lctx);
+    }
+    rt.host.sync.clear();
     {
         let e = rt.elab();
         e.aux_name_base = aux_name_before.0;
@@ -4119,31 +4132,21 @@ fn verify_command_file_name_non_interference<C: Core>(
     if switched {
         let saved_obs2 = rt.io.swap_observed(Some(Default::default()));
         rt.io.set_path_redirect(vec![target.probe_root.clone()], target.pkg_root.clone());
-        let spec2 = frame::spec(
-            rt,
-            frame::FrameIn { lctx: crate::meta::Ctx(0), roots: &[], ref_stx: ref_stx.clone(), command: true },
-        );
         let (saved_inv2, cmd_inv2) = env::enter_cell_invocation(rt);
         rt.begin_ref_undo(Some((cmd_inv2, env::BOOTSTRAP_CONTEXT)));
-        let (r2, snap2_raw, scope_frame2) = match spec2 {
-            Ok(spec2) => {
-                rt.host.command = true;
-                let aux2 = std::mem::replace(&mut rt.host.command_aux, queued);
-                let frames2 = std::mem::take(&mut rt.host.exts.frames_epoch);
-                let parent2 = rt.host.scope_frame.replace(scopes::CommandFrame::default());
-                rt.host.lean_commands += 1;
-                let r2 = run(rt, spec2);
-                let snap2_raw = if r2.is_ok() { force_new_snapshot_tasks(rt, snap_before) } else { Ok(None) };
-                rt.host.lean_commands -= 1;
-                let scope_frame2 = std::mem::replace(&mut rt.host.scope_frame, parent2).unwrap();
-                rt.host.exts.frames_epoch = frames2;
-                rt.host.command_aux = aux2;
-                rt.host.command = false;
-                rt.elab().command_aux_commits.truncate(commits_before);
-                (r2, snap2_raw, scope_frame2)
-            }
-            Err(e) => (Err(e), Ok(None), scopes::CommandFrame::default()),
-        };
+        rt.host.command = true;
+        let aux2 = std::mem::replace(&mut rt.host.command_aux, queued);
+        let frames2 = std::mem::take(&mut rt.host.exts.frames_epoch);
+        let parent2 = rt.host.scope_frame.replace(scopes::CommandFrame::default());
+        rt.host.lean_commands += 1;
+        let r2 = run(rt, spec.clone());
+        let snap2_raw = if r2.is_ok() { force_new_snapshot_tasks(rt, snap_before) } else { Ok(None) };
+        rt.host.lean_commands -= 1;
+        let scope_frame2 = std::mem::replace(&mut rt.host.scope_frame, parent2).unwrap();
+        rt.host.exts.frames_epoch = frames2;
+        rt.host.command_aux = aux2;
+        rt.host.command = false;
+        rt.elab().command_aux_commits.truncate(commits_before);
         let undo2 = rt.end_ref_undo();
         env::leave_cell_invocation(rt, saved_inv2);
         rt.io.clear_path_redirect();
@@ -4201,6 +4204,7 @@ fn verify_command_file_name_non_interference<C: Core>(
             let e = rt.elab();
             (e.aux_name_base, e.aux_name_idx, e.aux_name_parents.clone())
         };
+        let quot_next_after_2 = crate::elab::hygiene::next_scope();
         let sync_msgs2 = render_sync_msgs_since(rt, msg_count_before);
         let snap_msgs2 = match &snap2_raw {
             Ok(opt) => render_snapshot_msgs(rt, opt.as_ref()).ok(),
@@ -4210,6 +4214,7 @@ fn verify_command_file_name_non_interference<C: Core>(
 
         let pass2_clean = refs_match
             && aux_name_after_1 == aux_name_after_2
+            && quot_next_after_1 == quot_next_after_2
             && scope_frame2.is_unchanged()
             && rt.elab().reset_generation == generation
             && rt.elab().m.env().len() == env_len_before
@@ -4254,6 +4259,7 @@ fn verify_command_file_name_non_interference<C: Core>(
     if let Some(ckpt) = frontend_ckpt_after_1.as_ref() {
         restore_frontend_linter_refs_rt(rt, ckpt);
     }
+    crate::elab::hygiene::set_next_scope(quot_next_after_1);
     {
         let e = rt.elab();
         e.aux_name_base = aux_name_after_1.0;
