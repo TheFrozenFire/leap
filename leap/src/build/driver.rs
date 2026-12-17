@@ -750,6 +750,7 @@ fn build_with(
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
         let dep_kernel_cache = (matches!(inputs, super::Inputs::Plan { .. })
             && !toolchain
+            && set.layers.is_none()
             && parser_bootstrap.is_none()
             && layout.dep_end > layout.deps
             && cx.e.m.kernel.is_some()
@@ -807,7 +808,7 @@ fn build_with(
             None
         };
         if let Some(only_k) = single_k {
-            if only_k >= layout.dep_end {
+            if only_k >= layout.dep_end && set.layers.is_none() {
                 zygote.save_dependency_kernel_image(&set, cache_source, layout.dep_end);
             }
             drop(zygote);
@@ -854,7 +855,7 @@ fn build_with(
                     crate::artifact::hex(&set.key())
                 };
                 zygote.save_persisted_learned(&learned_key);
-                if code == 0 && matches!(inputs, super::Inputs::Plan { .. }) && !toolchain && parser_bootstrap.is_none() {
+                if code == 0 && matches!(inputs, super::Inputs::Plan { .. }) && !toolchain && set.layers.is_none() && parser_bootstrap.is_none() {
                     zygote.save_dependency_kernel_image(&set, cache_source, layout.dep_end);
                 }
                 zygote.finish_pending_ws_kernel_restage();

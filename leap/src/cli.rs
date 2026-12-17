@@ -3667,18 +3667,21 @@ impl Workspace {
         let has_ad_hoc = plan.modules.iter().any(|m| m.is_ad_hoc_override());
         let dependencies: Vec<String> = plan.dependencies().into_iter().map(|m| m.name.clone()).collect();
         let mut failed: Vec<String> = Vec::new();
-        let mut base = self.dependency_set(plan, &native_keys, cfg.no_olean, true);
+        let mut dep_match = self.dependency_set_match(plan, &native_keys, cfg.no_olean, true, !cfg.olean_only);
         if !cfg.no_cache && !cfg.olean_only {
             if dependencies.is_empty() {
                 // A workspace that imports none of its dependency packages yet has them ready for when it does.
                 self.fetch_dependencies(plan, cfg);
-            } else if base.is_none() {
+            } else if !matches!(dep_match, DependencySetMatch::Complete(_)) {
                 let dep_mods = plan.dependencies();
                 let what = dependencies_label(&dep_mods);
                 drop(dep_mods);
                 match self.fetch_dependencies(plan, cfg) {
                     crate::build::dependency_cache::Got::Missing => log_line(cfg, &format!("{what} not in the leap cache")),
-                    _ => base = self.dependency_set(plan, &native_keys, cfg.no_olean, true),
+                    crate::build::dependency_cache::Got::Had => {}
+                    crate::build::dependency_cache::Got::Unpacked { .. } => {
+                        dep_match = self.dependency_set_match(plan, &native_keys, cfg.no_olean, true, !cfg.olean_only);
+                    }
                 }
             }
         }
@@ -3690,20 +3693,36 @@ impl Workspace {
         let _run_targets_guard = TempPath::new(run_out.with_extension("targets"));
         let exact_set = (link_exes && plan.targets.iter().any(|t| t.exe.is_some()))
             || std::env::var_os("LEAP_EXACT_SET").is_some_and(|v| v == "1");
-        let base_dir = if base.is_none() && !dependencies.is_empty() {
-            // Cold build: build dependencies and workspace targets together in one process over `self.base`
-            // so the workspace modules reuse the hot zygote instead of rebuilding a cold dependency snapshot
-            // and kernel image (~61s serial) in a second process. The dependency set is still packed from
-            // UserCache afterwards for subsequent incremental builds and LSP sessions.
+        let base_dir = if !matches!(dep_match, DependencySetMatch::Complete(_)) && !dependencies.is_empty() {
+            // Cold or partial-cache dependency build: build remaining dependencies and workspace targets together
+            // in one process over either the cached dependency prefix set (when a substantial downward-closed
+            // subset of dependencies is already cached, e.g. Mathlib behind fresh downstream deps) or `self.base`.
+            // The complete dependency set is packed from `UserCache` afterwards for subsequent builds and LSP.
+            let (base_path, mut packed_msgs, cached_covered) = match dep_match {
+                DependencySetMatch::Partial { packed, covered } => (packed.dir, packed.messages, Some(covered)),
+                DependencySetMatch::None => (self.base.clone(), Vec::new(), None),
+                DependencySetMatch::Complete(_) => unreachable!(),
+            };
             let dep_mods = plan.dependencies();
-            let pkgs = format_dep_packages(&dep_mods);
-            let n = dep_mods.len();
+            if let Some(ref covered) = cached_covered {
+                let remaining: Vec<_> = dep_mods.iter().copied().filter(|m| !covered.contains(m.name.as_str())).collect();
+                let pkgs = format_dep_packages(&remaining);
+                let n = remaining.len();
+                let noun = if n == 1 { "module" } else { "modules" };
+                log_progress(
+                    cfg,
+                    &format!("Building dependency set ({n} {noun}{pkgs}; {} cached)...", covered.len()),
+                );
+            } else {
+                let pkgs = format_dep_packages(&dep_mods);
+                let n = dep_mods.len();
+                let noun = if n == 1 { "module" } else { "modules" };
+                log_progress(
+                    cfg,
+                    &format!("Building dependency set ({n} {noun}{pkgs}; one-time build, cached across projects)..."),
+                );
+            }
             drop(dep_mods);
-            let noun = if n == 1 { "module" } else { "modules" };
-            log_progress(
-                cfg,
-                &format!("Building dependency set ({n} {noun}{pkgs}; one-time build, cached across projects)..."),
-            );
             let mut all_targets: Vec<String> = dependencies.clone();
             let dep_names: rustc_hash::FxHashSet<&str> = dependencies.iter().map(String::as_str).collect();
             for m in modules {
@@ -3712,16 +3731,18 @@ impl Workspace {
                 }
             }
             drop(dep_names);
-            let mut empty_msgs = Vec::new();
-            let base_path = self.base.clone();
-            failed = self.run(plan, &mut native_files, &mut native_keys, &base_path, &mut empty_msgs, &run_out, &all_targets, modules, cfg, true, exact_set, false, raw_target_file);
-            base = self.dependency_set(plan, &native_keys, cfg.no_olean, true);
-            if base.is_some() && !has_ad_hoc {
+            failed = self.run(plan, &mut native_files, &mut native_keys, &base_path, &mut packed_msgs, &run_out, &all_targets, modules, cfg, true, exact_set, false, raw_target_file);
+            let full = self.dependency_set(plan, &native_keys, cfg.no_olean, true);
+            if full.is_some() && !has_ad_hoc {
                 let dep_mods = plan.dependencies();
                 self.keep(&dep_mods);
             }
-            base.map(|p| p.dir).unwrap_or_else(|| self.base.clone())
+            full.map(|p| p.dir).unwrap_or(base_path)
         } else {
+            let base = match dep_match {
+                DependencySetMatch::Complete(p) => Some(p),
+                _ => None,
+            };
             if !dependencies.is_empty() {
                 let n = dependencies.len();
                 let noun = if n == 1 { "module" } else { "modules" };
@@ -4937,8 +4958,22 @@ impl Workspace {
         leap_only: bool,
         check_stock_oleans: bool,
     ) -> Option<PackedDeps> {
+        match self.dependency_set_match(plan, native_keys, leap_only, check_stock_oleans, false) {
+            DependencySetMatch::Complete(packed) => Some(packed),
+            DependencySetMatch::Partial { .. } | DependencySetMatch::None => None,
+        }
+    }
+
+    fn dependency_set_match(
+        &self,
+        plan: &Plan,
+        native_keys: &std::collections::HashMap<String, String>,
+        leap_only: bool,
+        check_stock_oleans: bool,
+        allow_partial: bool,
+    ) -> DependencySetMatch {
         let dependencies = plan.dependencies();
-        if dependencies.is_empty() { return None; }
+        if dependencies.is_empty() { return DependencySetMatch::None; }
         let settings = plan.settings();
         let memo = self.state.join("dependency-set.json");
         let mut sorted_deps = dependencies.clone();
@@ -5063,12 +5098,37 @@ impl Workspace {
         let keyed_dir = self.state.join("dep-memos");
         let keyed_memo = keyed_dir.join(format!("{}.json", &inputs[..32]));
         if let Some(packed) = load_memo(&memo).or_else(|| load_memo(&keyed_memo)) {
-            return Some(packed);
+            return DependencySetMatch::Complete(packed);
         }
         let taken = crate::build::plan_cache::now();
         let base = load_set(&self.base);
         let cache = crate::build::user_cache::UserCache::open();
-        let entries = cached_entries(&cache, &base, &dependencies, &settings, native_keys, &self.dir, leap_only, check_stock_oleans)?;
+        let hits = cached_prefix(&cache, &base, &dependencies, &settings, native_keys, &self.dir, leap_only, check_stock_oleans, false);
+        if hits.len() < dependencies.len() {
+            if !allow_partial || hits.len() < WS_PREFIX_MIN_MODULES {
+                return DependencySetMatch::None;
+            }
+            let dep_by_name: rustc_hash::FxHashMap<&str, &crate::build::plan::Module> =
+                dependencies.iter().map(|m| (m.name.as_str(), *m)).collect();
+            let partial_deps: Vec<&crate::build::plan::Module> =
+                hits.iter().map(|(m, _, _, _)| dep_by_name[m.as_str()]).collect();
+            let partial_entries: Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)> =
+                hits.into_iter().map(|(m, k, e, _)| (m, k, e)).collect();
+            let covered: rustc_hash::FxHashSet<String> =
+                partial_entries.iter().map(|(m, _, _)| m.clone()).collect();
+            let sets_root = crate::elab::lean_meta::cache_dir().join("sets");
+            let packed = pack_canonical_dependency_set_in(
+                &sets_root,
+                &base,
+                &self.base.join("head.jsonl"),
+                cache.store(),
+                &partial_deps,
+                &partial_entries,
+            );
+            return DependencySetMatch::Partial { packed, covered };
+        }
+        let entries: Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)> =
+            hits.into_iter().map(|(m, k, e, _)| (m, k, e)).collect();
         let mut seen_files: rustc_hash::FxHashSet<PathBuf> = Default::default();
         let mut files: Vec<PathBuf> = Vec::new();
         for p in dependencies
@@ -5089,30 +5149,15 @@ impl Workspace {
         }
         let stamp_pairs: Option<Vec<(crate::build::plan_cache::Stamp, crate::build::plan_cache::Stamp)>> =
             crate::build::par::map(&files, |f| crate::build::plan_cache::file_stamps(f)).into_iter().collect();
-        // In canonical order (`artifact::canonical_order`), whatever order the plan took them in: a set of the same
-        // modules is the same set, with the same cache entries (its snapshot and kernel image), in every workspace.
-        let index: rustc_hash::FxHashMap<&str, usize> = dependencies.iter().enumerate().map(|(k, m)| (m.name.as_str(), k)).collect();
-        let order = crate::artifact::canonical_order(&(0..dependencies.len()).collect::<Vec<_>>(),
-            &|k| dependencies[k].imports.iter().filter_map(|i| index.get(i.module.as_str()).copied()).collect(),
-            &|k| dependencies[k].name.clone());
-        let modules: Vec<(String, crate::artifact::Hash)> = order.iter().map(|&k| (entries[k].0.clone(), entries[k].2.artifact)).collect();
-        let messages: Vec<(String, String)> = order
-            .iter()
-            .filter_map(|&k| {
-                let (ref name, _, ref entry) = entries[k];
-                (!entry.messages.is_empty()).then(|| (name.clone(), entry.messages.clone()))
-            })
-            .collect();
-        // Named by its modules and its layers over the toolchain.
-        let mut key = blake3::Hasher::new();
-        for hash in base.modules.iter().map(|m| &m.hash).chain(modules.iter().map(|(_, h)| h)) { key.update(hash); }
-        key.update(crate::build::deps::Layers::over(&base).text().as_bytes());
-        let dir = crate::elab::lean_meta::cache_dir().join("sets").join(key.finalize().to_hex().as_str());
-        if !crate::build::deps::DependencySet::is_complete(&dir) {
-            std::fs::create_dir_all(dir.parent().expect("the sets' directory")).expect("create the sets' directory");
-            crate::build::deps::DependencySet::write(&dir, &base, cache.store(), &modules, &self.base.join("head.jsonl"),
-                Some(crate::build::deps::Layers::over(&base)));
-        }
+        let sets_root = crate::elab::lean_meta::cache_dir().join("sets");
+        let PackedDeps { dir, messages } = pack_canonical_dependency_set_in(
+            &sets_root,
+            &base,
+            &self.base.join("head.jsonl"),
+            cache.store(),
+            &dependencies,
+            &entries,
+        );
         let has_any_override = plan.modules.iter().any(|m| m.is_ad_hoc_override());
         let has_external_override = plan
             .modules
@@ -5150,7 +5195,7 @@ impl Workspace {
                 prune_dep_memos(&keyed_dir, &keyed_memo);
             }
         }
-        Some(PackedDeps { dir, messages })
+        DependencySetMatch::Complete(PackedDeps { dir, messages })
     }
 
     /// The release server's keys of the workspace's dependency packages that the root's manifest pins by git
@@ -5580,6 +5625,63 @@ impl Drop for ActiveChildGuard {
 struct PackedDeps {
     dir: PathBuf,
     messages: Vec<(String, String)>,
+}
+
+/// Pack a downward-closed list of cached dependency modules (`deps` aligned 1-to-1 with `entries`) in canonical
+/// import order under `sets_root/KEY`, reusing an existing complete set when present.
+fn pack_canonical_dependency_set_in(
+    sets_root: &Path,
+    base: &crate::build::deps::DependencySet,
+    head: &Path,
+    store: &Path,
+    deps: &[&crate::build::plan::Module],
+    entries: &[(String, crate::artifact::Hash, crate::build::user_cache::Entry)],
+) -> PackedDeps {
+    assert_eq!(deps.len(), entries.len(), "dependency modules and cache entries must align");
+    let index: rustc_hash::FxHashMap<&str, usize> =
+        deps.iter().enumerate().map(|(k, m)| (m.name.as_str(), k)).collect();
+    let order = crate::artifact::canonical_order(
+        &(0..deps.len()).collect::<Vec<_>>(),
+        &|k| deps[k].imports.iter().filter_map(|i| index.get(i.module.as_str()).copied()).collect(),
+        &|k| deps[k].name.clone(),
+    );
+    let modules: Vec<(String, crate::artifact::Hash)> =
+        order.iter().map(|&k| (entries[k].0.clone(), entries[k].2.artifact)).collect();
+    let messages: Vec<(String, String)> = order
+        .iter()
+        .filter_map(|&k| {
+            let (ref name, _, ref entry) = entries[k];
+            (!entry.messages.is_empty()).then(|| (name.clone(), entry.messages.clone()))
+        })
+        .collect();
+    let mut key = blake3::Hasher::new();
+    for hash in base.modules.iter().map(|m| &m.hash).chain(modules.iter().map(|(_, h)| h)) {
+        key.update(hash);
+    }
+    key.update(crate::build::deps::Layers::over(base).text().as_bytes());
+    let dir = sets_root.join(key.finalize().to_hex().as_str());
+    if !crate::build::deps::DependencySet::is_complete(&dir) {
+        std::fs::create_dir_all(dir.parent().expect("the sets' directory")).expect("create the sets' directory");
+        crate::build::deps::DependencySet::write(
+            &dir,
+            base,
+            store,
+            &modules,
+            head,
+            Some(crate::build::deps::Layers::over(base)),
+        );
+    }
+    PackedDeps { dir, messages }
+}
+
+/// Result of resolving cached workspace dependencies into a canonical dependency set.
+enum DependencySetMatch {
+    /// Every dependency module is cached; `packed` is the complete dependency set.
+    Complete(PackedDeps),
+    /// A substantial downward-closed subset of dependency modules (`covered`) is cached and packed into `packed`.
+    Partial { packed: PackedDeps, covered: rustc_hash::FxHashSet<String> },
+    /// Too few dependency modules are cached to form a reusable dependency set.
+    None,
 }
 
 /// User-requested target scope for diagnostic reporting and failure gating, kept distinct from
@@ -10649,6 +10751,98 @@ package dep
         assert!(!sel2.dir.parent().unwrap().read_dir().unwrap().flatten().any(|e| {
             e.path().is_dir() && e.path() != sel2.dir && super::is_canonical_hex_key(&e.file_name().to_string_lossy())
         }));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pack_canonical_dependency_set_orders_and_reuses_partial_prefix() {
+        use crate::artifact::{Artifact, Header, Origin, Section};
+        use crate::build::deps::DependencySet;
+        let dir = std::env::temp_dir().join(format!("leap-partial-dep-set-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let base_dir = dir.join("base");
+        let store = dir.join("store");
+        let sets_root = dir.join("sets");
+        std::fs::create_dir_all(base_dir.join("artifacts")).unwrap();
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::write(base_dir.join("modules.txt"), "").unwrap();
+        std::fs::write(base_dir.join("head.jsonl"), "").unwrap();
+        std::fs::write(base_dir.join("builtin-parser.jsonl"), "[]\n").unwrap();
+        std::fs::write(base_dir.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).unwrap();
+        let base = DependencySet::load(&base_dir);
+
+        let make_art = |name: &str, body: &[u8]| -> crate::artifact::Hash {
+            let header = Header { module: name.into(), origin: Origin::Built, direct: Vec::new() };
+            let secs = [
+                (Section::Kernel, body),
+                (Section::Constants, &[][..]),
+                (Section::Records, &[][..]),
+                (Section::Module, &b"{\"renames\":[],\"recursion\":{},\"visibility\":{\"module\":false}}"[..]),
+            ];
+            Artifact::write(&store, &header, &[], &secs).unwrap()
+        };
+        let mk_entry = |artifact: crate::artifact::Hash, msg: &str| crate::build::user_cache::Entry {
+            artifact,
+            messages: msg.into(),
+            reads: Vec::new(),
+            missing_reads: Vec::new(),
+            stock_files: Vec::new(),
+            path_dependent: false,
+            has_external_abs: false,
+            self_digests: None,
+        };
+        let mk_mod = |name: &str, imps: &[&str]| crate::build::plan::Module {
+            name: name.into(),
+            file: dir.join(format!("{name}.lean")),
+            package: Some("mathlib".into()),
+            module: false,
+            imports: imps.iter().map(|i| crate::build::plan::Import { module: (*i).into(), import_all: false, is_exported: true, is_meta: false }).collect(),
+            settings: serde_json::value::RawValue::from_string("{}".into()).unwrap(),
+            precompile: false,
+            warnings: Vec::new(),
+            olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
+            cli_defines: Vec::new(),
+            raw_lean: false,
+            by_src_owner: false,
+        };
+
+        let h_a = make_art("Mathlib.A", b"a");
+        let h_b = make_art("Mathlib.B", b"b");
+        let h_c = make_art("Mathlib.C", b"c");
+        let m_a = mk_mod("Mathlib.A", &[]);
+        let m_b = mk_mod("Mathlib.B", &["Mathlib.A"]);
+        let m_c = mk_mod("Mathlib.C", &[]);
+
+        // Two different topological input orders for the same partial dependency subset must produce
+        // the exact same canonical set directory, module order, and message order.
+        let deps_1 = vec![&m_c, &m_a, &m_b];
+        let entries_1 = vec![
+            ("Mathlib.C".into(), [1; 32], mk_entry(h_c, "warn C\n")),
+            ("Mathlib.A".into(), [2; 32], mk_entry(h_a, "warn A\n")),
+            ("Mathlib.B".into(), [3; 32], mk_entry(h_b, "")),
+        ];
+        let packed_1 = super::pack_canonical_dependency_set_in(&sets_root, &base, &base_dir.join("head.jsonl"), &store, &deps_1, &entries_1);
+
+        let deps_2 = vec![&m_a, &m_b, &m_c];
+        let entries_2 = vec![
+            ("Mathlib.A".into(), [2; 32], mk_entry(h_a, "warn A\n")),
+            ("Mathlib.B".into(), [3; 32], mk_entry(h_b, "")),
+            ("Mathlib.C".into(), [1; 32], mk_entry(h_c, "warn C\n")),
+        ];
+        let packed_2 = super::pack_canonical_dependency_set_in(&sets_root, &base, &base_dir.join("head.jsonl"), &store, &deps_2, &entries_2);
+
+        assert_eq!(packed_1.dir, packed_2.dir, "canonical partial dependency set key must be order-independent");
+        assert_eq!(packed_1.messages, vec![("Mathlib.A".into(), "warn A\n".into()), ("Mathlib.C".into(), "warn C\n".into())]);
+        assert_eq!(packed_1.messages, packed_2.messages);
+        let loaded = DependencySet::load(&packed_1.dir);
+        let loaded_names: Vec<&str> = loaded.names().collect();
+        assert_eq!(loaded_names, vec!["Mathlib.A", "Mathlib.B", "Mathlib.C"]);
+        assert!(loaded.layers.is_some());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
