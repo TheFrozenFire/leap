@@ -652,3 +652,11 @@ fn library_search_skips_ir_only_modules() {
 fn simp_congruence_unfolds_let_variable_types() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_congr_let_family.lean"))]);
 }
+
+/// Tactic subgoal tag suffixes (`split` `isTrue`/`isFalse`, `refine` `refine_i`, `match` `match_i`, `calc`
+/// `calc.step`, and `conv` `congr` parameter tags) append before macro scopes (`hygiene::append_tag`), so `case`
+/// selects them after hygienic parents such as `by_cases`.
+#[test]
+fn hygienic_goal_tag_suffixes_resolve_in_case() {
+    check_project(&[("CompPoly", include_str!("../fixtures/hygienic_goal_tag_suffixes.lean"))]);
+}
