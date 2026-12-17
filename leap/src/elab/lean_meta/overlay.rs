@@ -222,7 +222,6 @@ fn is_overlay_relevant_ext(name: &str, file_build: bool) -> bool {
         | "Lean.Elab.Term.termElabAttribute"
         | "reducibilityExtra"
         | "reducibilityCore"
-        | "eqnsAttribute"
         | "_private.Lean.Namespace.0.Lean.namespacesExt"
         | "Lean.protectedExt"
         | "Lean.Meta.congrKindsExt"

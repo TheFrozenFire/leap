@@ -8652,7 +8652,7 @@ pub(in crate::elab) fn may_have_verso_module_docs<C: Core>(rt: &mut Rt<H<C>>) ->
     }
     let carried: Vec<usize> = rt.host.exts.carried.iter().copied().collect();
     for idx in carried {
-        if persistent_ext_name(rt, idx)?.is_some_and(|name| name.contains("versoModuleDocExt")) {
+        if persistent_ext_name(rt, idx)?.as_deref() == Some("_private.Lean.DocString.Extension.0.Lean.versoModuleDocExt") {
             return Ok(true);
         }
     }
