@@ -508,7 +508,7 @@ pub trait Core: 'static {
         saved
     }
     fn exit_depth(&mut self, saved: u32) {
-        self.set_mctx_depth(self.mctx_depth() - 1);
+        self.set_mctx_depth(self.mctx_depth().checked_sub(1).expect("metavariable context depth underflow"));
         self.set_level_floor(saved);
     }
     fn save(&self) -> Self::Saved;

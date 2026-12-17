@@ -2203,12 +2203,9 @@ fn meta_index(n: Ref<'_, Nat>) -> R<usize> {
 
 /// Put the engine at the synchronized depth `d`.
 fn set_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, d: usize) {
-    let old = rt.host.sync.depth;
-    if d != old {
-        let engine = &mut rt.elab().m;
-        engine.set_mctx_depth((engine.mctx_depth() as usize + d - old) as u32);
-        rt.host.sync.depth = d;
-    }
+    let d = u32::try_from(d).expect("metavariable depth out of range");
+    rt.elab().m.set_mctx_depth(d);
+    rt.host.sync.depth = d as usize;
 }
 
 /// Restore a version's engine state, depth and names, including after an interrupted synchronization.
