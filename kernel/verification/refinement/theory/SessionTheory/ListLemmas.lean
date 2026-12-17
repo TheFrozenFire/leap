@@ -18,3 +18,29 @@ universe u v
 theorem List.Forall₂.getElem {α : Type u} {β : Type v} {R : α → β → Prop} {l₁ : List α} {l₂ : List β}
     (h : List.Forall₂ R l₁ l₂) (i : Nat) (h₁ : i < l₁.length) (h₂ : i < l₂.length) : R l₁[i] l₂[i] :=
   h.get h₁ h₂
+
+/-- Matching `getElem?` indices in `Forall₂`-related lists are related. -/
+theorem List.Forall₂.getElem? {α : Type u} {β : Type v} {R : α → β → Prop} {l₁ : List α} {l₂ : List β}
+    {i : Nat} {a : α} {b : β} (h : List.Forall₂ R l₁ l₂) (ha : l₁[i]? = some a)
+    (hb : l₂[i]? = some b) : R a b := by
+  obtain ⟨h₁, hx⟩ := List.getElem?_eq_some_iff.mp ha
+  obtain ⟨h₂, hy⟩ := List.getElem?_eq_some_iff.mp hb
+  rw [← hx, ← hy]
+  exact h.get h₁ h₂
+
+/-- A successful `getElem?` on the left of a `Forall₂` relation has a matching right entry. -/
+theorem List.Forall₂.getElem?_left {α : Type u} {β : Type v} {R : α → β → Prop} {l₁ : List α} {l₂ : List β}
+    {i : Nat} {a : α} (h : List.Forall₂ R l₁ l₂) (ha : l₁[i]? = some a) :
+    ∃ b, l₂[i]? = some b ∧ R a b := by
+  obtain ⟨h₁, hx⟩ := List.getElem?_eq_some_iff.mp ha
+  have h₂ : i < l₂.length := h.length_eq ▸ h₁
+  refine ⟨l₂[i], List.getElem?_eq_getElem h₂, ?_⟩
+  rw [← hx]
+  exact h.get h₁ h₂
+
+/-- A successful `getElem?` on the right of a `Forall₂` relation has a matching left entry. -/
+theorem List.Forall₂.getElem?_right {α : Type u} {β : Type v} {R : α → β → Prop} {l₁ : List α} {l₂ : List β}
+    {i : Nat} {b : β} (h : List.Forall₂ R l₁ l₂) (hb : l₂[i]? = some b) :
+    ∃ a, l₁[i]? = some a ∧ R a b := by
+  obtain ⟨a, ha, hR⟩ := List.Forall₂.getElem?_left h.flip hb
+  exact ⟨a, ha, hR⟩

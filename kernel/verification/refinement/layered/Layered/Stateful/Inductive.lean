@@ -18,6 +18,7 @@ import Layered.Stateful.StageWorld
 import LeapRefinement.Host.Twin.Bodies.L039_0
 import LeapRefinement.Host.Twin.Program
 import Layered.Check.RecursorConeClean
+import SessionTheory.ListLemmas
 
 /-!
 # Milestone 3 inductive block decomposition (`inductive.rs`, `stateful-layer-m3-inductive.md`)
@@ -5262,7 +5263,7 @@ private theorem minor_premise_struct_frame {rows : U32 → Option env.Decl} {ck 
           (fun f hf => by
             have hf' : f ∈ fields.val := by simpa [sliceRest, alloc.vec.Vec.deref] using hf
             obtain ⟨fi, hfi⟩ := List.mem_iff_getElem?.mp hf'
-            obtain ⟨fq, hfq, hvarF⟩ := Layered.Check.forall₂_getElem?_some hopenFW.1 hfi
+            obtain ⟨fq, hfq, hvarF⟩ := List.Forall₂.getElem?_left hopenFW.1 hfi
             obtain ⟨_, _, hcell, _, _⟩ := hvarF
             exact ⟨by have := hfs f hf'; change f.val < termLen t4.scope; omega, fi, fq, hfq, hcell⟩)
           (fun o ho x n hxn => by
@@ -52638,16 +52639,6 @@ private theorem foldl_add_length (acc : Nat) (ts : List Model.IndDecl) :
   | nil => simp
   | cons t ts ih => simp only [List.foldl_cons, List.map_cons, List.sum_cons, ih]; omega
 
-private theorem forall₂_getElem?_right {α β : Type} {R : α → β → Prop}
-    {xs : List α} {ys : List β} (h : List.Forall₂ R xs ys) {j : Nat} {b : β}
-    (hb : ys[j]? = some b) : ∃ a, xs[j]? = some a ∧ R a b := by
-  induction h generalizing j with
-  | nil => simp at hb
-  | cons hxy _ ih =>
-    cases j with
-    | zero => simp at hb; subst hb; exact ⟨_, rfl, hxy⟩
-    | succ k => exact ih hb
-
 private abbrev FinalRows
     (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
     (first : inductive.Ind) (generated : alloc.vec.Vec env.Decl)
@@ -52739,7 +52730,7 @@ private theorem block_finish_fresh_model
     have hjI : j < inds.val.length := hfront.primaryCount ▸ hj
     let i := inds.val[j]'hjI
     have hiMem : i ∈ inds.val := List.getElem_mem hjI
-    have hdenI := Layered.Check.forall₂_getElem?_some hfront.denotes.2.2.2.2.2.2.2.2
+    have hdenI := List.Forall₂.getElem?_left hfront.denotes.2.2.2.2.2.2.2.2
       (List.getElem?_eq_getElem hjI)
     obtain ⟨t, ht, hsig, -⟩ := hdenI
     have htEq : t = b.types[j]'hj := by rw [List.getElem?_eq_getElem hj] at ht; exact Option.some.inj ht.symm
@@ -52807,7 +52798,7 @@ private theorem block_finish_fresh_model
       obtain ⟨ic, hicMem, hsig, _⟩ := Layered.Check.forall₂_mem_right_mem hctorRel _ hrMemSlice
       rw [← hsig.1]
       exact hfrontCtor ic hicMem
-    · obtain ⟨d, hdGet, hdDen⟩ := forall₂_getElem?_right hdenCur hpos
+    · obtain ⟨d, hdGet, hdDen⟩ := List.Forall₂.getElem?_right hdenCur hpos
       have hdGen : d ∈ generated.val := by
         have hlenFC : (blockFinalFormerRows inds.val recursive reflexive nested result idx.val ++
             blockCtorRows first (alloc.vec.Vec.deref ctors)).length = b.types.length + totalCtorsT b := by
@@ -53635,7 +53626,7 @@ private theorem block_finish_layout_facts
       rw [hsub, List.getElem?_append_right (by omega), hlenC]
       have hsub2 : Model.totalCtorsT b + j - Model.totalCtorsT b = j := by omega
       rw [hsub2, List.getElem?_eq_getElem hj]
-    exact Layered.Check.forall₂_getElem?_some hden hgetD
+    exact List.Forall₂.getElem?_left hden hgetD
   have hdkRec : ∀ {d : env.Decl} {r : Model.Row}, DenotesRow cur' d r →
       (∃ np ni nm nmin rules kFlag ind, r.kind = .recursor np ni nm nmin rules kFlag ind) →
       ∃ np ni nm nmin rules kFlag ind, d.kind = .Recursor np ni nm nmin rules kFlag ind := by

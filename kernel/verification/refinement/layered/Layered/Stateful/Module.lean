@@ -28,6 +28,7 @@ import LeapRefinement.Host.Transfer.MapClone
 import Layered.Check.MapJournal
 import Layered.Check.ModuleInstallRows
 import Layered.Check.ModuleClosure
+import SessionTheory.ListLemmas
 import Layered.Check.ModuleCommit
 import Layered.Check.ModulePayloadStore
 import Layered.Check.ModuleCodec
@@ -7399,16 +7400,6 @@ theorem forall₂_mem_right {α β : Type} {R : α → β → Prop} {l₁ : List
     · obtain ⟨a, ha, hr⟩ := ih hb'
       exact ⟨a, List.mem_cons_of_mem _ ha, hr⟩
 
-theorem forall₂_getElem? {α β : Type} {R : α → β → Prop} {l₁ : List α} {l₂ : List β}
-    (h : List.Forall₂ R l₁ l₂) {i : Nat} {a : α} {b : β}
-    (ha : l₁[i]? = some a) (hb : l₂[i]? = some b) : R a b := by
-  induction h generalizing i with
-  | nil => simp at ha
-  | cons hab _ ih =>
-    cases i with
-    | zero => simp at ha hb; subst ha; subst hb; exact hab
-    | succ i => exact ih ha hb
-
 theorem reg_includes_old {before after : parse.views.ModuleViews}
     {modIdx curOrd : U32} {modName : Str} {imports : Slice U32}
     (reg : ModuleRegistration before after modIdx modName imports curOrd)
@@ -9910,7 +9901,7 @@ theorem enter_module_view_ok_repM
         k.ownerOf r.name = some (UInt32.ofNat p.1.val) ∧
         UInt32.ofNat p.1.val ∈ Model.closureOf' k importsList := by
     intro i p d hp hd
-    obtain ⟨ord, hmodP, hneCur, hincP, hselP, hgrD, hpartD⟩ := forall₂_getElem? hspaList hp hd
+    obtain ⟨ord, hmodP, hneCur, hincP, hselP, hgrD, hpartD⟩ := List.Forall₂.getElem? hspaList hp hd
     have hpNe : p.1 ≠ modIdx := by
       intro heq; rw [heq, hmvModGet, ite_eq_left rfl] at hmodP
       exact hneCur (Option.some.inj (Result.ok_injective hmodP)).symm
@@ -9995,7 +9986,7 @@ theorem enter_module_view_ok_repM
         have hdAt : mv1.partial_definitions.val[i]? = some d := List.getElem?_eq_getElem hltD
         obtain ⟨_, r, _, _, hselOld, _, _, hdenR, hfindR, hpartR, hunsR, hownR, hpClo'⟩ :=
           hspaRow i p d hpAt hdAt
-        have hdenP : DenotesPartialAxiom s p q := forall₂_getElem? hfp hpAt hi
+        have hdenP : DenotesPartialAxiom s p q := List.Forall₂.getElem? hfp hpAt hi
         rcases hdenP with ⟨hq1, ⟨h, hselH, hdenH⟩ | ⟨hno, _⟩⟩
         · have hh : h = d.«name» := selectedPartialHandle_det hselH hselOld
           subst hh
@@ -28669,14 +28660,6 @@ theorem lookupSelf_mono {α : Type} {acc acc' : Array α} {r : ModuleWire.WireRo
 
 /-! ## `Forall₂` index alignment -/
 
-theorem forall₂_getElem? {α β : Type} {R : α → β → Prop} {l₁ : List α} {l₂ : List β}
-    (h : List.Forall₂ R l₁ l₂) {i : Nat} {a : α} (ha : l₁[i]? = some a) :
-    ∃ b, l₂[i]? = some b ∧ R a b := by
-  obtain ⟨hlen, hall⟩ := List.forall₂_iff_get.mp h
-  obtain ⟨hi, hai⟩ := List.getElem?_eq_some_iff.mp ha
-  have h₂ : i < l₂.length := by omega
-  exact ⟨l₂.get ⟨i, h₂⟩, List.getElem?_eq_getElem h₂, by rw [← hai]; exact hall i hi h₂⟩
-
 /-! ## Decoding the appended name records -/
 
 private def decodeNameRecord (names : Array Model.Name) (rec : ModuleWire.NameRec) :
@@ -28821,7 +28804,7 @@ theorem nameRecord_decode_denotes {input : parse.Input} {before : Encoder} {sour
       ∃ b, Model.lookupSelf acc (wireRow (ownRow id)) = some b ∧
         DenotesName input parent b := by
     intro id parent hidx hsel
-    obtain ⟨b, hb, hden⟩ := forall₂_getElem? hnames hsel
+    obtain ⟨b, hb, hden⟩ := List.Forall₂.getElem?_left hnames hsel
     have hslot : (wireRow (ownRow id)).slot = Model.selfSlot := wireRow_slot_self _ rfl
     have hidxt : (wireRow (ownRow id)).index.toNat = id.val := by
       rw [wireRow_index_toNat]; rfl
@@ -29463,7 +29446,7 @@ theorem levelRow_lookup {enc : Encoder} {child id : U32} {acc : Array Model.ULev
     (hfor : List.Forall₂ (DenotesLevel enc.input) enc.rows.levels.val acc.toList) :
     ∃ u, Model.lookupSelf acc (wireRow (ownRow id)) = some u ∧ DenotesLevel enc.input child u := by
   have hsel := memo.selected hidx
-  obtain ⟨u, hu, hden⟩ := forall₂_getElem? hfor hsel
+  obtain ⟨u, hu, hden⟩ := List.Forall₂.getElem?_left hfor hsel
   have hact : acc[id.val]? = some u := by rwa [← Array.getElem?_toList]
   exact ⟨u, lookupSelf_row_index hact, hden⟩
 
@@ -29503,7 +29486,7 @@ theorem levelFieldWrites_decoded {before written : Encoder} {node : Universe} {s
       have hsel : ({ named₀ with levels := out₀ } : Encoder).rows.names.val[nameRow.index.val]? =
           some parameter := memoN'.selected hidxL
       have hselN : named₀.rows.names.val[nameRow.index.val]? = some parameter := hsel
-      obtain ⟨b, hb, hden⟩ := forall₂_getElem? hnames hselN
+      obtain ⟨b, hb, hden⟩ := List.Forall₂.getElem?_left hnames hselN
       have hact : names[nameRow.index.val]? = some b := by rwa [← Array.getElem?_toList]
       have hlook : Model.lookupSelf names ref = some b := by
         rw [← hwire]
@@ -32008,7 +31991,7 @@ private theorem argumentWrites_preserve {cur final : Encoder} {args : List U32} 
     intro nR2 dN2 lR2 dL2 hrN2 hdN2 hrL2 hdL2
     obtain ⟨lsRest, hmapRest, hforRest⟩ := hls2 nR2 dN2 lR2 dL2 hrN2 hdN2 hrL2 hdL2
     obtain ⟨nR1, dN1, lR1, dL1, hrN1, hdN1, hrL1, hdL1, hforL1⟩ := henc1.levelsTableOK
-    obtain ⟨u, huGet, huDen⟩ := forall₂_getElem? hforL1 hrowAt1
+    obtain ⟨u, huGet, huDen⟩ := List.Forall₂.getElem?_left hforL1 hrowAt1
     have huAct : dL1[row.index.val]? = some u := by rwa [← Array.getElem?_toList]
     have huLook1 : Model.lookupSelf dL1 (wireRow row) = some u :=
       lookupSelf_selfRow hslot1 huAct
@@ -32200,7 +32183,7 @@ private theorem termFieldWrites_preserve {before written : Encoder} {source : U3
       have hl : lR = lR0 := (Prod.mk.inj (Option.some.inj (hrL.symm.trans hrL0))).1
       have hdl : dL = dL0 := by rw [hl, hdn] at hdL; exact Option.some.inj (hdL.symm.trans hdL0)
       subst hdl
-      obtain ⟨u, huGet, huDen⟩ := forall₂_getElem? hforL0 hrowAt1
+      obtain ⟨u, huGet, huDen⟩ := List.Forall₂.getElem?_left hforL0 hrowAt1
       have huAct : dL[row.index.val]? = some u := by rwa [← Array.getElem?_toList]
       have huLook : Model.lookupSelf dL operand = some u := by
         rw [← hwire]; exact lookupSelf_selfRow hslot1 huAct
@@ -32520,7 +32503,7 @@ private theorem termKeyStep_preserve {enc written : Encoder} {source id : U32}
     obtain ⟨nRecs, decNames, lRecs, decLevels, tRecs, decTerms, hrN, hdN, hrL, hdL, hrT, hdT,
       halloc, hforT, hids, hkeys⟩ := henc.termsTableOK
     obtain ⟨h', view', hrow', hview', hkey'⟩ := hkeys key id hkeyLook
-    obtain ⟨st', hst'List, hden'⟩ := forall₂_getElem? hforT hrow'
+    obtain ⟨st', hst'List, hden'⟩ := List.Forall₂.getElem?_left hforT hrow'
     have hst' : decTerms[id.val]? = some st' := by rwa [← Array.getElem?_toList]
     obtain ⟨node', hnode', hfields'⟩ := term_key_fields (deref_terms_eq enc.input.t) hview' hkey'
     have hdenSource : DenotesTerm enc.input source (st'.inst ownFn deps) :=
