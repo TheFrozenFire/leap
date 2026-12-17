@@ -1088,6 +1088,7 @@ def headerLinter : Linter where
     let fn ← getFileName
     let fp : System.FilePath := fn
     let some depDir := fp.parent.bind (·.parent) | return
+    unless ← (depDir / "Mathlib.lean").pathExists do return
     let rootTxt ← IO.FS.readFile (depDir / "Mathlib.lean")
     let rulesTxt ← IO.FS.readFile (depDir / "scripts" / "forbiddenDirs.json")
     if rootTxt.isEmpty || rulesTxt.isEmpty then
