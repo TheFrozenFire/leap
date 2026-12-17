@@ -1,6 +1,6 @@
 # Discharge table of the session theorem's open fields
 
-Fields of `OpenObligations` (`Obligations.lean`, `SemanticObligations.lean`, `Semantic.lean`). Lemma references are to `layered/Layered/Check/` unless a path is given; EPS is `EntryPointsSoundness.lean`. "PhysInv" is the reachable physical invariant of `lab/ideas/kernel-soundness/session-coupling.md` (draft on `session-theorem-wip`); "C" and "M" are the concrete coupling and cursor of that page. Owners: W4 session, W1 inductive, W2 M4, W3 extraction. Order is the column `#`; equal numbers can run in parallel.
+Fields of `OpenObligations` (`Obligations.lean`, `SemanticObligations.lean`, `Semantic.lean`). Lemma references are to `layered/Layered/Check/` unless a path is given; EPS is `EntryPointsSoundness.lean`. "PhysInv" is the reachable physical invariant of `ideas/kernel-soundness/session-coupling.md` (draft on `session-theorem-wip`); "C" and "M" are the concrete coupling and cursor of that page. Owners: W4 session, W1 inductive, W2 M4, W3 extraction. Order is the column `#`; equal numbers can run in parallel.
 
 ## Owed immediate proofs (not open fields in the agreed list)
 
