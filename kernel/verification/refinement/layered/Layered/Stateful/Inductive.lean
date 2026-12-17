@@ -44902,6 +44902,24 @@ private theorem discovery_allocated_key {ci : ContainerAt SessionHead Model.Name
   have eq := (spec ⟨ci.sortIdx, lt.trans_eq len⟩).1
   exact eq.trans (by rw [(List.getElem?_eq_some_iff.mp target).2])
 
+private theorem discovery_readable_spine {s : parse.Input} {args : List RawTerm} {f : RawTerm} :
+    DiscoveryReadable s (args.foldl .app f) ↔
+      DiscoveryReadable s f ∧ ∀ x ∈ args, DiscoveryReadable s x := by
+  induction args generalizing f with
+  | nil => simp
+  | cons a args ih =>
+    rw [List.foldl_cons, ih, List.forall_mem_cons]
+    have app : DiscoveryReadable s (.app f a) ↔ DiscoveryReadable s f ∧ DiscoveryReadable s a := by
+      simp only [DiscoveryReadable, ConstIn, RawTerm.LevelsOK]
+      grind
+    rw [app, and_assoc]
+
+private theorem DiscoverySource.spine_front {s : parse.Input} {args : List RawTerm} {f : RawTerm}
+    {np : Nat} (h : DiscoverySource s np (args.foldl .app f)) (n : Nat) :
+    DiscoveryReadable s ((args.take n).foldl .app f) := by
+  obtain ⟨head, all⟩ := discovery_readable_spine.mp h.1
+  exact discovery_readable_spine.mpr ⟨head, fun x mem => all x (List.mem_of_mem_take mem)⟩
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
