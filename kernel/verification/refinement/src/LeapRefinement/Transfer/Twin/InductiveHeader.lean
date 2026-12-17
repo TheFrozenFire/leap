@@ -104,12 +104,13 @@ private theorem levelCopy_mk_max_wf {self self' : inductive.LevelCopy} {t t' : t
     exact hok
   | inl _ =>
     dsimp only at h
+    obtain ⟨b3, _, h⟩ := bind_eq_ok h
     split at h
     · cases Result.ok_injective h; exact hok
-    · obtain ⟨b3, _, h⟩ := bind_eq_ok h
+    · obtain ⟨b4, _, h⟩ := bind_eq_ok h
       split at h
       · cases Result.ok_injective h; exact hok
-      · obtain ⟨b4, _, h⟩ := bind_eq_ok h
+      · obtain ⟨b5, _, h⟩ := bind_eq_ok h
         split at h
         · cases Result.ok_injective h; exact hok
         · obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -121,9 +122,11 @@ private theorem levelCopy_mk_max_wf {self self' : inductive.LevelCopy} {t t' : t
             cases u with
             | Max x y =>
               dsimp only at hs1
+              obtain ⟨b6, _, hs1⟩ := bind_eq_ok hs1
               split at hs1
               · cases Result.ok_injective hs1; rfl
-              · split at hs1
+              · obtain ⟨b7, _, hs1⟩ := bind_eq_ok hs1
+                split at hs1
                 · cases Result.ok_injective hs1; rfl
                 · cases Result.ok_injective hs1
             | _ => cases Result.ok_injective hs1
@@ -143,9 +146,11 @@ private theorem levelCopy_mk_max_wf {self self' : inductive.LevelCopy} {t t' : t
               cases u1 with
               | Max x y =>
                 dsimp only at hs2
+                obtain ⟨b6, _, hs2⟩ := bind_eq_ok hs2
                 split at hs2
                 · cases Result.ok_injective hs2; rfl
-                · split at hs2
+                · obtain ⟨b7, _, hs2⟩ := bind_eq_ok hs2
+                  split at hs2
                   · cases Result.ok_injective hs2; rfl
                   · cases Result.ok_injective hs2
               | _ => cases Result.ok_injective hs2
@@ -157,6 +162,7 @@ private theorem levelCopy_mk_max_wf {self self' : inductive.LevelCopy} {t t' : t
               exact hok
             | inl _ =>
               dsimp only at h
+              obtain ⟨b6, _, h⟩ := bind_eq_ok h
               split at h
               · split at h <;> (cases Result.ok_injective h; exact hok)
               · obtain ⟨⟨l11, t1⟩, hlev, h⟩ := bind_eq_ok h
@@ -196,6 +202,7 @@ private theorem levelCopy_mk_imax_wf {self self' : inductive.LevelCopy} {t t' : 
         exact hok
       | inl _ =>
         dsimp only at h
+        obtain ⟨b3, _, h⟩ := bind_eq_ok h
         split at h
         · cases Result.ok_injective h; exact hok
         · obtain ⟨⟨l21, t1⟩, hlev, h⟩ := bind_eq_ok h
@@ -256,29 +263,33 @@ theorem inductive.LevelCopy.mk_max_src {self : inductive.LevelCopy} {t : term.Te
   cases s with
   | inr val => exact (body_lift_ok run).1
   | inl _ =>
-    by_cases heq : l1 = l2
+    obtain ⟨b3, midEq, hslEq, run⟩ := body_bind_ok run
+    rw [nested_key.same_level_src levels.base hqS hslEq, bind_ok]
+    obtain ⟨pEq, hpEq⟩ := body_prefix _ _ hslEq
+    have hqEq : AllReplies (LegalReply pureClosures own) midEq := allReplies_suffix (hpEq ▸ hqS)
+    by_cases heq : b3 = true
     · rw [ite_eq_left heq]
       exact (body_lift_ok ((body_dite_pos heq).symm.trans run)).1
     · rw [ite_eq_right heq]
       replace run := (body_dite_neg heq).symm.trans run
-      obtain ⟨b3, mid4, hiz1, run⟩ := body_bind_ok run
-      rw [inductive.is_zero_src levels.base hqS hiz1, bind_ok]
+      obtain ⟨b4, mid4, hiz1, run⟩ := body_bind_ok run
+      rw [inductive.is_zero_src levels.base hqEq hiz1, bind_ok]
       obtain ⟨p4, hp4⟩ := body_prefix _ _ hiz1
-      have hq4 : AllReplies (LegalReply pureClosures own) mid4 := allReplies_suffix (hp4 ▸ hqS)
-      by_cases hb3 : b3 = true
-      · rw [ite_eq_left hb3]
-        exact (body_lift_ok ((body_dite_pos hb3).symm.trans run)).1
-      · rw [ite_eq_right hb3]
-        replace run := (body_dite_neg hb3).symm.trans run
-        obtain ⟨b4, mid5, hiz2, run⟩ := body_bind_ok run
+      have hq4 : AllReplies (LegalReply pureClosures own) mid4 := allReplies_suffix (hp4 ▸ hqEq)
+      by_cases hb4 : b4 = true
+      · rw [ite_eq_left hb4]
+        exact (body_lift_ok ((body_dite_pos hb4).symm.trans run)).1
+      · rw [ite_eq_right hb4]
+        replace run := (body_dite_neg hb4).symm.trans run
+        obtain ⟨b5, mid5, hiz2, run⟩ := body_bind_ok run
         rw [inductive.is_zero_src levels.base hq4 hiz2, bind_ok]
         obtain ⟨p5, hp5⟩ := body_prefix _ _ hiz2
         have hq5 : AllReplies (LegalReply pureClosures own) mid5 := allReplies_suffix (hp5 ▸ hq4)
-        by_cases hb4 : b4 = true
-        · rw [ite_eq_left hb4]
-          exact (body_lift_ok ((body_dite_pos hb4).symm.trans run)).1
-        · rw [ite_eq_right hb4]
-          replace run := (body_dite_neg hb4).symm.trans run
+        by_cases hb5 : b5 = true
+        · rw [ite_eq_left hb5]
+          exact (body_lift_ok ((body_dite_pos hb5).symm.trans run)).1
+        · rw [ite_eq_right hb5]
+          replace run := (body_dite_neg hb5).symm.trans run
           obtain ⟨i, hi, run⟩ := body_bind_lift_ok run
           rw [hi, bind_ok]
           obtain ⟨u, mid6, hidx1, run⟩ := body_bind_ok run
@@ -288,8 +299,39 @@ theorem inductive.LevelCopy.mk_max_src {self : inductive.LevelCopy} {t : term.Te
           rw [hidx1', bind_ok]
           obtain ⟨p6, hp6⟩ := body_prefix _ _ hidx1
           have hq6 : AllReplies (LegalReply pureClosures own) mid6 := allReplies_suffix (hp6 ▸ hq5)
-          obtain ⟨s1, hs1, run⟩ := body_bind_lift_ok run
-          rw [hs1, bind_ok]
+          obtain ⟨s1, midS1, s1Run, run⟩ := body_bind_ok run
+          have ⟨hs1Eq, hqS1⟩ :
+              (match u with
+               | .Max x y => do
+                 let b6 ← nested_key.same_level t.u.levels x l1
+                 if b6 = true then ok (Sum.inr (l2, self, t))
+                 else
+                   let b7 ← nested_key.same_level t.u.levels y l1
+                   if b7 = true then ok (Sum.inr (l2, self, t)) else ok (Sum.inl ())
+               | _ => ok (Sum.inl ())) = ok s1 ∧
+              AllReplies (LegalReply pureClosures own) midS1 := by
+            cases u with
+            | Max x y =>
+              obtain ⟨b6, midB6, hsl6, s1Run⟩ := body_bind_ok s1Run
+              rw [nested_key.same_level_src levels.base hq6 hsl6, bind_ok]
+              obtain ⟨pB6, hpB6⟩ := body_prefix _ _ hsl6
+              have hqB6 : AllReplies (LegalReply pureClosures own) midB6 := allReplies_suffix (hpB6 ▸ hq6)
+              by_cases hb6 : b6 = true
+              · rw [ite_eq_left hb6]
+                obtain ⟨hs1', hmidS1⟩ := body_lift_ok ((body_dite_pos hb6).symm.trans s1Run)
+                exact ⟨hs1', hmidS1 ▸ hqB6⟩
+              · rw [ite_eq_right hb6]
+                replace s1Run := (body_dite_neg hb6).symm.trans s1Run
+                obtain ⟨b7, midB7, hsl7, s1Run⟩ := body_bind_ok s1Run
+                rw [nested_key.same_level_src levels.base hqB6 hsl7, bind_ok]
+                obtain ⟨pB7, hpB7⟩ := body_prefix _ _ hsl7
+                have hqB7 : AllReplies (LegalReply pureClosures own) midB7 := allReplies_suffix (hpB7 ▸ hqB6)
+                obtain ⟨hs1', hmidS1⟩ := body_lift_ok s1Run
+                exact ⟨hs1', hmidS1 ▸ hqB7⟩
+            | _ =>
+              obtain ⟨hs1', hmidS1⟩ := body_lift_ok s1Run
+              exact ⟨hs1', hmidS1 ▸ hq6⟩
+          rw [hs1Eq, bind_ok]
           cases s1 with
           | inr val => exact (body_lift_ok run).1
           | inl _ =>
@@ -298,22 +340,57 @@ theorem inductive.LevelCopy.mk_max_src {self : inductive.LevelCopy} {t : term.Te
             obtain ⟨u1, mid7, hidx2, run⟩ := body_bind_ok run
             have hidx2' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
                 level_ast.Univ.Insts.Leap_kernelStoragePageRecord t.u.levels i1 = ok u1 :=
-              Leap.Host.Accessors.arena_index_transfer .Univ levels.base hq6 hidx2
+              Leap.Host.Accessors.arena_index_transfer .Univ levels.base hqS1 hidx2
             rw [hidx2', bind_ok]
             obtain ⟨p7, hp7⟩ := body_prefix _ _ hidx2
-            have hq7 : AllReplies (LegalReply pureClosures own) mid7 := allReplies_suffix (hp7 ▸ hq6)
-            obtain ⟨s2, hs2, run⟩ := body_bind_lift_ok run
-            rw [hs2, bind_ok]
+            have hq7 : AllReplies (LegalReply pureClosures own) mid7 := allReplies_suffix (hp7 ▸ hqS1)
+            obtain ⟨s2, midS2, s2Run, run⟩ := body_bind_ok run
+            have ⟨hs2Eq, hqS2⟩ :
+                (match u1 with
+                 | .Max x y => do
+                   let b6 ← nested_key.same_level t.u.levels x l2
+                   if b6 = true then ok (Sum.inr (l1, self, t))
+                   else
+                     let b7 ← nested_key.same_level t.u.levels y l2
+                     if b7 = true then ok (Sum.inr (l1, self, t)) else ok (Sum.inl ())
+                 | _ => ok (Sum.inl ())) = ok s2 ∧
+                AllReplies (LegalReply pureClosures own) midS2 := by
+              cases u1 with
+              | Max x y =>
+                obtain ⟨b6, midB6, hsl6, s2Run⟩ := body_bind_ok s2Run
+                rw [nested_key.same_level_src levels.base hq7 hsl6, bind_ok]
+                obtain ⟨pB6, hpB6⟩ := body_prefix _ _ hsl6
+                have hqB6 : AllReplies (LegalReply pureClosures own) midB6 := allReplies_suffix (hpB6 ▸ hq7)
+                by_cases hb6 : b6 = true
+                · rw [ite_eq_left hb6]
+                  obtain ⟨hs2', hmidS2⟩ := body_lift_ok ((body_dite_pos hb6).symm.trans s2Run)
+                  exact ⟨hs2', hmidS2 ▸ hqB6⟩
+                · rw [ite_eq_right hb6]
+                  replace s2Run := (body_dite_neg hb6).symm.trans s2Run
+                  obtain ⟨b7, midB7, hsl7, s2Run⟩ := body_bind_ok s2Run
+                  rw [nested_key.same_level_src levels.base hqB6 hsl7, bind_ok]
+                  obtain ⟨pB7, hpB7⟩ := body_prefix _ _ hsl7
+                  have hqB7 : AllReplies (LegalReply pureClosures own) midB7 := allReplies_suffix (hpB7 ▸ hqB6)
+                  obtain ⟨hs2', hmidS2⟩ := body_lift_ok s2Run
+                  exact ⟨hs2', hmidS2 ▸ hqB7⟩
+              | _ =>
+                obtain ⟨hs2', hmidS2⟩ := body_lift_ok s2Run
+                exact ⟨hs2', hmidS2 ▸ hq7⟩
+            rw [hs2Eq, bind_ok]
             cases s2 with
             | inr val => exact (body_lift_ok run).1
             | inl _ =>
-              by_cases hb12 : b1 = b2
+              obtain ⟨b6, mid8, hslBase, run⟩ := body_bind_ok run
+              rw [nested_key.same_level_src levels.base hqS2 hslBase, bind_ok]
+              obtain ⟨p8, hp8⟩ := body_prefix _ _ hslBase
+              have hq8 : AllReplies (LegalReply pureClosures own) mid8 := allReplies_suffix (hp8 ▸ hqS2)
+              by_cases hb12 : b6 = true
               · rw [ite_eq_left hb12]
                 exact (body_lift_ok ((body_dite_pos hb12).symm.trans run)).1
               · rw [ite_eq_right hb12]
                 replace run := (body_dite_neg hb12).symm.trans run
                 obtain ⟨⟨l11, t1⟩, _, hlev, run⟩ := body_bind_ok run
-                rw [term.Terms.level_src levels levelMap hq7 hlev, bind_ok]
+                rw [term.Terms.level_src levels levelMap hq8 hlev, bind_ok]
                 exact (body_lift_ok run).1
 
 /-- A legal twin run of `LevelCopy::mk_imax` (`inductive.rs:174-189`) gives the source equation. -/
@@ -363,13 +440,17 @@ theorem inductive.LevelCopy.mk_imax_src {self : inductive.LevelCopy} {t : term.T
       | inr val => exact (body_lift_ok run).1
       | inl val =>
         dsimp only
-        by_cases heq : l1 = l2
+        obtain ⟨b3, mid5, hslEq, run⟩ := body_bind_ok run
+        rw [nested_key.same_level_src levels.base hq4 hslEq, bind_ok]
+        obtain ⟨p5, hp5⟩ := body_prefix _ _ hslEq
+        have hq5 : AllReplies (LegalReply pureClosures own) mid5 := allReplies_suffix (hp5 ▸ hq4)
+        by_cases heq : b3 = true
         · rw [ite_eq_left heq]
           exact (body_lift_ok ((body_dite_pos heq).symm.trans run)).1
         · rw [ite_eq_right heq]
           replace run := (body_dite_neg heq).symm.trans run
           obtain ⟨⟨l21, t1⟩, _, hlev, run⟩ := body_bind_ok run
-          rw [term.Terms.level_src levels levelMap hq4 hlev, bind_ok]
+          rw [term.Terms.level_src levels levelMap hq5 hlev, bind_ok]
           exact (body_lift_ok run).1
 
 /-- A legal twin run of `LevelCopy::level` (`inductive.rs:97-124`) gives the source equation, threading the
