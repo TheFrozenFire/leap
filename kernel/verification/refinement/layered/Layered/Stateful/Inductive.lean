@@ -53183,6 +53183,274 @@ private theorem result_dite_prop_ok {α : Type} {P : Prop} [Decidable P] {a b : 
   · exact Or.inl ⟨hp, by simpa [hp] using h⟩
   · exact Or.inr ⟨hp, by simpa [hp] using h⟩
 
+private theorem result_bind5_inr_err {α₁ α₂ α₃ α₄ α₅ σ : Type}
+    {m₁ : Result α₁} {m₂ : α₁ → Result α₂} {m₃ : α₂ → Result α₃}
+    {m₄ : α₃ → Result α₄} {m₅ : α₄ → Result α₅}
+    {p : parse.Input} {s1 : Sum σ (core.result.Result U32 α₅ × parse.Input)}
+    (h : (m₁ >>= fun a₁ => m₂ a₁ >>= fun a₂ => m₃ a₂ >>= fun a₃ => m₄ a₃ >>= fun a₄ =>
+      m₅ a₄ >>= fun a₅ => Result.ok (Sum.inr (core.result.Result.Err a₅, p))) = .ok s1) :
+    ∃ e, s1 = .inr (.Err e, p) := by
+  obtain ⟨a₁, -, h⟩ := bind_eq_ok h
+  obtain ⟨a₂, -, h⟩ := bind_eq_ok h
+  obtain ⟨a₃, -, h⟩ := bind_eq_ok h
+  obtain ⟨a₄, -, h⟩ := bind_eq_ok h
+  obtain ⟨a₅, -, h⟩ := bind_eq_ok h
+  exact ⟨a₅, (Result.ok_injective h).symm⟩
+
+private theorem nested_restore_hcl0 (k : U32) (p : U32 × U32) :
+    inductive.Nested.restore.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut k p =
+      .ok (decide (p.1 = k), k) := by
+  cases p; simp [inductive.Nested.restore.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut]
+
+private theorem nested_restore_hcl1 (k : U32) (p : U32 × U32) :
+    inductive.Nested.restore.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut k p =
+      .ok (decide (p.1 = k), k) := by
+  cases p; simp [inductive.Nested.restore.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut]
+
+private theorem nested_restore_hcl2 (k : U32) (p : U32 × U32 × U32) :
+    inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool.call_mut k p =
+      .ok (decide (p.1 = k), k) := by
+  cases p; simp [inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool.call_mut]
+
+private theorem nested_restore_all_loop_step
+    {mid inp inp' : parse.Input} {nst : inductive.Nested} {pqs : List (U32 × RawTerm)}
+    {C : Model.Name → Prop} {nreg : Nat} {ctorCounts : Fin nreg → Nat}
+    {resolve : GenHead → Model.Name} {restoreF : GenTerm → Option GenTerm}
+    {it : core.slice.iter.Iter U32} {acc outV : alloc.vec.Vec U32} {gsPre gsRest : List GenTerm}
+    {fAllLoop : core.slice.iter.Iter U32 → inductive.Nested → parse.Input → alloc.vec.Vec U32 →
+      Result ((core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)) × parse.Input)}
+    {fRestore : inductive.Nested → parse.Input → U32 →
+      Result ((core.result.Result U32 (error_ast.Error error.Diagnostic)) × parse.Input)}
+    (h : (do
+      let (o, it1) ← core.slice.iter.IteratorSliceIter.next it
+      match o with
+      | none => Result.ok (core.result.Result.Ok acc, inp)
+      | some x => do
+        let (r1, inp1) ← fRestore nst inp x
+        match r1 with
+        | .Ok val => do
+          let acc1 ← alloc.vec.Vec.push acc val
+          fAllLoop it1 nst inp1 acc1
+        | .Err e => Result.ok (core.result.Result.Err e, inp1)) = .ok (.Ok outV, inp'))
+    (hmidStep : Layered.Check.RestoreStep mid inp)
+    (hn : Layered.Check.NestedRestoreAt inp.t.scope nst pqs)
+    (hval : ∀ g ∈ gsRest, RestoreHeadValid C nreg ctorCounts g)
+    (hden : List.Forall₂ (fun x g => DenotesTerm inp x (genClose resolve g)) (Layered.Check.sliceRest it) gsRest)
+    (hpreNP : ∀ g ∈ gsPre, genTermNoPriv g)
+    (hpreDen : List.Forall₂ (fun x g => DenotesTerm inp x (genClose (GenHead.close (fun _ => .anonymous)) g)) acc.val gsPre)
+    (hr : ∀ {inp0 inp1 : parse.Input} {e v : U32} {g : GenTerm},
+      fRestore nst inp0 e = .ok (.Ok v, inp1) →
+      Layered.Check.RestoreStep mid inp0 → Layered.Check.NestedRestoreAt inp0.t.scope nst pqs →
+      RestoreHeadValid C nreg ctorCounts g → DenotesTerm inp0 e (genClose resolve g) →
+      ∃ g', restoreF g = some g' ∧ genTermNoPriv g' ∧
+        DenotesTerm inp1 v (genClose (GenHead.close (fun _ => .anonymous)) g') ∧
+        Layered.Check.RestoreStep inp0 inp1)
+    (hal : ∀ {it1 : core.slice.iter.Iter U32} {inp0 inp1 : parse.Input} {acc1 outV1 : alloc.vec.Vec U32}
+      {gsPre1 gsRest1 : List GenTerm},
+      fAllLoop it1 nst inp0 acc1 = .ok (.Ok outV1, inp1) →
+      Layered.Check.RestoreStep mid inp0 → Layered.Check.NestedRestoreAt inp0.t.scope nst pqs →
+      (∀ g ∈ gsRest1, RestoreHeadValid C nreg ctorCounts g) →
+      List.Forall₂ (fun x g => DenotesTerm inp0 x (genClose resolve g)) (Layered.Check.sliceRest it1) gsRest1 →
+      (∀ g ∈ gsPre1, genTermNoPriv g) →
+      List.Forall₂ (fun x g => DenotesTerm inp0 x (genClose (GenHead.close (fun _ => .anonymous)) g)) acc1.val gsPre1 →
+      ∃ gsRest', gsRest1.mapM restoreF = some gsRest' ∧ (∀ g ∈ gsRest', genTermNoPriv g) ∧
+        List.Forall₂ (fun x g => DenotesTerm inp1 x (genClose (GenHead.close (fun _ => .anonymous)) g)) outV1.val (gsPre1 ++ gsRest') ∧
+        Layered.Check.RestoreStep inp0 inp1) :
+    ∃ gsRest', gsRest.mapM restoreF = some gsRest' ∧ (∀ g ∈ gsRest', genTermNoPriv g) ∧
+      List.Forall₂ (fun x g => DenotesTerm inp' x (genClose (GenHead.close (fun _ => .anonymous)) g)) outV.val (gsPre ++ gsRest') ∧
+      Layered.Check.RestoreStep inp inp' := by
+  obtain ⟨⟨o, it1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := Layered.Check.slice_next_rest hnext
+  cases o with
+  | none =>
+    obtain ⟨hOk, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    cases core.result.Result.Ok.inj hOk
+    have hnil : Layered.Check.sliceRest it = [] := List.head?_eq_none_iff.mp ho.symm
+    rw [hnil] at hden
+    cases hden
+    exact ⟨[], rfl, (fun _ hm => nomatch hm), by simpa using hpreDen, Layered.Check.RestoreStep.refl hmidStep.grow.1⟩
+  | some x =>
+    have hcons : Layered.Check.sliceRest it = x :: Layered.Check.sliceRest it1 := by
+      cases hsr : Layered.Check.sliceRest it with
+      | nil => rw [hsr] at ho; simp at ho
+      | cons y ys =>
+        rw [hsr] at ho hrest; simp at ho; subst ho; rw [hrest]; rfl
+    rw [hcons] at hden
+    cases hden with
+    | @cons _ g0 _ gs1 hden0 hden1 =>
+      obtain ⟨⟨r1, inp1⟩, hr1, h⟩ := bind_eq_ok h
+      cases r1 with
+      | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+      | Ok val =>
+        obtain ⟨acc1, hpush, h⟩ := bind_eq_ok h
+        exact nested_restore_all_loop_some_denotes hmidStep hn hval hden1 hpreNP hpreDen hpush
+          (hr hr1 hmidStep hn (hval g0 List.mem_cons_self) hden0)
+          (fun hm hn' hv' hd' => hal h hm hn' hv' hd')
+
+private theorem nested_restore_loop_step
+    {mid inp inp' : parse.Input} {nst : inductive.Nested} {pqs : List (U32 × RawTerm)}
+    {C : Model.Name → Prop} {nreg : Nat} {ctorCounts : Fin nreg → Nat}
+    {resolve : GenHead → Model.Name} {restoreF : GenTerm → Option GenTerm}
+    {e f n1 n2 aux nf template tplCur v : U32} {e1 e2 : Bool}
+    {args : small_args.Arguments} {sPre sAll : Slice U32} {it : core.slice.iter.Iter U32}
+    {tplG : GenTerm} {gsIt gsDrop : List GenTerm}
+    {fRestore : inductive.Nested → parse.Input → U32 →
+      Result ((core.result.Result U32 (error_ast.Error error.Diagnostic)) × parse.Input)}
+    {fAll : inductive.Nested → parse.Input → Slice U32 →
+      Result ((core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)) × parse.Input)}
+    {fLoop : inductive.Nested → parse.Input → U32 → U32 → small_args.Arguments → U32 → Bool → U32 → Bool →
+      U32 → U32 → U32 → U32 → Slice U32 → Slice U32 → core.slice.iter.Iter U32 →
+      Result ((core.result.Result U32 (error_ast.Error error.Diagnostic)) × parse.Input)}
+    (h : (do
+      let (o, it1) ← core.slice.iter.IteratorSliceIter.next it
+      ((match o with
+        | none => do
+          let s3 ← small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref args
+          let s4 ← core.slice.index.Slice.index (core.slice.index.SliceIndexRangeFromUsizeSlice U32) s3 { start := nst.np }
+          let (rRest, inp1) ← fAll nst inp s4
+          (match rRest with
+            | .Ok restV => do
+              let s5 := alloc.vec.Vec.deref restV
+              let (iOut, tOut) ← term.Terms.apps inp1.t tplCur s5
+              Result.ok (core.result.Result.Ok iOut, { inp1 with t := tOut })
+            | .Err eErr => Result.ok (core.result.Result.Err eErr, inp1)) >>= fun (r1, inp2) =>
+          Result.ok (Sum.inl (r1, inp2))
+        | some a0 => do
+          let sT ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref inp.t
+          let nvT ← scope_backend.Storage.view_node sT tplCur
+          ((match nvT with
+            | .Lam _ bodyU => do
+              let (r1, inp1) ← fRestore nst inp a0
+              match r1 with
+              | .Ok argV => do
+                let (tplNext, tSub) ← term.Terms.subst inp1.t bodyU argV
+                Result.ok (Sum.inr (nst, { inp1 with t := tSub }, e, f, args, n1, e1, n2, e2, aux, nf, template, tplNext, sPre, sAll, it1))
+              | .Err _ => Result.ok (Sum.inl (r1, inp1))
+            | _ => do
+              let eErr ← core.convert.IntoFrom.into error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                (toStr "invalid nested restoration template")
+              Result.ok (Sum.inl (core.result.Result.Err eErr, inp))) :
+            Result (Sum ((core.result.Result U32 (error_ast.Error error.Diagnostic)) × parse.Input) _)) >>= fun s4 =>
+          match s4 with
+          | Sum.inl _ => Result.ok s4
+          | Sum.inr _ => Result.ok s4) :
+        Result (Sum ((core.result.Result U32 (error_ast.Error error.Diagnostic)) × parse.Input)
+          (inductive.Nested × parse.Input × U32 × U32 × small_args.Arguments × U32 × Bool × U32 × Bool ×
+            U32 × U32 × U32 × U32 × Slice U32 × Slice U32 × core.slice.iter.Iter U32))) >>= fun s2 =>
+      match s2 with
+      | Sum.inl p => Result.ok p
+      | Sum.inr t =>
+        let (n3, i, i1, i2, a, i3, b, i4, b1, i5, i6, i7, i8, s3, s4, i9) := t
+        fLoop n3 i i1 i2 a i3 b i4 b1 i5 i6 i7 i8 s3 s4 i9) = .ok (.Ok v, inp'))
+    (hmidStep : Layered.Check.RestoreStep mid inp)
+    (hn : Layered.Check.NestedRestoreAt inp.t.scope nst pqs)
+    (htplNP : genTermNoPriv tplG)
+    (htplDen : DenotesTerm inp tplCur (genClose (GenHead.close (fun _ => .anonymous)) tplG))
+    (hvalIt : ∀ g ∈ gsIt, RestoreHeadValid C nreg ctorCounts g)
+    (hdenIt : List.Forall₂ (fun x g => DenotesTerm inp x (genClose resolve g)) (Layered.Check.sliceRest it) gsIt)
+    (hargsOK : Layered.Terms.ArgsOK args)
+    (hvalDrop : ∀ g ∈ gsDrop, RestoreHeadValid C nreg ctorCounts g)
+    (hdenDrop : List.Forall₂ (fun x g => DenotesTerm inp x (genClose resolve g)) ((Layered.Terms.argsVal args).drop nst.np.val) gsDrop)
+    (hr : ∀ {inp0 inp1 : parse.Input} {e0 v0 : U32} {g : GenTerm},
+      fRestore nst inp0 e0 = .ok (.Ok v0, inp1) →
+      Layered.Check.RestoreStep mid inp0 → Layered.Check.NestedRestoreAt inp0.t.scope nst pqs →
+      RestoreHeadValid C nreg ctorCounts g → DenotesTerm inp0 e0 (genClose resolve g) →
+      ∃ g', restoreF g = some g' ∧ genTermNoPriv g' ∧
+        DenotesTerm inp1 v0 (genClose (GenHead.close (fun _ => .anonymous)) g') ∧
+        Layered.Check.RestoreStep inp0 inp1)
+    (hal : ∀ {inp0 inp1 : parse.Input} {es : Slice U32} {outV : alloc.vec.Vec U32} {gs : List GenTerm},
+      fAll nst inp0 es = .ok (.Ok outV, inp1) →
+      Layered.Check.RestoreStep mid inp0 → Layered.Check.NestedRestoreAt inp0.t.scope nst pqs →
+      (∀ g ∈ gs, RestoreHeadValid C nreg ctorCounts g) →
+      List.Forall₂ (fun x g => DenotesTerm inp0 x (genClose resolve g)) es.val gs →
+      ∃ gs', gs.mapM restoreF = some gs' ∧ (∀ g ∈ gs', genTermNoPriv g) ∧
+        List.Forall₂ (fun x g => DenotesTerm inp1 x (genClose (GenHead.close (fun _ => .anonymous)) g)) outV.val gs' ∧
+        Layered.Check.RestoreStep inp0 inp1)
+    (hl : ∀ {inp0 inp1 : parse.Input} {tplCur0 v0 : U32} {it0 : core.slice.iter.Iter U32}
+      {tplG0 : GenTerm} {gsIt0 gsDrop0 : List GenTerm},
+      fLoop nst inp0 e f args n1 e1 n2 e2 aux nf template tplCur0 sPre sAll it0 = .ok (.Ok v0, inp1) →
+      Layered.Check.RestoreStep mid inp0 → Layered.Check.NestedRestoreAt inp0.t.scope nst pqs →
+      genTermNoPriv tplG0 → DenotesTerm inp0 tplCur0 (genClose (GenHead.close (fun _ => .anonymous)) tplG0) →
+      (∀ g ∈ gsIt0, RestoreHeadValid C nreg ctorCounts g) →
+      List.Forall₂ (fun x g => DenotesTerm inp0 x (genClose resolve g)) (Layered.Check.sliceRest it0) gsIt0 →
+      Layered.Terms.ArgsOK args →
+      (∀ g ∈ gsDrop0, RestoreHeadValid C nreg ctorCounts g) →
+      List.Forall₂ (fun x g => DenotesTerm inp0 x (genClose resolve g)) ((Layered.Terms.argsVal args).drop nst.np.val) gsDrop0 →
+      ∃ (gsIt' gsDrop' : List GenTerm) (instG : GenTerm),
+        gsIt0.mapM restoreF = some gsIt' ∧ gsDrop0.mapM restoreF = some gsDrop' ∧
+        instLamsT tplG0 gsIt' = some instG ∧ genTermNoPriv (instG.apps gsDrop') ∧
+        DenotesTerm inp1 v0 (genClose (GenHead.close (fun _ => .anonymous)) (instG.apps gsDrop')) ∧
+        Layered.Check.RestoreStep inp0 inp1) :
+    ∃ (gsIt' gsDrop' : List GenTerm) (instG : GenTerm),
+      gsIt.mapM restoreF = some gsIt' ∧ gsDrop.mapM restoreF = some gsDrop' ∧
+      instLamsT tplG gsIt' = some instG ∧ genTermNoPriv (instG.apps gsDrop') ∧
+      DenotesTerm inp' v (genClose (GenHead.close (fun _ => .anonymous)) (instG.apps gsDrop')) ∧
+      Layered.Check.RestoreStep inp inp' := by
+  obtain ⟨⟨o, it1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := Layered.Check.slice_next_rest hnext
+  obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    have hnil : Layered.Check.sliceRest it = [] := List.head?_eq_none_iff.mp ho.symm
+    rw [hnil] at hdenIt; cases hdenIt
+    dsimp only at hs2
+    obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨s4, hs4, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨⟨rRest, inp1⟩, hral, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨⟨r1, inp2⟩, hr1, hs2⟩ := bind_eq_ok hs2
+    cases Result.ok_injective hs2
+    dsimp only at h
+    obtain ⟨hOk, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    cases rRest with
+    | Err _ =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hr1)
+      cases hOk
+    | Ok restV =>
+      obtain ⟨⟨iOut, tOut⟩, happs, hr1⟩ := bind_eq_ok hr1
+      obtain ⟨hOk1, rfl⟩ := Prod.mk.inj (Result.ok_injective hr1)
+      subst hOk1; cases core.result.Result.Ok.inj hOk
+      exact nested_restore_loop_none_denotes hmidStep hn htplNP htplDen hargsOK hvalDrop hdenDrop
+        hs3 hs4 hral happs hal
+  | some a0 =>
+    have hcons : Layered.Check.sliceRest it = a0 :: Layered.Check.sliceRest it1 := by
+      cases hsr : Layered.Check.sliceRest it with
+      | nil => rw [hsr] at ho; simp at ho
+      | cons y ys =>
+        rw [hsr] at ho hrest; simp at ho; subst ho; rw [hrest]; rfl
+    rw [hcons] at hdenIt
+    cases hdenIt with
+    | @cons _ g0 _ gsIt1 hden0 hden1 =>
+      dsimp only at hs2
+      obtain ⟨sT, hsT, hs2⟩ := bind_eq_ok hs2
+      unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hsT
+      cases Result.ok_injective hsT
+      obtain ⟨nvT, hnvT, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨s4, hs4, hs2⟩ := bind_eq_ok hs2
+      cases nvT with
+      | Lam _ bodyU =>
+        dsimp only at hs4
+        obtain ⟨⟨r1, inp1⟩, hr1, hs4⟩ := bind_eq_ok hs4
+        cases r1 with
+        | Err _ =>
+          cases Result.ok_injective hs4
+          cases Result.ok_injective hs2
+          cases (Prod.mk.inj (Result.ok_injective h)).1
+        | Ok argV =>
+          obtain ⟨⟨tplNext, tSub⟩, hsub, hs4⟩ := bind_eq_ok hs4
+          cases Result.ok_injective hs4
+          cases Result.ok_injective hs2
+          dsimp only at h
+          exact nested_restore_loop_some_denotes hmidStep hn htplNP htplDen hvalIt hden1
+            hargsOK hvalDrop hdenDrop hnvT hsub
+            (hr hr1 hmidStep hn (hvalIt g0 List.mem_cons_self) hden0)
+            (fun hm hn' hnp' hd' => hl h hm hn' hnp' hd')
+      | _ =>
+        dsimp only at hs4
+        obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
+        cases Result.ok_injective hs4
+        cases Result.ok_injective hs2
+        cases (Prod.mk.inj (Result.ok_injective h)).1
+
 private theorem nested_restore_privCtor_lookup
     {mid inp : parse.Input} {nst : inductive.Nested}
     {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg}
@@ -53358,18 +53626,6 @@ private theorem nested_restore_denotes_restoreExprT
         genTermNoPriv g' ∧ DenotesTerm inp' v (genClose closeAnon g') ∧
         Layered.Check.RestoreStep inp inp' := by
   intro M ctorCounts closeAnon
-  have hcl0 : ∀ k (p : U32 × U32),
-      inductive.Nested.restore.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut k p =
-        .ok (decide (p.1 = k), k) := fun k ⟨_, _⟩ => by
-    simp [inductive.Nested.restore.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut]
-  have hcl1 : ∀ k (p : U32 × U32),
-      inductive.Nested.restore.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut k p =
-        .ok (decide (p.1 = k), k) := fun k ⟨_, _⟩ => by
-    simp [inductive.Nested.restore.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut]
-  have hcl2 : ∀ k (p : U32 × U32 × U32),
-      inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool.call_mut k p =
-        .ok (decide (p.1 = k), k) := fun k ⟨_, _, _⟩ => by
-    simp [inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool.call_mut]
   let PAllLoop
       (fn : core.slice.iter.Iter U32 → inductive.Nested → parse.Input → alloc.vec.Vec U32 →
         Result ((core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)) × parse.Input)) : Prop :=
@@ -53444,34 +53700,8 @@ private theorem nested_restore_denotes_restoreExprT
     · -- Case 1: `restore_all_loop`
       intro _ _ hal hr it nst' inp inp' acc outV gsPre gsRest h hnstEq hmidStep hn hval hden hpreNP hpreDen
       subst nst'
-      dsimp only at h
-      obtain ⟨⟨o, it1⟩, hnext, h⟩ := bind_eq_ok h
-      obtain ⟨ho, hrest⟩ := Layered.Check.slice_next_rest hnext
-      cases o with
-      | none =>
-        obtain ⟨hOk, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        cases core.result.Result.Ok.inj hOk
-        have hnil : Layered.Check.sliceRest it = [] := List.head?_eq_none_iff.mp ho.symm
-        rw [hnil] at hden
-        cases hden
-        exact ⟨[], rfl, (fun _ hm => nomatch hm), by simpa using hpreDen, Layered.Check.RestoreStep.refl hmidStep.grow.1⟩
-      | some x =>
-        have hcons : Layered.Check.sliceRest it = x :: Layered.Check.sliceRest it1 := by
-          cases hsr : Layered.Check.sliceRest it with
-          | nil => rw [hsr] at ho; simp at ho
-          | cons y ys =>
-            rw [hsr] at ho hrest; simp at ho; subst ho; rw [hrest]; rfl
-        rw [hcons] at hden
-        cases hden with
-        | @cons _ g0 _ gs1 hden0 hden1 =>
-          obtain ⟨⟨r1, inp1⟩, hr1, h⟩ := bind_eq_ok h
-          cases r1 with
-          | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-          | Ok val =>
-            obtain ⟨acc1, hpush, h⟩ := bind_eq_ok h
-            exact nested_restore_all_loop_some_denotes hmidStep hn hval hden1 hpreNP hpreDen hpush
-              (hr hr1 rfl hmidStep hn (hval g0 List.mem_cons_self) hden0)
-              (fun hm hn' hv' hd' => hal h rfl hm hn' hv' hd')
+      exact nested_restore_all_loop_step h hmidStep hn hval hden hpreNP hpreDen
+        (fun h' => hr h' rfl) (fun h' => hal h' rfl)
     · -- Case 2: `restore`
       intro _ _ _ hr hal hl nst' inp inp' e v g h hnstEq hmidStep hn hval hden
       subst nst'
@@ -53512,7 +53742,7 @@ private theorem nested_restore_denotes_restoreExprT
             obtain ⟨i, hi, hs1⟩ := bind_eq_ok hs1
             unfold core.slice.Slice.iter at hi; cases Result.ok_injective hi
             obtain ⟨⟨o, it⟩, hf, hs1⟩ := bind_eq_ok hs1
-            obtain ⟨hnone0, hsome0⟩ := slice_find_spec hcl0 hf
+            obtain ⟨hnone0, hsome0⟩ := slice_find_spec nested_restore_hcl0 hf
             cases o with
             | some p =>
               obtain ⟨hpm, hpeq⟩ := hsome0 p rfl
@@ -53556,7 +53786,7 @@ private theorem nested_restore_denotes_restoreExprT
               obtain ⟨i1, hi1, hs1⟩ := bind_eq_ok hs1
               unfold core.slice.Slice.iter at hi1; cases Result.ok_injective hi1
               obtain ⟨⟨o1, it1⟩, hf1, hs1⟩ := bind_eq_ok hs1
-              obtain ⟨hnone1, hsome1⟩ := slice_find_spec hcl1 hf1
+              obtain ⟨hnone1, hsome1⟩ := slice_find_spec nested_restore_hcl1 hf1
               obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
               have hauxStep : ∀ {t1 : term.Terms} {aux nf : U32} {tplG : GenTerm},
                   s3 = .inl (t1, aux, nf) → aux ≠ 0#u32 →
@@ -53575,12 +53805,10 @@ private theorem nested_restore_denotes_restoreExprT
                 · obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
                   obtain ⟨⟨b0, _⟩, -, hs1⟩ := bind_eq_ok hs1
                   cases b0
-                  · have hs1 := result_ite_eq_ok_false rfl hs1
-                    iterate 5 obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-                    cases Result.ok_injective hs1; cases (Prod.mk.inj (Result.ok_injective h)).1
-                  · have hs1 := result_ite_eq_ok_true rfl hs1
-                    iterate 5 obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-                    cases Result.ok_injective hs1; cases (Prod.mk.inj (Result.ok_injective h)).1
+                  · obtain ⟨_, rfl⟩ := result_bind5_inr_err (result_ite_eq_ok_false rfl hs1)
+                    cases (Prod.mk.inj (Result.ok_injective h)).1
+                  · obtain ⟨_, rfl⟩ := result_bind5_inr_err (result_ite_eq_ok_true rfl hs1)
+                    cases (Prod.mk.inj (Result.ok_injective h)).1
                 · obtain ⟨⟨tpl, inp1⟩, hbind, hs1⟩ := bind_eq_ok hs1
                   obtain ⟨s5, hs5, hs1⟩ := bind_eq_ok hs1
                   obtain ⟨s6, hs6, hs1⟩ := bind_eq_ok hs1
@@ -53607,7 +53835,7 @@ private theorem nested_restore_denotes_restoreExprT
                   obtain ⟨i2, hi2, hs3⟩ := bind_eq_ok hs3
                   unfold core.slice.Slice.iter at hi2; cases Result.ok_injective hi2
                   obtain ⟨⟨o2, it2⟩, hf2, hs3⟩ := bind_eq_ok hs3
-                  obtain ⟨-, hs2'⟩ := slice_find_spec hcl2 hf2
+                  obtain ⟨-, hs2'⟩ := slice_find_spec nested_restore_hcl2 hf2
                   cases o2 with
                   | some t =>
                     obtain ⟨htm, hteq⟩ := hs2' t rfl
@@ -53681,71 +53909,8 @@ private theorem nested_restore_denotes_restoreExprT
       intro _ _ _ hr hal hl nst' inp inp' e f args n1 e1 n2 e2 aux nf template tplCur sPre sAll it v
         tplG gsIt gsDrop h hnstEq hmidStep hn htplNP htplDen hvalIt hdenIt hargsOK hvalDrop hdenDrop
       subst nst'
-      dsimp only at h
-      obtain ⟨⟨o, it1⟩, hnext, h⟩ := bind_eq_ok h
-      obtain ⟨ho, hrest⟩ := Layered.Check.slice_next_rest hnext
-      obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
-      cases o with
-      | none =>
-        have hnil : Layered.Check.sliceRest it = [] := List.head?_eq_none_iff.mp ho.symm
-        rw [hnil] at hdenIt; cases hdenIt
-        dsimp only at hs2
-        obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
-        obtain ⟨s4, hs4, hs2⟩ := bind_eq_ok hs2
-        obtain ⟨⟨rRest, inp1⟩, hral, hs2⟩ := bind_eq_ok hs2
-        obtain ⟨⟨r1, inp2⟩, hr1, hs2⟩ := bind_eq_ok hs2
-        cases Result.ok_injective hs2
-        dsimp only at h
-        obtain ⟨hOk, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        cases rRest with
-        | Err _ =>
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hr1)
-          cases hOk
-        | Ok restV =>
-          obtain ⟨⟨iOut, tOut⟩, happs, hr1⟩ := bind_eq_ok hr1
-          obtain ⟨hOk1, rfl⟩ := Prod.mk.inj (Result.ok_injective hr1)
-          subst hOk1; cases core.result.Result.Ok.inj hOk
-          exact nested_restore_loop_none_denotes hmidStep hn htplNP htplDen hargsOK hvalDrop hdenDrop
-            hs3 hs4 hral happs (fun h' => hal h' rfl)
-      | some a0 =>
-        have hcons : Layered.Check.sliceRest it = a0 :: Layered.Check.sliceRest it1 := by
-          cases hsr : Layered.Check.sliceRest it with
-          | nil => rw [hsr] at ho; simp at ho
-          | cons y ys =>
-            rw [hsr] at ho hrest; simp at ho; subst ho; rw [hrest]; rfl
-        rw [hcons] at hdenIt
-        cases hdenIt with
-        | @cons _ g0 _ gsIt1 hden0 hden1 =>
-          dsimp only at hs2
-          obtain ⟨sT, hsT, hs2⟩ := bind_eq_ok hs2
-          unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hsT
-          cases Result.ok_injective hsT
-          obtain ⟨nvT, hnvT, hs2⟩ := bind_eq_ok hs2
-          obtain ⟨s4, hs4, hs2⟩ := bind_eq_ok hs2
-          cases nvT with
-          | Lam _ bodyU =>
-            dsimp only at hs4
-            obtain ⟨⟨r1, inp1⟩, hr1, hs4⟩ := bind_eq_ok hs4
-            cases r1 with
-            | Err _ =>
-              cases Result.ok_injective hs4
-              cases Result.ok_injective hs2
-              cases (Prod.mk.inj (Result.ok_injective h)).1
-            | Ok argV =>
-              obtain ⟨⟨tplNext, tSub⟩, hsub, hs4⟩ := bind_eq_ok hs4
-              cases Result.ok_injective hs4
-              cases Result.ok_injective hs2
-              dsimp only at h
-              exact nested_restore_loop_some_denotes hmidStep hn htplNP htplDen hvalIt hden1
-                hargsOK hvalDrop hdenDrop hnvT hsub
-                (hr hr1 rfl hmidStep hn (hvalIt g0 List.mem_cons_self) hden0)
-                (fun hm hn' hnp' hd' => hl h rfl hm hn' hnp' hd')
-          | _ =>
-            dsimp only at hs4
-            obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
-            cases Result.ok_injective hs4
-            cases Result.ok_injective hs2
-            cases (Prod.mk.inj (Result.ok_injective h)).1
+      exact nested_restore_loop_step h hmidStep hn htplNP htplDen hvalIt hdenIt hargsOK hvalDrop hdenDrop
+        (fun h' => hr h' rfl) (fun h' => hal h' rfl) (fun h' => hl h' rfl)
   intro inp inp' e v g h hmidStep hn hval hden
   exact hmut h rfl hmidStep hn hval hden
 
