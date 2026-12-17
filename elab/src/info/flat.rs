@@ -2386,174 +2386,210 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
     let mut name_pool: Vec<Name> = Vec::new();
 
     // Map 0: classes
-    let mut class_entries = info.classes.collect_entries();
-    class_entries.sort_unstable_by_key(|(k, _)| *k);
-    let class_recs: Vec<ClassRec> = class_entries.iter().map(|(k, c)| {
-        let out_start = u32_pool.len() as u32;
-        u32_pool.extend_from_slice(&c.out_params);
-        let level_start = u32_pool.len() as u32;
-        u32_pool.extend_from_slice(&c.out_level_params);
-        ClassRec {
-            key: k.0,
-            out_start,
-            out_len: c.out_params.len() as u32,
-            level_start,
-            level_len: c.out_level_params.len() as u32,
-        }
-    }).collect();
-    let t = build_name_table(class_recs.len(), |i| class_recs[i].key);
-    let b = build_bitset_bounded(class_recs.iter().map(|r| Name(r.key)));
-    map_descs[MAP_CLASSES] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), class_recs.len());
+    let class_recs: Vec<ClassRec> = {
+        let mut entries = info.classes.collect_entries();
+        entries.sort_unstable_by_key(|(k, _)| *k);
+        entries.iter().map(|(k, c)| {
+            let out_start = u32_pool.len() as u32;
+            u32_pool.extend_from_slice(&c.out_params);
+            let level_start = u32_pool.len() as u32;
+            u32_pool.extend_from_slice(&c.out_level_params);
+            ClassRec {
+                key: k.0,
+                out_start,
+                out_len: c.out_params.len() as u32,
+                level_start,
+                level_len: c.out_level_params.len() as u32,
+            }
+        }).collect()
+    };
+    {
+        let t = build_name_table(class_recs.len(), |i| class_recs[i].key);
+        let b = build_bitset_bounded(class_recs.iter().map(|r| Name(r.key)));
+        map_descs[MAP_CLASSES] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), class_recs.len());
+    }
 
     // Map 1: projections
-    let mut proj_entries = info.projections.collect_entries();
-    proj_entries.sort_unstable_by_key(|(k, _)| *k);
-    let proj_recs: Vec<ProjRec> = proj_entries.iter().map(|&(k, p)| ProjRec {
-        key: k.0, ctor: p.ctor.0, nparams: p.nparams, i: p.i, from_class: p.from_class as u32,
-    }).collect();
-    let t = build_name_table(proj_recs.len(), |i| proj_recs[i].key);
-    let b = build_bitset_bounded(proj_recs.iter().map(|r| Name(r.key)));
-    map_descs[MAP_PROJECTIONS] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), proj_recs.len());
+    let proj_recs: Vec<ProjRec> = {
+        let mut entries = info.projections.collect_entries();
+        entries.sort_unstable_by_key(|(k, _)| *k);
+        entries.iter().map(|&(k, p)| ProjRec {
+            key: k.0, ctor: p.ctor.0, nparams: p.nparams, i: p.i, from_class: p.from_class as u32,
+        }).collect()
+    };
+    {
+        let t = build_name_table(proj_recs.len(), |i| proj_recs[i].key);
+        let b = build_bitset_bounded(proj_recs.iter().map(|r| Name(r.key)));
+        map_descs[MAP_PROJECTIONS] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), proj_recs.len());
+    }
 
     // Map 2: matchers
-    let mut matcher_entries = info.matchers.collect_entries();
-    matcher_entries.sort_unstable_by_key(|(k, _)| *k);
     let mut alt_infos: Vec<AltInfoRec> = Vec::new();
     let mut overlaps: Vec<OverlapRec> = Vec::new();
-    let matcher_recs: Vec<MatcherRec> = matcher_entries.iter().map(|(k, m)| {
-        let anp_s = u32_pool.len() as u32;
-        u32_pool.extend_from_slice(&m.alt_num_params);
-        let ai_s = alt_infos.len() as u32;
-        alt_infos.extend(m.alt_infos.iter().map(|a| AltInfoRec {
-            num_fields: a.num_fields,
-            num_overlaps: a.num_overlaps,
-            has_unit_thunk: a.has_unit_thunk as u32,
-        }));
-        let dh_s = u32_pool.len() as u32;
-        u32_pool.extend(m.discr_hnames.iter().map(|o| o.map_or(u32::MAX, |n| n.0)));
-        let ov_s = overlaps.len() as u32;
-        for (alt, targets) in &m.overlaps {
-            let ts = u32_pool.len() as u32;
-            u32_pool.extend_from_slice(targets);
-            overlaps.push(OverlapRec { alt: *alt, start: ts, len: targets.len() as u32 });
-        }
-        MatcherRec {
-            key: k.0,
-            num_params: m.num_params,
-            num_discrs: m.num_discrs,
-            uelim_pos: m.uelim_pos.unwrap_or(u32::MAX),
-            alt_num_params: [anp_s, m.alt_num_params.len() as u32],
-            alt_infos: [ai_s, m.alt_infos.len() as u32],
-            discr_hnames: [dh_s, m.discr_hnames.len() as u32],
-            overlaps: [ov_s, m.overlaps.len() as u32],
-        }
-    }).collect();
-    let t = build_name_table(matcher_recs.len(), |i| matcher_recs[i].key);
-    let b = build_bitset_bounded(matcher_recs.iter().map(|r| Name(r.key)));
-    map_descs[MAP_MATCHERS] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), matcher_recs.len());
+    let matcher_recs: Vec<MatcherRec> = {
+        let mut entries = info.matchers.collect_entries();
+        entries.sort_unstable_by_key(|(k, _)| *k);
+        entries.iter().map(|(k, m)| {
+            let anp_s = u32_pool.len() as u32;
+            u32_pool.extend_from_slice(&m.alt_num_params);
+            let ai_s = alt_infos.len() as u32;
+            alt_infos.extend(m.alt_infos.iter().map(|a| AltInfoRec {
+                num_fields: a.num_fields,
+                num_overlaps: a.num_overlaps,
+                has_unit_thunk: a.has_unit_thunk as u32,
+            }));
+            let dh_s = u32_pool.len() as u32;
+            u32_pool.extend(m.discr_hnames.iter().map(|o| o.map_or(u32::MAX, |n| n.0)));
+            let ov_s = overlaps.len() as u32;
+            for (alt, targets) in &m.overlaps {
+                let ts = u32_pool.len() as u32;
+                u32_pool.extend_from_slice(targets);
+                overlaps.push(OverlapRec { alt: *alt, start: ts, len: targets.len() as u32 });
+            }
+            MatcherRec {
+                key: k.0,
+                num_params: m.num_params,
+                num_discrs: m.num_discrs,
+                uelim_pos: m.uelim_pos.unwrap_or(u32::MAX),
+                alt_num_params: [anp_s, m.alt_num_params.len() as u32],
+                alt_infos: [ai_s, m.alt_infos.len() as u32],
+                discr_hnames: [dh_s, m.discr_hnames.len() as u32],
+                overlaps: [ov_s, m.overlaps.len() as u32],
+            }
+        }).collect()
+    };
+    {
+        let t = build_name_table(matcher_recs.len(), |i| matcher_recs[i].key);
+        let b = build_bitset_bounded(matcher_recs.iter().map(|r| Name(r.key)));
+        map_descs[MAP_MATCHERS] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), matcher_recs.len());
+    }
 
     // Map 3: structures
-    let mut struct_entries = info.structures.collect_entries();
-    struct_entries.sort_unstable_by_key(|(k, _)| *k);
     let mut fields_pool: Vec<FieldRec> = Vec::new();
     let mut parents_pool: Vec<ParentRec> = Vec::new();
-    let struct_recs: Vec<StructRec> = struct_entries.iter().map(|(k, s)| {
-        let fn_s = name_pool.len() as u32;
-        name_pool.extend_from_slice(&s.field_names);
-        let f_s = fields_pool.len() as u32;
-        fields_pool.extend(s.fields.iter().map(|f| FieldRec {
-            name: f.name.0,
-            proj_fn: f.proj_fn.0,
-            subobject: f.subobject.map_or(u32::MAX, |n| n.0),
-            bi: f.bi.code() as u32,
-        }));
-        let p_s = parents_pool.len() as u32;
-        parents_pool.extend(s.parents.iter().map(|p| ParentRec {
-            struct_name: p.struct_name.0,
-            proj_fn: p.proj_fn.0,
-            subobject: p.subobject as u32,
-        }));
-        let ro_s = name_pool.len() as u32;
-        name_pool.extend_from_slice(&s.resolution_order);
-        StructRec {
-            key: k.0,
-            field_names: [fn_s, s.field_names.len() as u32],
-            fields: [f_s, s.fields.len() as u32],
-            parents: [p_s, s.parents.len() as u32],
-            res_order: [ro_s, s.resolution_order.len() as u32],
-        }
-    }).collect();
-    let t = build_name_table(struct_recs.len(), |i| struct_recs[i].key);
-    let b = build_bitset_bounded(struct_recs.iter().map(|r| Name(r.key)));
-    map_descs[MAP_STRUCTURES] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), struct_recs.len());
+    let struct_recs: Vec<StructRec> = {
+        let mut entries = info.structures.collect_entries();
+        entries.sort_unstable_by_key(|(k, _)| *k);
+        entries.iter().map(|(k, s)| {
+            let fn_s = name_pool.len() as u32;
+            name_pool.extend_from_slice(&s.field_names);
+            let f_s = fields_pool.len() as u32;
+            fields_pool.extend(s.fields.iter().map(|f| FieldRec {
+                name: f.name.0,
+                proj_fn: f.proj_fn.0,
+                subobject: f.subobject.map_or(u32::MAX, |n| n.0),
+                bi: f.bi.code() as u32,
+            }));
+            let p_s = parents_pool.len() as u32;
+            parents_pool.extend(s.parents.iter().map(|p| ParentRec {
+                struct_name: p.struct_name.0,
+                proj_fn: p.proj_fn.0,
+                subobject: p.subobject as u32,
+            }));
+            let ro_s = name_pool.len() as u32;
+            name_pool.extend_from_slice(&s.resolution_order);
+            StructRec {
+                key: k.0,
+                field_names: [fn_s, s.field_names.len() as u32],
+                fields: [f_s, s.fields.len() as u32],
+                parents: [p_s, s.parents.len() as u32],
+                res_order: [ro_s, s.resolution_order.len() as u32],
+            }
+        }).collect()
+    };
+    {
+        let t = build_name_table(struct_recs.len(), |i| struct_recs[i].key);
+        let b = build_bitset_bounded(struct_recs.iter().map(|r| Name(r.key)));
+        map_descs[MAP_STRUCTURES] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), struct_recs.len());
+    }
 
     // Map 4: sparse_cases_on
-    let mut sc_entries = info.sparse_cases_on.collect_entries();
-    sc_entries.sort_unstable_by_key(|(k, _)| *k);
-    let sc_recs: Vec<SparseCasesRec> = sc_entries.iter().map(|(k, s)| {
-        let cs = name_pool.len() as u32;
-        name_pool.extend_from_slice(&s.ctors);
-        SparseCasesRec {
-            key: k.0,
-            ind: s.ind.0,
-            major_pos: s.major_pos,
-            arity: s.arity,
-            ctors_start: cs,
-            ctors_len: s.ctors.len() as u32,
-        }
-    }).collect();
-    let t = build_name_table(sc_recs.len(), |i| sc_recs[i].key);
-    let b = build_bitset_bounded(sc_recs.iter().map(|r| Name(r.key)));
-    map_descs[MAP_SPARSE_CASES] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), sc_recs.len());
+    let sc_recs: Vec<SparseCasesRec> = {
+        let mut entries = info.sparse_cases_on.collect_entries();
+        entries.sort_unstable_by_key(|(k, _)| *k);
+        entries.iter().map(|(k, s)| {
+            let cs = name_pool.len() as u32;
+            name_pool.extend_from_slice(&s.ctors);
+            SparseCasesRec {
+                key: k.0,
+                ind: s.ind.0,
+                major_pos: s.major_pos,
+                arity: s.arity,
+                ctors_start: cs,
+                ctors_len: s.ctors.len() as u32,
+            }
+        }).collect()
+    };
+    {
+        let t = build_name_table(sc_recs.len(), |i| sc_recs[i].key);
+        let b = build_bitset_bounded(sc_recs.iter().map(|r| Name(r.key)));
+        map_descs[MAP_SPARSE_CASES] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), sc_recs.len());
+    }
 
     // Map 5: congr_kinds
-    let mut ck_entries = info.congr_kinds.collect_entries();
-    ck_entries.sort_unstable_by_key(|(k, _)| *k);
     let mut ck_bytes: Vec<u8> = Vec::new();
-    let ck_recs: Vec<CongrKindsRec> = ck_entries.iter().map(|(k, ks)| {
-        let s = ck_bytes.len() as u32;
-        ck_bytes.extend(ks.iter().map(|&kind| congr_arg_to_u8(kind)));
-        CongrKindsRec { key: k.0, start: s, len: ks.len() as u32 }
-    }).collect();
-    let t = build_name_table(ck_recs.len(), |i| ck_recs[i].key);
-    let b = build_bitset_bounded(ck_recs.iter().map(|r| Name(r.key)));
-    map_descs[MAP_CONGR_KINDS] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), ck_recs.len());
+    let ck_recs: Vec<CongrKindsRec> = {
+        let mut entries = info.congr_kinds.collect_entries();
+        entries.sort_unstable_by_key(|(k, _)| *k);
+        entries.iter().map(|(k, ks)| {
+            let s = ck_bytes.len() as u32;
+            ck_bytes.extend(ks.iter().map(|&kind| congr_arg_to_u8(kind)));
+            CongrKindsRec { key: k.0, start: s, len: ks.len() as u32 }
+        }).collect()
+    };
+    {
+        let t = build_name_table(ck_recs.len(), |i| ck_recs[i].key);
+        let b = build_bitset_bounded(ck_recs.iter().map(|r| Name(r.key)));
+        map_descs[MAP_CONGR_KINDS] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), ck_recs.len());
+    }
 
     // Map 6: structural_rec
-    let mut sr_entries = info.structural_rec.collect_entries();
-    sr_entries.sort_unstable_by_key(|(k, _)| *k);
-    let sr_recs: Vec<U32MapRec> = sr_entries.iter().map(|&(k, v)| U32MapRec { key: k.0, val: v }).collect();
-    let t = build_name_table(sr_recs.len(), |i| sr_recs[i].key);
-    let b = build_bitset_bounded(sr_recs.iter().map(|r| Name(r.key)));
-    map_descs[MAP_STRUCTURAL_REC] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), sr_recs.len());
+    let sr_recs: Vec<U32MapRec> = {
+        let mut entries = info.structural_rec.collect_entries();
+        entries.sort_unstable_by_key(|(k, _)| *k);
+        entries.iter().map(|&(k, v)| U32MapRec { key: k.0, val: v }).collect()
+    };
+    {
+        let t = build_name_table(sr_recs.len(), |i| sr_recs[i].key);
+        let b = build_bitset_bounded(sr_recs.iter().map(|r| Name(r.key)));
+        map_descs[MAP_STRUCTURAL_REC] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), sr_recs.len());
+    }
 
     // Map 7: aux_parent_projections
-    let mut ap_entries = info.aux_parent_projections.collect_entries();
-    ap_entries.sort_unstable_by_key(|(k, _)| *k);
-    let ap_recs: Vec<AuxParentRec> = ap_entries.iter().map(|&(k, (nparams, from_class))| AuxParentRec {
-        key: k.0, nparams, from_class: from_class as u32,
-    }).collect();
-    let t = build_name_table(ap_recs.len(), |i| ap_recs[i].key);
-    let b = build_bitset_bounded(ap_recs.iter().map(|r| Name(r.key)));
-    map_descs[MAP_AUX_PARENT_PROJ] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), ap_recs.len());
+    let ap_recs: Vec<AuxParentRec> = {
+        let mut entries = info.aux_parent_projections.collect_entries();
+        entries.sort_unstable_by_key(|(k, _)| *k);
+        entries.iter().map(|&(k, (nparams, from_class))| AuxParentRec {
+            key: k.0, nparams, from_class: from_class as u32,
+        }).collect()
+    };
+    {
+        let t = build_name_table(ap_recs.len(), |i| ap_recs[i].key);
+        let b = build_bitset_bounded(ap_recs.iter().map(|r| Name(r.key)));
+        map_descs[MAP_AUX_PARENT_PROJ] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), ap_recs.len());
+    }
 
     // Map 8: no_index_keys
-    let mut ni_entries = info.no_index_keys.collect_entries();
-    ni_entries.sort_unstable_by_key(|(k, _)| *k);
     let mut ni_lists: Vec<RangeRec> = Vec::new();
     let mut ni_keys: Vec<KeyRec> = Vec::new();
-    let ni_recs: Vec<NoIndexRec> = ni_entries.iter().map(|((name, inv), lists)| {
-        let ls = ni_lists.len() as u32;
-        for ks in lists {
-            let ks_s = ni_keys.len() as u32;
-            ni_keys.extend(ks.iter().map(|k| k.rec()));
-            ni_lists.push(RangeRec { start: ks_s, len: ks.len() as u32 });
-        }
-        NoIndexRec { name: name.0, inv: *inv as u32, lists_start: ls, lists_len: lists.len() as u32 }
-    }).collect();
-    let t = build_no_index_table(&ni_recs);
-    let b = build_bitset_bounded(ni_recs.iter().map(|r| Name(r.name)));
-    map_descs[MAP_NO_INDEX] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), ni_recs.len());
+    let ni_recs: Vec<NoIndexRec> = {
+        let mut entries = info.no_index_keys.collect_entries();
+        entries.sort_unstable_by_key(|(k, _)| *k);
+        entries.iter().map(|((name, inv), lists)| {
+            let ls = ni_lists.len() as u32;
+            for ks in lists {
+                let ks_s = ni_keys.len() as u32;
+                ni_keys.extend(ks.iter().map(|k| k.rec()));
+                ni_lists.push(RangeRec { start: ks_s, len: ks.len() as u32 });
+            }
+            NoIndexRec { name: name.0, inv: *inv as u32, lists_start: ls, lists_len: lists.len() as u32 }
+        }).collect()
+    };
+    {
+        let t = build_no_index_table(&ni_recs);
+        let b = build_bitset_bounded(ni_recs.iter().map(|r| Name(r.name)));
+        map_descs[MAP_NO_INDEX] = push_map(&mut map_tables, &mut map_bits, &t, b.as_deref(), ni_recs.len());
+    }
 
     // Instances
     let inst_recs: Vec<InstRec> = info.instances.iter().map(|e| {
@@ -2608,7 +2644,7 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
                     red_latest
                         .entry(name)
                         .and_modify(|cur| {
-                            if pos > cur.0 {
+                            if pos >= cur.0 {
                                 *cur = (pos, red);
                             }
                         })
@@ -2668,104 +2704,109 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
         dep_source_runs.entry(module).or_default();
     }
 
-    let mut red_heads: Vec<RedHeadRec> = red_head_map
-        .iter()
-        .map(|(&name, &link)| RedHeadRec { name: name.0, link })
-        .collect();
-    red_heads.sort_unstable_by_key(|r| r.name);
-    let red_table = build_name_table(red_heads.len(), |i| red_heads[i].name);
-    let red_bits = build_bitset_bounded(red_heads.iter().map(|r| Name(r.name))).unwrap_or_default();
-
-    let mut ns_heads: Vec<NsHeadRec> = ns_head_map
-        .iter()
-        .map(|(&name, &link)| NsHeadRec { name: name.0, link })
-        .collect();
-    ns_heads.sort_unstable_by_key(|r| r.name);
-    let ns_table = build_name_table(ns_heads.len(), |i| ns_heads[i].name);
-
-    let mut dep_source_vec: Vec<_> = dep_source_runs.into_iter().collect();
-    dep_source_vec.sort_unstable_by_key(|&(module, _)| module);
-    let mut dep_runs: Vec<RunRec> = Vec::new();
-    let dep_sources: Vec<DepSourceRec> = dep_source_vec
-        .into_iter()
-        .map(|(module, (aruns, acnt, iruns, icnt))| {
-            let pos = source_pos.get(&module).copied().unwrap_or(u32::MAX);
-            let a_start = dep_runs.len() as u32;
-            dep_runs.extend_from_slice(&aruns);
-            let i_start = dep_runs.len() as u32;
-            dep_runs.extend_from_slice(&iruns);
-            DepSourceRec {
-                module,
-                pos,
-                added_runs_start: a_start,
-                added_runs_len: aruns.len() as u32,
-                added_count: acnt,
-                inst_runs_start: i_start,
-                inst_runs_len: iruns.len() as u32,
-                inst_count: icnt,
-            }
-        })
-        .collect();
-
-    // Keep only `red.entries` that differ from the full-snapshot FlatRedIndex view (empty for normal snapshots).
-    let mut red_entries = SharedMap::default();
-    for (&name, &val) in &info.red.entries {
-        if val != red_latest.get(&name).map(|&(_, r)| r) {
-            red_entries.insert(name, val);
-        }
-    }
-    // Also record any name present in `red_latest` whose current `info.red.get(&name)` differs (e.g. removed or empty view).
-    for (&name, &(_, red)) in &red_latest {
-        let current = info.red.get(&name).copied();
-        if current != Some(red) {
-            red_entries.insert(name, current);
-        }
-    }
-
-    let tail = InfoTail {
-        big_lits: info.big_lits.clone(),
-        simprocs: info.simprocs.clone(),
-        instance_records: info.instance_records,
-        default_instance_records: info.default_instance_records,
-        inst_keys: info.inst_keys.clone(),
-        indirect_mod_uses: info.indirect_mod_uses.clone(),
-        extra_mod_uses: info.extra_mod_uses.clone(),
-        red_entries,
-        red_extra: info.red.extra.clone(),
-        scoped_instances: info.scoped_instances.clone(),
-        default_instances: info.default_instances.clone(),
-        match_patterns: info.match_patterns.clone(),
-        coes: info.coes.clone(),
-        aliases: info.aliases.clone(),
-        custom_eliminators: info.custom_eliminators.clone(),
-        ext_theorems: info.ext_theorems.clone(),
-        refl_lemmas: info.refl_lemmas.clone(),
-        monotone_lemmas: info.monotone_lemmas.clone(),
-        unification_hints: info.unification_hints.clone(),
-        congr_thms: info.congr_thms.clone(),
-        eqns: info.eqns.clone(),
-    };
-    let tail_bytes = bincode::serialize(&tail).map_err(std::io::Error::other)?;
-
-    // Build SEC_AUX_INDEXES sub-container.
-    let aux_header_len = 8 * AUX_SUB_SECTIONS;
-    let mut aux_buf = vec![0u8; aux_header_len];
-    let aux_parts: [&[u8]; AUX_SUB_SECTIONS] = [
-        bytemuck::cast_slice(&red_table),
-        bytemuck::cast_slice(&red_heads),
-        bytemuck::cast_slice(&red_links),
-        bytemuck::cast_slice(&dep_sources),
-        bytemuck::cast_slice(&dep_runs),
-        bytemuck::cast_slice(&ns_table),
-        bytemuck::cast_slice(&ns_heads),
-        bytemuck::cast_slice(&ns_links),
-        &tail_bytes,
-        bytemuck::cast_slice(&red_bits),
-    ];
-    for (i, part) in aux_parts.iter().enumerate() {
-        let (off, len) = write_aligned(&mut aux_buf, part);
+    // Build SEC_AUX_INDEXES sub-container, dropping each scratch vector as soon as it is copied.
+    let mut aux_buf = vec![0u8; 8 * AUX_SUB_SECTIONS];
+    let mut write_aux = |i: usize, bytes: &[u8]| {
+        let (off, len) = write_aligned(&mut aux_buf, bytes);
         aux_buf[8 * i..8 * i + 4].copy_from_slice(&off.to_le_bytes());
         aux_buf[8 * i + 4..8 * i + 8].copy_from_slice(&len.to_le_bytes());
+    };
+    {
+        let mut red_heads: Vec<RedHeadRec> = red_head_map
+            .into_iter()
+            .map(|(name, link)| RedHeadRec { name: name.0, link })
+            .collect();
+        red_heads.sort_unstable_by_key(|r| r.name);
+        let red_table = build_name_table(red_heads.len(), |i| red_heads[i].name);
+        let red_bits = build_bitset_bounded(red_heads.iter().map(|r| Name(r.name))).unwrap_or_default();
+        write_aux(AUX_RED_TABLE, bytemuck::cast_slice(&red_table));
+        write_aux(AUX_RED_HEADS, bytemuck::cast_slice(&red_heads));
+        write_aux(AUX_RED_LINKS, bytemuck::cast_slice(&red_links));
+        write_aux(AUX_RED_BITS, bytemuck::cast_slice(&red_bits));
+    }
+    drop(red_links);
+    {
+        let mut dep_source_vec: Vec<_> = dep_source_runs.into_iter().collect();
+        dep_source_vec.sort_unstable_by_key(|&(module, _)| module);
+        let mut dep_runs: Vec<RunRec> = Vec::new();
+        let dep_sources: Vec<DepSourceRec> = dep_source_vec
+            .into_iter()
+            .map(|(module, (aruns, acnt, iruns, icnt))| {
+                let pos = source_pos.get(&module).copied().unwrap_or(u32::MAX);
+                let a_start = dep_runs.len() as u32;
+                dep_runs.extend_from_slice(&aruns);
+                let i_start = dep_runs.len() as u32;
+                dep_runs.extend_from_slice(&iruns);
+                DepSourceRec {
+                    module,
+                    pos,
+                    added_runs_start: a_start,
+                    added_runs_len: aruns.len() as u32,
+                    added_count: acnt,
+                    inst_runs_start: i_start,
+                    inst_runs_len: iruns.len() as u32,
+                    inst_count: icnt,
+                }
+            })
+            .collect();
+        write_aux(AUX_DEP_SOURCES, bytemuck::cast_slice(&dep_sources));
+        write_aux(AUX_DEP_RUNS, bytemuck::cast_slice(&dep_runs));
+    }
+    drop(source_pos);
+    {
+        let mut ns_heads: Vec<NsHeadRec> = ns_head_map
+            .into_iter()
+            .map(|(name, link)| NsHeadRec { name: name.0, link })
+            .collect();
+        ns_heads.sort_unstable_by_key(|r| r.name);
+        let ns_table = build_name_table(ns_heads.len(), |i| ns_heads[i].name);
+        write_aux(AUX_NS_TABLE, bytemuck::cast_slice(&ns_table));
+        write_aux(AUX_NS_HEADS, bytemuck::cast_slice(&ns_heads));
+        write_aux(AUX_NS_LINKS, bytemuck::cast_slice(&ns_links));
+    }
+    drop(ns_links);
+    {
+        // Keep only `red.entries` that differ from the full-snapshot FlatRedIndex view (empty for normal snapshots).
+        let mut red_entries = SharedMap::default();
+        for (&name, &val) in &info.red.entries {
+            if val != red_latest.get(&name).map(|&(_, r)| r) {
+                red_entries.insert(name, val);
+            }
+        }
+        // Also record any name present in `red_latest` whose current `info.red.get(&name)` differs (e.g. removed or empty view).
+        for (&name, &(_, red)) in &red_latest {
+            let current = info.red.get(&name).copied();
+            if current != Some(red) {
+                red_entries.insert(name, current);
+            }
+        }
+        drop(red_latest);
+        let tail = InfoTail {
+            big_lits: info.big_lits.clone(),
+            simprocs: info.simprocs.clone(),
+            instance_records: info.instance_records,
+            default_instance_records: info.default_instance_records,
+            inst_keys: info.inst_keys.clone(),
+            indirect_mod_uses: info.indirect_mod_uses.clone(),
+            extra_mod_uses: info.extra_mod_uses.clone(),
+            red_entries,
+            red_extra: info.red.extra.clone(),
+            scoped_instances: info.scoped_instances.clone(),
+            default_instances: info.default_instances.clone(),
+            match_patterns: info.match_patterns.clone(),
+            coes: info.coes.clone(),
+            aliases: info.aliases.clone(),
+            custom_eliminators: info.custom_eliminators.clone(),
+            ext_theorems: info.ext_theorems.clone(),
+            refl_lemmas: info.refl_lemmas.clone(),
+            monotone_lemmas: info.monotone_lemmas.clone(),
+            unification_hints: info.unification_hints.clone(),
+            congr_thms: info.congr_thms.clone(),
+            eqns: info.eqns.clone(),
+        };
+        let tail_bytes = bincode::serialize(&tail).map_err(std::io::Error::other)?;
+        drop(tail);
+        write_aux(AUX_TAIL, &tail_bytes);
     }
 
     let sections: [&[u8]; NUM_SECTIONS] = [
@@ -3406,6 +3447,46 @@ mod tests {
         assert_eq!(reloaded.projections.get(&Name(10_006)).unwrap().ctor, Name(10_007));
 
         let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn flat_info_equal_source_red_restore_resave() {
+        let mut names = Names::new();
+        let x = names.of("SameMod.x");
+        let mut info = Info::default();
+        info.apply_record(
+            &mut names,
+            &crate::record::Record::Reducibility { name: x, status: "reducible".into(), scope: None },
+            1,
+            None,
+            false,
+        );
+        info.apply_record(
+            &mut names,
+            &crate::record::Record::Reducibility { name: x, status: "irreducible".into(), scope: None },
+            1,
+            None,
+            false,
+        );
+        info.view(&names, |_, _| true);
+        assert_eq!(info.red(x), Red::Irreducible);
+
+        // First save/load: newest entry in module 1 (Irreducible) wins.
+        let dir1 = tmp_dir("eqred1");
+        info.save(&dir1, 61).unwrap();
+        let mut loaded = Info::read(&dir1, 61);
+        assert_eq!(loaded.red(x), Red::Irreducible);
+
+        // Restore x to Reducible, resave, and reload: must keep Reducible rather than dropping it as redundant.
+        loaded.red.insert(x, Red::Reducible);
+        assert_eq!(loaded.red(x), Red::Reducible);
+        let dir2 = tmp_dir("eqred2");
+        loaded.save(&dir2, 61).unwrap();
+        let reloaded = Info::read(&dir2, 61);
+        assert_eq!(reloaded.red(x), Red::Reducible);
+
+        let _ = std::fs::remove_dir_all(&dir1);
         let _ = std::fs::remove_dir_all(&dir2);
     }
 }

@@ -28,11 +28,21 @@ impl MappedBits {
     }
 }
 
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Deserialize)]
 pub struct NameSet {
     pages: im::HashMap<u32, Rc<Vec<u64>>, FxBuildHasher>,
     #[serde(skip)]
     base: Option<MappedBits>,
+}
+
+impl serde::Serialize for NameSet {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        debug_assert!(self.base.is_none(), "mapped NameSet must be encoded explicitly rather than serialized directly");
+        let mut s = serializer.serialize_struct("NameSet", 1)?;
+        s.serialize_field("pages", &self.pages)?;
+        s.end()
+    }
 }
 
 impl std::fmt::Debug for NameSet {
