@@ -5934,15 +5934,19 @@ impl<C: Core> Elab<C> {
         if let Some(mut m) = Meta::<C>::enter_alone() {
             m.rt.host.frozen_mctxs.forget_tactics();
         }
-        if self.in_file && lean_rt::obj::release_unused_small_objects() != 0 {
-            crate::elab::return_freed_memory();
-        }
         r
     }
 
     /// Run stock's command linters and also return the converted frozen Lean `InfoTree`s for the LSP
     /// snapshot cache (avoiding any second conversion).
     pub(crate) fn lean_meta_frontend_linters_with_trees(
+        &mut self,
+        stx: &crate::syntax::Syntax,
+    ) -> R<Vec<crate::elab::info_tree::LeanTree>> {
+        self.with_command_aux_names(|me| me.lean_meta_frontend_linters_with_trees_inner(stx))
+    }
+
+    fn lean_meta_frontend_linters_with_trees_inner(
         &mut self,
         stx: &crate::syntax::Syntax,
     ) -> R<Vec<crate::elab::info_tree::LeanTree>> {
