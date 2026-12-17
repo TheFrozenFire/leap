@@ -16,6 +16,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Layered.Terms
+open Leap.SessionTheory (ctxEquiv_refl)
 
 namespace Layered.Check
 
@@ -277,7 +278,7 @@ theorem whnf_pos_of_reduce {g : GenContextC} {rows : U32 → Option env.Decl}
   obtain ⟨hagree, -⟩ := freeMapAgrees_of_opened hlen hnodup (fun j hj => by rw [hids j hj]; omega) hfresh hfree
   have hfr : QuoteFrame (engineWorld ck'.en) L { Δ with locals := G''.locals Δ.context } 0 Ξ.toCtx ρ Ξ _
       Ξ.letSubst :=
-    ⟨hΓ, CtxEquiv.refl hΓ, fun _ => .inl rfl, hagree, hlocOK, fun lvl hne => absurd (hrig lvl) hne,
+    ⟨hΓ, ctxEquiv_refl hΓ, fun _ => .inl rfl, hagree, hlocOK, fun lvl hne => absurd (hrig lvl) hne,
       ⟨Nat.zero_le _, fun j x hj _ => absurd hj (by omega)⟩⟩
   have hauth : NativeAuthorizedPersists ck2.en ck'.en := fun nn hnn => by
     rw [hqp3.env, hqp3.context]
@@ -314,7 +315,7 @@ theorem whnf_pos_of_reduce {g : GenContextC} {rows : U32 → Option env.Decl}
       rwa [List.append_nil, List.map_take, hfst] at h1)
   refine ⟨ds, resBody, r', by rw [← hdsn]; exact hR.peelLams,
     (returnedDomainsMatch_of_domainsRead hD hWF).2, ⟨hdenB, Defeq.right hEqT, fun r₂ h₂ =>
-      exprDenotes_unique_defeq hΓ (CtxEquiv.refl hΓ) (fun _ => .inl rfl) hdenB h₂ (Defeq.right hEqT)⟩,
+      exprDenotes_unique_defeq hΓ (ctxEquiv_refl hΓ) (fun _ => .inl rfl) hdenB h₂ (Defeq.right hEqT)⟩,
     hptB, hEqT⟩
 
 private theorem maxBound_le_of_substBlock_free (ids : List U32) :
@@ -462,7 +463,7 @@ theorem infer_pos_of_infer {g : GenContextC} {rows : U32 → Option env.Decl}
   obtain ⟨hagree, hall⟩ := freeMapAgrees_of_opened hlen hnodup (fun j hj => by rw [hids j hj]; omega) hfresh hfree
   have hfr : QuoteFrame (engineWorld ck'.en) L { Δ with locals := G''.locals Δ.context } 0 Ξ.toCtx ρ Ξ _
       Ξ.letSubst :=
-    ⟨hΓ, CtxEquiv.refl hΓ, fun _ => .inl rfl, hagree, hlocOK, fun lvl hne => absurd (hrig lvl) hne,
+    ⟨hΓ, ctxEquiv_refl hΓ, fun _ => .inl rfl, hagree, hlocOK, fun lvl hne => absurd (hrig lvl) hne,
       ⟨Nat.zero_le _, fun j x hj _ => absurd hj (by omega)⟩⟩
   have hLocOK : LocalsOK (engineWorld ck'.en) L Ξ.toCtx ρ (G''.locals Δ.context) := by
     refine ⟨fun lid l hl => hall l.index ?_, hlocOK⟩
@@ -508,9 +509,9 @@ theorem infer_pos_of_infer {g : GenContextC} {rows : U32 → Option env.Decl}
       rwa [List.append_nil, List.map_take, hfst] at h1)
   refine ⟨ds, resBody, e', r', u, by rw [← hdsn]; exact hR.peelPis,
     (returnedDomainsMatch_of_domainsRead hD hWF).2, ⟨hdenB, Defeq.right hTr, fun r₂ h₂ =>
-      exprDenotes_unique_defeq hΓ (CtxEquiv.refl hΓ) (fun _ => .inl rfl) hdenB h₂ (Defeq.right hTr)⟩,
+      exprDenotes_unique_defeq hΓ (ctxEquiv_refl hΓ) (fun _ => .inl rfl) hdenB h₂ (Defeq.right hTr)⟩,
     hptB, ⟨hdenE, htyR, fun r₂ h₂ =>
-      exprDenotes_unique_defeq hΓ (CtxEquiv.refl hΓ) (fun _ => .inl rfl) hdenE h₂ htyR⟩,
+      exprDenotes_unique_defeq hΓ (ctxEquiv_refl hΓ) (fun _ => .inl rfl) hdenE h₂ htyR⟩,
     hptE, Defeq.right hTr, htyR⟩
 
 end Layered.Check

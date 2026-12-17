@@ -18,6 +18,7 @@ open Leap.EndStatement
     publicRecrTele publicPrimaryCaseBinders publicAuxCaseBinders recrHeadSpecWithPerm)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
+open Leap.SessionTheory (CtxEquiv ctxEquiv_refl ctxEquiv_toLeft ctxEquiv_wf_left ctxEquiv_symm ctxEquiv_trans)
 
 namespace Layered.Check
 
@@ -184,7 +185,7 @@ theorem family_indices_canon {L : LogicalWorld} {W : World} {T : LocalTable} {Δ
       (teleRecast hn hb' Idx).pi (exprRecast rfl hb' (.sort lv)) := (pi_teleRecast hn hb' Idx _).symm
   have htot : L.E[.nil] ⊢ (Γ ++ ΔI).pi t' ≡ Γ.pi ((teleRecast hn hb' Idx).pi (exprRecast rfl hb' (.sort lv))) typ := by
     rw [← hB]
-    exact hpi.trans (ctxEquiv_pi_typeEq L.hE hΓ (CtxEquiv.refl hΓ) hTB)
+    exact hpi.trans (ctxEquiv_pi_typeEq L.hE hΓ (ctxEquiv_refl hΓ) hTB)
   have hcl : 0 + ((pqs.map (·.1)).reverse).length + cI.length = 0 + ((pqs.map (·.1)).reverse).length + ni := by
     omega
   obtain ⟨hctx, -⟩ := ctx_rel_pi_inj L.hE hcl hok htot
@@ -438,7 +439,7 @@ theorem ctxEquiv_substN {ζ : Sigs} {E : Env ζ} {ℓ n n' : Nat} {Γ : Metalean
     {Γ' : Metalean.Ctx ζ ℓ 0 n'} {σ : Subst ζ ℓ n n'} (hσ : E[Γ'] ⊢ σ ⊣ Γ) (hΓ' : E[Γ'] ⊢ ok) :
     ∀ {k : Nat} {Δ₁ Δ₂ : Metalean.Ctx ζ ℓ n (n + k)}, CtxEquiv E (Γ ++ Δ₁) (Γ ++ Δ₂) → E[Γ ++ Δ₁] ⊢ ok →
       CtxEquiv E (Γ' ++ Metalean.Ctx.substN σ k Δ₁) (Γ' ++ Metalean.Ctx.substN σ k Δ₂)
-  | 0, _, _, _, _ => CtxEquiv.refl hΓ'
+  | 0, _, _, _, _ => ctxEquiv_refl hΓ'
   | k + 1, .snoc D₁ A₁, .snoc D₂ A₂, h, hok => by
     cases h with
     | snoc hpre hA =>
