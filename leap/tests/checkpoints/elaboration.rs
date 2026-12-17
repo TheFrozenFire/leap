@@ -732,3 +732,12 @@ fn lifted_term_uses_its_own_heartbeat_origin() {
 fn class_test_respects_reducibility_and_draws_the_telescope_names() {
     check_project(&[("Aeneas", include_str!("../fixtures/class_telescope.lean"))]);
 }
+
+/// Lean linters read the terms of a declaration's info trees uninstantiated, as Lean records them: the index variable
+/// linter flags no variable that unification put in place after the term was recorded, as stock flags none.
+#[test]
+fn info_tree_terms_keep_their_metavariables() {
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/info_terms_uninstantiated.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(!messages.contains("Forbidden variable"), "{messages}");
+}
