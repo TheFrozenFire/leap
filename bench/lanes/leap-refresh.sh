@@ -11,7 +11,7 @@
 # HEAD: its leap-elab runs on the set, the next refresh's producer), written before that check, core-key (PREVIOUS's, whose
 # Lean core the set keeps; a set seeded before sets had one has none), and the set's
 # bin/cadical (cadical.sh, OUT/cadical.log). Exits nonzero when a step fails or a LeapMeta module is not
-# compatible; bench-internal/remote/leap-publish.sh publishes OUT/leapmeta/set as deps/leap/DIR (leapmeta-key.py dir).
+# compatible; the host publishes OUT/leapmeta/set as deps/leap/DIR (leapmeta-key.py dir).
 set -euo pipefail
 out=$1 previous=$2
 producer=$(cat "$previous/producer-revision")

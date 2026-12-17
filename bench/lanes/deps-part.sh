@@ -39,7 +39,7 @@ mkdir -p "$out/$part"
 # the set only when leap-seed.sh succeeded, which tags it last.
 if [ "$part" = leap ]; then
   status=0
-  bash bench-internal/remote/leap-seed.sh "$w" "$deps" > "$out/$part/log" 2>&1 || status=$?
+  bash bench/lanes/leap-seed.sh "$w" "$deps" > "$out/$part/log" 2>&1 || status=$?
   for f in leapmeta.log native.log cadical.log; do [ ! -e "$w/$f" ] || cp "$w/$f" "$out/$part/"; done
   for f in summary.json inputs/expected-modules.txt inputs/owners.json build/status.jsonl; do
     [ ! -e "$w/leapmeta/$f" ] || cp "$w/leapmeta/$f" "$out/$part/"

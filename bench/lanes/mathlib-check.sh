@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# remote-run bench-internal/remote/mathlib-check.sh OUT MODULE...: the closure check's build (mathlib-check-lane.py) of
+# remote-run bench/lanes/mathlib-check.sh OUT MODULE...: the closure check's build (mathlib-check-lane.py) of
 # MODULE... with their import closures on own imports: the Init and Std ones from source over none, as the dependency
 # lane's core part builds them, the others (Mathlib and the packages below it) over our own Lean core, the complete
 # artifact toolchain set of this checkout's LeapMeta (deps/leap/DIR, leapmeta-key.py), as its mathlib part does.

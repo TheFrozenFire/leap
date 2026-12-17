@@ -17,7 +17,7 @@
 # lock (shared-write's) while it waits for a VM: what its candidate reads that main's generation does not have is made
 # beside its CI, without the lock, in ~/code/leap-scratch/land-stage/BRANCH (the complete artifact toolchain set its LeapMeta
 # reads, deps/leap/DIR by leapmeta-key.py, refreshed from main's by leap-refresh.sh; for a change of the module
-# exports' format the re-exported modules, metadata and CompPoly's snapshot, export-snapshots.sh stage, and the Lean tests'
+# exports' format the re-exported modules, metadata and CompPoly's snapshot, bench/lanes/export-snapshots.sh, and the Lean tests'
 # exports; for a change of the snapshot's data types the shared snapshot rebuilt, snap-rebuild.sh), then put in the
 # working copy under the lock: the toolchain set, keyed beside main's, is published at once, before the push, the rest
 # right after the push. A landing that changes the artifact format needs its toolchain set made by the artifacts worker
@@ -187,13 +187,13 @@ leap_set() {
         { echo "land: ${rev:0:12} changes the module artifacts' format, and no set of its format is published to refresh deps/leap/$leap from: have the artifacts worker make and publish the format's first set, then run land again" >&2; exit 1; }
     fi
     [ -s "$from/format" ] ||
-      { echo "land: main's artifact toolchain set deps/leap/$main is not in the shared data either, so there is nothing to refresh ${rev:0:12}'s from: have it refreshed (bench-internal/remote/leap-refresh.sh from the newest set) and run land again" >&2; exit 1; }
+      { echo "land: main's artifact toolchain set deps/leap/$main is not in the shared data either, so there is nothing to refresh ${rev:0:12}'s from: have it refreshed (bench/lanes/leap-refresh.sh from the newest set) and run land again" >&2; exit 1; }
     echo "land: ${rev:0:12} reads another artifact toolchain set; refreshing deps/leap/$leap with it from ${from##*/}" >&2
     rm -rf "$dir"
     mkdir -p "$(dirname "$dir")"
     # On the caller's own VM, as land's other builds: a pool VM would make the landing wait for a lease. The job syncs
     # the pinned shared data there too, and its OUT (a claim) comes back to the host.
-    REMOTE_COMMIT=$rev "$remote/remote-run" bench-internal/remote/leap-refresh.sh "$dir" "$from" ||
+    REMOTE_COMMIT=$rev "$remote/remote-run" bench/lanes/leap-refresh.sh "$dir" "$from" ||
       { echo "land: refreshing the artifact toolchain failed (above; $dir); run land again" >&2; exit 1; }
     "$remote/shared-write" "$remote/leap-publish.sh" "$dir/leapmeta/set" "$leap" ||
       { echo "land: publishing the artifact toolchain set failed (above); run land again" >&2; exit 1; }
@@ -278,7 +278,7 @@ stage() {
   mkdir -p "$stage"
   if [ "$(python3 -B "$HOME/code/leap/bench/export-format.py" rev "$checked")" != "$(python3 -B "$HOME/code/leap/bench/export-format.py" rev "$head")" ]; then
     echo "land: ${head:0:12} changes the module exports' format; re-exporting them (the projects', with CompPoly's snapshot, and the Lean test suite's) with it" >&2
-    env -u REMOTE_VM REMOTE_COMMIT=$head REMOTE_TYPE=xlarge "$remote/remote-run" bash -euc 'mkdir -p "$1"; exec bash bench-internal/remote/export-snapshots.sh stage "$1" comppoly compstark aeneas mathlib' _ "$stage/export" &&
+    env -u REMOTE_VM REMOTE_COMMIT=$head REMOTE_TYPE=xlarge "$remote/remote-run" bash -euc 'mkdir -p "$1"; exec bash bench/lanes/export-snapshots.sh "$1" comppoly compstark aeneas mathlib' _ "$stage/export" &&
       env -u REMOTE_VM REMOTE_COMMIT=$head "$remote/remote-run" python3 -B bench/lean-tests/run.py exports "$stage/tests" ||
       { echo "land: the re-export failed (above); run land again" >&2; exit 1; }
   elif [ "$(python3 -B "$HOME/code/leap/bench/snap-schema.py" rev "$checked")" != "$(python3 -B "$HOME/code/leap/bench/snap-schema.py" rev "$head")" ]; then
@@ -297,7 +297,7 @@ install() {
   regenerated=1
   if [ -d "$stage/export" ]; then
     late=1
-    "$remote/export-snapshots.sh" exchange "$stage/export" "$head" && python3 -B bench/lean-tests/run.py exchange "$stage/tests" ||
+    "$remote/export-exchange.sh" "$stage/export" "$head" && python3 -B bench/lean-tests/run.py exchange "$stage/tests" ||
       { echo "land: putting the re-exported data in place failed (above); run land again" >&2; exit 1; }
   fi
   if [ -d "$stage/snap-rebuild/snap" ]; then

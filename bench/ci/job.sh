@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bench/ci/job.sh needs JOB | run JOB OUT: a pull request's CI job (bench/ci/pr.json's), in this checkout of the PR's merge
-# with main on a VM of its own (bench-internal/remote/ci-vm.sh, which runs it as an unprivileged user with no credentials).
+# with main on a VM of its own, which runs it as an unprivileged user with no credentials.
 #   needs JOB     the job's Lean toolchain and the shared data it reads, as JSON: {"toolchain", "native": whether it
 #                 links the native library (then the host's native objects come along), "inputs": paths relative to
 #                 ~/code/leap-scratch (bench/gate/inputs.txt's), "exclude": tar patterns}. Asked again after each round
