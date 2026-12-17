@@ -406,21 +406,29 @@ private theorem declare_name_map {inp out : parse.Input} {ds : Slice env.Decl} {
   unwind h
   exact loopKeeps _ _ _ h
 
-private theorem declare_constructors_name_map {inp out : parse.Input} {ctors : Slice inductive.Ctor}
-    {np : Usize} {r}
+/-- Any `parse.Input` projection preserved by `parse.Input.insert_decl` is preserved by `inductive.declare_constructors`. -/
+theorem declare_constructors_input_field {α : Type} (f : parse.Input → α)
+    (hf : ∀ {inp out : parse.Input} {d : env.Decl} {r}, parse.Input.insert_decl inp d = Result.ok (r, out) → f out = f inp)
+    {inp out : parse.Input} {ctors : Slice inductive.Ctor} {np : Usize} {r}
     (h : inductive.declare_constructors inp ctors np = Result.ok (r, out)) :
-    out.env.name_map = inp.env.name_map := by
+    f out = f inp := by
   have loopKeeps : ∀ (iter : core.slice.iter.Iter inductive.Ctor) (s : parse.Input) res,
-      inductive.declare_constructors_loop iter s np = Result.ok res → res.2.env.name_map = s.env.name_map := by
+      inductive.declare_constructors_loop iter s np = Result.ok res → f res.2 = f s := by
     partial_induct inductive.declare_constructors_loop
     intro loop ih iter s res run
-    unwind run using [insert_decl_name_map]
+    unwind run using [hf]
     all_goals first
       | (cases Result.ok_injective run; first | rfl | assumption)
       | exact (ih _ _ _ run).trans (by assumption)
   unfold inductive.declare_constructors at h
   unwind h
   exact loopKeeps _ _ _ h
+
+private theorem declare_constructors_name_map {inp out : parse.Input} {ctors : Slice inductive.Ctor}
+    {np : Usize} {r}
+    (h : inductive.declare_constructors inp ctors np = Result.ok (r, out)) :
+    out.env.name_map = inp.env.name_map :=
+  declare_constructors_input_field (fun s => s.env.name_map) (fun h => insert_decl_name_map h) h
 
 private theorem install_rules_name_map {inp out : parse.Input} {checks checks' : nbe.Store}
     {ds : Slice env.Decl}
@@ -494,17 +502,20 @@ private theorem declare_inductives_name_map {inp out : parse.Input} {inds : Slic
   unwind h
   exact loopKeeps _ _ _ _ h
 
-private theorem declare_checked_inductives_name_map {inp out : parse.Input} {inds : Slice inductive.Ind}
+/-- Any `parse.Input` projection preserved by `parse.Input.insert_decl` is preserved by `inductive.declare_checked_inductives`. -/
+theorem declare_checked_inductives_input_field {α : Type} (f : parse.Input → α)
+    (hf : ∀ {inp out : parse.Input} {d : env.Decl} {r}, parse.Input.insert_decl inp d = Result.ok (r, out) → f out = f inp)
+    {inp out : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {names : Slice U32} {recursive : Bool} {result : U32} {ils : Slice U32} {r}
     (h : inductive.declare_checked_inductives inp inds ctors names recursive result ils = Result.ok (r, out)) :
-    out.env.name_map = inp.env.name_map := by
+    f out = f inp := by
   have loopKeeps : ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind)
       (core.slice.iter.Iter U32)) (s : parse.Input) res,
       inductive.declare_checked_inductives_loop inds ctors names iter s recursive result = Result.ok res →
-      (litOut res).env.name_map = s.env.name_map := by
+      f (litOut res) = f s := by
     partial_induct inductive.declare_checked_inductives_loop
     intro loop ih iter s res run
-    unwind run using [insert_decl_name_map]
+    unwind run using [hf]
     all_goals first
       | (cases Result.ok_injective run; first | rfl | assumption)
       | exact (ih _ _ _ run).trans (by assumption)
@@ -516,6 +527,12 @@ private theorem declare_checked_inductives_name_map {inp out : parse.Input} {ind
        have frame := loopKeeps _ _ _ (by assumption)
        exact frame)
 
+private theorem declare_checked_inductives_name_map {inp out : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {names : Slice U32} {recursive : Bool} {result : U32} {ils : Slice U32} {r}
+    (h : inductive.declare_checked_inductives inp inds ctors names recursive result ils = Result.ok (r, out)) :
+    out.env.name_map = inp.env.name_map :=
+  declare_checked_inductives_input_field (fun s => s.env.name_map) (fun h => insert_decl_name_map h) h
+
 private theorem generate_inner_total {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds ctors names decls recursive reflexive result indexLevels}
     (h : inductive.generate_inner inp checks inds ctors names =
@@ -525,7 +542,7 @@ private theorem generate_inner_total {inp out : parse.Input} {checks checksOut :
     shapes, onlyProp, k, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2,
     before3, p3, ck3, end3, t6, checks3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known,
     without, declared, checked, rulesChecks, _, _, _, _, _, _, _, _, _, _, _, _,
-    formers, _, _, _, constructors, _, _, _, _, branch, _, _, _, _, _, _, _, declare, computation, install⟩ :=
+    formers, _, _, _, _, _, _, _, constructors, branch, _, _, _, _, _, _, _, declare, computation, install⟩ :=
     generate_inner_calls h
   have stage2 : NameMapTotal before2.env :=
     total_of_map_eq (declare_checked_inductives_name_map formers) total

@@ -15,6 +15,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Layered.Terms
+open Leap.SessionTheory (ctxEquiv_refl)
 
 namespace Layered.Check
 
@@ -417,7 +418,7 @@ theorem returnedDomainsMatch_of_domainsRead {L : LogicalWorld} {ds : List U32} {
     simp only at hn hl
     subst hn hl
     exact .snocVar (hR _ rfl rfl) ⟨hd, hA, fun r' h' =>
-      exprDenotes_unique_defeq hΓ (CtxEquiv.refl hΓ) (fun _ => .inl rfl) hd h' hA⟩ hA
+      exprDenotes_unique_defeq hΓ (ctxEquiv_refl hΓ) (fun _ => .inl rfl) hd h' hA⟩ hA
   | @snocLet ds k m Ξ d A V hD' hd hp ih =>
     cases hwf with
     | snocLet hwf' hA hV =>
@@ -427,7 +428,7 @@ theorem returnedDomainsMatch_of_domainsRead {L : LogicalWorld} {ds : List U32} {
     simp only at hn hl
     subst hn hl
     exact .snocLet (hR _ rfl rfl) ⟨hd, hA, fun r' h' =>
-      exprDenotes_unique_defeq hΓ (CtxEquiv.refl hΓ) (fun _ => .inl rfl) hd h' hA⟩ hA
+      exprDenotes_unique_defeq hΓ (ctxEquiv_refl hΓ) (fun _ => .inl rfl) hd h' hA⟩ hA
 
 
 end

@@ -1456,25 +1456,6 @@ private def SavedDeclState (before active : DeclMap) (saved : env.SavedDecls) : 
   | none => DeclCheckpoint before active
   | some map => map = before
 
-private theorem save_decls_state {before active : env.Environment} {saved : env.SavedDecls}
-    (h : env.Environment.save_decls before = Result.ok (saved, active)) :
-    SavedDeclState before.decls active.decls saved ∧
-    (∀ n, lookupDeclInMap active.decls n = lookupDeclInMap before.decls n) ∧
-    active.checking_cache = before.checking_cache ∧ active.names = before.names ∧
-    active.name_map = before.name_map ∧ active.name_keys = before.name_keys ∧ active.name_intern = before.name_intern ∧
-      active.compact_name_intern = before.compact_name_intern ∧ active.decls.flat = before.decls.flat := by
-  unfold env.Environment.save_decls at h
-  obtain ⟨⟨o, back⟩, hget, h⟩ := bind_eq_ok h
-  rcases arcGetMutLaw before.decls o back hget with ⟨rfl, hb⟩ | ⟨rfl, hb⟩
-  · obtain ⟨⟨label, ledger⟩, _, h⟩ := bind_eq_ok h
-    simp only [hb, lift, alloc.sync.Arc.clone, bind_ok] at h
-    cases Result.ok_injective h
-    exact ⟨rfl, fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  · obtain ⟨begun, hbegin, h⟩ := bind_eq_ok h
-    simp only [hb, lift, bind_ok] at h
-    cases Result.ok_injective h
-    obtain ⟨hov, hflat, _, _, _⟩ := map_begin_spec _ _ _ hbegin
-    exact ⟨decl_checkpoint_begin hbegin, decl_lookup_of_overlay hov hflat, rfl, rfl, rfl, rfl, rfl, rfl, hflat⟩
 
 private theorem restore_decls_state {before active out : env.Environment} {saved : env.SavedDecls}
     (tracked : SavedDeclState before.decls active.decls saved)
@@ -1695,7 +1676,7 @@ private theorem generate_inner_checkpoint {base : DeclMap} {inp out : parse.Inpu
     shapes, onlyProp, k, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2,
     before3, p3, ck3, end3, t6, checks3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known,
     without, declared, checked, rulesChecks, _, _, _, _, _, _, _, _, _, _, _, _,
-    formers, _, _, _, constructors, _, _, _, _, branch, _, _, _, _, _, _, _, declare, computation, install⟩ :=
+    formers, _, _, _, _, _, _, _, constructors, branch, _, _, _, _, _, _, _, declare, computation, install⟩ :=
     generate_inner_calls h
   have stage2 : DeclCheckpoint base before2.env.decls :=
     (declare_checked_inductives_checkpoint formers).run total
@@ -2156,6 +2137,32 @@ private theorem SavedDeclState.generate_auxiliary {before : DeclMap} {inp out : 
     rw [he] at tracked
     exact tracked
 
+/-- Restoring declarations after `inductive::generate_auxiliary` recovers the saved declaration lookup table
+and flat base under either branch of `save_decls` (an in-place `Map.begin` undo checkpoint or a cloned map). -/
+theorem generate_auxiliary_restore_state {before active restored : env.Environment}
+    {inp0 inp1 : parse.Input} {saved : env.SavedDecls}
+    {checks checksOut : nbe.Store} {nst : inductive.Nested} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {auxNames : Slice U32} {recmap : Slice (U32 × U32)}
+    {recursive reflexive : Bool} {res : U32} {ils : alloc.vec.Vec U32} {decls : alloc.vec.Vec env.Decl}
+    (hsave : (saved.map = some before.decls ∧ active.decls = before.decls) ∨
+      (saved.map = none ∧ storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash before.decls = Result.ok active.decls))
+    (hinp0 : inp0.env = active)
+    (hgen : inductive.generate_auxiliary inp0 checks nst inds ctors auxNames recmap =
+      Result.ok (.Ok (recursive, reflexive, res, ils, decls), inp1, checksOut))
+    (hrestore : env.Environment.restore_decls inp1.env saved = Result.ok restored) :
+    (∀ n, lookupDeclInMap restored.decls n = lookupDeclInMap before.decls n) ∧
+    restored.checking_cache = none ∧ restored.names = inp1.env.names ∧
+    restored.name_map = inp1.env.name_map ∧ restored.name_keys = inp1.env.name_keys ∧
+    restored.name_intern = inp1.env.name_intern ∧
+    restored.compact_name_intern = inp1.env.compact_name_intern ∧
+    restored.decls.flat = before.decls.flat := by
+  have hst : SavedDeclState before.decls inp0.env.decls saved := by
+    unfold SavedDeclState
+    rcases hsave with ⟨hm, hd⟩ | ⟨hm, hbeg⟩
+    · rw [hm, hinp0, hd]
+    · rw [hm, hinp0]; exact decl_checkpoint_begin hbeg
+  exact restore_decls_state (hst.generate_auxiliary hgen) hrestore
 
 
 end SavedDeclarations

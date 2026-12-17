@@ -31,6 +31,7 @@ open Leap.SessionTheory (FormerEv EntryEv ExitEv CtorEv PubCtorEv SessionHead DE
   CtxEquiv Ren.toSubst posFields RowFieldExchange
   sigsPrefix_eq block_map params_map posFields_map
   propProjTelescopeOK_map)
+open Leap.SessionTheory (subst_lift_inst app_typed_congr canonicalProjTerm_typing_inv)
 
 /-! ### 1. `blockRoles` and `blockBind` lookup lemmas -/
 

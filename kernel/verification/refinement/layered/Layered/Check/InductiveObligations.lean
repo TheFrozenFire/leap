@@ -32,6 +32,7 @@ open Leap.EndStatement
     recrHeadSpecWithPerm termCell)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
+open Leap.SessionTheory (CtxEquiv)
 
 namespace Layered.Check
 

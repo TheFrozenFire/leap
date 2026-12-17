@@ -5,6 +5,7 @@ public import LeapRefinement.Host.Generated.Bodies.L004_0
 public import LeapRefinement.Host.Generated.Recovers.L000_10
 public import LeapRefinement.Host.Generated.Recovers.L000_2
 public import LeapRefinement.Host.Generated.Recovers.L000_3
+public import LeapRefinement.Host.Generated.Recovers.L000_4
 public import LeapRefinement.Host.Generated.Recovers.L000_9
 public import LeapRefinement.Host.Generated.Recovers.L001_0
 public import LeapRefinement.Host.Generated.Recovers.L001_1

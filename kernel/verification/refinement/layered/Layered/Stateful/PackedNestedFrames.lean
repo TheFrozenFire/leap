@@ -993,10 +993,10 @@ private theorem copyMakeMax {self : inductive.LevelCopy} {t : term.Terms} {a b :
     cases Result.ok_injective h
     rw [hp]; exact CopyGrowth.refl _
   | inl _ =>
-    by_cases hab : a = b
-    · simp only [hab, ↓reduceIte] at h
-      cases Result.ok_injective h; exact CopyGrowth.refl _
-    · simp only [hab, ↓reduceIte] at h
+    obtain ⟨bEq, -, h⟩ := bind_eq_ok h
+    cases bEq with
+    | true => cases Result.ok_injective h; exact CopyGrowth.refl _
+    | false =>
       obtain ⟨b3, -, h⟩ := bind_eq_ok h
       cases b3 with
       | true => cases Result.ok_injective h; exact CopyGrowth.refl _
@@ -1013,12 +1013,14 @@ private theorem copyMakeMax {self : inductive.LevelCopy} {t : term.Terms} {a b :
             cases u with
             | Max x y =>
               dsimp only at hs1
-              by_cases hx : x = a
-              · rw [ite_eq_left_of_eq_true _ _ (eq_true hx)] at hs1; cases Result.ok_injective hs1; cases hp; rfl
-              · rw [ite_eq_right_of_eq_false _ _ (eq_false hx)] at hs1
-                by_cases hy : y = a
-                · rw [ite_eq_left_of_eq_true _ _ (eq_true hy)] at hs1; cases Result.ok_injective hs1; cases hp; rfl
-                · rw [ite_eq_right_of_eq_false _ _ (eq_false hy)] at hs1; cases Result.ok_injective hs1; cases hp
+              obtain ⟨b6, -, hs1⟩ := bind_eq_ok hs1
+              cases b6 with
+              | true => cases Result.ok_injective hs1; cases hp; rfl
+              | false =>
+                obtain ⟨b7, -, hs1⟩ := bind_eq_ok hs1
+                cases b7 with
+                | true => cases Result.ok_injective hs1; cases hp; rfl
+                | false => cases Result.ok_injective hs1; cases hp
             | _ => cases Result.ok_injective hs1; cases hp
           cases s1 with
           | inr p =>
@@ -1034,12 +1036,14 @@ private theorem copyMakeMax {self : inductive.LevelCopy} {t : term.Terms} {a b :
               cases u1 with
               | Max x y =>
                 dsimp only at hs2
-                by_cases hx : x = b
-                · rw [ite_eq_left_of_eq_true _ _ (eq_true hx)] at hs2; cases Result.ok_injective hs2; cases hp; rfl
-                · rw [ite_eq_right_of_eq_false _ _ (eq_false hx)] at hs2
-                  by_cases hy : y = b
-                  · rw [ite_eq_left_of_eq_true _ _ (eq_true hy)] at hs2; cases Result.ok_injective hs2; cases hp; rfl
-                  · rw [ite_eq_right_of_eq_false _ _ (eq_false hy)] at hs2; cases Result.ok_injective hs2; cases hp
+                obtain ⟨b6, -, hs2⟩ := bind_eq_ok hs2
+                cases b6 with
+                | true => cases Result.ok_injective hs2; cases hp; rfl
+                | false =>
+                  obtain ⟨b7, -, hs2⟩ := bind_eq_ok hs2
+                  cases b7 with
+                  | true => cases Result.ok_injective hs2; cases hp; rfl
+                  | false => cases Result.ok_injective hs2; cases hp
               | _ => cases Result.ok_injective hs2; cases hp
             cases s2 with
             | inr p =>
@@ -1048,12 +1052,13 @@ private theorem copyMakeMax {self : inductive.LevelCopy} {t : term.Terms} {a b :
               rw [hp]; exact CopyGrowth.refl _
             | inl _ =>
               dsimp only at h
-              by_cases hbb : b1 = b2
-              · rw [ite_eq_left_of_eq_true _ _ (eq_true hbb)] at h
+              obtain ⟨b6, -, h⟩ := bind_eq_ok h
+              cases b6 with
+              | true =>
                 by_cases hgt : k1 > k2
                 · rw [ite_eq_left_of_eq_true _ _ (eq_true hgt)] at h; cases Result.ok_injective h; exact CopyGrowth.refl _
                 · rw [ite_eq_right_of_eq_false _ _ (eq_false hgt)] at h; cases Result.ok_injective h; exact CopyGrowth.refl _
-              · rw [ite_eq_right_of_eq_false _ _ (eq_false hbb)] at h
+              | false =>
                 obtain ⟨⟨l11, t1⟩, hlev, h⟩ := bind_eq_ok h
                 cases Result.ok_injective h
                 exact copyMaxWrite hlev

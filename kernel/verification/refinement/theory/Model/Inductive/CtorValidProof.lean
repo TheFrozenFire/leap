@@ -24,6 +24,7 @@ open scoped Model.ProofParts
 
 open Metalean Metalean.Checker.Value CategoryTheory Leap.EndStatement Leap.SessionTheory
 open Layered.Check (localTeleMap)
+open Leap.SessionTheory (ctxEquiv_refl typeEq_map_ctx ctxEquiv_toRight ctxEquiv_toLeft ctxEquiv_symm app_typed_congr ctxEquiv_trans)
 
 /-! ### 0. Reusable helpers: `LevelsIn`, `openToDExpr`, `reads_collapse_ord`, `defAuxOrdCtx_wf` -/
 
@@ -10330,15 +10331,6 @@ private theorem teleAt_eq_ctxProj_cv {ζ : Sigs} {ℓ a n : Nat} (Φ : Ctx ζ �
         simp [Ctx.entry, Nat.ne_of_lt k'.isLt]
   exact (teleTake_entry Φ j).trans (hproj Φ j)
 
-private theorem teleTake_eq_ctxTake_cv {ζ : Sigs} {ℓ a n : Nat} (Φ : Ctx ζ ℓ a (a + n))
-    (g : Nat) (hg : g ≤ n) :
-    teleTake Φ g hg = Φ.take g hg := by
-  induction g with
-  | zero => rw [teleTake_zero]; rfl
-  | succ g' ih =>
-    rw [teleTake_succ Φ ⟨g', hg⟩, ih (Nat.le_of_succ_le hg), teleAt_eq_ctxProj_cv]
-    rfl
-
 theorem ordCtx_eq_of_ordBefore_eq_cv (P : Pred) {ℓ₀ p r : Nat}
     {fe : FormerEv P.E ℓ₀ (p + r)} {j : Fin (p + r)} (ev : CtorEv fe j)
     {m₁ m₂ : Nat} (h₁ : m₁ ≤ ev.nf) (h₂ : m₂ ≤ ev.nf)
@@ -11164,7 +11156,7 @@ resume_proof installed_rec_reads_P_cv := by
   -- `collapseTele (teleTake (evK.recTele r') m hm) = (collapseTele (evK.recTele r')).take m hm`
   have hcol_take : collapseTele P₀ evK g_ev.val g_ev.isLt.le (teleTake (evK.recTele r') m hm) =
       (collapseTele P₀ evK g_ev.val g_ev.isLt.le (evK.recTele r')).take m hm := by
-    rw [teleTake_eq_ctxTake_cv]
+    rw [teleTake_eq_ctx_take_cv]
     have h1 : ∀ {n' : Nat} (Δ : Ctx (famAxSigs P₀.ζ synK.universes.length (bK.types.length + synK.registry.length))
         synK.universes.length (bevK.fe.np + g_ev.val) (bevK.fe.np + g_ev.val + n')) (m' : Nat) (hm' : m' ≤ n'),
         collapseTele P₀ evK g_ev.val g_ev.isLt.le (Δ.take m' hm') =
@@ -11374,12 +11366,12 @@ resume_proof installed_rec_reads_P_cv := by
   have hΔ_take_exp : TeleWF bevK.fe.expEnv (fun _ => True)
       (bevK.fe.paramsUp (bK.types.length + synK.registry.length) ++ teleTake evK.Φ g_ev.val g_ev.isLt.le)
       (teleTake (evK.recTele r') j'.val (Nat.le_of_lt j'.isLt)) := by
-    rw [teleTake_eq_ctxTake_cv (evK.recTele r')]; exact hΔ_exp.take j'.val (Nat.le_of_lt j'.isLt)
+    rw [teleTake_eq_ctx_take_cv (evK.recTele r')]; exact hΔ_exp.take j'.val (Nat.le_of_lt j'.isLt)
   have hty_j_exp : ∃ u_j, bevK.fe.expEnv[bevK.fe.paramsUp (bK.types.length + synK.registry.length) ++
       teleTake evK.Φ g_ev.val g_ev.isLt.le ++ teleTake (evK.recTele r') j'.val (Nat.le_of_lt j'.isLt)] ⊢
       teleAt (evK.recTele r') j' : .sort u_j := by
     obtain ⟨u, _, htu⟩ := teleWF_proj_cv hΔ_exp j'
-    rw [teleTake_eq_ctxTake_cv (evK.recTele r'), teleAt_eq_ctxProj_cv]
+    rw [teleTake_eq_ctx_take_cv (evK.recTele r'), teleAt_eq_ctxProj_cv]
     exact ⟨u, htu⟩
   obtain ⟨u_j_exp, hty_j⟩ := hty_j_exp
   have hnd_j : (synK.P.map Prod.fst ++ (fields_K.take g_ev.val).map Prod.fst ++
@@ -13184,12 +13176,12 @@ start_proof aux_recField_bDoms_cv {P : Pred} {b : BlockDecl} {syn : BlockSyn b} 
   have hΔ_tk : TeleWF bev.fe.expEnv (fun _ => True)
       (bev.fe.paramsUp (b.types.length + syn.registry.length) ++ teleTake ev.Φ g_r.val g_r.isLt.le)
       (teleTake (ev.recTele r_ev) m.val (Nat.le_of_lt hm_ev)) := by
-    rw [teleTake_eq_ctxTake_cv (ev.recTele r_ev)]; exact hΔ_exp_b.take m.val (Nat.le_of_lt hm_ev)
+    rw [teleTake_eq_ctx_take_cv (ev.recTele r_ev)]; exact hΔ_exp_b.take m.val (Nat.le_of_lt hm_ev)
   obtain ⟨u_m, _, htu_m⟩ := teleWF_proj_cv hΔ_exp_b ⟨m.val, hm_ev⟩
   have hty_m_exp : bev.fe.expEnv[bev.fe.paramsUp (b.types.length + syn.registry.length) ++
       teleTake ev.Φ g_r.val g_r.isLt.le ++ teleTake (ev.recTele r_ev) m.val (Nat.le_of_lt hm_ev)] ⊢
       teleAt (ev.recTele r_ev) ⟨m.val, hm_ev⟩ : .sort u_m := by
-    rw [teleTake_eq_ctxTake_cv (ev.recTele r_ev), teleAt_eq_ctxProj_cv]; exact htu_m
+    rw [teleTake_eq_ctx_take_cv (ev.recTele r_ev), teleAt_eq_ctxProj_cv]; exact htu_m
   have ha_cl := hfwB_cl _ (List.getElem_mem hm_args)
   have ha_clean := hfwB_clean _ (List.getElem_mem hm_args)
   have ha_avP := hfwB_avPriv _ (List.getElem_mem hm_args)
@@ -13207,7 +13199,7 @@ start_proof aux_recField_bDoms_cv {P : Pred} {b : BlockDecl} {syn : BlockSyn b} 
 finish_proof aux_recField_bDoms_cv := by
   have hcol_tk : collapseTele P ev g_r.val g_r.isLt.le (teleTake (ev.recTele r_ev) m.val (Nat.le_of_lt hm_ev)) =
       Δ_col_raw.take m.val (Nat.le_of_lt hm_ev) := by
-    rw [teleTake_eq_ctxTake_cv (ev.recTele r_ev)]; exact collapseTele_take_cv P ev g_r.val g_r.isLt.le (ev.recTele r_ev) m.val (Nat.le_of_lt hm_ev)
+    rw [teleTake_eq_ctx_take_cv (ev.recTele r_ev)]; exact collapseTele_take_cv P ev g_r.val g_r.isLt.le (ev.recTele r_ev) m.val (Nat.le_of_lt hm_ev)
   have hcol_pr : (axMap Sigs.Prefix.refl (collapseTerm P bev.fe) (teleAt (ev.recTele r_ev) ⟨m.val, hm_ev⟩)).subst
       ((collapseSubst P ev g_r.val g_r.isLt.le).liftN m.val) = Δ_col_raw.proj ⟨m.val, hm_ev⟩ := by
     rw [teleAt_eq_ctxProj_cv]; exact collapseTele_proj_cv P ev g_r.val g_r.isLt.le (ev.recTele r_ev) ⟨m.val, hm_ev⟩

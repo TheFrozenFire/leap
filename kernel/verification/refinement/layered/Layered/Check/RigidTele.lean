@@ -16,6 +16,7 @@ open Metalean.Checker.Value
 open Leap.EndStatement (LocalTele ExprDenotes arenaCell liftFree)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
+open Leap.SessionTheory (CtxEquiv SubstEquiv ctxEquiv_toLeft substEquiv_lift)
 
 namespace Layered.Check
 
