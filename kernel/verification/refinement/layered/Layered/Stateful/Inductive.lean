@@ -36195,12 +36195,16 @@ private def BlockRegistryChecked (k : Model.K) (b : BlockDecl) (ps : List Model.
 
 private theorem block_discovery_abs_dexprNoPriv {rows : List Model.Row} {b : BlockDecl} {ps : List Model.Name}
     {containers : List (Model.Name × ContainerAt SessionHead Model.Name)}
-    {seeds : List (List (DExpr SessionHead))} {reg : Registry} {roots : BlockExpandedRoots b reg}
+    {seeds : List (List (DExpr SessionHead))} {reg : Registry} {outss : List (List (DExpr SessionHead))}
     (hcat : ContainerCatalogueT rows (b.types.map (·.sig.name)) containers seeds)
-    (hdisc : BlockDiscoveryLayout rows b ps containers seeds reg roots) :
+    (shape : BlockSeeds b seeds)
+    (queue : ReplaceQueueAt (fun hd => match hd with
+      | .name n => (containers.find? (·.1 == n)).map Prod.snd
+      | .priv _ => none) ((b.types.map (·.sig.name)).map SessionHead.name) SessionHead.priv
+        sessionLitSupport b.params (ps.map RawUniv.param) List.nil seeds outss reg) :
     ∀ a : Fin reg.length, ∀ d ∈ reg[a].key.abstractedParams, dexprNoPriv d := by
   intro a d hd
-  have hno := Model.replaceQueueAt_entry_absParams_noPriv hcat hdisc.1 hdisc.2.1 a d hd
+  have hno := Model.replaceQueueAt_entry_absParams_noPriv hcat shape queue a d hd
   have hgo : ∀ {x : DExpr SessionHead},
       ¬ x.Mentions (fun hd => ∃ k, hd = .priv k) (fun _ _ => False) → dexprNoPriv x := by
     intro x; induction x with
@@ -36235,7 +36239,7 @@ private theorem block_discovery_abs_noPriv {rows : List Model.Row} {b : BlockDec
     ∀ a : Fin reg.length, ∀ d ∈ (List.get reg a).key.abstractedParams,
       ∀ a', OpenTerm.mentions [.priv a'] (OpenTerm.ofDExpr d) = false := by
   intro a d hd a'
-  have hno := block_discovery_abs_dexprNoPriv hcat hdisc a d (by simpa using hd)
+  have hno := block_discovery_abs_dexprNoPriv hcat hdisc.1 hdisc.2.1 a d (by simpa using hd)
   have hgo : ∀ {x : DExpr SessionHead}, dexprNoPriv x →
       OpenTerm.mentions [.priv a'] (OpenTerm.ofDExpr x) = false := by
     intro x; induction x with
@@ -47962,7 +47966,61 @@ private theorem discovery_registry_read {b : BlockDecl} {reg : Registry} {last :
     block_stage_param_ids (params.imp fun _ _ h => h.1), ids]
   exact ⟨_, _, rfl, named, _, get j, rfl, keys j⟩
 
-end DiscoverySimulation
+private theorem discovery_ordinary_run {s cur mid out : parse.Input} {k : Model.K} {g : RepGhost}
+    {rows : List Model.Row} {checks checks' : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {hdr : inductive.BlockHeader} {nst nst' : inductive.Nested}
+    {b : BlockDecl} {ps : List Model.Name}
+    (hin : BlockInputNeutral s k g rows) (hinv : Model.Inv k) (hmid : BlockStageNeutral s g rows List.nil cur checks)
+    (hden : DenotesBlockInputs cur inds.val ctors.val hdr b)
+    (horder : CtorsFamilyMajor inds.val ctors.val)
+    (hclosedCtors : ∀ c ∈ ctors.val, ValueClosed cur.t c.d.ty)
+    (hfresh : BlockStageFresh g inds ctors List.nil)
+    (hreplace : inductive.Nested.replace_ctors nst mid = .ok (.Ok (), nst', out))
+    {qs : List (U32 × RawTerm)} {seeds : List (List (DExpr SessionHead))}
+    (stage : BlockStageNeutral s g rows List.nil mid checks') (wf : NestedWF nst mid)
+    (grow : ArenasExtend cur mid) (state : mid = {cur with t := mid.t})
+    (cs : nst.ctors.val = ctors.val)
+    (names : nst.ind_names.val = inds.val.map (·.d.name)) (mapping : nst.mapping.val = List.nil)
+    (skip : nst.skip_containers.val = List.nil) (memo : nst.replaced.contents.entries = List.nil)
+    (np : nst.np.val = b.params)
+    (levels : BlockStageLevels mid nst.levels ps)
+    (raw : OpenedRun mid.t.scope nst.locals nst.params.val qs) (tele : TeleScoped (fun _ => False) qs)
+    (rawIds : qs.map (fun q => q.1.val) = List.range b.params)
+    (extend : ArenasExtend mid out)
+    (restore : NestedRestoreAt out.t.scope nst' qs)
+    (mappingNodup : (nst'.mapping.val.map Prod.fst).Nodup)
+    (absent : BlockFormerAbsent g nst'.inds.deref)
+    (aux : ∀ a : Fin nst'.mapping.val.length, ∃ i nm,
+      nst'.inds.val[b.types.length + a.val]? = some i ∧ i.d.name = nst'.mapping.val[a].1 ∧
+      DenotesName out i.d.name nm ∧ nm ∉ b.types.map (·.sig.name) ∧ nm ∉ Leap.EndStatement.fixedSpellings)
+    (seedShape : BlockSeeds b seeds) (hQ : BlockSeedRefs (logical k.entries) b seeds)
+    {L : U32 → ULevel} (l : ∀ {i u}, DenotesLevel out i u → L i = u) :
+    ∃ containers N added reg outss,
+      ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds ∧
+      List.Forall₂ (DenotesName out) (inds.val.map (·.d.name)) (b.types.map (·.sig.name)) ∧
+      (∀ i nm, N i = .name nm → DenotesName out i nm) ∧
+      (∀ i (a : Fin nst'.mapping.val.length), N i = .priv a.val → i = nst'.mapping.val[a].1) ∧
+      ReplaceQueueAt (discovery_lookup containers) ((b.types.map (·.sig.name)).map SessionHead.name) SessionHead.priv
+        sessionLitSupport b.params (ps.map RawUniv.param) List.nil seeds outss reg ∧
+      DiscoveryTrail nst nst' added reg ∧
+      List.Forall₂ (DiscoveryRecord qs out g.rows N L b.params nst'.ps out.t) added reg ∧
+      List.Forall₂ DiscoveryUpdated (ctors.val ++ added.flatMap (·.ctors)) nst'.ctors.val ∧
+      List.Forall₂ (DiscoveryOutput reg.length N L qs out.t) nst'.ctors.val outss.flatten := by
+  have full := grow.trans extend
+  have installed := discovery_ordinary_rows hin hmid.arenas
+  obtain ⟨prim, missing, fresh⟩ := discovery_primary_rows hden hfresh hmid.store.keys installed
+  obtain ⟨containers, cat⟩ := block_catalogue hinv hin.safeRefs fresh hQ
+  obtain ⟨N, code, pub, real, slot, inv, fixedNames⟩ :=
+    discovery_ordinary_names full hmid.store.keys installed hin.safeRefs hQ absent mappingNodup aux
+  have ready : DiscoveryReady g.rows nst mid := ⟨.inl ⟨stage.store, wf⟩, stage.store.keys, stage.nameMapTotal⟩
+  have envGrow := discovery_names_ext out.t full
+  obtain ⟨added, reg, outss, queue, trail, records, updates, outputs⟩ :=
+    discovery_ordinary_queue hinv hmid.store.keys hden horder hclosedCtors grow state extend cs names mapping skip
+      memo np levels rawIds raw tele restore seedShape cat installed hmid.stageLive.tyClosed prim missing
+      code pub real slot fixedNames (fun _ _ h => l (h.mono envGrow)) ready hreplace
+  exact ⟨containers, N, added, reg, outss, cat, prim.imp (fun _ _ h => h.mono full),
+    fun i nm h => (real i nm h).mono full, inv, queue, trail,
+    records.imp (fun _ _ h => h.advance envGrow), updates, outputs⟩
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
 catalogue and queue layout on the same registry as the expanded roots and constructor slots.
@@ -47973,12 +48031,9 @@ private theorem block_discovery_guarded {s cur mid out : parse.Input} {k : Model
     {hdr : inductive.BlockHeader} {nst nst' : inductive.Nested}
     {b : BlockDecl} {ps : List Model.Name}
     (hin : BlockInputNeutral s k g rows) (hinv : Model.Inv k) (hmid : BlockStageNeutral s g rows List.nil cur checks)
-    (hinputs : BlockInputsWF cur inds.val ctors.val)
     (hden : DenotesBlockInputs cur inds.val ctors.val hdr b)
     (horder : CtorsFamilyMajor inds.val ctors.val)
-    (hclosedInds : ∀ i ∈ inds.val, TermClosed cur.t i.d.ty)
     (hclosedCtors : ∀ c ∈ ctors.val, ValueClosed cur.t c.d.ty)
-    (hps : List.Forall₂ (DenotesName cur) hdr.ps.val ps)
     (hfresh : BlockStageFresh g inds ctors List.nil)
     (hreplace : inductive.Nested.replace_ctors nst mid = .ok (.Ok (), nst', out))
     {P : List OpenBinderT} {qs : List (U32 × RawTerm)} {seeds : List (List (DExpr SessionHead))}
@@ -47988,19 +48043,19 @@ private theorem block_discovery_guarded {s cur mid out : parse.Input} {k : Model
     (names : nst.ind_names.val = inds.val.map (·.d.name)) (mapping : nst.mapping.val = List.nil)
     (ctorMap : nst.ctor_mapping.val = List.nil) (groups : nst.groups.val = List.nil)
     (skip : nst.skip_containers.val = List.nil) (memo : nst.replaced.contents.entries = List.nil)
-    (safe : nst.unsafe_ = false) (psEq : nst.ps.val = hdr.ps.val) (np : nst.np.val = b.params)
+    (np : nst.np.val = b.params)
     (levels : BlockStageLevels mid nst.levels ps)
-    (localCount : nst.locals.val.length = b.params)
-    (len : P.length = b.params) (ids : P.map Prod.fst = List.range b.params)
+    (ids : P.map Prod.fst = List.range b.params)
     (params : ∀ priv, BlockStageParams mid priv nst.params nst.locals P)
     (raw : OpenedRun mid.t.scope nst.locals nst.params.val qs) (tele : TeleScoped (fun _ => False) qs)
-    (free : ValueFree nst.locals qs) (rawIds : qs.map (fun q => q.1.val) = List.range b.params)
+    (rawIds : qs.map (fun q => q.1.val) = List.range b.params)
     (publicP : ∀ p ∈ P, ∀ priv, (OpenTerm.close priv p.2).toOpen = p.2)
     (extend : ArenasExtend mid out) (post : BlockStageNeutral s g rows List.nil out checks')
     (wf' : NestedWF nst' out) (restore : NestedRestoreAt out.t.scope nst' qs)
     (primary : BlockPrimaryFormersDenote out nst'.inds.deref b)
     (size : nst'.inds.val.length = b.types.length + nst'.mapping.val.length)
     (mappingNodup : (nst'.mapping.val.map Prod.fst).Nodup)
+    (absent : BlockFormerAbsent g nst'.inds.deref)
     (aux : ∀ a : Fin nst'.mapping.val.length, ∃ i nm,
       nst'.inds.val[b.types.length + a.val]? = some i ∧ i.d.name = nst'.mapping.val[a].1 ∧
       DenotesName out i.d.name nm ∧ nm ∉ b.types.map (·.sig.name) ∧ nm ∉ Leap.EndStatement.fixedSpellings)
@@ -48026,7 +48081,59 @@ private theorem block_discovery_guarded {s cur mid out : parse.Input} {k : Model
           (ctorNames a)[c.val]? = some rc.name ∧
           (∃ ind np, rc.kind = .ctor ind np ctor.fields.val) ∧
           CtorHandlesIn out.t ctor := by
-  sorry
+  obtain ⟨M, m⟩ := former_selector (R := DenotesName out) DenotesName.functional
+  let _ : Nonempty ULevel := ⟨.zero⟩
+  obtain ⟨L, l⟩ := former_selector (R := DenotesLevel out) DenotesLevel.functional
+  obtain ⟨containers, N, added, reg, outss, cat, prim, actual, inv, queue, trail, records, updates, outputs⟩ :=
+    discovery_ordinary_run hin hinv hmid hden horder hclosedCtors hfresh hreplace stage wf grow state cs names
+      mapping skip memo np levels raw tele rawIds extend restore mappingNodup absent aux seedShape hQ l
+  obtain ⟨pairs, expanded, triples, starts, alen, _, _, _, _, sameParams, sameLocals, _⟩ := trail
+  rw [mapping, List.nil_append] at pairs
+  rw [is] at expanded
+  rw [ctorMap, List.nil_append] at triples
+  simp only [groups, List.map_nil, List.nil_append, mapping, List.length_nil, discovery_starts_eq,
+    Nat.zero_add] at starts
+  have mlen : nst'.mapping.val.length = reg.length := by rw [pairs, List.length_map, alen]
+  rw [mlen] at size
+  obtain ⟨priv, localName, named, fixed⟩ := discovery_private_names mlen inv aux
+  have ninds : inds.val.length = b.types.length := hden.2.2.2.2.2.2.2.2.length_eq
+  have distinct := discovery_ind_distinct ninds alen prim
+    (List.nodup_append.mp (List.nodup_append.mp hfresh.1).1).1 mappingNodup expanded pairs named
+  have more := records.imp (fun _ _ h => And.intro h.2.2.2.1 h.2.2.2.2.1.length_eq)
+  obtain ⟨families, changed⟩ := discovery_families hden seedShape horder more (discovery_queue_lengths queue)
+    distinct expanded updates outputs
+  have count : qs.length = b.params := by
+    simpa only [List.length_map, List.length_range] using congrArg List.length rawIds
+  have paired : BlockStageParams out priv nst'.params nst'.locals P := by
+    rw [sameParams, sameLocals]
+    exact (params priv).grow extend ⟨[], by simp⟩
+  have published := fun p hp => publicP p hp priv
+  have binders := discovery_param_binders m l paired restore.2.1 published
+  have arenas : DenotationArenasOK out := ⟨post.store.keys, post.store.terms, post.store.termNames⟩
+  have roots : ∀ {i inner d}, RawTermDenotes (termCell out.t.scope) i (bindRaw false qs inner) →
+      closeFreeAt qs.length 0 (block_decode N L inner) = some d → DiscoveryBound reg.length d →
+      ∃ v, DiscoveryRootAt out priv reg.length qs.length P i d v :=
+    fun read dec bound => discovery_decoded_root arenas m l actual localName binders published raw.2 tele
+      (by rw [count]; exact rawIds) read dec bound
+  have alloc := Model.replaceQueueAt_catalogue_regAllocInv (block_logical_nodup hinv) cat queue
+  have clean := block_discovery_abs_dexprNoPriv cat seedShape queue
+  have slots (j : Fin reg.length) : ∃ t labels, DiscoverySlotAt (logical k.entries) out priv reg.length
+      b.params P (added[j.val]'(j.isLt.trans_eq alen.symm)) (reg.get j) t labels := by
+    have recd := (records.get (j.isLt.trans_eq alen.symm) j.isLt)
+    rw [← count] at recd ⊢
+    exact discovery_slot hinv cat alloc (List.getElem_mem j.isLt) post.store.keys
+      (discovery_ordinary_rows hin post.arenas) actual l roots (clean j) recd
+  choose t labels slotInfo using slots
+  have get := discovery_aux_get (b := b) (reg := reg) ninds alen expanded
+  obtain ⟨r, den, front, scope, hf, hc, disc⟩ :=
+    discovery_build_roots size primary named fixed alen get slotInfo count roots families seedShape queue
+  have registry := discovery_registry_read paired ids alen pairs get named (fun j => (slotInfo j).1) den
+  have counts := den.2.2.1
+  rw [vec_deref_val, vec_deref_val] at counts
+  exact ⟨containers, reg, r, priv, labels, registry, front, scope, hf, hc, starts, cat, disc,
+    discovery_aux_map post.store.keys wf' alen get slotInfo changed counts triples⟩
+
+end DiscoverySimulation
 
 /-- m3-inductive §2.2 N1. Discovery produces the catalogue, the registry and the expanded trees.
 Container coordinates and arities are read from the host before N3 builds its constructor evidence.
@@ -48134,10 +48241,9 @@ private theorem block_stage_discover {s cur mid out : parse.Input} {k : Model.K}
     exact (params priv).grow extend ⟨[], by simp⟩
   by_cases q : BlockSeedRefs (logical k.entries) b seeds
   · obtain ⟨containers, reg, roots, priv, ctorNames, registry, hr, scope, hf, hc, starts, cat, disc, map, slots⟩ :=
-      block_discovery_guarded hin hinv hmid hinputs hden horder hclosedInds hclosedCtors hps hfresh
-        hreplace stage wf grow state is cs names mapping ctorMap groups skip memo safe psEq np levels
-        localCount len ids params raw tele free rawIds publicP extend post wf' restore primary size mappingNodup
-        auxNames seedShape q
+      block_discovery_guarded hin hinv hmid hden horder hclosedCtors hfresh hreplace stage wf grow state
+        is cs names mapping ctorMap groups skip memo np levels ids params raw tele rawIds publicP extend post
+        wf' restore primary size mappingNodup absent auxNames seedShape q
     exact ⟨containers, seeds, reg, roots, priv, ctorNames, P, registry, hr, seedShape, scope, block_discovery_ctor_spelling aux registry,
       fun _ => block_expanded_root_cone_of_discovery hr cat disc len opened hf hc,
       fun _ => ⟨block_discovery_groups hinv cat disc starts, map, disc⟩, len, ids, paramOpen hr,
@@ -56893,7 +56999,7 @@ private theorem block_queue_reg_reach_noPriv {k : Model.K} {b : BlockDecl} {ps s
       ∀ d ∈ reg[a].key.abstractedParams,
         dexprNoPriv d ∧ ∀ nm ∈ d.allNames, nm ∈ coneReach sp k.entries (.inductive b.params b.types) rs := by
   have hreach := (block_discovery_reach (sp := sp) (rs := rs) hcat hdisc).2
-  have hnp := block_discovery_abs_dexprNoPriv hcat hdisc
+  have hnp := block_discovery_abs_dexprNoPriv hcat hdisc.1 hdisc.2.1
   intro a
   exact ⟨(hreach a).1, fun d hd => ⟨hnp a d hd, (hreach a).2 d hd⟩⟩
 
