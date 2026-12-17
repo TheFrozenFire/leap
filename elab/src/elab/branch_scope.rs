@@ -1,4 +1,5 @@
 //! The native command scope read by a proof body on a worker.
+#![forbid(unsafe_code)]
 use super::{OpenDecl, Scope};
 use crate::branch_terms::{BranchSyntax, BranchTerms, TermRoots};
 use crate::elab::lean_meta::ScopeOp;

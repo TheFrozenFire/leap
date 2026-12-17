@@ -2031,18 +2031,7 @@ impl<C: Core> Elab<C> {
         let result = if let Some((lparams, ty)) = signature {
             let commit = AsyncProofCommit { lparams, ty, decl_name, decl: decl.clone(), decl_id: decl_id.clone(),
                 fun_local, fun_lctx, info_enabled: proof_info.is_some() };
-            if self.proof_oracle.is_some() {
-                if let Some(native) = (&mut *self as &mut dyn std::any::Any).downcast_mut::<Elab<crate::meta::Meta>>() {
-                    super::proof_signature::run_oracle_eligible_body(native, inputs, commit)
-                } else {
-                    self.in_task_log(|me| me.elaborate_decl_body(inputs).and_then(|proof| {
-                        me.commit_async_decl_body(proof, commit)
-                    }).or_else(|ex| {
-                        me.log_exception(ex)?;
-                        Err(Ex::abort())
-                    }))
-                }
-            } else if self.proof_pool.is_some() {
+            if self.proof_pool.is_some() {
                 let pool_res = if let Some(native) = (&mut *self as &mut dyn std::any::Any).downcast_mut::<Elab<crate::meta::Meta>>() {
                     super::proof_pool::try_dispatch_eligible_body(native, &inputs, &commit)
                 } else {

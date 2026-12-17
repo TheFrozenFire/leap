@@ -304,15 +304,6 @@ fn cached_big_int(s: &str) -> u64 {
     *guard.entry(s.into()).or_insert(raw)
 }
 
-fn cached_interned_string(s: &str) -> u64 {
-    static STRS: std::sync::OnceLock<std::sync::Mutex<rustc_hash::FxHashMap<&'static str, u64>>> =
-        std::sync::OnceLock::new();
-    // Safe fallback if `s` is not static: we pass `&'static str` from `LitDesc::bytes()`.
-    let _ = s;
-    let _ = &STRS;
-    0
-}
-
 fn cached_static_string(s: &'static str) -> u64 {
     static STRS: std::sync::OnceLock<std::sync::Mutex<rustc_hash::FxHashMap<&'static str, u64>>> =
         std::sync::OnceLock::new();
@@ -452,21 +443,11 @@ impl<H: Host> Rt<H> {
                 self.native.as_mut().unwrap().pending.extend(wanted);
             }
         }
-        let ks_big = std::env::var_os("LEAP_KS_PROBE").is_some() && found.len() > 100;
-        let (mut tot_slots, mut tot_lits, mut tot_strs, mut tot_str_bytes) = (0usize, 0usize, 0usize, 0usize);
-        if ks_big {
-            eprintln!("[ks-detail] load_native before make_table: found={} fns={}", found.len(), loaded.functions);
-        }
         for (d, im, position) in found {
             let mi = module_index(d);
             if !self.native.as_ref().unwrap().by_index.contains_key(&mi) {
                 let begin = im.as_ref().map_or(0, |im| im.begin);
                 let resolved = resolved_slots.get(position).filter(|r| !r.is_empty()).map(|r| &r[..]);
-                if ks_big {
-                    tot_slots += d.nslots();
-                    tot_lits += d.lits().len();
-                    for l in d.lits() { if l.kind == 0 { tot_strs += 1; tot_str_bytes += l.bytes().len() + 33; } }
-                }
                 let mut table = make_table(self, d, begin, resolved);
                 let st = self.native.as_mut().unwrap();
                 st.tables[mi as usize].set(table.as_mut_ptr());
@@ -475,12 +456,6 @@ impl<H: Host> Rt<H> {
                 st.modules.push(Module { desc: d, begin, table, library, position });
             }
             loaded.modules += 1;
-        }
-        if ks_big {
-            eprintln!("[ks-detail] load_native make_table: slots={} ({:.1}M) lits={} ({:.1}M) strs={} ({:.1}M)",
-                tot_slots, (tot_slots * SLOT_WORDS * 8) as f64 / 1048576.0,
-                tot_lits, (tot_lits * 8) as f64 / 1048576.0,
-                tot_strs, tot_str_bytes as f64 / 1048576.0);
         }
         drop(resolved_slots);
         // Slots resolved before point at stubs, which reach the new native code too; linking them skips the stub.

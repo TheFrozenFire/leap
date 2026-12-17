@@ -2391,8 +2391,6 @@ impl Info {
     /// Index the namespace entries added so far for [`Info::namespace_modules`]. A lanes build's zygote indexes them
     /// before it forks, so that each lane's process inherits the index instead of building it.
     pub fn index_namespaces(&mut self) {
-        let ks_p = std::env::var_os("LEAP_KS_PROBE").is_some() && self.namespace_indexed < self.added.len();
-        let added_len = self.added.len();
         for i in self.namespace_indexed..self.added.len() {
             if let Some((m, x)) = self.added.module_and_ns(i) {
                 let link = u32::try_from(self.namespace_links.len()).expect("namespace links below 2^32");
@@ -2401,9 +2399,6 @@ impl Info {
             }
         }
         self.namespace_indexed = self.added.len();
-        if ks_p {
-            eprintln!("[ks-detail] index_namespaces: added={} links={}", added_len, self.namespace_links.len());
-        }
     }
 
     /// Prepare zygote metadata before forking a lane: finish incremental indices so lanes inherit them read-only.

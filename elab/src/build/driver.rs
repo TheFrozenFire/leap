@@ -476,7 +476,6 @@ fn build_with(
     let set_renamed = visible_renames(&set_renames, |_| true);
     let set_renamed_stock = renamed_stock(&set_renames);
     let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
-    ks_probe("vis.after_modules");
     let mut bootstrap_lease_early: Option<DependencyImage> = None;
     let kernel_prep = if kernel_worker.is_ok() {
         let prep = start_prepare_dependencies(&mut artifacts, &modules, &set, cache_source);
@@ -546,7 +545,6 @@ fn build_with(
         crate::elab::return_freed_memory();
     }
     pexport.omit_empty_dependencies(&layout.names[..layout.deps]);
-    ks_probe("vis.after_pexport");
     // For plan builds without parser bootstrap (`leap build`, `leap lean`), cache the pure-Rust
     // dependency parser base BEFORE interning per-build module names so `lake serve` reuses it
     // directly across every file in the workspace without rebuilding `Parsers::new` + `dependencies`.
@@ -566,7 +564,6 @@ fn build_with(
             crate::parse::cache::save(&base_parser_cache, &m.st, first_base_parser_name, ps)
         })
     });
-    ks_probe("vis.after_base_ps");
     for k in layout.deps..layout.names.len() {
         // A module name as `Name.toString` writes it (`elab.«13407»`).
         let name = crate::meta::discr::parse_name(&mut m.st.names, &layout.names[k]);
@@ -591,7 +588,6 @@ fn build_with(
             .map(|k| k as u32)
             .collect()
     };
-    ks_probe("vis.after_add_mods");
     m.info.plan_views(m.modules.as_ref().expect("the build's modules"), planned_modules.iter().copied());
     m.modules.as_mut().expect("the build's modules").clear_closures();
     crate::elab::return_freed_memory();
@@ -825,7 +821,6 @@ fn build_with(
             cx.e.m.kernel_replayed.clear();
             cx.e.m.kernel_replayed.shrink_to_fit();
             crate::elab::return_freed_memory();
-            ks_probe("after_drop_zygote");
             in_process_single = true;
             if crate::instr::enabled() {
                 let unit = serde_json::json!({"unit": "startup", "module": null, "stage": "startup", "instructions": shared.0,
@@ -952,7 +947,6 @@ fn build_with(
             cx.e.m.kernel_replayed.clear();
             cx.e.m.kernel_replayed.shrink_to_fit();
             crate::elab::return_freed_memory();
-            ks_probe("after_drop_single_nonlane");
         }
         out
     };
@@ -1512,20 +1506,8 @@ fn compare_ir(
     }
 }
 
-pub(crate) fn resident_anon_mib() -> u64 {
-    resident().0 >> 20
-}
-
-pub(crate) fn ks_probe(label: &str) {
-    if std::env::var_os("LEAP_KS_PROBE").is_some() {
-        let (anon, file) = resident();
-        eprintln!("[ks-probe] {label}: anon={} MiB file={} MiB", anon >> 20, file >> 20);
-    }
-}
-
 fn startup_phase(name: &str, start: &mut u64) {
     if std::env::var_os("LEAP_LOG_STARTUP").is_some()
-        || std::env::var_os("LEAP_KS_PROBE").is_some()
         || crate::cli::is_verbose()
     {
         let end = crate::instr::raw();
@@ -2327,10 +2309,8 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     // `include_str` match stock Lake. Synthetic stock-export layouts canonicalize their symlink farms in `Layout::place`.
     // `lean` reads its file as bytes and decodes them lossily (`decodeLossyUTF8`); `mkInputContext` normalizes its line
     // endings (`String.crlfToLf`, which keeps every character's line and column).
-    ks_probe("mod.start");
     let text = std::fs::read(file).map(|b| crlf_to_lf(decode_lossy_utf8(&b)));
     let name = enter_module(cx, m);
-    ks_probe("mod.after_enter");
     stages.load += crate::instr::raw() - i0;
     if let Some(reason) = cx.e.m.import_conflict() {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
@@ -2372,7 +2352,6 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     }
     let mut mod_phase = crate::instr::raw();
     startup_phase("module begin", &mut mod_phase);
-    ks_probe("mod.after_begin_module");
     // Import initializers register aliases before the imported parser descriptions use them.
     let i0 = crate::instr::raw();
     let aliases = match crate::elab::lean_meta::parser::registered_aliases(e) {
@@ -2383,7 +2362,6 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let mut src = Src::new(&mut *e, boot);
     if drop_export_after_start {
         fe.start_once(&mut cx.ps, &mut src, &cx.export);
-        ks_probe("mod.after_fe_start");
         cx.export = Default::default();
         cx.ps.release_single_module_scratch();
         e.m.env.clear_decode_memos();
@@ -2391,10 +2369,8 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         e.m.st.ex.release_unused_pages();
         lean_rt::obj::reclaim_unused_small_objects_now();
         crate::elab::return_freed_memory();
-        ks_probe("mod.after_drop_export");
     } else {
         fe.start(&mut cx.ps, &mut src, &cx.export);
-        ks_probe("mod.after_fe_start");
     }
     startup_phase("module fe.start", &mut mod_phase);
     stages.parse += crate::instr::raw() - i0;
@@ -2410,10 +2386,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     // Lean's frontend logs a command's parse and elaboration errors and goes on with the next command; a module whose
     // messages have errors fails, at its first.
-    if crate::elab::proof_signature::ProofOracleSession::enabled() {
-        let session = crate::elab::proof_signature::ProofOracleSession::prepare(e, m, header.to_syntax().has_atom("module"), file, &text, settings);
-        e.proof_oracle = Some(Box::new(session));
-    } else if cx.solo_lane && !profiling && !crate::tactic_dump::enabled() && !e.m.opts.in_server {
+    if cx.solo_lane && !profiling && !crate::tactic_dump::enabled() && !e.m.opts.in_server {
         if let Some(session) = crate::elab::proof_pool::ProofPoolSession::prepare(e, m, header.to_syntax().has_atom("module"), file, &text, settings) {
             e.proof_pool = Some(Box::new(session));
         }
@@ -2455,20 +2428,6 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             first_error = Some(Status::Failed { stage: "parse", command: Some(k), line: Some(line_num), kind: None, reason: errors.join("\n") });
         }
         if Frontend::is_eoi(&cx.ps, &stx) {
-            if std::env::var_os("LEAP_KS_PROBE").is_some() {
-                let (dec_counts, dec_bytes) = e.m.env.census_decoded();
-                let (so_live, so_res) = lean_rt::obj::small_object_memory();
-                eprintln!(
-                    "[ks-detail] at_eoi: ex_local={} ({:.1}M) decoded={:?} ({:.1}M) small_obj={:.1}/{:.1}M",
-                    e.m.st.ex.local_len(),
-                    (e.m.st.ex.local_len() * crate::expr::Exprs::census_node_bytes()) as f64 / (1024.0 * 1024.0),
-                    dec_counts,
-                    dec_bytes as f64 / (1024.0 * 1024.0),
-                    so_live as f64 / (1024.0 * 1024.0),
-                    so_res as f64 / (1024.0 * 1024.0),
-                );
-            }
-            ks_probe("mod.at_eoi");
             match crate::elab::proof_pool::drain_all_and_flush_messages(e, &mut consts) {
                 Ok(Some(err)) if first_error.is_none() => {
                     first_error = Some(Status::Failed { stage: "elaborate", command: Some(err.command), line: Some(err.line), kind: err.kind, reason: err.reason });
@@ -2497,7 +2456,6 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         }
         let terminal = Frontend::is_terminal(&cx.ps, &stx);
         // The command's first line, after the whitespace and comments before it.
-        let cmd_anon0 = if std::env::var_os("LEAP_KS_PROBE").is_some() { resident_anon_mib() } else { 0 };
         let cmd_line = {
             let rest = &text[start..fe.file.pos as usize];
             let lead = rest.lines().take_while(|l| { let t = l.trim(); t.is_empty() || t.starts_with("--") }).count();
@@ -2599,14 +2557,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                         Ok(errs) => errs,
                         Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason }),
                     };
-                    let a_pre_lint = if std::env::var_os("LEAP_KS_PROBE").is_some() { resident_anon_mib() } else { 0 };
                     let linted = e.lean_meta_frontend_linters(&top_ref);
-                    if std::env::var_os("LEAP_KS_PROBE").is_some() {
-                        let a_post_lint = resident_anon_mib();
-                        if a_pre_lint >= cmd_anon0 + 2 || a_post_lint >= a_pre_lint + 2 {
-                            eprintln!("[ks-detail] cmd #{k} split: elab={cmd_anon0}->{a_pre_lint}M lint={a_pre_lint}->{a_post_lint}M");
-                        }
-                    }
                     if linted.is_ok() {
                         errors.extend(proof_errors);
                         errors.extend(e.command_logged_errors());
@@ -2684,12 +2635,6 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             Ok(_) => {}
         }
         e.mark_kernel_batch();
-        if std::env::var_os("LEAP_KS_PROBE").is_some() {
-            let cmd_anon1 = resident_anon_mib();
-            if cmd_anon1 >= cmd_anon0 + 3 {
-                eprintln!("[ks-detail] cmd #{k} line={cmd_line} kind={kind:?}: {cmd_anon0} -> {cmd_anon1} MiB (+{}M)", cmd_anon1 - cmd_anon0);
-            }
-        }
         if terminal { break; }
     }
     let meta0 = meta_instructions();
@@ -2707,10 +2652,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
         }
     }
-    if let Some(pool) = e.proof_pool.take() {
-        pool.report_if_verbose(m);
-    }
-    let oracle_res = e.proof_oracle.take().map(|s| s.finish_and_report(m));
+    let _ = e.proof_pool.take();
     let end = e.end_file();
     stages.elaborated(i0, meta0, workers0);
     startup_phase("module commands", &mut mod_phase);
@@ -2719,9 +2661,6 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     }
     if let Some(failed) = first_error {
         return failed;
-    }
-    if let Some(Err(reason)) = oracle_res {
-        return Status::Failed { stage: "elaborate", command: None, line: None, kind: None, reason };
     }
     let imports = fe.imports.clone();
     if drop_export_after_start {

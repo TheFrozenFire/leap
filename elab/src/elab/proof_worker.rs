@@ -1,4 +1,5 @@
 //! One thread-owned elaborator for declaration bodies in a module.
+#![forbid(unsafe_code)]
 use super::Elab;
 use super::lean_meta::ProofRuntime;
 use crate::meta::Meta;
@@ -157,7 +158,6 @@ impl ProofPool {
                 };
                 let mut cursor = WorkerCursor::default();
                 let mut jobs_done: usize = 0;
-                let probe = std::env::var_os("LEAP_KS_PROBE").is_some();
                 let (lock, cv) = &*queue;
                 loop {
                     let job = {
@@ -188,9 +188,6 @@ impl ProofPool {
                     }
                     if large_scratch || released_objects {
                         crate::elab::return_freed_memory();
-                    }
-                    if probe && matches!(jobs_done, 1 | 10 | 50 | 100) {
-                        crate::build::driver::ks_probe(&format!("worker.{idx}.jobs_{jobs_done}"));
                     }
                 }
             })

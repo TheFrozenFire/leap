@@ -7946,21 +7946,8 @@ fn import_built<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, i: usize) -> R<State> 
         if let Some(p) = taker.clone() { rt.host.exts.applied.insert(i, (p, 0)); }
         return Ok(state);
     }
-    let ks_ext = std::env::var_os("LEAP_KS_PROBE").is_some();
-    let a0_ext = if ks_ext { crate::build::driver::resident_anon_mib() } else { 0 };
     let built = super::meters::publication(i, "import", || import_work(rt, |rt| build_state(rt, ext)), |_| false)?;
     let state = super::meters::publication(i, "build", || import_work(rt, |rt| built.publish(rt, i)), |_| false)?;
-    if ks_ext {
-        let a1_ext = crate::build::driver::resident_anon_mib();
-        if a1_ext >= a0_ext + 2 {
-            let ename = persistent_ext(rt, i).ok().flatten().map(|p| name_text(p.ref_handle().field(1))).unwrap_or_else(|| format!("ext#{i}"));
-            eprintln!("[ks-detail] build_state {ename}: {a0_ext} -> {a1_ext} MiB (+{}M)", a1_ext - a0_ext);
-            if ename == "Lean.Parser.parserExtension" {
-                let bt = std::backtrace::Backtrace::force_capture().to_string();
-                for ln in bt.lines().take(35) { eprintln!("[ks-bt] {ln}"); }
-            }
-        }
-    }
     let Some(view) = view else { return Ok(state) };
     let Some(p) = persistent_ext(rt, i)? else { return Ok(state) };
     let taker = rt.host.exts.applied.get(&i).filter(|(q, taken)| *q == p && *taken == 0).map(|_| p);
@@ -7988,17 +7975,8 @@ fn import_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<State> {
             return Ok(state);
         }
     }
-    let ks_ext = std::env::var_os("LEAP_KS_PROBE").is_some();
-    let a0_ext = if ks_ext { crate::build::driver::resident_anon_mib() } else { 0 };
     let built = super::meters::publication(i, "import", || import_work(rt, |rt| build_state(rt, ext)), |_| false)?;
     let state = super::meters::publication(i, "build", || import_work(rt, |rt| built.publish(rt, i)), |_| false)?;
-    if ks_ext {
-        let a1_ext = crate::build::driver::resident_anon_mib();
-        if a1_ext >= a0_ext + 2 {
-            let ename = persistent_ext(rt, i).ok().flatten().map(|p| name_text(p.ref_handle().field(1))).unwrap_or_else(|| format!("ext#{i}"));
-            eprintln!("[ks-detail] build_state {ename}: {a0_ext} -> {a1_ext} MiB (+{}M)", a1_ext - a0_ext);
-        }
-    }
     rt.host.exts.import_states.insert(i, state.clone());
     Ok(state)
 }
@@ -12549,9 +12527,7 @@ fn regular_init_fn<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Na
 /// modules it links. What the initializers register (extensions, attributes) is in the states computed afterwards.
 /// `Err`: the `IO.Error` an initializer threw, owned, as `importModules`' error.
 pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<(), O>> {
-    let ks = std::env::var_os("LEAP_KS_PROBE").is_some();
     let env_root = environment(rt, module)?;
-    if ks { crate::build::driver::ks_probe("inits.after_env"); }
     let (header, srcs) = {
         let i = imported(rt, module)?;
         (i.header.clone(), i.srcs.clone())
@@ -12560,11 +12536,6 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
         Src::Image(i) => rt.host.pending_inits.contains_key(&(*i as usize)),
         Src::Build(_, id) => !rt.host.exts.ran_build_inits.contains(id) && rt.host.exts.build_has_regular_init.get(id).copied().unwrap_or(true),
     };
-    if ks {
-        let n_img = srcs.iter().filter(|(s, _)| matches!(s, Src::Image(_)) && waiting(rt, s)).count();
-        let n_bld = srcs.iter().filter(|(s, _)| matches!(s, Src::Build(_, _)) && waiting(rt, s)).count();
-        eprintln!("[ks-detail] run_initializers: total_srcs={} waiting_img={} waiting_build={}", srcs.len(), n_img, n_bld);
-    }
     if !srcs.iter().any(|(src, _)| waiting(rt, src)) {
         return Ok(Ok(()));
     }
@@ -12578,26 +12549,15 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
             if !waiting(rt, src) {
                 continue;
             }
-            let a0 = if ks { crate::build::driver::resident_anon_mib() } else { 0 };
             let m = modules.get(k).ok_or_else(|| Trap("missing effective import".into()))?;
             if let Src::Image(i) = src {
-                let mname = if ks { lean_rt::name::to_string(rt.host.im.module_name(*i as usize)) } else { String::new() };
                 if let Err(e) = run_image_initializers(rt, *i as usize, env_root.ref_handle(), opts, m)? {
                     return Ok(Err(e));
                 }
-                if ks {
-                    let a1 = crate::build::driver::resident_anon_mib();
-                    if a1 >= a0 + 2 { eprintln!("[ks-detail] init img {mname}: {a0} -> {a1} MiB (+{}M)", a1 - a0); }
-                }
                 continue;
             }
-            let bname = if ks { if let Src::Build(_, id) = src { rt.host.exts.module_name(*id).to_string() } else { String::new() } } else { String::new() };
             let idx = Obj::<lean_rt::view::Nat>::small(k);
             let out = lean_rt::calls::run_module_inits(rt, env_root.clone().into_obj(), opts, m, idx.borrow(), Erased)?;
-            if ks {
-                let a1 = crate::build::driver::resident_anon_mib();
-                if a1 >= a0 + 2 { eprintln!("[ks-detail] init bld {bname}: {a0} -> {a1} MiB (+{}M)", a1 - a0); }
-            }
             // `EST.Out.ok ()` or `EST.Out.error e`.
             if out.borrow().obj_tag() != 0 {
                 return Ok(Err(out.borrow().erase().field(0).to_owned().into_raw()));

@@ -32,7 +32,6 @@ mod grind;
 mod discr_tree;
 mod handles;
 mod info;
-pub(super) use info::take_worker_iconv_breakdown_us;
 mod ir_compare;
 mod instances;
 mod kernel_exception;
@@ -2252,7 +2251,6 @@ impl<C: Core> Meta<C> {
         if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
             eprintln!("  meta.load_images: {} ms ({} modules)", t0.elapsed().as_millis(), images.modules().len());
         }
-        crate::build::driver::ks_probe("meta.after_load_images");
         Some(Self::from_images(&path, images))
     }
 
@@ -2274,7 +2272,6 @@ impl<C: Core> Meta<C> {
             if log_startup {
                 eprintln!("  meta.{label}: {} ms", t_phase.elapsed().as_millis());
             }
-            crate::build::driver::ks_probe(&format!("meta.{label}"));
             t_phase = std::time::Instant::now();
         };
         let run_initializers = matches!(&initialization, RuntimeInitialization::Run);
@@ -2486,13 +2483,9 @@ impl<C: Core> Meta<C> {
                 rt.host.imported_regular_inits_ready = true;
                 rt.host.imported_fns_len = rt.fns.len();
             }
-            crate::build::driver::ks_probe("meta.before_run_inits");
             let t = std::time::Instant::now();
             let n = rt.init_order.len();
             let failed = rt.run_inits();
-            if std::env::var_os("LEAP_KS_PROBE").is_some() {
-                eprintln!("[ks-detail] after run_inits({n}): anon={}M", crate::build::driver::resident_anon_mib());
-            }
             rt.release_prepared_cache();
             if std::env::var_os("LEAP_TRACE_META").is_some() || crate::cli::is_verbose() {
                 eprintln!("meta layer: ran {n} initializers in {:?}, {} failed", t.elapsed(), failed.len());
@@ -3778,7 +3771,6 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
         .map(|()| {
             let server = options::in_server(rt);
             rt.elab().m.set_server_level(module, server);
-            crate::build::driver::ks_probe("begin_mod.after_prepare");
         })
         .and_then(|()| traces::begin_profile(rt))
         .and_then(|()| {
@@ -3790,19 +3782,15 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
                 }
                 Err(e) => env::io_error_trap(rt, e, "the imports' initializers"),
             };
-            crate::build::driver::ks_probe("begin_mod.after_inits");
             r
         })
         .and_then(|()| {
             let env = env::environment(rt, module)?;
-            crate::build::driver::ks_probe("begin_mod.after_env");
             Ok(env)
         })
         .and_then(|env| {
             options::apply_module(rt, &env)?;
-            crate::build::driver::ks_probe("begin_mod.after_opts");
             drop(options::install_package(rt, env)?);
-            crate::build::driver::ks_probe("begin_mod.after_pkg");
             lean_rt::calls::reset_frontend_linters(rt, Obj::scalar(0), lean_rt::typed::Erased)
         })
         .and_then(|out| io_value(rt, out, "the frontend's linter state").map(drop))
@@ -3934,12 +3922,10 @@ pub(in crate::elab) fn begin_proof_module<C: Core>(e: &mut Elab<C>, file: &str, 
         // populating process-wide IO.Refs and transferring all initialized constants via `InitializedConstants`.
         .and_then(|()| {
             let env = env::environment(rt, module)?;
-            crate::build::driver::ks_probe("begin_proof.after_env");
             Ok(env)
         })
         .and_then(|env| {
             options::apply_module(rt, &env)?;
-            crate::build::driver::ks_probe("begin_proof.after_opts");
             lean_rt::calls::reset_frontend_linters(rt, Obj::scalar(0), lean_rt::typed::Erased)
         })
         .and_then(|out| io_value(rt, out, "the frontend's linter state").map(drop))

@@ -185,11 +185,8 @@ pub(crate) struct ProofPoolSession {
 
 impl ProofPoolSession {
     pub(crate) fn configured_workers() -> usize {
-        if let Ok(v) = std::env::var("LEAP_PROOF_WORKERS") {
-            return v.trim().parse::<usize>().unwrap_or(0);
-        }
         let cpus = std::thread::available_parallelism().map_or(4, |n| n.get());
-        cpus.saturating_sub(2).clamp(1, 5)
+        cpus.saturating_sub(2).clamp(1, 3)
     }
 
     pub(crate) fn prepare(
@@ -304,14 +301,9 @@ impl ProofPoolSession {
             let file_name = self.file_name.clone();
             let file_text = self.file_text.clone();
             let settings = self.settings.clone();
-            let w_idx = pool.worker_count();
             pool.spawn_worker(move || {
-                let probe = std::env::var_os("LEAP_KS_PROBE").is_some();
-                if probe { crate::build::driver::ks_probe(&format!("worker.{w_idx}.before_rt")); }
                 let lifetime = runtime.install()?;
-                if probe { crate::build::driver::ks_probe(&format!("worker.{w_idx}.after_rt")); }
                 let m = base.install();
-                if probe { crate::build::driver::ks_probe(&format!("worker.{w_idx}.after_base")); }
                 let mut elab = Elab::new(m);
                 elab.rec_eqn_infos = rec_eqn_infos;
                 elab.project_options = project_options;
@@ -322,9 +314,7 @@ impl ProofPoolSession {
                 elab.file_text = file_text.clone();
                 elab.file_lines = crate::parse::engine::line_starts(&file_text);
                 lean_meta::begin_proof_module(&mut elab, &file_name, &file_text, settings.as_deref())?;
-                if probe { crate::build::driver::ks_probe(&format!("worker.{w_idx}.after_begin")); }
                 lean_meta::install_worker_import_built(&mut elab, import_built)?;
-                if probe { crate::build::driver::ks_probe(&format!("worker.{w_idx}.after_import_built")); }
                 elab.m.project_opts = crate::meta::Opts::default();
                 for (k, v) in &elab.project_options { elab.m.project_opts.set(k, v); }
                 elab.m.opts = elab.m.project_opts;
@@ -334,44 +324,6 @@ impl ProofPoolSession {
         Ok(self.pool.as_mut().expect("initialized proof pool"))
     }
 
-    pub(crate) fn report_if_verbose(&self, module: &str) {
-        if std::env::var("LEAP_PROOF_POOL_STATS").ok().is_some_and(|v| !v.is_empty() && v != "0") {
-            let workers = self.pool.as_ref().map_or(0, ProofPool::worker_count);
-            let (ic_env, ic_conv, ic_tact, ic_decl, d_lctx, d_inst, d_term, d_map) = super::lean_meta::take_worker_iconv_breakdown_us();
-            eprintln!(
-                "proof-pool {module}: workers={workers}/{} proofs={}/{} refused={} lints={}/{} (inline={}) cap={:.1}ms[mod={:.0} tr={:.0} sc={:.0} rl={:.0} ext={:.0} bd={:.0} oth={:.0}](l={:.1}ms) wait={:.1}ms(l={:.1}ms) w_elab={:.1}ms w_iconv={:.1}ms(env={:.0} conv={:.0} tact={:.0} decl={:.0}[lctx={:.0} inst={:.0} term={:.0} map={:.0}]) w_lint={:.1}ms",
-                self.max_workers,
-                self.stats.committed,
-                self.stats.dispatched,
-                self.stats.refused,
-                self.stats.lints_completed,
-                self.stats.lints_dispatched,
-                self.stats.lints_inline,
-                self.stats.capture_us as f64 / 1000.0,
-                self.stats.cap_mod_us as f64 / 1000.0,
-                self.stats.cap_trans_us as f64 / 1000.0,
-                self.stats.cap_scope_us as f64 / 1000.0,
-                self.stats.cap_realize_us as f64 / 1000.0,
-                self.stats.cap_ext_us as f64 / 1000.0,
-                self.stats.cap_body_us as f64 / 1000.0,
-                self.stats.cap_other_us as f64 / 1000.0,
-                self.stats.lint_capture_us as f64 / 1000.0,
-                self.stats.drain_wait_us as f64 / 1000.0,
-                self.stats.lint_wait_us as f64 / 1000.0,
-                self.stats.worker_elab_us as f64 / 1000.0,
-                self.stats.worker_iconv_us as f64 / 1000.0,
-                ic_env as f64 / 1000.0,
-                ic_conv as f64 / 1000.0,
-                ic_tact as f64 / 1000.0,
-                ic_decl as f64 / 1000.0,
-                d_lctx as f64 / 1000.0,
-                d_inst as f64 / 1000.0,
-                d_term as f64 / 1000.0,
-                d_map as f64 / 1000.0,
-                self.stats.worker_lint_us as f64 / 1000.0,
-            );
-        }
-    }
 }
 
 /// Dispatch an eligible theorem body onto the production `ProofPool`, returning a stub `Elaborated`

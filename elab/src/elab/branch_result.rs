@@ -1,4 +1,5 @@
 //! An elaborated declaration transported back to the command thread.
+#![forbid(unsafe_code)]
 use super::Elab;
 use super::decl::{DeclKind, Elaborated, PreDefGroup, PreDefRealization};
 use crate::branch_terms::{BranchSyntax, BranchTerms, TermRoots};

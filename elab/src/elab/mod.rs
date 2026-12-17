@@ -659,7 +659,6 @@ pub struct Elab<C: Core> {
     pub module_aux_lemmas: ModuleList<AuxLemma>,
     /// The structural and well-founded recursive definitions the file made (Lean's `Structural.eqnInfoExt` and
     /// `WF.eqnInfoExt`), under each function of their clique.
-    pub(crate) proof_oracle: Option<Box<proof_signature::ProofOracleSession>>,
     pub(crate) proof_pool: Option<Box<proof_pool::ProofPoolSession>>,
     pub(crate) pending_proof_names: rustc_hash::FxHashSet<Name>,
     pub(in crate::elab) rec_eqn_infos: rustc_hash::FxHashMap<Name, std::sync::Arc<predef::fun_ind::RecEqnInfo>>,
@@ -1042,7 +1041,6 @@ impl<C: Core> Elab<C> {
             macro_seq: 0,
             module_aux_lemmas: ModuleList::new(&module_marks, ListKind::Lemmas),
             module_marks,
-            proof_oracle: None,
             proof_pool: None,
             pending_proof_names: Default::default(),
             rec_eqn_infos: Default::default(),

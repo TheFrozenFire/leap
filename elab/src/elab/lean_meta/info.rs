@@ -1252,12 +1252,10 @@ impl Conv {
             if !d.declared() {
                 continue;
             }
-            let t_l = std::time::Instant::now();
             let un = syntax::lean_name_owned(&mut rt.host, d.user_name);
             let lctx = self.lctx(rt, d.lctx)?;
             let insts = self.insts(rt, d.lctx)?;
             let ty = self.term(rt, d.ty)?;
-            WORKER_DECL_LCTX_US.fetch_add(t_l.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
             let kind = match d.kind {
                 crate::meta::MKind::Natural => 0,
                 crate::meta::MKind::Synthetic => 1,
@@ -1267,12 +1265,8 @@ impl Conv {
             // Its assignment, instantiated (`mctxAfter.eAssignment`, where the unused variables linter finds the uses
             // in a tactic's proof); the metavariables it mentions are declared too.
             if let Some(v) = rt.elab().m.assignment(x) {
-                let t_i = std::time::Instant::now();
                 let v = rt.elab().m.instantiate_mvars_batched(v, &mut inst_pass1_cache, &mut inst_already_norm);
-                WORKER_DECL_INST_US.fetch_add(t_i.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
-                let t_t = std::time::Instant::now();
                 let v = self.recorded_term(rt, v)?;
-                WORKER_DECL_TERM_US.fetch_add(t_t.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
                 assigns.push((x, v));
             }
             // Its delayed assignment, through which Lean instantiates a recorded term that abstracts a metavariable
@@ -1376,7 +1370,6 @@ impl Conv {
                 stack.extend(deps[&y].iter().filter(|z| !done.contains(z)).map(|&z| (z, false)));
             }
         }
-        let t_m = std::time::Instant::now();
         let mut parts_of: FxHashMap<u32, DeclParts> = decls.into_iter().collect();
         let mut m = empty_mctx_obj(rt)?;
         let num_exprs = order.len();
@@ -1411,7 +1404,6 @@ impl Conv {
         let target = self.trees_mctx();
         fill_context(shell, m.borrow());
         rt.host.frozen_mctxs.insert(target.borrow(), ContextStorage::Frozen);
-        WORKER_DECL_MAP_US.fetch_add(t_m.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
 
@@ -1885,13 +1877,8 @@ fn convert_with_opts<C: Core>(
             rt.host.info_epoch
         }
     };
-    let track = epoch_override.is_some();
-    let t_env = track.then(std::time::Instant::now);
     let module = rt.elab().module;
     let env = env::environment(rt, module)?.into_obj();
-    if let Some(t) = t_env {
-        WORKER_ICONV_ENV_US.fetch_add(t.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
-    }
     // The variables' names are Lean's `_uniq.n`, each kind of each conversion numbered in a range of 2^32 of its own,
     // above the ranges of Lean code's runs (`frame::RUN_NAMES`); Lean code's name generator in the trees' contexts
     // takes a prefix of its own.
@@ -1909,29 +1896,17 @@ fn convert_with_opts<C: Core>(
         conv.tactic_history = std::mem::take(&mut rt.host.info_history);
     }
     let outer = rt.host.info_conv.replace(conv);
-    let t_conv = track.then(std::time::Instant::now);
     let r = convert_all(rt, ts, holes).and_then(|ts| {
-        if let Some(t) = t_conv {
-            WORKER_ICONV_CONV_US.fetch_add(t.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
-        }
         with_conv(rt, |c, rt| {
-            let t_tact = track.then(std::time::Instant::now);
             c.finish_tactics(rt)?;
-            if let Some(t) = t_tact {
-                WORKER_ICONV_TACT_US.fetch_add(t.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
-            }
             if live {
                 rt.host.info_projection = c.last_projection.take();
                 rt.host.info_history = std::mem::take(&mut c.tactic_history);
             }
             if !live {
-                let t_decl = track.then(std::time::Instant::now);
                 c.declare(rt)?;
                 for t in &ts {
                     rt.host.frozen_mctxs.insert_frozen_tree(t.0.borrow());
-                }
-                if let Some(t) = t_decl {
-                    WORKER_ICONV_DECL_US.fetch_add(t.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
                 }
             }
             Ok(ts)
@@ -2759,26 +2734,3 @@ mod tests {
     }
 }
 
-static WORKER_ICONV_ENV_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static WORKER_ICONV_CONV_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static WORKER_ICONV_TACT_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static WORKER_ICONV_DECL_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-static WORKER_DECL_LCTX_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static WORKER_DECL_INST_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static WORKER_DECL_TERM_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static WORKER_DECL_MAP_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-pub(crate) fn take_worker_iconv_breakdown_us() -> (u64, u64, u64, u64, u64, u64, u64, u64) {
-    use std::sync::atomic::Ordering::Relaxed;
-    (
-        WORKER_ICONV_ENV_US.swap(0, Relaxed),
-        WORKER_ICONV_CONV_US.swap(0, Relaxed),
-        WORKER_ICONV_TACT_US.swap(0, Relaxed),
-        WORKER_ICONV_DECL_US.swap(0, Relaxed),
-        WORKER_DECL_LCTX_US.swap(0, Relaxed),
-        WORKER_DECL_INST_US.swap(0, Relaxed),
-        WORKER_DECL_TERM_US.swap(0, Relaxed),
-        WORKER_DECL_MAP_US.swap(0, Relaxed),
-    )
-}

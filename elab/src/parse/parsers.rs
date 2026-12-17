@@ -948,14 +948,6 @@ impl Parsers {
         for (ns, list) in deferred {
             scope.deferred_scoped.insert(ns, Rc::new(list));
         }
-        if std::env::var_os("LEAP_KS_PROBE").is_some() {
-            let scoped_entries: usize = scope.scoped.values().map(|v| v.len()).sum();
-            let def_entries: usize = scope.deferred_scoped.values().map(|v| v.len()).sum();
-            let global_decls: usize = scope.cats.values().map(|c| c.decls.len()).sum();
-            eprintln!("[ks-detail] scope_once: order={} cats={} global_decls={} scoped_ns={} scoped_entries={} deferred_ns={} deferred_entries={} tokens={}",
-                order.len(), scope.cats.len(), global_decls, scope.scoped.len(), scoped_entries,
-                scope.deferred_scoped.len(), def_entries, scope.tokens.iter().count());
-        }
         scope
     }
     /// Discard parser-prefix caches and eval memos unused once a single-module build's starting
