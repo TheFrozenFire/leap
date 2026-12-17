@@ -9,7 +9,18 @@ Design documents for parts of leap, and directions we mean to pursue.
 - [Info's imported view and the module's overlay](info-view-overlays.md): how elaboration data splits into the imports' view and the module's own changes.
 - [Parallel elaboration within a module](intra-module-parallelism.md): theorem proofs on task workers beside the command thread.
 - [How leap counts heartbeats](heartbeats.md): the heartbeat metric, its rules and its checks.
-- [What leap's kernel guarantee covers](kernel-soundness/production-applicability.md): the scope of the kernel's soundness theorems and the conditions they need.
+
+## Kernel soundness
+
+- [What Leap's kernel guarantee covers](kernel-soundness/production-applicability.md): the scope of the kernel's soundness theorems, call alphabet, and release-coverage checklist.
+- [The kernel's end statement in leap's terms](kernel-soundness/kernel-end-statement-leap.md): the single-session (`kernel_sound`) and multi-process (`kernel_sound_dag`) soundness theorems stated in terms of Leap's calls and metalean's typing rules.
+- [Kernel soundness: trusted base and assumptions](kernel-soundness/stateful-layer-premises.md): what remains trusted outside the proof and the conditions required to apply the theorems.
+- [A derivation contract for the value-based kernel](kernel-soundness/kernel-contract.md): how safe declaration checking yields derivations while keeping closures, numeral computation, and sharing.
+- [The calculus boundary for a value-based Lean kernel](kernel-soundness/calculus-boundary.md): how native arithmetic, projections, and partially applied recursors cross into metalean's typing derivations.
+- [Admission of inductive blocks and quotients](kernel-soundness/inductive-admission.md): rules for admitting inductive blocks and quotient declarations on submitted terms.
+- [Metatheory of nested inductives](kernel-soundness/nested-inductive-metatheory.md): unique typing and subject reduction for nested inductive blocks.
+- [A set model for nested inductive blocks](kernel-soundness/nested-inductive-consistency.md): set-model consistency for supported positive nested positional inductive blocks.
+- [Native arithmetic by checked equations](kernel-soundness/native-equations.md): equation-schema checks that justify native big-integer arithmetic on `Nat` numerals.
 
 ## Directions
 
