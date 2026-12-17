@@ -20,9 +20,13 @@ open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Statement Layered.Sim Layer
 
 /-! ### 1. M6 ABI/call surface, `RunsM6`, and `InventoryModeledM6` (`stateful-layer-m6.md` §4.1) -/
 
+/-- Logical identifier of an open module-artifact checkpoint token. -/
 abbrev ModuleTokenId := Nat
+/-- Logical identifier of an immutable in-process frozen kernel snapshot (`Arc<Frozen>`). -/
 abbrev FrozenId := Nat
+/-- Logical identifier of a background checking thread pool (`Checkers`). -/
 abbrev PoolId := Nat
+/-- Extracted Rust I/O error type (`std::io::Error`) returned by snapshot file operations. -/
 abbrev IoError := core.io.error.Error
 
 /-- A module argument at the Rust ABI boundary (`artifact/mod.rs:29-37`, `stateful-layer-m6.md`
@@ -34,7 +38,8 @@ structure AbiModuleArg where
   imports : List (U32 × Model.Digest)
   partialAxioms : List (U32 × U32)
 
-/-- Raw M6 call alphabet extending `Call` (`stateful-layer-m6.md` §4.1). -/
+/-- Public kernel call alphabet for multi-process builds, extending single-session `Call` with modules, root views, saved-image snapshots, freeze/thaw, and checker pools.
+Raw M6 call alphabet extending `Call` (`stateful-layer-m6.md` §4.1). -/
 inductive CallM6 where
   | session (c : Call)
   | newRoot (threads : NonZeroUsize)
@@ -78,10 +83,12 @@ abbrev CallReturnM6 : CallM6 → Type
   | .cloneCheckers _ => PoolId
   | .bindCheckers .. => Unit
 
+/-- One normally returning multi-process kernel call paired with its return value. -/
 structure EventM6 where
   call : CallM6
   ret : CallReturnM6 call
 
+/-- A return-ordered sequence of completed multi-process kernel calls for one process. -/
 abbrev TranscriptM6 := List EventM6
 
 def abiSlice {α : Type} (xs : List α) (h : xs.length ≤ Usize.max) : Slice α :=
@@ -114,7 +121,8 @@ def AbiModuleArg.AtABI (arg : AbiModuleArg) (raw : parse.artifact.Module) : Prop
       partial_axioms := abiSlice arg.partialAxioms hm
     }
 
-/-- M6 host state across normally returning calls (`stateful-layer-m6.md` §4.1):
+/-- Public handle table of one multi-process kernel process across call boundaries.
+M6 host state across normally returning calls (`stateful-layer-m6.md` §4.1):
 ownership of both session and module checkpoints lives in the extracted `U64` data
 (`Input.transaction` and `Checkpoint.owner`). -/
 structure HostStateM6 where
@@ -277,6 +285,7 @@ def LoadBootstrapStep (isRoot : Bool) (backing : Backing) (secs : List (U32 × M
      else snapshot.load_bootstrap_mapped)
       backing (abiSections secs hsecs) (abiDigest tc) threads = .ok res
 
+/-- One completed multi-process kernel call paired with its pre-state, return value, post-state, and the host observations recorded with it. -/
 structure CallEventM6 where
   call : CallM6
   pre : HostStateM6
@@ -306,11 +315,13 @@ inductive PoolAccess where
   | exclusive (pid : PoolId)
   deriving DecidableEq
 
+/-- Returns how a multi-process call accesses a checker-pool handle (`cloneCheckers` uses it shared, `bindCheckers` uses it exclusively). -/
 def poolAccessM6 : CallM6 → PoolAccess
   | .cloneCheckers pid => .shared pid
   | .bindCheckers _ pid => .exclusive pid
   | _ => .none
 
+/-- Returns the kernel state identifier targeted by a multi-process call, or `none` for calls that allocate a new input or operate only on pools. -/
 def CallM6.targetInput : CallM6 → Option InputId
   | .session c => Leap.Statement.Call.targetInput c
   | .newRoot _ | .loadBootstrapMapped .. | .loadBootstrapMappedRoot .. | .thaw ..
@@ -319,6 +330,7 @@ def CallM6.targetInput : CallM6 → Option InputId
   | .commitModuleArtifact iid .. | .rollbackModuleArtifact iid _ | .importModuleArtifact iid ..
   | .writeBootstrap iid .. | .freeze iid | .bindCheckers iid _ => some iid
 
+/-- Returns the kernel state identifier associated with a multi-process event (the created handle for allocation calls, otherwise the call's target handle). -/
 def EventM6.input? (ev : EventM6) : Option InputId :=
   match ev.call, ev.ret with
   | .session (.newInput _), iid => some iid
@@ -328,7 +340,8 @@ def EventM6.input? (ev : EventM6) : Option InputId :=
   | .loadBootstrapMappedRoot .., .Ok iid => some iid
   | c, _ => c.targetInput
 
-/-- Rank-based causal wiring of a finite acyclic family `F` (`stateful-layer-m6.md` §4.1):
+/-- Acyclic artifact-provenance graph mapping each successful module import or snapshot load in `F` to an earlier matching commit or snapshot write.
+Rank-based causal wiring of a finite acyclic family `F` (`stateful-layer-m6.md` §4.1):
 `rank` increases strictly along every step of every run and along every import or snapshot edge,
 covering concurrent processes sharing a cache or artifact store. -/
 structure DagWiring (F : List TranscriptM6) where
@@ -362,7 +375,8 @@ def EventM6.IsOkLoad : EventM6 → Prop
   | ⟨.loadBootstrapMappedRoot .., .Ok _⟩ => True
   | _ => False
 
-/-- Site `⟨k, i⟩` is targeted as the snapshot source of some successful bootstrap load in `F`. -/
+/-- Step `i` of run `k` is a snapshot write relied on by some successful saved-image load in `W`.
+Site `⟨k, i⟩` is targeted as the snapshot source of some successful bootstrap load in `F`. -/
 def ReliedWrite {F : List TranscriptM6} (W : DagWiring F) (k i : Nat) : Prop :=
   ∃ (s : Model.DagSite) (trS : TranscriptM6) (ev : EventM6),
     W.snapshotSrc s = some ⟨k, i⟩ ∧ F[s.run]? = some trS ∧ trS[s.step]? = some ev ∧ ev.IsOkLoad
