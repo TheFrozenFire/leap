@@ -5933,11 +5933,11 @@ private theorem templateMapOK_replace_uncached :
             cases Result.ok_injective hcall
             exact ⟨rfl, hok⟩
 
-private theorem templateMapOK_replace_ctors {nst nst' : inductive.Nested} {s s' : parse.Input}
+private theorem templateMapOK_replace_ctors_env {nst nst' : inductive.Nested} {s s' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {skip : alloc.vec.Vec U32}
     (hok : TemplateMapOK s.env.names skip nst)
     (hcall : inductive.Nested.replace_ctors nst s = .ok (r, nst', s')) :
-    TemplateMapOK s.env.names skip nst' := by
+    s'.env = s.env ∧ TemplateMapOK s.env.names skip nst' := by
   have hrep : RepMapOKProp inductive.Nested.replace := by
     intro n i e out sk hc ho
     rw [inductive.Nested.replace.eq_def] at hc
@@ -5981,7 +5981,43 @@ private theorem templateMapOK_replace_ctors {nst nst' : inductive.Nested} {s s' 
             exact ⟨heR.trans he3, by rwa [he3] at hmR⟩
     · cases Result.ok_injective hc; exact ⟨rfl, ho⟩
   unfold inductive.Nested.replace_ctors at hcall
-  exact (hloop nst s 0#usize (r, nst', s') hcall hok).2
+  exact hloop nst s 0#usize (r, nst', s') hcall hok
+
+private theorem templateMapOK_replace_ctors {nst nst' : inductive.Nested} {s s' : parse.Input}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {skip : alloc.vec.Vec U32}
+    (hok : TemplateMapOK s.env.names skip nst)
+    (hcall : inductive.Nested.replace_ctors nst s = .ok (r, nst', s')) :
+    TemplateMapOK s.env.names skip nst' :=
+  (templateMapOK_replace_ctors_env hok hcall).2
+
+/-- A template discovery run preserves `s.env` and assigns distinct synthetic auxiliary handles
+above `arenaLen s.env.names`. -/
+theorem nested_template_mapping_ok {s s1 s2 : parse.Input} {checks0 checks1 : nbe.Store}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {skip : alloc.vec.Vec U32}
+    {tmpl0 tmpl : inductive.Nested}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hnew : inductive.Nested.new_template s checks0 inds ctors skip = .ok (.Ok tmpl0, s1, checks1))
+    (hrep : inductive.Nested.replace_ctors tmpl0 s1 = .ok (r, tmpl, s2)) :
+    s1.env = s.env ∧ s2.env = s.env ∧ (tmpl.mapping.val.map Prod.fst).Nodup ∧
+    ∀ p ∈ tmpl.mapping.val,
+      arenaLen s.env.names ≤ Usize.max → arenaLen s.env.names ≤ p.1.val := by
+  have hinit : s1.env = s.env ∧ tmpl0.mapping.val = [] ∧
+      tmpl0.local_names = some core.num.U32.MAX ∧ tmpl0.skip_containers = skip := by
+    unfold inductive.Nested.new_template inductive.Nested.new_inner at hnew
+    unwind hnew
+    all_goals
+      obtain ⟨h1, h2⟩ := Prod.mk.inj (Result.ok_injective hnew)
+      cases h1
+    cases (Prod.mk.inj h2).1
+    exact ⟨rfl, rfl, rfl, rfl⟩
+  obtain ⟨hs1Env, hmap0, hloc0, hskip0⟩ := hinit
+  have htok0 : TemplateMapOK s1.env.names skip tmpl0 := by
+    refine ⟨hskip0, core.num.U32.MAX, hloc0, ?_, ?_⟩
+    · intro p hp; rw [hmap0] at hp; cases hp
+    · rw [hmap0]; exact List.nodup_nil
+  obtain ⟨hs2Env, _, _, _, hmem, hnd⟩ := templateMapOK_replace_ctors_env htok0 hrep
+  rw [hs1Env] at hs2Env hmem
+  exact ⟨hs1Env, hs2Env, hnd, fun p hp hbd => (hmem p hp).1 hbd⟩
 
 private theorem nested_new_template_mapping_empty {s s' : parse.Input} {checks checks' : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {skip : alloc.vec.Vec U32}
