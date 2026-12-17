@@ -40110,6 +40110,12 @@ private theorem ctx_pi_recast_typeEq {ζ : Sigs} {E : Env ζ} {a b m1 m2 : Nat}
     E[.nil] ⊢ (eqL ▸ x : Expr ζ b 0) ≡ (ctxRecast rfl eqM.symm (eqL ▸ G0)).pi (exprRecast rfl eqM.symm (eqL ▸ R0)) typ := by
   cases eqL; cases eqM; exact h
 
+private theorem ctx_pi_sort_cast_typeEq {ζ : Sigs} {E : Env ζ} {a b m : Nat}
+    (eqL : a = b) (x : Expr ζ a 0) (G0 : Metalean.Ctx ζ a 0 m) (lv : Level a)
+    (h : E[.nil] ⊢ x ≡ G0.pi (.sort lv) typ) :
+    E[.nil] ⊢ (eqL ▸ x : Expr ζ b 0) ≡ (eqL ▸ G0).pi (.sort (eqL ▸ lv)) typ := by
+  cases eqL; exact h
+
 private theorem recastMove_splitTele0_entry {ζ : Sigs} {a b m1 m2 n1 n2 : Nat}
     (eqL : a = b) (eqM : m1 = m2) (eqN : n1 = n2)
     (G0 : Metalean.Ctx ζ b 0 m2) (hk1 : n1 < m1) (hk2 : n2 < m2) :
@@ -40328,11 +40334,7 @@ private theorem block_gen_readings_idx {mode : BlockStageMode} {s cur out : pars
         (.sort (hRecpsQ.length_eq.symm ▸ (fe.level){rLs})) typ := by
     have h1 := ctxEquiv_pi_typeEq host.wf hΓP_ok (Leap.SessionTheory.ctxEquiv_refl hΓP_ok) hInstRes.2.2.2.2.2.2
     have h2 := hPiI.symm.trans (h1.trans hFeConvJ.symm)
-    have h4 : host.E[.nil] ⊢ (hRecpsQ.length_eq.symm ▸ (fe.A j){rLs} : Expr host.ζ recps.val.length 0) ≡
-        (hRecpsQ.length_eq.symm ▸ (Metalean.InstLevel.inst rLs (fe.params ++ fe.indices j))).pi
-          (.sort (hRecpsQ.length_eq.symm ▸ (fe.level){rLs})) typ :=
-      ctx_pi_recast_typeEq hRecpsQ.length_eq.symm rfl _ _ _ hAconv
-    exact h2.trans h4
+    exact h2.trans (ctx_pi_sort_cast_typeEq hRecpsQ.length_eq.symm _ _ _ hAconv)
   obtain ⟨hCtxEqPI, _⟩ := ctx_pi_inj_cast host.wf hLenPI hΓI_ok hPiIFull
   let kI : Fin qsI.length := ⟨i.val, hQsILen.symm ▸ i.isLt⟩
   let qI : U32 × RawTerm := qsI[kI.val]'kI.isLt
