@@ -7467,6 +7467,383 @@ theorem nested_discovery_mapping_distinct {s mid out : parse.Input}
     (nst.mapping.val.map Prod.fst).Nodup :=
   (nested_replace_ctors_mapping (nested_new_mapping hnew) hreplace).2.1
 
+private theorem auxiliary_name_mapping_eq {self out : inductive.Nested} {inp inp' : parse.Input}
+    {j aux : U32}
+    (h : inductive.Nested.auxiliary_name self inp j = .ok (.Ok aux, out, inp')) :
+    out.mapping = self.mapping := by
+  cases hloc : self.local_names with
+  | none => rw [(auxiliary_name_mapping hloc h).1]
+  | some next =>
+    unfold inductive.Nested.auxiliary_name at h
+    iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r, self1⟩, hfresh, h⟩ := bind_eq_ok h
+    cases r with
+    | Err _ => cases Result.ok_injective h
+    | Ok val =>
+      obtain ⟨hself1, _, hsome⟩ := nested_fresh_local_name_spec hfresh
+      obtain ⟨rfl, _⟩ := hsome next hloc
+      cases Result.ok_injective h
+      rw [hself1]
+
+private theorem add_auxiliary_ctor_mapping_eq {self out : inductive.Nested} {inp inp' : parse.Input}
+    {j aux cn : U32} {idx : Usize} {us params : Slice U32} {slot : U32}
+    (h : inductive.Nested.add_auxiliary_ctor self inp j aux idx cn us params =
+      .ok (.Ok slot, out, inp')) :
+    out.mapping = self.mapping := by
+  unfold inductive.Nested.add_auxiliary_ctor at h
+  obtain ⟨entry, _, h⟩ := bind_eq_ok h
+  cases entry with
+  | Err _ => cases Result.ok_injective h
+  | Ok _ =>
+    iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r1, self1⟩, hfresh, h⟩ := bind_eq_ok h
+    cases r1 with
+    | Err _ => cases Result.ok_injective h
+    | Ok val1 =>
+      have hmap1 : self1.mapping = self.mapping := by
+        rw [(nested_fresh_local_name_spec hfresh).1]
+      cases val1 <;> unwind h <;> first
+        | (cases Result.ok_injective h; exact hmap1)
+        | cases Result.ok_injective h
+
+private theorem add_auxiliary_loop_mapping_eq (us params : Slice U32) (j aux : U32) :
+    ∀ it (self : inductive.Nested) inp cs out,
+      inductive.Nested.add_auxiliary_loop us params it self inp j aux cs = .ok out →
+      match out with
+      | .inl out => out.1.mapping = self.mapping
+      | .inr out => ∀ n, out.1 ≠ .Ok n := by
+  partial_induct inductive.Nested.add_auxiliary_loop
+  intro loop ih it self inp cs out run
+  obtain ⟨⟨o, it'⟩, _, run⟩ := bind_eq_ok run
+  cases o with
+  | none =>
+    cases Result.ok_injective run
+    rfl
+  | some p =>
+    obtain ⟨idx, cn⟩ := p
+    obtain ⟨⟨verdict, mid, sin⟩, ctorRun, run⟩ := bind_eq_ok run
+    cases verdict with
+    | Err e =>
+      cases Result.ok_injective run
+      intro _ impossible
+      cases impossible
+    | Ok slot =>
+      obtain ⟨cs', _, run⟩ := bind_eq_ok run
+      have hm := add_auxiliary_ctor_mapping_eq ctorRun
+      have step := ih _ _ _ _ _ run
+      cases out with
+      | inl out => exact step.trans hm
+      | inr out => exact step
+
+private theorem add_auxiliary_mapping_prefix {self out : inductive.Nested} {inp inp' : parse.Input}
+    {j aux : U32} {us params : Slice U32}
+    (h : inductive.Nested.add_auxiliary self inp j us params = .ok (.Ok aux, out, inp')) :
+    self.mapping.val <+: out.mapping.val := by
+  unfold inductive.Nested.add_auxiliary at h
+  obtain ⟨entry, _, h⟩ := bind_eq_ok h
+  cases entry with
+  | Err _ => cases Result.ok_injective h
+  | Ok _ =>
+    obtain ⟨row, _, h⟩ := bind_eq_ok h
+    cases hk : row.kind <;> rw [hk] at h
+    all_goals try (obtain ⟨_, _, h⟩ := bind_eq_ok h; cases Result.ok_injective h)
+    obtain ⟨⟨vr, ns, sin⟩, hname, h⟩ := bind_eq_ok h
+    cases vr with
+    | Err _ => cases Result.ok_injective h
+    | Ok nm =>
+      have hmap1 := auxiliary_name_mapping_eq hname
+      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨occ, _⟩, _, h⟩ := bind_eq_ok h
+      obtain ⟨mapping, push, h⟩ := bind_eq_ok h
+      obtain ⟨⟨copy, _⟩, _, h⟩ := bind_eq_ok h
+      cases copy with
+      | Err _ => cases Result.ok_injective h
+      | Ok copied =>
+        obtain ⟨⟨instantiate, _⟩, _, h⟩ := bind_eq_ok h
+        cases instantiate with
+        | Err _ => cases Result.ok_injective h
+        | Ok applied =>
+          obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+          iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨auxResult, loop, h⟩ := bind_eq_ok h
+          have frames := add_auxiliary_loop_mapping_eq _ _ _ _ _ _ _ _ _ loop
+          cases auxResult with
+          | inr failed =>
+            have eq := congrArg Prod.fst (Result.ok_injective h)
+            exact (frames aux eq).elim
+          | inl success =>
+            obtain ⟨mid, step, cs⟩ := success
+            iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
+            cases Result.ok_injective h
+            dsimp only at frames ⊢
+            rw [frames, Layered.Nbe.vec_push push, hmap1]
+            exact List.prefix_append _ _
+
+private theorem replace_uncached_loop_mapping_prefix (e f n : U32) (empty : Bool) (np : Usize)
+    (f1 n1 : U32) (empty1 : Bool) (np1 : Usize) (args : small_args.Arguments)
+    (d : alloc.sync.Arc env.Decl) (all : alloc.vec.Vec U32) (i : U32) (v : alloc.vec.Vec U32)
+    (i1 : U32) (i2 i3 : Usize) (v1 : alloc.vec.Vec U32) (b b1 : Bool) (i4 : Usize)
+    (i5 i6 : U32) (b2 b3 : Bool) (o : Option (alloc.sync.Arc env.Identity))
+    (us : smallvec.SmallVec (Array U32 4#usize) U32) (nested : U32) :
+    ∀ (self : inductive.Nested) (inp : parse.Input) (result : Option U32) (atIndex : Usize)
+      (out : inductive.Nested) (inp' : parse.Input) (term : U32),
+      inductive.Nested.replace_uncached_loop self inp e f n empty np f1 n1 empty1 np1 args d all i v i1 i2 i3 v1
+        b b1 i4 i5 i6 b2 b3 o us nested result atIndex = .ok (.Ok term, out, inp') →
+      self.mapping.val <+: out.mapping.val := by
+  partial_induct inductive.Nested.replace_uncached_loop
+  intro loop ih self inp result atIndex out inp' term run
+  obtain ⟨branch, hbranch, run⟩ := bind_eq_ok run
+  by_cases hb : atIndex < alloc.vec.Vec.len all
+  · simp only [hb, ↓reduceIte] at hbranch
+    iterate 4 obtain ⟨_, _, hbranch⟩ := bind_eq_ok hbranch
+    obtain ⟨⟨verdict, mid, sin⟩, haux, hbranch⟩ := bind_eq_ok hbranch
+    cases verdict with
+    | Err _ =>
+      cases Result.ok_injective hbranch
+      cases Result.ok_injective run
+    | Ok aux =>
+      have hpre1 := add_auxiliary_mapping_prefix haux
+      obtain ⟨⟨next, sin', nextRes⟩, hnext, hbranch⟩ := bind_eq_ok hbranch
+      have hnext' : next = mid := by
+        split at hnext
+        · iterate 4 obtain ⟨_, _, hnext⟩ := bind_eq_ok hnext
+          obtain ⟨⟨_, _⟩, _, hnext⟩ := bind_eq_ok hnext
+          exact (congrArg Prod.fst (Result.ok_injective hnext)).symm
+        · exact (congrArg Prod.fst (Result.ok_injective hnext)).symm
+      subst next
+      obtain ⟨_, _, hbranch⟩ := bind_eq_ok hbranch
+      cases Result.ok_injective hbranch
+      exact hpre1.trans (ih _ _ _ _ _ _ _ run)
+  · simp only [hb, ↓reduceIte] at hbranch
+    obtain ⟨_, _, hbranch⟩ := bind_eq_ok hbranch
+    cases Result.ok_injective hbranch
+    cases Result.ok_injective run
+    exact List.prefix_refl _
+
+private theorem replace_uncached_mapping_prefix {self : inductive.Nested} {input : parse.Input}
+    {e f n : U32} {empty : Bool} {np : Usize} {f1 n1 : U32} {empty1 : Bool} {np1 : Usize}
+    {args : small_args.Arguments} {d : alloc.sync.Arc env.Decl} {all : alloc.vec.Vec U32} {i : U32}
+    {v : alloc.vec.Vec U32} {i1 : U32} {i2 i3 : Usize} {v1 : alloc.vec.Vec U32} {b b1 : Bool}
+    {i4 : Usize} {i5 i6 : U32} {b2 b3 : Bool} {o : Option (alloc.sync.Arc env.Identity)}
+    {us : smallvec.SmallVec (Array U32 4#usize) U32} {nested : U32} {result : Option U32}
+    {atIndex : Usize} {out : inductive.Nested} {inp' : parse.Input} {term : U32}
+    (h : inductive.Nested.replace_uncached_loop self input e f n empty np f1 n1 empty1 np1 args d all
+        i v i1 i2 i3 v1 b b1 i4 i5 i6 b2 b3 o us nested result atIndex = Result.ok (.Ok term, out, inp')) :
+    self.mapping.val <+: out.mapping.val :=
+  replace_uncached_loop_mapping_prefix e f n empty np f1 n1 empty1 np1 args d all i v i1 i2 i3 v1
+    b b1 i4 i5 i6 b2 b3 o us nested self input result atIndex out inp' term h
+
+private def ReplaceMappingPrefix
+    (f : inductive.Nested → parse.Input → U32 → Result
+      (core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input)) : Prop :=
+  ∀ ns inp term value out inp', f ns inp term = .ok (.Ok value, out, inp') →
+    ns.mapping.val <+: out.mapping.val
+
+private theorem replace_mapping_prefix_binary
+    {replace : inductive.Nested → parse.Input → U32 → Result
+      (core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input)}
+    (ih : ReplaceMappingPrefix replace) (mk : U32 → U32 → expr_ast.Node)
+    {ns out : inductive.Nested} {inp inp' : parse.Input} {a b value : U32}
+    (run : (do
+      let (r, self1, input1) ← replace ns inp a
+      match r with
+      | core.result.Result.Ok val =>
+        let (r1, self2, input2) ← replace self1 input1 b
+        match r1 with
+        | core.result.Result.Ok val1 =>
+          let (i, t) ← term.Terms.node input2.t (mk val val1)
+          Result.ok (core.result.Result.Ok i, self2, { input2 with t })
+        | core.result.Result.Err _ => Result.ok (r1, self2, input2)
+      | core.result.Result.Err _ => Result.ok (r, self1, input1)) = .ok (.Ok value, out, inp')) :
+    ns.mapping.val <+: out.mapping.val := by
+  obtain ⟨⟨r1, n1, s1⟩, h1, run⟩ := bind_eq_ok run
+  cases r1 with
+  | Err _ => cases Result.ok_injective run
+  | Ok v1 =>
+    have hp1 := ih ns inp a v1 n1 s1 h1
+    obtain ⟨⟨r2, n2, s2⟩, h2, run⟩ := bind_eq_ok run
+    cases r2 with
+    | Err _ => cases Result.ok_injective run
+    | Ok v2 =>
+      have hp2 := ih n1 s1 b v2 n2 s2 h2
+      obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+      cases Result.ok_injective run
+      exact hp1.trans hp2
+
+private theorem nested_replace_uncached_mapping_prefix :
+    ReplaceMappingPrefix inductive.Nested.replace_uncached := by
+  refine inductive.Nested.replace_uncached.fixpoint_induct ReplaceMappingPrefix ReplaceMappingPrefix
+    (by unfold ReplaceMappingPrefix; admissible_call_eq_ok)
+    (by unfold ReplaceMappingPrefix; admissible_call_eq_ok) ?_ ?_
+  · intro uncached ih ns inp term value out inp' run
+    obtain ⟨entry, _, run⟩ := bind_eq_ok run
+    cases entry with
+    | some _ =>
+      cases Result.ok_injective run
+      exact List.prefix_refl _
+    | none =>
+      obtain ⟨⟨verdict, mid, sin⟩, step, run⟩ := bind_eq_ok run
+      cases verdict with
+      | Err _ => cases Result.ok_injective run
+      | Ok v =>
+        have hpre := ih ns inp term v mid sin step
+        obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        exact hpre
+  · intro replace ih ns inp term value out inp' run
+    obtain ⟨hit, _, run⟩ := bind_eq_ok run
+    cases hit with
+    | none =>
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      obtain ⟨nv, _, run⟩ := bind_eq_ok run
+      cases nv with
+      | App a b => exact replace_mapping_prefix_binary ih expr_ast.Node.App run
+      | Lam a b => exact replace_mapping_prefix_binary ih expr_ast.Node.Lam run
+      | Pi a b => exact replace_mapping_prefix_binary ih expr_ast.Node.Pi run
+      | Let a b c =>
+        obtain ⟨⟨r1, n1, s1⟩, h1, run⟩ := bind_eq_ok run
+        cases r1 with
+        | Err _ => cases Result.ok_injective run
+        | Ok v1 =>
+          have hp1 := ih ns inp a v1 n1 s1 h1
+          obtain ⟨⟨r2, n2, s2⟩, h2, run⟩ := bind_eq_ok run
+          cases r2 with
+          | Err _ => cases Result.ok_injective run
+          | Ok v2 =>
+            have hp2 := ih n1 s1 b v2 n2 s2 h2
+            obtain ⟨⟨r3, n3, s3⟩, h3, run⟩ := bind_eq_ok run
+            cases r3 with
+            | Err _ => cases Result.ok_injective run
+            | Ok v3 =>
+              have hp3 := ih n2 s2 c v3 n3 s3 h3
+              obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+              cases Result.ok_injective run
+              exact (hp1.trans hp2).trans hp3
+      | Proj n1 i a =>
+        obtain ⟨⟨r1, n1', s1⟩, h1, run⟩ := bind_eq_ok run
+        cases r1 with
+        | Err _ => cases Result.ok_injective run
+        | Ok v1 =>
+          have hp1 := ih ns inp a v1 n1' s1 h1
+          obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+          cases Result.ok_injective run
+          exact hp1
+      | _ =>
+        iterate 3 obtain ⟨_, _, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        exact List.prefix_refl _
+    | some hit =>
+      obtain ⟨fHit, nHit, emptyHit, dHit, npHit, argsHit⟩ := hit
+      simp only [lift, alloc.sync.Arc.clone, alloc.sync.Arc.deref, bind_ok,
+        Aeneas.Std.uncurry_apply_pair] at run
+      cases hdk : dHit.kind <;> simp only [hdk] at run
+      all_goals try exact (vis_not_ok run).elim
+      case Inductive =>
+        iterate 3 obtain ⟨_, _, run⟩ := bind_eq_ok run
+        obtain ⟨⟨b2, _⟩, _, run⟩ := bind_eq_ok run
+        by_cases short : b2 = true
+        · simp only [short] at run
+          iterate 7 obtain ⟨_, _, run⟩ := bind_eq_ok run
+          cases Result.ok_injective run
+        · simp only [short] at run
+          iterate 5 obtain ⟨_, _, run⟩ := bind_eq_ok run
+          obtain ⟨⟨cached, _⟩, _, run⟩ := bind_eq_ok run
+          cases cached with
+          | none =>
+            obtain ⟨_, _, run⟩ := bind_eq_ok run
+            have h := replace_uncached_mapping_prefix run
+            exact h
+          | some _ =>
+            iterate 5 obtain ⟨_, _, run⟩ := bind_eq_ok run
+            cases Result.ok_injective run
+            exact List.prefix_refl _
+
+private theorem nested_replace_mapping_prefix :
+    ReplaceMappingPrefix inductive.Nested.replace := by
+  intro ns inp term value out inp' run
+  rw [inductive.Nested.replace.eq_def] at run
+  obtain ⟨entry, _, run⟩ := bind_eq_ok run
+  cases entry with
+  | some _ =>
+    cases Result.ok_injective run
+    exact List.prefix_refl _
+  | none =>
+    obtain ⟨⟨verdict, mid, sin⟩, step, run⟩ := bind_eq_ok run
+    cases verdict with
+    | Err _ => cases Result.ok_injective run
+    | Ok v =>
+      have hpre := nested_replace_uncached_mapping_prefix ns inp term v mid sin step
+      obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+      cases Result.ok_injective run
+      exact hpre
+
+private theorem nested_replace_ctors_loop_mapping_prefix :
+    ∀ (self : inductive.Nested) (input : parse.Input) (idx : Usize)
+      (out : inductive.Nested) (inp' : parse.Input),
+      inductive.Nested.replace_ctors_loop self input idx = .ok (.Ok (), out, inp') →
+      self.mapping.val <+: out.mapping.val := by
+  partial_induct inductive.Nested.replace_ctors_loop
+  intro loop ih self inp idx out inp' run
+  dsimp only at run
+  split at run
+  · iterate 3 obtain ⟨_, _, run⟩ := bind_eq_ok run
+    split at run
+    · obtain ⟨_, _, run⟩ := bind_eq_ok run
+      cases Result.ok_injective run
+    · obtain ⟨⟨inst, sin⟩, _, run⟩ := bind_eq_ok run
+      cases inst with
+      | Err _ => cases Result.ok_injective run
+      | Ok body =>
+        obtain ⟨⟨replaced, mid, sin'⟩, step, run⟩ := bind_eq_ok run
+        cases replaced with
+        | Err _ => cases Result.ok_injective run
+        | Ok value =>
+          have hpre1 := nested_replace_mapping_prefix self sin body value mid sin' step
+          obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+          obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+          obtain ⟨_, _, run⟩ := bind_eq_ok run
+          have hpre2 := ih _ _ _ _ _ run
+          exact hpre1.trans hpre2
+  · cases Result.ok_injective run
+    exact List.prefix_refl _
+
+private theorem nested_replace_ctors_mapping_prefix {self out : inductive.Nested}
+    {input inp' : parse.Input}
+    (h : inductive.Nested.replace_ctors self input = .ok (.Ok (), out, inp')) :
+    self.mapping.val <+: out.mapping.val :=
+  nested_replace_ctors_loop_mapping_prefix _ _ _ _ _ h
+
+private theorem template_synthetic_not_denotesName {s s1 s2 : parse.Input}
+    {checks0 checks1 : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {skip : alloc.vec.Vec U32} {tmpl0 tmpl : inductive.Nested}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hkeys : NameKeysOK s.env)
+    (hnew : inductive.Nested.new_template s checks0 inds ctors skip = .ok (.Ok tmpl0, s1, checks1))
+    (hrep : inductive.Nested.replace_ctors tmpl0 s1 = .ok (r, tmpl, s2)) :
+    s1.env = s.env ∧ s2.env = s.env ∧ (tmpl.mapping.val.map Prod.fst).Nodup ∧
+    (∀ p ∈ tmpl.mapping.val, arenaLen s.env.names ≤ p.1.val) ∧
+    ∀ p ∈ tmpl.mapping.val, ∀ nm, ¬ DenotesName s2 p.1 nm := by
+  obtain ⟨hs1, hs2, hnd, hge⟩ := nested_template_mapping_ok hnew hrep
+  have hge' : ∀ p ∈ tmpl.mapping.val, arenaLen s.env.names ≤ p.1.val :=
+    fun p hp => hge p hp hkeys.tables.1.bounded
+  refine ⟨hs1, hs2, hnd, hge', fun p hp nm hden => ?_⟩
+  have hgeP : arenaLen s.env.names ≤ p.1.val := hge' p hp
+  have hcell : ∃ k, arenaCell s.env.name_keys p.1.val = some k := by
+    unfold DenotesName at hden
+    rw [hs2] at hden
+    cases hden with
+    | root hc => exact ⟨_, hc⟩
+    | str hc _ _ => exact ⟨_, hc⟩
+    | num hc _ => exact ⟨_, hc⟩
+  obtain ⟨k, hk⟩ := hcell
+  have hwf := hkeys.tables.2.1
+  rw [arenaCell_eq_vals hwf] at hk
+  have hlt : p.1.val < arenaLen s.env.name_keys := by
+    rw [← arenaVals_length hwf]
+    exact (List.getElem?_eq_some_iff.mp hk).1
+  rw [← hkeys.tables.2.2.1] at hlt
+  omega
+
 end
 
 section
