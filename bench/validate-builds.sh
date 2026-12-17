@@ -30,7 +30,7 @@ file_build() {
   local deps
   deps=$(SCRATCH=$s "$(dirname "${BASH_SOURCE[0]}")/project-set.sh" "$src" "$p" 2> "$d.log") ||
     { echo "build failed: no dependency set of $p over this checkout's Lean core" >> "$d.log"; return 0; }
-  LEAP_TOOLCHAIN=$s/deps/leap/$name "$src/elab/native.sh" "$bin" > "$d.native.log" 2>&1 ||
+  LEAP_TOOLCHAIN=$s/deps/leap/$name "$src/leap/native.sh" "$bin" > "$d.native.log" 2>&1 ||
     { { echo "build failed: the native library did not build from deps/leap/$name"; cat "$d.native.log"; } > "$d.log"; return 0; }
   # The modules Lake precompiles are compiled to native code in the build that first imports them, as stock's build
   # compiles their shared libraries; a library kept from an earlier build on this VM would spare the build that work.
