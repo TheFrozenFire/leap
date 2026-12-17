@@ -75,5 +75,5 @@ Message another worker with `t3_thread_send` to its thread below. Send with `mod
 
 ## Checked by land
 
-- **Unsafe Rust:** `land` refuses a landing that gives a file under `elab/` more `unsafe` sites or raw-object idioms than its row in `bench/gate/unsafe-budget.tsv`. A new file starts at 0. Lowering is automatic; ask the orchestrator for a raise. A file at 0 takes `#![forbid(unsafe_code)]`.
+- **Unsafe Rust:** `land` refuses a landing that gives a file under `leap/` more `unsafe` sites or raw-object idioms than its row in `bench/gate/unsafe-budget.tsv`. A new file starts at 0. Lowering is automatic; ask the orchestrator for a raise. A file at 0 takes `#![forbid(unsafe_code)]`.
 - **Heartbeat sites:** `land` refuses a landing whose heartbeat sites differ from `bench/gate/heartbeats.tsv`. Changing the table needs a `# reason:` line and the orchestrator's OK.

@@ -2,7 +2,7 @@
 """bench/gate/heartbeat-check.py check BASE HEAD | seed: the ratchet on where and how much leap charges heartbeats.
 
 Leap's heartbeat count is fixed by measuring leap's own work (WORKER-RULES: Heartbeats), never by tuning a charge for a
-case. bench/gate/heartbeats.tsv records every place the elaborator's crates (Rust under elab/, tests aside) charge,
+case. bench/gate/heartbeats.tsv records every place the elaborator's crates (Rust under leap/, tests aside) charge,
 count, set or read heartbeats, and charge instructions to a thread's totals:
 
   charge        an engine step's charge (`self.charge(N)`, `charge_recomputed(e)`)
@@ -16,7 +16,7 @@ count, set or read heartbeats, and charge instructions to a thread's totals:
   unit          a native work unit, one item on a path (`units::unit(Path::X)`)
   blocks        a bulk primitive's units, its input's bytes on a path (`units::blocks(Path::X, n)`)
   restore       units set back to a saved count (`units::restore(saved)`: import work, which no command counts)
-  raw           an increment of the units' own counters (`.set(` in elab/src/units.rs, the only code that can write them)
+  raw           an increment of the units' own counters (`.set(` in leap/src/units.rs, the only code that can write them)
 
 as FILE, FUNCTION, KIND, ARGUMENT (the call's argument text, whitespace collapsed) and COUNT (sites alike in that
 function), tab-separated, after `#` lines: the header and one `# reason:` line per change of the table, each naming
@@ -51,14 +51,14 @@ CALLS = [
     ('blocks', re.compile(r'\bunits::blocks\s*\(')),
     ('restore', re.compile(r'\bunits::restore\s*\(')),
 ]
-UNITS = 'elab/src/units.rs'
+UNITS = 'leap/src/units.rs'
 RAW = re.compile(r'\.set\s*\(')
 BEATS = re.compile(r'\bbeats\s*\+=\s*([^;})\n]+)')
 CONST = re.compile(r'\bconst\s+(\w*HEARTBEATS\w*)\s*:[^=]+=\s*([^;]+);')
 TOKENS = re.compile(r'\bfn\s+(\w+)|#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{|[{};()\[\]]')
 MENTIONS = re.compile(r'heartbeat|HEARTBEAT|beats|BEATS|charge|units::|UNITS')
-KERNEL_WORKER = 'elab/src/kernel/worker.rs'
-EMITTER = 'elab/lean-native/src/emit.rs'
+KERNEL_WORKER = 'leap/src/kernel/worker.rs'
+EMITTER = 'leap/lean-native/src/emit.rs'
 
 
 def code(text):
@@ -179,10 +179,10 @@ def tally(sources):
 
 def rust_files(rev=None):
     if rev:
-        names = subprocess.run(['git', 'ls-tree', '-r', '-z', '--name-only', rev, '--', 'elab'], capture_output=True,
+        names = subprocess.run(['git', 'ls-tree', '-r', '-z', '--name-only', rev, '--', 'leap'], capture_output=True,
                                text=True, check=True).stdout.split('\0')
     else:
-        names = subprocess.run(['git', 'ls-files', '-z', 'elab'], capture_output=True, text=True, check=True).stdout.split('\0')
+        names = subprocess.run(['git', 'ls-files', '-z', 'leap'], capture_output=True, text=True, check=True).stdout.split('\0')
     return sorted(f for f in names if f.endswith('.rs') and '/tests/' not in f and '/benches/' not in f)
 
 
