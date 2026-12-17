@@ -329,7 +329,7 @@ If the elimination check refuses, `generation_error` reads the provisional forme
 
 Both exports use `check_block_neutral_runP`. Its frame covers both verdicts. On acceptance the replay of §1.7 supplies the generation equation for the shared split at the caller’s rows. A session statement with stronger premises can only supply a step where the caller establishes those premises.
 
-[Plan §4](stateful-layer-plan.md#4-state-per-milestone) assigns the two admissions reached in `Inductive.lean`. The table marks those names in bold. The other entries describe supporting proofs, including the individual nested stages behind the two route statements.
+[Plan §4](stateful-layer-plan.md#4-state-per-milestone) assigns the two admissions reached in `Inductive.lean`. The table marks those names in bold. The other entries describe supporting proofs, including the stages of the safe nested route.
 
 | Paper step | What remains to prove |
 |---|---|
@@ -940,7 +940,7 @@ For every ordinary constant in a key argument, use `replayed_full_infer_safe_ref
 
 **Restored rows from N3 to N6.** In `block_stage_auxiliary` obtain `RowOK` for each restored recursor from `restore_recursors_ok` inside the save. Carry it out of the save independently of the seed references and the exclusion of auxiliary aliases. Use `RowOK.mono` with term and level arena growth, well-formed level arenas and equality of the name arenas. Keep that equality through the declaration restore, the zero-rank check and the public checks and insertions. This supplies `block_stage_install_restored` with closed types and rule bodies before it declares the rows with their rules cleared.
 
-At N6, `DenotesGeneratedMember` gives `d.unsafe_ = false` for every restored recursor. Apply `computationRulesFrame` at the table with the rules cleared, using `RowOK.computationHandles` for the bounds. The same proof gives `GenerationCheckInput` for the output and `SafeHeads` for each restored type and rule body. Use the `liveEnvOK` field of `GenerationCheckInput` in `install_rules_ok`. Transport the resulting lookups through rule installation and term growth. Every constant and projection owner mentioned in a restored type or rule body then resolves in `rowsAfter g.rows (ds ++ restored.val)` to a row with `unsafe_` and `partial` both false, as `BlockRouteOk` requires.
+At N6 on the safe route, `DenotesGeneratedMember` gives `d.unsafe_ = false` for every restored recursor. Apply `computationRulesFrame` at the table with the rules cleared, using `RowOK.computationHandles` for the bounds. The same proof gives `GenerationCheckInput` for the output and `SafeHeads` for each restored type and rule body. Use the `liveEnvOK` field of `GenerationCheckInput` in `install_rules_ok`. Transport the resulting lookups through rule installation and term growth. Every constant and projection owner mentioned in a restored type or rule body then resolves in `rowsAfter g.rows (ds ++ restored.val)` to a row with `unsafe_` and `partial` both false, as `BlockRouteOk` requires.
 
 **Verdicts at N6.** Use `check_all_restored_phys_frame` and the computation-rule check to trace each retained verdict to the incoming store or the base verdicts. Rule installation preserves the verdicts. The restored names are fresh, so every row present before the rule-free declarations survives in the final table. Use `HolderOK.of_provenance` with the two source holders, this row preservation and the growth of the arenas.
 
