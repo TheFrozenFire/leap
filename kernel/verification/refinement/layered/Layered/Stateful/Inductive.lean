@@ -53774,12 +53774,12 @@ private theorem nested_restore_denotes_restoreExprT
       subst nst'
       dsimp only at h
       have hok : StoreOK inp.t.u.levels inp.t.scope := hmidStep.grow.1
-      obtain ⟨⟨f, args⟩, hsp, h⟩ := bind_eq_ok h
-      obtain ⟨s, hs, h⟩ := bind_eq_ok h
+      obtain ⟨⟨f, args⟩, hsp, h1⟩ := bind_eq_ok h; clear h
+      obtain ⟨s, hs, h2⟩ := bind_eq_ok h1; clear h1
       unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
       cases Result.ok_injective hs
-      obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
-      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+      obtain ⟨nv, hnv, h3⟩ := bind_eq_ok h2; clear h2
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h3; clear h3
       -- Helper for the structural `rebuild` branch when `s1 = Sum.inl (nst, inp.t)`
       have hrebuild : s1 = .inl (nst, inp.t) →
           (∀ hd us argsG, g.spine = (.const hd us, argsG) → M.recName hd = none ∧ M.template hd = none) →
@@ -53806,9 +53806,9 @@ private theorem nested_restore_denotes_restoreExprT
             have hvalArgs : ∀ a ∈ argsG, RestoreHeadValid C reg.length ctorCounts a :=
               restoreHeadValid_spine_args hval hspG
             have hdenHdMid : DenotesName mid nU (resolve hd) := restoreStep_denotesName_rev hmidStep hdenHd
-            obtain ⟨i, hi, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨i, hi, hs1a⟩ := bind_eq_ok hs1; clear hs1
             unfold core.slice.Slice.iter at hi; cases Result.ok_injective hi
-            obtain ⟨⟨o, it⟩, hf, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨⟨o, it⟩, hf, hs1⟩ := bind_eq_ok hs1a; clear hs1a
             obtain ⟨hnone0, hsome0⟩ := slice_find_spec nested_restore_hcl0 hf
             cases o with
             | some p =>
@@ -53840,11 +53840,11 @@ private theorem nested_restore_denotes_restoreExprT
                   (fun _ hs1Eq => Result.ok_injective (by rw [hs1Eq] at h; exact h))
                   (fun h' => hal h' rfl)
             | none =>
-              obtain ⟨i1, hi1, hs1⟩ := bind_eq_ok hs1
+              obtain ⟨i1, hi1, hs1b⟩ := bind_eq_ok hs1; clear hs1
               unfold core.slice.Slice.iter at hi1; cases Result.ok_injective hi1
-              obtain ⟨⟨o1, it1⟩, hf1, hs1⟩ := bind_eq_ok hs1
+              obtain ⟨⟨o1, it1⟩, hf1, hs1c⟩ := bind_eq_ok hs1b; clear hs1b
               obtain ⟨hnone1, hsome1⟩ := slice_find_spec nested_restore_hcl1 hf1
-              obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
+              obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1c; clear hs1c
               have hauxStep : ∀ {t1 : term.Terms} {aux nf : U32} {tplG : GenTerm},
                   s3 = .inl (t1, aux, nf) → aux ≠ 0#u32 →
                   Layered.Check.RestoreStep inp { inp with t := t1 } →
@@ -53856,22 +53856,24 @@ private theorem nested_restore_denotes_restoreExprT
                     Layered.Check.RestoreStep inp inp' := by
                 intro t1 aux nf tplG hs3Eq hauxNe0 hstPre htplNP hnfDen hmaps
                 subst hs3Eq
-                have hs1 := result_ite_eq_ok_true (bne_iff_ne.mpr hauxNe0) hs1
-                obtain ⟨s4, hs4, hs1⟩ := bind_eq_ok hs1
-                rcases result_dite_prop_ok hs1 with ⟨hltNp, hs1⟩ | ⟨hltNp, hs1⟩
-                · obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-                  obtain ⟨⟨b0, _⟩, -, hs1⟩ := bind_eq_ok hs1
+                have hs1d := result_ite_eq_ok_true (bne_iff_ne.mpr hauxNe0) hs1; clear hs1
+                obtain ⟨s4, hs4, hs1e⟩ := bind_eq_ok hs1d; clear hs1d
+                rcases result_dite_prop_ok hs1e with ⟨hltNp, hs1f⟩ | ⟨hltNp, hs1f⟩
+                · clear hs1e
+                  obtain ⟨_, -, hs1g⟩ := bind_eq_ok hs1f; clear hs1f
+                  obtain ⟨⟨b0, _⟩, -, hs1h⟩ := bind_eq_ok hs1g; clear hs1g
                   cases b0
-                  · obtain ⟨_, rfl⟩ := result_bind5_inr_err (result_ite_eq_ok_false rfl hs1)
+                  · obtain ⟨_, rfl⟩ := result_bind5_inr_err (result_ite_eq_ok_false rfl hs1h)
                     cases (Prod.mk.inj (Result.ok_injective h)).1
-                  · obtain ⟨_, rfl⟩ := result_bind5_inr_err (result_ite_eq_ok_true rfl hs1)
+                  · obtain ⟨_, rfl⟩ := result_bind5_inr_err (result_ite_eq_ok_true rfl hs1h)
                     cases (Prod.mk.inj (Result.ok_injective h)).1
-                · obtain ⟨⟨tpl, inp1⟩, hbind, hs1⟩ := bind_eq_ok hs1
-                  obtain ⟨s5, hs5, hs1⟩ := bind_eq_ok hs1
-                  obtain ⟨s6, hs6, hs1⟩ := bind_eq_ok hs1
-                  obtain ⟨iter, hiter, hs1⟩ := bind_eq_ok hs1
-                  obtain ⟨⟨rL, inp2⟩, hloop, hs1⟩ := bind_eq_ok hs1
-                  cases Result.ok_injective hs1
+                · clear hs1e
+                  obtain ⟨⟨tpl, inp1⟩, hbind, hs1g⟩ := bind_eq_ok hs1f; clear hs1f
+                  obtain ⟨s5, hs5, hs1h⟩ := bind_eq_ok hs1g; clear hs1g
+                  obtain ⟨s6, hs6, hs1i⟩ := bind_eq_ok hs1h; clear hs1h
+                  obtain ⟨iter, hiter, hs1j⟩ := bind_eq_ok hs1i; clear hs1i
+                  obtain ⟨⟨rL, inp2⟩, hloop, hs1k⟩ := bind_eq_ok hs1j; clear hs1j
+                  cases Result.ok_injective hs1k
                   exact nested_restore_aux_tail_denotes hgenP hPpub hnp hsavedParams hmidStep
                     hstPre hn hargsOK hvalArgs hdenArgs htplNP hnfDen hspG hmaps
                     hs4 hltNp hbind hs5 hs6 hiter hloop (Result.ok_injective h) hl
