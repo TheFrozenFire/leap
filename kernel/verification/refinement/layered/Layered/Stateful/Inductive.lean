@@ -23068,7 +23068,7 @@ private theorem block_walk_scope {N : U32 → SessionHead} {L : U32 → ULevel}
     simpa [List.map_map, Function.comp_def, block_binder] using nd
   · apply block_tele_scoped
     refine (walk.scoped (fun n d v hints V row kind raw => ?_) (F := (· ∈ qs.map fun q => q.1.val)) ?_).1
-    · obtain ⟨u, h, cl⟩ := envOK.valueClosed n d v hints row kind
+    · obtain ⟨u, h, cl, -⟩ := envOK.valueClosed n d v hints row kind
       cases h.functional raw
       exact freeBound_eq_zero_iff.mp cl
     · intro i hi
@@ -36593,7 +36593,7 @@ private theorem block_gen_k0_evalWorld {mode : BlockStageMode} {s cur out : pars
     have hOld := hOldOfNonIndCtor hr (by intro _ _ _ _ _ _ _ _ _ h; rw [hk] at h; cases h)
       (by intro _ _ _ h; rw [hk] at h; cases h)
     obtain ⟨V, hV, _⟩ := hin.live.valueClosed n d val hints hOld hk
-    have hClosedVal : TermClosed ck.en.t val := ho.env.valueClosed n d val hints hr hk
+    have hClosedVal : TermClosed ck.en.t val := (ho.env.valueClosed n d val hints hr hk).toTermClosed
     have hNameK0 : ∀ c, Layered.Nbe.CTermNames (engineWorld ck.en).node val c → SafeAllowed (engineWorld ck.en) K0 c := by
       intro c hc _
       have hV' : RawTermDenotes (termCell cur.t.scope) val V := hV.mono hExtSCur.2.2.1.cells
@@ -37054,7 +37054,7 @@ private theorem block_gen_coneWorld {mode : BlockStageMode} {s cur out : parse.I
       obtain ⟨d, hr, rfl⟩ := hWDeclSome hdi
       dsimp only [declInfo] at hk
       simp only [declInfo, Layered.Nbe.DeclInfo.Safe] at hSafe
-      have hClosedVal : TermClosed ck.en.t val := ho.env.valueClosed n d val hints hr hk
+      have hClosedVal : TermClosed ck.en.t val := (ho.env.valueClosed n d val hints hr hk).toTermClosed
       refine Allowed.of_constAllowed ⟨fun c hc => ?_, fun i hi => cTermFrees_false_of_closed hClosedVal (by simpa [hWNode, ht] using hi),
         fun _ => trivial, fun _ => trivial⟩
       rcases hRowsCases n d hr with ⟨_, _, rfl, _⟩ | ⟨_, _, _, rfl, _⟩ | hOld
@@ -44153,6 +44153,92 @@ end Row7GenerateHelpers
 The side checks install the generated package, and install_rules resets the checking store. The accepted
 `check_computation_rules` gives the safe-row references of the generated recursors' types and rule right-hand
 sides (§2.9). -/
+private theorem denotesTerm_closed_of_raw {s : parse.Input} {e : U32} {t : Model.Term}
+    (ht : DenotesTerm s e t) :
+    ∀ {raw : RawTerm}, RawTermDenotes (termCell s.t.scope) e raw →
+      (∀ d, raw.maxBound ≤ d → t.ClosedAt d) ∧
+      (raw.freeBound = 0 → ∀ x, t.toOpen.freeIn x = false) := by
+  induction ht with
+  | bound hc =>
+    intro raw hraw
+    cases hraw with
+    | bound hc' =>
+      rw [hc] at hc'; cases Option.some.inj hc'
+      exact ⟨fun d hd => by simp only [RawTerm.maxBound] at hd; exact hd, fun _ _ => rfl⟩
+    | free h | sort h | const h | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | free hc =>
+    intro raw hraw
+    cases hraw with
+    | free hc' =>
+      rw [hc] at hc'; cases Option.some.inj hc'
+      exact ⟨fun _ _ => trivial, fun hf => by simp [RawTerm.freeBound] at hf⟩
+    | bound h | sort h | const h | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | sort _ _ | const _ _ _ | natLit _ | strLit _ =>
+    exact fun _ => ⟨fun _ _ => trivial, fun _ _ => rfl⟩
+  | app hc _ _ ihf iha =>
+    intro raw hraw
+    cases hraw with
+    | app hc' hrf hra =>
+      rw [hc] at hc'; cases Option.some.inj hc'
+      have hf := ihf hrf; have ha := iha hra
+      refine ⟨fun d hd => ?_, fun hf0 x => ?_⟩
+      · simp only [RawTerm.maxBound, max_le_iff] at hd
+        exact ⟨hf.1 d hd.1, ha.1 d hd.2⟩
+      · simp only [RawTerm.freeBound, Nat.max_eq_zero_iff] at hf0
+        simp [Model.Term.toOpen, OpenTermH.freeIn, hf.2 hf0.1 x, ha.2 hf0.2 x]
+    | bound h | free h | sort h | const h | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | lam hc _ _ iht ihb =>
+    intro raw hraw
+    cases hraw with
+    | lam hc' hrt hrb =>
+      rw [hc] at hc'; cases Option.some.inj hc'
+      have ht' := iht hrt; have hb' := ihb hrb
+      refine ⟨fun d hd => ?_, fun hf0 x => ?_⟩
+      · simp only [RawTerm.maxBound, max_le_iff] at hd
+        exact ⟨ht'.1 d hd.1, hb'.1 (d + 1) (by omega)⟩
+      · simp only [RawTerm.freeBound, Nat.max_eq_zero_iff] at hf0
+        simp [Model.Term.toOpen, OpenTermH.freeIn, ht'.2 hf0.1 x, hb'.2 hf0.2 x]
+    | bound h | free h | sort h | const h | app h _ _ | pi h _ _ | letE h _ _ _ | proj h _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | pi hc _ _ iht ihb =>
+    intro raw hraw
+    cases hraw with
+    | pi hc' hrt hrb =>
+      rw [hc] at hc'; cases Option.some.inj hc'
+      have ht' := iht hrt; have hb' := ihb hrb
+      refine ⟨fun d hd => ?_, fun hf0 x => ?_⟩
+      · simp only [RawTerm.maxBound, max_le_iff] at hd
+        exact ⟨ht'.1 d hd.1, hb'.1 (d + 1) (by omega)⟩
+      · simp only [RawTerm.freeBound, Nat.max_eq_zero_iff] at hf0
+        simp [Model.Term.toOpen, OpenTermH.freeIn, ht'.2 hf0.1 x, hb'.2 hf0.2 x]
+    | bound h | free h | sort h | const h | app h _ _ | lam h _ _ | letE h _ _ _ | proj h _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | letE hc _ _ _ iht ihv ihb =>
+    intro raw hraw
+    cases hraw with
+    | letE hc' hrt hrv hrb =>
+      rw [hc] at hc'; cases Option.some.inj hc'
+      have ht' := iht hrt; have hv' := ihv hrv; have hb' := ihb hrb
+      refine ⟨fun d hd => ?_, fun hf0 x => ?_⟩
+      · simp only [RawTerm.maxBound, max_le_iff] at hd
+        exact ⟨ht'.1 d hd.1, hv'.1 d hd.2.1, hb'.1 (d + 1) (by omega)⟩
+      · simp only [RawTerm.freeBound, Nat.max_eq_zero_iff] at hf0
+        simp [Model.Term.toOpen, OpenTermH.freeIn, ht'.2 hf0.1 x, hv'.2 hf0.2.1 x, hb'.2 hf0.2.2 x]
+    | bound h | free h | sort h | const h | app h _ _ | lam h _ _ | pi h _ _ | proj h _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | proj hc _ _ ihs =>
+    intro raw hraw
+    cases hraw with
+    | proj hc' hrs =>
+      rw [hc] at hc'; cases Option.some.inj hc'
+      have hs' := ihs hrs
+      exact ⟨fun d hd => hs'.1 d hd, fun hf0 x => hs'.2 hf0 x⟩
+    | bound h | free h | sort h | const h | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+
 private theorem block_stage_generate {mode : BlockStageMode} {Q : Prop} {s cur declared checked out : parse.Input}
     {k : Model.K} {g : RepGhost} {rows : List Model.Row}
     {checks store spare checkedStore outStore : nbe.Store} {ck ck' : check.Checker}
@@ -44386,9 +44472,20 @@ private theorem block_stage_generate {mode : BlockStageMode} {Q : Prop} {s cur d
   have hRootOut : ∀ j c nm, nm ∈ (roots.root j c).allNames → ∀ a : Fin reg.length, nm ≠ priv a.val :=
     block_root_out hin hStageCur.checker.2.1 hStageCur.toCore.checker.1.keys hAbsent
       (fun _ => hScope) (fun _ => hCheckedHeads) (hRootConeQ hQ) (hPubAuxFreeQ hQ)
-  -- Isolated placeholder awaiting the jointly approved second small kernel train (`check_closed` + `EnvOK.valueClosed`).
   have hRowsCl : ∀ r ∈ Model.logical k.entries, ∀ v h, r.kind = .definition v h →
-      v.ClosedAt 0 ∧ ∀ x, v.toOpen.freeIn x = false := sorry
+      v.ClosedAt 0 ∧ ∀ x, v.toOpen.freeIn x = false := by
+    intro r hr v h hk
+    have hr' : r ∈ rows := (List.mem_filter.mp (hin.rowsSafe.symm ▸ hr)).1
+    obtain ⟨n, rawD, hrow, hden⟩ := hin.forward r hr'
+    have hkd := hden.kind
+    rw [hk] at hkd
+    cases hdk : rawD.kind with
+    | Definition val hints =>
+      rw [hdk] at hkd
+      obtain ⟨rawT, hrawT, hfree, hmax⟩ := hin.live.valueClosed n rawD val hints hrow hdk
+      have hcl := denotesTerm_closed_of_raw hkd.1 hrawT
+      exact ⟨hcl.1 0 (Nat.le_of_eq hmax), hcl.2 hfree⟩
+    | _ => rw [hdk] at hkd; exact hkd.elim
   let _ : Nonempty ULevel := ⟨.zero⟩
   obtain ⟨L, hLevelsOut⟩ := former_selector (R := DenotesLevel out) DenotesLevel.functional
   have hEqI0First : i0 = first := Option.some.inj (hi0.symm.trans hinputs.2.1)
@@ -54920,7 +55017,7 @@ private theorem block_flat_coneWorld {s₁ cur before3 out : parse.Input}
       obtain ⟨d, hr3, rfl⟩ := hWDeclSome hdi
       dsimp only [declInfo] at hk
       simp only [declInfo, Layered.Nbe.DeclInfo.Safe] at hSafe
-      have hClosedVal : TermClosed ck4.en.t val := ho7.env.valueClosed n d val hints hr3 hk
+      have hClosedVal : TermClosed ck4.en.t val := (ho7.env.valueClosed n d val hints hr3 hk).toTermClosed
       exact Allowed.of_constAllowed
         ⟨fun c hc => hSafeDefOld n d hr3 hSafe.1 hSafe.2 hKn val hints hk c (cTermConsts_to_names hc),
         fun i hi => cTermFrees_false_of_closed hClosedVal (by simpa [hWNode, hck4T] using hi),
@@ -75710,7 +75807,7 @@ private theorem block_finish_env_ok
           · exact termClosed_mono (hclosedGen d hdG).1 harenasCurS'.2.2.1
       valueClosed := fun n d val hints hd hk => by
         rcases (htableIff n d).mp hd with hg | ⟨hdMem, -⟩
-        · exact termClosed_mono (hin.live.valueClosed n d val hints hg hk) harenasS1S'.2.2.1
+        · exact (hin.live.valueClosed n d val hints hg hk).mono harenasS1S'.2.2.1.cells
         · simp only [FinalRows, List.mem_append] at hdMem
           rcases hdMem with (hdF | hdC) | hdG
           · obtain ⟨⟨i, lv⟩, -, rfl⟩ := List.mem_map.mp hdF; cases hk
@@ -77610,7 +77707,7 @@ private theorem block_no_str_coneWorld
           · obtain ⟨_, _, _, _, -, hdEq⟩ := List.Forall₂.mem_right hdsInd d hd'
             rw [hdEq] at hkind; cases hkind
         · simp [ctorRow] at hkind
-      have hClosedVal : TermClosed ck4.en.t val := ho7.env.valueClosed n d val hints hr3 hkind
+      have hClosedVal : TermClosed ck4.en.t val := (ho7.env.valueClosed n d val hints hr3 hkind).toTermClosed
       refine Allowed.of_constAllowed ⟨fun _ _ _ => trivial,
         fun i hi => cTermFrees_false_of_closed hClosedVal (by simpa [hWNode, hck7t] using hi),
         fun _ => trivial, fun hs => ?_⟩

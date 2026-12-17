@@ -121,7 +121,7 @@ theorem recL_denotes {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs) :
 
 /-- Lift `ULevel.Denotes` along any universe-parameter substitution `ls` whose images denote the
 source parameters in `recUs`. -/
-theorem ulevel_denotes_instL {ps recUs : List Name}
+private theorem ulevel_denotes_instL {ps recUs : List Name}
     {ls : Param ps.length → Level recUs.length}
     (hls : ∀ a : Fin ps.length, ULevel.Denotes recUs (.param ps[a]) (ls a))
     {u : ULevel} {l : Level ps.length}
