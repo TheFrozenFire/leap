@@ -328,6 +328,7 @@ impl<C: Core> Elab<C> {
     /// `evalTactic`'s `withTraceNode `Elab.step` with the tactic as its message, for a tactic other than a macro's
     /// sequence (`nullKind`).
     fn eval_tactic_step(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        crate::units::unit(crate::units::Path::Traverse);
         let run = |me: &mut Self, goals: &mut Goals| me.with_tactic_info(stx, stx.kind(), goals, |me, gs| me.eval_tactic_core(stx, gs));
         if stx.kind() == self.k.null || stx.is_missing() {
             return run(self, goals);

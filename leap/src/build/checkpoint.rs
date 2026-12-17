@@ -4803,9 +4803,6 @@ pub(super) fn select_reusable_ws_kernel(
     selected: &[bool],
     precomputed: &PrecomputedUserCache,
 ) -> Option<PreselectedWsKernel> {
-    let ws_root = super::cache::ws_kernel_root(cache_source);
-    let rd = fs::read_dir(&ws_root).ok()?;
-    let dep_hash = hash_dep_sections(dep_sections);
     let mut selected_by_name: rustc_hash::FxHashMap<&str, Option<crate::artifact::Hash>> =
         rustc_hash::FxHashMap::default();
     let mut cached_needed_count = 0usize;
@@ -4827,6 +4824,32 @@ pub(super) fn select_reusable_ws_kernel(
     if !uncached_selected || cached_needed_count < MIN_WS_KERNEL_IMAGE_MODULES {
         return None;
     }
+    find_ws_kernel(cache_source, dep_sections, &selected_by_name, MIN_WS_KERNEL_IMAGE_MODULES)
+}
+
+/// A full hit lets the CLI pack a single edit's entire common prefix or
+/// leave a multi-module plan intact for the lane scheduler.
+pub(crate) fn covers_workspace_hits(
+    base: &super::deps::DependencySet,
+    hits: &[(&str, &super::user_cache::Entry)],
+    misses: &rustc_hash::FxHashSet<&str>,
+) -> bool {
+    let source = crate::elab::lean_meta::cache_dir();
+    let Some(sections) = super::driver::try_read_dep_kernel_sections(base, &source) else { return false };
+    let selected = hits.iter().map(|&(name, e)| (name, Some(e.artifact)))
+        .chain(misses.iter().map(|&name| (name, None))).collect();
+    find_ws_kernel(&source, &sections, &selected, hits.len()).is_some()
+}
+
+pub(super) fn find_ws_kernel(
+    cache_source: &Path,
+    dep_sections: &[(u32, crate::artifact::Hash)],
+    selected_by_name: &rustc_hash::FxHashMap<&str, Option<crate::artifact::Hash>>,
+    min_matches: usize,
+) -> Option<PreselectedWsKernel> {
+    let ws_root = super::cache::ws_kernel_root(cache_source);
+    let rd = fs::read_dir(&ws_root).ok()?;
+    let dep_hash = hash_dep_sections(dep_sections);
     let mut best: Option<(usize, std::cmp::Reverse<usize>, std::time::SystemTime, PreselectedWsKernel)> = None;
     for entry in rd.flatten() {
         if !entry.file_type().is_ok_and(|t| t.is_dir()) { continue; }
@@ -4856,7 +4879,7 @@ pub(super) fn select_reusable_ws_kernel(
                 }
             }
         }
-        if !eligible || matched < MIN_WS_KERNEL_IMAGE_MODULES {
+        if !eligible || matched < min_matches {
             continue;
         }
         let Ok(sec_bytes) = fs::read(dir.join(super::driver::KERNEL_SECTIONS_FILE)) else { continue };
@@ -5404,6 +5427,18 @@ mod tests {
             .expect("sibling should reuse superset ws kernel image");
         assert_eq!(chosen.cache_key, key);
         assert_eq!(chosen.manifest.modules.len(), n_shared + 2);
+
+        // The CLI requires full coverage. The worker
+        // can still reuse a partial image and replay the missing artifacts.
+        let mut wanted: rustc_hash::FxHashMap<_, _> = layout.names[2..2 + n_shared].iter().enumerate()
+            .map(|(i, name)| (name.as_str(), Some(make_hash(0x10 + i as u8)))).collect();
+        wanted.insert("SiblingTarget", None);
+        assert!(find_ws_kernel(&export_src, &dep_sections, &wanted, n_shared).is_some());
+        wanted.insert("AnotherImport", Some(make_hash(0xaa)));
+        assert!(find_ws_kernel(&export_src, &dep_sections, &wanted, n_shared + 1).is_none());
+        assert!(find_ws_kernel(&export_src, &dep_sections, &wanted, n_shared).is_some());
+        wanted.insert("Extra0", None);
+        assert!(find_ws_kernel(&export_src, &dep_sections, &wanted, n_shared).is_none());
 
         // 2. Edited shared dependency (uncached) disqualifies image.
         let pre_edited = mk_hits(Some(None));
