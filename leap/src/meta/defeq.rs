@@ -154,7 +154,7 @@ pub type DefEqKey = (Expr, Expr, u64);
 /// Reuse those answers within the same metavariable state and local context.
 #[derive(Default)]
 pub struct LocalDefEqCache {
-    values: FxHashMap<(DefEqKey, super::Ctx, u32), (u64, bool)>,
+    values: FxHashMap<(DefEqKey, super::Ctx, u32, u32), (u64, bool)>,
 }
 
 impl super::inst::Caches {
@@ -231,7 +231,7 @@ impl Meta {
             | (self.zeta_delta as u64) << 40
             | (self.eta_struct as u64) << 41
             | (self.at_matcher as u64) << 42
-            | (self.allow_level_assign as u64) << 43
+            | ((self.level_assign_depth != self.depth) as u64) << 43
             | (self.opts.defeq_options_key() as u64) << 44
     }
     /// Lean's `mkDefEqCacheKey`: the pair in a fixed order, so that `s =?= t` finds `t =?= s`.
@@ -627,7 +627,7 @@ impl Meta {
     // Binders.
 
     fn defeq_binding(&mut self, a: Expr, b: Expr) -> R<bool> {
-        let key = (a, b, self.lctx, self.defeq_config_key(), self.depth);
+        let key = (a, b, self.lctx, self.defeq_config_key(), self.depth, self.level_assign_depth);
         self.sync_reducibility();
         let state = self.state_id();
         if self.can_unfold_custom.is_none()
@@ -1820,7 +1820,7 @@ impl Meta {
             return Ok(r);
         }
         let state = self.state_id();
-        let local_key = (key, self.lctx, self.depth);
+        let local_key = (key, self.lctx, self.depth, self.level_assign_depth);
         if self.can_unfold_custom.is_none()
             && let Some(&(cached_state, r)) = self.caches.defeq_local.values.get(&local_key)
             && cached_state == state

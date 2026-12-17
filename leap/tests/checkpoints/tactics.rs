@@ -670,3 +670,9 @@ fn contextual_simp_hypotheses_reach_lean_callbacks() {
 fn cases_and_induction_use_active_scoped_eliminators() {
     check_project(&[("Aeneas", include_str!("../fixtures/scoped_eliminators.lean"))]);
 }
+
+/// A level created inside a read-only scope stays assignable in its nested instance-search scope.
+#[test]
+fn nested_level_assignment_depth() {
+    check_project(&[("AeneasMeta", include_str!("../fixtures/nested_level_assignment_depth.lean"))]);
+}
