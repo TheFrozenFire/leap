@@ -44062,15 +44062,15 @@ private theorem discovery_hit_rewrite
 private theorem discovery_raw_spine {nodes : scope_backend.Storage} {e n : U32}
     {us : List U32} {r : RawTerm}
     (read : RawTermDenotes (termCell nodes) e r) (head : (RawTerm.spine r).1 = .const n us) :
-    ∃ h args levels, SpineOf nodes e h args ∧ termCell nodes h.val = some (.Const n levels) ∧
+    ConstIn n r ∧ ∃ h args levels, SpineOf nodes e h args ∧ termCell nodes h.val = some (.Const n levels) ∧
       List.Forall₂ (RawTermDenotes (termCell nodes)) args (RawTerm.spine r).2 := by
   induction read with
   | const cell =>
     cases head
-    exact ⟨_, _, _, .head (fun _ _ h => by rw [cell] at h; cases h), cell, .nil⟩
+    exact ⟨rfl, _, _, _, .head (fun _ _ h => by rw [cell] at h; cases h), cell, .nil⟩
   | app cell _ arg ih _ =>
-    obtain ⟨h, args, levels, sp, hd, den⟩ := ih head
-    exact ⟨h, _, levels, .app cell sp, hd, forall₂_append' den (.cons arg .nil)⟩
+    obtain ⟨occ, h, args, levels, sp, hd, den⟩ := ih head
+    exact ⟨.inl occ, h, _, levels, .app cell sp, hd, forall₂_append' den (.cons arg .nil)⟩
   | _ => cases head
 
 private theorem discovery_model_spine {N : U32 → SessionHead} {L : U32 → ULevel}
@@ -44103,7 +44103,7 @@ private theorem discovery_no_hit
     {primary : List SessionHead} {reg : Registry} {N : U32 → SessionHead} {L : U32 → ULevel}
     {s : parse.Input} {e : U32} {names : alloc.vec.Vec U32} {skip : Slice U32}
     {raw : RawTerm} {np cb : Nat} {d : DExpr SessionHead}
-    (table : ∀ i ci, lookup (N i) = some ci →
+    (table : ∀ i ci, ConstIn i raw → lookup (N i) = some ci →
       ∃ cd : env.Decl, ∃ pars ix cs rec refl nst all res lv, i ∉ skip.val ∧
         lookupDeclInMap s.env.decls i = .ok (some cd) ∧
         cd.kind = .Inductive pars ix cs rec refl nst all res lv ∧ pars.val = ci.nparams)
@@ -44121,8 +44121,8 @@ private theorem discovery_no_hit
     ¬ ∃ hd ls args ci, ContainerHit lookup primary SessionHead.priv sessionLitSupport reg d hd ls args ci := by
   rintro ⟨hd, ls, args, ci, sp, entry, _, le, occ⟩
   obtain ⟨⟨i, us, head, rfl⟩, vals⟩ := discovery_model_spine dec sp
-  obtain ⟨h, handles, levels, spine, cell, den⟩ := discovery_raw_spine read head
-  obtain ⟨cd, pars, ix, cs, rec, refl, nst, all, res, lv, allowed, row, kind, arity⟩ := table i ci entry
+  obtain ⟨present, h, handles, levels, spine, cell, den⟩ := discovery_raw_spine read head
+  obtain ⟨cd, pars, ix, cs, rec, refl, nst, all, res, lv, allowed, row, kind, arity⟩ := table i ci present entry
   have pos : 0 < pars.val := by
     obtain ⟨x, mem, _⟩ := occ
     rw [arity]
@@ -44935,6 +44935,77 @@ private theorem discovery_chosen_arity {base : parse.Input} {rows : U32 → Opti
   · exact ⟨reg[idx], List.mem_append_left _ (List.getElem_mem _), eq⟩
   · exact ⟨fresh[ci.sortIdx], List.mem_append_right _ (List.getElem_mem lt),
       discovery_allocated_key entry.2.2.2.2.2.1 batch lt⟩
+
+/-- The parameter slice checked by replacement gives a clean registry key at depth zero. -/
+private theorem discovery_hit_params {N : U32 → SessionHead} {L : U32 → ULevel}
+    {s : parse.Input} {np n : Nat} {i head : U32} {us : List U32} {raws : List RawTerm}
+    (names : ∀ {i nm}, DenotesName s i nm → N i = .name nm)
+    (levels : ∀ {i u}, DenotesLevel s i u → L i = u)
+    (source : DiscoverySource s np (raws.foldl .app (.const head us)))
+    (read : RawTermDenotes (termCell s.t.scope) i (raws.foldl .app (.const head us)))
+    (closed : ∀ x ∈ raws.take n, x.maxBound = 0) :
+    ∃ ds, List.Forall₂ (fun r d => closeFreeAt np 0 (block_decode N L r) = some d)
+      (raws.take n) ds ∧ ∀ d ∈ ds, dexprNoPriv d := by
+  obtain ⟨e, dec, clean⟩ := source.close names levels read
+  obtain ⟨hd, args⟩ := discovery_hit_spine dec
+  obtain ⟨ds, abs, vals⟩ := discovery_abstract_params closed (forall₂_take' _ args)
+  exact ⟨ds, vals, discovery_clean_params clean (Prod.ext hd rfl) abs⟩
+
+private theorem discovery_hit_read {t : term.Terms} {i head n : U32} {empty : Bool}
+    {us : smallvec.SmallVec (Array U32 4#usize) U32} {raw : RawTerm} {args : small_args.Arguments}
+    (phys : StoreOK t.u.levels t.scope)
+    (read : RawTermDenotes (termCell t.scope) i raw)
+    (spine : term.Terms.spine t i = .ok (head, args))
+    (view : scope_backend.Storage.view_node t.scope head = .ok (.Const n empty))
+    (levels : (if empty then smallvec.SmallVec.new (ArrayT4.Insts.SmallvecArray U32) else
+      scope_backend.Storage.const_universe_args t.scope head) = .ok us) :
+    ∃ raws, raw = raws.foldl .app (.const n us.data.val) ∧
+      RawTermDenotes (termCell t.scope) head (.const n us.data.val) ∧
+      List.Forall₂ (RawTermDenotes (termCell t.scope)) (argsVal args) raws := by
+  obtain ⟨_, hd, vals⟩ := terms_spine_spec read spine
+  have den : RawTermDenotes (termCell t.scope) head (.const n us.data.val) := by
+    cases empty
+    · obtain ⟨_, cell, eq⟩ := const_view_args phys.terms.store view levels
+      rw [← eq]
+      exact .const cell
+    · cases Result.ok_injective levels
+      exact .const (const_view_empty view)
+  exact ⟨_, by rw [← hd.functional den, front_spine], den, vals⟩
+
+/-- The two slices taken by the hit branch read the same prefix. The short-bound
+test on the first therefore justifies the specialized key built from the second. -/
+private theorem discovery_hit_probe {s : parse.Input} {t : term.Terms}
+    {N : U32 → SessionHead} {L : U32 → ULevel} {np n sort : Nat}
+    {i head j nested : U32} {us : List U32} {raws : List RawTerm} {nm : Model.Name}
+    {checked params : Slice U32} {handles : List U32}
+    {it last : core.slice.iter.Iter U32} {test : Bool}
+    (phys : StoreOK s.t.u.levels s.t.scope)
+    (names : ∀ {i nm}, DenotesName {s with t} i nm → N i = .name nm)
+    (levels : ∀ {i u}, DenotesLevel {s with t} i u → L i = u)
+    (source : DiscoverySource s np (raws.foldl .app (.const j us)))
+    (read : RawTermDenotes (termCell s.t.scope) i (raws.foldl .app (.const j us)))
+    (hd : N j = .name nm)
+    (den : RawTermDenotes (termCell s.t.scope) head (.const j us))
+    (args : List.Forall₂ (RawTermDenotes (termCell s.t.scope)) handles raws)
+    (first : checked.val = handles.take n) (second : params.val = handles.take n)
+    (start : core.slice.Slice.iter checked = .ok it)
+    (run : core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any
+      inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool
+      it s.t = .ok (test, last)) (no : test ≠ true)
+    (apps : term.Terms.apps s.t head params = .ok (nested,t))
+    (grow : ArenasExtend s {s with t}) :
+    (∀ x ∈ raws.take n, x.maxBound = 0) ∧
+    ∃ ds, List.Forall₂ (fun r d => closeFreeAt np 0 (block_decode N L r) = some d)
+      (raws.take n) ds ∧ (∀ d ∈ ds, dexprNoPriv d) ∧
+      DiscoveryKey {s with t} np nested ⟨nm, sort, (us.map L).map ULevel.toRaw, ds⟩ := by
+  have prefixRead := forall₂_take' n args
+  have closed := discovery_checked_params phys (xs := checked)
+    (rs := raws.take n) (by rw [first]; exact prefixRead) start run no
+  obtain ⟨ds, vals, clean⟩ := discovery_hit_params (N := N) (L := L)
+    (fun h => names (h.mono grow)) (fun h => levels (h.mono grow)) source read closed
+  refine ⟨closed, ds, vals, clean, ?_⟩
+  exact discovery_probe_key (s := s) phys names levels ((source.mono grow).spine_front n)
+    hd den (by rw [second]; exact prefixRead) closed vals apps
 
 end DiscoverySimulation
 
