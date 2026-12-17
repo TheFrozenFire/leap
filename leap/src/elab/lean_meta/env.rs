@@ -7398,18 +7398,17 @@ pub(super) fn hold_logged<C: Core>(rt: &mut Rt<H<C>>, versions: &[usize]) {
     for &v in versions { rt.host.exts.version_records[v - 1] = Marks::through(now); }
 }
 
-/// The `RecordEntry`s of the current module's records logged after revision `since` that the module's environment
-/// holds, in order, and those of them whose records environment `env` (borrowed) holds (`holds_records`).
+/// The module's entries after the live log prefix through `since`, and the subset held by `env`.
 pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize, env: Env<'_>) -> R<(State, State)> {
     let module = rt.elab().module;
     let name = rt.elab().m.st_ref().names.display(module).to_string();
     let env_root = environment(rt, module)?;
-    // The records logged since that the module's environment holds: the log's, and the retired ones its epoch still
-    // sees, which its states hold after the log's (`retired_view`).
+    // `retired_view` appends every visible retired entry after the live log, even entries retired by earlier
+    // commands. Include that entire suffix when separating the new log entries from the shared prefix.
     let seen = Env::of(env_root.ref_handle())?.epoch();
     let exts = &rt.host.exts;
     let retired = exts.retired.iter()
-        .filter(|r| r.record.id as usize > since && exts.sees_epoch(seen, r.epoch))
+        .filter(|r| exts.sees_epoch(seen, r.epoch))
         .map(|r| r.record.clone());
     let recs: Vec<std::rc::Rc<super::Logged>> = super::records_after(&name, since).into_iter().chain(retired).collect();
     let (mut all, mut held) = (Vec::new(), Vec::new());
@@ -7420,7 +7419,9 @@ pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize, env: Env<
             for k in 0..es.ref_handle().array_size() {
                 let e = es.ref_handle().array_get(k);
                 all.push(e.to_owned());
-                if holds(rec.id, e) {
+                // Revision marks only describe records taken up since the frame began.
+                // Older retired entries belong to the view, outside the live revision history.
+                if rec.id as usize > since && holds(rec.id, e) {
                     held.push(e.to_owned());
                 }
             }
