@@ -1,6 +1,6 @@
 # Changelog
 
-## 4.36-0.9
+## Unreleased
 
 - Incremental `leap build` and `leap lean` cache workspace prefix dependency sets and `mmap`ped snapshots (`ws-sets`/`ws-snapshots`) with async kernel image loading, lazy `mmap`ped IR function rows, compact `lean-rt` function metadata, lazy native binding, one-shot initializer bytecode execution, single-module parser scratch release, and binary plan caching, cutting warm edit latency and peak anonymous memory well below `main` (and below stock Lean on `DagSim` and no-op builds) with zero idle resident memory.
 - Concurrent `leap build` invocations sharing `~/.cache/leap` coordinate source-elaborating lanes through a `flock`-backed machine lane pool (`lane-slots/`) and a cgroup-aware 45% RAM admission headroom margin when multiple builds run at once, keeping two concurrent worktree builds on a 32 GiB machine below stock's peak anonymous memory with zero OOM kills while leaving solo builds unthrottled.
