@@ -31,8 +31,7 @@ theorem match_tags_after_by_cases (p : Prop) (b : Bool) : True := by
 theorem calc_step_tag_after_by_cases (p : Prop) (a b c : Nat) (h1 : a = b) (h2 : b = c) : a = c := by
   by_cases hp : p
   case neg => exact h1.trans h2
-  calc
-    a = b := h1
+  calc a = b := h1;
   case calc.step => exact h2
 
 def pairSum (left right : Nat) : Nat := left + right
