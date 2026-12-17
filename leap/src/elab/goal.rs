@@ -667,36 +667,23 @@ impl<C: Core> Elab<C> {
     /// matching Lean's `mkEqNDRec` (1 binder) and `mkEqRec` (2 binders). Rejects `let`-bound motives
     /// whose inferred type is a `Sort` directly rather than a function into `Sort`.
     fn motive_level(&mut self, mt: Expr, arity: usize) -> R<crate::level::Level> {
-        let mut t = mt;
         let saved = self.m.lctx();
-        let mut r = Ok(crate::level::Level::ZERO);
-        for _ in 0..arity {
-            match self.m.whnf(t) {
-                Ok(w) => match self.m.st_ref().get(w) {
-                    E::Pi(n, bi, d, b) => {
-                        let x = self.m.push_local(n, d, None, bi, false);
-                        t = self.m.st().instantiate1(b, x);
-                    }
-                    _ => {
-                        r = err("invalid motive");
-                        break;
-                    }
-                },
-                Err(e) => {
-                    r = Err(e);
-                    break;
-                }
+        let r = (|| {
+            let mut t = mt;
+            for _ in 0..arity {
+                let w = self.m.whnf(t)?;
+                let E::Pi(n, bi, d, b) = self.m.st_ref().get(w) else {
+                    return err("invalid motive");
+                };
+                let x = self.m.push_local(n, d, None, bi, false);
+                t = self.m.st().instantiate1(b, x);
             }
-        }
-        if r.is_ok() {
-            r = match self.m.whnf(t) {
-                Ok(w) => match self.m.st_ref().get(w) {
-                    E::Sort(l) => Ok(l),
-                    _ => err("invalid motive"),
-                },
-                Err(e) => Err(e),
-            };
-        }
+            let w = self.m.whnf(t)?;
+            match self.m.st_ref().get(w) {
+                E::Sort(l) => Ok(l),
+                _ => err("invalid motive"),
+            }
+        })();
         self.m.set_lctx(saved);
         r
     }
