@@ -3213,7 +3213,7 @@ impl<'a> Zygote<'a> {
             return;
         }
         let ws_len = installed.len() - dep_end;
-        if self.exact_set || (!from_ws_image && (replayed < (32 << 20) || ws_len < 128)) {
+        if (at_shutdown && self.exact_set) || ws_len < 128 || (!from_ws_image && replayed < (32 << 20)) {
             self.ws_kernel_capture.as_mut().unwrap().started = true;
             return;
         }
