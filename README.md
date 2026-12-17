@@ -40,7 +40,7 @@ Full Mathlib from-source build (Lean 4.36.0, Mathlib v4.36.0, 8 cores on an AMD 
 | --- | --- |
 | [`leap/`](leap/) | Rust Lean 4 parser, elaborator, metaprogramming runtime, CLI, and language server |
 | [`kernel/`](kernel/) | `leap-kernel`, the independent Rust Lean 4 kernel, and its Lean soundness verification |
-| [`release/`](release/) | Release packaging, version launcher, and publishing scripts |
+| [`release/`](release/) | Release packaging and publishing scripts |
 | [`bench/`](bench/) | CI gates, validation lanes, benchmarks, and regressions |
 | [`lab/`](lab/) | Design notes, literature references, discussions, prototypes, and exploratory write-ups |
 
