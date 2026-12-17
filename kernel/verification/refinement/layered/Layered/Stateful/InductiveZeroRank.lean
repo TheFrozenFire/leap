@@ -2927,15 +2927,6 @@ private theorem termsMeta_of_backings {t t' : term.Terms}
   exact ⟨packed, extra, args, masks, nats, strs, bounds, levels, levelMap, hints, base,
     pL, eL, aL, wL, nL, sL, fL, heads, prev, vL, mL, hintKeep⟩
 
-private theorem hashMapDefaultEntries {V : Type} {memo : std.collections.hash.map.HashMap U32 V
-    rustc_hash.FxBuildHasher alloc.alloc.Global}
-    (h : std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default U32 V
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = .ok memo) : memo.contents.entries = [] := by
-  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  rfl
-
 private theorem unannotated_terms_phys_frame {ck ck' : check.Checker} {ty ty' : U32}
     (hp : EngineTermsPhysOK ck.en) (hty : ty.val < termLen ck.en.t.scope)
     (hcall : inductive.unannotated ck ty = .ok (ty', ck')) :
@@ -3235,7 +3226,7 @@ theorem nested_new_template_terms_frame {s s' : parse.Input} {checks checks' : n
       sliceCloneFromEq (fun _ _ h => cloneIndEq h) hToVecInds
     have ctorEq : v3.val = ctors.val :=
       sliceCloneFromEq (fun _ _ h => cloneCtorEq h) hToVecCtors
-    have memoEq : memo.contents.entries = [] := hashMapDefaultEntries memoRun
+    have memoEq : memo.contents.entries = [] := newHashEmpty memoRun
     have indsWF : ∀ ind ∈ v1.val, IndHandlesIn last.en.t ind := by
       intro ind hmem
       rw [indsEq] at hmem
@@ -4004,7 +3995,7 @@ theorem copy_levels_terms_frame {t t' : term.Terms} {e : U32} {ps ls : Slice U32
       obtain ⟨⟨i2, t1, copy1, memo1⟩, goCall, hcall⟩ := bind_eq_ok hcall
       have hmemo0 : CopyGoMemoOK t memo := by
         intro k v mem
-        rw [hashMapDefaultEntries memoCall] at mem
+        rw [newHashEmpty memoCall] at mem
         cases mem
       obtain ⟨h1, h2⟩ := Prod.mk.inj (Result.ok_injective hcall)
       have hr : r = core.result.Result.Ok i2 := h1.symm
@@ -7758,7 +7749,7 @@ private theorem innerLoop1Spec (nst : inductive.Nested) (s0 : parse.Input) (rows
               change ¬ (p_args.val.length < k_np.val) at hnotLt; omega
             obtain ⟨tmap0, htmap0, hcall⟩ := bind_eq_ok hcall
             have htmap0Empty : ∀ q, tmap0.contents.lookup q = none :=
-              fun q => by rw [FiniteMap.lookup, hashMapDefaultEntries htmap0]; rfl
+              fun q => by rw [FiniteMap.lookup, newHashEmpty htmap0]; rfl
             obtain ⟨⟨g_auxs1, tmap1⟩, hloop10, hcall⟩ := bind_eq_ok hcall
             have hgiBound : gi.val + 0 ≤ Usize.max := by
               have h1 := hnst0.groups gi (List.mem_of_getElem? hgiAt)
@@ -7974,7 +7965,7 @@ theorem check_zero_rank_inner_terms_frame {nst : inductive.Nested} {s s' : parse
   refine ⟨sh, ht', hpre, hmeta, fun hrOk hbd hord => ?_⟩
   have hgMap0 : GroupMapFirst nst 0 group_of0 := by
     intro aux gU
-    rw [FiniteMap.lookup, hashMapDefaultEntries hg0]
+    rw [FiniteMap.lookup, newHashEmpty hg0]
     simp
   have hboundG : ∀ grp : Fin nst.groups.val.length,
       (nst.groups.val[grp.val]'grp.isLt).val ≤ nst.mapping.val.length :=
