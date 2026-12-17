@@ -1127,6 +1127,8 @@ pub struct Exts {
     lane_source_map_states: FxHashMap<(usize, usize), State>,
     /// Per-lane overlays for import caches after `fork()` so lanes never CoW zygote tables.
     lane_mode: bool,
+    /// Single-module in-process build: no sibling modules will reuse intermediate import checkpoints.
+    single_module_mode: bool,
     lane_ignore_zygote_deps: bool,
     lane_invalidated_deps: rustc_hash::FxHashSet<usize>,
     lane_dependency_states: FxHashMap<(usize, usize), State>,
@@ -1360,6 +1362,8 @@ impl Exts {
 
     #[inline]
     pub(super) fn in_lane_mode(&self) -> bool { self.lane_mode }
+
+    pub(super) fn set_single_module_mode(&mut self) { self.single_module_mode = true; }
 
     pub(super) fn mapped_build_regions(&self) -> &[lean_rt::region::Region] {
         &self.mapped_build_regions
@@ -7734,6 +7738,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     }
     ensure_scoped_imports(rt, i, p, descr)?;
     let in_lane = rt.host.exts.lane_mode || crate::build::recovery::in_lane();
+    let single_use = in_lane || rt.host.exts.single_module_mode;
     let is_parser = if let Some(pi) = rt.host.exts.parser_ext_idx {
         pi == i
     } else {
@@ -7793,10 +7798,10 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             if !entries.same(empty) && entries.array_size() > 0 {
                 key = rt.host.exts.entry_key(i, key, entries, !matches!(source, ImportSource::Image(..)));
             }
-            if !in_lane || layer == target {
+            if !single_use || layer == target {
                 rt.host.exts.cache_entry_key(i, layer, key);
             }
-            if !in_lane {
+            if !single_use {
                 rt.host.exts.plan_project_key(i, layer, key, layer == target);
             }
         }
@@ -7950,7 +7955,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             } else {
                 let out = rt.apply_obj(decode.clone(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
                 let decoded = est_value_obj(rt, out, "scoped imported entry")?;
-                if !in_lane && is_keyed_decode && realize::is_certified(rt, alpha) {
+                if !single_use && is_keyed_decode && realize::is_certified(rt, alpha) {
                     decoded.borrow().lasting();
                     if let Ok(published) = realize::imported_state(rt, decoded.borrow(), Ref::scalar(0)) {
                         published.borrow().lasting();
@@ -8010,6 +8015,20 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                     rt.host.exts.lane_simp_inv1.insert((i, next), set.clone());
                 }
             }
+        } else if rt.host.exts.single_module_mode {
+            if next == key && !do_finalize {
+                super::simp::trie::lazy::seal(rt)?;
+                if pure && !lean_rt::obj::global_has_impure() {
+                    realize::certify_pure_root(rt, state.borrow());
+                    realize::certify_pure_root(rt, scoped.borrow());
+                }
+                let saved = (State::from(state.clone()), State::from(scoped.clone()));
+                let imports = rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports");
+                imports.states.insert(next, saved);
+                if let Some(set) = &inv1_hashes {
+                    imports.simp_inv1.insert(next, set.clone());
+                }
+            }
         } else if next == key
             || ((do_finalize || rt.host.exts.scoped_imports[&i].lifetime.is_planned())
                 && rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth))
@@ -8054,6 +8073,9 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").finalized.insert(key, state.clone());
     }
     rt.host.exts.dependency_state_insert((target, i), state.clone());
+    if single_use && lean_rt::obj::release_unused_small_objects() != 0 {
+        crate::elab::return_freed_memory();
+    }
     Ok((state, pure))
 }
 
@@ -8068,6 +8090,7 @@ fn source_map_dep_state<C: Core>(
     rt: &mut Rt<H<C>>, p: Ref<'_>, i: usize, name: &str, image_table: &ImageEntryTable, ctx: Ref<'_>,
 ) -> R<State> {
     let in_lane = rt.host.exts.lane_mode || crate::build::recovery::in_lane();
+    let single_use = in_lane || rt.host.exts.single_module_mode;
     let dep_layer = rt.host.exts.dependency_layer;
     let mut chain = Vec::new();
     let mut layer = dep_layer;
@@ -8082,7 +8105,7 @@ fn source_map_dep_state<C: Core>(
         };
         let entries = image_table.get(m, private).unwrap_or_else(Persistent::empty_array).get();
         key = rt.host.exts.entry_key(i, key, entries, false);
-        if !in_lane || l == dep_layer {
+        if !single_use || l == dep_layer {
             rt.host.exts.cache_entry_key(i, l, key);
         }
     }
@@ -8110,10 +8133,14 @@ fn source_map_dep_state<C: Core>(
         let empty = Persistent::empty_array().get().to_owned();
         let out = rt.apply_obj(add_imp, [empty, ctx.to_owned(), Obj::scalar(0)])?;
         let base = State::from(est_value_obj(rt, out, name)?);
-        if !in_lane {
+        if !single_use {
             base.ref_handle().lasting();
             let pub_base = State::from(realize::imported_state(rt, base.ref_handle(), Ref::scalar(0))?);
             pub_base.ref_handle().lasting();
+            rt.host.exts.source_map_states.insert((i, 0), pub_base.clone());
+            pub_base
+        } else if !in_lane {
+            let pub_base = State::from(realize::imported_state(rt, base.ref_handle(), Ref::scalar(0))?);
             rt.host.exts.source_map_states.insert((i, 0), pub_base.clone());
             pub_base
         } else {
@@ -8140,12 +8167,17 @@ fn source_map_dep_state<C: Core>(
         if pure && lean_rt::obj::impure_epoch() != epoch {
             pure = false;
         }
-        if !in_lane && next == key {
+        if !single_use && next == key {
             st.ref_handle().lasting();
             let published = State::from(realize::imported_state(rt, st.ref_handle(), Ref::scalar(0))?);
             published.ref_handle().lasting();
             rt.host.exts.source_map_states.insert((i, next), published.clone());
             st = published;
+        } else if single_use && !in_lane && next == key {
+            if pure && !lean_rt::obj::global_has_impure() {
+                realize::certify_pure_root(rt, st.ref_handle());
+            }
+            rt.host.exts.source_map_states.insert((i, next), st.clone());
         } else if in_lane && next == key {
             if pure && !lean_rt::obj::global_has_impure() {
                 realize::certify_pure_root(rt, st.ref_handle());
@@ -8282,6 +8314,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
         previous_state = Some(base_st.clone());
         let mut st = base_st.into_obj();
         let in_lane = rt.host.exts.lane_mode || crate::build::recovery::in_lane();
+        let single_use = in_lane || rt.host.exts.single_module_mode;
         let final_layer = pending.first().copied();
         let add_entry = p.ref_handle().field(3).to_owned();
         let steps: Vec<(Option<usize>, Ref<'static>)> = if in_lane && from_entries && target == rt.host.exts.dependency_layer {
@@ -8293,7 +8326,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
             pending.into_iter().rev().map(|layer| {
                 let ImportSource::Entries(module, private) = rt.host.exts.imports.node(layer).1 else { unreachable!("a build module's entries") };
                 let es = module_entries(rt, module, private, &name);
-                let save = (!in_lane || Some(layer) == final_layer).then_some(layer);
+                let save = (!single_use || Some(layer) == final_layer).then_some(layer);
                 (save, es)
             }).collect()
         };
@@ -9489,7 +9522,7 @@ thread_local! {
 }
 
 pub(super) fn zygote_pack_append(file: &std::fs::File, offset: usize, len: usize, hash: &[u8; 32]) -> Option<lean_rt::region::Region> {
-    if !super::is_multi_module_build() || std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return None; }
+    if !super::is_multi_module_build() || crate::build::recovery::in_lane() || std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return None; }
     ZYGOTE_ARENA.with(|cell| {
         let mut slot = cell.borrow_mut();
         let arena = slot.get_or_insert_with(|| {
