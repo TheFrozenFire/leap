@@ -866,7 +866,7 @@ pub fn configure_release_env() {
     }
 }
 
-fn exe_root() -> Option<PathBuf> {
+pub(crate) fn exe_root() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let bin = exe.parent()?;
     bin.parent().map(Path::to_path_buf)
@@ -7140,7 +7140,107 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
                 .unwrap_or_else(|e| fail(&format!("{}: {e}", fe_path.display())));
         }
     }
+    bundle_toolchain_startup_snapshots(&base, &out);
     0
+}
+
+/// Recursively copy directory `src` into `dst`, skipping lock/temporary files and `module-visibility.bin`
+/// (which hashes `dev`/`ino` and is rebuilt cheaply per install).
+fn copy_bundled_dir(src: &Path, dst: &Path) {
+    std::fs::create_dir_all(dst).unwrap_or_else(|e| fail(&format!("{}: {e}", dst.display())));
+    for entry in std::fs::read_dir(src).unwrap_or_else(|e| fail(&format!("{}: {e}", src.display()))) {
+        let entry = entry.unwrap_or_else(|e| fail(&format!("{}: {e}", src.display())));
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else { continue };
+        if name_str.starts_with('.') || name_str.ends_with(".lease") || name_str.ends_with(".build")
+            || name_str.ends_with(".tmp") || name_str == "module-visibility.bin"
+        {
+            continue;
+        }
+        let from = entry.path();
+        let to = dst.join(&name);
+        if from.is_dir() {
+            copy_bundled_dir(&from, &to);
+        } else if from.is_file() {
+            std::fs::copy(&from, &to).unwrap_or_else(|e| fail(&format!("{}: {e}", to.display())));
+        }
+    }
+}
+
+/// Pre-build the toolchain's startup snapshot (`deps_snapshot`, `kernel.image`, and `startup/` indices)
+/// into `out/snapshots` and `out/startup` at release-build time so first-run builds and `LakeOptions`
+/// fallback runs on a fresh `HOME` map them directly without replaying Lean core.
+fn bundle_toolchain_startup_snapshots(base: &Path, out: &Path) {
+    let temp = TempDir::new("leap-bundle-snap");
+    let work = temp.path();
+    let fake_home = work.join("home");
+    std::fs::create_dir_all(&fake_home).expect("create temp home");
+    let seed_file = work.join("StartupSeed.lean");
+    std::fs::write(&seed_file, "import Init
+").expect("write startup seed");
+    let imp = |m: &str, meta: bool| serde_json::json!({"module": m, "importAll": false, "isExported": true, "isMeta": meta});
+    let plan = serde_json::json!({
+        "targets": [],
+        "env": [],
+        "natives": [],
+        "modules": [{
+            "name": "Leap.StartupSeed",
+            "file": seed_file,
+            "package": null,
+            "module": false,
+            "imports": [imp("Init", false), imp("Init", true)],
+            "settings": [],
+            "precompile": false
+        }]
+    });
+    let plan_path = work.join("plan.json");
+    std::fs::write(&plan_path, plan.to_string()).expect("write startup seed plan");
+    let build_out = work.join("build");
+    let mut build = Command::new(std::env::current_exe().expect("this executable"));
+    own_build(&mut build);
+    build
+        .arg("build")
+        .arg("--plan")
+        .arg(&plan_path)
+        .arg(base)
+        .arg(&build_out)
+        .arg("--startup-only")
+        .arg("Leap.StartupSeed")
+        .env("HOME", &fake_home)
+        .env("LEAP_TOOLCHAIN", base)
+        .env_remove("LEAP_BUILD_CACHE")
+        .env_remove("LEAP_LEAN_PATH");
+    let log_path = work.join("startup.log");
+    let log_file = std::fs::File::create(&log_path).unwrap_or_else(|e| fail(&format!("{}: {e}", log_path.display())));
+    let status = build
+        .stdin(Stdio::null())
+        .stdout(log_file.try_clone().expect("startup log"))
+        .stderr(log_file)
+        .env("LEAP_BUILD_LANES", "1")
+        .status()
+        .expect("run startup-only snapshot build");
+    if !status.success() {
+        fail_with_log(&format!("bundle-programs: startup snapshot build ended with {status}"), &log_path);
+    }
+    let snap_src = fake_home.join(".cache/leap/snapshots");
+    if snap_src.is_dir() {
+        let snap_dst = out.join("snapshots");
+        for entry in std::fs::read_dir(&snap_src).unwrap_or_else(|e| fail(&format!("{}: {e}", snap_src.display()))) {
+            let entry = entry.unwrap_or_else(|e| fail(&format!("{}: {e}", snap_src.display())));
+            let from = entry.path();
+            let name = entry.file_name();
+            if let Some(key) = name.to_str()
+                && from.is_dir()
+                && crate::build::cache::snapshot_complete(&from, key)
+            {
+                copy_bundled_dir(&from, &snap_dst.join(key));
+            }
+        }
+    }
+    let startup_src = fake_home.join(".cache/leap/startup");
+    if startup_src.is_dir() {
+        copy_bundled_dir(&startup_src, &out.join("startup"));
+    }
 }
 
 /// The source of stock's elaboration-data exporter (bench/term-elab/TermElab.lean), whose `meta` mode writes what each
