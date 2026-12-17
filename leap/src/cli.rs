@@ -3399,16 +3399,20 @@ impl Workspace {
                             let _ = write_atomic(&diag_plan_path, json);
                         }
                         if let Some(mut pipe) = stdin.take() {
-                            if !cfg.olean_only && !plan.natives.is_empty() && !again {
-                                let verified = if cfg.reconfigure {
-                                    rustc_hash::FxHashSet::default()
+                            let (avail_natives, verified_natives) = if !cfg.olean_only && !plan.natives.is_empty() && !again {
+                                if cfg.reconfigure {
+                                    (Vec::new(), rustc_hash::FxHashSet::default())
                                 } else {
-                                    self.available_natives_inner(plan, true).1
-                                };
+                                    self.available_natives_inner(plan, true)
+                                }
+                            } else {
+                                (Vec::new(), rustc_hash::FxHashSet::default())
+                            };
+                            if !cfg.olean_only && !plan.natives.is_empty() && !again {
                                 let unverified: Vec<&crate::build::plan::Natives> = plan
                                     .natives
                                     .iter()
-                                    .filter(|n| !verified.contains(&(n.package.clone(), n.library.clone())))
+                                    .filter(|n| !verified_natives.contains(&(n.package.clone(), n.library.clone())))
                                     .collect();
                                 if !unverified.is_empty() {
                                     log_progress(cfg, "Building native libraries...");
@@ -3425,8 +3429,27 @@ impl Workspace {
                                 && let (Some(stock_list), Some(stock_out)) = (&stock_list_opt, &stock_out_opt)
                             {
                                 let all_mods: Vec<&crate::build::plan::Module> = plan.modules.iter().collect();
+                                // Skip Lake's interpreted `noBuild` trace check for modules already present in
+                                // `UserCache`: `stock_oleans` only consults `@STOCK` for uncached modules.
+                                let known_native_keys = plan.native_fingerprints(&avail_natives, &verified_natives);
+                                let base_set = load_set(&self.base);
+                                let cache = crate::build::user_cache::UserCache::open();
+                                let settings = plan.settings();
+                                let cached_hits = cached_prefix(
+                                    &cache,
+                                    &base_set,
+                                    &all_mods,
+                                    &settings,
+                                    &known_native_keys,
+                                    &self.dir,
+                                    false,
+                                    true,
+                                    false,
+                                );
+                                let cached_names: rustc_hash::FxHashSet<&str> =
+                                    cached_hits.iter().map(|(m, _, _, _)| m.as_str()).collect();
                                 let eligible: Vec<&crate::build::plan::Module> = plan.modules.iter()
-                                    .filter(|m| !m.is_ad_hoc_override())
+                                    .filter(|m| !m.is_ad_hoc_override() && !cached_names.contains(m.name.as_str()))
                                     .collect();
                                 if !eligible.is_empty() {
                                     let fresh = lake_fresh_for(&all_mods, &eligible);
