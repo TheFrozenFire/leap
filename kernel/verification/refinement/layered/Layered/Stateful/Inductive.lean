@@ -50825,7 +50825,7 @@ private theorem block_nested_installed_rows {s₁ cur out : parse.Input} {checks
         intro nodup
         refine List.nodup_cons.mpr ⟨?_, ih (List.nodup_cons.mp nodup).2⟩
         intro hyMem
-        obtain ⟨x', hx', den⟩ := Layered.Check.forall₂_mem_right_mem ht y hyMem
+        obtain ⟨x', hx', den⟩ := ht.mem_right y hyMem
         have same := DenotesName.inj hkeys hy den
         apply (List.nodup_cons.mp nodup).1
         rw [same]
