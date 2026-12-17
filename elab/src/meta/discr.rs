@@ -1650,7 +1650,7 @@ impl Meta {
         let mut next = start;
         for i in start..out.len() {
             let index = out[i];
-            let name = self.info.instances[index as usize].name;
+            let name = self.info.instances.at(index as usize).name;
             let slot = *names.entry(name).or_insert_with(|| {
                 let slot = next;
                 next += 1;

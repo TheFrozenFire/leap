@@ -1036,7 +1036,7 @@ impl<C: Core> Elab<C> {
         let mut rows = Vec::with_capacity(direct.len() + 1);
         if !direct.is_empty() { rows.push(direct.to_vec()); }
         for &parent in direct {
-            let inherited = self.m.info().structures.get(&parent).map(|si| si.resolution_order.as_slice());
+            let inherited = self.m.info().structures.get(&parent).map(|si| si.resolution_order);
             rows.push(match inherited {
                 Some(order) if !order.is_empty() => order.to_vec(),
                 _ => vec![parent],
@@ -1147,7 +1147,7 @@ impl<C: Core> Elab<C> {
         let (head, args) = self.m.st_ref().app_args(t);
         let s = self.structure_name(t).map_err(|parts| Ex::error(self.message_from_parts(parts)))?;
         let E::Const(_, us) = self.m.st_ref().get(head) else { unreachable!("structure type head") };
-        let si = self.m.info().structures[&s].clone();
+        let si = self.m.info().structures.at(&s).to_owned();
         let us = self.m.st_ref().lv.list_get(us).to_vec();
         self.structure_trace(&[TracePart::Text("withStructField '"), TracePart::ConstName(s),
             TracePart::Text("', using parent field '"), TracePart::Name(proj), TracePart::Text("'")])?;
@@ -1852,7 +1852,7 @@ impl<C: Core> Elab<C> {
     /// application of the constructor. Apply any remaining arguments to the selected field as in `mkAppN`.
     fn field_proj_step(&mut self, f: Expr, args: &[Expr], parents: ProjectionParents<'_>) -> Option<Expr> {
         let E::Const(c, _) = self.m.st_ref().get(f) else { return None };
-        let p = self.m.info().projections.get(&c).copied()?;
+        let p = self.m.info().projections.get(&c)?;
         let Some(Kind::Ctor { induct, nparams, nfields, .. }) = self.m.find(p.ctor).map(|k| k.kind.clone()) else { return None };
         let mut major = *args.get(p.nparams as usize)?;
         match parents {
