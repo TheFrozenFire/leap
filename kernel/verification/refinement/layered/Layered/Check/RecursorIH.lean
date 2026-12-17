@@ -1,5 +1,4 @@
 import Layered.Check.RecursorMinor
-import Layered.Check.ShapePerm
 
 /-!
 # A Recursor's Induction Hypotheses
@@ -199,24 +198,6 @@ theorem bindRaw_rename_base {L : LogicalWorld} {n₁ n₂ : Nat} {Γ₁ : Metale
     exact .cons (hfr _ List.mem_cons_self) hxiNot hTyR hA' hpA' hbindR
 
 
-/-- **A typed family application.** The head of a family applied to a list of its parameters and indices,
-when typed, is convertible at its type to the family at those arguments. -/
-theorem indHead_foldl_defeq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
-    (hΓ : E[Γ] ⊢ ok) {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts} {ls : Fin ι.nlevels → Level ℓ}
-    (args : List (Expr ζ ℓ n)) (hlen : args.length = ι.nparams + ι.nindices s) {T : Expr ζ ℓ n}
-    (h : E[Γ] ⊢ args.foldl .app (indHeadSpec E η s ls).term.wkClosed : T) :
-    E[Γ] ⊢ args.foldl .app (indHeadSpec E η s ls).term.wkClosed ≡
-      .ind η s ls (fun p => args[p.val]'(by omega)) (fun i => args[ι.nparams + i.val]'(by omega)) : T := by
-  have happ : args.foldl .app (indHeadSpec E η s ls).term.wkClosed =
-      (indHeadSpec E η s ls).term.wkClosed.apps (fun i : Fin (ι.nparams + ι.nindices s) => args[i.val]'(by omega)) :=
-    applyArgs_eq_apps _ args hlen
-  rw [happ] at h ⊢
-  have hsat := HeadSpec.term_saturate_defeq (indHeadSpec E η s ls) hE hΓ h
-  have hbody : (indHeadSpec E η s ls).body.subst
-      (fun i : Fin (ι.nparams + ι.nindices s) => args[i.val]'(by omega)) =
-      .ind η s ls (fun p => args[p.val]'(by omega)) (fun i => args[ι.nparams + i.val]'(by omega)) := by
-    rfl
-  exact hbody ▸ hsat
 
 
 

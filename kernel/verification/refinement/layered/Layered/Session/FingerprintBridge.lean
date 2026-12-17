@@ -68,37 +68,6 @@ theorem level_cell {t : term.Terms} {l : U32} {x : level_ast.Univ}
   rw [← cast_usize_val l]
   exact arenaCell_of_index h
 
-theorem levelFp_spec {t : term.Terms} {ev : env.Environment}
-    {l : U32} {h : U128} (hl : LevelFp t ev l h) :
-    SpecFpLevel (arenaCell ev.name_keys) (arenaCell t.u.levels) l h.val := by
-  induction hl with
-  | zero hx habs =>
-    rw [seed_eq, absorb_eq] at habs
-    cases Result.ok_injective habs
-    rw [ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .zero (level_cell hx)
-  | param hx hp habs =>
-    simp only [seed_eq, absorb_eq, absorb_wide_eq, bind_ok] at habs
-    cases Result.ok_injective habs
-    rw [ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .param (level_cell hx) (nameFp_spec hp)
-  | succ hx _ habs ih =>
-    simp only [seed_eq, absorb_eq, absorb_wide_eq, bind_ok] at habs
-    cases Result.ok_injective habs
-    rw [ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .succ (level_cell hx) ih
-  | max hx _ _ habs iha ihb =>
-    simp only [seed_eq, absorb_eq, absorb_wide_eq, bind_ok] at habs
-    cases Result.ok_injective habs
-    rw [ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorbWide_lt _ _),
-      ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .max (level_cell hx) iha ihb
-  | imax hx _ _ habs iha ihb =>
-    simp only [seed_eq, absorb_eq, absorb_wide_eq, bind_ok] at habs
-    cases Result.ok_injective habs
-    rw [ofNat128_val (specFpAbsorbWide_lt _ _), ofNat128_val (specFpAbsorbWide_lt _ _),
-      ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
-    exact .imax (level_cell hx) iha ihb
 
 
 theorem as_slice_val {us : expr_ast.universe_args.UniverseArgs} {sl : Slice U32}

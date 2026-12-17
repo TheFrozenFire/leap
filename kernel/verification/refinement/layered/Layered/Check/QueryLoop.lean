@@ -26,15 +26,6 @@ def QueryPass (ev : env.Environment) (params : alloc.vec.Vec U32) (q : parse.que
     (wanted : Option U32) : Prop :=
   QueryChecker ev params t s ck ∧ parse.query.answer ck q n = Result.ok (r, ck') ∧ ck'.en.wanted = wanted
 
-/-- The passes of a query from terms `t` and store `s` to the terms and store of its last pass. Each retry starts with the terms and verdict map returned by its authorization. -/
-inductive QueryPasses (ev : env.Environment) (params : alloc.vec.Vec U32) (q : parse.query.Query) (n : Usize) :
-    term.Terms → nbe.Store → term.Terms × nbe.Store → Prop
-  | done {t s} : QueryPasses ev params q n t s (t, s)
-  | retry {t s ck r ck' op b t2 hm out} :
-      QueryPass ev params q n t s ck r ck' (some op) →
-      native.authorized ck'.en.t ev synthetic.Context.LIVE ck'.en.s.native op = Result.ok (b, t2, hm) →
-      QueryPasses ev params q n t2 { ck'.en.s with native := hm } out →
-      QueryPasses ev params q n t s out
 
 /-- The query's guards: its flush, then the no-free and string-literal checks of each operand, the left one first. -/
 def QueryStart (inp : parse.Input) (q : parse.query.Query) (ready : parse.Input) (store : nbe.Store) : Prop :=

@@ -1326,14 +1326,6 @@ theorem inductive_replace_journaled {inp out : parse.Input} {d : env.Decl} {snap
 
 
 
-theorem vec_reserve_eq {α A : Type} {v v' : alloc.vec.Vec α} {n : Usize}
-    (h : alloc.vec.Vec.reserve A v n = Result.ok v') : v' = v := by
-  unfold alloc.vec.Vec.reserve at h
-  obtain ⟨_, -, h1⟩ := bind_eq_ok h
-  dsimp only at h1
-  split at h1
-  · exact (Result.ok_injective h1).symm
-  · simp at h1
 
 
 

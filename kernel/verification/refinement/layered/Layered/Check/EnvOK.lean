@@ -327,9 +327,6 @@ theorem view_class_rows (h : EnvRows en.env rows)
   rw [agreement.classEq (engineView en) direct n rfl rfl rfl rfl] at hc
   exact view_class_rows_env h rfl rfl hc
 
-private theorem str_eq_val {a b : Str} :
-    Str.Insts.CoreCmpPartialEqStr.eq a b = Result.ok (decide (a = b)) := by
-  unfold Str.Insts.CoreCmpPartialEqStr.eq; rfl
 
 
 

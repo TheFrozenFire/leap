@@ -34,8 +34,6 @@ section
 variable {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
   {D : U32 → Prop} {S : Lean.Name → Prop}
 
-theorem drop_resolve {n : U32} (h : ¬ D n) : (B.drop D S).resolve n = B.resolve n := by
-  simp [BindingTable.drop, h]
 
 theorem litC_drop {ℓ : Nat} {k : Lean.Name} {us : List (Level ℓ)} (h : ¬ S k) :
     litC E (B.drop D S) k us = litC E B k us := by
@@ -59,10 +57,6 @@ theorem litL_drop (hS : ∀ sp ∈ litSpellings, ¬ S sp) {ℓ : Nat} :
     rw [litC_drop (hS _ (by simp [litSpellings])), litC_drop (hS _ (by simp [litSpellings])),
       litC_drop (hS _ (by simp [litSpellings])), litN_drop hS, litL_drop hS cs]
 
-theorem litS_drop (hS : ∀ sp ∈ litSpellings, ¬ S sp) {ℓ : Nat} (text : String) :
-    litS E (B.drop D S) (ℓ := ℓ) text = litS E B text := by
-  simp only [litS]
-  rw [litC_drop (hS _ (by simp [litSpellings])), litL_drop hS]
 
 theorem denoteCoord_drop {ℓ : Nat} (rc : RoleCoord (ζ := ζ)) (ls : List (Level ℓ)) :
     denoteCoord E (B.drop D S) rc ls = denoteCoord E B rc ls := rfl

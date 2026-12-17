@@ -83,36 +83,6 @@ private theorem engine_fail_fst {T1 : Type _} (inst : core.convert.Into T1 nbe.F
   unfold nbe.Engine.fail
   simp only [Aeneas.Std.bind_assoc, bind_ok]
 
-private theorem engine_decl_fst {e1 e2 : nbe.Engine} {n : U32} (h : e1.env = e2.env) :
-    Aeneas.Std.bind (nbe.Engine.decl e1 n) (fun p => Result.ok p.1) =
-    Aeneas.Std.bind (nbe.Engine.decl e2 n) (fun p => Result.ok p.1) := by
-  unfold nbe.Engine.decl nbe.Engine.unknown_decl
-  rw [h]
-  simp only [Aeneas.Std.bind_assoc]
-  refine res_bind_congr _ fun o => ?_
-  cases o with
-  | some d => simp only [bind_ok]
-  | none =>
-    simp only [Aeneas.Std.bind_assoc]
-    refine res_bind_congr _ fun err => ?_
-    have hf := engine_fail_fst
-      (core.convert.IntoFrom nbe.Failure.Insts.CoreConvertFromErrorDiagnostic) e1 e2 err
-    have hwrap : ∀ (e : nbe.Engine),
-        Aeneas.Std.bind
-          (nbe.Engine.fail (core.convert.IntoFrom nbe.Failure.Insts.CoreConvertFromErrorDiagnostic) e err)
-          (fun x => Aeneas.Std.bind
-            (let (f, self1) := x; Result.ok (core.result.Result.Err (T := env.Decl) f, self1))
-            (fun p => Result.ok p.1)) =
-        Aeneas.Std.bind
-          (Aeneas.Std.bind
-            (nbe.Engine.fail (core.convert.IntoFrom nbe.Failure.Insts.CoreConvertFromErrorDiagnostic) e err)
-            (fun p => Result.ok p.1))
-          (fun f => Result.ok (core.result.Result.Err (T := env.Decl) f)) := by
-      intro e
-      simp only [Aeneas.Std.bind_assoc]
-      exact res_bind_congr _ fun ⟨f, s⟩ => by simp only [bind_ok]
-    exact (hwrap e1).trans ((congrArg (fun m => Aeneas.Std.bind m fun f =>
-      Result.ok (core.result.Result.Err (T := env.Decl) f)) hf).trans (hwrap e2).symm)
 
 
 theorem engineWorld_decl_env {M F : nbe.Engine} (henv : F.env = M.env) :

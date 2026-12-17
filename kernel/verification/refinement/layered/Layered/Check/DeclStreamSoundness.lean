@@ -772,23 +772,6 @@ def DeclStream.prefix {S₀ S₁ : CheckedWorld} : DeclStream S₀ S₁ → (S�
   | .snoc prev step => prev.prefix ≫ step.stepPre
 
 
-/-- Per-step `Env.Prefix.ForallEnv` predicate lifted across a `DeclStream`. -/
-inductive DeclStream.AllStepOK (p : ∀ {ζ sig}, Env ζ → Entry ζ sig → Prop) :
-    {S₀ S₁ : CheckedWorld} → DeclStream S₀ S₁ → Prop where
-  | nil (S : CheckedWorld) : DeclStream.AllStepOK p (.nil S)
-  | snoc {S₀ S₁ S₂ : CheckedWorld} {prev : DeclStream S₀ S₁} {step : DeclStreamStep S₁ S₂} :
-      DeclStream.AllStepOK p prev →
-      Env.Prefix.ForallEnv p step.stepPre →
-      DeclStream.AllStepOK p (.snoc prev step)
-
-private theorem forallEnv_comp {p : ∀ {ζ sig}, Env ζ → Entry ζ sig → Prop}
-    {ζ₀ ζ₁ ζ₂ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
-    {p₁ : E₀.as ⟶ E₁.as} {p₂ : E₁.as ⟶ E₂.as}
-    (h₁ : Env.Prefix.ForallEnv p p₁) (h₂ : Env.Prefix.ForallEnv p p₂) :
-    Env.Prefix.ForallEnv p (p₁ ≫ p₂) := by
-  induction h₂ with
-  | refl => exact h₁
-  | step _ hp ih => exact .step (ih h₁) hp
 
 
 
