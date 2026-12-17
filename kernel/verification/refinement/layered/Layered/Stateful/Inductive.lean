@@ -79938,7 +79938,7 @@ private theorem block_stage_auxiliary {s cur out : parse.Input} {k : Model.K} {g
     idx.val.length = b.types.length ∧ (∀ lv ∈ idx.val, lv.val < arenaLen out.t.u.levels) ∧
     BlockStageLevels out nst.levels ps ∧ BlockStageGadgets out unary binary ∧
     BlockCheckedFormerHeads roots priv ∧
-    (∀ j : Fin b.types.length, (b.types[j]).sig.type.toOpen.ClosedAt 0) ∧
+    (∀ j : Fin b.types.length, (b.types[j.val]'j.isLt).sig.type.toOpen.ClosedAt 0) ∧
     (∀ j, ∀ n ∈ ((roots.former j).close priv).mentions, ∃ r ∈ logical k.entries, r.name = n) ∧
     (∀ j, let t := (roots.former j).close priv
       let Ready (nm : Model.Name) := nm ∈ sp ∧ ∃ r ∈ logical k.entries, r.name = nm
