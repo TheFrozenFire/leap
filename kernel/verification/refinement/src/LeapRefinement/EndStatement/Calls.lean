@@ -629,7 +629,6 @@ def UsesTransactions (A : Call → Prop) : Prop :=
 
 /-- Identity of the extracted kernel image: the digests and tools `Generated.stamp` records. -/
 structure KernelImage where
-  commit : String
   sourceDigest : String
   generatedDigest : String
   charon : String
@@ -640,9 +639,8 @@ structure KernelImage where
 
 /-- The kernel image `Kernel.Funs` is extracted from (`generated/Kernel/Generated.stamp`). -/
 def extractedImage : KernelImage where
-  commit := "2b47e6351d2e1f9e96cd180055bf497a4a991adc"
-  sourceDigest := "313d87f0e338113305f6be96e301b56d91c33f1ff81e6930bb3d2c0de9a08bf3"
-  generatedDigest := "bf4f75308d1b979b7de76cbbf54a6c9d4e2aeacee12976227bab886eef2e52b9"
+  sourceDigest := "6545f6c4fb2b64e33599b8d626a42c1f346c0e44cae6772e20d17b4ab9a4ceb7"
+  generatedDigest := "c64f63426f9b73b412fc439fe091bd97013a2a2f3d33520b98d903f9a6cccaa0"
   charon := "0.1.308 (90d3f8dc4cce1bfc0be93af508ead6afee833492)"
   aeneas := "9197b3f6"
   lean := "leanprover/lean4:v4.36.0"

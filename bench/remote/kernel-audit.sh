@@ -181,16 +181,6 @@ audit() {
   if [ -n "$prev" ]; then
     vm_ssh "$vm" "mkdir -p '$prev'" && vm_rsync "$vm" -a --delete --exclude build "$prev/" "$vm:$prev/"
   fi
-  # The Rust commit the proof's extraction is stamped with (refinement/generated/Kernel/Generated.stamp's `commit`), which
-  # the run's identity controls read with git archive: in the VM's clone, beside SHA, though no ancestor of it.
-  local stamped
-  stamped=$(git -C "$repo" show "$sha:kernel/verification/refinement/generated/Kernel/Generated.stamp" 2> /dev/null | awk '$1 == "commit" {print $2; exit}')
-  if [ -n "$stamped" ]; then
-    { git -C "$repo" cat-file -e "$stamped^{commit}" 2> /dev/null || git -C "$repo" fetch -q origin "$stamped"; } &&
-      vm_ssh_config "$vm" > /dev/null &&
-      GIT_SSH_COMMAND="ssh -F $R/ssh/$vm" git -C "$repo" push -q -f "$vm:/home/agent/code/leap" "$stamped:refs/kernel-audit/stamped" ||
-      echo "kernel-audit: could not give the VM the stamped Rust commit $stamped" >> "$out/remote-run.log"
-  fi
   start=$SECONDS
   status=0
   # On the VM, the run starts only in a tree at SHA (exit 97 otherwise).
