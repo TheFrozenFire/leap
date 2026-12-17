@@ -638,14 +638,7 @@ impl<C: Core> Elab<C> {
         self.m.leave_view(view);
         self.set_exporting(exporting);
         if fresh {
-            self.note_realized(key);
-            if let Some(made) = &fresh_made {
-                for &n in made.iter() {
-                    if n == key || !self.realized_by.contains_key(&n) {
-                        self.note_realized(n);
-                    }
-                }
-            }
+            self.merge_realized(key, fresh_made.as_deref().unwrap_or_default());
             self.aux_name_idx += 1;
         }
         // The memoized realization replayed here: one a branch the environment left made is the module's again,

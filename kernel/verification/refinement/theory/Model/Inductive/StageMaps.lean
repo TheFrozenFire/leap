@@ -1,6 +1,7 @@
 module
 
 public import Model.Inductive.ReadsTheory
+public import SessionTheory.CtxEquiv
 
 /-!
 # Auxiliary parameters, index alignment, stage maps, and S2/S3 (milestone 1c §3 / IT §§3, 6.2–6.3, 7.3)
@@ -33,15 +34,9 @@ open Leap.SessionTheory (SessionHead DExpr ContainerAt AuxKeyAt AuxEntryAt Repla
   famAxSigs famAxPrefix famAxHeadOf axEnv axEnvAux axEnvPrefix axEnvPrefix_sigs
   axEnvAux_get_base axEnvAux_get_fam axEnv_envWF
   classifyFamAxHead unstepFamAxHead teleTake teleAt closedTele sigsPrefix_eq)
+open Leap.SessionTheory (ctxEquiv_refl typeEq_map_ctx ctxEquiv_get_eq ctxEquiv_toRight ctxEquiv_symm ctxEquiv_left_ok)
 
 /-! ### 1. Pure Metalean Pi-telescope injectivity, `CtxEquiv`, and partial-λ helpers -/
-
-theorem ctxEquiv_trans {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
-    ∀ {n : Nat} {Γ₁ Γ₂ Γ₃ : Ctx ζ ℓ 0 n},
-      CtxEquiv E Γ₁ Γ₂ → CtxEquiv E Γ₂ Γ₃ → CtxEquiv E Γ₁ Γ₃
-  | 0, .nil, .nil, .nil, .nil, .nil => .nil
-  | _ + 1, .snoc _ _, .snoc _ _, .snoc _ _, .snoc h12 ht12, .snoc h23 ht23 =>
-    .snoc (ctxEquiv_trans h12 h23) (ht12.trans (typeEq_map_ctx (ctxEquiv_toLeft h12) ht23))
 
 theorem ctxEquiv_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
     (pre : E₁.as ⟶ E₂.as) {ℓ : Nat} :
@@ -81,11 +76,6 @@ private theorem expr_rename_eq_subst {ζ : Sigs} {ℓ a b : Nat} (r : Ren a b) (
 theorem subst_liftN_castAdd_rename {ζ : Sigs} {ℓ m n : Nat} (σ : Subst ζ ℓ m n)
     (k : Nat) (v : Fin m) : σ.liftN k (v.castAdd k) = (σ v).rename (Fin.castAdd k) := by
   rw [Subst.liftN_castAdd, Expr.wkN_eq_rename]; rfl
-
-private theorem ctxEquiv_left_ok {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
-    ∀ {n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n}, CtxEquiv E Γ₁ Γ₂ → E[Γ₁] ⊢ ok
-  | 0, .nil, .nil, .nil => .nil
-  | _ + 1, .snoc _ _, .snoc _ _, .snoc h hA => (ctxEquiv_left_ok h).snoc hA.left
 
 /-- Iterated Π-injectivity along two telescopes of the same length in a well-formed `E`. -/
 theorem pi_typeEq_inj {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ a : Nat} :

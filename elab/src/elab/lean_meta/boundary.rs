@@ -1878,8 +1878,10 @@ fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarC
         let mut term = e.to_owned();
         let mut lean_first = None;
         if rt.host.hs.lean_assigned_values && !term.borrow().is_external() {
-            // Lean's context's assignments alone, as a materialized context is read.
-            let lean = terms::instantiate_frozen_mvars(rt, mctx, term.borrow())?;
+            // Substitute only direct assignments whose values Lean code supplied (plain Lean objects,
+            // never engine K_EXPR values or delayed assignments), preserving their object identity for
+            // pointer-keyed tables while letting the native engine handle all other instantiations.
+            let lean = terms::instantiate_lean_assigned(rt, mctx, term.borrow())?;
             if !lean.borrow().same(term.borrow()) {
                 lean_first = Some(terms::instantiate_mvars_in(rt, mctx, lean.borrow())?);
             } else {
@@ -2134,18 +2136,26 @@ fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, xs: &[Ref<'_,
     }
     if let Some(native) = handles::expr_handle(&mut rt.host, e.erase())? {
         let mut ids: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::with_capacity(xs.len());
-        let mut all_known_fvars = true;
+        let has_mvar = rt.elab().m.st_ref().ex.has_mvar(native);
+        let mut ok = true;
         for &x in xs {
             match handles::known_expr(&mut rt.host, x.erase())? {
                 Some(ex) => match rt.elab().m.st_ref().get(ex) {
                     E::FVar(i) => ids.push(i),
-                    _ => { all_known_fvars = false; break; }
+                    E::MVar(_) if has_mvar => { ok = false; break; }
+                    _ => ids.push(u32::MAX),
                 },
-                None => { all_known_fvars = false; break; }
+                None => {
+                    if has_mvar && matches!(x.view(rt)?, lean::ExprView::Mvar(_)) {
+                        ok = false;
+                        break;
+                    }
+                    ids.push(u32::MAX);
+                }
             }
         }
-        if all_known_fvars {
-            let r = rt.elab().m.st().abstract_fvars(native, &ids);
+        if ok {
+            let r = rt.elab().m.abstract_fvars_newer_at(native, 0, &ids);
             return Ok(lean_expr(&mut rt.host, r));
         }
     }
@@ -2828,7 +2838,7 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     csref.with_value(rt, |st| super::advance_macro_scope(st.next_macro_scope()))?;
     // The Lean caller's state, which it goes on with whatever the command does (its declarations keep the engine's
     // terms: `Elab::reset` defers to the command the Lean code runs in).
-    let outer = rt.host.sync.suspend();
+    let outer = rt.host.sync.suspend_command();
     // `elabCommand` runs the command's steps in Core contexts of their own, which `Command.liftCoreM` starts at the
     // heartbeat count then: the command's budget starts now, at the caller's `maxHeartbeats`.
     let outer_budget = {
@@ -2863,7 +2873,7 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     rt.elab().suppress_elab_errors = outer_suppress;
     state::replace_projection_counters(rt, outer_indices);
     rt.elab().m.replace_core_budget(outer_budget);
-    rt.host.sync.resume(outer);
+    rt.host.sync.resume_command(outer);
     // The parser entries of the command: also those of a command Lean code runs this one in.
     let entries = std::mem::replace(&mut rt.host.forwarded_parser_entries, outer_parser_entries);
     if forward_depth > 0 {
@@ -3597,7 +3607,7 @@ fn matcher_info_of<C: Core>(rt: &mut Rt<H<C>>, env: Obj<Any>, name: Obj<lean::Na
         return Ok(r);
     }
     let n = super::syntax::native_name_ref(&mut rt.host, name.borrow());
-    let Some(mi) = rt.elab().m.info().matchers.get(&n).cloned() else { return Ok(r) };
+    let Some(mi) = rt.elab().m.info().matchers.get(&n).map(|m| m.to_owned()) else { return Ok(r) };
     Ok(Obj::some(super::records::matcher_info(rt, &mi)?))
 }
 
@@ -4517,7 +4527,7 @@ mod expression_tests {
                 nodes.push(lean_rt::calls::expr_fvar(rt, Obj::<lean::Name>::of_str("unknown")).unwrap());
                 for (extended, handler) in [(false, predicate::<false>()), (true, predicate::<true>())] {
                     let f = rt.fun_id_of(Obj::<lean::Name>::of_str(if extended { "testFindExt" } else { "testFind" }).borrow());
-                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(handler.imp, lean_rt::interp::Own::Typed(handler.sig));
+                    rt.fns[f as usize].kind = lean_rt::interp::Kind::prim(handler.imp, lean_rt::interp::Own::Typed(handler.sig));
                     let p = lean_rt::obj::Obj::closure_of(f, 1, Vec::new());
                     for e in &nodes {
                         let expected = terms::find(rt, e.borrow(), p.borrow(), extended).unwrap();
@@ -4600,7 +4610,7 @@ mod expression_tests {
                 }
                 for (name, handler) in [("search_yes", yes::<H<Native>>()), ("search_found", found::<H<Native>>())] {
                     let f = rt.fun_id_of(Obj::<lean::Name>::of_str(name).borrow());
-                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(handler.imp, lean_rt::interp::Own::Typed(handler.sig));
+                    rt.fns[f as usize].kind = lean_rt::interp::Kind::prim(handler.imp, lean_rt::interp::Own::Typed(handler.sig));
                 }
                 let term = rt.elab().m.st.prop();
                 let input = handles::term(&mut rt.host, term);

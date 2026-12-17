@@ -25,6 +25,7 @@ open Leap.SessionTheory (SessionHead DExpr ContainerAt AuxKeyAt AuxEntryAt
   FormerEv EntryEv ExitEv CtorEv PubCtorEv CtxEquiv RowFieldExchange posFields
   famAxSigs famAxPrefix famAxHeadOf axEnv axEnvAux axEnvPrefix axEnvPrefix_sigs
   teleTake teleAt closedTele sigsPrefix_eq)
+open Leap.SessionTheory (ctxEquiv_refl typeEq_map_ctx ctxEquiv_get_eq ctxEquiv_toRight ctxEquiv_toLeft ctxEquiv_wf_right ctxEquiv_wf_left ctxEquiv_symm subst_lift_inst canonicalProjTerm_typing_inv ctxEquiv_trans)
 
 /-! ### 1. Generic `Reads`/`TeleReads` renaming and `CtxEquiv` helpers -/
 

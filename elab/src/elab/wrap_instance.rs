@@ -312,7 +312,7 @@ impl<C: Core> Elab<C> {
         let t = self.m.instantiate_mvars(t);
         let (h, targs) = self.m.st().app_args(t);
         let E::Const(ind, us) = self.m.st().get(h) else { return Ok(None) };
-        let Some(si) = self.m.info().structures.get(&ind).cloned() else { return Ok(None) };
+        let Some(si) = self.m.info().structures.get(&ind).map(|s| s.to_owned()) else { return Ok(None) };
         let Some(Kind::Induct { ctors, is_rec: false, .. }) = self.m.const_kind(ind).cloned() else { return Ok(None) };
         if self.m.is_prop(t)? {
             return Ok(None);
@@ -338,7 +338,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `getFieldOrigin`: the structure among `s` and its ancestors that declares `field`, and the field.
     fn field_origin(&mut self, s: Name, field: Name) -> R<(Name, Name)> {
-        let Some(si) = self.m.info().structures.get(&s).cloned() else { return err("getFieldOrigin: not a structure") };
+        let Some(si) = self.m.info().structures.get(&s).map(|s| s.to_owned()) else { return err("getFieldOrigin: not a structure") };
         for p in &si.parents {
             if self.find_field(p.struct_name, field).is_some() {
                 return self.field_origin(p.struct_name, field);
@@ -406,7 +406,7 @@ impl<C: Core> Elab<C> {
             return Ok(self.m.st().app(f, s));
         }
         // getStructureFields follows constructor order. The field metadata table follows name order.
-        let mut subobjects: smallvec::SmallVec<[(usize, Name); 4]> = info.fields.iter()
+        let mut subobjects: smallvec::SmallVec<[(usize, Name); 4]> = info.fields_iter()
             .filter(|f| f.subobject.is_some())
             .filter_map(|f| info.field_index(f.name).map(|i| (i, f.proj_fn)))
             .collect();

@@ -81,6 +81,8 @@ pub struct Caches {
     pub dt_key: FxHashMap<(Expr, u32), (super::discr::Key, Vec<Expr>)>,
     /// The constructor's type instantiated with the parameters, by structure type (of a projected term).
     pub ctor_type: FxHashMap<Expr, Expr>,
+    /// Reusable scratch buffers for `DelayedPass2`.
+    pass2: Pass2Buffers,
     /// Counter for periodic system checks; it does not limit engine steps.
     pub ticks: u64,
 }
@@ -102,6 +104,7 @@ impl Caches {
         crate::shared::clear_map(&mut self.inst_levels);
         crate::shared::clear_map(&mut self.dt_key);
         crate::shared::clear_map(&mut self.ctor_type);
+        self.pass2.clear();
         self.ticks = 0;
     }
 }
@@ -125,6 +128,7 @@ impl Default for Caches {
             inst_levels: FxHashMap::default(),
             dt_key: FxHashMap::default(),
             ctor_type: FxHashMap::default(),
+            pass2: Pass2Buffers::default(),
             ticks: 0,
         }
     }
@@ -358,11 +362,8 @@ impl Meta {
         if !self.st.ex.has_any_mvar(e) {
             return (e, false);
         }
-        if let Some(r) = cache.get(e, 0) {
-            return (r, false);
-        }
-        if !self.dassign.is_empty() && let Some(r) = cache.get(e, 1) {
-            return (r, true);
+        if let Some(packed) = cache.get(e, 0) {
+            return (Expr(packed.0 & 0x7fff_ffff), (packed.0 >> 31) != 0);
         }
         // Only reuse epoch-memo entries that had no updateable delayed assignments (pass 1 == pass 1+2).
         if let Some((v, epoch, undo, false)) = self.imv_memo.get(e.0)
@@ -370,11 +371,13 @@ impl Meta {
                 || (epoch >= self.last_lassign_change && !self.st.ex.has_mvar(e)))
         {
             let r = Expr(v);
+            debug_assert!(r.0 < 0x8000_0000);
             cache.put(e, 0, r);
             return (r, false);
         }
         let (r, has_del) = self.imv_pass1_uncached_in::<NON_MVAR_HEAD>(e, cache, already_norm);
-        cache.put(e, has_del as u32, r);
+        debug_assert!(r.0 < 0x8000_0000);
+        cache.put(e, 0, Expr(r.0 | ((has_del as u32) << 31)));
         (r, has_del)
     }
     /// Pass 1 (`instantiate_direct_fn`): normalize direct assignments and level metavariables with
@@ -511,8 +514,14 @@ impl Meta {
 
     /// Pass 2 (`instantiate_delayed_fn`): resolve delayed-assigned metavariables with fused fvar substitution.
     fn instantiate_delayed_pass2(&mut self, e: Expr) -> Expr {
-        let mut p2 = DelayedPass2::new(self);
-        p2.visit(e)
+        let mut buf = std::mem::take(&mut self.caches.pass2);
+        let r = {
+            let mut p2 = DelayedPass2::new(self, &mut buf);
+            p2.visit(e)
+        };
+        buf.clear();
+        self.caches.pass2 = buf;
+        r
     }
 
     /// Whether `e` mentions an unassigned (and not delayed-instantiable) metavariable.
@@ -891,9 +900,16 @@ mod tests {
 /// across nested delayed-assignment substitutions, lazily rewinding popped or re-entered scopes
 /// and tracking the maximum contributing scope (`result_scope`).
 struct ScopeCache {
-    map: FxHashMap<(Expr, u32), Vec<ScopeEntry>>,
+    /// Active (top-of-stack) entry per `(e, depth)`, kept flat (24 bytes) for the common single-scope case.
+    map: FxHashMap<(Expr, u32), ScopeEntry>,
+    /// Lower stack entries for keys visited across multiple nested scopes simultaneously.
+    overflow: FxHashMap<(Expr, u32), Vec<ScopeEntry>>,
     /// Persistent parent-linked generation nodes: `(gen, parent_idx)` with `u32::MAX` for root.
     gen_arena: Vec<(u32, u32)>,
+    /// Active generation index at each scope level `0..=scope`, for O(1) ancestor checks.
+    active_gens: Vec<u32>,
+    /// Minimum `fvar_lower_bound` of fvars added at each scope level `0..=scope` (`u32::MAX` at level 0).
+    scope_min_fvar: Vec<u32>,
     cur_gen_idx: u32,
     gen_counter: u32,
     scope: u32,
@@ -907,17 +923,39 @@ struct ScopeEntry {
     result_scope: u32,
 }
 
+impl Default for ScopeCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ScopeCache {
     fn new() -> Self {
         ScopeCache {
             map: FxHashMap::default(),
+            overflow: FxHashMap::default(),
             gen_arena: vec![(0, u32::MAX)],
+            active_gens: vec![0],
+            scope_min_fvar: vec![u32::MAX],
             cur_gen_idx: 0,
             gen_counter: 0,
             scope: 0,
         }
     }
-    #[inline]
+    fn clear(&mut self) {
+        crate::shared::clear_map(&mut self.map);
+        crate::shared::clear_map(&mut self.overflow);
+        self.gen_arena.clear();
+        self.gen_arena.push((0, u32::MAX));
+        self.active_gens.clear();
+        self.active_gens.push(0);
+        self.scope_min_fvar.clear();
+        self.scope_min_fvar.push(u32::MAX);
+        self.cur_gen_idx = 0;
+        self.gen_counter = 0;
+        self.scope = 0;
+    }
+    #[inline(always)]
     fn scope(&self) -> u32 {
         self.scope
     }
@@ -926,91 +964,183 @@ impl ScopeCache {
         self.gen_counter += 1;
         let idx = self.gen_arena.len() as u32;
         self.gen_arena.push((self.gen_counter, self.cur_gen_idx));
+        self.active_gens.push(idx);
+        self.scope_min_fvar.push(u32::MAX);
         self.cur_gen_idx = idx;
+    }
+    #[inline(always)]
+    fn record_scope_fvar_bound(&mut self, bound: u32) {
+        let slot = &mut self.scope_min_fvar[self.scope as usize];
+        if bound < *slot {
+            *slot = bound;
+        }
     }
     fn pop(&mut self) {
         self.scope -= 1;
+        self.active_gens.pop();
+        self.scope_min_fvar.pop();
         self.cur_gen_idx = self.gen_arena[self.cur_gen_idx as usize].1;
     }
-    fn rewind(&self, stack: &mut Vec<ScopeEntry>) {
-        while let Some(top) = stack.last_mut() {
-            if top.result_scope > self.scope {
-                stack.pop();
-                continue;
+    /// Rewind a single entry to the current scope lineage; returns `false` if the entry is stale.
+    fn rewind_entry(gen_arena: &[(u32, u32)], active_gens: &[u32], scope: u32, top: &mut ScopeEntry) -> bool {
+        if top.result_scope > scope {
+            return false;
+        }
+        while top.scope_level > scope {
+            top.gen_idx = gen_arena[top.gen_idx as usize].1;
+            top.scope_level -= 1;
+        }
+        if top.gen_idx == active_gens[top.scope_level as usize] {
+            return true;
+        }
+        let mut entry_node = top.gen_idx;
+        let mut level = top.scope_level;
+        while level > top.result_scope {
+            entry_node = gen_arena[entry_node as usize].1;
+            level -= 1;
+            if entry_node == active_gens[level as usize] {
+                top.scope_level = level;
+                top.gen_idx = entry_node;
+                return true;
             }
-            while top.scope_level > self.scope {
-                top.gen_idx = self.gen_arena[top.gen_idx as usize].1;
-                top.scope_level -= 1;
+        }
+        false
+    }
+    #[inline]
+    fn no_fvar_added_after(scope_min_fvar: &[u32], scope: u32, level: u32, e_bound: u32) -> bool {
+        let slice = &scope_min_fvar[(level as usize + 1)..=scope as usize];
+        for &b in slice.iter().rev() {
+            if b <= e_bound {
+                return false;
             }
-            let mut cur_node = self.cur_gen_idx;
-            for _ in top.scope_level..self.scope {
-                cur_node = self.gen_arena[cur_node as usize].1;
+        }
+        true
+    }
+    #[inline]
+    fn lookup(&mut self, key: (Expr, u32), result_scope: &mut u32, can_inherit: bool, e_bound: u32) -> Option<Expr> {
+        let top = self.map.get_mut(&key)?;
+        if top.gen_idx == self.cur_gen_idx {
+            *result_scope = (*result_scope).max(top.result_scope);
+            return Some(top.result);
+        }
+        if top.scope_level < self.scope {
+            if can_inherit
+                && top.gen_idx == self.active_gens[top.scope_level as usize]
+                && Self::no_fvar_added_after(&self.scope_min_fvar, self.scope, top.scope_level, e_bound)
+            {
+                *result_scope = (*result_scope).max(top.result_scope);
+                return Some(top.result);
             }
-            if self.gen_arena[top.gen_idx as usize].0 == self.gen_arena[cur_node as usize].0 {
-                return;
-            }
-            let mut entry_node = top.gen_idx;
-            let mut level = top.scope_level;
-            let mut matched = false;
-            while level > top.result_scope {
-                entry_node = self.gen_arena[entry_node as usize].1;
-                cur_node = self.gen_arena[cur_node as usize].1;
-                level -= 1;
-                if self.gen_arena[entry_node as usize].0 == self.gen_arena[cur_node as usize].0 {
-                    top.scope_level = level;
-                    top.gen_idx = entry_node;
-                    matched = true;
-                    break;
+            return None;
+        }
+        if Self::rewind_entry(&self.gen_arena, &self.active_gens, self.scope, top) {
+            return (top.scope_level == self.scope).then(|| {
+                *result_scope = (*result_scope).max(top.result_scope);
+                top.result
+            });
+        }
+        self.lookup_pop_overflow(key, result_scope)
+    }
+    #[cold]
+    fn lookup_pop_overflow(&mut self, key: (Expr, u32), result_scope: &mut u32) -> Option<Expr> {
+        if let Some(rest) = self.overflow.get_mut(&key) {
+            while let Some(mut cand) = rest.pop() {
+                if Self::rewind_entry(&self.gen_arena, &self.active_gens, self.scope, &mut cand) {
+                    if rest.is_empty() {
+                        self.overflow.remove(&key);
+                    }
+                    let hit = (cand.scope_level == self.scope).then(|| {
+                        *result_scope = (*result_scope).max(cand.result_scope);
+                        cand.result
+                    });
+                    self.map.insert(key, cand);
+                    return hit;
                 }
             }
-            if matched {
-                return;
-            }
-            stack.pop();
+            self.overflow.remove(&key);
         }
+        self.map.remove(&key);
+        None
     }
-    fn lookup(&mut self, key: (Expr, u32), result_scope: &mut u32) -> Option<Expr> {
-        let mut stack = self.map.remove(&key)?;
-        self.rewind(&mut stack);
-        let res = stack.last().filter(|top| top.scope_level == self.scope).map(|top| {
-            *result_scope = (*result_scope).max(top.result_scope);
-            top.result
-        });
-        if !stack.is_empty() {
-            self.map.insert(key, stack);
-        }
-        res
-    }
+    #[inline]
     fn insert(&mut self, key: (Expr, u32), result: Expr, result_scope: u32) -> Expr {
-        let mut stack = self.map.remove(&key).unwrap_or_default();
-        self.rewind(&mut stack);
-        let shared = match stack.last() {
-            Some(top) if top.result_scope == result_scope => top.result,
-            _ => result,
-        };
-        while stack.last().is_some_and(|top| top.scope_level >= result_scope) {
-            stack.pop();
+        use std::collections::hash_map::Entry;
+        match self.map.entry(key) {
+            Entry::Vacant(v) => {
+                v.insert(ScopeEntry {
+                    result,
+                    scope_level: self.scope,
+                    gen_idx: self.cur_gen_idx,
+                    result_scope,
+                });
+                result
+            }
+            Entry::Occupied(mut o) => Self::insert_occupied(
+                &self.gen_arena, &self.active_gens, self.cur_gen_idx, self.scope, &mut self.overflow,
+                key, o.get_mut(), result, result_scope,
+            ),
         }
-        stack.push(ScopeEntry {
+    }
+    #[cold]
+    #[allow(clippy::too_many_arguments)]
+    fn insert_occupied(
+        gen_arena: &[(u32, u32)], active_gens: &[u32], cur_gen_idx: u32, scope: u32,
+        overflow: &mut FxHashMap<(Expr, u32), Vec<ScopeEntry>>,
+        key: (Expr, u32), top: &mut ScopeEntry, result: Expr, result_scope: u32,
+    ) -> Expr {
+        let mut alive = top.gen_idx == cur_gen_idx
+            || Self::rewind_entry(gen_arena, active_gens, scope, top);
+        if !alive {
+            if let Some(rest) = overflow.get_mut(&key) {
+                while let Some(mut cand) = rest.pop() {
+                    if Self::rewind_entry(gen_arena, active_gens, scope, &mut cand) {
+                        *top = cand;
+                        alive = true;
+                        break;
+                    }
+                }
+                if rest.is_empty() {
+                    overflow.remove(&key);
+                }
+            }
+        }
+        let shared = if alive && top.result_scope == result_scope { top.result } else { result };
+        let new_entry = ScopeEntry {
             result: shared,
-            scope_level: self.scope,
-            gen_idx: self.cur_gen_idx,
+            scope_level: scope,
+            gen_idx: cur_gen_idx,
             result_scope,
-        });
-        self.map.insert(key, stack);
+        };
+        if !alive || top.scope_level >= result_scope {
+            if let Some(rest) = overflow.get_mut(&key) {
+                while rest.last().is_some_and(|e| e.scope_level >= result_scope) {
+                    rest.pop();
+                }
+                if rest.is_empty() {
+                    overflow.remove(&key);
+                }
+            }
+            *top = new_entry;
+        } else {
+            let prev = *top;
+            *top = new_entry;
+            overflow.entry(key).or_default().push(prev);
+        }
         shared
     }
 }
 
 /// Pass-lifetime lift cache with origin redirect (`lift_fn` in `src/library/instantiate_mvars.cpp`).
+#[derive(Default)]
 struct LiftCache {
     cache: FxHashMap<(Expr, u32, u32), Expr>,
     origin: FxHashMap<Expr, (Expr, u32)>,
 }
 
 impl LiftCache {
-    fn new() -> Self {
-        LiftCache { cache: FxHashMap::default(), origin: FxHashMap::default() }
+    fn clear(&mut self) {
+        crate::shared::clear_map(&mut self.cache);
+        crate::shared::clear_map(&mut self.origin);
     }
     fn lift(&mut self, st: &mut crate::env::Store, e: Expr, amount: u32) -> Expr {
         if amount == 0 {
@@ -1081,11 +1211,10 @@ struct FVarSubstEntry {
     value: Expr,
 }
 
-struct DelayedPass2<'a> {
-    m: &'a mut Meta,
+#[derive(Default)]
+struct Pass2Buffers {
     fvar_subst: FxHashMap<u32, FVarSubstEntry>,
-    depth: u32,
-    result_scope: u32,
+    outer_cache: FxHashMap<Expr, Expr>,
     cache: ScopeCache,
     lift: LiftCache,
     already_normalized: FxHashSet<u32>,
@@ -1094,50 +1223,71 @@ struct DelayedPass2<'a> {
     resolvable_pending: FxHashMap<u32, u8>,
 }
 
+impl Pass2Buffers {
+    fn clear(&mut self) {
+        crate::shared::clear_map(&mut self.fvar_subst);
+        crate::shared::clear_map(&mut self.outer_cache);
+        self.cache.clear();
+        self.lift.clear();
+        crate::shared::clear_set(&mut self.already_normalized);
+        crate::shared::clear_map(&mut self.resolvable_expr);
+        crate::shared::clear_map(&mut self.resolvable_pending);
+    }
+}
+
+struct DelayedPass2<'a> {
+    m: &'a mut Meta,
+    buf: &'a mut Pass2Buffers,
+    /// Number of active `fvar_subst` entries whose replacement value contains loose bound variables (`lbr > 0`).
+    /// When `0`, `lookup_fvar` never lifts, so inner-mode results are independent of `self.depth`.
+    open_subst_count: u32,
+    /// Lower bound on `Expr.0` of every FVar currently in `fvar_subst` (valid when `fvar_alias` is empty).
+    min_fvar_bound: u32,
+    depth: u32,
+    result_scope: u32,
+}
+
 impl<'a> DelayedPass2<'a> {
-    fn new(m: &'a mut Meta) -> Self {
+    fn new(m: &'a mut Meta, buf: &'a mut Pass2Buffers) -> Self {
         DelayedPass2 {
             m,
-            fvar_subst: FxHashMap::default(),
+            buf,
+            open_subst_count: 0,
+            min_fvar_bound: u32::MAX,
             depth: 0,
             result_scope: 0,
-            cache: ScopeCache::new(),
-            lift: LiftCache::new(),
-            already_normalized: FxHashSet::default(),
-            resolvable_expr: FxHashMap::default(),
-            resolvable_pending: FxHashMap::default(),
         }
     }
     #[inline]
     fn in_outer_mode(&self) -> bool {
-        self.fvar_subst.is_empty()
+        self.buf.fvar_subst.is_empty()
     }
     #[inline]
     fn fvar_key(&self, x: u32) -> u32 {
         if self.m.st.fvar_alias.is_empty() { x } else { self.m.st.fvar_root(x) }
     }
     fn is_resolvable_pending(&mut self, pending: u32) -> bool {
-        if let Some(&st) = self.resolvable_pending.get(&pending) {
+        if let Some(&st) = self.buf.resolvable_pending.get(&pending) {
             return st == 1;
         }
-        self.resolvable_pending.insert(pending, 0);
+        self.buf.resolvable_pending.insert(pending, 0);
         let Some(v) = self.m.assignment(pending) else {
-            self.resolvable_pending.insert(pending, 2);
+            self.buf.resolvable_pending.insert(pending, 2);
             return false;
         };
         let ok = self.is_resolvable_expr(v);
-        self.resolvable_pending.insert(pending, if ok { 1 } else { 2 });
+        self.buf.resolvable_pending.insert(pending, if ok { 1 } else { 2 });
         ok
     }
     fn is_resolvable_expr(&mut self, e: Expr) -> bool {
         if !self.m.st.ex.has_mvar(e) {
             return true;
         }
-        if let Some(&r) = self.resolvable_expr.get(&e) {
+        if let Some(&r) = self.buf.resolvable_expr.get(&e) {
             return r;
         }
         let r = self.is_resolvable_expr_core(e);
-        self.resolvable_expr.insert(e, r);
+        self.buf.resolvable_expr.insert(e, r);
         r
     }
     fn is_resolvable_expr_core(&mut self, e: Expr) -> bool {
@@ -1175,13 +1325,13 @@ impl<'a> DelayedPass2<'a> {
     }
     fn lookup_fvar(&mut self, x: u32) -> Option<Expr> {
         let key = self.fvar_key(x);
-        let entry = *self.fvar_subst.get(&key)?;
+        let entry = *self.buf.fvar_subst.get(&key)?;
         self.result_scope = self.result_scope.max(entry.scope);
         let d = self.depth - entry.depth;
         if d == 0 {
             Some(entry.value)
         } else {
-            Some(self.lift.lift(&mut self.m.st, entry.value, d))
+            Some(self.buf.lift.lift(&mut self.m.st, entry.value, d))
         }
     }
     /// Outer mode: normalize and write back direct MVar assignments (so downstream code like
@@ -1191,7 +1341,7 @@ impl<'a> DelayedPass2<'a> {
     fn get_assignment(&mut self, mid: u32) -> Option<Expr> {
         let a = self.m.assignment(mid)?;
         if self.in_outer_mode() {
-            if !self.already_normalized.insert(mid) {
+            if !self.buf.already_normalized.insert(mid) {
                 return Some(a);
             }
             let a_new = self.visit(a);
@@ -1209,12 +1359,43 @@ impl<'a> DelayedPass2<'a> {
         let visited_args: SmallVec<[Expr; 8]> = args.iter().map(|&a| self.visit(a)).collect();
         let fvar_count = fvars.len();
 
-        self.cache.push();
-        let cur_scope = self.cache.scope();
-        let mut saved_entries: SmallVec<[(u32, Option<FVarSubstEntry>); 8]> = SmallVec::with_capacity(fvar_count);
+        let mut pushed_scope = false;
+        let saved_min_fvar_bound = self.min_fvar_bound;
+        let saved_open_subst_count = self.open_subst_count;
+        let mut saved_entries: SmallVec<[(u32, Option<FVarSubstEntry>); 8]> = SmallVec::new();
+        let no_alias = self.m.st.fvar_alias.is_empty();
         for (i, &fv) in fvars.iter().enumerate() {
-            let key = self.fvar_key(fv);
-            let old = self.fvar_subst.insert(key, FVarSubstEntry { depth: self.depth, scope: cur_scope, value: visited_args[i] });
+            let key = if no_alias { fv } else { self.m.st.fvar_root(fv) };
+            let val = visited_args[i];
+            match self.buf.fvar_subst.get(&key) {
+                None => {
+                    if no_alias && matches!(self.m.st.get(val), E::FVar(v) if v == fv) {
+                        continue;
+                    }
+                }
+                Some(&prev) => {
+                    if prev.value == val && (self.m.st.ex.lbr(val) == 0 || prev.depth == self.depth) {
+                        continue;
+                    }
+                }
+            }
+            if !pushed_scope {
+                self.buf.cache.push();
+                pushed_scope = true;
+            }
+            let cur_scope = self.buf.cache.scope();
+            let b = self.m.st.fvar_lower_bound(key);
+            let b_eff = if b == u32::MAX { 0 } else { b };
+            self.min_fvar_bound = self.min_fvar_bound.min(b_eff);
+            self.buf.cache.record_scope_fvar_bound(b_eff);
+            let new_open = self.m.st.ex.lbr(val) > 0;
+            let old = self.buf.fvar_subst.insert(key, FVarSubstEntry { depth: self.depth, scope: cur_scope, value: val });
+            let old_open = old.is_some_and(|prev| self.m.st.ex.lbr(prev.value) > 0);
+            if new_open && !old_open {
+                self.open_subst_count += 1;
+            } else if !new_open && old_open {
+                self.open_subst_count -= 1;
+            }
             saved_entries.push((key, old));
         }
 
@@ -1222,13 +1403,17 @@ impl<'a> DelayedPass2<'a> {
         let pending_val = self.m.assignment(pending).expect("resolvable pending mvar must be assigned");
         let val_new = self.visit(pending_val);
 
-        self.cache.pop();
-        self.result_scope = self.result_scope.min(self.cache.scope());
+        if pushed_scope {
+            self.buf.cache.pop();
+            self.min_fvar_bound = saved_min_fvar_bound;
+            self.open_subst_count = saved_open_subst_count;
+            self.result_scope = self.result_scope.min(self.buf.cache.scope());
 
-        for (key, old) in saved_entries.into_iter().rev() {
-            match old {
-                Some(prev) => { self.fvar_subst.insert(key, prev); }
-                None => { self.fvar_subst.remove(&key); }
+            for (key, old) in saved_entries.into_iter().rev() {
+                match old {
+                    Some(prev) => { self.buf.fvar_subst.insert(key, prev); }
+                    None => { self.buf.fvar_subst.remove(&key); }
+                }
             }
         }
 
@@ -1238,44 +1423,83 @@ impl<'a> DelayedPass2<'a> {
             val_new
         }
     }
-    fn visit_nonmvar_app(&mut self, e: Expr) -> Expr {
-        let E::App(f, a) = self.m.st.get(e) else { unreachable!() };
-        let new_a = self.visit(a);
-        let new_f = if matches!(self.m.st.get(f), E::App(..)) {
-            self.visit_nonmvar_app(f)
-        } else {
-            self.visit(f)
-        };
+    #[inline(always)]
+    fn can_prune(&self, e: Expr) -> bool {
+        if self.m.st.ex.has_mvar(e) {
+            return false;
+        }
+        if self.in_outer_mode() || !self.m.st.ex.has_fvar(e) {
+            return true;
+        }
+        if self.m.st.fvar_alias.is_empty() {
+            if e.0 < self.min_fvar_bound {
+                return true;
+            }
+            if let Some(b) = self.m.fvbound.get(e) && b < self.min_fvar_bound {
+                return true;
+            }
+        }
+        false
+    }
+    fn visit_app(&mut self, e: Expr, f: Expr, a: Expr) -> Expr {
+        let head = self.m.st.app_fn(e);
+        if let E::MVar(mid) = self.m.st.get(head)
+            && let Some(d) = self.m.dassign.get(&mid).cloned()
+        {
+            let (_, args) = self.m.st.app_args(e);
+            if d.fvars.len() <= args.len() {
+                if self.is_resolvable_pending(d.pending) {
+                    return self.visit_delayed(&d.fvars, d.pending, &args);
+                }
+                // Non-resolvable delayed MVar (outer mode): normalize pending value with write-back.
+                debug_assert!(self.in_outer_mode());
+                let _ = self.get_assignment(d.pending);
+            }
+        }
+        let new_f = self.visit_in::<true>(f);
+        let new_a = self.visit_in::<false>(a);
         if new_f == f && new_a == a { e } else { self.m.st.app(new_f, new_a) }
     }
-    fn visit_app(&mut self, e: Expr) -> Expr {
-        let head = self.m.st.app_fn(e);
-        let E::MVar(mid) = self.m.st.get(head) else {
-            return self.visit_nonmvar_app(e);
-        };
-        // Direct MVar assignments were resolved by pass 1.
-        let Some(d) = self.m.dassign.get(&mid).cloned() else {
-            return self.visit_nonmvar_app(e);
-        };
-        let (_, args) = self.m.st.app_args(e);
-        if d.fvars.len() > args.len() {
-            return self.visit_nonmvar_app(e);
-        }
-        if self.is_resolvable_pending(d.pending) {
-            self.visit_delayed(&d.fvars, d.pending, &args)
-        } else {
-            // Non-resolvable delayed MVar (outer mode): normalize pending value with write-back.
-            debug_assert!(self.in_outer_mode());
-            let _ = self.get_assignment(d.pending);
-            self.visit_nonmvar_app(e)
-        }
-    }
+    #[inline]
     fn visit(&mut self, e: Expr) -> Expr {
-        if (!self.m.st.ex.has_fvar(e) || self.in_outer_mode()) && !self.m.st.ex.has_mvar(e) {
+        self.visit_in::<false>(e)
+    }
+    fn visit_in<const NON_MVAR_HEAD: bool>(&mut self, e: Expr) -> Expr {
+        if self.can_prune(e) {
             return e;
         }
-        if let Some(r) = self.cache.lookup((e, self.depth), &mut self.result_scope) {
-            return r;
+        let outer = self.in_outer_mode();
+        let cache_depth = if self.open_subst_count == 0 { 0 } else { self.depth };
+        if outer {
+            if let Some(&r) = self.buf.outer_cache.get(&e) {
+                return r;
+            }
+            if let Some((v, ep, uep, _)) = self.m.imv_memo.get(e.0)
+                && uep == self.m.undo_epoch
+                && (ep == self.m.assign_epoch || !self.m.st.ex.has_any_mvar(Expr(v)))
+            {
+                let r = Expr(v);
+                self.buf.outer_cache.insert(e, r);
+                return r;
+            }
+        } else {
+            if self.m.st.ex.has_mvar(e)
+                && let Some((v, ep, uep, _)) = self.m.imv_memo.get(e.0)
+                && uep == self.m.undo_epoch
+                && (ep == self.m.assign_epoch || !self.m.st.ex.has_any_mvar(Expr(v)))
+                && !self.m.st.ex.has_mvar(Expr(v))
+            {
+                return self.visit_in::<false>(Expr(v));
+            }
+            let can_inherit = !self.m.st.ex.has_mvar(e) && self.m.st.fvar_alias.is_empty();
+            let e_bound = if can_inherit {
+                self.m.fvbound.get(e).map_or(e.0, |b| b.min(e.0))
+            } else {
+                u32::MAX
+            };
+            if let Some(r) = self.buf.cache.lookup((e, cache_depth), &mut self.result_scope, can_inherit, e_bound) {
+                return r;
+            }
         }
         let saved_result_scope = self.result_scope;
         self.result_scope = 0;
@@ -1298,7 +1522,12 @@ impl<'a> DelayedPass2<'a> {
                 let x2 = self.visit(x);
                 if x2 == x { e } else { self.m.st.mk(E::Proj(s, i, x2)) }
             }
-            E::App(..) => self.visit_app(e),
+            E::App(f, a) if NON_MVAR_HEAD || !self.m.st.ex.has_mvar(f) => {
+                let new_f = self.visit_in::<true>(f);
+                let new_a = self.visit_in::<false>(a);
+                if new_f == f && new_a == a { e } else { self.m.st.app(new_f, new_a) }
+            }
+            E::App(f, a) => self.visit_app(e, f, a),
             E::Lam(x, bi, t, b) => {
                 let t2 = self.visit(t);
                 self.depth += 1;
@@ -1323,8 +1552,19 @@ impl<'a> DelayedPass2<'a> {
             }
             _ => e,
         };
-        let r = self.cache.insert((e, self.depth), r, self.result_scope);
-        self.result_scope = saved_result_scope.max(self.result_scope);
-        r
+        if outer {
+            self.buf.outer_cache.insert(e, r);
+            self.m.imv_memo.put(e.0, r.0, self.m.assign_epoch, self.m.undo_epoch, true);
+            self.result_scope = saved_result_scope;
+            r
+        } else {
+            if self.result_scope == 0 && self.m.st.ex.has_mvar(e) {
+                self.buf.outer_cache.insert(e, r);
+                self.m.imv_memo.put(e.0, r.0, self.m.assign_epoch, self.m.undo_epoch, true);
+            }
+            let r = self.buf.cache.insert((e, cache_depth), r, self.result_scope);
+            self.result_scope = saved_result_scope.max(self.result_scope);
+            r
+        }
     }
 }

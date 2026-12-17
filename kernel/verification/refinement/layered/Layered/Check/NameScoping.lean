@@ -28,6 +28,62 @@ def ConstIn (c : U32) : RawTerm → Prop
   | .letE t v b => ConstIn c t ∨ ConstIn c v ∨ ConstIn c b
   | _ => False
 
+/-- Closing a free variable does not change the constants occurring in a raw term. -/
+theorem constIn_close : ∀ {r : RawTerm} {x : U32} {d : Nat} {c : U32},
+    ConstIn c (r.close x d) ↔ ConstIn c r
+  | .bound _, _, _, _ => Iff.rfl
+  | .free v, x, d, c => by
+    unfold RawTerm.close
+    split <;> simp [ConstIn]
+  | .sort _, _, _, _ => Iff.rfl
+  | .const _ _, _, _, _ => Iff.rfl
+  | .app f a, x, d, c => by
+    simp only [RawTerm.close, ConstIn, constIn_close (r := f), constIn_close (r := a)]
+  | .lam t b, x, d, c => by
+    simp only [RawTerm.close, ConstIn, constIn_close (r := t), constIn_close (r := b)]
+  | .pi t b, x, d, c => by
+    simp only [RawTerm.close, ConstIn, constIn_close (r := t), constIn_close (r := b)]
+  | .letE t v b, x, d, c => by
+    simp only [RawTerm.close, ConstIn, constIn_close (r := t), constIn_close (r := v),
+      constIn_close (r := b)]
+  | .proj _ _ s, x, d, c => by
+    simp only [RawTerm.close, ConstIn, constIn_close (r := s)]
+  | .natLit _, _, _, _ => Iff.rfl
+  | .strLit _, _, _, _ => Iff.rfl
+
+/-- Constants of a left-folded application spine are those of the head or of an argument. -/
+theorem constIn_foldl_app {f : RawTerm} {args : List RawTerm} {c : U32} :
+    ConstIn c (args.foldl .app f) ↔ ConstIn c f ∨ ∃ a ∈ args, ConstIn c a := by
+  induction args generalizing f with
+  | nil => simp
+  | cons a rest ih =>
+    simp only [List.foldl_cons, ih, ConstIn, List.mem_cons, exists_eq_or_imp]
+    tauto
+
+/-- The constants of `bindRaw lam xs b` are exactly those of the binder types in `xs` and of `b`. -/
+theorem constIn_bindRaw {lam : Bool} {xs : List (U32 × RawTerm)} {b : RawTerm} {c : U32} :
+    ConstIn c (bindRaw lam xs b) ↔ (∃ q ∈ xs, ConstIn c q.2) ∨ ConstIn c b := by
+  induction xs with
+  | nil => simp [bindRaw]
+  | cons q rest ih =>
+    constructor
+    · intro hc
+      have hstep : ConstIn c q.2 ∨ ConstIn c ((bindRaw lam rest b).close q.1 0) := by
+        cases lam <;> exact hc
+      rcases hstep with hq | hb
+      · exact .inl ⟨q, List.mem_cons_self, hq⟩
+      · rcases ih.mp (constIn_close.mp hb) with ⟨p, hp, hcp⟩ | hcb
+        · exact .inl ⟨p, List.mem_cons_of_mem _ hp, hcp⟩
+        · exact .inr hcb
+    · intro hc
+      have hstep : ConstIn c q.2 ∨ ConstIn c ((bindRaw lam rest b).close q.1 0) := by
+        rcases hc with ⟨p, hp, hcp⟩ | hb
+        · rcases List.mem_cons.mp hp with rfl | hmem
+          · exact .inl hcp
+          · exact .inr (constIn_close.mpr (ih.mpr (.inl ⟨p, hmem, hcp⟩)))
+        · exact .inr (constIn_close.mpr (ih.mpr (.inr hb)))
+      cases lam <;> exact hstep
+
 theorem constIn_shift {c : U32} : ∀ {t : RawTerm} {k a : Nat}, ConstIn c (t.shift k a) → ConstIn c t
   | .bound _, _, _, h => by simp [RawTerm.shift, ConstIn] at h
   | .free _, _, _, h => h
@@ -412,7 +468,5 @@ theorem QuotePost.named {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (hq : Qu
     (cleanWorld_of_named hq.inv hfr' (hLS.grow hq.xN hq.locals hFlt) (hLN.grow hq.xN hq.locals hFlt))
     (RawNamed.clean hfr'.2.2 (hRS.mono hq.xN fun _ h => h) (hRN.mono hq.xN)))
 
-#print axioms cleanWorld_of_named
-#print axioms QuotePost.named
 
 end Layered.Check

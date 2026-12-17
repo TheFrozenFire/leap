@@ -1,5 +1,5 @@
 //! Declarations read from NDJSON reach the same closedness check as typed ones.
-//! The reader has no free-variable record, so these tests bind an export
+//! The reader has no free-variable record, so the free-local tests bind an export
 //! index to a free local directly.
 use super::*;
 use crate::{error::KernelException, json::Document};
@@ -70,4 +70,69 @@ fn inductive_records_with_a_free_local_are_rejected() {
 #[test]
 fn quotient_records_with_a_free_local_are_rejected() {
     rejected(r#"{"quot":{"kind":"type","levelParams":[6],"name":5,"type":2}}"#, "Quot");
+}
+
+const LOOSE_BOUND: &str =
+    "type checker does not support loose bound variables, replace them with free variables before invoking it";
+
+#[test]
+fn safe_definitions_must_be_closed_before_queueing() {
+    use crate::declaration::Declaration;
+
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let name = input.env.name("bad");
+    let ty = input.t.node(Node::Sort(0));
+    let var = input.t.node(Node::Bound(0));
+    let pi = input.t.node(Node::Pi(ty, ty));
+    let loose = input.t.node(Node::Bound(1));
+    let open_body = input.t.node(Node::Lam(ty, loose));
+    let identity = input.t.node(Node::Lam(ty, var));
+    let definition = |ty, value| Declaration::Definition {
+        signature: Signature { name, params: vec![], ty },
+        value,
+        hints: Hints::Abbrev,
+        safety: Safety::Safe,
+    };
+    for (signature, value) in [(ty, var), (var, identity), (pi, open_body)] {
+        let checkpoint = input.checkpoint().unwrap();
+        let error = input.declare(definition(signature, value)).unwrap_err();
+        assert_eq!(error.to_string(), LOOSE_BOUND);
+        assert!(input.jobs.is_empty());
+        assert_eq!(input.count, 0);
+        assert!(!input.env.decls().contains_key(&name));
+        input.rollback(checkpoint).unwrap();
+    }
+    input.declare(definition(pi, identity)).unwrap();
+    input.flush().unwrap();
+}
+
+#[test]
+fn free_local_diagnostic_precedes_loose_bound_diagnostic() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let name = input.env.name("bad");
+    let free = input.t.node(Node::Free(0));
+    let bound = input.t.node(Node::Bound(0));
+    let root = input.t.app(free, bound);
+    let error = input.check_closed(name, root).unwrap_err();
+    assert!(matches!(error.exception(),
+        KernelException::DeclHasFVars { name: n, expr } if *n == name && *expr == root));
+}
+
+#[test]
+fn loose_indices_in_block_and_quotient_roots_are_rejected() {
+    for record in [
+        block(2, 1, ""),
+        block(0, 2, ""),
+        block(0, 1, &rec(2, 1)),
+        block(0, 1, &rec(0, 2)),
+        r#"{"quot":{"kind":"type","levelParams":[6],"name":5,"type":2}}"#.to_owned(),
+    ] {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let source = format!("{PREFIX}{{\"ie\":2,\"bvar\":0}}\n");
+        input.read(source.as_bytes(), None).unwrap();
+        let mut doc = Document::default();
+        let error = input.record(doc.parse(&record).unwrap()).unwrap_err();
+        assert_eq!(error.to_string(), LOOSE_BOUND, "{record}");
+        assert_eq!(input.count, 0);
+    }
 }

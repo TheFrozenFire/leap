@@ -30,6 +30,7 @@ open Leap.SessionTheory (SessionHead DExpr ContainerAt AuxKeyAt AuxEntryAt
   PropProjMotiveOKStable envMap_step decor_map_mapHead
   famAxSigs famAxPrefix famAxHeadOf axEnv axEnvAux axEnvPrefix axEnvPrefix_sigs
   teleTake teleAt closedTele sigsPrefix_eq)
+open Leap.SessionTheory (ctxEquiv_toRight ctxEquiv_symm)
 
 /-! ### 1. Row-layout classification helpers -/
 
@@ -1341,7 +1342,8 @@ private theorem ctxEquiv_closedTele_cast {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     intro a b h Δ₁ Δ₂ heq; subst h; exact heq
   exact hcast (Nat.zero_add n).symm Γ₁ Γ₂ hEq
 
-private theorem ctxEquiv_teleTake_closed {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
+/-- Entrywise conversion of closed contexts restricts to any common prefix. -/
+theorem ctxEquiv_teleTake_closed {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     {Γ₁ Γ₂ : Ctx ζ ℓ 0 n} (hEq : CtxEquiv E Γ₁ Γ₂) (k : Nat) (hk : k ≤ n) :
     CtxEquiv E (teleTake (closedTele Γ₁) k hk) (teleTake (closedTele Γ₂) k hk) := by
   have h := ctxEquiv_teleTake_append (ctxEquiv_closedTele_cast hEq) k hk

@@ -723,7 +723,7 @@ impl Meta {
                         if !unfoldable {
                             if !spine.is_empty()
                                 && matches!(self.transparency, T::Instances | T::Implicit)
-                                && let Some(pi) = self.info.projections.get(&c).copied()
+                                && let Some(pi) = self.info.projections.get(&c)
                                 && pi.from_class
                                 && self.with_transparency(T::Default, |m| m.can_unfold_name(c))
                             {
@@ -816,7 +816,7 @@ impl Meta {
                         if !spine.is_empty()
                             && self.opts.reducible_class_field
                             && self.transparency == T::Reducible
-                            && let Some(pi) = self.info.projections.get(&c).copied()
+                            && let Some(pi) = self.info.projections.get(&c)
                             && pi.from_class
                         {
                             let nparams = pi.nparams as usize;
@@ -910,7 +910,7 @@ impl Meta {
             let mut orig = Some(e);
             loop {
                 let p = match self.info.projections.get(&c) {
-                    Some(&p) if p.from_class => p,
+                    Some(p) if p.from_class => p,
                     _ => return Ok(None),
                 };
                 while let E::App(f, a) = self.st.get(val.e) {

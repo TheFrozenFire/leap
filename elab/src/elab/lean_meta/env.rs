@@ -13448,7 +13448,7 @@ mod import_tests {
                                     rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
                                     rt.fns[f as usize].host = false;
                                     let expected = rt.call_values_scalar(f, mk_args(level)).unwrap();
-                                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(native.imp, Own::Typed(native.sig));
+                                    rt.fns[f as usize].kind = lean_rt::interp::Kind::prim(native.imp, Own::Typed(native.sig));
                                     rt.fns[f as usize].host = true;
                                     let actual = rt.call_values_scalar(f, mk_args(level)).unwrap();
                                     assert_eq!(actual, expected, "{ext_name} {query}");
@@ -13456,7 +13456,7 @@ mod import_tests {
                                     rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
                                     rt.fns[f as usize].host = false;
                                     let expected = rt.call_values(f, mk_args(level)).unwrap();
-                                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(native.imp, Own::Typed(native.sig));
+                                    rt.fns[f as usize].kind = lean_rt::interp::Kind::prim(native.imp, Own::Typed(native.sig));
                                     rt.fns[f as usize].host = true;
                                     let actual = rt.call_values(f, mk_args(level)).unwrap();
                                     assert!(same(actual.borrow(), expected.borrow()), "{ext_name} {query}");

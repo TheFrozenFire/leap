@@ -244,7 +244,7 @@ impl<C: Core> Elab<C> {
         self.memoize_realization(n, start);
         let made = self.realized_by[&n].consts.clone();
         self.bind_native_realization(&made);
-        self.note_realized(n);
+        self.merge_realized(n, &made);
         self.aux_name_idx += 1;
     }
 
@@ -662,9 +662,7 @@ impl<C: Core> Elab<C> {
                             if !self.branch_realized.contains(&n) && let Some(c) = self.m.find(n).cloned() {
                                 self.warn_if_realization_uses_sorry(&c)?;
                             }
-                            if n == eq || !self.realized_by.contains_key(&n) {
-                                self.note_realized(n);
-                            }
+                            self.note_realized(n);
                             self.replayed.push(n);
                         }
                     }
@@ -673,6 +671,10 @@ impl<C: Core> Elab<C> {
                 }
             } else {
                 for &eq in &eqs {
+                    // Each numbered equation has its own memo, including any nested realizations.
+                    if eq != eq1 && !self.held_realizations.is_empty() {
+                        self.replay_realization_of(eq);
+                    }
                     self.note_replay(eq);
                 }
             }

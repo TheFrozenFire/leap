@@ -10,7 +10,7 @@ use crate::core::Core;
 use crate::elab::info_tree::{Context, Elaborator, Info, InfoAssignment, LeanContext, LeanTree, TacticState, Tree};
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level};
-use crate::meta::Ctx;
+use crate::meta::{Ctx, MVarDecl};
 use crate::meta::projection::{History, Metavariables, Reference, TacticVersion};
 use crate::syntax::Syntax;
 use handles::tags;
@@ -24,8 +24,16 @@ use std::rc::Rc;
 
 type H<C> = MetaHost<C>;
 
-/// A tactic's projected metavariable context, as Lean's.
-pub(super) type Projection = (Rc<Metavariables>, Obj<MetavarContext>);
+/// A tactic's projected metavariable context, as Lean's, along with the declarations already populated
+/// in `mctx.decls` / `mctx.lDecls` so adjacent projections never erase and re-insert unchanged declarations.
+pub(super) struct Projection {
+    meta: Rc<Metavariables>,
+    mctx: Obj<MetavarContext>,
+    decls: FxHashMap<u32, MVarDecl>,
+    ldecls: FxHashMap<u32, u32>,
+    next_expr: usize,
+    next_level: usize,
+}
 
 /// One conversion: its materialized objects, each map holding one reference.
 pub struct Conv {
@@ -95,6 +103,8 @@ struct TacticRoots {
 pub struct FrozenContexts {
     owned: FxHashMap<usize, (Obj<MetavarContext>, ContextStorage)>,
     live_after_sweep: usize,
+    frozen_trees: FxHashMap<usize, Obj<lean::InfoTree>>,
+    trees_after_sweep: usize,
     inst_caches: FxHashMap<usize, super::terms::Instantiated>,
     inst_entries: usize,
 }
@@ -109,6 +119,30 @@ impl FrozenContexts {
     /// This context's bindings are materialized Lean objects and can be read without the engine.
     pub(super) fn is_frozen(&self, m: Ref<'_, MetavarContext>) -> bool {
         matches!(self.owned.get(&m.addr()), Some((_, ContextStorage::Frozen)))
+    }
+
+    /// Whether `t` was already materialized as a frozen top-level `InfoTree`.
+    pub(super) fn is_frozen_tree(&self, t: Ref<'_, lean::InfoTree>) -> bool {
+        self.frozen_trees.contains_key(&t.addr())
+    }
+
+    fn sweep_frozen_trees(&mut self) {
+        loop {
+            let before = self.frozen_trees.len();
+            self.frozen_trees.retain(|_, o| !o.is_exclusive());
+            if self.frozen_trees.len() == before {
+                break;
+            }
+        }
+        self.trees_after_sweep = self.frozen_trees.len();
+    }
+
+    /// Record `t` as a frozen top-level `InfoTree` while any external reader holds it.
+    pub(super) fn insert_frozen_tree(&mut self, t: Ref<'_, lean::InfoTree>) {
+        if self.frozen_trees.len() >= self.trees_after_sweep.saturating_mul(2).max(64) {
+            self.sweep_frozen_trees();
+        }
+        self.frozen_trees.entry(t.addr()).or_insert_with(|| t.to_owned());
     }
 
     /// Take the instantiation memo cached for frozen context `m`, if `m` is frozen.
@@ -148,6 +182,8 @@ impl FrozenContexts {
     pub(super) fn clear(&mut self) {
         self.owned.clear();
         self.live_after_sweep = 0;
+        self.frozen_trees.clear();
+        self.trees_after_sweep = 0;
         self.inst_caches.clear();
         self.inst_entries = 0;
     }
@@ -156,6 +192,7 @@ impl FrozenContexts {
         // Readers, including deferred linters, can hold a context after its command returns. Release
         // contexts only this set holds once the set doubles (a persistent context is not exclusive).
         if self.owned.len() >= self.live_after_sweep.saturating_mul(2).max(64) {
+            self.sweep_frozen_trees();
             self.owned.retain(|_, (o, _)| !o.is_exclusive());
             self.live_after_sweep = self.owned.len();
             let owned = &self.owned;
@@ -177,7 +214,9 @@ impl FrozenContexts {
 
     pub(super) fn forget_tactics(&mut self) {
         // A large declaration can leave the insertion sweep threshold above the rest
-        // of the module's context count. Keep frozen contexts only for surviving readers.
+        // of the module's context count. Sweep frozen trees first so their dropped
+        // references release any MetavarContexts only they held.
+        self.sweep_frozen_trees();
         self.owned.retain(|_, (m, storage)| matches!(storage, ContextStorage::Frozen) && !m.is_exclusive());
         self.live_after_sweep = self.owned.len();
         self.inst_caches.clear();
@@ -899,6 +938,9 @@ impl Conv {
 
     /// The local instances of context `c` (`LocalInstances`), their variables the conversion's.
     fn insts<C: Core>(&mut self, rt: &mut Rt<H<C>>, c: Ctx) -> R<Obj<Array<lean::LocalInstance>>> {
+        if self.live {
+            return state::lean_insts(rt, c);
+        }
         if let Some(o) = self.insts.get(&c.0) {
             return Ok(o.clone());
         }
@@ -976,43 +1018,92 @@ impl Conv {
     fn projected_context<C: Core>(&mut self, rt: &mut Rt<H<C>>, projection: Rc<Metavariables>) -> R<Obj<MetavarContext>> {
         let last = self.last_projection.take();
         let empty_fvars = im::OrdMap::new();
-        let (old_exprs, old_levels, old_fvars, mut m) = match &last {
-            Some((old, m)) => (old.exprs.as_slice(), old.levels.as_slice(), &old.fvar_assignments, m.clone()),
-            None => {
-                (&[][..], &[][..], &empty_fvars, empty_mctx_obj(rt)?)
-            }
+        let (old_meta, mut m, mut decls, mut ldecls, mut max_expr, mut max_level) = match last {
+            Some(prev) => (Some(prev.meta), prev.mctx, prev.decls, prev.ldecls, prev.next_expr, prev.next_level),
+            None => (None, empty_mctx_obj(rt)?, FxHashMap::default(), FxHashMap::default(), 0, 0),
+        };
+        let (old_exprs, old_levels, old_fvars) = match &old_meta {
+            Some(old) => (old.exprs.as_slice(), old.levels.as_slice(), &old.fvar_assignments),
+            None => (&[][..], &[][..], &empty_fvars),
         };
         m = state::with_depth(m, projection.depth);
+        let (mut e_erases, mut e_inserts, mut e_new) = (0usize, 0usize, projection.fvar_assignments.len());
+        let (mut d_erases, mut d_inserts, mut d_new) = (0usize, 0usize, 0usize);
+        for (old, new) in projection_delta(old_exprs, &projection.exprs, |d| d.0) {
+            let nv = new.and_then(|d| d.2);
+            if nv.is_some() { e_new += 1; }
+            if nv != old.and_then(|d| d.2) {
+                if nv.is_some() { e_inserts += 1; } else { e_erases += 1; }
+            }
+            let nd = new.and_then(|d| d.3.as_ref());
+            if nd.is_some() { d_new += 1; }
+            if nd != old.and_then(|d| d.3.as_ref()) {
+                if nd.is_some() { d_inserts += 1; } else { d_erases += 1; }
+            }
+        }
+        let reset_e = e_erases > 0 && e_new < e_erases + e_inserts;
+        let reset_d = d_erases > 0 && d_new < d_erases + d_inserts;
+        let mut empty_mctx: Option<Obj<MetavarContext>> = None;
+        if reset_e {
+            let empty = match &empty_mctx {
+                Some(e) => e,
+                None => empty_mctx.insert(empty_mctx_obj(rt)?),
+            };
+            m = state::with_map_field(m, state::mctx::EASSIGNMENT, empty.borrow());
+        }
+        if reset_d {
+            let empty = match &empty_mctx {
+                Some(e) => e,
+                None => empty_mctx.insert(empty_mctx_obj(rt)?),
+            };
+            m = state::with_map_field(m, state::mctx::DASSIGNMENT, empty.borrow());
+        }
         for (old, new) in projection_delta(old_exprs, &projection.exprs, |d| d.0) {
             let i = new.or(old).expect("a declaration to update").0;
-            let id = self.mvar(rt, i);
-            let name = id.borrow();
-            let old_decl = old.map(|(_, d, _, _)| d);
-            let decl = new.map(|(_, d, _, _)| d);
-            if decl != old_decl {
-                m = if let Some(d) = decl {
-                    let user = syntax::lean_name_owned(&mut rt.host, d.user_name);
-                    let lctx = self.local_context(rt, d.lctx, true)?;
-                    let insts = self.insts(rt, d.lctx)?;
-                    let ty = self.expr(rt, d.ty)?;
-                    let kind = match d.kind {
-                        crate::meta::MKind::Natural => 0,
-                        crate::meta::MKind::Synthetic => 1,
-                        crate::meta::MKind::SyntheticOpaque => 2,
-                    };
-                    let d = state::expr_decl(user, lctx, insts, ty, kind, d.num_scope_args as usize, d.depth, i as usize);
-                    state::add_decl_of(m, name, d)
-                } else {
-                    state::erase_field(m, state::mctx::DECLS, name)
+            let mut id_cache: Option<Obj<lean::Name>> = None;
+            if let Some((_, d, _, _)) = new
+                && decls.get(&i) != Some(d)
+            {
+                let id = id_cache.get_or_insert_with(|| self.mvar(rt, i));
+                let user = syntax::lean_name_owned(&mut rt.host, d.user_name);
+                let lctx = self.local_context(rt, d.lctx, true)?;
+                let insts = self.insts(rt, d.lctx)?;
+                let ty = self.expr(rt, d.ty)?;
+                let kind = match d.kind {
+                    crate::meta::MKind::Natural => 0,
+                    crate::meta::MKind::Synthetic => 1,
+                    crate::meta::MKind::SyntheticOpaque => 2,
                 };
+                let d_obj = state::expr_decl(user, lctx, insts, ty, kind, d.num_scope_args as usize, d.depth, i as usize);
+                m = state::add_decl_of(m, id.borrow(), d_obj);
+                decls.insert(i, d.clone());
             }
             let value = new.and_then(|d| d.2);
-            if value != old.and_then(|d| d.2) {
+            if reset_e {
+                if let Some(e) = value {
+                    let id = id_cache.get_or_insert_with(|| self.mvar(rt, i));
+                    let v = self.expr(rt, e)?;
+                    m = state::assign_expr(m, id.borrow(), v);
+                }
+            } else if value != old.and_then(|d| d.2) {
+                let id = id_cache.get_or_insert_with(|| self.mvar(rt, i));
                 let value = value.map(|e| self.expr(rt, e)).transpose()?;
-                m = match value { Some(v) => state::assign_expr(m, name, v), None => state::erase_field(m, state::mctx::EASSIGNMENT, name) };
+                m = match value { Some(v) => state::assign_expr(m, id.borrow(), v), None => state::erase_field(m, state::mctx::EASSIGNMENT, id.borrow()) };
             }
             let delayed = new.and_then(|d| d.3.as_ref());
-            if delayed != old.and_then(|d| d.3.as_ref()) {
+            if reset_d {
+                if let Some(delayed) = delayed {
+                    let id = id_cache.get_or_insert_with(|| self.mvar(rt, i));
+                    let fvars = delayed.fvars.iter().map(|&i| {
+                        let e = rt.elab().m.st().fvar(i);
+                        self.expr(rt, e)
+                    }).collect::<R<Vec<_>>>()?;
+                    let pending = self.mvar(rt, delayed.pending);
+                    let v = Obj::<lean::DelayedMetavarAssignment>::new(Obj::array_of(fvars.into_iter()), pending);
+                    m = state::assign_delayed(m, id.borrow(), v);
+                }
+            } else if delayed != old.and_then(|d| d.3.as_ref()) {
+                let id = id_cache.get_or_insert_with(|| self.mvar(rt, i));
                 let value = if let Some(delayed) = delayed {
                     let fvars = delayed.fvars.iter().map(|&i| {
                         let e = rt.elab().m.st().fvar(i);
@@ -1023,10 +1114,16 @@ impl Conv {
                 } else {
                     None
                 };
-                m = match value { Some(v) => state::assign_delayed(m, name, v), None => state::erase_field(m, state::mctx::DASSIGNMENT, name) };
+                m = match value { Some(v) => state::assign_delayed(m, id.borrow(), v), None => state::erase_field(m, state::mctx::DASSIGNMENT, id.borrow()) };
             }
         }
-        if !(old_fvars.ptr_eq(&projection.fvar_assignments)
+        if reset_e {
+            for (&i, &e) in &projection.fvar_assignments {
+                let id = Self::var(&self.fvar_only_prefix, 0, i);
+                let v = self.expr(rt, e)?;
+                m = state::assign_expr(m, id.borrow(), v);
+            }
+        } else if !(old_fvars.ptr_eq(&projection.fvar_assignments)
             || (old_fvars.is_empty() && projection.fvar_assignments.is_empty()))
         {
             for diff in old_fvars.diff(&projection.fvar_assignments) {
@@ -1039,36 +1136,66 @@ impl Conv {
                 m = match value { Some(v) => state::assign_expr(m, id.borrow(), v), None => state::erase_field(m, state::mctx::EASSIGNMENT, id.borrow()) };
             }
         }
+        let (mut l_erases, mut l_inserts, mut l_new) = (0usize, 0usize, 0usize);
+        for (old, new) in projection_delta(old_levels, &projection.levels, |d| d.0) {
+            let nv = new.and_then(|d| d.2);
+            if nv.is_some() { l_new += 1; }
+            if nv != old.and_then(|d| d.2) {
+                if nv.is_some() { l_inserts += 1; } else { l_erases += 1; }
+            }
+        }
+        let reset_l = l_erases > 0 && l_new < l_erases + l_inserts;
+        if reset_l {
+            let empty = match &empty_mctx {
+                Some(e) => e,
+                None => empty_mctx.insert(empty_mctx_obj(rt)?),
+            };
+            m = state::with_map_field(m, state::mctx::LASSIGNMENT, empty.borrow());
+        }
         for (old, new) in projection_delta(old_levels, &projection.levels, |d| d.0) {
             let i = new.or(old).expect("a universe declaration to update").0;
-            let id = if self.live {
+            let mut id_cache: Option<Obj<lean::Name>> = None;
+            let make_id = |rt: &mut Rt<H<C>>| if self.live {
                 handles::lmvar_name(&mut rt.host, i)
             } else {
                 Self::var(&self.lmvar_prefix, self.var_bases[2], i)
             };
-            let name = id.borrow();
-            if new.map(|d| d.1) != old.map(|d| d.1) {
-                m = if let Some(&(_, depth, _)) = new {
-                    state::add_level_decl(m, name, depth, i as usize)
-                } else {
-                    state::erase_field(m, state::mctx::LDECLS, name)
-                };
+            if let Some(&(_, depth, _)) = new
+                && ldecls.get(&i) != Some(&depth)
+            {
+                let id = id_cache.get_or_insert_with(|| make_id(rt));
+                m = state::add_level_decl(m, id.borrow(), depth, i as usize);
+                ldecls.insert(i, depth);
             }
             let value = new.and_then(|d| d.2);
-            if value != old.and_then(|d| d.2) {
+            if reset_l {
+                if let Some(l) = value {
+                    let id = id_cache.get_or_insert_with(|| make_id(rt));
+                    let v = if self.live {
+                        handles::level(&mut rt.host, l)
+                    } else {
+                        self.level(rt, l)?
+                    };
+                    m = state::assign_level(m, id.borrow(), v);
+                }
+            } else if value != old.and_then(|d| d.2) {
+                let id = id_cache.get_or_insert_with(|| make_id(rt));
                 let value = value.map(|l| if self.live {
                     Ok(handles::level(&mut rt.host, l))
                 } else {
                     self.level(rt, l)
                 }).transpose()?;
-                m = match value { Some(v) => state::assign_level(m, name, v), None => state::erase_field(m, state::mctx::LASSIGNMENT, name) };
+                m = match value { Some(v) => state::assign_level(m, id.borrow(), v), None => state::erase_field(m, state::mctx::LASSIGNMENT, id.borrow()) };
             }
         }
         // A name can be shared by several metavariables. Rebuild its table in declaration order when the names change.
         let old_names = old_exprs.iter().filter(|d| !d.1.user_name.is_anon()).map(|d| (d.0, d.1.user_name));
         let new_names = projection.exprs.iter().filter(|d| !d.1.user_name.is_anon()).map(|d| (d.0, d.1.user_name));
         if !old_names.eq(new_names.clone()) {
-            let empty = empty_mctx_obj(rt)?;
+            let empty = match &empty_mctx {
+                Some(e) => e,
+                None => empty_mctx.insert(empty_mctx_obj(rt)?),
+            };
             m = state::with_user_names(m, empty.borrow());
             for (i, name) in new_names {
                 let id = self.mvar(rt, i);
@@ -1076,11 +1203,19 @@ impl Conv {
                 m = state::add_user_name(m, name, id.borrow());
             }
         }
-        let next_expr = projection.exprs.last().map_or(0, |d| d.0 as usize + 1);
-        let next_level = projection.levels.last().map_or(0, |d| d.0 as usize + 1);
-        m = state::with_counters(m, next_expr, next_level);
-        self.last_projection = Some((projection, m.clone()));
-        Ok(m)
+        max_expr = max_expr.max(projection.exprs.last().map_or(0, |d| d.0 as usize + 1));
+        max_level = max_level.max(projection.levels.last().map_or(0, |d| d.0 as usize + 1));
+        m = state::with_counters(m, max_expr, max_level);
+        let out = m.clone();
+        self.last_projection = Some(Projection {
+            meta: projection,
+            mctx: m,
+            decls,
+            ldecls,
+            next_expr: max_expr,
+            next_level: max_level,
+        });
+        Ok(out)
     }
 
     /// The conversion's metavariable context given the declarations of the metavariables its objects mention,
@@ -1497,7 +1632,9 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<Obj<lean::InfoTree>> {
         }
         Tree::Lean(t) => {
             let t = t.0.clone();
-            if rt.host.info_conv.as_ref().is_some_and(|c| c.live) {
+            if rt.host.info_conv.as_ref().is_some_and(|c| c.live)
+                || rt.host.frozen_mctxs.is_frozen_tree(t.borrow())
+            {
                 return Ok(t);
             }
             let frozen = freeze_info_tree_in(rt, None, t.borrow())?;
@@ -1564,7 +1701,12 @@ fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment,
                 rt.host.info_projection = c.last_projection.take();
                 rt.host.info_history = std::mem::take(&mut c.tactic_history);
             }
-            if !live { c.declare(rt)?; }
+            if !live {
+                c.declare(rt)?;
+                for t in &ts {
+                    rt.host.frozen_mctxs.insert_frozen_tree(t.0.borrow());
+                }
+            }
             Ok(ts)
         })
     });
@@ -2032,6 +2174,11 @@ fn freeze_partial_context_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Option<Ref<'_, Me
 /// with pointer-identity short-circuiting for unchanged subtrees.
 fn freeze_info_tree_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Option<Ref<'_, MetavarContext>>, t: Ref<'_, lean::InfoTree>) -> R<Obj<lean::InfoTree>> {
     use lean::{InfoTreeView as TV, PartialContextInfoView as CV};
+    if rt.host.frozen_mctxs.is_frozen_tree(t)
+        && (mctx.is_none() || matches!(t.view(), TV::Context(c) if matches!(c.i().view(), CV::CommandCtx(_))))
+    {
+        return Ok(t.to_owned());
+    }
     match t.view() {
         TV::Context(c) => {
             let pci = c.i();
@@ -2186,20 +2333,37 @@ pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: Ref<'_, lean_rt
 /// hold the trees the native elaborator gave it live, frozen (`Leap.freezeInfoTree`) before a command the code has
 /// the native elaborator elaborate ends the declaration their terms are of.
 pub(super) fn freeze_command_trees<C: Core>(rt: &mut Rt<H<C>>, cell: Ref<'_, lean_rt::view::StRef<lean_rt::views::CommandState>>) -> R<()> {
-    let ts: Vec<Tree> = cell.with_value(rt, |st| {
-        let mut elems = Vec::new();
-        state::pa_elems(st.info_state().trees(), &mut elems);
-        elems.into_iter().map(|t| Tree::Lean(LeanTree(t.to_owned()))).collect()
+    let mut elems: Vec<Obj<lean::InfoTree>> = Vec::new();
+    let mut unfrozen_idx: Vec<usize> = Vec::new();
+    let mut unfrozen_ts: Vec<Tree> = Vec::new();
+    cell.with_value(rt, |st| {
+        let mut borrowed = Vec::new();
+        state::pa_elems(st.info_state().trees(), &mut borrowed);
+        if borrowed.iter().all(|t| rt.host.frozen_mctxs.is_frozen_tree(*t)) {
+            return;
+        }
+        elems.reserve(borrowed.len());
+        for (i, t) in borrowed.into_iter().enumerate() {
+            let owned = t.to_owned();
+            if !rt.host.frozen_mctxs.is_frozen_tree(t) {
+                unfrozen_idx.push(i);
+                unfrozen_ts.push(Tree::Lean(LeanTree(owned.clone())));
+            }
+            elems.push(owned);
+        }
     });
-    if ts.is_empty() {
+    if unfrozen_ts.is_empty() {
         return Ok(());
     }
-    let frozen: Vec<Obj<lean::InfoTree>> = convert(rt, &ts, &InfoAssignment::default())?.into_iter().map(|t| t.0).collect();
+    let frozen = convert(rt, &unfrozen_ts, &InfoAssignment::default())?;
+    for (i, f) in unfrozen_idx.into_iter().zip(frozen) {
+        elems[i] = f.0;
+    }
     cell.take_with(rt, |_, st| {
         let mut st = st.into_mut();
         st.update_info_state(|is| {
             let mut is = is.into_mut();
-            is.set_trees(state::pa_from_vec(frozen));
+            is.set_trees(state::pa_from_vec(elems));
             is.into_obj()
         });
         Ok((st.into_obj(), ()))
@@ -2363,6 +2527,23 @@ mod tests {
                 let lean_frozen = lean_rt::calls::freeze_info_tree(rt, tree_orig.clone()).unwrap();
                 rt.host.info_conv = None;
                 assert!(obj_eq(rust_frozen.borrow().erase(), lean_frozen.borrow().erase()), "freeze_info_tree_in mismatch");
+
+                // 5. Frozen trees short-circuit pointer-identically and are swept once external readers drop them.
+                rt.host.frozen_mctxs.insert_frozen_tree(rust_frozen.borrow());
+                assert!(rt.host.frozen_mctxs.is_frozen_tree(rust_frozen.borrow()));
+                let uniq2 = Obj::<lean::Name>::of_str("_uniq");
+                let ngen2 = Obj::<lean::Name>::of_str("_leap_test_ngen2");
+                rt.host.info_conv = Some(Box::new(Conv::new([uniq2.clone(), uniq2.clone(), uniq2, ngen2], [4000, 5000, 6000], Obj::scalar(0), Some(empty_m.clone()), None, false, false)));
+                let refrozen = freeze_info_tree_in(rt, None, rust_frozen.borrow()).unwrap();
+                rt.host.info_conv = None;
+                assert!(refrozen.borrow().same(rust_frozen.borrow()), "already-frozen tree should short-circuit");
+                drop(refrozen);
+                let frozen_addr = rust_frozen.borrow().addr();
+                drop(rust_frozen);
+                drop(lean_frozen);
+                drop(tree_orig);
+                rt.host.frozen_mctxs.forget_tactics();
+                assert!(!rt.host.frozen_mctxs.frozen_trees.contains_key(&frozen_addr), "unreferenced frozen tree should be swept");
             });
         }).unwrap().join().unwrap();
     }

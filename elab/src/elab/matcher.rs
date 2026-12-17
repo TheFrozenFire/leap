@@ -1842,7 +1842,7 @@ impl<C: Core> Elab<C> {
     /// matcher made again from its type with named patterns unfolded, its alternatives taking the hypotheses that the
     /// overlapping earlier ones do not match, realized as `name`.
     pub fn mk_splitter(&mut self, m: Name, name: Name) -> R<()> {
-        let Some(mi) = self.m.info().matchers.get(&m).cloned() else { return err("mk_splitter: not a matcher") };
+        let Some(mi) = self.m.info().matchers.get(&m).map(|m| m.to_owned()) else { return err("mk_splitter: not a matcher") };
         let Some(c) = self.m.find(m).cloned() else { return err("mk_splitter: unknown matcher") };
         let arity = (mi.num_params + 1 + mi.num_discrs) as usize + mi.alt_num_params.len();
         let saved = self.m.lctx();
@@ -1874,7 +1874,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `getMkMatcherInputInContext`: the input that makes the matcher of `app` again, its alternatives'
     /// patterns read off their types (named patterns unfolded when `unfold_named`).
     pub(in crate::elab) fn mk_matcher_input_in_context(&mut self, app: &super::predef::MatcherApp, unfold_named: bool) -> R<MkMatcherInput> {
-        let Some(mi) = self.m.info().matchers.get(&app.matcher_name).cloned() else {
+        let Some(mi) = self.m.info().matchers.get(&app.matcher_name).map(|m| m.to_owned()) else {
             return err(format!("Could not find a matcher named `{}`", self.m.st_ref().names.display(app.matcher_name)));
         };
         let Some((lparams, ty)) = self.m.find(app.matcher_name).map(|c| (c.lparams.clone(), c.ty)) else { return err("unknown matcher") };
