@@ -37,6 +37,7 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std CategoryTheory Kernel Metalean Metalean.Checker.Value
 open Layered.Nbe Layered.Nbe.Sound
 open Leap.EndStatement hiding World
+open Leap.SessionTheory (CtxEquiv SubstEquiv)
 
 namespace Layered.Check
 
@@ -102,13 +103,6 @@ theorem exprProjTeleOK_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ 
     rw [hcan]
     exact .proj hn hres₂ hco₂ hdec₂ hcun hlt hfi ihs hpt₂
 
-theorem perm_teleMatch_mapHead (r : HeadRen ζ₁ ζ₂) {ℓ a k : Nat}
-    {p : Perm k} {Δ₁ Δ₂ : Ctx ζ₁ ℓ a (a + k)}
-    (hm : p.TeleMatch Δ₁ Δ₂) : p.TeleMatch (Δ₁.mapHead r) (Δ₂.mapHead r) := by
-  intro j
-  have hj := hm j
-  rw [ctx_entry_mapHead, ctx_entry_mapHead, ← Expr.mapHead_rename, ← Expr.mapHead_rename,
-    ← Expr.mapHead_rename, hj]
 
 theorem publicRuleRedexCtx_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
     {ι : IndSig} (η : Head ζ₁ (.inductive ι))
@@ -7363,32 +7357,6 @@ noncomputable def footprint_structural_restriction
 
 /-! ### 7. Direct Corollaries of Theorem II.A (Exact Coverage & Target/Body Transport) -/
 
-/-- **Exact forward & reverse coverage of `Keep` (plus seed-embedding extension):**
-`R.ι` extends `seed'.ι₀`, every kept safe occurrence in `R.B` resolves to the exact same occurrence
-in `R.B'` with `roleCoordMapHead R.ι.toHeadRen rc' = rc`, and every entry of `R.E'` above
-`seed'.E₀'` arises from a kept safe occurrence in `Keep` (zero fabricated or unkept entries). -/
-theorem footprint_exact_coverage {S₀ S₁ : RawState} {seed : SeedData S₀}
-    (tr : RawOpTrace S₀ S₁) (Keep : Occurrence → Bool)
-    (seed' : RestrictedSeed seed Keep) (hClosed : PreErasureClosed tr Keep) :
-    let R := footprint_structural_restriction tr Keep seed' hClosed
-    (∀ {sig : Sig} (η₀' : Head seed'.ζ₀' sig),
-      R.ι.toHeadRen.apply (η₀'.map R.pre'.sigs) = (seed'.ι₀.toHeadRen.apply η₀').map R.pre.sigs) ∧
-    (∀ n occ, R.B'.resolve n = some occ ↔ R.B.resolve n = some occ ∧ Keep occ = true) ∧
-    (∀ n occ rc, R.B.resolve n = some occ → R.B.coord occ = some rc → Keep occ = true →
-      ∃ rc', R.B'.resolve n = some occ ∧ R.B'.coord occ = some rc' ∧
-        roleCoordMapHead R.ι.toHeadRen rc' = rc) ∧
-    (∀ {sig : Sig} (η' : Head R.ζ' sig),
-      (∃ η₀' : Head seed'.ζ₀' sig, η' = η₀'.map R.pre'.sigs) ∨
-      (∃ n occ rc', R.B'.resolve n = some occ ∧ Keep occ = true ∧
-        R.B'.coord occ = some rc' ∧ rc'.entryIndex = η'.position)) := by
-  intro R
-  refine ⟨R.hEmbExt, R.hResKeep, fun n occ rc hres hco hk => ?_, R.hEntriesCovered⟩
-  have hres' : R.B'.resolve n = some occ := (R.hResKeep n occ).mpr ⟨hres, hk⟩
-  obtain ⟨d, hd', _⟩ := R.hAgrees'.resolveSafe n occ hres'
-  obtain ⟨rc', _, _, _, hco', _⟩ := R.hAgrees'.declSound n d occ hd' hres'
-  have hcoMap := R.hCoordMap occ rc' hco'
-  rw [hco] at hcoMap; cases hcoMap
-  exact ⟨rc', hres', hco', rfl⟩
 
 /-- **Target entry, transported type, arbitrary-reading `Defeq` comparison, and pre-erasure body
 transport (both final-world and declaring-predecessor)** for every kept safe declaration `th` in `tr`. -/

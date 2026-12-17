@@ -4,7 +4,6 @@ import Layered.Host.FineProgramM6
 import Layered.Check.AddTyped
 import Layered.Check.AddTypedRecords
 import Layered.Check.AddTypedFlat
-import Layered.Check.ArenaShrink
 import Layered.Check.BuiltinsValidateFrame
 import Layered.Check.CheckBlockBasics
 import Layered.Check.ValidateFrameProof
@@ -51,12 +50,10 @@ import Layered.Check.NativeMatches
 import Layered.Check.NativeVerdicts
 import Layered.Check.NdjsonBuilders
 import Layered.Check.NdjsonDeps
-import Layered.Check.NdjsonRecords
 import Layered.Check.NdjsonTables
 import Layered.Check.NestedRestoreBasics
 import Layered.Check.NestedRestore
 import Layered.Check.NestedSetSupported
-import Layered.Check.ParamsWithin
 import Layered.Check.ParseSoundness
 import Layered.Check.PooledVerdicts
 import Layered.Check.Query
@@ -73,7 +70,6 @@ import Layered.Check.RecursorAssembly
 import Layered.Check.RecursorCanon
 import Layered.Check.RecursorRow
 import Layered.Check.RecursorMinor
-import Layered.Check.ShapePerm
 import Layered.Check.RecursorIH
 import Layered.Check.ShapeRead
 import Layered.Check.RecursorRowBind

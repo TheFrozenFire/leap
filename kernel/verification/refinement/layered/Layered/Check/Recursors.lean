@@ -184,16 +184,14 @@ def NewLocalsReplayed (en en' : nbe.Engine) (G' : Ghost) (Δ : Ctx) : Prop :=
   ∀ i ty val, en.locals.val.length ≤ i → en'.locals.val[i]? = some (ty, val) →
     val = none ∧ ∃ τ, Replays (engineWorld en') G'.locals Δ (.infer .full CEnv.empty ty τ)
 
+/-- A step that leaves `locals` unchanged vacuously satisfies `NewLocalsReplayed`. -/
 theorem NewLocalsReplayed.of_same_locals {en en' : nbe.Engine} {G' : Ghost} {Δ : Ctx}
     (h : en'.locals = en.locals) : NewLocalsReplayed en en' G' Δ := by
   intro i ty val hi hget
   rw [h] at hget
   exact absurd (List.getElem?_eq_some_iff.mp hget).1 (Nat.not_lt_of_ge hi)
 
-theorem NewLocalsReplayed.refl {en : nbe.Engine} {G : Ghost} {Δ : Ctx} :
-    NewLocalsReplayed en en G Δ :=
-  .of_same_locals rfl
-
+/-- Composition of `NewLocalsReplayed` along a `QuotePost` step. -/
 theorem NewLocalsReplayed.trans {G1 G2 : Ghost} {Δ : Ctx} {en en1 en2 : nbe.Engine}
     (hq2 : QuotePost rows G1 Δ en1 en2 G2)
     (h1 : NewLocalsReplayed en en1 G1 Δ) (h2 : NewLocalsReplayed en1 en2 G2 Δ) :
@@ -206,6 +204,8 @@ theorem NewLocalsReplayed.trans {G1 G2 : Ghost} {Δ : Ctx} {en en1 en2 : nbe.Eng
     exact ⟨hval, τ, hR.mono hq2.wx hq2.ghost.locals⟩
   · exact h2 i ty val (Nat.le_of_not_lt hlt) hget
 
+/-- Appending a single value-free local `(ty, none)` with a full inference replay satisfies
+`NewLocalsReplayed`. -/
 theorem NewLocalsReplayed.of_push {en en' : nbe.Engine} {G' : Ghost} {Δ : Ctx} {ty : U32}
     (hloc : en'.locals.val = en.locals.val ++ [(ty, none)])
     (hR : ∃ τ, Replays (engineWorld en') G'.locals Δ (.infer .full CEnv.empty ty τ)) :
@@ -221,7 +221,7 @@ theorem NewLocalsReplayed.of_push {en en' : nbe.Engine} {G' : Ghost} {Δ : Ctx} 
   obtain ⟨rfl, rfl⟩ := hget
   exact ⟨rfl, hR⟩
 
-theorem NewLocalsReplayed.step_push_same {G1 G2 G' : Ghost} {Δ : Ctx}
+private theorem NewLocalsReplayed.step_push_same {G1 G2 G' : Ghost} {Δ : Ctx}
     {en0 en1 en2 en3 en' : nbe.Engine} {ty : U32}
     (hloc1 : en1.locals = en0.locals)
     (hq2 : QuotePost rows G1 Δ en1 en2 G2)
@@ -266,7 +266,7 @@ theorem binder_locals_loop_ok :
     · exact ⟨G, [], QuotePost.refl hinv ho, hgI, .inl rfl, by simpa using hopen,
         fun _ hq => (by cases hq),
         ⟨ty, .nil, fun F _ hL hR => ⟨trivial, by rw [addQs_nil]; exact hR, by rw [addQs_nil]; exact hL⟩⟩,
-        (by simp; omega), (fun r _ => by cases r <;> trivial), .refl⟩
+        (by simp; omega), (fun r _ => by cases r <;> trivial), .of_same_locals rfl⟩
     · cases hso
   | some _ =>
     obtain ⟨hlt, hs1, he1⟩ : iter.start.val < iter.«end».val ∧ iter1.start.val = iter.start.val + 1 ∧
@@ -986,7 +986,7 @@ theorem motive_infos_loop_ok (params levels : Slice U32) (elim : U32) :
       | cons _ _ => rw [hr] at ho1; simp at ho1
     rw [hnil]
     exact ⟨G, [], [], QuotePost.refl hinv ho, hgI, .inl rfl, by simp, .nil, by simpa using hopen,
-      (fun _ hq => by cases hq), .refl⟩
+      (fun _ hq => by cases hq), .of_same_locals rfl⟩
   | some i =>
     have hcons : sliceRest iter = i :: sliceRest iter1 := by
       cases hr : sliceRest iter with

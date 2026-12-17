@@ -831,7 +831,7 @@ theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motiv
     rw [hz] at hcr
     cases hcr
     exact ⟨G, [], [], QuotePost.refl hinv ho, hgI, .inl rfl, by simp, by simp, rfl, [], rfl, .nil, .nil, (fun _ hq => by cases hq),
-      ⟨[], .nil, .nil, fun _ hq => by cases hq⟩, .refl⟩
+      ⟨[], .nil, .nil, fun _ hq => by cases hq⟩, .of_same_locals rfl⟩
   · rw [hfst, hsnd, List.zip_cons_cons] at hcr
     obtain ⟨cr, crs', rfl, hc, hcr'⟩ : ∃ cr crs', crs = cr :: crs' ∧ CtorRaw ck.en.t.scope (c, sv) cr ∧
         List.Forall₂ (CtorRaw ck.en.t.scope) ((sliceRest iter1.fst).zip (sliceRest iter1.snd)) crs' := by

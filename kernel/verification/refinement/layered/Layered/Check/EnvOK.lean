@@ -327,68 +327,8 @@ theorem view_class_rows (h : EnvRows en.env rows)
   rw [agreement.classEq (engineView en) direct n rfl rfl rfl rfl] at hc
   exact view_class_rows_env h rfl rfl hc
 
-private theorem str_eq_val {a b : Str} :
-    Str.Insts.CoreCmpPartialEqStr.eq a b = Result.ok (decide (a = b)) := by
-  unfold Str.Insts.CoreCmpPartialEqStr.eq; rfl
 
-private theorem kind_class_total (k : env.Kind)
-    (hq : ∀ q, k = .Quot q → ∃ x, StdModel.strOfString q = Result.ok x) :
-    ∃ c, (match k with
-      | env.Kind.Definition _ _ => Result.ok nbe.Class.Definition
-      | env.Kind.Inductive _ _ _ _ _ _ _ _ _ => Result.ok nbe.Class.Inductive
-      | env.Kind.Constructor _ _ _ => Result.ok nbe.Class.Constructor
-      | env.Kind.Recursor _ _ _ _ _ _ _ => Result.ok nbe.Class.Recursor
-      | env.Kind.Quot kind => do
-        let s ← alloc.string.String.as_str kind
-        let b ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "lift")
-        if b then Result.ok nbe.Class.QuotLift
-        else
-          let b1 ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "ind")
-          if b1 then Result.ok nbe.Class.QuotInd
-          else
-            let b2 ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "ctor")
-            if b2 then Result.ok nbe.Class.QuotMk else Result.ok nbe.Class.Opaque
-      | _ => Result.ok nbe.Class.Opaque : Result nbe.Class) = Result.ok c := by
-  cases k with
-  | Quot q =>
-    obtain ⟨x, hx⟩ := hq q rfl
-    simp only [alloc.string.String.as_str, hx, bind_ok, str_eq_val]
-    split
-    · exact ⟨_, rfl⟩
-    · split
-      · exact ⟨_, rfl⟩
-      · split <;> exact ⟨_, rfl⟩
-  | _ => exact ⟨_, rfl⟩
 
-/-- `View::class` answers on every name of an environment with the invariant. -/
-theorem view_class_total {t : term.Terms} {ctx : synthetic.Context} (h : EnvOK t ev ctx rows) {vw : nbe.View}
-    (hvw : vw.env = ev) (n : U32) : ∃ c, nbe.View.class vw n = Result.ok c := by
-  have lookup := h.table.map n
-  unfold lookupDeclInMap at lookup
-  unfold nbe.View.class
-  simp only [core.slice.Slice.is_empty, Slice.length, List.length_eq_zero_iff, bind_ok, decide_eq_true_eq]
-  by_cases empty : vw.decl_meta.val = []
-  · simp only [empty, ↓reduceIte, env.Environment.impl.decls, hvw, bind_ok, alloc.sync.Arc.deref, lookup]
-    cases row : rows n with
-    | none =>
-      simp only [core.option.Option.map, bind_ok]
-      exact ⟨.Opaque, rfl⟩
-    | some d =>
-      simp only [core.option.Option.map,
-        nbe.View.class.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind.call_once,
-        alloc.sync.Arc.deref, lift, bind_ok]
-      simp only [bind_ok, bind_tc_ok]
-      exact kind_class_total d.kind (fun q hkind => h.quotKind n d q row hkind)
-  · simp only [empty, ↓reduceIte, lift, bind_ok,
-      core.slice.Slice.get, core.slice.index.Usize.get]
-    cases read : vw.decl_meta.val[(UScalar.cast .Usize n).val]? with
-    | none =>
-      simp only [core.option.Option.map_or, bind_ok]
-      exact ⟨.Opaque, rfl⟩
-    | some m =>
-      simp only [core.option.Option.map_or,
-        nbe.View.class.closure.Insts.CoreOpsFunctionFnOnceTupleShared2DeclMetaU8.call_once, bind_ok]
-      split <;> exact ⟨_, rfl⟩
 
 private theorem containsDeclExact {ev : env.Environment} (h : EnvRows ev rows) (n : U32) :
     env.Environment.contains_decl ev n = Result.ok (rows n).isSome := by

@@ -66,6 +66,7 @@ open Leap.EndStatement
     recrHeadSpecWithPerm)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
+open Leap.SessionTheory (CtxEquiv SubstEquiv ctxEquiv_refl ctxEquiv_toRight ctxEquiv_toLeft typeEq_ctxEquiv_toLeft)
 
 namespace Layered.Check
 
@@ -3659,7 +3660,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
             obtain ⟨lve, lvw, e2', e3', hE2D', _, hE3D, hE3P, hE2ty', hE3ty, hE23⟩ :=
               whnfCert_sound (GenKnownMatch.maskWorld S hkm) hcert1 huns L hLT1 hLps hLu d (Γ.snoc A) ρ1
                 (varTele (Γ.snoc A)) φ1 Subst.id hΓA
-                (by rw [varTele_toCtx]; exact CtxEquiv.refl hΓA)
+                (by rw [varTele_toCtx]; exact ctxEquiv_refl hΓA)
                 hSubEq1 (envTyped_id hΓA) hβ1 (LocalsOK.node_congr (W₁ := W) (W₂ := maskWorld W S) rfl hLoc1OK) hFree1 (fun i _ => (avoids_world_eq (W₁ := W) (W₂ := maskWorld W S) rfl).mp (havE2 i))
                 (fun i _ => (avoids_world_eq (W₁ := W) (W₂ := maskWorld W S) rfl).mp (havE3 i))
             have hE2Uniq :=
@@ -3669,7 +3670,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
                   · exact .inl hctx
                   · exact .inr (.inl hct))
                 hLps hLu d (Γ.snoc A) ρ1 (varTele (Γ.snoc A)) φ1 Subst.id hΓA
-                (by rw [varTele_toCtx]; exact CtxEquiv.refl hΓA)
+                (by rw [varTele_toCtx]; exact ctxEquiv_refl hΓA)
                 hSubEq1 (envTyped_id hΓA) hβ1 (LocalsOK.node_congr (W₁ := W) (W₂ := maskWorld W S) rfl hLoc1OK) hFree1 (fun i _ => (avoids_world_eq (W₁ := W) (W₂ := maskWorld W S) rfl).mp (havE2 i))
             obtain ⟨lv0, e2₀, _, _, _, _, huniq0⟩ := hE2Uniq
             have hEq1 : L.E[Γ.snoc A] ⊢ e2₀ ≡ e2' : .sort lv0 := by
@@ -3997,7 +3998,7 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
       obtain ⟨lv0, ty', _, hD, hP, hTy, _⟩ :=
         replays_infer_sort_sound (GenKnownMatch.maskWorld S hkm) hInf0' hWh0' huns L hLTy0
           hLps hLu d .nil VarMap.empty (varTele .nil) (fun _ => none) Subst.id hNilOK
-          (CtxEquiv.refl hNilOK) hSub0 (envTyped_id hNilOK) hβ0 (LocalsOK.node_congr (W₁ := W) (W₂ := maskWorld W S) rfl hLoc0OK) hFree0
+          (ctxEquiv_refl hNilOK) hSub0 (envTyped_id hNilOK) hβ0 (LocalsOK.node_congr (W₁ := W) (W₂ := maskWorld W S) rfl hLoc0OK) hFree0
           (fun _ _ => (avoids_world_eq (W₁ := W) (W₂ := maskWorld W S) rfl).mp (havTy _))
       have hTy' : L.E[.nil] ⊢ ty' : .sort lv0 := by simpa [Expr.subst_id] using hTy
       exact ⟨ty', ty', lv0, havTy, hD, hP, hD, hP, hTy', TypeEq.ofDefEq hTy'⟩
@@ -4016,7 +4017,7 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
       have havW : ∀ i, Avoids W w i := fun i => (avoids_world_eq (W₁ := maskWorld W S) (W₂ := W) rfl).mp (avoids_of_replays_infer_empty hcw1 i)
       obtain ⟨_, lvw, ty', w', hTyD, hTyP, hWD, hWP, _, hWty, hTyW⟩ :=
         whnfCert_sound (GenKnownMatch.maskWorld S hkm) hcert0 huns L hLpair0 hLps hLu d .nil VarMap.empty
-          (varTele .nil) (fun _ => none) Subst.id hNilOK (CtxEquiv.refl hNilOK) hSub0
+          (varTele .nil) (fun _ => none) Subst.id hNilOK (ctxEquiv_refl hNilOK) hSub0
           (envTyped_id hNilOK) hβ0 (LocalsOK.node_congr (W₁ := W) (W₂ := maskWorld W S) rfl hLoc0OK) hFree0 (fun _ _ => (avoids_world_eq (W₁ := W) (W₂ := maskWorld W S) rfl).mp (havTy _))
           (fun _ _ => (avoids_world_eq (W₁ := W) (W₂ := maskWorld W S) rfl).mp (havW _))
       exact ⟨ty', w', lvw, havW, hTyD, hTyP, hWD, hWP,
@@ -4090,7 +4091,7 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
       have havS : ∀ i, Avoids W s i := fun i => (avoids_world_eq (W₁ := maskWorld W S) (W₂ := W) rfl).mp (avoids_of_replays_infer_empty hcw1 i)
       obtain ⟨_, _, tyF₁, s', hFD1, _, hSD, _, _, _, hEq1⟩ :=
         whnfCert_sound (GenKnownMatch.maskWorld S hkm) hcertF huns L hLTF hLps hLu d Δ_out ρF
-          (varTele Δ_out) φF Subst.id hΓF (by rw [varTele_toCtx]; exact CtxEquiv.refl hΓF)
+          (varTele Δ_out) φF Subst.id hΓF (by rw [varTele_toCtx]; exact ctxEquiv_refl hΓF)
           hSubF (envTyped_id hΓF) hβF (LocalsOK.node_congr (W₁ := W) (W₂ := maskWorld W S) rfl hLocFOK) hFreeF (fun _ _ => (avoids_world_eq (W₁ := W) (W₂ := maskWorld W S) rfl).mp (havF _))
           (fun _ _ => (avoids_world_eq (W₁ := W) (W₂ := maskWorld W S) rfl).mp (havS _))
       obtain ⟨lv, hSeq, hDen, rawSort⟩ := hSortInv s' hSD
@@ -4102,7 +4103,7 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
             · exact .inl h1
             · exact .inr (.inl h2))
           hLps hLu d Δ_out ρF (varTele Δ_out) φF Subst.id hΓF
-          (by rw [varTele_toCtx]; exact CtxEquiv.refl hΓF) hSubF (envTyped_id hΓF)
+          (by rw [varTele_toCtx]; exact ctxEquiv_refl hΓF) hSubF (envTyped_id hΓF)
           hβF (LocalsOK.node_congr (W₁ := W) (W₂ := maskWorld W S) rfl hLocFOK) hFreeF (fun _ _ => (avoids_world_eq (W₁ := W) (W₂ := maskWorld W S) rfl).mp (havF _))
       have hU1 : L.E[Δ_out] ⊢ tyF₀ ≡ tyF₁ : .sort lv0 := by simpa [Expr.subst_id] using huniq0 tyF₁ hFD1
       have hU2 : L.E[Δ_out] ⊢ tyF₀ ≡ tyF' : .sort lv0 := by simpa [Expr.subst_id] using huniq0 tyF' hFD'
@@ -4332,42 +4333,6 @@ private theorem forall₂_append_singleton_inv {α β : Type _} {R : α → β �
         obtain ⟨h1, h2⟩ := ih hrest
         exact ⟨.cons hxy h1, h2⟩
 
-/-- Iterated `ExprDenotes.app` over `List.foldl .app head args`. -/
-theorem exprDenotes_foldl_app {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
-    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
-    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnodup : ps.Nodup}
-    {k m : Nat} {Ξ : LocalTele ζ ps.length k m} {φ : U32 → Option (Var k)}
-    {args : List RawTerm} {argExprs : List (Expr ζ ps.length k)} :
-    ∀ {e hd : U32} {rhd : RawTerm} {hd' : Expr ζ ps.length k},
-      RawTermDenotes nodes hd rhd →
-      ExprDenotes E K B nodes levels ps hnodup Ξ φ hd hd' →
-      ExprProjTeleOK E B nodes hd hd' →
-      List.Forall₂ (fun r a' => ∃ a : U32, RawTermDenotes nodes a r ∧
-        ExprDenotes E K B nodes levels ps hnodup Ξ φ a a' ∧ ExprProjTeleOK E B nodes a a')
-        args argExprs →
-      RawTermDenotes nodes e (args.foldl .app rhd) →
-      ExprDenotes E K B nodes levels ps hnodup Ξ φ e (argExprs.foldl .app hd') ∧
-      ExprProjTeleOK E B nodes e (argExprs.foldl .app hd') := by
-  induction args using List.reverseRecOn generalizing argExprs with
-  | nil =>
-    intro e hd rhd hd' hRhd hDhd hPhd hArgs hE
-    cases hArgs
-    exact exprDenotes_rawTerm_eq hRhd hE hDhd hPhd
-  | append_singleton rs r ih =>
-    intro e hd rhd hd' hRhd hDhd hPhd hArgs hE
-    have hlen : argExprs.length = rs.length + 1 := by
-      have := hArgs.length_eq; simpa using this.symm
-    obtain ⟨as', a', rfl⟩ : ∃ as' a', argExprs = as' ++ [a'] := by
-      have hne : argExprs ≠ [] := by intro h; simp [h] at hlen
-      exact ⟨argExprs.dropLast, argExprs.getLast hne, (List.dropLast_append_getLast hne).symm⟩
-    obtain ⟨hTail, a, hRa, hDa, hPa⟩ := forall₂_append_singleton_inv hArgs
-    simp only [List.foldl_append, List.foldl_cons, List.foldl_nil] at hE ⊢
-    cases hE with
-    | app hc hf ha =>
-      obtain ⟨df, pf⟩ := ih hRhd hDhd hPhd hTail hf
-      obtain ⟨da, pa⟩ := exprDenotes_rawTerm_eq hRa ha hDa hPa
-      exact ⟨.app hc df da, .app hc pf pa⟩
 
 /-- Close a stack of free variables `clos` (head = innermost binder at de Bruijn depth `d`,
 tail = outer binders at depths `d + 1, d + 2, ...`). -/
@@ -5291,28 +5256,6 @@ theorem levelOK_of_fieldCert {ps : List U32} (hnd : ps.Nodup)
     exact hle φ
 
 /-! ### 3b. Parameter-Telescope Unification & Inductive Block Admission Glue -/
-
-theorem typeEq_ctxEquiv_toRight {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
-    {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 n} (hEq : CtxEquiv E Γ₁ Γ₂)
-    {A B : Expr ζ ℓ n} (h : E[Γ₁] ⊢ A ≡ B typ) : E[Γ₂] ⊢ A ≡ B typ := by
-  induction h with
-  | single hd =>
-    obtain ⟨u, hd⟩ := hd
-    exact .single ⟨u, ctxEquiv_toRight hEq hd⟩
-  | tail _ hd ih =>
-    obtain ⟨u, hd⟩ := hd
-    exact ih.trans (.single ⟨u, ctxEquiv_toRight hEq hd⟩)
-
-theorem typeEq_ctxEquiv_toLeft {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
-    {Γ₁ Γ₂ : Metalean.Ctx ζ ℓ 0 n} (hEq : CtxEquiv E Γ₁ Γ₂)
-    {A B : Expr ζ ℓ n} (h : E[Γ₂] ⊢ A ≡ B typ) : E[Γ₁] ⊢ A ≡ B typ := by
-  induction h with
-  | single hd =>
-    obtain ⟨u, hd⟩ := hd
-    exact .single ⟨u, ctxEquiv_toLeft hEq hd⟩
-  | tail _ hd ih =>
-    obtain ⟨u, hd⟩ := hd
-    exact ih.trans (.single ⟨u, ctxEquiv_toLeft hEq hd⟩)
 
 /-- Transport `ExprDenotes` along `CtxEquiv E Ξ₁.toCtx Ξ₂.toCtx` when `t.subst Ξ₂.letSubst` is
 well-typed in `Ξ₂.toCtx` (discharging `.proj` and binder extensions via typing inversion). -/

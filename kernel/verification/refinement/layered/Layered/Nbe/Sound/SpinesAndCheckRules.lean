@@ -18,6 +18,7 @@ open Aeneas Aeneas.Std Kernel Metalean
 open Leap.EndStatement
   (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele denoteCoord litC litN litL litS
    StageOwnerOK splitFields ExprDenotes UnivDenotes RawUnivDenotes fixedSpellings)
+open Leap.SessionTheory (CtxEquiv SubstEquiv ctxEquiv_toRight ctxEquiv_toLeft substEquiv_symm substEquiv_lift substEquiv_extend canonicalProjTerm_typing_inv)
 
 namespace Layered.Nbe.Sound
 
@@ -111,48 +112,6 @@ theorem denoteCoord_length_unique {ζ : Sigs} {E : Env ζ}
     obtain ⟨_, h1, _⟩ := h1; obtain ⟨_, h2, _⟩ := h2
     cases us₁ with | nil => cases h1 | cons _ r1 => cases r1 with | cons _ _ => cases h1 | nil =>
     cases us₂ with | nil => cases h2 | cons _ r2 => cases r2 with | cons _ _ => cases h2 | nil => rfl
-
-/-- Helper: extract parameter typing and major-premise typing from a typed `canonicalProjTerm`. -/
-theorem canonicalProjTerm_typing_inv {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
-    {Γ : Metalean.Ctx ζ ℓ 0 n} {ι : IndSig}
-    {η : Head ζ (.inductive ι)} {ηU : Head ζ (.inductive Metalean.Checker.Value.PUnit.sig)}
-    {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {hi : IsEmpty (Fin (ι.nindices s))}
-    {ls : Fin ι.nlevels → Level ℓ} {v : Level ℓ}
-    {ps : Fin ι.nparams → Expr ζ ℓ n}
-    {fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields}
-    {maj T : Expr ζ ℓ n}
-    (hE : EnvWF E)
-    (ht : E[Γ] ⊢ Metalean.Checker.Value.canonicalProjTerm E η ηU s c hi ls v ps fieldIdx maj : T) :
-    (∀ p, E[Γ] ⊢ ps p : (E.get η).block.paramType ls ps p) ∧
-    (E[Γ] ⊢ maj : .ind η s ls ps hi.elim) := by
-  unfold Metalean.Checker.Value.canonicalProjTerm Metalean.Checker.Value.derivedProjTerm at ht
-  obtain ⟨ps₁, _, _, is₁, maj₁, _, hps, _, _, _, hmaj, _, _⟩ := Defeq.recr_inv ht
-  have hps_r : ∀ p, E[Γ] ⊢ ps p : (E.get η).block.paramType ls ps p := by
-    intro p
-    have hpe := (hps p).right
-    have hptEq := (hE.inductiveWF η).paramType_congr p hps
-    exact hptEq.conv hpe
-  have hindEq : E[Γ] ⊢ .ind η s ls ps₁ is₁ ≡ .ind η s ls ps hi.elim :
-      .sort (E.get η).block.level{ls} :=
-    Defeq.indDF hps (fun i => hi.elim i)
-  have hmaj_r : E[Γ] ⊢ maj : .ind η s ls ps hi.elim := by
-    have hsortEq : (E.get η).block.sortType η (.inl s) ls ps₁ is₁ = .ind η s ls ps₁ is₁ := rfl
-    rw [hsortEq] at hmaj
-    exact Defeq.defeqDF hindEq hmaj.right
-  exact ⟨hps_r, hmaj_r⟩
-
-/-- Helper: `SubstEquiv` extends across `let`-bindings `v₁ / v₂`. -/
-private theorem substEquiv_extend {ζ : Sigs} {E : Env ζ} {ℓ k n : Nat}
-    {Γ : Metalean.Ctx ζ ℓ 0 n} {σ₁ σ₂ : Subst ζ ℓ k n} {v₁ v₂ T : Expr ζ ℓ n}
-    (hσ : SubstEquiv E Γ σ₁ σ₂) (hv : E[Γ] ⊢ v₁ ≡ v₂ : T) :
-    SubstEquiv E Γ (σ₁.extend v₁) (σ₂.extend v₂) := fun i => by
-  cases i using Fin.lastCases with
-  | last =>
-    simp only [Subst.extend_last]
-    exact .inr ⟨T, hv⟩
-  | cast j =>
-    simp only [Subst.extend_castSucc]
-    exact hσ j
 
 /-- **Retargeting `ExprDenotes`:** if `e` denotes `e'` under ANY telescope `Ξ_t`, and `e'.subst sub`
 is well-typed in `Γ` where `(Ξ, Γ, sub)` are coupled by `CtxEquiv` and `SubstEquiv`, then `e`

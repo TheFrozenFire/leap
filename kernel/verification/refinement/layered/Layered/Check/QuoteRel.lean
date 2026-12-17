@@ -203,43 +203,43 @@ private theorem quotes_tainted_lam_unsafe {W : World} {T : LocalTable} {Δ : Ctx
     | pi hpi _ _ _ _ _ => cases hpi
 
 /-- If `Quotes W T Δ v e` holds for a `GoodVal` value `v` and every constant head of `e` is safe
-in `W`, then `e` satisfies `Allowed W K P_proj AllowStr F e`. -/
+in `W`, then `e` satisfies `Allowed W K P_proj AllowNat AllowStr F e`. -/
 private theorem quotes_allowed {W : World} {T : LocalTable} {Δ : Ctx} {K P_proj : U32 → Prop}
-    {AllowStr : Prop} {F : Nat → Prop}
-    (hW : ConeEvalWorld W K P_proj AllowStr) (hLoc : LocalsAllowedFor W T Δ.context K P_proj AllowStr F) :
+    {AllowNat AllowStr : Prop} {F : Nat → Prop}
+    (hW : ConeEvalWorld W K P_proj AllowNat AllowStr) (hLoc : LocalsAllowedFor W T Δ.context K P_proj AllowNat AllowStr F) :
     ∀ {v : CVal} {e : U32},
-      GoodVal W K P_proj AllowStr F v →
+      GoodVal W K P_proj AllowNat AllowStr F v →
       Quotes W T Δ v e →
       (∀ c, CTermConsts W.node e c → SafeDecl W c) →
-      Allowed W K P_proj AllowStr F e := by
+      Allowed W K P_proj AllowNat AllowStr F e := by
   intro v e hv hq hsafe
   induction hq with
   | sort hn =>
     exact ⟨⟨fun c hc => by cases hc <;> simp_all, fun i hi => by cases hi <;> simp_all,
-      fun hs => by cases hs <;> simp_all⟩, fun c hc => by cases hc <;> simp_all⟩
+      fun ht => by cases ht <;> simp_all, fun hs => by cases hs <;> simp_all⟩, fun c hc => by cases hc <;> simp_all⟩
   | nat hn =>
     exact ⟨⟨fun c hc => by cases hc <;> simp_all, fun i hi => by cases hi <;> simp_all,
-      fun hs => by cases hs <;> simp_all⟩, fun c hc => by cases hc <;> simp_all⟩
+      fun _ => hv, fun hs => by cases hs <;> simp_all⟩, fun c hc => by cases hc <;> simp_all⟩
   | str hn =>
     exact ⟨⟨fun c hc => by cases hc <;> simp_all, fun i hi => by cases hi <;> simp_all,
-      fun _ => hv⟩, fun c hc => by cases hc <;> simp_all⟩
+      fun ht => by cases ht <;> simp_all, fun _ => hv⟩, fun c hc => by cases hc <;> simp_all⟩
   | var hn =>
     exact ⟨⟨fun c hc => by cases hc <;> simp_all, fun i hi => by cases hi <;> simp_all,
-      fun hs => by cases hs <;> simp_all⟩, fun c hc => by cases hc <;> simp_all⟩
+      fun ht => by cases ht <;> simp_all, fun hs => by cases hs <;> simp_all⟩, fun c hc => by cases hc <;> simp_all⟩
   | loc hn =>
     exact ⟨⟨fun c hc => by cases hc <;> simp_all,
       fun i hi => by
         cases hi with
         | free hn' => rw [hn] at hn'; cases hn'; exact hv.1.1
         | _ => simp_all,
-      fun hs => by cases hs <;> simp_all⟩, fun c hc => by cases hc <;> simp_all⟩
+      fun ht => by cases ht <;> simp_all, fun hs => by cases hs <;> simp_all⟩, fun c hc => by cases hc <;> simp_all⟩
   | const hn =>
     exact ⟨⟨fun c hc => by
         cases hc with
         | const hn' => rw [hn] at hn'; cases hn'; exact hv.1
         | _ => simp_all,
       fun i hi => by cases hi <;> simp_all,
-      fun hs => by cases hs <;> simp_all⟩, fun c hc => by
+      fun ht => by cases ht <;> simp_all, fun hs => by cases hs <;> simp_all⟩, fun c hc => by
         cases hc with
         | const hn' => rw [hn] at hn'; cases hn'; exact .inl hv.1
         | _ => simp_all⟩
@@ -253,16 +253,20 @@ private theorem quotes_allowed {W : World} {T : LocalTable} {Δ : Ctx} {K P_proj
         cases hi with
         | projRecv hn' hi' => rw [hn] at hn'; cases hn'; exact hr.1.2.1 i hi'
         | _ => simp_all,
+      fun ht => by
+        cases ht with
+        | projRecv hn' ht' => rw [hn] at hn'; cases hn'; exact hr.1.2.2.1 ht'
+        | _ => simp_all,
       fun hs => by
         cases hs with
-        | projRecv hn' hs' => rw [hn] at hn'; cases hn'; exact hr.1.2.2 hs'
+        | projRecv hn' hs' => rw [hn] at hn'; cases hn'; exact hr.1.2.2.2 hs'
         | _ => simp_all⟩, fun c hc => by
         cases hc with
         | projOwner hn' => rw [hn] at hn'; cases hn'; exact hv.1.1
         | projRecv hn' hc' => rw [hn] at hn'; cases hn'; exact hr.2 c hc'
         | _ => simp_all⟩
   | @app h args a e ef ea hn hqf _ ihf iha =>
-    have hfg : GoodVal W K P_proj AllowStr F (.neutral h args) ∧ GoodVal W K P_proj AllowStr F a := by
+    have hfg : GoodVal W K P_proj AllowNat AllowStr F (.neutral h args) ∧ GoodVal W K P_proj AllowNat AllowStr F a := by
       cases h with
       | const n us c =>
         have hns : SafeDecl W n := hsafe n (.appL hn (quotes_neutral_const_mem hqf))
@@ -287,10 +291,15 @@ private theorem quotes_allowed {W : World} {T : LocalTable} {Δ : Ctx} {K P_proj
         | appL hn' hi' => rw [hn] at hn'; cases hn'; exact hcaf.1.2.1 i hi'
         | appR hn' hi' => rw [hn] at hn'; cases hn'; exact hcaa.1.2.1 i hi'
         | _ => simp_all,
+      fun ht => by
+        cases ht with
+        | appL hn' ht' => rw [hn] at hn'; cases hn'; exact hcaf.1.2.2.1 ht'
+        | appR hn' ht' => rw [hn] at hn'; cases hn'; exact hcaa.1.2.2.1 ht'
+        | _ => simp_all,
       fun hs => by
         cases hs with
-        | appL hn' hs' => rw [hn] at hn'; cases hn'; exact hcaf.1.2.2 hs'
-        | appR hn' hs' => rw [hn] at hn'; cases hn'; exact hcaa.1.2.2 hs'
+        | appL hn' hs' => rw [hn] at hn'; cases hn'; exact hcaf.1.2.2.2 hs'
+        | appR hn' hs' => rw [hn] at hn'; cases hn'; exact hcaa.1.2.2.2 hs'
         | _ => simp_all⟩, fun c hc => by
         cases hc with
         | appL hn' hc' => rw [hn] at hn'; cases hn'; exact hcaf.2 c hc'
@@ -301,9 +310,9 @@ private theorem quotes_allowed {W : World} {T : LocalTable} {Δ : Ctx} {K P_proj
       rintro ⟨k', oa, fv, xa, ht⟩
       obtain ⟨c, hc, huns⟩ := quotes_tainted_lam_unsafe ht (.lam hdom hap hn hqd hqb)
       exact huns (hsafe c hc)
-    have hD : GoodVal W K P_proj AllowStr F D :=
+    have hD : GoodVal W K P_proj AllowNat AllowStr F D :=
       derives_goodVal hW (Replays.derives_current hdom) hLoc hv (fun _ _ _ heq => by cases heq; exact hclean)
-    have hr : GoodVal W K P_proj AllowStr F r :=
+    have hr : GoodVal W K P_proj AllowNat AllowStr F r :=
       (derives_goodVal hW (Replays.derives_current hap) hLoc).1 hv ⟨hD, trivial⟩
     have hcad := ihd hD (fun c hc => hsafe c (.lamDom hn hc))
     have hcab := ihb hr (fun c hc => hsafe c (.lamBody hn hc))
@@ -317,19 +326,24 @@ private theorem quotes_allowed {W : World} {T : LocalTable} {Δ : Ctx} {K P_proj
         | lamDom hn' hi' => rw [hn] at hn'; cases hn'; exact hcad.1.2.1 i hi'
         | lamBody hn' hi' => rw [hn] at hn'; cases hn'; exact hcab.1.2.1 i hi'
         | _ => simp_all,
+      fun ht => by
+        cases ht with
+        | lamDom hn' ht' => rw [hn] at hn'; cases hn'; exact hcad.1.2.2.1 ht'
+        | lamBody hn' ht' => rw [hn] at hn'; cases hn'; exact hcab.1.2.2.1 ht'
+        | _ => simp_all,
       fun hs => by
         cases hs with
-        | lamDom hn' hs' => rw [hn] at hn'; cases hn'; exact hcad.1.2.2 hs'
-        | lamBody hn' hs' => rw [hn] at hn'; cases hn'; exact hcab.1.2.2 hs'
+        | lamDom hn' hs' => rw [hn] at hn'; cases hn'; exact hcad.1.2.2.2 hs'
+        | lamBody hn' hs' => rw [hn] at hn'; cases hn'; exact hcab.1.2.2.2 hs'
         | _ => simp_all⟩, fun c hc => by
         cases hc with
         | lamDom hn' hc' => rw [hn] at hn'; cases hn'; exact hcad.2 c hc'
         | lamBody hn' hc' => rw [hn] at hn'; cases hn'; exact hcab.2 c hc'
         | _ => simp_all⟩
   | @pi p D k r e ed eb hpi hdom hinst hn hqd hqb ihd ihb =>
-    have hD : GoodVal W K P_proj AllowStr F D :=
+    have hD : GoodVal W K P_proj AllowNat AllowStr F D :=
       derives_goodVal hW (Replays.derives_current hdom) hLoc hv (fun _ _ _ heq => by rw [heq] at hpi; cases hpi)
-    have hr : GoodVal W K P_proj AllowStr F r :=
+    have hr : GoodVal W K P_proj AllowNat AllowStr F r :=
       derives_goodVal hW (Replays.derives_current hinst) hLoc hv ⟨hD, trivial⟩
     have hcad := ihd hD (fun c hc => hsafe c (.piDom hn hc))
     have hcab := ihb hr (fun c hc => hsafe c (.piBody hn hc))
@@ -343,10 +357,15 @@ private theorem quotes_allowed {W : World} {T : LocalTable} {Δ : Ctx} {K P_proj
         | piDom hn' hi' => rw [hn] at hn'; cases hn'; exact hcad.1.2.1 i hi'
         | piBody hn' hi' => rw [hn] at hn'; cases hn'; exact hcab.1.2.1 i hi'
         | _ => simp_all,
+      fun ht => by
+        cases ht with
+        | piDom hn' ht' => rw [hn] at hn'; cases hn'; exact hcad.1.2.2.1 ht'
+        | piBody hn' ht' => rw [hn] at hn'; cases hn'; exact hcab.1.2.2.1 ht'
+        | _ => simp_all,
       fun hs => by
         cases hs with
-        | piDom hn' hs' => rw [hn] at hn'; cases hn'; exact hcad.1.2.2 hs'
-        | piBody hn' hs' => rw [hn] at hn'; cases hn'; exact hcab.1.2.2 hs'
+        | piDom hn' hs' => rw [hn] at hn'; cases hn'; exact hcad.1.2.2.2 hs'
+        | piBody hn' hs' => rw [hn] at hn'; cases hn'; exact hcab.1.2.2.2 hs'
         | _ => simp_all⟩, fun c hc => by
         cases hc with
         | piDom hn' hc' => rw [hn] at hn'; cases hn'; exact hcad.2 c hc'
@@ -1053,7 +1072,7 @@ end QuoteProof
 
 /-! ### Two-colored cone preservation for `Checker::whnf` and `Checker::pi` -/
 
-/-- `Checker::whnf` in a safe frame preserves `TermAllowed W K AllowStr F` in any `ConeWorld`
+/-- `Checker::whnf` in a safe frame preserves `TermAllowed W K AllowNat AllowStr F` in any `ConeWorld`
 extending the output world whose `SafeDecl` matches safe declarations (even when pending safe
 definitions unfold unsafe recursors during reduction). -/
 theorem checker_whnf_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
@@ -1064,12 +1083,12 @@ theorem checker_whnf_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx
     (h : check.Checker.whnf ck e = Result.ok (.Ok w, ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
       w.val < termLen ck'.en.t.scope ∧
-      ∀ {W : World} {T : LocalTable} {K : U32 → Prop} {AllowStr : Prop} {F : Nat → Prop},
+      ∀ {W : World} {T : LocalTable} {K : U32 → Prop} {AllowNat AllowStr : Prop} {F : Nat → Prop},
         WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
-        ConeWorld W K AllowStr → LocalsAllowed W T Δ.context K AllowStr F →
-        TermAllowed W K AllowStr F e → TermAllowed W K AllowStr F w := by
+        ConeWorld W K AllowNat AllowStr → LocalsAllowed W T Δ.context K AllowNat AllowStr F →
+        TermAllowed W K AllowNat AllowStr F e → TermAllowed W K AllowNat AllowStr F w := by
   obtain ⟨G', hq, hck, hlt, hres⟩ := checker_whnf_quotes hinv ho he h
-  refine ⟨G', hq, hck, hlt, fun {W T K AllowStr F} hX hT hW hLoc hta => ?_⟩
+  refine ⟨G', hq, hck, hlt, fun {W T K AllowNat AllowStr F} hX hT hW hLoc hta => ?_⟩
   rcases hres with rfl | ⟨hcert, v1, v2, hev, hwh, hqr⟩
   · exact hta
   · obtain ⟨_, _, τw, _, _, _, _, _, hinfW, _, _, _, _⟩ := hcert
@@ -1084,14 +1103,14 @@ theorem checker_whnf_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx
       intro c hc
       obtain ⟨d, hd, hflags⟩ := full_infer_head_rows hinf' (cTermConsts_to_names hc)
       exact ⟨d, hd, hflags hu⟩
-    have hv1 : GoodVal W K (fun _ => True) AllowStr F v1 :=
-      (derives_goodVal hW.toConeEvalWorld hev' hLoc).1 (Allowed.of_termAllowed hta) (goodEnvFor_empty W K (fun _ => True) AllowStr F e)
-    have hv2 : GoodVal W K (fun _ => True) AllowStr F v2 := derives_goodVal hW.toConeEvalWorld hwh' hLoc hv1
-    have hcaW : ConstAllowed W K AllowStr F w := (quotes_allowed hW.toConeEvalWorld hLoc hv2 hqr' hsafeW).1
+    have hv1 : GoodVal W K (fun _ => True) AllowNat AllowStr F v1 :=
+      (derives_goodVal hW.toConeEvalWorld hev' hLoc).1 (Allowed.of_termAllowed hta) (goodEnvFor_empty W K (fun _ => True) AllowNat AllowStr F e)
+    have hv2 : GoodVal W K (fun _ => True) AllowNat AllowStr F v2 := derives_goodVal hW.toConeEvalWorld hwh' hLoc hv1
+    have hcaW : ConstAllowed W K AllowNat AllowStr F w := (quotes_allowed hW.toConeEvalWorld hLoc hv2 hqr' hsafeW).1
     exact (derives_infer_full_termAllowed hW hinf' hu hLoc hqr'.noLet hcaW (fun _ _ hc => by cases hc)).2
 
-/-- `Checker::whnf` in a safe frame preserves `TermAllowed W K AllowStr F` directly in any
-`ConeEvalWorld W K (SafeAllowed W K) AllowStr` (without requiring declaration-type closure). -/
+/-- `Checker::whnf` in a safe frame preserves `TermAllowed W K AllowNat AllowStr F` directly in any
+`ConeEvalWorld W K (SafeAllowed W K) AllowNat AllowStr` (without requiring declaration-type closure). -/
 theorem checker_whnf_cone_eval {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
     {ck ck' : check.Checker} {e w : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
@@ -1100,13 +1119,13 @@ theorem checker_whnf_cone_eval {rows : U32 → Option env.Decl} {G : Ghost} {Δ 
     (h : check.Checker.whnf ck e = Result.ok (.Ok w, ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
       w.val < termLen ck'.en.t.scope ∧
-      ∀ {W : World} {T : LocalTable} {K : U32 → Prop} {AllowStr : Prop} {F : Nat → Prop},
+      ∀ {W : World} {T : LocalTable} {K : U32 → Prop} {AllowNat AllowStr : Prop} {F : Nat → Prop},
         WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
-        ConeEvalWorld W K (SafeAllowed W K) AllowStr →
-        LocalsAllowedFor W T Δ.context K (SafeAllowed W K) AllowStr F →
-        TermAllowed W K AllowStr F e → TermAllowed W K AllowStr F w := by
+        ConeEvalWorld W K (SafeAllowed W K) AllowNat AllowStr →
+        LocalsAllowedFor W T Δ.context K (SafeAllowed W K) AllowNat AllowStr F →
+        TermAllowed W K AllowNat AllowStr F e → TermAllowed W K AllowNat AllowStr F w := by
   obtain ⟨G', hq, hck, hlt, hres⟩ := checker_whnf_quotes hinv ho he h
-  refine ⟨G', hq, hck, hlt, fun {W T K AllowStr F} hX hT hW hLoc hta => ?_⟩
+  refine ⟨G', hq, hck, hlt, fun {W T K AllowNat AllowStr F} hX hT hW hLoc hta => ?_⟩
   rcases hres with rfl | ⟨hcert, v1, v2, hev, hwh, hqr⟩
   · exact hta
   · obtain ⟨_, _, τw, _, _, _, _, _, hinfW, _, _, _, _⟩ := hcert
@@ -1118,9 +1137,9 @@ theorem checker_whnf_cone_eval {rows : U32 → Option env.Decl} {G : Ghost} {Δ 
       intro c hc
       obtain ⟨d, hd, hflags⟩ := full_infer_head_rows hinf' (cTermConsts_to_names hc)
       exact ⟨d, hd, hflags hu⟩
-    have hv1 : GoodVal W K (SafeAllowed W K) AllowStr F v1 :=
-      (derives_goodVal hW hev' hLoc).1 (Allowed.of_termAllowed hta) (goodEnvFor_empty W K (SafeAllowed W K) AllowStr F e)
-    have hv2 : GoodVal W K (SafeAllowed W K) AllowStr F v2 := derives_goodVal hW hwh' hLoc hv1
+    have hv1 : GoodVal W K (SafeAllowed W K) AllowNat AllowStr F v1 :=
+      (derives_goodVal hW hev' hLoc).1 (Allowed.of_termAllowed hta) (goodEnvFor_empty W K (SafeAllowed W K) AllowNat AllowStr F e)
+    have hv2 : GoodVal W K (SafeAllowed W K) AllowNat AllowStr F v2 := derives_goodVal hW hwh' hLoc hv1
     exact (quotes_allowed hW hLoc hv2 hqr' hsafeW).to_termAllowed
 
 end Layered.Check
