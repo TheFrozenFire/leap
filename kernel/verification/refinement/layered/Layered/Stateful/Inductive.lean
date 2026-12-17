@@ -43583,6 +43583,15 @@ private theorem discovery_lookup_key {s : parse.Input} {np : Nat} {j : U32}
     exact (discovery_key_test keys phys (sort _ (List.getElem_mem lt)) read new found.2).mp rfl
 
 
+/-- The selected ordinal either reuses a key or indexes the newly appended sibling group. -/
+private def DiscoverySelection (reg fresh : Registry) (ci : ContainerAt SessionHead Model.Name)
+    (ls : List RawUniv) (ds : List (DExpr SessionHead)) (ordinal : Nat) : Prop :=
+  (∃ i : Fin reg.length, ordinal = i.val ∧ fresh = [] ∧
+    reg[i].key = ⟨ci.occ, ci.sortIdx, ls, ds⟩) ∨
+  (ordinal = reg.length + ci.sortIdx ∧
+    (∀ ent ∈ reg, ent.key ≠ ⟨ci.occ, ci.sortIdx, ls, ds⟩) ∧
+    Leap.SessionTheory.SiblingsAt ls ci ds fresh ∧ ci.sortIdx < fresh.length)
+
 private theorem discovery_chosen
     {lookup : SessionHead → Option (ContainerAt SessionHead Model.Name)}
     {primary : List SessionHead} {reg fresh : Registry}
@@ -43596,12 +43605,7 @@ private theorem discovery_chosen
       xs (args.drop ci.nparams))
     (hit : ContainerHit lookup primary SessionHead.priv sessionLitSupport reg e hd ls args ci)
     (abs : (args.take ci.nparams).mapM (DExpr.abstractParam qs.length cb 0) = some ds)
-    (choice :
-      (∃ i : Fin reg.length, ordinal = i.val ∧ fresh = [] ∧
-        reg[i].key = ⟨ci.occ, ci.sortIdx, ls, ds⟩) ∨
-      (ordinal = reg.length + ci.sortIdx ∧
-        (∀ ent ∈ reg, ent.key ≠ ⟨ci.occ, ci.sortIdx, ls, ds⟩) ∧
-        Leap.SessionTheory.SiblingsAt ls ci ds fresh ∧ ci.sortIdx < fresh.length)) :
+    (choice : DiscoverySelection reg fresh ci ls ds ordinal) :
     ∃ out, closeFreeAt qs.length cb (block_decode N L (xs.foldl .app
       ((qs.map fun p => RawTerm.free p.1).foldl .app (.const aux levels)))) = some out ∧
       ∀ q, ReplaceBodyAt lookup primary SessionHead.priv sessionLitSupport qs.length blockLs cb
@@ -44036,12 +44040,7 @@ private theorem discovery_hit_rewrite
     (heads : ∀ r ∈ raws, ∀ i, ConstIn i r → (i ∈ names ↔
       N i ∈ primary ∨ ∃ a, a < reg.length ∧ SessionHead.priv a = N i))
     (occ : ∃ h ∈ handles.take ci.nparams, ∃ r, RawTermDenotes (termCell nodes) h r ∧ Occ names natOcc strOcc r)
-    (choice :
-      (∃ i : Fin reg.length, ordinal = i.val ∧ fresh = [] ∧
-        reg[i].key = ⟨ci.occ, ci.sortIdx, (us.map L).map ULevel.toRaw, ds⟩) ∨
-      (ordinal = reg.length + ci.sortIdx ∧
-        (∀ ent ∈ reg, ent.key ≠ ⟨ci.occ, ci.sortIdx, (us.map L).map ULevel.toRaw, ds⟩) ∧
-        Leap.SessionTheory.SiblingsAt ((us.map L).map ULevel.toRaw) ci ds fresh ∧ ci.sortIdx < fresh.length)) :
+    (choice : DiscoverySelection reg fresh ci ((us.map L).map ULevel.toRaw) ds ordinal) :
     DiscoveryRewrite lookup primary qs.length blockLs reg fresh
       (block_decode N L (raws.foldl .app (.const head us)))
       (block_decode N L ((raws.drop ci.nparams).foldl .app
@@ -44919,6 +44918,23 @@ private theorem DiscoverySource.spine_front {s : parse.Input} {args : List RawTe
     DiscoveryReadable s ((args.take n).foldl .app f) := by
   obtain ⟨head, all⟩ := discovery_readable_spine.mp h.1
   exact discovery_readable_spine.mpr ⟨head, fun x mem => all x (List.mem_of_mem_take mem)⟩
+
+private theorem discovery_chosen_arity {base : parse.Input} {rows : U32 → Option env.Decl}
+    {N : U32 → SessionHead} {L : U32 → ULevel} {np : Nat} {ps : alloc.vec.Vec U32}
+    {t : term.Terms} {added : List DiscoveryAlloc} {reg fresh : Registry}
+    {ci : ContainerAt SessionHead Model.Name} {rs : List Model.Row} {us : List U32}
+    {i : U32} {d : env.Decl} {ds : List (DExpr SessionHead)} {ordinal : Nat}
+    (records : List.Forall₂ (DiscoveryRecord base rows N L np ps t) added (reg ++ fresh))
+    (keys : NameKeysOK base.env) (den : DenotesName base i ci.occ) (row : rows i = some d)
+    (params : List.Forall₂ (DenotesName base) d.params.val ci.levelParams)
+    (entry : ContainerEntryOK rs ci.occ ci)
+    (choice : DiscoverySelection reg fresh ci ((us.map L).map ULevel.toRaw) ds ordinal) :
+    us.length = ci.nlevels := by
+  apply discovery_hit_level_count (ds := ds) records keys den row params entry
+  rcases choice with ⟨idx, _, _, eq⟩ | ⟨_, _, batch, lt⟩
+  · exact ⟨reg[idx], List.mem_append_left _ (List.getElem_mem _), eq⟩
+  · exact ⟨fresh[ci.sortIdx], List.mem_append_right _ (List.getElem_mem lt),
+      discovery_allocated_key entry.2.2.2.2.2.1 batch lt⟩
 
 end DiscoverySimulation
 
