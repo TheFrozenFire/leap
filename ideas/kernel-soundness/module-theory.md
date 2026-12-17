@@ -26,7 +26,7 @@ The projection also needs a typing certificate. Induction on `GenericProjOK` tra
 
 ## The footprint claim
 
-In the footprint proof, `r` comes from the embedding of the restricted environment into the full one. The two tables satisfy `BindingTableMap` and the target allows every rule. The proof can therefore use the reading of a kept type or body in the restricted environment to obtain its full reading, including the body before erasure.
+In the footprint proof, `r` comes from the embedding of the restricted environment into the full one. The two tables satisfy `BindingTableMap` and the target allows every rule. The proof can therefore use the reading of a kept type or body in the restricted environment to obtain its full reading. For a theorem, the trace retains the submitted proof term even when the kernel erases it from `DeclInfo`. This lets the argument cover the proof term itself.
 
 The registered claim `footprint_relative_soundness_and_consistency` in `layered/Layered/Check/FootprintConsistent.lean` takes a model of the restricted seed and `PreModeledOn` for the resulting extension. It builds a model of the restricted environment and derives consistency, exclusion of inhabitants of `False`, semantic validity of closed typings and arithmetic transfer there.
 
