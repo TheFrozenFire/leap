@@ -4116,7 +4116,6 @@ fn verify_command_file_name_non_interference<C: Core>(
         state::restore_base(rt);
         rt.elab().m.set_lctx(lctx);
     }
-    rt.host.sync.clear();
     {
         let e = rt.elab();
         e.aux_name_base = aux_name_before.0;
