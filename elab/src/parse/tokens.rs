@@ -233,19 +233,19 @@ struct TrieNode {
 #[derive(Clone)]
 pub struct TokenTable {
     base: Option<FlatTrie>,
-    set: HashSet<TokenStr>,
+    set: Rc<HashSet<TokenStr>>,
     root: Rc<TrieNode>,
 }
 
 impl Default for TokenTable {
     fn default() -> TokenTable {
-        TokenTable { base: None, set: HashSet::default(), root: Rc::new(TrieNode::default()) }
+        TokenTable { base: None, set: Rc::new(HashSet::default()), root: Rc::new(TrieNode::default()) }
     }
 }
 
 impl TokenTable {
     pub(crate) fn from_flat(base: FlatTrie) -> Self {
-        Self { base: Some(base), set: HashSet::default(), root: Rc::new(TrieNode::default()) }
+        Self { base: Some(base), set: Rc::new(HashSet::default()), root: Rc::new(TrieNode::default()) }
     }
 
     /// Encode every token in this table into a BFS-ordered flat trie (`target > node_idx`).
@@ -294,7 +294,7 @@ impl TokenTable {
         if let Some(base) = &self.base {
             base.for_each(&mut cb);
         }
-        for t in &self.set {
+        for t in self.set.iter() {
             cb(t.as_str());
         }
     }
@@ -312,7 +312,7 @@ impl TokenTable {
         if tk.is_empty() || self.contains(tk) {
             return;
         }
-        self.set.insert(TokenStr::new(tk));
+        Rc::make_mut(&mut self.set).insert(TokenStr::new(tk));
         let mut node = Rc::make_mut(&mut self.root);
         for &b in tk.as_bytes() {
             let i = match node.next.binary_search_by_key(&b, |&(c, _)| c) {
@@ -348,12 +348,13 @@ impl TokenTable {
             }
             return;
         }
-        if self.set.remove(tk).is_none() {
+        if !self.set.contains(tk) {
             return;
         }
+        Rc::make_mut(&mut self.set).remove(tk);
         let all: Vec<TokenStr> = self.set.iter().copied().collect();
         let base = self.base.take();
-        *self = TokenTable { base, set: HashSet::default(), root: Rc::new(TrieNode::default()) };
+        *self = TokenTable { base, set: Rc::new(HashSet::default()), root: Rc::new(TrieNode::default()) };
         for t in all {
             self.insert(&t);
         }
