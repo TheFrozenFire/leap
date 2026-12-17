@@ -77,6 +77,26 @@ unsafe def update (installPath : String) (packages : List String) : IO Unit := d
   let toUpdate := packages.foldl (·.insert <| stringToLegalOrSimpleName ·) {}
   runConfigCLI config (updateManifest config toUpdate)
 
+/-- Sorted JSON array of every Lean frontend option name registered in `getOptionDecls`. -/
+def frontendOptionsJson (frontend : OptionDecls) : String :=
+  let names := (frontend.toArray.map (·.1.toString)).qsort (· < ·)
+  (toJson names).compress
+
+/-- Write `frontendOptionsJson` atomically to `LEAP_FRONTEND_OPTIONS_OUT` when set by the driver. -/
+def maybeWriteFrontendOptions (frontend : OptionDecls) : IO Unit := do
+  if let some out ← IO.getEnv "LEAP_FRONTEND_OPTIONS_OUT" then
+    if !out.isEmpty then
+      let outPath := System.FilePath.mk out
+      if let some parent := outPath.parent then
+        IO.FS.createDirAll parent
+      let tmp := System.FilePath.mk (out ++ ".tmp")
+      IO.FS.writeFile tmp (frontendOptionsJson frontend)
+      IO.FS.rename tmp outPath
+
+/-- Print all Lean frontend option names as a sorted JSON array (`bundle-programs`). -/
+def frontendOptions : IO Unit := do
+  IO.println (frontendOptionsJson (← getOptionDecls))
+
 /-- Serialize a `LeanOptions` map, tagging each entry with whether the Lean frontend declares it. -/
 def leanOptionsJ (frontend : OptionDecls) (opts : LeanOptions) : Json :=
   Json.arr <| opts.values.toArray.map fun (key, value) => Json.mkObj [
@@ -95,6 +115,7 @@ def serverSettingsJ (frontend : OptionDecls) (mod : Lake.Module) : Json :=
 it: the modules listed in the file `targets`. -/
 unsafe def options (ws : Workspace) (targets : String) : IO Unit := do
   let frontend ← getOptionDecls
+  maybeWriteFrontendOptions frontend
   let mut rows := #[]
   for name in ← IO.FS.lines targets do
     let some mod := ws.findTargetModule? name.toName |
@@ -558,6 +579,7 @@ their native inputs inside the already-loaded workspace without a second resolve
 `noBuild` freshness check (`nativesOut ++ ".check"`) so subsequent cached-plan builds skip spawning `natives-check`. -/
 unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : System.FilePath) (specs : List String) : IO Unit := do
   let frontend ← getOptionDecls
+  maybeWriteFrontendOptions frontend
   let noTargets := specs == ["--no-targets"]
   let (targets, custom) ← if noTargets then pure (#[], #[]) else resolveTargets ws specs
   let kept ← if noTargets then pure #[] else if (← keep.pathExists) then IO.FS.lines keep else pure #[]
@@ -746,6 +768,7 @@ date for stock Lean of GITHASH, with their paths, in the file OUT (`stock`);
 `leap-lake-options update PREFIX PACKAGE…`: `lake update` of the PACKAGEs, or of all (`update`). PREFIX is the
 toolchain's installation. -/
 unsafe def runMain : List String → IO Unit
+  | ["frontend-options"] => frontendOptions
   | ["options", targetList, installPath] => do options (← loadWorkspaceHere installPath) targetList
   | "meta" :: out :: installPath :: keep :: nativesSysroot :: nativesOut :: specs => do
       workspaceMeta (← loadWorkspaceForCLI installPath) out keep nativesSysroot nativesOut specs
