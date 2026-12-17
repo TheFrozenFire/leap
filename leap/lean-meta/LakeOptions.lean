@@ -504,7 +504,9 @@ unsafe def pkgConfig (installPath out lakefile optsJson : String) : IO Unit := d
   }
   let (pkg?, log) ← (Lake.loadPackage cfg).run?
   let some pkg := pkg? | throw <| IO.userError s!"pkg-config failed for {lakefile}: {log}"
-  let tmp := System.FilePath.mk (out ++ ".tmp")
+  let pid ← IO.Process.getPID
+  let nanos ← IO.monoNanosNow
+  let tmp := System.FilePath.mk s!"{out}.tmp.{pid}.{nanos}"
   IO.FS.writeFile tmp (pkgConfigJ pkg lakeOpts).compress
   IO.FS.rename tmp (System.FilePath.mk out)
 

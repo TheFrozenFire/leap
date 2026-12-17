@@ -3566,9 +3566,16 @@ impl Workspace {
                 self.flush_plan_store();
                 let entry_bg = entry.clone();
                 let ctx_bg = plan_cache::context_key(&resolver, &leap, &self.dir, &self.prefix);
+                if !pkg_configs.is_empty()
+                    && output.is_empty()
+                    && !self.lake_config_dir().join("has-messages").exists()
+                    && plan_cache::can_cache(&catalog_obs)
+                {
+                    let tc_key = crate::artifact::hex(&load_set(&self.base).key());
+                    crate::build::toml_workspace::store_lean_pkg_configs(&tc_key, &pkg_configs, &catalog_obs);
+                }
                 let catalog_entry_bg = self.workspace_catalog_entry(&resolver, &leap);
                 let catalog_bytes = serde_json::to_vec(&catalog).ok();
-                let tc_key_bg = crate::artifact::hex(&load_set(&self.base).key());
                 let mut sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
                 sources.extend(scanned_files);
                 let given_bg: Vec<(String, String)> = resolver_given(&resolver)
@@ -3582,7 +3589,6 @@ impl Workspace {
                         && plan_cache::can_cache(&catalog_obs)
                     {
                         let _ = plan_cache::store_value(&catalog_entry_bg, &cat_bytes, &catalog_obs, &given_ref);
-                        crate::build::toml_workspace::store_lean_pkg_configs(&tc_key_bg, &pkg_configs, &catalog_obs);
                     }
                     if let Some((state_bg, res_bg, leap_bg, dir_bg, prefix_bg, base_obs, ok_pairs, nc_given)) = natives_check_payload {
                         let nc_given_ref: Vec<(&str, String)> = nc_given.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
@@ -8321,7 +8327,9 @@ fn try_workspace_plan_with_progress(
     let (plan, scanned_files) = crate::build::plan::resolve_from_meta(meta, &ws.kept(), &ws.dir)?;
     let json = serde_json::to_vec(&plan).expect("serialize build plan");
     if let Some(ref mut obs) = observed {
-        crate::build::toml_workspace::store_lean_pkg_configs(&tc_key, &pkg_configs, obs);
+        if output.is_empty() && !ws.lake_config_dir().join("has-messages").exists() {
+            crate::build::toml_workspace::store_lean_pkg_configs(&tc_key, &pkg_configs, obs);
+        }
         for file in scanned_files {
             obs.read.insert(file.clone());
             obs.real.insert(file);

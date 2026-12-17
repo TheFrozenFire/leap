@@ -13,6 +13,9 @@ use serde_json::value::RawValue;
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+
+static PKG_CFG_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Result of attempting native `lakefile.toml` workspace resolution.
 pub enum NativeTomlResult {
@@ -1507,9 +1510,16 @@ fn write_pkg_config_entry(dir: &Path, key: &str, entry: &LeanPkgCacheEntry) -> s
     std::fs::create_dir_all(dir)?;
     let bytes = serde_json::to_vec(entry).map_err(std::io::Error::other)?;
     let final_path = dir.join(format!("{key}.json"));
-    let tmp_path = dir.join(format!(".{key}.{}.tmp", std::process::id()));
+    let seq = PKG_CFG_TMP_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
+    let tmp_path = dir.join(format!(".{key}.{}.{seq}.tmp", std::process::id()));
     std::fs::write(&tmp_path, &bytes)?;
-    std::fs::rename(&tmp_path, &final_path)
+    match std::fs::rename(&tmp_path, &final_path) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp_path);
+            if final_path.is_file() { Ok(()) } else { Err(e) }
+        }
+    }
 }
 
 /// Write a pre-evaluated bundled `lakefile.lean` package config entry (with no extra env/file dependencies)
@@ -2386,6 +2396,74 @@ pub fn resolve_workspace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_pkg_config_writers() {
+        let dir = std::env::temp_dir().join(format!("leap-pkgcfg-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let entry = LeanPkgCacheEntry {
+            version: PKG_CONFIG_CACHE_VERSION,
+            pkg: CachedPkgConfig {
+                orig_name: String::from("racepkg"),
+                bootstrap: false,
+                src_dir: String::from("."),
+                build_dir: String::from(".lake/build"),
+                lean_lib_dir: String::from("lib/lean"),
+                native_lib_dir: String::from("lib"),
+                bin_dir: String::from("bin"),
+                packages_dir: String::from(".lake/packages"),
+                precompile_modules: false,
+                more_global_server_args: Vec::new(),
+                has_extra_dep_targets: false,
+                has_extern_libs: false,
+                enable_artifact_cache: None,
+                restore_all_artifacts: None,
+                lean: CachedLeanCfg {
+                    build_type: String::from("release"),
+                    lean_options: Vec::new(),
+                    more_server_options: Vec::new(),
+                    more_lean_args: Vec::new(),
+                    weak_lean_args: Vec::new(),
+                    has_link_objs_or_libs: false,
+                    allow_non_modules: false,
+                    requires_module_system: false,
+                },
+                default_targets: vec![String::from("Race")],
+                custom_targets: Vec::new(),
+                libs: Vec::new(),
+                exes: Vec::new(),
+                deps: Vec::new(),
+            },
+            extra_env: Vec::new(),
+            extra_files: Vec::new(),
+        };
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let d = dir.clone();
+            let e = entry.clone();
+            let b = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                b.wait();
+                for _ in 0..10 {
+                    write_pkg_config_entry(&d, "samekey0123456789abcdef012345678", &e).unwrap();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let final_path = dir.join("samekey0123456789abcdef012345678.json");
+        let parsed: LeanPkgCacheEntry = serde_json::from_slice(&std::fs::read(&final_path).unwrap()).unwrap();
+        assert_eq!(parsed.pkg.orig_name, "racepkg");
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn package_config_key_and_import_guard() {
