@@ -1,6 +1,7 @@
 import Model.ProofParts
 import LeapRefinement.Fixpoint
 import Layered.Check.VerifierCalls
+import SessionTheory.ListLemmas
 import Layered.Stateful.Marks
 import Layered.Stateful.HostBridge
 import Layered.Check.QueryRead
@@ -1558,7 +1559,7 @@ private theorem queryRowNatSpelled {s : parse.Input} {rows : U32 → Option env.
     case Recursor.recursor =>
       obtain ⟨rule, mem, hasNat⟩ := kind
       have rules := kindDen.2.2.2.2.1
-      obtain ⟨rawRule, rawMember, ruleDen⟩ := HostBridge.forall₂_mem_right rules mem
+      obtain ⟨rawRule, rawMember, ruleDen⟩ := List.Forall₂.mem_right rules _ mem
       exact support (by
         simp only [declRoots, hk, List.mem_cons, List.mem_map]
         exact .inr ⟨rawRule, rawMember, rfl⟩) ruleDen.2.2 hasNat
@@ -4738,7 +4739,8 @@ theorem checkerVerdictFrame {T : Type} {en : nbe.Engine} {r : core.result.Result
   all_goals checker_frame_return h keeps laws
 
 include laws in
-private theorem checkerInferTermFrame {en : nbe.Engine} {e : U32} {checked : Bool}
+/-- Inference preserves the checker term frame through the diagnostic verdict. -/
+theorem checkerInferTermFrame {en : nbe.Engine} {e : U32} {checked : Bool}
     {out : core.result.Result nbe.V (error_ast.Error error.Diagnostic) × nbe.Engine}
     (call : nbe.Engine.infer_term en checked e = .ok out) : keeps en.t out.2.t := by
   unfold nbe.Engine.infer_term at call
@@ -6347,7 +6349,8 @@ private theorem minorCallbackFrame : RuleTelescopeFrameCallback keeps
   all_goals rec_terms_return call keeps laws
 
 include laws in
-private theorem ctorFieldsFrame {ck : check.Checker} {ctor : inductive.Ctor}
+/-- Opening constructor parameters and fields preserves the checker term frame. -/
+theorem ctorFieldsFrame {ck : check.Checker} {ctor : inductive.Ctor}
     {params : Slice U32} {out}
     (h : inductive.ctor_fields ck ctor params = .ok out) : keeps ck.en.t out.2.en.t := by
   rw [inductive.ctor_fields.eq_def] at h

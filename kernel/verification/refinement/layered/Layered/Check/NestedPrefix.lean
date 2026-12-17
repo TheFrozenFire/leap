@@ -1,4 +1,5 @@
 import Layered.Check.CheckBlockBasics
+import SessionTheory.ListLemmas
 import Layered.Check.LitScoping
 import Layered.Check.BaseLen
 import Layered.Stateful.Phys
@@ -2342,7 +2343,7 @@ private theorem openedNodup {nodes : scope_backend.Storage} {locals : alloc.vec.
   | @cons v q vs qs first paired ih =>
     rw [List.pairwise_cons] at order
     refine List.nodup_cons.mpr ⟨fun hv => ?_, ih order.2⟩
-    obtain ⟨r, mem, next⟩ := forall₂_mem_right_mem paired.flip v hv
+    obtain ⟨r, mem, next⟩ := List.Forall₂.mem_right paired.flip v hv
     obtain ⟨_, _, cell1, _, _⟩ := first
     obtain ⟨_, _, cell2, _, _⟩ := next
     have eq := expr_ast.Node.Free.inj (Option.some.inj (cell1.symm.trans cell2))
@@ -2656,9 +2657,12 @@ private theorem levelCopyMax {self : inductive.LevelCopy} {t : term.Terms} {a b 
     · exact ⟨.refl, rfl, rfl, fun _ _ _ => hb⟩
   | inl _ =>
     dsimp only at run
-    split at run
-    · cases Result.ok_injective run; exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
-    · obtain ⟨b3, -, run⟩ := bind_eq_ok run
+    obtain ⟨bEq, -, run⟩ := bind_eq_ok run
+    cases bEq with
+    | true => simp only [↓reduceIte] at run; cases Result.ok_injective run; exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at run
+      obtain ⟨b3, -, run⟩ := bind_eq_ok run
       cases b3 with
       | true => simp only [↓reduceIte] at run; cases Result.ok_injective run; exact ⟨.refl, rfl, rfl, fun _ _ _ => hb⟩
       | false =>
@@ -2677,9 +2681,11 @@ private theorem levelCopyMax {self : inductive.LevelCopy} {t : term.Terms} {a b 
           cases u with
           | Max x y =>
             dsimp only at hs1
+            obtain ⟨b6, -, hs1⟩ := bind_eq_ok hs1
             split at hs1
             · cases Result.ok_injective hs1; rfl
-            · split at hs1
+            · obtain ⟨b7, -, hs1⟩ := bind_eq_ok hs1
+              split at hs1
               · cases Result.ok_injective hs1; rfl
               · cases Result.ok_injective hs1
           | _ => cases Result.ok_injective hs1
@@ -2695,9 +2701,11 @@ private theorem levelCopyMax {self : inductive.LevelCopy} {t : term.Terms} {a b 
             cases u1 with
             | Max x y =>
               dsimp only at hs2
+              obtain ⟨b6, -, hs2⟩ := bind_eq_ok hs2
               split at hs2
               · cases Result.ok_injective hs2; rfl
-              · split at hs2
+              · obtain ⟨b7, -, hs2⟩ := bind_eq_ok hs2
+                split at hs2
                 · cases Result.ok_injective hs2; rfl
                 · cases Result.ok_injective hs2
             | _ => cases Result.ok_injective hs2
@@ -2705,6 +2713,7 @@ private theorem levelCopyMax {self : inductive.LevelCopy} {t : term.Terms} {a b 
           subst hres; exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
         | inl _ =>
           dsimp only at run
+          obtain ⟨b6, -, run⟩ := bind_eq_ok run
           split at run
           · split at run
             · cases Result.ok_injective run; exact ⟨.refl, rfl, rfl, fun _ _ _ => ha⟩
@@ -3909,7 +3918,7 @@ private theorem nestedHitScopedLit {gL : LitGate} {Allow : U32 → Prop} {T : Ty
         refine ⟨⟨_, readHead, fun j occ => free j (freeIn_spine_head occ), fun hl => hnl (rawBad_spine_head hl)⟩,
           read, ho, argsOK, ?_⟩
         intro p mem
-        obtain ⟨r, mr, hr⟩ := forall₂_mem_right_mem readArgs.flip p mem
+        obtain ⟨r, mr, hr⟩ := List.Forall₂.mem_right readArgs.flip p mem
         exact ⟨r, hr, fun j occ => free j (freeIn_spine_arg mr occ), fun hl => hnl (rawBad_spine_arg mr hl)⟩
   | _ => cases Result.ok_injective h
 
@@ -3917,7 +3926,7 @@ private theorem NestedRestoreAtLit.paramsScoped {gL : LitGate} {Allow : U32 → 
     {self : inductive.Nested} {pqs : List (U32 × RawTerm)} (restore : NestedRestoreAtLit nodes gL self pqs) :
     ∀ p ∈ self.params.val, RawScopedBad nodes gL Allow p (paramsF pqs) := by
   intro p mem
-  obtain ⟨q, hq, _, _, cell, _, _⟩ := forall₂_mem_right_mem restore.2.1.1.flip p mem
+  obtain ⟨q, hq, _, _, cell, _, _⟩ := List.Forall₂.mem_right restore.2.1.1.flip p mem
   exact ⟨.free q.1, .free cell, fun j occ => .inr ⟨q, hq, congrArg UScalar.val occ⟩, fun hl => hl⟩
 
 private theorem nestedHitScoped {T : Type} {check : core.ops.function.FnOnce T (Slice U32) Bool}
@@ -5283,9 +5292,12 @@ private theorem levelCopyMaxBase {self : inductive.LevelCopy} {t : term.Terms} {
         split at hs <;> (cases Result.ok_injective hs; rfl)
   | inl _ =>
     dsimp only at h
-    split at h
-    · cases Result.ok_injective h; rfl
-    · obtain ⟨b3, -, h⟩ := bind_eq_ok h
+    obtain ⟨bEq, -, h⟩ := bind_eq_ok h
+    cases bEq with
+    | true => simp only [↓reduceIte] at h; cases Result.ok_injective h; rfl
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨b3, -, h⟩ := bind_eq_ok h
       cases b3 with
       | true => simp only [↓reduceIte] at h; cases Result.ok_injective h; rfl
       | false =>
@@ -5304,9 +5316,11 @@ private theorem levelCopyMaxBase {self : inductive.LevelCopy} {t : term.Terms} {
         cases u with
         | Max x y =>
           dsimp only at hs1
+          obtain ⟨b6, -, hs1⟩ := bind_eq_ok hs1
           split at hs1
           · cases Result.ok_injective hs1; rfl
-          · split at hs1
+          · obtain ⟨b7, -, hs1⟩ := bind_eq_ok hs1
+            split at hs1
             · cases Result.ok_injective hs1; rfl
             · cases Result.ok_injective hs1
         | _ => cases Result.ok_injective hs1
@@ -5320,14 +5334,17 @@ private theorem levelCopyMaxBase {self : inductive.LevelCopy} {t : term.Terms} {
           cases u1 with
           | Max x y =>
             dsimp only at hs2
+            obtain ⟨b6, -, hs2⟩ := bind_eq_ok hs2
             split at hs2
             · cases Result.ok_injective hs2; rfl
-            · split at hs2
+            · obtain ⟨b7, -, hs2⟩ := bind_eq_ok hs2
+              split at hs2
               · cases Result.ok_injective hs2; rfl
               · cases Result.ok_injective hs2
           | _ => cases Result.ok_injective hs2
         | inl _ =>
           dsimp only at h
+          obtain ⟨b6, -, h⟩ := bind_eq_ok h
           split at h
           · split at h <;> (cases Result.ok_injective h; rfl)
           · obtain ⟨⟨_, _⟩, hlev, h⟩ := bind_eq_ok h
@@ -6813,7 +6830,7 @@ private theorem zeroRankArguments {n : inductive.Nested} {inp : parse.Input} {pq
   have defs := sliceCloneFromEq (inst := core.clone.CloneU32) (fun _ _ h => (Result.ok_injective h).symm) copy
   rw [vec_deref_val, defs, args_deref okArgs read]
   intro p member
-  obtain ⟨arg, argMem, decode⟩ := forall₂_mem_right_mem decodedArgs.flip p member
+  obtain ⟨arg, argMem, decode⟩ := List.Forall₂.mem_right decodedArgs.flip p member
   exact ⟨arg, decode, fun i h => inScope i (freeIn_spine_arg argMem h)⟩
 
 private theorem zeroRankLevels {inp : parse.Input} {head nm : U32} {empty : Bool} {vec : alloc.vec.Vec U32}

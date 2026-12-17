@@ -1105,12 +1105,12 @@ theorem has_unfixed_data_field_loop_err (ra : small_args.Arguments) :
         | true => simp only [↓reduceIte] at h; exact ih _ _ _ _ h r ck' hout
         | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; exact ih _ _ _ _ h r ck' hout
 
-/-- The fields of a constructor with type reading `rc`, opened after its `np` parameters `pqs` as fresher
-locals, up to a return type that is not a Π: each is an argument of the return type or a proposition. -/
-def FieldsFixedOrProp (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (rc : RawTerm) (np : Nat)
-    (pqs : List (U32 × RawTerm)) : Prop :=
-  ∃ (fields : alloc.vec.Vec U32) (ret : U32) (rbP rbF : RawTerm) (fqs : List (U32 × RawTerm))
-    (gs : Option inductive.Gadgets),
+/-- The field walk at a particular parameter-stripped body, gadget cache and opened fields. These indices
+link the opening and the field tests to the same constructor telescope. -/
+def FieldsFixedOrPropAt (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (rc : RawTerm) (np : Nat)
+    (pqs : List (U32 × RawTerm)) (rbP : RawTerm) (gs : Option inductive.Gadgets)
+    (fqs : List (U32 × RawTerm)) : Prop :=
+  ∃ (fields : alloc.vec.Vec U32) (ret : U32) (rbF : RawTerm),
     PeelRaw rc np rbP ∧ OpenedRun en.t.scope en.locals fields.val fqs ∧
     FieldPeel gs (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) ([] : List _) fqs rbF ∧ (∀ a b, rbF ≠ .pi a b) ∧
     (∀ p ∈ pqs, ∀ q ∈ fqs, p.1.val < q.1.val) ∧
@@ -1119,6 +1119,12 @@ def FieldsFixedOrProp (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) 
         List.Forall₂ (RawTermDenotes (termCell en.t.scope)) (argsVal args)
           (RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).2 ∧ f ∈ argsVal args) ∨
       PropField W T Δ en f
+
+/-- The fields of a constructor with type reading `rc`, opened after its `np` parameters `pqs` as fresher
+locals, up to a return type that is not a Π: each is an argument of the return type or a proposition. -/
+def FieldsFixedOrProp (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (rc : RawTerm) (np : Nat)
+    (pqs : List (U32 × RawTerm)) : Prop :=
+  ∃ rbP gs fqs, FieldsFixedOrPropAt W T Δ en rc np pqs rbP gs fqs
 
 /-- `inductive::has_unfixed_data_field` (`inductive.rs:1379-1390`): when the constructor has no unfixed
 data field, each of its fields is an argument of its return type or a proposition. -/
@@ -1129,7 +1135,9 @@ theorem has_unfixed_data_field_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker
     {rc : RawTerm} (hrc : RawTermDenotes (termCell ck.en.t.scope) c.d.ty rc)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
-      (b = false → FieldsFixedOrProp (engineWorld ck'.en) G'.locals Δ ck'.en rc params.val.length pqs) := by
+      (b = false → ∃ rbP gs fqs,
+        FieldsFixedOrPropAt (engineWorld ck'.en) G'.locals Δ ck'.en rc params.val.length pqs rbP gs fqs ∧ ValueFree ck'.en.locals fqs ∧
+        (GadgetsInv ck.en.t rows ck.gadgets → GadgetsInv ck'.en.t rows gs)) := by
   unfold inductive.has_unfixed_data_field at h
   obtain ⟨⟨r, ck1⟩, hcf, h⟩ := bind_eq_ok h
   simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -1144,7 +1152,7 @@ theorem has_unfixed_data_field_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker
     unfold alloc.vec.IntoIteratorVec.into_iter at hiter
     cases Result.ok_injective hiter
     obtain ⟨sres, hs, h⟩ := bind_eq_ok h
-    obtain ⟨G1, rbP, fqs, rbF, hq1, -, -, hpeel, -, hrun, hfresh, hfp, hnpi, hret, -⟩ :=
+    obtain ⟨G1, rbP, fqs, rbF, hq1, hg, -, hpeel, -, hrun, free, hfresh, hfp, hnpi, hret, -⟩ :=
       ctor_fields_ok hcf hinv ho hrc hps
     obtain ⟨hraOK, -, hraR⟩ := terms_spine_spec hret hsp
     cases sres with
@@ -1160,7 +1168,9 @@ theorem has_unfixed_data_field_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker
         hq1.inv hq1.outer
       refine ⟨G', hq1.trans hq', fun hb => ?_⟩
       obtain ⟨-, hall⟩ := hres hb
-      refine ⟨fields, ret, rbP, rbF, fqs, _, hpeel, hrun.grow hq'.xN hq'.locals, hfp, hnpi, fun p hp q hq => ?_,
+      refine ⟨rbP, ck1.gadgets, fqs, ?_, free.grow' hrun hq'.locals,
+        fun h => (hg h).mono hq'.xN hq'.xL⟩
+      refine ⟨fields, ret, rbF, hpeel, hrun.grow hq'.xN hq'.locals, hfp, hnpi, fun p hp q hq => ?_,
         hret.mono hq'.xN.cells, fun f hf =>
         (hall f hf).imp (fun hm => ⟨ra, hraOK, hraR.imp fun _ _ h => h.mono hq'.xN.cells, hm⟩) id⟩
       obtain ⟨v, hv⟩ := forall₂_mem_right hps hp
@@ -1179,7 +1189,9 @@ theorem eliminates_only_into_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Chec
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
       (b = false → term.Terms.positive ck.en.t result = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
         (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧ RawTermDenotes (termCell ck.en.t.scope) c0.d.ty rc ∧
-          FieldsFixedOrProp (engineWorld ck'.en) G'.locals Δ ck'.en rc params.val.length pqs)) := by
+          ∃ rbP gs fqs,
+            FieldsFixedOrPropAt (engineWorld ck'.en) G'.locals Δ ck'.en rc params.val.length pqs rbP gs fqs ∧ ValueFree ck'.en.locals fqs ∧
+            (GadgetsInv ck.en.t rows ck.gadgets → GadgetsInv ck'.en.t rows gs))) := by
   unfold inductive.eliminates_only_into_prop at h
   obtain ⟨bp, hbp, h⟩ := bind_eq_ok h
   cases bp with

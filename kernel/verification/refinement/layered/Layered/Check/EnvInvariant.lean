@@ -80,6 +80,23 @@ structure EnvRows (ev : env.Environment) (rows : U32 → Option env.Decl) : Prop
 def TermClosed (t : term.Terms) (e : U32) : Prop :=
   ∃ raw, RawTermDenotes (termCell t.scope) e raw ∧ raw.freeBound = 0
 
+/-- Term `e` of the store is value-closed: it reads a raw term with no free variable and no loose de Bruijn index. -/
+def ValueClosed (t : term.Terms) (e : U32) : Prop :=
+  ∃ raw, RawTermDenotes (termCell t.scope) e raw ∧ raw.freeBound = 0 ∧ raw.maxBound = 0
+
+/-- A value-closed term is free-variable-closed. -/
+theorem ValueClosed.toTermClosed {t : term.Terms} {e : U32} (h : ValueClosed t e) :
+    TermClosed t e :=
+  let ⟨raw, hr, hf, _⟩ := h
+  ⟨raw, hr, hf⟩
+
+/-- Value-closedness is preserved when existing term cells are retained. -/
+theorem ValueClosed.mono {t t' : term.Terms} {e : U32} (h : ValueClosed t e)
+    (grows : ∀ slot value, termCell t.scope slot = some value → termCell t'.scope slot = some value) :
+    ValueClosed t' e :=
+  let ⟨raw, hr, hf, hm⟩ := h
+  ⟨raw, hr.mono grows, hf, hm⟩
+
 /-- The reserved names whose rows `builtins::validate` requires to be safe and which native
 results and numerals name (`builtins.rs:68-77`). -/
 def reservedTexts : List Str :=
