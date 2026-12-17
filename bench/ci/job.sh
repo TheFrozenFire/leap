@@ -22,12 +22,14 @@ toolchain=$(cat leap/lean-meta/lean-toolchain)
 lmkey() { python3 -B bench/remote/leapmeta-key.py dir HEAD; }
 
 needs() {
-  local paths=() native=true
+  local paths=() native=true exclude=()
   case $job in
     checks) native=false ;;
     core-tests | cli) mapfile -t paths < <(bash bench/gate/inputs.sh "$job" lmkey="$(lmkey)") ;;
     projects)
       mapfile -t paths < <(bash bench/gate/inputs.sh projects lmkey="$(lmkey)")
+      # The projects' checkouts without their builds and histories (30 GB -> 22 MB): the dependency sets hold the builds.
+      exclude=(.lake .git)
       # A toolchain set over another Lean core than the projects' published sets reads their sets of its core.
       local set=$scratch/deps/leap/$(lmkey) cid p
       if [ -s "$set/modules.txt" ]; then
@@ -39,8 +41,8 @@ needs() {
       ;;
     *) echo "job.sh: no job $job" >&2; exit 2 ;;
   esac
-  python3 -c 'import json, sys; print(json.dumps({"toolchain": sys.argv[1], "native": sys.argv[2] == "true", "inputs": sys.argv[3:], "exclude": []}))' \
-    "$toolchain" "$native" "${paths[@]}"
+  python3 -c 'import json, sys; n = int(sys.argv[3]); print(json.dumps({"toolchain": sys.argv[1], "native": sys.argv[2] == "true", "exclude": sys.argv[4:4 + n], "inputs": sys.argv[4 + n:]}))' \
+    "$toolchain" "$native" "${#exclude[@]}" "${exclude[@]}" "${paths[@]}"
 }
 
 out=
