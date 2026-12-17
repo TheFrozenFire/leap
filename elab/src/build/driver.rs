@@ -459,7 +459,13 @@ fn build_with(
             },
         ));
     }
-    let selected_build_count = (full_deps..layout.names.len()).filter(|&k| selected[k]).count();
+    // Only modules that may need a lane amortize packing the zygote's
+    // imports. A single edit can select thousands of exact cache hits.
+    let selected_build_count = (full_deps..layout.names.len()).filter(|&k| {
+        selected[k] && !precomputed_user_cache.as_ref().is_some_and(|cache| {
+            matches!(&cache.hits[k], Some(Some(hit)) if !hit.from_iface)
+        })
+    }).count();
     crate::elab::lean_meta::set_multi_module_build(selected_build_count >= 16);
     crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
@@ -1940,7 +1946,7 @@ impl KernelImagePrep {
     }
 }
 
-fn try_read_dep_kernel_sections(
+pub(super) fn try_read_dep_kernel_sections(
     set: &super::deps::DependencySet,
     source: &Path,
 ) -> Option<Vec<(u32, crate::artifact::Hash)>> {

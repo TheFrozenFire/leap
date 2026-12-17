@@ -3826,6 +3826,7 @@ impl Workspace {
                 && !cfg.olean_only
                 && has_uncovered_scheduled
                 && exact_hits.len() >= WS_PREFIX_MIN_MODULES
+                && !crate::build::covers_workspace_hits(&base_set, &exact_hits, &uncached_names)
             {
                 let prefix_hits = common_ws_prefix_hits(&unbuilt, &exact_hits, &uncached_names);
                 select_or_create_ws_prefix_set(&self.dir, &base_set, &cache, &prefix_hits, cfg.no_olean)
