@@ -184,6 +184,8 @@ pub struct MetaHost<C: Core> {
     boxed_fn_cache: FxHashMap<u32, u32>,
     /// The info tree conversion running, if any.
     info_conv: Option<Box<info::Conv>>,
+    /// Reusable scratch elaborators for `custom_can_unfold` callbacks (one per nesting depth).
+    can_unfold_elabs: std::rc::Rc<std::cell::RefCell<Vec<Box<Elab<C>>>>>,
     /// Metavariable contexts made by info tree conversion, while Lean code can still read them.
     frozen_mctxs: info::FrozenContexts,
     /// The declaration's last tactic context handed to Lean code's info trees and its projection history, which the
@@ -2081,6 +2083,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         info_elaborators: FxHashMap::default(),
         boxed_fn_cache: FxHashMap::default(),
         info_conv: None,
+        can_unfold_elabs: Default::default(),
         frozen_mctxs: Default::default(),
         info_projection: None,
         info_history: Default::default(),
@@ -3724,6 +3727,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.info_elaborators_key = None;
     rt.host.info_elaborators.clear();
     rt.host.boxed_fn_cache.clear();
+    rt.host.can_unfold_elabs.borrow_mut().clear();
     rt.host.section_vars = None;
     rt.host.open_decls_cache = None;
     rt.host.outer_scopes.clear();
@@ -3776,6 +3780,7 @@ pub fn begin_stand_in_module<C: Core>(
     rt.host.info_elaborators_key = None;
     rt.host.info_elaborators.clear();
     rt.host.boxed_fn_cache.clear();
+    rt.host.can_unfold_elabs.borrow_mut().clear();
     rt.host.section_vars = None;
     rt.host.open_decls_cache = None;
     rt.host.outer_scopes.clear();
@@ -5882,11 +5887,28 @@ impl<C: Core> Elab<C> {
         lsp_server::handle_json_request(&mut meta.rt, fn_name, doc, init_params, params_json)
     }
 
-    pub(crate) fn lean_meta_lsp_collect_module_refs(&mut self, doc: Ref<'_>) -> Result<String, String> {
+    pub(crate) fn lean_meta_lsp_collect_snap_refs(
+        &mut self,
+        file_map: Ref<'_>,
+        snap: Ref<'_>,
+    ) -> Result<lean_rt::obj::Obj, String> {
         let Some(mut meta) = Meta::enter(self) else {
             return Err("meta layer unavailable".into());
         };
-        lsp_server::collect_module_refs(&mut meta.rt, doc)
+        lsp_server::collect_snap_refs(&mut meta.rt, file_map, snap)
+    }
+
+    pub(crate) fn lean_meta_lsp_encode_module_refs(
+        &mut self,
+        version: i64,
+        mod_name: &str,
+        header: Ref<'_>,
+        parts: &[Ref<'_>],
+    ) -> Result<String, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::encode_module_refs(&mut meta.rt, version, mod_name, header, parts)
     }
 
     /// The current declaration's info trees `ts` as Lean's (`info::convert`), which outlive it, with the holes
