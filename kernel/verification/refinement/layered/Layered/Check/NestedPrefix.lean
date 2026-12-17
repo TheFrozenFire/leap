@@ -3657,13 +3657,15 @@ private theorem ZeroArgs.mono {t t' : term.Terms} {xs : List U32}
   obtain ⟨r, read, zero⟩ := h p hp
   exact ⟨r, read.mono grow.cells, zero⟩
 
-private theorem checkedZeroArgs {t : term.Terms} {xs : Slice U32} {F : Nat → Prop}
+/-- The parameter scan returning false excludes loose indices in every checked argument. -/
+theorem checkedZeroArgs {t : term.Terms} {xs : Slice U32} {F : Nat → Prop}
     {it last : core.slice.iter.Iter U32} {test : Bool}
     (store : StoreOK t.u.levels t.scope) (scope : ∀ p ∈ xs.val, RawScoped t.scope p F)
     (start : core.slice.Slice.iter xs = .ok it)
     (run : core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any
       inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool
-      it t = .ok (test, last)) (no : test ≠ true) : ZeroArgs t xs.val := by
+      it t = .ok (test, last)) (no : test ≠ true) :
+    ∀ p ∈ xs.val, ∃ r, RawTermDenotes (termCell t.scope) p r ∧ r.looseBound = 0 := by
   rw [Bool.eq_false_of_not_eq_true no] at run
   have every := any_false (Q := fun p => scope_backend.Storage.short_bound_at t.scope p = .ok 0#u16)
     (p0 := t) slice_pops (fun p b t' step => by
@@ -4411,7 +4413,7 @@ private theorem nestedReplacePrepared {u : Bool} (gL : LitGate) (Allow : U32 →
                 hAllAllow _ _ _ _ _ run result success groupState
                 argsOK (fun p mem => (scopedArgs p mem).mono scope1.2.1 (fun _ x => x))
                 (by rw [ScopeOnly.u scope1.2.2]; exact lvlBound) (by intro v h; cases h)
-            have zero := checkedZeroArgs prior.store (F := paramsF pqs)
+            have zero : ZeroArgs inp.t checked.val := checkedZeroArgs prior.store (F := paramsF pqs)
               (fun p mem => (scopedArgs p (by rw [← args_deref argsOK argRead]; exact slice_index_to_mem checkSlice p mem)).toLit.toScoped)
               start checkedRun short
             rw [(slice_range_to_val checkSlice).1, args_deref argsOK argRead] at zero

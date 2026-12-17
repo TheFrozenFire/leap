@@ -44765,6 +44765,24 @@ private theorem discovery_clean_seeds {b : BlockDecl} {seeds : List (List (DExpr
   obtain ⟨_, read, peel⟩ := Option.bind_eq_some_iff.mp eq
   exact dexpr_noPriv_peelPis peel (dexpr_noPriv_of_toClosedDExpr_term read)
 
+private theorem discovery_checked_params {t : term.Terms} {xs : Slice U32} {rs : List RawTerm}
+    {it last : core.slice.iter.Iter U32} {test : Bool}
+    (store : StoreOK t.u.levels t.scope)
+    (read : List.Forall₂ (RawTermDenotes (termCell t.scope)) xs.val rs)
+    (start : core.slice.Slice.iter xs = .ok it)
+    (run : core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any
+      inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool
+      it t = .ok (test, last)) (no : test ≠ true) :
+    ∀ r ∈ rs, r.maxBound = 0 := by
+  have zero := checkedZeroArgs store (F := fun _ => True) (xs := xs) (fun p mem => by
+    obtain ⟨r, _, den⟩ := List.Forall₂.mem_right read.flip _ mem
+    exact ⟨r, den, fun _ _ => trivial⟩) start run no
+  intro r hr
+  obtain ⟨p, mem, den⟩ := List.Forall₂.mem_right read _ hr
+  obtain ⟨_, den', bound⟩ := zero p mem
+  cases den.functional den'
+  exact (RawTerm.maxBound_eq_looseBound r).trans bound
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
