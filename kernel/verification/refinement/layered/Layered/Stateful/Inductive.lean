@@ -24925,6 +24925,11 @@ private theorem block_head_closed {en : nbe.Engine} {R : U32 → Option env.Decl
     obtain ⟨i, _, l, row, miss⟩ := info n (by simpa [headSet] using hn)
     exact ⟨_, _, _, _, _, _, _, _, _, _, row, rfl, miss⟩
 
+private theorem block_reserved_fixed {nm : Model.Name} (mem : nm ∈ reservedSpellings) :
+    nm ∈ fixedSpellings := by
+  simp only [reservedSpellings, List.mem_cons, List.not_mem_nil, or_false] at mem
+  rcases mem with rfl|rfl|rfl|rfl|rfl|rfl <;> decide
+
 private theorem block_reserved_out {cur : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg} {priv : Nat → Model.Name}
     {W : Layered.Nbe.World} {gen : GenContextC} {C : List Model.Row}
@@ -24936,9 +24941,7 @@ private theorem block_reserved_out {cur : parse.Input} {inds : Slice inductive.I
     (hit : ∀ j i, inds.val[j.val]? = some i → headOf j = i.d.name) :
     ∀ nm ∈ reservedSpellings, ∀ j, gen.resolve nm ≠ some (headOf j) := by
   intro nm mem j res
-  have fixed : nm ∈ fixedSpellings := by
-    simp only [reservedSpellings, List.mem_cons, List.not_mem_nil, or_false] at mem
-    rcases mem with rfl|rfl|rfl|rfl|rfl|rfl <;> decide
+  have fixed := block_reserved_fixed mem
   have key := queryDecodeName_denotes (hc.spellingsDecode nm fixed _ res)
   obtain ⟨i, hi, -, -, hd, found, hname⟩ := den.2.1 j
   rw [hit j i hi] at key
@@ -46649,9 +46652,7 @@ private theorem block_stage_agrees_pub {en : nbe.Engine} {cur : parse.Input} {k 
     block_head_coupled hin stage ht env ctx kn absent len namesEq spells support hosts closed
   have reserved : ∀ nm ∈ reservedSpellings, ∀ j : Fin b.types.length, gen.resolve nm ≠ some (headOf j) := by
     intro nm mem j resH
-    have fixed : nm ∈ fixedSpellings := by
-      simp only [reservedSpellings, List.mem_cons, List.not_mem_nil, or_false] at mem
-      rcases mem with rfl|rfl|rfl|rfl|rfl|rfl <;> decide
+    have fixed := block_reserved_fixed mem
     have key := queryDecodeName_denotes (hc.spellingsDecode nm fixed _ resH)
     have hlt : j.val < inds.val.length := hden.length_eq.symm ▸ j.isLt
     have hsig := HostBridge.forall₂_getElem hden j.val hlt j.isLt
@@ -55532,6 +55533,131 @@ private theorem old_natBool_row_props {s₁ : parse.Input} {k : Model.K} {d : en
       (fun _ hm => by simp [Model.Term.mentions] at hm; subst hm; simp [natBoolReservedNames]),
       (by simp [Model.TermHasNatTree]), (by simp [Model.TermHasStrTree])⟩
 
+private theorem block_nat_row_props
+    {s₁ front cur : parse.Input} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
+    {checks : nbe.Store} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {header : inductive.BlockHeader} {b : BlockDecl} {first : inductive.Ind} {ps : List Model.Name}
+    {recnames : alloc.vec.Vec U32} {used : NameSet} {recursive : Bool} {result : U32}
+    {idx : alloc.vec.Vec U32} {rsC : List Model.Row} {rZ rS : Model.Row}
+    {ds : List env.Decl} {names : alloc.vec.Vec U32} {t7 : term.Terms}
+    (hin : BlockInputNeutral s₁ k g rows) (hinv : Model.Inv k)
+    (hfront : BlockFrontOut s₁ k g rows inds ctors header b first ps recnames used front checks)
+    (hsafe : blockSafeB b = true)
+    (hCurKeys : NameKeysOK cur.env) (hCurArenas : ArenasExtend s₁ cur)
+    (hjNatLt : 0 < b.types.length) (hjNatNm : b.types[0].sig.name = `Nat)
+    (hRsCEq : rsC = [rZ, rS]) (hrZKind : rZ.kind = .ctor `Nat 0 0) (hrSKind : rS.kind = .ctor `Nat 0 1)
+    (hdenC : List.Forall₂ (DenotesRow cur) (blockCtorRows first (alloc.vec.Vec.deref ctors)) rsC)
+    (hFormerDen : ∀ ind ∈ inds.val, DenotesName cur ind.d.name `Nat ∧ DenotesTerm cur ind.d.ty (.sort (.succ .zero)))
+    (hCtorDen : ∀ ct ∈ ctors.val,
+      (DenotesName cur ct.d.name `Nat.zero ∧ DenotesTerm cur ct.d.ty (.const `Nat List.nil) ∧ ct.fields.val = 0) ∨
+      (DenotesName cur ct.d.name `Nat.succ ∧ DenotesTerm cur ct.d.ty (.pi (.const `Nat List.nil) (.const `Nat List.nil)) ∧ ct.fields.val = 1))
+    (hdsInd : List.Forall₂ (IndRow first.params recursive (alloc.vec.Vec.deref names) result) ((alloc.vec.Vec.deref inds).val.zip idx.val) ds)
+    (hIdxLen' : idx.val.length = (alloc.vec.Vec.deref inds).val.length)
+    (hCtorsLink : ∀ ind ∈ (alloc.vec.Vec.deref inds).val.take idx.val.length,
+      ind.ctors.val = ((alloc.vec.Vec.deref ctors).val.filter fun c => decide (c.induct = ind.d.name)).map (·.d.name))
+    (hxN7O : TermArenasExtend t7.scope cur.t.scope) :
+    let natBlockNames : List Model.Name := `Nat.rec :: natBoolReservedNames
+    let natBlockK : U32 → Prop := fun h => ∃ nm, DenotesName cur h nm ∧ nm ∈ natBlockNames
+    ∀ n d,
+      (ctors.val.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow first.params c)))
+        (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) g.rows)) n = some d →
+      natBlockK n →
+      (∀ val hints, d.kind ≠ .Definition val hints) ∧
+      (∀ np ni nm nmin rules kf ind, d.kind ≠ .Recursor np ni nm nmin rules kf ind) ∧
+      (∀ np ni cs rec rf nst all res0 idx0, d.kind = .Inductive np ni cs rec rf nst all res0 idx0 → cs.val.length ≠ 1) ∧
+      (∀ c, Layered.Nbe.CTermNames (fun x => termCell t7.scope x.val) d.ty c → natBlockK c) ∧
+      (∀ raw, RawTermDenotes (termCell t7.scope) d.ty raw → ¬ Layered.Nbe.RawHasLit ⟨true, false⟩ raw ∧ ¬ Layered.Nbe.RawHasLit strGate raw) := by
+  intro natBlockNames natBlockK
+  have hstN := hfront.safe hsafe
+  intro n d hr3 ⟨nm, hdnCur, hnmMem⟩
+  have hTyCheck : ∀ {tm : Model.Term}, DenotesTerm cur d.ty tm →
+      (∀ m ∈ tm.mentions, m ∈ natBlockNames) → ¬ Model.TermHasNatTree tm → ¬ Model.TermHasStrTree tm →
+      (∀ c, Layered.Nbe.CTermNames (fun x => termCell t7.scope x.val) d.ty c → natBlockK c) ∧
+      (∀ raw, RawTermDenotes (termCell t7.scope) d.ty raw → ¬ Layered.Nbe.RawHasLit ⟨true, false⟩ raw ∧ ¬ Layered.Nbe.RawHasLit strGate raw) := by
+    intro tm hdenTm hment hnoN hnoS
+    refine ⟨fun c hc => ?_, fun raw hraw => ?_⟩
+    · have hcCur : Layered.Nbe.CTermNames (fun x => termCell cur.t.scope x.val) d.ty c :=
+        cTermNames_sub (fun e x hcell => hxN7O.cells e x hcell) hc
+      obtain ⟨nm', hdn', hm'⟩ := denotesTerm_cTermNames_mentions hdenTm hcCur
+      exact ⟨nm', hdn', hment nm' hm'⟩
+    · have hrawCur := hraw.mono hxN7O.cells
+      exact ⟨fun h => hnoN ((rawHasLit_iff_denotesTerm hdenTm hrawCur).1.mpr h),
+             fun h => hnoS ((rawHasLit_iff_denotesTerm hdenTm hrawCur).2.mpr h)⟩
+  rcases foldl_update_some (fun c : inductive.Ctor => c.d.name) (ctorRow first.params) ctors.val _ hr3 with
+      hr2 | ⟨ct, hct, -, hctEq⟩
+  swap
+  · subst hctEq
+    have hctMem : ct ∈ ctors.val := by simpa only [vec_deref_val] using hct
+    refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ _ _ h => (by cases h),
+      fun _ _ _ _ _ _ _ _ _ h => (by cases h), ?_⟩
+    rcases hCtorDen ct hctMem with ⟨-, hty, -⟩ | ⟨-, hty, -⟩
+    · exact hTyCheck hty (by intro m hm; simp [Model.Term.mentions] at hm; subst hm; simp [natBlockNames, natBoolReservedNames])
+        (by simp [Model.TermHasNatTree]) (by simp [Model.TermHasStrTree])
+    · exact hTyCheck hty (by intro m hm; simp [Model.Term.mentions] at hm; subst hm; simp [natBlockNames, natBoolReservedNames])
+        (by simp [Model.TermHasNatTree]) (by simp [Model.TermHasStrTree])
+  · rcases foldl_update_some env.Decl.name id ds g.rows hr2 with hOld | ⟨d', hd', -, hd'Eq⟩
+    swap
+    · subst hd'Eq
+      obtain ⟨⟨ind, lv⟩, hmemZ, hIndR⟩ := forall₂_mem_right_mem hdsInd d hd'
+      obtain ⟨_, _, -, hkindI⟩ := hIndR
+      have hindMem : ind ∈ inds.val := by simpa only [vec_deref_val] using (List.of_mem_zip hmemZ).1
+      have htyEq : d.ty = ind.d.ty := by rw [hkindI]
+      have hCtLen2 : ind.ctors.val.length = 2 := by
+        have hltZ : ind ∈ (alloc.vec.Vec.deref inds).val.take idx.val.length := by
+          rw [hIdxLen', List.take_length]; exact (List.of_mem_zip hmemZ).1
+        have hcl := hCtorsLink ind hltZ
+        have hFilt : (alloc.vec.Vec.deref ctors).val.filter (fun c => decide (c.induct = ind.d.name)) = ctors.val := by
+          rw [vec_deref_val]
+          apply List.filter_eq_self.mpr
+          intro c hc
+          rw [decide_eq_true_eq]
+          have hIndNat : DenotesName cur ind.d.name `Nat := (hFormerDen ind hindMem).1
+          have hCIndNat : DenotesName cur c.induct `Nat := by
+            have hmemC : ctorRow first.params c ∈ blockCtorRows first (alloc.vec.Vec.deref ctors) :=
+              List.mem_map.mpr ⟨c, by simpa only [vec_deref_val] using hc, rfl⟩
+            obtain ⟨rc, hrcMem, hrcDen⟩ := forall₂_mem_left_mem hdenC hmemC
+            rw [hRsCEq, List.mem_cons, List.mem_singleton] at hrcMem
+            have hdk := hrcDen.kind
+            rcases hrcMem with rfl | rfl
+            · rw [hrZKind] at hdk; simp only [ctorRow, DenotesKind] at hdk; exact hdk.1
+            · rw [hrSKind] at hdk; simp only [ctorRow, DenotesKind] at hdk; exact hdk.1
+          exact DenotesName.inj hCurKeys hCIndNat hIndNat
+        rw [hcl, hFilt, List.length_map]
+        have := hdenC.length_eq
+        simp only [blockCtorRows, List.length_map, vec_deref_val, hRsCEq, List.length_cons, List.length_nil] at this
+        exact this
+      refine ⟨fun _ _ h => (by rw [hkindI] at h; cases h),
+        fun _ _ _ _ _ _ _ h => (by rw [hkindI] at h; cases h),
+        fun _ _ cs _ _ _ _ _ _ h => (by rw [hkindI] at h; cases h; rw [hCtLen2]; decide), ?_⟩
+      exact hTyCheck (htyEq ▸ (hFormerDen ind hindMem).2)
+        (by intro m hm; simp [Model.Term.mentions] at hm)
+        (by simp [Model.TermHasNatTree]) (by simp [Model.TermHasStrTree])
+    · obtain ⟨r0, -, hden0⟩ := hin.backward n d hOld
+      have hnmS1 : DenotesName s₁ n r0.name := hin.store.envRows.names n d hOld ▸ hden0.name
+      have hEqNm : r0.name = nm := DenotesName.functional (hnmS1.mono hCurArenas) hdnCur
+      have hdnS1 : DenotesName s₁ n nm := hEqNm ▸ hnmS1
+      have hNotRec : nm ≠ `Nat.rec := by
+        intro hEq
+        obtain ⟨rn, hrnGet, hrnDen⟩ := hfront.recnames.2 ⟨0, hjNatLt⟩
+        have hrnMem : rn ∈ recnames.val := List.mem_of_getElem? hrnGet
+        have hdnFront : DenotesName front n `Nat.rec := hEq ▸ hdnS1.mono hfront.stage.arenas
+        have hrnDenF : DenotesName front rn `Nat.rec := by
+          let s0 : Fin b.types.length := ⟨0, hjNatLt⟩; have h0 : (b.types[s0]).sig.name = `Nat := hjNatNm
+          rw [h0] at hrnDen; exact hrnDen
+        have hEqH : rn = n := DenotesName.inj hstN.store.keys hrnDenF hdnFront
+        subst hEqH
+        have hfr := hfront.fresh.2 rn (List.mem_append_right _ (by simpa only [vec_deref_val] using hrnMem))
+        rw [hOld] at hfr; cases hfr
+      have hnmNB : nm ∈ natBoolReservedNames := by
+        rcases List.mem_cons.mp hnmMem with h | h
+        · exact absurd h hNotRec
+        · exact h
+      obtain ⟨r1, -, hden1, -, -, hres1⟩ := old_reserved_row_of_inv hin hinv hOld hdnS1 hnmNB
+      have hr1Nm : r1.name = nm := DenotesName.functional (hin.store.envRows.names n d hOld ▸ hden1.name) hdnS1
+      obtain ⟨hND, hNR, hNI, tm0, htmDen, htmMent, htmN, htmS⟩ :=
+        old_natBool_row_props hden1 hres1 hr1Nm hnmNB
+      exact ⟨hND, hNR, hNI, hTyCheck (htmDen.mono hCurArenas) htmMent htmN htmS⟩
+
 private theorem block_nat_flat_coneWorld
     {s₁ front cur : parse.Input} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
     {checks : nbe.Store} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
@@ -55584,7 +55710,6 @@ private theorem block_nat_flat_coneWorld
       ∀ vraw, RawTermDenotes (termCell front.t.scope) val vraw →
         ∀ lf, LeafIn lf vraw → AllowedLeaf (engineWorld ck4.en) natBlockK False False lf) := by
   intro natBlockNames natBlockK
-  have hstN := hfront.safe hsafe
   have hWNode : (engineWorld ck4.en).node = fun x => termCell t7.scope x.val := by
     funext x; simp [engineWorld, hck7t]
   have hWDeclSome : ∀ {n di}, (engineWorld ck4.en).decl n = some di →
@@ -55592,103 +55717,8 @@ private theorem block_nat_flat_coneWorld
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) g.rows)) n = some d ∧
       di = declInfo d := fun h => by
     simpa only [rowsAfter, List.foldl_nil, vec_deref_val] using engineWorld_decl_some ho7.env.table h
-  have hNatRowProps : ∀ n d,
-      (ctors.val.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow first.params c)))
-        (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) g.rows)) n = some d →
-      natBlockK n →
-      (∀ val hints, d.kind ≠ .Definition val hints) ∧
-      (∀ np ni nm nmin rules kf ind, d.kind ≠ .Recursor np ni nm nmin rules kf ind) ∧
-      (∀ np ni cs rec rf nst all res0 idx0, d.kind = .Inductive np ni cs rec rf nst all res0 idx0 → cs.val.length ≠ 1) ∧
-      (∀ c, Layered.Nbe.CTermNames (fun x => termCell t7.scope x.val) d.ty c → natBlockK c) ∧
-      (∀ raw, RawTermDenotes (termCell t7.scope) d.ty raw → ¬ Layered.Nbe.RawHasLit ⟨true, false⟩ raw ∧ ¬ Layered.Nbe.RawHasLit strGate raw) := by
-    intro n d hr3 ⟨nm, hdnCur, hnmMem⟩
-    have hTyCheck : ∀ {tm : Model.Term}, DenotesTerm cur d.ty tm →
-        (∀ m ∈ tm.mentions, m ∈ natBlockNames) → ¬ Model.TermHasNatTree tm → ¬ Model.TermHasStrTree tm →
-        (∀ c, Layered.Nbe.CTermNames (fun x => termCell t7.scope x.val) d.ty c → natBlockK c) ∧
-        (∀ raw, RawTermDenotes (termCell t7.scope) d.ty raw → ¬ Layered.Nbe.RawHasLit ⟨true, false⟩ raw ∧ ¬ Layered.Nbe.RawHasLit strGate raw) := by
-      intro tm hdenTm hment hnoN hnoS
-      refine ⟨fun c hc => ?_, fun raw hraw => ?_⟩
-      · have hcCur : Layered.Nbe.CTermNames (fun x => termCell cur.t.scope x.val) d.ty c :=
-          cTermNames_sub (fun e x hcell => hxN7O.cells e x hcell) hc
-        obtain ⟨nm', hdn', hm'⟩ := denotesTerm_cTermNames_mentions hdenTm hcCur
-        exact ⟨nm', hdn', hment nm' hm'⟩
-      · have hrawCur := hraw.mono hxN7O.cells
-        exact ⟨fun h => hnoN ((rawHasLit_iff_denotesTerm hdenTm hrawCur).1.mpr h),
-               fun h => hnoS ((rawHasLit_iff_denotesTerm hdenTm hrawCur).2.mpr h)⟩
-    rcases foldl_update_some (fun c : inductive.Ctor => c.d.name) (ctorRow first.params) ctors.val _ hr3 with
-        hr2 | ⟨ct, hct, -, hctEq⟩
-    swap
-    · subst hctEq
-      have hctMem : ct ∈ ctors.val := by simpa only [vec_deref_val] using hct
-      refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ _ _ h => (by cases h),
-        fun _ _ _ _ _ _ _ _ _ h => (by cases h), ?_⟩
-      rcases hCtorDen ct hctMem with ⟨-, hty, -⟩ | ⟨-, hty, -⟩
-      · exact hTyCheck hty (by intro m hm; simp [Model.Term.mentions] at hm; subst hm; simp [natBlockNames, natBoolReservedNames])
-          (by simp [Model.TermHasNatTree]) (by simp [Model.TermHasStrTree])
-      · exact hTyCheck hty (by intro m hm; simp [Model.Term.mentions] at hm; subst hm; simp [natBlockNames, natBoolReservedNames])
-          (by simp [Model.TermHasNatTree]) (by simp [Model.TermHasStrTree])
-    · rcases foldl_update_some env.Decl.name id ds g.rows hr2 with hOld | ⟨d', hd', -, hd'Eq⟩
-      swap
-      · subst hd'Eq
-        obtain ⟨⟨ind, lv⟩, hmemZ, hIndR⟩ := forall₂_mem_right_mem hdsInd d hd'
-        obtain ⟨_, _, -, hkindI⟩ := hIndR
-        have hindMem : ind ∈ inds.val := by simpa only [vec_deref_val] using (List.of_mem_zip hmemZ).1
-        have htyEq : d.ty = ind.d.ty := by rw [hkindI]
-        have hCtLen2 : ind.ctors.val.length = 2 := by
-          have hltZ : ind ∈ (alloc.vec.Vec.deref inds).val.take idx.val.length := by
-            rw [hIdxLen', List.take_length]; exact (List.of_mem_zip hmemZ).1
-          have hcl := hCtorsLink ind hltZ
-          have hFilt : (alloc.vec.Vec.deref ctors).val.filter (fun c => decide (c.induct = ind.d.name)) = ctors.val := by
-            rw [vec_deref_val]
-            apply List.filter_eq_self.mpr
-            intro c hc
-            rw [decide_eq_true_eq]
-            have hIndNat : DenotesName cur ind.d.name `Nat := (hFormerDen ind hindMem).1
-            have hCIndNat : DenotesName cur c.induct `Nat := by
-              have hmemC : ctorRow first.params c ∈ blockCtorRows first (alloc.vec.Vec.deref ctors) :=
-                List.mem_map.mpr ⟨c, by simpa only [vec_deref_val] using hc, rfl⟩
-              obtain ⟨rc, hrcMem, hrcDen⟩ := forall₂_mem_left_mem hdenC hmemC
-              rw [hRsCEq, List.mem_cons, List.mem_singleton] at hrcMem
-              have hdk := hrcDen.kind
-              rcases hrcMem with rfl | rfl
-              · rw [hrZKind] at hdk; simp only [ctorRow, DenotesKind] at hdk; exact hdk.1
-              · rw [hrSKind] at hdk; simp only [ctorRow, DenotesKind] at hdk; exact hdk.1
-            exact DenotesName.inj hCurKeys hCIndNat hIndNat
-          rw [hcl, hFilt, List.length_map]
-          have := hdenC.length_eq
-          simp only [blockCtorRows, List.length_map, vec_deref_val, hRsCEq, List.length_cons, List.length_nil] at this
-          exact this
-        refine ⟨fun _ _ h => (by rw [hkindI] at h; cases h),
-          fun _ _ _ _ _ _ _ h => (by rw [hkindI] at h; cases h),
-          fun _ _ cs _ _ _ _ _ _ h => (by rw [hkindI] at h; cases h; rw [hCtLen2]; decide), ?_⟩
-        exact hTyCheck (htyEq ▸ (hFormerDen ind hindMem).2)
-          (by intro m hm; simp [Model.Term.mentions] at hm)
-          (by simp [Model.TermHasNatTree]) (by simp [Model.TermHasStrTree])
-      · obtain ⟨r0, -, hden0⟩ := hin.backward n d hOld
-        have hnmS1 : DenotesName s₁ n r0.name := hin.store.envRows.names n d hOld ▸ hden0.name
-        have hEqNm : r0.name = nm := DenotesName.functional (hnmS1.mono hCurArenas) hdnCur
-        have hdnS1 : DenotesName s₁ n nm := hEqNm ▸ hnmS1
-        have hNotRec : nm ≠ `Nat.rec := by
-          intro hEq
-          obtain ⟨rn, hrnGet, hrnDen⟩ := hfront.recnames.2 ⟨0, hjNatLt⟩
-          have hrnMem : rn ∈ recnames.val := List.mem_of_getElem? hrnGet
-          have hdnFront : DenotesName front n `Nat.rec := hEq ▸ hdnS1.mono hfront.stage.arenas
-          have hrnDenF : DenotesName front rn `Nat.rec := by
-            let s0 : Fin b.types.length := ⟨0, hjNatLt⟩; have h0 : (b.types[s0]).sig.name = `Nat := hjNatNm
-            rw [h0] at hrnDen; exact hrnDen
-          have hEqH : rn = n := DenotesName.inj hstN.store.keys hrnDenF hdnFront
-          subst hEqH
-          have hfr := hfront.fresh.2 rn (List.mem_append_right _ (by simpa only [vec_deref_val] using hrnMem))
-          rw [hOld] at hfr; cases hfr
-        have hnmNB : nm ∈ natBoolReservedNames := by
-          rcases List.mem_cons.mp hnmMem with h | h
-          · exact absurd h hNotRec
-          · exact h
-        obtain ⟨r1, -, hden1, -, -, hres1⟩ := old_reserved_row_of_inv hin hinv hOld hdnS1 hnmNB
-        have hr1Nm : r1.name = nm := DenotesName.functional (hin.store.envRows.names n d hOld ▸ hden1.name) hdnS1
-        obtain ⟨hND, hNR, hNI, tm0, htmDen, htmMent, htmN, htmS⟩ :=
-          old_natBool_row_props hden1 hres1 hr1Nm hnmNB
-        exact ⟨hND, hNR, hNI, hTyCheck (htmDen.mono hCurArenas) htmMent htmN htmS⟩
+  have hNatRowProps := block_nat_row_props hin hinv hfront hsafe hCurKeys hCurArenas hjNatLt hjNatNm
+    hRsCEq hrZKind hrSKind hdenC hFormerDen hCtorDen hdsInd hIdxLen' hCtorsLink hxN7O
   have hRecOld := block_old_recursor_cone_fields hin hinv hdsInd
     (by simpa only [rowsAfter, List.foldl_nil] using ho7)
     (hck7t.symm ▸ hfront.stage.arenas.2.2.1.trans hxN17)
