@@ -443,19 +443,6 @@ impl Store {
         }
         self.inst_root(e, subst)
     }
-    /// `instantiate_rev` under `off` enclosing binders (replacing `BVar(off + i)` with `lift(subst[n - 1 - i], 0, off)`).
-    pub fn instantiate_rev_at(&mut self, e: Expr, off: u32, subst: &[Expr]) -> Expr {
-        if off == 0 {
-            return self.instantiate_rev(e, subst);
-        }
-        if subst.is_empty() || self.ex.lbr(e) <= off {
-            return e;
-        }
-        let mut cache = self.pool.take();
-        let r = self.inst_go(e, off, subst, &mut cache);
-        self.pool.give(cache);
-        r
-    }
     /// Replace `#0` by `v`.
     pub fn instantiate1(&mut self, e: Expr, v: Expr) -> Expr {
         if self.ex.lbr(e) == 0 {
