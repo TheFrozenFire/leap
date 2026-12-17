@@ -44356,6 +44356,53 @@ private theorem DiscoveryEffect.advance_queue
   obtain ⟨e, he, rfl⟩ := List.mem_map.mp family
   exact safe e he d hd
 
+section DiscoveryReplace
+
+variable {base s out : parse.Input} {rows : U32 → Option env.Decl} {np : Nat}
+    {N : U32 → SessionHead} {L : U32 → ULevel} {ns last : inductive.Nested}
+    {lookup : SessionHead → Option (ContainerAt SessionHead Model.Name)}
+    {primary : List SessionHead} {ls : List RawUniv} {reg : Registry}
+    {i j : U32} {x : RawTerm}
+
+private def DiscoveryResult (base : parse.Input) (rows : U32 → Option env.Decl)
+    (lookup : SessionHead → Option (ContainerAt SessionHead Model.Name))
+    (primary : List SessionHead) (np : Nat) (ls : List RawUniv)
+    (N : U32 → SessionHead) (L : U32 → ULevel) (reg : Registry)
+    (ns : inductive.Nested) (s : parse.Input) (x : RawTerm)
+    (last : inductive.Nested) (out : parse.Input) (j : U32) : Prop :=
+  ∃ fresh y, DiscoveryEffect base rows N L np ns s last out fresh ∧
+    RawTermDenotes (termCell out.t.scope) j y ∧
+    DiscoveryRewrite lookup primary np ls reg fresh (block_decode N L x) (block_decode N L y) ∧
+    DiscoveryCacheAt lookup primary np ls N L (reg ++ fresh) out.t.scope last
+
+private theorem discovery_replace_cache
+    (slot : ∀ h ci, lookup h = some ci → ci.siblingOccs[ci.sortIdx]? = some ci.occ)
+    (cache : DiscoveryCacheAt lookup primary np ls N L reg s.t.scope ns)
+    (read : RawTermDenotes (termCell s.t.scope) i x)
+    (miss : ∀ mid, inductive.Nested.replace_uncached ns s i = .ok (.Ok j, mid, out) →
+      DiscoveryResult base rows lookup primary np ls N L reg ns s x mid out j)
+    (run : inductive.Nested.replace ns s i = .ok (.Ok j, last, out)) :
+    DiscoveryResult base rows lookup primary np ls N L reg ns s x last out j := by
+  rw [inductive.Nested.replace.eq_def] at run
+  obtain ⟨hit, get, run⟩ := bind_eq_ok run
+  cases hit with
+  | some val =>
+    cases Result.ok_injective run
+    obtain ⟨y, output, step⟩ := cache.get slot read (hashmap_get_mem_u32 get)
+    exact ⟨[], y, discovery_effect_empty (.refl _), output, step, by simpa using cache⟩
+  | none =>
+    obtain ⟨⟨r, mid, next⟩, call, run⟩ := bind_eq_ok run
+    cases r with
+    | Err _ => cases Result.ok_injective run
+    | Ok val =>
+      obtain ⟨⟨_, memo⟩, insert, run⟩ := bind_eq_ok run
+      cases Result.ok_injective run
+      obtain ⟨fresh, y, effect, output, step, valid⟩ := miss mid call
+      exact ⟨fresh, y, effect.cache memo, output, step,
+        valid.insert (read.mono effect.1.2.2.1.cells) output step insert⟩
+
+end DiscoveryReplace
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
