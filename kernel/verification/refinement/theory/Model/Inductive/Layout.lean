@@ -499,7 +499,8 @@ def BlockLayoutPos (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) (rs :
   syn.outss.length = memberCountT b syn.registry ∧
   (∀ s : Fin b.types.length,
     syn.arity s.val = (b.types[s]).indices ∧
-    syn.former (Fin.castAdd syn.registry.length s) = (b.types[s]).sig.type.toOpen) ∧
+    syn.former (Fin.castAdd syn.registry.length s) = (b.types[s]).sig.type.toOpen ∧
+    (b.types[s]).sig.type.toOpen.ClosedAt 0) ∧
   (∀ a : Fin syn.registry.length,
     ∃ r ∈ rows₀, r.name = syn.registry[a].key.containerOcc ∧
       ∃ np ni cs rec refl nst all res idx,

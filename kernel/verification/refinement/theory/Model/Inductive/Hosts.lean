@@ -6718,7 +6718,8 @@ private theorem blockLayoutPos_rows_rename_prim_aux {rows' : List Row} {ν : Ren
       ∀ ct ∈ ent.specializedCtorBodies, ∀ m ∈ ct.allNames, m ∈ coneReach sp before (.inductive b.params b.types) rs)
     (hprimF : ∀ s : Fin b.types.length,
       syn.arity s.val = (b.types[s]).indices ∧
-      syn.former (Fin.castAdd syn.registry.length s) = (b.types[s]).sig.type.toOpen)
+      syn.former (Fin.castAdd syn.registry.length s) = (b.types[s]).sig.type.toOpen ∧
+      (b.types[s]).sig.type.toOpen.ClosedAt 0)
     (hauxF : ∀ a : Fin syn.registry.length,
       ∃ r ∈ logical before, r.name = syn.registry[a].key.containerOcc ∧
         ∃ np ni cs rec refl nst all res idx,
@@ -6734,7 +6735,8 @@ private theorem blockLayoutPos_rows_rename_prim_aux {rows' : List Row} {ν : Ren
     (∀ s : Fin (b.rename ν).types.length,
       ((syn.keep keepFn).rename ν).arity s.val = ((b.rename ν).types[s]).indices ∧
       ((syn.keep keepFn).rename ν).former (Fin.castAdd ((syn.keep keepFn).rename ν).registry.length s) =
-        ((b.rename ν).types[s]).sig.type.toOpen) ∧
+        ((b.rename ν).types[s]).sig.type.toOpen ∧
+        ((b.rename ν).types[s]).sig.type.toOpen.ClosedAt 0) ∧
     (∀ a : Fin ((syn.keep keepFn).rename ν).registry.length,
       ∃ r ∈ rows', r.name = ((syn.keep keepFn).rename ν).registry[a].key.containerOcc ∧
         ∃ np ni cs rec refl nst all res idx,
@@ -6753,13 +6755,17 @@ private theorem blockLayoutPos_rows_rename_prim_aux {rows' : List Row} {ν : Ren
   have hp : (b.rename ν).types.length = b.types.length := List.length_map _
   refine ⟨?_, ?_⟩
   · intro s
-    obtain ⟨har, hfm⟩ := hprimF (s.cast hp)
+    obtain ⟨har, hfm, closed⟩ := hprimF (s.cast hp)
     have hsLt : s.val < (b.types.map (IndDecl.rename ν)).length := s.isLt
     have hget : (b.rename ν).types[s] = (b.types[s.cast hp]).rename ν := by
       change (b.types.map (IndDecl.rename ν))[s.val]'hsLt = _; exact List.getElem_map _
     refine ⟨by have hidx := congrArg IndDecl.indices hget; dsimp only [IndDecl.rename] at hidx; exact har.trans hidx.symm, ?_⟩
     have hty := congrArg (fun t : IndDecl => t.sig.type) hget
     dsimp only [IndDecl.rename, Signature.rename] at hty
+    refine ⟨?_, ?_⟩
+    swap
+    · rw [hty, ← openTerm_rename_toOpen]
+      exact openTermH_closedAt_mapHead _ closed
     change OpenTerm.rename ν (syn.former _) = (((b.rename ν).types[s]).sig.type).toOpen
     rw [hty, ← openTerm_rename_toOpen]
     have hfm' : ∀ x : Fin (memberCountT b syn.registry), x.val = s.val →

@@ -20150,6 +20150,29 @@ private theorem former_opened_ids {s : scope_backend.Storage}
   rintro id q ⟨_, _, hc, -⟩
   simp only [former_local, readEq (.free hc)]
 
+private theorem block_decode_closed (N : U32 → SessionHead) (L : U32 → ULevel)
+    {r : RawTerm} {d : Nat} (h : r.maxBound ≤ d) :
+    (block_decode N L r).ClosedAt d := by
+  induction r generalizing d <;> simp only [RawTerm.maxBound, max_le_iff] at h <;>
+    simp only [block_decode, OpenTermH.ClosedAt] <;> first | trivial | omega | grind
+
+private theorem former_primary_closed {cur : parse.Input} {inds : Slice inductive.Ind}
+    {b : BlockDecl} {en : nbe.Engine} {T : Layered.Nbe.Physical.LocalTable} {Δ : Layered.Nbe.Ctx}
+    {gs : Option inductive.Gadgets} {params : alloc.vec.Vec U32} {np : Nat} {ul : Lvl}
+    {resolveN : U32 → Model.Name} {resolveL : U32 → ULevel}
+    (names : ∀ {i nm}, DenotesName {cur with t := en.t} i nm → resolveN i = nm)
+    (levels : ∀ {i u}, DenotesLevel {cur with t := en.t} i u → resolveL i = u)
+    (primary : BlockPrimaryFormersDenote cur inds b) (grow : ArenasExtend cur {cur with t := en.t})
+    (hall : ∀ i ∈ inds.val, FormerCert (engineWorld en) T Δ en gs params np i.d.ty (np + i.indices.val) ul)
+    (j : Fin b.types.length) : (b.types[j]).sig.type.toOpen.ClosedAt 0 := by
+  obtain ⟨i, hi, sig⟩ := List.Forall₂.mem_right primary _ (List.getElem_mem j.isLt)
+  obtain ⟨r, raw, eq⟩ := former_open_den names levels (sig.1.2.2.mono grow)
+  obtain ⟨_, _, _, _, _, _, _, inf, _⟩ := hall i (List.mem_of_mem_take hi)
+  change (b.types[j.val]'j.isLt).sig.type.toOpen.ClosedAt 0
+  rw [← eq]
+  exact block_decode_closed _ _ (maxBound_le_of_avoids (W := engineWorld en) (fun _ => rfl) raw
+    (fun x _ => avoids_of_replays_infer_empty inf x))
+
 /-- m3-inductive §2.2 S2. The checker returns its parameter handles and its actual locals
 for S4, together with the generation selected by `stage_store`. The telescope readings use
 the locals of this check, in the predecessor world. Normalize the extracted context reads
@@ -20204,7 +20227,8 @@ private theorem block_stage_formers {mode : BlockStageMode} {s cur : parse.Input
       indexLevels.length = b.types.length ∧
       (∀ j : Fin b.types.length,
         roots.arity j.val = (b.types[j]).indices ∧
-        roots.former (Fin.castAdd reg.length j) = (b.types[j]).sig.type.toOpen) ∧
+        roots.former (Fin.castAdd reg.length j) = (b.types[j]).sig.type.toOpen ∧
+        (b.types[j]).sig.type.toOpen.ClosedAt 0) ∧
       P.length = b.params ∧ (P.map Prod.fst).Pairwise (· < ·) ∧
       BlockStageParams { cur with t := ck'.en.t } priv params ck'.en.locals P ∧
       (∃ qs, List.Forall₂ (VarOK ck'.en.t.scope ck'.en.locals) params.val qs ∧ TeleScoped (fun _ => False) qs) ∧
@@ -20276,7 +20300,10 @@ private theorem block_stage_formers {mode : BlockStageMode} {s cur : parse.Input
   have sameIds (j) : ((binders j).take first.params.val).map Prod.fst = P.map Prod.fst :=
     (former_parameter_ids read names lvls (certs j) (hlen nonempty) (by rw [lens]; omega)).trans paramEq
   refine ⟨result, indexLevels, P, indices, hresult, hidx, hidxLen,
-    block_former_primary hprimary hroots hprimaryRoots, size, order, paired, ⟨pqs, opened.1, tele⟩, publicP, ?_, ?_⟩
+    ?_, size, order, paired, ⟨pqs, opened.1, tele⟩, publicP, ?_, ?_⟩
+  · intro j
+    obtain ⟨arity, former⟩ := block_former_primary hprimary hroots hprimaryRoots j
+    exact ⟨arity, former, former_primary_closed (en := ck'.en) nameEq lvlEq hprimary grow hall j⟩
   · intro j
     obtain ⟨i, hit, -, ty, -⟩ := hroots.2.1 j
     rw [List.getElem?_eq_getElem (lt j)] at hit
@@ -21911,12 +21938,6 @@ private theorem block_expose {s cur : parse.Input} {g : RepGhost} {k : Model.K}
     · rw [List.length_map, ← len, params.length_eq]
     · rw [← eq]
       exact block_raw_map N (block_level_map den levels params eval) mapped
-
-private theorem block_decode_closed (N : U32 → SessionHead) (L : U32 → ULevel)
-    {r : RawTerm} {d : Nat} (h : r.maxBound ≤ d) :
-    (block_decode N L r).ClosedAt d := by
-  induction r generalizing d <;> simp only [RawTerm.maxBound, max_le_iff] at h <;>
-    simp only [block_decode, OpenTermH.ClosedAt] <;> first | trivial | omega | grind
 
 private theorem block_decode_free (N : U32 → SessionHead) (L : U32 → ULevel)
     {r : RawTerm} {i : U32} :
@@ -46483,7 +46504,8 @@ private theorem block_route_flat_from_s5 {s₁ cur end1 before3 declared checked
     (hIdxLen : idx.val.length = (alloc.vec.Vec.deref inds).val.length)
     (hRootsFields : ∀ j : Fin b.types.length,
       roots.arity j.val = (b.types[j.val]'j.isLt).indices ∧
-      roots.former (Fin.castAdd (List.nil : Registry).length j) = (b.types[j.val]'j.isLt).sig.type.toOpen)
+      roots.former (Fin.castAdd (List.nil : Registry).length j) = (b.types[j.val]'j.isLt).sig.type.toOpen ∧
+      (b.types[j.val]'j.isLt).sig.type.toOpen.ClosedAt 0)
     (hPCount : P.length = b.params) (hPNodup : (P.map Prod.fst).Nodup)
     (hReads2 : BlockAtHosts k b sp (blockFlatRows out (blockFlatFinalRaw first inds ctors generated recursive reflexive result idx))
       (fun host ν => ∀ priv, ∃ fe, BlockFormerReadings host ν ps roots priv res hfront.universes fe ∧
