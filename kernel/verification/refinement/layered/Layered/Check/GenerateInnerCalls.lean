@@ -66,7 +66,7 @@ start_proof generate_inner_calls_parts {inp out : parse.Input} {checks checksOut
       Result.ok (.Ok (decls, recursive, reflexive, result, indexLevels), out, checksOut)) :
     ∃ t i ps levels formerParams local1 binders1 local2 binders2 formCtorNames shapes onlyProp
       k recPs elim, ∃ p1 : PackageCapture { inp with t } checks, ∃ ck1 end1 t2 checks1 before2,
-      ∃ p2 : PackageCapture before2 checks1, ∃ ck2 end2 t4 checks2 (before3 : parse.Input),
+      ∃ p2 : PackageCapture before2 checks1, ∃ ck2 end2 t4 checks2 before3,
       ∃ p3 : PackageCapture { before2 with t := t4 } checks2,
       ∃ ck3 end3 t6 checks3 t7 e7, ∃ p4 : PackageCapture { before3 with t := t7, env := e7 } checks3,
       ∃ ck4 end4 t9 checks4 depCtx known without declared checked rulesChecks,
@@ -214,13 +214,18 @@ resume_proof generate_inner_calls_parts := by
     split at step
     · rename_i h
       cases Result.ok_injective step
-      exact ⟨_, _, rfl, by rw [if_pos h]⟩
+      exact ⟨_, _, rfl, by rw [ite_eq_left h]⟩
     · rename_i h
       obtain ⟨⟨n, e⟩, fresh, step⟩ := bind_eq_ok step
       obtain ⟨ps', ins, step⟩ := bind_eq_ok step
       obtain ⟨⟨level, t'⟩, lvl, step⟩ := bind_eq_ok step
       cases Result.ok_injective step
-      exact ⟨t', e, rfl, by simp only [if_neg h, fresh, bind_ok, ins, lvl]⟩
+      refine ⟨t', e, rfl, ?_⟩
+      rw [ite_eq_right h, fresh, bind_ok]
+      change Aeneas.Std.bind (alloc.vec.Vec.insert rp0 0#usize n) (fun ps' =>
+        Aeneas.Std.bind (term.Terms.level before3.t (.Param n)) (fun lt =>
+          Result.ok (lt.2, e, ps', lt.1))) = _
+      rw [ins, bind_ok, lvl, bind_ok]
   obtain ⟨ctx4, capEq4, run⟩ := bind_eq_ok run
   obtain ⟨⟨store4, take4⟩, sel4, run⟩ := bind_eq_ok run
   obtain ⟨⟨terms4, empty4⟩, termsEq4, run⟩ := bind_eq_ok run
@@ -301,7 +306,7 @@ theorem generate_inner_calls {inp out : parse.Input} {checks checksOut : nbe.Sto
       Result.ok (.Ok (decls, recursive, reflexive, result, indexLevels), out, checksOut)) :
     ∃ t i ps levels formerParams local1 binders1 local2 binders2 formCtorNames shapes onlyProp
       k recPs elim, ∃ p1 : PackageCapture { inp with t } checks, ∃ ck1 end1 t2 checks1 before2,
-      ∃ p2 : PackageCapture before2 checks1, ∃ ck2 end2 t4 checks2 (before3 : parse.Input),
+      ∃ p2 : PackageCapture before2 checks1, ∃ ck2 end2 t4 checks2 before3,
       ∃ p3 : PackageCapture { before2 with t := t4 } checks2,
       ∃ ck3 end3 t6 checks3 t7 e7, ∃ p4 : PackageCapture { before3 with t := t7, env := e7 } checks3,
       ∃ ck4 end4 t9 checks4 depCtx known without declared checked rulesChecks,
