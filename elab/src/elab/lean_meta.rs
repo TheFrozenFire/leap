@@ -8002,12 +8002,11 @@ lean_rt::prim! {
     ) -> Obj {
         let module = rt.elab().module;
         let module_name = rt.elab().m.st_ref().names.display(module);
-        let canonical = !core_ctx.borrow().is_scalar()
-            && rt.host.file_name_obj.as_ref().is_some_and(|f| {
-                core_ctx.borrow().field(0).addr() == f.borrow().addr()
-                    && is_canonical_aeneas_module_path(&module_name, f.borrow().as_str())
-            })
-            && !stx_has_unsafe_eval(stx.borrow());
+        let canonical = rt.host.file_name_obj.as_ref().is_some_and(|f| {
+            core_ctx.borrow().downcast::<lean_rt::views::CoreContext>().is_ok_and(|ctx| {
+                ctx.to_cold().file_name().addr() == f.borrow().addr()
+            }) && is_canonical_aeneas_module_path(&module_name, f.borrow().as_str())
+        }) && !stx_has_unsafe_eval(stx.borrow());
         let prev_obs = rt.file_name_observed();
         let reads_before = rt.io.observed_count();
         let out = rt.apply_objs(orig, [decl, stx, kind, core_ctx, core_st, world]);
