@@ -44,6 +44,7 @@ Your own stream (from the orchestrator) says which of these you're driving. Spee
 - A deviation from stock in the gate (`bench/lean-tests/deviations.tsv`) needs the orchestrator: propose it with its reason.
 - Changes under `kernel/` need the kernel-proof coordinator's accept before landing (T3 thread `150cff60-70e5-4c5a-bc88-7107551809b4`; see `kernel-internal/AGENTS.md`, "Changing the kernel"). Never touch `kernel/verification`. Route all kernel-proof coordination, including results and clearances, solely through the kernel-proof coordinator. The coordinator handles distribution to proof writers.
 - A red CI is yours to fix: your land event's `ciVerdict` names the failing tests and the `bench/gate/rerun.sh` commands that run them again. Fix, push and land again.
+- The tooling (`bench-internal/`, `agents/`, `lab-internal/`, `kernel-internal/`, the internal `AGENTS.md`) is zksecurity/leap-internal, checked out at `~/code/leap-internal`: change it on a branch there and land it with `~/code/leap-internal/bench-internal/remote/land-internal BRANCH` (its tests run on the host; no VM). The code is zksecurity/leap, which `land` lands. A code branch that changed those paths before they left zksecurity/leap carries the change over with `bench-internal/remote/carry-internal.sh`, then merges main and takes the deletion.
 
 ## Your VM
 
