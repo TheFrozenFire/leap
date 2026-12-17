@@ -36,7 +36,7 @@ theorem checker_continuing_gadgets {t : term.Terms} {ev : env.Environment} {ctx 
   cases Result.ok_injective h
   rfl
 
-/-- The second phase of `generate_inner` (`inductive.rs:1020-1035`): a checker continuing from the first
+/-- The second phase of `generate_inner`: a checker continuing from the first
 phase's locals over the environment with the formers, at the captured context `ctx` and the selected store
 `s`, checks the constructors. -/
 theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.Decl}
@@ -115,7 +115,7 @@ theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.D
     hq3.generation.trans (checker_continuing_generation hc2), hq3.native, hq3.verdictKnown⟩
 
 
-/-- The third phase of `generate_inner` (`inductive.rs:1036-1048`): a checker continuing from the second
+/-- The third phase of `generate_inner`: a checker continuing from the second
 phase's locals over the environment with the formers, at the captured context `ctx` and the selected
 store `s`, decides whether the family eliminates only
 into `Prop`. -/
@@ -320,7 +320,7 @@ theorem ctorRaw_of_certs {W : World} {T : LocalTable} {Δ : Ctx} {ck' : check.Ch
     · exact ⟨hcl, hrsc⟩
     · exact hcrsc cr hcr
 
-/-- The eliminator universe of a family that may eliminate into any sort (`inductive.rs:1049-1056`):
+/-- The eliminator universe of a family that may eliminate into any sort:
 a fresh universe name, interned into the environment, and its level, interned into the term store. -/
 theorem elim_universe_ok {ctx : synthetic.Context} {rows' : U32 → Option env.Decl} {t t' : term.Terms} {ev ev' : env.Environment}
     {ps : Slice U32} {n elim : U32}
@@ -336,7 +336,7 @@ theorem elim_universe_ok {ctx : synthetic.Context} {rows' : U32 → Option env.D
   refine ⟨hok', hlw', hinst', hsc, hxL, hcell, ?_, (hkeep hE.namesWF).2⟩
   exact (hE.intern hk hg hkeep hc (fresh_universe_map_flat hfu)).grow (by rw [hsc]; exact TermArenasExtend.refl _) hlw.mem hlw'.mem hxL
 
-/-- The fourth phase of `generate_inner` (`inductive.rs:1057-1060`): a fresh checker over the term store
+/-- The fourth phase of `generate_inner`: a fresh checker over the term store
 and the environment with constructors and the eliminator universe, under the recursors' universe parameters, at the
 captured context `ctx` and the selected store `s`. -/
 theorem generate_phase4 {rows1 rows2 : U32 → Option env.Decl} {ck5 : check.Checker} {G5 : Ghost} {Δ5 : Ctx}
@@ -379,7 +379,7 @@ theorem generate_phase4 {rows1 rows2 : U32 → Option env.Decl} {ck5 : check.Che
       phase_selected_fresh_reset hok7 hlw7 hinst7 hE7 hkn7 hKO7 hg hne hsel native nativeOld hNat hws
     exact ⟨G7, Δ7, hinv7, ho7, fun h => absurd h hr, hst7, ht7, hev7, hctx7, hkn7', hloc7, hp7, hu7, hpa7⟩
 
-/-- The last phase of `generate_inner` (`inductive.rs:1061-1072`): the generated recursors are declared
+/-- The last phase of `generate_inner`: the generated recursors are declared
 without their rules, the computation rules are checked, and the rules are installed, resetting the
 checking store but its verdict map and key, whose positive entries come from the store handed to the phase or
 the input's base verdicts. -/
@@ -1001,7 +1001,7 @@ resume_proof generate_inner_ok_parts := by
     hlvC hall hallC hgI1 pqs hrun hTP hlitP hvfP hplen hrecF hrecord2 hn2 hmap2 hkeys2
     hint2 hres1 hils hcs hds hsub1 hE2Live hgen1 hnat1 hvk1 tracked2 hb2base store2 G3 Δ3
     hinv3 ho3 hX13 hev3 hctx3 hk3 hpar3 huns3 hpart3 hxN3 hxL3 hloc3 hcerts hn3 hmap3
-    hkeys3 hint3 hsub2 hE3Live hgen3 hnat3 hvk3 progress3 tracked2 trackedCtors hb3base tracked3 base3 selected3 store3 hxN13 G5
+    hkeys3 hint3 hsub2 hE3Live hgen3 hnat3 hvk3 progress3 trackedCtors hb3base tracked3 base3 selected3 store3 hxN13 G5
     Δ5 hinv5 ho5 hX35 hev5 hctx5 hk5 hpar5 huns5 hpart5 hxN5 hxL5 hb hgen5 hnat5
     hvk5 hxN15 hxL15 rows3 hE5
 
@@ -1053,7 +1053,7 @@ resume_proof generate_inner_ok_parts := by
     hpar1 huns1 hpart1 hxN1 hrl hlv hlvC hall hallC hgI1 pqs hrun hTP hlitP hvfP
     hplen hrecF hrecord2 hn2 hmap2 hkeys2 hint2 hres1 hils hcs hds hsub1 hE2Live hgen1 hnat1
     hvk1 tracked2 hb2base store2 G3 Δ3 hinv3 ho3 hX13 hev3 hctx3 hk3 hpar3 huns3 hpart3
-    hxN3 hxL3 hloc3 hcerts hn3 hmap3 hkeys3 hsub2 hE5 hE3Live hgen3 hnat3 hvk3 progress3 tracked2 trackedCtors hb3base tracked3
+    hxN3 hxL3 hloc3 hcerts hn3 hmap3 hkeys3 hsub2 hE5 hE3Live hgen3 hnat3 hvk3 progress3 trackedCtors hb3base tracked3
     base3 selected3 store3 hxN13 G5 Δ5 hinv5 ho5 hX35 hev5 hctx5 hk5 hpar5 huns5 hpart5
     hxN5 hxL5 hb hgen5 hnat5 hvk5 hxN15 hxL15 rows3 hkeq hnt3 compact3 hok7 hlw7 hinst7
     hsc7 hip7 hxL7 hE7Live hnm7 hnt7 hknE7 hbt hbf hbte hbfe
@@ -1397,7 +1397,7 @@ finish_proof generate_inner_ok_parts := by
     by simpa only [vec_deref_val] using hSafeO⟩
   exact hallC
 
-/-- `inductive::generate_inner` (`inductive.rs:991-1085`) on a non-nested block, along the calls of its run (`generate_inner_calls`). The input's cached context was captured fresh (`T`), its checking store and base verdicts hold their receipts, and its checking store satisfies the store invariant at the cached context. Each stage captures the context: the first capture returns the cached one, and every stage entry keeps a clean cache (`CacheTracked`), so each stage checker runs at a captured context whose known constants resolve as recorded and whose reserved `Nat` constructors are safe rows. A stage reuses the previous checker's store exactly when the two contexts share a generation, which makes them one context; otherwise its store starts afresh in its own world. Over an input whose term store and environment satisfy the invariants, the formers are checked and declared (phase 1), the constructors are checked (phase 2), and whether the family eliminates only into `Prop` is decided before the constructors are declared (phase 3), with their certificates. The recursors' checker satisfies the premises of `recursor_declarations_ok` and runs `recursor_declarations` to the generated rows, whose types and rule right-hand sides are closed; the output's term store and environment satisfy the invariants, the positive verdicts of its checking store come from the input's checking store or its base verdicts, each under a key equal to the output's (`VerdictsFrom`), its name keys extend the input's, and its environment holds exactly the input's rows, the formers', the constructors' and the generated recursors'. The phase-5 entry package uses the stage-4 checker's store invariant over
+/-- `inductive::generate_inner` on a non-nested block, along the calls of its run (`generate_inner_calls`). The input's cached context was captured fresh (`T`), its checking store and base verdicts hold their receipts, and its checking store satisfies the store invariant at the cached context. Each stage captures the context: the first capture returns the cached one, and every stage entry keeps a clean cache (`CacheTracked`), so each stage checker runs at a captured context whose known constants resolve as recorded and whose reserved `Nat` constructors are safe rows. A stage reuses the previous checker's store exactly when the two contexts share a generation, which makes them one context; otherwise its store starts afresh in its own world. Over an input whose term store and environment satisfy the invariants, the formers are checked and declared (phase 1), the constructors are checked (phase 2), and whether the family eliminates only into `Prop` is decided before the constructors are declared (phase 3), with their certificates. The recursors' checker satisfies the premises of `recursor_declarations_ok` and runs `recursor_declarations` to the generated rows, whose types and rule right-hand sides are closed; the output's term store and environment satisfy the invariants, the positive verdicts of its checking store come from the input's checking store or its base verdicts, each under a key equal to the output's (`VerdictsFrom`), its name keys extend the input's, and its environment holds exactly the input's rows, the formers', the constructors' and the generated recursors'. The phase-5 entry package uses the stage-4 checker's store invariant over
 the recursor declaration postcondition, with receipts transported from the entry and base holders along
 the stage selections. A spelling refresh at `inductive.declare` selects a new generation. The same-context
 branch transports the retained store over the rule-free rows. -/
