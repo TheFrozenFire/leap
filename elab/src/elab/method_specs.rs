@@ -57,7 +57,7 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let arity = self.m.forall_telescope_reducing(c.ty)?.0.len();
             self.m.set_lctx(saved.clone());
-            let Some(fields) = self.m.info().structures.get(&class).map(|s| s.fields.clone()) else {
+            let Some(fields) = self.m.info().structures.get(&class).map(|s| s.fields_vec()) else {
                 return self.throw_msg(crate::md!["`", MsgData::ConstName(class), "` is not a structure"]);
             };
             let mut xs = Vec::new();
@@ -157,7 +157,7 @@ impl<C: Core> Elab<C> {
         let user = self.private_to_user(p);
         for p in [p, user] {
             let Some(&data) = self.method_specs.get(&p) else { continue };
-            let fields = self.m.info().structures.get(&data.class).map(|i| i.field_names.clone()).unwrap_or_default();
+            let fields = self.m.info().structures.get(&data.class).map(|i| i.field_names.to_vec()).unwrap_or_default();
             for f in fields {
                 let f = self.m.st_ref().names.display(f).to_string();
                 let spec = format!("{f}_spec");

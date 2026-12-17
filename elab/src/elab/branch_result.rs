@@ -387,7 +387,7 @@ impl BranchModuleDelta {
         let mut aux_matchers = Vec::new();
         let mut aux_reds = Vec::new();
         for (c, _) in &aux {
-            if let Some(mi) = m.info.matchers.get(&c.name) {
+            if let Some(mi) = m.info.matchers.get(&c.name).map(|r| r.to_owned()) {
                 let discr_hnames = mi.discr_hnames.iter().map(|h| h.map(&mut add_name)).collect();
                 aux_matchers.push((
                     add_name(c.name),
@@ -1247,7 +1247,7 @@ impl BranchTransientHeader {
         let mut aux_matchers = Vec::new();
         let mut aux_reds = Vec::new();
         for (c, _) in &aux {
-            if let Some(mi) = m.info.matchers.get(&c.name) {
+            if let Some(mi) = m.info.matchers.get(&c.name).map(|r| r.to_owned()) {
                 let discr_hnames = mi.discr_hnames.iter().map(|h| h.map(&mut add_name)).collect();
                 aux_matchers.push((
                     add_name(c.name),

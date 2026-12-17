@@ -283,8 +283,6 @@ pub struct Handles {
     alts_reset_gen: u64,
     /// Changes whenever `fvar_of` is mutated, unique among all handles' (`next_alts_generation`).
     fvar_map_gen: u64,
-    /// The Lean local declaration each free variable last matched.
-    pub fvar_decl: FxHashMap<u32, Obj>,
     pub mvar_name: FxHashMap<u32, NameKey>,
     metavariable_names: MetavariableNames,
     /// Lean can declare a metavariable name after a term has already mentioned it. External handles for terms of
@@ -294,9 +292,11 @@ pub struct Handles {
     term_mvars: FxHashMap<Expr, std::rc::Rc<(Vec<u32>, Vec<u32>)>>,
     level_seen: Option<(Option<u64>, std::rc::Rc<FxHashSet<u32>>)>,
     scoped_aliases: Option<ScopedAliases>,
-    /// Whether the declaration's synchronizations took up a value Lean code assigned to a metavariable: until one
-    /// has, no term Lean code instantiates can hold a value of its own whose identity Lean's `instantiateMVars` keeps.
+    /// Whether the declaration's synchronizations took up a value Lean code assigned to a metavariable, and the
+    /// names of those metavariables: only those assignments carry a Lean-object identity to preserve across
+    /// `instantiateMVars` (grind's pointer-keyed tables).
     pub lean_assigned_values: bool,
+    pub lean_assigned_names: lean_rt::name::NameSet,
     pub lmvar_name: FxHashMap<u32, NameKey>,
     pub(super) named_levels: NamedLevels,
     /// Lean's constructors of `Expr` (by tag) and `Level`, which compute `data`.
@@ -348,7 +348,7 @@ impl Handles {
     pub(crate) fn swap_context(&mut self, other: &mut Self) {
         self.swap_metavariable_context(other);
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
-        fields!(fvar_name, fvar_of, fvar_alts, fvar_alts_log, alts_generation, alts_reset_gen, fvar_map_gen, fvar_decl);
+        fields!(fvar_name, fvar_of, fvar_alts, fvar_alts_log, alts_generation, alts_reset_gen, fvar_map_gen);
     }
     /// `swap_context` of the metavariable handles and the term conversions that may hold them, the free variables'
     /// handles kept: terms of the live local context still name their variables.
@@ -477,9 +477,6 @@ impl Handles {
         let name = self.lmvar_name.get(&old)?;
         self.metavariable_names.levels.get(name).copied().filter(|&current| current != old)
     }
-    pub fn set_fvar_decl(&mut self, x: u32, d: Ref) {
-        self.fvar_decl.insert(x, d.to_owned());
-    }
     /// End the declaration: its handles become dead, its names are forgotten.
     pub fn end_declaration(&mut self) {
         self.applications.clear();
@@ -490,8 +487,6 @@ impl Handles {
         crate::shared::clear_map(&mut self.conv);
         crate::shared::clear_vec(&mut self.conv_held);
         crate::shared::clear_vec(&mut self.conv_volatile);
-        self.fvar_decl.clear();
-        crate::shared::clear_map(&mut self.fvar_decl);
         // A dead handle's fields go once nothing else holds it: native code asks the host, which reports it dead.
         // Drain in reverse creation order so parents release their child handles first, then settle any remaining
         // intra-declaration parent->child chains before retaining genuinely escaped handles in `self.retired`.
@@ -535,6 +530,10 @@ impl Handles {
         crate::shared::clear_map(&mut self.term_mvars);
         self.level_seen = None;
         self.lean_assigned_values = false;
+        self.lean_assigned_names.clear();
+        if self.lean_assigned_names.capacity() > 64 {
+            self.lean_assigned_names = lean_rt::name::NameSet::default();
+        }
         crate::shared::clear_map(&mut self.lmvar_name);
         crate::shared::clear_name_map(&mut self.metavariable_names.levels);
         crate::shared::clear_vec(&mut self.named_levels.log);
@@ -573,6 +572,11 @@ impl Handles {
     /// The engine's free variables of each ID Lean declared again, oldest first.
     pub fn fvar_alts(&self) -> &NameMap<Vec<u32>> {
         &self.fvar_alts
+    }
+
+    #[inline(always)]
+    pub(super) fn has_rebound_names(&self) -> bool {
+        self.rebound_names
     }
 
     /// Append-only log of `(id, x)` entries added to `fvar_alts` since the last reset.

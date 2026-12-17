@@ -77,7 +77,7 @@ impl Info {
         self.namespaces.clear();
         self.eqns.clear();
         for i in 0..self.added.len() {
-            let (m, a) = self.added[i].clone();
+            let (m, a) = self.added.get_owned(i);
             let private_name = match &a {
                 Added::DefaultInstance { inst, .. } => names.is_private(*inst),
                 _ => false,
@@ -306,7 +306,7 @@ impl Info {
         let (added, instances) = (self.added.len(), self.instances.len());
         self.apply_record(names, r, module, None, true);
         for i in added..self.added.len() {
-            let a = self.added[i].1.clone();
+            let (_, a) = self.added.get_owned(i);
             self.apply(module, a);
         }
         self.instances.len() > instances
@@ -1176,6 +1176,7 @@ impl Clone for Info {
             default_instance_records: self.default_instance_records,
             inst_keys: self.inst_keys.clone(),
             added: self.added.clone(),
+            namespace_flat: self.namespace_flat.clone(),
             namespace_heads: self.namespace_heads.clone(),
             namespace_links: self.namespace_links.clone(),
             namespace_indexed: self.namespace_indexed,
@@ -1322,11 +1323,12 @@ pub(crate) struct ProofInfoBase {
     saved_simp: crate::shared::Shared<Vec<SavedSimpSet>>,
     simprocs: crate::shared::Shared<Vec<SimprocEntry>>,
     red: ProofReducibilityBase,
-    instances: crate::shared::AppendVec<InstEntry>,
+    instances: InstVec,
     instance_records: usize,
     default_instance_records: usize,
     inst_keys: crate::shared::LayeredMap<u32, Box<[crate::meta::discr::Key]>>,
-    added: crate::shared::AppendVec<(u32, Added)>,
+    added: AddedLog,
+    namespace_flat: Option<FlatInfo>,
     namespace_heads: crate::shared::LayeredMap<Name, u32>,
     namespace_links: crate::shared::AppendVec<(u32, u32)>,
     namespace_indexed: usize,
@@ -1336,25 +1338,25 @@ pub(crate) struct ProofInfoBase {
     inst_private: (usize, std::sync::Arc<Vec<u64>>),
     scoped_instances: SharedMap<Name, im::Vector<u32>>,
     default_instances: SharedMap<Name, Vec<(Name, u32, u32)>>,
-    classes: crate::shared::NameBitMap<ClassInfo>,
-    structures: crate::shared::LayeredMap<Name, StructInfo>,
-    aux_parent_projections: crate::shared::LayeredMap<Name, (u32, bool)>,
-    projections: crate::shared::NameBitMap<ProjInfo>,
-    matchers: crate::shared::NameBitMap<MatcherInfo>,
-    sparse_cases_on: crate::shared::LayeredMap<Name, SparseCasesOnInfo>,
-    congr_kinds: crate::shared::LayeredMap<Name, Box<[CongrArgKind]>>,
-    aux_recursors: crate::shared::NameBitSet,
+    classes: ClassMap,
+    structures: StructMap,
+    aux_parent_projections: AuxParentProjMap,
+    projections: ProjMap,
+    matchers: MatcherMap,
+    sparse_cases_on: SparseCasesMap,
+    congr_kinds: CongrKindsMap,
+    aux_recursors: InfoNameSet,
     match_patterns: crate::name::NameSet,
-    no_confusion: crate::shared::LayeredSet<Name>,
-    elab_as_elim: crate::shared::LayeredSet<Name>,
-    elab_without_expected_type: crate::shared::LayeredSet<Name>,
+    no_confusion: InfoNameSet,
+    elab_as_elim: InfoNameSet,
+    elab_without_expected_type: InfoNameSet,
     coes: SharedMap<Name, CoeInfo>,
-    coe_decls: crate::shared::LayeredSet<Name>,
+    coe_decls: InfoNameSet,
     aliases: SharedMap<Name, Vec<(Name, u32)>>,
-    protected: crate::shared::LayeredSet<Name>,
+    protected: InfoNameSet,
     namespaces: crate::name::NameSet,
-    recursive: crate::name::NameSet,
-    structural_rec: crate::shared::LayeredMap<Name, u32>,
+    recursive: InfoNameSet,
+    structural_rec: StructuralRecMap,
     extra_mod_uses: crate::shared::LayeredMap<(u32, Name, bool, bool), ()>,
     indirect_mod_uses: crate::shared::LayeredMap<(u32, Name, String), ()>,
     custom_eliminators: SharedMap<(bool, Vec<Name>), Vec<(u32, Name)>>,
@@ -1364,12 +1366,12 @@ pub(crate) struct ProofInfoBase {
     monotone_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>, u32)>,
     unification_hints: UnificationHints,
     congr_thms: SharedMap<Name, Vec<(CongrThm, u32)>>,
-    no_index_keys: crate::shared::LayeredMap<(Name, bool), Vec<Vec<crate::meta::discr::Key>>>,
-    defeq: crate::shared::LayeredSet<Name>,
-    backward_defeq: crate::shared::LayeredSet<Name>,
+    no_index_keys: NoIndexMap,
+    defeq: InfoNameSet,
+    backward_defeq: InfoNameSet,
     eqns: SharedMap<Name, Vec<Name>>,
-    wf_rec: crate::shared::LayeredSet<Name>,
-    partial_fixpoint: crate::shared::LayeredSet<Name>,
+    wf_rec: InfoNameSet,
+    partial_fixpoint: InfoNameSet,
 }
 
 impl Info {
@@ -1387,6 +1389,7 @@ impl Info {
             default_instance_records: self.default_instance_records,
             inst_keys: self.inst_keys.clone(),
             added: self.added.clone(),
+            namespace_flat: self.namespace_flat.clone(),
             namespace_heads: self.namespace_heads.clone(),
             namespace_links: self.namespace_links.clone(),
             namespace_indexed: self.namespace_indexed,
@@ -1452,6 +1455,7 @@ impl ProofInfoBase {
             default_instance_records: self.default_instance_records,
             inst_keys: self.inst_keys.clone(),
             added: self.added.clone(),
+            namespace_flat: self.namespace_flat.clone(),
             namespace_heads: self.namespace_heads.clone(),
             namespace_links: self.namespace_links.clone(),
             namespace_indexed: self.namespace_indexed,

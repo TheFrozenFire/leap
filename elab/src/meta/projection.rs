@@ -374,7 +374,7 @@ pub struct DiagnosticReader {
     config: u64,
     version: Version,
     auxiliary: super::aux::DiagnosticView,
-    matchers: crate::shared::NameBitMap<crate::info::MatcherInfo>,
+    matchers: crate::info::MatcherMap,
     exporting: bool,
     module: bool,
 }
@@ -411,7 +411,7 @@ impl DiagnosticReader {
                 (true, crate::modules::Exported::Axiom, false) => crate::modules::Exported::AsIs,
                 (_, export, _) => export,
             };
-            Some(DiagnosticAuxiliary { matcher: self.matchers.get(&constant.name).cloned(), constant, export })
+            Some(DiagnosticAuxiliary { matcher: self.matchers.get(&constant.name).map(|m| m.to_owned()), constant, export })
         }).collect();
         DiagnosticContext { local: self.local, depth: self.depth, config: self.config, exprs, levels, auxiliary }
     }

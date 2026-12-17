@@ -178,7 +178,7 @@ mod tests {
             let first: std::sync::Arc<str> = "def f := g".into();
             let second: std::sync::Arc<str> = "abc d := e".into();
             let scope = Rc::new(crate::parse::engine::Scope {
-                tokens: Default::default(), cats: Default::default(), scoped: Default::default(), active: Default::default(), kinds: Default::default(),
+                tokens: Default::default(), cats: Default::default(), scoped: Default::default(), deferred_scoped: Default::default(), active: Default::default(), kinds: Default::default(),
             });
             let current = |el: &mut Elab<Native>, file: &str, text: &std::sync::Arc<str>| {
                 el.set_parser_view(ParserView { scope: scope.clone(), aliases: Default::default(), src: text.clone() });

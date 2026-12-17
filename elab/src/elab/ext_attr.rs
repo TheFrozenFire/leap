@@ -138,7 +138,7 @@ impl<C: Core> Elab<C> {
             let yn = self.m.n("y");
             let x = self.m.push_local(xn, struct_ty, None, BI::Implicit, false);
             let y = self.m.push_local(yn, struct_ty, None, BI::Implicit, false);
-            let fields = if flat { self.flat_fields(structure) } else { self.m.info().structures[&structure].field_names.clone() };
+            let fields = if flat { self.flat_fields(structure) } else { self.m.info().structures.at(&structure).field_names.to_vec() };
             let mut hyps = Vec::new();
             for f in fields {
                 let lhs = self.mk_projection(x, f)?;

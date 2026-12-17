@@ -10,7 +10,7 @@ use crate::core::Core;
 use crate::elab::info_tree::{Context, Elaborator, Info, InfoAssignment, LeanContext, LeanTree, TacticState, Tree};
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level};
-use crate::meta::Ctx;
+use crate::meta::{Ctx, MVarDecl};
 use crate::meta::projection::{History, Metavariables, Reference, TacticVersion};
 use crate::syntax::Syntax;
 use handles::tags;
@@ -24,8 +24,16 @@ use std::rc::Rc;
 
 type H<C> = MetaHost<C>;
 
-/// A tactic's projected metavariable context, as Lean's.
-pub(super) type Projection = (Rc<Metavariables>, Obj<MetavarContext>);
+/// A tactic's projected metavariable context, as Lean's, along with the declarations already populated
+/// in `mctx.decls` / `mctx.lDecls` so adjacent projections never erase and re-insert unchanged declarations.
+pub(super) struct Projection {
+    meta: Rc<Metavariables>,
+    mctx: Obj<MetavarContext>,
+    decls: FxHashMap<u32, MVarDecl>,
+    ldecls: FxHashMap<u32, u32>,
+    next_expr: usize,
+    next_level: usize,
+}
 
 /// One conversion: its materialized objects, each map holding one reference.
 pub struct Conv {
@@ -936,6 +944,9 @@ impl Conv {
 
     /// The local instances of context `c` (`LocalInstances`), their variables the conversion's.
     fn insts<C: Core>(&mut self, rt: &mut Rt<H<C>>, c: Ctx) -> R<Obj<Array<lean::LocalInstance>>> {
+        if self.live {
+            return state::lean_insts(rt, c);
+        }
         if let Some(o) = self.insts.get(&c.0) {
             return Ok(o.clone());
         }
@@ -1013,43 +1024,92 @@ impl Conv {
     fn projected_context<C: Core>(&mut self, rt: &mut Rt<H<C>>, projection: Rc<Metavariables>) -> R<Obj<MetavarContext>> {
         let last = self.last_projection.take();
         let empty_fvars = im::OrdMap::new();
-        let (old_exprs, old_levels, old_fvars, mut m) = match &last {
-            Some((old, m)) => (old.exprs.as_slice(), old.levels.as_slice(), &old.fvar_assignments, m.clone()),
-            None => {
-                (&[][..], &[][..], &empty_fvars, empty_mctx_obj(rt)?)
-            }
+        let (old_meta, mut m, mut decls, mut ldecls, mut max_expr, mut max_level) = match last {
+            Some(prev) => (Some(prev.meta), prev.mctx, prev.decls, prev.ldecls, prev.next_expr, prev.next_level),
+            None => (None, empty_mctx_obj(rt)?, FxHashMap::default(), FxHashMap::default(), 0, 0),
+        };
+        let (old_exprs, old_levels, old_fvars) = match &old_meta {
+            Some(old) => (old.exprs.as_slice(), old.levels.as_slice(), &old.fvar_assignments),
+            None => (&[][..], &[][..], &empty_fvars),
         };
         m = state::with_depth(m, projection.depth);
+        let (mut e_erases, mut e_inserts, mut e_new) = (0usize, 0usize, projection.fvar_assignments.len());
+        let (mut d_erases, mut d_inserts, mut d_new) = (0usize, 0usize, 0usize);
+        for (old, new) in projection_delta(old_exprs, &projection.exprs, |d| d.0) {
+            let nv = new.and_then(|d| d.2);
+            if nv.is_some() { e_new += 1; }
+            if nv != old.and_then(|d| d.2) {
+                if nv.is_some() { e_inserts += 1; } else { e_erases += 1; }
+            }
+            let nd = new.and_then(|d| d.3.as_ref());
+            if nd.is_some() { d_new += 1; }
+            if nd != old.and_then(|d| d.3.as_ref()) {
+                if nd.is_some() { d_inserts += 1; } else { d_erases += 1; }
+            }
+        }
+        let reset_e = e_erases > 0 && e_new < e_erases + e_inserts;
+        let reset_d = d_erases > 0 && d_new < d_erases + d_inserts;
+        let mut empty_mctx: Option<Obj<MetavarContext>> = None;
+        if reset_e {
+            let empty = match &empty_mctx {
+                Some(e) => e,
+                None => empty_mctx.insert(empty_mctx_obj(rt)?),
+            };
+            m = state::with_map_field(m, state::mctx::EASSIGNMENT, empty.borrow());
+        }
+        if reset_d {
+            let empty = match &empty_mctx {
+                Some(e) => e,
+                None => empty_mctx.insert(empty_mctx_obj(rt)?),
+            };
+            m = state::with_map_field(m, state::mctx::DASSIGNMENT, empty.borrow());
+        }
         for (old, new) in projection_delta(old_exprs, &projection.exprs, |d| d.0) {
             let i = new.or(old).expect("a declaration to update").0;
-            let id = self.mvar(rt, i);
-            let name = id.borrow();
-            let old_decl = old.map(|(_, d, _, _)| d);
-            let decl = new.map(|(_, d, _, _)| d);
-            if decl != old_decl {
-                m = if let Some(d) = decl {
-                    let user = syntax::lean_name_owned(&mut rt.host, d.user_name);
-                    let lctx = self.local_context(rt, d.lctx, true)?;
-                    let insts = self.insts(rt, d.lctx)?;
-                    let ty = self.expr(rt, d.ty)?;
-                    let kind = match d.kind {
-                        crate::meta::MKind::Natural => 0,
-                        crate::meta::MKind::Synthetic => 1,
-                        crate::meta::MKind::SyntheticOpaque => 2,
-                    };
-                    let d = state::expr_decl(user, lctx, insts, ty, kind, d.num_scope_args as usize, d.depth, i as usize);
-                    state::add_decl_of(m, name, d)
-                } else {
-                    state::erase_field(m, state::mctx::DECLS, name)
+            let mut id_cache: Option<Obj<lean::Name>> = None;
+            if let Some((_, d, _, _)) = new
+                && decls.get(&i) != Some(d)
+            {
+                let id = id_cache.get_or_insert_with(|| self.mvar(rt, i));
+                let user = syntax::lean_name_owned(&mut rt.host, d.user_name);
+                let lctx = self.local_context(rt, d.lctx, true)?;
+                let insts = self.insts(rt, d.lctx)?;
+                let ty = self.expr(rt, d.ty)?;
+                let kind = match d.kind {
+                    crate::meta::MKind::Natural => 0,
+                    crate::meta::MKind::Synthetic => 1,
+                    crate::meta::MKind::SyntheticOpaque => 2,
                 };
+                let d_obj = state::expr_decl(user, lctx, insts, ty, kind, d.num_scope_args as usize, d.depth, i as usize);
+                m = state::add_decl_of(m, id.borrow(), d_obj);
+                decls.insert(i, d.clone());
             }
             let value = new.and_then(|d| d.2);
-            if value != old.and_then(|d| d.2) {
+            if reset_e {
+                if let Some(e) = value {
+                    let id = id_cache.get_or_insert_with(|| self.mvar(rt, i));
+                    let v = self.expr(rt, e)?;
+                    m = state::assign_expr(m, id.borrow(), v);
+                }
+            } else if value != old.and_then(|d| d.2) {
+                let id = id_cache.get_or_insert_with(|| self.mvar(rt, i));
                 let value = value.map(|e| self.expr(rt, e)).transpose()?;
-                m = match value { Some(v) => state::assign_expr(m, name, v), None => state::erase_field(m, state::mctx::EASSIGNMENT, name) };
+                m = match value { Some(v) => state::assign_expr(m, id.borrow(), v), None => state::erase_field(m, state::mctx::EASSIGNMENT, id.borrow()) };
             }
             let delayed = new.and_then(|d| d.3.as_ref());
-            if delayed != old.and_then(|d| d.3.as_ref()) {
+            if reset_d {
+                if let Some(delayed) = delayed {
+                    let id = id_cache.get_or_insert_with(|| self.mvar(rt, i));
+                    let fvars = delayed.fvars.iter().map(|&i| {
+                        let e = rt.elab().m.st().fvar(i);
+                        self.expr(rt, e)
+                    }).collect::<R<Vec<_>>>()?;
+                    let pending = self.mvar(rt, delayed.pending);
+                    let v = Obj::<lean::DelayedMetavarAssignment>::new(Obj::array_of(fvars.into_iter()), pending);
+                    m = state::assign_delayed(m, id.borrow(), v);
+                }
+            } else if delayed != old.and_then(|d| d.3.as_ref()) {
+                let id = id_cache.get_or_insert_with(|| self.mvar(rt, i));
                 let value = if let Some(delayed) = delayed {
                     let fvars = delayed.fvars.iter().map(|&i| {
                         let e = rt.elab().m.st().fvar(i);
@@ -1060,10 +1120,16 @@ impl Conv {
                 } else {
                     None
                 };
-                m = match value { Some(v) => state::assign_delayed(m, name, v), None => state::erase_field(m, state::mctx::DASSIGNMENT, name) };
+                m = match value { Some(v) => state::assign_delayed(m, id.borrow(), v), None => state::erase_field(m, state::mctx::DASSIGNMENT, id.borrow()) };
             }
         }
-        if !(old_fvars.ptr_eq(&projection.fvar_assignments)
+        if reset_e {
+            for (&i, &e) in &projection.fvar_assignments {
+                let id = Self::var(&self.fvar_only_prefix, 0, i);
+                let v = self.expr(rt, e)?;
+                m = state::assign_expr(m, id.borrow(), v);
+            }
+        } else if !(old_fvars.ptr_eq(&projection.fvar_assignments)
             || (old_fvars.is_empty() && projection.fvar_assignments.is_empty()))
         {
             for diff in old_fvars.diff(&projection.fvar_assignments) {
@@ -1076,36 +1142,66 @@ impl Conv {
                 m = match value { Some(v) => state::assign_expr(m, id.borrow(), v), None => state::erase_field(m, state::mctx::EASSIGNMENT, id.borrow()) };
             }
         }
+        let (mut l_erases, mut l_inserts, mut l_new) = (0usize, 0usize, 0usize);
+        for (old, new) in projection_delta(old_levels, &projection.levels, |d| d.0) {
+            let nv = new.and_then(|d| d.2);
+            if nv.is_some() { l_new += 1; }
+            if nv != old.and_then(|d| d.2) {
+                if nv.is_some() { l_inserts += 1; } else { l_erases += 1; }
+            }
+        }
+        let reset_l = l_erases > 0 && l_new < l_erases + l_inserts;
+        if reset_l {
+            let empty = match &empty_mctx {
+                Some(e) => e,
+                None => empty_mctx.insert(empty_mctx_obj(rt)?),
+            };
+            m = state::with_map_field(m, state::mctx::LASSIGNMENT, empty.borrow());
+        }
         for (old, new) in projection_delta(old_levels, &projection.levels, |d| d.0) {
             let i = new.or(old).expect("a universe declaration to update").0;
-            let id = if self.live {
+            let mut id_cache: Option<Obj<lean::Name>> = None;
+            let make_id = |rt: &mut Rt<H<C>>| if self.live {
                 handles::lmvar_name(&mut rt.host, i)
             } else {
                 Self::var(&self.lmvar_prefix, self.var_bases[2], i)
             };
-            let name = id.borrow();
-            if new.map(|d| d.1) != old.map(|d| d.1) {
-                m = if let Some(&(_, depth, _)) = new {
-                    state::add_level_decl(m, name, depth, i as usize)
-                } else {
-                    state::erase_field(m, state::mctx::LDECLS, name)
-                };
+            if let Some(&(_, depth, _)) = new
+                && ldecls.get(&i) != Some(&depth)
+            {
+                let id = id_cache.get_or_insert_with(|| make_id(rt));
+                m = state::add_level_decl(m, id.borrow(), depth, i as usize);
+                ldecls.insert(i, depth);
             }
             let value = new.and_then(|d| d.2);
-            if value != old.and_then(|d| d.2) {
+            if reset_l {
+                if let Some(l) = value {
+                    let id = id_cache.get_or_insert_with(|| make_id(rt));
+                    let v = if self.live {
+                        handles::level(&mut rt.host, l)
+                    } else {
+                        self.level(rt, l)?
+                    };
+                    m = state::assign_level(m, id.borrow(), v);
+                }
+            } else if value != old.and_then(|d| d.2) {
+                let id = id_cache.get_or_insert_with(|| make_id(rt));
                 let value = value.map(|l| if self.live {
                     Ok(handles::level(&mut rt.host, l))
                 } else {
                     self.level(rt, l)
                 }).transpose()?;
-                m = match value { Some(v) => state::assign_level(m, name, v), None => state::erase_field(m, state::mctx::LASSIGNMENT, name) };
+                m = match value { Some(v) => state::assign_level(m, id.borrow(), v), None => state::erase_field(m, state::mctx::LASSIGNMENT, id.borrow()) };
             }
         }
         // A name can be shared by several metavariables. Rebuild its table in declaration order when the names change.
         let old_names = old_exprs.iter().filter(|d| !d.1.user_name.is_anon()).map(|d| (d.0, d.1.user_name));
         let new_names = projection.exprs.iter().filter(|d| !d.1.user_name.is_anon()).map(|d| (d.0, d.1.user_name));
         if !old_names.eq(new_names.clone()) {
-            let empty = empty_mctx_obj(rt)?;
+            let empty = match &empty_mctx {
+                Some(e) => e,
+                None => empty_mctx.insert(empty_mctx_obj(rt)?),
+            };
             m = state::with_user_names(m, empty.borrow());
             for (i, name) in new_names {
                 let id = self.mvar(rt, i);
@@ -1113,11 +1209,19 @@ impl Conv {
                 m = state::add_user_name(m, name, id.borrow());
             }
         }
-        let next_expr = projection.exprs.last().map_or(0, |d| d.0 as usize + 1);
-        let next_level = projection.levels.last().map_or(0, |d| d.0 as usize + 1);
-        m = state::with_counters(m, next_expr, next_level);
-        self.last_projection = Some((projection, m.clone()));
-        Ok(m)
+        max_expr = max_expr.max(projection.exprs.last().map_or(0, |d| d.0 as usize + 1));
+        max_level = max_level.max(projection.levels.last().map_or(0, |d| d.0 as usize + 1));
+        m = state::with_counters(m, max_expr, max_level);
+        let out = m.clone();
+        self.last_projection = Some(Projection {
+            meta: projection,
+            mctx: m,
+            decls,
+            ldecls,
+            next_expr: max_expr,
+            next_level: max_level,
+        });
+        Ok(out)
     }
 
     /// The conversion's metavariable context given the declarations of the metavariables its objects mention,
