@@ -530,7 +530,8 @@ def BlockLayoutPos (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) (rs :
     (syn.P.map Prod.fst ++ (syn.pubFields s c).map Prod.fst).Nodup ∧
     (∀ p ∈ syn.pubParams s c, p.2.ClosedAt 0) ∧
     (∀ f ∈ syn.pubFields s c, f.2.ClosedAt 0) ∧
-    (syn.pubRet s c).ClosedAt 0) ∧
+    (syn.pubRet s c).ClosedAt 0 ∧
+    ∃ hd us, (syn.pubRet s c).spine.1 = .const hd us) ∧
   (∀ j c, OpenedCtorT syn.unaryGadgets syn.binaryGadgets (syn.expandedRoot j c)
     syn.P (syn.ctorParams j c) (syn.fields j c) (syn.unannotated j c) (syn.ret j c)) ∧
   (∀ j c g,
