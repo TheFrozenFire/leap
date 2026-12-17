@@ -2,7 +2,7 @@
 # kernel-arena/elab-ab.sh OUT [ROUNDS] [BASE]: leap-side elaboration + kernel-worker A/B gate for
 # kernel changes that touch memory, stores, caches, the evaluator, the term store, or the ingest path.
 # Run on a pool VM from a checkout outside ~/code/leap-kernel-worktrees/:
-#   bench-internal/remote/remote-run submit -- bash bench/kernel-arena/elab-ab.sh OUT [ROUNDS] [BASE]
+#   bash bench/kernel-arena/elab-ab.sh OUT [ROUNDS] [BASE]   (on a VM)
 #
 # Fixed workload (two suites, both built over the published CompPoly dependency set with cold page cache
 # into per-side isolated LEAP_BUILD_CACHE and HOME/.cache/leap directories):

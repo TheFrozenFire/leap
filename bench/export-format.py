@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Print the export identity expected by a revision or carried by a published generation: `MODULES/META`, the format
 of the module exports (and CompPoly's snapshot, built from its exports) and that of the stock metadata (TermElab.lean `meta`), each
-written into its directories as `export-format`. `meta REV` prints REV's metadata format alone (export-snapshots.sh
+written into its directories as `export-format`. `meta REV` prints REV's metadata format alone (bench/lanes/export-snapshots.sh
 stamps the metadata directories with it)."""
 import argparse
 from pathlib import Path

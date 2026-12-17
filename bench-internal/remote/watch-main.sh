@@ -117,7 +117,7 @@ leap_set() {
   [ -e "$tree/.git" ] || git -C "$repo" worktree add -q --detach "$tree" "$head"
   git -C "$tree" checkout -q --detach -f "$head"
   systemd-run --user --unit=leap-set-refresh --collect -q -p RuntimeMaxSec=7200 -p WorkingDirectory="$tree" -E PATH="$PATH" -E HOME="$HOME" \
-    bash -c 'rm -rf "$1" && REMOTE_EXCLUSIVE=1 bench-internal/remote/remote-run bench-internal/remote/leap-refresh.sh "$1" "$2" && bench-internal/remote/shared-write bench-internal/remote/leap-publish.sh "$1/leapmeta/set" "$3"' \
+    bash -c 'rm -rf "$1" && REMOTE_EXCLUSIVE=1 bench-internal/remote/remote-run bench/lanes/leap-refresh.sh "$1" "$2" && bench-internal/remote/shared-write bench-internal/remote/leap-publish.sh "$1/leapmeta/set" "$3"' \
     _ "$out" "$prev" "$dir" || true
 }
 

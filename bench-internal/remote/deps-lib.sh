@@ -88,7 +88,7 @@ part() {
   t=$(date +%s)
   for try in 1 2; do
     s=0
-    (cd "$tree" && env "$@" "$REMOTE_DIR/remote-run" bench-internal/remote/deps-part.sh "$out" "$p" "$input" "$bootstrap" "$toolchain") >> "$out/$p.remote.log" 2>&1 || s=$?
+    (cd "$tree" && env "$@" "$REMOTE_DIR/remote-run" bench/lanes/deps-part.sh "$out" "$p" "$input" "$bootstrap" "$toolchain") >> "$out/$p.remote.log" 2>&1 || s=$?
     if jq -e '.complete' "$out/$p/summary.json" > /dev/null 2>&1 && [ -s "$out/$p/set/modules.txt" ] &&
       [ -s "$out/$p/set/format" ] && [ "$s" != 255 ]; then
       dedupe "$out/$p/set" || echo "$p: its set is complete, but sharing its artifacts with the other sets failed" >> "$out/timing.txt"

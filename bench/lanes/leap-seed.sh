@@ -7,7 +7,7 @@
 # new set. OUT gets the part's directory (OUT/leapmeta: set, summary.json, statuses), OUT/native.log, the set's tags:
 # leapmeta-key (leapmeta-key.py rev), core-key (leapmeta-key.py core), leapmeta-revision and producer-revision (both this
 # checkout's HEAD), and its bin/cadical (cadical.sh, OUT/cadical.log). Exits nonzero when a step
-# fails or a LeapMeta module is not compatible; bench-internal/remote/leap-publish.sh publishes OUT/leapmeta/set as deps/leap/DIR
+# fails or a LeapMeta module is not compatible; the host publishes OUT/leapmeta/set as deps/leap/DIR
 # (leapmeta-key.py dir).
 set -euo pipefail
 out=$1 lean=$2

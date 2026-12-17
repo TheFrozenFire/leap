@@ -112,7 +112,7 @@ def check(sha, lane, modules, out, deps):
                 env['REMOTE_SHARED_GENERATION'] = generation.stdout.strip()
             # The full check takes about 35 minutes; one that has not ended in 90 (a VM it cannot lease, a stuck build) is
             # reported as such (main), so that the next head is checked rather than this one waited for.
-            job = subprocess.Popen([str(Path(wt) / 'bench-internal/remote/remote-run'), 'bench-internal/remote/mathlib-check.sh', str(out), *modules],
+            job = subprocess.Popen([str(Path(wt) / 'bench-internal/remote/remote-run'), 'bench/lanes/mathlib-check.sh', str(out), *modules],
                                    cwd=wt, env=env, stdout=subprocess.DEVNULL, start_new_session=True)
             try:
                 job.wait(timeout=5400 if deps else 3600)
