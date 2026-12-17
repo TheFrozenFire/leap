@@ -278,44 +278,6 @@ theorem recExit_reads_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
 
 /-! ### Telescope helpers -/
 
-private theorem axMapCtx_entry_zc {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a b : Nat} (pre : ζ₀ ⟶ ζ₁)
-    (target : Fin k → ∀ {ℓ' : Nat}, (Fin ℓ₀ → Level ℓ') → Expr ζ₁ ℓ' 0)
-    (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a b) {p : Nat} (hap : a ≤ p) (hpb : p < b) :
-    (axMapCtx pre target Δ).entry hap hpb = axMap pre target (Δ.entry hap hpb) := by
-  induction Δ with
-  | nil => omega
-  | @snoc m Δ' A ih =>
-    by_cases h : p = m
-    · subst h; simp [axMapCtx, Ctx.entry]
-    · have hlt : p < m := by omega
-      change Ctx.entry ((axMapCtx pre target Δ').snoc (axMap pre target A)) hap hpb = _
-      simp only [Ctx.entry, h, ↓reduceDIte]
-      exact ih hlt
-
-private theorem axMapCtx_teleTake_zc {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a n : Nat} (pre : ζ₀ ⟶ ζ₁)
-    (target : Fin k → {ℓ' : Nat} → (Fin ℓ₀ → Level ℓ') → Expr ζ₁ ℓ' 0)
-    (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a (a + n)) (m : Nat) (hm : m ≤ n) :
-    axMapCtx pre target (teleTake Δ m hm) = teleTake (axMapCtx pre target Δ) m hm := by
-  have hsplit : ∀ (d : Nat) {c : Nat} (hac : a ≤ c) (Ψ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a (c + d)),
-      axMapCtx pre target (Tele.split hac d Ψ).1 = (Tele.split hac d (axMapCtx pre target Ψ)).1 := by
-    intro d; induction d with
-    | zero => intro _ _ _; rfl
-    | succ d ih =>
-      intro _ hac Ψ; cases Ψ with
-      | nil => omega
-      | snoc Ψ' A => exact ih hac Ψ'
-  have hcast : ∀ {n₁ n₂ : Nat} (hn : n₁ = n₂) (Ψ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a n₁),
-      axMapCtx pre target (Ψ.castEnd hn) = (axMapCtx pre target Ψ).castEnd hn := by
-    intro _ _ hn _; subst hn; rfl
-  unfold teleTake
-  rw [hsplit (n - m) (Nat.le_add_right a m), hcast]
-
-private theorem axMapCtx_teleAt_zc {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a n : Nat} (pre : ζ₀ ⟶ ζ₁)
-    (target : Fin k → {ℓ' : Nat} → (Fin ℓ₀ → Level ℓ') → Expr ζ₁ ℓ' 0)
-    (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a (a + n)) (i : Fin n) :
-    teleAt (axMapCtx pre target Δ) i = axMap pre target (teleAt Δ i) := by
-  rw [teleTake_entry, teleTake_entry, axMapCtx_entry_zc]
-
 private theorem ctx_map_teleTake_zc {ζ₁ ζ₂ : Sigs} {ℓ a n : Nat} (pre : ζ₁ ⟶ ζ₂)
     (Φ : Ctx ζ₁ ℓ a (a + n)) (m : Nat) (hm : m ≤ n) :
     Ctx.map pre (teleTake Φ m hm) = teleTake (Ctx.map pre Φ) m hm := by
@@ -567,12 +529,12 @@ theorem aux_exit_teleEquiv_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev
     intro k hk
     rw [← ctx_map_teleTake_zc]
     unfold collapseTele
-    rw [teleTake_substN, ← axMapCtx_teleTake_zc]
+    rw [teleTake_substN, ← axMapCtx_teleTake]
   have hTakeExt : ∀ (k : Nat) (hk : k ≤ arity),
       teleTake (extMapCtx P b syn bev Δ) k hk = extMapCtx P b syn bev (teleTake Δ k hk) := by
     intro k hk
     unfold extMapCtx
-    rw [axMapCtx_teleTake_zc]
+    rw [axMapCtx_teleTake]
   have key : ∀ (k : Nat) (hk : k ≤ arity),
       Layered.Check.TeleEquivNoRec P.E I Γ_F
         (Ctx.substN σ₁ k (teleTake ((collapseTele P ev g.val g.isLt.le Δ).map stepSig) k hk))
@@ -592,10 +554,10 @@ theorem aux_exit_teleEquiv_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev
             ((collapseSubst P ev g.val g.isLt.le).liftN k)).map stepSig := by
         rw [← teleAt_map_zc]
         unfold collapseTele
-        rw [teleAt_substN, axMapCtx_teleAt_zc]
+        rw [teleAt_substN, axMapCtx_teleAt]
       have hAt₂ : teleAt (extMapCtx P b syn bev Δ) i = extMap P b syn bev (teleAt Δ i) := by
         unfold extMapCtx
-        rw [axMapCtx_teleAt_zc]; rfl
+        rw [axMapCtx_teleAt]; rfl
       rw [hAt₁, hAt₂, hTakeCol k (Nat.le_of_succ_le hk)]
       have hiArgs : k < (syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).length := by
         rw [hArgsLen]; exact hk
