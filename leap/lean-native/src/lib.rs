@@ -360,7 +360,6 @@ mod tests {
 
         let layout = emit::Layout {
             profile: false,
-            hot: Default::default(),
             indirect: Default::default(),
             exported: Default::default(),
         };
@@ -527,7 +526,6 @@ mod tests {
         assert!(exported.contains_key("ModB.hash_it"), "ModB.hash_it must be exported for direct tailcc");
         let layout = emit::Layout {
             profile: false,
-            hot: Default::default(),
             indirect: Default::default(),
             exported,
         };
@@ -615,7 +613,6 @@ mod tests {
 
         let layout = emit::Layout {
             profile: false,
-            hot: Default::default(),
             indirect: Default::default(),
             exported: Default::default(),
         };
