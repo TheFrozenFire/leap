@@ -60,6 +60,7 @@ Commands:
   cache <get|status|clean>      Manage leap's dependency and build caches
   serve [-- ARGS...]            Run the Lean language server
   clean                         Remove .lake/leap and .lake/build
+  export MODULE... [-- NAME...] Write built modules' constants as lean4export NDJSON
 
 Options:
   -d, --dir DIR                 Use DIR as the workspace directory
@@ -75,6 +76,17 @@ Options:
   --no-olean                    Build every module with leap, checked by leap's kernel: no stock .olean files
   -V, --version                 Print version information
   -h, --help                    Print this help message"
+    );
+}
+
+fn print_export_help() {
+    println!(
+        "\
+Usage: leap export [--export-unsafe] [--ignore-missing] MODULE... [-- NAME...]
+
+Writes the constants of the environment of MODULE (and its imports), as `leap build` built them, to stdout in
+lean4export's NDJSON format 3.1.0: the NAMEs and their dependencies, or every constant whose name is not internal.
+The declarations are lean4export's for the same environment, in the same order."
     );
 }
 
@@ -1038,6 +1050,45 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             let failed = ws.build_with_exes(&mut plan, &modules, cfg, true, true);
             maybe_hint_update(as_lake, opts.verbosity == Verbosity::Quiet, opts.offline);
             if failed { 1 } else { 0 }
+        }
+        "export" => {
+            if opts.wants_help || args[i..].first().is_some_and(|a| a == "--help" || a == "-h") {
+                print_export_help();
+                return 0;
+            }
+            let rest = &args[i..];
+            let (flags, rest): (Vec<&String>, Vec<&String>) = rest.iter().partition(|a| a.starts_with("--") && a.len() > 2);
+            let mut export = crate::build::export::Options::default();
+            for f in flags {
+                match f.as_str() {
+                    "--export-unsafe" => export.export_unsafe = true,
+                    "--ignore-missing" => export.ignore_missing = true,
+                    _ => fail_usage(&format!("unknown option {f} (`--export-mdata` is not supported)")),
+                }
+            }
+            let split = rest.iter().position(|a| a.as_str() == "--");
+            let (modules, targets) = match split {
+                Some(k) => (&rest[..k], Some(rest[k + 1..].iter().map(|s| s.to_string()).collect::<Vec<_>>())),
+                None => (&rest[..], None),
+            };
+            if modules.is_empty() {
+                fail_usage("expected a module (run `leap export --help` for usage)");
+            }
+            let modules: Vec<String> = modules.iter().map(|s| s.to_string()).collect();
+            let workspace = std::path::absolute(opts.workspace_dir().0).expect("the workspace's directory");
+            let set = workspace.join(".lake/leap/set");
+            if !std::fs::read_to_string(set.join("format")).is_ok_and(|f| f.trim() == crate::artifact::hex(&crate::artifact::toolchain())) {
+                fail(&format!("{}: no build of this leap's artifact format; run `leap build` first", set.display()));
+            }
+            let stdout = std::io::stdout();
+            let mut lock = stdout.lock();
+            match crate::build::export::run(&set, &modules, targets.as_deref(), export, &mut lock) {
+                Ok(()) => 0,
+                Err(e) => {
+                    eprintln!("uncaught exception: {e}");
+                    1
+                }
+            }
         }
         // Lake's `lake update`; `leap update` updates leap.
         "update" if as_lake => {
