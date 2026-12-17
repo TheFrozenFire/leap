@@ -457,7 +457,8 @@ private theorem ctx_pi_rename {ζ : Sigs} {ℓ a b : Nat} (ρ : Ren a b)
       Ctx.pi (.forallE (A.rename (ρ.liftN k)) (body.rename (ρ.liftN (k + 1)))) (Ctx.renameN ρ Δ')
     exact ih (.forallE A body)
 
-private theorem axMapCtx_entry {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a b : Nat} (pre : ζ₀ ⟶ ζ₁)
+/-- `axMapCtx` commutes with reading a telescope entry. -/
+theorem axMapCtx_entry {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a b : Nat} (pre : ζ₀ ⟶ ζ₁)
     (target : Fin k → ∀ {ℓ' : Nat}, (Fin ℓ₀ → Level ℓ') → Expr ζ₁ ℓ' 0)
     (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a b) {p : Nat} (hap : a ≤ p) (hpb : p < b) :
     (axMapCtx pre target Δ).entry hap hpb = axMap pre target (Δ.entry hap hpb) := by
@@ -471,7 +472,8 @@ private theorem axMapCtx_entry {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a b : Nat} (pr
       simp only [Ctx.entry, h, ↓reduceDIte]
       exact ih hlt
 
-private theorem axMapCtx_teleTake {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a m : Nat} (pre : ζ₀ ⟶ ζ₁)
+/-- `axMapCtx` commutes with taking a telescope prefix. -/
+theorem axMapCtx_teleTake {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a m : Nat} (pre : ζ₀ ⟶ ζ₁)
     (target : Fin k → ∀ {ℓ' : Nat}, (Fin ℓ₀ → Level ℓ') → Expr ζ₁ ℓ' 0)
     (Φ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a (a + m)) :
     ∀ (n : Nat) (hn : n ≤ m),
@@ -484,85 +486,48 @@ private theorem axMapCtx_teleTake {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a m : Nat} 
     rw [axMapCtx_teleTake pre target Φ n (Nat.le_of_succ_le hn), teleTake_entry, teleTake_entry,
       axMapCtx_entry]
 
-private theorem ctx_get_teleTake_castLE {ζ : Sigs} {ℓ a m : Nat} (G : Ctx ζ ℓ 0 a)
-    (Φ : Ctx ζ ℓ a (a + m)) (k : Nat) (hk : k ≤ m) (w : Var (a + k)) :
-    (G ++ Φ).get (w.castLE (Nat.add_le_add_left hk a)) =
-      ((G ++ teleTake Φ k hk).get w).rename (Fin.castLE (Nat.add_le_add_left hk a)) := by
-  rw [Ctx.get_eq_entry_rename (G ++ Φ) (w.castLE (Nat.add_le_add_left hk a)) w.val (by have := w.isLt; omega) rfl,
-    Ctx.get_eq_entry_rename (G ++ teleTake Φ k hk) w w.val w.isLt rfl, Expr.rename_rename]
-  have hren : Ren.comp (Fin.castLE (Nat.add_le_add_left hk a))
-      (fun slot : Var w.val => Fin.castLE (show w.val ≤ a + k by omega) slot) =
-      (fun slot : Var w.val => Fin.castLE (show w.val ≤ a + m by omega) slot) :=
-    funext fun _ => Fin.ext rfl
-  rw [hren]
-  congr 1
-  by_cases hw : w.val < a
-  · rw [Ctx.entry_append_left G Φ (Nat.zero_le _) hw (by omega),
-      Ctx.entry_append_left G (teleTake Φ k hk) (Nat.zero_le _) hw (by omega)]
-  · have ha : a ≤ w.val := Nat.le_of_not_lt hw
-    rw [Ctx.entry_append_right G Φ (Nat.zero_le _) ha (by omega),
-      Ctx.entry_append_right G (teleTake Φ k hk) (Nat.zero_le _) ha (by omega)]
-    have hlt : w.val - a < k := by omega
-    have hent1 : HEq (Φ.entry ha (by omega)) (teleAt Φ ⟨w.val - a, by omega⟩) := by
-      have h := teleTake_entry Φ ⟨w.val - a, by omega⟩
-      have hEq : a + (w.val - a) = w.val := by omega
-      have hcast : ∀ (p₁ p₂ : Nat) (hp : p₁ = p₂) (h1 : a ≤ p₁) (h2 : p₁ < a + m) (h3 : a ≤ p₂) (h4 : p₂ < a + m),
-          HEq (Φ.entry h1 h2) (Φ.entry h3 h4) := by intro _ _ hp _ _ _ _; subst hp; rfl
-      exact (hcast w.val (a + (w.val - a)) hEq.symm ha (by omega) (Nat.le_add_right _ _) (by omega)).trans
-        (heq_of_eq h.symm)
-    have hent2 : HEq ((teleTake Φ k hk).entry ha (by omega)) (teleAt (teleTake Φ k hk) ⟨w.val - a, hlt⟩) := by
-      have h := teleTake_entry (teleTake Φ k hk) ⟨w.val - a, hlt⟩
-      have hEq : a + (w.val - a) = w.val := by omega
-      have hcast : ∀ (p₁ p₂ : Nat) (hp : p₁ = p₂) (h1 : a ≤ p₁) (h2 : p₁ < a + k) (h3 : a ≤ p₂) (h4 : p₂ < a + k),
-          HEq ((teleTake Φ k hk).entry h1 h2) ((teleTake Φ k hk).entry h3 h4) := by
-        intro _ _ hp _ _ _ _; subst hp; rfl
-      exact (hcast w.val (a + (w.val - a)) hEq.symm ha (by omega) (Nat.le_add_right _ _) (by omega)).trans
-        (heq_of_eq h.symm)
-    have hsame : ∀ (n : Nat) (hn : n ≤ m) (j : Fin n),
-        teleAt (teleTake Φ n hn) j = teleAt Φ ⟨j.val, by omega⟩ := by
-      intro n hn; induction n with
-      | zero => intro j; exact j.elim0
-      | succ n ihn =>
-        intro j
-        cases j using Fin.lastCases with
-        | last =>
-          have h1 := teleTake_succ Φ ⟨n, hn⟩
-          have h2 := teleTake_succ (teleTake Φ (n + 1) hn) (Fin.last n)
-          simp only [Fin.val_last] at h2
-          rw [teleTake_full] at h2
-          have hEqSnoc : (teleTake (teleTake Φ (n + 1) hn) n (Nat.le_succ n)).snoc
-                (teleAt (teleTake Φ (n + 1) hn) (Fin.last n)) =
-              (teleTake Φ n (Nat.le_of_succ_le hn)).snoc (teleAt Φ ⟨n, hn⟩) :=
-            h2.symm.trans h1
-          exact congrArg (fun (Ψ : Ctx ζ ℓ a (a + n + 1)) => match Ψ with | .snoc _ A => A) hEqSnoc
-        | cast j =>
-          have htake : teleTake (teleTake Φ (n + 1) hn) (j.val + 1) (Nat.le_succ_of_le j.isLt) =
-              teleTake (teleTake Φ n (Nat.le_of_succ_le hn)) (j.val + 1) j.isLt := by
-            have h1 := teleTake_succ Φ ⟨n, hn⟩
-            rw [h1]
-            have hlt' : j.val + 1 ≤ n := j.isLt
-            clear ihn h1
-            have hsn : ∀ {r : Nat} (Ψ : Ctx ζ ℓ a (a + r)) (A : Expr ζ ℓ (a + r)) (p : Nat) (hp : p ≤ r),
-                teleTake (Ψ.snoc A) p (Nat.le_succ_of_le hp) = teleTake Ψ p hp := by
-              intro r Ψ A p hp; induction p with
-              | zero => rw [teleTake_zero, teleTake_zero]
-              | succ p ihp =>
-                rw [teleTake_succ (Ψ.snoc A) ⟨p, Nat.le_succ_of_le hp⟩, teleTake_succ Ψ ⟨p, hp⟩,
-                  ihp (Nat.le_of_succ_le hp), teleTake_entry, teleTake_entry]
-                simp [Ctx.entry, show p ≠ r by omega]
-            exact hsn _ _ (j.val + 1) hlt'
-          have h1 := teleTake_succ (teleTake Φ (n + 1) hn) j.castSucc
-          have h2 := teleTake_succ (teleTake Φ n (Nat.le_of_succ_le hn)) j
-          have hEqSnoc : (teleTake (teleTake Φ (n + 1) hn) j.val (Nat.le_of_lt j.castSucc.isLt)).snoc
-                (teleAt (teleTake Φ (n + 1) hn) j.castSucc) =
-              (teleTake (teleTake Φ n (Nat.le_of_succ_le hn)) j.val (Nat.le_of_lt j.isLt)).snoc
-                (teleAt (teleTake Φ n (Nat.le_of_succ_le hn)) j) :=
-            h1.symm.trans (htake.trans h2)
-          have hEq : teleAt (teleTake Φ (n + 1) hn) j.castSucc =
-              teleAt (teleTake Φ n (Nat.le_of_succ_le hn)) j :=
-            congrArg (fun (Ψ : Ctx ζ ℓ a (a + j.val + 1)) => match Ψ with | .snoc _ A => A) hEqSnoc
-          exact hEq.trans (ihn (Nat.le_of_succ_le hn) j)
-    exact eq_of_heq (hent1.trans ((heq_of_eq (hsame k hk ⟨w.val - a, hlt⟩).symm).trans hent2.symm))
+/-- `axMapCtx` commutes with reading a telescope position. -/
+theorem axMapCtx_teleAt {ζ₀ ζ₁ : Sigs} {ℓ₀ k ℓ a n : Nat} (pre : ζ₀ ⟶ ζ₁)
+    (target : Fin k → {ℓ' : Nat} → (Fin ℓ₀ → Level ℓ') → Expr ζ₁ ℓ' 0)
+    (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a (a + n)) (i : Fin n) :
+    teleAt (axMapCtx pre target Δ) i = axMap pre target (teleAt Δ i) := by
+  rw [teleTake_entry, teleTake_entry, axMapCtx_entry]
+
+/-- A variable of a telescope prefix reads in the full telescope as its prefix reading, renamed
+along the inclusion. -/
+theorem ctx_get_teleTake_castLE {ζ : Sigs} {ℓ a n : Nat}
+    (G₁ : Ctx ζ ℓ 0 a) (Φ : Ctx ζ ℓ a (a + n)) (m : Nat) (hm : m ≤ n) (v : Var (a + m)) :
+    (G₁ ++ Φ).get (v.castLE (Nat.add_le_add_left hm a)) =
+      ((G₁ ++ teleTake Φ m hm).get v).rename (Fin.castLE (Nat.add_le_add_left hm a)) := by
+  symm
+  have hgen : ∀ (d : Nat) {c : Nat} (hac : a ≤ c) (Ψ : Ctx ζ ℓ a (c + d)) (w : Var c),
+      ((G₁ ++ (Tele.split hac d Ψ).1).get w).rename (Fin.castLE (Nat.le_add_right c d)) =
+        (G₁ ++ Ψ).get (w.castLE (Nat.le_add_right c d)) := by
+    intro d; induction d with
+    | zero => intro _ _ _ _; exact Expr.rename_id _
+    | succ d ihd =>
+      intro c hac Ψ w; cases Ψ with
+      | nil => omega
+      | snoc Ψ' A =>
+        have h1 := ihd hac Ψ' w
+        have hEq : w.castLE (Nat.le_add_right c (d + 1)) = (w.castLE (Nat.le_add_right c d)).castSucc := Fin.ext rfl
+        rw [hEq]
+        change ((G₁ ++ (Tele.split hac d Ψ').1).get w).rename _ = ((G₁ ++ Ψ').snoc A).get _
+        rw [Ctx.get_castSucc, ← h1, Expr.wk, Expr.wkFrom, Expr.rename_rename]
+        congr 1; funext u; apply Fin.ext; simp [Ren.comp, Ren.wkFrom, Nat.lt_of_lt_of_le u.isLt (Nat.le_add_right c d)]
+  have hcast : ∀ {n₁ n₂ : Nat} (hn : n₁ = n₂) (Ψ : Ctx ζ ℓ a n₁) (w : Var n₂),
+      (G₁ ++ Ψ.castEnd hn).get w = ((G₁ ++ Ψ).get (w.cast hn.symm)).rename (Fin.cast hn) := by
+    intro _ _ hn _ _; subst hn; exact (Expr.rename_id _).symm
+  unfold teleTake
+  have h := hgen (n - m) (Nat.le_add_right a m) (Φ.castEnd (by omega)) v
+  rw [hcast (show a + n = a + m + (n - m) by omega)] at h
+  have hren : ∀ (e : Expr ζ ℓ (a + n)),
+      (e.rename (Fin.cast (show a + n = a + m + (n - m) by omega))).rename
+        (Fin.cast (show a + m + (n - m) = a + n by omega)) = e := by
+    intro e; rw [Expr.rename_rename]; exact Expr.rename_id e
+  have h2 := congrArg (Expr.rename (Fin.cast (show a + m + (n - m) = a + n by omega))) h
+  rw [Expr.rename_rename, hren] at h2
+  exact h2
 
 /-- The positional renaming `auxToPosRen` restricted to the first `g` written fields is a `.noRec`
 substitution from the stage prefix `extMapCtx (params ++ Φ[0:g])` into the auxiliary field context. -/

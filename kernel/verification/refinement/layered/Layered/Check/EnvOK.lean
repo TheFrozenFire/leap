@@ -44,11 +44,6 @@ private theorem slice_get_val {α : Type} {s : Slice α} {i : Usize} {o : Option
   unfold core.slice.index.Usize.get at h
   exact (Result.ok_injective h).symm
 
-private theorem err_ne_ok {α : Type} {x : Result α} {d : env.Decl}
-    (h : (do let e ← x; Result.ok (core.result.Result.Err (T := env.Decl) e)) = Result.ok (.Ok d)) : False := by
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-
 theorem env_get_opt_rows (h : EnvRows ev rows) (n : U32) :
     env.Environment.get_opt ev n = Result.ok (rows n) := by
   have hm := h.map n
@@ -365,35 +360,6 @@ private theorem kind_class_total (k : env.Kind)
       · split <;> exact ⟨_, rfl⟩
   | _ => exact ⟨_, rfl⟩
 
-/-- `View::class` answers on every name of an environment with the invariant. -/
-theorem view_class_total {t : term.Terms} {ctx : synthetic.Context} (h : EnvOK t ev ctx rows) {vw : nbe.View}
-    (hvw : vw.env = ev) (n : U32) : ∃ c, nbe.View.class vw n = Result.ok c := by
-  have lookup := h.table.map n
-  unfold lookupDeclInMap at lookup
-  unfold nbe.View.class
-  simp only [core.slice.Slice.is_empty, Slice.length, List.length_eq_zero_iff, bind_ok, decide_eq_true_eq]
-  by_cases empty : vw.decl_meta.val = []
-  · simp only [empty, ↓reduceIte, env.Environment.impl.decls, hvw, bind_ok, alloc.sync.Arc.deref, lookup]
-    cases row : rows n with
-    | none =>
-      simp only [core.option.Option.map, bind_ok]
-      exact ⟨.Opaque, rfl⟩
-    | some d =>
-      simp only [core.option.Option.map,
-        nbe.View.class.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind.call_once,
-        alloc.sync.Arc.deref, lift, bind_ok]
-      simp only [bind_ok, bind_tc_ok]
-      exact kind_class_total d.kind (fun q hkind => h.quotKind n d q row hkind)
-  · simp only [empty, ↓reduceIte, lift, bind_ok,
-      core.slice.Slice.get, core.slice.index.Usize.get]
-    cases read : vw.decl_meta.val[(UScalar.cast .Usize n).val]? with
-    | none =>
-      simp only [core.option.Option.map_or, bind_ok]
-      exact ⟨.Opaque, rfl⟩
-    | some m =>
-      simp only [core.option.Option.map_or,
-        nbe.View.class.closure.Insts.CoreOpsFunctionFnOnceTupleShared2DeclMetaU8.call_once, bind_ok]
-      split <;> exact ⟨_, rfl⟩
 
 private theorem containsDeclExact {ev : env.Environment} (h : EnvRows ev rows) (n : U32) :
     env.Environment.contains_decl ev n = Result.ok (rows n).isSome := by

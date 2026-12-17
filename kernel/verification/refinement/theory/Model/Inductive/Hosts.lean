@@ -1430,6 +1430,51 @@ theorem hosts_of_coneReach {rows' : List Row} {ν : Renaming} {sp : List Name} {
     r.rename ν ∈ rows' :=
   hH r (mem_cone_of_mem_coneReach hr hn)
 
+/-- The siblings and constructor trees of a reached catalogue entry come from former and
+constructor rows in the same cone. -/
+theorem cone_container_sources {sp : List Name} {before : List Entry} {d : Decl} {rs : List Row}
+    {primary : List Name} {containers : List (Name × ContainerAt SessionHead Name)}
+    {seeds : List (List (DExpr SessionHead))}
+    (hcat : ContainerCatalogueT (logical before) primary containers seeds)
+    {n : Name} {ci : ContainerAt SessionHead Name}
+    (hmem : (n, ci) ∈ containers) (hn : n ∈ coneReach sp before d rs) :
+    (∀ s ∈ ci.siblingOccs, ∃ r ∈ cone sp before d rs, r.kind.isFormer = true ∧ r.name = s) ∧
+    (∀ ss ∈ ci.siblingCtors, ∀ ct ∈ ss, ∃ rc ∈ cone sp before d rs,
+      (∃ ind np nf, rc.kind = .ctor ind np nf) ∧ ct.allNames = rc.type.mentions) := by
+  obtain ⟨_, _, hall, _⟩ := hcat
+  have hci := hall (n, ci) hmem
+  dsimp only at hci
+  obtain ⟨hocc, hsibLen, hctLen, _, _, _, ⟨rf, hrf, hrfNm, _, _, _, ni, cs, rec, refl, nst, res, idx, hrfK⟩, hsibs⟩ := hci
+  have hrfCl : rf.name ∈ coneReach sp before d rs := hrfNm ▸ hocc ▸ hn
+  have reached (r : Row) (hname : r.name ∈ ci.siblingOccs) :
+      r.name ∈ coneReach sp before d rs := by
+    apply coneReach_refs hrf hrfCl
+    simp only [Row.refs, hrfK, Kind.refs, List.mem_append]
+    exact .inr (.inr hname)
+  constructor
+  · intro s hs
+    obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hs
+    obtain ⟨_, _, r, hr, hname, _, _, _, _, _, _, _, _, _, _, hk, -⟩ :=
+      hsibs ⟨j, hsibLen ▸ hj⟩
+    exact ⟨r, mem_cone_of_mem_coneReach hr (reached r (hname ▸ List.getElem_mem hj)),
+      by rw [hk]; rfl, hname⟩
+  · intro ss hss ct hct
+    obtain ⟨j, hjLt, rfl⟩ := List.mem_iff_getElem.mp hss
+    have hj : j < ci.nsorts := hctLen ▸ hjLt
+    obtain ⟨hsib, _, rsib, hrsib, hrsibNm, _, _, _, _, cs', _, _, _, _, _, hrsibK, hcsLen, hctors⟩ :=
+      hsibs ⟨j, hj⟩
+    have hrsibCl := reached rsib (hrsibNm ▸ List.getElem_mem hsib)
+    obtain ⟨k, hkLt, rfl⟩ := List.mem_iff_getElem.mp hct
+    have hk : k < cs'.length := hcsLen.symm ▸ hkLt
+    obtain ⟨rc, hrc, hrcNm, _, _, _, nf, hkind, hrcType⟩ := hctors ⟨k, hk⟩
+    have hrcCl : rc.name ∈ coneReach sp before d rs := by
+      have href : rc.name ∈ rsib.refs := by
+        simp only [Row.refs, hrsibK, Kind.refs, List.mem_append]
+        exact Or.inr (Or.inl (hrcNm ▸ List.getElem_mem hk))
+      exact coneReach_refs hrsib hrsibCl href
+    exact ⟨rc, mem_cone_of_mem_coneReach hrc hrcCl, ⟨_, _, nf, hkind⟩,
+      (openTerm_toClosedDExpr_allNames hrcType).trans (openTerm_allNames_toOpen _)⟩
+
 theorem coneReach_container_entry {sp : List Name} {before : List Entry} {d : Decl} {rs : List Row}
     {primary : List Name} {containers : List (Name × ContainerAt SessionHead Name)}
     {seeds : List (List (DExpr SessionHead))}
@@ -1438,39 +1483,17 @@ theorem coneReach_container_entry {sp : List Name} {before : List Entry} {d : De
     (hmem : (n, ci) ∈ containers) (hn : n ∈ coneReach sp before d rs) :
     (∀ s ∈ ci.siblingOccs, s ∈ coneReach sp before d rs) ∧
     (∀ ss ∈ ci.siblingCtors, ∀ ct ∈ ss, ∀ m ∈ ct.allNames, m ∈ coneReach sp before d rs) := by
-  obtain ⟨_, _, hall, _⟩ := hcat
-  have hci := hall (n, ci) hmem
-  dsimp only at hci
-  obtain ⟨hocc, hsibLen, hctLen, _, _, _, ⟨rf, hrf, hrfNm, _, _, _, ni, cs, rec, refl, nst, res, idx, hrfK⟩, hsibs⟩ := hci
-  have hrfCl : rf.name ∈ coneReach sp before d rs := hrfNm ▸ hocc ▸ hn
-  refine ⟨?_, ?_⟩
+  obtain ⟨siblings, ctors⟩ := cone_container_sources hcat hmem hn
+  constructor
   · intro s hs
-    have href : s ∈ rf.refs := by
-      simp only [Row.refs, hrfK, Kind.refs, List.mem_append]
-      exact Or.inr (Or.inr hs)
-    exact coneReach_refs hrf hrfCl href
+    obtain ⟨r, hr, _, rfl⟩ := siblings s hs
+    exact mem_coneReach_of_mem_coneClosed (List.contains_iff_mem.mp (List.mem_filter.mp hr).2)
   · intro ss hss ct hct m hm
-    obtain ⟨j, hjLt, rfl⟩ := List.mem_iff_getElem.mp hss
-    have hj : j < ci.nsorts := hctLen ▸ hjLt
-    obtain ⟨hsib, hct', rsib, hrsib, hrsibNm, _, _, _, ni', cs', rec', refl', nst', res', idx', hrsibK, hcsLen, hctors⟩ := hsibs ⟨j, hj⟩
-    have hrsibCl : rsib.name ∈ coneReach sp before d rs := by
-      have href : rsib.name ∈ rf.refs := by
-        simp only [Row.refs, hrfK, Kind.refs, List.mem_append]
-        exact Or.inr (Or.inr (hrsibNm ▸ List.getElem_mem hsib))
-      exact coneReach_refs hrf hrfCl href
-    obtain ⟨k, hkLt, rfl⟩ := List.mem_iff_getElem.mp hct
-    have hk : k < cs'.length := hcsLen.symm ▸ hkLt
-    obtain ⟨rc, hrc, hrcNm, _, _, _, _, _, hrcType⟩ := hctors ⟨k, hk⟩
-    have hrcCl : rc.name ∈ coneReach sp before d rs := by
-      have href : rc.name ∈ rsib.refs := by
-        simp only [Row.refs, hrsibK, Kind.refs, List.mem_append]
-        exact Or.inr (Or.inl (hrcNm ▸ List.getElem_mem hk))
-      exact coneReach_refs hrsib hrsibCl href
-    have hallEq := openTerm_toClosedDExpr_allNames hrcType
-    rw [hallEq, openTerm_allNames_toOpen] at hm
-    have href : m ∈ rc.refs := by
-      simp only [Row.refs, List.mem_append]; exact Or.inl hm
-    exact coneReach_refs hrc hrcCl href
+    obtain ⟨r, hr, _, eq⟩ := ctors ss hss ct hct
+    rw [eq] at hm
+    obtain ⟨mem, hit⟩ := List.mem_filter.mp hr
+    exact coneReach_refs mem (mem_coneReach_of_mem_coneClosed (List.contains_iff_mem.mp hit))
+      (List.mem_append_left _ hm)
 
 theorem dexpr_rename_constNames (ν : Renaming) :
     ∀ e : DExpr SessionHead, DExpr.constNames (DExpr.rename ν e) = (DExpr.constNames e).map ν.f
@@ -6398,18 +6421,19 @@ private theorem blockLayoutPos_hosts_opened {ν : Renaming} {sp : List Name}
     blockLayoutPos_hosts_opened_pubOpen keepFn hpubOpen,
     blockLayoutPos_hosts_opened_ctor keepFn hopenCtor hkeepU hkeepB hfieldsCl⟩
 
-private theorem blockLayoutPos_cone_seedsCl {sp : List Name} {before : List Entry}
-    {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
+/-- The names in the submitted types and in the peeled constructor seeds lie in the block's predecessor cone reach. -/
+theorem blockLayoutPos_cone_seedsCl {sp : List Name} {before : List Entry}
+    {b : BlockDecl} {seeds : List (List (DExpr SessionHead))} {rs : List Row}
     (hseedsF : List.Forall₂ (fun (i : IndDecl) (ss : List (DExpr SessionHead)) =>
       List.Forall₂ (fun (c : CtorDecl) (seed : DExpr SessionHead) =>
         (OpenTerm.toClosedDExpr c.sig.type.toOpen).bind (DExpr.peelPis b.params) = some seed)
-        i.ctors ss) b.types syn.seeds) :
+        i.ctors ss) b.types seeds) :
     let d : Decl := .inductive b.params b.types
     (∀ s : Fin b.types.length,
       (∀ m ∈ (b.types[s]).sig.type.mentions, m ∈ coneReach sp before d rs) ∧
       ∀ c : Fin (b.types[s]).ctors.length,
         ∀ m ∈ ((b.types[s]).ctors[c]).sig.type.mentions, m ∈ coneReach sp before d rs) ∧
-    (∀ ss ∈ syn.seeds, ∀ ct ∈ ss, ∀ m ∈ ct.allNames, m ∈ coneReach sp before d rs) := by
+    (∀ ss ∈ seeds, ∀ ct ∈ ss, ∀ m ∈ ct.allNames, m ∈ coneReach sp before d rs) := by
   intro d
   have hdeclCl : ∀ s : Fin b.types.length,
       (∀ m ∈ (b.types[s]).sig.type.mentions, m ∈ coneReach sp before d rs) ∧
