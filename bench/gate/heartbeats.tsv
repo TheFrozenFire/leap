@@ -7,6 +7,7 @@
 # reason: a command's count no longer depends on the modules its lane process ran before (rule 6 of ideas/heartbeats.md): a declaration's first use of a persisted term it did not make counts as making it (note_persisted_use), the instantiation memo is exact, and a discrimination-tree match counts one unit and one per visible candidate while tries hold other modules' entries (uncounted_match); computing a compiled module's constant is its import's work (rule 5: initialized_constant); the bridge's objects for engine terms are leap's mechanism, not Lean code's allocations (rule 2: uncounted, kvmap)
 # reason: native work units at pinned measured path costs (units::PATH_COST; rules 2-4 of ideas/heartbeats.md) replace legacy engine charges (WHNF/DEFEQ/AC_LT/charge_recomputed) and add State/Eqv paths; IO.getNumHeartbeats, IO.setNumHeartbeats, fiber swap_context, and check_system_of synchronize host work units with the runtime counter and Rt::code restores heartbeats around lazy IR decoding so command counts are lane-independent (rules 5-6 of ideas/heartbeats.md)
 # reason: realizations (realizeConst, equation generation, and compiling realized definitions) run in their own heartbeat budget and restore the caller's counter on exit, matching stock Lean's Environment.realizeValue and Meta.realizeConst (rule 5 of ideas/heartbeats.md): enter_realization_heartbeats and leave_realization_heartbeats
+# reason: remove the Meta::uncounted_match interim exemption via visibility-gated trie pruning on shared InstTrie/SimpMatchTree, and charge previously uncounted native traversals, discrimination-tree cached key hits and visible trie walks, simp/dsimp loops, tactic steps, and omega elimination (rules 3, 4 and 6 of ideas/heartbeats.md)
 elab/lean-native/src/emit.rs	alloc_ctor	native	58c1844ae1764170	1
 elab/lean-rt/src/externs.rs	table	read		1
 elab/lean-rt/src/externs.rs	table	set		1
@@ -40,8 +41,16 @@ elab/src/elab/lean_meta/handles.rs	uncounted	set	beats	1
 elab/src/elab/lean_meta/precompiled.rs	install	instructions		2
 elab/src/elab/lean_meta/terms.rs	eq	unit	crate::units::Path::Eqv	1
 elab/src/elab/lean_meta/traces.rs	with_trace_node	read		1
+elab/src/elab/omega.rs	fourier_motzkin	unit	crate::units::Path::Order	1
+elab/src/elab/omega.rs	solve_equalities	unit	crate::units::Path::Order	1
+elab/src/elab/simp.rs	delta_expand	unit	crate::units::Path::Traverse	1
+elab/src/elab/simp.rs	dsimp_go	unit	crate::units::Path::Traverse	1
 elab/src/elab/simp.rs	lpo_lt	unit	crate::units::Path::Order	1
-elab/src/elab/simp.rs	rewrite	unit	crate::units::Path::Discr	1
+elab/src/elab/simp.rs	rewrite	unit	crate::units::Path::Traverse	1
+elab/src/elab/simp.rs	simp_impl	unit	crate::units::Path::Traverse	1
+elab/src/elab/simp.rs	simp_loop_core	unit	crate::units::Path::Traverse	1
+elab/src/elab/simp.rs	zeta_delta_fvar	unit	crate::units::Path::Traverse	1
+elab/src/elab/tactic.rs	eval_tactic_step	unit	crate::units::Path::Traverse	1
 elab/src/env.rs	get	unit	crate::units::Path::Traverse	1
 elab/src/expr.rs	inst1_get	unit	crate::units::Path::Traverse	1
 elab/src/expr.rs	intern	unit	crate::units::Path::Store	1
@@ -54,18 +63,27 @@ elab/src/meta/defeq.rs	defeq_binding_go	unit	crate::units::Path::Defeq	1
 elab/src/meta/defeq.rs	defeq_go	unit	crate::units::Path::Defeq	1
 elab/src/meta/defeq.rs	eqv_go	unit	crate::units::Path::Eqv	1
 elab/src/meta/defeq.rs	eqv_small	unit	crate::units::Path::Eqv	1
-elab/src/meta/discr.rs	dt_get_unify_inst	unit	crate::units::Path::Discr	1
+elab/src/meta/discr.rs	dt_all	unit	crate::units::Path::Traverse	1
+elab/src/meta/discr.rs	dt_all_inst	unit	crate::units::Path::Traverse	1
+elab/src/meta/discr.rs	dt_get_match_liberal	unit	crate::units::Path::Traverse	1
+elab/src/meta/discr.rs	dt_key_args_mode	unit	crate::units::Path::Traverse	1
 elab/src/meta/discr.rs	dt_key_args_mode_go	unit	crate::units::Path::Discr	1
-elab/src/meta/discr.rs	uncounted_match	restore	saved	1
-elab/src/meta/discr.rs	uncounted_match	unit	crate::units::Path::Discr	1
+elab/src/meta/discr.rs	dt_process	unit	crate::units::Path::Traverse	1
+elab/src/meta/discr.rs	dt_process_inst	unit	crate::units::Path::Traverse	1
 elab/src/meta/infer.rs	infer_go	unit	crate::units::Path::Infer	1
 elab/src/meta/infer.rs	infer_lambda	unit	crate::units::Path::Infer	1
 elab/src/meta/infer.rs	infer_pi	unit	crate::units::Path::Infer	1
+elab/src/meta/inst.rs	collect_mvars_go	unit	crate::units::Path::Traverse	1
+elab/src/meta/inst.rs	get_mvars	unit	crate::units::Path::Traverse	1
+elab/src/meta/inst.rs	imv_direct_uncached_in	unit	crate::units::Path::Traverse	1
+elab/src/meta/inst.rs	is_resolvable_expr	unit	crate::units::Path::Traverse	1
+elab/src/meta/inst.rs	visit_in	unit	crate::units::Path::Traverse	1
 elab/src/meta/mod.rs	replay	unit	crate::units::Path::State	1
 elab/src/meta/mod.rs	restore_trail	unit	crate::units::Path::State	1
 elab/src/meta/realize.rs	fork_realization	read		1
 elab/src/meta/synth.rs	tc_main	unit	crate::units::Path::Synth	1
 elab/src/meta/synth.rs	tc_main_budgeted	read		1
+elab/src/meta/termcache.rs	key	unit	crate::units::Path::Traverse	1
 elab/src/meta/trace.rs	trace_action	read		1
 elab/src/meta/whnf.rs	begin_heartbeats	read		1
 elab/src/meta/whnf.rs	enter_realization_heartbeats	read		1

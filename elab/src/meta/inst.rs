@@ -79,6 +79,8 @@ pub struct Caches {
     /// Discrimination-tree keys and arguments of metavariable-free terms, by term, root position, match mode,
     /// transparency and configuration.
     pub dt_key: FxHashMap<(Expr, u32), (super::discr::Key, Vec<Expr>)>,
+    /// Lazy per-node subtree visibility caches for shared discrimination tries (`InstTrie`, `SimpMatchTree`).
+    pub flat_vis: super::discr::TrieVisCaches,
     /// The constructor's type instantiated with the parameters, by structure type (of a projected term).
     pub ctor_type: FxHashMap<Expr, Expr>,
     /// Reusable scratch buffers for `DelayedPass2`.
@@ -103,6 +105,7 @@ impl Caches {
         crate::shared::clear_map(&mut self.inst_pos);
         crate::shared::clear_map(&mut self.inst_levels);
         crate::shared::clear_map(&mut self.dt_key);
+        self.flat_vis.clear();
         crate::shared::clear_map(&mut self.ctor_type);
         self.pass2.clear();
         self.ticks = 0;
@@ -127,6 +130,7 @@ impl Default for Caches {
             inst_pos: FxHashMap::default(),
             inst_levels: FxHashMap::default(),
             dt_key: FxHashMap::default(),
+            flat_vis: super::discr::TrieVisCaches::default(),
             ctor_type: FxHashMap::default(),
             pass2: Pass2Buffers::default(),
             ticks: 0,
@@ -210,6 +214,7 @@ impl Meta {
     }
     /// Fast pass-1 traversal when `self.dassign.is_empty()` (no delayed assignments exist).
     fn imv_direct_uncached_in<const NON_MVAR_HEAD: bool>(&mut self, e: Expr) -> Expr {
+        crate::units::unit(crate::units::Path::Traverse);
         let r = match self.st.get(e) {
             E::Sort(l) => {
                 let l2 = self.instantiate_level(l);
@@ -543,6 +548,7 @@ impl Meta {
             terms.push(self.instantiate_mvars(root));
             while let Some(e) = terms.pop() {
                 if !self.st.has_mvar(e) || !seen.insert(e) { continue; }
+                crate::units::unit(crate::units::Path::Traverse);
                 match self.st.get(e) {
                     E::MVar(m) => result.push(m),
                     E::App(f, a) => terms.extend([a, f]),
@@ -575,6 +581,7 @@ impl Meta {
         if !self.st.has_mvar(e) || !seen.insert(e) {
             return;
         }
+        crate::units::unit(crate::units::Path::Traverse);
         match self.st.get(e) {
             E::MVar(m) => {
                 if !out.contains(&m) {
@@ -1283,6 +1290,7 @@ impl<'a> DelayedPass2<'a> {
         if !self.m.st.ex.has_mvar(e) {
             return true;
         }
+        crate::units::unit(crate::units::Path::Traverse);
         if let Some(&r) = self.buf.resolvable_expr.get(&e) {
             return r;
         }
@@ -1468,6 +1476,7 @@ impl<'a> DelayedPass2<'a> {
         if self.can_prune(e) {
             return e;
         }
+        crate::units::unit(crate::units::Path::Traverse);
         let outer = self.in_outer_mode();
         let cache_depth = if self.open_subst_count == 0 { 0 } else { self.depth };
         if outer {

@@ -213,36 +213,61 @@ fn discrimination_tree_keys_count_the_nodes_an_insertion_reads() {
     }
 }
 
-/// A match counts one unit whatever else the trie holds: a lane process's tries hold other modules' entries
-/// (ideas/heartbeats.md, rule 6).
+/// A match counts the discrimination-tree keys and reductions it executes on visible subtrees (G4).
 #[test]
-fn a_discrimination_tree_match_counts_the_same_whatever_else_the_trie_holds() {
+fn discrimination_tree_match_counts_the_keys_it_computes() {
+    for n in [20, 40] {
+        let mut m = meta();
+        let x = m.st.nat_lit(1);
+        let e = spine(&mut m, n, x);
+        let mut trie = super::discr::Trie::new();
+        let path = m.dt_path(e).unwrap();
+        trie.insert(&path, 0);
+        trie.prepare_reads();
+        m.caches.dt_key.clear();
+        let before = by_path();
+        assert_eq!(m.dt_get_match(&trie, e).unwrap(), vec![0]);
+        assert!(since(before, Path::Discr) >= n as u64, "{n}: {}", since(before, Path::Discr));
+    }
+}
+
+/// Invisible entries from modules outside the current view are pruned before key reduction and descent, so a
+/// shared instance trie counts the same units whatever other modules a lane ran before (ideas/heartbeats.md, rule 6).
+#[test]
+fn a_discrimination_tree_match_ignores_invisible_entries_of_other_modules() {
     let mut m = meta();
     let x = m.st.nat_lit(1);
     let e = spine(&mut m, 30, x);
-    let mut alone = super::discr::Trie::new();
-    let path = m.dt_path(e).unwrap();
-    alone.insert(&path, 0);
+    let f_name = m.n("f");
+    let vis_path = vec![super::discr::Key::Const(f_name, 2), super::discr::Key::Star, super::discr::Key::Star];
+    let inv_path = m.dt_path(e).unwrap();
+    let class = m.n("C");
+    let vis_inst = m.n("vis_inst");
+    let inv_inst = m.n("inv_inst");
+    m.info.instances.push(crate::info::InstEntry {
+        name: vis_inst, class, prio: 1000, synth_order: std::rc::Rc::new(Vec::new()), scope: None, module: 0,
+    });
+    m.info.instances.push(crate::info::InstEntry {
+        name: inv_inst, class, prio: 1000, synth_order: std::rc::Rc::new(Vec::new()), scope: None, module: 1,
+    });
+    m.info.set_instance_view(&m.st.names, |module, _| module == 0);
+    let mut alone = super::discr::InstTrie::new();
+    alone.insert(&vis_path, 0);
     alone.prepare_reads();
-    let mut crowded = super::discr::Trie::new();
-    crowded.insert(&path, 0);
-    // Entries sharing the query's spine down to different leaves, which a match probes on its way.
-    for (i, k) in [2, 3, 4, 5].into_iter().enumerate() {
-        let y = m.st.nat_lit(k);
-        let other = spine(&mut m, 30, y);
-        let other_path = m.dt_path(other).unwrap();
-        crowded.insert(&other_path, 1 + i as u32);
-    }
+    let mut crowded = super::discr::InstTrie::new();
+    crowded.insert(&vis_path, 0);
+    crowded.insert(&inv_path, 1);
     crowded.prepare_reads();
-    let count = |m: &mut Meta, trie: &super::discr::Trie| {
+    let count = |m: &mut Meta, trie: &super::discr::InstTrie| {
+        m.caches.dt_key.clear();
         let before = by_path();
-        assert_eq!(m.dt_get_match(trie, e).unwrap(), vec![0]);
+        assert_eq!(m.dt_get_unify_inst(trie, e).unwrap(), vec![0]);
         crate::units::PATHS.iter().map(|&p| since(before, p)).collect::<Vec<_>>()
     };
     let a = count(&mut m, &alone);
     let b = count(&mut m, &crowded);
     assert_eq!(a, b);
-    assert_eq!(a.iter().sum::<u64>(), 1, "{a:?}");
+    assert!(a[Path::Discr as usize] >= 1 && a[Path::Discr as usize] < 10, "{a:?}");
 }
 
 /// Classes `C0 … Cn : Prop` and local instances `h0 : C0` and `h(k) : [C(k-1)] → C(k)`: the query `Cn` resolves
@@ -382,6 +407,97 @@ fn state_units_grow_with_the_assignments_a_restore_undoes() {
         m.restore(saved);
         assert!(since(before, Path::State) >= n, "{n}: {}", since(before, Path::State));
     }
+}
+
+/// Fast-path metavariable instantiation (`imv_direct`) counts traversal units growing with the spine depth (G4).
+#[test]
+fn instantiate_mvars_direct_units_grow_with_term_depth() {
+    for n in [20u32, 40] {
+        let mut m = meta();
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let mv = m.new_mvar(nat, MKind::Natural);
+        let E::MVar(i) = m.st.get(mv) else { unreachable!() };
+        let e = spine(&mut m, n, mv);
+        let zero = m.st.nat_lit(0);
+        m.assign(i, zero);
+        let before = by_path();
+        let out = m.instantiate_mvars(e);
+        assert!(!m.st.ex.has_any_mvar(out));
+        assert!(since(before, Path::Traverse) >= n as u64, "{n}: {}", since(before, Path::Traverse));
+    }
+}
+
+/// Canonical shape-key hashing (`ShapeKeys::key`) counts traversal units growing with term depth (G4).
+#[test]
+fn shape_key_units_grow_with_term_depth() {
+    for n in [20u32, 40] {
+        let mut m = meta();
+        let x = m.st.nat_lit(1);
+        let e = spine(&mut m, n, x);
+        let mut keys = super::termcache::ShapeKeys::<true>::default();
+        let before = by_path();
+        let _ = keys.key(&m.st, e);
+        assert!(since(before, Path::Traverse) >= n as u64, "{n}: {}", since(before, Path::Traverse));
+    }
+}
+
+/// `simp` and `dsimp` count traversal units growing with the term visited and count cache hits (G4).
+#[test]
+fn simp_and_dsimp_units_grow_with_term_depth() {
+    for n in [15u32, 30] {
+        let mut m = meta();
+        let x = m.st.nat_lit(1);
+        let e = spine(&mut m, n, x);
+        let mut el = crate::elab::Elab::new(m);
+        let mut ctx = crate::elab::simp::SimpCtx::new(Vec::new(), Default::default());
+        let before = by_path();
+        el.dsimp(&mut ctx, e).unwrap();
+        let dsimp_units = since(before, Path::Traverse);
+        assert!(dsimp_units >= n as u64, "dsimp {n}: {dsimp_units}");
+        let before = by_path();
+        el.simp(&mut ctx, e).unwrap();
+        let simp_units = since(before, Path::Traverse);
+        assert!(simp_units >= n as u64, "simp {n}: {simp_units}");
+        // Memoized cache hit still counts its probe.
+        let before = by_path();
+        el.simp(&mut ctx, e).unwrap();
+        assert!(since(before, Path::Traverse) >= 1, "simp cache hit probe");
+    }
+}
+
+/// `omega`'s linear constraint elimination counts units growing with the constraint system (G4).
+#[test]
+fn omega_units_grow_with_constraint_elimination() {
+    struct NoAtoms;
+    impl crate::elab::omega::Atoms for NoAtoms {
+        fn bmod_atom(&mut self, _: &num_bigint::BigInt, _: &crate::elab::omega::Coeffs) -> usize {
+            unreachable!()
+        }
+    }
+    let solve = |n: usize| {
+        let mut p = crate::elab::omega::Problem::default();
+        let zero = num_bigint::BigInt::from(0);
+        // Chain of n equalities x_0 = x_1 = ... = x_n, then x_0 >= 1 and x_n <= 0 (contradiction).
+        for i in 0..n {
+            let mut c = vec![num_bigint::BigInt::from(0); n + 1];
+            c[i] = num_bigint::BigInt::from(1);
+            c[i + 1] = num_bigint::BigInt::from(-1);
+            p.add_assumption(&zero, c, true, i);
+        }
+        let mut c_lo = vec![num_bigint::BigInt::from(0); n + 1];
+        c_lo[0] = num_bigint::BigInt::from(1);
+        p.add_assumption(&num_bigint::BigInt::from(-1), c_lo, false, n);
+        let mut c_hi = vec![num_bigint::BigInt::from(0); n + 1];
+        c_hi[n] = num_bigint::BigInt::from(-1);
+        p.add_assumption(&zero, c_hi, false, n + 1);
+        let before = by_path();
+        p.run(&mut NoAtoms);
+        assert!(!p.possible());
+        since(before, Path::Order)
+    };
+    let small = solve(10);
+    let large = solve(25);
+    assert!(small >= 10 && large > small, "{small} {large}");
 }
 
 /// R1 of ideas/heartbeats.md, measured in isolation: each path's instructions per unit on its G4 case, at two sizes to

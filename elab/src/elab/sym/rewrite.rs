@@ -7,7 +7,7 @@ use super::{ArgInfo, SymState};
 use crate::core::Core;
 use crate::elab::Elab;
 use crate::expr::{E, Expr};
-use crate::meta::discr::{Key, MatchTree, Trie, TrieRead};
+use crate::meta::discr::{Key, Trie, TrieRead};
 use crate::meta::{R, err};
 use crate::name::Name;
 use std::rc::Rc;

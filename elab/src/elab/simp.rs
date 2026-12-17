@@ -806,6 +806,7 @@ impl<C: Core> Elab<C> {
         if ctx.cfg.memoize {
             let key = ctx.alpha_keys.key(self.m.st_ref(), e);
             if let Some(&r) = ctx.cache.get(&key) {
+                crate::units::unit(crate::units::Path::Traverse);
                 return Ok(r);
             }
         }
@@ -836,6 +837,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn simp_loop_core(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
+        crate::units::unit(crate::units::Path::Traverse);
         if self.trace_simp {
             eprintln!("simp {}", self.show(e));
         }
@@ -877,6 +879,7 @@ impl<C: Core> Elab<C> {
         if !self.m.st_ref().has_fvar(e) {
             return e;
         }
+        crate::units::unit(crate::units::Path::Traverse);
         if let Some(&r) = cache.get(&e) {
             return r;
         }
@@ -1499,6 +1502,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `deltaExpand`: unfold every occurrence of the constants `cs` (`delta?`, `betaRev (useZeta := true)`
     /// with the arguments), revisiting the result.
     pub(super) fn delta_expand(&mut self, e: Expr, cs: &[Name], cache: &mut FxHashMap<Expr, Expr>) -> Expr {
+        crate::units::unit(crate::units::Path::Traverse);
         if let Some(&r) = cache.get(&e) {
             return r;
         }
@@ -2749,19 +2753,31 @@ impl<C: Core> Elab<C> {
         } else {
             ctx.sets.iter().copied().map(Some).collect()
         };
+        let active = self.scope.active.shared().clone();
+        let scope_hash = {
+            use std::hash::{Hash, Hasher};
+            let mut h = rustc_hash::FxHasher::default();
+            active.as_slice().hash(&mut h);
+            h.finish()
+        };
         for gi in 0..sets.len() {
             let set = sets[gi];
             let simp_sets = self.m.info().simp_sets.clone();
             let flat = set.and_then(|set| simp_sets.get(&set));
-            let mapped = flat.map(|f| if post { f.post } else { f.pre });
-            let added_from = flat.map_or(0, |f| f.len());
             let added_set = set.and_then(|set| self.m.info().simp_data.get(&set).cloned());
-            let added = added_set.as_deref().map(|s| if post { &s.post } else { &s.pre }).filter(|t| !t.is_empty());
+            let added_nonempty = added_set.as_deref().filter(|s| !(if post { &s.post } else { &s.pre }).is_empty());
             let local = (gi == 0).then(|| if post { &ctx.local_post } else { &ctx.local_pre }).filter(|t| !t.is_empty());
-            if mapped.is_none() && added.is_none() && local.is_none() {
+            if flat.is_none() && added_nonempty.is_none() && local.is_none() {
                 continue;
             }
-            let tree = SimpMatchTree { mapped, added, local, added_from };
+            let tree = SimpMatchTree {
+                mapped: flat,
+                added: added_nonempty,
+                local,
+                post,
+                active: &active,
+                scope_hash,
+            };
             let found = self.simp_matches(ctx, &tree, e)?;
             if self.trace_simp {
                 let count = found.iter().filter(|((m, _), _)| matches!(m, SimpMatch::Local(_))).count();
@@ -2815,13 +2831,10 @@ impl<C: Core> Elab<C> {
                     }
                 }
             }
-            // The candidates are the visible theorems (`Meta::uncounted_match`).
-            for _ in &cands {
-                crate::units::unit(crate::units::Path::Discr);
-            }
             // Lean sorts stably by priority after the lookup. Import order changes the order within each leaf.
             cands.sort_by_key(|c| (std::cmp::Reverse(c.priority), c.extra, c.leaf, c.rank));
             for RewriteCandidate { set, index: i, extra: args, .. } in cands {
+                crate::units::unit(crate::units::Path::Traverse);
                 let arity = if ctx.cfg.index { RewriteArity::Extra(args) } else { RewriteArity::Root(args) };
                 if let Some(set) = set {
                     let (origin, inv, proof, perm, rfl, erased) = {
@@ -2920,22 +2933,27 @@ impl<C: Core> Elab<C> {
         if ctx.stats.diag.bad_keys.iter().any(|(o, k, _)| o.id() == origin.id() && *k == keys) {
             return Ok(());
         }
+        let active = self.scope.active.shared().clone();
+        let scope_hash = {
+            use std::hash::{Hash, Hasher};
+            let mut h = rustc_hash::FxHasher::default();
+            active.as_slice().hash(&mut h);
+            h.finish()
+        };
         let found = self.with_simp_reductions(ctx.cfg, true, |me| {
             if let Some(set) = set {
                 let simp_sets = me.m.info().simp_sets.clone();
                 let flat = simp_sets.get(&set);
-                let indexed = flat.map(|f| if post { f.post } else { f.pre });
-                let from = flat.map_or(0, |f| f.len());
                 let added = me.m.info().simp_data.get(&set).cloned();
-                if id < from {
-                    if let Some(t) = indexed {
-                        return Ok(me.m.dt_get_match_with_extra(&t, e)?.iter().any(|&(i, _)| i == id));
-                    }
-                } else if let Some(s) = added {
-                    let t = if post { &s.post } else { &s.pre };
-                    return Ok(me.m.dt_get_match_with_extra(t, e)?.iter().any(|&(i, _)| i + from == id));
-                }
-                Ok(false)
+                let tree = SimpMatchTree {
+                    mapped: flat,
+                    added: added.as_deref(),
+                    local: None,
+                    post,
+                    active: &active,
+                    scope_hash,
+                };
+                Ok(me.m.dt_get_match_with_extra(&tree, e)?.iter().any(|&((m, _), _)| matches!(m, SimpMatch::Set(i) if i == id)))
             } else {
                 let trie = if post { &ctx.local_post } else { &ctx.local_pre };
                 Ok(me.m.dt_get_match_with_extra(trie, e)?.iter().any(|&(i, _)| i == id))
@@ -3979,6 +3997,7 @@ impl<C: Core> Elab<C> {
     /// Cached by term (`Meta.transformWithCache`): binders add fresh variables, so their open bodies have
     /// distinct keys even when the transformation cache is shared by successive `dsimp` calls.
     fn dsimp_go(&mut self, ctx: &mut SimpCtx, e: Expr, depth: u32, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
+        crate::units::unit(crate::units::Path::Traverse);
         if let Some(&r) = cache.get(&e) {
             return Ok(r);
         }

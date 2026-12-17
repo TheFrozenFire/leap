@@ -346,6 +346,7 @@ impl Problem {
         let mut fuel = 10_000;
         while self.possible() && fuel > 0 {
             fuel -= 1;
+            crate::units::unit(crate::units::Path::Order);
             let Some((c, m)) = self.select_equality() else { return };
             if m.is_one() { self.solve_easy_equality(&c) } else { self.deal_with_hard_equality(&c, atoms) }
         }
@@ -409,6 +410,7 @@ impl Problem {
         }
         for (f, b) in &best.lower {
             for (g, a) in &best.upper {
+                crate::units::unit(crate::units::Path::Order);
                 r.add_constraint(Fact::tidy(Fact::combo(a, f, &-b, g)));
             }
         }

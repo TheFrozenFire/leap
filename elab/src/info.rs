@@ -370,11 +370,17 @@ pub struct InstEntry {
 /// The instances a view sees, by index: those loaded after the view was made (the current module's) included.
 #[derive(Clone, Default)]
 pub(crate) struct InstanceView {
+    id: u64,
     len: usize,
     bits: std::rc::Rc<Vec<u64>>,
 }
 
 impl InstanceView {
+    fn new(len: usize, bits: Vec<u64>) -> Self {
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self { id, len, bits: std::rc::Rc::new(bits) }
+    }
     fn contains(&self, index: u32) -> bool {
         let i = index as usize;
         i >= self.len || self.bits[i / 64] & (1 << (i % 64)) != 0
@@ -680,6 +686,22 @@ pub struct SimpSet {
     pub(crate) unfold_thms: im::HashMap<Name, Vec<(Vec<Name>, u32)>, rustc_hash::FxBuildHasher>,
 }
 
+impl SimpSet {
+    pub(crate) fn thm(&self, i: u32) -> SetThm {
+        let t = &self.thms[i as usize].thm;
+        SetThm {
+            origin: t.origin,
+            inv: t.inv,
+            proof: t.proof,
+            prio: t.prio,
+            perm: t.perm,
+            rfl: t.rfl,
+            scope: t.scope,
+            module: t.module,
+        }
+    }
+}
+
 /// The first word of a snapshot's `consts.bin`: the layout of the constant records `env::write_const` writes, changed
 /// with it. Defined here, it is part of [`SCHEMA`], so that elaborators of another layout refuse the snapshot.
 /// Constant records start with a name id, which stays far below it.
@@ -865,7 +887,7 @@ impl<'a> FlatSet<'a> {
     pub(crate) fn len(&self) -> u32 {
         self.thms.len() as u32
     }
-    fn thm(&self, i: u32) -> SetThm {
+    pub(crate) fn thm(&self, i: u32) -> SetThm {
         let t = &self.thms[i as usize];
         SetThm {
             origin: Name(t.origin),
@@ -2789,7 +2811,7 @@ impl Info {
                 bits[i / 64] |= 1 << (i % 64);
             }
         }
-        self.inst_view = InstanceView { len: n, bits: std::rc::Rc::new(bits) };
+        self.inst_view = InstanceView::new(n, bits);
     }
     /// Retain the shared branch points of the build's dependency import sequences. Sources between two
     /// branch points can update one view without retaining their intermediate persistent-map roots.
@@ -2951,6 +2973,11 @@ impl Info {
         self.inst_view.contains(index)
     }
 
+    /// Monotonic identifier of the current instance view, bumped on every [`Info::set_instance_view`].
+    pub(crate) fn instance_view_id(&self) -> u64 {
+        self.inst_view.id
+    }
+
     /// Make `inst_view` the instances `sees(module, private_name)` accepts, asking `sees` once per module and kind of
     /// name.
     pub(crate) fn set_instance_view(&mut self, names: &Names, mut sees: impl FnMut(u32, bool) -> bool) {
@@ -2985,7 +3012,7 @@ impl Info {
             };
             if seen { bits[i / 64] |= 1 << (i % 64); }
         }
-        self.inst_view = InstanceView { len: n, bits: std::rc::Rc::new(bits) };
+        self.inst_view = InstanceView::new(n, bits);
     }
 }
 
