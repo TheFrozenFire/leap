@@ -1367,11 +1367,17 @@ impl<'a> DelayedPass2<'a> {
         for (i, &fv) in fvars.iter().enumerate() {
             let key = if no_alias { fv } else { self.m.st.fvar_root(fv) };
             let val = visited_args[i];
-            if no_alias
-                && matches!(self.m.st.get(val), E::FVar(v) if v == fv)
-                && !self.buf.fvar_subst.contains_key(&key)
-            {
-                continue;
+            match self.buf.fvar_subst.get(&key) {
+                None => {
+                    if no_alias && matches!(self.m.st.get(val), E::FVar(v) if v == fv) {
+                        continue;
+                    }
+                }
+                Some(&prev) => {
+                    if prev.value == val && (self.m.st.ex.lbr(val) == 0 || prev.depth == self.depth) {
+                        continue;
+                    }
+                }
             }
             if !pushed_scope {
                 self.buf.cache.push();
@@ -1552,6 +1558,10 @@ impl<'a> DelayedPass2<'a> {
             self.result_scope = saved_result_scope;
             r
         } else {
+            if self.result_scope == 0 && self.m.st.ex.has_mvar(e) {
+                self.buf.outer_cache.insert(e, r);
+                self.m.imv_memo.put(e.0, r.0, self.m.assign_epoch, self.m.undo_epoch, true);
+            }
             let r = self.buf.cache.insert((e, cache_depth), r, self.result_scope);
             self.result_scope = saved_result_scope.max(self.result_scope);
             r
