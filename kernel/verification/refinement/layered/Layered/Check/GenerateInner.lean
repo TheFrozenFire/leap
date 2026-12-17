@@ -1137,8 +1137,7 @@ theorem has_unfixed_data_field_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
       (b = false → ∃ rbP gs fqs,
         FieldsFixedOrPropAt (engineWorld ck'.en) G'.locals Δ ck'.en rc params.val.length pqs rbP gs fqs ∧ ValueFree ck'.en.locals fqs ∧
-        (GadgetsInv ck.en.t rows ck.gadgets → GadgetsInv ck'.en.t rows gs) ∧
-        ∃ h, RawTermDenotes (termCell ck'.en.t.scope) h (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0)) := by
+        (GadgetsInv ck.en.t rows ck.gadgets → GadgetsInv ck'.en.t rows gs)) := by
   unfold inductive.has_unfixed_data_field at h
   obtain ⟨⟨r, ck1⟩, hcf, h⟩ := bind_eq_ok h
   simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -1153,7 +1152,7 @@ theorem has_unfixed_data_field_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker
     unfold alloc.vec.IntoIteratorVec.into_iter at hiter
     cases Result.ok_injective hiter
     obtain ⟨sres, hs, h⟩ := bind_eq_ok h
-    obtain ⟨G1, rbP, fqs, rbF, hq1, hg, -, hpeel, ⟨handle, hbody⟩, hrun, free, hfresh, hfp, hnpi, hret⟩ :=
+    obtain ⟨G1, rbP, fqs, rbF, hq1, hg, -, hpeel, -, hrun, free, hfresh, hfp, hnpi, hret⟩ :=
       ctor_fields_ok hcf hinv ho hrc hps
     obtain ⟨hraOK, -, hraR⟩ := terms_spine_spec hret hsp
     cases sres with
@@ -1170,7 +1169,7 @@ theorem has_unfixed_data_field_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker
       refine ⟨G', hq1.trans hq', fun hb => ?_⟩
       obtain ⟨-, hall⟩ := hres hb
       refine ⟨rbP, ck1.gadgets, fqs, ?_, free.grow' hrun hq'.locals,
-        fun h => (hg h).mono hq'.xN hq'.xL, handle, hbody.mono hq'.xN.cells⟩
+        fun h => (hg h).mono hq'.xN hq'.xL⟩
       refine ⟨fields, ret, rbF, hpeel, hrun.grow hq'.xN hq'.locals, hfp, hnpi, fun p hp q hq => ?_,
         hret.mono hq'.xN.cells, fun f hf =>
         (hall f hf).imp (fun hm => ⟨ra, hraOK, hraR.imp fun _ _ h => h.mono hq'.xN.cells, hm⟩) id⟩
@@ -1192,8 +1191,7 @@ theorem eliminates_only_into_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Chec
         (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧ RawTermDenotes (termCell ck.en.t.scope) c0.d.ty rc ∧
           ∃ rbP gs fqs,
             FieldsFixedOrPropAt (engineWorld ck'.en) G'.locals Δ ck'.en rc params.val.length pqs rbP gs fqs ∧ ValueFree ck'.en.locals fqs ∧
-            (GadgetsInv ck.en.t rows ck.gadgets → GadgetsInv ck'.en.t rows gs) ∧
-            ∃ h, RawTermDenotes (termCell ck'.en.t.scope) h (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0))) := by
+            (GadgetsInv ck.en.t rows ck.gadgets → GadgetsInv ck'.en.t rows gs))) := by
   unfold inductive.eliminates_only_into_prop at h
   obtain ⟨bp, hbp, h⟩ := bind_eq_ok h
   cases bp with
