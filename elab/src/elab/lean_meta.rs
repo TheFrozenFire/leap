@@ -5527,9 +5527,6 @@ impl<C: Core> Elab<C> {
         if let Some(mut m) = Meta::<C>::enter_alone() {
             m.rt.host.frozen_mctxs.forget_tactics();
         }
-        if self.in_file && lean_rt::obj::release_unused_small_objects() != 0 {
-            crate::elab::return_freed_memory();
-        }
         r
     }
 
