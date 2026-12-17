@@ -3249,7 +3249,8 @@ private theorem copyExprScoped (gL : LitGate) (Allow : U32 → Prop) (F : Nat �
         (source.mono hx1 (fun _ x => x)) rebuild run
       exact ⟨grow.trans grow1, keep1, memoValid1, scoped1⟩
 
-private theorem newHashEmpty {V : Type} {memo : std.collections.hash.map.HashMap U32 V
+/-- Whenever the default constructor for `HashMap U32 V` (with `FxBuildHasher` and the global allocator) returns `.ok memo`, `memo.contents.entries` is empty (`[]`). Used when initializing memo maps in `copy_levels` and template construction. -/
+theorem newHashEmpty {V : Type} {memo : std.collections.hash.map.HashMap U32 V
     rustc_hash.FxBuildHasher alloc.alloc.Global}
     (h : std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default U32 V
       rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = .ok memo) : memo.contents.entries = [] := by

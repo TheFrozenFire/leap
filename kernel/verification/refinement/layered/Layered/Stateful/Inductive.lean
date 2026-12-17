@@ -7201,30 +7201,33 @@ private theorem nested_new_mapping {s s' : parse.Input} {checks checks' : nbe.St
 
 private theorem add_auxiliary_ctor_mapping_fields {self out : inductive.Nested} {inp inp' : parse.Input}
     {j aux cn : U32} {idx : Usize} {us params : Slice U32} {slot : U32}
-    (hnone : self.local_names = none)
     (h : inductive.Nested.add_auxiliary_ctor self inp j aux idx cn us params =
       .ok (.Ok slot, out, inp')) :
-    out.mapping = self.mapping ∧ out.inds = self.inds ∧ out.local_names = none := by
+    out.mapping = self.mapping ∧ out.inds = self.inds ∧ (self.local_names = none → out.local_names = none) := by
   unfold inductive.Nested.add_auxiliary_ctor at h
   obtain ⟨entry, _, h⟩ := bind_eq_ok h
   cases entry with
-  | Err err => cases Result.ok_injective h
-  | Ok d =>
+  | Err _ => cases Result.ok_injective h
+  | Ok _ =>
     iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨r, scratch⟩, fresh, h⟩ := bind_eq_ok h
-    obtain ⟨eq, same⟩ := freshLocalNameNone hnone fresh
-    subst r
-    subst scratch
-    unwind h
-    all_goals first
-      | (cases Result.ok_injective h; exact ⟨rfl, rfl, hnone⟩)
-      | (cases Result.ok_injective h)
+    obtain ⟨⟨r1, self1⟩, hfresh, h⟩ := bind_eq_ok h
+    cases r1 with
+    | Err _ => cases Result.ok_injective h
+    | Ok val1 =>
+      have fields : self1.mapping = self.mapping ∧ self1.inds = self.inds ∧
+          (self.local_names = none → self1.local_names = none) := by
+        obtain ⟨eq, fresh, _⟩ := nested_fresh_local_name_spec hfresh
+        exact ⟨by rw [eq], by rw [eq], fun h => (fresh h).2⟩
+      cases val1 <;> unwind h <;> first
+        | (cases Result.ok_injective h; exact fields)
+        | cases Result.ok_injective h
 
 private theorem add_auxiliary_loop_mapping_fields (us params : Slice U32) (j aux : U32) :
     ∀ it (self : inductive.Nested) inp cs out,
       inductive.Nested.add_auxiliary_loop us params it self inp j aux cs = .ok out →
       match out with
-      | .inl out => self.local_names = none → out.1.mapping = self.mapping ∧ out.1.inds = self.inds ∧ out.1.local_names = none
+      | .inl out => out.1.mapping = self.mapping ∧ out.1.inds = self.inds ∧
+          (self.local_names = none → out.1.local_names = none)
       | .inr out => ∀ n, out.1 ≠ .Ok n := by
   partial_induct inductive.Nested.add_auxiliary_loop
   intro loop ih it self inp cs out run
@@ -7232,7 +7235,7 @@ private theorem add_auxiliary_loop_mapping_fields (us params : Slice U32) (j aux
   cases o with
   | none =>
     cases Result.ok_injective run
-    exact fun hnone => ⟨rfl, rfl, hnone⟩
+    exact ⟨rfl, rfl, id⟩
   | some p =>
     obtain ⟨idx, cn⟩ := p
     obtain ⟨⟨verdict, mid, sin⟩, ctorRun, run⟩ := bind_eq_ok run
@@ -7243,12 +7246,10 @@ private theorem add_auxiliary_loop_mapping_fields (us params : Slice U32) (j aux
       cases impossible
     | Ok slot =>
       obtain ⟨cs', _, run⟩ := bind_eq_ok run
+      have hm := add_auxiliary_ctor_mapping_fields ctorRun
       have step := ih _ _ _ _ _ run
       cases out with
-      | inl out =>
-        intro hnone
-        obtain ⟨hm, hi, hl⟩ := add_auxiliary_ctor_mapping_fields hnone ctorRun
-        exact ⟨(step hl).1.trans hm, (step hl).2.1.trans hi, (step hl).2.2⟩
+      | inl out => exact ⟨step.1.trans hm.1, step.2.1.trans hm.2.1, step.2.2 ∘ hm.2.2⟩
       | inr out => exact step
 
 private theorem add_auxiliary_mapping {self out : inductive.Nested} {inp inp' : parse.Input}
@@ -7295,8 +7296,8 @@ private theorem add_auxiliary_mapping {self out : inductive.Nested} {inp inp' : 
             obtain ⟨_, _, h⟩ := bind_eq_ok h
             obtain ⟨inds, indsPush, h⟩ := bind_eq_ok h
             cases Result.ok_injective h
-            obtain ⟨mapEq, indsEq, localNone⟩ := frames hnone'
-            refine ⟨localNone, ?_⟩
+            obtain ⟨mapEq, indsEq, localNone⟩ := frames
+            refine ⟨localNone hnone', ?_⟩
             unfold NestedMappingOK
             dsimp only at mapEq indsEq ⊢
             have mappingEq : mapping.val = self.mapping.val ++ [(aux, occ)] := by
@@ -7475,56 +7476,6 @@ private theorem auxiliary_name_mapping_eq {self out : inductive.Nested} {inp inp
       cases Result.ok_injective h
       rw [hself1]
 
-private theorem add_auxiliary_ctor_mapping_eq {self out : inductive.Nested} {inp inp' : parse.Input}
-    {j aux cn : U32} {idx : Usize} {us params : Slice U32} {slot : U32}
-    (h : inductive.Nested.add_auxiliary_ctor self inp j aux idx cn us params =
-      .ok (.Ok slot, out, inp')) :
-    out.mapping = self.mapping := by
-  unfold inductive.Nested.add_auxiliary_ctor at h
-  obtain ⟨entry, _, h⟩ := bind_eq_ok h
-  cases entry with
-  | Err _ => cases Result.ok_injective h
-  | Ok _ =>
-    iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨r1, self1⟩, hfresh, h⟩ := bind_eq_ok h
-    cases r1 with
-    | Err _ => cases Result.ok_injective h
-    | Ok val1 =>
-      have hmap1 : self1.mapping = self.mapping := by
-        rw [(nested_fresh_local_name_spec hfresh).1]
-      cases val1 <;> unwind h <;> first
-        | (cases Result.ok_injective h; exact hmap1)
-        | cases Result.ok_injective h
-
-private theorem add_auxiliary_loop_mapping_eq (us params : Slice U32) (j aux : U32) :
-    ∀ it (self : inductive.Nested) inp cs out,
-      inductive.Nested.add_auxiliary_loop us params it self inp j aux cs = .ok out →
-      match out with
-      | .inl out => out.1.mapping = self.mapping
-      | .inr out => ∀ n, out.1 ≠ .Ok n := by
-  partial_induct inductive.Nested.add_auxiliary_loop
-  intro loop ih it self inp cs out run
-  obtain ⟨⟨o, it'⟩, _, run⟩ := bind_eq_ok run
-  cases o with
-  | none =>
-    cases Result.ok_injective run
-    rfl
-  | some p =>
-    obtain ⟨idx, cn⟩ := p
-    obtain ⟨⟨verdict, mid, sin⟩, ctorRun, run⟩ := bind_eq_ok run
-    cases verdict with
-    | Err e =>
-      cases Result.ok_injective run
-      intro _ impossible
-      cases impossible
-    | Ok slot =>
-      obtain ⟨cs', _, run⟩ := bind_eq_ok run
-      have hm := add_auxiliary_ctor_mapping_eq ctorRun
-      have step := ih _ _ _ _ _ run
-      cases out with
-      | inl out => exact step.trans hm
-      | inr out => exact step
-
 private theorem add_auxiliary_mapping_prefix {self out : inductive.Nested} {inp inp' : parse.Input}
     {j aux : U32} {us params : Slice U32}
     (h : inductive.Nested.add_auxiliary self inp j us params = .ok (.Ok aux, out, inp')) :
@@ -7556,7 +7507,7 @@ private theorem add_auxiliary_mapping_prefix {self out : inductive.Nested} {inp 
           obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
           iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h
           obtain ⟨auxResult, loop, h⟩ := bind_eq_ok h
-          have frames := add_auxiliary_loop_mapping_eq _ _ _ _ _ _ _ _ _ loop
+          have frames := add_auxiliary_loop_mapping_fields _ _ _ _ _ _ _ _ _ loop
           cases auxResult with
           | inr failed =>
             have eq := congrArg Prod.fst (Result.ok_injective h)
@@ -7566,7 +7517,7 @@ private theorem add_auxiliary_mapping_prefix {self out : inductive.Nested} {inp 
             iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
             cases Result.ok_injective h
             dsimp only at frames ⊢
-            rw [frames, Layered.Nbe.vec_push push, hmap1]
+            rw [frames.1, Layered.Nbe.vec_push push, hmap1]
             exact List.prefix_append _ _
 
 private theorem replace_uncached_loop_mapping_prefix (e f n : U32) (empty : Bool) (np : Usize)
@@ -7766,42 +7717,6 @@ private theorem nested_replace_mapping_prefix :
       obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
       cases Result.ok_injective run
       exact hpre
-
-private theorem nested_replace_ctors_loop_mapping_prefix :
-    ∀ (self : inductive.Nested) (input : parse.Input) (idx : Usize)
-      (out : inductive.Nested) (inp' : parse.Input),
-      inductive.Nested.replace_ctors_loop self input idx = .ok (.Ok (), out, inp') →
-      self.mapping.val <+: out.mapping.val := by
-  partial_induct inductive.Nested.replace_ctors_loop
-  intro loop ih self inp idx out inp' run
-  dsimp only at run
-  split at run
-  · iterate 3 obtain ⟨_, _, run⟩ := bind_eq_ok run
-    split at run
-    · obtain ⟨_, _, run⟩ := bind_eq_ok run
-      cases Result.ok_injective run
-    · obtain ⟨⟨inst, sin⟩, _, run⟩ := bind_eq_ok run
-      cases inst with
-      | Err _ => cases Result.ok_injective run
-      | Ok body =>
-        obtain ⟨⟨replaced, mid, sin'⟩, step, run⟩ := bind_eq_ok run
-        cases replaced with
-        | Err _ => cases Result.ok_injective run
-        | Ok value =>
-          have hpre1 := nested_replace_mapping_prefix self sin body value mid sin' step
-          obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
-          obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
-          obtain ⟨_, _, run⟩ := bind_eq_ok run
-          have hpre2 := ih _ _ _ _ _ run
-          exact hpre1.trans hpre2
-  · cases Result.ok_injective run
-    exact List.prefix_refl _
-
-private theorem nested_replace_ctors_mapping_prefix {self out : inductive.Nested}
-    {input inp' : parse.Input}
-    (h : inductive.Nested.replace_ctors self input = .ok (.Ok (), out, inp')) :
-    self.mapping.val <+: out.mapping.val :=
-  nested_replace_ctors_loop_mapping_prefix _ _ _ _ _ h
 
 private theorem template_synthetic_not_denotesName {s s1 s2 : parse.Input}
     {checks0 checks1 : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
@@ -40229,19 +40144,6 @@ private theorem closeFreeAt_abstractParam (np cb : Nat) :
     have ihs := closeFreeAt_abstractParam np cb depth s ds hbd hds
     simp only [DExpr.abstractParam, ihs, closeFreeAt, Option.pure_def]
 
-private theorem closeFreeAt_apps (np cb : Nat) (f : OpenTerm) (xs : List OpenTerm)
-    (df : DExpr SessionHead) (dxs : List (DExpr SessionHead))
-    (hf : closeFreeAt np cb f = some df) (hxs : xs.mapM (closeFreeAt np cb) = some dxs) :
-    closeFreeAt np cb (OpenTermH.apps f xs) = some (dxs.foldl .app df) := by
-  induction xs generalizing f df dxs with
-  | nil =>
-    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hxs
-    subst hxs; exact hf
-  | cons x xs ih =>
-    simp only [List.mapM_cons, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hxs
-    obtain ⟨dx, hdx, drest, hdrest, rfl⟩ := hxs
-    exact ih (.app f x) (.app df dx) drest (by simp [closeFreeAt, hf, hdx]) hdrest
-
 private theorem closeFreeAt_spine (np cb : Nat) (oe : OpenTerm) (d : DExpr SessionHead)
     (hcl : closeFreeAt np cb oe = some d) :
     closeFreeAt np cb oe.spine.1 = some d.spine.1 ∧
@@ -41567,15 +41469,6 @@ private theorem discovery_copy_nil (ls : List RawUniv) (d : DExpr SessionHead) :
     simp [DExpr.copyLevels, many]
   | _ => simp_all [DExpr.copyLevels]
 
-private theorem discovery_empty_memo {V : Type} {memo : std.collections.hash.map.HashMap U32 V
-    rustc_hash.FxBuildHasher alloc.alloc.Global}
-    (h : std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default U32 V
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = .ok memo) : memo.contents.entries = [] := by
-  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  rfl
-
 private theorem discovery_copy_levels {s : parse.Input} {e r : U32} {t : term.Terms}
     {params levels : Slice U32} {ps : List Model.Name} {ls : List RawUniv} {d : DExpr SessionHead}
     (keys : NameKeysOK s.env) (phys : TermsPhysOK s.t)
@@ -41611,11 +41504,11 @@ private theorem discovery_copy_levels {s : parse.Input} {e r : U32} {t : term.Te
     obtain ⟨_, nz, created⟩ := bind_eq_ok created
     cases Result.ok_injective created
     refine ⟨names, den, fun _ _ mem => ?_, fun _ _ _ mem => ?_⟩
-    · simp [discovery_empty_memo nz] at mem
-    · simp [discovery_empty_memo cp] at mem
+    · simp [newHashEmpty nz] at mem
+    · simp [newHashEmpty cp] at mem
   have cached : DiscoveryMemoValid s ps ls memo := by
     intro i j mem
-    simp [discovery_empty_memo init] at mem
+    simp [newHashEmpty init] at mem
   obtain ⟨⟨_, _, _, _⟩, step, run⟩ := bind_eq_ok run
   cases Result.ok_injective run
   obtain ⟨post, ext, _, _, result⟩ := discovery_copy_go _ _ _ _ _ step s d rfl keys phys valid cached input
@@ -43302,26 +43195,24 @@ private theorem discovery_member {k : Model.K} (hinv : Model.Inv k) {s : parse.I
   rw [nr]
   exact decls
 
-private theorem discovery_prefix {s sl : Slice U32} {a : Usize}
-    (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeToUsizeSlice U32) s { «end» := a } = .ok sl) :
-    sl.val = s.val.take a.val := by
-  unfold core.slice.index.Slice.index at h
-  dsimp only [core.slice.index.SliceIndexRangeToUsizeSlice] at h
-  unfold core.slice.index.SliceIndexRangeToUsizeSlice.index at h
-  split at h
-  · cases Result.ok_injective h
-    simp [Slice.from_val, List.slice]
-  · simp at h
-
-private theorem discovery_suffix {s sl : Slice U32} {a : Usize}
+private theorem slice_index_from_val {s sl : Slice U32} {a : Usize}
     (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeFromUsizeSlice U32) s { start := a } = .ok sl) :
     sl.val = s.val.drop a.val := by
   unfold core.slice.index.Slice.index at h
   dsimp only [core.slice.index.SliceIndexRangeFromUsizeSlice] at h
   unfold core.slice.index.SliceIndexRangeFromUsizeSlice.index at h
   split at h
-  · cases Result.ok_injective h
-    simp [Slice.drop, Slice.from_val]
+  · cases Result.ok_injective h; simp [Slice.drop]
+  · simp at h
+
+private theorem slice_index_to_val {s sl : Slice U32} {a : Usize}
+    (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeToUsizeSlice U32) s { «end» := a } = .ok sl) :
+    sl.val = s.val.take a.val := by
+  unfold core.slice.index.Slice.index at h
+  dsimp only [core.slice.index.SliceIndexRangeToUsizeSlice] at h
+  unfold core.slice.index.SliceIndexRangeToUsizeSlice.index at h
+  split at h
+  · cases Result.ok_injective h; simp [List.slice]
   · simp at h
 
 private def DiscoverySelect (ns : inductive.Nested) (s : parse.Input) (j target aux : U32)
@@ -43377,7 +43268,7 @@ private theorem discovery_siblings_induct
           obtain ⟨⟨y, t₃⟩, finalApps, select⟩ := bind_eq_ok select
           cases Result.ok_injective select
           exact ⟨rfl, Or.inr ⟨eq, _, _, _, _, xs, _, _, constant, apps,
-            by rw [discovery_suffix cut, args_deref argsOK view'], finalApps, rfl, rfl⟩⟩
+            by rw [slice_index_from_val cut, args_deref argsOK view'], finalApps, rfl, rfl⟩⟩
         · rename_i ne
           cases Result.ok_injective select
           exact ⟨rfl, Or.inl ⟨ne, rfl, rfl⟩⟩
@@ -43388,7 +43279,7 @@ private theorem discovery_siblings_induct
       have succ := Leap.Refinement.Models.usize_wrapping_succ_val atIndex
         (List.getElem?_eq_some_iff.mp atJ).choose (alloc.vec.Vec.len_ineq all)
       refine step _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ atJ (Layered.Nbe.Physical.smallvec_deref_val readLv)
-        (by rw [discovery_prefix front, args_deref argsOK readArgs]) call sel ?_
+        (by rw [slice_index_to_val front, args_deref argsOK readArgs]) call sel ?_
       rw [← succ]
       exact ih _ _ _ _ _ run _ _ _ rfl
   · rename_i stop
@@ -60539,26 +60430,6 @@ private theorem terms_apps_denotes_ok {inp : parse.Input} {t' : term.Terms} {f o
   refine ⟨hok1, hst, rawMatches_to_denotesTerm hraw ?_⟩
   exact rawMatchesTerm_apps (rawMatchesTerm_of_restoreStep hst hmf)
     (hmas.imp (fun _ _ hm => rawMatchesTerm_of_restoreStep hst hm))
-
-private theorem slice_index_from_val {s sl : Slice U32} {a : Usize}
-    (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeFromUsizeSlice U32) s { start := a } = .ok sl) :
-    sl.val = s.val.drop a.val := by
-  unfold core.slice.index.Slice.index at h
-  dsimp only [core.slice.index.SliceIndexRangeFromUsizeSlice] at h
-  unfold core.slice.index.SliceIndexRangeFromUsizeSlice.index at h
-  split at h
-  · cases Result.ok_injective h; simp [Slice.drop]
-  · simp at h
-
-private theorem slice_index_to_val {s sl : Slice U32} {a : Usize}
-    (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeToUsizeSlice U32) s { «end» := a } = .ok sl) :
-    sl.val = s.val.take a.val := by
-  unfold core.slice.index.Slice.index at h
-  dsimp only [core.slice.index.SliceIndexRangeToUsizeSlice] at h
-  unfold core.slice.index.SliceIndexRangeToUsizeSlice.index at h
-  split at h
-  · cases Result.ok_injective h; simp [List.slice]
-  · simp at h
 
 private theorem genTermNoPriv_apps_iff {f : GenTerm} {xs : List GenTerm} :
     genTermNoPriv (f.apps xs) ↔ genTermNoPriv f ∧ ∀ x ∈ xs, genTermNoPriv x := by
