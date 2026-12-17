@@ -52,21 +52,6 @@ noncomputable def ModuleCut.safeAxioms (C : CaptureData Nat) : ModuleCut Nat →
   | h@(.thawBase _ _ _ _ rs) => baseAxioms C h rs
   | .push h x => h.safeAxioms C ++ axiomsOf h (axiomSite x) (x.rows id)
 
-theorem mem_axiomsOf {intro : ModuleCut Nat} {site : ReadSite Nat} {rows : List (PlacedRow Nat)}
-    {a : ModuleAxiom} :
-    a ∈ axiomsOf intro site rows ↔ ∃ r ∈ rows, r.safeRecord = true ∧ r.row.kind = .axiomRow ∧
-      a = ⟨r.occ, intro, r.row, site⟩ := by
-  unfold axiomsOf
-  rw [List.mem_filterMap]
-  constructor
-  · rintro ⟨r, hr, ha⟩
-    refine ⟨r, hr, ?_⟩
-    cases hs : r.safeRecord
-    · simp [hs] at ha
-    · cases hk : r.row.kind <;> simp [hs, hk] at ha
-      exact ⟨rfl, rfl, ha.symm⟩
-  · rintro ⟨r, hr, hs, hk, rfl⟩
-    exact ⟨r, hr, by simp [hs, hk]⟩
 
 theorem filterMap_occ_sublist {f : PlacedRow Nat → Option ModuleAxiom}
     (hf : ∀ r a, f r = some a → a.occ = r.occ) (rs : List (PlacedRow Nat)) :

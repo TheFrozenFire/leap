@@ -24,6 +24,7 @@ open Metalean Metalean.Checker.Value CategoryTheory Leap.EndStatement
 open Leap.SessionTheory (DExpr SessionHead AuxEntryAt AuxKeyAt ContainerAt ReplaceBodyAt
   ReplaceCtorsAt ReplaceQueueAt ContainerHit SiblingsAt privApp sessionLitSupport
   natLiteralNames stringLiteralNames famAxSigs famAxPrefix famAxHeadOf axEnvPrefix axEnvPrefix_sigs)
+open Leap.SessionTheory (canonicalProjTerm_typing_inv)
 
 /-! ### 1. `prim_aux_params_uniformOccs` -/
 

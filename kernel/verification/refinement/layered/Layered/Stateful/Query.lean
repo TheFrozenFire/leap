@@ -1442,32 +1442,6 @@ private theorem queryConeRow {s : parse.Input} {k : Model.K} {g : RepGhost} {en 
     rfl
   · exact queryRowCoupled (s := { s with t := en.t }) (en := en) rfl (denotes.mono grow)
 
-private theorem queryRawNoFree {N : Nat → Option expr_ast.Node} {e : U32} {raw : RawTerm}
-    (den : RawTermDenotes N e raw) (closed : ∀ i, ¬ CTermFrees (fun u => N u.val) e i) :
-    Layered.Nbe.NoFree (fun u => N u.val) e := by
-  induction den with
-  | bound cell => exact .bound cell
-  | free cell => exact (closed _ (.free cell)).elim
-  | sort cell => exact .sort cell
-  | const cell => exact .const cell
-  | app cell _ _ ihF ihA =>
-    exact .app cell (ihF fun i h => closed i (.appL cell h)) (ihA fun i h => closed i (.appR cell h))
-  | lam cell _ _ ihD ihB =>
-    exact .lam cell (ihD fun i h => closed i (.lamDom cell h)) (ihB fun i h => closed i (.lamBody cell h))
-  | pi cell _ _ ihD ihB =>
-    exact .pi cell (ihD fun i h => closed i (.piDom cell h)) (ihB fun i h => closed i (.piBody cell h))
-  | letE cell _ _ _ ihT ihV ihB =>
-    exact .letE cell (ihT fun i h => closed i (.letTy cell h)) (ihV fun i h => closed i (.letVal cell h))
-      (ihB fun i h => closed i (.letBody cell h))
-  | proj cell _ ih => exact .proj cell (ih fun i h => closed i (.projRecv cell h))
-  | natLit cell => exact .nat cell
-  | strLit cell => exact .str cell
-
-private theorem queryClosed_noFree {t : term.Terms} {e : U32} (closed : TermClosed t e) :
-    Layered.Nbe.NoFree (fun u => termCell t.scope u.val) e := by
-  obtain ⟨raw, den, bound⟩ := closed
-  exact queryRawNoFree den ((freeBound_zero_iff_noFrees (fun _ => rfl) den).mp bound)
-
 /-- A declaration in a well-formed engine has closed type, value and rule bodies. -/
 theorem queryRowsNoFree {en : nbe.Engine} {rows : U32 → Option env.Decl}
     (hEnv : EnvOK en.t en.env en.context rows) {h : U32} {d : Layered.Nbe.DeclInfo}
@@ -1477,10 +1451,10 @@ theorem queryRowsNoFree {en : nbe.Engine} {rows : U32 → Option env.Decl}
       (∀ np ni nm nmin rules k ind r', d.kind = .Recursor np ni nm nmin rules k ind →
         r' ∈ rules.val → Layered.Nbe.NoFree (engineWorld en).node r'.rhs) := by
   obtain ⟨raw, hraw, rfl⟩ := engineWorld_decl_some hEnv.table hit
-  exact ⟨queryClosed_noFree (hEnv.tyClosed h raw hraw),
-    fun v hs hk => queryClosed_noFree (hEnv.valueClosed h raw v hs hraw hk),
+  exact ⟨Layered.Check.TermClosed.noFree (hEnv.tyClosed h raw hraw),
+    fun v hs hk => Layered.Check.TermClosed.noFree (hEnv.valueClosed h raw v hs hraw hk),
     fun np ni nm nmin rules k ind r hk hr =>
-      queryClosed_noFree (hEnv.rhsClosed h raw np ni nm nmin rules k ind r hraw hk hr)⟩
+      Layered.Check.TermClosed.noFree (hEnv.rhsClosed h raw np ni nm nmin rules k ind r hraw hk hr)⟩
 
 /-- An engine level read agrees with evaluation over its source arena. -/
 theorem queryLevelsAgree {en : nbe.Engine} {l : U32} {u : Layered.Nbe.Lvl}
@@ -4301,7 +4275,7 @@ private theorem queryPushLocalTerms {en en' : nbe.Engine} {ty i : U32} {value : 
   cases Result.ok_injective call
   rfl
 
-private theorem checkerLocalFrame {keeps : term.Terms → term.Terms → Prop}
+theorem checkerLocalFrame {keeps : term.Terms → term.Terms → Prop}
     (laws : CheckerTermFrame keeps) {ck : check.Checker} {ty : U32}
     {value binder : Option U32} {out : U32 × check.Checker}
     (run : check.Checker.local ck ty value binder = .ok out) : keeps ck.en.t out.2.en.t := by
@@ -4879,7 +4853,7 @@ private theorem recursorCheckerReduceFrame {ck : check.Checker} {e : U32}
         exact laws.trans second (recursorReadBackFrame laws quote)
 
 include laws in
-private theorem recursorCheckerInferFrame {ck : check.Checker} {e : U32} {checked : Bool}
+theorem recursorCheckerInferFrame {ck : check.Checker} {e : U32} {checked : Bool}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
     (call : check.Checker.infer ck e checked = .ok out) : keeps ck.en.t out.2.en.t := by
   unfold check.Checker.infer nbe.Engine.infer_term at call
@@ -4896,7 +4870,7 @@ private theorem recursorCheckerInferFrame {ck : check.Checker} {e : U32} {checke
     exact laws.trans first (recursorReadBackFrame laws quote)
 
 include laws in
-private theorem recursorCheckerDefeqFrame {ck : check.Checker} {a b : U32}
+theorem recursorCheckerDefeqFrame {ck : check.Checker} {a b : U32}
     {out : core.result.Result Bool (error_ast.Error error.Diagnostic) × check.Checker}
     (call : check.Checker.defeq ck a b = .ok out) : keeps ck.en.t out.2.en.t := by
   unfold check.Checker.defeq at call
@@ -5804,7 +5778,7 @@ private theorem unannotatedTerms {ck : check.Checker} {e : U32} {out : U32 × ch
   cases Result.ok_injective h
   rfl
 
-private theorem unannotatedFrame {keeps : term.Terms → term.Terms → Prop}
+theorem unannotatedFrame {keeps : term.Terms → term.Terms → Prop}
     (laws : CheckerTermFrame keeps) {ck : check.Checker} {e : U32} {out : U32 × check.Checker}
     (call : inductive.unannotated ck e = .ok out) : keeps ck.en.t out.2.en.t :=
   laws.of_eq (unannotatedTerms call)

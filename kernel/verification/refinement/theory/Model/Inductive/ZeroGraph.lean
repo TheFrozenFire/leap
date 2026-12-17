@@ -18,6 +18,7 @@ namespace Model
 
 open Metalean CategoryTheory Leap.EndStatement
 open Leap.SessionTheory (SessionHead DExpr ContainerAt)
+open Leap.SessionTheory (ctxEquiv_refl)
 
 variable (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
 

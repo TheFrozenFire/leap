@@ -47,13 +47,6 @@ theorem knownResolutions_of_context_new {ev : env.Environment} {gen names ctx}
   rw [synthetic_resolve_eq_context_new_call_framing]
   exact call_at (resolved_calls _ hk) ht ho
 
-theorem knownResolutions_of_captured_key {ev : env.Environment} {gen names ctx k}
-    (hc : synthetic.Context.new gen names = Result.ok ctx) (hk : synthetic.Context.impl.known ctx = Result.ok k) :
-    KnownResolutions ev ctx k := by
-  unfold synthetic.Context.impl.known at hk
-  obtain ⟨_, _, hk⟩ := bind_eq_ok hk
-  cases Result.ok_injective hk
-  exact knownResolutions_of_context_new hc
 
 /-- A query resolves its live key in the input returned by its flush and guard. -/
 theorem knownResolutions_of_live_known {inp : parse.Input} {k : nbe.Known}
@@ -158,19 +151,7 @@ theorem refresh_context_forced {inp out : parse.Input}
   obtain ⟨c, hc, h⟩ := bind_eq_ok h
   exact (refresh_context_fresh hi1 hc (Result.ok_injective h).symm).2.2.2
 
-theorem refresh_context_fields {inp out : parse.Input} {force : Bool}
-    (cached : KnownResolutions inp.env inp.context inp.context.known)
-    (h : parse.views.Input.refresh_context inp force = Result.ok out) :
-    out = { inp with context := out.context, generations := out.generations } ∧
-    KnownResolutions out.env out.context out.context.known ∧
-    inp.generations.val ≤ out.generations.val ∧
-    (out.context = inp.context ∨ inp.generations.val < out.context.generation.val) := by
-  obtain ⟨fields, key, progress⟩ := refresh_context_progress h
-  exact ⟨fields, key cached, progress⟩
 
-#print axioms refresh_context_fields
-#print axioms knownResolutions_of_captured_key
-#print axioms knownResolutions_of_live_known
 
 theorem KnownResolutions.knownOK {ev : env.Environment} {ctx : synthetic.Context} {kn : nbe.Known}
     (h : KnownResolutions ev ctx kn) : KnownOK ev ctx kn := by

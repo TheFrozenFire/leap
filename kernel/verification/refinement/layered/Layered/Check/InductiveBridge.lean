@@ -4332,42 +4332,6 @@ private theorem forall₂_append_singleton_inv {α β : Type _} {R : α → β �
         obtain ⟨h1, h2⟩ := ih hrest
         exact ⟨.cons hxy h1, h2⟩
 
-/-- Iterated `ExprDenotes.app` over `List.foldl .app head args`. -/
-theorem exprDenotes_foldl_app {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
-    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
-    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnodup : ps.Nodup}
-    {k m : Nat} {Ξ : LocalTele ζ ps.length k m} {φ : U32 → Option (Var k)}
-    {args : List RawTerm} {argExprs : List (Expr ζ ps.length k)} :
-    ∀ {e hd : U32} {rhd : RawTerm} {hd' : Expr ζ ps.length k},
-      RawTermDenotes nodes hd rhd →
-      ExprDenotes E K B nodes levels ps hnodup Ξ φ hd hd' →
-      ExprProjTeleOK E B nodes hd hd' →
-      List.Forall₂ (fun r a' => ∃ a : U32, RawTermDenotes nodes a r ∧
-        ExprDenotes E K B nodes levels ps hnodup Ξ φ a a' ∧ ExprProjTeleOK E B nodes a a')
-        args argExprs →
-      RawTermDenotes nodes e (args.foldl .app rhd) →
-      ExprDenotes E K B nodes levels ps hnodup Ξ φ e (argExprs.foldl .app hd') ∧
-      ExprProjTeleOK E B nodes e (argExprs.foldl .app hd') := by
-  induction args using List.reverseRecOn generalizing argExprs with
-  | nil =>
-    intro e hd rhd hd' hRhd hDhd hPhd hArgs hE
-    cases hArgs
-    exact exprDenotes_rawTerm_eq hRhd hE hDhd hPhd
-  | append_singleton rs r ih =>
-    intro e hd rhd hd' hRhd hDhd hPhd hArgs hE
-    have hlen : argExprs.length = rs.length + 1 := by
-      have := hArgs.length_eq; simpa using this.symm
-    obtain ⟨as', a', rfl⟩ : ∃ as' a', argExprs = as' ++ [a'] := by
-      have hne : argExprs ≠ [] := by intro h; simp [h] at hlen
-      exact ⟨argExprs.dropLast, argExprs.getLast hne, (List.dropLast_append_getLast hne).symm⟩
-    obtain ⟨hTail, a, hRa, hDa, hPa⟩ := forall₂_append_singleton_inv hArgs
-    simp only [List.foldl_append, List.foldl_cons, List.foldl_nil] at hE ⊢
-    cases hE with
-    | app hc hf ha =>
-      obtain ⟨df, pf⟩ := ih hRhd hDhd hPhd hTail hf
-      obtain ⟨da, pa⟩ := exprDenotes_rawTerm_eq hRa ha hDa hPa
-      exact ⟨.app hc df da, .app hc pf pa⟩
 
 /-- Close a stack of free variables `clos` (head = innermost binder at de Bruijn depth `d`,
 tail = outer binders at depths `d + 1, d + 2, ...`). -/
@@ -5120,7 +5084,6 @@ theorem exprDenotes_openFree_aux {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
         .proj hc2 hres hco hdec huniq hlt hfi ps' hptok⟩
     | _ => simp_all
 
-#print axioms exprDenotes_openFree_aux
 
 theorem closeStack_app (f a : RawTerm) : ∀ (clos : List U32) (D : Nat),
     closeStack (.app f a) clos D = .app (closeStack f clos D) (closeStack a clos D)
@@ -5213,7 +5176,6 @@ theorem closeStack_substBlock_free {xs : List U32} (hnd : xs.Nodup) :
     simp only [RawTerm.substBlock, closeStack_proj]
     rw [closeStack_substBlock_free hnd s D (fun i h => hf i h) (by omega)]
 
-#print axioms closeStack_substBlock_free
 
 /-- Substituting free variables for the block of bound variables at `d` leaves no loose bound
 variable at or above `d`. -/
@@ -9069,51 +9031,6 @@ theorem publicRule_iota_sound_aux {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀
   rw [hBodyEq] at hBeta
   exact hBeta.trans hIota
 
-#print axioms cleanTerm_of_noOcc_noFreeIn
-#print axioms avoids_of_maxBound
-#print axioms avoids_of_infer_full
-#print axioms exprDenotes_substOne_free
-#print axioms exprDenotes_close_free
-#print axioms exprDenotes_foldl_app
-#print axioms exprDenotes_closeStack
-#print axioms exprDenotes_bindRaw_stack
-#print axioms exprDenotes_bindRaw_closed_cont
-#print axioms exprDenotes_bindRaw_closed
-#print axioms unary_gadget_beta
-#print axioms binary_gadget_beta
-#print axioms unannotates_defeq
-#print axioms worldSubClosed_refl
-#print axioms localsOK_filterMask_of_partialOK
-#print axioms repC_node_congr
-#print axioms WorldAgreesC.mask
-#print axioms binderLocal_of_open_eval
-#print axioms teleSteps_to_teleWF
-#print axioms formerCert_to_teleWF
-#print axioms levelOK_of_fieldCert
-#print axioms teleWF_ctxEquiv_transport
-#print axioms paramCert_to_typeEq
-#print axioms ctxEquiv_of_pointwise_typeEq
-#print axioms ctxEquiv_of_pointwise_typeEq_left
-#print axioms exprDenotes_substBlock_free
-#print axioms exposeStep_defeq
-#print axioms posWalk_to_recField
-#print axioms ctorTele_to_fields
-#print axioms denoteCoord_map_env
-#print axioms exprDenotes_map_env
-#print axioms exprProjTeleOK_map_env
-#print axioms rowReadsAsC_lift_step
-#print axioms reservedBuiltins_lift_step
-#print axioms nativeSound_lift_step
-#print axioms ctorCoordKind_lift_step
-#print axioms propProjMotiveOK_lift_step
-#print axioms worldAgrees_extend_step
-#print axioms worldAgrees_extend_step_lifted
-#print axioms rowReadsAsC_new_axiom
-#print axioms rowReadsAsC_new_opaque
-#print axioms rowReadsAsC_new_def
-#print axioms rowReadsAsC_new_quot
-#print axioms rowReadsAsC_new_inductive
-#print axioms rowReadsAsC_new_constructor
 /-- Helper: build a `U32 → Nat` valuation matching `ν : Param ps.length → Nat` on duplicate-free `ps`. -/
 theorem exists_u32_valuation {ps : List U32} (hnd : ps.Nodup) (ν : Param ps.length → Nat) :
     ∃ φ : U32 → Nat, ∀ i : Param ps.length, φ (ps[i.val]'i.isLt) = ν i := by
@@ -9282,8 +9199,5 @@ theorem splitTele0_succ {ζ : Sigs} {ℓ : Nat} :
         rw [splitTele0_snoc_lt hlt1 Δ' B]
         exact splitTele0_succ Δ' k hlt
 
-#print axioms rowReadsAsC_new_recursor
-#print axioms publicRule_iota_sound_primary
-#print axioms publicRule_iota_sound_aux
 
 end Layered.Check

@@ -3090,40 +3090,6 @@ private theorem allPresent_of_identical_lookup {observed installed : List Entry}
     subst hn hn'
     exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
 
-private theorem nonpartial_of_recursor {before : List Entry} {d : Decl} {rs : List Row}
-    {r : Row} (layout : RowsOf before d rs) (mem : r ∈ rs)
-    {p i m mi : Nat} {rules : List Rule} {kk : Bool} {T : Name}
-    (kind : r.kind = .recursor p i m mi rules kk T) : r.partialFlag = false := by
-  cases d with
-  | «inductive» np types =>
-    change BlockRows _ _ ⟨np, types⟩ rs at layout
-    have flags := layout.2.2
-    split at flags
-    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, safe, _⟩ := flags
-      exact (safe r mem).2
-    · obtain ⟨_, _, _, _, _, _, _, _, _, safe, _⟩ := flags
-      exact (safe r mem).2
-  | mutualDefs defs sf =>
-    obtain ⟨_, _, _, _, rfl⟩ := layout
-    obtain ⟨defn, _, rfl⟩ := List.mem_map.mp mem
-    cases kind
-  | «axiom» sig u | «opaque» sig v u => cases u <;>
-      first
-        | (obtain ⟨_, _, _, rfl⟩ := layout; cases List.mem_singleton.mp mem; cases kind)
-        | (obtain ⟨_, _, _, _, rfl⟩ := layout; cases List.mem_singleton.mp mem; cases kind)
-  | definition sig v h sf => cases sf <;>
-      first
-        | (obtain ⟨_, _, _, rfl⟩ := layout; cases List.mem_singleton.mp mem; cases kind)
-        | (obtain ⟨_, _, _, _, rfl⟩ := layout; cases List.mem_singleton.mp mem; cases kind)
-  | «theorem» =>
-    obtain ⟨_, _, _, rfl⟩ := layout
-    cases List.mem_singleton.mp mem
-    cases kind
-  | quotient =>
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := layout
-    cases List.mem_singleton.mp mem
-    cases kind
-
 private theorem mask_targets_partial {k : KM} (inv : KM.Inv k) {r : Row}
     (mem : r ∈ allRows k.toK.entries) {m : MaskedDef} (inMasks : m ∈ k.masked)
     (same : m.actualName = r.name) : r.partialFlag = true := by
@@ -3167,7 +3133,8 @@ private theorem allPresent_of_effectiveIdentical {k : KM} (inv : KM.Inv k) {d : 
     · rename_i selected
       obtain ⟨m, hm, equal⟩ := List.any_eq_true.mp selected
       have pf := mask_targets_partial inv mem hm (beq_iff_eq.mp equal)
-      exact Bool.noConfusion (pf.symm.trans (nonpartial_of_recursor layout inRows kRec))
+      exact Bool.noConfusion (pf.symm.trans (inv.base.recursor_not_partial mem
+        ⟨_, _, _, _, _, _, _, kRec⟩))
     · exact nonRec p i m mi rules kk T kRec
   exact List.mem_flatMap.mpr ⟨_, he, rName ▸ rowsOf_nonRec_primary layout inRows oldNonRec⟩
 
@@ -15668,7 +15635,7 @@ private theorem coneStep_ind_ref_in_safe_m6 {es esSafe : List Model.Entry} {ds' 
   · exact finish (Leap.Statement.owner_mem_of_mention h hdep hsubm hds₀ hsafe₀ hk hrowE h2)
   · exact finish (Leap.Statement.owner_mem_of_spelled h hdep hk hrowE
       (h.spelled _ _ (List.getElem?_eq_getElem hi₀) h3))
-  · have hcone := hprev R₀ hR₀ row' (by rw [heq R₀]; exact Leap.Statement.cone_nil_subset row' hrow')
+  · have hcone := hprev R₀ hR₀ row' (by rw [heq R₀]; exact Model.cone_nil_subset row' hrow')
     have hrow'a : row' ∈ Model.allRows es := by
       have := (Model.cone_sublist _ _ _ _).subset hrow'
       obtain ⟨hh, -⟩ := List.mem_filter.mp this

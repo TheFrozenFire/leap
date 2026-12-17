@@ -23,6 +23,7 @@ open Leap.SessionTheory (SessionHead DExpr ContainerAt AuxKeyAt AuxEntryAt
   FormerEv EntryEv ExitEv CtorEv PubCtorEv CtxEquiv RowFieldExchange posFields
   famAxSigs famAxPrefix famAxHeadOf axEnv axEnvAux axEnvPrefix axEnvPrefix_sigs
   teleTake teleAt closedTele sigsPrefix_eq)
+open Leap.SessionTheory (ctxEquiv_refl ctxEquiv_toRight ctxEquiv_toLeft subst_lift_inst canonicalProjTerm_typing_inv)
 
 /-! ### 1. Recursor universe parameters and `Reads` level-lifting -/
 
