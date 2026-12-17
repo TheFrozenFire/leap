@@ -8481,50 +8481,90 @@ private theorem nested_replace_uncached_loop_neutral {rows : U32 → Option env.
       cases same
       exact resultIn value rfl
 
-private theorem nested_container_hit_reads {T : Type} {fn : core.ops.function.FnOnce T (Slice U32) Bool}
-    {s : parse.Input} {rows : U32 → Option env.Decl} {e head container : U32} {empty : Bool}
-    {ref : alloc.sync.Arc env.Decl} {count : Usize} {args : small_args.Arguments}
-    {skip : Slice U32} {mentions : T}
-    (phys : RepStoreCore s rows) (bound : e.val < termLen s.t.scope)
-    (run : inductive.nested_container_hit fn s.t s.env e skip mentions =
-      .ok (some (head, container, empty, ref, count, args))) :
-    head.val < termLen s.t.scope ∧
+private theorem discovery_occ_any {t : term.Terms} {ev : env.Environment} {names es : Slice U32}
+    {r : Bool} (run : inductive.has_occ_any t ev es names = .ok r)
+    (den : ∀ x ∈ es.val, ∃ raw, RawTermDenotes (termCell t.scope) x raw) :
+    r = true ↔ ∃ x ∈ es.val, ∃ raw, RawTermDenotes (termCell t.scope) x raw ∧
+      Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = .ok true)
+        (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = .ok true) raw := by
+  unfold inductive.has_occ_any at run
+  obtain ⟨empty, test, run⟩ := bind_eq_ok run
+  cases empty
+  · obtain ⟨todo, copy, run⟩ := bind_eq_ok run
+    obtain ⟨seen, hs, run⟩ := bind_eq_ok run
+    obtain ⟨⟨b, todo', seen'⟩, hw, run⟩ := bind_eq_ok run
+    cases Result.ok_injective run
+    rw [← slice_to_vec_u32 copy] at den ⊢
+    constructor
+    · exact fun hb => has_occ_walk_true hs hw hb den
+    · rintro ⟨x, hx, raw, hr, hit⟩
+      by_contra hb
+      exact has_occ_walk_false hs hw (Bool.eq_false_iff.mpr hb) den hx hr hit
+  · cases Result.ok_injective run
+    have nil : es.val = [] := by
+      unfold core.slice.Slice.is_empty at test
+      cases h : es.val <;> simp [h] at test ⊢
+    simp [nil]
+
+private theorem discovery_hit {s : parse.Input} {e head container : U32}
+    {empty : Bool} {decl : alloc.sync.Arc env.Decl} {np : Usize} {args : small_args.Arguments}
+    {skip : Slice U32} {names : alloc.vec.Vec U32} {raw : RawTerm}
+    (den : RawTermDenotes (termCell s.t.scope) e raw)
+    (run : inductive.nested_container_hit
+      inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleShared3SliceU32Bool
+      s.t s.env e skip (s.t, s.env, names) = .ok (some (head, container, empty, decl, np, args))) :
+    term.Terms.spine s.t e = .ok (head, args) ∧
     scope_backend.Storage.view_node s.t.scope head = .ok (.Const container empty) ∧
-    ArgsOK args ∧ ∀ arg ∈ argsVal args, arg.val < termLen s.t.scope := by
+    container ∉ skip.val ∧ lookupDeclInMap s.env.decls container = .ok (some decl) ∧
+    (∃ ix cs rec refl nst all res lv, decl.kind = .Inductive np ix cs rec refl nst all res lv) ∧
+    0 < np.val ∧ np.val ≤ (argsVal args).length ∧
+    ∃ x ∈ (argsVal args).take np.val, ∃ d, RawTermDenotes (termCell s.t.scope) x d ∧
+      Occ names.deref.val (inductive.literal_has_occ s.env (Array.to_slice term.NAT_LITERAL_NAMES) names.deref = .ok true)
+        (inductive.literal_has_occ s.env (Array.to_slice term.STRING_LITERAL_NAMES) names.deref = .ok true) d := by
   unfold inductive.nested_container_hit at run
   obtain ⟨⟨f, a⟩, spine, run⟩ := bind_eq_ok run
+  obtain ⟨argsOk, _, decoded⟩ := terms_spine_spec den spine
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at run
   obtain ⟨view, read, run⟩ := bind_eq_ok run
   cases view <;> try (cases Result.ok_injective run)
   case Const n emp =>
-    obtain ⟨skipName, _, run⟩ := bind_eq_ok run
+    obtain ⟨skipName, test, run⟩ := bind_eq_ok run
     split at run
     · cases Result.ok_injective run
-    · simp only [env.Environment.impl.decls, lift, alloc.sync.Arc.deref, bind_ok] at run
-      obtain ⟨entry, loaded, run⟩ := bind_eq_ok run
-      change lookupDeclInMap s.env.decls n = .ok entry at loaded
-      rw [phys.envRows.map n] at loaded
-      cases Result.ok_injective loaded
-      cases row : rows n with
-      | none => rw [row] at run; cases Result.ok_injective run
-      | some found =>
-        simp only [row] at run
-        cases kind : found.kind <;> simp only [kind] at run <;> try (cases Result.ok_injective run)
+    rename_i allow
+    simp only [env.Environment.impl.decls, lift, alloc.sync.Arc.deref, bind_ok] at run
+    obtain ⟨entry, loaded, run⟩ := bind_eq_ok run
+    cases entry with
+    | none => cases Result.ok_injective run
+    | some row =>
+      cases kind : row.kind <;> simp only [kind] at run <;> try (cases Result.ok_injective run)
+      split at run
+      · rename_i pos
+        obtain ⟨sl, hs, run⟩ := bind_eq_ok run
         split at run
-        · obtain ⟨_, _, run⟩ := bind_eq_ok run
+        · rename_i ge
+          obtain ⟨sl', hs', run⟩ := bind_eq_ok run
+          obtain ⟨pre, take, run⟩ := bind_eq_ok run
+          obtain ⟨hit, call, run⟩ := bind_eq_ok run
           split at run
-          · iterate 3 obtain ⟨_, _, run⟩ := bind_eq_ok run
-            split at run
-            · cases Result.ok_injective run
-              obtain ⟨raw, decoded⟩ := phys.terms.store.terms.decodes e bound
-              obtain ⟨argsOK, base, argRaw⟩ := terms_spine_spec decoded spine
-              refine ⟨rawTermDenotes_lt phys.terms.store.terms.store base, read, argsOK, ?_⟩
-              intro arg mem
-              obtain ⟨_, rawArg⟩ := forall₂_mem_left argRaw mem
-              exact rawTermDenotes_lt phys.terms.store.terms.store rawArg
-            · cases Result.ok_injective run
+          · rename_i yes
+            subst hit
+            cases Result.ok_injective run
+            refine ⟨spine, read, ?_, loaded, ⟨_, _, _, _, _, _, _, _, kind⟩, pos, ?_, ?_⟩
+            · intro mem; exact allow ((contains_val test).trans (decide_eq_true mem))
+            · rw [← args_deref argsOk hs]; exact ge
+            · have hp := (Layered.Nbe.Physical.slice_range_to_val take).1
+              rw [args_deref argsOk hs'] at hp
+              rw [← hp]
+              change inductive.has_occ_any s.t s.env pre names.deref = .ok true at call
+              refine (discovery_occ_any call ?_).mp rfl
+              intro x hx
+              rw [hp] at hx
+              obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp (List.mem_of_mem_take hx)
+              exact ⟨_, decoded.get hi (decoded.length_eq ▸ hi)⟩
           · cases Result.ok_injective run
         · cases Result.ok_injective run
+      · cases Result.ok_injective run
 
 private theorem nestedReplaceUncachedNeutral :
     NestedReplaceNeutral inductive.Nested.replace_uncached := by
@@ -8539,7 +8579,14 @@ private theorem nestedReplaceUncachedNeutral :
     | none => exact nested_replace_noncontainer_neutral ih st input e out rows run core wf
     | some hit =>
       obtain ⟨head, container, empty, decl, count, args⟩ := hit
-      obtain ⟨headIn, headRead, argsOK, argsIn⟩ := nested_container_hit_reads core bound found
+      obtain ⟨raw, decoded⟩ := core.terms.store.terms.decodes e bound
+      obtain ⟨spine, headRead, -⟩ := discovery_hit decoded found
+      obtain ⟨argsOK, base, argRaw⟩ := terms_spine_spec decoded spine
+      have headIn := rawTermDenotes_lt core.terms.store.terms.store base
+      have argsIn : ∀ arg ∈ argsVal args, arg.val < termLen input.t.scope := by
+        intro arg mem
+        obtain ⟨_, rawArg⟩ := forall₂_mem_left argRaw mem
+        exact rawTermDenotes_lt core.terms.store.terms.store rawArg
       simp only [lift, alloc.sync.Arc.clone, alloc.sync.Arc.deref, bind_ok, Aeneas.Std.uncurry_apply_pair] at run
       split at run
       · obtain ⟨_, _, run⟩ := bind_eq_ok run
