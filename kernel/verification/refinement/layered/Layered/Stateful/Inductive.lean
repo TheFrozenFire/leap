@@ -45007,6 +45007,64 @@ private theorem discovery_hit_probe {s : parse.Input} {t : term.Terms}
   exact discovery_probe_key (s := s) phys names levels ((source.mono grow).spine_front n)
     hd den (by rw [second]; exact prefixRead) closed vals apps
 
+private theorem discovery_cached_hit {rows : U32 → Option env.Decl} {ns : inductive.Nested}
+    {s : parse.Input} {aux old head applied y : U32} {tail : Slice U32} {t₁ t₂ t₃ : term.Terms}
+    {qs : List (U32 × RawTerm)} {xs : List RawTerm} {reg : Registry}
+    {ci : ContainerAt SessionHead Model.Name} {ls : List RawUniv} {ds : List (DExpr SessionHead)}
+    (phys : DiscoveryStore rows ns s)
+    (restore : NestedRestoreAt s.t.scope ns qs)
+    (tailDen : List.Forall₂ (RawTermDenotes (termCell s.t.scope)) tail.val xs)
+    (found : ∃ a : Fin reg.length, ns.mapping.val[a.val]? = some (aux, old) ∧
+      reg[a].key = ⟨ci.occ, ci.sortIdx, ls, ds⟩)
+    (constant : s.t.constant aux ns.levels.deref = .ok (head, t₁))
+    (apps : t₁.apps head ns.params.deref = .ok (applied, t₂))
+    (finalApps : t₂.apps applied tail = .ok (y, t₃)) :
+    ArenasExtend s {s with t := t₃} ∧
+    ∃ ordinal, ns.mapping.val[ordinal]? = some (aux, old) ∧
+      DiscoverySelection reg List.nil ci ls ds ordinal ∧
+      RawTermDenotes (termCell t₃.scope) y (xs.foldl .app
+        ((qs.map fun p => RawTerm.free p.1).foldl .app (.const aux ns.levels.val))) := by
+  obtain ⟨a, get, eq⟩ := found
+  have fit : ns.local_names = none → aux.val < arenaLen s.env.names := by
+    intro no
+    rcases phys with ⟨_, wf⟩ | ⟨_, _, _, _, localNames⟩
+    · exact wf.mappingNames (aux, old) (List.mem_of_getElem? get)
+    · simp [no] at localNames
+  obtain ⟨grow, _, den⟩ := discovery_apply_aux phys fit constant apps finalApps
+  exact ⟨grow, a.val, get, .inl ⟨a, rfl, rfl, eq⟩, den restore tailDen⟩
+
+private theorem discovery_fresh_hit {base s out : parse.Input} {rows : U32 → Option env.Decl}
+    {N : U32 → SessionHead} {L : U32 → ULevel} {ci : ContainerAt SessionHead Model.Name}
+    {ls : List RawUniv} {ds : List (DExpr SessionHead)} {qs : List (U32 × RawTerm)}
+    {us front tail : List U32} {args xs : List RawTerm} {rs : List Model.Row}
+    {ns last : inductive.Nested} {r : U32} {reg : Registry} {groups : alloc.vec.Vec Usize}
+    (entry : ContainerEntryOK rs ci.occ ci) (clean : ∀ d ∈ ds, dexprNoPriv d)
+    (len : ns.mapping.val.length = reg.length)
+    (absent : ∀ e ∈ reg, e.key ≠ ⟨ci.occ, ci.sortIdx, ls, ds⟩)
+    (push : groups.val = ns.groups.val ++ [ns.mapping.len])
+    (batch : DiscoveryBatch base rows N L ci ls ds qs us front tail args xs
+      {ns with groups} s none 0 r last out)
+    (before : TermsPhysOK base.t) (phys : DiscoveryStore rows {ns with groups} s)
+    (usIn : ∀ l ∈ us, l.val < arenaLen s.t.u.levels)
+    (psIn : ∀ p ∈ front, p.val < termLen s.t.scope)
+    (pre : TermsPrefix base.t s.t) (restore : NestedRestoreAt s.t.scope ns qs) (count : ns.np.val = qs.length)
+    (read : List.Forall₂ (RawTermDenotes (termCell s.t.scope)) front args)
+    (tailRead : List.Forall₂ (RawTermDenotes (termCell s.t.scope)) tail xs)
+    (levels : ∀ {i u}, DenotesLevel {base with t := out.t} i u → L i = u) :
+    last.replaced = ns.replaced ∧
+    ∃ fresh ordinal aux occ, DiscoveryEffect base rows N L qs.length ns s last out fresh ∧
+      last.mapping.val[ordinal]? = some (aux, occ) ∧ DiscoverySelection reg fresh ci ls ds ordinal ∧
+      RawTermDenotes (termCell out.t.scope) r (xs.foldl .app
+        ((qs.map fun p => RawTerm.free p.1).foldl .app (.const aux ns.levels.val))) := by
+  obtain ⟨ext, post, _, ⟨aux, occ, get, den⟩, added, fresh, delta, sib, lt, records⟩ :=
+    batch.allocate entry.2.1 entry.2.2.1 entry.2.2.2.2.1 phys usIn psIn pre restore count read tailRead levels
+  have grow := arenasExtend_terms_of_prefix (s := base) before post.terms (pre.trans ext.1)
+  have memo : last.replaced = ns.replaced := by rw [delta.2.2.2.2.2]
+  refine ⟨memo, fresh, ns.mapping.val.length + ci.sortIdx, aux, occ, ?_, get,
+    .inr ⟨by rw [len], absent, sib, lt⟩, den⟩
+  exact ⟨ext, discovery_clean_siblings entry clean sib, added,
+    discovery_growth_batch push delta records.length_eq sib lt, records.imp fun _ _ h => h.advance grow⟩
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
