@@ -7,6 +7,6 @@ set_option linter.indexVariables true
 def infoTermsTail (xs : Vector α n) : Vector α (n - 1) :=
   (xs.extract 1).cast (by omega)
 
-def infoTermsSize {i : Nat} (acc : Vector Nat i) : Nat := acc.size
+def infoTermsSize {n : Nat} (acc : Vector Nat n) : Nat := acc.size
 
-theorem infoTermsHole {i : Nat} {acc} : infoTermsSize (i := i) acc = infoTermsSize acc := rfl
+theorem infoTermsHole {i : Nat} {acc} : infoTermsSize (n := i) acc = infoTermsSize acc := rfl
