@@ -200,7 +200,7 @@ fn with_mode<C: Core, T>(rt: &mut Rt<H<C>>, env: Obj, mode: Mode, f: impl FnOnce
 /// Extensions that `Leap.envOverlay` / `overlay::additions` read and that have an effect in `Meta::apply_entry` or
 /// scoped views (excluding simp sets, which `compare` handles, and dynamic simproc sets, which `simproc_idx_set` tracks).
 fn is_overlay_relevant_ext(name: &str, file_build: bool) -> bool {
-    if file_build && name == "Lean.extraModUses" {
+    if file_build && name == "_private.Lean.ExtraModUses.0.Lean.extraModUses" {
         return false;
     }
     matches!(name,
@@ -213,7 +213,7 @@ fn is_overlay_relevant_ext(name: &str, file_build: bool) -> bool {
         | "Lean.Elab.WF.eqnInfoExt"
         | "Lean.Elab.PartialFixpoint.eqnInfoExt"
         | "Lean.aliasExtension"
-        | "Lean.extraModUses"
+        | "_private.Lean.ExtraModUses.0.Lean.extraModUses"
         | "Lean.indirectModUseExt"
         | "Lean.Meta.instanceExtension"
         | "Lean.Meta.customEliminatorExt"

@@ -168,7 +168,7 @@ const FIXED_NON_DYNAMIC_EXTS: &[&str] = &[
     "Lean.Meta.congrExtension",
     "Lean.Meta.defaultInstanceExtension",
     "Lean.aliasExtension",
-    "Lean.extraModUses",
+    "_private.Lean.ExtraModUses.0.Lean.extraModUses",
     "Lean.indirectModUseExt",
     "Lean.Elab.Structural.eqnInfoExt",
     "Lean.Elab.WF.eqnInfoExt",
