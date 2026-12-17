@@ -1,11 +1,21 @@
 //! One thread-owned elaborator for declaration bodies in a module.
+#![forbid(unsafe_code)]
 use super::Elab;
 use super::lean_meta::ProofRuntime;
 use crate::meta::Meta;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{Builder, JoinHandle};
 
-type Job = Box<dyn FnOnce(&mut Elab<Meta>) + Send>;
+#[derive(Default)]
+pub(super) struct WorkerCursor {
+    pub step: usize,
+    pub fn_ids: rustc_hash::FxHashMap<u32, u32>,
+    pub remapped_nodes: rustc_hash::FxHashMap<u32, lean_rt::obj::Obj>,
+    pub info_verifier: Option<lean_rt::containers::SendVerifier>,
+    pub info_pure_cache: crate::elab::lean_meta::PureNodeCache,
+}
+
+type Job = Box<dyn FnOnce(&mut Elab<Meta>, &mut WorkerCursor) + Send>;
 
 pub(super) struct ProofWorker {
     jobs: Option<Sender<Job>>,
@@ -34,8 +44,10 @@ impl ProofWorker {
                 };
                 let _lifetime = lifetime;
                 let mut elab = elab;
+                let mut cursor = WorkerCursor::default();
                 for job in requests {
-                    job(&mut elab);
+                    job(&mut elab, &mut cursor);
+                    elab.reset();
                 }
             })
             .map_err(|error| format!("starting a proof worker: {error}"))?;
@@ -62,12 +74,19 @@ impl ProofWorker {
         &self,
         work: impl FnOnce(&mut Elab<Meta>) -> T + Send + 'static,
     ) -> Result<Receiver<T>, String> {
+        self.submit_stateful(move |elab, _| work(elab))
+    }
+
+    pub(super) fn submit_stateful<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Elab<Meta>, &mut WorkerCursor) -> T + Send + 'static,
+    ) -> Result<Receiver<T>, String> {
         let (result, reply) = channel();
         self.jobs
             .as_ref()
             .expect("a live proof worker")
-            .send(Box::new(move |elab| {
-                let _ = result.send(work(elab));
+            .send(Box::new(move |elab, cursor| {
+                let _ = result.send(work(elab, cursor));
             }))
             .map_err(|_| "the proof worker stopped".to_string())?;
         Ok(reply)
@@ -78,6 +97,141 @@ impl Drop for ProofWorker {
     fn drop(&mut self) {
         drop(self.jobs.take());
         if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Condvar, Mutex};
+
+struct PoolQueue {
+    jobs: VecDeque<Job>,
+    closed: bool,
+}
+
+/// Multi-worker pool for intra-module proof bodies and stateless frontend linters.
+/// Workers share a single work-stealing queue and initialize lazily off the main thread.
+pub(super) struct ProofPool {
+    queue: Arc<(Mutex<PoolQueue>, Condvar)>,
+    max_workers: usize,
+    threads: Vec<JoinHandle<()>>,
+    worker_steps: Vec<Arc<std::sync::atomic::AtomicUsize>>,
+}
+
+impl ProofPool {
+    pub(super) fn new(max_workers: usize) -> Self {
+        Self {
+            queue: Arc::new((Mutex::new(PoolQueue { jobs: VecDeque::new(), closed: false }), Condvar::new())),
+            max_workers: max_workers.max(1),
+            threads: Vec::new(),
+            worker_steps: Vec::new(),
+        }
+    }
+
+    pub(super) fn needs_worker(&self, in_flight: usize) -> bool {
+        if self.threads.len() >= self.max_workers {
+            return false;
+        }
+        self.threads.is_empty() || in_flight > self.threads.len()
+    }
+
+    pub(super) fn spawn_worker<D: 'static>(
+        &mut self,
+        bootstrap: impl FnOnce() -> Result<(Elab<Meta>, D), String> + Send + 'static,
+    ) -> Result<(), String> {
+        let queue = Arc::clone(&self.queue);
+        let idx = self.threads.len();
+        let step_progress = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let worker_step = Arc::clone(&step_progress);
+        let handle = Builder::new()
+            .name(format!("Lean proof-{idx}"))
+            .stack_size(crate::stack::STACK_BYTES)
+            .spawn(move || {
+                let (mut elab, _lifetime) = match bootstrap() {
+                    Ok(started) => started,
+                    Err(error) => {
+                        eprintln!("proof worker {idx} startup failed: {error}");
+                        return;
+                    }
+                };
+                let mut cursor = WorkerCursor::default();
+                let mut jobs_done: usize = 0;
+                let (lock, cv) = &*queue;
+                loop {
+                    let job = {
+                        let mut q = lock.lock().expect("proof pool lock");
+                        loop {
+                            if let Some(job) = q.jobs.pop_front() {
+                                break Some(job);
+                            }
+                            if q.closed {
+                                break None;
+                            }
+                            q = cv.wait(q).expect("proof pool condvar");
+                        }
+                    };
+                    let Some(job) = job else { break };
+                    job(&mut elab, &mut cursor);
+                    jobs_done += 1;
+                    worker_step.store(cursor.step, std::sync::atomic::Ordering::Release);
+                    if cursor.info_pure_cache.len_roots() > 1024 {
+                        cursor.info_pure_cache.clear();
+                    }
+                    let large_scratch = elab.m.st.ex.local_len() >= (1 << 15);
+                    elab.reset();
+                    crate::elab::lean_meta::trim_worker_caches(&mut elab);
+                    let released_objects = lean_rt::obj::reclaim_unused_small_objects_now() != 0;
+                    if large_scratch {
+                        elab.m.st.ex.release_unused_pages();
+                    }
+                    if large_scratch || released_objects {
+                        crate::elab::return_freed_memory();
+                    }
+                }
+            })
+            .map_err(|e| format!("spawning proof pool worker: {e}"))?;
+        self.threads.push(handle);
+        self.worker_steps.push(step_progress);
+        Ok(())
+    }
+
+    pub(super) fn submit_stateful<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&mut Elab<Meta>, &mut WorkerCursor) -> T + Send + 'static,
+    ) -> Result<Receiver<T>, String> {
+        let (result, reply) = channel();
+        let (lock, cv) = &*self.queue;
+        let mut q = lock.lock().expect("proof pool lock");
+        q.jobs.push_back(Box::new(move |elab, cursor| {
+            let _ = result.send(work(elab, cursor));
+        }));
+        cv.notify_one();
+        Ok(reply)
+    }
+
+    pub(super) fn worker_count(&self) -> usize {
+        self.threads.len()
+    }
+
+    pub(super) fn min_worker_step(&self) -> Option<usize> {
+        if self.threads.len() < self.max_workers || self.worker_steps.is_empty() {
+            return None;
+        }
+        self.worker_steps.iter().map(|s| s.load(std::sync::atomic::Ordering::Acquire)).min()
+    }
+}
+
+impl Drop for ProofPool {
+    fn drop(&mut self) {
+        {
+            let (lock, cv) = &*self.queue;
+            let mut q = lock.lock().expect("proof pool lock");
+            q.closed = true;
+            cv.notify_all();
+        }
+        for thread in self.threads.drain(..) {
             let _ = thread.join();
         }
     }
