@@ -732,3 +732,10 @@ fn lifted_term_uses_its_own_heartbeat_origin() {
 fn class_test_respects_reducibility_and_draws_the_telescope_names() {
     check_project(&[("Aeneas", include_str!("../fixtures/class_telescope.lean"))]);
 }
+
+/// Forwarded commands (`elabCommand` inside `withNewMCtxDepth`, such as `ToJson`/`FromJson` deriving)
+/// must preserve the caller's metavariable context depth across `reset_settings`.
+#[test]
+fn nested_command_preserves_mctx_depth() {
+    check_project(&[("Aeneas", include_str!("../fixtures/nested_command_mctx_depth.lean"))]);
+}
