@@ -43329,6 +43329,49 @@ private theorem discovery_abstract_params {N : U32 → SessionHead} {L : U32 →
     have front := (closeFreeAt_abstractParam np cb 0 _ _ noLoose head).trans eq
     exact ⟨v :: rest, by simp [List.mapM_cons, front, mapped], .cons eq vals⟩
 
+private theorem discovery_find_key (t : term.Terms) (key : U32) :
+    ∀ (it it' : core.slice.iter.Iter (U32 × U32)) (result : Option (U32 × U32)),
+      core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find
+        inductive.Nested.replace_uncached.closure_2.Insts.CoreOpsFunctionFnMutTupleShared3Shared0PairU32U32Bool
+        it (t, key) = .ok (result, it') →
+      match result with
+      | none => ∀ p ∈ sliceRest it, t.same_nested_key p.2 key = .ok false
+      | some p => p ∈ sliceRest it ∧ t.same_nested_key p.2 key = .ok true := by
+  intro it it' result run
+  unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find at run
+  revert run
+  revert it it' result
+  partial_induct StdModel.find
+  intro loop ih it it' result run
+  dsimp only at run
+  obtain ⟨⟨next, step⟩, pop, run⟩ := bind_eq_ok run
+  obtain ⟨head, tail⟩ := slice_next_rest pop
+  cases xs : sliceRest it with
+  | nil =>
+    rw [xs] at head
+    cases head
+    cases Result.ok_injective run
+    simp
+  | cons p rest =>
+    rw [xs] at head tail
+    cases head
+    obtain ⟨⟨check, state⟩, returned, run⟩ := bind_eq_ok run
+    unfold inductive.Nested.replace_uncached.closure_2.Insts.CoreOpsFunctionFnMutTupleShared3Shared0PairU32U32Bool.call_mut at returned
+    obtain ⟨b, test, returned⟩ := bind_eq_ok returned
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective returned)
+    cases b
+    · have h := ih _ _ _ run
+      rw [tail] at h
+      cases result with
+      | none =>
+        intro x hx
+        rcases List.mem_cons.mp hx with rfl | mem
+        · exact test
+        · exact h x mem
+      | some x => exact ⟨List.mem_cons_of_mem _ h.1, h.2⟩
+    · cases Result.ok_injective run
+      exact ⟨List.mem_cons_self, test⟩
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
