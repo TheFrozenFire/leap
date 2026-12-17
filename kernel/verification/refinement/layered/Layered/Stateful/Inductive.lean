@@ -43507,6 +43507,109 @@ private theorem discovery_instantiate {s out : parse.Input} {ns : inductive.Nest
   exact ⟨grow, _, applyBody body (by rw [List.length_map]; exact peeled),
     discovery_open_seed ids bounded read⟩
 
+private def discovery_key_term (np : Nat) (key : Leap.SessionTheory.AuxKeyAt SessionHead Model.Name) :
+    OpenTerm :=
+  OpenTermH.apps (.const (.name key.containerOcc) (key.rawLevels.map ULevel.ofRaw))
+    (key.abstractedParams.map OpenTerm.ofDExpr |>.map (OpenTermH.openAt (List.range np)))
+
+private theorem discovery_key_eq {np : Nat} {a b : Leap.SessionTheory.AuxKeyAt SessionHead Model.Name}
+    (sort : a.containerOcc = b.containerOcc → a.containerSort = b.containerSort) :
+    discovery_key_term np a = discovery_key_term np b ↔ a = b := by
+  refine ⟨fun h => ?_, fun h => h ▸ rfl⟩
+  have sp := congrArg OpenTermH.spine h
+  simp only [discovery_key_term, OpenTermH.spine_apps_gen, OpenTermH.spine, List.nil_append,
+    Prod.mk.injEq, OpenTermH.const.injEq, SessionHead.name.injEq, List.map_map] at sp
+  obtain ⟨⟨occ, levels⟩, args⟩ := sp
+  have ls := List.map_injective_iff.mpr (fun _ _ h => ulevel_ofRaw_inj h) levels
+  have ds : a.abstractedParams = b.abstractedParams := by
+    refine List.map_injective_iff.mpr ?_ args
+    intro x y he
+    have inv (d : DExpr SessionHead) : closeFreeAt np 0 ((OpenTerm.ofDExpr d).openAt (List.range np)) = some d := by
+      simpa only [openAtDepth, Nat.zero_add, OpenTermH.openAt] using closeFreeAt_openAtDepth np 0 d
+    exact Option.some.inj ((inv x).symm.trans
+      ((congrArg (closeFreeAt np 0) he).trans (inv y)))
+  have idx := sort occ
+  cases a
+  cases b
+  simp_all only
+
+private def DiscoveryKey (s : parse.Input) (np : Nat) (i : U32)
+    (key : Leap.SessionTheory.AuxKeyAt SessionHead Model.Name) : Prop :=
+  ∃ t, DenotesTerm s i t ∧ t.toOpen = discovery_key_term np key
+
+private theorem discovery_key_test {s : parse.Input} {np : Nat} {i j : U32} {r : Bool}
+    {a b : Leap.SessionTheory.AuxKeyAt SessionHead Model.Name}
+    (keys : NameKeysOK s.env) (phys : TermsPhysOK s.t)
+    (sort : a.containerOcc = b.containerOcc → a.containerSort = b.containerSort)
+    (left : DiscoveryKey s np i a) (right : DiscoveryKey s np j b)
+    (run : s.t.same_nested_key i j = .ok r) :
+    r = true ↔ a = b := by
+  obtain ⟨x, hx, ex⟩ := left
+  obtain ⟨y, hy, ey⟩ := right
+  rw [same_nested_key_iff keys phys run hx hy, ← discovery_key_eq (np := np) sort, ← ex, ← ey]
+  refine ⟨congrArg Term.toOpen, fun h => ?_⟩
+  simpa only [OpenTerm.close_toOpen] using congrArg (OpenTerm.close fun _ => a.containerOcc) h
+
+private theorem discovery_lookup_key {s : parse.Input} {np : Nat} {j : U32}
+    {mapping : alloc.vec.Vec (U32 × U32)} {reg : Registry}
+    {key : Leap.SessionTheory.AuxKeyAt SessionHead Model.Name}
+    {it it' : core.slice.iter.Iter (U32 × U32)} {result : Option (U32 × U32)}
+    (keys : NameKeysOK s.env) (phys : TermsPhysOK s.t)
+    (sort : ∀ e ∈ reg, e.key.containerOcc = key.containerOcc → e.key.containerSort = key.containerSort)
+    (old : List.Forall₂ (fun p e => DiscoveryKey s np p.2 e.key) mapping.val reg)
+    (new : DiscoveryKey s np j key)
+    (start : core.slice.Slice.iter mapping.deref = .ok it)
+    (run : core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find
+        inductive.Nested.replace_uncached.closure_2.Insts.CoreOpsFunctionFnMutTupleShared3Shared0PairU32U32Bool
+        it (s.t, j) = .ok (result, it')) :
+    match result with
+    | none => ∀ e ∈ reg, e.key ≠ key
+    | some p => ∃ a : Fin reg.length, mapping.val[a.val]? = some p ∧ reg[a].key = key := by
+  have found := discovery_find_key _ _ _ _ _ run
+  rw [slice_iter_rest start] at found
+  cases result with
+  | none =>
+    intro e mem eq
+    obtain ⟨p, hp, read⟩ := old.mem_right e mem
+    exact Bool.false_ne_true ((discovery_key_test keys phys (sort e mem) read new (found p hp)).mpr eq)
+  | some p =>
+    obtain ⟨i, hi, eq⟩ := List.mem_iff_getElem.mp found.1
+    have lt := hi.trans_eq old.length_eq
+    refine ⟨⟨i, lt⟩, by simp only [List.getElem?_eq_getElem hi, eq], ?_⟩
+    have read := old.get hi lt
+    simp only [List.get_eq_getElem, eq] at read
+    exact (discovery_key_test keys phys (sort _ (List.getElem_mem lt)) read new found.2).mp rfl
+
+
+private theorem discovery_chosen
+    {lookup : SessionHead → Option (ContainerAt SessionHead Model.Name)}
+    {primary : List SessionHead} {reg fresh : Registry}
+    {N : U32 → SessionHead} {L : U32 → ULevel} {qs : List (U32 × RawTerm)}
+    {levels : List U32} {ls blockLs : List RawUniv} {cb ordinal : Nat}
+    {ci : ContainerAt SessionHead Model.Name} {hd : SessionHead} {e : DExpr SessionHead}
+    {args ds : List (DExpr SessionHead)} {aux : U32} {xs : List RawTerm}
+    (ids : qs.map (fun q => q.1.val) = List.range qs.length)
+    (auxName : N aux = .priv ordinal) (lvls : (levels.map L).map ULevel.toRaw = blockLs)
+    (tail : List.Forall₂ (fun r t => closeFreeAt qs.length cb (block_decode N L r) = some t)
+      xs (args.drop ci.nparams))
+    (hit : ContainerHit lookup primary SessionHead.priv sessionLitSupport reg e hd ls args ci)
+    (abs : (args.take ci.nparams).mapM (DExpr.abstractParam qs.length cb 0) = some ds)
+    (choice :
+      (∃ i : Fin reg.length, ordinal = i.val ∧ fresh = [] ∧
+        reg[i].key = ⟨ci.occ, ci.sortIdx, ls, ds⟩) ∨
+      (ordinal = reg.length + ci.sortIdx ∧
+        (∀ ent ∈ reg, ent.key ≠ ⟨ci.occ, ci.sortIdx, ls, ds⟩) ∧
+        Leap.SessionTheory.SiblingsAt ls ci ds fresh ∧ ci.sortIdx < fresh.length)) :
+    ∃ out, closeFreeAt qs.length cb (block_decode N L (xs.foldl .app
+      ((qs.map fun p => RawTerm.free p.1).foldl .app (.const aux levels)))) = some out ∧
+      ∀ q, ReplaceBodyAt lookup primary SessionHead.priv sessionLitSupport qs.length blockLs cb
+        e (reg, q) out (reg ++ fresh, q ++ fresh.map (·.specializedCtorBodies)) := by
+  refine ⟨_, discovery_priv_decode ids auxName lvls tail, fun q => ?_⟩
+  rcases choice with ⟨i, rfl, rfl, key⟩ | ⟨rfl, away, sibs, lt⟩
+  · rw [List.append_nil, List.map_nil, List.append_nil]
+    exact .existing (σ := (reg, q)) hit abs i key
+  · exact .allocate hit abs away sibs lt
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
