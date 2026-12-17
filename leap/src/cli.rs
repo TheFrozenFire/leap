@@ -7109,8 +7109,15 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
         ("resolver", "LakeOptions", LAKE_OPTIONS),
         ("lsp-server", "LeapServer", LEAP_SERVER),
     ];
+    // Let the helper builds read the same snapshots a fresh installation will map.
+    bundle_toolchain_startup_snapshots(&base, &out);
+    let work = TempDir::new("leap-bundle-ranges");
+    let mut captures = Vec::new();
     for (kind, module, source) in programs {
-        let set_dir = program_set(&base, kind, module, source, std::slice::from_ref(&on));
+        let capture = work.path().join(kind);
+        let env = [on.clone(), (crate::build::startup_files::CAPTURE, capture.display().to_string())];
+        let set_dir = program_set(&base, kind, module, source, &env);
+        captures.push(capture);
         let built_set = crate::build::deps::DependencySet::load(&set_dir);
         let key = program_set_key(&base_set, module, source);
         let dest = out.join(kind).join(key);
@@ -7156,7 +7163,7 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
             bundle_prebuilt_pkg_configs(&set_dir, &base_set, &out, &on);
         }
     }
-    bundle_toolchain_startup_snapshots(&base, &out);
+    crate::build::startup_files::bundle(&base, &out, base_set.key(), &captures);
     0
 }
 
