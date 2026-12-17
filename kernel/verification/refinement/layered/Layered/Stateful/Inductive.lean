@@ -67660,14 +67660,16 @@ private theorem block_nested_unsafe_rows_nodup {out : parse.Input}
       exact (List.nodup_cons.mp nodup).1 (DenotesName.inj hKeysOut hy den ▸ hx')
   exact distinct hrel (hrawNames ▸ hStageNodup)
 
-private theorem block_nested_unsafe_layout_primary {s₁ cur out : parse.Input} {k : Model.K} {g : RepGhost}
-    {rows : List Model.Row} {checks : nbe.Store} {inds : alloc.vec.Vec inductive.Ind}
-    {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader} {b : BlockDecl}
-    {first : inductive.Ind} {ps : List Model.Name} {recnames : alloc.vec.Vec U32} {used : NameSet}
+private theorem block_nested_unsafe_layout_primary {cur out : parse.Input}
+    {inds : alloc.vec.Vec inductive.Ind} {b : BlockDecl} {recnames : alloc.vec.Vec U32}
     {nst nst' : inductive.Nested} {recmap : alloc.vec.Vec (U32 × U32)} {aux : alloc.vec.Vec U32}
     {generated : alloc.vec.Vec env.Decl} {nested : Usize} {rs rsF rsC rsG : List Model.Row}
     {npL nmL nminL : Nat}
-    (hfront : BlockFrontOut s₁ k g rows inds ctors header b first ps recnames used cur checks)
+    (hPrimLen : inds.val.length = b.types.length)
+    (hRecnames : ∀ s : Fin b.types.length, ∃ rn, recnames.val[s.val]? = some rn ∧
+      DenotesName cur rn (.str (b.types[s]).sig.name "rec"))
+    (hIndNames : ∀ s : Fin b.types.length,
+      DenotesName cur (inds.val[s.val]'(hPrimLen.symm ▸ s.isLt)).d.name (b.types[s]).sig.name)
     (hExtAll : ArenasExtend cur out)
     (hNodupInds : (nst'.inds.val.map (·.d.name)).Nodup)
     (hSetInds : nst'.inds.val = nst.inds.val.map (fun d => { d with nested := alloc.vec.Vec.len nst.mapping }))
@@ -67684,13 +67686,13 @@ private theorem block_nested_unsafe_layout_primary {s₁ cur out : parse.Input} 
       r.name = .str (b.types[s]).sig.name "rec" ∧
       ∃ np ni nm nmin rules kf, r.kind = .recursor np ni nm nmin rules kf (b.types[s]).sig.name := by
   intro s
-  have hsI : s.val < inds.val.length := hfront.primaryCount.symm ▸ s.isLt
+  have hsI : s.val < inds.val.length := hPrimLen.symm ▸ s.isLt
   obtain ⟨r, d', ind', -, rules, indH, indName, dName, hrGet, -, hind', hdNameGet, hdNameEq,
-    hden, -, -, hindDen, hindNone, hrKind, -, -⟩ := hRec s.val (by omega)
+    hden, -, -, hindDen, hindNone, hrKind, -, -⟩ := hRec s.val (Nat.lt_of_lt_of_le s.isLt (Nat.le_add_right _ _))
   obtain ⟨rn, hrnGet, hauxGet, hremap⟩ := hRemapPrimary s.val hsI
   have hdEq : dName = rn := Option.some.inj (hdNameGet.symm.trans hauxGet)
   have hd'NameEq : d'.name = rn := hdNameEq.trans (hdEq ▸ hremap)
-  obtain ⟨rn', hrn'Get, hrnDen⟩ := hfront.recnames.2 s
+  obtain ⟨rn', hrn'Get, hrnDen⟩ := hRecnames s
   have hrnEq : rn' = rn := Option.some.inj (hrn'Get.symm.trans hrnGet)
   have hNameEq : r.name = .str (b.types[s]).sig.name "rec" :=
     DenotesName.functional hden.name (hd'NameEq.symm ▸ (hrnEq ▸ hrnDen).mono hExtAll)
@@ -67710,12 +67712,11 @@ private theorem block_nested_unsafe_layout_primary {s₁ cur out : parse.Input} 
     exact fun hm => (List.nodup_append.mp hIndsNd).2.2 _ (List.mem_map.mpr ⟨_, List.getElem_mem hsI, rfl⟩) _ hm rfl
   have hindHEq : indH = (inds.val[s.val]'hsI).d.name :=
     (hindNone (list_find?_eq_none_of_not_mem hNotInMap)).trans hindOrig
-  have hfam := List.Forall₂.getElem hfront.denotes.2.2.2.2.2.2.2.2 s.val hsI s.isLt
   have hindNameEq : indName = (b.types[s]).sig.name :=
-    DenotesName.functional hindDen (hindHEq.symm ▸ hfam.1.1.mono hExtAll)
+    DenotesName.functional hindDen (hindHEq.symm ▸ (hIndNames s).mono hExtAll)
   refine ⟨r, ?_, hNameEq, _, _, _, _, rules, false, hindNameEq ▸ hrKind⟩
-  rw [hrsSplit, List.getElem?_append_right (by simp [fsLen, csLen]), List.length_append, fsLen, csLen,
-    Nat.add_sub_cancel_left]
+  rw [hrsSplit, List.getElem?_append_right (by rw [List.length_append, fsLen, csLen]; exact Nat.le_add_right _ _),
+    List.length_append, fsLen, csLen, Nat.add_sub_cancel_left]
   exact hrGet
 
 private theorem block_nested_unsafe_layout_aux {s₁ cur input5 out : parse.Input} {k : Model.K} {g : RepGhost}
@@ -67859,7 +67860,10 @@ private theorem block_nested_unsafe_layout {s₁ cur input5 out : parse.Input} {
       exact ⟨restoredRuleRaw_to_ruleShaped hTargets hrRaw hShaped hDenRule, fun h => Bool.noConfusion h⟩
   refine ⟨ps, nested.val, recursive, reflexive, resL, idxLs, hTypesNe, hfront.universes, levelsLen, hBlockFlags,
     hRsNodup, hAllFlags, by rw [hrsSplit]; simp [fsLen, csLen, hGLen, Nat.add_assoc], ?_, ?_,
-    block_nested_unsafe_layout_primary hfront hExtAll hNodupInds hSetInds hNstMapEq hTakeInds hDropInds
+    block_nested_unsafe_layout_primary hfront.primaryCount hfront.recnames.2
+      (fun s => (List.Forall₂.getElem hfront.denotes.2.2.2.2.2.2.2.2 s.val
+        (hfront.primaryCount.symm ▸ s.isLt) s.isLt).1.1)
+      hExtAll hNodupInds hSetInds hNstMapEq hTakeInds hDropInds
       hRemapPrimary hrsSplit fsLen csLen hRec,
     block_nested_unsafe_layout_aux hfront hExt5Out hTypesNe hIndsPos hNestedLen hRecMapLen hFirstNameDen
       hRecMapDen hRemapAux hrsSplit fsLen csLen hRec,
