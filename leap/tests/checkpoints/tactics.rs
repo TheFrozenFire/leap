@@ -676,6 +676,19 @@ fn push_cast_discharges_side_conditions_at_each_location() {
     check_project(&[("Aeneas", include_str!("../fixtures/push_cast_discharger.lean"))]);
 }
 
+#[test]
+fn tactic_attempts_keep_their_messages_and_info_trees() {
+    check_project(&[("Aeneas", include_str!("../fixtures/tactic_attempts.lean"))]);
+}
+
+#[test]
+fn postponed_tactic_info_survives_context_restoration() {
+    check_project(&[
+        ("Aeneas", include_str!("../fixtures/info_hole_context.lean")),
+        ("AeneasMeta", include_str!("../fixtures/info_hole_resume.lean")),
+    ]);
+}
+
 /// A Lean simproc `simp` calls back runs with the run's let variables to unfold (`zetaDeltaSet`), as Lean's
 /// `withSimpContext` gives them: Mathlib's `field` discharger proves a side goal from an argument that states it of a
 /// let variable the run unfolds.
