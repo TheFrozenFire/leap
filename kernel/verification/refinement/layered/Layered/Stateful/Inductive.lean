@@ -30798,7 +30798,7 @@ private theorem block_elim_universe {mode : BlockStageMode} {s cur : parse.Input
       exact .cons named (univs.imp fun _ _ h => h.mono grow)
     · exact .param (terms_level_ok phys.terms.store phys.terms.levels phys.terms.inst level).2.2.2.2.2 named
     · intro mem
-      obtain ⟨p, hp, den⟩ := HostBridge.forall₂_mem_right univs mem
+      obtain ⟨p, hp, den⟩ := List.Forall₂.mem_right univs _ mem
       have ne := (fresh_universe_ok (ctx := cur.context) phys.keys.tables phys.compactNone fresh).2.1
       rw [vec_deref_val] at ne
       exact ne ((DenotesName.inj keys (den.mono grow) named) ▸ hp)
@@ -30839,7 +30839,7 @@ private theorem block_elim_run {mode : BlockStageMode} {s cur : parse.Input}
     (fun c hc => by rw [terms]; exact (inputs.1.2 c hc).1.1)
     (pqs := qs) (by simpa only [vec_deref_val] using opened.1)
   refine ⟨G₀, Δ₀, G', qs, post, ps, safe, part, loc, opened.grow post.xN post.locals,
-    free.grow post.locals (fun _ h => (HostBridge.forall₂_mem_right opened.1 h).choose_spec.2.lt_len),
+    free.grow post.locals (fun _ h => (List.Forall₂.mem_right opened.1 _ h).choose_spec.2.lt_len),
     eq, fun hb => ?_⟩
   rcases cases' hb with pos | empty | ⟨one, c, rc, single, den, rbP, gs, fqs, fields, freeFields, cache⟩
   · exact .inl (terms ▸ pos)
@@ -31563,7 +31563,7 @@ private theorem block_elim_fold {en : nbe.Engine} {heads : List U32} {gen : GenC
     obtain ⟨next, test⟩ := block_elim_step hc keep bare inv terms inf nodes agree resolve raw read proj
       atI before.1 (typed i) equal (gad g hit) strip
       (by simp [plen, Nat.min_eq_left lt.le]) ord.1 fresh (free _ (List.getElem_mem lt))
-      (by obtain ⟨f, _, hf⟩ := HostBridge.forall₂_mem_right opened.1 (List.getElem_mem lt); exact ⟨f, hf⟩)
+      (by obtain ⟨f, _, hf⟩ := List.Forall₂.mem_right opened.1 _ (List.getElem_mem lt); exact ⟨f, hf⟩)
       sub before.2
     refine ⟨?_, test⟩
     unfold F
