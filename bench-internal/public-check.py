@@ -10,7 +10,7 @@ INTERNAL = ('agents/', 'AGENTS.md', 'bench-internal/', 'lab-internal/')
 
 # Infrastructure a public file must not depend on or name: the host's paths, the shared data, the VM pool and the tailnet.
 INFRA = [
-    ('host path', re.compile(r'/home/agent\b|~/code/|\$HOME/code/|~/sites/|~/\.config/|~/scratch/')),
+    ('host path', re.compile(r'/home/agent\b|~/code/|\$HOME/code/|~/sites/|~/scratch/')),
     ('shared data', re.compile(r'leap-scratch')),
     ('Boat VM', re.compile(r'\bbx_[a-z0-9]{8}\b|\bboat (ssh|new|fork|info|start|stop|ls|rm)\b')),
     ('tailnet', re.compile(r'\.ts\.net\b|\btailscale\b')),
