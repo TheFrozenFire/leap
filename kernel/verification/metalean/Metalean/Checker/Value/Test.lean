@@ -2594,11 +2594,10 @@ def testRawShapePinAndFuel : Bool :=
 #guard testRawShapePinAndFuel
 
 /-- Staged self-projection checks: projections targeting the block being declared are rejected
-in BOTH constructor signatures (`stTypes`) and recursor signatures (`stTypesCtors`), because
-neither staged state installs `(pos, _)` in `ctorOrders` and missing `ctorOrders` rows are errors.
+in both constructor signatures and recursor signatures.
 1. Interleaved ctor: `T.mk : let f : T → Nat := fun t => proj T 0 t; T → Nat → T` → `.reject .positivity`.
-2. Prop-field ctor: `T.mk : let f : T → Prop := fun t => proj T 0 t; Prop → T` → `.reject .shape`.
-3. Recursor: `T.rec` with `let f : T → Prop := fun t => proj T 0 t; <valid rec type>` → `.reject .shape`.
+2. Prop-field ctor: `T.mk : let f : T → Prop := fun t => proj T 0 t; Prop → T` → `.reject .positivity`.
+3. Recursor: `T.rec` with `let f : T → Prop := fun t => proj T 0 t; <valid rec type>` → ``.reject (.unknownName `T)``.
 4. Control: same `T : Type | T.mk : Prop → T` without self-projection accepts, and projecting
    field 0 in a subsequent `def` accepts. -/
 def testRawStagedProjRejected : Bool :=
@@ -2839,9 +2838,9 @@ def testRawRecSetAndRules : Bool :=
   omittedBRej && fullABOk && badNatRuleRej
 #guard testRawRecSetAndRules
 
-/-- `peelKForalls` terminates under fuel on unchecked nested parameters:
-`Option (W W) → T` with `W = fun (x : Prop) => T → x x` rejects cleanly with
-`.decline .unreducedOccurrence` instead of diverging. -/
+/-- Unchecked nested parameter rejection without divergence: the ill-typed dropped container
+argument in `Opt (W W) → T` (with `W = fun (x : Prop) => T → x x`) is rejected with
+`.reject .shape` by `checkDroppedArgsInF` instead of looping. -/
 def testRawPeelKForallsFuel : Bool :=
   let eOpt : Export.Expr := .const `Opt List.nil
   let eOptSome : Export.Expr := .const `Opt.some List.nil
@@ -3618,7 +3617,7 @@ def testAdmissionSteps1to4 : Bool :=
          induct := `T, cidx := 0, numParams := 1, numFields := 0, isUnsafe := false } :: List.nil)
       List.nil
   let s2GadgetAndConvOk := (checkRawDecls 300 (outParamDef :: idTDef :: tOutParamAndIdT :: List.nil)).isOk
-  -- Step 2d: dead mention of new family `T` in ctor parameter domain (`lab/ideas/kernel-soundness/inductive-admission.md:118`) rejected
+  -- Step 2d: dead mention of new family `T` in ctor parameter domain (`lab/ideas/kernel-soundness/inductive-admission.md` §2 item 4) rejected
   let tDeadMentionInParam : Export.Decl :=
     .inductive
       ({ name := `T, levelParams := List.nil, type := .forallE eType eType, numParams := 1, numIndices := 0,
@@ -4334,7 +4333,7 @@ def testAdmissionReview5to7Witnesses : Bool :=
          induct := `T, cidx := 0, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
       List.nil
   let d2Rej := failsWith (checkRawDecls 300 (famDef :: mutAB :: tCopyBadSib :: List.nil)) (.reject .shape)
-  -- 7. `C.{v}` vs `C.{u}` with `Box.{max v 0} α` produce identical 3 views
+  -- 6. `C.{v}` vs `C.{u}` with `Box.{max v 0} α` produce identical 3 views
   let boxU : Export.Decl :=
     .inductive
       ({ name := `Box, levelParams := `u :: List.nil,
@@ -4374,7 +4373,7 @@ def testAdmissionReview5to7Witnesses : Bool :=
   let d3PositionalOk :=
     (checkRawDecls 300 (boxU :: mkContLvl `v `Cv :: mkNestedLvl `Cv :: List.nil)).isOk &&
     (checkRawDecls 300 (boxU :: mkContLvl `u `Cu :: mkNestedLvl `Cu :: List.nil)).isOk
-  -- 8. Copied field needing ι (`R X := Nat.rec (fun _ => Type) X (fun _ _ => Nat) Nat.zero`)
+  -- 7. Copied field needing ι (`R X := Nat.rec (fun _ => Type) X (fun _ _ => Nat) Nat.zero`)
   -- exposes `Nat.rec` via δβ and is DECLINED as unsupported (§5 rule 5).
   let rIotaDef : Export.Decl :=
     .def { name := `R, levelParams := List.nil, type := .forallE eType eType }
@@ -4403,7 +4402,7 @@ def testAdmissionReview5to7Witnesses : Bool :=
   let d4IotaCheckOk :=
     failsWith (checkRawDecls 300 (rawNatDecl :: rIotaDef :: cIotaDecl :: tIotaNested :: List.nil))
       (.decline .unsupported)
-  -- 9. Positive-fuel exhaustion (`fuel = 1`) declines with `.decline .unreducedOccurrence`
+  -- 8. Positive-fuel exhaustion (`fuel = 1`) declines with `.decline .unreducedOccurrence`
   let tParamEmpty : Export.Decl :=
     .inductive
       ({ name := `T, levelParams := List.nil, type := .forallE eType eType, numParams := 1, numIndices := 0,
