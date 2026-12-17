@@ -18,6 +18,7 @@ open Leap.EndStatement
     publicRecrTele publicPrimaryCaseBinders publicAuxCaseBinders recrHeadSpecWithPerm)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
+open Leap.SessionTheory (CtxEquiv)
 
 namespace Layered.Check
 

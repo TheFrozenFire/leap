@@ -192,7 +192,16 @@ case $part in
       tmp=/tmp/leap-fixtures-part
       rm -rf "$tmp"
       mkdir "$tmp"
-      trap 'rm -rf "$tmp"' EXIT
+      # The part's process tree ends with it: a test that hung, or a child a test forked and left behind, would outlive
+      # its runner, keep the VM busy (vm-busy.sh) and hold its memory. Every process running one of the suite's binaries
+      # (target/fixtures) goes when the part ends or is stopped.
+      fixture_leftovers() {
+        local e
+        for e in /proc/[0-9]*/exe; do
+          case $(readlink "$e" 2> /dev/null) in "$tree/elab/target/fixtures/"*) e=${e#/proc/}; kill -9 "${e%/exe}" 2> /dev/null ;; esac
+        done
+      }
+      trap 'fixture_leftovers; rm -rf "$tmp"' EXIT
       trap 'exit 143' TERM INT HUP
       # Stock's exports of the fixture modules are the references the fixtures are compared with: a test whose export
       # the shared data lacks fails and records it (LEAP_FIXTURE_STOCK_REQUESTS); fixture-stock.py makes those in the

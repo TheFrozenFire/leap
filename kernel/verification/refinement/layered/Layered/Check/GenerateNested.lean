@@ -1456,25 +1456,6 @@ private def SavedDeclState (before active : DeclMap) (saved : env.SavedDecls) : 
   | none => DeclCheckpoint before active
   | some map => map = before
 
-private theorem save_decls_state {before active : env.Environment} {saved : env.SavedDecls}
-    (h : env.Environment.save_decls before = Result.ok (saved, active)) :
-    SavedDeclState before.decls active.decls saved ∧
-    (∀ n, lookupDeclInMap active.decls n = lookupDeclInMap before.decls n) ∧
-    active.checking_cache = before.checking_cache ∧ active.names = before.names ∧
-    active.name_map = before.name_map ∧ active.name_keys = before.name_keys ∧ active.name_intern = before.name_intern ∧
-      active.compact_name_intern = before.compact_name_intern ∧ active.decls.flat = before.decls.flat := by
-  unfold env.Environment.save_decls at h
-  obtain ⟨⟨o, back⟩, hget, h⟩ := bind_eq_ok h
-  rcases arcGetMutLaw before.decls o back hget with ⟨rfl, hb⟩ | ⟨rfl, hb⟩
-  · obtain ⟨⟨label, ledger⟩, _, h⟩ := bind_eq_ok h
-    simp only [hb, lift, alloc.sync.Arc.clone, bind_ok] at h
-    cases Result.ok_injective h
-    exact ⟨rfl, fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  · obtain ⟨begun, hbegin, h⟩ := bind_eq_ok h
-    simp only [hb, lift, bind_ok] at h
-    cases Result.ok_injective h
-    obtain ⟨hov, hflat, _, _, _⟩ := map_begin_spec _ _ _ hbegin
-    exact ⟨decl_checkpoint_begin hbegin, decl_lookup_of_overlay hov hflat, rfl, rfl, rfl, rfl, rfl, rfl, hflat⟩
 
 private theorem restore_decls_state {before active out : env.Environment} {saved : env.SavedDecls}
     (tracked : SavedDeclState before.decls active.decls saved)
@@ -1695,7 +1676,7 @@ private theorem generate_inner_checkpoint {base : DeclMap} {inp out : parse.Inpu
     shapes, onlyProp, k, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2,
     before3, p3, ck3, end3, t6, checks3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known,
     without, declared, checked, rulesChecks, _, _, _, _, _, _, _, _, _, _, _, _,
-    formers, _, _, _, constructors, _, _, _, _, branch, _, _, _, _, _, _, _, declare, computation, install⟩ :=
+    formers, _, _, _, _, _, _, _, constructors, branch, _, _, _, _, _, _, _, declare, computation, install⟩ :=
     generate_inner_calls h
   have stage2 : DeclCheckpoint base before2.env.decls :=
     (declare_checked_inductives_checkpoint formers).run total

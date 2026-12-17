@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # bench/qualified/nightly.sh: the night's qualified session (run.sh), started by qualified.timer: the oldest request in
 # ~/code/leap-scratch/qualified/queue/ first (first line: `REV [8|16]` for a milestone or `headline [8|16] [--suite-only]`),
-# otherwise a headline alternating 8-core (even days) and 16-core (odd days) at one session per night. Infra gets an
-# event with the session's score.
+# otherwise, every other night (even days of the year: the spend), a headline alternating 8-core and 16-core between
+# those nights. Infra gets an event with the session's score.
 # One compound command, read in full before it runs: the shared checkout fast-forwards under a session of hours.
 {
 set -euo pipefail
@@ -28,8 +28,10 @@ if [ -n "$request" ]; then
   fi
   rm -f "$queue/$request"
 else
+  day=$(( 10#$(date +%j) ))
+  [ $(( day % 2 )) = 0 ] || exit 0
   w=8
-  [ $(( 10#$(date +%j) % 2 )) = 0 ] || w=16
+  [ $(( day / 2 % 2 )) = 0 ] || w=16
   "$REMOTE_DIR/../qualified/run.sh" --width "$w" headline || status=$?
 fi
 # The newest session's record, a headline's or milestone's or a diagnostic one's (qualified/diagnostics, which may not exist).

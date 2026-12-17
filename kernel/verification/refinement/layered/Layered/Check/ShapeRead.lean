@@ -17,6 +17,7 @@ open Leap.EndStatement
   (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele ExprDenotes liftFree arenaCell UnivDenotes)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
+open Leap.SessionTheory (CtxEquiv ctxEquiv_refl ctxEquiv_toLeft ctxEquiv_wf_left ctxEquiv_symm typeEq_ctxEquiv_toLeft)
 
 namespace Layered.Check
 
@@ -142,7 +143,7 @@ theorem shape_tail_read {L : LogicalWorld} {q0 qsP : List (U32 × RawTerm)}
       ExprProjTeleOK L.E L.B L.nodes c' T ∧ L.E[Γ] ⊢ T ≡ Δ_rec.pi efR' typ := by
   obtain ⟨clos', hm, Δ, hclos', hbind, hok, hctx⟩ :=
     LocalsRead.bind (k := 0) (φ₀ := fun _ => none) qsP (clos := (q0.map (·.1)).reverse) hLR Γ hΓ
-      (CtxEquiv.refl hΓ) hΓ
+      (ctxEquiv_refl hΓ) hΓ
   subst hclos'
   have hcx : Γ ++ (hm ▸ Δ_rec) = ctxRecast rfl hm (Γ ++ Δ_rec) := by
     rw [ctxRecast_append rfl hm]; rfl

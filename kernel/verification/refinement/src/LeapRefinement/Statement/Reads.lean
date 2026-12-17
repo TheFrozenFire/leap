@@ -19,7 +19,8 @@ open Model (Name ULevel Term)
 
 /-! ### `Roles`, `Reads`, and `TypedReads` (§1.7) -/
 
-/-- Which component of `E` each declared name is. `E` starts with one private entry, the seed
+/-- Maps surface declaration names to entries of the Metalean environment `E`, with inductive metadata (`indDecor`) and a private `PUnit` seed.
+Which component of `E` each declared name is. `E` starts with one private entry, the seed
 `punitEnv`, which the reading of projections uses; no name has a role in it. -/
 structure Roles {ζ : Sigs} (E : Env ζ) where
   seed : Env.Prefix punitEnv E

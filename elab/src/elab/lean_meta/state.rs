@@ -276,6 +276,7 @@ pub(super) struct CallbackCheckpoint {
 pub(super) struct FrameVersions<P> {
     versions: Vec<Version<P>>,
     held: FxHashMap<usize, Version<P>>,
+    level_extensions: FxHashMap<u64, LevelExtension>,
     depth: usize,
 }
 
@@ -668,13 +669,19 @@ impl<C: Core> Sync<C> {
 
     pub(super) fn suspend(&mut self) -> FrameVersions<C::Point> {
         self.scanned_revision = None;
-        FrameVersions { versions: std::mem::take(&mut self.versions), held: std::mem::take(&mut self.held), depth: std::mem::take(&mut self.depth) }
+        FrameVersions {
+            versions: std::mem::take(&mut self.versions),
+            held: std::mem::take(&mut self.held),
+            level_extensions: std::mem::take(&mut self.level_extensions),
+            depth: std::mem::take(&mut self.depth),
+        }
     }
 
     pub(super) fn resume(&mut self, caller: FrameVersions<C::Point>) {
         self.clear();
         self.versions = caller.versions;
         self.held = caller.held;
+        self.level_extensions = caller.level_extensions;
         self.depth = caller.depth;
         // A nested frame scanned its own open metavariables. Recheck the caller's assignments.
         self.scanned_revision = None;
@@ -1726,10 +1733,12 @@ pub fn callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<
     let point = rt.elab().m.point();
     let n = rt.elab().m.num_mvars();
     let obj = last.context().to_owned();
+    let llog = rt.host.hs.advance_named_levels();
+    let renamed = rt.host.hs.renames();
     let sync = &mut rt.host.sync;
     sync.depth = depth;
     sync.record(Version { obj: Some(base), point: Some(point), seq: 0, mvars: n, open: IdSet::default(), lmvars: IdSet::default(),
-        lopen: IdSet::default(), llog: 0, depth, declared: IdSet::default(), renamed: rt.host.hs.renames() });
+        lopen: IdSet::default(), llog, depth, declared: IdSet::default(), renamed });
     rt.host.sync.versions.push(last);
     rt.host.sync.scanned_revision = None;
     let r = hand_over(rt, obj, roots)?;
@@ -1872,8 +1881,10 @@ pub(super) fn record_base<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Obj<lean::Meta
     let n = rt.elab().m.num_mvars();
     let point = rt.elab().m.point();
     // A version that declares nothing: the write-back adds what Lean's terms reach.
+    let llog = rt.host.hs.advance_named_levels();
     let retained = m.clone();
-    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open: IdSet::default(), lmvars: IdSet::default(), lopen: IdSet::default(), llog: 0, depth, declared: IdSet::default(), renamed: rt.host.hs.renames() });
+    let renamed = rt.host.hs.renames();
+    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open: IdSet::default(), lmvars: IdSet::default(), lopen: IdSet::default(), llog, depth, declared: IdSet::default(), renamed });
     rt.host.sync.scanned_revision = None;
     Ok(m)
 }
@@ -2410,11 +2421,15 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
         decls.iter().any(|(k, _, _)| hs.mvar_bindings().contains_key(&NameRef(*k)))
             || ldecls.iter().any(|(k, _, _)| hs.lmvar_bindings().contains_key(&NameRef(*k)))
     };
-    if i < top && (i != 0 || names_engine(&rt.host.hs)) {
+    let independent = i < top && i == 0 && !names_engine(&rt.host.hs);
+    if i < top && !independent {
         with_postponed(rt, |rt| restore_version(rt, i));
     }
     let mut open = rt.host.sync.versions[i].open.clone();
-    let (mut lmvars, mut lopen, llog) = {
+    let (mut lmvars, mut lopen, llog) = if independent {
+        let llog = rt.host.hs.advance_named_levels();
+        (IdSet::default(), IdSet::default(), llog)
+    } else {
         let v = &rt.host.sync.versions[i];
         (v.lmvars.clone(), v.lopen.clone(), v.llog)
     };
@@ -2470,7 +2485,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
         };
         let k = NameKey::of(key);
         rt.host.hs.lmvar_name.insert(j, k.clone());
-        rt.host.hs.named_levels.seen.insert(j);
+        rt.host.hs.named_levels.mark_seen(j);
         rt.host.sync.level_indices.set(j, index);
         rt.host.hs.bind_lean_mvar(k, j, true);
         lmvars.insert(j);
@@ -2847,7 +2862,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
         (m, lv, lfresh)
     };
     let (m, lmvars, lopen, llog) = add_levels(rt, m, lv, lfresh, &mut lcounter, &mut written)?;
-    if extends_version {
+    if extends_version && (!written.declared.is_empty() || !written.assigned.is_empty()) {
         let x = LevelExtension { base, l_decls: m.borrow().l_decls().to_owned(), l_assignment: m.borrow().l_assignment().to_owned(),
             lmvars: lmvars.clone(), lopen: lopen.clone(), llog, lcounter, declared: written.declared, assigned: written.assigned };
         rt.host.sync.level_extensions.insert(seq, x);

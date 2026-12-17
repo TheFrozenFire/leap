@@ -109,6 +109,7 @@ impl TacticVersion {
     }
 
     pub(crate) fn capture(m: &mut Meta) -> Self {
+        m.materialize_lazy_mvar_tys();
         Self { owner: m.tactic_owner(), depth: m.depth,
             version: m.diagnostic_versions.capture(m.trail.len()),
             exprs: m.mvars.len() as u32, levels: m.lmvars.len() as u32 }
@@ -381,6 +382,7 @@ pub struct DiagnosticReader {
 
 impl DiagnosticReader {
     pub(crate) fn capture(m: &mut Meta) -> Self {
+        m.materialize_lazy_mvar_tys();
         Self {
             local: m.lctx,
             depth: m.depth,
@@ -685,5 +687,34 @@ mod tests {
         m.assign(new_id, local3);
         let after_reset = TacticVersion::capture(&mut m);
         check_all(&mut m, &mut inc, &[after_reset]);
+    }
+
+    #[test]
+    fn diagnostic_and_tactic_capture_materialize_lazy_mvar_types() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let prop = m.st.prop();
+        let arg = m.new_mvar(prop, MKind::Natural);
+        // Raw binder type `BVar(0)` referencing `arg`, stored lazily in `lazy_mvar_tys`.
+        let b0 = m.st.bvar(0);
+        let mark = m.lazy_mvar_tys.mark();
+        let next_id = m.mvars.len() as u32;
+        let lazy_ty = m.lazy_mvar_tys.push_entry(next_id, b0, &[arg], 0, 0);
+        let mv = m.new_mvar(lazy_ty, MKind::Natural);
+        let E::MVar(id) = m.st.get(mv) else { unreachable!() };
+        assert_eq!(id, next_id);
+
+        // Capturing a diagnostic or tactic snapshot while lazy entries exist materializes them first.
+        let reader = DiagnosticReader::capture(&mut m);
+        let tactic_v = TacticVersion::capture(&mut m);
+        m.lazy_mvar_tys.truncate(mark);
+        assert!(m.lazy_mvar_tys.entries.is_empty());
+
+        // Reading the mvar type and projecting both captured snapshots succeed without touching lazy_mvar_tys.
+        assert_eq!(m.mvar_ty(id), arg);
+        let ctx = reader.project(&mut m, &[mv]);
+        assert!(ctx.exprs.iter().any(|(mid, decl, _, _)| *mid == id && decl.ty == arg));
+        let mut history = History::default();
+        let proj = tactic_v.project(&mut m, &mut history, vec![mv], &[]);
+        assert!(proj.exprs.iter().any(|(mid, decl, _, _)| *mid == id && decl.ty == arg));
     }
 }
