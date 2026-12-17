@@ -41883,13 +41883,13 @@ private theorem discovery_scoped {np : Nat} {t : OpenTerm}
     simp [closeFreeAt, ha]
   | _ => exact ⟨_, rfl⟩
 
-private theorem discovery_rebind {N : U32 → SessionHead} {L : U32 → ULevel}
-    {body : RawTerm} {qs : List (U32 × RawTerm)} {seed : DExpr SessionHead}
+private theorem discovery_rebind_open (N : U32 → SessionHead) (L : U32 → ULevel)
+    {body : OpenTerm} {qs : List (U32 × RawTerm)} {seed : DExpr SessionHead}
     (pair : qs.Pairwise (fun a b => a.1.val < b.1.val))
     (tele : TeleScoped (fun _ => False) qs)
     (ids : qs.map (fun q => q.1.val) = List.range qs.length)
-    (read : closeFreeAt qs.length 0 (block_decode N L body) = some seed) :
-    ∃ root, (block_decode N L (bindRaw false qs body)).toClosedDExpr = some root ∧
+    (read : closeFreeAt qs.length 0 body = some seed) :
+    ∃ root, OpenTerm.toClosedDExpr (OpenTermH.bindRaw false (qs.map (block_binder N L)) body) = some root ∧
       DExpr.peelPis qs.length root = some seed := by
   let P := qs.map (block_binder N L)
   have len : P.length = qs.length := List.length_map _
@@ -41909,9 +41909,18 @@ private theorem discovery_rebind {N : U32 → SessionHead} {L : U32 → ULevel}
     · contradiction
     exact List.mem_range.mpr (eq ▸ id ▸ less)
   obtain ⟨root, eq, peel⟩ := toClosedDExpr_bindRaw_peelPis P _ seed names dom (len.symm ▸ read)
-  refine ⟨root, ?_, len ▸ peel⟩
+  exact ⟨root, eq, len ▸ peel⟩
+
+private theorem discovery_rebind {N : U32 → SessionHead} {L : U32 → ULevel}
+    {body : RawTerm} {qs : List (U32 × RawTerm)} {seed : DExpr SessionHead}
+    (pair : qs.Pairwise (fun a b => a.1.val < b.1.val))
+    (tele : TeleScoped (fun _ => False) qs)
+    (ids : qs.map (fun q => q.1.val) = List.range qs.length)
+    (read : closeFreeAt qs.length 0 (block_decode N L body) = some seed) :
+    ∃ root, (block_decode N L (bindRaw false qs body)).toClosedDExpr = some root ∧
+      DExpr.peelPis qs.length root = some seed := by
   rw [block_decode_bind]
-  exact eq
+  exact discovery_rebind_open N L pair tele ids read
 
 private theorem discovery_pi_cell {t : term.Terms} {e : U32} {r : RawTerm}
     {N : U32 → SessionHead} {L : U32 → ULevel} {n : Nat}
@@ -47258,6 +47267,182 @@ private theorem discovery_ordinary_queue {cur mid out : parse.Input} {k : Model.
     store grow (discovery_start_restore raw tele final empty) memo pending (discovery_clean_seeds shape)
     aux fixedNames levels run
   rwa [len, cs] at res
+
+private theorem openTerm_mentions_mapVars {ls : List SessionHead} {onB onF : Nat → Nat → OpenTerm}
+    (hB : ∀ d i, OpenTerm.mentions ls (onB d i) = false)
+    (hF : ∀ d x, OpenTerm.mentions ls (onF d x) = false) :
+    ∀ {t : OpenTerm} {d : Nat}, OpenTerm.mentions ls (t.mapVars onB onF d) = OpenTerm.mentions ls t := by
+  intro t; induction t with
+  | bound i => intro d; exact hB d i
+  | free x => intro d; exact hF d x
+  | sort _ | const _ _ | natLit _ | strLit _ => intro _; rfl
+  | app _ _ ih1 ih2 | lam _ _ ih1 ih2 | pi _ _ ih1 ih2 =>
+    intro d; simp only [OpenTermH.mapVars, OpenTerm.mentions, ih1, ih2]
+  | letE _ _ _ ih1 ih2 ih3 =>
+    intro d; simp only [OpenTermH.mapVars, OpenTerm.mentions, ih1, ih2, ih3]
+  | proj _ _ _ ih =>
+    intro d; simp only [OpenTermH.mapVars, OpenTerm.mentions, ih]
+
+private theorem openTerm_mentions_bindRaw_false {ls : List SessionHead} :
+    ∀ {bs : List OpenBinderT} {body : OpenTerm},
+      OpenTerm.mentions ls (OpenTermH.bindRaw false bs body) = true ↔
+        (∃ b ∈ bs, OpenTerm.mentions ls b.2 = true) ∨ OpenTerm.mentions ls body = true
+  | [], body => by simp [OpenTermH.bindRaw]
+  | b0 :: bs, body => by
+    have hAbs : ∀ {x : Nat} {t : OpenTerm} {d : Nat},
+        OpenTerm.mentions ls (t.abstractAt x d) = OpenTerm.mentions ls t := fun {x t d} =>
+      openTerm_mentions_mapVars (fun _ _ => rfl) (fun _ j => by by_cases hj : j = x <;> simp [hj, OpenTerm.mentions])
+    simp only [OpenTermH.bindRaw, List.foldr_cons, Bool.false_eq_true, ↓reduceIte, OpenTerm.mentions,
+      Bool.or_eq_true]
+    change OpenTerm.mentions ls b0.2 = true ∨ OpenTerm.mentions ls ((OpenTermH.bindRaw false bs body).abstractAt b0.1 0) = true ↔ _
+    rw [hAbs, openTerm_mentions_bindRaw_false]
+    constructor
+    · rintro (h | ⟨b, hb, hm⟩ | h)
+      · exact .inl ⟨b0, List.mem_cons_self, h⟩
+      · exact .inl ⟨b, List.mem_cons_of_mem _ hb, hm⟩
+      · exact .inr h
+    · rintro (⟨b, hb, hm⟩ | h)
+      · rcases List.mem_cons.mp hb with rfl | hb
+        · exact .inl hm
+        · exact .inr (.inl ⟨b, hb, hm⟩)
+      · exact .inr (.inr h)
+
+private theorem discovery_close_bound {np cb n : Nat} {t : OpenTerm} {d : DExpr SessionHead}
+    (read : closeFreeAt np cb t = some d) (bound : DiscoveryBound n d)
+    (a : Nat) (hit : OpenTerm.mentions [.priv a] t = true) : a < n := by
+  apply bound
+  clear bound
+  induction t generalizing cb d with
+  | app _ _ ih ig | lam _ _ ih ig | pi _ _ ih ig =>
+    simp only [closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at read
+    obtain ⟨_, x, _, y, rfl⟩ := read
+    exact Or.imp (ih x) (ig y) (Bool.or_eq_true_iff.mp hit)
+  | letE _ _ _ it iv ib =>
+    simp only [closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at read
+    obtain ⟨_, x, _, y, _, z, rfl⟩ := read
+    simp only [OpenTerm.mentions, Bool.or_eq_true, or_assoc] at hit
+    exact Or.imp (it x) (Or.imp (iv y) (ib z)) hit
+  | const h _ =>
+    cases read
+    simpa [OpenTerm.mentions, DExpr.Mentions] using hit
+  | proj h _ _ ih =>
+    simp only [closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at read
+    obtain ⟨_, x, rfl⟩ := read
+    simp only [OpenTerm.mentions, Bool.or_eq_true] at hit
+    exact Or.imp (by simp) (ih x) hit
+  | _ => cases hit
+
+private theorem discovery_param_binders {s : parse.Input} {M : U32 → Model.Name} {L : U32 → ULevel}
+    {priv : Nat → Model.Name} {ps : alloc.vec.Vec U32} {locals : alloc.vec.Vec (U32 × Option U32)}
+    {qs : List (U32 × RawTerm)} {P : List OpenBinderT}
+    (names : ∀ {i nm}, DenotesName s i nm → M i = nm)
+    (levels : ∀ {i u}, DenotesLevel s i u → L i = u)
+    (params : BlockStageParams s priv ps locals P) (opened : OpenedRun s.t.scope locals ps.val qs)
+    (publicP : ∀ p ∈ P, (OpenTerm.close priv p.2).toOpen = p.2) :
+    qs.map (block_binder (fun i => .name (M i)) L) = P := by
+  have vars := opened.1
+  clear opened
+  unfold BlockStageParams at params
+  generalize ps.val = ids at vars params
+  induction vars generalizing P with
+  | nil => cases params; rfl
+  | @cons i q ids qs h _ ih =>
+    cases params with
+    | @cons _ p _ P hp tail =>
+      obtain ⟨ty, val, cell, atQ, raw⟩ := h
+      obtain ⟨free, ty', atP, den⟩ := hp
+      have id : p.1 = q.1.val := by
+        generalize p.1 = x at free ⊢
+        cases free with
+        | free hc => rw [cell] at hc; cases hc; rfl
+      rw [id, atQ] at atP
+      cases Option.some.inj atP
+      obtain ⟨v, hv, eq⟩ := former_open_den names levels den
+      cases raw.functional hv
+      rw [List.map_cons, ih (P := P) (fun p h => publicP p (List.mem_cons_of_mem _ h)) tail]
+      exact congrArg (· :: P) (Prod.ext id.symm (eq.trans (publicP p List.mem_cons_self)))
+
+private theorem discovery_body_close {s : parse.Input} {N : U32 → SessionHead} {M : U32 → Model.Name}
+    {L : U32 → ULevel} {priv : Nat → Model.Name} {n : Nat}
+    (names : ∀ {i nm}, DenotesName s i nm → M i = nm)
+    (real : ∀ i nm, N i = .name nm → DenotesName s i nm)
+    (localName : ∀ i (a : Fin n), N i = .priv a.val → DenotesName s i (priv a.val))
+    {inner : RawTerm}
+    (scope : ∀ a, OpenTerm.mentions [.priv a] (block_decode N L inner) = true → a < n) :
+    ((block_decode N L inner).close priv).toOpen.toGen =
+      (block_decode (fun i => .name (M i)) L inner).toGen := by
+  rw [← block_gen_close, block_decode_public]
+  apply congrArg OpenTerm.toGen
+  apply block_decode_congr
+  intro i hi
+  cases h : N i with
+  | «name» nm => rw [names (real i nm h)]; rfl
+  | priv a =>
+    have lt := scope a (discovery_private_const hi h)
+    rw [names (localName i ⟨a, lt⟩ h)]
+    rfl
+
+private theorem discovery_root_den {s : parse.Input} {N : U32 → SessionHead} {M : U32 → Model.Name}
+    {L : U32 → ULevel} {priv : Nat → Model.Name} {n : Nat} {inner : RawTerm} {e : U32}
+    {qs : List (U32 × RawTerm)} {P : List OpenBinderT}
+    (arenas : DenotationArenasOK s) (names : ∀ {i nm}, DenotesName s i nm → M i = nm)
+    (levels : ∀ {i u}, DenotesLevel s i u → L i = u)
+    (real : ∀ i nm, N i = .name nm → DenotesName s i nm)
+    (localName : ∀ i (a : Fin n), N i = .priv a.val → DenotesName s i (priv a.val))
+    (binders : qs.map (block_binder (fun i => .name (M i)) L) = P)
+    (publicP : ∀ p ∈ P, (OpenTerm.close priv p.2).toOpen = p.2)
+    (read : RawTermDenotes (termCell s.t.scope) e (bindRaw false qs inner))
+    (scope : ∀ a, OpenTerm.mentions [.priv a] (block_decode N L inner) = true → a < n) :
+    DenotesTerm s e (OpenTerm.close priv (OpenTermH.bindRaw false P (block_decode N L inner))) := by
+  obtain ⟨_, cell⟩ := rawTermDenotes_cell read
+  obtain ⟨t, den⟩ := denotesTerm_total_of_arenas arenas (termCell_some_lt arenas.terms.store.terms.store.packed cell)
+  obtain ⟨_, actual, eq⟩ := former_open_den names levels den
+  rw [← read.functional actual, block_decode_bind, binders] at eq
+  have closed := discovery_body_close names real localName scope
+  have same : (P.map OpenBinderT.toGen).map (fun b => (b.1, b.2.mapHead (GenHead.name ∘ GenHead.close priv))) =
+      P.map OpenBinderT.toGen := by
+    rw [List.map_map]
+    apply List.map_congr_left
+    intro p hp
+    exact Prod.ext rfl ((block_gen_close priv p.2).trans (congrArg OpenTerm.toGen (publicP p hp)))
+  have decode : (OpenTerm.close priv (OpenTermH.bindRaw false P (block_decode N L inner))).toOpen.toGen = t.toOpen.toGen := by
+    rw [← eq, ← block_gen_close]
+    rw [← block_gen_close] at closed
+    unfold OpenTerm.toGen at closed ⊢
+    simp only [openTermH_mapHead_bindRaw]
+    exact congrArg₂ (OpenTermH.bindRaw false) same closed
+  have result := congrArg GenTerm.toTerm? decode
+  rw [GenTerm.toTerm?_of_toOpen, GenTerm.toTerm?_of_toOpen] at result
+  exact Option.some.inj result.symm ▸ den
+
+private theorem discovery_decoded_root {s : parse.Input} {N : U32 → SessionHead} {M : U32 → Model.Name}
+    {L : U32 → ULevel} {priv : Nat → Model.Name} {n : Nat}
+    {qs : List (U32 × RawTerm)} {P : List OpenBinderT}
+    (arenas : DenotationArenasOK s) (names : ∀ {i nm}, DenotesName s i nm → M i = nm)
+    (levels : ∀ {i u}, DenotesLevel s i u → L i = u)
+    (real : ∀ i nm, N i = .name nm → DenotesName s i nm)
+    (localName : ∀ i (a : Fin n), N i = .priv a.val → DenotesName s i (priv a.val))
+    (binders : qs.map (block_binder (fun i => .name (M i)) L) = P)
+    (publicP : ∀ p ∈ P, (OpenTerm.close priv p.2).toOpen = p.2)
+    (pair : qs.Pairwise (fun a b => a.1.val < b.1.val))
+    (tele : TeleScoped (fun _ => False) qs)
+    (ids : qs.map (fun q => q.1.val) = List.range qs.length)
+    {e : U32} {inner : RawTerm} {d : DExpr SessionHead}
+    (read : RawTermDenotes (termCell s.t.scope) e (bindRaw false qs inner))
+    (dec : closeFreeAt qs.length 0 (block_decode N L inner) = some d) (bound : DiscoveryBound n d) :
+    ∃ t : OpenTerm, DenotesTerm s e (t.close priv) ∧
+      (∀ a, OpenTerm.mentions [.priv a] t = true → a < n) ∧
+      (∃ body, t = OpenTermH.bindRaw false P body) ∧
+      ∃ root, t.toClosedDExpr = some root ∧ DExpr.peelPis qs.length root = some d := by
+  have scope := discovery_close_bound dec bound
+  refine ⟨_, discovery_root_den arenas names levels real localName binders publicP read scope, ?_, ⟨_, rfl⟩, ?_⟩
+  · intro a hit
+    rcases openTerm_mentions_bindRaw_false.mp hit with ⟨p, hp, yes⟩ | yes
+    · rw [← publicP p hp, block_no_private] at yes
+      contradiction
+    · exact scope a yes
+  · rw [← binders]
+    exact discovery_rebind_open _ _ pair tele ids dec
 
 end DiscoverySimulation
 
@@ -64686,45 +64871,6 @@ private theorem genPrivBound_of_mentions_lt {nreg : Nat} :
 private theorem genPrivBound_of_mentions_false {nreg : Nat} {e : OpenTerm}
     (h : ∀ a, OpenTerm.mentions [.priv a] e = false) : GenPrivBound nreg e.toGen :=
   genPrivBound_of_mentions_lt fun a ha => by rw [h a] at ha; cases ha
-
-private theorem openTerm_mentions_mapVars {ls : List SessionHead} {onB onF : Nat → Nat → OpenTerm}
-    (hB : ∀ d i, OpenTerm.mentions ls (onB d i) = false)
-    (hF : ∀ d x, OpenTerm.mentions ls (onF d x) = false) :
-    ∀ {t : OpenTerm} {d : Nat}, OpenTerm.mentions ls (t.mapVars onB onF d) = OpenTerm.mentions ls t := by
-  intro t; induction t with
-  | bound i => intro d; exact hB d i
-  | free x => intro d; exact hF d x
-  | sort _ | const _ _ | natLit _ | strLit _ => intro _; rfl
-  | app _ _ ih1 ih2 | lam _ _ ih1 ih2 | pi _ _ ih1 ih2 =>
-    intro d; simp only [OpenTermH.mapVars, OpenTerm.mentions, ih1, ih2]
-  | letE _ _ _ ih1 ih2 ih3 =>
-    intro d; simp only [OpenTermH.mapVars, OpenTerm.mentions, ih1, ih2, ih3]
-  | proj _ _ _ ih =>
-    intro d; simp only [OpenTermH.mapVars, OpenTerm.mentions, ih]
-
-private theorem openTerm_mentions_bindRaw_false {ls : List SessionHead} :
-    ∀ {bs : List OpenBinderT} {body : OpenTerm},
-      OpenTerm.mentions ls (OpenTermH.bindRaw false bs body) = true ↔
-        (∃ b ∈ bs, OpenTerm.mentions ls b.2 = true) ∨ OpenTerm.mentions ls body = true
-  | [], body => by simp [OpenTermH.bindRaw]
-  | b0 :: bs, body => by
-    have hAbs : ∀ {x : Nat} {t : OpenTerm} {d : Nat},
-        OpenTerm.mentions ls (t.abstractAt x d) = OpenTerm.mentions ls t := fun {x t d} =>
-      openTerm_mentions_mapVars (fun _ _ => rfl) (fun _ j => by by_cases hj : j = x <;> simp [hj, OpenTerm.mentions])
-    simp only [OpenTermH.bindRaw, List.foldr_cons, Bool.false_eq_true, ↓reduceIte, OpenTerm.mentions,
-      Bool.or_eq_true]
-    change OpenTerm.mentions ls b0.2 = true ∨ OpenTerm.mentions ls ((OpenTermH.bindRaw false bs body).abstractAt b0.1 0) = true ↔ _
-    rw [hAbs, openTerm_mentions_bindRaw_false]
-    constructor
-    · rintro (h | ⟨b, hb, hm⟩ | h)
-      · exact .inl ⟨b0, List.mem_cons_self, h⟩
-      · exact .inl ⟨b, List.mem_cons_of_mem _ hb, hm⟩
-      · exact .inr h
-    · rintro (⟨b, hb, hm⟩ | h)
-      · rcases List.mem_cons.mp hb with rfl | hb
-        · exact .inl hm
-        · exact .inr (.inl ⟨b, hb, hm⟩)
-      · exact .inr (.inr h)
 
 private theorem openTerm_mentions_unannotatesT {ls : List SessionHead} {unary binary : List Model.Name}
     {x y : OpenTerm} (hu : UnannotatesT unary binary x y) :
