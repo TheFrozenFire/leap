@@ -932,7 +932,7 @@ mod tests {
 /// across nested delayed-assignment substitutions, lazily rewinding popped or re-entered scopes
 /// and tracking the maximum contributing scope (`result_scope`).
 struct ScopeCache {
-    map: FxHashMap<(Expr, u32), Vec<ScopeEntry>>,
+    map: FxHashMap<(Expr, u32), SmallVec<[ScopeEntry; 2]>>,
     /// Persistent parent-linked generation nodes: `(gen, parent_idx)` with `u32::MAX` for root.
     gen_arena: Vec<(u32, u32)>,
     cur_gen_idx: u32,
@@ -973,31 +973,31 @@ impl ScopeCache {
         self.scope -= 1;
         self.cur_gen_idx = self.gen_arena[self.cur_gen_idx as usize].1;
     }
-    fn rewind(&self, stack: &mut Vec<ScopeEntry>) {
+    fn rewind(gen_arena: &[(u32, u32)], cur_gen_idx: u32, scope: u32, stack: &mut SmallVec<[ScopeEntry; 2]>) {
         while let Some(top) = stack.last_mut() {
-            if top.result_scope > self.scope {
+            if top.result_scope > scope {
                 stack.pop();
                 continue;
             }
-            while top.scope_level > self.scope {
-                top.gen_idx = self.gen_arena[top.gen_idx as usize].1;
+            while top.scope_level > scope {
+                top.gen_idx = gen_arena[top.gen_idx as usize].1;
                 top.scope_level -= 1;
             }
-            let mut cur_node = self.cur_gen_idx;
-            for _ in top.scope_level..self.scope {
-                cur_node = self.gen_arena[cur_node as usize].1;
+            let mut cur_node = cur_gen_idx;
+            for _ in top.scope_level..scope {
+                cur_node = gen_arena[cur_node as usize].1;
             }
-            if self.gen_arena[top.gen_idx as usize].0 == self.gen_arena[cur_node as usize].0 {
+            if gen_arena[top.gen_idx as usize].0 == gen_arena[cur_node as usize].0 {
                 return;
             }
             let mut entry_node = top.gen_idx;
             let mut level = top.scope_level;
             let mut matched = false;
             while level > top.result_scope {
-                entry_node = self.gen_arena[entry_node as usize].1;
-                cur_node = self.gen_arena[cur_node as usize].1;
+                entry_node = gen_arena[entry_node as usize].1;
+                cur_node = gen_arena[cur_node as usize].1;
                 level -= 1;
-                if self.gen_arena[entry_node as usize].0 == self.gen_arena[cur_node as usize].0 {
+                if gen_arena[entry_node as usize].0 == gen_arena[cur_node as usize].0 {
                     top.scope_level = level;
                     top.gen_idx = entry_node;
                     matched = true;
@@ -1011,20 +1011,24 @@ impl ScopeCache {
         }
     }
     fn lookup(&mut self, key: (Expr, u32), result_scope: &mut u32) -> Option<Expr> {
-        let mut stack = self.map.remove(&key)?;
-        self.rewind(&mut stack);
+        use std::collections::hash_map::Entry;
+        let Entry::Occupied(mut occ) = self.map.entry(key) else {
+            return None;
+        };
+        let stack = occ.get_mut();
+        Self::rewind(&self.gen_arena, self.cur_gen_idx, self.scope, stack);
         let res = stack.last().filter(|top| top.scope_level == self.scope).map(|top| {
             *result_scope = (*result_scope).max(top.result_scope);
             top.result
         });
-        if !stack.is_empty() {
-            self.map.insert(key, stack);
+        if stack.is_empty() {
+            occ.remove();
         }
         res
     }
     fn insert(&mut self, key: (Expr, u32), result: Expr, result_scope: u32) -> Expr {
-        let mut stack = self.map.remove(&key).unwrap_or_default();
-        self.rewind(&mut stack);
+        let stack = self.map.entry(key).or_default();
+        Self::rewind(&self.gen_arena, self.cur_gen_idx, self.scope, stack);
         let shared = match stack.last() {
             Some(top) if top.result_scope == result_scope => top.result,
             _ => result,
@@ -1038,7 +1042,6 @@ impl ScopeCache {
             gen_idx: self.cur_gen_idx,
             result_scope,
         });
-        self.map.insert(key, stack);
         shared
     }
 }

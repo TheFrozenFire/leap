@@ -840,7 +840,8 @@ theorem UnsafeRulesShaped.rename {rs : List Row} (ν : Renaming) (h : UnsafeRule
     simp only [Row.rename, hk0, Kind.rename, Kind.recursor.injEq] at hk
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hk
     obtain ⟨ru0, hru0, rfl⟩ := List.mem_map.mp hru
-    exact (h r0 hr0 _ _ _ _ _ _ _ hk0 ru0 hru0).rename ν
+    have h0 := h r0 hr0 _ _ _ _ _ _ _ hk0 ru0 hru0
+    exact ⟨h0.1.rename ν, h0.2⟩
   | _ => simp [Row.rename, hk0, Kind.rename] at hk
 
 /-- Unsafe block layout transports under any recursor-stable renaming (zero predecessor lookups). -/
@@ -1429,6 +1430,51 @@ theorem hosts_of_coneReach {rows' : List Row} {ν : Renaming} {sp : List Name} {
     r.rename ν ∈ rows' :=
   hH r (mem_cone_of_mem_coneReach hr hn)
 
+/-- The siblings and constructor trees of a reached catalogue entry come from former and
+constructor rows in the same cone. -/
+theorem cone_container_sources {sp : List Name} {before : List Entry} {d : Decl} {rs : List Row}
+    {primary : List Name} {containers : List (Name × ContainerAt SessionHead Name)}
+    {seeds : List (List (DExpr SessionHead))}
+    (hcat : ContainerCatalogueT (logical before) primary containers seeds)
+    {n : Name} {ci : ContainerAt SessionHead Name}
+    (hmem : (n, ci) ∈ containers) (hn : n ∈ coneReach sp before d rs) :
+    (∀ s ∈ ci.siblingOccs, ∃ r ∈ cone sp before d rs, r.kind.isFormer = true ∧ r.name = s) ∧
+    (∀ ss ∈ ci.siblingCtors, ∀ ct ∈ ss, ∃ rc ∈ cone sp before d rs,
+      (∃ ind np nf, rc.kind = .ctor ind np nf) ∧ ct.allNames = rc.type.mentions) := by
+  obtain ⟨_, _, hall, _⟩ := hcat
+  have hci := hall (n, ci) hmem
+  dsimp only at hci
+  obtain ⟨hocc, hsibLen, hctLen, _, _, _, ⟨rf, hrf, hrfNm, _, _, _, ni, cs, rec, refl, nst, res, idx, hrfK⟩, hsibs⟩ := hci
+  have hrfCl : rf.name ∈ coneReach sp before d rs := hrfNm ▸ hocc ▸ hn
+  have reached (r : Row) (hname : r.name ∈ ci.siblingOccs) :
+      r.name ∈ coneReach sp before d rs := by
+    apply coneReach_refs hrf hrfCl
+    simp only [Row.refs, hrfK, Kind.refs, List.mem_append]
+    exact .inr (.inr hname)
+  constructor
+  · intro s hs
+    obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hs
+    obtain ⟨_, _, r, hr, hname, _, _, _, _, _, _, _, _, _, _, hk, -⟩ :=
+      hsibs ⟨j, hsibLen ▸ hj⟩
+    exact ⟨r, mem_cone_of_mem_coneReach hr (reached r (hname ▸ List.getElem_mem hj)),
+      by rw [hk]; rfl, hname⟩
+  · intro ss hss ct hct
+    obtain ⟨j, hjLt, rfl⟩ := List.mem_iff_getElem.mp hss
+    have hj : j < ci.nsorts := hctLen ▸ hjLt
+    obtain ⟨hsib, _, rsib, hrsib, hrsibNm, _, _, _, _, cs', _, _, _, _, _, hrsibK, hcsLen, hctors⟩ :=
+      hsibs ⟨j, hj⟩
+    have hrsibCl := reached rsib (hrsibNm ▸ List.getElem_mem hsib)
+    obtain ⟨k, hkLt, rfl⟩ := List.mem_iff_getElem.mp hct
+    have hk : k < cs'.length := hcsLen.symm ▸ hkLt
+    obtain ⟨rc, hrc, hrcNm, _, _, _, nf, hkind, hrcType⟩ := hctors ⟨k, hk⟩
+    have hrcCl : rc.name ∈ coneReach sp before d rs := by
+      have href : rc.name ∈ rsib.refs := by
+        simp only [Row.refs, hrsibK, Kind.refs, List.mem_append]
+        exact Or.inr (Or.inl (hrcNm ▸ List.getElem_mem hk))
+      exact coneReach_refs hrsib hrsibCl href
+    exact ⟨rc, mem_cone_of_mem_coneReach hrc hrcCl, ⟨_, _, nf, hkind⟩,
+      (openTerm_toClosedDExpr_allNames hrcType).trans (openTerm_allNames_toOpen _)⟩
+
 theorem coneReach_container_entry {sp : List Name} {before : List Entry} {d : Decl} {rs : List Row}
     {primary : List Name} {containers : List (Name × ContainerAt SessionHead Name)}
     {seeds : List (List (DExpr SessionHead))}
@@ -1437,39 +1483,17 @@ theorem coneReach_container_entry {sp : List Name} {before : List Entry} {d : De
     (hmem : (n, ci) ∈ containers) (hn : n ∈ coneReach sp before d rs) :
     (∀ s ∈ ci.siblingOccs, s ∈ coneReach sp before d rs) ∧
     (∀ ss ∈ ci.siblingCtors, ∀ ct ∈ ss, ∀ m ∈ ct.allNames, m ∈ coneReach sp before d rs) := by
-  obtain ⟨_, _, hall, _⟩ := hcat
-  have hci := hall (n, ci) hmem
-  dsimp only at hci
-  obtain ⟨hocc, hsibLen, hctLen, _, _, _, ⟨rf, hrf, hrfNm, _, _, _, ni, cs, rec, refl, nst, res, idx, hrfK⟩, hsibs⟩ := hci
-  have hrfCl : rf.name ∈ coneReach sp before d rs := hrfNm ▸ hocc ▸ hn
-  refine ⟨?_, ?_⟩
+  obtain ⟨siblings, ctors⟩ := cone_container_sources hcat hmem hn
+  constructor
   · intro s hs
-    have href : s ∈ rf.refs := by
-      simp only [Row.refs, hrfK, Kind.refs, List.mem_append]
-      exact Or.inr (Or.inr hs)
-    exact coneReach_refs hrf hrfCl href
+    obtain ⟨r, hr, _, rfl⟩ := siblings s hs
+    exact mem_coneReach_of_mem_coneClosed (List.contains_iff_mem.mp (List.mem_filter.mp hr).2)
   · intro ss hss ct hct m hm
-    obtain ⟨j, hjLt, rfl⟩ := List.mem_iff_getElem.mp hss
-    have hj : j < ci.nsorts := hctLen ▸ hjLt
-    obtain ⟨hsib, hct', rsib, hrsib, hrsibNm, _, _, _, ni', cs', rec', refl', nst', res', idx', hrsibK, hcsLen, hctors⟩ := hsibs ⟨j, hj⟩
-    have hrsibCl : rsib.name ∈ coneReach sp before d rs := by
-      have href : rsib.name ∈ rf.refs := by
-        simp only [Row.refs, hrfK, Kind.refs, List.mem_append]
-        exact Or.inr (Or.inr (hrsibNm ▸ List.getElem_mem hsib))
-      exact coneReach_refs hrf hrfCl href
-    obtain ⟨k, hkLt, rfl⟩ := List.mem_iff_getElem.mp hct
-    have hk : k < cs'.length := hcsLen.symm ▸ hkLt
-    obtain ⟨rc, hrc, hrcNm, _, _, _, _, _, hrcType⟩ := hctors ⟨k, hk⟩
-    have hrcCl : rc.name ∈ coneReach sp before d rs := by
-      have href : rc.name ∈ rsib.refs := by
-        simp only [Row.refs, hrsibK, Kind.refs, List.mem_append]
-        exact Or.inr (Or.inl (hrcNm ▸ List.getElem_mem hk))
-      exact coneReach_refs hrsib hrsibCl href
-    have hallEq := openTerm_toClosedDExpr_allNames hrcType
-    rw [hallEq, openTerm_allNames_toOpen] at hm
-    have href : m ∈ rc.refs := by
-      simp only [Row.refs, List.mem_append]; exact Or.inl hm
-    exact coneReach_refs hrc hrcCl href
+    obtain ⟨r, hr, _, eq⟩ := ctors ss hss ct hct
+    rw [eq] at hm
+    obtain ⟨mem, hit⟩ := List.mem_filter.mp hr
+    exact coneReach_refs mem (mem_coneReach_of_mem_coneClosed (List.contains_iff_mem.mp hit))
+      (List.mem_append_left _ hm)
 
 theorem dexpr_rename_constNames (ν : Renaming) :
     ∀ e : DExpr SessionHead, DExpr.constNames (DExpr.rename ν e) = (DExpr.constNames e).map ν.f
@@ -2245,29 +2269,23 @@ private theorem openTerm_gadgetArg_prune_rename {ν : Renaming} {S : List Name} 
     | const h ls =>
       cases h with
       | name n =>
-        cases ls with
+        cases args with
         | nil => rfl
-        | cons u us =>
-          cases us with
-          | cons _ _ => rfl
+        | cons a rest =>
+          cases rest with
           | nil =>
-            cases args with
-            | nil => rfl
-            | cons a rest =>
-              cases rest with
-              | nil =>
-                have hnS : n ∈ S := hxS n ((openTerm_spine_allNames x n).mpr (Or.inl (by rw [hsp1]; exact List.mem_singleton_self _)))
-                simp only [OpenTerm.rename, OpenTermH.mapHead, SessionHead.rename, List.map_cons, List.map_nil]
-                rw [list_contains_filter_map_rename hkeepU hnS]
-                cases unary.contains n <;> rfl
-              | cons b rest' =>
-                cases rest' with
-                | nil =>
-                  have hnS : n ∈ S := hxS n ((openTerm_spine_allNames x n).mpr (Or.inl (by rw [hsp1]; exact List.mem_singleton_self _)))
-                  simp only [OpenTerm.rename, OpenTermH.mapHead, SessionHead.rename, List.map_cons, List.map_nil]
-                  rw [list_contains_filter_map_rename hkeepB hnS]
-                  cases binary.contains n <;> rfl
-                | cons _ _ => rfl
+            have hnS : n ∈ S := hxS n ((openTerm_spine_allNames x n).mpr (Or.inl (by rw [hsp1]; exact List.mem_singleton_self _)))
+            simp only [OpenTerm.rename, OpenTermH.mapHead, SessionHead.rename, List.map_cons, List.map_nil]
+            rw [list_contains_filter_map_rename hkeepU hnS]
+            cases unary.contains n <;> rfl
+          | cons b rest' =>
+            cases rest' with
+            | nil =>
+              have hnS : n ∈ S := hxS n ((openTerm_spine_allNames x n).mpr (Or.inl (by rw [hsp1]; exact List.mem_singleton_self _)))
+              simp only [OpenTerm.rename, OpenTermH.mapHead, SessionHead.rename, List.map_cons, List.map_nil]
+              rw [list_contains_filter_map_rename hkeepB hnS]
+              cases binary.contains n <;> rfl
+            | cons _ _ => rfl
       | priv _ => rfl
     | bound _ | free _ | sort _ | app _ _ | lam _ _ | pi _ _ | letE _ _ _ | proj _ _ _ | natLit _ | strLit _ => rfl
 
@@ -2283,33 +2301,27 @@ private theorem openTerm_gadgetArg_allNames {unary binary : List Name} {x y : Op
       cases c with
       | priv _ => cases h
       | name n =>
-        cases ls with
+        cases args with
         | nil => cases h
-        | cons u us =>
-          cases us with
-          | cons _ _ => cases h
+        | cons a rest =>
+          cases rest with
           | nil =>
-            cases args with
-            | nil => cases h
-            | cons a rest =>
-              cases rest with
-              | nil =>
-                dsimp only at h
-                split at h
-                · cases h
-                  intro m hm
-                  exact (openTerm_spine_allNames x m).mpr (Or.inr ⟨y, by rw [hsp]; exact List.mem_cons_self, hm⟩)
-                · cases h
-              | cons b rest' =>
-                cases rest' with
-                | nil =>
-                  dsimp only at h
-                  split at h
-                  · cases h
-                    intro m hm
-                    exact (openTerm_spine_allNames x m).mpr (Or.inr ⟨y, by rw [hsp]; exact List.mem_cons_self, hm⟩)
-                  · cases h
-                | cons _ _ => cases h
+            dsimp only at h
+            split at h
+            · cases h
+              intro m hm
+              exact (openTerm_spine_allNames x m).mpr (Or.inr ⟨y, by rw [hsp]; exact List.mem_cons_self, hm⟩)
+            · cases h
+          | cons b rest' =>
+            cases rest' with
+            | nil =>
+              dsimp only at h
+              split at h
+              · cases h
+                intro m hm
+                exact (openTerm_spine_allNames x m).mpr (Or.inr ⟨y, by rw [hsp]; exact List.mem_cons_self, hm⟩)
+              · cases h
+            | cons _ _ => cases h
     | bound _ | free _ | sort _ | app _ _ | lam _ _ | pi _ _ | letE _ _ _ | proj _ _ _ | natLit _ | strLit _ => cases h
 
 theorem unannotatesT_prune_rename {ν : Renaming} {S : List Name} {keepFn : Name → Bool}
@@ -4812,7 +4824,9 @@ private theorem blockLayoutPos_hosts_genInputWF {ν : Renaming} {b : BlockDecl} 
   · have hc' : ¬ c.val < ctorsOfT syn'.outss j.val := hctEq.symm ▸ hc
     rw [dite_eq_right hc', dite_eq_right hc]
 
-private theorem generateViewsT_allHeads {k : Nat} (Q : GenHead → Prop)
+/-- Every head occurring in `GenerateViewsT` satisfies `Q` whenever the parameter domains,
+family/recursor/constructor heads, indices, fields, result indices, and IH terms satisfy `Q`. -/
+theorem generateViewsT_allHeads {k : Nat} (Q : GenHead → Prop)
     (genP : List (OpenBinderH GenHead)) (sorts : Fin k → GenSortT k)
     (bl rl : List ULevel) (rn : List Name) (el : ULevel) (kf : Bool)
     (hQP : ∀ b' ∈ genP, GenTerm.AllHeads Q b'.2)
@@ -4824,7 +4838,8 @@ private theorem generateViewsT_allHeads {k : Nat} (Q : GenHead → Prop)
       (∀ e ∈ gc.resultIndices, GenTerm.AllHeads Q e) ∧
       ∀ ih ∈ gc.ihs, (∀ x ∈ ih.args, GenTerm.AllHeads Q x.2) ∧ ∀ e ∈ ih.indices, GenTerm.AllHeads Q e) :
     ∀ m ∈ GenerateViewsT genP sorts bl rl rn el kf,
-      Q m.name ∧ GenTerm.AllHeads Q m.type ∧ ∀ r ∈ m.rules, GenTerm.AllHeads Q r.2.2 := by
+      Q m.name ∧ Q m.owner ∧ GenTerm.AllHeads Q m.type ∧
+        ∀ r ∈ m.rules, Q r.1 ∧ GenTerm.AllHeads Q r.2.2 := by
   intro m hm
   simp only [GenerateViewsT, List.mem_map, List.mem_ofFn] at hm
   obtain ⟨j, _, rfl⟩ := hm
@@ -4869,7 +4884,7 @@ private theorem generateViewsT_allHeads {k : Nat} (Q : GenHead → Prop)
         · rw [List.mem_singleton.mp hcv]
           exact genTerm_allHeads_apps hcNm (fun w hw => (List.mem_append.mp hw).elim
             (genTerm_allHeads_vars _ w) (genTerm_allHeads_vars _ w))
-  refine ⟨hQrec j, ?_, ?_⟩
+  refine ⟨hQrec j, hQfam j, ?_, ?_⟩
   · refine genTerm_allHeads_bindRaw false (fun x hx => ?_)
       (genTerm_allHeads_apps trivial fun v hv => (List.mem_append.mp hv).elim (genTerm_allHeads_vars _ v)
         (by intro h; rw [List.mem_singleton.mp h]; trivial))
@@ -4882,9 +4897,9 @@ private theorem generateViewsT_allHeads {k : Nat} (Q : GenHead → Prop)
         (genTerm_allHeads_vars _ v) (genTerm_allHeads_vars _ v))
   · intro r hr
     obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hr
-    have ⟨_, hcF, _, hcIH⟩ := hQctor j c hc
-    refine genTerm_allHeads_bindRaw true (fun x hx => (List.mem_append.mp hx).elim (hQpre x) (hcF x))
-      (genTerm_allHeads_apps trivial fun v hv => ?_)
+    have ⟨hcNm, hcF, _, hcIH⟩ := hQctor j c hc
+    refine ⟨hcNm, genTerm_allHeads_bindRaw true (fun x hx => (List.mem_append.mp hx).elim (hQpre x) (hcF x))
+      (genTerm_allHeads_apps trivial fun v hv => ?_)⟩
     rcases List.mem_append.mp hv with h1 | h2
     · exact genTerm_allHeads_vars _ v h1
     · obtain ⟨h, hh, rfl⟩ := List.mem_map.mp h2
@@ -4926,6 +4941,13 @@ private theorem blockLayoutPos_hosts_genRestore_allHeads {b : BlockDecl} {syn : 
       (syn.recUniverses.map ULevel.param) syn.recUniverses syn.elim syn.kFlag,
       Q m.name ∧ GenTerm.AllHeads Q m.type ∧ ∀ rl ∈ m.rules, GenTerm.AllHeads Q rl.2.2 := by
   intro Q
+  suffices hall : ∀ m ∈ GenerateViewsT syn.genP syn.genSorts (syn.universes.map ULevel.param)
+      (syn.recUniverses.map ULevel.param) syn.recUniverses syn.elim syn.kFlag,
+      Q m.name ∧ Q m.owner ∧ GenTerm.AllHeads Q m.type ∧
+        ∀ rl ∈ m.rules, Q rl.1 ∧ GenTerm.AllHeads Q rl.2.2 by
+    intro m hm
+    obtain ⟨h1, _, h3, h4⟩ := hall m hm
+    exact ⟨h1, h3, fun rl hrl => (h4 rl hrl).2⟩
   refine generateViewsT_allHeads Q syn.genP syn.genSorts _ _ _ _ _ ?_ ?_ ?_ ?_ ?_
   · have hj0 : 0 < memberCountT b syn.registry := by
       have : 0 < b.types.length := List.length_pos_iff.mpr hne
@@ -6399,18 +6421,19 @@ private theorem blockLayoutPos_hosts_opened {ν : Renaming} {sp : List Name}
     blockLayoutPos_hosts_opened_pubOpen keepFn hpubOpen,
     blockLayoutPos_hosts_opened_ctor keepFn hopenCtor hkeepU hkeepB hfieldsCl⟩
 
-private theorem blockLayoutPos_cone_seedsCl {sp : List Name} {before : List Entry}
-    {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
+/-- The names in the submitted types and in the peeled constructor seeds lie in the block's predecessor cone reach. -/
+theorem blockLayoutPos_cone_seedsCl {sp : List Name} {before : List Entry}
+    {b : BlockDecl} {seeds : List (List (DExpr SessionHead))} {rs : List Row}
     (hseedsF : List.Forall₂ (fun (i : IndDecl) (ss : List (DExpr SessionHead)) =>
       List.Forall₂ (fun (c : CtorDecl) (seed : DExpr SessionHead) =>
         (OpenTerm.toClosedDExpr c.sig.type.toOpen).bind (DExpr.peelPis b.params) = some seed)
-        i.ctors ss) b.types syn.seeds) :
+        i.ctors ss) b.types seeds) :
     let d : Decl := .inductive b.params b.types
     (∀ s : Fin b.types.length,
       (∀ m ∈ (b.types[s]).sig.type.mentions, m ∈ coneReach sp before d rs) ∧
       ∀ c : Fin (b.types[s]).ctors.length,
         ∀ m ∈ ((b.types[s]).ctors[c]).sig.type.mentions, m ∈ coneReach sp before d rs) ∧
-    (∀ ss ∈ syn.seeds, ∀ ct ∈ ss, ∀ m ∈ ct.allNames, m ∈ coneReach sp before d rs) := by
+    (∀ ss ∈ seeds, ∀ ct ∈ ss, ∀ m ∈ ct.allNames, m ∈ coneReach sp before d rs) := by
   intro d
   have hdeclCl : ∀ s : Fin b.types.length,
       (∀ m ∈ (b.types[s]).sig.type.mentions, m ∈ coneReach sp before d rs) ∧

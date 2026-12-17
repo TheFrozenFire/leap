@@ -114,7 +114,7 @@ theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.D
       obtain ⟨G2, Δ2', hinv2, ho2, -, hloc2, -, ht2, hev2, hctx2, -, -, hpar2, huns2, hpart2⟩ :=
         phase_selected_reset ho1 hE1 hkn hKO hg hne hsel native nativeOld hNat hc2
       exact ⟨G2, Δ2', hinv2, fun h => absurd h hr, ho2, hloc2, ht2, hev2, hctx2, hpar2, huns2, hpart2⟩
-  obtain ⟨G3, hq3, -, hcerts⟩ := check_ctors_ok hcc
+  obtain ⟨G3, hq3, -, -, hcerts⟩ := check_ctors_ok hcc
     (fun x hx => ⟨(hsafe x hx).trans huns2.symm, ho2.decodes (by rw [ht2]; exact hctys x hx)⟩) hinv2 ho2
     (by rw [ht2]; exact hrl) (by rw [ht2, hloc2]; exact hps) (by rw [hloc2]; exact hvfp)
     (fun g hg => by rw [checker_continuing_gadgets hc2] at hg; cases hg)
@@ -140,7 +140,6 @@ theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.D
     hinp2, hprogress, hn2, hm2', hk2', hi2', hsub2, hE2, hEL2, hnext,
     hq3.generation.trans (checker_continuing_generation hc2), hq3.native, hq3.verdictKnown⟩
 
-#print axioms generate_phase2
 
 /-- The third phase of `generate_inner` (`inductive.rs:1036-1048`): a checker continuing from the second
 phase's locals over the environment with the constructors, at the captured context `ctx` and the selected
@@ -211,7 +210,6 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
   · exact .inr (.inl h)
   · exact .inr (.inr ⟨h1, c0, rc, hc0, by rw [ht4] at hr; exact hr, hf⟩)
 
-#print axioms generate_phase3
 
 /-- A telescope walk of `check_ctor` appends one bound handle per step. -/
 theorem ctorTele_grow {nodes : Nat → Option expr_ast.Node} {W : World} {T : LocalTable} {Δ : Ctx}
@@ -287,7 +285,7 @@ theorem ctorTele_shapes {W : World} {T : LocalTable} {Δ : Ctx}
         simp
       exact ih rb0 hrb0 hrb0c (by rw [hs1]; exact hTP.take _) (fun _ => hs1) hvq.2 rs (by rw [hsh]; exact hrs)
         hrsc
-    · obtain ⟨-, -, -, ⟨g, -, hUn⟩, -, hpos⟩ := hFd (Nat.le_of_not_lt hlt)
+    · obtain ⟨-, -, -, ⟨g, -, -, hUn⟩, -, hpos⟩ := hFd (Nat.le_of_not_lt hlt)
       have hqS : ∀ i, FreeIn i q.2 → addQs (fun _ => False) s.1 i.val := fun i hi =>
         hraS i (freeIn_unannotates hUn hi)
       have hTs' : TeleScoped (fun _ => False) s'.1 := by
@@ -295,7 +293,7 @@ theorem ctorTele_shapes {W : World} {T : LocalTable} {Δ : Ctx}
       have hpre' : s'.1.length ≤ np.val → s'.1 = pqs.take s'.1.length := fun hle => by
         rw [hs', List.length_append, List.length_singleton] at hle
         omega
-      obtain ⟨cA, cB, nm, po, -, -, -, -, -, -, -, -, -, hxN, -, hlB, ⟨-, hscope⟩, hsh⟩ := hpos rfl
+      obtain ⟨cA, cB, nm, po, -, -, -, -, -, -, -, -, -, hxN, -, hlB, -, ⟨-, hscope⟩, hsh⟩ := hpos rfl
       rcases hsh with ⟨-, hsh, -⟩ | ⟨fam, xs', i3, pps, rfam, hpo, hsh, -, hpps, hfam, hi3⟩
       · exact ih rb0 hrb0 hrb0c hTs' hpre' hvq.2 (rs ++ [none])
           (by rw [hsh]; exact List.rel_append hrs (.cons trivial .nil))
@@ -404,7 +402,6 @@ theorem generate_phase4 {rows2 : U32 → Option env.Decl} {ck5 : check.Checker} 
     obtain ⟨G7, Δ7, hinv7, ho7, hst7, ht7, hev7, hctx7, hkn7', hloc7, hp7, hu7, hpa7, -⟩ :=
       phase_selected_fresh_reset hok7 hlw7 hinst7 hE7 hkn7 hKO7 hg hne hsel native nativeOld hNat hws
     exact ⟨G7, Δ7, hinv7, ho7, fun h => absurd h hr, hst7, ht7, hev7, hctx7, hkn7', hloc7, hp7, hu7, hpa7⟩
-#print axioms generate_phase4
 
 /-- The last phase of `generate_inner` (`inductive.rs:1061-1072`): the generated recursors are declared
 without their rules, the computation rules are checked, and the rules are installed, resetting the
@@ -433,7 +430,12 @@ theorem generate_phase5 {ctx : synthetic.Context} {rows2 : U32 → Option env.De
       EnvOK inp5.t inp5.env ctx
         (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) ∧
       VerdictsFrom checks5 checks inpD.base_verdicts ∧
-      inp5 = { inpD with t := inp5.t, env := inp5.env, context := inp5.context, generations := inp5.generations } ∧ ContextProgress inp5 inpD := by
+      inp5 = { inpD with t := inp5.t, env := inp5.env, context := inp5.context, generations := inp5.generations } ∧ ContextProgress inp5 inpD ∧
+      (∀ d ∈ decls.val, d.unsafe_ = false →
+        SafeHeads (termCell t9.scope) ((decls.val.map clearRules).foldl (fun r d => Function.update r d.name (some d)) rows2) d.ty ∧
+        ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
+          ∀ rule ∈ rules.val, SafeHeads (termCell t9.scope)
+            ((decls.val.map clearRules).foldl (fun r d => Function.update r d.name (some d)) rows2) rule.rhs) := by
   have hv := without_rules_val hwr
   have hslice : (alloc.vec.Vec.deref v2).val = decls.val.map clearRules :=
     (vec_deref_val v2).trans hv
@@ -449,7 +451,7 @@ theorem generate_phase5 {ctx : synthetic.Context} {rows2 : U32 → Option env.De
   have ht3 : inp3.t = t9 := (congrArg parse.Input.t h3).trans htD
   have hRows3 : ∀ d ∈ decls.val, RowOK inp3.t inp3.env d := by
     simpa only [RowOK, ht3, hn3, heD] using hrows
-  obtain ⟨h4, hs4, hl4, hi4, hN, hL, hprov, _⟩ :=
+  obtain ⟨h4, hs4, hl4, hi4, hN, hL, hprov, _, hSafeHeads⟩ :=
     computationRulesFrame _ _ _ _ _ _ hcr hEntry (fun d hd => (hRows3 d hd).computationHandles hEntry.storeOK.terms.store)
   have he4 : inp4.env = inp3.env := by simpa only using congrArg parse.Input.env h4
   have hE4 : EnvOK inp4.t inp4.env ctx
@@ -473,18 +475,20 @@ theorem generate_phase5 {ctx : synthetic.Context} {rows2 : U32 → Option env.De
     by rw [ht5, ← ht3]; exact hL, by rw [hn5, he4, hn3, heD], by rw [hm5, he4, hm3, heD],
     by rw [hk5, he4, hk3, heD], by rw [hi5, he4, hi3, heD], fun W => hReset W inp5.env,
     ?_, ?_, (VerdictsFrom.of_eq _ (congrArg nbe.Store.native h5store)
-      (congrArg nbe.Store.verdict_known h5store)).trans hprov, ?_, hp5.trans (hp4.trans hp3)⟩
+      (congrArg nbe.Store.verdict_known h5store)).trans hprov, ?_, hp5.trans (hp4.trans hp3),
+    by simpa only [ht3] using hSafeHeads⟩
   · intro n d hd
     have hf : n ∉ decls.val.map (·.name) := by
       simpa only [List.map_map, Function.comp_def, clearRules_name] using hFresh n d hd
-    exact (foldl_update_not_mem _ _ hf).trans hd
+    exact (foldl_update_eq_of_forall_ne (·.name) id decls.val _ n (by
+      intro x hx hxn
+      exact hf (List.mem_map.mpr ⟨x, hx, hxn⟩))).trans hd
   · rw [foldl_update_clearRules] at hE5
     rw [ht5]
     exact hE5
   · rw [h5, h4, h3]
 
 
-#print axioms generate_phase5
 
 /-- A recursor row whose type and rule right-hand sides are closed is admissible when its name is an
 interned name, reserved names are safe, and it is not partial. -/
@@ -543,7 +547,6 @@ theorem declOut_rowOK {self : inductive.Recursors} {inds : List inductive.Ind}
     (fun text hc ht => by rw [hunsafe]; exact hrsv ik.2 d.name ik.1 hname hget text hc ht) hpart
     (hnm _ (List.mem_of_getElem? hname))
 
-#print axioms declOut_rowOK
 
 private theorem captured_nat_reserved {entry : parse.Input} {checks : nbe.Store}
     (p : PackageCapture entry checks) (track : CacheTracked entry)
@@ -698,7 +701,8 @@ start_proof generate_inner_ok_parts {rows : U32 → Option env.Decl} {ctx : synt
     (T : CacheTrack inp inp)
     (holder : HolderOK inp.t inp.env checksIn.verdict_known checksIn.native)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
-    (hst : StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G checksIn inp.env) :
+    {W0 : World} (hW0 : WorldExtends W0 (staticWorld inp.t inp.env inp.context inp.context.known))
+    (hst : StoreInv W0 G checksIn inp.env) :
     ∃ (G1 : Ghost) (Δ1 : Ctx) (ul : Lvl) (pqs : List (U32 × RawTerm)) (ds : List env.Decl)
       (G3 : Ghost) (Δ3 : Ctx) (G5 : Ghost) (Δ5 : Ctx) (G7 : Ghost) (Δ7 : Ctx),
       Inv (engineWorld ck1.en) G1 Δ1 ck1.en ∧ WorldExtends (staticWorld inp.t inp.env inp.context inp.context.known) (engineWorld ck1.en) ∧
@@ -710,9 +714,8 @@ start_proof generate_inner_ok_parts {rows : U32 → Option env.Decl} {ctx : synt
       List.Forall₂ (fun l p => arenaCell ck1.en.t.u.levels l.val = some (.Param p)) levels.val i0.d.params.val ∧
       (∀ ind ∈ inds.val, FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params i0.params.val
         ind.d.ty (i0.params.val + ind.indices.val) ul) ∧
-      (∀ S, NamesFresh (staticWorld inp.t inp.env inp.context inp.context.known) S → (∀ ind ∈ inds.val, RawNamed inp.t.scope ind.d.ty S) →
-        ∀ s (hs : s < inds.val.length), ∃ xs, xs.length = i0.params.val + (inds.val[s]'hs).indices.val ∧
-          FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
+      (∀ s (hs : s < inds.val.length), ∃ xs, xs.length = i0.params.val + (inds.val[s]'hs).indices.val ∧
+          FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params
             (inds.val[s]'hs).d.ty i0.params.val xs ul ∧
           (∀ k (hk : k < xs.length) xi, termCell ck1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
             ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
@@ -818,7 +821,17 @@ start_proof generate_inner_ok_parts {rows : U32 → Option env.Decl} {ctx : synt
       ContextProgress out before3 ∧
       (∀ d ∈ decls.val, CountsBelow d) ∧
       SpellingAgrees { inp with t } p1.ctx ∧ SpellingAgrees before2 p2.ctx ∧
-      SpellingAgrees before3 p3.ctx ∧ SpellingAgrees { before3 with t := t7, env := e7 } p4.ctx := by
+      SpellingAgrees before3 p3.ctx ∧ SpellingAgrees { before3 with t := t7, env := e7 } p4.ctx ∧
+      (∀ d ∈ decls.val, d.unsafe_ = false →
+        SafeHeads (termCell ck8.en.t.scope)
+          ((decls.val.map clearRules).foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+            (ctors.val.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
+              (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))) d.ty ∧
+        ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
+          ∀ rule ∈ rules.val, SafeHeads (termCell ck8.en.t.scope)
+            ((decls.val.map clearRules).foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+              (ctors.val.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
+                (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))) rule.rhs) := by
   clear hdep
   let start : parse.Input := { inp with t }
   have initial : CacheTracked inp := ⟨inp, T⟩
@@ -847,10 +860,10 @@ start_proof generate_inner_ok_parts {rows : U32 → Option env.Decl} {ctx : synt
     have same : p1.ctx.known = checksIn.verdict_known := by
       simpa [synthetic.Context.impl.known, p1.live entry1.cached] using hk
     exact (holder p1.ctx (same ▸ (p1.resolutions entry1.cached.1).headsAt)).nativeOK_static
-  have hstStart : StoreInv (staticWorld inp.t inp.env p1.ctx p1.ctx.known) G checksIn inp.env := by
+  have hW0' : WorldExtends W0 (staticWorld inp.t inp.env p1.ctx p1.ctx.known) := by
     rw [p1.ctx_eq]
-    exact hst
-  obtain ⟨G1', hst1, _⟩ := stage_store_inv (.refl _) hstStart p1.selectStore nativeStart oldStart
+    exact hW0
+  obtain ⟨G1', hst1, _⟩ := stage_store_inv hW0' hst p1.selectStore nativeStart oldStart
   obtain ⟨htc0, hevc0, hctxc0, hknc0, _⟩ := checker_with_safety_fields hws
   have hknown0 := Result.ok_injective (hknc0.symm.trans hK1)
   have nat1 : ∀ n, (staticWorld inp.t inp.env p1.ctx p1.ctx.known).authorized n →
@@ -1159,7 +1172,7 @@ resume_proof generate_inner_ok_parts := by
   have hlen := hcerts.length_eq
   have hg7 : GadgetsInv ck7.en.t rows3 ck7.gadgets := by rw [with_safety_gadgets hws7]; exact gadgetsInv_none
   obtain ⟨G8, self, _, _, _, _, _, _, _, _, _, _, _, hq8, _, _, hsn, _, _, _, _, _, _, _, _, hcertsM, hIs, _, _, _,
-    hMiv, hMivLen, _, _, hcertsMin, hR, _, hdo, hTPR⟩ :=
+    hMiv, hMivLen, _, _, hcertsMin, hR, _, hdo, hTPR, -⟩ :=
     recursor_declarations_ok hrd hinv7 ho7 htys7 (by simpa only [vec_deref_val] using hcrs7)
       (by simpa only [vec_deref_val] using hlen) hrlen hcls7 hg7
   have hcounts := recursor_declarations_counts hrd hinv7 ho7 htys7 (by simpa only [vec_deref_val] using hcrs7)
@@ -1237,7 +1250,9 @@ resume_proof generate_inner_ok_parts := by
     (fun (r : U32 → Option env.Decl) d => Function.update r d.name (some d)) rows3)
   have hsubD : ∀ n d, rows3 n = some d → rowsD n = some d := by
     intro n d hd
-    exact (foldl_update_not_mem _ _ (freshD n d hd)).trans hd
+    exact (foldl_update_eq_of_forall_ne (·.name) id (alloc.vec.Vec.deref without).val rows3 n (by
+      intro x hx hxn
+      exact freshD n d hd (List.mem_map.mpr ⟨x, hx, hxn⟩))).trans hd
   have hkeysI : IndexExtends inp.env.name_keys e7.name_keys := by
     rw [← hkeys2, ← hkeys3]
     exact maps4.2
@@ -1324,7 +1339,7 @@ resume_proof generate_inner_ok_parts := by
       rw [p4.ctx_eq] at genEq ⊢
       exact generation_context_eq progressD tracked4.cached.2.2.1 genEq
     exact ⟨G8, ck8.en.s.native, by rw [hDt, contextEq]; exact hstD⟩
-  obtain ⟨hokO, hlwO, hinstO, hxNO, hxLO, hnO, hmO, hkO, hiO, hstO, hpresO, hEO, hfromO, hrecO, hprogO⟩ :=
+  obtain ⟨hokO, hlwO, hinstO, hxNO, hxLO, hnO, hmO, hkO, hiO, hstO, hpresO, hEO, hfromO, hrecO, hprogO, hSafeO⟩ :=
     generate_phase5 hE9 hrows hwr rfl rfl hdcl entryD hcr hir
   have hDeclRec : ∀ d ∈ decls.val, ∃ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind := by
     intro d hd
@@ -1352,7 +1367,12 @@ resume_proof generate_inner_ok_parts := by
     (fun n h => by
       by_cases hn : n ∈ ds.map (·.name)
       · exact .inr hn
-      · rw [foldl_update_not_mem ds rows hn] at h; exact .inl h)
+      · have hfold : List.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) =>
+            Function.update r d.name (some d)) rows ds n = rows n :=
+          foldl_update_eq_of_forall_ne (·.name) id ds rows n (by
+            intro x hx hxn
+            exact hn (List.mem_map.mpr ⟨x, hx, hxn⟩))
+        rw [hfold] at h; exact .inl h)
     hk1s hk3s
   have hX13k : WorldExtends (engineWorld ck1.en) (engineWorld { ck3.en with known := ck1.en.known }) :=
     engineWorld_extends_known (added := ds.map (·.name)) hxN3 hxL3
@@ -1369,7 +1389,7 @@ resume_proof generate_inner_ok_parts := by
     hpar5 huns5 hpart5 hxN5 hxL5 hb hxN15 hxL15 hkeq hsc7 hip7 hxL7 hE7Live hnt7 hknE7
     hbt hbf hbte hbfe tracked4 retained4 G7 Δ7 hinv7 ho7 hX57 ht7 hev7 hctx7 hp7
     htys7 hcls7 crs hcrs7 hlen hq8 hcounts hIE hN58 hL58 hrows from8 hkeysI hokO hlwO
-    hinstO hxNO hxLO hnO hmO hkO hiO hstO hpresO hEO hfromO hrecO hprogO hDeclRec hDeclNames
+    hinstO hxNO hxLO hnO hmO hkO hiO hstO hpresO hEO hfromO hrecO hprogO hSafeO hDeclRec hDeclNames
     hk1s hk3s hnt2 hcls hX13k
 
 finish_proof generate_inner_ok_parts := by
@@ -1404,8 +1424,8 @@ finish_proof generate_inner_ok_parts := by
     fun n d hd => hpresO n d (hsub2 n d (hsub1 n d hd)), hEO, hDeclRec, hDeclNames,
     (by rw [show depInput.base_verdicts = inp.base_verdicts by rw [hb3base, hb2base]] at hfromO
         exact hfromO.trans from8),
-    by rw [hkO]; exact hkeysI, hrecO, hprogO, hcounts, scopes1, scopes2, scopes3, scopes4⟩
-  rw [← p1.ctx_eq]
+    by rw [hkO]; exact hkeysI, hrecO, hprogO, hcounts, scopes1, scopes2, scopes3, scopes4,
+    by simpa only [vec_deref_val] using hSafeO⟩
   exact hallC
 
 /-- `inductive::generate_inner` (`inductive.rs:991-1085`) on a non-nested block, along the calls of its run (`generate_inner_calls`). The input's cached context was captured fresh (`T`), its checking store and base verdicts hold their receipts, and its checking store satisfies the store invariant at the cached context. Each stage captures the context: the first capture returns the cached one, and every stage entry keeps a clean cache (`CacheTracked`), so each stage checker runs at a captured context whose known constants resolve as recorded and whose reserved `Nat` constructors are safe rows. A stage reuses the previous checker's store exactly when the two contexts share a generation, which makes them one context; otherwise its store starts afresh in its own world. Over an input whose term store and environment satisfy the invariants, the formers are checked and declared (phase 1), the constructors are checked and declared (phase 2), and whether the family eliminates only into `Prop` is decided (phase 3), with their certificates. The recursors' checker satisfies the premises of `recursor_declarations_ok` and runs `recursor_declarations` to the generated rows, whose types and rule right-hand sides are closed; the output's term store and environment satisfy the invariants, the positive verdicts of its checking store come from the input's checking store or its base verdicts, each under a key equal to the output's (`VerdictsFrom`), its name keys extend the input's, and its environment holds exactly the input's rows, the formers', the constructors' and the generated recursors'. The phase-5 entry package uses the stage-4 checker's store invariant over
@@ -1481,7 +1501,8 @@ theorem generate_inner_ok {ctx : synthetic.Context}
     (T : CacheTrack inp inp)
     (holder : HolderOK inp.t inp.env checksIn.verdict_known checksIn.native)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
-    (hst : StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G checksIn inp.env) :
+    {W0 : World} (hW0 : WorldExtends W0 (staticWorld inp.t inp.env inp.context inp.context.known))
+    (hst : StoreInv W0 G checksIn inp.env) :
     ∃ (G1 : Ghost) (Δ1 : Ctx) (ul : Lvl) (pqs : List (U32 × RawTerm)) (ds : List env.Decl)
       (G3 : Ghost) (Δ3 : Ctx) (G5 : Ghost) (Δ5 : Ctx) (G7 : Ghost) (Δ7 : Ctx),
       Inv (engineWorld ck1.en) G1 Δ1 ck1.en ∧ WorldExtends (staticWorld inp.t inp.env inp.context inp.context.known) (engineWorld ck1.en) ∧
@@ -1493,9 +1514,8 @@ theorem generate_inner_ok {ctx : synthetic.Context}
       List.Forall₂ (fun l p => arenaCell ck1.en.t.u.levels l.val = some (.Param p)) levels.val i0.d.params.val ∧
       (∀ ind ∈ inds.val, FormerCert (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params i0.params.val
         ind.d.ty (i0.params.val + ind.indices.val) ul) ∧
-      (∀ S, NamesFresh (staticWorld inp.t inp.env inp.context inp.context.known) S → (∀ ind ∈ inds.val, RawNamed inp.t.scope ind.d.ty S) →
-        ∀ s (hs : s < inds.val.length), ∃ xs, xs.length = i0.params.val + (inds.val[s]'hs).indices.val ∧
-          FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params (fun c => S c = false)
+      (∀ s (hs : s < inds.val.length), ∃ xs, xs.length = i0.params.val + (inds.val[s]'hs).indices.val ∧
+          FormerCertClean (engineWorld ck1.en) G1.locals Δ1 ck1.en ck1.gadgets params
             (inds.val[s]'hs).d.ty i0.params.val xs ul ∧
           (∀ k (hk : k < xs.length) xi, termCell ck1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
             ∀ lid l, G1.locals Δ1.context lid = some l → l.index = xi.val → l.ty.Below 0 ∧ l.value = none) ∧
@@ -1601,18 +1621,24 @@ theorem generate_inner_ok {ctx : synthetic.Context}
       ContextProgress out before3 ∧
       (∀ d ∈ decls.val, CountsBelow d) ∧
       SpellingAgrees { inp with t } p1.ctx ∧ SpellingAgrees before2 p2.ctx ∧
-      SpellingAgrees before3 p3.ctx ∧ SpellingAgrees { before3 with t := t7, env := e7 } p4.ctx :=
+      SpellingAgrees before3 p3.ctx ∧ SpellingAgrees { before3 with t := t7, env := e7 } p4.ctx ∧
+      (∀ d ∈ decls.val, d.unsafe_ = false →
+        SafeHeads (termCell ck8.en.t.scope)
+          ((decls.val.map clearRules).foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+            (ctors.val.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
+              (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))) d.ty ∧
+        ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
+          ∀ rule ∈ rules.val, SafeHeads (termCell ck8.en.t.scope)
+            ((decls.val.map clearRules).foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+              (ctors.val.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
+                (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))) rule.rhs) :=
   @generate_inner_ok_parts rows
     ctx inp inds ctors recnames G hokI hlwI hinstI hEI hntI hcI htys hctys
     hfs hcfs hflags hrlen hrn hrsv t i0 levels params names recps shapes res
     elim ils recursive reflexive b k decls ck0 ck1 ck2 ck3 ck4 ck5 ck7
     ck8 before2 before3 t7 e7 checksIn p1 p2 p3 p4 depCtx declared checked out
     rulesChecks checksOut without hi0 hpl hws hfd hrec hdci hc2 hcc hdc hc4 heo
-    hk hbr hws7 hrd hdep hwr hdcl hcr hir T holder base hst
+    hk hbr hws7 hrd hdep hwr hdcl hcr hir T holder base W0 hW0 hst
 
-#print axioms generate_inner_ok
-#print axioms ctorRaw_of_certs
-#print axioms elim_universe_ok
-#print axioms known_new_name_map
 
 end Layered.Check

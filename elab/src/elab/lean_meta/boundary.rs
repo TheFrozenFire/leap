@@ -407,7 +407,11 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: Ref<'_, l
     let impls: Vec<_> = impls_idx.into_iter().map(|(_, x)| x).collect();
     let (inlines, impls, groups) = super::compile_arguments(rt, &groups, &inlines, &impls);
     // The compiler opens its own MetaM while the command may still be elaborating a term.
-    let result = state::isolated(rt, |rt| lean_rt::calls::compile_declarations(rt, inlines.borrow(), impls.borrow(), groups.borrow(), core_ctx, core_ref, Erased))?;
+    // `fork_on_add` already advanced `auxDeclNGen` for compiling these auxiliary declarations.
+    let saved_ngen = core_ref.with_value(rt, |st| st.aux_decl_n_gen().to_owned());
+    let result = state::isolated(rt, |rt| lean_rt::calls::compile_declarations(rt, inlines.borrow(), impls.borrow(), groups.borrow(), core_ctx, core_ref, Erased));
+    set_core_decl_ngen(rt, core_ref, saved_ngen)?;
+    let result = result?;
     match result.into_result() {
         Ok(_) => Ok(Ok(())),
         Err(ex) => Ok(Err(super::frame::exception(rt, ex.borrow())?)),
@@ -427,7 +431,7 @@ const MCTX_LCTX: usize = 2;
 /// environment (the exported one when it `isExporting`, as Lean's `Environment.find?` reads it).
 pub(super) fn enter<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<EnteredMeta<'a>> {
     let exported = m.csref.with_value(rt, |st| super::env::Env::lean(st.env()).exporting());
-    enter_in_view(rt, m, exported)
+    enter_in_view(rt, m, exported, None)
 }
 
 
@@ -437,26 +441,29 @@ pub(super) fn enter<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<Entere
 /// scope (`options::with_core_rt`) and decides from it where it reads the exported view, as it does for the
 /// module's own commands.
 pub(super) fn enter_elaborator<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<EnteredMeta<'a>> {
-    enter_in_view(rt, m, false)
+    enter_in_view(rt, m, false, None)
 }
 
-fn enter_in_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool) -> R<EnteredMeta<'a>> {
+fn enter_in_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool, reduction: Option<Ref<'_, lean::Expr>>) -> R<EnteredMeta<'a>> {
     let engine = super::layers::prepare_caller(rt, m.csref)?;
     let outer = super::enter_caller(rt, m.csref);
-    match enter_caller_view(rt, m, exported, outer.clone()) {
+    // Synchronizing locals can itself reduce their types to recognize class instances.
+    let outer_budget = rt.elab().m.replace_core_budget(core_heartbeat_budget(m.cctx));
+    match enter_caller_view(rt, m, exported, outer.clone(), outer_budget, reduction) {
         Ok(mut entered) => {
             entered.records = engine.then(|| super::layers::enter(rt));
             Ok(entered)
         }
         Err(error) => {
+            rt.elab().m.replace_core_budget(outer_budget);
             super::leave_caller(rt, outer);
             Err(error)
         }
     }
 }
 
-fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool, branch: crate::meta::BranchState) -> R<EnteredMeta<'a>> {
-    sync_context(rt, m)?;
+fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool, branch: crate::meta::BranchState, outer_budget: (u64, u64), reduction: Option<Ref<'_, lean::Expr>>) -> R<EnteredMeta<'a>> {
+    sync_context(rt, m, reduction)?;
     let (entry_postponed, pending) = super::postponed::read_state(rt, m.sref)?;
     let mctx = m.ctx;
     let mut zeta_set = rustc_hash::FxHashSet::default();
@@ -534,7 +541,7 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
     let reduction = diagnostics.then(|| std::mem::take(engine.reduction_diagnostics()));
     let su = super::options::smart_unfolding_cached(rt, m.cctx);
     let smart_unfolding = rt.elab().m.enter_smart_unfolding(su);
-    Ok(EnteredMeta { m, config: Some(config), pending, entry_postponed, reduction,
+    Ok(EnteredMeta { m, outer_budget, config: Some(config), pending, entry_postponed, reduction,
         outer_diagnostics, smart_unfolding, view, branch: Some(branch), records: None })
 }
 
@@ -587,12 +594,15 @@ macro_rules! entered_try {
     };
 }
 
-fn sync_context<C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'_>) -> R<()> {
+fn sync_context<C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'_>, reduction: Option<Ref<'_, lean::Expr>>) -> R<()> {
     // The metavariable context first: the local context's types mention its metavariables.
     let st = m.sref.get_owned();
     state::sync(rt, st.borrow().mctx())?;
     drop(st);
-    let c = state::to_ctx_typed(rt, m.ctx.lctx())?;
+    let c = match reduction {
+        Some(e) => state::whnf_ctx(rt, m.ctx, e)?,
+        None => state::to_ctx_typed(rt, m.ctx.lctx())?,
+    };
     rt.elab().m.set_lctx(c);
     Ok(())
 }
@@ -600,6 +610,8 @@ fn sync_context<C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'_>) -> R<()> {
 pub(super) struct EnteredMeta<'a> {
     /// The call's contexts and state references, borrowed from its caller.
     m: MetaRefs<'a>,
+    /// The caller can restart the budget inside a command, e.g. for each liftTermElabM.
+    outer_budget: (u64, u64),
     config: Option<crate::core::MetaConfigSaved>,
     pending: Vec<crate::meta::Postponed>,
     entry_postponed: Option<(Obj, Vec<crate::meta::Postponed>)>,
@@ -615,10 +627,16 @@ pub(super) struct EnteredMeta<'a> {
 
 /// Enter a `MetaM` operation that does not use the caller's Meta configuration.
 fn enter_independent<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<EnteredMeta<'a>> {
-    sync_context(rt, m)?;
-    let (entry_postponed, pending) = super::postponed::read_state(rt, m.sref)?;
+    let outer_budget = rt.elab().m.replace_core_budget(core_heartbeat_budget(m.cctx));
+    let (entry_postponed, pending) = match sync_context(rt, m, None).and_then(|()| super::postponed::read_state(rt, m.sref)) {
+        Ok(state) => state,
+        Err(error) => {
+            rt.elab().m.replace_core_budget(outer_budget);
+            return Err(error);
+        }
+    };
     let pending = rt.elab().m.replace_postponed_levels(pending);
-    Ok(EnteredMeta { m, config: None, pending, entry_postponed, reduction: None,
+    Ok(EnteredMeta { m, outer_budget, config: None, pending, entry_postponed, reduction: None,
         outer_diagnostics: rt.elab().m.opts().diagnostics, smart_unfolding: None, view: None, branch: None, records: None })
 }
 
@@ -674,6 +692,7 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, old: EnteredMeta<'_>, publish: bool) ->
     if let Some(outer) = old.branch { super::leave_caller(rt, outer); }
     let pending = rt.elab().m.replace_postponed_levels(old.pending);
     let written = if publish { super::postponed::write_state(rt, m.sref, &pending, old.entry_postponed.as_ref(), m.cctx, m.ctx) } else { Ok(()) };
+    rt.elab().m.replace_core_budget(old.outer_budget);
     let Some(config) = old.config else { return written };
     let engine = &mut rt.elab().m;
     engine.exit_smart_unfolding(old.smart_unfolding);
@@ -964,7 +983,14 @@ fn whnf_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) 
 }
 
 fn whnf_enter<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
-    let old = m.enter(rt)?;
+    let cfg = m.ctx.keyed_config().config();
+    let old = if cfg.transparency() == 2 && !m.ctx.track_zeta_delta() && m.ctx.zeta_delta_set().is_scalar()
+        && m.ctx.custom_can_unfold_predicate().get().is_none() && cfg.can_unfold_predicate_config() == 0
+        && !super::options::core_diag(m.cctx)
+    {
+        let exported = m.csref.with_value(rt, |st| super::env::Env::lean(st.env()).exporting());
+        enter_in_view(rt, m, exported, Some(e))?
+    } else { m.enter(rt)? };
     let x = entered_try!(rt, old, to_expr_here(rt, e));
     let r = rt.elab().m.whnf(x);
     let r = match engine_err(rt, r) {
@@ -2108,18 +2134,26 @@ fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, xs: &[Ref<'_,
     }
     if let Some(native) = handles::expr_handle(&mut rt.host, e.erase())? {
         let mut ids: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::with_capacity(xs.len());
-        let mut all_known_fvars = true;
+        let has_mvar = rt.elab().m.st_ref().ex.has_mvar(native);
+        let mut ok = true;
         for &x in xs {
             match handles::known_expr(&mut rt.host, x.erase())? {
                 Some(ex) => match rt.elab().m.st_ref().get(ex) {
                     E::FVar(i) => ids.push(i),
-                    _ => { all_known_fvars = false; break; }
+                    E::MVar(_) if has_mvar => { ok = false; break; }
+                    _ => ids.push(u32::MAX),
                 },
-                None => { all_known_fvars = false; break; }
+                None => {
+                    if has_mvar && matches!(x.view(rt)?, lean::ExprView::Mvar(_)) {
+                        ok = false;
+                        break;
+                    }
+                    ids.push(u32::MAX);
+                }
             }
         }
-        if all_known_fvars {
-            let r = rt.elab().m.st().abstract_fvars(native, &ids);
+        if ok {
+            let r = rt.elab().m.abstract_fvars_newer_at(native, 0, &ids);
             return Ok(lean_expr(&mut rt.host, r));
         }
     }
@@ -4371,6 +4405,12 @@ lean_rt::prim! {
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_specialized("Lean.MessageData.formatAux", super::messages::format_message::<C>, lean_rt::interp::Own::Borrow);
+    rt.over_specialized("Lean.logAt", super::messages::observe_log_at::<C>, lean_rt::interp::Own::Borrow);
+    rt.over_specialized("Lean.logAt._redArg", super::messages::observe_log_at::<C>, lean_rt::interp::Own::Borrow);
+    rt.over_specialized("Lean.Elab.logException", super::messages::observe_log_exception::<C>, lean_rt::interp::Own::Borrow);
+    rt.over_specialized("Lean.Elab.logException._redArg", super::messages::observe_log_exception::<C>, lean_rt::interp::Own::Borrow);
+    rt.over_specialized("Lean.MessageData.hasSyntheticSorry", super::messages::observe_has_synthetic_sorry::<C>, lean_rt::interp::Own::Borrow);
+    rt.over_specialized("Lean.MessageData.hasTag", super::messages::observe_has_tag::<C>, lean_rt::interp::Own::Borrow);
     rt.over_sig(term_state_root::<C>());
     rt.over_sig(matcher_info::<C>());
     if super::file_build() { rt.over_sig(projection_info::<C>()); }
@@ -4485,7 +4525,7 @@ mod expression_tests {
                 nodes.push(lean_rt::calls::expr_fvar(rt, Obj::<lean::Name>::of_str("unknown")).unwrap());
                 for (extended, handler) in [(false, predicate::<false>()), (true, predicate::<true>())] {
                     let f = rt.fun_id_of(Obj::<lean::Name>::of_str(if extended { "testFindExt" } else { "testFind" }).borrow());
-                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(handler.imp, lean_rt::interp::Own::Typed(handler.sig));
+                    rt.fns[f as usize].kind = lean_rt::interp::Kind::prim(handler.imp, lean_rt::interp::Own::Typed(handler.sig));
                     let p = lean_rt::obj::Obj::closure_of(f, 1, Vec::new());
                     for e in &nodes {
                         let expected = terms::find(rt, e.borrow(), p.borrow(), extended).unwrap();
@@ -4568,7 +4608,7 @@ mod expression_tests {
                 }
                 for (name, handler) in [("search_yes", yes::<H<Native>>()), ("search_found", found::<H<Native>>())] {
                     let f = rt.fun_id_of(Obj::<lean::Name>::of_str(name).borrow());
-                    rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(handler.imp, lean_rt::interp::Own::Typed(handler.sig));
+                    rt.fns[f as usize].kind = lean_rt::interp::Kind::prim(handler.imp, lean_rt::interp::Own::Typed(handler.sig));
                 }
                 let term = rt.elab().m.st.prop();
                 let input = handles::term(&mut rt.host, term);

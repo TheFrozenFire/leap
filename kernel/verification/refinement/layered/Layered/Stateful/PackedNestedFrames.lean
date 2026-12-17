@@ -1851,4 +1851,23 @@ theorem paramLocalsPackedBacking {ck : check.Checker} {ty : U32} {count : Usize}
     Layered.Session.TermsFlatBasesKept ck.en.t out.2.en.t ∧ (StrsUtf8 ck.en.t → StrsUtf8 out.2.en.t) :=
   ⟨paramLocalsFrame checkerPackedBases call, paramLocalsFrame checkerUtf8Frame call⟩
 
+/-- Checking formers and constructor parameter domains keeps the packed term bases
+and the validity of all string cells on both verdicts. -/
+theorem checkFormersAndDomainsPackedBacking {ck : check.Checker} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {np : Usize} {params : alloc.vec.Vec U32} {out}
+    (call : inductive.check_formers_and_domains ck inds ctors np params = .ok out) :
+    Layered.Session.TermsFlatBasesKept ck.en.t out.2.1.en.t ∧
+      (StrsUtf8 ck.en.t → StrsUtf8 out.2.1.en.t) :=
+  ⟨(checkFormersAndDomainsFrame checkerPackedBases call).1,
+    (checkFormersAndDomainsFrame checkerUtf8Frame call).1⟩
+
+/-- Checking constructors in either field mode preserves the packed bases and
+the validity of string cells on both verdicts. -/
+theorem checkCtorsPackedBacking {ck : check.Checker} {ctors : Slice inductive.Ctor} {inds : Slice inductive.Ind}
+    {params levels names : Slice U32} {res : U32} {fields : inductive.Fields} {out}
+    (call : inductive.check_ctors ck ctors inds params levels res names fields = .ok out) :
+    Layered.Session.TermsFlatBasesKept ck.en.t out.2.en.t ∧ (StrsUtf8 ck.en.t → StrsUtf8 out.2.en.t) :=
+  ⟨(checkCtorsFrame checkerPackedBases checkerBindPackedBases call).1,
+    (checkCtorsFrame checkerUtf8Frame checkerBindUtf8 call).1⟩
+
 end Layered.Stateful

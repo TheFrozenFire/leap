@@ -936,6 +936,28 @@ impl Parsers {
         let layer = self.extend_scope(src, export, layer, &order[split..]);
         self.checkpoint(layer).clone()
     }
+    /// Build one module's starting scope directly without retaining intermediate prefix layers,
+    /// cached scopes, or per-module entry vectors.
+    pub fn scope_once(&mut self, src: &mut Src, export: &Export, imports: &[Import], is_module: bool) -> Scope {
+        let order = export.parser_sources(imports, is_module);
+        let mut scope = self.builtin.clone();
+        for m in &order {
+            self.apply_module_once(src, export, &mut scope, m);
+        }
+        scope
+    }
+    /// Discard parser-prefix caches and eval memos unused once a single-module build's starting
+    /// scope has been constructed.
+    pub fn release_single_module_scratch(&mut self) {
+        self.scopes = FxHashMap::default();
+        self.layers = Vec::new();
+        self.bases = FxHashMap::default();
+        self.base_layers = FxHashMap::default();
+        self.dependencies = FxHashSet::default();
+        self.modules = FxHashMap::default();
+        self.memo = self.memo.fresh();
+        self.g.retain_decl_infos();
+    }
     fn bases_dependency(&self, module: &str) -> bool {
         self.dependencies.contains(module)
     }

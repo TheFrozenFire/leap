@@ -75,12 +75,16 @@ impl<C: Core> Elab<C> {
     /// Lean 4.36 `realizeValue declName key (realizeEqnTypes key)`: computes equation statements in an isolated
     /// non-exporting environment under `c`'s equation options and discards environment mutations (e.g. `congr_simp`).
     fn realize_eqn_types(&mut self, c: Name) -> R<Vec<Expr>> {
-        let (types, _) = self.without_modifying_env(|me| me.with_equation_options(c, |me| {
-            let view = me.m.enter_view(false);
-            let r = me.without_tactic_hygiene(|me| me.eqn_realization_value(|me| me.eqn_statements_core(c)));
-            me.m.leave_view(view);
-            r
-        }));
+        let saved_branch = std::mem::take(&mut self.branch_realized);
+        let (types, _) = self.with_fresh_aux_name_base(Name::ANON, |me| {
+            me.without_modifying_env(|me| me.with_equation_options(c, |me| {
+                let view = me.m.enter_view(false);
+                let r = me.without_tactic_hygiene(|me| me.eqn_realization_value(|me| me.eqn_statements_core(c)));
+                me.m.leave_view(view);
+                r
+            }))
+        });
+        self.branch_realized = saved_branch;
         types
     }
 
@@ -133,22 +137,32 @@ impl<C: Core> Elab<C> {
         let realizes = self.realizes(name);
         let replay = realizes && self.m.find(name).is_some();
         let start = self.realization_start();
+        let info_enabled = std::mem::replace(&mut self.info.enabled, false);
+        let hb = self.m.enter_realization_heartbeats();
         let r = self.in_empty_lctx(|me| me.with_exporting(false, |me| {
             me.without_tactic_hygiene(|me| me.unfold_eqn_for_core(c, non_rec))
-        }))?;
+        }));
+        self.m.leave_realization_heartbeats(hb);
+        self.info.enabled = info_enabled;
+        let r = r?;
         if realizes && r.is_some() {
-            // A theorem realized by an earlier async proof is checked again in this proof's environment.
-            // Its snapshot task reports the realization's warnings here as well.
-            if replay && let Some(made) = self.realization_of(name) {
-                for &n in made.iter() {
-                    if let Some(c) = self.m.find(n).cloned() {
-                        self.warn_if_realization_uses_sorry(&c)?;
+            if replay {
+                // A theorem realized by an earlier async proof is checked again in this proof's environment.
+                // Its snapshot task reports the realization's warnings here as well.
+                if let Some(made) = self.realization_of(name) {
+                    for &n in made.iter() {
+                        if let Some(c) = self.m.find(n).cloned() {
+                            self.warn_if_realization_uses_sorry(&c)?;
+                        }
+                        self.note_realized(n);
+                        self.replayed.push(n);
                     }
-                    self.note_realized(n);
-                    self.replayed.push(n);
                 }
+                self.note_realized(name);
+                self.aux_name_idx += 1;
+            } else {
+                self.realized_on_branch(name, start);
             }
-            self.realized_on_branch(name, start);
         } else if !realizes {
             self.note_replay(name);
         }
@@ -230,7 +244,7 @@ impl<C: Core> Elab<C> {
         self.memoize_realization(n, start);
         let made = self.realized_by[&n].consts.clone();
         self.bind_native_realization(&made);
-        self.note_realized(n);
+        self.merge_realized(n, &made);
         self.aux_name_idx += 1;
     }
 
@@ -239,7 +253,11 @@ impl<C: Core> Elab<C> {
         if self.m.find(name).is_some() {
             // `env.contains` sees this branch's constants: the `eq_def` of a non-recursive definition that an earlier
             // declaration's asynchronous proof realized is made again here only when asked to (`nonRec`).
-            if self.contains_on_branch(name) || non_rec || self.is_recursive_definition(c) {
+            if self.contains_on_branch(name) {
+                return Ok(Some(name));
+            }
+            if non_rec || self.is_recursive_definition(c) {
+                self.replay_realization_of(name);
                 return Ok(Some(name));
             }
             return Ok(None);
@@ -621,21 +639,6 @@ impl<C: Core> Elab<C> {
         // `mkEqns` runs again, realizing the unfolding lemma and the matchers' equations here.
         let eq1 = self.eq_like_name(c, "eq_1");
         if self.m.find(eq1).is_some() {
-            let start = self.realizes(eq1).then(|| self.realization_start());
-            if start.is_some() {
-                // A proof branch that realizes the equations again receives the first realization's diagnostics.
-                // Its memo includes nested realizations such as the unfolding equation.
-                self.realize_eqn_types(c)?;
-                if let Some(made) = self.realization_of(eq1) {
-                    for &n in made.iter() {
-                        if !self.branch_realized.contains(&n) && let Some(c) = self.m.find(n).cloned() {
-                            self.warn_if_realization_uses_sorry(&c)?;
-                        }
-                        self.note_realized(n);
-                        self.replayed.push(n);
-                    }
-                }
-            }
             let mut eqs = vec![eq1];
             loop {
                 let n = self.eq_like_name(c, &format!("eq_{}", eqs.len() + 1));
@@ -644,7 +647,37 @@ impl<C: Core> Elab<C> {
                 }
                 eqs.push(n);
             }
-            self.finish_generated_eqns(&eqs, start);
+            if self.realizes(eq1) {
+                // A proof branch that realizes the equations again receives the first realization's diagnostics.
+                // Its memo includes nested realizations such as the unfolding equation.
+                let info_enabled = std::mem::replace(&mut self.info.enabled, false);
+                let hb = self.m.enter_realization_heartbeats();
+                let r = self.realize_eqn_types(c);
+                self.m.leave_realization_heartbeats(hb);
+                self.info.enabled = info_enabled;
+                r?;
+                for &eq in &eqs {
+                    if let Some(made) = self.realization_of(eq) {
+                        for &n in made.iter() {
+                            if !self.branch_realized.contains(&n) && let Some(c) = self.m.find(n).cloned() {
+                                self.warn_if_realization_uses_sorry(&c)?;
+                            }
+                            self.note_realized(n);
+                            self.replayed.push(n);
+                        }
+                    }
+                    self.note_realized(eq);
+                    self.aux_name_idx += 1;
+                }
+            } else {
+                for &eq in &eqs {
+                    // Each numbered equation has its own memo, including any nested realizations.
+                    if eq != eq1 && !self.held_realizations.is_empty() {
+                        self.replay_realization_of(eq);
+                    }
+                    self.note_replay(eq);
+                }
+            }
             return Ok(Some(eqs));
         }
         if let Some(result) = self.registered_eqns(c) {
@@ -660,23 +693,19 @@ impl<C: Core> Elab<C> {
     /// Lean's default registered getter, run with the definition's equation options.
     pub(in crate::elab) fn generate_eqns(&mut self, c: Name) -> R<Option<Vec<Name>>> {
         let eq1 = self.eq_like_name(c, "eq_1");
-        let start = self.realizes(eq1).then(|| self.realization_start());
-        let result = self.generate_eqns_core(c, eq1)?;
-        if let Some(eqs) = &result {
-            self.finish_generated_eqns(eqs, start);
-        }
-        Ok(result)
+        let info_enabled = std::mem::replace(&mut self.info.enabled, false);
+        let hb = self.m.enter_realization_heartbeats();
+        let result = self.generate_eqns_core(c, eq1);
+        self.m.leave_realization_heartbeats(hb);
+        self.info.enabled = info_enabled;
+        result
     }
 
-    /// Track this branch's requests for native equation realizations. Custom getters
-    /// and stored equation metadata can return the names of existing declarations.
-    fn finish_generated_eqns(&mut self, eqs: &[Name], start: Option<crate::elab::RealizationStart>) {
-        for &n in eqs {
-            if let Some(start) = start {
-                self.realized_on_branch(n, start);
-            } else {
-                self.note_replay(n);
-            }
+    fn finish_generated_eqn(&mut self, n: Name, start: Option<crate::elab::RealizationStart>) {
+        if let Some(start) = start {
+            self.realized_on_branch(n, start);
+        } else {
+            self.note_replay(n);
         }
     }
 
@@ -685,8 +714,13 @@ impl<C: Core> Elab<C> {
         let lparams = info.lparams.clone();
         if !self.m.opts().nonrecursive_eqns && !self.is_recursive_definition(c) {
             // `mkSimpleEqThm`'s `realizeConst`.
+            let start = self.realizes(eq1).then(|| self.realization_start());
             self.check_realization_owner(c, None)?;
-            self.with_equation_options(c, |me| me.simple_equation(c, eq1))?;
+            let saved_branch = std::mem::take(&mut self.branch_realized);
+            let r = self.with_equation_options(c, |me| me.simple_equation(c, eq1));
+            self.branch_realized = saved_branch;
+            r?;
+            self.finish_generated_eqn(eq1, start);
             return Ok(Some(vec![eq1]));
         }
         // `mkEqns`: the statements in the caller's environment, under the options `getEqnsFor?` runs with, the
@@ -698,8 +732,10 @@ impl<C: Core> Elab<C> {
         for (i, ty) in types.into_iter().enumerate() {
             self.check_realization_owner(c, None)?;
             let n = self.eq_like_name(c, &format!("eq_{}", i + 1));
+            let start = self.realizes(n).then(|| self.realization_start());
             let exporting = self.realization_exporting(c, n);
-            self.with_equation_options(c, |me| me.with_exporting(exporting, |me| me.without_tactic_hygiene(|me| {
+            let saved_branch = std::mem::take(&mut self.branch_realized);
+            let r = self.with_equation_options(c, |me| me.with_exporting(exporting, |me| me.without_tactic_hygiene(|me| {
                 let (value, direct_rfl) = me.eqn_realization_value(|me| {
                     me.with_aux_name_base(n, |me| {
                         me.in_equation_view(c, |me| {
@@ -712,9 +748,11 @@ impl<C: Core> Elab<C> {
                 })?;
                 let (ty, value) = me.finish_eqn_proof(ty, value)?;
                 let validated_rfl = direct_rfl && (exporting || me.m.st_ref().names.is_private(n));
-                let r = me.publish_equation_ext(c, n, lparams.clone(), ty, value, validated_rfl);
-                r
-            })))?;
+                me.publish_equation_ext(c, n, lparams.clone(), ty, value, validated_rfl)
+            })));
+            self.branch_realized = saved_branch;
+            r?;
+            self.finish_generated_eqn(n, start);
             names.push(n);
         }
         Ok(Some(names))

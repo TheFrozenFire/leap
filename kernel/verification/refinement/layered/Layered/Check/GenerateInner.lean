@@ -88,7 +88,6 @@ theorem param_domains_closure_ok {G : Ghost} {Δ : Ctx} {np : Usize} {params : S
           exact ⟨rfl, ((congrArg check.Checker.gadgets hckD).trans rfl).trans hgB, G3, hq0.trans (QuotePost.of_engine hq0.outer hp3), fun heq => absurd heq hne,
             fun _ => ⟨p, Layered.Nbe.slice_index_usize_eq hp, rfl⟩⟩
 
-#print axioms param_domains_closure_ok
 
 /-- `Checker::telescope` with the closure of `check_ctor_param_domains`: an accepted walk over a
 constructor type keeps the checker invariant. -/
@@ -239,8 +238,6 @@ theorem check_ctor_param_domains_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Check
   exact check_ctor_param_domains_loop_ok params np _ ck _ h ck' rfl G Δ hinv ho
     (by simpa [sliceRest] using htys) pqs hps
 
-#print axioms param_domains_tele_loop_ok
-#print axioms check_ctor_param_domains_ok
 
 /-- `inductive::check_formers_and_domains` (`inductive.rs:979-989`): the type formers are certified
 as `check_type_formers_ok` states, read after the constructors' parameter domains are checked. -/
@@ -267,10 +264,8 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
           (inds.val ≠ [] → ValueFree out.2.1.en.locals pqs)) ∧
         GadgetsInv out.2.1.en.t rows out.2.1.gadgets ∧ (∀ g, ck.gadgets = some g → out.2.1.gadgets = some g) ∧
         (inds.val ≠ [] → out.2.2.val.length = np.val) ∧ ils.val.length = inds.val.length ∧
-        ∀ S, NamesFresh (engineWorld ck.en) S → (∀ ind ∈ inds.val, RawNamed ck.en.t.scope ind.d.ty S) →
-          ∀ s (hs : s < inds.val.length), ∃ xs, xs.length = np.val + (inds.val[s]'hs).indices.val ∧
-            FormerCertClean (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets out.2.2
-              (fun c => S c = false) (inds.val[s]'hs).d.ty np.val xs ul ∧
+        ∀ s (hs : s < inds.val.length), ∃ xs, xs.length = np.val + (inds.val[s]'hs).indices.val ∧
+            ∃ l, (s = 0 → l = res) ∧ FormerCertCleanAt (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets out.2.2 (inds.val[s]'hs).d.ty np.val xs ul l ∧
             (∀ k (hk : k < xs.length) xi, termCell out.2.1.en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
               ∀ ty val, out.2.1.en.locals.val[xi.val]? = some (ty, val) → val = none) ∧
             ∀ k (hk : k < xs.length), BinderPolarity (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets
@@ -302,15 +297,13 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
         ⟨pqs, hrun.grow hq2.xN hq2.locals, hTP, hlitP, fun hne => (hvfP hne).grow hq2.locals fun q hq => by
           obtain ⟨v, hv⟩ := forall₂_mem_right hrun.1 hq
           exact hv.lt_len⟩, by rw [hg2]; exact hgI1.mono hq2.xN hq2.xL,
-        fun g0 h0 => hg2.trans (hmono1 g0 h0), hlen, hils, fun S hfr hN s hs => ?_⟩
-      obtain ⟨xs, hl, hc, hvf, hpol⟩ := hallC S hfr hN s hs
-      exact ⟨xs, hl, hc.mono hq2.wx hq2.ghost.locals hq2.xN hq2.xL hq2.locals (List.prefix_refl _)
-        (fun g0 h0 => hg2.trans h0) hq1.outer.store, binders_valueFree_grow hvf hc.binder_cells hq2.xN hq2.locals,
+        fun g0 h0 => hg2.trans (hmono1 g0 h0), hlen, hils, fun s hs => ?_⟩
+      obtain ⟨xs, hl, l, hlvl, hc, hvf, hpol⟩ := hallC s hs
+      exact ⟨xs, hl, l, hlvl, hc.mono hq2.wx hq2.ghost.locals hq2.xN hq2.xL hq2.locals (List.prefix_refl _)
+        (fun g0 h0 => hg2.trans h0), binders_valueFree_grow hvf hc.binder_cells hq2.xN hq2.locals,
         fun k hk => (hpol k hk).mono hq2.wx hq2.ghost.locals hq2.xN hq2.locals (fun g0 h0 => hg2.trans h0)⟩
 
-#print axioms check_formers_and_domains_ok
 
-#print axioms check_formers_and_domains_ok
 
 /-! ### `has_recursive_ctor` -/
 
@@ -435,7 +428,6 @@ theorem has_recursive_ctor_false {t : term.Terms} {ev : env.Environment}
       simpa using Result.ok_injective hempty
     simp [hn] at he
 
-#print axioms has_recursive_ctor_false
 
 /-! ### Declaring the formers and the constructors -/
 
@@ -552,7 +544,6 @@ theorem declare_constructors_ok {t : term.Terms} {ctx : synthetic.Context} {inp 
   cases Result.ok_injective hiter
   simpa [sliceRest] using declare_constructors_loop_ok np _ inp _ h rfl rows hE (by simpa [sliceRest] using hcs)
 
-#print axioms declare_constructors_ok
 
 theorem try_get_cell {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α} {i : Usize} {x : α}
     (h : verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = Result.ok (some x)) : arenaCell a i.val = some x := by
@@ -790,7 +781,6 @@ theorem declare_checked_inductives_loop_ok (inds : Slice inductive.Ind) (ctors :
         · exact hctors
         · exact hcs i hi
 
-#print axioms declare_checked_inductives_loop_ok
 
 /-- `declare_checked_inductives`' loop stops early only with an error. -/
 theorem declare_checked_inductives_loop_err (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
@@ -887,7 +877,6 @@ theorem declare_checked_inductives_ok {ctx : synthetic.Context} {inp inp' : pars
     exact ⟨hinp, hprog, hn, hm, hk, hi, hres, by simpa [sliceRest] using hcs, ds,
       by simpa [sliceRest] using hds, hsub, hE2, hcontinue⟩
 
-#print axioms declare_checked_inductives_ok
 
 /-! ### `eliminates_only_into_prop` -/
 
@@ -1233,10 +1222,7 @@ theorem eliminates_only_into_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Chec
       obtain ⟨rfl, rfl⟩ := h'
       exact ⟨G, QuotePost.refl hinv ho, fun hb => by simp at hb⟩
 
-#print axioms has_unfixed_data_field_ok
-#print axioms eliminates_only_into_prop_ok
 
-#print axioms checker_is_prop_ok
 
 /-! ### Declaring the recursors and installing their rules -/
 
@@ -1618,10 +1604,6 @@ theorem declare_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : parse.
     declare_loop_envOK _ inp _ h rfl rows hE (by simpa using hrows),
     fun hc hl => declare_loop_envOK_context _ inp _ h rfl rows hc hl (by simpa using hrows)⟩
 
-#print axioms declare_ok
 
-#print axioms without_rules_val
-#print axioms install_rules_ok
-#print axioms EnvOK.replace
 
 end Layered.Check

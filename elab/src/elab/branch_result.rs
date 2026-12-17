@@ -276,7 +276,7 @@ impl BranchNativeLists {
             exprs: matchers.iter().filter_map(|entry| match entry.kind {
                 ModuleMatcherKind::Matcher(key, _) => Some(key),
                 ModuleMatcherKind::SparseCasesOn { .. } | ModuleMatcherKind::Replay => None,
-            }).collect(),
+            }).chain(aux.iter().map(|entry| entry.ty)).collect(),
         };
         Self {
             terms: BranchTerms::capture(st, &roots),
@@ -309,7 +309,9 @@ impl BranchNativeLists {
         }
         for (private, defeq) in self.aux_flags {
             e.module_aux_lemmas.push(super::AuxLemma {
-                name: names.next().expect("auxiliary lemma name"), private, defeq,
+                name: names.next().expect("auxiliary lemma name"),
+                ty: keys.next().expect("auxiliary lemma type"),
+                private, defeq,
             });
         }
         assert!(e.eqn_thm_owner.is_empty(), "proof worker needs fresh equation owners");
@@ -1025,7 +1027,7 @@ impl BranchModuleStep {
             exprs: new_matchers.iter().filter_map(|entry| match entry.kind {
                 ModuleMatcherKind::Matcher(key, _) => Some(key),
                 ModuleMatcherKind::SparseCasesOn { .. } | ModuleMatcherKind::Replay => None,
-            }).collect(),
+            }).chain(new_aux.iter().map(|entry| entry.ty)).collect(),
         };
         let native_terms = BranchTerms::capture(&m.st, &native_roots);
         let matcher_kinds = new_matchers.iter().map(|entry| match entry.kind {
@@ -1192,6 +1194,7 @@ impl BranchModuleStep {
             for &(private, defeq) in &self.aux_flags {
                 e.module_aux_lemmas.push(super::AuxLemma {
                     name: names.next().expect("auxiliary lemma name"),
+                    ty: keys.next().expect("auxiliary lemma type"),
                     private,
                     defeq,
                 });

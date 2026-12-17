@@ -506,27 +506,7 @@ theorem validate_all_deps {inp inp' : parse.Input} {rows : U32 → Option env.De
   exact (validate_all_loop_deps _ _ _ h rfl hrows hok hlw hinst hdc).2.2.2 n
     ((KernelModel.setOrder_perm used).mem_iff.mpr hn)
 
-/-- `inductive::validate_all` (`inductive.rs:820-836`) keeps the dependency table in use closed, and marks
-only nodes below the length of an arena in which the types and rule right-hand sides of the names of
-`used` decode. -/
-theorem validate_all_dep_marks {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
-    {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-    (h : inductive.validate_all inp used = Result.ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
-    (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
-    (hdc : DepClosed inp) :
-    DepClosed inp' ∧ ∀ a : scope_backend.Storage, TermStoreWF a → TermArenasExtend a inp.t.scope →
-      (∀ n, SetMem used n → ∀ d, rows n = some d → (∃ raw, RawTermDenotes (termCell a) d.ty raw) ∧
-        ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
-          ∃ raw, RawTermDenotes (termCell a) r.rhs raw) →
-      MarksBelow inp (termLen a) → MarksBelow inp' (termLen a) := by
-  unfold inductive.validate_all
-    std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
-  simp only [bind_ok] at h
-  obtain ⟨-, hdc', hmk, -⟩ := validate_all_loop_deps _ _ _ h rfl hrows hok hlw hinst hdc
-  exact ⟨hdc', fun a hwa hxa hroots hm => hmk a hwa hxa
-    (fun n hn => hroots n ((KernelModel.setOrder_perm used).mem_iff.mp hn)) hm⟩
 
-#print axioms validate_all_dep_marks
 
 
 /-- `inductive::validate_all` (`inductive.rs:820-836`) keeps the dependency table in use closed, the recording mode,
@@ -544,7 +524,6 @@ theorem validate_all_frame {inp inp' : parse.Input} {rows : U32 → Option env.D
   obtain ⟨⟨hr, hg⟩, hdc', -⟩ := validate_all_loop_deps _ _ _ h rfl hrows hok hlw hinst hdc
   exact ⟨hdc', hr, hg⟩
 
-#print axioms validate_all_frame
 
 theorem foldl_update_isSome {α : Type} (key : α → U32) (val : α → env.Decl) {R : U32 → Option env.Decl}
     (ds : List α) {n : U32} (h : ∃ d, R n = some d) :
@@ -601,11 +580,5 @@ theorem DepFields.marksBelow {a b : parse.Input} {N : Nat} (hd : DepFields a b) 
   rw [hd.2.1, hd.2.2.1, hd.2.2.2] at hu
   exact hu)
 
-#print axioms declared_of_rows
-#print axioms validate_all_deps
-#print axioms validate_all_loop_deps
-#print axioms DepClosed.grow
-#print axioms constReach_of_constIn
-#print axioms validate_rules_deps
 
 end Layered.Check

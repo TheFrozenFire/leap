@@ -157,14 +157,12 @@ struct Module {
     position: usize,
 }
 
-/// A loaded library and the callees of its slots that earlier runs under the same function directory resolved to
-/// imported functions (`Rt::directory_key`), by module position: each slot's function plus one, 0 for none. A module's
-/// table starts with them resolved, so that a run looks up only the slots no earlier run used.
+/// A loaded native library and the slot count of each of its modules, by module position. Previously resolved slots
+/// are read from disk at load time to seed each module's call table and merged back on [`Rt::save_resolved_slots`].
 struct Library {
     path: std::path::PathBuf,
     /// The number of slots of each of its modules, by position.
     nslots: Vec<usize>,
-    resolved: Vec<Box<[u32]>>,
 }
 
 /// Where the slots of library `lib` resolved under function directory `key` are kept.
@@ -326,7 +324,7 @@ fn make_table<H: Host>(rt: &Rt<H>, d: LoadedDesc, begin: usize, resolved: Option
         table[SLOT_WORDS * k] = stub;
         // Resolved as on its first use, which still marks a primitive's slot (`n_first`) when it reaches the stub.
         if let Some(&w) = resolved.and_then(|r| r.get(k)) && w != 0 {
-            table[SLOT_WORDS * k] = rt.fns[w as usize - 1].native.map_or(stub, NativeFn::direct);
+            table[SLOT_WORDS * k] = rt.fns.quick_native(w as usize - 1).map_or(stub, NativeFn::direct);
             table[SLOT_WORDS * k + 1] = w as u64;
         }
     }
@@ -359,26 +357,23 @@ impl<H: Host> Rt<H> {
         }
         let library = self.native.as_ref().unwrap().libraries.len();
         let nslots: Vec<usize> = modules.iter().map(LoadedDesc::nslots).collect();
-        let resolved = self.directory_key.as_ref().and_then(|key| read_resolved(&resolved_path(lib, key), &nslots));
-        self.native.as_mut().unwrap().libraries.push(Library { path: lib.to_path_buf(), nslots, resolved: resolved.unwrap_or_default() });
-        let mut by_decl: rustc_hash::FxHashMap<usize, u32> = if found.iter().any(|(_, im, _)| im.is_some()) {
-            let mut map = rustc_hash::FxHashMap::default();
-            map.reserve(self.fns.len());
-            map.extend(self.fns.iter().enumerate()
-                .filter(|(f, fun)| fun.native.is_none() && !self.fallback_native.contains_key(&(*f as u32))
-                    && (matches!(fun.kind, Kind::Ir) || fun.host || matches!(fun.kind, Kind::Expand(_))))
-                .filter_map(|(f, fun)| Some((fun.head.as_ref()?.source_addr(), f as u32))));
-            map
-        } else {
-            Default::default()
-        };
+        let resolved_slots = self.directory_key.as_ref().and_then(|key| read_resolved(&resolved_path(lib, key), &nslots)).unwrap_or_default();
+        self.native.as_mut().unwrap().libraries.push(Library { path: lib.to_path_buf(), nslots });
         let mut checked_prims = rustc_hash::FxHashSet::default();
-        for (d, im, position) in found {
+        let expected_image_funs: usize = found
+            .iter()
+            .filter(|(_, im, _)| im.is_some())
+            .map(|(d, _, _)| d.funs().len())
+            .sum();
+        let mut wanted: rustc_hash::FxHashMap<usize, (NativeFn, bool)> =
+            rustc_hash::FxHashMap::with_capacity_and_hasher(expected_image_funs, Default::default());
+        let mut min_decl = usize::MAX;
+        let mut max_decl = 0usize;
+        for &(d, ref im, _) in &found {
             self.check_prims(d, &mut checked_prims)?;
-            let mi = module_index(d);
             for fd in d.funs() {
                 let n = fd.native();
-                let Some(im) = &im else {
+                let Some(im) = im else {
                     // A module compiled from its declarations: its functions by name, now or when they are added.
                     let f = self.fun_id_encoded(fd.name().expect("a function's name"));
                     let fun = &self.fns[f as usize];
@@ -393,24 +388,55 @@ impl<H: Host> Rt<H> {
                     continue;
                 };
                 let decl = im.begin + fd.decl as usize;
-                match by_decl.remove(&decl) {
-                    // A declaration replaced since (`Rt::replace_decl`) runs other code.
-                    Some(f) if self.fns[f as usize].head.as_ref().is_some_and(|h| h.source_addr() == decl) => {
-                        let fun = &self.fns[f as usize];
-                        if matches!(fun.kind, Kind::Ir) && !fun.host {
-                            self.set_native(f, n, fd.nparams > 0);
-                            loaded.functions += 1;
-                        } else if fun.host || matches!(fun.kind, Kind::Expand(_)) {
-                            self.set_fallback_native(f, n);
+                min_decl = min_decl.min(decl);
+                max_decl = max_decl.max(decl);
+                wanted.insert(decl, (n, fd.nparams > 0));
+            }
+        }
+        if !wanted.is_empty() {
+            for f in (0..self.fns.len()).rev() {
+                let Some(decl) = self.fns.quick_decl_addr(f) else { continue };
+                if decl < min_decl || decl > max_decl || !wanted.contains_key(&decl) {
+                    continue;
+                }
+                if self.fns.quick_native(f).is_some() || self.fallback_native.contains_key(&(f as u32)) {
+                    continue;
+                }
+                if self.fns.quick_is_pure_ir(f) == Some(true) {
+                    if let Some((n, has_params)) = wanted.remove(&decl) {
+                        self.set_native(f as u32, n, has_params);
+                        loaded.functions += 1;
+                        if wanted.is_empty() {
+                            break;
                         }
                     }
-                    _ => { self.native.as_mut().unwrap().pending.insert(decl, (n, fd.nparams > 0)); }
+                    continue;
+                }
+                let fun = &self.fns[f];
+                if !(matches!(fun.kind, Kind::Ir) || fun.host || matches!(fun.kind, Kind::Expand(_))) {
+                    continue;
+                }
+                if let Some((n, has_params)) = wanted.remove(&decl) {
+                    if matches!(fun.kind, Kind::Ir) && !fun.host {
+                        self.set_native(f as u32, n, has_params);
+                        loaded.functions += 1;
+                    } else {
+                        self.set_fallback_native(f as u32, n);
+                    }
+                    if wanted.is_empty() {
+                        break;
+                    }
                 }
             }
+            if !wanted.is_empty() {
+                self.native.as_mut().unwrap().pending.extend(wanted);
+            }
+        }
+        for (d, im, position) in found {
+            let mi = module_index(d);
             if !self.native.as_ref().unwrap().by_index.contains_key(&mi) {
                 let begin = im.as_ref().map_or(0, |im| im.begin);
-                let st = self.native.as_ref().unwrap();
-                let resolved = st.libraries[library].resolved.get(position).filter(|r| !r.is_empty()).map(|r| &r[..]);
+                let resolved = resolved_slots.get(position).filter(|r| !r.is_empty()).map(|r| &r[..]);
                 let mut table = make_table(self, d, begin, resolved);
                 let st = self.native.as_mut().unwrap();
                 st.tables[mi as usize].set(table.as_mut_ptr());
@@ -420,10 +446,7 @@ impl<H: Host> Rt<H> {
             }
             loaded.modules += 1;
         }
-        drop(by_decl);
-        if let Some(lib_entry) = self.native.as_mut().unwrap().libraries.get_mut(library) {
-            lib_entry.resolved = Vec::new();
-        }
+        drop(resolved_slots);
         // Slots resolved before point at stubs, which reach the new native code too; linking them skips the stub.
         if loaded.functions > 0 {
             self.link_native();
@@ -455,16 +478,15 @@ impl<H: Host> Rt<H> {
         }
         let library = self.native.as_ref().unwrap().libraries.len();
         let nslots: Vec<usize> = modules.iter().map(LoadedDesc::nslots).collect();
-        let resolved = self.directory_key.as_ref().and_then(|key| read_resolved(&resolved_path(lib, key), &nslots));
-        self.native.as_mut().unwrap().libraries.push(Library { path: lib.to_path_buf(), nslots, resolved: resolved.unwrap_or_default() });
+        let resolved_slots = self.directory_key.as_ref().and_then(|key| read_resolved(&resolved_path(lib, key), &nslots)).unwrap_or_default();
+        self.native.as_mut().unwrap().libraries.push(Library { path: lib.to_path_buf(), nslots });
         let mut checked_prims = rustc_hash::FxHashSet::default();
         for (d, im, position) in found {
             self.check_prims(d, &mut checked_prims)?;
             let mi = module_index(d);
             if !self.native.as_ref().unwrap().by_index.contains_key(&mi) {
                 let begin = im.as_ref().map_or(0, |im| im.begin);
-                let st = self.native.as_ref().unwrap();
-                let resolved = st.libraries[library].resolved.get(position).filter(|r| !r.is_empty()).map(|r| &r[..]);
+                let resolved = resolved_slots.get(position).filter(|r| !r.is_empty()).map(|r| &r[..]);
                 let mut table = make_table(self, d, begin, resolved);
                 let st = self.native.as_mut().unwrap();
                 st.tables[mi as usize].set(table.as_mut_ptr());
@@ -474,9 +496,7 @@ impl<H: Host> Rt<H> {
             }
             loaded.modules += 1;
         }
-        if let Some(lib_entry) = self.native.as_mut().unwrap().libraries.get_mut(library) {
-            lib_entry.resolved = Vec::new();
-        }
+        drop(resolved_slots);
         if loaded.modules > 0 {
             self.link_native();
         }
@@ -526,7 +546,7 @@ impl<H: Host> Rt<H> {
             // Not registered yet: as it would be once its declaration is added.
             None => {
                 let (kind, host) = self.registered_kind(name);
-                !host && !matches!(kind, Kind::Prim(..))
+                !host && !kind.is_prim()
             }
         }
     }
@@ -570,7 +590,7 @@ impl<H: Host> Rt<H> {
                     .unwrap_or_else(|| self.fun_id_of(decode_name(encoded)))
             }
         };
-        let native = self.fns[f as usize].native;
+        let native = self.fns.quick_native(f as usize);
         let (m, i) = self.slot_at(slot);
         m.table[i + 1] = f as u64 + 1;
         if let Some(n) = native {
@@ -703,8 +723,7 @@ impl<H: Host> Rt<H> {
             let k = (slot_addr - at) / (8 * SLOT_WORDS);
             let lib = &st.libraries[m.library];
             if k >= lib.nslots[m.position] { continue; }
-            let kept = lib.resolved.get(m.position).and_then(|r| r.get(k)).copied().unwrap_or(0);
-            if kept != w { anew[m.library].push((m.position, k, w)); }
+            anew[m.library].push((m.position, k, w));
         }
         for (lib, anew) in st.libraries.iter().zip(anew) {
             if anew.is_empty() { continue; }
@@ -765,7 +784,7 @@ impl<H: Host> Rt<H> {
             let m = &mut st.modules[m_idx];
             if m.table[SLOT_WORDS * k + 1] != 0 { continue; }
             m.table[SLOT_WORDS * k + 1] = w as u64;
-            if let Some(n) = self.fns[w as usize - 1].native {
+            if let Some(n) = self.fns.quick_native(w as usize - 1) {
                 m.table[SLOT_WORDS * k] = n.direct();
             }
             st.newly_resolved.push((slot_addr, w));
@@ -782,7 +801,7 @@ impl<H: Host> Rt<H> {
             for k in 0..d.nslots() {
                 let w = table[SLOT_WORDS * k + 1] & 0xffff_ffff;
                 if w == 0 { continue; }
-                table[SLOT_WORDS * k] = self.fns[w as usize - 1].native.map_or(d.slot_stub(k), NativeFn::direct);
+                table[SLOT_WORDS * k] = self.fns.quick_native(w as usize - 1).map_or(d.slot_stub(k), NativeFn::direct);
             }
         }
     }

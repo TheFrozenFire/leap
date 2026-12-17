@@ -2,15 +2,17 @@
 # watch-main.sh: the validation lane and the runner's periodic duties, each a unit of its own that runs the checkout's
 # current scripts.
 # watch-main.sh (validate-watch.service, a loop): every minute, when origin/main's head has no validation with a board
-# yet (a run that was stopped is followed by another, at most three), none is running
-# and the current generation of the shared data matches the head's exporter and snapshot schema, it
+# yet (a run that was stopped is followed by another, at most three), none is running, none started in the last 90
+# minutes (the pool's cost: a head that lands meanwhile is validated with the next one) and the current generation of
+# the shared data matches the head's exporter and snapshot schema, it
 # validates the head with lane.sh (from a temporary worktree at the head, as systemd user unit validate-lane-SHORT) into
 # ~/code/leap-scratch/validate/MMDD-HHMM-SHORT; it writes the lane's state (lane_state) and starts again on its own
 # scripts when they change.
 # watch-main.sh minute (leap-minute.timer, duty_minute): the pool's VMs' lifetimes (pool_keepalive) and idle stops
 # (stop_idle; a lease or vm-wake resumes one), main's artifact toolchain set published (leap_set) and over main's own
 # Lean core (leap_core), ~/code/leap's origin kept leap's (repo_guard), the fetch, the kernel proof's release audit
-# queue (kernel-audit.sh tick), and every five minutes the shared checkout fast-forwarded to origin/main.
+# queue (kernel-audit.sh tick), the pull requests' automatic checks (pr-watch.py), and every five minutes the shared
+# checkout fast-forwarded to origin/main.
 # watch-main.sh ten-minutes (leap-ten-minutes.timer, duty_ten_minutes): the host's disk guard (host-disk.sh), the plan's
 # compute warning (budget_warn), the progress dashboard (dashboard/collect.py), stock's stale baselines measured again
 # (stock_baselines), the day's Boat spend (spend), job and dependency-set pruning (remote-job gc, deps-prune.py,
@@ -123,14 +125,14 @@ leap_set() {
 # leap_core: when the published artifact toolchain set origin/main's head reads lacks the Lean core the head builds (its
 # core-key differs from the head's, leapmeta-key.py core), the dependency validation at the head (user service
 # validate-deps: deps-run.sh then runs the core, lean and leap parts and the sets over them, and publishes them
-# together), once per head (R/leap-core-head), one run at a time and at most one start every four hours (a run takes
+# together), once per head (R/leap-core-head), one run at a time and at most one start every eight hours (the pool's cost; a run takes
 # about 75 minutes on the deps xlarge; the one after catches up to main's head then).
 leap_core() {
   local repo=$HOME/code/leap s=$HOME/code/leap-scratch head dir
   systemctl --user is-active -q validate-deps.service && return 0
   head=$(git -C "$repo" rev-parse origin/main)
   [ "$(cat "$R/leap-core-head" 2> /dev/null)" != "$head" ] || return 0
-  [ -z "$(find "$R/leap-core-head" -mmin -240 2> /dev/null)" ] || return 0
+  [ -z "$(find "$R/leap-core-head" -mmin -480 2> /dev/null)" ] || return 0
   dir=$(python3 -B "$repo/bench/remote/leapmeta-key.py" dir "$head") && [[ $dir =~ ^[0-9a-f]{64}$ ]] || return 0
   [ -s "$s/deps/leap/$dir/format" ] || return 0
   [ "$(cat "$s/deps/leap/$dir/core-key" 2> /dev/null)" != "$(python3 -B "$repo/bench/remote/leapmeta-key.py" core "$head")" ] || return 0
@@ -190,10 +192,11 @@ lane_state() {
 
 # duty_minute: the pool's and the checkout's upkeep, each minute (leap-minute.timer): the pool's lifetimes, idle stops,
 # main's toolchain set over its own Lean core, the repository guard, the fetch (three failures in a row tell infra),
-# the kernel audit's queue, and every five minutes the fast-forward of the shared checkout ~/code/leap, which workers run
-# remote-run and land from: to origin/main when it is on main without changes to tracked files; when it cannot be, the
-# journal says why, once per head and reason. A detached HEAD without changes to tracked files (someone checked out
-# origin/main) goes back on main first, when it and main are both on origin/main's history.
+# the kernel audit's queue, the pull requests' automatic checks (pr-watch.py), and every five minutes the fast-forward
+# of the shared checkout ~/code/leap, which workers run remote-run and land from: to origin/main when it is on main
+# without changes to tracked files; when it cannot be, the journal says why, once per head and reason. A detached HEAD
+# without changes to tracked files (someone checked out origin/main) goes back on main first, when it and main are both
+# on origin/main's history.
 duty_minute() {
   local repo=$HOME/code/leap why= err said
   pool_keepalive || true
@@ -209,6 +212,7 @@ duty_minute() {
       '{"event": "~/code/leap could not fetch origin three minutes in a row"}'
   fi
   "$REMOTE_DIR/kernel-audit.sh" tick || true
+  python3 -B "$REMOTE_DIR/pr-watch.py" || true
   [ $(( $(date +%s) / 60 % 5 )) = 0 ] || return 0
   if ! git -C "$repo" symbolic-ref -q HEAD > /dev/null && [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] &&
     git -C "$repo" merge-base --is-ancestor HEAD origin/main && git -C "$repo" merge-base --is-ancestor main origin/main; then
@@ -281,6 +285,8 @@ lane() {
       lane_state "validating"
     elif [ "$running" -ge 1 ]; then
       lane_state "waiting: another validation is running"
+    elif [ -n "$(find "$v" -mindepth 2 -maxdepth 2 -name revision -mmin -90 -print -quit 2>/dev/null)" ]; then
+      lane_state "waiting: a validation started in the last 90 minutes"
     elif ! shared_pin; then
       lane_state "waiting: no shared generation to pin"
     else

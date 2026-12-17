@@ -475,6 +475,8 @@ pub struct Elab<C: Core> {
     pub command_aux_name_idx: usize,
     /// The enclosing scopes, outermost first.
     pub scopes: Vec<command::OuterScope>,
+    /// Monotonic identifier for newly created enclosing scopes (`OuterScope::id`).
+    pub next_scope_id: u64,
     /// Changes whenever `scopes` does (a scope pushed or popped, Lean's scopes taken up).
     pub scope_generation: u64,
     /// The scopes open in the parser view: `scopes`' depth, except while Lean code elaborates commands on scopes of
@@ -563,9 +565,6 @@ pub struct Elab<C: Core> {
     realization_barriers: Vec<std::rc::Rc<Vec<Name>>>,
     /// Whether the synthesis step runs tactic blocks.
     run_tactics: bool,
-    /// Inside a realization under `Elab.async`, where an `addDecl` forks the declaration name generator once more
-    /// than in a declaration's own elaboration.
-    pub(crate) realizing_async: bool,
     pub trace_simp: bool,
     /// The native simproc the dispatcher last found enabled, which a step it returns is recorded as.
     pub(super) simproc_fired: std::cell::RefCell<Option<String>>,
@@ -709,6 +708,13 @@ pub struct Elab<C: Core> {
     equation_views: predef::EquationViews,
     /// The realizations on the current declaration's branch.
     pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
+    /// Inside `realize_const` for an imported constant (`importRealizationCtx?.env`): module-local caches start empty
+    /// at the floor and non-imported constants realized earlier in this module are not yet on this realization branch.
+    pub(in crate::elab) in_imported_realization: bool,
+    pub(in crate::elab) realization_local_consts: rustc_hash::FxHashSet<Name>,
+    pub(in crate::elab) realization_matcher_skip: (usize, usize),
+    pub(in crate::elab) realization_aux_lemma_skip: (usize, usize),
+    pub(in crate::elab) realization_snap: rustc_hash::FxHashMap<Name, (usize, usize)>,
     /// The command's constants Lean code declared again after going back from the environment of their earlier
     /// constant (`supersede_hidden`).
     pub(in crate::elab) superseded: rustc_hash::FxHashSet<Name>,
@@ -716,7 +722,7 @@ pub struct Elab<C: Core> {
     /// (`publish_refused`): the module's constant of each is `addAsAxiom`'s axiom.
     pub(crate) refused_consts: Vec<Name>,
     /// Realization marks changed since the declaration began, for restoring failed branches.
-    pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
+    pub(in crate::elab) realized_undo: Vec<RealizationUndo>,
     /// What each realization key made: `realizeConst`'s memoized result.
     pub(in crate::elab) realized_by: rustc_hash::FxHashMap<Name, Realization>,
     /// The owners of the realizations running (`realizeConst`'s action), native and Lean code's, innermost last. A
@@ -949,6 +955,7 @@ impl<C: Core> Elab<C> {
             project_options: Vec::new(),
             command_pos: 0,
             scopes: Vec::new(),
+            next_scope_id: 1,
             scope_generation: 0,
             parser_scopes: 0,
             file_namespaces: rustc_hash::FxHashSet::default(),
@@ -991,7 +998,6 @@ impl<C: Core> Elab<C> {
             tactic_lctx: None,
             heed_elab_as_elim: true,
             run_tactics: false,
-            realizing_async: false,
             trace_simp: std::env::var_os("LEAP_TRACE_SIMP").is_some(),
             simproc_fired: Default::default(),
             omega_heads: Default::default(),
@@ -1058,6 +1064,11 @@ impl<C: Core> Elab<C> {
             private_realizations: Default::default(),
             unsafe_cliques: Default::default(),
             branch_realized: Default::default(),
+            in_imported_realization: false,
+            realization_local_consts: Default::default(),
+            realization_matcher_skip: (0, 0),
+            realization_aux_lemma_skip: (0, 0),
+            realization_snap: rustc_hash::FxHashMap::default(),
             superseded: Default::default(),
             refused_consts: Vec::new(),
             realized_undo: Vec::new(),
@@ -1534,9 +1545,6 @@ impl<C: Core> Elab<C> {
                 }
             }
             SynthKind::Tactic { stx, context, kind, delay_on_mvars } => {
-                if self.m.is_assigned(id) {
-                    return Ok(true);
-                }
                 if !self.run_tactics {
                     return Ok(false);
                 }
@@ -3071,6 +3079,16 @@ pub(in crate::elab) struct RealizationOwner {
     pub(in crate::elab) installation: Option<u32>,
 }
 
+/// Branch-local state before a realization was added or replayed.
+#[derive(Clone, Copy)]
+pub(in crate::elab) struct RealizationUndo {
+    name: Name,
+    branch: bool,
+    asynchronous: bool,
+    proof_only: bool,
+    export: Option<crate::modules::Exported>,
+}
+
 /// A memoized realization: the constants it made (its nested realizations' among them) and the records it took, one
 /// unit that a request replays into the caller's environment.
 #[derive(Clone)]
@@ -3310,6 +3328,7 @@ impl<C: Core> Elab<C> {
 #[derive(Clone, Copy)]
 pub struct AuxLemma {
     pub name: Name,
+    pub ty: Expr,
     pub private: bool,
     pub defeq: bool,
 }

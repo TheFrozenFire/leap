@@ -559,12 +559,24 @@ impl<C: Core> Elab<C> {
         if self.aux_name_base == base {
             return f(self);
         }
+        self.with_fresh_aux_name_base(base, f)
+    }
+
+    /// Run `f` with a fresh declaration name generator rooted at `base` (index 1, no parent branches),
+    /// unconditionally saving and restoring the caller's generator even when `base` is unchanged.
+    /// Matches `Core.State`'s fresh `auxDeclNGen` inside `realizeConst` and `Meta.realizeValue`.
+    pub fn with_fresh_aux_name_base<T>(&mut self, base: Name, f: impl FnOnce(&mut Self) -> T) -> T {
+        let cmd_prefix = self.mk_private_name(Name::ANON);
+        let from_cmd = self.aux_name_base == cmd_prefix && self.aux_name_parents.is_empty();
+        if from_cmd {
+            self.command_aux_name_idx = self.aux_name_idx;
+        }
         let saved = std::mem::replace(&mut self.aux_name_base, base);
         let saved_idx = std::mem::replace(&mut self.aux_name_idx, 1);
         let saved_parents = std::mem::take(&mut self.aux_name_parents);
         let r = f(self);
         self.aux_name_base = saved;
-        self.aux_name_idx = saved_idx;
+        self.aux_name_idx = if from_cmd { self.command_aux_name_idx } else { saved_idx };
         self.aux_name_parents = saved_parents;
         r
     }
@@ -603,16 +615,43 @@ impl<C: Core> Elab<C> {
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
         let start = self.realization_start();
+        let imported_owner = self.m.module_of(owner).is_some();
+        let prev_imp = self.in_imported_realization;
+        if imported_owner { self.in_imported_realization = true; }
+        let prev_local = if imported_owner { std::mem::take(&mut self.realization_local_consts) } else { Default::default() };
+        let saved_branch = std::mem::take(&mut self.branch_realized);
+        let (mcap, acap) = if imported_owner {
+            (0, 0)
+        } else {
+            self.realization_snap.get(&owner).map_or((matchers, aux_lemmas), |&(m, a)| (m.min(matchers), a.min(aux_lemmas)))
+        };
+        let prev_mskip = std::mem::replace(&mut self.realization_matcher_skip, (mcap, matchers));
+        let prev_askip = std::mem::replace(&mut self.realization_aux_lemma_skip, (acap, aux_lemmas));
         // A private constant's auxiliary declarations are named under the realizing module, as Lean re-privatizes the
         // prefix: two modules that realize it independently declare distinct auxiliaries, which an importer of both takes.
         let base = if self.m.st_ref().names.is_private(key) { self.mk_private_name(key) } else { key };
-        let r = self.as_realization_of(owner, |me| me.in_task_log(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(base, realize))));
-        if fresh && r.is_ok() {
+        // `realizeAndReport` runs in a fresh `Core.State`; its info trees never merge into the caller's command.
+        let info_enabled = std::mem::replace(&mut self.info.enabled, false);
+        let hb = self.m.enter_realization_heartbeats();
+        let r = self.as_realization_of(owner, |me| me.in_task_log(|me| me.with_realization_quot_context(|me| me.with_fresh_aux_name_base(base, realize))));
+        self.m.leave_realization_heartbeats(hb);
+        self.info.enabled = info_enabled;
+        self.in_imported_realization = prev_imp;
+        if imported_owner {
+            self.realization_local_consts = prev_local;
+        }
+        self.branch_realized = saved_branch;
+        self.realization_matcher_skip = prev_mskip;
+        self.realization_aux_lemma_skip = prev_askip;
+        let fresh_made = if fresh && r.is_ok() {
             self.memoize_realization(key, start);
             let made = self.realized_by[&key].consts.clone();
             for &n in made.iter() { self.note_realization_owner(n, owner); }
             self.bind_native_realization(&made);
-        }
+            Some(made)
+        } else {
+            None
+        };
         let replayed = if fresh { None } else { self.realized_by.get(&key).map(|r| r.consts.clone()) };
         if let Some(made) = &replayed {
             self.replayed.extend(made.iter().copied());
@@ -622,7 +661,7 @@ impl<C: Core> Elab<C> {
         self.m.leave_view(view);
         self.set_exporting(exporting);
         if fresh {
-            self.note_realized(key);
+            self.merge_realized(key, fresh_made.as_deref().unwrap_or_default());
             self.aux_name_idx += 1;
         }
         // The memoized realization replayed here: one a branch the environment left made is the module's again,
@@ -1457,6 +1496,9 @@ impl<C: Core> Elab<C> {
     /// declarations outside any declaration's `withDeclName`; its index carried to the rest of the file.
     pub(crate) fn with_command_aux_names<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let command_prefix = self.mk_private_name(Name::ANON);
+        if self.aux_name_base == command_prefix && self.aux_name_parents.is_empty() {
+            return f(self);
+        }
         let idx = self.command_aux_name_idx;
         let saved = (
             std::mem::replace(&mut self.aux_name_base, command_prefix),
@@ -2129,12 +2171,7 @@ impl<C: Core> Elab<C> {
         // The branch's name generator, which its pre-definitions continue (`addPreDefinitions` runs on the branch).
         let (body, branch_idx) = body;
         let branch = fork.then_some(branch_idx);
-        if fork {
-            self.truncate_module_lists(self.aux_decls.len(), aux_lemmas, matchers);
-            if let Some(mark) = lean_aux_lemmas {
-                self.restore_aux_lemma_cache(mark);
-            }
-        }
+        let result = (|| -> R<Elaborated> {
         let outer = self.m.ctx_erase(saved, &header_ids);
         self.m.set_lctx(outer);
         let header = self.m.instantiate_mvars(header);
@@ -2209,6 +2246,14 @@ impl<C: Core> Elab<C> {
             termination,
         };
         self.add_on_branch(branch, |me| me.add_pre_definitions(vec![pd]))
+        })();
+        if fork {
+            self.truncate_module_lists(self.aux_decls.len(), aux_lemmas, matchers);
+            if let Some(mark) = lean_aux_lemmas {
+                self.restore_aux_lemma_cache(mark);
+            }
+        }
+        result
     }
 
     /// `pushMain` checks a theorem's type once its body and section variables have been elaborated.
@@ -2305,7 +2350,12 @@ impl<C: Core> Elab<C> {
 
     pub(in crate::elab) fn fork_command_aux_names(&mut self, n: usize) {
         if self.m.opts().elab_async {
-            self.command_aux_name_idx += n;
+            let cmd_prefix = self.mk_private_name(Name::ANON);
+            if self.aux_name_base == cmd_prefix && self.aux_name_parents.is_empty() {
+                self.aux_name_idx += n;
+            } else {
+                self.command_aux_name_idx += n;
+            }
         }
     }
 

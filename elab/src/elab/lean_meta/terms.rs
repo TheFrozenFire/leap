@@ -28,6 +28,7 @@ pub(super) mod debug;
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(super::lazy_value::fold_result::<C>());
+    rt.over_sig(super::lazy_value::used_constants::<C>());
     levels::register(rt);
     constructors::register(rt);
     queries::register(rt);
@@ -343,6 +344,34 @@ fn variable<'a, C: Core>(rt: &mut Rt<H<C>>, e: E<'a>) -> R<Option<(usize, Ref<'a
     })
 }
 
+struct AbstractKeys<'a> {
+    keys: smallvec::SmallVec<[Option<(usize, u64, Ref<'a, lean::Name>)>; 8]>,
+    index: Option<FxHashMap<(usize, u64), smallvec::SmallVec<[usize; 2]>>>,
+}
+
+impl<'a> AbstractKeys<'a> {
+    #[inline]
+    fn find(&self, kind: usize, id: Ref<'_, lean::Name>) -> Option<usize> {
+        let h = id.hash();
+        let n = self.keys.len();
+        if let Some(index) = &self.index {
+            let bucket = index.get(&(kind, h))?;
+            for &i in bucket.iter().rev() {
+                if let Some((_, _, kn)) = self.keys[i] && lean_rt::name::eq(kn, id) {
+                    return Some(n - i - 1);
+                }
+            }
+            return None;
+        }
+        for i in (0..n).rev() {
+            if let Some((k, kh, kn)) = self.keys[i] && k == kind && kh == h && lean_rt::name::eq(kn, id) {
+                return Some(n - i - 1);
+            }
+        }
+        None
+    }
+}
+
 /// `abstract e xs`: occurrences of the free variables or metavariables `xs[i]` become loose bound variables,
 /// `xs[n - 1]` the innermost.
 pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: E, xs: &[E]) -> R<Obj<lean::Expr>> {
@@ -351,15 +380,13 @@ pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: E, xs: &[E]) -> R<Obj<lean::Expr
     }
     let mut keys: smallvec::SmallVec<[Option<(usize, u64, Ref<'_, lean::Name>)>; 8]> = smallvec::SmallVec::with_capacity(xs.len());
     let mut need_mask: u64 = 0;
-    let mut all_fvars = true;
     for &x in xs {
         match variable(rt, x)? {
             Some((k, id)) => {
-                if k == FVAR { need_mask |= 1 << 40; } else { need_mask |= 1 << 41; all_fvars = false; }
+                if k == FVAR { need_mask |= 1 << 40; } else { need_mask |= 1 << 41; }
                 keys.push(Some((k, id.hash(), id)));
             }
             None => {
-                all_fvars = false;
                 keys.push(None);
             }
         }
@@ -367,26 +394,32 @@ pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: E, xs: &[E]) -> R<Obj<lean::Expr
     if need_mask == 0 || expr_flags(rt, e)? & need_mask == 0 {
         return Ok(e.to_owned());
     }
-    // Pre-resolve native FVar IDs when all abstracted variables are known engine FVars, so any K_EXPR handle
-    // subtree can run directly in Store::abstract_fvars_at without projecting handles into Lean heap objects.
-    let known_fvars: Option<smallvec::SmallVec<[u32; 8]>> = if all_fvars {
-        let mut ids = smallvec::SmallVec::with_capacity(xs.len());
-        let mut ok = true;
-        for &x in xs {
-            match known_expr(&mut rt.host, x)? {
-                Some(ex) => match rt.elab().m.st_ref().get(ex) {
-                    crate::expr::E::FVar(i) => ids.push(i),
-                    _ => { ok = false; break; }
-                },
-                None => { ok = false; break; }
+    // Pre-resolve native FVar IDs (using `u32::MAX` for non-engine entries) so any `K_EXPR` handle
+    // subtree without abstracted MVars runs directly in `Meta::abstract_fvars_newer_at`.
+    let mut known_fvars: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::with_capacity(xs.len());
+    for &x in xs {
+        let id = match known_expr(&mut rt.host, x)? {
+            Some(ex) => match rt.elab().m.st_ref().get(ex) {
+                crate::expr::E::FVar(i) => i,
+                _ => u32::MAX,
+            },
+            None => u32::MAX,
+        };
+        known_fvars.push(id);
+    }
+    let index = (keys.len() > 8).then(|| {
+        let mut map: FxHashMap<(usize, u64), smallvec::SmallVec<[usize; 2]>> = FxHashMap::default();
+        map.reserve(keys.len());
+        for (i, entry) in keys.iter().enumerate() {
+            if let Some((k, kh, _)) = *entry {
+                map.entry((k, kh)).or_default().push(i);
             }
         }
-        ok.then_some(ids)
-    } else {
-        None
-    };
+        map
+    });
+    let lookup = AbstractKeys { keys, index };
     let mut cache: FxHashMap<(usize, u32), Obj<lean::Expr>> = FxHashMap::default();
-    abstract_go(rt, e, 0, need_mask, &keys, known_fvars.as_deref(), &mut cache, true)
+    abstract_go(rt, e, 0, need_mask, &lookup, &known_fvars, &mut cache, true)
 }
 
 fn abstract_go<C: Core>(
@@ -394,8 +427,8 @@ fn abstract_go<C: Core>(
     e: E,
     off: u32,
     need_mask: u64,
-    keys: &[Option<(usize, u64, Ref<'_, lean::Name>)>],
-    known_fvars: Option<&[u32]>,
+    keys: &AbstractKeys<'_>,
+    known_fvars: &[u32],
     cache: &mut FxHashMap<(usize, u32), Obj<lean::Expr>>,
     root: bool,
 ) -> R<Obj<lean::Expr>> {
@@ -408,23 +441,15 @@ fn abstract_go<C: Core>(
         match e.view(rt)? {
             ExprView::Fvar(v) => {
                 let id = v.fvar_id(rt)?;
-                let h = id.hash();
-                let n = keys.len();
-                for i in (0..n).rev() {
-                    if let Some((k, kh, kn)) = keys[i] && k == FVAR && kh == h && lean_rt::name::eq(kn, id) {
-                        return mk_bvar(rt, off as usize + n - i - 1);
-                    }
+                if let Some(rel) = keys.find(FVAR, id) {
+                    return mk_bvar(rt, off as usize + rel);
                 }
                 return Ok(e.to_owned());
             }
             ExprView::Mvar(v) => {
                 let id = v.mvar_id(rt)?;
-                let h = id.hash();
-                let n = keys.len();
-                for i in (0..n).rev() {
-                    if let Some((k, kh, kn)) = keys[i] && k == MVAR && kh == h && lean_rt::name::eq(kn, id) {
-                        return mk_bvar(rt, off as usize + n - i - 1);
-                    }
+                if let Some(rel) = keys.find(MVAR, id) {
+                    return mk_bvar(rt, off as usize + rel);
                 }
                 return Ok(e.to_owned());
             }
@@ -488,10 +513,10 @@ fn abstract_go<C: Core>(
     if expr_flags(rt, e)? & need_mask == 0 {
         return Ok(e.to_owned());
     }
-    if let Some(ids) = known_fvars
-        && let Some(native) = super::handles::expr_handle(&mut rt.host, er)?
+    if let Some(native) = super::handles::expr_handle(&mut rt.host, er)?
+        && (need_mask & (1 << 41) == 0 || !rt.elab().m.st_ref().ex.has_mvar(native))
     {
-        let r = rt.elab().m.abstract_fvars_newer_at(native, off, ids);
+        let r = rt.elab().m.abstract_fvars_newer_at(native, off, known_fvars);
         return Ok(if r == native { e.to_owned() } else { expr(&mut rt.host, r) });
     }
     let shared = !root && e.is_shared();
@@ -502,29 +527,17 @@ fn abstract_go<C: Core>(
     let r = match e.view(rt)? {
         ExprView::Fvar(v) => {
             let id = v.fvar_id(rt)?;
-            let h = id.hash();
-            let n = keys.len();
-            let mut found = None;
-            for i in (0..n).rev() {
-                if let Some((k, kh, kn)) = keys[i] && k == FVAR && kh == h && lean_rt::name::eq(kn, id) {
-                    found = Some(mk_bvar(rt, off as usize + n - i - 1)?);
-                    break;
-                }
+            match keys.find(FVAR, id) {
+                Some(rel) => mk_bvar(rt, off as usize + rel)?,
+                None => return Ok(e.to_owned()),
             }
-            match found { Some(b) => b, None => return Ok(e.to_owned()) }
         }
         ExprView::Mvar(v) => {
             let id = v.mvar_id(rt)?;
-            let h = id.hash();
-            let n = keys.len();
-            let mut found = None;
-            for i in (0..n).rev() {
-                if let Some((k, kh, kn)) = keys[i] && k == MVAR && kh == h && lean_rt::name::eq(kn, id) {
-                    found = Some(mk_bvar(rt, off as usize + n - i - 1)?);
-                    break;
-                }
+            match keys.find(MVAR, id) {
+                Some(rel) => mk_bvar(rt, off as usize + rel)?,
+                None => return Ok(e.to_owned()),
             }
-            match found { Some(b) => b, None => return Ok(e.to_owned()) }
         }
         ExprView::App(v) => {
             let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
@@ -2420,7 +2433,7 @@ mod tests {
         let mut rt = Rt::new(FindHost { target: target.addr(), skip: 0, extended: false, visited: Vec::new() });
         let f = rt.fun_id_of(Obj::<lean::Name>::of_str("findPredicate").borrow());
         let typed = predicate();
-        rt.fns[f as usize].kind = Kind::Prim(typed.imp, Own::Decl);
+        rt.fns[f as usize].kind = Kind::prim(typed.imp, Own::Decl);
         let p = Obj::closure(f, 1);
         (rt, p)
     }

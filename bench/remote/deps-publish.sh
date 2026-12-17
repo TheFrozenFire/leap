@@ -40,6 +40,12 @@ deps_sets | while read -r p part; do
   fi
   rm -rf "$d/$p.new"
   cp -al "$out/$part/set" "$d/$p.new"
+  # A set names the toolchain set it was built over (leap-prune.py keeps that one): the shared deps/leap/DIR this run
+  # publishes, never the run's own copy, which goes when the run is pruned.
+  if [ "$(cat "$d/$p.new/toolchain" 2> /dev/null)" = "$out/leap/set" ]; then
+    rm -f "$d/$p.new/toolchain"
+    printf '%s\n' "$d/leap/$(cd "$HOME/code/leap" && python3 -B "$here/leapmeta-key.py" dir "$(cat "$out/revision")")" > "$d/$p.new/toolchain"
+  fi
   # A set over another Lean core than its replacement's stays as deps/by-core/CORE/P, for the builds of revisions whose
   # toolchain set holds that core (bench/project-set.sh, elab's build::deps::for_core), until leap-prune.py removes it.
   old=$(cat "$d/$p/core-id" 2> /dev/null || true)

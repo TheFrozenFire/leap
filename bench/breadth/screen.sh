@@ -15,6 +15,7 @@
 # baseline (~/code/leap-scratch/breadth/stock/PROJECT-PIN-wW.json). Runs through remote-run: REMOTE_TYPE=xlarge on the
 # pool, or REMOTE_VM=ID on one's own xlarge VM.
 set -euo pipefail
+"$(dirname "$(readlink -f "$0")")/../vm-only.sh" breadth/screen.sh || exit 2
 a=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
 width=${BENCH_WIDTH:-8}
 while [ $# -gt 0 ]; do
