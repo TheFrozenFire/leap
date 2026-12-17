@@ -1,7 +1,7 @@
 #!/bin/bash
 # profile-env.sh PROJECT MODULE...: add to hot.txt the native functions that run in file builds of PROJECT's MODULE...,
 # with LEAP_NATIVE=profile (each function of the environment's library marks that it ran). The default library places
-# the functions hot.txt names together, so that a run's code fills few pages. Run it on a VM (bench-internal/remote/remote-run),
+# the functions hot.txt names together, so that a run's code fills few pages. Run it on a VM (bench/remote/remote-run),
 # which copies hot.txt back.
 set -euo pipefail
 P=$1; shift

@@ -43,7 +43,7 @@ fn leapmeta_key(build_id: &mut blake3::Hasher) {
     }).collect();
     sources.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
 
-    // Match the source framing in bench/leapmeta-key.py.
+    // Match the source framing in bench/remote/leapmeta-key.py.
     let mut key = Sha256::new();
     for (name, file) in sources {
         println!("cargo:rerun-if-changed={}", file.display());
