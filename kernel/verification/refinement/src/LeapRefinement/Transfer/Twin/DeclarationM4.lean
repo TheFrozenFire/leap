@@ -247,7 +247,23 @@ private theorem has_free_at_src {s : scope_backend.Storage} {root : U32}
   rw [castRun, bind_ok, sourceNode, bind_ok]
   exact (body_lift_ok finish).1
 
-/-- Replay the free-variable check and its diagnostic. -/
+private theorem short_bound_at_src {s : scope_backend.Storage} {root : U32}
+    {o : Option InputId} {q rest : Cursor pureSignature} {out : U16}
+    (packed : ArenaWF s.packed) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.scope_backend.Storage.short_bound_at s root).eval
+      (Twin.Body.Kernel.scope_backend.Storage.short_bound_at s root).entry q = ok (out, rest)) :
+    s.short_bound_at root = ok out := by
+  rw [Twin.Body.Kernel.scope_backend.Storage.short_bound_at.eq_body] at run
+  unfold scope_backend.Storage.short_bound_at
+  obtain ⟨i, castRun, afterCast⟩ := body_bind_lift_ok run
+  obtain ⟨node, _, nodeRead, finish⟩ := body_bind_ok afterCast
+  have sourceNode : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed i = ok node :=
+    arena_index_transfer .PackedNode packed.base legal nodeRead
+  rw [castRun, bind_ok, sourceNode, bind_ok]
+  exact (body_lift_ok finish).1
+
+/-- Replay the free-variable and loose-index check and its diagnostic. -/
 theorem parse.Input.check_closed_src {s : parse.Input} {n root : U32}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (names : ArenaWF s.env.names) (packed : ArenaWF s.t.scope.packed)
@@ -262,12 +278,12 @@ theorem parse.Input.check_closed_src {s : parse.Input} {n root : U32}
   have scopeEq : sc = s.t.scope := (Result.ok_injective derefRun).symm
   subst sc
   rw [derefRun, bind_ok, has_free_at_src packed legal freeRun, bind_ok]
+  have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
+    obtain ⟨_, rfl⟩ := body_prefix _ _ freeRun
+    exact allReplies_suffix legal
   by_cases hasFree : free = true
   · replace afterFree := (body_dite_pos hasFree).symm.trans afterFree
     rw [ite_eq_left hasFree]
-    have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
-      obtain ⟨_, rfl⟩ := body_prefix _ _ freeRun
-      exact allReplies_suffix legal
     obtain ⟨arena, arenaRun, afterArena⟩ := body_bind_lift_ok afterFree
     obtain ⟨i, castRun, afterCast⟩ := body_bind_lift_ok afterArena
     obtain ⟨text, _, textRun, finish⟩ := body_bind_ok afterCast
@@ -280,7 +296,12 @@ theorem parse.Input.check_closed_src {s : parse.Input} {n root : U32}
     exact (body_lift_ok finish).1
   · replace afterFree := (body_dite_neg hasFree).symm.trans afterFree
     rw [ite_eq_right hasFree]
-    exact (body_lift_ok afterFree).1
+    obtain ⟨sc1, derefRun1, afterDeref1⟩ := body_bind_lift_ok afterFree
+    obtain ⟨sb, _, sbRun, afterSb⟩ := body_bind_ok afterDeref1
+    have scopeEq1 : sc1 = s.t.scope := (Result.ok_injective derefRun1).symm
+    subst sc1
+    rw [bind_ok, short_bound_at_src packed legalMid sbRun, bind_ok]
+    exact (body_lift_ok afterSb).1
 
 private theorem has_root_loop_src {s : env.Environment} {n : U32} {root : Str}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}

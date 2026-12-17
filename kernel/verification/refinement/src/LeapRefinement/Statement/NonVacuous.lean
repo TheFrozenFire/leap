@@ -4118,6 +4118,33 @@ private theorem quietEval_packed_idx_sort_L000_9 {p : Nat} {tls : ThreadLocal p}
     exact QuietEval.lift rfl
   · exact QuietEval.lift (by simp [core.option.Option.expect])
 
+private theorem quietEval_packed_idx_sort_L000_10 {p : Nat} {tls : ThreadLocal p}
+    (inp : parse.Input) (e u : U32)
+    (hpbase : inp.t.scope.packed.base = emptyBase scope_backend.PackedNode)
+    (he : inp.t.scope.packed.tail.val[e.val]? = some (packedSort u)) :
+    QuietEval tls
+      (Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094.LeapRefinement.Host.Generated.Bodies.L000_10
+        inp.t.scope.packed (UScalar.cast UScalarTy.Usize e))
+      (packedSort u) := by
+  unfold Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094.LeapRefinement.Host.Generated.Bodies.L000_10
+    Body.Kernel.verified_arena.Arena.get.i2199408247.LeapRefinement.Host.Generated.Bodies.L000_10
+    Body.Kernel.storage.Base.get_with_tail.i3762788263.LeapRefinement.Host.Generated.Bodies.L000_10
+  apply QuietEval.bind (QuietEval.lift (v := emptyBase scope_backend.PackedNode) (by rw [hpbase]; simp [alloc.sync.Arc.deref, lift]))
+  apply QuietEval.bind (a := some (packedSort u))
+  · apply QuietEval.bind (QuietEval.lift (v := none) (by
+      unfold emptyBase core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+      simp [alloc.vec.Vec.deref]))
+    apply QuietEval.bind (QuietEval.lift (v := UScalar.cast UScalarTy.Usize e) (by
+      unfold emptyBase; simp [lift, usize_wrapping_sub_zero]))
+    apply QuietEval.bind (QuietEval.lift (v := some (packedSort u)) (by
+      unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+      have hc : (UScalar.cast UScalarTy.Usize e).val = e.val := by
+        have hlt : e.val < 2 ^ System.Platform.numBits := by scalar_tac
+        simp [UScalar.cast_val_eq, Nat.mod_eq_of_lt hlt]
+      simp [alloc.vec.Vec.deref, hc, he]))
+    exact QuietEval.lift rfl
+  · exact QuietEval.lift (by simp [core.option.Option.expect])
+
 private theorem quietEval_check_closed_sort_D {p : Nat} {tls : ThreadLocal p}
     (inp : parse.Input) (e u : U32)
     (hpbase : inp.t.scope.packed.base = emptyBase scope_backend.PackedNode)
@@ -4135,7 +4162,15 @@ private theorem quietEval_check_closed_sort_D {p : Nat} {tls : ThreadLocal p}
       simp only [lift, bind_ok, h0]; rfl)
   · split
     · rename_i hno; exact absurd hno Bool.false_ne_true
-    · exact QuietEval.lift rfl
+    · apply QuietEval.bind (QuietEval.lift (v := inp.t.scope) (by simp [term.Terms.Insts.CoreOpsDerefDerefStorage.deref]))
+      apply QuietEval.bind (a := 0#u16)
+      · unfold Body.Kernel.scope_backend.Storage.short_bound_at
+        apply QuietEval.bind (QuietEval.lift (v := UScalar.cast UScalarTy.Usize e) rfl)
+        apply QuietEval.bind (quietEval_packed_idx_sort_L000_10 inp e u hpbase he)
+        exact QuietEval.lift (by unfold packedSort; rfl)
+      · split
+        · rename_i hno; exact absurd hno (by decide)
+        · exact QuietEval.lift rfl
 
 private theorem quietEval_parse_declaration_D {p : Nat} {tls : ThreadLocal p}
     (hinit : tls.limits = ScopedLimits.initial p)
