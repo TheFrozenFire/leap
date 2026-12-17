@@ -79924,7 +79924,7 @@ private theorem block_stage_auxiliary {s cur out : parse.Input} {k : Model.K} {g
     (hrecNodup : (recnames.val ++ recmap.val.map Prod.snd ++ inds.val.map (·.d.name) ++
       ctors.val.map (·.d.name)).Nodup)
     (hprimCtors : ∀ i ∈ b.types, ∀ c ∈ i.ctors, ∃ c' ∈ ctors.val, DenotesName cur c'.d.name c.sig.name)
-    (hmap : ∀ a : Fin reg.length, ∃ first old new, b.types[0]? = some first ∧
+    (hmap : ∀ a : Fin reg.length, ∃ (first : IndDecl) (old new : U32), b.types[0]? = some first ∧
       recmap.val[a.val]? = some (old, new) ∧ aux.val[b.types.length + a.val]? = some old ∧
       DenotesName cur old (.str (priv a.val) "rec") ∧
       DenotesName cur new (.str first.sig.name s!"rec_{a.val + 1}"))
@@ -79938,7 +79938,7 @@ private theorem block_stage_auxiliary {s cur out : parse.Input} {k : Model.K} {g
     idx.val.length = b.types.length ∧ (∀ lv ∈ idx.val, lv.val < arenaLen out.t.u.levels) ∧
     BlockStageLevels out nst.levels ps ∧ BlockStageGadgets out unary binary ∧
     BlockCheckedFormerHeads roots priv ∧
-    (∀ j : Fin b.types.length, (b.types[j]).sig.type.toOpen.ClosedAt 0) ∧
+    (∀ j : Fin b.types.length, (b.types[j.val]'j.isLt).sig.type.toOpen.ClosedAt 0) ∧
     (∀ j, ∀ n ∈ ((roots.former j).close priv).mentions, ∃ r ∈ logical k.entries, r.name = n) ∧
     (∀ j, let t := (roots.former j).close priv
       let Ready (nm : Model.Name) := nm ∈ sp ∧ ∃ r ∈ logical k.entries, r.name = nm
