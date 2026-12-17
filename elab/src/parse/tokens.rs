@@ -416,7 +416,7 @@ mod tests {
         buf.extend_from_slice(bytemuck::cast_slice(&edges));
         std::fs::write(&path, &buf).unwrap();
         let file = std::fs::File::open(&path).unwrap();
-        let mmap = Arc::new(crate::artifact::map_immutable(&file).unwrap());
+        let mmap = Arc::new(leap_sys::mmap::map_immutable(&file).unwrap());
         let _ = std::fs::remove_file(&path);
         FlatTrie::validate(&mmap, 0, edges_off, edges_off, buf.len() - edges_off).unwrap();
         let restored = TokenTable::from_flat(FlatTrie::from_validated(mmap, 0, edges_off, edges_off, buf.len() - edges_off));
