@@ -50,8 +50,9 @@ s=$HOME/code/leap-scratch
 # is main's (watch-main.sh's) and land never touches it.
 cd "$HOME/code/leap"
 git fetch -q origin
-# Only origin/main's land lands: an older copy would skip what main's checks.
-git show origin/main:bench-internal/remote/land | cmp -s - "$(readlink -f "$0")" ||
+# Only the tooling's origin/main's land lands: an older copy would skip what main's checks.
+git -C "$HOME/code/leap-internal" fetch -q origin
+git -C "$HOME/code/leap-internal" show origin/main:bench-internal/remote/land | cmp -s - "$(readlink -f "$0")" ||
   { echo "land: $(readlink -f "$0") is not origin/main's bench-internal/remote/land; run ~/code/leap-internal/bench-internal/remote/land" >&2; exit 2; }
 branch=${1#origin/}
 candidate=$(git rev-parse --verify -q "refs/remotes/origin/$branch^{commit}") ||

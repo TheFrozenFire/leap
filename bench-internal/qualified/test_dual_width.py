@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 INTERNAL = Path(__file__).resolve().parent.parent
-BENCH = INTERNAL.parent / 'bench'
+BENCH = Path.home() / 'code/leap/bench'
 QUALIFIED = BENCH / 'qualified'
 sys.path.insert(0, str(BENCH))
 sys.path.insert(0, str(QUALIFIED))
