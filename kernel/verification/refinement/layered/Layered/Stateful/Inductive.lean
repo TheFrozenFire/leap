@@ -47769,7 +47769,7 @@ private theorem block_public_entry_host {s cur oState : parse.Input} {k : Model.
         rcases hc' with hctx | hct'
         · exact cCtxNames_filterMask_clean cleanT hctx
         · exact hcleanOcc.1 c hct'
-    have hSubEq : Layered.Nbe.SubstEquiv L.E Γbase Subst.id (varTele Γbase).letSubst := by
+    have hSubEq : Leap.SessionTheory.SubstEquiv L.E Γbase Subst.id (varTele Γbase).letSubst := by
       rw [varTele_letSubst]; exact fun _ => .inl rfl
     have hMInf := Layered.Nbe.Sound.derives_sound (GenKnownMatch.maskWorld drop km) hInfStr.derives_current
     have hL_inf : WorldAgreesC (maskWorld V drop) gen
@@ -47783,7 +47783,7 @@ private theorem block_public_entry_host {s cur oState : parse.Input} {k : Model.
     obtain ⟨_, e', T', hdenE, hptE, _, heT, _⟩ :=
       hMInf.2 hsafeΔ L hL_inf hpEq.symm rfl 0 Γbase ρv (varTele Γbase)
         (fun x => localMapT (P.map Prod.fst) fe.np x.val) Subst.id hΓbaseOk
-        (by rw [varTele_toCtx]; exact Layered.Nbe.Sound.CtxEquiv.refl hΓbaseOk) hSubEq
+        (by rw [varTele_toCtx]; exact Leap.SessionTheory.ctxEquiv_refl hΓbaseOk) hSubEq
         rigid (LocalsOK.node_congr (W₁ := V) (W₂ := maskWorld V drop) rfl hLocOK) CEnv.Below.root rfl free
         (cenvRepOn_empty_of_avoids (envTyped_id hΓbaseOk) (fun i _ => (avoids_world_eq (W₁ := V) (W₂ := maskWorld V drop) rfl).mp
           (Avoids.of_node (W₁ := W) (by rfl) (hav i))))
