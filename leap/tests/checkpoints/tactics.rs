@@ -645,3 +645,10 @@ fn library_search_skips_ir_only_modules() {
         ("CompPoly", include_str!("../fixtures/library_search_ir_only_root.lean")),
     ]);
 }
+
+/// `simp`'s congruence step for an argument beyond a function's parameters reduces the function's type in the caller's
+/// `zetaDelta`, which unfolds a let variable heading it, as Lean's does.
+#[test]
+fn simp_congruence_unfolds_let_variable_types() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_congr_let_family.lean"))]);
+}
