@@ -3435,13 +3435,12 @@ impl Workspace {
                                 // which links no C libraries and resolves to `"none"`) as verified here; if any
                                 // inline native actually links C objects/libraries, `inline_stock` is discarded
                                 // below so `stock_oleans` falls back to exact validation.
-                                let mut optimistic_verified = verified_natives.clone();
-                                if inline_natives_sent {
-                                    for n in &plan.natives {
-                                        optimistic_verified.insert((n.package.clone(), n.library.clone()));
-                                    }
-                                }
-                                let known_native_keys = plan.native_fingerprints(&avail_natives, &optimistic_verified);
+                                let known_native_keys = optimistic_native_fingerprints(
+                                    plan,
+                                    &avail_natives,
+                                    &verified_natives,
+                                    inline_natives_sent,
+                                );
                                 let base_set = load_set(&self.base);
                                 let cache = crate::build::user_cache::UserCache::open();
                                 let settings = plan.settings();
@@ -6461,6 +6460,39 @@ fn cached_entries(cache: &crate::build::user_cache::UserCache, base: &crate::bui
 /// When `allow_interface` is true, misses on exact direct-import hashes fall back to Lake-5.0-compatible interface
 /// keys so private edits to a `module` file do not invalidate downstream `module` files. Each returned tuple includes
 /// whether the entry was resolved through an interface key rather than an exact-import key.
+/// Compute native fingerprints for the inline `@STOCK` cache pre-filter.
+/// When `inline_natives_sent` is true, pending unverified libraries without an existing row in
+/// `avail_natives` are optimistically treated as verified no-link natives (`"none"`, matching
+/// `extraDep`-only libraries like ProofWidgets); if an inline build actually links C objects or
+/// libraries, `try_plan_inner` discards `inline_stock` so `stock_oleans` falls back to exact validation.
+fn optimistic_native_fingerprints(
+    plan: &crate::build::plan::Plan,
+    avail_natives: &[crate::build::plan::NativeFile],
+    verified_natives: &rustc_hash::FxHashSet<(String, String)>,
+    inline_natives_sent: bool,
+) -> std::collections::HashMap<String, String> {
+    if !inline_natives_sent {
+        return plan.native_fingerprints(avail_natives, verified_natives);
+    }
+    let mut optimistic_verified = verified_natives.clone();
+    let mut optimistic_avail = avail_natives.to_vec();
+    for n in &plan.natives {
+        if optimistic_verified.insert((n.package.clone(), n.library.clone()))
+            && !optimistic_avail.iter().any(|r| r.package == n.package && r.library == n.library)
+        {
+            optimistic_avail.push(crate::build::plan::NativeFile {
+                package: n.package.clone(),
+                library: n.library.clone(),
+                modules: n.modules.clone(),
+                file: None,
+                hash: String::new(),
+                inputs: Vec::new(),
+            });
+        }
+    }
+    plan.native_fingerprints(&optimistic_avail, &optimistic_verified)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::build::deps::DependencySet,
     modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
@@ -10326,6 +10358,60 @@ package dep
         // 4. Target matches trace but cached dep is stale: transitive check disqualifies target.
         write_traced("Dep", "def dep := 999\n", "def dep := 1\n");
         assert!(super::lake_fresh_for(&all, &[&target_mod]).is_empty());
+    }
+
+    #[test]
+    fn optimistic_native_fingerprints_marks_pending_inline_natives_none() {
+        let raw = serde_json::value::RawValue::from_string("[]".to_owned()).unwrap();
+        let mk_mod = |name: &str, imports: &[&str]| crate::build::plan::Module {
+            name: name.into(),
+            file: PathBuf::from(format!("/tmp/{name}.lean")),
+            package: Some("pkg".into()),
+            module: false,
+            imports: imports
+                .iter()
+                .map(|m| crate::build::plan::Import {
+                    module: (*m).into(),
+                    import_all: false,
+                    is_exported: true,
+                    is_meta: false,
+                })
+                .collect(),
+            settings: raw.clone(),
+            precompile: false,
+            warnings: Vec::new(),
+            olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
+            cli_defines: Vec::new(),
+            raw_lean: false,
+            by_src_owner: false,
+        };
+        let plan = crate::build::plan::Plan {
+            root: Some("pkg".into()),
+            targets: Vec::new(),
+            modules: vec![mk_mod("PW", &[]), mk_mod("Mathlib.Foo", &["PW"])],
+            env: Vec::new(),
+            natives: vec![crate::build::plan::Natives {
+                package: "pw".into(),
+                library: "PW".into(),
+                modules: vec!["PW".into()],
+            }],
+            custom_targets: Vec::new(),
+        };
+        let empty_verified = rustc_hash::FxHashSet::default();
+        // Without inline natives sent, pending native stays unverified (`u:`).
+        let pessimistic = super::optimistic_native_fingerprints(&plan, &[], &empty_verified, false);
+        assert!(pessimistic["Mathlib.Foo"].starts_with("u:"), "got {}", pessimistic["Mathlib.Foo"]);
+        // With inline natives sent on a cold workspace (empty avail_natives), pending native resolves to `v:...=none`.
+        let optimistic = super::optimistic_native_fingerprints(&plan, &[], &empty_verified, true);
+        assert!(
+            optimistic["Mathlib.Foo"].starts_with("v:") && optimistic["Mathlib.Foo"].contains("=none"),
+            "got {}",
+            optimistic["Mathlib.Foo"]
+        );
     }
 
     #[test]
