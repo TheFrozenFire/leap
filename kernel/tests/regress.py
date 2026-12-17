@@ -24,7 +24,7 @@ A rejected input that declares unsafe or partial constants may be declined inste
 checker does not vouch for unsafe code, and declining does not accept it.
 
 `tests/deviations.tsv` lists the fixtures where we deliberately give a different outcome
-than con-leche, each with its reason.
+than the upstream suite, each with its reason.
 
 Each case runs in its own systemd scope capped at REGRESS_MEMORY. Source roots come from the environment (CONLECHE, CATALOG_WITNESSES, OFFICIAL_FINDINGS,
 ARENA); the defaults are this machine's paths. A missing or empty fixture folder, or an Arena test
@@ -88,11 +88,6 @@ def arena_cases():
 
 def conleche_cases():
     ours = {path.name for path in (ROOT / "tests/conleche").glob("*.ndjson")}
-    deviations = {}
-    for line in (ROOT / "tests/deviations.tsv").read_text().splitlines():
-        if line and not line.startswith("#"):
-            name, outcome, _reason = line.split("\t")
-            deviations[name] = DEVIATION_OUTCOMES[outcome]
     for line in (CONLECHE / "tests/e2e-expected.txt").read_text().splitlines():
         if line and not line.startswith("#"):
             code, name = line.split()
@@ -102,9 +97,7 @@ def conleche_cases():
             if not path.exists():
                 path = path.with_name(name + ".gz")
             ours.discard(name)
-            yield deviations.pop(name, CONLECHE_OUTCOMES[code]), f"conleche/{name}", path, TIMEOUT
-    if deviations:
-        sys.exit(f"deviations for fixtures con-leche does not list: {sorted(deviations)}")
+            yield CONLECHE_OUTCOMES[code], f"conleche/{name}", path, TIMEOUT
     if ours:
         sys.exit(f"fixtures in tests/conleche/ con-leche does not list: {sorted(ours)}")
 
@@ -231,15 +224,28 @@ def check(path, timeout, threads):
     return actual, detail
 
 
+def load_deviations():
+    deviations = {}
+    for line in (ROOT / "tests/deviations.tsv").read_text().splitlines():
+        if line and not line.startswith("#"):
+            name, outcome, _reason = line.split("\t")
+            deviations[name] = DEVIATION_OUTCOMES[outcome]
+    return deviations
+
+
 def cases():
+    deviations = load_deviations()
     raw = [
         *arena_cases(), *conleche_cases(), *rejected_cases(),
         *slice_cases(), *known_limit_cases(), *unsafe_inductive_cases(), *mutual_definition_cases(), *malformed_cases(), *reserved_cases(),
     ]
-    return [
-        (expected, name, path, timeout if "timeout" in expected else max(timeout, VERDICT_TIMEOUT))
-        for expected, name, path, timeout in raw
-    ]
+    out = []
+    for expected, name, path, timeout in raw:
+        expected = deviations.pop(name, expected)
+        out.append((expected, name, path, timeout if "timeout" in expected else max(timeout, VERDICT_TIMEOUT)))
+    if deviations:
+        sys.exit(f"deviations for unknown fixtures: {sorted(deviations)}")
+    return out
 
 
 def run(case):
