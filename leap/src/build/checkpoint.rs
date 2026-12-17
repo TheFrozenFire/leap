@@ -1049,7 +1049,11 @@ impl<'a> Zygote<'a> {
             if !preexisting.is_empty()
                 && let Some(kernel) = cx.e.m.kernel.as_mut()
             {
-                kernel.allow_preexisting(preexisting).expect("register preexisting checkpoint sections");
+                let mapped: Vec<(u32, crate::artifact::Hash)> = preexisting
+                    .into_iter()
+                    .map(|(k, h)| (cx.e.m.root_kernels.sources.image_index(k), h))
+                    .collect();
+                kernel.allow_preexisting(mapped).expect("register preexisting checkpoint sections");
             }
             Vec::new()
         };

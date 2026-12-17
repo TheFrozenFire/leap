@@ -908,10 +908,11 @@ fn build_with(
                 Ok(mut kernel) => {
                     let extra = std::mem::take(&mut cx.e.m.kernel_lane_extra);
                     for (native, at, from_cache) in extra {
+                        let mapped = cx.e.m.root_kernels.sources.image_module(native);
                         let res = if from_cache {
-                            kernel.import_cached_section_async(native, at)
+                            kernel.import_cached_section_async(mapped, at)
                         } else {
-                            kernel.import_section_async(native, at)
+                            kernel.import_section_async(mapped, at)
                         };
                         res.unwrap_or_else(|reason| {
                             panic!("{}: replaying pending kernel import: {reason}", crate::kernel::worker::LOST_IDLE);

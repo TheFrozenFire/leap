@@ -3431,7 +3431,17 @@ impl Workspace {
                                 let all_mods: Vec<&crate::build::plan::Module> = plan.modules.iter().collect();
                                 // Skip Lake's interpreted `noBuild` trace check for modules already present in
                                 // `UserCache`: `stock_oleans` only consults `@STOCK` for uncached modules.
-                                let known_native_keys = plan.native_fingerprints(&avail_natives, &verified_natives);
+                                // Optimistically treat pending inline natives (such as ProofWidgets `extraDep`,
+                                // which links no C libraries and resolves to `"none"`) as verified here; if any
+                                // inline native actually links C objects/libraries, `inline_stock` is discarded
+                                // below so `stock_oleans` falls back to exact validation.
+                                let mut optimistic_verified = verified_natives.clone();
+                                if inline_natives_sent {
+                                    for n in &plan.natives {
+                                        optimistic_verified.insert((n.package.clone(), n.library.clone()));
+                                    }
+                                }
+                                let known_native_keys = plan.native_fingerprints(&avail_natives, &optimistic_verified);
                                 let base_set = load_set(&self.base);
                                 let cache = crate::build::user_cache::UserCache::open();
                                 let settings = plan.settings();
@@ -3500,15 +3510,18 @@ impl Workspace {
                 Some(Err(msg)) => return Err(PlanError::Failed(format!("{msg}\n").into_bytes())),
                 None => return Err(PlanError::Failed(b"resolver produced no workspace metadata\n".to_vec())),
             };
+            let mut inline_natives_linked = false;
             if inline_natives_sent
                 && let Some(ref natives_out) = natives_out_opt
                 && let Ok(text) = std::fs::read_to_string(natives_out)
                 && let Ok(rows) = serde_json::from_str::<Vec<BuiltNative>>(&text)
             {
                 let _ = std::fs::remove_file(natives_out);
+                inline_natives_linked = rows.iter().any(|r| !r.objects.is_empty() || !r.libraries.is_empty());
                 *self.inline_natives.borrow_mut() = Some(rows);
             }
             if inline_stock_sent
+                && !inline_natives_linked
                 && let Some(ref stock_out) = stock_out_opt
                 && let Ok(text) = std::fs::read_to_string(stock_out)
                 && let Ok(map) = serde_json::from_str::<rustc_hash::FxHashMap<String, PathBuf>>(&text)
