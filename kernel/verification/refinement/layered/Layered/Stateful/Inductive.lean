@@ -51222,7 +51222,7 @@ private theorem nestedRestoreOK_of_paramOpenAt {cur : parse.Input} {b : BlockDec
       obtain ⟨_, ⟨d, _, rfl⟩, rfl⟩ := hx
       exact hopenFree hxf
   obtain ⟨v, hvMem, hvFree⟩ := List.mem_filterMap.mp hmemIds
-  obtain ⟨q, hqMem, hqVar⟩ := Layered.Check.forall₂_mem_left_mem hvarOK hvMem
+  obtain ⟨q, hqMem, hqVar⟩ := List.Forall₂.mem_left hvarOK hvMem
   obtain ⟨_, _, hqCell, -, -⟩ := hqVar
   rw [hqCell] at hvFree
   have hiEq : q.1.val = i.val := Option.some.inj hvFree
@@ -51247,7 +51247,7 @@ private theorem unannotates_denotes_unannotatesT {cur : parse.Input} {g : induct
     constructor
     · intro hmem
       have hfm : n ∈ g.unary.val.filterMap id := List.mem_filterMap.mpr ⟨some n, hmem, rfl⟩
-      obtain ⟨nm', hnm', hden'⟩ := Layered.Check.forall₂_mem_left' hUn hfm
+      obtain ⟨nm', hnm', hden'⟩ := List.Forall₂.mem_left hUn hfm
       exact DenotesName.functional hdn hden' ▸ hnm'
     · intro hmem
       obtain ⟨n', hn', hden'⟩ := List.Forall₂.mem_right hUn nm hmem
@@ -51265,7 +51265,7 @@ private theorem unannotates_denotes_unannotatesT {cur : parse.Input} {g : induct
     constructor
     · intro hmem
       have hfm : n ∈ g.binary.val.filterMap id := List.mem_filterMap.mpr ⟨some n, hmem, rfl⟩
-      obtain ⟨nm', hnm', hden'⟩ := Layered.Check.forall₂_mem_left' hBin hfm
+      obtain ⟨nm', hnm', hden'⟩ := List.Forall₂.mem_left hBin hfm
       exact DenotesName.functional hdn hden' ▸ hnm'
     · intro hmem
       obtain ⟨n', hn', hden'⟩ := List.Forall₂.mem_right hBin nm hmem
@@ -58554,7 +58554,7 @@ private theorem block_registry_denotes_mono {s₁ s₂ : parse.Input} {b : Block
       (nst.params.val.filterMap fun v =>
       match termCell s₁.t.scope v.val with | some (.Free x) => some x.val | _ => none) :=
     list_filterMap_congr fun v hv => by
-      obtain ⟨p, _, hvar, -⟩ := Model.forall₂_mem_left hsaved hv
+      obtain ⟨p, _, hvar, -⟩ := List.Forall₂.mem_left hsaved hv
       obtain ⟨x, -, hc⟩ := denotesTerm_free_inv hvar
       rw [hc, hExt.2.2.1.cells _ _ hc]
   refine ⟨hreg.1, fun a => ?_, block_flat_roots_mono hExt hreg.2.2⟩
@@ -58960,7 +58960,7 @@ private theorem block_stage_auxiliary_restore_phys {s cur entry generatedAt midL
           rw [List.nodup_cons]
           refine ⟨fun hmem => ?_, ?_⟩
           · obtain ⟨u, hu, heq⟩ := List.mem_map.mp hmem
-            obtain ⟨p, _, hvar, -⟩ := Model.forall₂_mem_left hsavedParams hu
+            obtain ⟨p, _, hvar, -⟩ := List.Forall₂.mem_left hsavedParams hu
             obtain ⟨_, -, hcellF⟩ := denotesTerm_free_inv hvar
             rw [heq, hcellPi] at hcellF; cases hcellF
           · rw [List.nodup_iff_injective_getElem]
@@ -59235,10 +59235,10 @@ private theorem block_nested_recursive_true {s cur entry before2 : parse.Input}
     exact ⟨k, ind, by simpa only [vec_deref_val, hsubmitted.1] using hind, hid.trans h1.symm⟩
   have hparamsFree : ∀ p ∈ (alloc.vec.Vec.deref params).val, ∃ idx, termCell end2.en.t.scope p.val = some (.Free idx) := by
     intro p hp
-    obtain ⟨q, _, hq⟩ := Model.forall₂_mem_left opened.1 (by simpa only [vec_deref_val] using hp)
+    obtain ⟨q, _, hq⟩ := List.Forall₂.mem_left opened.1 (by simpa only [vec_deref_val] using hp)
     obtain ⟨_, _, hcell, -⟩ := hq
     exact ⟨q.1, hcell⟩
-  obtain ⟨sh, -, hcert⟩ := Model.forall₂_mem_left certs (by simpa only [vec_deref_val] using hcMem)
+  obtain ⟨sh, -, hcert⟩ := List.Forall₂.mem_left certs (by simpa only [vec_deref_val] using hcMem)
   obtain ⟨_, -, -, hcert'⟩ := hcert
   exact recursive_true_of_hasAuxOcc (primInds := inds)
     hS2Reads.terms.store.terms.store hGrow12 hdenAll hRecursive
@@ -60354,7 +60354,7 @@ private theorem block_stage_auxiliary {s cur out : parse.Input} {k : Model.K} {g
   refine ⟨hStageOut, hExtOut, hNstOut, block_nested_scope_mono hExtOut hrootScope, hRestNames, hRestRowOKOut,
     hMappingNodup, block_level_bound hStageOut.store.terms.levels.mem hResOut, hRecTrue,
     by rw [hIdxEq, List.length_take]; omega,
-    fun lv hlv => let ⟨_, _, hd⟩ := Model.forall₂_mem_left hIndicesOut hlv; block_level_bound hStageOut.store.terms.levels.mem hd,
+    fun lv hlv => let ⟨_, _, hd⟩ := List.Forall₂.mem_left hIndicesOut hlv; block_level_bound hStageOut.store.terms.levels.mem hd,
     hlevels.imp fun _ _ h => h.mono hExtOut, hGadOut,
     hChecked2, hLogical2, hLiterals2,
     saved, ev, generatedAt, scratch, first, names, fullIdx, generatedRaw, result, indexLevels,
