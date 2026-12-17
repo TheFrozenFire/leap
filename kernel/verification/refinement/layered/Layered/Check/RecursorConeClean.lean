@@ -835,11 +835,7 @@ private theorem declOut_leafIn {self : inductive.Recursors} {inds : List inducti
                     · exact hD21 c hf
                     · exact hD2221 x hx c hcx
 
-/-! ### `ConeWorld` monotonicity, `RawConstIn`, and `LocalsAllowed` bridge -/
-
-/-- A term of the arena whose raw term has every constant satisfying `P`. -/
-def RawConstIn (nodes : scope_backend.Storage) (e : U32) (P : U32 → Prop) : Prop :=
-  ∃ raw, RawTermDenotes (termCell nodes) e raw ∧ ∀ c, ConstIn c raw → P c
+/-! ### `ConeWorld` monotonicity and `LocalsAllowed` bridge -/
 
 /-- A term of the arena whose raw term has every leaf satisfying `P`. -/
 def RawLeafIn (nodes : scope_backend.Storage) (e : U32) (P : ConeLeaf → Prop) : Prop :=
