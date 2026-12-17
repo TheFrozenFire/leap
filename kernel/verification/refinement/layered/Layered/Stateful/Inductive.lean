@@ -43610,6 +43610,101 @@ private theorem discovery_chosen
     exact .existing (σ := (reg, q)) hit abs i key
   · exact .allocate hit abs away sibs lt
 
+/-- Induction over successful replacements in the growing constructor vector. -/
+private theorem discovery_ctors_induct
+    (P : inductive.Nested → parse.Input → Nat → inductive.Nested → parse.Input → Prop)
+    (done : ∀ ns s i, ns.ctors.val.length ≤ i → P ns s i ns s)
+    (step : ∀ ns s i (c : inductive.Ctor) body opened replaced mid rewritten bound next
+        (atMid : inductive.Ctor) (cs : alloc.vec.Vec inductive.Ctor) last out,
+      ns.ctors.val[i]? = some c →
+      inductive.Nested.instantiate_params ns s c.d.ty ns.params.deref = .ok (.Ok body, opened) →
+      inductive.Nested.replace ns opened body = .ok (.Ok replaced, mid, rewritten) →
+      inductive.Nested.bind mid rewritten replaced false = .ok (bound, next) →
+      mid.ctors.val[i]? = some atMid →
+      cs.val = mid.ctors.val.set i {atMid with d := {atMid.d with ty := bound}} →
+      P {mid with ctors := cs} next (i+1) last out → P ns s i last out) :
+    ∀ (ns : inductive.Nested) (s : parse.Input) (idx : Usize) (last : inductive.Nested) (out : parse.Input),
+      inductive.Nested.replace_ctors_loop ns s idx = .ok (.Ok (), last, out) →
+      P ns s idx.val last out := by
+  partial_induct inductive.Nested.replace_ctors_loop
+  intro loop ih ns s idx last out run
+  dsimp only at run
+  split at run
+  · obtain ⟨ctor, index, run⟩ := bind_eq_ok run
+    obtain ⟨copied, clone, run⟩ := bind_eq_ok run
+    have same := cloneCtorEq clone
+    subst copied
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    split at run
+    · obtain ⟨_, _, run⟩ := bind_eq_ok run
+      cases Result.ok_injective run
+    obtain ⟨⟨inst, opened⟩, applyParams, run⟩ := bind_eq_ok run
+    cases inst with
+    | Err _ => cases Result.ok_injective run
+    | Ok body =>
+      obtain ⟨⟨result, mid, rewritten⟩, replace, run⟩ := bind_eq_ok run
+      cases result with
+      | Err _ => cases Result.ok_injective run
+      | Ok replaced =>
+        obtain ⟨⟨bound, next⟩, bindBody, run⟩ := bind_eq_ok run
+        obtain ⟨⟨atMid, back⟩, write, run⟩ := bind_eq_ok run
+        simp only [lift, bind_ok] at run
+        have read : ns.ctors.val[idx.val]? = some ctor :=
+          Layered.Nbe.vec_index (by rwa [alloc.vec.Vec.index_slice_index] at index)
+        have succ := Leap.Refinement.Models.usize_wrapping_succ_val idx
+          (List.getElem?_eq_some_iff.mp read).choose (alloc.vec.Vec.len_ineq ns.ctors)
+        obtain ⟨get, set⟩ := Layered.Nbe.vec_index_mut_val write
+        refine step _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ read applyParams replace bindBody get (set _) ?_
+        rw [← succ]
+        exact ih _ _ _ _ _ run
+  · rename_i stop
+    cases Result.ok_injective run
+    exact done _ _ _ (Nat.le_of_not_lt stop)
+
+private def discovery_starts (base : Nat) : Registry → List Nat
+  | [] => []
+  | e :: es =>
+    if e.key.containerSort = 0 then base :: discovery_starts (base+1) es
+    else discovery_starts (base+1) es
+
+private theorem discovery_starts_eq (reg : Registry) (base : Nat) :
+    discovery_starts base reg = (List.finRange reg.length).filterMap fun a =>
+      if (reg.get a).key.containerSort = 0 then some (base + a.val) else none := by
+  induction reg generalizing base with
+  | nil => simp [discovery_starts]
+  | cons e es ih =>
+    have range : List.finRange (e :: es).length = (0 : Fin (es.length + 1)) :: (List.finRange es.length).map Fin.succ := List.finRange_succ
+    rw [discovery_starts, ih, range, List.filterMap_cons,
+      List.filterMap_map]
+    simp only [List.get_cons_zero, Fin.val_zero, Fin.val_succ, Nat.add_zero,
+      Function.comp_def, Nat.add_assoc, Nat.add_comm 1]
+    by_cases h : e.key.containerSort = 0 <;> simp only [h, ↓reduceIte] <;> rfl
+
+private theorem discovery_starts_append (reg more : Registry) (base : Nat) :
+    discovery_starts base (reg ++ more) =
+      discovery_starts base reg ++ discovery_starts (base + reg.length) more := by
+  induction reg generalizing base with
+  | nil => simp [discovery_starts]
+  | cons e es ih =>
+    simp only [List.cons_append, discovery_starts, ih, List.length_cons, Nat.add_assoc, Nat.add_comm 1]
+    split <;> rfl
+
+private theorem discovery_starts_batch {entries : Registry} {ls ci ds}
+    (siblings : Leap.SessionTheory.SiblingsAt ls ci ds entries)
+    (nonempty : ci.sortIdx < entries.length) (base : Nat) :
+    discovery_starts base entries = [base] := by
+  obtain ⟨_, _, len, spec⟩ := siblings
+  have sorts (a : Fin entries.length) : (entries.get a).key.containerSort = a.val :=
+    congrArg (·.containerSort) (spec ⟨a.val, a.isLt.trans_eq len⟩).1
+  rw [discovery_starts_eq]
+  simp only [sorts]
+  generalize eq : entries.length = n at nonempty ⊢
+  cases n with
+  | zero => omega
+  | succ n =>
+    rw [List.finRange_succ, List.filterMap_cons, List.filterMap_map]
+    simp
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
