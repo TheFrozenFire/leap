@@ -1421,7 +1421,7 @@ REVIEWED_CROSS_DISPOSITION_PIN: dict = {
             "index": 459014,
             "symbol": "leap_kernel[435e]::storage::{impl#1}::get_packed::{closure#0}",
             "path": "leap_kernel::storage::Base::<T>::get_packed::{closure#0}",
-            "span": "/home/agent/scratch/release-4.36-0.6/kernel/src/storage.rs:200:46: 200:49",
+            "span": "/build/release-4.36-0.6/kernel/src/storage.rs:200:46: 200:49",
             "instance": (
                 "Fn(Instance { def: Item(DefId(59:3882 ~ leap_kernel[435e]::storage::{impl#1}::get_packed::{closure#0})), "
                 "args: [leap_kernel::term::Univ, i16, Binder { value: extern \"RustCall\" fn((&'^0 leap_kernel::storage::Chunk<leap_kernel::term::Univ>,)) -> bool, "

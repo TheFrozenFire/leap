@@ -21,7 +21,7 @@ Your own stream (from the orchestrator) says which of these you're driving. Spee
 - No flaky tests: a test that fails and then passes unchanged is fixed or removed by its area's owner before their next item.
 - Decide implementation questions yourself. Work autonomously through your stream; while a long job runs, work on the next thing.
 - Don't do evidence work: no certificates, status narratives, run reports or bookkeeping files. Docs are evergreen: what the system is and how to run it, no history and no commit hashes.
-- Kernel proof workers must fix Lean warnings as soon as they appear. Never ship proof code with warnings or suppress them to pass the build. Follow the proof landing rules in [kernel/AGENTS.md](../kernel/AGENTS.md).
+- Kernel proof workers must fix Lean warnings as soon as they appear. Never ship proof code with warnings or suppress them to pass the build. Follow the proof landing rules in [kernel-internal/AGENTS.md](../kernel-internal/AGENTS.md).
 - Develop kernel proofs at 20,000 heartbeats. Use 20,000 from the first attempt when removing an override. Fix slow proofs immediately. Only an individual proof that would require major reengineering at 20,000 may use Lean's default 200,000. Never exceed 200,000 or disable the limit. Never make a proof, tactic or command depend on heartbeat counts or time (`IO.getNumHeartbeats`, splitting work into batches to fit a limit): fix the bottleneck instead.
 - A fix for a failure in a real project counts only after a plain `leap build` (no targets) of the whole project passes on the same warm checkout, so every downstream module, including audit modules, builds with the fix.
 
@@ -41,7 +41,7 @@ Your own stream (from the orchestrator) says which of these you're driving. Spee
 - The nightly and validation bisect regressions to their commit and send them to its author: fix forward first. Revert only a change that is fundamentally wrong.
 - A landing costs CI time, so make each one carry real work: land a finished, measured piece rather than each small step, and keep working on your branch while a landing runs. Land when ready; whoever lands second merges. Don't hold or narrow your work to avoid merge conflicts; wait on another branch only for a real code dependency.
 - A deviation from stock in the gate (`bench/lean-tests/deviations.tsv`) needs the orchestrator: propose it with its reason.
-- Changes under `kernel/` need the kernel-proof coordinator's accept before landing (T3 thread `150cff60-70e5-4c5a-bc88-7107551809b4`; see `kernel/AGENTS.md`, "Changing the kernel"). Never touch `kernel/verification`. Route all kernel-proof coordination, including results and clearances, solely through the kernel-proof coordinator. The coordinator handles distribution to proof writers.
+- Changes under `kernel/` need the kernel-proof coordinator's accept before landing (T3 thread `150cff60-70e5-4c5a-bc88-7107551809b4`; see `kernel-internal/AGENTS.md`, "Changing the kernel"). Never touch `kernel/verification`. Route all kernel-proof coordination, including results and clearances, solely through the kernel-proof coordinator. The coordinator handles distribution to proof writers.
 - A red CI is yours to fix: your land event's `ciVerdict` names the failing tests and the `bench/gate/rerun.sh` commands that run them again. Fix, push and land again.
 
 ## Your VM

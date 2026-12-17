@@ -13,7 +13,7 @@
       }
     },
     "cargoLogSha256": "1fd1faa44c23dc2fb5e48e135f55072b559f29ff75a7e738b0e8914b8a2229ad",
-    "directory": "/home/agent/scratch/release-v0.1.5/elab",
+    "directory": "<redacted>/release-v0.1.5/elab",
     "kernelTree": "3969970de9dfe12cf5f4e2a458649dbbf6ef3fd6",
     "lockSha256": "1e2e3e2bd537e3dacb957b70110d5d87bf2b5a105ebe86f28fcad50d74143746",
     "manifestSha256": "294e4199c4db6fc5450c1a656d69b1ae005b60cb18564a2fbb82277b450d6749",
