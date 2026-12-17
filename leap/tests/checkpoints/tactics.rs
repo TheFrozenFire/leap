@@ -680,3 +680,11 @@ fn push_cast_discharges_side_conditions_at_each_location() {
 fn tactic_attempts_keep_their_messages_and_info_trees() {
     check_project(&[("Aeneas", include_str!("../fixtures/tactic_attempts.lean"))]);
 }
+
+#[test]
+fn postponed_tactic_info_survives_context_restoration() {
+    check_project(&[
+        ("Aeneas.Context", include_str!("../fixtures/info_hole_context.lean")),
+        ("Aeneas", include_str!("../fixtures/info_hole_resume.lean")),
+    ]);
+}
