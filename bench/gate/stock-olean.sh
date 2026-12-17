@@ -34,7 +34,7 @@ source "$repo/bench/lean-version.sh"
 S=$HOME/code/leap-scratch
 BIN=$repo/leap/target/release/leap-elab
 TC=$HOME/.elan/toolchains/$LEAN_ELAN/bin
-set=$S/deps/leap/$(python3 -B bench/remote/leapmeta-key.py dir HEAD)
+set=$S/deps/leap/$(python3 -B bench/leapmeta-key.py dir HEAD)
 w=/tmp/gate-stock-olean
 rm -rf "$out" "$w"; mkdir -p "$out" "$w"
 trap 'rm -rf "$w"' EXIT
@@ -264,7 +264,7 @@ n=$(converted "$w/mathlib"); all=$(rows "$w/mathlib")
 grep -h "its stock .olean is not used" "$w/mathlib"/.lake/leap/*.log > "$out/mathlib-refused.txt" 2>/dev/null
 nrefused=$(grep -h "its stock .olean is not used" "$w/mathlib"/.lake/leap/*.log 2>/dev/null | cut -d: -f1 | sort -u | wc -l)
 renamed=$(grep -h "names apart" "$w/mathlib"/.lake/leap/*.log 2>/dev/null | wc -l)
-if [ "$(cat "$set/core-key" 2>/dev/null)" = "$(python3 -B bench/remote/leapmeta-key.py core HEAD)" ]; then
+if [ "$(cat "$set/core-key" 2>/dev/null)" = "$(python3 -B bench/leapmeta-key.py core HEAD)" ]; then
   [ $code = 0 ] && [ "$n" = "$all" ]
 else
   [ $code = 0 ] && [ "$n" -ge 870 ] && [ $(( n + nrefused )) = "$all" ]
