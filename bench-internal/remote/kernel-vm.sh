@@ -11,7 +11,7 @@ exec {fd}>> "$R/lock/$id"
 flock "$fd"
 trap 'vm_release "$id"' EXIT
 vm_up "$id" kernel-seed
-# A kernel VM reads none of the shared data the other roles share (it starts from leap-vm, which has it), and needs
+# A kernel VM reads none of the shared data the other roles share (it starts from leap-vm-large, which has it), and needs
 # the room for the Lake cache.
 vm_ssh "$id" "cd /home/agent/code/leap-scratch && rm -rf projects aeneas-lib ml-check verif-elab term-elab kernel-deps snap parse pgo baseline-run env-cache"
 # Lake's artifact cache, which the VM's kernel Lake builds (kernel/verification/six-roots) fill.
