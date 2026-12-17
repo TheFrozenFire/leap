@@ -50,7 +50,7 @@ The editor side reads our artifacts, not `.olean` files. Per-module artifacts ar
 
 ## Builds on
 
-[Native module artifacts](../../lab/ideas/module-artifacts.md), [Content-addressed declaration store](content-addressed-store.md), the file build ([bench/file-build.md](../../bench/file-build.md)), and the Lean-test lane's pkg pile ([bench/lean-tests/README.md](../../bench/lean-tests/README.md)).
+[Native module artifacts](../../lab/ideas/module-artifacts.md), [Content-addressed declaration store](../../lab/ideas/content-addressed-store.md), the file build ([bench/file-build.md](../../bench/file-build.md)), and the Lean-test lane's pkg pile ([bench/lean-tests/README.md](../../bench/lean-tests/README.md)).
 
 ## Open questions
 

@@ -41,7 +41,7 @@ The kernel section is separate from the elaborator's terms. Kernel terms are nam
 
 ### Content addresses of declarations
 
-The kernel section also records each declaration block's address. The address hashes the block's kind, universe parameters, types and values, with each constant reference replaced by the referenced block's address, and the toolchain identity. It does not depend on which module holds the block.
+The kernel section also records each declaration block's address, as in the [content-addressed store](content-addressed-store.md). The address hashes the block's kind, universe parameters, types and values, with each constant reference replaced by the referenced block's address, and the toolchain identity. It does not depend on which module holds the block.
 
 Importing a section replays its blocks over exactly its manifest's imports. Reusing a verdict across contexts is different: when a process is about to check a block whose address an accepted section already carries, it would install that block instead of checking it. Acceptance also depends on the install site: name freshness, visibility, reserved names and the builtin configuration. So such reuse needs three things. The address must cover the kernel ABI and the builtin configuration. The install must still run the checks other than typing. And the proof needs a locality lemma, that typing depends only on the addressed closure. With reuse, a rebuild after an edit would recheck only the blocks whose content, or whose dependencies' content, changed.
 
@@ -74,7 +74,7 @@ A complete `LEAP_TOOLCHAIN` set includes Lean core and `LeapMeta`. The runtime m
 
 ## Builds on
 
-[A Lean stack in Rust](rust-stack.md), [the `.olean` format](../refs/olean.md), [leap-kernel](../../kernel/README.md), [file builds](../../bench/file-build.md).
+[A Lean stack in Rust](rust-stack.md), [content-addressed declaration store](content-addressed-store.md), [the `.olean` format](../refs/olean.md), [leap-kernel](../../kernel/README.md), [file builds](../../bench/file-build.md).
 
 ## Open questions
 

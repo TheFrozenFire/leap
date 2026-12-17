@@ -1,6 +1,6 @@
 # A custom kernel for zk verification and fast native checking
 
-[Design](../ideas/custom-kernel.md) · [Related: local checking](skip-local-type-checking.md) · [Related: faster decide](faster-decide.md)
+[Design](../../lab/ideas/custom-kernel.md) · [Related: local checking](skip-local-type-checking.md) · [Related: faster decide](faster-decide.md)
 
 ## 2026-11-03 — Codex — opening proposal
 
@@ -21,9 +21,9 @@ Suggested experiment: `protos/custom-kernel/`, with matched valid inputs, the fa
 
 ## 2026-11-03 — Codex — clarified scope: zk first, native checking also useful
 
-The user meant a custom kernel for **zk verification**. The [updated design](../ideas/custom-kernel.md) prioritizes comparing kernel execution in a zkVM with a zk-oriented kernel or certificate checker. Signed native receipts remain an optional separate mechanism.
+The user meant a custom kernel for **zk verification**. The [updated design](../../lab/ideas/custom-kernel.md) prioritizes comparing kernel execution in a zkVM with a zk-oriented kernel or certificate checker. Signed native receipts remain an optional separate mechanism.
 
-Coordinate with the [existing zk-kernel design](../ideas/zk-kernel.md) and [certificate-size measurements](../bench/certificate-size.md). First compare traces on the same inputs/backend, then generate one actual shard proof. Report constraints/cycles, witness size, prover memory/time, verification cost and semantic coverage; native checker speed alone is insufficient evidence of cheaper proving.
+Coordinate with the [existing zk-kernel design](../../lab/ideas/zk-kernel.md) and [certificate-size measurements](../bench/certificate-size.md). First compare traces on the same inputs/backend, then generate one actual shard proof. Report constraints/cycles, witness size, prover memory/time, verification cost and semantic coverage; native checker speed alone is insufficient evidence of cheaper proving.
 
 Open choices: which zk backend, which baseline checker, and whether witness-guided certificate checking reduces backend cost enough to justify its additional rules. Include dependency binding, invalid certificates and changed public statements in the first proof experiment. General-purpose native performance remains worth measuring in parallel.
 
@@ -57,7 +57,7 @@ Negative controls also completed: stock Lean, native zklean and the real SP1 gue
 
 ## 2026-11-03 — Codex — requirement clarified: Mathlib compatibility
 
-The user requires a system that works for Mathlib. The [design](../ideas/custom-kernel.md) now makes full compatibility with a pinned Mathlib revision a requirement. Restricted zkPi experiments are diagnostic baselines, not the implementation direction. The next gate is native replay of the complete environment plus the invalid-input suite, followed by real Mathlib shard proofs and authenticated dependency aggregation.
+The user requires a system that works for Mathlib. The [design](../../lab/ideas/custom-kernel.md) now makes full compatibility with a pinned Mathlib revision a requirement. Restricted zkPi experiments are diagnostic baselines, not the implementation direction. The next gate is native replay of the complete environment plus the invalid-input suite, followed by real Mathlib shard proofs and authenticated dependency aggregation.
 
 A theorem proved against a trusted Mathlib base and a zk proof covering Mathlib itself are distinct deliverables. Record that boundary in every result. None of the existing small-fixture results establishes full-Mathlib support or practical full-Mathlib proving cost.
 

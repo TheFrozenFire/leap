@@ -11,13 +11,13 @@ Every Lean declaration gets an address that pins its type, its value, the addres
 Several goals reduce to operations on that store:
 
 - **Fast checking**: skip any declaration whose address a trusted kernel already accepted.
-- **zk Lean**: a certificate attests that the store's fact holds for an address; the statement is public, the proof term is not. [zklean](../../lab/refs/zklean.md) fingerprints claims by statement and definitions for the same reason.
+- **zk Lean**: a certificate attests that the store's fact holds for an address; the statement is public, the proof term is not. [zklean](../refs/zklean.md) fingerprints claims by statement and definitions for the same reason.
 - **Distributed and incremental builds**: the address graph is the unit of splitting, scheduling and caching work.
-- **Tooling**: a long-running daemon over the store, like `dean-comparator serve`, is the backend for fast editor and agent loops.
+- **Tooling**: a long-running daemon over the store is the backend for fast editor and agent loops.
 
 ## Builds on
 
-dean, [zklean](../../lab/refs/zklean.md), [EasyProver](../../lab/refs/easyprover.md), [Ix](../../lab/refs/ix.md), [Lean's build pipeline](../../lab/refs/lean-build-pipeline.md).
+dean, [zklean](../refs/zklean.md), [EasyProver](../refs/easyprover.md), [Ix](../refs/ix.md), [Lean's build pipeline](../refs/lean-build-pipeline.md).
 
 ## Open questions
 

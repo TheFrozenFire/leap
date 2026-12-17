@@ -26,7 +26,7 @@ Swapping Lean's C++ layer (runtime, kernel, interpreter) while keeping the elabo
 - Instance search, with results cached across files and builds.
 - `simp`: the rewriting loop, the lemma index and congruence.
 - Decision procedures: `omega`, `ring`, `linarith` and the core of `norm_num`.
-- The kernel, a content-addressed declaration store, and an incremental query engine at declaration granularity, in the style of rust-analyzer's `salsa`, in a long-running process instead of one process per file.
+- The kernel, a [content-addressed declaration store](content-addressed-store.md), and an incremental query engine at declaration granularity, in the style of rust-analyzer's `salsa`, in a long-running process instead of one process per file.
 
 On Mathlib files the term core alone is 28% of CPU and sits under at least 47% of non-import time, and instance search under at least 32%.
 
@@ -88,4 +88,4 @@ The stack imports Mathlib's elaborated results rather than re-elaborating its so
 
 ## Builds on
 
-[smalltt](../refs/smalltt.md), [leap-kernel](../../kernel/README.md), [Lean's build pipeline](../refs/lean-build-pipeline.md) (including what is not written in Lean), [the `.olean` format](../refs/olean.md), [Mathlib slices](../../bench/mathlib-slices.md).
+[smalltt](../refs/smalltt.md), [leap-kernel](../../kernel/README.md), [Lean's build pipeline](../refs/lean-build-pipeline.md) (including what is not written in Lean), [the `.olean` format](../refs/olean.md), [content-addressed declaration store](content-addressed-store.md), [zk proofs of kernel checking](zk-kernel.md), [Mathlib slices](../../bench/mathlib-slices.md).

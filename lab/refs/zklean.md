@@ -28,4 +28,4 @@ Checked at zklean `42fe591` by reading the code and running the verifier and the
 
 ## Relevance
 
-Goal 2 directly: the first working instance of "kernel check of a hidden Lean proof inside a zkVM", with a real certificate that verifies. It sets the baseline to beat on prover cost (minutes and 20 GB for an export nanoda checks in 40 ms) and shows the gaps a zk Lean stack must close: an export format that publishes statements without proofs, a library trusted by table rather than checked, and one hash scheme shared with the content-addressed store.
+Goal 2 directly: the first working instance of "kernel check of a hidden Lean proof inside a zkVM", with a real certificate that verifies. It sets the baseline to beat on prover cost (minutes and 20 GB for an export nanoda checks in 40 ms) and shows the gaps a zk Lean stack must close: an export format that publishes statements without proofs, a library trusted by table rather than checked, and one hash scheme shared with the [content-addressed store](../ideas/content-addressed-store.md).

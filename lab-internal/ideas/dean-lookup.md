@@ -26,7 +26,7 @@ Build artifacts form a separate follow-up experiment. Reuse Lake/Mathlib cache i
 
 ## Builds on
 
-[dean](../refs/dean.md), [content-addressed store](content-addressed-store.md), [Lean build pipeline](../../lab/refs/lean-build-pipeline.md), [faster compilation](faster-compilation.md), [faster decide](faster-decide.md).
+[dean](../refs/dean.md), [content-addressed store](../../lab/ideas/content-addressed-store.md), [Lean build pipeline](../../lab/refs/lean-build-pipeline.md), [faster compilation](../../lab/ideas/faster-compilation.md), [faster decide](../../lab/ideas/faster-decide.md).
 
 ## Open questions
 

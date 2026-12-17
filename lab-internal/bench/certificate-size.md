@@ -1,6 +1,6 @@
 # Certificate size
 
-How large a certificate of a Lean check would be compared with the work of running a kernel, the quantity that decides whether a zk guest should check certificates rather than run a checker ([zk-kernel](../ideas/zk-kernel.md)).
+How large a certificate of a Lean check would be compared with the work of running a kernel, the quantity that decides whether a zk guest should check certificates rather than run a checker ([zk-kernel](../../lab/ideas/zk-kernel.md)).
 
 ## Method
 

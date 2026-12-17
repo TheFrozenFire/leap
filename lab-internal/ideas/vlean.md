@@ -90,4 +90,4 @@ Two properties are required to make `hidden` genuinely private and meaningful:
 
 ## Builds on
 
-[zk proofs of kernel checking](zk-kernel.md), [native module artifacts](../../lab/ideas/module-artifacts.md), [content-addressed declaration store](content-addressed-store.md), [`leap build`](leap-build.md), [dean](../refs/dean.md), [look up checked work in dean](dean-lookup.md), [leap-kernel](../../kernel/README.md).
+[zk proofs of kernel checking](../../lab/ideas/zk-kernel.md), [native module artifacts](../../lab/ideas/module-artifacts.md), [content-addressed declaration store](../../lab/ideas/content-addressed-store.md), [`leap build`](leap-build.md), [dean](../refs/dean.md), [look up checked work in dean](dean-lookup.md), [leap-kernel](../../kernel/README.md).
