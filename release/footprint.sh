@@ -13,7 +13,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 export HOME=$work/home ELAN_HOME=$work/home/.elan
 mkdir -p "$HOME"
-sh "$here/install.sh" "$tag" > "$work/install.log" 2>&1 ||
+sh "$here/../install.sh" "$tag" > "$work/install.log" 2>&1 ||
   { cat "$work/install.log" >&2; exit 1; }
 leap=$HOME/.leap/bin/leap
 cp -r "$here/cache-workspaces/mathlib" "$work/mathlib"

@@ -31,7 +31,7 @@ if gh release view "$tag" -R zksecurity/leap > /dev/null 2>&1; then
   for f in "${files[@]}"; do cmp -s "$f" "$work/published/${f##*/}" || { echo "release/publish.sh: $tag is published with another ${f##*/}" >&2; exit 1; }; done
   [ -e "$dist/build.json" ] || [ ! -e "$work/published/build.json" ] || { echo "release/publish.sh: $tag is published with a build.json" >&2; exit 1; }
 else
-  awk -v h="## $tag" '$0 == h {f = 1; next} /^## / {f = 0} f' "$here/CHANGELOG.md" | sed '/./,$!d' > "$work/notes.md"
+  awk -v h="## $tag" '$0 == h {f = 1; next} /^## / {f = 0} f' "$here/../CHANGELOG.md" | sed '/./,$!d' > "$work/notes.md"
   [ -s "$work/notes.md" ] || { echo "release/publish.sh: CHANGELOG.md has no section $tag" >&2; exit 1; }
   printf '\nLeap for Lean %s. Install it with\n\n```sh\ncurl -fsSL https://raw.githubusercontent.com/zksecurity/leap/main/install.sh | sh -s -- %s\n```\n' \
     "$lean" "$tag" >> "$work/notes.md"

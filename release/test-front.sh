@@ -14,7 +14,7 @@ export HOME=$tmp/home LEAP_RELEASE_URL=file://$site LEAP_DOWNLOAD_URL=file://$si
 export PATH=/usr/local/bin:/usr/bin:/bin
 unset LEAP_HOME ELAN_HOME LEAP_GITHUB_TOKEN
 mkdir -p "$site/release" "$site/download" "$HOME"
-cp "$here/install.sh" "$site/"
+cp "$here/../install.sh" "$site/"
 cp "$here/front.sh" "$site/release/"
 
 fail() { echo "release/test-front.sh: $*" >&2; exit 1; }
