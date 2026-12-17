@@ -684,7 +684,7 @@ fn tactic_attempts_keep_their_messages_and_info_trees() {
 #[test]
 fn postponed_tactic_info_survives_context_restoration() {
     check_project(&[
-        ("Aeneas.Context", include_str!("../fixtures/info_hole_context.lean")),
-        ("Aeneas", include_str!("../fixtures/info_hole_resume.lean")),
+        ("Aeneas", include_str!("../fixtures/info_hole_context.lean")),
+        ("AeneasMeta", include_str!("../fixtures/info_hole_resume.lean")),
     ]);
 }

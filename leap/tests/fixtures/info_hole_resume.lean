@@ -1,4 +1,4 @@
-import Aeneas.Context
+import Aeneas
 
 open Lean Elab Command
 
