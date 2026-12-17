@@ -190,15 +190,34 @@ lane_state() {
   fi
 }
 
-# duty_minute: the pool's and the checkout's upkeep, each minute (leap-minute.timer): the pool's lifetimes, idle stops,
+# fast_forward REPO: the checkout REPO (the code's, ~/code/leap, or the tooling's, ~/code/leap-internal) fetched and
+# fast-forwarded to its origin/main, put back on main from a detached HEAD at or behind it; says once per origin/main
+# why it cannot (not on main, changed tracked files, a failed merge).
+fast_forward() {
+  local repo=$1 why= said err
+  git -C "$repo" fetch -q origin || return 0
+  if ! git -C "$repo" symbolic-ref -q HEAD > /dev/null && [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] &&
+    git -C "$repo" merge-base --is-ancestor HEAD origin/main && git -C "$repo" merge-base --is-ancestor main origin/main; then
+    git -C "$repo" switch -q main && echo "put $repo back on main from a detached HEAD"
+  fi
+  if [ "$(git -C "$repo" symbolic-ref -q --short HEAD)" != main ]; then
+    why="it is not on main"
+  elif [ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]; then
+    why="it has changes to tracked files"
+  elif ! err=$(git -C "$repo" merge -q --ff-only origin/main 2>&1); then
+    why="git merge --ff-only failed: ${err//$'\n'/ }"
+  fi
+  said=$(cat "$R/ff-said-${repo##*/}" 2> /dev/null)
+  [ -z "$why" ] || [ "$why $(git -C "$repo" rev-parse origin/main)" = "$said" ] ||
+    { echo "not fast-forwarding $repo to origin/main: $why"; echo "$why $(git -C "$repo" rev-parse origin/main)" > "$R/ff-said-${repo##*/}"; }
+}
+
+# duty_minute: the pool's and the checkouts' upkeep, each minute (leap-minute.timer): the pool's lifetimes, idle stops,
 # main's toolchain set over its own Lean core, the repository guard, the fetch (three failures in a row tell infra),
 # the kernel audit's queue, the pull requests' automatic checks (pr-watch.py), and every five minutes the fast-forward
-# of the shared checkout ~/code/leap, which workers run remote-run and land from: to origin/main when it is on main
-# without changes to tracked files; when it cannot be, the journal says why, once per head and reason. A detached HEAD
-# without changes to tracked files (someone checked out origin/main) goes back on main first, when it and main are both
-# on origin/main's history.
+# (fast_forward) of the code's checkout ~/code/leap and the tooling's ~/code/leap-internal.
 duty_minute() {
-  local repo=$HOME/code/leap why= err said
+  local repo=$HOME/code/leap
   pool_keepalive || true
   stop_idle || true
   leap_set || true
@@ -214,20 +233,8 @@ duty_minute() {
   "$REMOTE_DIR/kernel-audit.sh" tick || true
   python3 -B "$REMOTE_DIR/pr-watch.py" || true
   [ $(( $(date +%s) / 60 % 5 )) = 0 ] || return 0
-  if ! git -C "$repo" symbolic-ref -q HEAD > /dev/null && [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] &&
-    git -C "$repo" merge-base --is-ancestor HEAD origin/main && git -C "$repo" merge-base --is-ancestor main origin/main; then
-    git -C "$repo" switch -q main && echo "put $repo back on main from a detached HEAD"
-  fi
-  if [ "$(git -C "$repo" symbolic-ref -q --short HEAD)" != main ]; then
-    why="it is not on main"
-  elif [ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]; then
-    why="it has changes to tracked files"
-  elif ! err=$(git -C "$repo" merge -q --ff-only origin/main 2>&1); then
-    why="git merge --ff-only failed: ${err//$'\n'/ }"
-  fi
-  said=$(cat "$R/ff-said" 2> /dev/null)
-  [ -z "$why" ] || [ "$why $(git -C "$repo" rev-parse origin/main)" = "$said" ] ||
-    { echo "not fast-forwarding $repo to origin/main: $why"; echo "$why $(git -C "$repo" rev-parse origin/main)" > "$R/ff-said"; }
+  fast_forward "$repo"
+  fast_forward "$HOME/code/leap-internal"
 }
 
 # duty_ten_minutes: the host's and the dashboard's upkeep, every ten minutes (leap-ten-minutes.timer).
@@ -252,12 +259,12 @@ duty_ten_minutes() {
 lane() {
   local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards mismatch why
   local state_said= head_seen= head_since=0 head_told= scripts
-  scripts=$(git -C "$repo" rev-parse HEAD:bench-internal/remote)
+  scripts=$(git -C "$HOME/code/leap-internal" rev-parse HEAD:bench-internal/remote)
   echo "watch-main at $(git -C "$repo" rev-parse --short HEAD)"
   while :; do
     # A fast-forward that changed the runner's scripts takes effect at once: the loop starts again on them (its lanes are
     # units of their own).
-    [ "$(git -C "$repo" rev-parse HEAD:bench-internal/remote)" = "$scripts" ] || exec "$HOME/code/leap-internal/bench-internal/remote/watch-main.sh"
+    [ "$(git -C "$HOME/code/leap-internal" rev-parse HEAD:bench-internal/remote)" = "$scripts" ] || exec "$HOME/code/leap-internal/bench-internal/remote/watch-main.sh"
     head=$(git -C "$repo" rev-parse origin/main)
     short=${head:0:9}
     # Validations in flight: this lane's units and those of validations started by hand (validate-SHORT).
