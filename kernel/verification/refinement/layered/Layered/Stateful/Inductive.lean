@@ -40745,7 +40745,7 @@ private theorem discovery_position {s : parse.Input} (keys : NameKeysOK s.env)
     ns (by simpa [sliceRest] using named)
   simpa using eq
 
-open Leap.SessionTheory (univCopy)
+open Leap.SessionTheory (univCopy AuxEntryAt)
 
 section DiscoveryLevels
 variable {ps : List Model.Name} {ls : List RawUniv} {s : parse.Input} {c : inductive.LevelCopy}
@@ -40833,7 +40833,7 @@ private theorem discovery_copy_level {ps : List Model.Name} {ls : List RawUniv} 
         obtain ⟨j, read, run⟩ := bind_eq_ok run
         obtain ⟨⟨_, _⟩, ins, run⟩ := bind_eq_ok run
         cases Result.ok_injective run
-        obtain ⟨_, slot, v, dv, rfl⟩ := Layered.Check.forall₂_getElem?_some valid.2.1 (slice_index_usize_val read)
+        obtain ⟨_, slot, v, dv, rfl⟩ := List.Forall₂.getElem?_left valid.2.1 (slice_index_usize_val read)
         refine ⟨.refl, valid.insert orig dv ?_ ins, _, dv, ?_⟩ <;>
           simp only [ULevel.toRaw, univCopy, ← index, Option.map_some, slot]
     | succ cell dx =>
