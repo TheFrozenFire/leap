@@ -537,9 +537,19 @@ impl Cache {
         }))
     }
 
-    pub(super) fn save<H: Host>(
+    /// Once the sidecars are published, the linking process can use the same
+    /// lazy directory as readers. Keep the linked functions until every mapping
+    /// is ready since cache pruning can race publication.
+    pub(super) fn save_and_map<H: Host>(
+        &self, rt: &mut Rt<H>, im: &Images, prefix: Option<&PrefixRestore>, exports: Vec<(String, u32)>,
+    ) -> Result<bool, Error> {
+        let Some(dir) = self.save(rt, im, prefix, exports)? else { return Ok(false) };
+        Ok(Self::apply_directory(rt, im, dir, &self.path, false)?.is_some())
+    }
+
+    fn save<H: Host>(
         &self, rt: &Rt<H>, im: &Images, prefix: Option<&PrefixRestore>, exports: Vec<(String, u32)>,
-    ) -> Result<Option<FunctionIndex>, Error> {
+    ) -> Result<Option<Directory>, Error> {
         let regions = Regions::new(im);
         let mut packed = Vec::new();
         let prefix_fns = prefix.map_or(0, |p| p.fns);
@@ -633,7 +643,7 @@ impl Cache {
             }
             Ok(()) => {}
         }
-        Ok(Some(names))
+        Ok(Some(dir))
     }
 }
 
