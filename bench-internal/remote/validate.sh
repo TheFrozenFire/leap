@@ -7,7 +7,7 @@
 # parts' results and logs, and validate-board.sh's boards and passes.txt. Run it as a systemd user unit.
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
-repo=$(cd "$REMOTE_DIR/../.." && pwd)
+repo=$HOME/code/leap
 sha=$(git -C "$repo" rev-parse --verify "$1^{commit}")
 [ ! -e "$2" ] || { echo "validate.sh: $2 exists" >&2; exit 1; }
 # Pin before creating a run. Incompatible inputs do not consume a validation attempt.
@@ -421,4 +421,4 @@ if [ -n "$(ls -A "$out/fixture-stock" 2> /dev/null)" ]; then
   (cd "$repo" && "$REMOTE_DIR/shared-write" bash -c 'mkdir -p "$HOME/code/leap-scratch/fixture-stock" && cp -a --update=none "$1"/. "$HOME/code/leap-scratch/fixture-stock/"' \
     _ "$out/fixture-stock") || say "publishing the fixtures' stock exports ($out/fixture-stock) failed"
 fi
-python3 -B "$HOME/code/leap/bench-internal/dashboard/collect.py" || true
+python3 -B "$HOME/code/leap-internal/bench-internal/dashboard/collect.py" || true

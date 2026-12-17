@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parent.parent
+REPO = Path.home() / 'code/leap'
 sys.path.insert(0, str(REPO / 'bench/lean-tests'))
 GATE = REPO / 'bench/gate'
 sys.path.insert(0, str(GATE))

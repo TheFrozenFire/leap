@@ -6,7 +6,7 @@
 # changelog, with the Unreleased heading renamed to TAG before the build.
 set -euo pipefail
 tag=$1 vm=$2
-repo=$(cd "$(dirname "$0")/../.." && pwd)
+repo=$HOME/code/leap
 git -C "$repo" fetch -q origin refs/heads/main:refs/remotes/origin/main "refs/tags/$tag:refs/tags/$tag"
 revision=$(git -C "$repo" rev-parse --verify "refs/tags/$tag^{commit}")
 git -C "$repo" merge-base --is-ancestor "$revision" origin/main ||

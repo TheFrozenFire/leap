@@ -30,7 +30,7 @@ from performance import (PERFORMANCE_ITEMS, PROJECT_METRIC, comparable_projects,
                          full_projects, project_changes, regression)
 
 out = Path(sys.argv[1]).resolve()
-repo = here.parent.parent
+repo = Path.home() / 'code/leap'
 
 
 def git(*a):

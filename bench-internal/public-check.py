@@ -5,7 +5,7 @@ and prints one finding per line, FILE:LINE: KIND: TEXT; exits 1 if it printed an
 import os, re, subprocess, sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path.home() / 'code/leap'
 INTERNAL = ('agents/', 'AGENTS.md', 'bench-internal/', 'lab-internal/')
 
 # Infrastructure a public file must not depend on or name: the host's paths, the shared data, the VM pool and the tailnet.

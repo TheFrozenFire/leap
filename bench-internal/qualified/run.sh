@@ -32,7 +32,7 @@ done
 case $width in 8|16) ;; *) echo "run.sh: unsupported width $width (expected 8 or 16)" >&2; exit 2 ;; esac
 cpus="0-$((width - 1))"
 mode=${1:-}
-main=$(git -C "$REMOTE_DIR/../.." rev-parse HEAD)
+main=$(git -C "$HOME/code/leap" rev-parse HEAD)
 case $mode in
   headline) [ $# = 1 ] || { echo "usage: run.sh [--width 8|16] [--suite-only] [--force-lanes] headline | milestone REV" >&2; exit 2; } ;;
   milestone)
@@ -77,7 +77,7 @@ a=$TREE
 [ "$mode" = headline ] || { tree candidate "$candidate"; b=$TREE; }
 for t in "$a" ${b:+"$b"}; do
   for p in aeneas comppoly compstark strata veil; do
-    SCRATCH=$HOME/code/leap-scratch "$REMOTE_DIR/../../bench/project-set.sh" "$t" "$p" > /dev/null 2>> "$record/preflight.log" ||
+    SCRATCH=$HOME/code/leap-scratch "$HOME/code/leap/bench/project-set.sh" "$t" "$p" > /dev/null 2>> "$record/preflight.log" ||
       { echo "run.sh: $(git -C "$t" rev-parse --short HEAD) has no dependency set of $p (preflight.log)" >&2; exit 1; }
   done
 done

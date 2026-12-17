@@ -55,4 +55,4 @@ else
   echo "guard results: $out"
   [ "$status" = 0 ] || exit "$status"
 fi
-python3 -B "$here/../../bench/file-build/guard-results.py" "$out"
+python3 -B "$HOME/code/leap/bench/file-build/guard-results.py" "$out"

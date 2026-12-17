@@ -15,12 +15,12 @@ dir=$HOME/code/leap-scratch/nightly
 [ "$branch" = main ] || dir+=-$branch
 out=$dir/$branch-$(date +%m%d-%H%M)-${sha:0:9}
 status=0
-bash "$HOME/code/leap/bench-internal/gate/nightly.sh" "$sha" "$out" || status=$?
+bash "$HOME/code/leap-internal/bench-internal/gate/nightly.sh" "$sha" "$out" || status=$?
 [ -s "$out/verdict.json" ] || exit 1
-python3 -B "$HOME/code/leap/bench-internal/gate/nightly-bisect.py" "$out" || exit 1
+python3 -B "$HOME/code/leap-internal/bench-internal/gate/nightly-bisect.py" "$out" || exit 1
 regressions=$(jq -c '[.failures[] | select((.part | startswith("memory-milestone")) and (.item == "instructions" or .item == "wall"))]' "$out/verdict.json")
 if [ "$regressions" != "[]" ]; then
-  source "$HOME/code/leap/bench-internal/remote/lib.sh"
+  source "$HOME/code/leap-internal/bench-internal/remote/lib.sh"
   thread_event "$(cat "$R/orchestrator")" "milestone-regression-${out##*/}" "$(jq -nc --arg run "$out" --argjson failures "$regressions" \
     --arg culprits "$(cat "$out/culprits.txt" 2> /dev/null)" '{event: "nightly milestone performance regression", run: $run, failures: $failures, culprits: $culprits}')"
 fi

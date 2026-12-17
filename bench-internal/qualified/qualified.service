@@ -5,7 +5,7 @@ Description=leap qualified speed session: balanced rounds of stock against leap 
 
 [Service]
 Type=exec
-ExecStart=/bin/bash /home/agent/code/leap/bench-internal/qualified/nightly.sh
+ExecStart=/bin/bash /home/agent/code/leap-internal/bench-internal/qualified/nightly.sh
 Environment=PATH=/home/agent/.local/bin:/home/agent/.ascii/bin:/home/agent/.elan/bin:/home/agent/.cargo/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/home/agent
 RuntimeMaxSec=22h

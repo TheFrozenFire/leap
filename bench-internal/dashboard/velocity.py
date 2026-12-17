@@ -21,7 +21,7 @@ from pathlib import Path
 SCRATCH = Path.home() / 'code/leap-scratch'
 REPO = Path.home() / 'code/leap'
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent.parent / 'bench'))
+sys.path.insert(0, str(Path.home() / 'code/leap/bench'))
 import performance  # noqa: E402
 RUN = re.compile(r'^(main-)?\d{4}-\d{4}-[0-9a-f]{7,}$')
 CULPRIT = re.compile(r'^([0-9a-f]{12}) (.*)$')

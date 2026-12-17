@@ -29,7 +29,7 @@
 # OUT's build outputs (OUT/build) go after 7 days, but the last 10 tips' (prune, in drain).
 set -uo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
-repo=$(cd "$REMOTE_DIR/../.." && pwd)
+repo=$HOME/code/leap
 A=$R/kernel-audit
 results=$HOME/code/leap-scratch/kernel-audit
 tree=$HOME/code/leap-kernel-worktrees/kernel-audit

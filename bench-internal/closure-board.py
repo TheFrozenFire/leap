@@ -27,7 +27,7 @@ import subprocess
 import sys
 
 SCRATCH = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
-REPO = Path(__file__).resolve().parent.parent
+REPO = Path.home() / 'code/leap'
 PARTS = ('core', 'lean', 'mathlib', 'small')
 RUN = re.compile(r'^\d{4}-\d{4}-[0-9a-f]{7,}$')
 

@@ -35,7 +35,7 @@ Your own stream (from the orchestrator) says which of these you're driving. Spee
 
 ## Landing
 
-- Land a branch you pushed from your VM (`git push origin BRANCH`) with `REMOTE_VM=<your VM> ~/code/leap/bench-internal/remote/land submit BRANCH` when your work is ready. It merges main into it (no checkout on the host), compile-checks the merge on your VM, runs the CI gate and pushes; on a conflict, merge origin/main on your VM, push and land again. Merge, never rebase or force-push; never `git stash` (the stash list is shared across worktrees).
+- Land a branch you pushed from your VM (`git push origin BRANCH`) with `REMOTE_VM=<your VM> ~/code/leap-internal/bench-internal/remote/land submit BRANCH` when your work is ready. It merges main into it (no checkout on the host), compile-checks the merge on your VM, runs the CI gate and pushes; on a conflict, merge origin/main on your VM, push and land again. Merge, never rebase or force-push; never `git stash` (the stash list is shared across worktrees).
 - Test what you changed before landing on the modules it touches. Don't run full boards yourself; validation and the nightly run them centrally.
 - When a change is meant to move speed or memory, show it with a same-VM A/B of base and candidate, alternated over at least two rounds. Wall time and memory are the measures; instruction counts are diagnostics.
 - The nightly and validation bisect regressions to their commit and send them to its author: fix forward first. Revert only a change that is fundamentally wrong.
@@ -54,7 +54,7 @@ When a unit you started on your VM with `systemd-run --user --unit=wake-NAME` en
 
 ## Pool VMs
 
-For work that needs a pool VM (large A/Bs, the lanes), submit it: `~/code/leap/bench-internal/remote/remote-run submit CMD…` returns a job ID; `remote-run status|logs|cancel ID` and `remote-run list` control jobs. When a job ends, an event lands in `~/code/leap-scratch/remote/jobs/inbox/$T3CODE_THREAD_ID/` and your thread is woken through your webhook task (one-time setup: a webhook `schedule_task` bound to your thread whose prompt says to read and act on those files, with its URL saved to `~/.config/leap-jobs/hooks/$T3CODE_THREAD_ID`).
+For work that needs a pool VM (large A/Bs, the lanes), submit it: `~/code/leap-internal/bench-internal/remote/remote-run submit CMD…` returns a job ID; `remote-run status|logs|cancel ID` and `remote-run list` control jobs. When a job ends, an event lands in `~/code/leap-scratch/remote/jobs/inbox/$T3CODE_THREAD_ID/` and your thread is woken through your webhook task (one-time setup: a webhook `schedule_task` bound to your thread whose prompt says to read and act on those files, with its URL saved to `~/.config/leap-jobs/hooks/$T3CODE_THREAD_ID`).
 
 ## Host
 

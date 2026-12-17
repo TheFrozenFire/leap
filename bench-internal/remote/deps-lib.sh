@@ -94,7 +94,7 @@ part() {
       dedupe "$out/$p/set" || echo "$p: its set is complete, but sharing its artifacts with the other sets failed" >> "$out/timing.txt"
       touch "$out/$p.done"
       # The dashboard's Aeneas end to end reads parts as they complete.
-      python3 -B "$HOME/code/leap/bench-internal/dashboard/collect.py" > /dev/null || true
+      python3 -B "$HOME/code/leap-internal/bench-internal/dashboard/collect.py" > /dev/null || true
       break
     fi
   done

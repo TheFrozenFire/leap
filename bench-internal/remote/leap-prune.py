@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parent.parent
+REPO = Path.home() / 'code/leap'
 KEY = Path.home() / 'code/leap/bench/leapmeta-key.py'
 SCRATCH = Path.home() / 'code/leap-scratch'
 SETS = SCRATCH / 'deps/leap'

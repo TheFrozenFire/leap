@@ -13,7 +13,7 @@ from tempfile import NamedTemporaryFile
 from pathlib import Path
 
 out = Path(sys.argv[1]).resolve()
-repo = Path(__file__).resolve().parent.parent
+repo = Path.home() / 'code/leap'
 progress = sys.argv[2:] == ['--progress']
 
 

@@ -4,7 +4,7 @@
 # current generation of the shared data is synced to it (sync_shared, whose setup fetches Mathlib's builds) and a lease's
 # checks pass (vm_up). A kernel VM gets its seed from kernel-vm.sh first.
 set -uo pipefail
-source "$HOME/code/leap/bench-internal/remote/lib.sh"
+source "$HOME/code/leap-internal/bench-internal/remote/lib.sh"
 role=$1
 shift
 type=large

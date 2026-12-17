@@ -316,7 +316,7 @@ lane() {
     sleep 60
   done
 }
-source "$HOME/code/leap/bench-internal/remote/lib.sh"
+source "$HOME/code/leap-internal/bench-internal/remote/lib.sh"
 case ${1:-} in
   '') lane ;;
   minute) duty_minute ;;

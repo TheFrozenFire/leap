@@ -6,7 +6,7 @@ Description=leap nightly check of next: all of Mathlib, the projects and Clean, 
 
 [Service]
 Type=exec
-ExecStart=/bin/bash /home/agent/code/leap/bench-internal/gate/nightly-head.sh next
+ExecStart=/bin/bash /home/agent/code/leap-internal/bench-internal/gate/nightly-head.sh next
 Environment=PATH=/home/agent/.local/bin:/home/agent/.ascii/bin:/home/agent/.elan/bin:/home/agent/.cargo/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/home/agent
 RuntimeMaxSec=8h

@@ -52,7 +52,7 @@ cd "$HOME/code/leap"
 git fetch -q origin
 # Only origin/main's land lands: an older copy would skip what main's checks.
 git show origin/main:bench-internal/remote/land | cmp -s - "$(readlink -f "$0")" ||
-  { echo "land: $(readlink -f "$0") is not origin/main's bench-internal/remote/land; run ~/code/leap/bench-internal/remote/land" >&2; exit 2; }
+  { echo "land: $(readlink -f "$0") is not origin/main's bench-internal/remote/land; run ~/code/leap-internal/bench-internal/remote/land" >&2; exit 2; }
 branch=${1#origin/}
 candidate=$(git rev-parse --verify -q "refs/remotes/origin/$branch^{commit}") ||
   { echo "land: origin has no branch $branch: push it from your VM first (git push origin $branch)" >&2; exit 2; }
@@ -140,13 +140,13 @@ guard() {
   fi
   if [ "$deps" != "$shared/deps" ] ||
       [ "$(python3 -B "$HOME/code/leap/bench/export-format.py" rev "$head")" != "$(python3 -B "$HOME/code/leap/bench/export-format.py" rev "$checked")" ]; then
-    REMOTE_COMMIT=$head "$HOME/code/leap/bench-internal/file-build/guards.sh" "$checked" "$deps" ||
+    REMOTE_COMMIT=$head "$HOME/code/leap-internal/bench-internal/file-build/guards.sh" "$checked" "$deps" ||
       { echo "land: the compatibility guard failed (above)" >&2; exit 1; }
     return
   fi
   echo "land: the CI on ${head:0:10}, into $dir (its progress below)" >&2
   local gate=0
-  "$HOME/code/leap/bench-internal/gate/gate.sh" "$head" "$dir" || gate=$?
+  "$HOME/code/leap-internal/bench-internal/gate/gate.sh" "$head" "$dir" || gate=$?
   if [ "$gate" = 3 ]; then
     (source "$remote/lib.sh" && thread_event "$(cat "$R/kernel-audit/infra")" "ci-runner-$(basename "$dir")" \
       "$(jq -nc --arg dir "$dir" --arg branch "$branch" '{event: "the CI failed through the runner", dir: $dir, branch: $branch}')") || true

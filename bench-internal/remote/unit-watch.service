@@ -5,7 +5,7 @@ Description=leap: wake a worker's thread when a unit on its VM ends
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash /home/agent/code/leap/bench-internal/remote/unit-watch.sh
+ExecStart=/bin/bash /home/agent/code/leap-internal/bench-internal/remote/unit-watch.sh
 Environment=PATH=/home/agent/.local/bin:/home/agent/.ascii/bin:/home/agent/.elan/bin:/home/agent/.cargo/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/home/agent
 RuntimeMaxSec=10min

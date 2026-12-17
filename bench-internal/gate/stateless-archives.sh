@@ -19,7 +19,7 @@ mkdir -p "$STATE"
 
 # The archives are of the generation and of the inputs manifest that lists what they hold (inputs.sh --key): a
 # checkout whose manifest lists other paths packs its own.
-name=gen-$gen-$("$HERE/../../bench/gate/inputs.sh" --key)
+name=gen-$gen-$("$HOME/code/leap/bench/gate/inputs.sh" --key)
 dir=$STATE/$name
 exec {gfd}>> "$STATE/$name.lock"
 flock "$gfd"
@@ -48,8 +48,8 @@ t0=$SECONDS
 
 # The two archives, each of its profile's inputs (inputs.txt), paths relative to /home/agent/code/leap-scratch; the
 # projects' checkouts without their .lake and .git (30 GB -> 22 MB).
-mapfile -t core_inputs < <("$HERE/../../bench/gate/inputs.sh" core-tests lmkey="$lmkey")
-mapfile -t project_inputs < <("$HERE/../../bench/gate/inputs.sh" projects lmkey="$lmkey")
+mapfile -t core_inputs < <("$HOME/code/leap/bench/gate/inputs.sh" core-tests lmkey="$lmkey")
+mapfile -t project_inputs < <("$HOME/code/leap/bench/gate/inputs.sh" projects lmkey="$lmkey")
 tar -C "$src" -cf - "${core_inputs[@]}" | zstd -T4 -1 -q -o "$tmp/core-tests.tar.zst"
 tar -C "$src" --exclude='.lake' --exclude='.git' -cf - "${project_inputs[@]}" | zstd -T4 -1 -q -o "$tmp/projects.tar.zst"
 

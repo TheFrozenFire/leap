@@ -13,8 +13,7 @@ below it), from the stock export's imports (~/code/leap-scratch/term-elab/mathli
 import json, re, subprocess, sys, tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent.parent
-sys.path.insert(0, str(ROOT / 'bench/file-build'))
+sys.path.insert(0, str(Path.home() / 'code/leap/bench/file-build'))
 from dependencies import LIBRARIES, SCRATCH, import_plan
 
 REPO = Path.home() / 'code/leap'

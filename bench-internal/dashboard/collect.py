@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent.parent / 'bench'))
+sys.path.insert(0, str(Path.home() / 'code/leap/bench'))
 sys.path.insert(0, str(HERE.parent))
 import span
 from passes import lean_regressions

@@ -26,7 +26,7 @@ trap : TERM
 if [ "$kind" = land ] || [ "$kind" = pr-check ]; then
   # Host jobs run the trusted main checkout. Their remote-run calls are independent of this job.
   echo running > "$J/state"
-  (cd "$HOME/code/leap" && exec "$HOME/code/leap/bench-internal/remote/$kind" "${argv[@]}") > "$J/out" 2> "$J/err" || status=$?
+  (cd "$HOME/code/leap" && exec "$HOME/code/leap-internal/bench-internal/remote/$kind" "${argv[@]}") > "$J/out" 2> "$J/err" || status=$?
 else
   export REMOTE_JOB=$J
   # The checkout, made again from the job's commit and snapshot when the caller removed it.

@@ -302,7 +302,7 @@ run_once() {
     local td0=$(now_ms)
     local ssh_data=(vm_ssh_stream "$vm")
     local archives
-    archives=$GEN_STATE/gen-$gen-$("$HERE/../../bench/gate/inputs.sh" --key)
+    archives=$GEN_STATE/gen-$gen-$("$HOME/code/leap/bench/gate/inputs.sh" --key)
     case $profile in
       core-tests)
         "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch' < "$archives/core-tests.tar.zst"
@@ -333,7 +333,7 @@ run_once() {
         ;;
       checks)
         tar -C "$src" --exclude='.lake/build' --exclude='.lake/packages/*/.lake/build' -cf - \
-          $("$HERE/../../bench/gate/inputs.sh" checks lmkey="$lmkey" | grep -v '^deps/leap/') | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
+          $("$HOME/code/leap/bench/gate/inputs.sh" checks lmkey="$lmkey" | grep -v '^deps/leap/') | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         tar -C "$lm_root" -cf - "deps/leap/$lmkey" | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         # Make ml-check writable (generation files are chmod a-w) and fetch stock Mathlib .oleans for stock-olean.sh
         "${ssh_data[@]}" 'chmod -R u+w /home/agent/code/leap-scratch/ml-check && . /home/agent/.remote-env && cd /home/agent/code/leap-scratch/ml-check && lake exe cache get >/tmp/cache-get.log 2>&1 || { tail -40 /tmp/cache-get.log >&2; exit 1; }'
@@ -354,9 +354,9 @@ run_once() {
         # for every workspace, and CompPoly's LEAN_PATH, which dependencies.py reads before any build), its own stock
         # reference's, and on CompPoly's Mathlib pin the shared Mathlib metadata; the toolchain set comes from $lm_root.
         local paths=()
-        mapfile -t paths < <("$HERE/../../bench/gate/inputs.sh" mathlib root="$git_root" lmkey="$lmkey" | grep -v '^deps/leap/')
-        [ "$ref" = mathlib ] || mapfile -t -O "${#paths[@]}" paths < <("$HERE/../../bench/gate/inputs.sh" mathlib-ref ref="$ref")
-        [ "$shared_ml" != 1 ] || mapfile -t -O "${#paths[@]}" paths < <("$HERE/../../bench/gate/inputs.sh" mathlib-shared)
+        mapfile -t paths < <("$HOME/code/leap/bench/gate/inputs.sh" mathlib root="$git_root" lmkey="$lmkey" | grep -v '^deps/leap/')
+        [ "$ref" = mathlib ] || mapfile -t -O "${#paths[@]}" paths < <("$HOME/code/leap/bench/gate/inputs.sh" mathlib-ref ref="$ref")
+        [ "$shared_ml" != 1 ] || mapfile -t -O "${#paths[@]}" paths < <("$HOME/code/leap/bench/gate/inputs.sh" mathlib-shared)
         # Stream workspace + references excluding bulky .lake/build trees
         printf '%s\n' "${paths[@]}" "deps/leap/$lmkey" > "$inputs_file"
         tar -C "$src" --exclude='*/.lake/build' --exclude='.lake/build' -cf - "${paths[@]}" \
@@ -386,12 +386,12 @@ run_once() {
         ;;
       milestone|milestone:*)
         tar -C "$src" --exclude='*/.lake/build' --exclude='.lake/build' -cf - \
-          $("$HERE/../../bench/gate/inputs.sh" milestone lmkey="$lmkey" | grep -v '^deps/leap/') | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
+          $("$HOME/code/leap/bench/gate/inputs.sh" milestone lmkey="$lmkey" | grep -v '^deps/leap/') | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         tar -C "$lm_root" -cf - "deps/leap/$lmkey" | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         [ -z "$ref_set" ] || tar -C "${ref_set%/deps/leap/*}" -cf - "deps/leap/${ref_set##*/}" | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         ;;
       snap-rebuild)
-        tar -C "$src" -cf - $("$HERE/../../bench/gate/inputs.sh" snap-rebuild) \
+        tar -C "$src" -cf - $("$HOME/code/leap/bench/gate/inputs.sh" snap-rebuild) \
           | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         ;;
       *) echo "stateless-run: unknown profile $profile" >&2; exit 1 ;;
@@ -418,7 +418,7 @@ run_once() {
   # Every input of the profile is on the VM before the shard's long part (inputs.txt): a missing one fails the shard in
   # seconds, in its data step, not after its build.
   local inputs=$inputs_file missing
-  case $profile in mathlib|mathlib:*) ;; milestone:*) "$HERE/../../bench/gate/inputs.sh" milestone lmkey="$lmkey" > "$inputs" ;; *) "$HERE/../../bench/gate/inputs.sh" "$profile" lmkey="$lmkey" > "$inputs" ;; esac
+  case $profile in mathlib|mathlib:*) ;; milestone:*) "$HOME/code/leap/bench/gate/inputs.sh" milestone lmkey="$lmkey" > "$inputs" ;; *) "$HOME/code/leap/bench/gate/inputs.sh" "$profile" lmkey="$lmkey" > "$inputs" ;; esac
   missing=$(vm_ssh "$vm" 'cd /home/agent/code/leap-scratch && while read -r p; do [ -e "$p" ] || echo "$p"; done' < "$inputs")
   rm -f "$inputs"
   [ -z "$missing" ] || { phase=data; echo "stateless-run: $name lacks its inputs on the VM: $(echo $missing)" >&2; return 1; }

@@ -96,4 +96,4 @@ if [ -d "$out/checkpoints" ]; then
   rm -r "$out/checkpoints"
 fi
 touch "$out/finished"
-python3 -B "$HOME/code/leap/bench-internal/dashboard/collect.py" || true
+python3 -B "$HOME/code/leap-internal/bench-internal/dashboard/collect.py" || true

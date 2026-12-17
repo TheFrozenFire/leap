@@ -11,7 +11,7 @@ out=$2
 rm -rf "$out"
 mkdir -p "$out"
 out=$(cd "$out" && pwd -P)
-stateless=$HOME/code/leap/bench-internal/gate/stateless-run.sh
+stateless=$HOME/code/leap-internal/bench-internal/gate/stateless-run.sh
 [ ! -x "$remote/../gate/stateless-run.sh" ] || stateless=$remote/../gate/stateless-run.sh
 "$stateless" --name snap-rebuild --profile snap-rebuild --sha "$rev" --out "$out" -- \
   bash -euc '

@@ -10,7 +10,7 @@
 # lost-parts.txt.
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
-repo=$(cd "$REMOTE_DIR/../.." && pwd)
+repo=$HOME/code/leap
 sha=$(git -C "$repo" rev-parse --verify "$1^{commit}")
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
