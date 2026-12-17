@@ -44408,12 +44408,11 @@ private theorem discovery_result_node {mid : parse.Input} {fresh : Registry} {y 
     (cache : DiscoveryCacheAt lookup primary np ls N L (reg ++ fresh) mid.t.scope last)
     (step : DiscoveryRewrite lookup primary np ls reg fresh (block_decode N L x) (block_decode N L y))
     (build : term.Terms.node mid.t node = .ok (j, t))
-    (den : TermArenasExtend mid.t.scope t.scope → Found t.scope node j →
-      RawTermDenotes (termCell t.scope) j y) :
+    (den : RawOfNode (termCell mid.t.scope) node y) :
     DiscoveryResult base rows lookup primary np ls N L reg ns s x last {mid with t} j := by
   obtain ⟨post, pre, _⟩ := terms_node_terms_frame phys build
   have grow := arenasExtend_terms_of_prefix (s := mid) phys post pre
-  have read := den grow.2.2.1 (terms_node_store_ok phys.store build).2.2.2
+  have read := found_raw (terms_node_store_ok phys.store build).2.2.2 (den.mono grow.2.2.1.cells)
   have more := effect.trans (discovery_effect_empty grow) phys post
   rw [List.append_nil] at more
   exact ⟨fresh, y, more, read, step, cache.grow rfl (List.prefix_refl _) grow.2.2.1.cells⟩
@@ -44430,6 +44429,21 @@ private theorem discovery_rewrite_leaf {d : OpenTerm}
   cases d <;> try contradiction
   all_goals simp only [closeFreeAt] at read
   all_goals first | (cases read; trivial) | (split at read <;> cases read; trivial)
+
+private theorem discovery_result_leaf {node : expr_ast.Node} {t : term.Terms}
+    (phys : TermsPhysOK s.t)
+    (cache : DiscoveryCacheAt lookup primary np ls N L reg s.t.scope ns)
+    (read : RawTermDenotes (termCell s.t.scope) i x)
+    (leaf : match x with
+      | .bound _ | .free _ | .sort _ | .const _ _ | .natLit _ | .strLit _ => True
+      | _ => False)
+    (unpack : scope_backend.Storage.unpack s.t.scope i = .ok node)
+    (build : term.Terms.node s.t node = .ok (j, t)) :
+    DiscoveryResult base rows lookup primary np ls N L reg ns s x ns {s with t} j := by
+  refine discovery_result_node (y := x) phys (discovery_effect_empty (.refl _))
+    (by simpa using cache) (discovery_rewrite_leaf ?_) build
+    (raw_inv (termCell_of_unpack_ok phys.store.terms unpack) read)
+  cases x <;> trivial
 
 end DiscoveryReplace
 
