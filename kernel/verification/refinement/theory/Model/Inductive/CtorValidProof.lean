@@ -3676,39 +3676,6 @@ private theorem openTerm_levelsIn_close_congr_cv {ps : List Name} {priv₁ priv�
     Term.LevelsIn ps (OpenTerm.close priv₂ t) :=
   (openTerm_levelsIn_close_iff priv₂ ps t).mpr ((openTerm_levelsIn_close_iff priv₁ ps t).mp h)
 
-private theorem dexpr_copyLevels_closedAt_cv {ps : List Name} {ls : List RawUniv} :
-    ∀ {d d' : DExpr SessionHead} {k : Nat},
-      (dexprToOpen d).ClosedAt k →
-      DExpr.copyLevels ps ls d = some d' →
-      (dexprToOpen d').ClosedAt k
-  | .bound _, _, _, h, hc => by simp only [DExpr.copyLevels, Option.some.injEq] at hc; subst hc; exact h
-  | .natLit _, _, _, h, hc => by simp only [DExpr.copyLevels, Option.some.injEq] at hc; subst hc; exact h
-  | .strLit _, _, _, h, hc => by simp only [DExpr.copyLevels, Option.some.injEq] at hc; subst hc; exact h
-  | .sort _, _, _, _, hc => by
-    simp only [DExpr.copyLevels, Option.map_eq_some_iff] at hc; obtain ⟨_, _, rfl⟩ := hc; trivial
-  | .const _ _, _, _, _, hc => by
-    simp only [DExpr.copyLevels, Option.map_eq_some_iff] at hc; obtain ⟨_, _, rfl⟩ := hc; trivial
-  | .app _ _, _, _, ⟨h1, h2⟩, hc => by
-    simp only [DExpr.copyLevels, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at hc
-    obtain ⟨_, hc1, _, hc2, rfl⟩ := hc
-    exact ⟨dexpr_copyLevels_closedAt_cv h1 hc1, dexpr_copyLevels_closedAt_cv h2 hc2⟩
-  | .lam _ _, _, _, ⟨h1, h2⟩, hc => by
-    simp only [DExpr.copyLevels, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at hc
-    obtain ⟨_, hc1, _, hc2, rfl⟩ := hc
-    exact ⟨dexpr_copyLevels_closedAt_cv h1 hc1, dexpr_copyLevels_closedAt_cv h2 hc2⟩
-  | .pi _ _, _, _, ⟨h1, h2⟩, hc => by
-    simp only [DExpr.copyLevels, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at hc
-    obtain ⟨_, hc1, _, hc2, rfl⟩ := hc
-    exact ⟨dexpr_copyLevels_closedAt_cv h1 hc1, dexpr_copyLevels_closedAt_cv h2 hc2⟩
-  | .letE _ _ _, _, _, ⟨h1, h2, h3⟩, hc => by
-    simp only [DExpr.copyLevels, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at hc
-    obtain ⟨_, hc1, _, hc2, _, hc3, rfl⟩ := hc
-    exact ⟨dexpr_copyLevels_closedAt_cv h1 hc1, dexpr_copyLevels_closedAt_cv h2 hc2,
-      dexpr_copyLevels_closedAt_cv h3 hc3⟩
-  | .proj _ _ s, _, _, h, hc => by
-    simp only [DExpr.copyLevels, Option.map_eq_some_iff] at hc
-    obtain ⟨w, hc1, rfl⟩ := hc; exact dexpr_copyLevels_closedAt_cv (d := s) (d' := w) h hc1
-
 private theorem dexpr_lift_closedAt_cv :
     ∀ {d : DExpr SessionHead} {amt cut k : Nat},
       (dexprToOpen d).ClosedAt k →
@@ -3861,7 +3828,7 @@ private theorem aux_hitPs_closed_cv {P : Pred} {b : BlockDecl} {syn : BlockSyn b
         Option.map_eq_some_iff, Option.some.injEq] at hm
       obtain ⟨_, ⟨qc, hqc, rfl⟩, ds', hds', rfl⟩ := hm
       rcases List.mem_cons.mp hd' with rfl | hmem'
-      · have hcl1 := dexpr_copyLevels_closedAt_cv (hqs q (List.mem_cons_self ..)) hqc
+      · have hcl1 := dexpr_closedAt_copyLevels (hqs q (List.mem_cons_self ..)) hqc
         have hdepth : (dexprToOpen qc).ClosedAt (0 + key.abstractedParams.length) := by
           rw [Nat.zero_add, hlen_abs]
           exact hcl1

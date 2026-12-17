@@ -2001,7 +2001,8 @@ private theorem dexpr_copyLevels_piDomainAt {Hd : Type} {ps : List Name} {ls : L
   | .proj _ _ _, _, _, _, _, hdom | .natLit _, _, _, _, _, hdom | .strLit _, _, _, _, _, hdom => by
     simp [DExpr.piDomainAt] at hdom
 
-private theorem dexpr_copyLevels_peelPis {Hd : Type} {ps : List Name} {ls : List RawUniv} :
+/-- Copying levels commutes with peeling a prefix of Pi binders. -/
+theorem dexpr_copyLevels_peelPis {Hd : Type} {ps : List Name} {ls : List RawUniv} :
     ∀ (k : Nat) {e copied body : DExpr Hd},
       DExpr.copyLevels ps ls e = some copied → DExpr.peelPis k e = some body →
       ∃ body', DExpr.peelPis k copied = some body' ∧ DExpr.copyLevels ps ls body = some body'
@@ -4899,34 +4900,6 @@ private theorem dexpr_closedAt_abstractParam (np : Nat) :
     intro y h; simp only [DExpr.abstractParam, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨sy, hsy, rfl⟩ := h; exact ihs inner0 sy hsy
 
-private theorem dexpr_closedAt_copyLevels {ps : List Name} {ls : List RawUniv} :
-    ∀ {d d' : DExpr SessionHead} {n : Nat},
-      (dexprToOpen d).ClosedAt n → DExpr.copyLevels ps ls d = some d' → (dexprToOpen d').ClosedAt n := by
-  intro d; induction d with
-  | bound _ | natLit _ | strLit _ =>
-    intro _ _ hcl hc; simp only [DExpr.copyLevels, Option.some.injEq] at hc; subst hc; exact hcl
-  | sort _ =>
-    intro _ _ _ hc; simp only [DExpr.copyLevels, Option.map_eq_some_iff] at hc; obtain ⟨_, _, rfl⟩ := hc; trivial
-  | const _ _ =>
-    intro _ _ _ hc; simp only [DExpr.copyLevels, Option.map_eq_some_iff] at hc; obtain ⟨_, _, rfl⟩ := hc; trivial
-  | app _ _ ih1 ih2 =>
-    intro _ _ ⟨h1, h2⟩ hc
-    simp only [DExpr.copyLevels, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at hc
-    obtain ⟨_, hc1, _, hc2, rfl⟩ := hc; exact ⟨ih1 h1 hc1, ih2 h2 hc2⟩
-  | lam _ _ ih1 ih2 | pi _ _ ih1 ih2 =>
-    intro _ _ ⟨h1, h2⟩ hc
-    simp only [DExpr.copyLevels, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at hc
-    obtain ⟨_, hc1, _, hc2, rfl⟩ := hc; exact ⟨ih1 h1 hc1, ih2 h2 hc2⟩
-  | letE _ _ _ ih1 ih2 ih3 =>
-    intro _ _ ⟨h1, h2, h3⟩ hc
-    simp only [DExpr.copyLevels, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at hc
-    obtain ⟨_, hc1, _, hc2, _, hc3, rfl⟩ := hc; exact ⟨ih1 h1 hc1, ih2 h2 hc2, ih3 h3 hc3⟩
-  | proj _ _ _ ih =>
-    intro _ _ h1 hc
-    simp only [DExpr.copyLevels, Option.map_eq_some_iff] at hc
-    obtain ⟨w, hc1, rfl⟩ := hc
-    exact ih (d' := w) h1 hc1
-
 private theorem dexpr_closedAt_lift {k : Nat} :
     ∀ {e : DExpr SessionHead} {n c : Nat},
       (dexprToOpen e).ClosedAt n → (dexprToOpen (DExpr.lift k c e)).ClosedAt (n + k) := by
@@ -5372,7 +5345,8 @@ private theorem specOrigin_of_replaceBodyAt
 
 /-! #### Field extraction helpers & `specOrigin_init` -/
 
-private theorem dexpr_peelPis_closedAt :
+/-- Peeling `k` products increases the available binder depth by `k`. -/
+theorem dexpr_peelPis_closedAt :
     ∀ (k : Nat) {n : Nat} {d d' : DExpr SessionHead},
       (dexprToOpen d).ClosedAt n → DExpr.peelPis k d = some d' →
       (dexprToOpen d').ClosedAt (n + k)
