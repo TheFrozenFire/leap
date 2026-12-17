@@ -10892,30 +10892,31 @@ package dep
 
     #[test]
     fn pack_canonical_dependency_set_orders_and_reuses_partial_prefix() {
-        use crate::artifact::{Artifact, Header, Origin, Section};
+        use crate::artifact::{Header, Origin, Section};
         use crate::build::deps::DependencySet;
         let dir = std::env::temp_dir().join(format!("leap-partial-dep-set-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let head = dir.join("head.jsonl");
+        let parse = dir.join("parse.jsonl");
+        std::fs::write(&head, "").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
         let base_dir = dir.join("base");
+        crate::build::deps::empty(&head, &parse, &base_dir);
         let store = dir.join("store");
         let sets_root = dir.join("sets");
-        std::fs::create_dir_all(base_dir.join("artifacts")).unwrap();
         std::fs::create_dir_all(&store).unwrap();
-        std::fs::write(base_dir.join("modules.txt"), "").unwrap();
-        std::fs::write(base_dir.join("head.jsonl"), "").unwrap();
-        std::fs::write(base_dir.join("builtin-parser.jsonl"), "[]\n").unwrap();
-        std::fs::write(base_dir.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).unwrap();
         let base = DependencySet::load(&base_dir);
 
         let make_art = |name: &str, body: &[u8]| -> crate::artifact::Hash {
-            let header = Header { module: name.into(), origin: Origin::Built, direct: Vec::new() };
+            let header = Header { module: name.into(), origin: Origin::Built, base: [0; 32], direct: Vec::new() };
             let secs = [
                 (Section::Kernel, body),
                 (Section::Constants, &[][..]),
                 (Section::Records, &[][..]),
                 (Section::Module, &b"{\"renames\":[],\"recursion\":{},\"visibility\":{\"module\":false}}"[..]),
             ];
-            Artifact::write(&store, &header, &[], &secs).unwrap()
+            crate::artifact::store(&store, &header, &[], &secs).unwrap()
         };
         let mk_entry = |artifact: crate::artifact::Hash, msg: &str| crate::build::user_cache::Entry {
             artifact,
