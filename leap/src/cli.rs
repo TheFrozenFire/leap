@@ -1,4 +1,4 @@
-//! `leap`, the command line that replaces Lake's (ideas/leap-build.md): this binary run under the name `leap`.
+//! `leap`, the command line that replaces Lake's: this binary run under the name `leap`.
 //!
 //! - `leap build [TARGET…]`: the targets (the root package's default targets when none is named) and the workspace
 //!   modules they import, as Lake resolves them (`LakeOptions`' `plan`, Lake's own code, run from leap's build of it
