@@ -2486,9 +2486,13 @@ impl<C: Core> Meta<C> {
                 rt.host.imported_regular_inits_ready = true;
                 rt.host.imported_fns_len = rt.fns.len();
             }
+            crate::build::driver::ks_probe("meta.before_run_inits");
             let t = std::time::Instant::now();
             let n = rt.init_order.len();
             let failed = rt.run_inits();
+            if std::env::var_os("LEAP_KS_PROBE").is_some() {
+                eprintln!("[ks-detail] after run_inits({n}): anon={}M", crate::build::driver::resident_anon_mib());
+            }
             rt.release_prepared_cache();
             if std::env::var_os("LEAP_TRACE_META").is_some() || crate::cli::is_verbose() {
                 eprintln!("meta layer: ran {n} initializers in {:?}, {} failed", t.elapsed(), failed.len());
@@ -3341,6 +3345,12 @@ pub fn release_image_pages<C: Core>(e: &mut Elab<C>) {
 /// In a lane just forked from the zygote: the tables it interns names and terms into become read-only layers under
 /// fresh ones of its own (`Names`, `Exprs` and the meta layer's name maps), so that interning writes no page the lane
 /// shares with the zygote.
+pub fn set_single_module_mode<C: Core>(e: &mut Elab<C>) {
+    if let Some(mut meta) = Meta::enter(e) {
+        meta.rt.host.exts.set_single_module_mode();
+    }
+}
+
 pub fn layer_for_lane<C: Core>(e: &mut Elab<C>) {
     e.m.st().names.layer_for_lane();
     e.m.st().ex.layer_for_lane();

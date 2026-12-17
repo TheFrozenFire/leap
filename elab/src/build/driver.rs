@@ -821,6 +821,7 @@ fn build_with(
             native_keys.retain(|k, _| k == &only_name);
             native_keys.shrink_to_fit();
             crate::elab::lean_meta::trim_dependency_images_after_load();
+            crate::elab::lean_meta::set_single_module_mode(&mut cx.e);
             cx.e.m.kernel_replayed.clear();
             cx.e.m.kernel_replayed.shrink_to_fit();
             crate::elab::return_freed_memory();
@@ -935,7 +936,26 @@ fn build_with(
         }
     } else if *startup_only {
         return Some(0);
-    } else { out };
+    } else {
+        if order.len() == 1
+            && matches!(inputs, super::Inputs::Plan { .. })
+            && !toolchain
+            && parser_bootstrap.is_none()
+        {
+            set.modules = Vec::new();
+            let only_name = layout.names[order[0]].clone();
+            settings.retain(|k, _| k == &only_name);
+            settings.shrink_to_fit();
+            native_keys.retain(|k, _| k == &only_name);
+            native_keys.shrink_to_fit();
+            crate::elab::lean_meta::trim_dependency_images_after_load();
+            cx.e.m.kernel_replayed.clear();
+            cx.e.m.kernel_replayed.shrink_to_fit();
+            crate::elab::return_freed_memory();
+            ks_probe("after_drop_single_nonlane");
+        }
+        out
+    };
     // Each line one write, so a build that aborts leaves whole lines.
     let mut status = std::fs::File::options().create(true).write(true).append(stripe.is_some()).truncate(stripe.is_none())
         .open(out.join("status.jsonl")).expect("status.jsonl");
@@ -2310,10 +2330,6 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     ks_probe("mod.start");
     let text = std::fs::read(file).map(|b| crlf_to_lf(decode_lossy_utf8(&b)));
     let name = enter_module(cx, m);
-    if drop_export_after_start {
-        cx.e.m.info.clear_views();
-        crate::elab::return_freed_memory();
-    }
     ks_probe("mod.after_enter");
     stages.load += crate::instr::raw() - i0;
     if let Some(reason) = cx.e.m.import_conflict() {
@@ -2350,6 +2366,10 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text, settings) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }
+    if drop_export_after_start {
+        e.m.info.clear_views();
+        crate::elab::return_freed_memory();
+    }
     let mut mod_phase = crate::instr::raw();
     startup_phase("module begin", &mut mod_phase);
     ks_probe("mod.after_begin_module");
@@ -2366,6 +2386,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         ks_probe("mod.after_fe_start");
         cx.export = Default::default();
         cx.ps.release_single_module_scratch();
+        e.m.env.clear_decode_memos();
         e.reset();
         e.m.st.ex.release_unused_pages();
         lean_rt::obj::reclaim_unused_small_objects_now();
@@ -2469,6 +2490,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         }
         let terminal = Frontend::is_terminal(&cx.ps, &stx);
         // The command's first line, after the whitespace and comments before it.
+        let cmd_anon0 = if std::env::var_os("LEAP_KS_PROBE").is_some() { resident_anon_mib() } else { 0 };
         let cmd_line = {
             let pre = &text[..start];
             let rest = &text[start..fe.file.pos as usize];
@@ -2571,7 +2593,14 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                         Ok(errs) => errs,
                         Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason }),
                     };
+                    let a_pre_lint = if std::env::var_os("LEAP_KS_PROBE").is_some() { resident_anon_mib() } else { 0 };
                     let linted = e.lean_meta_frontend_linters(&top_ref);
+                    if std::env::var_os("LEAP_KS_PROBE").is_some() {
+                        let a_post_lint = resident_anon_mib();
+                        if a_pre_lint >= cmd_anon0 + 2 || a_post_lint >= a_pre_lint + 2 {
+                            eprintln!("[ks-detail] cmd #{k} split: elab={cmd_anon0}->{a_pre_lint}M lint={a_pre_lint}->{a_post_lint}M");
+                        }
+                    }
                     if linted.is_ok() {
                         errors.extend(proof_errors);
                         errors.extend(e.command_logged_errors());
@@ -2649,6 +2678,12 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             Ok(_) => {}
         }
         e.mark_kernel_batch();
+        if std::env::var_os("LEAP_KS_PROBE").is_some() {
+            let cmd_anon1 = resident_anon_mib();
+            if cmd_anon1 >= cmd_anon0 + 3 {
+                eprintln!("[ks-detail] cmd #{k} line={cmd_line} kind={kind:?}: {cmd_anon0} -> {cmd_anon1} MiB (+{}M)", cmd_anon1 - cmd_anon0);
+            }
+        }
         if terminal { break; }
     }
     let meta0 = meta_instructions();
@@ -3839,7 +3874,7 @@ pub(super) fn apply_parser_effects(fe: &mut crate::parse::module::Frontend, ps: 
             ParserEffect::PushScope(_) => fe.push_scope(),
             ParserEffect::PopScope(_) => fe.pop_scope(),
             ParserEffect::EndLocalScope(d, _) => fe.end_local_scope(d),
-            ParserEffect::Activate(ns, _) => fe.activate(ns),
+            ParserEffect::Activate(ns, _) => fe.activate_with(ps, src, ns),
         }
     }
     Ok(registered)

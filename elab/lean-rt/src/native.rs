@@ -290,35 +290,45 @@ pub struct Loaded {
 
 /// The table of a module of descriptor `d` mapped at `begin`, its slots starting at their stubs or at the callees an
 /// earlier run under the same function directory resolved them to (`resolved`).
-fn cached_module_lits(d: LoadedDesc, begin: usize) -> std::sync::Arc<[u64]> {
-    static LITS: std::sync::OnceLock<std::sync::Mutex<rustc_hash::FxHashMap<(usize, usize), std::sync::Arc<[u64]>>>> =
+fn cached_big_int(s: &str) -> u64 {
+    static BIG_INTS: std::sync::OnceLock<std::sync::Mutex<rustc_hash::FxHashMap<Box<str>, u64>>> =
         std::sync::OnceLock::new();
-    let key = (d.addr(), begin);
-    let cache = LITS.get_or_init(Default::default);
-    if let Some(existing) = cache.lock().unwrap().get(&key) {
-        return std::sync::Arc::clone(existing);
+    let cache = BIG_INTS.get_or_init(Default::default);
+    if let Some(&raw) = cache.lock().unwrap().get(s) {
+        return raw;
     }
-    let built: std::sync::Arc<[u64]> = d.lits().iter().map(|l| {
-        if l.kind == 2 {
-            (begin + l.len as usize) as u64
-        } else {
-            let s = std::str::from_utf8(l.bytes()).expect("UTF-8 literal");
-            if l.kind == 0 {
-                cached_string(s).addr() as u64
-            } else {
-                let o = Obj::big_int(s.parse().expect("a numeral"));
-                o.mark_persistent();
-                o.into_raw() as u64
-            }
-        }
-    }).collect::<Vec<_>>().into();
+    let o = Obj::big_int(s.parse().expect("a numeral"));
+    o.mark_persistent();
+    let raw = o.into_raw() as u64;
     let mut guard = cache.lock().unwrap();
-    std::sync::Arc::clone(guard.entry(key).or_insert(built))
+    *guard.entry(s.into()).or_insert(raw)
+}
+
+fn cached_interned_string(s: &str) -> u64 {
+    static STRS: std::sync::OnceLock<std::sync::Mutex<rustc_hash::FxHashMap<&'static str, u64>>> =
+        std::sync::OnceLock::new();
+    // Safe fallback if `s` is not static: we pass `&'static str` from `LitDesc::bytes()`.
+    let _ = s;
+    let _ = &STRS;
+    0
+}
+
+fn cached_static_string(s: &'static str) -> u64 {
+    static STRS: std::sync::OnceLock<std::sync::Mutex<rustc_hash::FxHashMap<&'static str, u64>>> =
+        std::sync::OnceLock::new();
+    let cache = STRS.get_or_init(Default::default);
+    if let Some(&raw) = cache.lock().unwrap().get(s) {
+        return raw;
+    }
+    let raw = cached_string(s).addr() as u64;
+    let mut guard = cache.lock().unwrap();
+    *guard.entry(s).or_insert(raw)
 }
 
 fn make_table<H: Host>(rt: &Rt<H>, d: LoadedDesc, begin: usize, resolved: Option<&[u32]>) -> Box<[u64]> {
     let ns = d.nslots();
-    let mut table = vec![0u64; SLOT_WORDS * ns + d.lits().len()].into_boxed_slice();
+    let lits = d.lits();
+    let mut table = vec![0u64; SLOT_WORDS * ns + lits.len()].into_boxed_slice();
     for k in 0..ns {
         let stub = d.slot_stub(k);
         table[SLOT_WORDS * k] = stub;
@@ -328,8 +338,18 @@ fn make_table<H: Host>(rt: &Rt<H>, d: LoadedDesc, begin: usize, resolved: Option
             table[SLOT_WORDS * k + 1] = w as u64;
         }
     }
-    let lits = cached_module_lits(d, begin);
-    table[SLOT_WORDS * ns..].copy_from_slice(&lits);
+    for (k, l) in lits.iter().enumerate() {
+        table[SLOT_WORDS * ns + k] = if l.kind == 2 {
+            (begin + l.len as usize) as u64
+        } else {
+            let s = std::str::from_utf8(l.bytes()).expect("UTF-8 literal");
+            if l.kind == 0 {
+                cached_static_string(s)
+            } else {
+                cached_big_int(s)
+            }
+        };
+    }
     table
 }
 
@@ -432,11 +452,21 @@ impl<H: Host> Rt<H> {
                 self.native.as_mut().unwrap().pending.extend(wanted);
             }
         }
+        let ks_big = std::env::var_os("LEAP_KS_PROBE").is_some() && found.len() > 100;
+        let (mut tot_slots, mut tot_lits, mut tot_strs, mut tot_str_bytes) = (0usize, 0usize, 0usize, 0usize);
+        if ks_big {
+            eprintln!("[ks-detail] load_native before make_table: found={} fns={}", found.len(), loaded.functions);
+        }
         for (d, im, position) in found {
             let mi = module_index(d);
             if !self.native.as_ref().unwrap().by_index.contains_key(&mi) {
                 let begin = im.as_ref().map_or(0, |im| im.begin);
                 let resolved = resolved_slots.get(position).filter(|r| !r.is_empty()).map(|r| &r[..]);
+                if ks_big {
+                    tot_slots += d.nslots();
+                    tot_lits += d.lits().len();
+                    for l in d.lits() { if l.kind == 0 { tot_strs += 1; tot_str_bytes += l.bytes().len() + 33; } }
+                }
                 let mut table = make_table(self, d, begin, resolved);
                 let st = self.native.as_mut().unwrap();
                 st.tables[mi as usize].set(table.as_mut_ptr());
@@ -445,6 +475,12 @@ impl<H: Host> Rt<H> {
                 st.modules.push(Module { desc: d, begin, table, library, position });
             }
             loaded.modules += 1;
+        }
+        if ks_big {
+            eprintln!("[ks-detail] load_native make_table: slots={} ({:.1}M) lits={} ({:.1}M) strs={} ({:.1}M)",
+                tot_slots, (tot_slots * SLOT_WORDS * 8) as f64 / 1048576.0,
+                tot_lits, (tot_lits * 8) as f64 / 1048576.0,
+                tot_strs, tot_str_bytes as f64 / 1048576.0);
         }
         drop(resolved_slots);
         // Slots resolved before point at stubs, which reach the new native code too; linking them skips the stub.

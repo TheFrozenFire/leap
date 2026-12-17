@@ -201,7 +201,7 @@ impl ProofPoolSession {
         settings: Option<&str>,
     ) -> Option<Self> {
         let max_workers = Self::configured_workers();
-        if max_workers == 0 {
+        if max_workers == 0 || text.len() < 4096 {
             return None;
         }
         e.m.st.ex.rewind();

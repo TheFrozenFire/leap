@@ -3121,6 +3121,10 @@ impl<C: Core> Elab<C> {
     pub(super) fn scope_command(&mut self, c: &Syntax) -> R<bool> {
         let k = c.kind();
         if k == self.k.namespace {
+            let ks_p = std::env::var_os("LEAP_KS_PROBE").is_some();
+            if ks_p {
+                eprintln!("[ks-detail] enter scope_command(namespace) anon={}M", crate::build::driver::resident_anon_mib());
+            }
             // Lean's `addNamespace`: a scope per component, its scoped entries activated.
             let id = c.arg(1).ident_name().unwrap_or(Name::ANON);
             self.check_scope_header(id)?;
@@ -3128,9 +3132,18 @@ impl<C: Core> Elab<C> {
                 let header = self.m.st().names.mk(Name::ANON, p);
                 let ns = self.m.st().names.mk(self.scope.ns, p);
                 self.push_scope(header, ns)?;
+                if ks_p {
+                    eprintln!("[ks-detail] after push_scope anon={}M", crate::build::driver::resident_anon_mib());
+                }
                 self.activate_scoped(ns);
+                if ks_p {
+                    eprintln!("[ks-detail] after activate_scoped anon={}M", crate::build::driver::resident_anon_mib());
+                }
             }
             self.lean_meta_sync_macro_scopes();
+            if ks_p {
+                eprintln!("[ks-detail] exit scope_command(namespace) anon={}M", crate::build::driver::resident_anon_mib());
+            }
         } else if k == self.k.section || k == self.k.noncomputable_section {
             let id = c.arg(c.nargs() - 1).arg(0).ident_name();
             if let Some(id) = id {
