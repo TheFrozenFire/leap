@@ -303,31 +303,6 @@ structure CutSemM (index : H → Nat) (C : CaptureData H) (h : ModuleCut H) (W :
   reserved : ∀ o site, Demanded index C h o site → Reserved W (TWorld.chkAt W (capAt index C h o site))
   propProj : PropProjMotiveOKStable W.E W.pre W.indDecor
 
-/-- Every row of a well-formed cut has installed captures agreeing with its own cells on what it
-reads. -/
-theorem CutWF.cellsAgree {C : CaptureData Nat} {h : ModuleCut Nat}
-    (wf : CutWF C h) : ∀ r ∈ h.rows id, InstalledCellsAgree C r := by
-  induction wf with
-  | fresh => intro r hr; cases hr
-  | fileBase _ _ _ _ _ cells => exact cells
-  | thawBase _ heq ih => intro r hr; rw [← heq] at hr; exact ih r hr
-  | submitted _ _ _ _ _ _ _ _ _ cells ih =>
-    intro r hr
-    rcases List.mem_append.mp hr with old | new
-    · exact ih r old
-    · exact (cells r new).agree
-  | placedSubmitted _ _ _ _ _ _ _ _ _ cells ih | replay _ _ _ _ _ _ cells ih =>
-    intro r hr
-    rcases List.mem_append.mp hr with old | new
-    · exact ih r old
-    · exact cells r new
 
-/-- The new role of the quotient member captured at `o` is vacant in the receiver: no placement holds
-the role of its kind at the image of its family's head. -/
-def MemberVacant (C : CaptureData Nat) (o : Placement) {Ws Wt : TWorld} {φ : Placement → Placement}
-    (m : WMor Ws Wt φ) : Prop :=
-  ∀ (ηQ : Head Ws.ζ .quot) (family : Placement), (C.quotient o).kind ≠ .type →
-    (C.quotient o).family = some family → Ws.coord family = some (.quotTy ηQ) →
-    ∀ p, Wt.coord p ≠ some (quotRole (C.quotient o).kind (m.ρ.apply ηQ))
 
 end Leap.ModuleTheory
