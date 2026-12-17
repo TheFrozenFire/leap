@@ -576,7 +576,7 @@ impl<C: Core> Host for MetaHost<C> {
         if rt.host.console_to_process || !rt.host.has_elab() {
             return lean_rt::prims::io::write_process(rt, fd, b);
         }
-        rt.elab().print_console(&String::from_utf8_lossy(b));
+        rt.elab().print_console(fd, &String::from_utf8_lossy(b));
         Ok(())
     }
     fn retain_cell_value(rt: &mut Rt<Self>, value: Ref<'_>, previous: usize) -> lean_rt::interp::R<Obj> { env::retain_cell_value(rt, value, previous) }
@@ -1557,9 +1557,9 @@ impl RegionHeaderCache {
         if let Ok(raw) = std::fs::read(Self::cache_path()) {
             Self::decode_into(&raw, &mut entries);
         }
-        if let Some(tc) = std::env::var_os("LEAP_TOOLCHAIN") {
-            let tc_path = std::path::PathBuf::from(tc).join("startup").join("region-headers.bin");
-            if let Ok(raw) = std::fs::read(tc_path) {
+        for root in crate::build::cache::bundled_startup_roots() {
+            let bundled = root.join("region-headers.bin");
+            if let Ok(raw) = std::fs::read(bundled) {
                 Self::decode_into(&raw, &mut entries);
             }
         }
@@ -5992,6 +5992,23 @@ impl<C: Core> Meta<C> {
 }
 
 impl<C: Core> Elab<C> {
+    /// `Term.withoutModifyingElabMetaStateWithInfo`: discard temporary metavariables and term state
+    /// on either outcome, keeping core effects such as messages, info trees and auxiliary declarations.
+    pub(super) fn without_modifying_elab_meta_state_with_info<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let meta = self.m.save();
+        let term = boundary::NativeTermState::capture(self);
+        let levels = self.level_names.len();
+        let next = self.next_param_idx;
+        let recs = self.let_recs_to_lift.len();
+        let result = f(self);
+        term.swap(self);
+        self.level_names.truncate(levels);
+        self.next_param_idx = next;
+        self.let_recs_to_lift.truncate(recs);
+        self.m.restore(meta);
+        result
+    }
+
     /// At the end of a command, before its records are the module's: the record layers its frames selected
     /// (`layers::restore_frame_selection`).
     pub(super) fn restore_frame_selection(&mut self) {
