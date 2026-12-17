@@ -137,10 +137,6 @@ pub struct HostFns {
 /// Extensions a command's environment keeps (carried, the module exports their entries) whose new entries are
 /// also recorded, as stock's records hold them: the `[term_elab]` and `[macro]` tables.
 const KEPT_RECORDED_EXTENSIONS: &[&str] = &["Lean.Elab.Term.termElabAttribute", "Lean.Elab.macroAttribute"];
-/// Persistent extensions a dependency's command may change outside a file build whose entries the elaboration data of a
-/// module does not carry (`TermElab.lean meta`, the dependencies' included): documentation, alias information and the
-/// lemmas `@[simps]` generated.
-const IGNORED_EXTENSIONS: &[&str] = &["Lean.docStringExt", "Batteries.Tactic.Alias.aliasExt", "simpsAttr"];
 
 /// The interpreter's host: the elaborator it runs on behalf of.
 pub struct MetaHost<C: Core> {
@@ -1067,20 +1063,12 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
     let hints = taken.iter().any(|(n, _, _)| n == overlay::UNIFICATION_HINT_EXTENSION);
     let instances = taken.iter().any(|(n, _, _)| n == instances::EXTENSION);
     let mut replayed = Vec::new();
-    let mut carried = if file_build() {
-        let mut idxs: Vec<usize> = rest.iter().map(|c| c.2).collect();
+    let mut carried: Vec<usize> = rest.iter().map(|c| c.2).chain(plain).collect();
+    if file_build() {
         for c in &taken {
-            if env::decoded(rt, &c.0).map_err(tr)? { replayed.push((c.0.clone(), c.2)); } else { idxs.push(c.2); }
+            if env::decoded(rt, &c.0).map_err(tr)? { replayed.push((c.0.clone(), c.2)); } else { carried.push(c.2); }
         }
-        idxs.extend(plain);
-        idxs
-    } else {
-        let rest: Vec<&str> = rest.iter().map(|c| c.0.as_str()).filter(|n| !IGNORED_EXTENSIONS.contains(n)).collect();
-        if !rest.is_empty() {
-            return Err(format!("meta layer: a dependency's command changed extensions whose entries the engine does not take up: {}", rest.join(", ")));
-        }
-        Vec::new()
-    };
+    }
     taken.extend(rest.iter().filter(|c| KEPT_RECORDED_EXTENSIONS.contains(&c.0.as_str())).cloned());
     let out = if taken.is_empty() {
         None
@@ -3671,10 +3659,7 @@ pub fn finish_run<C: Core>() {
         crate::instr::uncharged(|| meta.rt.save_prepared());
         crate::instr::uncharged(|| meta.rt.save_resolved_slots());
     }
-    // A profiling run's report: the functions that ran, added to those of earlier runs (`lean_native::HOT`).
-    if native_mode() == NativeMode::Profile {
-        let path = std::env::var("LEAP_NATIVE_HOT_OUT").unwrap();
-        // A build's processes add theirs one at a time.
+    if let Ok(path) = std::env::var("LEAP_NATIVE_HOT_OUT") && native_mode() == NativeMode::Profile {
         let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(format!("{path}.lock")).unwrap_or_else(|e| panic!("{path}.lock: {e}"));
         lock.lock().unwrap_or_else(|e| panic!("{path}.lock: {e}"));
         let mut all: std::collections::BTreeSet<String> = std::fs::read_to_string(&path).unwrap_or_default().lines().map(String::from).collect();
@@ -4989,8 +4974,8 @@ pub fn module_ir_difference<C: Core>(e: &mut Elab<C>, module: &str, known: &[(cr
 }
 
 /// How Lean code runs (`LEAP_NATIVE`): from native code where the environment's library has some (unset), from IR
-/// only (`off`: the interpreter, the reference tier), or from a library whose functions mark that they ran
-/// (`profile`, for `LEAP_NATIVE_HOT_OUT`).
+/// only (`off`: the interpreter, the reference tier), or from a profiling library with frame pointers and symbols
+/// (`profile`).
 #[derive(Clone, Copy, PartialEq)]
 enum NativeMode { On, Off, Profile }
 
@@ -4998,10 +4983,7 @@ fn native_mode() -> NativeMode {
     match std::env::var("LEAP_NATIVE").as_deref() {
         Err(_) => NativeMode::On,
         Ok("off") => NativeMode::Off,
-        Ok("profile") => {
-            assert!(std::env::var_os("LEAP_NATIVE_HOT_OUT").is_some(), "LEAP_NATIVE=profile writes the functions that ran to LEAP_NATIVE_HOT_OUT, which is unset");
-            NativeMode::Profile
-        }
+        Ok("profile") => NativeMode::Profile,
         Ok(v) => panic!("LEAP_NATIVE={v}: unset (native code), off (the interpreter) or profile"),
     }
 }
