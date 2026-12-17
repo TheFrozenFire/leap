@@ -42677,8 +42677,8 @@ private theorem discovery_priv_decode {N : U32 → SessionHead} {L : U32 → ULe
     (tail : List.Forall₂ (fun r t => closeFreeAt qs.length cb (block_decode N L r) = some t) xs ys) :
     closeFreeAt qs.length cb (block_decode N L (xs.foldl .app
       ((qs.map fun p => RawTerm.free p.1).foldl .app (.const aux levels)))) =
-      some (privApp SessionHead.priv qs.length ls cb a ys) := by
-  unfold privApp
+      some (Leap.SessionTheory.privApp SessionHead.priv qs.length ls cb a ys) := by
+  unfold Leap.SessionTheory.privApp
   rw [List.foldl_append]
   apply discovery_app_close _ tail
   apply discovery_app_close (by simp only [block_decode, closeFreeAt, hd, lvls])
@@ -59348,6 +59348,18 @@ private theorem denotesTerm_toClosedDExpr_constNames {s : parse.Input} {e : U32}
     obtain ⟨d1, hd1, hc1⟩ := ih hr1 hcl
     exact ⟨.proj (.name _) _ d1, by simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, hd1]; rfl, hc1⟩
 
+private theorem old_safe_row_find {s₁ : parse.Input} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
+    (hin : BlockInputNeutral s₁ k g rows) {row : Model.Row} (hrLog : row ∈ Model.logical k.entries)
+    (safe : row.unsafeFlag = false ∧ row.partialFlag = false)
+    {h : U32} (hdn : DenotesName s₁ h row.name) :
+    ∃ d', g.rows h = some d' ∧ d'.unsafe_ = false ∧ d'.«partial» = false ∧ DenotesRow s₁ d' row := by
+  obtain ⟨hu', hp'⟩ := safe
+  have hrRows : row ∈ rows := (List.mem_filter.mp (hin.rowsSafe.symm ▸ hrLog)).1
+  obtain ⟨h1, d1, hg1, hden1⟩ := hin.forward row hrRows
+  have hhEq : h1 = h := DenotesName.inj hin.store.keys (hin.store.envRows.names h1 d1 hg1 ▸ hden1.name) hdn
+  subst hhEq
+  exact ⟨d1, hg1, hden1.unsafeEq.trans hu', hden1.partialEq.trans hp', hden1⟩
+
 private theorem old_ind_siblings_safe {s₁ : parse.Input} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
     (hin : BlockInputNeutral s₁ k g rows) (hinv : Model.Inv k)
     {n : U32} {d : env.Decl} {p ni : Usize} {cs : alloc.vec.Vec U32} {r rf : Bool} {nst' : Usize}
@@ -59381,16 +59393,7 @@ private theorem old_ind_siblings_safe {s₁ : parse.Input} {k : Model.K} {g : Re
   rw [hrowSKind] at hk0
   cases hk0
   obtain ⟨-, -, hCtDen, -, -, -, hAllDen, -, -⟩ := hdk
-  have hFind : ∀ row ∈ (k.entries[iIdx]'hiLt).rows, ∀ h, DenotesName s₁ h row.name →
-      ∃ d', g.rows h = some d' ∧ d'.unsafe_ = false ∧ d'.«partial» = false ∧ DenotesRow s₁ d' row := by
-    intro row hrow h hdn
-    have hrLog := hRowInLog row hrow
-    have hrRows : row ∈ rows := (List.mem_filter.mp (hin.rowsSafe.symm ▸ hrLog)).1
-    obtain ⟨h1, d1, hg1, hden1⟩ := hin.forward row hrRows
-    have hhEq : h1 = h := DenotesName.inj hin.store.keys (hin.store.envRows.names h1 d1 hg1 ▸ hden1.name) hdn
-    subst hhEq
-    obtain ⟨hu', hp'⟩ := hEntrySafe row hrow
-    exact ⟨d1, hg1, hden1.unsafeEq.trans hu', hden1.partialEq.trans hp', hden1⟩
+  have hFind := fun row hrow h => @old_safe_row_find _ _ _ _ hin row (hRowInLog row hrow) (hEntrySafe row hrow) h
   refine ⟨fun j hj => ?_, fun c hc => ?_⟩
   · obtain ⟨nm, hnmMem, hdnJ⟩ := forall₂_mem_left_mem hAllDen hj
     obtain ⟨tM, htMMem, rfl⟩ := List.mem_map.mp hnmMem
