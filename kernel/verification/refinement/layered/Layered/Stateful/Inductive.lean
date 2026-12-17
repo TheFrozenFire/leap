@@ -1727,17 +1727,6 @@ theorem with_saved_decls_gen_aux_eq_deviceReply
 
 /-! ### §2.2 S0–S5: Front checks, formers, constructors, and elimination -/
 
-/-- S0 closedness check (`inductive.check_block_closed`, `.Generated`): read-only, establishes
-closedness of all submitted former and constructor types. -/
-theorem check_block_closed_sound {s : parse.Input} {rows : U32 → Option env.Decl}
-    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
-    (hp : RepPhysFailed s rows)
-    (hcall : inductive.check_block_closed s inds ctors .Generated = .ok (.Ok ())) :
-    (∀ ind ∈ inds.val, TermClosed s.t ind.d.ty) ∧
-    (∀ ct ∈ ctors.val, TermClosed s.t ct.d.ty) := by
-  obtain ⟨indsClosed, ctorsClosed, _⟩ := check_block_closed_ok hp.terms.store hcall
-  exact ⟨indsClosed, ctorsClosed⟩
-
 /-! ### S0 literal check keeps the input up to its string-package flag
 
 `check_block_literals` runs `check_string_literals` over the formers' and constructors' types and the
@@ -36703,7 +36692,7 @@ structure BlockFrontOut (s₁ : parse.Input) (k : Model.K) (g : RepGhost) (rows 
   nestedFree : ∀ n ∈ inds.val.map (·.d.«name») ++ ctors.val.map (·.d.«name»),
     env.Environment.has_root cur.env n (toStr "_nested") = .ok false
   /-- `check_block_closed`. -/
-  closed : (∀ i ∈ inds.val, TermClosed cur.t i.d.ty) ∧ (∀ c ∈ ctors.val, TermClosed cur.t c.d.ty)
+  closed : (∀ i ∈ inds.val, ValueClosed cur.t i.d.ty) ∧ (∀ c ∈ ctors.val, ValueClosed cur.t c.d.ty)
   /-- `check_ctor_params` with `uniform`. -/
   uniform : ∀ syn : BlockSyn b, syn.universes = ps → UniformOccsOK b syn
   /-- The names `reserve_names` returned: exactly the submitted names, in range. -/
@@ -43746,7 +43735,7 @@ private theorem block_discovery_guarded {s cur mid out : parse.Input} {k : Model
     (hden : DenotesBlockInputs cur inds.val ctors.val hdr b)
     (horder : CtorsFamilyMajor inds.val ctors.val)
     (hclosedInds : ∀ i ∈ inds.val, TermClosed cur.t i.d.ty)
-    (hclosedCtors : ∀ c ∈ ctors.val, TermClosed cur.t c.d.ty)
+    (hclosedCtors : ∀ c ∈ ctors.val, ValueClosed cur.t c.d.ty)
     (hps : List.Forall₂ (DenotesName cur) hdr.ps.val ps)
     (hfresh : BlockStageFresh g inds ctors List.nil)
     (hreplace : inductive.Nested.replace_ctors nst mid = .ok (.Ok (), nst', out))
@@ -43812,7 +43801,7 @@ private theorem block_stage_discover {s cur mid out : parse.Input} {k : Model.K}
     (hparamEq : ∀ i₀, inds.val[0]? = some i₀ →
       (∀ i ∈ inds.val, i.d.params = i₀.d.params) ∧ (∀ c ∈ ctors.val, c.d.params = i₀.d.params))
     (hclosedInds : ∀ i ∈ inds.val, TermClosed cur.t i.d.ty)
-    (hclosedCtors : ∀ c ∈ ctors.val, TermClosed cur.t c.d.ty)
+    (hclosedCtors : ∀ c ∈ ctors.val, ValueClosed cur.t c.d.ty)
     (hps : List.Forall₂ (DenotesName cur) hdr.ps.val ps)
     (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
     (hids : ∀ c ∈ ctors.val, c.d.identity = none)
@@ -43874,7 +43863,8 @@ private theorem block_stage_discover {s cur mid out : parse.Input} {k : Model.K}
     ⟨samePs, sameNp, sameLevels, sameParams, sameLocals⟩, ctorPrefix, order, indData, ctorData,
     absent, take, size, aux⟩ :=
     block_discovery_scoped stage wf grow is cs safe mapping memo raw tele qlen hden hsafe horder
-      paramEq.1 paramEq.2 hids hfresh post.store.keys growth hclosedInds hclosedCtors hfieldsC hreplace
+      paramEq.1 paramEq.2 hids hfresh post.store.keys growth hclosedInds
+      (fun c hc => (hclosedCtors c hc).toTermClosed) hfieldsC hreplace
   obtain ⟨primary, count⟩ := block_discovery_primary (inds := inds) hden growth take
   have mappingNodup := nested_discovery_mapping_distinct hnew hreplace
   have closedC := fun c hc => (fc c hc).1
@@ -44357,7 +44347,7 @@ private theorem block_flat_seeds {s₁ cur : parse.Input} {checks : nbe.Store}
   obtain ⟨_, _, _, _, _, _, _, hpeels⟩ :=
     may_have_nested_sound hfront.stage.store hfront.inputs.1 hne hmay
   rw [hfirst', hfront.params.1] at hpeels
-  refine block_seeds_of_peels hfront.denotes hfront.closed.2 (fun c hc => ?_)
+  refine block_seeds_of_peels hfront.denotes (fun c hc => (hfront.closed.2 c hc).toTermClosed) (fun c hc => ?_)
   obtain ⟨body, hpeeled, _⟩ := hpeels c (by simpa only [vec_deref_val] using hc)
   exact ⟨body, hpeeled⟩
 
@@ -49139,9 +49129,9 @@ private theorem block_flat_reference_post {s₁ cur out : parse.Input}
     hStageLive hstN.store.keys.tables hstN.store.compactNone
     (fun ind hind => (hinS.1.1 ind hind).1.1)
     (fun c hc => (hinS.1.2 c hc).1.1)
-    (fun ind hind => ⟨hfront.closed.1 ind (by simpa only [vec_deref_val] using hind),
+    (fun ind hind => ⟨(hfront.closed.1 ind (by simpa only [vec_deref_val] using hind)).toTermClosed,
       fun _ _ _ => hinS.2.2.1 ind hind, (hinS.1.1 ind hind).2.1.1⟩)
-    (fun c hc => ⟨⟨hfront.closed.2 c (by simpa only [vec_deref_val] using hc),
+    (fun c hc => ⟨⟨(hfront.closed.2 c (by simpa only [vec_deref_val] using hc)).toTermClosed,
       fun _ _ _ => ⟨(hinS.2.2.2 c hc).1, (hinS.2.2.2 c hc).2.1⟩, (hinS.1.2 c hc).2.1.1⟩,
       hctorFields c hc⟩)
     (fun c hc ind hind => by rw [(hinS.2.2.2 c hc).1, (hinS.2.2.1 ind hind).1])
@@ -50973,13 +50963,13 @@ private theorem block_flat_unsafe_closed
   have hfs : ∀ ind ∈ (alloc.vec.Vec.deref inds).val, DeclFacts cur.t cur.env ind.d := by
     intro ind hind
     have hind' : ind ∈ inds.val := by simpa [vec_deref_val] using hind
-    exact ⟨hfront.closed.1 ind hind',
+    exact ⟨(hfront.closed.1 ind hind').toTermClosed,
       fun text hcell hres => (hnoResI ind hind' text (hExtAll.2.2.2.2.1 _ _ hcell) hres).elim,
       (hfront.inputs.1.1 ind hind).2.1.1⟩
   have hcfs : ∀ c ∈ (alloc.vec.Vec.deref ctors).val, DeclFacts cur.t cur.env c.d ∧ c.fields.val ≤ 2 ^ 32 := by
     intro c hc
     have hc' : c ∈ ctors.val := by simpa [vec_deref_val] using hc
-    exact ⟨⟨hfront.closed.2 c hc',
+    exact ⟨⟨(hfront.closed.2 c hc').toTermClosed,
       fun text hcell hres => (hnoResC c hc' text (hExtAll.2.2.2.2.1 _ _ hcell) hres).elim,
       (hfront.inputs.1.2 c hc).2.1.1⟩, hfieldsC c hc'⟩
   have hflags : ∀ c ∈ (alloc.vec.Vec.deref ctors).val, ∀ ind ∈ (alloc.vec.Vec.deref inds).val,
@@ -51085,14 +51075,15 @@ private theorem block_route_flat_unsafe {s₁ cur out : parse.Input} {k : Model.
   let dummyCtx : Layered.Nbe.Ctx := ⟨0, [], 0, true, false, fun _ => none, 0⟩
   obtain ⟨hS2, hEnv2, hCtx2, hTag2, hLocals2, hLv2, hResBound, hIdxBound, hIdxLen, hParamBounds2, -⟩ :=
     block_stage_formers (mode := .outer) (rs := rs) (Q := True) (unary := []) (binary := []) hsp hinv hfront.stage
-      hInputs0 (by simpa only [vec_deref_val] using hfront.closed.1) hfront.primary hfront.params hfront.universes
+      hInputs0 (by simpa only [vec_deref_val] using
+        (fun i hi => (hfront.closed.1 i hi).toTermClosed)) hfront.primary hfront.params hfront.universes
       hRoots hRootsPrimary (fun h => Bool.noConfusion h) hLevels hSel1 hStart1 hRun1
   have hExt2 := block_flat_formers_arenas (mode := .outer) hfront.stage hInputs0 hLevels hSel1 hStart1 hRun1
   have hInputs2 := block_inputs_grow hfront.stage.store.reads hS2.store.reads hExt2 hInputs0
   have hPrimary2 := block_flat_primary_mono hExt2 hfront.primary
   have hRoots2 := block_flat_roots_mono hExt2 hRoots
   have hClosed2 : ∀ i ∈ (alloc.vec.Vec.deref inds).val, TermClosed end1.en.t i.d.ty :=
-    fun i hi => termClosed_mono (hfront.closed.1 i (by simpa only [vec_deref_val] using hi)) hExt2.2.2.1
+    fun i hi => termClosed_mono (hfront.closed.1 i (by simpa only [vec_deref_val] using hi)).toTermClosed hExt2.2.2.1
   obtain ⟨hS3, -, hExt3, hDistinct, hLv3, -⟩ :=
     block_stage_declare_formers (mode := .outer) (G := .init) (Δ := dummyCtx) (unary := []) (binary := [])
       hS2 hTag2 ⟨rfl, hEnv2, hCtx2⟩ hLv2 hInputs2 hClosed2 hPrimary2 hRoots2 hNames hIdxLen hResBound hIdxBound
@@ -51102,7 +51093,7 @@ private theorem block_route_flat_unsafe {s₁ cur out : parse.Input} {k : Model.
   have hRoots3 := block_flat_roots_mono hExt23 hRoots
   have hFlat3 := block_flat_ctor_inputs_mono hExt23 hFlatInputs
   have hClosedCtors3 : ∀ c ∈ (alloc.vec.Vec.deref ctors).val, TermClosed before2.t c.d.ty :=
-    fun c hc => termClosed_mono (hfront.closed.2 c (by simpa only [vec_deref_val] using hc)) hExt23.2.2.1
+    fun c hc => termClosed_mono (hfront.closed.2 c (by simpa only [vec_deref_val] using hc)).toTermClosed hExt23.2.2.1
   have termLe3 : termLen end1.en.t.scope ≤ termLen before2.t.scope :=
     (terms_prefix_lens hS2.store.terms hS3.store.terms hExt3.1).1
   have levelLe3 : arenaLen end1.en.t.u.levels ≤ arenaLen before2.t.u.levels :=
@@ -51255,7 +51246,8 @@ private theorem block_route_flat_safe {s₁ cur out : parse.Input}
     exact List.mem_append.mpr (.inl (List.mem_append.mpr (.inl (List.mem_map.mpr ⟨i, hi, rfl⟩))))
   obtain ⟨-, hEnv2, hCtx2, hTag2, hLocals2, hLv2, hResBound, hIdxBound, hIdxLen, -, hS2safe⟩ :=
     block_stage_formers (mode := .outer) (rs := rs) (Q := True) hsp hinv (BlockStageAt.toCore (mode := .outer) hst)
-      hinS (by simpa only [vec_deref_val] using hfront.closed.1) hfront.primary hfront.params hfront.universes
+      hinS (by simpa only [vec_deref_val] using
+        (fun i hi => (hfront.closed.1 i hi).toTermClosed)) hfront.primary hfront.params hfront.universes
       hRoots hRootsPrimary
       (fun _ => ⟨hin, hst, hAbsent, fun empty => (empty rfl).elim, fun _ empty => (empty rfl).elim, hGadgets⟩)
       hLevels hSel1 hStart1 hRun1
@@ -51267,7 +51259,7 @@ private theorem block_route_flat_safe {s₁ cur out : parse.Input}
   have hPrimary2 := block_flat_primary_mono hExt2 hfront.primary
   have hRoots2 := block_flat_roots_mono hExt2 hRoots
   have hClosed2 : ∀ i ∈ (alloc.vec.Vec.deref inds).val, TermClosed end1.en.t i.d.ty :=
-    fun i hi => termClosed_mono (hfront.closed.1 i (by simpa only [vec_deref_val] using hi)) hExt2.2.2.1
+    fun i hi => termClosed_mono (hfront.closed.1 i (by simpa only [vec_deref_val] using hi)).toTermClosed hExt2.2.2.1
   obtain ⟨-, hProgress3, hExt3, hDistinct, hLv3, hS3safe⟩ :=
     block_stage_declare_formers (mode := .outer) (BlockStageAt.toCore hS2) hTag2 ⟨rfl, hEnv2, hCtx2⟩ hLv2
       hInputs2 hClosed2 hPrimary2 hRoots2 hNames hIdxLen hResBound hIdxBound
@@ -51278,7 +51270,7 @@ private theorem block_route_flat_safe {s₁ cur out : parse.Input}
   have hRoots3 := block_flat_roots_mono hExt23 hRoots
   have hFlat3 := block_flat_ctor_inputs_mono hExt23 hFlatInputs
   have hClosedCtors3 : ∀ c ∈ (alloc.vec.Vec.deref ctors).val, TermClosed before2.t c.d.ty :=
-    fun c hc => termClosed_mono (hfront.closed.2 c (by simpa only [vec_deref_val] using hc)) hExt23.2.2.1
+    fun c hc => termClosed_mono (hfront.closed.2 c (by simpa only [vec_deref_val] using hc)).toTermClosed hExt23.2.2.1
   have termLe3 : termLen end1.en.t.scope ≤ termLen before2.t.scope :=
     (terms_prefix_lens hS2.store.terms hS3.store.terms hExt3.1).1
   have hLocals3 : LocalsIn end1.en.locals before2.t.scope := by
@@ -65106,8 +65098,8 @@ private theorem block_nested_after_aux {s₁ cur input3 input4 input5 input6 inp
       (params4.imp fun _ _ h => ⟨h.1.mono g5, h.2.imp (fun _ ht => ⟨ht.1, ht.2.mono g5⟩)⟩)
       ⟨pLen4, pRange4⟩ pOpen4 publicP4
       (block_inputs_grow hfront.stage.store.reads stage5.store.reads g15 (hfront.safeInputs hsafe))
-      (fun i hi => termClosed_mono (hfront.closed.1 i (by simpa only [is, vec_deref_val] using hi)) g15.2.2.1)
-      (fun c hc => termClosed_mono (hfront.closed.2 c (by simpa only [cs, vec_deref_val] using hc)) g15.2.2.1)
+      (fun i hi => termClosed_mono (hfront.closed.1 i (by simpa only [is, vec_deref_val] using hi)).toTermClosed g15.2.2.1)
+      (fun c hc => termClosed_mono (hfront.closed.2 c (by simpa only [cs, vec_deref_val] using hc)).toTermClosed g15.2.2.1)
       (block_nested_denotes_mono g15 hden)
       hden.2.2.1 hidxLen (result4.mono g5) hfront.universes
       (fun l hl => (idxBounds4 l hl).trans_le levels45)
@@ -65167,7 +65159,8 @@ private theorem block_nested_through_public {reply : env.Environment → DeclMap
         subst i₀
         simpa only [is, cs, vec_deref_val] using
           And.intro (fun i hi => (hfront.metadata i hi).2.2) (fun c hc => (hfront.ctorMetadata c hc).1))
-      (by simpa only [is, vec_deref_val] using hfront.closed.1)
+      (by simpa only [is, vec_deref_val] using
+        (fun i hi => (hfront.closed.1 i hi).toTermClosed))
       (by simpa only [cs, vec_deref_val] using hfront.closed.2) hps hsafe
       (fun c hc => (hfront.inputs.2.2.2 c hc).2.2) hfresh
       hGadgets opening replaced
@@ -69160,9 +69153,9 @@ private theorem block_finish_env_ok
         · simp only [FinalRows, List.mem_append] at hdMem
           rcases hdMem with (hdF | hdC) | hdG
           · obtain ⟨⟨i, lv⟩, hpair, rfl⟩ := List.mem_map.mp hdF
-            exact termClosed_mono (hfront.closed.1 i (List.of_mem_zip hpair).1) hfrontS'Scope
+            exact termClosed_mono (hfront.closed.1 i (List.of_mem_zip hpair).1).toTermClosed hfrontS'Scope
           · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hdC
-            exact termClosed_mono (hfront.closed.2 c (by simpa [vec_deref_val] using hc)) hfrontS'Scope
+            exact termClosed_mono (hfront.closed.2 c (by simpa [vec_deref_val] using hc)).toTermClosed hfrontS'Scope
           · exact termClosed_mono (hclosedGen d hdG).1 harenasCurS'.2.2.1
       valueClosed := fun n d val hints hd hk => by
         rcases (htableIff n d).mp hd with hg | ⟨hdMem, -⟩
@@ -69952,10 +69945,10 @@ private theorem block_stage_finish {s₁ taken cur cur' out s' : parse.Input} {k
     simp only [allFinal, FinalRows, List.mem_append] at hd
     rcases hd with (hdF | hdC) | hdG
     · obtain ⟨⟨i, lv⟩, hpair, rfl⟩ := List.mem_map.mp hdF
-      exact termClosed_mono (hfront.closed.1 i (List.of_mem_zip hpair).1)
+      exact termClosed_mono (hfront.closed.1 i (List.of_mem_zip hpair).1).toTermClosed
         (hfrontScope.trans hcore.arenas.2.2.1)
     · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hdC
-      exact termClosed_mono (hfront.closed.2 c (by simpa [vec_deref_val] using hc))
+      exact termClosed_mono (hfront.closed.2 c (by simpa [vec_deref_val] using hc)).toTermClosed
         (hfrontScope.trans hcore.arenas.2.2.1)
     · exact (hclosedGen d hdG).1
   have hresCoreAll : ∀ r ∈ rs, ReservedRowCore (Model.logical k.entries) r := by
@@ -71450,12 +71443,12 @@ private theorem block_generate_nested_no_str {reply : env.Environment → DeclMa
     intro n hn; exact (hrecGood n (by simpa only [vec_deref_val] using hn)).1
   have hIndFacts : ∀ i ∈ (alloc.vec.Vec.deref inds).val, DeclFacts front.t front.env i.d ∧ i.d.unsafe_ = false := by
     intro i hi
-    exact ⟨⟨hfront.closed.1 i (by simpa only [vec_deref_val] using hi),
+    exact ⟨⟨(hfront.closed.1 i (by simpa only [vec_deref_val] using hi)).toTermClosed,
       fun _ _ _ => hinS.2.2.1 i hi, (hinS.1.1 i hi).2.1.1⟩, (hinS.2.2.1 i hi).1⟩
   have hCtorFacts : ∀ c ∈ (alloc.vec.Vec.deref ctors).val,
       DeclFacts front.t front.env c.d ∧ c.fields.val ≤ 2 ^ 32 ∧ c.d.unsafe_ = false ∧ c.d.«partial» = false := by
     intro c hc
-    exact ⟨⟨hfront.closed.2 c (by simpa only [vec_deref_val] using hc),
+    exact ⟨⟨(hfront.closed.2 c (by simpa only [vec_deref_val] using hc)).toTermClosed,
       fun _ _ _ => ⟨(hinS.2.2.2 c hc).1, (hinS.2.2.2 c hc).2.1⟩, (hinS.1.2 c hc).2.1.1⟩,
       hfieldsC c (by simpa only [vec_deref_val] using hc), (hinS.2.2.2 c hc).1, (hinS.2.2.2 c hc).2.1⟩
   have hIndNoStr : ∀ i ∈ (alloc.vec.Vec.deref inds).val,
@@ -72270,12 +72263,12 @@ private theorem block_nat_flat_no_nat {reply : env.Environment → DeclMapReply}
     intro n hn; exact (hrecGood n (by simpa only [vec_deref_val] using hn)).1
   have hIndFacts : ∀ i ∈ (alloc.vec.Vec.deref inds).val, DeclFacts front.t front.env i.d ∧ i.d.unsafe_ = false := by
     intro i hi
-    exact ⟨⟨hfront.closed.1 i (by simpa only [vec_deref_val] using hi),
+    exact ⟨⟨(hfront.closed.1 i (by simpa only [vec_deref_val] using hi)).toTermClosed,
       fun _ _ _ => hinS.2.2.1 i hi, (hinS.1.1 i hi).2.1.1⟩, (hinS.2.2.1 i hi).1⟩
   have hCtorFacts : ∀ c ∈ (alloc.vec.Vec.deref ctors).val,
       DeclFacts front.t front.env c.d ∧ c.fields.val ≤ 2 ^ 32 ∧ c.d.unsafe_ = false := by
     intro c hc
-    exact ⟨⟨hfront.closed.2 c (by simpa only [vec_deref_val] using hc),
+    exact ⟨⟨(hfront.closed.2 c (by simpa only [vec_deref_val] using hc)).toTermClosed,
       fun _ _ _ => ⟨(hinS.2.2.2 c hc).1, (hinS.2.2.2 c hc).2.1⟩, (hinS.1.2 c hc).2.1.1⟩,
       hfieldsC c (by simpa only [vec_deref_val] using hc), (hinS.2.2.2 c hc).1⟩
   let natBlockNames : List Model.Name := `Nat.rec :: natBoolReservedNames
