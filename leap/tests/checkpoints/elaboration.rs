@@ -733,6 +733,16 @@ fn class_test_respects_reducibility_and_draws_the_telescope_names() {
     check_project(&[("Aeneas", include_str!("../fixtures/class_telescope.lean"))]);
 }
 
+#[test]
+fn variable_binders_use_scoped_instances() {
+    check_project(&[("Aeneas", include_str!("../fixtures/variable_scoped_instance.lean"))]);
+}
+
+#[test]
+fn syntax_match_splices_keep_generated_references() {
+    check_project(&[("Aeneas", include_str!("../fixtures/quotation_splice_references.lean"))]);
+}
+
 /// Lean linters read the terms of a declaration's info trees uninstantiated, as Lean records them: the index variable
 /// linter flags no variable that unification put in place after the term was recorded, as stock flags none.
 #[test]
