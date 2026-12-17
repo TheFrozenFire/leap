@@ -302,10 +302,10 @@ Once M1–M3 are solid, additional `vscode-lean4` features can be turned on incr
 
 ## Builds on
 
-- [A Lean stack in Rust](rust-stack.md)
-- [Native module artifacts](module-artifacts.md)
+- [A Lean stack in Rust](../../lab/ideas/rust-stack.md)
+- [Native module artifacts](../../lab/ideas/module-artifacts.md)
 - [`leap build`: building Lake projects on the stack](leap-build.md)
-- [Info's imported view and the module's overlay](info-view-overlays.md)
+- [Info's imported view and the module's overlay](../../lab/ideas/info-view-overlays.md)
 - [Memory architecture](memory-architecture.md)
 
 ## Open questions

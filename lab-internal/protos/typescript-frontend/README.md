@@ -1,6 +1,6 @@
 # TypeScript as a Lean frontend: sorting
 
-Question: can a Lean file import ordinary TypeScript and prove theorems about it, with the TypeScript left as it is? First step of [TypeScript as a Lean frontend](../../ideas/typescript-frontend.md).
+Question: can a Lean file import ordinary TypeScript and prove theorems about it, with the TypeScript left as it is? First step of [TypeScript as a Lean frontend](../../../lab/ideas/typescript-frontend.md).
 
 Two sorts in plain TypeScript, runnable with Node, each imported by a Lean file with `import_ts` and proved correct:
 

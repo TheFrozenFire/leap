@@ -1,6 +1,6 @@
 # TypeScript in Lean
 
-Lean files that import TypeScript modules and prove theorems about them, with the TypeScript left as it is. The design is [TypeScript as a Lean frontend](../ideas/typescript-frontend.md); the [prototype](../protos/typescript-frontend/README.md) showed the workflow on two sorts.
+Lean files that import TypeScript modules and prove theorems about them, with the TypeScript left as it is. The design is [TypeScript as a Lean frontend](../../lab/ideas/typescript-frontend.md); the [prototype](../protos/typescript-frontend/README.md) showed the workflow on two sorts.
 
 | directory | what |
 | --- | --- |

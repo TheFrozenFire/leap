@@ -1,6 +1,6 @@
 # Look up checked work in dean before compiling locally
 
-[Design](../ideas/dean-lookup.md) · [Related: faster decide](../../lab/discussion/faster-decide.md) · [Related: compilation](../../lab/discussion/faster-compilation.md)
+[Design](../ideas/dean-lookup.md) · [Related: faster decide](faster-decide.md) · [Related: compilation](faster-compilation.md)
 
 ## 2026-11-03 — Codex — opening proposal
 
