@@ -44445,6 +44445,29 @@ private theorem discovery_result_leaf {node : expr_ast.Node} {t : term.Terms}
     (raw_inv (termCell_of_unpack_ok phys.store.terms unpack) read)
   cases x <;> trivial
 
+/-- The right child sees the registry and cache resulting from the left child. -/
+private theorem discovery_result_binary {mid next : parse.Input} {st : inductive.Nested}
+    {a b : U32} {u v : RawTerm} {node : expr_ast.Node} {t : term.Terms}
+    (join : RawTerm → RawTerm → RawTerm)
+    (left : DiscoveryResult base rows lookup primary np ls N L reg ns s u st mid a)
+    (right : ∀ fresh, DiscoveryEffect base rows N L np ns s st mid fresh →
+      DiscoveryCacheAt lookup primary np ls N L (reg ++ fresh) mid.t.scope st →
+      DiscoveryResult base rows lookup primary np ls N L (reg ++ fresh) st mid v last next b)
+    (phy : TermsPhysOK mid.t) (post : TermsPhysOK next.t)
+    (build : term.Terms.node next.t node = .ok (j, t))
+    (shape : ∀ r w, RawTermDenotes (termCell next.t.scope) a r →
+      RawTermDenotes (termCell next.t.scope) b w → RawOfNode (termCell next.t.scope) node (join r w))
+    (combine : ∀ xs ys r w,
+      DiscoveryRewrite lookup primary np ls reg xs (block_decode N L u) (block_decode N L r) →
+      DiscoveryRewrite lookup primary np ls (reg ++ xs) ys (block_decode N L v) (block_decode N L w) →
+      DiscoveryRewrite lookup primary np ls reg (xs ++ ys) (block_decode N L x) (block_decode N L (join r w))) :
+    DiscoveryResult base rows lookup primary np ls N L reg ns s x last {next with t} j := by
+  obtain ⟨xs, r, first, ha, l, memo⟩ := left
+  obtain ⟨ys, w, second, hb, rstep, valid⟩ := right xs first memo
+  rw [List.append_assoc] at valid
+  exact discovery_result_node post (first.trans second phy post) valid (combine xs ys r w l rstep)
+    build (shape r w (ha.mono second.1.2.2.1.cells) hb)
+
 end DiscoveryReplace
 
 end DiscoverySimulation
