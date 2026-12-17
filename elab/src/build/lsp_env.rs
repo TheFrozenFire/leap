@@ -1476,7 +1476,7 @@ impl LspSession {
             }
 
             self.cx.e.suppress_elab_errors = false;
-            self.cx.e.leave_top_level_command(self.cx.e.m.project_opts);
+            self.cx.e.leave_top_level_command();
 
             // Submit all declarations of this command to the kernel and collect refusals immediately
             // so each command's snapshot owns its full diagnostic set (parse + elab + lint + kernel).

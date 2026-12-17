@@ -207,17 +207,10 @@ impl<C: Core> Elab<C> {
         self.enter_command_quot_context(hint);
     }
 
-    /// The end of a top-level command (`elabCommandTopLevel`): with `Elab.async` (in the project's options `project`
-    /// or set in the scope), its linters run in a task (`runLintersAsync`'s `wrapAsyncAsSnapshot`), forking the
-    /// command's declaration name generator.
-    pub fn leave_top_level_command(&mut self, project: crate::meta::Opts) {
-        let mut opts = project;
-        for (k, v) in self.scope.options.iter() {
-            opts.set(k, v);
-        }
-        if opts.elab_async {
-            self.command_aux_name_idx += 1;
-        }
+    /// The end of a top-level command (`elabCommandTopLevel`): clear per-command synchronous kernel refusals.
+    /// Command-level `auxDeclNGen` forks from async linters are recorded by `lean_meta_frontend_linters_with_trees`
+    /// running under `with_command_aux_names`, matching stock `elabCommandTopLevel` (including skipping `#guard_msgs`).
+    pub fn leave_top_level_command(&mut self) {
         self.clear_sync_kernel_refusals();
     }
 
