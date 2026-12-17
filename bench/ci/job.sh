@@ -91,7 +91,7 @@ run() {
     projects)
       build
       inputs
-      (cd elab && LEAP_TOOLCHAIN=$scratch/deps/leap/$(lmkey) ./native.sh target/release/leap-elab) ||
+      (set=$scratch/deps/leap/$(lmkey) && cd elab && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
         result failure "Native library link failed (native.sh)"
       bash bench/gate/shard-projects.sh "$out" || status=$?
       verdict projects "$status"
@@ -99,7 +99,7 @@ run() {
     cli)
       build
       inputs
-      (cd elab && LEAP_TOOLCHAIN=$scratch/deps/leap/$(lmkey) ./native.sh target/release/leap-elab) ||
+      (set=$scratch/deps/leap/$(lmkey) && cd elab && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
         result failure "Native library link failed (native.sh)"
       bash bench/gate/shard-cli.sh "$out"
       [ -s "$out/samples.json" ] || result error "CLI build or measurement failed before all four pairs completed"
