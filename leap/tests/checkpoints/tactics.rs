@@ -670,8 +670,3 @@ fn contextual_simp_hypotheses_reach_lean_callbacks() {
 fn cases_and_induction_use_active_scoped_eliminators() {
     check_project(&[("Aeneas", include_str!("../fixtures/scoped_eliminators.lean"))]);
 }
-
-#[test]
-fn nomatch_on_let_bound_equality_rejects_let_motive() {
-    check_project(&[("Aeneas", include_str!("../fixtures/nomatch_let_bound_eq.lean"))]);
-}

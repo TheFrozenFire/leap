@@ -1722,3 +1722,68 @@ public theorem downstream_uses_both (t : T) (h : ∀ x, t ≠ T.c0 x) (h2 : ∀ 
         "warm diamond private realization build failed:\nstdout:\n{stdout2}\nstderr:\n{stderr2}",
     );
 }
+
+/// `subst_core` / `intro_subst_eq` must reject `let`-bound motives (matching Lean's `mkEqNDRec`/`mkEqRec`
+/// binder-arity checks) so `unifyEq?` and `nomatch` fall back cleanly on equalities over `let`-declarations.
+#[test]
+fn nomatch_on_let_bound_equality_rejects_let_motive() {
+    use std::fs;
+    let fixture = Project::temporary("nomatch-let-eq");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let toolchain = concat!(env!("LEAN_TOOLCHAIN"), "\n");
+    let lakefile = "import Lake\nopen Lake DSL\n\npackage app\n\n@[default_target]\nlean_lib App\n";
+
+    let ws = root.join("ws");
+    fs::create_dir_all(ws.join("App")).unwrap();
+    fs::write(ws.join("lean-toolchain"), toolchain).unwrap();
+    fs::write(ws.join("lakefile.lean"), lakefile).unwrap();
+    fs::write(
+        ws.join("App/NomatchLet.lean"),
+        r#"inductive Tag where
+  | ind (n : Nat)
+  | ctor (n : Nat) (m : Nat)
+  | recInfo (a b c : Nat)
+
+def consumer (x : Tag)
+    (_h1 : ∀ a b c, x = Tag.recInfo a b c → False)
+    (_h2 : ∀ n m, x = Tag.ctor n m → False) : Nat :=
+  match x with
+  | .ind n => n
+  | .ctor n m => False.elim (_h2 n m rfl)
+  | .recInfo a b c => False.elim (_h1 a b c rfl)
+
+def let_bound_nomatch (n : Nat) : Nat :=
+  let c0 : Tag := .ind n
+  consumer c0 (fun _ _ _ h => nomatch h) (fun _ _ h => nomatch h)
+
+theorem let_bound_nomatch_with_dep (n : Nat) : True := by
+  let c0 : Tag := .ind n
+  have hdep : c0 = .ind n := rfl
+  let _ := hdep
+  have _ : ∀ a b c, c0 = Tag.recInfo a b c → False := fun _ _ _ h => nomatch h
+  exact trivial
+"#,
+    )
+    .unwrap();
+
+    let mut command = Command::new(&leap);
+    command
+        .env("HOME", &leap_home)
+        .env("XDG_CACHE_HOME", leap_home.join(".cache"))
+        .env("ELAN_HOME", &elan)
+        .env("LEAP_BUILD_CACHE", run_cache())
+        .env("LAKE_NO_CACHE", "1")
+        .env("LEAP_NATIVE", "off")
+        .env_remove("LEAN_PATH")
+        .env_remove("LEAP_LEAN_PATH")
+        .current_dir(&ws)
+        .args(["build", "App.NomatchLet"]);
+    let out = run_fixture_command(&mut command);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "nomatch_on_let_bound_equality_rejects_let_motive failed:\nstdout:\n{stdout}\nstderr:\n{stderr}",
+    );
+}
