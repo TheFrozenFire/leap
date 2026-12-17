@@ -524,11 +524,12 @@ fn build_with(
         let mut export = crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names);
         // Read the builtin state and resolve its initializer names in the same set as their declarations.
         if let Some((boot, parser)) = bootstrap.as_ref().zip(bootstrap_parser.as_ref()) {
-            let builtin = crate::parse::state::Export::load(parser.to_str().expect("bootstrap parser path"), &mut m.st.names).builtin;
-            export.builtin = boot.renaming(&mut m.st.names).apply(builtin);
+            let builtin = crate::parse::state::Export::load(parser.to_str().expect("bootstrap parser path"), &mut m.st.names).take_builtin();
+            export.set_builtin(boot.renaming(&mut m.st.names).apply(builtin));
         } else {
             let pairs: Vec<_> = set_renamed.iter().map(|(&a, &b)| (a, b)).collect();
-            export.builtin = super::equiv::RecordRenaming::new(&m.st.names, &pairs).apply(std::mem::take(&mut export.builtin));
+            let builtin = export.take_builtin();
+            export.set_builtin(super::equiv::RecordRenaming::new(&m.st.names, &pairs).apply(builtin));
         }
         for (name, module) in set.parser_modules(&mut m.st.names) {
             export.add(name, module);
@@ -592,8 +593,8 @@ fn build_with(
         let mut seen = rustc_hash::FxHashSet::default();
         let mut prefixes = Vec::new();
         for &k in &order {
-            let Some(module) = pexport.modules.get(&layout.names[k]) else { continue };
-            let prefix: Vec<_> = pexport.parser_sources(&module.imports, layout.module[k]).into_iter()
+            let Some(sources) = pexport.parser_sources_of(&layout.names[k], layout.module[k]) else { continue };
+            let prefix: Vec<_> = sources.into_iter()
                 .take_while(|name| dependency_names.contains(name)).collect();
             if !seen.contains(&prefix) {
                 prefixes.push(prefix.iter().map(|&name| name.to_owned()).collect());
