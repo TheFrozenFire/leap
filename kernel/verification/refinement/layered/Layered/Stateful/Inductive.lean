@@ -45065,6 +45065,142 @@ private theorem discovery_fresh_hit {base s out : parse.Input} {rows : U32 → O
   exact ⟨ext, discovery_clean_siblings entry clean sib, added,
     discovery_growth_batch push delta records.length_eq sib lt, records.imp fun _ _ h => h.advance grow⟩
 
+private theorem DiscoveryEffect.records
+    {base s out : parse.Input} {rows : U32 → Option env.Decl} {np : Nat}
+    {N : U32 → SessionHead} {L : U32 → ULevel} {ns last : inductive.Nested}
+    {reg fresh : Registry} {old : List DiscoveryAlloc}
+    (effect : DiscoveryEffect base rows N L np ns s last out fresh)
+    (phys : TermsPhysOK s.t) (post : TermsPhysOK out.t)
+    (prior : List.Forall₂ (DiscoveryRecord {base with t := s.t} rows N L np ns.ps s.t) old reg) :
+    ∃ added, DiscoveryGrowth ns last added fresh ∧
+      List.Forall₂ (DiscoveryRecord {base with t := out.t} rows N L np last.ps out.t)
+        (old ++ added) (reg ++ fresh) := by
+  obtain ⟨ext, _, added, delta, records⟩ := effect
+  have ps : last.ps = ns.ps := by rw [delta.1.2.2.2.2.2]
+  have grow := arenasExtend_terms_of_prefix (s := {base with t := s.t}) phys post ext.1
+  rw [ps]
+  exact ⟨added, delta, forall₂_append' (prior.imp fun _ _ h => (h.mono ext).advance grow) records⟩
+
+/-- Both branches produce a registry entry at the returned auxiliary's ordinal.
+Its recorded level copy supplies the arity check for the model hit. -/
+private theorem discovery_finish_hit
+    {base s out : parse.Input} {rows : U32 → Option env.Decl} {ns last : inductive.Nested}
+    {lookup : SessionHead → Option (ContainerAt SessionHead Model.Name)}
+    {primary : List SessionHead} {reg fresh : Registry} {old : List DiscoveryAlloc}
+    {N : U32 → SessionHead} {L : U32 → ULevel} {qs : List (U32 × RawTerm)}
+    {us : List U32} {blockLs : List RawUniv} {ordinal : Nat}
+    {ci : ContainerAt SessionHead Model.Name} {head aux y : U32}
+    {ds : List (DExpr SessionHead)} {raws : List RawTerm}
+    {handles names : List U32} {natOcc strOcc : Prop} {rs : List Model.Row} {d : env.Decl}
+    (phys : TermsPhysOK s.t) (post : TermsPhysOK out.t)
+    (prior : List.Forall₂ (DiscoveryRecord {base with t := s.t} rows N L qs.length ns.ps s.t) old reg)
+    (keys : NameKeysOK base.env) (den : DenotesName base head ci.occ) (row : rows head = some d)
+    (params : List.Forall₂ (DenotesName base) d.params.val ci.levelParams)
+    (entry : ContainerEntryOK rs ci.occ ci)
+    (ids : qs.map (fun q => q.1.val) = List.range qs.length)
+    (auxName : N aux = .priv ordinal) (lvls : (ns.levels.val.map L).map ULevel.toRaw = blockLs)
+    (get : lookup (N head) = some ci) (count : ci.nparams ≤ handles.length)
+    (read : List.Forall₂ (RawTermDenotes (termCell s.t.scope)) handles raws)
+    (closed : ∀ x ∈ raws.take ci.nparams, x.maxBound = 0)
+    (vals : List.Forall₂ (fun r d => closeFreeAt qs.length 0 (block_decode N L r) = some d)
+      (raws.take ci.nparams) ds)
+    (nat : natOcc ↔ ∃ h, sessionLitSupport true h ∧ (h ∈ primary ∨ ∃ a, a < reg.length ∧ SessionHead.priv a = h))
+    (str : strOcc ↔ ∃ h, sessionLitSupport false h ∧ (h ∈ primary ∨ ∃ a, a < reg.length ∧ SessionHead.priv a = h))
+    (heads : ∀ r ∈ raws, ∀ i, ConstIn i r → (i ∈ names ↔
+      N i ∈ primary ∨ ∃ a, a < reg.length ∧ SessionHead.priv a = N i))
+    (occ : ∃ h ∈ handles.take ci.nparams, ∃ r, RawTermDenotes (termCell s.t.scope) h r ∧ Occ names natOcc strOcc r)
+    (cache : DiscoveryCacheAt lookup primary qs.length blockLs N L reg s.t.scope ns)
+    (memo : last.replaced = ns.replaced)
+    (effect : DiscoveryEffect base rows N L qs.length ns s last out fresh)
+    (choice : DiscoverySelection reg fresh ci ((us.map L).map ULevel.toRaw) ds ordinal)
+    (output : RawTermDenotes (termCell out.t.scope) y ((raws.drop ci.nparams).foldl .app
+      ((qs.map fun p => RawTerm.free p.1).foldl .app (.const aux ns.levels.val)))) :
+    DiscoveryResult base rows lookup primary qs.length blockLs N L reg ns s
+      (raws.foldl .app (.const head us)) last out y := by
+  obtain ⟨_, _, records⟩ := effect.records phys post prior
+  have arity := discovery_chosen_arity records keys den row params entry choice
+  exact ⟨fresh, _, effect, output,
+    discovery_hit_rewrite ids auxName lvls get arity count read closed vals nat str heads occ choice,
+    cache.grow memo ⟨fresh, rfl⟩ effect.1.2.2.1.cells⟩
+
+private theorem DiscoveryStore.push_group {rows : U32 → Option env.Decl} {ns : inductive.Nested}
+    {s : parse.Input} {groups : alloc.vec.Vec Usize}
+    (phys : DiscoveryStore rows ns s)
+    (push : groups.val = ns.groups.val ++ [ns.mapping.len]) :
+    DiscoveryStore rows {ns with groups} s := by
+  have grow (wf : NestedTermsWF ns s.t) : NestedTermsWF {ns with groups} s.t := by
+    refine { wf with groups := ?_ }
+    intro g mem
+    change g ∈ groups.val at mem
+    rw [push, List.mem_append, List.mem_singleton] at mem
+    rcases mem with mem | rfl
+    · exact wf.groups g mem
+    · change ns.mapping.len.val ≤ ns.mapping.val.length
+      simp [alloc.vec.Vec.len, alloc.vec.Vec.val]
+  rcases phys with ⟨core, wf⟩ | ⟨ht, table, handles, wf, localNames⟩
+  · exact .inl ⟨core, {wf with terms := grow wf.terms}⟩
+  · exact .inr ⟨ht, table, handles, grow wf, localNames⟩
+
+private theorem discovery_select_run {base s out : parse.Input} {rows : U32 → Option env.Decl}
+    {N : U32 → SessionHead} {L : U32 → ULevel} {ci : ContainerAt SessionHead Model.Name}
+    {ls : List RawUniv} {ds : List (DExpr SessionHead)} {qs : List (U32 × RawTerm)}
+    {us : List U32} {raws : List RawTerm} {rs : List Model.Row} {args : small_args.Arguments}
+    {ns last : inductive.Nested} {r : U32} {reg : Registry} {np : Usize} {cached : Option (U32 × U32)}
+    {allocate : alloc.vec.Vec Usize → Result (core.result.Result U32 (error_ast.Error error.Diagnostic) ×
+      inductive.Nested × parse.Input)}
+    (entry : ContainerEntryOK rs ci.occ ci) (clean : ∀ d ∈ ds, dexprNoPriv d)
+    (len : ns.mapping.val.length = reg.length)
+    (before : TermsPhysOK base.t) (phys : DiscoveryStore rows ns s)
+    (usIn : ∀ l ∈ us, l.val < arenaLen s.t.u.levels)
+    (pre : TermsPrefix base.t s.t) (restore : NestedRestoreAt s.t.scope ns qs) (count : ns.np.val = qs.length)
+    (argsOK : ArgsOK args) (read : List.Forall₂ (RawTermDenotes (termCell s.t.scope)) (argsVal args) raws)
+    (levels : ∀ {i u}, DenotesLevel {base with t := out.t} i u → L i = u)
+    (batch : ∀ groups, allocate groups = .ok (.Ok r, last, out) →
+      DiscoveryBatch base rows N L ci ls ds qs us ((argsVal args).take np.val)
+        ((argsVal args).drop np.val) (raws.take np.val) (raws.drop np.val) {ns with groups} s none 0 r last out)
+    (found : match cached with
+      | none => ∀ e ∈ reg, e.key ≠ ⟨ci.occ, ci.sortIdx, ls, ds⟩
+      | some p => ∃ a : Fin reg.length, ns.mapping.val[a.val]? = some p ∧ reg[a].key = ⟨ci.occ, ci.sortIdx, ls, ds⟩)
+    (run : (match cached with
+      | none => do
+        let groups ← alloc.vec.Vec.push ns.groups ns.mapping.len
+        allocate groups
+      | some (aux, _) => do
+        let (head, t₁) ← term.Terms.constant s.t aux ns.levels.deref
+        let (applied, t₂) ← term.Terms.apps t₁ head ns.params.deref
+        let sl ← small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref args
+        let tail ← core.slice.index.Slice.index (core.slice.index.SliceIndexRangeFromUsizeSlice U32) sl { start := np }
+        let (value, t₃) ← term.Terms.apps t₂ applied tail
+        Result.ok (core.result.Result.Ok value, ns, {s with t := t₃})) = .ok (.Ok r, last, out)) :
+    last.replaced = ns.replaced ∧
+    ∃ fresh ordinal aux occ, DiscoveryEffect base rows N L qs.length ns s last out fresh ∧
+      last.mapping.val[ordinal]? = some (aux, occ) ∧ DiscoverySelection reg fresh ci ls ds ordinal ∧
+      RawTermDenotes (termCell out.t.scope) r ((raws.drop np.val).foldl .app
+        ((qs.map fun p => RawTerm.free p.1).foldl .app (.const aux ns.levels.val))) := by
+  cases cached with
+  | none =>
+    obtain ⟨groups, push, loop⟩ := bind_eq_ok run
+    have eq := vec_push_val_phys push
+    refine discovery_fresh_hit entry clean len found eq (batch groups loop) before (phys.push_group eq)
+      usIn ?_ pre restore count (forall₂_take' _ read) (discovery_drop _ read) levels
+    intro p mem
+    obtain ⟨_, den⟩ := Layered.Check.forall₂_mem_left read (List.mem_of_mem_take mem)
+    exact rawTermDenotes_lt phys.terms.store.terms.store den
+  | some pair =>
+    obtain ⟨aux, old⟩ := pair
+    obtain ⟨⟨head, t₁⟩, constant, run⟩ := bind_eq_ok run
+    obtain ⟨⟨applied, t₂⟩, apps, run⟩ := bind_eq_ok run
+    obtain ⟨sl, deref, run⟩ := bind_eq_ok run
+    obtain ⟨tail, drop, run⟩ := bind_eq_ok run
+    obtain ⟨⟨value, t₃⟩, finalApps, run⟩ := bind_eq_ok run
+    cases Result.ok_injective run
+    have eq := (Layered.Nbe.Physical.slice_range_from_val drop).1
+    rw [args_deref argsOK deref] at eq
+    obtain ⟨grow, ordinal, get, choice, den⟩ := discovery_cached_hit (ci := ci) (reg := reg)
+      (ls := ls) (ds := ds) (xs := raws.drop np.val) phys restore
+      (by rw [eq]; exact discovery_drop _ read) found constant apps finalApps
+    exact ⟨rfl, List.nil, ordinal, aux, old, discovery_effect_empty grow, get, choice, den⟩
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
