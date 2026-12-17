@@ -35,18 +35,31 @@ def withWorkspaceLock (wsDir : System.FilePath) (x : IO α) : IO α := do
 
 /-- A configuration olean omits the diagnostics of its elaboration. Keep configurations that
 produced messages local to this workspace, including on later loads when Lake reuses them silently. -/
-private def loadWorkspaceLogged (config : LoadConfig) : IO (Option Workspace × Log) := withWorkspaceLock config.wsDir do
-  let (ws?, log) ← (Lake.loadWorkspace config).run?
-  if log.maxLv ≥ .info then
-    let dir := config.wsDir / defaultLakeDir / "leap" / "config"
-    if ← dir.isDir then
-      IO.FS.writeFile (dir / "has-messages") ""
-  return (ws?, log)
+private def markConfigDiagnostics (config : LoadConfig) : IO Unit := do
+  let dir := config.wsDir / defaultLakeDir / "leap" / "config"
+  if ← dir.isDir then
+    IO.FS.writeFile (dir / "has-messages") ""
+
+/-- Stream the command's output as Lake does. Both loading and updating can elaborate lakefiles. -/
+private def runConfigCLI (config : LoadConfig) (act : LoggerIO α) : IO α := do
+  let logger ← ({} : LogConfig).getLogger (m := BaseIO)
+  let result ← withWorkspaceLock config.wsDir do
+    let reported ← IO.mkRef false
+    let result ← act.run?' fun e => do
+      if e.level ≥ .info then reported.set true
+      @MonadLog.logEntry _ logger e
+    if ← reported.get then markConfigDiagnostics config
+    return result
+  let some a := result | IO.Process.exit 1
+  return a
 
 /-- The workspace in the current directory as Lake loads it, with the toolchain installed at `installPath`. -/
 unsafe def loadWorkspaceHere (installPath : String) : IO Workspace := do
   let config ← loadConfigHere installPath
-  let (ws?, log) ← loadWorkspaceLogged config
+  let (ws?, log) ← withWorkspaceLock config.wsDir do
+    let (ws?, log) ← (Lake.loadWorkspace config).run?
+    if log.maxLv ≥ .info then markConfigDiagnostics config
+    return (ws?, log)
   let some ws := ws? | throw <| IO.userError s!"could not load Lake workspace {config.wsDir}: {log}"
   return ws
 
@@ -54,11 +67,7 @@ unsafe def loadWorkspaceHere (installPath : String) : IO Workspace := do
 Internal queries such as `options` return only their machine-readable output. -/
 unsafe def loadWorkspaceForCLI (installPath : String) : IO Workspace := do
   let config ← loadConfigHere installPath
-  let (ws?, log) ← loadWorkspaceLogged config
-  let logger ← ({} : LogConfig).getLogger (m := IO)
-  log.replay (logger := logger)
-  let some ws := ws? | IO.Process.exit 1
-  return ws
+  runConfigCLI config (Lake.loadWorkspace config)
 
 /-- `lake update PACKAGE…` in the current directory, with the toolchain installed at `installPath`: Lake's
 `updateManifest`, which resolves the root's dependencies (all, or `packages` and what they require), materializes them,
@@ -66,7 +75,7 @@ writes the manifest and runs the packages' post-update hooks, its log printed as
 unsafe def update (installPath : String) (packages : List String) : IO Unit := do
   let config ← loadConfigHere installPath
   let toUpdate := packages.foldl (·.insert <| stringToLegalOrSimpleName ·) {}
-  let some _ ← withWorkspaceLock config.wsDir (updateManifest config toUpdate).toBaseIO | IO.Process.exit 1
+  runConfigCLI config (updateManifest config toUpdate)
 
 /-- Serialize a `LeanOptions` map, tagging each entry with whether the Lean frontend declares it. -/
 def leanOptionsJ (frontend : OptionDecls) (opts : LeanOptions) : Json :=

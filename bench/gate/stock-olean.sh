@@ -2977,6 +2977,7 @@ for shared_cache in native prepared image-hashes; do
   [ -e "$HOME/.cache/leap/$shared_cache" ] && ln -sfn "$HOME/.cache/leap/$shared_cache" "$lcfg_home/.cache/leap/$shared_cache"
 done
 ln -sfn "$BIN" "$lcfg_dir/bin/leap"
+ln -sfn "$BIN" "$lcfg_dir/bin/lake"
 ln -sfn "$BIN" "$lcfg_dir/bin/lean"
 ln -sfn "$BIN" "$lcfg_dir/bin/leap-elab"
 lcfg_detail=$(
@@ -3041,6 +3042,14 @@ TOML
   run_lcfg "$lcfg_dir/ws-dep" "$LEAP" build >/dev/null
   # The user cache stays warm when only the workspace is cleaned.
   mv "$lcfg_dir/ws-dep/.lake/leap" "$lcfg_dir/first-load"
+  fresh=$(run_lcfg "$lcfg_dir/ws-dep" "$LEAP" build 2>&1)
+  [ "$(grep -c 'warning: .*dep/lakefile.lean:6:0: configuration diagnostic' <<< "$fresh")" = 1 ] || { echo "$fresh"; exit 1; }
+  # An update can elaborate the configuration before a build first imports it.
+  mv "$lcfg_dir/ws-dep/.lake/leap" "$lcfg_dir/second-load"
+  updated=$(run_lcfg "$lcfg_dir/ws-dep" "$lcfg_dir/bin/lake" update 2>&1)
+  [ "$(grep -c 'warning: .*dep/lakefile.lean:6:0: configuration diagnostic' <<< "$updated")" = 1 ] || { echo "$updated"; exit 1; }
+  run_lcfg "$lcfg_dir/ws-dep" "$LEAP" build >/dev/null
+  mv "$lcfg_dir/ws-dep/.lake/leap" "$lcfg_dir/after-update"
   fresh=$(run_lcfg "$lcfg_dir/ws-dep" "$LEAP" build 2>&1)
   [ "$(grep -c 'warning: .*dep/lakefile.lean:6:0: configuration diagnostic' <<< "$fresh")" = 1 ] || { echo "$fresh"; exit 1; }
   run_lcfg "$lcfg_dir/ws-dep" "$LEAP_ELAB" lake-options "$lcfg_dir/ws-dep" RootCfg >/dev/null
