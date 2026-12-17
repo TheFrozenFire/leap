@@ -38931,6 +38931,23 @@ private theorem minorWalk_mem_recIH {gs np inds levels pqs mqs} :
     · exact ⟨_, _, _, _, hRec⟩
     · exact minorWalk_mem_recIH hw p hp'
 
+private theorem fieldWalkT_args_avoid {rows₀ : List Model.Row} {avoid freeOk : OpenTerm → Prop}
+    {unary binary : List Model.Name} :
+    ∀ {d z : OpenTerm} {args0 : List OpenBinderT},
+      FieldWalkT rows₀ avoid freeOk unary binary d args0 z → ∀ q' ∈ args0, avoid q'.2
+  | _, _, _, .done, _, h => by cases h
+  | _, _, _, .expose _ hw', q', hq' => fieldWalkT_args_avoid hw' q' hq'
+  | _, _, _, .peel _ hav _ hw', q', hq' => by
+    rcases List.mem_cons.mp hq' with rfl | hq'
+    · exact hav
+    · exact fieldWalkT_args_avoid hw' q' hq'
+
+private theorem list_range_eq_map_finRange : ∀ n, List.range n = (List.finRange n).map Fin.val
+  | 0 => rfl
+  | n + 1 => by
+    rw [List.range_succ, List.finRange_succ_last, List.map_append, List.map_map, List.map_singleton]
+    exact congrArg (· ++ [n]) (list_range_eq_map_finRange n)
+
 private theorem block_decode_freeIn_false {N : U32 → SessionHead} {L : U32 → ULevel} {x : Nat}
     {r : RawTerm} (hr : ∀ i, ¬ FreeIn i r) : (block_decode N L r).freeIn x = false := by
   induction r with
@@ -39291,8 +39308,9 @@ private theorem block_gen_ctor_at {out : parse.Input} {ps unary binary recUniver
           (∀ cn, ConstIn cn r → ConstIn cn zqM.2) ∧
           ∀ cn, ConstIn cn r → ∃ idx rsh n rb, cr.2.2[idx]? = some (some (rsh, n)) ∧ PeelRaw rsh (pqs.length + idx) rb ∧ ConstIn cn rb)) := by
   intro N genP memberHead ctorHead
-  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind', mq, hPeelP, _, hRunF, _, hFPeel, hInd', hMq',
-    hSpHd, hSpLen, hSpTake, hWalkM, hRecE, hMinV, hZq2, ⟨hsW, hRunW⟩, _, _, _, _, hOpEq⟩ := hMinC
+  rcases hMinC with ⟨rbP, fqs, rbF, w, zq, idx, ind', mq, hPeelP, _, hRunF, _, hFPeel, hInd', hMq',
+    hSpHd, _, _, hWalkM, hRecE, hMinV, hZq2, ⟨_, hRunW⟩, hMinTail⟩
+  have hOpEq := hMinTail.2.2.2.2
   have hZqEq : zq = zqM := hMinV.functional hMinVar
   subst hZqEq
   -- Root decode
@@ -39487,20 +39505,7 @@ private theorem block_gen_ctor_at {out : parse.Input} {ps unary binary recUniver
         fun e he x hx => hZSc x ((openTermH_freeIn_spine (t := trees.tails j c gIdx)).2 e
           (by rw [hZSp]; exact List.mem_append_right _ he) hx)⟩
     · by_cases ha : a < reg.length
-      · have go : ∀ {d z : OpenTerm} {args0 : List OpenBinderT},
-            FieldWalkT rows₀ (fun x => OpenTerm.mentions ((b.types.map fun t => SessionHead.name t.sig.name) ++
-              List.ofFn (fun a' : Fin reg.length => SessionHead.priv a'.val)) x = false)
-              (fun x => ∀ y ∈ recIdsBeforeT (trees.fields j c) (trees.exits j c) gIdx.val, x.freeIn y = false)
-              unary binary d args0 z → ∀ q' ∈ args0, OpenTerm.mentions ((b.types.map fun t => SessionHead.name t.sig.name) ++
-                List.ofFn (fun a' : Fin reg.length => SessionHead.priv a'.val)) q'.2 = false := by
-          intro d z args0 hw'; induction hw' with
-          | done => intro _ h; cases h
-          | expose _ _ ih => exact ih
-          | peel _ hav _ _ ih =>
-            intro q' hq'; rcases List.mem_cons.mp hq' with rfl | hq'
-            · exact hav
-            · exact ih q' hq'
-        exact hAvPriv a ha q.2 (go hW.1 q hq)
+      · exact hAvPriv a ha q.2 (fieldWalkT_args_avoid hW.1 q hq)
       · exact (hPriv a (hDomMOf a ha)).1 q hq
     · have hExit := hW.2.1
       rw [hEx] at hExit
@@ -39633,13 +39638,8 @@ private theorem block_gen_ctor_at {out : parse.Input} {ps unary binary recUniver
           | .recursive _ _ => true
           | .ordinary => false).map Fin.val := by
       have hRg : List.range fqs.length = (List.finRange gc.fields.length).map Fin.val := by
-        have go : ∀ n, List.range n = (List.finRange n).map Fin.val := by
-          intro n; induction n with
-          | zero => rfl
-          | succ n ih =>
-            rw [List.range_succ, List.finRange_succ_last, List.map_append, List.map_map, List.map_singleton]
-            exact congrArg (· ++ [n]) ih
-        rw [show gc.fields.length = fqs.length from hGcFieldsLen]; exact go fqs.length
+        rw [show gc.fields.length = fqs.length from hGcFieldsLen]
+        exact list_range_eq_map_finRange fqs.length
       rw [hRg, List.filter_map]
       congr 1; apply List.filter_congr; intro f _
       have hlt : f.val < (trees.fields j c).length := hGcFLen ▸ f.isLt
@@ -39654,13 +39654,13 @@ private theorem block_gen_ctor_at {out : parse.Input} {ps unary binary recUniver
       simp only [gc, List.map_map]; rfl
     exact hL.trans (hIhsFields'.trans hFiltEq)
   · intro h hh
-    obtain ⟨ih0, hih0, rfl⟩ := List.mem_map.mp hh
-    obtain ⟨tgt0, idx0, _, hEx0, -, -, hArgsL, hIdxL, hArgsS, hIdxS, -⟩ := hIhsAll ih0 hih0
+    rcases List.mem_map.mp hh with ⟨ih0, hih0, rfl⟩
+    rcases hIhsAll ih0 hih0 with ⟨tgt0, idx0, _, hEx0, hRest⟩
     have hlt : ih0.field.val < (trees.fields j c).length := hFqsLen ▸ ih0.field.isLt
     rw [List.getElem?_ofFn, dite_eq_left hlt] at hEx0
     have hEx' : trees.exits j c ⟨ih0.field.val, hlt⟩ = .recursive tgt0 idx0 := Option.some.inj hEx0
-    refine ⟨?_, hArgsS, hIdxL, hIdxS⟩
-    simp only [hEx', hArgsL]
+    refine ⟨?_, hRest.2.2.2.2.1, hRest.2.2.2.1, hRest.2.2.2.2.2.1⟩
+    simp only [hEx', hRest.2.2.1]
   · rw [hOpEq, minorOpened]
     have h1 : gc.fields.map Prod.fst = fqs.map (·.1.val) := by
       simp only [gc, gcFields, List.map_map]; rfl
@@ -39672,33 +39672,30 @@ private theorem block_gen_ctor_at {out : parse.Input} {ps unary binary recUniver
     rw [hRuleEq]; dsimp only [gc]; rw [List.map_map (l := ihs)]
     exact hDenPair.2 preGen' hPreFst hPreBindEq P_raw M_raw Mi_raw hPre
   · intro x hx
-    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
+    rcases List.mem_map.mp hx with ⟨q, hq, rfl⟩
     exact ⟨q.2, rfl, fun cn hcn => constIn_of_peelRaw hPeelP (constIn_of_substBlock_frees (hFPQ q hq cn hcn))⟩
   · intro e he
-    obtain ⟨rt, hrt, rfl⟩ := List.mem_map.mp he
+    rcases List.mem_map.mp he with ⟨rt, hrt, rfl⟩
     exact ⟨rt, rfl, fun cn hcn => constIn_of_peelRaw hPeelP (constIn_of_substBlock_frees (hFPR cn
       (constIn_of_substBlock_frees (constIn_of_spine_arg (List.mem_of_mem_drop hrt) hcn))))⟩
   · intro h hh
-    obtain ⟨ih0, hih0, rfl⟩ := List.mem_map.mp hh
-    obtain ⟨p, hpMem, hF2p⟩ := Layered.Check.forall₂_mem_left_mem hIhsF2 hih0
-    obtain ⟨-, hArgsEq, hIdxEq, -, -, hC1, hC2⟩ := hF2p
-    obtain ⟨_, _, _, _, -, _, _, _, _, -, -, -, -, -, -, -, -, -, hP2Eq⟩ := minorWalk_mem_recIH hWalkM p hpMem
-    have hInZq : ∀ cn, ConstIn cn p.2.2 → ConstIn cn zq.2 := by
-      intro cn hcn
-      rw [hZq2]
-      exact constIn_bindRaw.mpr (.inr (constIn_bindRaw.mpr (.inl ⟨p.2, List.mem_map.mpr ⟨p, hpMem, rfl⟩, hcn⟩)))
+    rcases List.mem_map.mp hh with ⟨ih0, hih0, rfl⟩
+    rcases Layered.Check.forall₂_mem_left_mem hIhsF2 hih0 with ⟨p, hpMem, hF2p⟩
+    rcases minorWalk_mem_recIH hWalkM p hpMem with ⟨_, _, _, _, -, _, _, _, _, hRecBody⟩
+    have hP2Eq := hRecBody.2.2.2.2.2.2.2.2.2
+    have hInZq : ∀ cn, ConstIn cn p.2.2 → ConstIn cn zq.2 := fun cn hcn =>
+      hZq2.symm ▸ constIn_bindRaw.mpr (.inr (constIn_bindRaw.mpr (.inl ⟨p.2, List.mem_map.mpr ⟨p, hpMem, rfl⟩, hcn⟩)))
     refine ⟨fun x hx => ?_, fun e he => ?_⟩
-    · rw [hArgsEq] at hx
-      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
-      refine ⟨q.2, rfl, fun cn hcn => hInZq cn (by rw [hP2Eq]; exact constIn_bindRaw.mpr (.inl ⟨q, hq, hcn⟩)), fun cn hcn => ?_⟩
-      obtain ⟨idx0, rsh0, n0, rb0, hat, hp, hc⟩ := hC1 q hq cn hcn
+    · rw [hF2p.2.1] at hx
+      rcases List.mem_map.mp hx with ⟨q, hq, rfl⟩
+      refine ⟨q.2, rfl, fun cn hcn => hInZq cn (hP2Eq.symm ▸ constIn_bindRaw.mpr (.inl ⟨q, hq, hcn⟩)), fun cn hcn => ?_⟩
+      rcases hF2p.2.2.2.2.2.1 q hq cn hcn with ⟨idx0, rsh0, n0, rb0, hat, hp, hc⟩
       exact ⟨idx0, rsh0, n0, rb0, hat, Nat.zero_add idx0 ▸ hp, hc⟩
-    · rw [hIdxEq] at he
-      obtain ⟨rt, hrt, rfl⟩ := List.mem_map.mp he
-      refine ⟨rt, rfl, fun cn hcn => hInZq cn (by
-          rw [hP2Eq]
-          exact constIn_bindRaw.mpr (.inr (.inl (constIn_foldl_app.mpr (.inr ⟨rt, hrt, hcn⟩))))), fun cn hcn => ?_⟩
-      obtain ⟨idx0, rsh0, n0, rb0, hat, hp, hc⟩ := hC2 rt hrt cn hcn
+    · rw [hF2p.2.2.1] at he
+      rcases List.mem_map.mp he with ⟨rt, hrt, rfl⟩
+      refine ⟨rt, rfl, fun cn hcn => hInZq cn (hP2Eq.symm ▸
+        constIn_bindRaw.mpr (.inr (.inl (constIn_foldl_app.mpr (.inr ⟨rt, hrt, hcn⟩))))), fun cn hcn => ?_⟩
+      rcases hF2p.2.2.2.2.2.2 rt hrt cn hcn with ⟨idx0, rsh0, n0, rb0, hat, hp, hc⟩
       exact ⟨idx0, rsh0, n0, rb0, hat, Nat.zero_add idx0 ▸ hp, hc⟩
 
 
