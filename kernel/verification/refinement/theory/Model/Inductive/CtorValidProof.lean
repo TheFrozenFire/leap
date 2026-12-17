@@ -112,70 +112,41 @@ private theorem term_levelsIn_toOpen_substLevels_cv {ps_r ps : List Name} {us : 
 private theorem openTerm_levelsIn_mapVars_cv {ps : List Name} {priv : Nat → Name}
     {fb : Nat → Nat → OpenTerm} {ff : Nat → Nat → OpenTerm}
     (hfb : ∀ d i, Term.LevelsIn ps (OpenTerm.close priv (fb d i)))
-    (hff : ∀ d x, Term.LevelsIn ps (OpenTerm.close priv (ff d x))) :
-    ∀ {t : OpenTerm} (d : Nat),
-      Term.LevelsIn ps (OpenTerm.close priv t) →
-      Term.LevelsIn ps (OpenTerm.close priv (t.mapVars fb ff d))
-  | .bound i, d, _ => hfb d i
-  | .free x, d, _ => hff d x
-  | .sort _, _, h => h
-  | .const _ _, _, h => h
-  | .app f a, d, ⟨h1, h2⟩ =>
-    ⟨openTerm_levelsIn_mapVars_cv hfb hff (t := f) d h1,
-     openTerm_levelsIn_mapVars_cv hfb hff (t := a) d h2⟩
-  | .lam t b, d, ⟨h1, h2⟩ =>
-    ⟨openTerm_levelsIn_mapVars_cv hfb hff (t := t) d h1,
-     openTerm_levelsIn_mapVars_cv hfb hff (t := b) (d + 1) h2⟩
-  | .pi t b, d, ⟨h1, h2⟩ =>
-    ⟨openTerm_levelsIn_mapVars_cv hfb hff (t := t) d h1,
-     openTerm_levelsIn_mapVars_cv hfb hff (t := b) (d + 1) h2⟩
-  | .letE t v b, d, ⟨h1, h2, h3⟩ =>
-    ⟨openTerm_levelsIn_mapVars_cv hfb hff (t := t) d h1,
-     openTerm_levelsIn_mapVars_cv hfb hff (t := v) d h2,
-     openTerm_levelsIn_mapVars_cv hfb hff (t := b) (d + 1) h3⟩
-  | .proj _ _ s, d, h => openTerm_levelsIn_mapVars_cv hfb hff (t := s) d h
-  | .natLit _, _, _ => trivial
-  | .strLit _, _, _ => trivial
+    (hff : ∀ d x, Term.LevelsIn ps (OpenTerm.close priv (ff d x)))
+    {t : OpenTerm} (d : Nat) (ht : Term.LevelsIn ps (OpenTerm.close priv t)) :
+    Term.LevelsIn ps (OpenTerm.close priv (t.mapVars fb ff d)) :=
+  (openTerm_levelsIn_close_iff priv ps _).mpr <|
+    OpenTermH.levelsIn_mapVars (fun d i => (openTerm_levelsIn_close_iff priv ps _).mp (hfb d i))
+      (fun d x => (openTerm_levelsIn_close_iff priv ps _).mp (hff d x)) d
+      ((openTerm_levelsIn_close_iff priv ps _).mp ht)
 
 private theorem openTerm_levelsIn_shift_cv {ps : List Name} {priv : Nat → Name}
     {t : OpenTerm} (k : Nat) (ht : Term.LevelsIn ps (OpenTerm.close priv t)) :
     Term.LevelsIn ps (OpenTerm.close priv (t.shift k)) :=
-  openTerm_levelsIn_mapVars_cv (fun _ _ => by dsimp [OpenTerm.close, Term.LevelsIn])
-    (fun _ _ => by dsimp [OpenTerm.close, Term.LevelsIn]) 0 ht
+  (openTerm_levelsIn_close_iff priv ps _).mpr <|
+    OpenTermH.levelsIn_shift k ((openTerm_levelsIn_close_iff priv ps _).mp ht)
 
 private theorem openTerm_levelsIn_substOne_cv {ps : List Name} {priv : Nat → Name} {v : OpenTerm}
     (hv : Term.LevelsIn ps (OpenTerm.close priv v)) {t : OpenTerm} (d : Nat)
     (ht : Term.LevelsIn ps (OpenTerm.close priv t)) :
     Term.LevelsIn ps (OpenTerm.close priv (t.substOne v d)) :=
-  openTerm_levelsIn_mapVars_cv
-    (fun d' i => by
-      by_cases h1 : i < d'
-      · simp [h1, OpenTerm.close, Term.LevelsIn]
-      · by_cases h2 : i = d'
-        · simp [h2]; exact openTerm_levelsIn_shift_cv d' hv
-        · simp [h1, h2, OpenTerm.close, Term.LevelsIn])
-    (fun _ _ => by dsimp [OpenTerm.close, Term.LevelsIn]) d ht
+  (openTerm_levelsIn_close_iff priv ps _).mpr <|
+    OpenTermH.levelsIn_substOne ((openTerm_levelsIn_close_iff priv ps _).mp hv) d
+      ((openTerm_levelsIn_close_iff priv ps _).mp ht)
 
-private theorem openTerm_levelsIn_apps_iff_cv {ps : List Name} {priv : Nat → Name} :
-    ∀ {f : OpenTerm} {xs : List OpenTerm},
-      Term.LevelsIn ps (OpenTerm.close priv (f.apps xs)) ↔
-        Term.LevelsIn ps (OpenTerm.close priv f) ∧
-        ∀ x ∈ xs, Term.LevelsIn ps (OpenTerm.close priv x)
-  | _, [] => by simp [OpenTermH.apps]
-  | f, x :: xs => by
-    constructor
-    · intro h
-      have ⟨hfx, hxs⟩ := (openTerm_levelsIn_apps_iff_cv (f := .app f x) (xs := xs)).mp h
-      exact ⟨hfx.1, fun z hz => (List.mem_cons.mp hz).elim (fun hEq => hEq ▸ hfx.2) (hxs z)⟩
-    · intro ⟨hf, hxs⟩
-      exact (openTerm_levelsIn_apps_iff_cv (f := .app f x) (xs := xs)).mpr
-        ⟨⟨hf, hxs x (List.mem_cons_self ..)⟩, fun z hz => hxs z (List.mem_cons_of_mem _ hz)⟩
+private theorem openTerm_levelsIn_apps_iff_cv {ps : List Name} {priv : Nat → Name}
+    {f : OpenTerm} {xs : List OpenTerm} :
+    Term.LevelsIn ps (OpenTerm.close priv (f.apps xs)) ↔
+      Term.LevelsIn ps (OpenTerm.close priv f) ∧
+      ∀ x ∈ xs, Term.LevelsIn ps (OpenTerm.close priv x) := by
+  simp only [openTerm_levelsIn_close_iff, OpenTermH.levelsIn_apps_iff]
 
 private theorem openTerm_levelsIn_spine_cv {ps : List Name} {priv : Nat → Name} {e : OpenTerm}
     (h : Term.LevelsIn ps (OpenTerm.close priv e)) :
     Term.LevelsIn ps (OpenTerm.close priv e.spine.1) ∧
-    ∀ x ∈ e.spine.2, Term.LevelsIn ps (OpenTerm.close priv x) :=
-  openTerm_levelsIn_apps_iff_cv.mp (by rw [openTermH_spine_apps_eq e]; exact h)
+    ∀ x ∈ e.spine.2, Term.LevelsIn ps (OpenTerm.close priv x) := by
+  simp only [openTerm_levelsIn_close_iff] at h ⊢
+  exact OpenTermH.levelsIn_spine h
 
 private theorem exposeStepCanon_levelsIn_cv {rows₀ : List Row} {ps : List Name} {priv : Nat → Name}
     (hrows : ∀ r ∈ rows₀, ∀ v h, r.kind = .definition v h →
@@ -1974,14 +1945,10 @@ start_proof matchedBinders_defAux_equiv {P : Pred} {b : BlockDecl} {syn : BlockS
     revert hgK hparam hP_xs hbs_s_cl hbs_b_cl hnd hE hdefs hgB hregFormer hΓs_k hΓb_k hty_s hty_b htake_eq hrs_j hrb_j0
 
 resume_proof matchedBinders_defAux_equiv := by
-  have hrb_j : Reads (defAuxEnv P b syn bev) .all (defAuxRoles P b syn bev)
-      syn.universes bev.universes_nodup
-      (LocalTele.ofCtx (Γ ++ Δ_s.take k' (Nat.le_of_lt hk')))
-      (localMapT (xs ++ (bs_s.take k').map Prod.fst) (n + k'))
-      (OpenTerm.close bev.priv (bs_b[j_b]).2) (Δ_b.proj j_s) := by
-    rw [htake_eq]
-    exact reads_ofCtx_ctxEquiv_cv hE bev.universes_nodup hΓb_k hΓs_k
-      (ctxEquiv_symm heq_k) hrb_j0 hty_b0
+  have hrb_j := reads_ofCtx_ctxEquiv_cv hE bev.universes_nodup hΓb_k hΓs_k
+    (ctxEquiv_symm heq_k) hrb_j0 hty_b0
+  have htake_j : (bs_b.take j_b.val).map Prod.fst = (bs_s.take k').map Prod.fst := htake_eq.symm
+  rw [htake_j] at hrb_j
   revert hgK hparam hP_xs hbs_s_cl hbs_b_cl hnd hdefs hgB hregFormer hty_s hty_b hrs_j hrb_j
 
 resume_proof matchedBinders_defAux_equiv := by
@@ -3191,29 +3158,14 @@ private theorem openTerm_lvlMapEq_bindRaw_cv {isLam : Bool} :
     | false => exact .pi hA (habs 0 hbody)
     | true => exact .lam hA (habs 0 hbody)
 
-private theorem openTerm_levelsIn_bindRaw_cv {ps : List Name} {priv : Nat → Name} {isLam : Bool} :
-    ∀ {bs : List OpenBinderT} {t : OpenTerm},
-      (∀ p ∈ bs, Term.LevelsIn ps (OpenTerm.close priv p.2)) →
-      Term.LevelsIn ps (OpenTerm.close priv t) →
-      Term.LevelsIn ps (OpenTerm.close priv (OpenTermH.bindRaw isLam bs t))
-  | [], _, _, ht => ht
-  | (i, A) :: rest, t, hbs, ht => by
-    have hA := hbs (i, A) (List.mem_cons_self ..)
-    have hrest := openTerm_levelsIn_bindRaw_cv (isLam := isLam)
-      (fun p hp => hbs p (List.mem_cons_of_mem _ hp)) ht
-    have habs : ∀ (d : Nat) (x : OpenTerm),
-        Term.LevelsIn ps (OpenTerm.close priv x) →
-        Term.LevelsIn ps (OpenTerm.close priv (x.abstractAt i d)) := by
-      intro d x hx; induction x generalizing d with
-      | bound _ | sort _ | const _ _ | natLit _ | strLit _ => exact hx
-      | free y => unfold OpenTermH.abstractAt OpenTermH.mapVars; split <;> trivial
-      | app _ _ ih1 ih2 => exact ⟨ih1 d hx.1, ih2 d hx.2⟩
-      | lam _ _ ih1 ih2 | pi _ _ ih1 ih2 => exact ⟨ih1 d hx.1, ih2 (d + 1) hx.2⟩
-      | letE _ _ _ ih1 ih2 ih3 => exact ⟨ih1 d hx.1, ih2 d hx.2.1, ih3 (d + 1) hx.2.2⟩
-      | proj _ _ _ ih => exact ih d hx
-    cases isLam with
-    | false => exact ⟨hA, habs 0 _ hrest⟩
-    | true => exact ⟨hA, habs 0 _ hrest⟩
+private theorem openTerm_levelsIn_bindRaw_cv {ps : List Name} {priv : Nat → Name} {isLam : Bool}
+    {bs : List OpenBinderT} {t : OpenTerm}
+    (hbs : ∀ p ∈ bs, Term.LevelsIn ps (OpenTerm.close priv p.2))
+    (ht : Term.LevelsIn ps (OpenTerm.close priv t)) :
+    Term.LevelsIn ps (OpenTerm.close priv (OpenTermH.bindRaw isLam bs t)) :=
+  (openTerm_levelsIn_close_iff priv ps _).mpr <|
+    OpenTermH.levelsIn_bindRaw (fun p hp => (openTerm_levelsIn_close_iff priv ps _).mp (hbs p hp))
+      ((openTerm_levelsIn_close_iff priv ps _).mp ht)
 
 private theorem scopedT_bindRaw_cv {isLam : Bool} :
     ∀ {xs : List Nat} {bs : List OpenBinderT} {t : OpenTerm},
@@ -3719,17 +3671,10 @@ finish_proof installed_ord_reads_P_cv := by
   exact hwr_fin_eq hg_eq (by rw [hg_eq]; exact hgK) hgK (by rw [hg_eq]; exact hord_ids_len) hord_ids_len
     hord_ids_get hnd_ord ht_cl ht_sc hargs_noPriv htail_noPriv hr_fin ⟨evK.u g_ev, hty_fin⟩
 
-private theorem openTerm_levelsIn_close_congr_cv {ps : List Name} {priv₁ priv₂ : Nat → Name} :
-    ∀ {t : OpenTerm}, Term.LevelsIn ps (OpenTerm.close priv₁ t) → Term.LevelsIn ps (OpenTerm.close priv₂ t)
-  | .bound _, h | .free _, h | .sort _, h | .natLit _, h | .strLit _, h => h
-  | .const (.name _) _, h | .const (.priv _) _, h => h
-  | .app f a, ⟨h1, h2⟩ => ⟨openTerm_levelsIn_close_congr_cv (t := f) h1, openTerm_levelsIn_close_congr_cv (t := a) h2⟩
-  | .lam A B, ⟨h1, h2⟩ => ⟨openTerm_levelsIn_close_congr_cv (t := A) h1, openTerm_levelsIn_close_congr_cv (t := B) h2⟩
-  | .pi A B, ⟨h1, h2⟩ => ⟨openTerm_levelsIn_close_congr_cv (t := A) h1, openTerm_levelsIn_close_congr_cv (t := B) h2⟩
-  | .letE A v B, ⟨h1, h2, h3⟩ =>
-    ⟨openTerm_levelsIn_close_congr_cv (t := A) h1, openTerm_levelsIn_close_congr_cv (t := v) h2,
-      openTerm_levelsIn_close_congr_cv (t := B) h3⟩
-  | .proj (.name _) _ s, h | .proj (.priv _) _ s, h => openTerm_levelsIn_close_congr_cv (t := s) h
+private theorem openTerm_levelsIn_close_congr_cv {ps : List Name} {priv₁ priv₂ : Nat → Name}
+    {t : OpenTerm} (h : Term.LevelsIn ps (OpenTerm.close priv₁ t)) :
+    Term.LevelsIn ps (OpenTerm.close priv₂ t) :=
+  (openTerm_levelsIn_close_iff priv₂ ps t).mpr ((openTerm_levelsIn_close_iff priv₁ ps t).mp h)
 
 private theorem dexpr_lift_closedAt_cv :
     ∀ {d : DExpr SessionHead} {amt cut k : Nat},
