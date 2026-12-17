@@ -633,3 +633,21 @@ fn simp_preprocess_leaves_not_mvar_as_eq_false() {
 fn tactics_propagate_runtime_limits_and_backtrack_ordinary_errors() {
     check_project(&[("CompPoly", include_str!("../fixtures/tactic_runtime_propagation.lean"))]);
 }
+
+/// Tactic subgoal tag suffixes (`split` `isTrue`/`isFalse`, `refine` `refine_i`, `match` `match_i`, `calc`
+/// `calc.step`, and `conv` `congr` parameter tags) append before macro scopes (`hygiene::append_tag`), so `case`
+/// selects them after hygienic parents such as `by_cases`.
+#[test]
+fn hygienic_goal_tag_suffixes_resolve_in_case() {
+    check_project(&[("CompPoly", include_str!("../fixtures/hygienic_goal_tag_suffixes.lean"))]);
+}
+
+#[test]
+fn contextual_simp_hypotheses_reach_lean_callbacks() {
+    check_project(&[("Aeneas", include_str!("../fixtures/contextual_callback.lean"))]);
+}
+
+#[test]
+fn cases_and_induction_use_active_scoped_eliminators() {
+    check_project(&[("Aeneas", include_str!("../fixtures/scoped_eliminators.lean"))]);
+}
