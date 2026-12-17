@@ -40946,7 +40946,7 @@ private theorem localMapT_eq_findIdx {n : Nat} :
     have hidx : (ids0 ++ qs.map (·.1.val)).idxOf? i.val = some (n + j) := by
       rw [List.idxOf?_eq_some_iff]
       refine ⟨by simp [hlen0]; omega, by
-        rw [List.getElem_append_right (hKAllLen.symm ▸ Nat.le_add_right _ _), List.getElem_map]
+        rw [List.getElem_append_right (by omega), List.getElem_map]
         have : n + j - ids0.length = j := by omega
         simp only [this, hiEq], fun k hk => ?_⟩
       by_cases hkn : k < n
@@ -65829,7 +65829,7 @@ private theorem block_route_reads_exits
       cases ex with
       | ordinary => exact hNew.elim
       | recursive arity Δ t' κ _ _ =>
-        exact ⟨hNew.1, by simpa [hLen] using hNew.2.1, hNew.2.2⟩
+        exact ⟨hNew.1, by dsimp only; rw [hLen]; exact hNew.2.1, hNew.2.2⟩
 
 private theorem block_route_reads_ret
     {hps : ps.Nodup} {priv : Nat → Model.Name}
@@ -65987,24 +65987,23 @@ private theorem block_route_reads_entry
   dsimp only
   intro a
   let a₀ : Fin reg.length := a.cast hReg
-  have hGetReg : synHost.registry[a] = AuxEntryAt.rename ν reg[a₀] := by
-    change (reg.map (AuxEntryAt.rename ν))[a.val] = _
-    exact List.getElem_map _
-  have hKeyOcc : (synHost.registry[a]).key.containerOcc = ν.f reg[a₀].key.containerOcc := by
+  have hGetReg : synHost.registry[a.val]'a.isLt = AuxEntryAt.rename ν (reg[a₀.val]'a₀.isLt) :=
+    List.getElem_map (l := reg) (f := AuxEntryAt.rename ν) (i := a.val) (h := a.isLt)
+  have hKeyOcc : (synHost.registry[a.val]'a.isLt).key.containerOcc = ν.f (reg[a₀.val]'a₀.isLt).key.containerOcc := by
     rw [hGetReg]; rfl
-  have hKeyLv : (synHost.registry[a]).key.rawLevels = reg[a₀].key.rawLevels := by
+  have hKeyLv : (synHost.registry[a.val]'a.isLt).key.rawLevels = (reg[a₀.val]'a₀.isLt).key.rawLevels := by
     rw [hGetReg]; rfl
-  have hKeyArgs : (synHost.registry[a]).key.abstractedParams.map OpenTerm.ofDExpr =
-      (reg[a₀].key.abstractedParams.map OpenTerm.ofDExpr).map (OpenTerm.rename ν) := by
+  have hKeyArgs : (synHost.registry[a.val]'a.isLt).key.abstractedParams.map OpenTerm.ofDExpr =
+      ((reg[a₀.val]'a₀.isLt).key.abstractedParams.map OpenTerm.ofDExpr).map (OpenTerm.rename ν) := by
     rw [hGetReg]
     simp only [AuxEntryAt.rename, AuxKeyAt.rename, List.map_map, Function.comp_def, openTerm_ofDExpr_rename]
-  let us := reg[a₀].key.rawLevels.map ULevel.ofRaw
-  let args := (reg[a₀].key.abstractedParams.map OpenTerm.ofDExpr).map (OpenTerm.rename ν)
+  let us := (reg[a₀.val]'a₀.isLt).key.rawLevels.map ULevel.ofRaw
+  let args := ((reg[a₀.val]'a₀.isLt).key.abstractedParams.map OpenTerm.ofDExpr).map (OpenTerm.rename ν)
   let claim (n m : Nat) (f : FormerEv host.E ps.length (n + m)) (a' : Fin m)
       (ev : EntryEv (p := n) (r := m) f a') (names : Fin n → Model.Name)
       (hi : Function.Injective names) (hf : ∀ j, host.ρ.coord (names j) = none) :=
     let ρ := axRoles host.ρ (fun i => f.A (Fin.castAdd m i)) names hi hf n (Nat.le_refl _)
-    host.ρ.coord (ν.f reg[a₀].key.containerOcc) = some (.ind ev.η ev.sort) ∧
+    host.ρ.coord (ν.f (reg[a₀.val]'a₀.isLt).key.containerOcc) = some (.ind ev.η ev.sort) ∧
     (∃ hus : us.length = ev.J.nlevels, ∀ i : Fin ev.J.nlevels,
       ULevel.Denotes ps (us[i.val]'(by rw [hus]; exact i.isLt)) (ev.us i)) ∧
     ∃ hargs : args.length = ev.J.nparams, ∀ i : Fin ev.J.nparams,
@@ -66012,18 +66011,19 @@ private theorem block_route_reads_entry
         (OpenTerm.close priv (args[i.val]'(by rw [hargs]; exact i.isLt))) (ev.d i)
   have hSrc : claim b.types.length reg.length fe a₀ (entry a₀) _ hPubInj hPubFree := by
     obtain ⟨hOcc, hUs, hArgs, hArgReads⟩ := hReadEntry a₀
-    refine ⟨hOcc, hUs, by simpa only [args, List.length_map] using hArgs, fun i => ?_⟩
-    simpa only [args, List.getElem_map] using hArgReads i
+    refine ⟨hOcc, hUs, by simpa only [args, List.length_map, Fin.getElem_fin] using hArgs, fun i => ?_⟩
+    simpa only [args, List.getElem_map, Fin.getElem_fin] using hArgReads i
   have hfree := fun j => coord_none_of_not_mem_rows host (hHostNames _
     (primNamesFn_mem_blockRowNames (b.rename ν) synHost j))
   have hNew := block_cast_entry_fact (host := host) hLen hReg _ _ hpNames hPubInj hPubFree
     (primNamesFn_inj hPrimNdHost) hfree (entry a₀) claim hSrc
-  have hKeyLvMap : (synHost.registry[a]).key.rawLevels.map ULevel.ofRaw = us :=
+  have hKeyLvMap : (synHost.registry[a.val]'a.isLt).key.rawLevels.map ULevel.ofRaw = us :=
     congrArg (List.map ULevel.ofRaw) hKeyLv
   dsimp only [synHost] at hKeyOcc hKeyLvMap hKeyArgs
   dsimp only [claim] at hNew
   dsimp only [EntryReadsT, pubAxRoles]
   obtain ⟨hOccN, ⟨husN, hUsN⟩, ⟨hargsN, hArgsN⟩⟩ := hNew
+  simp only [Fin.getElem_fin]
   refine ⟨by rw [hKeyOcc]; exact hOccN,
     ⟨by rw [hKeyLvMap]; exact husN, fun i => (List.getElem_of_eq hKeyLvMap _).symm ▸ hUsN i⟩,
     ⟨by rw [hKeyArgs]; exact hargsN, fun i => (List.getElem_of_eq hKeyArgs _).symm ▸ hArgsN i⟩⟩
@@ -87092,7 +87092,7 @@ private theorem zeroRank_r2Match_key_eq
       (syn.registry[famIdx.val]'famIdx.isLt).key.containerSort = tkInst.containerSort := by
     intro hOccSame
     obtain ⟨jTk, jdTk, _, _, _, _, _, allTk, _, _, hJTkDen, hRowTk, hKindTk, _, _, _, hAllAtTk, _⟩ := hRec.2.2.2.2.2
-    exact zeroRank_containerSort_eq_of_occ hin hinv hstage hndRows famIdx
+    exact zeroRank_containerSort_eq_of_occ (gp := gp) hin hinv hstage hndRows famIdx
       hJTkDen hRowTk hKindTk hAllAtTk hOccSame
   have hKeyEq : (syn.registry[famIdx.val]'famIdx.isLt).key = tkInst :=
     (discovery_key_test (s := { cur with t := s2_r2.t }) hstage.store.keys hPhysS2 hSortEq hBOccKey hInstOccKey hSameKey).mp rfl
