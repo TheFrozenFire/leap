@@ -22,6 +22,7 @@ open Model (Name ULevel Term Hints Rule QuotKind Kind Row Signature Safety CtorD
 
 /-! ### Rollback scoping -/
 
+/-- Holds when event `ev` is a successful transaction rollback. -/
 def Event.IsOkRollback (ev : Event) : Prop :=
   match ev.call, ev.ret with
   | .rollbackCp _ _, .Ok () => True
@@ -47,6 +48,7 @@ def Event.SinceLastRollback (ev : Event) (tr : Transcript) (j i : Nat) : Prop :=
 
 /-! ### Handle meanings along a transcript -/
 
+/-- Valid handle interpretation `ms` along transcript `tr`: agrees with builders, name-key/level/node inspections, and successful declaration decoding, grows monotonically between rollbacks, and restores on rollback. -/
 structure Readable (tr : Transcript) (ms : Nat → InputId → Meaning) : Prop where
   base : ∀ i iid, (ms i iid).name 0#u32 = some .anonymous ∧ (ms i iid).level 0#u32 = some .zero
   built : ∀ i ev, tr[i]? = some ev → BuilderAgrees (ms i) ev (ms (i + 1))
@@ -69,6 +71,7 @@ structure AcceptedState where
   decls : List (Decl × Bool)
   saved : List (TokenId × List (Decl × Bool))
 
+/-- Initial empty transcript-pass state with no declarations and no open checkpoints. -/
 def AcceptedState.empty : AcceptedState := ⟨[], []⟩
 
 /-- One step of the transcript pass on event `i` for input `iid`. -/
@@ -102,6 +105,7 @@ def stepAccepted (ms : Nat → InputId → Meaning) (iid : InputId)
       | [] => st
   | _, _ => st
 
+/-- Runs the settled-declaration pass across all events of transcript `tr` for kernel state `iid`. -/
 def acceptedState (tr : Transcript) (ms : Nat → InputId → Meaning) (iid : InputId) :
     AcceptedState :=
   tr.zipIdx.foldl (fun st (ev, i) => stepAccepted ms iid i ev st) AcceptedState.empty
@@ -121,16 +125,21 @@ def Decl.declaresRec (d : Decl) (n : Name) : Prop :=
       (∃ t₀ k, types.head? = some t₀ ∧ 1 ≤ k ∧ n = .str t₀.sig.name s!"rec_{k}")
   | _ => False
 
-/-- `ds'` is a part of `ds` closed under dependency (§1.11). -/
+/-- List `ds'` is closed under references from its safe declarations (pulling in matching declarations from `ds`) and includes every `spelledNames` declaration in `ds`.
+`ds'` is a part of `ds` closed under dependency (§1.11). -/
 def DepClosed (ds ds' : List Decl) : Prop :=
   (∀ d ∈ ds', Decl.safe d = true → ∀ n ∈ d.mentions,
     (∀ d₀ ∈ ds, n ∈ (Decl.sigs d₀).map (·.name) → d₀ ∈ ds') ∧
     ((∃ d₀ ∈ ds', n ∈ (Decl.sigs d₀).map (·.name)) ∨ ∃ d₀ ∈ ds', Decl.declaresRec d₀ n)) ∧
   (∀ d ∈ ds, (∃ n ∈ (Decl.sigs d).map (·.name), n ∈ spelledNames) → d ∈ ds')
 
+/-- Helper building a constant reference term `n.{us}`. -/
 def cTerm (n : Name) (us : List ULevel) : Term := .const n us
+/-- Helper building a two-argument application `f a b`. -/
 def app2 (f a b : Term) : Term := .app (.app f a) b
+/-- Helper building a three-argument application `f a b d`. -/
 def app3 (f a b d : Term) : Term := .app (app2 f a b) d
+/-- Helper for the universe `Prop` (`Sort 0`). -/
 def propTerm : Term := .sort .zero
 
 /-- `propext : Π (a b : Prop), Iff a b → Eq.{1} Prop a b`. -/
@@ -195,7 +204,8 @@ def SoundTranscript (tr : Transcript) : Prop :=
           EnvExtends (envAt i₀ hi₀ iid).2.1 (envAt i₀ hi₀ iid).2.2
             (envAt i hi iid).2.1 (envAt i hi iid).2.2)
 
-/-- `runs` contains a transcript that builds `D : Type := Prop`, declares it `Ok` and flushes `Ok`, and one that
+/-- Non-vacuity witness showing that `runs` admits both an accepting check and a rejecting check.
+`runs` contains a transcript that builds `D : Type := Prop`, declares it `Ok` and flushes `Ok`, and one that
 builds `D : Prop := Prop`, declares it `Ok` and gets `Err` from `flush`. -/
 def NonVacuous (runs : Transcript → Prop) : Prop :=
   (∃ (threads : NonZeroUsize) (iid : InputId) (nD l1 eProp eType : U32),
