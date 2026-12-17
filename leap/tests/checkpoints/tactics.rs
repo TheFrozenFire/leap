@@ -633,3 +633,15 @@ fn simp_preprocess_leaves_not_mvar_as_eq_false() {
 fn tactics_propagate_runtime_limits_and_backtrack_ordinary_errors() {
     check_project(&[("CompPoly", include_str!("../fixtures/tactic_runtime_propagation.lean"))]);
 }
+
+/// `exact?` scans only the modules whose data the build imports: a module imported for its IR alone (privately, below
+/// a `meta import`) contributes no candidates, as its constants are not in the environment.
+#[test]
+fn library_search_skips_ir_only_modules() {
+    check_project(&[
+        ("CompPoly.Fields.Goldilocks.Fast", include_str!("../fixtures/library_search_ir_only_box.lean")),
+        ("CompPoly.Fields.Goldilocks", include_str!("../fixtures/library_search_ir_only_user.lean")),
+        ("CompPoly.Fields.Goldilocks.Bytes", include_str!("../fixtures/library_search_ir_only_meta.lean")),
+        ("CompPoly", include_str!("../fixtures/library_search_ir_only_root.lean")),
+    ]);
+}
