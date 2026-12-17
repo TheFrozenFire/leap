@@ -10530,7 +10530,7 @@ package dep
         let raw = serde_json::value::RawValue::from_string("[]".to_owned()).unwrap();
         let mk_mod = |name: &str, imports: &[&str]| crate::build::plan::Module {
             name: name.into(),
-            file: PathBuf::from(format!("/tmp/{name}.lean")),
+            file: std::path::PathBuf::from(format!("/tmp/{name}.lean")),
             package: Some("pkg".into()),
             module: false,
             imports: imports
@@ -10564,7 +10564,14 @@ package dep
                 library: "PW".into(),
                 modules: vec!["PW".into()],
             }],
+            leap_only: false,
+            olean_only: false,
             custom_targets: Vec::new(),
+            native_files: None,
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
         };
         let empty_verified = rustc_hash::FxHashSet::default();
         // Without inline natives sent, pending native stays unverified (`u:`).
