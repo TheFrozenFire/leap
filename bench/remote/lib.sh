@@ -671,25 +671,36 @@ busy_sample() {
 # vm_resume ID: resume VM ID, stopped while idle, and wait until it runs with its disk local and restored (no lazily
 # restored mount still live, which vm_up's seed check would refuse): an hour at most, and on while Boat's restore of its
 # disk reports progress (a disk of many files takes longer; a restore's sysdelta phase runs for tens of minutes without
-# moving its counters), until 20 minutes pass without any. How long the resume took goes to R/resume-seconds/ID, for
-# stop_idle. When
-# the restored disk lost hard links (/home/agent/.link-probe has one link), it drops the VM's Lake artifact cache
+# moving its counters), until 20 minutes pass without any. A resume in which nothing moves (no state change, no restore
+# progress, the disk not local) for ten minutes, thirty while a restore is reported, hangs: vm_resume stops the VM and
+# fails, and the lease takes another VM of its role. How long the resume took goes to R/resume-seconds/ID, for
+# stop_idle. When the restored disk lost hard links (/home/agent/.link-probe has one link), it drops the VM's Lake artifact cache
 # (rk-lake), whose hard links into the builds a restore without them would turn into stale copies. Its resume line in
 # leases.log gives the VM 30 minutes before stop_idle may stop it again.
 vm_resume() {
-  local id=$1 i=0 status start=$SECONDS end=$((SECONDS + 3600)) restored last= state seen= moved=$SECONDS
+  local id=$1 i=0 status start=$SECONDS end=$((SECONDS + 3600)) restored last= state seen= moved=$SECONDS info hydrated
   say "resuming $id, stopped while idle"
   bo resume "$id" --ttl 2592000 > /dev/null 2>&1 || true
   while [ "$SECONDS" -lt "$end" ]; do
     i=$((i + 1))
-    state=$(vm_state "$id")
-    # A VM that has not come to run and whose state and restore have not moved for ten minutes hangs (one stayed
-    # `starting` with no restore for half an hour): it fails this lease, and the lease takes another VM of the role. One
-    # that runs waits out its disk's restore, which can take most of the hour.
-    case $state in ready|idle|running) moved=$SECONDS ;; esac
+    info=$(bo info "$id" 2> /dev/null)
+    state=$(jq -r .sandbox.state <<< "$info")
+    hydrated=$(jq -r .sandbox.hydrated <<< "$info")
+    restored=$(jq -r '.sandbox.hydration | select(.) | "\(.phase) \(.entriesDone) \(.percent)"' <<< "$info")
+    # A resume hangs when nothing moves: its state, its disk's restore (Boat's hydration report) or, once the disk is
+    # local, the VM's coming up for ssh. Ten minutes of no move hang it while no restore is reported (one stayed
+    # `starting` for half an hour; one reported `idle` with no restore, its disk never local), thirty while a restore
+    # is (its sysdelta phase runs for tens of minutes without moving its counters). A hung resume stops the VM (a fresh
+    # resume later starts over) and fails this lease, which takes another VM of the role.
     [ "$state" = "$seen" ] || { seen=$state; moved=$SECONDS; }
-    if [ $((SECONDS - moved)) -ge 600 ]; then
-      say "$id hangs while resuming: $state for $(( (SECONDS - moved) / 60 )) minutes, its disk's restore ${last:-not started}"
+    if [ -n "$restored" ] && [ "$restored" != "$last" ]; then
+      last=$restored moved=$SECONDS
+      [ "$end" -ge $((SECONDS + 1200)) ] || end=$((SECONDS + 1200))
+    fi
+    [ "$hydrated" != true ] || moved=$SECONDS
+    if [ $((SECONDS - moved)) -ge "$([ -n "$restored" ] && echo 1800 || echo 600)" ]; then
+      say "$id hangs while resuming: $state for $(( (SECONDS - moved) / 60 )) minutes, its disk's restore ${last:-not started}; stopping it"
+      bo stop "$id" > /dev/null 2>&1 || true
       return 1
     fi
     case $state in
@@ -719,11 +730,6 @@ vm_resume() {
         return 0
       fi ;;
     esac
-    restored=$(bo info "$id" 2> /dev/null | jq -r '.sandbox.hydration | select(.) | "\(.phase) \(.entriesDone) \(.percent)"')
-    if [ -n "$restored" ] && [ "$restored" != "$last" ]; then
-      last=$restored moved=$SECONDS
-      [ "$end" -ge $((SECONDS + 1200)) ] || end=$((SECONDS + 1200))
-    fi
     sleep 20
   done
   say "$id did not come back within $(( (SECONDS - start) / 60 )) minutes (its disk's restore: ${last:-no progress reported})"

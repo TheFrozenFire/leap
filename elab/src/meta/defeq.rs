@@ -1350,7 +1350,7 @@ impl Meta {
             }
             E::Lam(..) | E::Pi(..) | E::Let(..) => {
                 let saved = self.lctx;
-                let r = self.check_binder_body(e);
+                let r = self.check_binder_body(e, seen);
                 self.lctx = saved;
                 r
             }
@@ -1360,7 +1360,9 @@ impl Meta {
     }
 
     /// Open the telescope, then check its declarations and body in the extended context.
-    fn check_binder_body(&mut self, e: Expr) -> R<()> {
+    /// Lean's `checkAux` shares one cache across telescopes. Opened binders have
+    /// distinct free variables, while shared closed terms keep their identity.
+    fn check_binder_body(&mut self, e: Expr, seen: &mut super::mpool::ExprSet) -> R<()> {
         let forall = matches!(self.st.get(e), E::Pi(..));
         let (locals, body) = if forall {
             self.forall_telescope(e)
@@ -1386,25 +1388,24 @@ impl Meta {
             let body = self.st.instantiate_rev(body, &locals);
             (locals, body)
         };
-        let mut seen = super::mpool::ExprSet::new();
         for x in locals {
             let id = self.fvar_id(x);
             let ty = self.fvars[id as usize].ty;
             let value = self.fvar_val(id);
             self.get_level(ty)?;
-            self.check_go(ty, &mut seen)?;
+            self.check_go(ty, seen)?;
             if let Some(value) = value {
                 let vt = self.infer(value)?;
                 if !self.is_def_eq(ty, vt)? {
                     return Err(Ex::error("let declaration type mismatch"));
                 }
-                self.check_go(value, &mut seen)?;
+                self.check_go(value, seen)?;
             }
         }
         if forall {
             self.get_level(body)?;
         }
-        self.check_go(body, &mut seen)
+        self.check_go(body, seen)
     }
 
     /// Lean's `processAssignment`: `?m a₁ … aₙ =?= v` by assigning `?m`, which is unassigned.
@@ -2794,6 +2795,21 @@ mod tests {
         m.check(body).unwrap();
         assert_eq!(m.lctx, context);
         assert!(m.st.ex.local_len() - before < 1024, "checking opens each binder once");
+    }
+
+    #[test]
+    fn checking_shares_closed_subterms_across_telescopes() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let prop = m.st.prop();
+        let shared = m.st.pi(Name::ANON, BI::Default, prop, prop);
+        let x = m.st.bvar(0);
+        let term = m.st.lam(Name::ANON, BI::Default, shared, x);
+        let mut seen = m.take_set();
+        m.check_go(term, &mut seen).unwrap();
+        let before = m.fvars.len();
+        m.check_go(shared, &mut seen).unwrap();
+        assert_eq!(m.fvars.len(), before, "the shared domain was already opened and checked");
+        m.give_set(seen);
     }
 
     #[test]
