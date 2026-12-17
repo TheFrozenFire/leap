@@ -18,7 +18,7 @@ export)
   src=$(mktemp -d)
   trap 'rm -rf "$src"' EXIT
   git -C "$(git -C "$here" rev-parse --show-toplevel)" archive "$commit" kernel/verification | tar -C "$src" -xf -
-  "$here/../../bench/remote/vm-wake" "$vm" >/dev/null
+  "$here/../../bench-internal/remote/vm-wake" "$vm" >/dev/null
   tar -C "$src/kernel/verification/refinement" -cf - src theory layered audit models generated lakefile.toml |
     boat ssh "$vm" -- "tar -C $tree/refinement -xf -"
   tar -C "$src/kernel/verification/metalean" --exclude=.lake -cf - . | boat ssh "$vm" -- "tar -C $tree/metalean -xf -"
@@ -41,7 +41,7 @@ export)
     echo \$? > $status; rm -f src/LeapRefinement/SixExport.lean'" >/dev/null
   until s=$(boat ssh "$vm" -- "cat $status" 2>/dev/null) && [[ $s =~ ^[0-9]+$ ]]; do
     sleep 60
-    "$here/../../bench/remote/vm-wake" "$vm" >/dev/null
+    "$here/../../bench-internal/remote/vm-wake" "$vm" >/dev/null
   done
   if (( s != 0 )); then
     boat ssh "$vm" -- "grep -A5 '^error' $tree/refinement/.lake/six-$commit.log | head -40" >&2
