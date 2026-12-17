@@ -68,7 +68,7 @@ python3 ../audit/premises.py "$log" "$out" "$previous" || fail "Incomplete premi
 if grep -Eq '^warning: (audit|layered|models|src|generated|theory)/' "$log"; then
   fail "Refinement emitted a warning" 1
 fi
-lake env python3 ../audit/fixtures/check.py "$out/build/fixtures" >"$out/build/fixtures.log" 2>&1 ||
+lake env python3 -B ../audit/fixtures/check.py "$out/build/fixtures" >"$out/build/fixtures.log" 2>&1 ||
   fail "Release-audit fixture failed" 1
 replay_targets_out=$(
   python3 -I -c "import tomllib; print('\n'.join(tomllib.load(open('lakefile.toml', 'rb'))['defaultTargets']))"
