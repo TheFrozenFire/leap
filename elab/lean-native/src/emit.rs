@@ -352,6 +352,8 @@ struct Fun<'a> {
     plain: Vec<u32>,
     /// Whether a call's null object result reaches the `nullres` block: a trap's result, or one that is no object.
     null: bool,
+    /// Whether the function accesses its module's slot/literal table (loaded once in `entry:`).
+    used_table: bool,
 }
 
 impl Fun<'_> {
@@ -452,12 +454,11 @@ impl Fun<'_> {
         self.line(&format!("br i1 {c}, label %trap, label %{ok}, !prof !0"));
         self.begin(&ok);
     }
-    /// The word `i` of the module's table.
+    /// The word `i` of the module's table (loaded once per function in `entry:`).
     fn table(&mut self, i: usize) -> String {
-        let tab = self.t();
-        self.line(&format!("{tab} = call ptr @lean_table(ptr %ctx)"));
+        self.used_table = true;
         let p = self.t();
-        self.line(&format!("{p} = getelementptr i64, ptr {tab}, i64 {i}"));
+        self.line(&format!("{p} = getelementptr i64, ptr %mod.tab, i64 {i}"));
         p
     }
     /// A call of the runtime's function `name` (one of [`COLD`]) on `args`, through its thunk.
@@ -3198,7 +3199,7 @@ ask:
         // rest are compiled for size.
         let section = if layout.hot.contains(&fname) { " section \"lean_hot\"" } else if layout.hot.is_empty() { "" } else { " optsize" };
         let always_plain = collect_plain(code);
-        let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, fi, direct: &direct, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image, always_plain, plain: Vec::new(), null: false };
+        let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, fi, direct: &direct, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image, always_plain, plain: Vec::new(), null: false, used_table: false };
         f.block(&code.body);
         for (j, jp) in code.jps.iter().enumerate() {
             f.begin(&format!("jp{j}"));
@@ -3249,6 +3250,9 @@ ask:
                     let _ = writeln!(out, "  %live.p{i} = getelementptr i8, ptr %ctx, i64 {LIVE}\n  %live.f{i} = load ptr, ptr %live.p{i}\n  call void %live.f{i}(i64 %a{i})");
                 }
             }
+        }
+        if f.used_table {
+            let _ = writeln!(out, "  %mod.tab = call ptr @lean_table(ptr %ctx)");
         }
         let _ = writeln!(out, "  br label %start");
         out.push_str(&body);
