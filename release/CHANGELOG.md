@@ -3,11 +3,13 @@
 ## Unreleased
 
 - Incremental `leap build` and `leap lean` cache workspace prefix dependency sets and `mmap`ped snapshots (`ws-sets`/`ws-snapshots`) with async kernel image loading, lazy `mmap`ped IR function rows, compact `lean-rt` function metadata, lazy native binding, one-shot initializer bytecode execution, single-module parser scratch release, and binary plan caching, cutting warm edit latency and peak anonymous memory well below `main` (and below stock Lean on `DagSim` and no-op builds) with zero idle resident memory.
-- Concurrent `leap build` invocations sharing `~/.cache/leap` coordinate source-elaborating lanes through a `flock`-backed machine lane pool (`lane-slots/`) and a cgroup-aware 45% RAM admission headroom margin when multiple builds run at once, keeping two concurrent worktree builds on a 32 GiB machine below stock's peak anonymous memory with zero OOM kills while leaving solo builds unthrottled.
+- Concurrent `leap build` invocations sharing `~/.cache/leap` coordinate source-elaborating lanes through a memory-adaptive `flock`-backed machine lane pool (`lane-slots/`), scaling concurrent lanes by available RAM and enforcing cgroup/host headroom and a 14 GiB combined used-RAM ceiling during heavy waves so two concurrent worktree builds stay below stock's peak anonymous memory with zero OOM kills and no solo regression.
 - A program that walks every declaration of a project built from source by Leap finds the same declarations as with stock Lean, except one: the walk of one large verification project counts one `NonVacuous` declaration fewer.
 - Removing or reinstalling a Leap release no longer breaks a build that is running on it: active releases stay intact until their builds end.
 - Commands no longer count more heartbeats than stock Lean (none of the measured commands exceeds stock's count).
 - Large kernel-verification modules elaborate faster: term instantiation and abstraction use constant-time lookups and native fast paths, info trees are frozen once per command instead of repeatedly, and command scopes, open declarations and section variables are cached across frames.
+- Single-module builds elaborate theorem bodies and frontend linters in parallel across a bounded worker pool while committing declarations and diagnostics in source order, and cut single-module memory and disk I/O via lazy scoped parser compilation, sparse runtime native tables, empty-base map detachment, and skipping throwaway zygote pack arenas when no lanes are forked.
+- Cache path-dependence classification fails closed on any unexempted `getFileName` observation (including derived non-path values such as `utf8ByteSize`), limiting portable cross-worktree exceptions to static relative `include_str` expressions and Mathlib's `Mathlib.Linter.Style.Header.headerLinter`.
 
 ## 4.36-0.8
 

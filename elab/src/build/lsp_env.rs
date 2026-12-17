@@ -628,8 +628,8 @@ impl LspBase {
                     &mut m.st.names,
                 );
                 let pairs: Vec<_> = set_renamed.iter().map(|(&a, &b)| (a, b)).collect();
-                export.builtin = super::equiv::RecordRenaming::new(&m.st.names, &pairs)
-                    .apply(std::mem::take(&mut export.builtin));
+                let builtin = export.take_builtin();
+                export.set_builtin(super::equiv::RecordRenaming::new(&m.st.names, &pairs).apply(builtin));
                 for (name, module) in base.parser_modules(&mut m.st.names) {
                     export.add(name, module);
                 }
@@ -1475,7 +1475,7 @@ impl LspSession {
             }
 
             self.cx.e.suppress_elab_errors = false;
-            self.cx.e.leave_top_level_command(self.cx.e.m.project_opts);
+            self.cx.e.leave_top_level_command();
 
             // Submit all declarations of this command to the kernel and collect refusals immediately
             // so each command's snapshot owns its full diagnostic set (parse + elab + lint + kernel).
