@@ -4,7 +4,7 @@
 
 The footprint of a trace selects the declaration occurrences to keep. A kept declaration can have a different position in the restricted environment because earlier declarations have been omitted. The proof must show how the same syntax reads in the two environments.
 
-The construction `footprint_structural_restriction` in `layered/Layered/Check/FootprintRestrict.lean` builds the two environments together. It takes a raw trace, a selection `Keep`, a restricted seed and a proof of `PreErasureClosed`. For a kept entry it reads the entry in the restricted environment first. It then maps the heads in that reading along the embedding into the full environment. This gives the full entry and preserves the embedding as both environments grow.
+The construction `footprint_structural_restriction` in `layered/Layered/Check/FootprintRestrict.lean` builds the two environments together. It takes a raw trace, a selection `Keep`, a restricted seed and a proof of `PreErasureClosed`. The restricted seed supplies the initial environment and binding table for the selected occurrences, together with the embedding into the full initial environment. For a kept entry it reads the entry in the restricted environment first. It then maps the heads in that reading along the embedding into the full environment. This gives the full entry and preserves the embedding as both environments grow.
 
 ## Transporting a reading
 
@@ -16,7 +16,7 @@ Write `r` for a renaming of heads from `E₁` to `E₂`. The lemma `exprDenotes_
 
 Suppose a node denotes a term `t` in the local telescope `Ξ`. In the target the same node denotes `t.mapHead r` in `localTeleMapHead r Ξ`. The node and level arenas, universe parameters and assignment of free variables stay fixed. This is the identity placement case of `exprDenotes_mapHead_placed`, proved by induction on the reading.
 
-The lemmas in `ModuleTheory.HeadTransport` handle the parts of this induction where a reading builds syntax from the environment.
+The lemmas in `theory/ModuleTheory/HeadTransport.lean` handle the parts of this induction where a reading builds syntax from the environment.
 
 **Constants and recursors.** A name can resolve to a different occurrence in the target. Its coordinate must be the one given by `roleCoordMapHead`, which changes the head and keeps the role. For constructors and recursors, `indBlockDecorMapHead` preserves the constructor permutation and the `onlyProp` flag and renames the source field types. The motive and case binders for primary and auxiliary sorts therefore give the renamed public recursor telescope by `publicRecrTele_mapHead`. Together with `headSpec_term_mapHead` this gives the recursor case of `denoteCoord_mapHead`.
 
