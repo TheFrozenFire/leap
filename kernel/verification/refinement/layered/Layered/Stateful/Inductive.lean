@@ -65743,7 +65743,7 @@ private theorem block_route_reads_exits
         (∀ (i : Fin (f.nidx t')) (hi : i.val < idx.length),
           CertReads f.expEnv ρ ps hps
             (LocalTele.ofCtx (Γ ++ Δ)) (localMapT (xs ++ args.map Prod.fst) (f.np + g.val + arity))
-            (OpenTerm.close priv idx[i.val]) (κ i))
+            (OpenTerm.close priv (idx[i.val]'hi)) (κ i))
       | _, _ => False
   have hSrc : claim b.types.length reg.length fe j₀ (expCtor j₀ c₀) _ hExpInj hExpFree := by
     intro hs
@@ -65766,23 +65766,25 @@ private theorem block_route_reads_exits
         rw [he, hfg] at hOld
         exact hOld.elim
     | recursive t idx =>
-      rcases t with t | a
-      · cases hf : (expCtor j₀ c₀).exit ⟨g.val, hs⟩ with
-        | ordinary =>
-          have hfg : (expCtor j₀ c₀).exit ⟨g₀.val, (dimExp j₀ c₀).symm ▸ g₀.isLt⟩ = _ := hf
-          rw [he, hfg] at hOld
-          exact hOld.elim
-        | recursive =>
-          simpa [shape, he, hf, ← hg, args, tail, OpenBinderT.rename, ← List.map_take, List.map_map,
-            Function.comp_def, xs, g₀] using hOld
-      · cases hf : (expCtor j₀ c₀).exit ⟨g.val, hs⟩ with
-        | ordinary =>
-          have hfg : (expCtor j₀ c₀).exit ⟨g₀.val, (dimExp j₀ c₀).symm ▸ g₀.isLt⟩ = _ := hf
-          rw [he, hfg] at hOld
-          exact hOld.elim
-        | recursive =>
-          simpa [shape, he, hf, ← hg, args, tail, OpenBinderT.rename, ← List.map_take, List.map_map,
-            Function.comp_def, xs, g₀] using hOld
+      cases hf : (expCtor j₀ c₀).exit ⟨g.val, hs⟩ with
+      | ordinary =>
+        have hfg : (expCtor j₀ c₀).exit ⟨g₀.val, (dimExp j₀ c₀).symm ▸ g₀.isLt⟩ = _ := hf
+        rw [he, hfg] at hOld
+        exact hOld.elim
+      | recursive arity Δ t' κ _ _ =>
+        rw [he, show (expCtor j₀ c₀).exit ⟨g₀.val, (dimExp j₀ c₀).symm ▸ g₀.isLt⟩ = _ from hf] at hOld
+        rcases t with t | a <;>
+        · dsimp only [shape]
+          rw [he]
+          exact ⟨by simpa only [args, List.length_map] using hOld.1, hOld.2.1,
+            fun i hi => by
+              have hi' : i.val < (trees.args j₀ c₀ g₀).length := by simpa only [args, List.length_map] using hi
+              simpa only [args, OpenBinderT.rename, ← List.map_take, List.map_map, Function.comp_def,
+                List.getElem_map, xs, g₀, Fin.val_cast] using hOld.2.2.1 i hi',
+            fun i hi => by
+              have hi' : i.val < idx.length := by simpa only [List.length_map] using hi
+              simpa only [args, OpenBinderT.rename, List.map_map, Function.comp_def,
+                List.getElem_map, xs, g₀, Fin.val_cast] using hOld.2.2.2 i hi'⟩
   have hNew0 : claim (b.rename ν).types.length (Registry.rename ν reg).length feHost j (expHost j c)
       (expNamesFn (b.rename ν) synHost priv) heInj heFree :=
     block_cast_ctor_fact (host := host) hLen hReg _ _ heNames hExpInj hExpFree heInj heFree
@@ -65791,7 +65793,7 @@ private theorem block_route_reads_exits
   have hIds : synHost.P.map Prod.fst ++ ((synHost.fields j c).take g.val).map Prod.fst = xs := by
     change ((P.map (OpenBinderT.rename ν)).map Prod.fst) ++
       (((trees.fields j₀ c₀).map (OpenBinderT.rename ν)).take g.val).map Prod.fst = _
-    simp [xs, ← List.map_take, List.map_map, Function.comp_def, OpenBinderT.rename]
+    simp only [xs, ← List.map_take, List.map_map, Function.comp_def, OpenBinderT.rename]
   have hExit : synHost.exits j c g = (match (trees.exits j₀ c₀ g₀).rename ν with
     | .ordinary => .ordinary
     | .recursive (.inl t) idx => .recursive (.inl (t.cast hLen.symm)) idx
@@ -65807,29 +65809,26 @@ private theorem block_route_reads_exits
   dsimp only [claim, shape] at hNew
   dsimp only [ExitReadsT]
   rw [hExit, hIds, hArgs, hTail]
+  generalize (expHost j c).exit ⟨g.val, (dimExpHost j c).symm ▸ g.isLt⟩ = ex at hNew ⊢
   cases he : trees.exits j₀ c₀ g₀ with
   | ordinary =>
     rw [he] at hNew
     dsimp only [FieldExitT.rename, expAxRoles] at hNew ⊢
-    generalize (expHost j c).exit ⟨g.val, (dimExpHost j c).symm ▸ g.isLt⟩ = ex at hNew ⊢
     cases ex with
     | ordinary O _ => exact hNew
     | recursive => exact hNew.elim
   | recursive t idx =>
+    rw [he] at hNew
     rcases t with t | a
-    · rw [he] at hNew
-      dsimp only [FieldExitT.rename, expAxRoles] at hNew ⊢
-      generalize (expHost j c).exit ⟨g.val, (dimExpHost j c).symm ▸ g.isLt⟩ = ex at hNew ⊢
+    · dsimp only [FieldExitT.rename, expAxRoles] at hNew ⊢
       cases ex with
       | ordinary => exact hNew.elim
       | recursive arity Δ t' κ _ _ => exact hNew
-    · rw [he] at hNew
-      dsimp only [FieldExitT.rename, expAxRoles] at hNew ⊢
-      generalize (expHost j c).exit ⟨g.val, (dimExpHost j c).symm ▸ g.isLt⟩ = ex at hNew ⊢
+    · dsimp only [FieldExitT.rename, expAxRoles] at hNew ⊢
       cases ex with
       | ordinary => exact hNew.elim
       | recursive arity Δ t' κ _ _ =>
-        exact ⟨hNew.1, by dsimp only; rw [hLen]; exact hNew.2.1, hNew.2.2⟩
+        exact ⟨hNew.1, (congrArg (· + a.val) hLen).trans hNew.2.1, hNew.2.2⟩
 
 private theorem block_route_reads_ret
     {hps : ps.Nodup} {priv : Nat → Model.Name}
