@@ -1146,6 +1146,7 @@ impl LspSession {
                     });
                 }
                 let log_startup = std::env::var_os("LEAP_LOG_STARTUP").is_some();
+                let preinstalled_count = cx.e.m.ws_kernel_preinstalled.len();
                 let mut r_timings = checkpoint::RestoreTimings::default();
                 let mut wait_pf_ns = 0u128;
                 let mut reset_ns = 0u128;
@@ -1204,7 +1205,7 @@ impl LspSession {
                     eprintln!(
                         "lsp ws_imports summary: n={} preinstalled={} wait_pf={}ms entries={}ms consts={}ms kernel={}ms records={}ms reset={}ms",
                         extra_order.len(),
-                        cx.e.m.ws_kernel_preinstalled.len(),
+                        preinstalled_count,
                         wait_pf_ns / 1_000_000,
                         r_timings.entries_ns / 1_000_000,
                         r_timings.consts_ns / 1_000_000,

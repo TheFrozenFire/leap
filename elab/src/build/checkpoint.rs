@@ -3201,8 +3201,8 @@ impl<'a> Zygote<'a> {
         let from_ws_image = capture.from_ws_image;
         let cache_source = capture.cache_source.clone();
         let base_entries = capture.base_entries.clone();
-        // When extending an already-mapped workspace kernel image, only write a new ~1 GiB image when the replayed
-        // delta itself is substantial (avoiding a long write for small sibling deltas that replay in ~1s).
+        // Only write a ~0.5–1 GiB workspace kernel image when the replayed delta itself is substantial
+        // (avoiding multi-second writes for small 16–64-module incremental prefixes like LSP dep builds).
         if from_ws_image && replayed < (32 << 20) {
             self.ws_kernel_capture.as_mut().unwrap().started = true;
             return;
@@ -3212,11 +3212,15 @@ impl<'a> Zygote<'a> {
         if installed.len() < dep_end + MIN_WS_KERNEL_IMAGE_MODULES {
             return;
         }
+        let ws_len = installed.len() - dep_end;
+        if (at_shutdown && self.exact_set) || (!from_ws_image && replayed < (16 << 20) && ws_len < 128) {
+            self.ws_kernel_capture.as_mut().unwrap().started = true;
+            return;
+        }
         let dep_sections = &installed[..dep_end];
         if !validate_dep_sections_with(dep_sections, dep_end, |i| self.cx.artifacts.kernel_hash(i)) {
             return;
         }
-        let ws_len = installed.len() - dep_end;
         let mut by_idx: rustc_hash::FxHashMap<u32, WsKernelManifestEntry> =
             rustc_hash::FxHashMap::with_capacity_and_hasher(ws_len, Default::default());
         for e in base_entries {
