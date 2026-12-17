@@ -1,4 +1,4 @@
-"""Exercise the host entry point against a local fork-style PR ref and fake CI jobs."""
+"""Exercise the host entry point against a local fork-style PR ref, the merge's own CI plan and fake job VMs."""
 import json
 import os
 from pathlib import Path
@@ -8,6 +8,10 @@ import tempfile
 import unittest
 
 BENCH = Path(__file__).resolve().parents[1]
+PLAN = {"contexts": {"Leap / Internal CI": "All internal checks passed", "Leap / CLI smoke and performance": "CLI passed"},
+        "jobs": [{"name": "checks", "type": "xlarge", "context": "Leap / Internal CI"},
+                 {"name": "core-tests", "type": "xlarge", "context": "Leap / Internal CI"},
+                 {"name": "cli", "type": "xlarge", "context": "Leap / CLI smoke and performance"}]}
 
 
 def script(path, body):
@@ -22,16 +26,16 @@ class PrCheck(unittest.TestCase):
         home = Path(tmp.name)
         self.repo = home / "code/leap"
         self.remote = self.repo / "bench/remote"
-        gate = self.repo / "bench/gate"
-        gate.mkdir(parents=True)
-        self.remote.mkdir()
+        self.remote.mkdir(parents=True)
+        (self.repo / "bench/ci").mkdir()
+        (self.repo / "bench/ci/pr.json").write_text(json.dumps(PLAN))
         (home / "code/leap-scratch").mkdir()
         self.statuses = home / "statuses"
-        self.env = dict(os.environ, HOME=str(home), PATH=f"{home}:{os.environ['PATH']}", REMOTE_VM="vm",
+        self.env = dict(os.environ, HOME=str(home), PATH=f"{home}:{os.environ['PATH']}",
                         GIT_AUTHOR_NAME="Test", GIT_COMMITTER_NAME="Test", GIT_AUTHOR_EMAIL="test@example.com",
                         GIT_COMMITTER_EMAIL="test@example.com")
-        for file in ("remote/pr-check", "gate/pr-performance.py", "performance.py", "span.py"):
-            shutil.copy(BENCH / file, self.repo / "bench" / file)
+        for file in ("pr-check", "ci-host.py"):
+            shutil.copy(BENCH / "remote" / file, self.remote / file)
         script(home / "gh", '''
 if [[ $2 == --silent ]]; then
   echo "$*" >> "$HOME/statuses"
@@ -40,22 +44,16 @@ else
   echo "{\\"state\\":\\"open\\",\\"base\\":{\\"ref\\":\\"main\\"},\\"head\\":{\\"sha\\":\\"$HEAD_SHA\\"}}"
 fi
 ''')
-        script(self.remote / "landing-guards.sh", 'test "$(git rev-parse "$2^1")" = "$1"')
-        script(self.remote / "remote-run", 'test "$REMOTE_BUILD" = check && test "$(git rev-parse "$REMOTE_COMMIT^2")" = "$HEAD_SHA"')
-        script(gate / "gate.sh", '''
-mkdir -p "$2"
-if [[ $CASE == red ]]; then
-  printf '{"revision":"%s","pass":false,"failures":[{"part":"tests","item":"bad.lean"}]}' "$1" > "$2/verdict.json"
-  exit 1
-fi
-printf '{"revision":"%s","pass":true,"failures":[]}' "$1" > "$2/verdict.json"
-''')
-        script(gate / "stateless-run.sh", '''
-out=$8
-mkdir -p "$out"
-touch "$out/smoke-passed"
-[[ $CASE != missing ]] || exit 0
-cp "$HOME/samples" "$out/samples.json"
+        # A job VM: JOB TYPE COMMIT OUT. CASE names the job that fails (FAIL) or whose runner fails (ERROR).
+        script(self.remote / "ci-vm.sh", '''
+test "$(git rev-parse "$3^2")" = "$HEAD_SHA"
+mkdir -p "$4"
+case ${CASE:-} in
+  "FAIL $1") printf '{"state":"failure","description":"%s broke"}' "$1" > "$4/status.json" ;;
+  "ERROR $1") printf '{"state":"error","description":"Internal runner failed"}' > "$4/status.json"; exit 3 ;;
+  "SILENT $1") ;;
+  *) printf '{"state":"success","description":"%s passed"}' "$1" > "$4/status.json" ;;
+esac
 ''')
         self.git("init", "-q", "-b", "main")
         self.git("add", ".")
@@ -70,42 +68,45 @@ cp "$HOME/samples" "$out/samples.json"
         return subprocess.check_output(["git", *args], text=True, cwd=self.repo, env=self.env).strip()
 
     def check(self, case, expected, sha=None):
-        data = {"wall": 1000, "memory": 1024}
-        row = dict(base=dict(edit=data, warm=data),
-                   merge=dict(edit=dict(data, wall=1200 if case == "slow" else 1000), warm=data))
-        (self.statuses.parent / "samples").write_text(json.dumps([row] * 4))
         result = subprocess.run([self.remote / "pr-check", "2", sha or self.head], env=dict(self.env, CASE=case),
                                 text=True, capture_output=True)
         self.assertEqual(self.git("rev-parse", "main"), self.base)
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
         if sha:
             self.assertFalse(self.statuses.exists())
-            return
+            return {}
         statuses = self.statuses.read_text().splitlines()
         self.assertEqual(len(statuses), 4, statuses)
         self.assertTrue(all(f"statuses/{self.head}" in line for line in statuses))
         self.assertEqual(sum("state=pending" in line for line in statuses), 2)
-        return "\n".join(statuses)
+        final = [line for line in statuses if "state=pending" not in line]
+        return {"ci": next(s for s in final if "Internal CI" in s), "cli": next(s for s in final if "CLI" in s)}
 
     def test_refuses_unapproved_head(self):
-        self.check("stale", 1, self.base)
+        self.check("", 1, self.base)
 
-    def test_green(self):
-        self.assertEqual(self.check("green", 0).count("state=success"), 2)
+    def test_green_contexts_take_the_plans_words(self):
+        result = self.check("", 0)
+        self.assertIn("state=success", result["ci"])
+        self.assertIn("All internal checks passed", result["ci"])
+        self.assertIn("state=success", result["cli"])
+        self.assertIn("cli passed", result["cli"])
 
-    def test_gate_failure_does_not_hide_performance(self):
-        result = self.check("red", 1)
-        self.assertIn("tests bad.lean", result)
-        self.assertIn("state=success -f context=Leap / CLI", result)
+    def test_a_failing_job_fails_its_context_alone(self):
+        result = self.check("FAIL core-tests", 1)
+        self.assertIn("state=failure", result["ci"])
+        self.assertIn("core-tests: core-tests broke", result["ci"])
+        self.assertIn("state=success", result["cli"])
 
-    def test_regression_does_not_fail_correctness(self):
-        result = self.check("slow", 1)
-        self.assertIn("edit wall +20.0%", result)
-        self.assertIn("state=success -f context=Leap / Internal CI", result)
-        self.assertIn("state=failure -f context=Leap / CLI", result)
+    def test_a_runner_failure_is_an_error(self):
+        result = self.check("ERROR cli", 1)
+        self.assertIn("state=error", result["cli"])
+        self.assertIn("state=success", result["ci"])
 
-    def test_missing_metrics_cannot_pass(self):
-        self.assertIn("state=error -f context=Leap / CLI", self.check("missing", 1))
+    def test_a_job_without_a_result_fails(self):
+        result = self.check("SILENT checks", 1)
+        self.assertIn("state=failure", result["ci"])
+        self.assertIn("no result", result["ci"])
 
     def test_conflict_fails_both_checks(self):
         self.git("switch", "-qc", "pr")
