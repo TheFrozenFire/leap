@@ -1,6 +1,6 @@
 # Rules for leap workers
 
-leap (`~/code/leap`, zksecurity/leap, push to `main`) is a fast Lean 4.35 stack in Rust: parser, elaborator, the Lean meta layer (lean-rt runs Lean code from `.ir`) and leap-kernel. It builds all of Mathlib and our projects end to end from source, compatible with stock Lean. The long-run design is `ideas/rust-stack.md`.
+leap (`~/code/leap`, zksecurity/leap, push to `main`) is a fast Lean 4.35 stack in Rust: parser, elaborator, the Lean meta layer (lean-rt runs Lean code from `.ir`) and leap-kernel. It builds all of Mathlib and our projects end to end from source, compatible with stock Lean. The long-run design is `lab/ideas/rust-stack.md`.
 
 ## Goals
 
@@ -22,7 +22,7 @@ Your own stream (from the orchestrator) says which of these you're driving. Spee
 - Decide implementation questions yourself. Work autonomously through your stream; while a long job runs, work on the next thing.
 - Don't do evidence work: no certificates, status narratives, run reports or bookkeeping files. Docs are evergreen: what the system is and how to run it, no history and no commit hashes.
 - Kernel proof workers must fix Lean warnings as soon as they appear. Never ship proof code with warnings or suppress them to pass the build. Follow the proof landing rules in [kernel/AGENTS.md](../kernel/AGENTS.md).
-- Develop kernel proofs at 20,000 heartbeats. Use 20,000 from the first attempt when removing an override. Fix slow proofs immediately. Only an individual proof that would require major reengineering at 20,000 may use Lean's default 200,000. Never exceed 200,000 or disable the limit.
+- Develop kernel proofs at 20,000 heartbeats. Use 20,000 from the first attempt when removing an override. Fix slow proofs immediately. Only an individual proof that would require major reengineering at 20,000 may use Lean's default 200,000. Never exceed 200,000 or disable the limit. Never make a proof, tactic or command depend on heartbeat counts or time (`IO.getNumHeartbeats`, splitting work into batches to fit a limit): fix the bottleneck instead.
 - A fix for a failure in a real project counts only after a plain `leap build` (no targets) of the whole project passes on the same warm checkout, so every downstream module, including audit modules, builds with the fix.
 
 ## Compatibility
@@ -75,5 +75,5 @@ Message another worker with `t3_thread_send` to its thread below. Send with `mod
 
 ## Checked by land
 
-- **Unsafe Rust:** `land` refuses a landing that gives a file under `elab/` more `unsafe` sites or raw-object idioms than its row in `bench/gate/unsafe-budget.tsv`. A new file starts at 0. Lowering is automatic; ask the orchestrator for a raise. A file at 0 takes `#![forbid(unsafe_code)]`.
+- **Unsafe Rust:** `land` refuses a landing that gives a file under `leap/` more `unsafe` sites or raw-object idioms than its row in `bench/gate/unsafe-budget.tsv`. A new file starts at 0. Lowering is automatic; ask the orchestrator for a raise. A file at 0 takes `#![forbid(unsafe_code)]`.
 - **Heartbeat sites:** `land` refuses a landing whose heartbeat sites differ from `bench/gate/heartbeats.tsv`. Changing the table needs a `# reason:` line and the orchestrator's OK.

@@ -19,9 +19,9 @@ mkdir -p "$STATE"
 base_key() {
   {
     echo "v1"
-    cat "$REPO/elab/lean-meta/lean-toolchain"
+    cat "$REPO/leap/lean-meta/lean-toolchain"
     bash -c 'source "$1" && echo "$LEAN_TOOLCHAINS"' _ "$HERE/../remote/lib.sh"
-    for f in elab/Cargo.lock elab/Cargo.toml elab/lean-rt/Cargo.toml elab/lean-native/Cargo.toml elab/leap-sys/Cargo.toml kernel/Cargo.toml; do
+    for f in leap/Cargo.lock leap/Cargo.toml leap/lean-rt/Cargo.toml leap/lean-native/Cargo.toml leap/leap-sys/Cargo.toml kernel/Cargo.toml; do
       [ ! -f "$REPO/$f" ] || cat "$REPO/$f"
     done
     cat "$HERE/stateless-base.sh"
@@ -55,7 +55,7 @@ if [ "$force" = 0 ] && [ "$(cat "$STATE/base.key" 2>/dev/null || true)" = "$want
   exit 0
 fi
 
-LEAN_TOOLCHAIN=$(cat "$REPO/elab/lean-meta/lean-toolchain")
+LEAN_TOOLCHAIN=$(cat "$REPO/leap/lean-meta/lean-toolchain")
 LEAN_ELAN=leanprover--lean4---v${LEAN_TOOLCHAIN#leanprover/lean4:v}
 LEAN_TOOLCHAINS=$(bash -c 'source "$1" && echo "$LEAN_TOOLCHAINS"' _ "$HERE/../remote/lib.sh")
 HEAD_SHA=$(git -C "$REPO" rev-parse origin/main 2>/dev/null || git -C "$REPO" rev-parse HEAD)
@@ -72,7 +72,8 @@ trap cleanup EXIT
 trap 'exit 143' TERM INT HUP
 
 echo "stateless-base: creating builder VM for $SNAP (key=$want, lean=$LEAN_TOOLCHAIN, sha=${HEAD_SHA:0:12})"
-vm=$(boat new --type xlarge --name "leap-ci-base-build-$$" --json | jq -r 'select(.event == "created") | .id' | head -1)
+# No environment (--no-env): the snapshot holds no GitHub token or agent credentials, whoever's job runs from it.
+vm=$(boat new --type xlarge --no-env --name "leap-ci-base-build-$$" --json | jq -r 'select(.event == "created") | .id' | head -1)
 [ -n "$vm" ] || { echo "stateless-base: boat new failed" >&2; exit 1; }
 
 # Record builder VM for spend.py
@@ -87,27 +88,24 @@ vm_ssh_config "$vm" || { echo "stateless-base: no ssh to $vm" >&2; exit 1; }
 echo "stateless-base: running vm-setup.sh on $vm"
 vm_ssh "$vm" "LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN LEAN_TOOLCHAINS='$LEAN_TOOLCHAINS' bash -s" < <(cat "$HERE/../remote/vm-perf.sh" "$HERE/../remote/vm-setup.sh")
 
-echo "stateless-base: cloning origin/main into /home/agent/land"
-vm_ssh "$vm" 'set -euo pipefail
-  . /home/agent/.remote-env
-  rm -rf /home/agent/land
-  git clone --quiet --depth=50 https://github.com/zksecurity/leap.git /home/agent/land
+echo "stateless-base: cloning ${HEAD_SHA:0:12} into /home/agent/land"
+# A clone of the last 50 commits made here and sent over: the VM has no credentials to read the repository.
+clone=$(mktemp -d)
+git -C "$clone" init -q
+git -C "$clone" fetch -q --depth=50 "file://$REPO" "$HEAD_SHA"
+git -C "$clone" update-ref refs/ci/base "$HEAD_SHA"
+tar -C "$clone" -cf - .git | zstd -T4 -1 -q | vm_ssh_stream "$vm" 'set -euo pipefail
+  rm -rf /home/agent/land && mkdir /home/agent/land && zstd -d | tar -xf - -C /home/agent/land
   git -C /home/agent/land config receive.shallowUpdate true
   git -C /home/agent/land config receive.denyCurrentBranch ignore
-'
-
-# Push exact HEAD_SHA in case origin/main moved or differs slightly, and detach there
-GIT_SSH_COMMAND="ssh -F $R/ssh/$vm" git -C "$REPO" push -q -f "$vm:/home/agent/land" "$HEAD_SHA:refs/ci/base"
-vm_ssh "$vm" "set -euo pipefail
-  git -C /home/agent/land checkout -q --detach -f refs/ci/base
-  git -C /home/agent/land clean -fdq
-  echo '$HEAD_SHA' > /home/agent/land/.stateless-base-sha
-"
+  git -C /home/agent/land checkout -q --detach -f refs/ci/base'
+rm -rf "$clone"
+vm_ssh "$vm" "echo '$HEAD_SHA' > /home/agent/land/.stateless-base-sha"
 
 echo "stateless-base: precompiling release Cargo deps, lean-meta, and leapexport"
 vm_ssh "$vm" 'set -euo pipefail
   . /home/agent/.remote-env
-  cd /home/agent/land/elab
+  cd /home/agent/land/leap
   CARGO_INCREMENTAL=0 cargo build --release -q
   (cd lean-meta && lake build -q)
   (cd ../bench/term-elab/export && lake build -q)
@@ -122,7 +120,7 @@ vm_ssh "$vm" 'set -euo pipefail
   . /home/agent/.remote-env
   mkdir -p /home/agent/.cache/leap/native/objects
   touch /tmp/native-marker
-  cd /home/agent/land/elab
+  cd /home/agent/land/leap
   ./native.sh target/release/leap-elab
   rm -rf target/release/native target/release/incremental
 '
@@ -142,7 +140,7 @@ vm_ssh "$vm" 'set -euo pipefail
   . /home/agent/.remote-env
   rustup component remove rust-docs 2>/dev/null || true
   rm -rf /home/agent/.cache/leap /tmp/native-marker
-  du -sh /home/agent /home/agent/land/elab/target
+  du -sh /home/agent /home/agent/land/leap/target
   echo "total files in /home/agent: $(find /home/agent -type f | wc -l)"
 '
 
