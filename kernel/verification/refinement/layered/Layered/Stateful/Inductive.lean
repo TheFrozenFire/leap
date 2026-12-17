@@ -42153,6 +42153,31 @@ private theorem discovery_ctor_loop (us params : Slice U32) (j aux : U32)
         · rw [labels, Layered.Check.vec_push_val pushed, List.append_assoc, List.map_cons, nmEq]; rfl
         · rw [mapping, mapStep, List.append_assoc, rest, List.zip_cons_cons, List.map_cons, nmEq]; rfl
 
+private theorem discovery_occurrence_decode {N : U32 → SessionHead} {L : U32 → ULevel}
+    {np : Nat} {j : U32} {us : List U32} {nm : Model.Name}
+    {args : List RawTerm} {ds : List (DExpr SessionHead)} {ls : List RawUniv}
+    (hd : N j = .name nm)
+    (levels : List.Forall₂ (fun i l => (L i).toRaw = l) us ls)
+    (closed : ∀ x ∈ args, x.maxBound = 0)
+    (vals : List.Forall₂ (fun x z => closeFreeAt np 0 (block_decode N L x) = some z) args ds) :
+    block_decode N L (args.foldl .app (.const j us)) =
+      OpenTermH.apps (.const (.name nm) (ls.map ULevel.ofRaw))
+        (ds.map OpenTerm.ofDExpr |>.map (OpenTermH.openAt (List.range np))) := by
+  have usEq : us.map L = ls.map ULevel.ofRaw := by
+    rw [← List.forall₂_eq_eq_eq]
+    apply List.forall₂_map_left_iff.mpr
+    apply List.forall₂_map_right_iff.mpr
+    exact levels.imp fun i l h => by rw [← h, ULevel.ofRaw_toRaw]
+  have argsEq : args.map (block_decode N L) =
+      (ds.map OpenTerm.ofDExpr).map (OpenTermH.openAt (List.range np)) := by
+    induction vals with
+    | nil => rfl
+    | cons h _ ih =>
+      have c := block_decode_closed N L (Nat.le_of_eq (closed _ List.mem_cons_self))
+      rw [List.map_cons, List.map_cons, List.map_cons, discovery_reopen c h,
+        ih (fun x hx => closed x (List.mem_cons_of_mem _ hx))]
+  rw [block_decode_apps, block_decode, hd, usEq, argsEq]
+
 private theorem discovery_occurrence {N : U32 → SessionHead} {L : U32 → ULevel}
     {np : Nat} {s : parse.Input} {j jf nested : U32} {us params : Slice U32}
     {args : List RawTerm} {ds : List (DExpr SessionHead)} {ls : List RawUniv}
@@ -42170,22 +42195,8 @@ private theorem discovery_occurrence {N : U32 → SessionHead} {L : U32 → ULev
       OpenTermH.apps (.const (.name nm) (ls.map ULevel.ofRaw))
         (ds.map OpenTerm.ofDExpr |>.map (OpenTermH.openAt (List.range np))) := by
   obtain ⟨store, ext, _, den⟩ := constant_store_ok phys constant
-  refine ⟨(apps_store_ok store den (read.imp fun _ _ h => h.mono ext.cells) apps).2.2.2, ?_⟩
-  have usEq : us.val.map L = ls.map ULevel.ofRaw := by
-    rw [← List.forall₂_eq_eq_eq]
-    apply List.forall₂_map_left_iff.mpr
-    apply List.forall₂_map_right_iff.mpr
-    exact levels.imp fun i l h => by rw [← h, ULevel.ofRaw_toRaw]
-  have argsEq : args.map (block_decode N L) =
-      (ds.map OpenTerm.ofDExpr).map (OpenTermH.openAt (List.range np)) := by
-    clear read
-    induction vals with
-    | nil => rfl
-    | cons h _ ih =>
-      have c := block_decode_closed N L (Nat.le_of_eq (closed _ List.mem_cons_self))
-      rw [List.map_cons, List.map_cons, List.map_cons, discovery_reopen c h,
-        ih (fun x hx => closed x (List.mem_cons_of_mem _ hx))]
-  rw [block_decode_apps, block_decode, hd, usEq, argsEq]
+  exact ⟨(apps_store_ok store den (read.imp fun _ _ h => h.mono ext.cells) apps).2.2.2,
+    discovery_occurrence_decode hd levels closed vals⟩
 
 private theorem discovery_free_lt {N : U32 → SessionHead} {L : U32 → ULevel}
     {np depth : Nat} {raw : RawTerm} {d : DExpr SessionHead} {i : U32}
@@ -44816,6 +44827,25 @@ private theorem DiscoverySource.close {s : parse.Input} {np : Nat} {x : RawTerm}
   obtain ⟨_, raw, decode⟩ := block_open_den names levels den
   cases read.functional raw
   exact ⟨d, eq, discovery_close_clean (t := t) (np := np) (cb := 0) (decode ▸ eq)⟩
+
+private theorem discovery_probe_key {N : U32 → SessionHead} {L : U32 → ULevel}
+    {np sort : Nat} {s : parse.Input} {j head nested : U32} {us : List U32} {params : Slice U32}
+    {args : List RawTerm} {ds : List (DExpr SessionHead)} {t : term.Terms} {nm : Model.Name}
+    (phys : StoreOK s.t.u.levels s.t.scope)
+    (names : ∀ {i nm}, DenotesName {s with t} i nm → N i = .name nm)
+    (levels : ∀ {i u}, DenotesLevel {s with t} i u → L i = u)
+    (real : DiscoveryReadable {s with t} (args.foldl .app (.const j us)))
+    (hd : N j = .name nm)
+    (den : RawTermDenotes (termCell s.t.scope) head (.const j us))
+    (read : List.Forall₂ (RawTermDenotes (termCell s.t.scope)) params.val args)
+    (closed : ∀ x ∈ args, x.maxBound = 0)
+    (vals : List.Forall₂ (fun x z => closeFreeAt np 0 (block_decode N L x) = some z) args ds)
+    (apps : term.Terms.apps s.t head params = .ok (nested,t)) :
+    DiscoveryKey {s with t} np nested ⟨nm, sort, (us.map L).map ULevel.toRaw, ds⟩ := by
+  apply discovery_read_key names levels real (apps_store_ok phys den read apps).2.2.2
+  apply discovery_occurrence_decode hd _ closed vals
+  rw [List.map_map, List.forall₂_map_right_iff]
+  exact List.forall₂_iff_get.mpr ⟨rfl, fun _ _ _ => rfl⟩
 
 end DiscoverySimulation
 
