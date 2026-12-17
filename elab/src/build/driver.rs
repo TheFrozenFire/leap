@@ -426,7 +426,22 @@ fn build_with(
     startup_phase("input plan", &mut phase);
     let snap = deps.join("snap");
     // Held to the end of the build, so that no other process prunes the snapshot meanwhile.
-    let _cache_lease = deps_snapshot(&set, &snap, cache_source);
+    let selected_build_count = (full_deps..layout.names.len()).filter(|&k| selected[k]).count();
+    let multi_module = selected_build_count >= 16;
+    // A conversion can leave a workspace kernel image without the external
+    // dependency snapshot. Build its independent region pack alongside the
+    // snapshot so the first edit doesn't wait for both in sequence.
+    let _cache_lease = if multi_module && preselected_ws_kernel.is_some() && {
+        let key = super::cache::dependency_set(&set.key());
+        !super::cache::snapshot_complete(&super::cache::cache_root(cache_source).join(&key), &key)
+    } {
+        std::thread::scope(|scope| {
+            scope.spawn(|| crate::elab::lean_meta::prewarm_startup_pack_from_set(&set));
+            deps_snapshot(&set, &snap, cache_source)
+        })
+    } else {
+        deps_snapshot(&set, &snap, cache_source)
+    };
     startup_phase("dependency snapshot", &mut phase);
     let partial_axioms = bincode::deserialize(&std::fs::read(snap.join(SET_PARTIAL_AXIOMS)).expect("the set's partial axiom exports"))
         .expect("the set's partial axiom exports");
@@ -459,14 +474,7 @@ fn build_with(
             },
         ));
     }
-    // Only modules that may need a lane amortize packing the zygote's
-    // imports. A single edit can select thousands of exact cache hits.
-    let selected_build_count = (full_deps..layout.names.len()).filter(|&k| {
-        selected[k] && !precomputed_user_cache.as_ref().is_some_and(|cache| {
-            matches!(&cache.hits[k], Some(Some(hit)) if !hit.from_iface)
-        })
-    }).count();
-    crate::elab::lean_meta::set_multi_module_build(selected_build_count >= 16);
+    crate::elab::lean_meta::set_multi_module_build(multi_module);
     crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
