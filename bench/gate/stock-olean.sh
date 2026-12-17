@@ -3037,7 +3037,12 @@ TOML
   warm1=$(run_lcfg "$lcfg_dir/ws-dep" "$LEAP" lean RootCfg.lean 2>&1)
   printf '%s\n' "$warm1" | grep -q "Using cached workspace plan"
   [ "$(snap_dir "$lcfg_dir/ws-dep/.lake/config")" = "$snap1" ] || { echo "warm leap lean clobbered .lake/config/1"; exit 1; }
+  ! grep -q 'configuration diagnostic' <<< "$warm1" || { echo "$warm1"; exit 1; }
   run_lcfg "$lcfg_dir/ws-dep" "$LEAP" build >/dev/null
+  # The user cache stays warm when only the workspace is cleaned.
+  mv "$lcfg_dir/ws-dep/.lake/leap" "$lcfg_dir/first-load"
+  fresh=$(run_lcfg "$lcfg_dir/ws-dep" "$LEAP" build 2>&1)
+  [ "$(grep -c 'warning: .*dep/lakefile.lean:6:0: configuration diagnostic' <<< "$fresh")" = 1 ] || { echo "$fresh"; exit 1; }
   run_lcfg "$lcfg_dir/ws-dep" "$LEAP_ELAB" lake-options "$lcfg_dir/ws-dep" RootCfg >/dev/null
   [ "$(snap_dir "$lcfg_dir/ws-dep/.lake/config")" = "$snap1" ] || { echo "leap build/lake-options clobbered .lake/config/1"; exit 1; }
   (cd "$lcfg_dir/ws-dep" && "$TC/lake" build) >/dev/null 2>&1

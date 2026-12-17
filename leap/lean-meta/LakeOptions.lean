@@ -33,10 +33,20 @@ def withWorkspaceLock (wsDir : System.FilePath) (x : IO α) : IO α := do
   dir.lock
   try x finally dir.unlock
 
+/-- A configuration olean omits the diagnostics of its elaboration. Keep configurations that
+produced messages local to this workspace, including on later loads when Lake reuses them silently. -/
+private def loadWorkspaceLogged (config : LoadConfig) : IO (Option Workspace × Log) := withWorkspaceLock config.wsDir do
+  let (ws?, log) ← (Lake.loadWorkspace config).run?
+  if log.maxLv ≥ .info then
+    let dir := config.wsDir / defaultLakeDir / "leap" / "config"
+    if ← dir.isDir then
+      IO.FS.writeFile (dir / "has-messages") ""
+  return (ws?, log)
+
 /-- The workspace in the current directory as Lake loads it, with the toolchain installed at `installPath`. -/
 unsafe def loadWorkspaceHere (installPath : String) : IO Workspace := do
   let config ← loadConfigHere installPath
-  let (ws?, log) ← withWorkspaceLock config.wsDir (Lake.loadWorkspace config).run?
+  let (ws?, log) ← loadWorkspaceLogged config
   let some ws := ws? | throw <| IO.userError s!"could not load Lake workspace {config.wsDir}: {log}"
   return ws
 
@@ -44,7 +54,10 @@ unsafe def loadWorkspaceHere (installPath : String) : IO Workspace := do
 Internal queries such as `options` return only their machine-readable output. -/
 unsafe def loadWorkspaceForCLI (installPath : String) : IO Workspace := do
   let config ← loadConfigHere installPath
-  let some ws ← withWorkspaceLock config.wsDir (Lake.loadWorkspace config).toBaseIO | IO.Process.exit 1
+  let (ws?, log) ← loadWorkspaceLogged config
+  let logger ← ({} : LogConfig).getLogger (m := IO)
+  log.replay (logger := logger)
+  let some ws := ws? | IO.Process.exit 1
   return ws
 
 /-- `lake update PACKAGE…` in the current directory, with the toolchain installed at `installPath`: Lake's

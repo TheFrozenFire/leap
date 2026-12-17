@@ -5122,6 +5122,9 @@ impl Workspace {
     /// file ([`Workspace::seed_lake_configs`]).
     fn store_lake_configs(&self, githash: &str) {
         let Some(_lock) = self.lock_workspace_dir() else { return };
+        // Lake does not replay elaboration diagnostics when importing a configuration olean.
+        // Another workspace must elaborate those configurations on its own first load.
+        if self.lake_config_dir().join("has-messages").exists() { return; }
         let configs = self.lean_configs();
         let Ok(dirs) = std::fs::read_dir(self.lake_config_dir()) else { return };
         for dir in dirs.flatten().map(|d| d.path()) {
