@@ -2829,7 +2829,7 @@ impl<C: Core> Meta<C> {
             let snap_before = msgs_before.snapshot_tasks.as_ref().map_or(0, |t| t.0.borrow().len());
             let mod_msgs_mark = rt.elab().module_messages.mark();
             let frontend_ckpt = is_frontend_linters.then(|| save_frontend_linter_refs_rt(rt));
-            rt.begin_ref_undo(true);
+            rt.begin_ref_undo();
             (saved_obs, Some(msgs_before), msg_count_before, snap_before, Some(mod_msgs_mark), frontend_ckpt)
         } else {
             (None, None, 0, 0, None, None)
@@ -4075,7 +4075,7 @@ fn verify_command_file_name_non_interference<C: Core>(
             rt,
             frame::FrameIn { lctx: crate::meta::Ctx(0), roots: &[], ref_stx: ref_stx.clone(), command: true },
         );
-        rt.begin_ref_undo(false);
+        rt.begin_ref_undo();
         let (r2, snap2_raw, scope_frame2) = match spec2 {
             Ok(spec2) => {
                 rt.host.command = true;
