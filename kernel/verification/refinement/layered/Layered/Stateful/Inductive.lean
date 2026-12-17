@@ -62289,7 +62289,7 @@ private theorem nested_full_calls {reply : env.Environment → DeclMapReply} {cu
 
 private theorem save_entry_env_state {input3 : parse.Input} {ev : env.Environment}
     {saved : env.SavedDecls} {rows : U32 → Option env.Decl} {checks1 : nbe.Store}
-    {reply : env.Environment → DeclMapReply} {G3 : Layered.Nbe.Physical.ScopeGraph}
+    {reply : env.Environment → DeclMapReply} {G3 : Layered.Nbe.Physical.Ghost}
     (hE3 : EnvOK input3.t input3.env input3.context rows)
     (hTables3 : NameTablesOK input3.env)
     (hCompact3 : input3.env.compact_name_intern = none)
@@ -62300,7 +62300,7 @@ private theorem save_entry_env_state {input3 : parse.Input} {ev : env.Environmen
     (hBase3 : HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2)
     (hst3 : Layered.Nbe.Physical.StoreInv
       (staticWorld input3.t input3.env input3.context input3.context.known) G3 checks1 input3.env)
-    (hsave : saveDeclsReply (reply input3.env) input3.env = .ok (saved, ev))
+    (hsave : saveDeclsReply input3.env (reply input3.env) = .ok (saved, ev))
     (hreply : ArcReplyOK input3.env.decls (reply input3.env))
     (hEnvRowsE : EnvRows ev rows) :
     let entry : parse.Input := { input3 with env := ev, transaction_failed := true }
@@ -62415,7 +62415,7 @@ private theorem save_entry_env_state {input3 : parse.Input} {ev : env.Environmen
 
 private theorem block_nested_unsafe_run_gen {input3 genOut lvlOut restOut out : parse.Input}
     {ev : env.Environment} {rows : U32 → Option env.Decl}
-    {checks1 checks4 : nbe.Store} {G3 : Layered.Nbe.Physical.ScopeGraph}
+    {checks1 checks4 : nbe.Store} {G3 : Layered.Nbe.Physical.Ghost}
     {nst' : inductive.Nested} {aux : alloc.vec.Vec U32} {recmap : alloc.vec.Vec (U32 × U32)}
     {generatedRaw restored : alloc.vec.Vec env.Decl}
     {recursive reflexive : Bool} {result : U32} {idxRaw : alloc.vec.Vec U32}
@@ -62435,9 +62435,9 @@ private theorem block_nested_unsafe_run_gen {input3 genOut lvlOut restOut out : 
     (hstE : Layered.Nbe.Physical.StoreInv
       (staticWorld input3.t input3.env input3.context input3.context.known) G3 checks1 ev)
     (hInds3 : ∀ ind ∈ nst'.inds.val,
-      IndHandlesIn input3.t ind ∧ DeclFacts input3.t input3.env ind.d ∧ ind.d.unsafe_ = true)
+      ind.d.ty.val < termLen input3.t.scope ∧ DeclFacts input3.t input3.env ind.d ∧ ind.d.unsafe_ = true)
     (hCtors3 : ∀ c ∈ nst'.ctors.val,
-      CtorHandlesIn input3.t c ∧ (DeclFacts input3.t input3.env c.d ∧ c.fields.val ≤ 2 ^ 32) ∧ c.d.unsafe_ = true)
+      c.d.ty.val < termLen input3.t.scope ∧ (DeclFacts input3.t input3.env c.d ∧ c.fields.val ≤ 2 ^ 32) ∧ c.d.unsafe_ = true)
     (hrlen3 : nst'.inds.val.length ≤ aux.val.length)
     (hAuxGood3 : ∀ n ∈ aux.val, n.val < arenaLen input3.env.names ∧
       ∀ text, arenaCell input3.env.names n.val = some text → text ∉ reservedTexts)
@@ -62446,7 +62446,8 @@ private theorem block_nested_unsafe_run_gen {input3 genOut lvlOut restOut out : 
     (hgen : inductive.generate { input3 with env := ev, transaction_failed := true } checks1
       (alloc.vec.Vec.deref nst'.inds) (alloc.vec.Vec.deref nst'.ctors) (alloc.vec.Vec.deref aux) =
       .ok (.Ok (generatedRaw, recursive, reflexive, result, idxRaw), genOut, checks4))
-    (hlvls : inductive.Nested.check_container_levels nst' genOut = .ok (.Ok (), lvlOut))
+    (hlvls : inductive.Nested.check_container_levels nst' genOut result (alloc.vec.Vec.deref idxRaw) =
+      .ok (.Ok (), lvlOut))
     (hrestoreRec : inductive.Nested.restore_recursors nst' lvlOut generatedRaw (alloc.vec.Vec.deref recmap) =
       .ok (.Ok restored, restOut))
     (hExtRestOut : TermArenasExtend restOut.t.scope out.t.scope) :
@@ -63653,9 +63654,9 @@ private theorem nested_unsafe_decls_count_zero {reply : env.Environment → Decl
     {recnames : Slice U32} {first : inductive.Ind} {restored : alloc.vec.Vec env.Decl}
     {recursive reflexive : Bool} {nested : Usize} {result : U32} {idx : alloc.vec.Vec U32}
     (fc : NestedFullCalls reply cur out checks outStore inds ctors recnames first restored recursive reflexive nested result idx)
-    (hS1 : BlockStageCore s₁ g rows List.nil fc.input1 checks)
+    (hS1 : BlockStageCore s₁ g rows List.nil fc.input1 fc.checks1)
     (hNst1NoLocal : fc.start.local_names = none)
-    (hS2 : BlockStageCore s₁ g rows List.nil fc.input2 checks)
+    (hS2 : BlockStageCore s₁ g rows List.nil fc.input2 fc.checks1)
     (hSRest : BlockStageCoreDuringSave s₁ fc.input3 fc.saved g
       { fc.input3 with env := fc.ev, transaction_failed := true } rowsMid' fc.restOut fc.checks4)
     (hShape5 : fc.input5 = { fc.input4 with t := fc.input5.t }) :
@@ -63705,13 +63706,14 @@ private theorem nested_unsafe_decls_count_zero {reply : env.Environment → Decl
   simpa using (h03.trans h34).trans h45
 
 private theorem nested_unsafe_open_params_lvl {s₁ cur input1 lvlOut : parse.Input} {k : Model.K}
-    {g : RepGhost} {rows : List Model.Row} {checks : nbe.Store}
+    {g : RepGhost} {rows : List Model.Row} {checks checks1 : nbe.Store}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {b : BlockDecl} {first : inductive.Ind} {ps : List Model.Name}
     {recnames : alloc.vec.Vec U32} {used : NameSet} {start nst nst' : inductive.Nested}
     (hfront : BlockFrontOut s₁ k g rows inds ctors header b first ps recnames used cur checks)
-    (hS1 : BlockStageCore s₁ g rows List.nil input1 checks)
-    (hopening : inductive.Nested.new cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) = .ok (.Ok start, input1))
+    (hS1 : BlockStageCore s₁ g rows List.nil input1 checks1)
+    (hopening : inductive.Nested.new cur checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) =
+      .ok (.Ok start, input1, checks1))
     (hSetFields : nst' = { nst with inds := nst'.inds })
     (hNstPa : nst.params = start.params) (hNstLo : nst.locals = start.locals) (hNstNp : nst.np = start.np)
     (hExt1L : TermArenasExtend input1.t.scope lvlOut.t.scope) :
@@ -63752,7 +63754,7 @@ private theorem nested_unsafe_during_save_phases {reply : env.Environment → De
     {recursive reflexive : Bool} {nested : Usize} {result : U32} {idx : alloc.vec.Vec U32}
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (fc : NestedFullCalls reply cur out checks outStore inds ctors recnames first restored recursive reflexive nested result idx)
-    (hS3 : BlockStageCore s₁ g rows List.nil fc.input3 checks)
+    (hS3 : BlockStageCore s₁ g rows List.nil fc.input3 fc.checks1)
     (hNst3 : NestedWF fc.nst' fc.input3)
     (hMapEq : fc.nst'.mapping = fc.nst.mapping)
     (hFirstAt : fc.nst'.inds.val[0]? = some { first with nested := alloc.vec.Vec.len fc.nst.mapping })
@@ -64021,7 +64023,7 @@ private theorem nested_unsafe_after_save {reply : env.Environment → DeclMapRep
     hLvlCore, hNstLvl, hRmLvl, hGenBoundsLvl, hLvlShape, hRestShape, hShape5⟩ :=
     nested_unsafe_during_save_phases hreply fc hS3 hNst3 hMapEq
       hFirstAt hMulti hCtorsUnsafe hAuxBounds3
-      (fun p hp => let ⟨h1, h2, -⟩ := hRecMapInfo3 p hp; ⟨h1, h2⟩) hMapOK.1
+      (fun p hp => let ⟨h1, h2, _⟩ := hRecMapInfo3 p hp; ⟨h1, h2⟩) hMapOK.1
   have hEvEq := save_decls_reply_environment (hreply fc.input3.env) fc.hsave
   have hEvNames : fc.ev.names = fc.input3.env.names := by rw [hEvEq]
   have hCnt05 := nested_unsafe_decls_count_zero fc hS1 hNst1.noLocalNames hS2 hSRest hShape5
@@ -65335,7 +65337,7 @@ private theorem restore_exposed_piDom_step {entry : parse.Input} {saved : env.Sa
     (ht : RepStoreCoreDuringSave entry saved inp rows) (hnst : NestedWF nst inp)
     (hrm : ∀ p ∈ recmap.val, p.1.val < arenaLen inp.env.names ∧ p.2.val < arenaLen inp.env.names)
     (hr : RawTermDenotes (termCell inp.t.scope) e (.pi rA rB))
-    (ih : ∀ {inp outInp : parse.Input} {e val : U32},
+    (ih : ∀ {outInp : parse.Input} {e val : U32},
       RepStoreCoreDuringSave entry saved inp rows → NestedWF nst inp →
       (∀ p ∈ recmap.val, p.1.val < arenaLen inp.env.names ∧ p.2.val < arenaLen inp.env.names) →
       RawTermDenotes (termCell inp.t.scope) e rA →
