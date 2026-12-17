@@ -33,7 +33,7 @@ Provides the reading-level theorems over `Model.Reads`:
 namespace Model
 
 open Metalean Metalean.Checker.Value CategoryTheory Leap.EndStatement
-open Layered.Check (localTeleMap head_map_famAxPrefix_inj)
+open Layered.Check (localTeleMap)
 open Leap.SessionTheory
 
 /-! ### 1. Context/Substitution Equivalence and `Reads` Uniqueness in Well-Formed Environments -/

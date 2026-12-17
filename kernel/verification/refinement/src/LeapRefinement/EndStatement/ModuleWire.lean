@@ -3,7 +3,7 @@ module
 /-! # Independent decoder for kernel section artifacts
 
 `decodeSection` decodes wire structure only: row references (`WireRow` slot and index) are neither
-resolved nor range-checked here, and `resolveRef` is a separate helper. State-dependent checks
+resolved nor range-checked here. State-dependent checks
 (registry lookups, self-reference ordering, arity, closedness, duplicate names, quotient/inductive
 and partial-recheck guards) belong to `ReceiverAt`.
 
@@ -58,11 +58,6 @@ structure RowAddress where
 structure WireRow where
   slot : UInt32
   index : UInt32
-  deriving DecidableEq
-
-structure BlockMember where
-  digest : Digest
-  member : UInt32
   deriving DecidableEq
 
 structure Manifest where
@@ -372,13 +367,5 @@ def decodeSection (bs : WireBytes) : Option SectionRecords := do
   let (payload, rest) ← readMany count readPayload rest
   guard rest.isEmpty
   pure ⟨{ hd with sparse }, names, levels, directory, terms, payload⟩
-
-def resolveRef {α : Type} (self : TableKind → Nat → Option α)
-    (deps : List (TableKind → Nat → Option α)) (table : TableKind) (row : WireRow) : Option α := do
-  if row.slot = 0xffffffff then
-    self table row.index.toNat
-  else
-    let atSlot ← deps[row.slot.toNat]?
-    atSlot table row.index.toNat
 
 end Leap.EndStatement.ModuleWire
