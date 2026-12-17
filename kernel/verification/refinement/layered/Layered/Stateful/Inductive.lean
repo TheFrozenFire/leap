@@ -45031,7 +45031,7 @@ private theorem block_route_flat_from_s4 {s₁ cur end1 before3 declared checked
       (fun _ => ⟨hS4, hInv2, fun _ => hTrees, hCounts, hParams4, hRetained2, hGad4, hRes4⟩) hSel3 hStart3 hRun3 hk hUniv
   obtain ⟨hS5, hGad5, hKFlag, hosts5⟩ := hS5safe rfl
   have hReads5 := hosts5 trivial
-  have hExt5 := block_flat_elim_arenas hS4.toBlockStageCore hInputs4 hLocals4 hParamBounds4
+  have hExt5 := block_flat_elim_arenas (mode := .outer) hS4.toBlockStageCore hInputs4 hLocals4 hParamBounds4
     hSel3 hStart3 hRun3 hUniv
   have hExt2345 := hExt234.trans hExt5
   have hInputs5 := block_inputs_grow hfront.stage.store.reads hS5.store.reads hExt2345 (hfront.safeInputs hsafe)
@@ -45368,7 +45368,7 @@ private theorem block_route_flat_unsafe {s₁ cur out : parse.Input} {k : Model.
     block_stage_formers (mode := .outer) (rs := rs) (Q := True) (unary := []) (binary := []) hsp hinv hfront.stage
       hInputs0 (by simpa only [vec_deref_val] using hfront.closed.1) hfront.primary hfront.params hfront.universes
       hRoots hRootsPrimary (fun h => Bool.noConfusion h) hLevels hSel1 hStart1 hRun1
-  have hExt2 := block_flat_formers_arenas hfront.stage hInputs0 hLevels hSel1 hStart1 hRun1
+  have hExt2 := block_flat_formers_arenas (mode := .outer) hfront.stage hInputs0 hLevels hSel1 hStart1 hRun1
   have hInputs2 := block_inputs_grow hfront.stage.store.reads hS2.store.reads hExt2 hInputs0
   have hPrimary2 := block_flat_primary_mono hExt2 hfront.primary
   have hRoots2 := block_flat_roots_mono hExt2 hRoots
@@ -45416,7 +45416,7 @@ private theorem block_route_flat_unsafe {s₁ cur out : parse.Input} {k : Model.
       (G := .init) (Δ := dummyCtx) (unary := []) (binary := []) hsp hS4 hinv hTag2' hInputs4 hRoots4
       hLocals4 hParamBounds4 hResBound4 hLv4 (hfront.params.2.imp fun _ _ h => h.mono hExt234) hfront.universes
       (fun h => Bool.noConfusion h) hSel3 hStart3 hRun3 hk hUniv
-  have hExt5 := block_flat_elim_arenas hS4 hInputs4 hLocals4 hParamBounds4 hSel3 hStart3 hRun3 hUniv
+  have hExt5 := block_flat_elim_arenas (mode := .outer) hS4 hInputs4 hLocals4 hParamBounds4 hSel3 hStart3 hRun3 hUniv
   have hExt2345 := hExt234.trans hExt5
   have hInputs5 := block_inputs_grow hfront.stage.store.reads hS5.store.reads hExt2345 hInputs0
   have hRoots5 := block_flat_roots_mono hExt2345 hRoots
@@ -45564,7 +45564,7 @@ private theorem block_route_flat_safe {s₁ cur out : parse.Input}
   obtain ⟨hS2, hGad2, hChecked2, hLogical2, hLiterals2, hKnown2, ⟨G1, Δ1, hInv1⟩, res, indices, P, binders, hRes, hIndices, hIndicesLen,
     hRootsFields, hPCount, hPOrder, hParams2, ⟨pqs, hRawParams, hTele⟩, hPublicP, hFormersOpen, hReads2⟩ := hS2safe rfl
   have hPNodup : (P.map Prod.fst).Nodup := hPOrder.imp Nat.ne_of_lt
-  have hExt2 := block_flat_formers_arenas hst.toBlockStageCore hinS hLevels hSel1 hStart1 hRun1
+  have hExt2 := block_flat_formers_arenas (mode := .outer) hst.toBlockStageCore hinS hLevels hSel1 hStart1 hRun1
   have hInputs2 := block_inputs_grow hst.store.reads hS2.store.reads hExt2 hinS
   have hPrimary2 := block_flat_primary_mono hExt2 hfront.primary
   have hRoots2 := block_flat_roots_mono hExt2 hRoots
