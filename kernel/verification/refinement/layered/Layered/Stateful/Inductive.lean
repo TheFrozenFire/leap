@@ -40125,6 +40125,27 @@ private theorem block_gen_readings_slot {mode : BlockStageMode} {s cur out : par
     exact hC hRecpsQ.length_eq ΓkTgt D0 _ u1 hDefTgt
   exact ⟨hRecpsQ.length_eq ▸ D0, hRecpsQ.length_eq ▸ u1, hCertTgt, hDefCast⟩
 
+private theorem ctx_pi_recast_typeEq {ζ : Sigs} {E : Env ζ} {a b m1 m2 : Nat}
+    (eqL : a = b) (eqM : m1 = m2) (x : Expr ζ a 0) (G0 : Metalean.Ctx ζ a 0 m2) (R0 : Expr ζ a m2)
+    (h : E[.nil] ⊢ x ≡ G0.pi R0 typ) :
+    E[.nil] ⊢ (eqL ▸ x : Expr ζ b 0) ≡ (ctxRecast rfl eqM.symm (eqL ▸ G0)).pi (exprRecast rfl eqM.symm (eqL ▸ R0)) typ := by
+  cases eqL; cases eqM; exact h
+
+private theorem ctx_pi_sort_cast_typeEq {ζ : Sigs} {E : Env ζ} {a b m : Nat}
+    (eqL : a = b) (x : Expr ζ a 0) (G0 : Metalean.Ctx ζ a 0 m) (lv : Level a)
+    (h : E[.nil] ⊢ x ≡ G0.pi (.sort lv) typ) :
+    E[.nil] ⊢ (eqL ▸ x : Expr ζ b 0) ≡ (eqL ▸ G0).pi (.sort (eqL ▸ lv)) typ := by
+  cases eqL; exact h
+
+private theorem recastMove_splitTele0_entry {ζ : Sigs} {a b m1 m2 n1 n2 : Nat}
+    (eqL : a = b) (eqM : m1 = m2) (eqN : n1 = n2)
+    (G0 : Metalean.Ctx ζ b 0 m2) (hk1 : n1 < m1) (hk2 : n2 < m2) :
+    (eqL ▸ (splitTele0 (p := n1) (q := m1 - n1) ((ctxRecast rfl eqM.symm (eqL.symm ▸ G0)).castEnd (Nat.add_sub_of_le hk1.le).symm)).1) =
+      ((splitTele0 (p := n2) (q := m2 - n2) (G0.castEnd (Nat.add_sub_of_le hk2.le).symm)).1).castEnd eqN.symm ∧
+    (eqL ▸ (ctxRecast rfl eqM.symm (eqL.symm ▸ G0)).entry (Nat.zero_le n1) hk1) =
+      (eqN.symm ▸ G0.entry (Nat.zero_le n2) hk2 : Expr ζ b n1) := by
+  cases eqL; cases eqM; cases eqN; exact ⟨rfl, rfl⟩
+
 private theorem block_gen_readings_idx {mode : BlockStageMode} {s cur out : parse.Input}
     {k : Model.K} {g : RepGhost} {rows : List Model.Row} {ck' : check.Checker}
     {G' : Ghost} {Δ : Layered.Nbe.Ctx}
@@ -40251,20 +40272,14 @@ private theorem block_gen_readings_idx {mode : BlockStageMode} {s cur out : pars
         CertReads host.E host.ρ recUniverses hndRec
           (LocalTele.ofCtx (Metalean.InstLevel.inst rLs (fe.params ++ teleTake (fe.indices j) i i.isLt.le)))
           (localMapT (genP.map Prod.fst ++ (((sorts j).indices).take i.val).map Prod.fst) (fe.np + i.val))
-          (GenTerm.close privHost (GenTerm.rename ν ((sorts j).indices[i.val]'(by rw [hI_len j]; exact i.isLt)).2)) D ∧
+          (GenTerm.close privHost (GenTerm.rename ν ((sorts j).indices[i.val]'((hI_len j).symm ▸ i.isLt)).2)) D ∧
         (host.E[Metalean.InstLevel.inst rLs (fe.params ++ teleTake (fe.indices j) i i.isLt.le)] ⊢
           D ≡ Metalean.InstLevel.inst rLs (teleAt (fe.indices j) i) : .sort u) := by
-  let curCk : parse.Input := { cur with t := ck'.en.t }
-  let U := maskWorld (engineWorld ck'.en) (headSet
-    ((blockFormerRows first inds names recursive res idx ++ blockCtorRows first ctors).map (·.name)))
-  let Lpred := predLogicalWorld host ν U gen (queryDecodeName curCk)
-    (Model.cone sp k.entries (.inductive b.params b.types) rs) hc.decodeInj recps.val hRecpsNd false false
-  let hSlotExtract := @block_gen_readings_slot mode s cur out k g rows ck' b reg inds ctors first names idx recps res recursive
-    recUniverses sp rs priv L host ν privHost hndRec hExtCkOut hOutDen hStageCk hLevels gen hc hRecpsNd hRecpsQ
   intro j i
-  have hjLtI : j.val < inds.val.length := by rw [hRoots.1]; exact j.isLt
-  have hjLtInf : j.val < infos.length := by rw [← hMotC.length_eq]; exact hjLtI
-  have hjLtIs : j.val < Is.length := by rw [← hInfoIn.length_eq]; exact hjLtInf
+  let ΓP : Metalean.Ctx host.ζ recps.val.length 0 (0 + pqs.length) := (Metalean.Ctx.nil : Metalean.Ctx host.ζ recps.val.length 0 0) ++ Δ_P
+  have hjLtI : j.val < inds.val.length := Nat.lt_of_lt_of_eq j.isLt hRoots.1.symm
+  have hjLtInf : j.val < infos.length := Nat.lt_of_lt_of_eq hjLtI hMotC.length_eq
+  have hjLtIs : j.val < Is.length := Nat.lt_of_lt_of_eq hjLtInf hInfoIn.length_eq
   let indJ := inds.val[j.val]'hjLtI
   let infoJ := infos[j.val]'hjLtInf
   let iqJ := Is[j.val]'hjLtIs
@@ -40278,74 +40293,56 @@ private theorem block_gen_readings_idx {mode : BlockStageMode} {s cur out : pars
     have h1 := hRunI.1
     have hLenEq : infoJ.indices.val.length = qsI.length := by
       have hL3 := h1.length_eq
-      simp only [infoJ, List.length_append, List.length_cons, List.length_nil] at hL3
-      exact Nat.add_right_cancel (Nat.add_right_cancel hL3)
+      rw [List.length_append, List.length_append] at hL3
+      exact Nat.add_right_cancel hL3
     have hVa : List.Forall₂ (VarOK ck'.en.t.scope ck'.en.locals) infoJ.indices.val qsI := by
       rw [List.forall₂_iff_get]
       refine ⟨hLenEq, fun idx hi1 hi2 => ?_⟩
       have hG := List.Forall₂.getElem h1 idx
-        (by rw [List.length_append]; exact Nat.lt_of_lt_of_le hi1 (Nat.le_add_right _ _))
-        (by rw [List.length_append]; exact Nat.lt_of_lt_of_le hi2 (Nat.le_add_right _ _))
-      simpa only [infoJ, List.getElem_append_left hi1, List.getElem_append_left hi2] using hG
+        (Nat.lt_of_lt_of_le hi1 (List.length_append ▸ Nat.le_add_right _ _))
+        (Nat.lt_of_lt_of_le hi2 (List.length_append ▸ Nat.le_add_right _ _))
+      rw [List.getElem_append_left hi1, List.getElem_append_left hi2] at hG
+      exact hG
     exact forall₂_varOK_functional hInfoJ.1 hVa
   rw [hQsIEq] at hIdxEqJ hGtPqs
   obtain ⟨iJ', hiJ', hStrJ, hAvJ, hEDJ, hEPJ, hTyJ⟩ := hFormerReady j
   rw [hIndJAt] at hiJ'; cases Option.some.inj hiJ'
-  have hFeConvJ : Lpred.E[.nil] ⊢ (hRecpsQ.length_eq.symm ▸ (fe.A j){rLs} : Expr host.ζ recps.val.length 0) ≡
-      (((Metalean.Ctx.nil : Metalean.Ctx host.ζ recps.val.length 0 0) ++ Δ_P).pi (exprRecast rfl hLenP.symm
+  have hAconv : host.E[.nil] ⊢ (fe.A j){rLs} ≡
+      (Metalean.InstLevel.inst rLs (fe.params ++ fe.indices j)).pi (.sort (fe.level{rLs})) typ := by
+    have h0 := Metalean.TypeEq.ofDefEq ((fe.A_conv j).instLevel rLs)
+    rw [teleInstL_pi] at h0; exact h0
+  have hFeConvJ : host.E[.nil] ⊢ (hRecpsQ.length_eq.symm ▸ (fe.A j){rLs} : Expr host.ζ recps.val.length 0) ≡
+      (ΓP.pi (exprRecast rfl hLenP.symm
         (hRecpsQ.length_eq.symm ▸ ((Metalean.InstLevel.inst rLs (fe.indices j)).pi (.sort (fe.level{rLs}))))) ) typ := by
-    have h1 := Metalean.TypeEq.ofDefEq ((fe.A_conv j).instLevel rLs)
-    rw [teleInstL_pi, teleInstL_append, Layered.Check.ctx_pi_append] at h1
-    have h2 : host.E[.nil] ⊢ (hRecpsQ.length_eq.symm ▸ (fe.A j){rLs} : Expr host.ζ recps.val.length 0) ≡
-        (ctxRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸ Metalean.InstLevel.inst rLs fe.params)).pi
-          (exprRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸ ((Metalean.InstLevel.inst rLs (fe.indices j)).pi (.sort (fe.level{rLs}))))) typ := by
-      exact (show ∀ {a b : Nat} (eqL : a = b) {m1 m2 : Nat} (eqM : m1 = m2)
-          (x : Expr host.ζ a 0) (G0 : Metalean.Ctx host.ζ a 0 m2) (R0 : Expr host.ζ a m2),
-          (host.E[.nil] ⊢ x ≡ G0.pi R0 typ) →
-          (host.E[.nil] ⊢ (eqL ▸ x : Expr host.ζ b 0) ≡ (ctxRecast rfl eqM.symm (eqL ▸ G0)).pi (exprRecast rfl eqM.symm (eqL ▸ R0)) typ) from by
-        rintro a _ rfl m1 _ rfl _ _ _ h; exact h) hRecpsQ.length_eq.symm hLenP _ _ _ h1
-    have h3 : host.E[.nil] ⊢ ((Metalean.Ctx.nil : Metalean.Ctx host.ζ recps.val.length 0 0) ++ Δ_P).pi (exprRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸
-          ((Metalean.InstLevel.inst rLs (fe.indices j)).pi (.sort (fe.level{rLs}))))) ≡
-        (ctxRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸ Metalean.InstLevel.inst rLs fe.params)).pi
-          (exprRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸ ((Metalean.InstLevel.inst rLs (fe.indices j)).pi (.sort (fe.level{rLs}))))) typ := by
-      have hRty : host.E[ctxRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸ Metalean.InstLevel.inst rLs fe.params)] ⊢
-          exprRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸ ((Metalean.InstLevel.inst rLs (fe.indices j)).pi (.sort (fe.level{rLs})))) typ := by
-        have h0 := (fe.A_conv j).right.instLevel rLs
-        rw [teleInstL_pi, teleInstL_append, Layered.Check.ctx_pi_append] at h0
-        have hBody : host.E[Metalean.InstLevel.inst rLs fe.params] ⊢
-            (Metalean.InstLevel.inst rLs (fe.indices j)).pi (.sort (fe.level{rLs})) typ := by
-          simpa using pi_body_sort (Γ := .nil) h0
-        exact (show ∀ {a b : Nat} (eqL : a = b) {m1 m2 : Nat} (eqM : m1 = m2)
-            (G0 : Metalean.Ctx host.ζ a 0 m2) (R0 : Expr host.ζ a m2),
-            (host.E[G0] ⊢ R0 typ) →
-            (host.E[ctxRecast rfl eqM.symm (eqL ▸ G0)] ⊢ exprRecast rfl eqM.symm (eqL ▸ R0) typ) from by
-          rintro a _ rfl m1 _ rfl _ _ h; exact h) hRecpsQ.length_eq.symm hLenP _ _ hBody
-      exact ctxEquiv_pi_typeEq host.wf hΓP_ok hCtxEqP
-        (Metalean.IsType.typeEq (typeEq_ctxEquiv_toLeft hCtxEqP (Metalean.IsType.typeEq hRty)).left)
-    exact h2.trans h3.symm
-  obtain ⟨tyI', uTyI, φP', hφP', hStrTyI, hAvTyI, hEDTyI, hEPTyI, hTyTyI, hConvTyI⟩ :=
+    have h1 := hAconv
+    rw [teleInstL_append, Layered.Check.ctx_pi_append] at h1
+    have h2 := ctx_pi_recast_typeEq hRecpsQ.length_eq.symm hLenP _ _ _ h1
+    have hRty : host.E[ctxRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸ Metalean.InstLevel.inst rLs fe.params)] ⊢
+        exprRecast rfl hLenP.symm (hRecpsQ.length_eq.symm ▸ ((Metalean.InstLevel.inst rLs (fe.indices j)).pi (.sort (fe.level{rLs})))) typ := by
+      obtain ⟨_, h2r⟩ := h2.right
+      have hb := pi_body_sort (Γ := .nil) h2r
+      rw [Tele.nil_append] at hb; exact hb
+    exact h2.trans (ctxEquiv_pi_typeEq host.wf hΓP_ok hCtxEqP
+      (Metalean.IsType.typeEq (typeEq_ctxEquiv_toLeft hCtxEqP (Metalean.IsType.typeEq hRty)).left)).symm
+  obtain ⟨tyI', uTyI, φP', hInstRes⟩ :=
     instPis_sound hSubW hKnClean hkm hSafe hAgree hResKeep hPar.symm rfl
       (fun _ => rfl) hLnd hInstJ .nil Δ_P (fun _ => none) _ _ _ hPqsPw (fun _ _ => rfl)
       hΓP_ok hFeConvJ hPreP hStrJ hAvJ hEDJ hEPJ hTyJ
-  have hφP'_eq : φP' = φP := funext fun x => (hφP' x).trans (hφP x).symm
-  rw [hφP'_eq] at hEDTyI
+  have hφP'_eq : φP' = φP := funext fun x => (hInstRes.1 x).trans (hφP x).symm
+  have hEDTyI := hφP'_eq ▸ hInstRes.2.2.2.1
   have hQsIVar : ∀ q ∈ qsI, ∃ ty, ck'.en.locals.val[q.1.val]? = some (ty, none) ∧ RawTermDenotes (termCell ck'.en.t.scope) ty q.2 :=
     fun q hq => hIdxVar j iqJ hIsJAt q (hQsIEq ▸ hq)
   have hQsIPw : qsI.Pairwise (fun a b => a.1.val < b.1.val) := hRunI.2.sublist (List.sublist_append_left _ _)
-  have hQsIFresh : ∀ q ∈ qsI, φP q.1 = none := by
-    intro q hq
-    rw [hφP q.1]
-    have hnone : pqs.findIdx? (fun p => p.1 == q.1) = none := by
-      rw [List.findIdx?_eq_none_iff]
-      intro p hp
-      have hlt := hGtPqs q hq p hp
-      rw [beq_eq_false_iff_ne]
-      intro heq; rw [heq] at hlt; exact Nat.lt_irrefl _ hlt
-    rw [hnone]
-  obtain ⟨Δ_I, eEndI', uEndI, _, _, _, hΓI_ok, _, _, _, _, _, _, _, _, hPiI, hSlotsI, _⟩ :=
+  have hQsIFresh : ∀ q ∈ qsI, φP q.1 = none := fun q hq => by
+    rw [hφP q.1, List.findIdx?_eq_none_iff.mpr fun p hp =>
+      beq_eq_false_iff_ne.mpr fun heq => Nat.lt_irrefl _ (heq ▸ hGtPqs q hq p hp)]
+  obtain ⟨Δ_I, eEndI', _, _, _, hPeelRes⟩ :=
     piPeel_sound hInv' hSubW hKnClean hkm hSafe hAgree hResKeep hPar.symm rfl hLnd hGadSound hPeelJ
-      (Metalean.Ctx.nil ++ Δ_P) ρP φP tyI' uTyI hQsIVar hQsIPw hQsIFresh
-      hΓP_ok hβP hPartP hFreeP hCleanP hStrTyI hAvTyI hEDTyI hEPTyI hTyTyI
+      ΓP ρP φP tyI' uTyI hQsIVar hQsIPw hQsIFresh
+      hΓP_ok hβP hPartP hFreeP hCleanP hInstRes.2.1 hInstRes.2.2.1 hEDTyI hInstRes.2.2.2.2.1 hInstRes.2.2.2.2.2.1
+  have hΓI_ok := hPeelRes.2.1
+  have hPiI := hPeelRes.2.2.2.2.2.2.2.2.2.2.1
+  have hSlotsI := hPeelRes.2.2.2.2.2.2.2.2.2.2.2.1
   have hQsILen : qsI.length = fe.nidx j := by
     have h1 := congrArg List.length hIdxEqJ
     rw [List.length_map] at h1
@@ -40353,22 +40350,12 @@ private theorem block_gen_readings_idx {mode : BlockStageMode} {s cur out : pars
   have hLenPI : (0 + pqs.length) + qsI.length = fe.np + fe.nidx j :=
     congrArg₂ (· + ·) hLenP hQsILen
   let Δ_I' : Metalean.Ctx host.ζ recps.val.length (0 + pqs.length) ((0 + pqs.length) + qsI.length) := Δ_I
-  have hPiIFull : host.E[.nil] ⊢ (((Metalean.Ctx.nil : Metalean.Ctx host.ζ recps.val.length 0 0) ++ Δ_P) ++ Δ_I').pi eEndI' ≡
+  have hPiIFull : host.E[.nil] ⊢ (ΓP ++ Δ_I').pi eEndI' ≡
       (hRecpsQ.length_eq.symm ▸ (Metalean.InstLevel.inst rLs (fe.params ++ fe.indices j))).pi
         (.sort (hRecpsQ.length_eq.symm ▸ (fe.level){rLs})) typ := by
-    have h1 := ctxEquiv_pi_typeEq host.wf hΓP_ok (Leap.SessionTheory.ctxEquiv_refl hΓP_ok) hConvTyI
+    have h1 := ctxEquiv_pi_typeEq host.wf hΓP_ok (Leap.SessionTheory.ctxEquiv_refl hΓP_ok) hInstRes.2.2.2.2.2.2
     have h2 := hPiI.symm.trans (h1.trans hFeConvJ.symm)
-    have h3 := Metalean.TypeEq.ofDefEq ((fe.A_conv j).instLevel rLs)
-    rw [teleInstL_pi] at h3
-    have h4 : host.E[.nil] ⊢ (hRecpsQ.length_eq.symm ▸ (fe.A j){rLs} : Expr host.ζ recps.val.length 0) ≡
-        (hRecpsQ.length_eq.symm ▸ (Metalean.InstLevel.inst rLs (fe.params ++ fe.indices j))).pi
-          (.sort (hRecpsQ.length_eq.symm ▸ (fe.level){rLs})) typ := by
-      exact (show ∀ {a b : Nat} (eqL : a = b) (x : Expr host.ζ a 0)
-          (G0 : Metalean.Ctx host.ζ a 0 (fe.np + fe.nidx j)) (lv : Level a),
-          (host.E[.nil] ⊢ x ≡ G0.pi (.sort lv) typ) →
-          (host.E[.nil] ⊢ (eqL ▸ x) ≡ (eqL ▸ G0).pi (.sort (eqL ▸ lv)) typ) from by
-        rintro a _ rfl _ _ _ h; exact h) hRecpsQ.length_eq.symm _ _ _ h3
-    exact h2.trans h4
+    exact h2.trans (ctx_pi_sort_cast_typeEq hRecpsQ.length_eq.symm _ _ _ hAconv)
   obtain ⟨hCtxEqPI, _⟩ := ctx_pi_inj_cast host.wf hLenPI hΓI_ok hPiIFull
   let kI : Fin qsI.length := ⟨i.val, hQsILen.symm ▸ i.isLt⟩
   let qI : U32 × RawTerm := qsI[kI.val]'kI.isLt
@@ -40377,43 +40364,46 @@ private theorem block_gen_readings_idx {mode : BlockStageMode} {s cur out : pars
     have hmem : (qI.1.val, OpenTerm.toGen (block_decode (block_head out priv reg.length) L qI.2)) ∈ (sorts j).indices := by
       rw [hIdxEqJ]; exact List.mem_map.mpr ⟨qI, List.getElem_mem kI.isLt, rfl⟩
     exact hNoPrivIdx j _ hmem
-  have hφP_local : ∀ x : U32, φP x = localMapT (pqs.map (·.1.val)) (0 + pqs.length) x.val := by
-    intro x
-    rw [hφP x]
-    simpa only [List.nil_append, Option.map_none] using
-      localMapT_eq_findIdx pqs (fun _ => none) List.nil x hPqsPw (fun _ _ h => by cases h) (fun _ => rfl) rfl
+  have hφP_local : ∀ x : U32, φP x = localMapT (pqs.map (·.1.val)) (0 + pqs.length) x.val := fun x =>
+    (hφP x).trans (localMapT_eq_findIdx pqs (fun _ => none) List.nil x hPqsPw (fun _ _ h => nomatch h) (fun _ => rfl) rfl)
   have hDisjI : ∀ q ∈ qsI, q.1.val ∉ pqs.map (·.1.val) := by
     intro q hq hm
     obtain ⟨p, hp, hpq⟩ := List.mem_map.mp hm
     exact Nat.lt_irrefl _ (hpq ▸ hGtPqs q hq p hp)
   have hknI : (0 + pqs.length) + kI.val < (0 + pqs.length) + qsI.length :=
     Nat.add_lt_add_left kI.isLt (0 + pqs.length)
-  obtain ⟨D, u, hCert, hDef⟩ := hSlotExtract (m := (0 + pqs.length) + qsI.length) (n0 := 0 + pqs.length)
+  obtain ⟨D, u, hCert, hDef⟩ := block_gen_readings_slot
+    (mode := mode) (s := s) (cur := cur) (out := out) (k := k) (g := g) (rows := rows) (ck' := ck')
+    (b := b) (reg := reg) (inds := inds) (ctors := ctors) (first := first) (names := names) (idx := idx)
+    (recps := recps) (res := res) (recursive := recursive) (recUniverses := recUniverses) (sp := sp) (rs := rs)
+    (priv := priv) (L := L) (host := host) (ν := ν) (privHost := privHost) (hndRec := hndRec)
+    (hExtCkOut := hExtCkOut) (hOutDen := hOutDen) (hStageCk := hStageCk) (hLevels := hLevels)
+    (gen := gen) (hc := hc) (hRecpsNd := hRecpsNd) (hRecpsQ := hRecpsQ)
+    (m := (0 + pqs.length) + qsI.length) (n0 := 0 + pqs.length)
     (φ0 := φP) (ids0 := pqs.map (·.1.val))
-    (Γ_out := ((Metalean.Ctx.nil : Metalean.Ctx host.ζ recps.val.length 0 0) ++ Δ_P) ++ Δ_I')
+    (Γ_out := ΓP ++ Δ_I')
     (Γ_tgt := ctxRecast rfl hLenPI.symm (hRecpsQ.length_eq.symm ▸ Metalean.InstLevel.inst rLs (fe.params ++ fe.indices j)))
-    hknI (by rw [List.length_map, Nat.zero_add]) hQsIPw hDisjI hφP_local (hSlotsI kI) hΓI_ok hCtxEqPI hMaxBI hNoI
+    hknI ((List.length_map _).trans (Nat.zero_add _).symm) hQsIPw hDisjI hφP_local (hSlotsI kI) hΓI_ok hCtxEqPI hMaxBI hNoI
   have hIdxPrefix := former_prefix (Metalean.InstLevel.inst rLs fe.params) (Metalean.InstLevel.inst rLs (fe.indices j)) i
-  have hRecastMoveI : ∀ {a b : Nat} (eqL : a = b) {m1 m2 : Nat} (eqM : m1 = m2)
-      {n1 n2 : Nat} (eqN : n1 = n2)
-      (G0 : Metalean.Ctx host.ζ b 0 m2) (hk1 : n1 < m1) (hk2 : n2 < m2),
-      (eqL ▸ (splitTele0 (p := n1) (q := m1 - n1) ((ctxRecast rfl eqM.symm (eqL.symm ▸ G0)).castEnd (Nat.add_sub_of_le hk1.le).symm)).1) =
-        ((splitTele0 (p := n2) (q := m2 - n2) (G0.castEnd (Nat.add_sub_of_le hk2.le).symm)).1).castEnd eqN.symm ∧
-      (eqL ▸ (ctxRecast rfl eqM.symm (eqL.symm ▸ G0)).entry (Nat.zero_le n1) hk1) =
-        (eqN.symm ▸ G0.entry (Nat.zero_le n2) hk2 : Expr host.ζ b n1) := by
-    rintro a _ rfl m1 _ rfl n1 _ rfl G0 hk1 _; exact ⟨rfl, rfl⟩
-  have hN12 : (0 + pqs.length) + kI.val = fe.np + i.val := by dsimp only [kI]; rw [hLenP]
-  obtain ⟨hSpEq, hEntEq⟩ := hRecastMoveI hRecpsQ.length_eq hLenPI hN12
+  have hN12 : (0 + pqs.length) + kI.val = fe.np + i.val := congrArg (· + i.val) hLenP
+  obtain ⟨hSpEq, hEntEq⟩ := recastMove_splitTele0_entry hRecpsQ.length_eq hLenPI hN12
     (Metalean.InstLevel.inst rLs (fe.params ++ fe.indices j)) hknI (Nat.add_lt_add_left i.isLt fe.np)
-  rw [hSpEq] at hCert hDef
-  rw [hEntEq] at hDef
-  rw [teleInstL_append, hIdxPrefix.1, ← teleInstL_teleTake, ← teleInstL_append] at hCert hDef
-  rw [hIdxPrefix.2, ← teleInstL_teleAt] at hDef
+  have hCtx : (hRecpsQ.length_eq ▸ (splitTele0 (p := (0 + pqs.length) + kI.val) (q := ((0 + pqs.length) + qsI.length) - ((0 + pqs.length) + kI.val))
+      ((ctxRecast rfl hLenPI.symm (hRecpsQ.length_eq.symm ▸ Metalean.InstLevel.inst rLs (fe.params ++ fe.indices j))).castEnd
+        (Nat.add_sub_of_le hknI.le).symm)).1) =
+      (Metalean.InstLevel.inst rLs (fe.params ++ teleTake (fe.indices j) i i.isLt.le)).castEnd hN12.symm := by
+    rw [hSpEq, teleInstL_append, hIdxPrefix.1, ← teleInstL_teleTake, ← teleInstL_append]
+  have hEnt : (hRecpsQ.length_eq ▸ (ctxRecast rfl hLenPI.symm
+      (hRecpsQ.length_eq.symm ▸ Metalean.InstLevel.inst rLs (fe.params ++ fe.indices j))).entry (Nat.zero_le _) hknI) =
+      (hN12.symm ▸ Metalean.InstLevel.inst rLs (teleAt (fe.indices j) i) : Expr host.ζ recUniverses.length ((0 + pqs.length) + kI.val)) := by
+    rw [hEntEq, teleInstL_append, hIdxPrefix.2, ← teleInstL_teleAt]
+  rw [hCtx] at hCert hDef
+  rw [hEnt] at hDef
   have hIdsEq : (pqs.map (·.1.val) ++ (qsI.take kI.val).map (·.1.val)) =
       genP.map Prod.fst ++ (((sorts j).indices).take i.val).map Prod.fst := by
     simp only [hGenPEq, hIdxEqJ, kI, ← List.map_take, List.map_map]; rfl
   rw [hIdsEq] at hCert
-  have hIdxAt : ((sorts j).indices[i.val]'(by rw [hI_len j]; exact i.isLt)).2 =
+  have hIdxAt : ((sorts j).indices[i.val]'((hI_len j).symm ▸ i.isLt)).2 =
       OpenTerm.toGen (block_decode (block_head out priv reg.length) L qI.2) := by
     simp only [hIdxEqJ, List.getElem_map, qI, kI]
   rw [← hIdxAt] at hCert
@@ -40524,9 +40514,7 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
         hSupport hHosts hClosed
     have hResOut : ∀ nm ∈ HostBridge.reservedSpellings, ∀ n ∈ heads, gen.resolve nm ≠ some n := by
       intro nm hnm n hn hres
-      have hfixed : nm ∈ Leap.EndStatement.fixedSpellings := by
-        simp only [HostBridge.reservedSpellings, List.mem_cons, List.not_mem_nil, or_false] at hnm
-        rcases hnm with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+      have hfixed := block_reserved_fixed hnm
       have hKey := queryDecodeName_denotes (hc.spellingsDecode nm hfixed n hres)
       obtain ⟨d, hdMem, rfl⟩ := List.mem_map.mp hn
       rcases List.mem_append.mp hdMem with hf | hcM
@@ -40560,7 +40548,7 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
         cases Option.some.inj (hind'.symm.trans hGetI)
         by_cases hPrimJ : jVal < b.types.length
         · have hTakeLt : jVal < (inds.val.take b.types.length).length := by
-            rw [List.length_take, Nat.min_eq_left]; exact hPrimJ; rw [hRoots.1]; unfold memberCountT; omega
+            rw [List.length_take]; exact Nat.lt_min.mpr ⟨hPrimJ, hjLt⟩
           have hP := List.Forall₂.getElem hPrim jVal hTakeLt hPrimJ
           rw [List.getElem_take, hjAt] at hP
           have hCtDen := hP.2.2.2
@@ -40576,8 +40564,8 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
           rw [hEqNm] at hnm
           exact hOrdC _ (List.getElem_mem hPrimJ) _ (List.getElem_mem hCLt) hnm
         · have haLt : jVal - b.types.length < reg.length := by
-            have h := j.isLt; unfold memberCountT at h; dsimp only [j] at h; omega
-          have hjEq : b.types.length + (jVal - b.types.length) = jVal := by omega
+            exact Nat.sub_lt_left_of_lt_add (Nat.le_of_not_gt hPrimJ) j.isLt
+          have hjEq := Nat.add_sub_of_le (Nat.le_of_not_gt hPrimJ)
           let a : Fin reg.length := ⟨jVal - b.types.length, haLt⟩
           let cIdx : Fin (ctorsOfT roots.outss (b.types.length + a.val)) := ⟨cVal, by rw [hjEq]; exact hLenF ▸ hcLt⟩
           obtain ⟨iA, ctA, hiA, hcA, hDenA⟩ := hResAuxCtor a cIdx
@@ -40608,13 +40596,10 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
         exact ⟨d0, hd0⟩
       obtain ⟨d0, hd0⟩ := hUSome
       rw [hUNone] at hd0; cases hd0
+    have hRestrict : maskWorld W S = restrictWorld W keep := by
+      unfold maskWorld restrictWorld S; congr 1; funext m; cases keep m <;> rfl
     have hMaskEq : maskWorld W S = restrictWorld U keepFn := by
-      have h1 : maskWorld W S = restrictWorld W keep := by
-        unfold maskWorld restrictWorld S; congr 1; funext m; cases keep m <;> rfl
-      rw [h1]
-      have h2 : restrictWorld W keep = restrictWorld W keepFn :=
-        restrictWorld_keep_or_isNone W keepFn
-      rw [h2]
+      rw [hRestrict, restrictWorld_keep_or_isNone W keepFn]
       unfold restrictWorld U maskWorld
       congr 1; funext m
       cases hk : keepFn m with
@@ -40623,53 +40608,28 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
     have hKeepW : KeepClosed W keep := by
       have hUdeclOf : ∀ n d, keepFn n = true → W.decl n = some d → U.decl n = some d := by
         intro n d hn hWdecl
-        simp only [U, maskWorld, hOff n hn, Bool.false_eq_true, ↓reduceIte, hWdecl]
+        exact (maskWorld_decl_of_clean (hOff n hn)).trans hWdecl
       have hKW0 : KeepClosed W keepFn :=
         { rowClosed := fun n d m hn hWdecl hedge => by
             have hUdecl := hUdeclOf n d hn hWdecl
-            have hedgeU : CRowEdge U n m := by
-              cases hedge with
-              | ty hd hc =>
-                rw [hWdecl] at hd; cases Option.some.inj hd; exact .ty hUdecl hc
-              | defVal hd hs hk hc =>
-                rw [hWdecl] at hd; cases Option.some.inj hd; exact .defVal hUdecl hs hk hc
-              | recRuleCtor hd hk hr =>
-                rw [hWdecl] at hd; cases Option.some.inj hd; exact .recRuleCtor hUdecl hk hr
-              | recRuleRhs hd hk hr hc =>
-                rw [hWdecl] at hd; cases Option.some.inj hd; exact .recRuleRhs hUdecl hk hr hc
-              | ctorInduct hd hk =>
-                rw [hWdecl] at hd; cases Option.some.inj hd; exact .ctorInduct hUdecl hk
-              | recInduct hd hk =>
-                rw [hWdecl] at hd; cases Option.some.inj hd; exact .recInduct hUdecl hk
-              | indCtor hd hk hc =>
-                rw [hWdecl] at hd; cases Option.some.inj hd; exact .indCtor hUdecl hk hc
-              | indAll hd hk hc =>
-                rw [hWdecl] at hd; cases Option.some.inj hd; exact .indAll hUdecl hk hc
-            exact hKeepU.rowClosed n d m hn hUdecl hedgeU
+            exact hKeepU.rowClosed n d m hn hUdecl
+              (hedge.transfer (fun d => hUdeclOf n d hn) (fun _ _ h => h))
           declSafe := fun n d hn hWdecl => hKeepU.declSafe n d hn (hUdeclOf n d hn hWdecl)
           declNoFree := fun n d hn hWdecl => hKeepU.declNoFree n d hn (hUdeclOf n d hn hWdecl)
           declStrClean := fun n d hn hWdecl => hKeepU.declStrClean n d hn (hUdeclOf n d hn hWdecl) }
       exact hKW0.or_isNone
     have hSubW : WorldSubClosed (maskWorld W S) W S := by
-      have h1 : maskWorld W S = restrictWorld W keep := by
-        unfold maskWorld restrictWorld S; congr 1; funext m; cases keep m <;> rfl
-      rw [h1]; exact worldSubClosed_restrict hKeepW
+      rw [hRestrict]; exact worldSubClosed_restrict hKeepW
     have hKnClean : KnownClean W S := by
       have hKeptU' := knownKept_of_coupled hc
-      have hSameDecl : ∀ nm ∈ reservedSpellings, ∀ n, gen.resolve nm = some n → U.decl n = W.decl n := by
-        intro nm hnm n hres
-        have hnot : headSet heads n = false := by
-          cases hh : headSet heads n with
-          | false => rfl
-          | true => exact (hResOut nm hnm n (List.contains_iff_mem.mp hh) hres).elim
-        simp only [U, maskWorld, hnot, Bool.false_eq_true, ↓reduceIte]
       have hLift : ∀ nm ∈ reservedSpellings, ∀ n,
           (keepFn n || (U.decl n).isNone) = true → gen.resolve nm = some n →
           keep n = true := by
         intro nm hnm n h hres
-        have hsd := hSameDecl nm hnm n hres
-        change keepFn n || (W.decl n).isNone = true
-        rw [← hsd]; exact h
+        have hnot : headSet heads n = false :=
+          Bool.eq_false_iff.mpr fun hh => hResOut nm hnm n (List.contains_iff_mem.mp hh) hres
+        rw [show U.decl n = W.decl n from maskWorld_decl_of_clean hnot] at h
+        exact h
       have hKeptW : KnownKept W keep :=
         ⟨fun n hn => hLift `Nat (by decide) n (hKeptU'.1 n hn) (hc.knownMatch.nat.symm.trans hn),
          fun n hn => hLift `Nat.zero (by decide) n (hKeptU'.2.1 n hn) (hc.knownMatch.nat_zero.symm.trans hn),
@@ -40690,16 +40650,8 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
       hRecps.imp fun _ _ h => h.mono hExtCurCk
     have hRecpsQ : List.Forall₂ (fun h nm => queryDecodeName curCk h = some nm) recps.val recUniverses :=
       hRecpsCk.imp fun _ _ h => queryDecodeName_of h
-    have hRecpsNd : recps.val.Nodup := by
-      rw [List.nodup_iff_injective_getElem]
-      intro i j hij
-      have h1 := List.Forall₂.getElem hRecpsCk i.val i.isLt (hRecpsCk.length_eq ▸ i.isLt)
-      have h2 := List.Forall₂.getElem hRecpsCk j.val j.isLt (hRecpsCk.length_eq ▸ j.isLt)
-      have hij' : recps.val[i.val]'i.isLt = recps.val[j.val]'j.isLt := hij
-      rw [hij'] at h1
-      have hNmEq := DenotesName.functional h1 h2
-      have hEqIdx := (List.Nodup.getElem_inj_iff hndRec).mp hNmEq
-      exact Fin.ext hEqIdx
+    have hRecpsNd : recps.val.Nodup :=
+      forall₂_key_nodup (f := queryDecodeName curCk) (g := id) (fun _ _ h => h) hRecpsQ.flip hndRec
     let Lpred := predLogicalWorld host ν U gen (queryDecodeName curCk) C hc.decodeInj recps.val hRecpsNd false false
     have hAgree : WorldAgreesC (maskWorld W S) gen (fun c => S c = false) Lpred := by
       rw [hMaskEq]
@@ -40723,8 +40675,8 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
       intro hres
       have hSn : S n = false := hResKeep n occ hres
       have hMDecl : (maskWorld W S).decl n = some (declInfo d) := by
-        simp [maskWorld, hSn, W, engineWorld_decl_rows hOuter'.env.table]
-        exact ⟨d, hit, rfl⟩
+        rw [maskWorld_decl_of_clean hSn, engineWorld_decl_rows hOuter'.env.table, hit]
+        rfl
       exact hAgree.declSound n (declInfo d) occ hMDecl hres
     -- Former denotation & typing & string-cleanliness for every j
     have hFormerReady : ∀ j : Fin (memberCountT b reg),
@@ -40836,10 +40788,11 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
       have hiPqs : i.val < pqs.length := (hpqsLen.trans hread.1.symm).symm ▸ i.isLt
       let kP : Fin pqs.length := ⟨i.val, hiPqs⟩
       let qP : U32 × RawTerm := pqs[kP.val]'kP.isLt
-      have hNoP : genTermNoPriv (OpenTerm.toGen (block_decode (block_head out priv reg.length) L qP.2)) := by
-        have hmem : (qP.1.val, OpenTerm.toGen (block_decode (block_head out priv reg.length) L qP.2)) ∈ genP := by
-          rw [hGenPEq]; exact List.mem_map.mpr ⟨qP, List.getElem_mem kP.isLt, rfl⟩
-        exact hNoPrivP _ hmem
+      have hGenPAt : (genP[i.val]'(i.isLt.trans_eq hP_len.symm)).2 =
+          OpenTerm.toGen (block_decode (block_head out priv reg.length) L qP.2) := by
+        simp only [hGenPEq, List.getElem_map, qP, kP]
+      have hNoP := hNoPrivP _ (List.getElem_mem (i.isLt.trans_eq hP_len.symm))
+      rw [hGenPAt] at hNoP
       have hMaxBP : qP.2.maxBound = 0 := hPqsMaxB _ (List.getElem_mem kP.isLt)
       have hknP : 0 + kP.val < 0 + pqs.length := Nat.add_lt_add_left kP.isLt 0
       obtain ⟨D, u, hCert, hDef⟩ := hSlotExtract (m := 0 + pqs.length) (n0 := 0) (φ0 := fun _ => none) (ids0 := List.nil)
@@ -40884,9 +40837,6 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
       have hIdsEq : ([] ++ (pqs.take kP.val).map (·.1.val)) = (genP.take i.val).map Prod.fst := by
         simp only [List.nil_append, hGenPEq, kP, ← List.map_take, List.map_map]; rfl
       rw [hIdsEq] at hCert
-      have hGenPAt : (genP[i.val]'(by rw [hP_len]; exact i.isLt)).2 =
-          OpenTerm.toGen (block_decode (block_head out priv reg.length) L qP.2) := by
-        simp only [hGenPEq, List.getElem_map, qP, kP]
       rw [← hGenPAt] at hCert
       exact ⟨D, u, hCert, hDef⟩
     · exact block_gen_readings_idx (s := s) (cur := cur) (out := out) (k := k) (g := g) (rows := rows)
@@ -40902,11 +40852,9 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
     have hFeNidx : ∀ j, fe.nidx j = 0 := by
       intro j
       have hj0 : j.val < b.types.length := by
-        have h := j.isLt; unfold memberCountT at h
-        have h0 : reg.length = 0 := by rw [hRegNil]; rfl
-        omega
+        simpa only [memberCountT, hRegNil, List.length_nil, Nat.add_zero] using j.isLt
       have hTakeLt : j.val < (inds.val.take b.types.length).length := by
-        rw [List.length_take, Nat.min_eq_left]; exact hj0; rw [hRoots.1]; unfold memberCountT; omega
+        rw [List.length_take]; exact Nat.lt_min.mpr ⟨hj0, j.isLt.trans_eq hRoots.1.symm⟩
       have hPrimJ := List.Forall₂.getElem hPrim j.val hTakeLt hj0
       obtain ⟨ind, hIndAt, hAr, -⟩ := hRoots.2.1 j
       have hTakeAt : (inds.val.take b.types.length)[j.val]'hTakeLt = ind := by
@@ -40914,11 +40862,9 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
         exact Option.some.inj ((List.getElem?_eq_getElem (by rw [hRoots.1]; exact j.isLt)).symm.trans hIndAt)
       rw [hTakeAt] at hPrimJ
       have hTypeIdx : (b.types[j.val]'hj0).indices = 0 := by
-        rcases hResFam with rfl | rfl
-        · have : j.val = 0 := by simp [reservedFamily] at hj0; omega
-          simp [reservedFamily, this]
-        · have : j.val = 0 := by simp [reservedFamily] at hj0; omega
-          simp [reservedFamily, this]
+        rcases hResFam with rfl | rfl <;>
+          have hz : j.val = 0 := Nat.eq_zero_of_le_zero (Nat.le_of_lt_succ hj0)
+        all_goals simp only [reservedFamily, hz, List.getElem_cons_zero]
       rw [hread.2.1 j, ← hAr, hPrimJ.2.2.1, hTypeIdx]
     intro _ _ _
     exact ⟨fun i => Fin.elim0 (hFeNp ▸ i), fun j i => Fin.elim0 (hFeNidx j ▸ i)⟩
