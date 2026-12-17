@@ -1095,7 +1095,10 @@ def rulesLinter : Linter where
       match ← get with
       | some b => return b
       | none =>
-        let ok := (← (depDir / "Dep.lean").pathExists) && !(← IO.FS.readFile (depDir / "Dep.lean")).isEmpty
+        let ok ← if ← (depDir / "Dep.lean").pathExists then
+          pure !(← IO.FS.readFile (depDir / "Dep.lean")).isEmpty
+        else
+          pure false
         set (some ok)
         return ok
     unless rootOk do return
