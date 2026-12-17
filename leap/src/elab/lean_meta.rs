@@ -3556,10 +3556,7 @@ pub fn finish_run<C: Core>() {
         crate::instr::uncharged(|| meta.rt.save_prepared());
         crate::instr::uncharged(|| meta.rt.save_resolved_slots());
     }
-    // A profiling run's report: the functions that ran, added to those of earlier runs (`lean_native::HOT`).
-    if native_mode() == NativeMode::Profile {
-        let path = std::env::var("LEAP_NATIVE_HOT_OUT").unwrap();
-        // A build's processes add theirs one at a time.
+    if let Ok(path) = std::env::var("LEAP_NATIVE_HOT_OUT") && native_mode() == NativeMode::Profile {
         let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(format!("{path}.lock")).unwrap_or_else(|e| panic!("{path}.lock: {e}"));
         lock.lock().unwrap_or_else(|e| panic!("{path}.lock: {e}"));
         let mut all: std::collections::BTreeSet<String> = std::fs::read_to_string(&path).unwrap_or_default().lines().map(String::from).collect();
@@ -4349,8 +4346,8 @@ pub fn module_ir_difference<C: Core>(e: &mut Elab<C>, module: &str, known: &[(cr
 }
 
 /// How Lean code runs (`LEAP_NATIVE`): from native code where the environment's library has some (unset), from IR
-/// only (`off`: the interpreter, the reference tier), or from a library whose functions mark that they ran
-/// (`profile`, for `LEAP_NATIVE_HOT_OUT`).
+/// only (`off`: the interpreter, the reference tier), or from a profiling library with frame pointers and symbols
+/// (`profile`).
 #[derive(Clone, Copy, PartialEq)]
 enum NativeMode { On, Off, Profile }
 
@@ -4358,10 +4355,7 @@ fn native_mode() -> NativeMode {
     match std::env::var("LEAP_NATIVE").as_deref() {
         Err(_) => NativeMode::On,
         Ok("off") => NativeMode::Off,
-        Ok("profile") => {
-            assert!(std::env::var_os("LEAP_NATIVE_HOT_OUT").is_some(), "LEAP_NATIVE=profile writes the functions that ran to LEAP_NATIVE_HOT_OUT, which is unset");
-            NativeMode::Profile
-        }
+        Ok("profile") => NativeMode::Profile,
         Ok(v) => panic!("LEAP_NATIVE={v}: unset (native code), off (the interpreter) or profile"),
     }
 }

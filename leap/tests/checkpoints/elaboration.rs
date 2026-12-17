@@ -742,3 +742,11 @@ fn variable_binders_use_scoped_instances() {
 fn syntax_match_splices_keep_generated_references() {
     check_project(&[("Aeneas", include_str!("../fixtures/quotation_splice_references.lean"))]);
 }
+
+#[test]
+fn custom_eqns_extension_and_reused_eqns_attribute_name_are_generic() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/custom_eqns_ext_producer.lean")),
+        ("CompPoly", include_str!("../fixtures/custom_eqns_ext_consumer.lean")),
+    ]);
+}
