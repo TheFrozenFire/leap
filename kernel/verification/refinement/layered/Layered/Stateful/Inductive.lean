@@ -39888,22 +39888,14 @@ private def closeFreeAt (np : Nat) : Nat → OpenTerm → Option (DExpr SessionH
   | _, .natLit k => some (.natLit k)
   | _, .strLit s => some (.strLit s)
 
-private def OpenBoundBelow : Nat → OpenTerm → Prop
-  | d, .bound i => i < d
-  | _, .free _ | _, .sort _ | _, .const _ _ | _, .natLit _ | _, .strLit _ => True
-  | d, .app f a => OpenBoundBelow d f ∧ OpenBoundBelow d a
-  | d, .lam t b | d, .pi t b => OpenBoundBelow d t ∧ OpenBoundBelow (d + 1) b
-  | d, .letE t v b => OpenBoundBelow d t ∧ OpenBoundBelow d v ∧ OpenBoundBelow (d + 1) b
-  | d, .proj _ _ s => OpenBoundBelow d s
-
 private theorem closeFreeAt_abstractParam (np cb : Nat) :
     ∀ (depth : Nat) (oe : OpenTerm) (d : DExpr SessionHead),
-      OpenBoundBelow depth oe →
+      OpenTermH.ClosedAt depth oe →
       closeFreeAt np (cb + depth) oe = some d →
       DExpr.abstractParam np cb depth d = closeFreeAt np depth oe
   | depth, .bound i, d, hbd, hcl => by
     simp only [closeFreeAt, Option.some.injEq] at hcl; subst hcl
-    simp only [OpenBoundBelow] at hbd
+    simp only [OpenTermH.ClosedAt] at hbd
     simp only [DExpr.abstractParam, hbd, ↓reduceIte, closeFreeAt]
   | depth, .free k, d, _, hcl => by
     simp only [closeFreeAt] at hcl
@@ -40068,6 +40060,7 @@ private theorem toClosedDExpr_bindRaw_peelPis :
           | pi a b => exact ihk b d1 d2 h
           | _ => simp [DExpr.peelPis] at h
       exact hpeel_succ ps.length root dp dBody hpeel
+
 
 private theorem closeFreeAt_openAtDepth (np cb : Nat) (d : DExpr SessionHead) :
     closeFreeAt np cb (openAtDepth cb (List.range np) (OpenTerm.ofDExpr d)) = some d := by
@@ -41345,6 +41338,208 @@ private theorem discovery_copy_levels {s : parse.Input} {e r : U32} {t : term.Te
   cases Result.ok_injective run
   obtain ⟨post, ext, _, _, result⟩ := discovery_copy_go _ _ _ _ _ step s d rfl keys phys valid cached input
   exact ⟨post, ext, result⟩
+
+private theorem discovery_lift_free {np amount depth : Nat} {e : OpenTerm} {d : DExpr SessionHead}
+    (closed : e.ClosedAt depth) (eq : closeFreeAt np depth e = some d) :
+    closeFreeAt np (amount + depth) e = some (d.lift amount depth) := by
+  induction e generalizing depth d with
+  | bound i =>
+    cases Option.some.inj eq
+    simp [closeFreeAt, DExpr.lift, show i < depth from closed]
+  | free i =>
+    simp only [closeFreeAt] at eq ⊢
+    split at eq
+    · rename_i h
+      cases Option.some.inj eq
+      rw [ite_eq_left h]
+      simp only [DExpr.lift, Nat.not_lt_of_le (Nat.le_add_right depth _), ↓reduceIte]
+      congr 2
+      omega
+    · cases eq
+  | sort | const | natLit | strLit => cases Option.some.inj eq; rfl
+  | app _ _ ih₁ ih₂ | lam _ _ ih₁ ih₂ | pi _ _ ih₁ ih₂ =>
+    simp only [closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at eq
+    obtain ⟨_, hx, _, hy, rfl⟩ := eq
+    simp only [closeFreeAt, Nat.add_assoc, ih₁ closed.1 hx, ih₂ closed.2 hy, DExpr.lift]
+    rfl
+  | letE _ _ _ ih₁ ih₂ ih₃ =>
+    simp only [closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at eq
+    obtain ⟨_, hx, _, hy, _, hz, rfl⟩ := eq
+    simp only [closeFreeAt, Nat.add_assoc, ih₁ closed.1 hx, ih₂ closed.2.1 hy, ih₃ closed.2.2 hz, DExpr.lift]
+    rfl
+  | proj _ _ _ ih =>
+    simp only [closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at eq
+    obtain ⟨_, hx, rfl⟩ := eq
+    simp only [closeFreeAt, ih closed hx, DExpr.lift]
+    rfl
+
+private theorem discovery_subst {N : U32 → SessionHead} {L : U32 → ULevel} {np : Nat}
+    {args : List RawTerm} {ds : List (DExpr SessionHead)}
+    (closed : ∀ x ∈ args, x.maxBound = 0)
+    (vals : List.Forall₂ (fun x d => closeFreeAt np 0 (block_decode N L x) = some d) args ds)
+    {r : RawTerm} {depth : Nat} {d : DExpr SessionHead}
+    (scope : r.maxBound ≤ depth + args.length)
+    (eq : (block_decode N L r).toClosedDExpr = some d) :
+    closeFreeAt np depth (block_decode N L (r.substBlock args depth)) =
+      some (d.instTerms ds depth) := by
+  induction r generalizing depth d with
+  | bound i =>
+    cases Option.some.inj eq
+    simp only [RawTerm.maxBound] at scope
+    have len := vals.length_eq
+    simp only [RawTerm.substBlock, DExpr.instTerms]
+    split
+    · rfl
+    · rename_i hi
+      have lt : i - depth < args.length := by omega
+      rw [dite_eq_left lt, dite_eq_left (show i < depth + ds.length by omega)]
+      have j : args.length - 1 - (i - depth) < args.length := by omega
+      have h := closed _ (List.getElem_mem j)
+      rw [RawTerm.shift_of_maxBound_le (by omega)]
+      have dj := vals.get j (by omega)
+      have same : (ds[ds.length - 1 - (i - depth)]' (by omega)) = (ds[args.length - 1 - (i - depth)]' (by omega)) := by congr 1; omega
+      rw [same]
+      exact discovery_lift_free (amount := depth) (block_decode_closed N L h.le)
+        dj
+  | free => cases eq
+  | sort | const | natLit | strLit => cases Option.some.inj eq; rfl
+  | app _ _ ih₁ ih₂ =>
+    simp only [RawTerm.maxBound, Nat.max_le] at scope
+    simp only [block_decode, OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at eq
+    obtain ⟨_, hx, _, hy, rfl⟩ := eq
+    simp only [RawTerm.substBlock, block_decode, closeFreeAt, DExpr.instTerms,
+      ih₁ scope.1 hx, ih₂ (depth := depth) (by omega) hy]
+    rfl
+  | lam _ _ ih₁ ih₂ | pi _ _ ih₁ ih₂ =>
+    simp only [RawTerm.maxBound, Nat.max_le] at scope
+    simp only [block_decode, OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at eq
+    obtain ⟨_, hx, _, hy, rfl⟩ := eq
+    simp only [RawTerm.substBlock, block_decode, closeFreeAt, DExpr.instTerms,
+      ih₁ scope.1 hx, ih₂ (depth := depth + 1) (by omega) hy]
+    rfl
+  | letE _ _ _ ih₁ ih₂ ih₃ =>
+    simp only [RawTerm.maxBound, Nat.max_le] at scope
+    simp only [block_decode, OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at eq
+    obtain ⟨_, hx, _, hy, _, hz, rfl⟩ := eq
+    simp only [RawTerm.substBlock, block_decode, closeFreeAt, DExpr.instTerms,
+      ih₁ (depth := depth) (by omega) hx, ih₂ (depth := depth) (by omega) hy, ih₃ (depth := depth + 1) (by omega) hz]
+    rfl
+  | proj _ _ _ ih =>
+    simp only [block_decode, OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at eq
+    obtain ⟨_, hx, rfl⟩ := eq
+    simp only [RawTerm.substBlock, block_decode, closeFreeAt, DExpr.instTerms, ih scope hx]
+    rfl
+
+open Leap.Refinement.Fixpoint
+private theorem discovery_inst_loop :
+    ∀ (it : core.slice.iter.Iter U32) (s : parse.Input) (e : U32)
+      (out : core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input),
+      inductive.Nested.instantiate_params_loop it s e = .ok out →
+      ∀ (r : U32), out.1 = .Ok r →
+      StoreOK s.t.u.levels s.t.scope →
+      ∀ (raw body : RawTerm) (args : List RawTerm),
+        RawTermDenotes (termCell s.t.scope) e raw →
+        List.Forall₂ (RawTermDenotes (termCell s.t.scope)) (sliceRest it) args →
+        (∀ x ∈ args, x.maxBound = 0) →
+        rawPiPeel raw args.length = some body →
+        RawTermDenotes (termCell out.2.t.scope) r (body.substBlock args 0) := by
+  partial_induct inductive.Nested.instantiate_params_loop
+  intro loop ih it s e out call r accepted store raw body args den vals closed peel
+  obtain ⟨⟨step, it'⟩, iter, call⟩ := bind_eq_ok call
+  obtain ⟨head, tail⟩ := slice_next_rest iter
+  cases h : sliceRest it with
+  | nil =>
+    rw [h] at head vals
+    subst step
+    cases vals
+    cases Result.ok_injective call
+    cases accepted
+    simp only [List.length_nil, rawPiPeel, Option.some.injEq] at peel
+    subst body
+    rw [RawTerm.substBlock_nil]
+    exact den
+  | cons p rest =>
+    rw [h] at head tail vals
+    simp only [List.head?_cons, List.tail_cons] at head tail
+    subst step
+    cases vals with
+    | @cons _ x _ xs dx ds =>
+      simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at call
+      obtain ⟨view, read, call⟩ := bind_eq_ok call
+      cases view with
+      | Pi _ b =>
+        obtain ⟨node, cell⟩ := rawTermDenotes_cell den
+        cases view_node_cell read cell
+        obtain ⟨a, rb, rfl, _, db⟩ := raw_inv cell den
+        obtain ⟨⟨j,t⟩, subst, call⟩ := bind_eq_ok call
+        obtain ⟨_, store', ext, value⟩ := terms_subst_ok store db dx subst
+        have restDen : List.Forall₂ (RawTermDenotes (termCell t.scope)) (sliceRest it') xs := by
+          rw [tail]
+          exact ds.imp fun _ _ d => d.mono ext.cells
+        have restClosed : ∀ y ∈ xs, y.maxBound = 0 := fun y hy => closed y (.tail _ hy)
+        have next := rawPiPeel_substBlock [x] xs.length rb body 0 peel
+        have res := ih _ _ _ _ call r accepted store' _ _ _ value restDen restClosed next
+        rw [substBlock_substBlock_closed (by simpa using closed x (.head _)) restClosed] at res
+        exact res
+      | _ =>
+        obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        cases accepted
+
+private theorem discovery_peel_raw {N : U32 → SessionHead} {L : U32 → ULevel}
+    {r : RawTerm} {d body : DExpr SessionHead} {n : Nat}
+    (eq : (block_decode N L r).toClosedDExpr = some d) (peel : DExpr.peelPis n d = some body) :
+    ∃ rb, rawPiPeel r n = some rb ∧ (block_decode N L rb).toClosedDExpr = some body := by
+  induction n generalizing r d with
+  | zero =>
+    cases Option.some.inj peel
+    exact ⟨r, by simp [rawPiPeel], eq⟩
+  | succ n ih =>
+    cases r <;> simp only [block_decode, OpenTerm.toClosedDExpr, Bind.bind,
+      Option.bind_eq_some_iff, pure, Option.some.injEq] at eq <;>
+      try first | contradiction | (subst d; cases peel)
+    case letE => obtain ⟨_, _, _, _, _, _, rfl⟩ := eq; cases peel
+    case proj => obtain ⟨_, _, rfl⟩ := eq; cases peel
+    all_goals
+      obtain ⟨_, _, _, hb, rfl⟩ := eq
+      first | cases peel | simpa only [rawPiPeel] using ih hb peel
+
+private theorem discovery_bound {N : U32 → SessionHead} {L : U32 → ULevel}
+    {r : RawTerm} {n : Nat} (h : (block_decode N L r).ClosedAt n) : r.maxBound ≤ n := by
+  induction r generalizing n <;> simp only [block_decode, OpenTermH.ClosedAt] at h <;>
+    simp only [RawTerm.maxBound, max_le_iff] <;> first | omega | grind
+
+private theorem discovery_specialize {N : U32 → SessionHead} {L : U32 → ULevel}
+    {np : Nat} {s out : parse.Input} {nest : inductive.Nested} {e r : U32} {params : Slice U32}
+    {args : List RawTerm} {ds : List (DExpr SessionHead)} {raw : RawTerm}
+    {ps : List Model.Name} {ls : List RawUniv} {d copied seed : DExpr SessionHead}
+    (store : StoreOK s.t.u.levels s.t.scope)
+    (den : RawTermDenotes (termCell s.t.scope) e raw)
+    (eq : (block_decode N L raw).toClosedDExpr = some copied)
+    (copy : d.copyLevels ps ls = some copied)
+    (peel : DExpr.peelPis args.length d = some seed)
+    (scope : (OpenTerm.ofDExpr seed).ClosedAt args.length)
+    (paramsDen : List.Forall₂ (RawTermDenotes (termCell s.t.scope)) params.val args)
+    (closed : ∀ x ∈ args, x.maxBound = 0)
+    (vals : List.Forall₂ (fun x v => closeFreeAt np 0 (block_decode N L x) = some v) args ds)
+    (run : inductive.Nested.instantiate_params nest s e params = .ok (.Ok r, out)) :
+    ∃ seed' rb, seed.copyLevels ps ls = some seed' ∧
+      RawTermDenotes (termCell out.t.scope) r rb ∧
+      closeFreeAt np 0 (block_decode N L rb) = some (seed'.instTerms ds 0) := by
+  obtain ⟨seed', peel', copy'⟩ := dexpr_copyLevels_peelPis _ copy peel
+  obtain ⟨body, peelRaw, eqBody⟩ := discovery_peel_raw eq peel'
+  have bound := dexpr_closedAt_copyLevels scope copy'
+  unfold dexprToOpen at bound
+  rw [openTerm_ofDExpr_toClosedDExpr eqBody] at bound
+  unfold inductive.Nested.instantiate_params at run
+  obtain ⟨it, start, loop⟩ := bind_eq_ok run
+  have rest : sliceRest it = params.val := by
+    unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at start
+    cases Result.ok_injective start
+    rfl
+  rw [← rest] at paramsDen
+  refine ⟨seed', _, copy', discovery_inst_loop _ _ _ _ loop r rfl store _ _ _ den paramsDen closed peelRaw, ?_⟩
+  exact discovery_subst closed vals (by simpa using discovery_bound bound) eqBody
 
 end DiscoverySimulation
 
