@@ -3,8 +3,9 @@
 # is idle. Busy: a 1-minute load above 1 (the 5-minute load of a VM a build kept busy stays above 1 for a quarter of an
 # hour after it ends, which a pool VM would idle through); a remote-run job running (~/.remote-jobs); a lake, lean, cargo, rustc or
 # leap-elab process; a process of an ssh session other than sshd and this check (the host's connections share one
-# master session, so this check's own processes are told apart by ancestry); a command Boat's agent has run for more
-# than two minutes (ascii-cmd scopes; it runs short ones of its own); or a unit systemd-run started (a transient
+# master session, so this check's own processes are told apart by ancestry), unless it is a leftover: orphaned (its
+# parent gone, as a test binary a finished job left behind) and using no CPU over five seconds; a command Boat's agent
+# has run for more than two minutes (ascii-cmd scopes; it runs short ones of its own); or a unit systemd-run started (a transient
 # service or scope, the user's or the system's, other than login sessions and Boat's own).
 set -uo pipefail
 busy() { echo "$*"; exit 0; }
@@ -26,11 +27,23 @@ p=$(ps -eo pid=,ppid=,etimes=,comm=,cgroup= | awk -v me=$$ '
       if (mine) continue
       c = comm[q]; g = cg[q]
       if (c ~ /^(lake|lean|cargo|rustc|leap-elab)$/) { print c " " q; exit }
-      if (g ~ /\/session-[0-9]+\.scope$/ && c !~ /^sshd/) { print c " " q " in an ssh session"; exit }
+      if (g ~ /\/session-[0-9]+\.scope$/ && c !~ /^sshd/) {
+        if (ppid[q] == 1) { orphans = orphans " " q; continue }
+        print c " " q " in an ssh session"; exit
+      }
       if (g ~ /\/ascii-cmd-[^\/]*\.scope$/ && et[q] > 120) { print c " " q " in a Boat command"; exit }
     }
+    if (orphans != "") print "orphans" orphans
   }')
-[ -z "$p" ] || busy "$p"
+case $p in
+  orphans*)
+    # An orphaned session process that runs (uses CPU) is work; one that sleeps is a leftover.
+    ticks() { for q in $1; do sed 's/.*) //' "/proc/$q/stat" 2> /dev/null; done | awk '{t += $12 + $13} END {print t + 0}'; }
+    set -- ${p#orphans}
+    before=$(ticks "$*"); sleep 5; after=$(ticks "$*")
+    [ "$before" = "$after" ] || busy "orphaned processes $* in an ssh session, running" ;;
+  ?*) busy "$p" ;;
+esac
 u=$( { systemctl --user list-units --type=service,scope --state=running --plain --no-legend 2> /dev/null | awk '{print "--user " $1}'
   systemctl list-units --type=service,scope --state=running --plain --no-legend | awk '{print "--system " $1}'; } |
   while read -r scope unit; do
