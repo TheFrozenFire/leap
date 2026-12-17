@@ -121,6 +121,23 @@ fn value(v: Value, thunks: &[Th], exprs: &[Expr]) -> V {
 /// Write a dependency-only parser environment before any source module is elaborated. The destination is
 /// tied to the dependency snapshot and parser export by the build driver.
 pub fn save(path: &Path, st: &Store, first_name: usize, mut ps: Parsers) -> Parsers {
+    let closures_blob = encode_closures(st, &ps);
+    let (flat, live_lean_handles) = super::flat_parsers::write_parsers(path, &st.names, first_name, &mut ps, &closures_blob);
+    ps.swap_flat(flat, live_lean_handles);
+    ps.release_dependency_scratch();
+    ps
+}
+
+#[cfg(test)]
+fn save_with(path: &Path, st: &Store, first_name: usize, mut ps: Parsers, after_rename: impl FnOnce()) -> Parsers {
+    let closures_blob = encode_closures(st, &ps);
+    let (flat, live_lean_handles) = super::flat_parsers::write_parsers_with(path, &st.names, first_name, &mut ps, &closures_blob, after_rename);
+    ps.swap_flat(flat, live_lean_handles);
+    ps.release_dependency_scratch();
+    ps
+}
+
+fn encode_closures(st: &Store, ps: &Parsers) -> Vec<u8> {
     let mut encoder = Encoder::new(st);
     let closures = ps.g.closures.iter().map(|v| encoder.value(v)).collect();
     let aliases = ps.aliases.iter().map(|(&n, v)| (n, encoder.value(v))).collect();
@@ -138,17 +155,13 @@ pub fn save(path: &Path, st: &Store, first_name: usize, mut ps: Parsers) -> Pars
         let refs: Vec<&Const> = dummy.iter().collect();
         crate::build::const_section::write(st, &refs, &Env::new(Vec::new()))
     };
-    let closures_blob = bincode::serialize(&SavedClosures { exprs, closures, aliases, thunks })
-        .expect("serialize parser closures");
-    let (flat, live_lean_handles) = super::flat_parsers::write_parsers(path, &st.names, first_name, &mut ps, closures_blob);
-    ps.swap_flat(flat, live_lean_handles);
-    ps.release_dependency_scratch();
-    ps
+    bincode::serialize(&SavedClosures { exprs, closures, aliases, thunks })
+        .expect("serialize parser closures")
 }
 
 pub fn load(path: &Path, st: &mut Store) -> Option<Parsers> {
     let (flat, meta) = super::flat_parsers::FlatParsers::open(path, &mut st.names)?;
-    let saved: SavedClosures = bincode::deserialize(&meta.closures_blob).expect("dependency parser closures");
+    let saved: SavedClosures = bincode::deserialize(flat.closures_bytes()).expect("dependency parser closures");
     let exprs: Vec<Expr> = if saved.exprs.is_empty() {
         Vec::new()
     } else {
@@ -434,5 +447,111 @@ mod tests {
         assert_eq!(restored2.g.decl_get(&decl_a), None);
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn write_parsers_maps_own_inode_when_overwritten_after_rename() {
+        use super::super::engine::{Arg, Ctx, Engine, First, Interp, LeanParser, P, PInfo, Pid, St};
+
+        struct MockInterp {
+            names: Names,
+            ran_handles: Vec<u32>,
+        }
+        impl Interp for MockInterp {
+            fn names(&self) -> &Names { &self.names }
+            fn names_mut(&mut self) -> &mut Names { &mut self.names }
+            fn pred(&mut self, _: &V, _: Arg) -> Result<bool, String> { Ok(true) }
+            fn is_parser_decl(&mut self, _: Name) -> bool { false }
+            fn resolve_parser(&mut self, _: Name, _: &[Name]) -> Vec<Name> { Vec::new() }
+            fn resolve_namespace(&mut self, _: Name, _: &[Name]) -> Vec<Name> { Vec::new() }
+            fn lean_run(
+                &mut self,
+                h: u32,
+                _: &str,
+                _: &Ctx,
+                _: &mut St,
+                _: &mut dyn FnMut(&mut dyn Interp, Pid, &str, &Ctx, &mut St),
+            ) -> Result<(), String> {
+                self.ran_handles.push(h);
+                Ok(())
+            }
+            fn runs_lean(&self) -> bool { true }
+        }
+
+        let path = std::env::temp_dir().join(format!("leap-flat-parsers-race-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+
+        let mut st_a = Store::empty();
+        st_a.names.of("Snap.base");
+        let first_name = st_a.names.len();
+        let mut ps_a = Parsers::empty(&mut st_a.names);
+        let decl_a = st_a.names.of("Pkg.parserA");
+        let lean_decl_a = st_a.names.of("Pkg.leanA");
+        let sym_a = ps_a.g.add(P::SymbolNoAntiquot("tokA".into()));
+        let lean_a = ps_a.g.add(P::Lean(11, lean_decl_a, Rc::new(PInfo::new(First::Unknown, Vec::new()))));
+        ps_a.g.decl_insert(decl_a, sym_a);
+        ps_a.g.lean_apps.insert((LeanParser::Declaration(lean_decl_a), Vec::new()), lean_a);
+        ps_a.builtin.tokens.insert("tokA");
+
+        let mut st_b = Store::empty();
+        st_b.names.of("Snap.base");
+        let mut ps_b = Parsers::empty(&mut st_b.names);
+        let decl_b = st_b.names.of("Pkg.parserB");
+        let lean_decl_b = st_b.names.of("Pkg.leanB");
+        let sym_b = ps_b.g.add(P::SymbolNoAntiquot("tokB".into()));
+        let lean_b = ps_b.g.add(P::Lean(22, lean_decl_b, Rc::new(PInfo::new(First::Unknown, Vec::new()))));
+        ps_b.g.decl_insert(decl_b, sym_b);
+        ps_b.g.lean_apps.insert((LeanParser::Declaration(lean_decl_b), Vec::new()), lean_b);
+        ps_b.builtin.tokens.insert("tokB");
+
+        let mut ps_b_saved = None;
+        let ps_a_saved = save_with(&path, &st_a, first_name, ps_a, || {
+            ps_b_saved = Some(save(&path, &st_b, first_name, ps_b));
+        });
+        let ps_b_saved = ps_b_saved.expect("writer B ran between rename and map");
+
+        let run_one = |ps: &Parsers, p: Pid, input: &str| -> (bool, Vec<u32>) {
+            let mut interp = MockInterp { names: Names::new(), ran_handles: Vec::new() };
+            let mut eng = Engine::new(&ps.g, &mut interp, &ps.k, input, &[0], ps.antiquot_expr);
+            let ctx = Ctx {
+                scope: Rc::new(ps.builtin.clone()),
+                prec: 0,
+                forbidden: Rc::new(Vec::new()),
+                quot_depth: 0,
+                suppress_inside_quot: false,
+                saved_pos: None,
+                opened: Rc::new(Vec::new()),
+                verso: false,
+                verso_module: None,
+            };
+            let mut st = St::new(input.len(), 0);
+            eng.run(p, &ctx, &mut st);
+            (!st.has_error(), interp.ran_handles)
+        };
+
+        // Writer A keeps its own inode and executes A's parser & Lean handle, not B's.
+        assert_eq!(ps_a_saved.g.decl_get(&decl_a), Some(sym_a));
+        assert!(run_one(&ps_a_saved, sym_a, "tokA").0);
+        assert!(!run_one(&ps_a_saved, sym_a, "tokB").0);
+        assert_eq!(run_one(&ps_a_saved, lean_a, "").1, vec![11]);
+
+        // Writer B runs B's parser & Lean handle.
+        assert_eq!(ps_b_saved.g.decl_get(&decl_b), Some(sym_b));
+        assert!(run_one(&ps_b_saved, sym_b, "tokB").0);
+        assert!(!run_one(&ps_b_saved, sym_b, "tokA").0);
+        assert_eq!(run_one(&ps_b_saved, lean_b, "").1, vec![22]);
+
+        // A fresh reader at `path` sees B, the last complete publication.
+        let mut fresh = Store::empty();
+        fresh.names.of("Snap.base");
+        let reader = load(&path, &mut fresh).expect("load latest parsers");
+        let r_decl_b = fresh.names.of("Pkg.parserB");
+        let r_sym_b = reader.g.decl_get(&r_decl_b).expect("reader has B decl");
+        assert!(run_one(&reader, r_sym_b, "tokB").0);
+        assert!(!run_one(&reader, r_sym_b, "tokA").0);
+        assert!(reader.builtin.tokens.contains("tokB"));
+        assert!(!reader.builtin.tokens.contains("tokA"));
+
+        let _ = std::fs::remove_file(&path);
     }
 }

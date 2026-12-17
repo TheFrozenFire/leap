@@ -399,6 +399,17 @@ pub(super) fn write_export(
     builtin: &serde_json::Value,
     modules: &FxHashMap<String, Module>,
 ) -> FlatExport {
+    write_export_with(path, names, first_name, builtin, modules, || {})
+}
+
+fn write_export_with(
+    path: &Path,
+    names: &Names,
+    first_name: usize,
+    builtin: &serde_json::Value,
+    modules: &FxHashMap<String, Module>,
+    after_rename: impl FnOnce(),
+) -> FlatExport {
     let mut mod_names: Vec<&String> = modules.keys().collect();
     mod_names.sort_unstable();
 
@@ -527,10 +538,70 @@ pub(super) fn write_export(
 
     let hdr = Header { magic: MAGIC, version: VERSION, mod_table_mask, sections };
     out[..hdr_sz].copy_from_slice(bytemuck::bytes_of(&hdr));
-    crate::env::replace(path, &out).expect("save flat parser export");
+    let file = crate::env::replace_with(path, |f| {
+        use std::io::Write;
+        f.write_all(&out)?;
+        f.try_clone()
+    })
+    .expect("save flat parser export");
+    after_rename();
 
-    let file = File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mmap = Arc::new(crate::artifact::map_immutable(&file).unwrap_or_else(|e| panic!("{}: {e}", path.display())));
     let inner = FlatExport::validate(mmap).expect("valid written flat export");
     FlatExport { inner: Arc::new(inner) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_export_maps_own_inode_when_overwritten_after_rename() {
+        let path = std::env::temp_dir().join(format!("leap-flat-export-race-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+
+        let names = Names::new();
+        let first = names.len();
+        let mut mods_a = FxHashMap::default();
+        mods_a.insert(
+            "ModA".to_owned(),
+            Module {
+                imports: Vec::new(),
+                entries: vec![(None, Entry::Token("tokA".into()))],
+            },
+        );
+        let mut mods_b = FxHashMap::default();
+        mods_b.insert(
+            "ModB".to_owned(),
+            Module {
+                imports: Vec::new(),
+                entries: vec![(None, Entry::Token("tokB".into()))],
+            },
+        );
+        let builtin = serde_json::json!({"tokens": []});
+
+        let flat_a = write_export_with(&path, &names, first, &builtin, &mods_a, || {
+            let _ = write_export(&path, &names, first, &builtin, &mods_b);
+        });
+
+        // Writer A maps its own published inode, not B's replacement.
+        assert!(flat_a.lookup("ModA").is_some());
+        assert!(flat_a.lookup("ModB").is_none());
+        let idx_a = flat_a.lookup("ModA").unwrap();
+        let entries_a = flat_a.mod_entries(idx_a);
+        assert_eq!(entries_a.len(), 1);
+        assert!(matches!(flat_a.decode_entry(entries_a[0]).1, EntryView::Token("tokA")));
+
+        // A fresh reader at `path` sees B, the last complete publication.
+        let mut fresh_names = Names::new();
+        let flat_reader = FlatExport::open(&path, &mut fresh_names).expect("open latest export");
+        assert!(flat_reader.lookup("ModA").is_none());
+        assert!(flat_reader.lookup("ModB").is_some());
+        let idx_b = flat_reader.lookup("ModB").unwrap();
+        let entries_b = flat_reader.mod_entries(idx_b);
+        assert_eq!(entries_b.len(), 1);
+        assert!(matches!(flat_reader.decode_entry(entries_b[0]).1, EntryView::Token("tokB")));
+
+        let _ = std::fs::remove_file(&path);
+    }
 }

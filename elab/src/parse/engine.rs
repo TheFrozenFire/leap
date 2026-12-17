@@ -340,25 +340,17 @@ impl Kinds {
 
 /// The parsers: nodes, and their infos once computed.
 #[derive(Default)]
-#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Graph {
-    #[serde(skip)]
     flat: Option<FlatParsers>,
     pub(super) nodes: Vec<P>,
-    #[serde(skip)]
     overrides: FxHashMap<Pid, P>,
-    #[serde(skip)]
     lean_handles: FxHashMap<Pid, u32>,
-    #[serde(with = "info_cache")]
     infos: FxHashMap<Pid, Rc<PInfo>>,
-    #[serde(skip)]
     invalidated_infos: FxHashSet<Pid>,
     /// The Lean functions parsers take as arguments.
-    #[serde(skip)]
     pub(super) closures: Vec<V>,
     /// The parser of each declaration read.
     pub(super) decls: FxHashMap<Name, Pid>,
-    #[serde(skip)]
     removed_decls: FxHashSet<Name>,
     /// Registered aliases and their parser if they take no arguments.
     pub(super) aliases: FxHashMap<Name, Option<Pid>>,
@@ -369,30 +361,18 @@ pub struct Graph {
     /// The parser declaration each declaration node stands for.
     pub(super) decl_nodes: FxHashMap<Pid, Name>,
     /// The declarations read where Lean does not run (the builtin tables) that failed to run in Lean too.
-    #[serde(skip)]
     pub(super) lean_unreadable: rustc_hash::FxHashSet<Name>,
     /// In a forked lane, avoid writing to inherited zygote graph pages.
-    #[serde(skip)]
     lane_mode: bool,
-    #[serde(skip)]
     lane_nodes: Vec<P>,
-    #[serde(skip)]
     lane_overrides: FxHashMap<Pid, P>,
-    #[serde(skip)]
     lane_infos: FxHashMap<Pid, Option<Rc<PInfo>>>,
-    #[serde(skip)]
     lane_closures: Vec<V>,
-    #[serde(skip)]
     lane_decls: FxHashMap<Name, Option<Pid>>,
-    #[serde(skip)]
     lane_aliases: FxHashMap<Name, Option<Pid>>,
-    #[serde(skip)]
     lane_lean_apps: FxHashMap<(LeanParser, Vec<Pid>), Pid>,
-    #[serde(skip)]
     lane_symbols: FxHashMap<Pid, Written>,
-    #[serde(skip)]
     lane_decl_nodes: FxHashMap<Pid, Name>,
-    #[serde(skip)]
     lane_lean_unreadable: rustc_hash::FxHashSet<Name>,
 }
 
@@ -951,37 +931,12 @@ impl Graph {
 }
 
 /// Preserve immutable parser-info sharing in the dependency cache.
+#[cfg(test)]
 mod info_cache {
     use super::*;
-    use serde::{Deserialize, Serialize};
+    use crate::env::Store;
+    use crate::parse::parsers::Parsers;
 
-    pub fn serialize<S: serde::Serializer>(infos: &FxHashMap<Pid, Rc<PInfo>>, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut ids = FxHashMap::default();
-        let mut values = Vec::new();
-        let mut entries: Vec<(Pid, u32)> = infos.iter().map(|(&pid, info)| {
-            let id = *ids.entry(Rc::as_ptr(info)).or_insert_with(|| {
-                let id = u32::try_from(values.len()).expect("parser info index");
-                values.push(&**info);
-                id
-            });
-            (pid, id)
-        }).collect();
-        entries.sort_unstable_by_key(|&(pid, _)| pid);
-        (values, entries).serialize(serializer)
-    }
-
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<FxHashMap<Pid, Rc<PInfo>>, D::Error> {
-        let (values, entries): (Vec<Rc<PInfo>>, Vec<(Pid, u32)>) = Deserialize::deserialize(deserializer)?;
-        let mut out = FxHashMap::with_capacity_and_hasher(entries.len(), Default::default());
-        for (pid, id) in entries {
-            let info = values.get(id as usize).cloned()
-                .ok_or_else(|| serde::de::Error::custom("parser info index out of bounds"))?;
-            out.insert(pid, info);
-        }
-        Ok(out)
-    }
-
-    #[cfg(test)]
     mod tests {
         use super::*;
 
@@ -992,16 +947,22 @@ mod info_cache {
 
         #[test]
         fn dependency_cache_retains_named_parser_info_and_recomputes_its_children() {
-            let mut graph = Graph::default();
-            let token = graph.add(P::SymbolNoAntiquot("jsx".into()));
-            let node = graph.add(P::Node(Name(7), token));
-            let parser = graph.add(P::Alias(node));
-            graph.decls.insert(Name(8), parser);
-            let expected = graph.info(parser);
-            graph.retain_decl_infos();
-            let bytes = bincode::serialize(&graph).unwrap();
-            let mut restored: Graph = bincode::deserialize(&bytes).unwrap();
-            assert!(!restored.infos.contains_key(&node));
+            let mut st = Store::empty();
+            let first_name = st.names.len();
+            let mut ps = Parsers::empty(&mut st.names);
+            let k_name = st.names.of("K");
+            let d_name = st.names.of("D");
+            let token = ps.g.add(P::SymbolNoAntiquot("jsx".into()));
+            let node = ps.g.add(P::Node(k_name, token));
+            let parser = ps.g.add(P::Alias(node));
+            ps.g.decls.insert(d_name, parser);
+            let expected = ps.g.info(parser);
+            let path = std::env::temp_dir().join(format!("leap-info-cache-retain-{}", std::process::id()));
+            let _saved = crate::parse::cache::save(&path, &st, first_name, ps);
+            let mut fresh = Store::empty();
+            let mut restored = crate::parse::cache::load(&path, &mut fresh).unwrap().g;
+            let _ = std::fs::remove_file(&path);
+            assert!(restored.flat.as_ref().unwrap().lookup_info_idx(node).is_none());
             for info in [restored.info_cached(parser), restored.info(node)] {
                 assert_eq!(info.first, expected.first);
                 assert_eq!(info.tokens, expected.tokens);
@@ -1011,30 +972,48 @@ mod info_cache {
 
         #[test]
         fn wrappers_share_info_after_cache_roundtrip() {
-            let mut graph = Graph::default();
-            let token = graph.add(P::SymbolNoAntiquot("token".into()));
-            let node = graph.add(P::Node(Name(7), token));
+            let mut st = Store::empty();
+            let first_name = st.names.len();
+            let mut ps = Parsers::empty(&mut st.names);
+            let k_name = st.names.of("K");
+            let d_node = st.names.of("D.node");
+            let d_wrap = st.names.of("D.wrap");
+            let d_tok = st.names.of("D.tok");
+            let token = ps.g.add(P::SymbolNoAntiquot("token".into()));
+            let node = ps.g.add(P::Node(k_name, token));
             let mut wrapped = node;
             for _ in 0..64 {
-                wrapped = graph.add(P::WithPosition(wrapped));
-                graph.info(wrapped);
+                wrapped = ps.g.add(P::WithPosition(wrapped));
+                ps.g.info(wrapped);
             }
-            let unread = graph.add(P::Alias(wrapped));
-            let info = graph.info(node);
-            assert!(Rc::ptr_eq(&info, &graph.info(wrapped)));
+            let unread = ps.g.add(P::Alias(wrapped));
+            ps.g.decls.insert(d_node, node);
+            ps.g.decls.insert(d_wrap, wrapped);
+            ps.g.decls.insert(d_tok, token);
+            let info = ps.g.info(node);
+            assert!(Rc::ptr_eq(&info, &ps.g.info(wrapped)));
             assert_eq!(info.tokens.as_slice(), &[TokenStr::new("token")]);
-            assert_eq!(info.kinds, vec![Name(7)]);
-            let inner = graph.info(token);
+            assert_eq!(info.kinds, vec![k_name]);
+            let inner = ps.g.info(token);
             assert!(!Rc::ptr_eq(&inner, &info));
             assert!(inner.kinds.is_empty());
 
-            let bytes = bincode::serialize(&graph).unwrap();
-            let mut restored: Graph = bincode::deserialize(&bytes).unwrap();
+            let path = std::env::temp_dir().join(format!("leap-info-cache-share-{}", std::process::id()));
+            let _saved = crate::parse::cache::save(&path, &st, first_name, ps);
+            let mut fresh = Store::empty();
+            let mut restored = crate::parse::cache::load(&path, &mut fresh).unwrap().g;
+            let _ = std::fs::remove_file(&path);
+            let flat = restored.flat.as_ref().unwrap();
+            assert_eq!(flat.lookup_info_idx(node), flat.lookup_info_idx(wrapped));
             let info = restored.info_cached(node);
-            assert!(Rc::ptr_eq(&info, &restored.info_cached(wrapped)));
-            assert!(Rc::ptr_eq(&info, &restored.info(unread)));
-            assert_eq!(info.kinds, vec![Name(7)]);
-            assert_eq!(bincode::serialize(&restored.info_cached(token)).unwrap(), bincode::serialize(&inner).unwrap());
+            assert_eq!(info.kinds, vec![k_name]);
+            let unread_info = restored.info(unread);
+            assert_eq!(unread_info.kinds, vec![k_name]);
+            assert!(Rc::ptr_eq(&restored.info_cached(wrapped), &unread_info));
+            let r_inner = restored.info_cached(token);
+            assert_eq!(r_inner.first, inner.first);
+            assert_eq!(r_inner.tokens, inner.tokens);
+            assert_eq!(r_inner.kinds, inner.kinds);
         }
 
         #[test]
@@ -1103,7 +1082,6 @@ pub struct Category {
 
 /// What parsing a command sees of the environment: the token table and the categories.
 #[derive(Clone)]
-#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Scope {
     pub tokens: TokenTable,
     pub cats: im::HashMap<Name, Shared<Category>>,

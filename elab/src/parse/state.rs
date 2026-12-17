@@ -396,15 +396,17 @@ impl Export {
         }
     }
 
-    /// Whether `name` has no parser entries (or is absent).
+    /// Whether `name` has no parser entries. Panics if `name` is unknown to this export.
     pub fn module_entries_empty(&self, name: &str) -> bool {
-        let Some(idx) = self.lookup_idx(name) else { return true };
+        let idx = self.lookup_idx(name).unwrap_or_else(|| panic!("no parser export for module {name}"));
         if let Some(ov) = self.overlay_modules.get(&idx) {
-            ov.as_ref().is_none_or(|m| m.entries.is_empty())
+            ov.as_ref().unwrap_or_else(|| panic!("no parser export for module {name}")).entries.is_empty()
         } else if idx < self.flat_len() {
-            self.flat.as_ref().unwrap().mod_entries(idx).is_empty()
+            let flat = self.flat.as_ref().unwrap();
+            assert!(flat.mod_defined(idx), "no parser export for module {name}");
+            flat.mod_entries(idx).is_empty()
         } else {
-            true
+            panic!("no parser export for module {name}");
         }
     }
 
@@ -785,5 +787,12 @@ mod tests {
         assert_eq!(restored.parser_sources(&[ordinary("C")], true), ["A", "Ghost", "C"]);
         assert_eq!(restored.parser_sources_of("C", true).unwrap(), ["A", "Ghost"]);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    #[should_panic(expected = "no parser export for module Missing")]
+    fn module_entries_empty_panics_on_unknown_module() {
+        let export = Export::default();
+        let _ = export.module_entries_empty("Missing");
     }
 }

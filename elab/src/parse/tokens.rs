@@ -223,7 +223,6 @@ impl FlatTrie {
 }
 
 #[derive(Default, Clone)]
-#[derive(serde::Serialize, serde::Deserialize)]
 struct TrieNode {
     /// Children by byte, sorted.
     next: Vec<(u8, Rc<TrieNode>)>,
@@ -236,25 +235,6 @@ pub struct TokenTable {
     base: Option<FlatTrie>,
     set: HashSet<TokenStr>,
     root: Rc<TrieNode>,
-}
-
-impl serde::Serialize for TokenTable {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        if self.base.is_none() {
-            (&self.set, &self.root).serialize(s)
-        } else {
-            let mut full = TokenTable::default();
-            self.for_each(|tk| full.insert(tk));
-            (&full.set, &full.root).serialize(s)
-        }
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for TokenTable {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let (set, root): (HashSet<TokenStr>, Rc<TrieNode>) = serde::Deserialize::deserialize(d)?;
-        Ok(TokenTable { base: None, set, root })
-    }
 }
 
 impl Default for TokenTable {
@@ -428,7 +408,18 @@ mod tests {
         assert_eq!(layer.longest_match(b"-->x", 0), Some(3));
         assert_eq!(base.longest_match("→+".as_bytes(), 0), Some(3));
         assert_eq!(layer.longest_match("→+".as_bytes(), 0), Some(4));
-        let restored: TokenTable = bincode::deserialize(&bincode::serialize(&layer).unwrap()).unwrap();
+        let (nodes, edges) = layer.encode_flat();
+        let path = std::env::temp_dir().join(format!("leap-flat-trie-test-{}", std::process::id()));
+        let mut buf = Vec::new();
+        buf.extend_from_slice(bytemuck::cast_slice(&nodes));
+        let edges_off = buf.len();
+        buf.extend_from_slice(bytemuck::cast_slice(&edges));
+        std::fs::write(&path, &buf).unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let mmap = Arc::new(crate::artifact::map_immutable(&file).unwrap());
+        let _ = std::fs::remove_file(&path);
+        FlatTrie::validate(&mmap, 0, edges_off, edges_off, buf.len() - edges_off).unwrap();
+        let restored = TokenTable::from_flat(FlatTrie::from_validated(mmap, 0, edges_off, edges_off, buf.len() - edges_off));
         assert_eq!(restored.longest_match(b"-->x", 0), Some(3));
         assert!(base.contains("->"));
         assert!(!restored.contains("->"));

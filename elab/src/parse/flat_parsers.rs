@@ -18,8 +18,8 @@ use super::tokens::{FlatTrie, FlatTrieEdge, FlatTrieNode, TokenStr, TokenTable};
 use crate::name::{Name, NameDelta, NameSet, Names};
 
 const MAGIC: [u8; 8] = *b"LEAPPRS1";
-const VERSION: u32 = 1;
-const NUM_SECTIONS: usize = 27;
+const VERSION: u32 = 2;
+const NUM_SECTIONS: usize = 28;
 
 const SEC_NAMES: usize = 0;
 const SEC_META: usize = 1;
@@ -48,6 +48,7 @@ const SEC_BUILTIN_CATS: usize = 23;
 const SEC_BUILTIN_TBL_ROWS: usize = 24;
 const SEC_BUILTIN_CANDS: usize = 25;
 const SEC_BUILTIN_DECLS: usize = 26;
+const SEC_CLOSURES: usize = 27;
 
 const MAX_BITSET_NAME: u32 = 64 * 1024 * 1024;
 
@@ -285,7 +286,6 @@ pub(super) struct FlatMeta {
     pub(super) lean_apps: Vec<((LeanParser, Vec<Pid>), Pid)>,
     pub(super) builtin_scoped: Vec<(Name, Vec<Scoped>)>,
     pub(super) builtin_active: Vec<Name>,
-    pub(super) closures_blob: Vec<u8>,
 }
 
 /// Borrowed slice of strings from either a dynamic `P` node or a flat `FlatParsers` archive.
@@ -739,6 +739,11 @@ impl FlatParsers {
     fn bytes(&self, sec: usize) -> &[u8] {
         let [off, len] = self.inner.sections[sec];
         &self.inner.mmap[off..off + len]
+    }
+
+    #[inline]
+    pub(super) fn closures_bytes(&self) -> &[u8] {
+        self.bytes(SEC_CLOSURES)
     }
 
     #[inline]
@@ -1414,6 +1419,7 @@ impl FlatParsers {
             check_section::<FlatBuiltinRow>(mmap.len(), hdr.sections[SEC_BUILTIN_TBL_ROWS])?,
             check_section::<FlatU32Kv>(mmap.len(), hdr.sections[SEC_BUILTIN_CANDS])?,
             check_section::<FlatU32Kv>(mmap.len(), hdr.sections[SEC_BUILTIN_DECLS])?,
+            check_section::<u8>(mmap.len(), hdr.sections[SEC_CLOSURES])?,
         ];
 
         check_table_mask(sections[SEC_G_INFO_TABLE][1] / std::mem::size_of::<FlatU32Kv>(), hdr.g_infos_mask, "g_infos")?;
@@ -1728,7 +1734,18 @@ pub(super) fn write_parsers(
     names: &Names,
     first_name: usize,
     ps: &mut Parsers,
-    closures_blob: Vec<u8>,
+    closures_blob: &[u8],
+) -> (FlatParsers, FxHashMap<Pid, u32>) {
+    write_parsers_with(path, names, first_name, ps, closures_blob, || {})
+}
+
+pub(super) fn write_parsers_with(
+    path: &Path,
+    names: &Names,
+    first_name: usize,
+    ps: &mut Parsers,
+    closures_blob: &[u8],
+    after_rename: impl FnOnce(),
 ) -> (FlatParsers, FxHashMap<Pid, u32>) {
     ps.g.retain_decl_infos();
 
@@ -2030,7 +2047,6 @@ pub(super) fn write_parsers(
         lean_apps,
         builtin_scoped,
         builtin_active,
-        closures_blob,
     };
     let delta_bytes = bincode::serialize(&NameDelta::capture(names, first_name)).expect("serialize parsers NameDelta");
     let meta_bytes = bincode::serialize(&meta).expect("serialize parsers meta");
@@ -2065,6 +2081,7 @@ pub(super) fn write_parsers(
     sections[SEC_BUILTIN_TBL_ROWS] = push_section(&mut out, bytemuck::cast_slice(&flat_rows));
     sections[SEC_BUILTIN_CANDS] = push_section(&mut out, bytemuck::cast_slice(&flat_cands));
     sections[SEC_BUILTIN_DECLS] = push_section(&mut out, bytemuck::cast_slice(&flat_cat_decls));
+    sections[SEC_CLOSURES] = push_section(&mut out, closures_blob);
 
     let hdr = Header {
         magic: MAGIC,
@@ -2083,9 +2100,14 @@ pub(super) fn write_parsers(
         sections,
     };
     out[..hdr_sz].copy_from_slice(bytemuck::bytes_of(&hdr));
-    crate::env::replace(path, &out).expect("save flat parsers");
+    let file = crate::env::replace_with(path, |f| {
+        use std::io::Write;
+        f.write_all(&out)?;
+        f.try_clone()
+    })
+    .expect("save flat parsers");
+    after_rename();
 
-    let file = File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mmap = Arc::new(crate::artifact::map_immutable(&file).unwrap_or_else(|e| panic!("{}: {e}", path.display())));
     let inner = FlatParsers::validate(mmap).expect("valid written flat parsers");
     (FlatParsers { inner: Arc::new(inner) }, live_lean_handles)

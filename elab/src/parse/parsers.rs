@@ -106,37 +106,28 @@ impl AliasInfo {
 }
 
 /// The parsers of an environment.
-#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Parsers {
-    #[serde(skip)]
     flat: Option<FlatParsers>,
     pub g: Graph,
     pub k: Kinds,
     c: Consts,
-    #[serde(skip)]
     memo: Memo,
     /// The builtin state.
     pub builtin: Scope,
-    #[serde(skip)]
     pub(super) aliases: FxHashMap<Name, V>,
     /// Each alias's `ParserAliasInfo` and arity (`registerAlias`).
     pub alias_info: Rc<FxHashMap<Name, AliasInfo>>,
     /// Parser declarations compiled so far, with whether they are leading.
     decls: FxHashMap<Name, (bool, Pid)>,
-    #[serde(skip)]
     removed_decls: FxHashSet<Name>,
     /// The entries of the modules read so far.
     modules: FxHashMap<String, Rc<Vec<(Option<Name>, Scoped)>>>,
     /// Import-order prefixes, shared by files whose parser environments overlap.
-    #[serde(skip)]
     scopes: FxHashMap<(usize, String), usize>,
-    #[serde(skip)]
     layers: Vec<Option<Box<Scope>>>,
     /// Complete dependency scopes. Their compiled module entries are stored once in the parser archive.
-    #[serde(skip)]
     bases: FxHashMap<Vec<String>, Scope>,
     dependencies: FxHashSet<String>,
-    #[serde(skip)]
     base_layers: FxHashMap<Vec<String>, usize>,
     /// `antiquotExpr`, the module header's parser and token table, and the top-level command parser.
     pub antiquot_expr: Pid,
@@ -146,16 +137,11 @@ pub struct Parsers {
     /// Declarations that could not be read as parsers, with the reason.
     pub failures: Vec<(Name, String)>,
     /// The categories in scope where this process read parser declarations ([`Parsers::report`]).
-    #[serde(skip)]
     read_cats: FxHashSet<Name>,
     /// In a forked lane, keep per-lane parser decl/module additions off the zygote's tables.
-    #[serde(skip)]
     lane_mode: bool,
-    #[serde(skip)]
     lane_decls: FxHashMap<Name, Option<(bool, Pid)>>,
-    #[serde(skip)]
     lane_modules: FxHashMap<String, Rc<Vec<(Option<Name>, Scoped)>>>,
-    #[serde(skip)]
     lane_aliases: FxHashMap<Name, V>,
 }
 
@@ -613,15 +599,14 @@ impl Parsers {
         let cats: FxHashSet<Name> = report["cats"].as_array().expect("a report's categories").iter().map(|c| name(src.names_mut(), c)).collect();
         let decls: Vec<Name> = report["decls"].as_array().expect("a report's declarations").iter().map(|d| name(src.names_mut(), d)).collect();
         let failures = self.failures.len();
-        let mut added = 0usize;
+        let before = if self.lane_mode { self.lane_decls.len() } else { self.decls.len() };
         for decl in decls {
             if self.decl_get(&decl).is_some() { continue; }
-            if self.parser_of_decl(src, &cats, decl).is_ok() {
-                added += 1;
-            }
+            let _ = self.parser_of_decl(src, &cats, decl);
         }
         self.failures.truncate(failures);
-        added
+        let after = if self.lane_mode { self.lane_decls.len() } else { self.decls.len() };
+        after - before
     }
 
     /// Replay the builtin initializers `export` lists, in their order.
@@ -1463,24 +1448,29 @@ mod tests {
 
     #[test]
     fn saved_parser_scopes_keep_token_candidates_in_registration_order() {
-        let mut names = Names::new();
-        let mut scope = Parsers::empty(&mut names).builtin;
-        let cat = names.of("term");
-        let first = names.of("left");
-        let second = names.of("right");
-        scope.apply(&Scoped::Category(cat, Category {
+        let mut st = crate::env::Store::empty();
+        let first_name = st.names.len();
+        let mut ps = Parsers::empty(&mut st.names);
+        let cat = st.names.of("term");
+        let first = st.names.of("left");
+        let second = st.names.of("right");
+        ps.builtin.apply(&Scoped::Category(cat, Category {
             decl: cat, behavior: Behavior::Both, antiquot: 0, decls: Default::default(), tables: Tables::default(),
         }.into()));
         let register = |scope: &mut Scope, decl, p, prio| scope.apply(&Scoped::Parser {
             cat, decl, p, prio, leading: true, first: super::super::engine::First::Tokens(vec!["x".into(), "x".into()]),
         });
-        register(&mut scope, first, 3, 100);
-        let saved = scope.clone();
-        register(&mut scope, second, 7, 25);
+        register(&mut ps.builtin, first, 3, 100);
+        let saved = ps.builtin.clone();
+        register(&mut ps.builtin, second, 7, 25);
         assert_eq!(&*saved.cats[&cat].tables.leading_table["x"], &[(3, 100)]);
-        let restored: Scope = bincode::deserialize(&bincode::serialize(&scope).unwrap()).unwrap();
-        remove_parser(&mut scope, cat, first);
-        assert_eq!(&*scope.cats[&cat].tables.leading_table["x"], &[(7, 25)]);
+        let path = std::env::temp_dir().join(format!("leap-scope-order-test-{}", std::process::id()));
+        let mut ps = super::super::cache::save(&path, &st, first_name, ps);
+        let mut fresh = crate::env::Store::empty();
+        let restored = super::super::cache::load(&path, &mut fresh).unwrap().builtin;
+        let _ = std::fs::remove_file(&path);
+        remove_parser(&mut ps.builtin, cat, first);
+        assert_eq!(&*ps.builtin.cats[&cat].tables.leading_table["x"], &[(7, 25)]);
         assert_eq!(&*restored.cats[&cat].tables.leading_table["x"], &[(7, 25), (3, 100)]);
         assert_eq!(&*saved.cats[&cat].tables.leading_table["x"], &[(3, 100)]);
     }
