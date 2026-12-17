@@ -782,7 +782,8 @@ impl<H: Host> Functions<H> {
     fn install_mapped(&mut self, src: crate::load::MappedRows, registered: FxHashMap<u32, (Kind<H>, bool)>) {
         debug_assert!(self.imported.is_empty() && self.added.is_empty());
         let n = src.len();
-        let chunks = (0..n.div_ceil(FN_CHUNK)).map(|_| std::sync::OnceLock::new()).collect();
+        let nchunks = n.div_ceil(FN_CHUNK);
+        let chunks = (0..nchunks).map(|_| std::sync::OnceLock::new()).collect();
         self.changed.clear();
         self.changed_bits = vec![0u64; n.div_ceil(64)].into_boxed_slice();
         self.imported = std::sync::Arc::new(ImportedFunctions {

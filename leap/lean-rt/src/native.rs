@@ -345,7 +345,8 @@ fn cached_static_string(s: &'static str) -> u64 {
 
 fn make_table<H: Host>(rt: &mut Rt<H>, d: LoadedDesc, begin: usize, lib_idx: usize, position: usize) -> Box<[u64]> {
     let ns = d.nslots();
-    let mut table = vec![0u64; SLOT_WORDS * ns + d.lits().len()].into_boxed_slice();
+    let lits = d.lits();
+    let mut table = vec![0u64; SLOT_WORDS * ns + lits.len()].into_boxed_slice();
     for k in 0..ns {
         let stub = d.slot_stub(k);
         table[SLOT_WORDS * k] = stub;
@@ -360,7 +361,7 @@ fn make_table<H: Host>(rt: &mut Rt<H>, d: LoadedDesc, begin: usize, lib_idx: usi
             table[SLOT_WORDS * k + 1] = w as u64;
         }
     }
-    for (j, l) in d.lits().iter().enumerate() {
+    for (j, l) in lits.iter().enumerate() {
         table[SLOT_WORDS * ns + j] = if l.kind == 2 {
             (begin + l.len as usize) as u64
         } else {
