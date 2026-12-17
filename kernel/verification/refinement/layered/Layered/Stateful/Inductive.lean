@@ -44363,22 +44363,49 @@ private theorem DiscoveryEffect.advance_queue
 
 /-- A recursive replacement leaves a usable store for the next child, including
 when auxiliary names are allocated from the template counter. -/
-private theorem DiscoveryStore.replace {rows : U32 → Option env.Decl} {ns last : inductive.Nested}
+private def DiscoveryReady (rows : U32 → Option env.Decl) (ns : inductive.Nested) (s : parse.Input) : Prop :=
+  DiscoveryStore rows ns s ∧ NameKeysOK s.env ∧ NameMapTotal s.env
+
+private theorem DiscoveryReady.terms {rows ns s} (h : DiscoveryReady rows ns s) : TermsPhysOK s.t :=
+  h.1.terms
+
+private theorem DiscoveryReady.replace {rows : U32 → Option env.Decl} {ns last : inductive.Nested}
     {s out : parse.Input} {i j : U32}
-    (store : DiscoveryStore rows ns s) (bound : i.val < termLen s.t.scope)
+    (store : DiscoveryReady rows ns s) (bound : i.val < termLen s.t.scope)
     (run : inductive.Nested.replace ns s i = .ok (.Ok j, last, out)) :
-    DiscoveryStore rows last out ∧ j.val < termLen out.t.scope := by
-  rcases store with ⟨core, wf⟩ | ⟨phys, table, handles, wf, localNames⟩
-  · unfold inductive.Nested.replace at run
-    obtain ⟨_, post, _, valid, result⟩ := nested_replace_cache_step
+    DiscoveryReady rows last out ∧ ArenasExtend s out := by
+  obtain ⟨phys, keys, total⟩ := store
+  rcases phys with ⟨core, wf⟩ | ⟨phys, table, handles, wf, localNames⟩
+  · have pass := nestedReplaceNames _ _ _ _ run wf.noLocalNames keys.tables core.compactNone
+    unfold inductive.Nested.replace at run
+    obtain ⟨grow, post, _, valid, _⟩ := nested_replace_cache_step
       nestedReplaceUncachedNeutral _ _ _ _ _ run core wf bound
-    exact ⟨.inl ⟨post, valid⟩, result j rfl⟩
-  · obtain ⟨shape, post, pre, _, valid, names, result⟩ :=
+    exact ⟨⟨.inl ⟨post, valid⟩, post.keys, pass.1.env.total total⟩, grow⟩
+  · obtain ⟨shape, post, pre, _, valid, names, _⟩ :=
       nested_replace_terms_frame phys table handles wf localNames bound run
     have kept := envHandlesIn_mono_terms phys.store.terms.store post.store.terms.store
       phys.levels.mem post.levels.mem handles pre
-    have table' : EnvRows out.env rows := by rw [shape]; exact table
-    exact ⟨.inr ⟨post, table', kept, valid, names⟩, result j rfl⟩
+    have env : out.env = s.env := by rw [shape]
+    refine ⟨⟨.inr ⟨post, by rw [env]; exact table, kept, valid, names⟩,
+      by rw [env]; exact keys, by rw [env]; exact total⟩, ?_⟩
+    exact shape.symm ▸ arenasExtend_terms_of_prefix (s := s) phys post pre
+
+/-- Later allocations extend the mapping and the arenas. These prefixes let
+each recursive call use the same interpretation of private names and levels. -/
+private def DiscoveryPrefix (ns : inductive.Nested) (s : parse.Input)
+    (last : inductive.Nested) (out : parse.Input) : Prop :=
+  ns.mapping.val <+: last.mapping.val ∧ ArenasExtend s out
+
+private theorem DiscoveryPrefix.trans {ns mid last s t out}
+    (h : DiscoveryPrefix ns s mid t) (g : DiscoveryPrefix mid t last out) :
+    DiscoveryPrefix ns s last out := ⟨h.1.trans g.1, h.2.trans g.2⟩
+
+private theorem discovery_node_prefix {mid : parse.Input} {ns : inductive.Nested}
+    {node : expr_ast.Node} {j : U32} {t : term.Terms}
+    (phys : TermsPhysOK mid.t) (build : term.Terms.node mid.t node = .ok (j, t)) :
+    DiscoveryPrefix ns mid ns {mid with t} := by
+  obtain ⟨post, pre, _⟩ := terms_node_terms_frame phys build
+  exact ⟨List.prefix_refl _, arenasExtend_terms_of_prefix phys post pre⟩
 
 section DiscoveryReplace
 
@@ -44403,7 +44430,7 @@ private theorem discovery_replace_cache
     (slot : ∀ h ci, lookup h = some ci → ci.siblingOccs[ci.sortIdx]? = some ci.occ)
     (cache : DiscoveryCacheAt lookup primary np ls N L reg s.t.scope ns)
     (read : RawTermDenotes (termCell s.t.scope) i x)
-    (miss : ∀ mid, inductive.Nested.replace_uncached ns s i = .ok (.Ok j, mid, out) →
+    (miss : ∀ mid, mid.mapping = last.mapping → inductive.Nested.replace_uncached ns s i = .ok (.Ok j, mid, out) →
       DiscoveryResult base rows lookup primary np ls N L reg ns s x mid out j)
     (run : inductive.Nested.replace ns s i = .ok (.Ok j, last, out)) :
     DiscoveryResult base rows lookup primary np ls N L reg ns s x last out j := by
@@ -44421,7 +44448,7 @@ private theorem discovery_replace_cache
     | Ok val =>
       obtain ⟨⟨_, memo⟩, insert, run⟩ := bind_eq_ok run
       cases Result.ok_injective run
-      obtain ⟨fresh, y, effect, output, step, valid⟩ := miss mid call
+      obtain ⟨fresh, y, effect, output, step, valid⟩ := miss mid rfl call
       exact ⟨fresh, y, effect.cache memo, output, step,
         valid.insert (read.mono effect.1.2.2.1.cells) output step insert⟩
 
@@ -44475,29 +44502,25 @@ private def DiscoveryChild (base : parse.Input) (rows : U32 → Option env.Decl)
     (lookup : SessionHead → Option (ContainerAt SessionHead Model.Name))
     (primary : List SessionHead) (np : Nat) (ls : List RawUniv)
     (N : U32 → SessionHead) (L : U32 → ULevel) (reg : Registry)
-    (ns : inductive.Nested) (s : parse.Input) (i : U32) (x : RawTerm) : Prop :=
-  ∀ ⦃st mid fresh last out j⦄,
-    DiscoveryStore rows st mid →
-    DiscoveryEffect base rows N L np ns s st mid fresh →
-    DiscoveryCacheAt lookup primary np ls N L (reg ++ fresh) mid.t.scope st →
+    (ns : inductive.Nested) (s : parse.Input) (i : U32) (x : RawTerm)
+    (top : inductive.Nested) (finish : parse.Input) : Prop :=
+  ∀ ⦃st mid last out j⦄, DiscoveryReady rows st mid → ArenasExtend s mid →
     inductive.Nested.replace st mid i = .ok (.Ok j, last, out) →
-    DiscoveryStore rows last out ∧
-    DiscoveryResult base rows lookup primary np ls N L (reg ++ fresh) st mid x last out j
+    DiscoveryReady rows last out ∧ DiscoveryPrefix st mid last out ∧
+    ∀ ⦃fresh⦄, DiscoveryEffect base rows N L np ns s st mid fresh →
+      DiscoveryCacheAt lookup primary np ls N L (reg ++ fresh) mid.t.scope st →
+      DiscoveryPrefix last out top finish →
+      DiscoveryResult base rows lookup primary np ls N L (reg ++ fresh) st mid x last out j
 
-private theorem DiscoveryChild.first
-    (child : DiscoveryChild base rows lookup primary np ls N L reg ns s i x)
-    (store : DiscoveryStore rows ns s)
-    (cache : DiscoveryCacheAt lookup primary np ls N L reg s.t.scope ns)
-    (run : inductive.Nested.replace ns s i = .ok (.Ok j, last, out)) :
-    DiscoveryStore rows last out ∧ DiscoveryResult base rows lookup primary np ls N L reg ns s x last out j := by
-  simpa only [List.append_nil] using child store (discovery_effect_empty (.refl _)) (by simpa using cache) run
+variable {top : inductive.Nested} {finish : parse.Input}
 
 private theorem discovery_binary_run {a b : U32} {u v : RawTerm}
     (mk : U32 → U32 → expr_ast.Node) (join : RawTerm → RawTerm → RawTerm)
-    (store : DiscoveryStore rows ns s)
+    (limit : DiscoveryPrefix last out top finish)
+    (store : DiscoveryReady rows ns s)
     (cache : DiscoveryCacheAt lookup primary np ls N L reg s.t.scope ns)
-    (left : DiscoveryChild base rows lookup primary np ls N L reg ns s a u)
-    (right : DiscoveryChild base rows lookup primary np ls N L reg ns s b v)
+    (left : DiscoveryChild base rows lookup primary np ls N L reg ns s a u top finish)
+    (right : DiscoveryChild base rows lookup primary np ls N L reg ns s b v top finish)
     (shape : ∀ nodes i j r w, RawTermDenotes nodes i r →
       RawTermDenotes nodes j w → RawOfNode nodes (mk i j) (join r w))
     (combine : ∀ xs ys r w,
@@ -44526,18 +44549,24 @@ private theorem discovery_binary_run {a b : U32} {u v : RawTerm}
     | Ok bv =>
       obtain ⟨⟨value, t⟩, build, run⟩ := bind_eq_ok run
       cases Result.ok_injective run
-      obtain ⟨phy, xs, r, eff, ha, l, memo⟩ := left.first store cache first
-      obtain ⟨post, ys, w, more, hb, rstep, valid⟩ := right phy eff memo second
+      obtain ⟨phy, le, one⟩ := left store (.refl _) first
+      obtain ⟨post, morePrefix, two⟩ := right phy le.2 second
+      have bound := (discovery_node_prefix post.terms build).trans limit
+      obtain ⟨xs, r, eff, ha, l, memo⟩ := one (discovery_effect_empty (.refl _))
+        (by simpa using cache) (morePrefix.trans bound)
+      rw [List.append_nil] at l memo
+      obtain ⟨ys, w, more, hb, rstep, valid⟩ := two eff memo bound
       rw [List.append_assoc] at valid
       exact discovery_result_node post.terms (eff.trans more phy.terms post.terms) valid
         (combine xs ys r w l rstep) build (shape _ _ _ _ _ (ha.mono more.1.2.2.1.cells) hb)
 
 private theorem discovery_let_run {a b c : U32} {u v w : RawTerm}
-    (store : DiscoveryStore rows ns s)
+    (limit : DiscoveryPrefix last out top finish)
+    (store : DiscoveryReady rows ns s)
     (cache : DiscoveryCacheAt lookup primary np ls N L reg s.t.scope ns)
-    (ty : DiscoveryChild base rows lookup primary np ls N L reg ns s a u)
-    (val : DiscoveryChild base rows lookup primary np ls N L reg ns s b v)
-    (body : DiscoveryChild base rows lookup primary np ls N L reg ns s c w)
+    (ty : DiscoveryChild base rows lookup primary np ls N L reg ns s a u top finish)
+    (val : DiscoveryChild base rows lookup primary np ls N L reg ns s b v top finish)
+    (body : DiscoveryChild base rows lookup primary np ls N L reg ns s c w top finish)
     (run : (do
       let (r, st, mid) ← inductive.Nested.replace ns s a
       match r with
@@ -44568,11 +44597,17 @@ private theorem discovery_let_run {a b c : U32} {u v w : RawTerm}
       | Ok cv =>
         obtain ⟨⟨_, _⟩, build, run⟩ := bind_eq_ok run
         cases Result.ok_injective run
-        obtain ⟨p, xs, x, left, hx, dx, m⟩ := ty.first store cache first
-        obtain ⟨q, ys, y, middle, hy, dy, memo⟩ := val p left m second
+        obtain ⟨p, pre, one⟩ := ty store (.refl _) first
+        obtain ⟨q, midPre, two⟩ := val p pre.2 second
+        obtain ⟨post, more, three⟩ := body q (pre.2.trans midPre.2) third
+        have bound := (discovery_node_prefix post.terms build).trans limit
+        obtain ⟨xs, x, left, hx, dx, m⟩ := one (discovery_effect_empty (.refl _))
+          (by simpa using cache) (midPre.trans (more.trans bound))
+        rw [List.append_nil] at dx m
+        obtain ⟨ys, y, middle, hy, dy, memo⟩ := two left m (more.trans bound)
         have both := left.trans middle p.terms q.terms
         rw [List.append_assoc] at memo
-        obtain ⟨post, zs, z, right, hz, dz, valid⟩ := body q both memo third
+        obtain ⟨zs, z, right, hz, dz, valid⟩ := three both memo bound
         rw [← List.append_assoc reg xs ys] at dz
         rw [List.append_assoc reg (xs ++ ys)] at valid
         refine discovery_result_node (y := .letE x y z) post.terms (both.trans right q.terms post.terms)
@@ -44581,9 +44616,10 @@ private theorem discovery_let_run {a b c : U32} {u v w : RawTerm}
           hy.mono right.1.2.2.1.cells, hz⟩
 
 private theorem discovery_proj_run {a owner idx : U32}
-    (store : DiscoveryStore rows ns s)
+    (limit : DiscoveryPrefix last out top finish)
+    (store : DiscoveryReady rows ns s)
     (cache : DiscoveryCacheAt lookup primary np ls N L reg s.t.scope ns)
-    (arg : DiscoveryChild base rows lookup primary np ls N L reg ns s a x)
+    (arg : DiscoveryChild base rows lookup primary np ls N L reg ns s a x top finish)
     (run : (do
       let (r, st, mid) ← inductive.Nested.replace ns s a
       match r with
@@ -44598,7 +44634,10 @@ private theorem discovery_proj_run {a owner idx : U32}
   | Ok av =>
     obtain ⟨⟨_, _⟩, build, run⟩ := bind_eq_ok run
     cases Result.ok_injective run
-    obtain ⟨post, _, y, eff, hy, step, memo⟩ := arg.first store cache first
+    obtain ⟨post, _, one⟩ := arg store (.refl _) first
+    obtain ⟨_, y, eff, hy, step, memo⟩ := one (discovery_effect_empty (.refl _))
+      (by simpa using cache) ((discovery_node_prefix post.terms build).trans limit)
+    rw [List.append_nil] at step memo
     exact discovery_result_node (y := .proj owner idx y) post.terms eff memo
       (DiscoveryRewrite.proj step) build ⟨y, rfl, hy⟩
 
@@ -44614,14 +44653,15 @@ private theorem DiscoverySource.mono {s t : parse.Input} {np : Nat} {x : RawTerm
     exact ⟨u, dl.mono grow⟩
 
 private theorem discovery_miss_run
-    (store : DiscoveryStore rows ns s)
+    (limit : DiscoveryPrefix last out top finish)
+    (store : DiscoveryReady rows ns s)
     (cache : DiscoveryCacheAt lookup primary np ls N L reg s.t.scope ns)
     (read : RawTermDenotes (termCell s.t.scope) i x)
     (source : DiscoverySource {base with t := s.t} np x)
     (children : ∀ k r, RawTermDenotes (termCell s.t.scope) k r → sizeOf r < sizeOf x →
       (∀ h, RawConstHeadIn h r → RawConstHeadIn h x) →
       DiscoverySource {base with t := s.t} np r →
-      DiscoveryChild base rows lookup primary np ls N L reg ns s k r)
+      DiscoveryChild base rows lookup primary np ls N L reg ns s k r top finish)
     (noHit : ∀ cb e, closeFreeAt np cb (block_decode N L x) = some e → dexprNoPriv e →
       ¬ ∃ hd levels args ci, ContainerHit lookup primary SessionHead.priv sessionLitSupport reg e hd levels args ci)
     (miss : inductive.nested_container_hit
@@ -44654,17 +44694,17 @@ private theorem discovery_miss_run
     have right := children _ _ h₂ (by simp) (fun _ h => .inr h)
       ⟨⟨fun i h => source.1.1 i (.inr h), source.1.2.2⟩, fun i h => source.2 i (.inr h)⟩
     first
-    | exact discovery_binary_run .App .app store cache left right
+    | exact discovery_binary_run .App .app limit store cache left right
         (fun _ _ _ _ _ ha hb => ⟨_, _, rfl, ha, hb⟩) (fun _ _ _ _ l r => l.app r noHit) run
-    | exact discovery_binary_run .Lam .lam store cache left right
+    | exact discovery_binary_run .Lam .lam limit store cache left right
         (fun _ _ _ _ _ ha hb => ⟨_, _, rfl, ha, hb⟩) (fun _ _ _ _ l r => l.lam r) run
-    | exact discovery_binary_run .Pi .pi store cache left right
+    | exact discovery_binary_run .Pi .pi limit store cache left right
         (fun _ _ _ _ _ ha hb => ⟨_, _, rfl, ha, hb⟩) (fun _ _ _ _ l r => l.pi r) run
   | letE hc h₁ h₂ h₃ =>
     obtain ⟨_, _, _, hv⟩ := denotes_packed_view_of_cell hc
     rw [hv] at get
     cases Result.ok_injective get
-    exact discovery_let_run store cache (children _ _ h₁ (by simp; omega) (fun _ h => .inl h)
+    exact discovery_let_run limit store cache (children _ _ h₁ (by simp; omega) (fun _ h => .inl h)
       ⟨⟨fun i h => source.1.1 i (.inl h), source.1.2.1⟩, fun i h => source.2 i (.inl h)⟩)
       (children _ _ h₂ (by simp; omega) (fun _ h => .inr (.inl h))
       ⟨⟨fun i h => source.1.1 i (.inr (.inl h)), source.1.2.2.1⟩, fun i h => source.2 i (.inr (.inl h))⟩) (children _ _ h₃ (by simp) (fun _ h => .inr (.inr h))
@@ -44673,7 +44713,7 @@ private theorem discovery_miss_run
     obtain ⟨_, _, _, hv⟩ := denotes_packed_view_of_cell hc
     rw [hv] at get
     cases Result.ok_injective get
-    exact discovery_proj_run store cache (children _ _ h (by simp) (fun _ h => h)
+    exact discovery_proj_run limit store cache (children _ _ h (by simp) (fun _ h => h)
       ⟨⟨fun i h => source.1.1 i (.inr h), source.1.2⟩, fun i h => source.2 i h⟩) run
 
 /-- Induct on the decoded term. A cache miss inspects the outermost container
@@ -44681,7 +44721,9 @@ before descending, and each later child starts at the preceding registry added. 
 private theorem discovery_replace_run
     {Q : SessionHead → Prop} {initial : inductive.Nested} {start : parse.Input} {past : Registry}
     (slot : ∀ h ci, lookup h = some ci → ci.siblingOccs[ci.sortIdx]? = some ci.occ)
-    (miss : ∀ {st mid added k r}, DiscoveryStore rows st mid →
+    (prefixMap : ∀ ns s i j last out, inductive.Nested.replace ns s i = .ok (.Ok j, last, out) →
+      ns.mapping.val <+: last.mapping.val)
+    (miss : ∀ {st mid added k r}, DiscoveryReady rows st mid → DiscoveryPrefix st mid top finish →
       DiscoveryEffect base rows N L np initial start st mid added →
       (∀ h, RawConstHeadIn h r → Q (N h)) →
       DiscoverySource {base with t := mid.t} np r → RawTermDenotes (termCell mid.t.scope) k r →
@@ -44691,7 +44733,7 @@ private theorem discovery_replace_run
       ∀ cb e, closeFreeAt np cb (block_decode N L r) = some e → dexprNoPriv e →
         ¬ ∃ hd levels args ci, ContainerHit lookup primary SessionHead.priv sessionLitSupport
           (reg ++ added) e hd levels args ci)
-    (hit : ∀ {st mid added k r result final v found}, DiscoveryStore rows st mid →
+    (hit : ∀ {st mid added k r result final v found}, DiscoveryReady rows st mid → DiscoveryPrefix st mid top finish →
       DiscoveryEffect base rows N L np initial start st mid added →
       DiscoveryCacheAt lookup primary np ls N L (reg ++ added) mid.t.scope st →
       (∀ h, RawConstHeadIn h r → Q (N h)) →
@@ -44699,9 +44741,11 @@ private theorem discovery_replace_run
       inductive.nested_container_hit
         inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleShared3SliceU32Bool
         mid.t mid.env k st.skip_containers.deref (mid.t, mid.env, st.ind_names) = .ok (some found) →
+      TermsPhysOK final.t → DiscoveryPrefix result final top finish →
       inductive.Nested.replace_uncached st mid k = .ok (.Ok v, result, final) →
       DiscoveryResult base rows lookup primary np ls N L (reg ++ added) st mid r result final v)
-    (store : DiscoveryStore rows ns s)
+    (limit : DiscoveryPrefix last out top finish)
+    (store : DiscoveryReady rows ns s)
     (prior : DiscoveryEffect base rows N L np initial start ns s past)
     (query : ∀ h, RawConstHeadIn h x → Q (N h))
     (cache : DiscoveryCacheAt lookup primary np ls N L (reg ++ past) s.t.scope ns)
@@ -44712,23 +44756,28 @@ private theorem discovery_replace_run
   induction n : sizeOf x using Nat.strong_induction_on generalizing ns s past x i last out j with
   | ind n ih =>
     refine discovery_replace_cache slot cache read ?_ run
-    intro next uncached
+    intro next same uncached
+    have bound : DiscoveryPrefix next out top finish := ⟨by rw [same]; exact limit.1, limit.2⟩
+    obtain ⟨post, grow⟩ := store.replace (rawTermDenotes_lt store.terms.store.terms.store read) run
+    have here : DiscoveryPrefix ns s top finish := (show DiscoveryPrefix ns s last out from
+      ⟨prefixMap _ _ _ _ _ _ run, grow⟩).trans limit
     have splitRun := uncached
     rw [inductive.Nested.replace_uncached.eq_def] at splitRun
     obtain ⟨opt, probe, _⟩ := bind_eq_ok splitRun
     cases opt with
-    | some found => exact hit store prior cache query source read probe uncached
+    | some found => exact hit store here prior cache query source read probe post.terms bound uncached
     | none =>
-      refine discovery_miss_run store cache read source ?_ (miss store prior query source read probe) probe uncached
-      intro k r den smaller sub src st mid fresh final result v physical effect memo child
-      have den' := den.mono effect.1.2.2.1.cells
-      have after := (physical.replace (rawTermDenotes_lt physical.terms.store.terms.store den') child).1
+      refine discovery_miss_run bound store cache read source ?_ (miss store here prior query source read probe) probe uncached
+      intro k r den smaller sub src st mid final result v physical pre child
+      have den' := den.mono pre.2.2.1.cells
+      obtain ⟨after, ext⟩ := physical.replace (rawTermDenotes_lt physical.terms.store.terms.store den') child
+      refine ⟨after, ⟨prefixMap _ _ _ _ _ _ child, ext⟩, ?_⟩
+      intro fresh effect memo tail
       have grow := arenasExtend_terms_of_prefix (s := {base with t := s.t}) store.terms physical.terms effect.1.1
       have more := prior.trans effect store.terms physical.terms
       rw [List.append_assoc] at memo
-      refine ⟨after, ?_⟩
       rw [List.append_assoc]
-      exact ih _ (by omega) physical more (fun h hh => query h (sub h hh)) memo (src.mono grow) den' child rfl
+      exact ih _ (by omega) tail physical more (fun h hh => query h (sub h hh)) memo (src.mono grow) den' child rfl
 
 end DiscoveryReplace
 

@@ -1566,7 +1566,12 @@ private theorem replaceBinaryNames {replace : inductive.Nested → parse.Input �
       cases Result.ok_injective run
       exact ⟨(before.trans after).moreTerms, local2⟩
 
-private theorem nestedReplaceNames : NestedNamesSpec inductive.Nested.replace := by
+/-- A single `Nested.replace` call without a local name supply (`local_names = none`) establishes `NestedInputNames` and keeps `local_names = none` whenever `NameTablesOK` holds and compact name interning is off (`compact_name_intern = none`). This holds for every `.ok` return, including when the inner kernel result is `.Err`, so callers can use `.env.total` to carry `NameMapTotal` across the call before the next child's literal test. -/
+theorem nestedReplaceNames :
+    ∀ self inp e (out : core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input),
+      inductive.Nested.replace self inp e = .ok out →
+      self.local_names = none → NameTablesOK inp.env → inp.env.compact_name_intern = none →
+      NestedInputNames inp out.2.2 ∧ out.2.1.local_names = none := by
   refine inductive.Nested.replace.fixpoint_induct NestedNamesSpec NestedNamesSpec
     (by unfold NestedNamesSpec; admissible_call_eq_ok)
     (by unfold NestedNamesSpec; admissible_call_eq_ok) ?_ ?_
