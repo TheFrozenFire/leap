@@ -44401,6 +44401,36 @@ private theorem discovery_replace_cache
       exact ⟨fresh, y, effect.cache memo, output, step,
         valid.insert (read.mono effect.1.2.2.1.cells) output step insert⟩
 
+private theorem discovery_result_node {mid : parse.Input} {fresh : Registry} {y : RawTerm}
+    {node : expr_ast.Node} {t : term.Terms}
+    (phys : TermsPhysOK mid.t)
+    (effect : DiscoveryEffect base rows N L np ns s last mid fresh)
+    (cache : DiscoveryCacheAt lookup primary np ls N L (reg ++ fresh) mid.t.scope last)
+    (step : DiscoveryRewrite lookup primary np ls reg fresh (block_decode N L x) (block_decode N L y))
+    (build : term.Terms.node mid.t node = .ok (j, t))
+    (den : TermArenasExtend mid.t.scope t.scope → Found t.scope node j →
+      RawTermDenotes (termCell t.scope) j y) :
+    DiscoveryResult base rows lookup primary np ls N L reg ns s x last {mid with t} j := by
+  obtain ⟨post, pre, _⟩ := terms_node_terms_frame phys build
+  have grow := arenasExtend_terms_of_prefix (s := mid) phys post pre
+  have read := den grow.2.2.1 (terms_node_store_ok phys.store build).2.2.2
+  have more := effect.trans (discovery_effect_empty grow) phys post
+  rw [List.append_nil] at more
+  exact ⟨fresh, y, more, read, step, cache.grow rfl (List.prefix_refl _) grow.2.2.1.cells⟩
+
+private theorem discovery_rewrite_leaf {d : OpenTerm}
+    (leaf : match d with
+      | .bound _ | .free _ | .sort _ | .const _ _ | .natLit _ | .strLit _ => True
+      | _ => False) :
+    DiscoveryRewrite lookup primary np ls reg List.nil d d := by
+  intro cb e read _
+  refine ⟨e, read, fun q => ?_⟩
+  rw [List.append_nil, List.map_nil, List.append_nil]
+  apply ReplaceBodyAt.leaf
+  cases d <;> try contradiction
+  all_goals simp only [closeFreeAt] at read
+  all_goals first | (cases read; trivial) | (split at read <;> cases read; trivial)
+
 end DiscoveryReplace
 
 end DiscoverySimulation
