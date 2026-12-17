@@ -13,6 +13,7 @@
 # single-core workload's seconds before the build and after it) and stealPercent (the CPU time the hypervisor gave
 # other guests during the build).
 set -euo pipefail
+"$(dirname "$(readlink -f "$0")")/../vm-only.sh" memory-milestone/run.sh || exit 2
 side=$1 shape=$2 out=$(realpath -m "$3")
 case $shape in root|user|slice) ;; *) echo "run.sh leap|stock root|user|slice OUT" >&2; exit 2 ;; esac
 width=${BENCH_WIDTH:-8}
