@@ -24,7 +24,7 @@ public import Lean.Meta.Tactic.Cbv.Opaque
 public import Lean.Meta.Tactic.Cbv.CbvEvalExt
 
 /-!
-Entry points of leap-elab's meta layer (`leap/META.md`), compiled by stock Lean to IR and run by its
+Entry points of leap-elab's meta layer (`elab/META.md`), compiled by stock Lean to IR and run by its
 interpreter. The environment, metavariable context and local context they receive are the engine's handles;
 these functions only set up Lean's monad stack around a tactic elaborator.
 
@@ -2156,7 +2156,7 @@ def mkAutoBoundException (n : Name) : Exception :=
 def exceptionToString (e : Exception) : IO String :=
   e.toMessageData.toString
 
-/-! Parsers written in Lean, which leap's parser runs through the meta layer (`leap/src/elab/lean_meta/parser.rs`).
+/-! Parsers written in Lean, which leap's parser runs through the meta layer (`elab/src/elab/lean_meta/parser.rs`).
 The constructors of `ParserContext` and `SyntaxStack`'s fields are private, so contexts and states are built and
 read here. -/
 
@@ -4444,7 +4444,7 @@ opaque realizeValueIsolated (realize : Environment → Options → BaseIO Dynami
     (env : Environment) (opts : Options) : BaseIO Dynamic
 
 
-/-! The native elaborator's info trees as Lean's `InfoTree`s (`leap/src/elab/lean_meta/info.rs`). -/
+/-! The native elaborator's info trees as Lean's `InfoTree`s (`elab/src/elab/lean_meta/info.rs`). -/
 
 def infoNode (i : Elab.Info) (children : Array Elab.InfoTree) : Elab.InfoTree := .node i children.toPArray'
 
