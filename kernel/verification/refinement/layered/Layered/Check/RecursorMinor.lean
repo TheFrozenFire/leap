@@ -29,9 +29,6 @@ namespace Layered.Check
 
 
 
-theorem exprRecast_trans {ζ : Sigs} {ℓ n n' n'' : Nat} (h : n = n') (h' : n' = n'') (e : Expr ζ ℓ n) :
-    exprRecast rfl h' (exprRecast rfl h e) = exprRecast rfl (h.trans h') e := by
-  subst h h'; rfl
 
 theorem rename_exprRecast_pi {ζ : Sigs} {ℓ np n M N a : Nat} (hn : np = n) (hM : M = N) (h : n ≤ N)
     (hb' : M + a = N + a) (SF : Metalean.Ctx ζ ℓ np (np + a)) (Ret : Expr ζ ℓ (np + a)) :

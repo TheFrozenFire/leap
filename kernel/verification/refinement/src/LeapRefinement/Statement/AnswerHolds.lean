@@ -26,14 +26,17 @@ def peelBinders : Nat → Term → Option (List (Term ⊕ (Term × Term)) × Ter
   | n + 1, .letE ty v b => (peelBinders n b).map fun (bs, body) => (.inr (ty, v) :: bs, body)
   | _ + 1, _ => none
 
+/-- Peels `n` leading `pi` binders from the result of a type-inference query under `n` local binders. -/
 def peelPis : Nat → Term → Option (List Term × Term)
   | 0, t => some ([], t)
   | n + 1, .pi d b => (peelPis n b).map fun (ds, body) => (d :: ds, body)
   | _ + 1, _ => none
 
+/-- Peels `n` leading `lam` binders from the result of a weak-head-normalization query under `n` local binders. -/
 abbrev peelLams := Model.peelLams
 
-/-- Sequential reading of `n` peeled `lam`/`letE` binders into `Ξ : LocalTele ζ ps.length n m`. -/
+/-- Decodes `n` peeled outer `lam`/`letE` query-context binders into a Metalean local context `Ξ`.
+Sequential reading of `n` peeled `lam`/`letE` binders into `Ξ : LocalTele ζ ps.length n m`. -/
 inductive PeelTeleReads {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : List Name) :
     {n m : Nat} → List (Term ⊕ (Term × Term)) → LocalTele ζ ps.length n m → Prop where
   | nil : PeelTeleReads E ρ ps List.nil .nil
@@ -47,7 +50,8 @@ inductive PeelTeleReads {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : List Name)
       Reads E ρ ps Ξ v v' →
       PeelTeleReads E ρ ps (bs ++ [.inr (ty, v)]) (Ξ.snocLet ty' v')
 
-/-- Every binder of `Ξ` is well formed in `E` under `Ξ.letSubst`. -/
+/-- Well-formedness of a Metalean local context `Ξ` in environment `E`.
+Every binder of `Ξ` is well formed in `E` under `Ξ.letSubst`. -/
 inductive LocalTeleWF {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
     {n m : Nat} → LocalTele ζ ℓ n m → Prop where
   | nil : LocalTeleWF E .nil
@@ -78,14 +82,16 @@ inductive ReturnedDomainsMatch {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : Lis
 /-- Global 0-based minor index of constructor `(idx, c)` across primary then auxiliary sorts. -/
 abbrev globalMinorIdx := @Model.globalMinorIdx
 
-/-- Pre-conversion oriented recursor rule RHS on `Term` trees (`kernel-end-statement-leap.md` §1.10),
+/-- Expected syntactic right-hand side of a recursor computation rule on abstract `Term` trees.
+Pre-conversion oriented recursor rule RHS on `Term` trees (`kernel-end-statement-leap.md` §1.10),
 aliasing `Model.OrientedRuleRhs` at `ρ.coord`. -/
 abbrev OrientedRuleRhs {ζ : Sigs} {E : Env ζ} (ρ : Roles E) {ι : IndSig}
     (η : Head ζ (.inductive ι)) (decor : IndBlockDecor E η)
     (psRec : List Name) (idx : ι.SortIdx) (c : Fin (ι.allNctors idx)) (rhs : Term) : Prop :=
   Model.OrientedRuleRhs ρ.coord η decor psRec idx c rhs
 
-/-- An inspected safe row `row` matches what the calculus defines for its role `rc` in `E`. -/
+/-- An inspected safe declaration row matches the type, kind, definition body (for definitions, not opaque rows), inductive layout, and recursor rules of its entry in `E`.
+An inspected safe row `row` matches what the calculus defines for its role `rc` in `E`. -/
 def RowMatchesE {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (row : Row)
     (rc : RoleCoord (ζ := ζ)) : Prop :=
   row.unsafeFlag = false ∧ row.partialFlag = false ∧
@@ -149,7 +155,8 @@ def RowMatchesE {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (row : Row)
                   publicRuleRedexRet E η ls decor idx c')
     | .quotient qk _ _ => ∃ η, rc = quotRole η qk
 
-/-- What a normally returning query establishes at its own post-state `(E, ρ)` and handle
+/-- Soundness of a successful type-inference, weak-head-normalization, or positive definitional-equality query (whose local context is encoded as `n` outer binders).
+What a normally returning query establishes at its own post-state `(E, ρ)` and handle
 meaning `m` (§1.10). -/
 def QueryAnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E)
     (m : Meaning) (ev : Event) : Prop :=
@@ -198,7 +205,8 @@ def QueryAnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E)
               (E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T)
   | _, _ => True
 
-/-- What a normally returning row inspection establishes in `(E, ρ)` at handle meaning `m` and
+/-- Soundness of a successful `getDecl` inspection against `(E, ρ)` and settled declarations `ds`.
+What a normally returning row inspection establishes in `(E, ρ)` at handle meaning `m` and
 settled declarations `ds` (§1.10). -/
 def InspectAnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl)
     (m : Meaning) (ev : Event) : Prop :=

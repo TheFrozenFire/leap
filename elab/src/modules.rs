@@ -479,7 +479,7 @@ mod tests {
             info.inst_trie.child_vals(Key::Const(cls, 0)).into_iter()
                 .filter(|&index| info.instance_visible(index))
                 .map(|index| {
-                    let instance = &info.instances[index as usize];
+                    let instance = info.instances.at(index as usize);
                     (instance.name, instance.prio)
                 }).collect::<Vec<_>>()
         };
@@ -1119,7 +1119,7 @@ struct Axioms {
 #[derive(Default)]
 struct AxiomViews {
     positions: Box<[u32]>,
-    values: Box<[std::cell::OnceCell<Box<Const>>]>,
+    values: Box<[std::sync::OnceLock<Box<Const>>]>,
 }
 
 impl AxiomViews {
@@ -1131,12 +1131,12 @@ impl AxiomViews {
         for i in indices {
             if positions[i as usize] != u32::MAX { continue; }
             positions[i as usize] = values.len() as u32;
-            values.push(std::cell::OnceCell::new());
+            values.push(std::sync::OnceLock::new());
         }
         Self { positions: positions.into_boxed_slice(), values: values.into_boxed_slice() }
     }
     #[inline]
-    fn get(&self, i: &u32) -> Option<&std::cell::OnceCell<Box<Const>>> {
+    fn get(&self, i: &u32) -> Option<&std::sync::OnceLock<Box<Const>>> {
         let &position = self.positions.get(*i as usize)?;
         (position != u32::MAX).then(|| &self.values[position as usize])
     }
@@ -1178,7 +1178,7 @@ impl Axioms {
     }
     #[cold]
     #[inline(never)]
-    fn materialize_cell<'a>(&'a self, i: u32, cell: &'a std::cell::OnceCell<Box<Const>>, c: &Const) -> &'a Const {
+    fn materialize_cell<'a>(&'a self, i: u32, cell: &'a std::sync::OnceLock<Box<Const>>, c: &Const) -> &'a Const {
         if self.lane.is_some() {
             return self.materialize_cached(i, c);
         }
@@ -2343,6 +2343,77 @@ impl Modules {
                     }
                 })
                 .collect()
+        }
+    }
+}
+
+/// Thread-shareable module-entry snapshot of [`Modules`].
+#[derive(Clone)]
+pub(crate) struct ProofModulesBase {
+    current: Option<u32>,
+    server: crate::shared::Shared<rustc_hash::FxHashSet<u32>>,
+    names: crate::shared::Shared<Vec<Name>>,
+    by_name: crate::shared::Shared<FxHashMap<Name, u32>>,
+    imports: crate::shared::Shared<Vec<crate::shared::Shared<Vec<Import>>>>,
+    is_module: crate::shared::Shared<Vec<bool>>,
+    of_const: crate::shared::AppendVec<u32>,
+    by_module: ModuleConstIndex,
+    form: crate::shared::AppendVec<Exported>,
+    axioms_base: crate::shared::Shared<FxHashMap<u32, Const>>,
+    axioms_deferred: Option<crate::shared::Shared<AxiomViews>>,
+    adopted: crate::shared::Shared<FxHashMap<u32, Vec<(u32, Exported)>>>,
+    adopted_bits: crate::shared::Shared<Vec<u64>>,
+    state_gen: u64,
+}
+
+impl Modules {
+    pub(crate) fn snapshot_for_proof_worker(&mut self) -> ProofModulesBase {
+        // Ensure the command thread also routes axiom materializations to its private lane cache.
+        if self.axioms.lane.is_none() {
+            self.axioms.lane = Some(std::rc::Rc::new(AxiomCache::default()));
+        }
+        ProofModulesBase {
+            current: self.current,
+            server: self.server.clone(),
+            names: self.names.clone(),
+            by_name: self.by_name.clone(),
+            imports: self.imports.clone(),
+            is_module: self.is_module.clone(),
+            of_const: self.of_const.clone(),
+            by_module: self.by_module.clone(),
+            form: self.form.clone(),
+            axioms_base: self.axioms.base.clone(),
+            axioms_deferred: self.axioms.deferred.clone(),
+            adopted: self.adopted.clone(),
+            adopted_bits: self.adopted_bits.clone(),
+            state_gen: self.state_gen,
+        }
+    }
+}
+
+impl ProofModulesBase {
+    pub(crate) fn install(&self) -> Modules {
+        Modules {
+            current: self.current,
+            closures: std::rc::Rc::new(std::cell::RefCell::new(im::HashMap::default())),
+            headers: std::rc::Rc::new(std::cell::RefCell::new(None)),
+            server: self.server.clone(),
+            names: self.names.clone(),
+            by_name: self.by_name.clone(),
+            imports: self.imports.clone(),
+            is_module: self.is_module.clone(),
+            of_const: self.of_const.clone(),
+            by_module: self.by_module.clone(),
+            form: self.form.clone(),
+            axioms: Axioms {
+                base: self.axioms_base.clone(),
+                deferred: self.axioms_deferred.clone(),
+                cache: std::rc::Rc::new(AxiomCache::default()),
+                lane: Some(std::rc::Rc::new(AxiomCache::default())),
+            },
+            adopted: self.adopted.clone(),
+            adopted_bits: self.adopted_bits.clone(),
+            state_gen: self.state_gen,
         }
     }
 }

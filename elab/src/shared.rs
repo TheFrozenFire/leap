@@ -1,41 +1,41 @@
 //! Copy-on-write data in immutable environment snapshots.
-use std::{ops::{Deref, DerefMut}, rc::Rc};
+use std::{ops::{Deref, DerefMut}, sync::Arc};
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
-pub struct Shared<T>(Rc<T>);
+pub struct Shared<T>(Arc<T>);
 
 impl<T> Clone for Shared<T> {
     fn clone(&self) -> Self { Self(self.0.clone()) }
 }
 impl<T: Default> Default for Shared<T> {
-    fn default() -> Self { Self(Rc::new(T::default())) }
+    fn default() -> Self { Self(Arc::new(T::default())) }
 }
 impl<T> From<T> for Shared<T> {
-    fn from(value: T) -> Self { Self(Rc::new(value)) }
+    fn from(value: T) -> Self { Self(Arc::new(value)) }
 }
 impl<T> Shared<T> {
     /// Whether `a` and `b` are the same value, not copies: no change made through either since one was cloned from
     /// the other.
-    pub fn ptr_eq(a: &Self, b: &Self) -> bool { Rc::ptr_eq(&a.0, &b.0) }
+    pub fn ptr_eq(a: &Self, b: &Self) -> bool { Arc::ptr_eq(&a.0, &b.0) }
     /// The identity of this value, which does not keep it: a change made through the value's only owner makes it
     /// another value, as a clone does.
-    pub fn identity(this: &Self) -> Identity<T> { Identity(Rc::downgrade(&this.0)) }
+    pub fn identity(this: &Self) -> Identity<T> { Identity(Arc::downgrade(&this.0)) }
 }
 
 /// A value's identity ([`Shared::identity`]): its allocation stays reserved, so no other value takes its address.
-pub struct Identity<T>(std::rc::Weak<T>);
+pub struct Identity<T>(std::sync::Weak<T>);
 
 impl<T> Identity<T> {
     /// Whether `value` is the value this identifies.
-    pub fn is(&self, value: &Shared<T>) -> bool { std::ptr::eq(self.0.as_ptr(), Rc::as_ptr(&value.0)) }
+    pub fn is(&self, value: &Shared<T>) -> bool { std::ptr::eq(self.0.as_ptr(), Arc::as_ptr(&value.0)) }
 }
 impl<T> Deref for Shared<T> {
     type Target = T;
     fn deref(&self) -> &T { &self.0 }
 }
 impl<T: Clone> DerefMut for Shared<T> {
-    fn deref_mut(&mut self) -> &mut T { Rc::make_mut(&mut self.0) }
+    fn deref_mut(&mut self) -> &mut T { Arc::make_mut(&mut self.0) }
 }
 impl<'a, T: 'a> IntoIterator for &'a Shared<T> where &'a T: IntoIterator {
     type Item = <&'a T as IntoIterator>::Item;
@@ -250,8 +250,8 @@ impl<K: Eq + std::hash::Hash, V> LaneMap<K, V> {
 /// Immutable imported metadata with persistent overrides for saved declaration environments.
 #[derive(Clone)]
 pub struct LayeredMap<K, V> {
-    base: Rc<rustc_hash::FxHashMap<K, V>>,
-    changes: im::HashMap<K, Option<Rc<V>>, rustc_hash::FxBuildHasher>,
+    base: Arc<rustc_hash::FxHashMap<K, V>>,
+    changes: im::HashMap<K, Option<Arc<V>>, rustc_hash::FxBuildHasher>,
     /// 64-bit two-bit Bloom filter over keys in `changes`, avoiding `im::HashMap` lookups on the
     /// common miss path when a frozen lane records a handful of local updates.
     bloom: u64,
@@ -275,7 +275,7 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> Default for LayeredMap<K, V> {
 
 impl<K: Clone + Eq + std::hash::Hash, V: Clone> From<rustc_hash::FxHashMap<K, V>> for LayeredMap<K, V> {
     fn from(base: rustc_hash::FxHashMap<K, V>) -> Self {
-        Self { len: base.len(), base: Rc::new(base), changes: Default::default(), bloom: 0, frozen: false }
+        Self { len: base.len(), base: Arc::new(base), changes: Default::default(), bloom: 0, frozen: false }
     }
 }
 
@@ -283,14 +283,7 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> LayeredMap<K, V> {
     /// The structure census's entries: the base's (a lane's inherited) and the changes' (a lane's own); and the bytes
     /// of an entry of each.
     pub fn census_layers(&self) -> ([usize; 2], [usize; 2]) {
-        ([self.base.len(), self.changes.len()], [std::mem::size_of::<(K, V)>(), std::mem::size_of::<(K, Option<Rc<V>>)>()])
-    }
-
-    /// Leave spare buckets for failed lookups before sharing imported metadata.
-    pub fn reserve_imported(&mut self) {
-        assert!(self.changes.is_empty());
-        let base = Rc::get_mut(&mut self.base).expect("unshared imported metadata");
-        base.reserve(base.len() / 4);
+        ([self.base.len(), self.changes.len()], [std::mem::size_of::<(K, V)>(), std::mem::size_of::<(K, Option<Arc<V>>)>()])
     }
 
     /// Freeze `base` for a forked lane so writes go into `changes` without touching inherited zygote pages.
@@ -311,20 +304,25 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> LayeredMap<K, V> {
     pub fn contains_key(&self, key: &K) -> bool { self.get(key).is_some() }
 
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
-        if !self.frozen && self.changes.is_empty() && let Some(base) = Rc::get_mut(&mut self.base) {
-            let old = base.insert(key, value);
-            self.len += usize::from(old.is_none());
-            return old;
+        if !self.frozen && self.changes.is_empty() {
+            if self.base.is_empty() && Arc::strong_count(&self.base) > 1 {
+                self.base = Arc::new(rustc_hash::FxHashMap::default());
+            }
+            if let Some(base) = Arc::get_mut(&mut self.base) {
+                let old = base.insert(key, value);
+                self.len += usize::from(old.is_none());
+                return old;
+            }
         }
         let old = self.get(&key).cloned();
         self.len += usize::from(old.is_none());
         self.bloom |= bloom_mask(&key);
-        self.changes.insert(key, Some(Rc::new(value)));
+        self.changes.insert(key, Some(Arc::new(value)));
         old
     }
 
     pub fn remove(&mut self, key: &K) -> Option<V> {
-        if !self.frozen && self.changes.is_empty() && let Some(base) = Rc::get_mut(&mut self.base) {
+        if !self.frozen && self.changes.is_empty() && let Some(base) = Arc::get_mut(&mut self.base) {
             let old = base.remove(key);
             self.len -= usize::from(old.is_some());
             return old;
@@ -352,78 +350,6 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> LayeredMap<K, V> {
     pub fn len(&self) -> usize { self.len }
 }
 
-/// A set over a [`LayeredMap`]: a lane forked from the zygote inserts into its own layer instead of copying the set.
-#[derive(Clone)]
-pub struct LayeredSet<K>(LayeredMap<K, ()>);
-
-pub struct LayeredSetIdentity<K: Clone + Eq + std::hash::Hash> {
-    base: std::rc::Weak<rustc_hash::FxHashMap<K, ()>>,
-    changes: im::HashMap<K, Option<Rc<()>>, rustc_hash::FxBuildHasher>,
-    len: usize,
-}
-
-impl<K: Clone + Eq + std::hash::Hash> Default for LayeredSet<K> {
-    fn default() -> Self { Self(LayeredMap::default()) }
-}
-
-impl<K: Clone + Eq + std::hash::Hash> From<rustc_hash::FxHashSet<K>> for LayeredSet<K> {
-    fn from(set: rustc_hash::FxHashSet<K>) -> Self { Self(LayeredMap::from(set.into_iter().map(|k| (k, ())).collect::<rustc_hash::FxHashMap<_, _>>())) }
-}
-
-impl<K: Clone + Eq + std::hash::Hash> LayeredSet<K> {
-    /// Freeze the zygote's entries for a forked lane: inserts go into the lane's own layer.
-    pub fn freeze_for_lane(&mut self) { self.0.freeze_for_lane(); }
-    /// Identity of this set's current state (pointer-stable without ABA while the underlying tables live).
-    pub fn identity(&self) -> LayeredSetIdentity<K> {
-        LayeredSetIdentity {
-            base: Rc::downgrade(&self.0.base),
-            changes: self.0.changes.clone(),
-            len: self.0.len,
-        }
-    }
-    pub fn same_identity(&self, id: &LayeredSetIdentity<K>) -> bool {
-        self.0.len == id.len && id.base.ptr_eq(&Rc::downgrade(&self.0.base)) && self.0.changes.ptr_eq(&id.changes)
-    }
-    /// Leave spare buckets for failed lookups before sharing imported metadata.
-    pub fn reserve_imported(&mut self) { self.0.reserve_imported(); }
-    /// Whether `key` was not in the set.
-    pub fn insert(&mut self, key: K) -> bool { self.0.insert(key, ()).is_none() }
-    /// Whether `key` was in the set.
-    pub fn remove(&mut self, key: &K) -> bool { self.0.remove(key).is_some() }
-    #[inline]
-    pub fn contains(&self, key: &K) -> bool { self.0.contains_key(key) }
-    pub fn len(&self) -> usize { self.0.len() }
-    pub fn is_empty(&self) -> bool { self.0.len() == 0 }
-    pub fn iter(&self) -> impl Iterator<Item = &K> { self.0.keys() }
-}
-
-impl<'a, K: Clone + Eq + std::hash::Hash> IntoIterator for &'a LayeredSet<K> {
-    type Item = &'a K;
-    type IntoIter = Box<dyn Iterator<Item = &'a K> + 'a>;
-    fn into_iter(self) -> Self::IntoIter { Box::new(self.iter()) }
-}
-
-impl<K: Clone + Eq + std::hash::Hash> std::iter::Extend<K> for LayeredSet<K> {
-    fn extend<I: IntoIterator<Item = K>>(&mut self, keys: I) {
-        for key in keys { self.insert(key); }
-    }
-}
-
-impl<K: Clone + Eq + std::hash::Hash + serde::Serialize> serde::Serialize for LayeredSet<K> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeSeq;
-        let mut seq = serializer.serialize_seq(Some(self.len()))?;
-        for key in self.iter() { seq.serialize_element(key)?; }
-        seq.end()
-    }
-}
-
-impl<'de, K: Clone + Eq + std::hash::Hash + serde::Deserialize<'de>> serde::Deserialize<'de> for LayeredSet<K> {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        rustc_hash::FxHashSet::<K>::deserialize(deserializer).map(Self::from)
-    }
-}
-
 impl<K: Clone + Eq + std::hash::Hash, V: Clone> std::ops::Index<&K> for LayeredMap<K, V> {
     type Output = V;
     fn index(&self, key: &K) -> &V { self.get(key).expect("environment metadata key") }
@@ -444,170 +370,6 @@ impl<'de, K: Clone + Eq + std::hash::Hash + serde::Deserialize<'de>, V: Clone + 
     }
 }
 
-#[inline(always)]
-fn name_bit_has(bits: &[u64], n: crate::name::Name) -> bool {
-    let idx = n.0 as usize;
-    let w = idx >> 6;
-    w < bits.len() && (bits[w] & (1u64 << (idx & 63))) != 0
-}
-
-#[inline]
-fn name_bit_set(bits: &mut Rc<Vec<u64>>, n: crate::name::Name) {
-    let idx = n.0 as usize;
-    let w = idx >> 6;
-    let bit = 1u64 << (idx & 63);
-    if w < bits.len() && (bits[w] & bit) != 0 {
-        return;
-    }
-    let v = Rc::make_mut(bits);
-    if w >= v.len() {
-        v.resize(w + 1, 0);
-    }
-    v[w] |= bit;
-}
-
-fn name_bits_from(keys: impl Iterator<Item = crate::name::Name>) -> Rc<Vec<u64>> {
-    let mut v: Vec<u64> = Vec::new();
-    for n in keys {
-        let idx = n.0 as usize;
-        let w = idx >> 6;
-        if w >= v.len() {
-            v.resize(w + 1, 0);
-        }
-        v[w] |= 1u64 << (idx & 63);
-    }
-    Rc::new(v)
-}
-
-/// A [`LayeredMap`] keyed by [`Name`] with a conservative dense bitset pre-filter (~75 KiB for 600K names),
-/// rejecting the common ~98% miss probes in one bit test without hashing or probing the underlying `FxHashMap`.
-#[derive(Clone)]
-pub struct NameBitMap<V> {
-    map: LayeredMap<crate::name::Name, V>,
-    bits: Rc<Vec<u64>>,
-}
-
-impl<V: Clone> Default for NameBitMap<V> {
-    fn default() -> Self {
-        Self { map: LayeredMap::default(), bits: Rc::new(Vec::new()) }
-    }
-}
-
-impl<V: Clone> From<rustc_hash::FxHashMap<crate::name::Name, V>> for NameBitMap<V> {
-    fn from(base: rustc_hash::FxHashMap<crate::name::Name, V>) -> Self {
-        let bits = name_bits_from(base.keys().copied());
-        Self { map: LayeredMap::from(base), bits }
-    }
-}
-
-impl<V: Clone> NameBitMap<V> {
-    pub fn census_layers(&self) -> ([usize; 2], [usize; 2]) { self.map.census_layers() }
-    pub fn reserve_imported(&mut self) { self.map.reserve_imported(); }
-    pub fn freeze_for_lane(&mut self) { self.map.freeze_for_lane(); }
-    #[inline(always)]
-    pub fn get(&self, key: &crate::name::Name) -> Option<&V> {
-        if !name_bit_has(&self.bits, *key) {
-            return None;
-        }
-        self.map.get(key)
-    }
-    #[inline(always)]
-    pub fn contains_key(&self, key: &crate::name::Name) -> bool {
-        name_bit_has(&self.bits, *key) && self.map.contains_key(key)
-    }
-    pub fn insert(&mut self, key: crate::name::Name, value: V) -> Option<V> {
-        name_bit_set(&mut self.bits, key);
-        self.map.insert(key, value)
-    }
-    pub fn remove(&mut self, key: &crate::name::Name) -> Option<V> {
-        if !name_bit_has(&self.bits, *key) {
-            return None;
-        }
-        self.map.remove(key)
-    }
-    pub fn keys(&self) -> impl Iterator<Item = &crate::name::Name> { self.map.keys() }
-    pub fn len(&self) -> usize { self.map.len() }
-}
-
-impl<V: Clone> std::ops::Index<&crate::name::Name> for NameBitMap<V> {
-    type Output = V;
-    fn index(&self, key: &crate::name::Name) -> &V { self.get(key).expect("environment metadata key") }
-}
-
-impl<V: Clone + serde::Serialize> serde::Serialize for NameBitMap<V> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.map.serialize(serializer)
-    }
-}
-
-impl<'de, V: Clone + serde::Deserialize<'de>> serde::Deserialize<'de> for NameBitMap<V> {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        rustc_hash::FxHashMap::<crate::name::Name, V>::deserialize(deserializer).map(Self::from)
-    }
-}
-
-/// A [`LayeredSet`] of [`Name`]s with a conservative dense bitset pre-filter.
-#[derive(Clone, Default)]
-pub struct NameBitSet {
-    set: LayeredSet<crate::name::Name>,
-    bits: Rc<Vec<u64>>,
-}
-
-impl From<rustc_hash::FxHashSet<crate::name::Name>> for NameBitSet {
-    fn from(s: rustc_hash::FxHashSet<crate::name::Name>) -> Self {
-        let bits = name_bits_from(s.iter().copied());
-        Self { set: LayeredSet::from(s), bits }
-    }
-}
-
-impl NameBitSet {
-    pub fn freeze_for_lane(&mut self) { self.set.freeze_for_lane(); }
-    pub fn identity(&self) -> LayeredSetIdentity<crate::name::Name> { self.set.identity() }
-    pub fn same_identity(&self, id: &LayeredSetIdentity<crate::name::Name>) -> bool { self.set.same_identity(id) }
-    pub fn reserve_imported(&mut self) { self.set.reserve_imported(); }
-    pub fn insert(&mut self, key: crate::name::Name) -> bool {
-        name_bit_set(&mut self.bits, key);
-        self.set.insert(key)
-    }
-    pub fn remove(&mut self, key: &crate::name::Name) -> bool {
-        if !name_bit_has(&self.bits, *key) {
-            return false;
-        }
-        self.set.remove(key)
-    }
-    #[inline(always)]
-    pub fn contains(&self, key: &crate::name::Name) -> bool {
-        name_bit_has(&self.bits, *key) && self.set.contains(key)
-    }
-    pub fn len(&self) -> usize { self.set.len() }
-    pub fn is_empty(&self) -> bool { self.set.is_empty() }
-    pub fn iter(&self) -> impl Iterator<Item = &crate::name::Name> { self.set.iter() }
-}
-
-impl<'a> IntoIterator for &'a NameBitSet {
-    type Item = &'a crate::name::Name;
-    type IntoIter = Box<dyn Iterator<Item = &'a crate::name::Name> + 'a>;
-    fn into_iter(self) -> Self::IntoIter { Box::new(self.iter()) }
-}
-
-impl std::iter::Extend<crate::name::Name> for NameBitSet {
-    fn extend<I: IntoIterator<Item = crate::name::Name>>(&mut self, keys: I) {
-        for key in keys { self.insert(key); }
-    }
-}
-
-impl serde::Serialize for NameBitSet {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.set.serialize(serializer)
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for NameBitSet {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        rustc_hash::FxHashSet::<crate::name::Name>::deserialize(deserializer).map(Self::from)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -622,7 +384,7 @@ mod tests {
         assert_eq!(current.remove(&2), None);
         assert_eq!(current.remove(&3), Some(vec![30]));
         assert_eq!(current.insert(2, vec![21]), None);
-        assert!(Rc::ptr_eq(&current.base, &saved.base));
+        assert!(Arc::ptr_eq(&current.base, &saved.base));
         assert_eq!(saved[&1], vec![10]);
         assert_eq!(saved[&2], vec![20]);
         assert!(!saved.contains_key(&3));
@@ -637,12 +399,12 @@ mod tests {
     #[test]
     fn frozen_layered_map_isolates_writes_when_unshared() {
         let mut map = LayeredMap::from([(1, 10), (2, 20)].into_iter().collect::<rustc_hash::FxHashMap<_, _>>());
-        let base_ptr = Rc::as_ptr(&map.base);
+        let base_ptr = Arc::as_ptr(&map.base);
         map.freeze_for_lane();
         assert_eq!(map.insert(1, 11), Some(10));
         assert_eq!(map.insert(3, 30), None);
         assert_eq!(map.remove(&2), Some(20));
-        assert_eq!(Rc::as_ptr(&map.base), base_ptr);
+        assert_eq!(Arc::as_ptr(&map.base), base_ptr);
         assert_eq!(map.base.get(&1), Some(&10));
         assert_eq!(map.base.get(&2), Some(&20));
         assert_eq!(map.base.get(&3), None);
@@ -658,7 +420,7 @@ mod tests {
         let saved = current.clone();
         current.push(5);
         current[3] = 40;
-        assert!(Rc::ptr_eq(&current.base.0, &saved.base.0));
+        assert!(Arc::ptr_eq(&current.base.0, &saved.base.0));
         assert_eq!(saved.len(), 4);
         assert_eq!(saved[3], 4);
         assert_eq!(current[3], 40);
@@ -679,7 +441,7 @@ mod tests {
         let saved = current.clone();
         assert_eq!(current.pop(), Some(4097));
         current.truncate(4096);
-        assert!(Rc::ptr_eq(&current.base.0, &saved.base.0));
+        assert!(Arc::ptr_eq(&current.base.0, &saved.base.0));
         current.push(99);
         current.truncate(3);
         current.push(10);
@@ -742,7 +504,7 @@ mod tests {
         assert_eq!(v.pop(), Some(1026));
         assert_eq!(v.len(), 1026);
         v.truncate(3);
-        assert!(Rc::ptr_eq(&v.base.0, &snap.base.0));
+        assert!(Arc::ptr_eq(&v.base.0, &snap.base.0));
         assert_eq!(snap.len(), 2500);
         assert_eq!(snap.iter().copied().collect::<Vec<_>>(), (0..2500u32).collect::<Vec<_>>());
         let encoded = bincode::serialize(&snap).expect("bincode serialize AppendVec");

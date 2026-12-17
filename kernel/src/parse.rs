@@ -2156,17 +2156,19 @@ impl Input {
         true
     }
 
-    /// Every root expression of a submitted declaration is closed, as Lean's
-    /// `add_decl` requires: a free local in a type or value is rejected before
-    /// any other check can introduce locals of the same index.
+    /// Reject open roots before installing a declaration. A later check can
+    /// unfold a queued definition before its value has been type-checked.
     pub(crate) fn check_closed(&self, name: Name, root: Expr) -> Result<()> {
-        if !self.t.has_free_at(root) {
-            return Ok(());
+        if self.t.has_free_at(root) {
+            return Err(crate::error::Error::structured(
+                crate::error::KernelException::DeclHasFVars { name, expr: root },
+                format!("declaration has free variables '{}'", self.env.names()[name as usize]),
+            ));
         }
-        Err(crate::error::Error::structured(
-            crate::error::KernelException::DeclHasFVars { name, expr: root },
-            format!("declaration has free variables '{}'", self.env.names()[name as usize]),
-        ))
+        if self.t.short_bound_at(root) != 0 {
+            return Err("type checker does not support loose bound variables, replace them with free variables before invoking it".into());
+        }
+        Ok(())
     }
 
     fn declaration_scope_error(&self, error: crate::error::Error, name: Name, expr: Expr) -> crate::error::Error {
@@ -2189,9 +2191,6 @@ impl Input {
         rejects_unsafe: bool,
     ) -> Result<()> {
         let meta = self.t.meta_at(root);
-        if meta.short_bound() != 0 {
-            return Err("type checker does not support loose bound variables, replace them with free variables before invoking it".into());
-        }
         if meta.free != 0 {
             return Err("declaration contains free locals".into());
         }

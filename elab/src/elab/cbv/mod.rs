@@ -460,7 +460,7 @@ impl<C: Core> Elab<C> {
     /// reduction.
     fn cbv_try_matcher(&mut self, cbv: &Cbv, cx: &mut SimpCx<'_, C>, e: Expr) -> R<SymRes> {
         let Some(f) = self.m.st_ref().head_const(e) else { return Ok(SymRes::RFL) };
-        let Some(mi) = self.m.info().matchers.get(&f).cloned() else { return Ok(SymRes::RFL) };
+        let Some(mi) = self.m.info().matchers.get(&f).map(|m| m.to_owned()) else { return Ok(SymRes::RFL) };
         let start = mi.num_params as usize + 1;
         let stop = start + mi.num_discrs as usize;
         let r = self.sym_simp_app_arg_range(cx, e, start, stop)?;

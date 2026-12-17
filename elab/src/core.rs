@@ -123,6 +123,17 @@ pub trait Core: 'static {
     fn abstract_fvars_newer_at(&mut self, e: Expr, off: u32, xs: &[u32]) -> Expr {
         self.st().abstract_fvars_at(e, off, xs)
     }
+    /// `abstract_fvars_newer_at` with caller-precomputed `lower_bound` and a reusable traversal cache.
+    fn abstract_fvars_with_cache(
+        &mut self, e: Expr, off: u32, xs: &[u32], lower_bound: u32, cache: &mut Option<Box<crate::env::TCache>>,
+    ) -> Expr {
+        let _ = (lower_bound, cache);
+        self.abstract_fvars_newer_at(e, off, xs)
+    }
+    /// Cached upper bound on `Expr.0` of every `E::FVar` subterm in `e`, if known.
+    fn fvbound_get(&self, _e: Expr) -> Option<u32> {
+        None
+    }
     /// Whether a constant named `n` is in the current module's import closure or the module itself.
     fn sees_name(&self, n: Name) -> bool;
     /// The kernel's verdicts on the declarations `names` now: the pending declarations submitted, the checks waited
@@ -288,7 +299,7 @@ pub trait Core: 'static {
     /// views, until `exit_entries` brings the engine's back.
     fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>,
         other: &[crate::record::Record],
-        instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
+        instances: Option<&std::sync::Arc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved;
     /// Bring the engine's entries back, with the records the native run added since `enter_entries`.
@@ -601,6 +612,14 @@ pub trait Core: 'static {
     fn is_class(&mut self, ty: Expr) -> R<Option<Name>>;
     fn fun_info(&mut self, f: Expr, nargs: usize) -> R<FunInfo>;
     fn instantiate_mvars(&mut self, e: Expr) -> Expr;
+    fn instantiate_mvars_batched(
+        &mut self,
+        e: Expr,
+        _pass1_cache: &mut crate::env::TCache,
+        _already_norm: &mut rustc_hash::FxHashMap<u32, (Expr, bool)>,
+    ) -> Expr {
+        self.instantiate_mvars(e)
+    }
     fn instantiate_level(&mut self, l: Level) -> Level;
     fn normalize_level(&mut self, l: Level) -> Level;
     /// `Level.normLt u v` on the levels as they are, assigned metavariables included.
@@ -624,7 +643,7 @@ pub trait Core: 'static {
     /// Lean's `SynthInstance.getInstances`: the instances that may solve the class goal `ty`, in the order the
     /// search tries them last to first, each a constant at fresh universe metavariables (or a local) with the
     /// positions of the arguments the search synthesizes (`synthOrder`).
-    fn instance_candidates(&mut self, ty: Expr) -> R<Vec<(Expr, std::rc::Rc<Vec<u32>>)>>;
+    fn instance_candidates(&mut self, ty: Expr) -> R<Vec<(Expr, smallvec::SmallVec<[u32; 6]>)>>;
 
     // Abstraction and telescopes.
     fn mk_lambda(&mut self, xs: &[Expr], e: Expr) -> R<Expr>;
@@ -949,6 +968,14 @@ impl Core for Meta {
     fn abstract_fvars_newer_at(&mut self, e: Expr, off: u32, xs: &[u32]) -> Expr {
         Meta::abstract_fvars_newer_at(self, e, off, xs)
     }
+    fn abstract_fvars_with_cache(
+        &mut self, e: Expr, off: u32, xs: &[u32], lower_bound: u32, cache: &mut Option<Box<crate::env::TCache>>,
+    ) -> Expr {
+        Meta::abstract_fvars_with_cache(self, e, off, xs, lower_bound, cache)
+    }
+    fn fvbound_get(&self, e: Expr) -> Option<u32> {
+        Meta::fvbound_get(self, e)
+    }
     fn shared_begin(&mut self) -> bool {
         Meta::shared_begin(self)
     }
@@ -1264,7 +1291,7 @@ impl Core for Meta {
     }
     fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>,
         other: &[crate::record::Record],
-        instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
+        instances: Option<&std::sync::Arc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved {
         if self.overlay_entries.is_empty() && self.entry_journals.is_empty()
@@ -2051,7 +2078,7 @@ impl Core for Meta {
         self.synth.pending_depth = outer;
         r
     }
-    fn instance_candidates(&mut self, ty: Expr) -> R<Vec<(Expr, std::rc::Rc<Vec<u32>>)>> {
+    fn instance_candidates(&mut self, ty: Expr) -> R<Vec<(Expr, smallvec::SmallVec<[u32; 6]>)>> {
         let cands = self.get_instances(ty)?;
         let mut out = Vec::with_capacity(cands.len());
         for c in cands {

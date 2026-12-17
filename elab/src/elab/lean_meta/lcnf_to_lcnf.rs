@@ -624,7 +624,7 @@ impl<'a> ToLcnfRunner<'a> {
     /// reads it, since Lean code adds matchers (`to_additive`'s and `to_dual`'s translations) that the table takes only
     /// once the code's frame ends.
     fn matcher<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, decl_name: NativeName) -> ToR<Option<(usize, Obj<lean::MatcherInfo>, Obj<lean_rt::view::Array<lean_rt::view::Nat>>)>> {
-        if let Some(mi) = rt.elab().m.info().matchers.get(&decl_name).cloned() {
+        if let Some(mi) = rt.elab().m.info().matchers.get(&decl_name).map(|m| m.to_owned()) {
             let arity = (mi.num_params + 1 + mi.num_discrs) as usize + mi.alt_num_params.len();
             let info = super::records::matcher_info(rt, &mi)?;
             let alt_params = Obj::array_of(mi.alt_num_params.iter().map(|&n| Obj::of_u64(n.into())));
@@ -1935,7 +1935,7 @@ impl<'a> ToLcnfRunner<'a> {
             if (flags & FLAG_NO_CONFUSION) != 0 {
                 return Err(ToLcnfErr::BailToLean);
             }
-            if let Some(&proj_info) = rt.elab().m.info().projections.get(&decl_name) {
+            if let Some(proj_info) = rt.elab().m.info().projections.get(&decl_name) {
                 return self.visit_proj_fn(rt, proj_info, e, decl_name, us_id, &args);
             }
             return self.visit_app_default_const(rt, decl_name, us_id, flags, &args);

@@ -293,7 +293,7 @@ theorem generate_nested_nested_core {W0 : Nbe.World}
     kA, recPsA, elimA, p1, ck1, end1, t2, store2, before2, p2, ck2, end2, t4, store4, before3,
     p3, ck3, end3, t6, store6, t7, e7, p4, ck4, end4, t9, store9, depCtxA, knownA, withoutA, declaredA,
     checkedA, rulesStoreA, hfirst, hps, _, hl1, hb1, hl2, hb2, hparams, hstart, hformers, hparts1,
-    hrecursive, hdecInds, hcont2, hctors, hparts2, hdecCtors, hcont3, helim, hk, hparts3, hbranch,
+    hrecursive, hdecInds, hcont2, hctors, hparts2, hcont3, helim, hk, hparts3, hdecCtors, hbranch,
     hstart4, hrecDecl, hparts4, hdep, _, _, hwithoutA, hdeclareA, hcheckA, hinstallA⟩ :=
     generate_inner_calls hgenerateInner
   subst psA local1 binders1 local2 binders2
@@ -323,7 +323,7 @@ theorem generate_nested_nested_core {W0 : Nbe.World}
     (by rw [vec_deref_val, vec_deref_val]; exact hLenR)
     (fun n hn => by rw [hn0]; exact (hGoodR n (memDeref hn)).1)
     (fun _ _ i _ hi _ _ _ => (hIndR i (memDeref (List.mem_of_getElem? hi))).2.2.1)
-    p1 p2 p3 p4 hiA hparams hstart hformers hrecursive hdecInds hcont2 hctors hdecCtors hcont3 helim hk hbranch
+    p1 p2 p3 p4 hiA hparams hstart hformers hrecursive hdecInds hcont2 hctors hcont3 helim hk hdecCtors hbranch
     hstart4 hrecDecl hdep hwithoutA hdeclareA hcheckA hinstallA T0 hHolder0 hBase0 (.refl _) hStore0
   obtain ⟨G1, D1, ul, pqs, ds, G3, D3, G5, D5, G7, D7, inv1, world1, env1, frame13, p1D, s1D, partial1,
     evalRes, evalLevels, uLevels, formerCerts, formerClean, gadgets, opened, litParams, tele, valueFree, lenParams,
@@ -380,7 +380,7 @@ theorem generate_nested_nested_core {W0 : Nbe.World}
   have baseBefore2 : before2.base_verdicts = inp0.base_verdicts :=
     declare_checked_inductives_input_field parse.Input.base_verdicts (fun h => insertDeclBase h) (inp := { inp0 with t := end1.en.t }) hdecInds
   have baseBefore3 : before3.base_verdicts = before2.base_verdicts :=
-    declare_constructors_input_field parse.Input.base_verdicts (fun h => insertDeclBase h) (inp := { before2 with t := end2.en.t }) hdecCtors
+    declare_constructors_input_field parse.Input.base_verdicts (fun h => insertDeclBase h) (inp := { before2 with t := end3.en.t }) hdecCtors
   have baseA : inpA.base_verdicts = inputR.base_verdicts := by
     rw [frameA, baseBefore3, baseBefore2, hbv0]
   have baseC : inpC.base_verdicts = inputR.base_verdicts := by rw [shapeC, shapeB, baseA]

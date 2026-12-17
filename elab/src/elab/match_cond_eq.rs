@@ -74,7 +74,7 @@ impl<C: Core> Elab<C> {
                 Ok(())
             })?.is_ok()
         { return Ok(gs); }
-        if let Some(info) = self.m.st_ref().head_const(lhs).and_then(|n| self.m.info().sparse_cases_on.get(&n)).cloned()
+        if let Some(info) = self.m.st_ref().head_const(lhs).and_then(|n| self.m.info().sparse_cases_on.get(&n)).map(|s| s.to_owned())
             && self.backtracking(&mut gs, |me, gs| { *gs = me.sparse_equation_goals(g, lhs, &info)?; Ok(()) })?.is_ok()
         { return Ok(gs); }
         let ite = self.m.k().ite;

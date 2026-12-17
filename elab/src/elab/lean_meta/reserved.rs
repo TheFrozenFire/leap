@@ -137,7 +137,7 @@ lean_rt::prim! {
 /// theorem realized now or replayed.
 fn publish_congr_kinds<C: Core>(rt: &mut Rt<MetaHost<C>>, csref: CoreRef<'_>, name: Name) -> R<()> {
     // `congrKindsExt` holds exactly the congruence theorems' kinds: a name it has no entry for needs none published.
-    let Some(kinds) = rt.elab().m.info().congr_kinds.get(&name).cloned() else { return Ok(()) };
+    let Some(kinds) = rt.elab().m.info().congr_kinds.get(&name) else { return Ok(()) };
     super::env::publish_congr_kinds(rt, csref, name, &kinds)
 }
 

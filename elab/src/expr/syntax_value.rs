@@ -4,10 +4,11 @@ use crate::syntax::{Info, Node, Pre, Syntax};
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub(crate) enum Component {
-    Str(Rc<str>),
+    Str(Arc<str>),
     Num(u64),
 }
 
@@ -44,7 +45,7 @@ pub(crate) struct Substring {
 }
 
 impl Substring {
-    fn text(self, sources: &[Rc<str>]) -> &str {
+    fn text(self, sources: &[Arc<str>]) -> &str {
         let source = &sources[self.source];
         let bound = |i| {
             if source.is_char_boundary(i) {
@@ -67,13 +68,13 @@ pub(crate) enum Source {
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub(crate) enum Resolved {
     Namespace(SyntaxName),
-    Decl(SyntaxName, Vec<Rc<str>>),
+    Decl(SyntaxName, Vec<Arc<str>>),
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub(crate) enum Tree {
     Missing,
-    Atom(Source, Rc<str>),
+    Atom(Source, Arc<str>),
     Ident(Source, Substring, SyntaxName, Vec<Resolved>),
     Node(Source, SyntaxName, Box<[Tree]>),
 }
@@ -81,7 +82,7 @@ pub(crate) enum Tree {
 /// A syntax value owns each backing source once. Multiple raw substrings of the same file refer to its index.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub(crate) struct SyntaxValue {
-    pub sources: Vec<Rc<str>>,
+    pub sources: Vec<Arc<str>>,
     pub tree: Tree,
 }
 
@@ -94,16 +95,16 @@ impl Hash for SyntaxValue {
     }
 }
 
-pub(crate) fn intern_source(sources: &mut Vec<Rc<str>>, s: &Rc<str>) -> usize {
-    if let Some(i) = sources.iter().position(|t| Rc::ptr_eq(s, t) || s == t) {
+pub(crate) fn intern_source(sources: &mut Vec<Arc<str>>, s: &Arc<str>) -> usize {
+    if let Some(i) = sources.iter().position(|t| Arc::ptr_eq(s, t) || s == t) {
         return i;
     }
-    sources.push(s.clone());
+    sources.push(Arc::clone(s));
     sources.len() - 1
 }
 
 impl SyntaxValue {
-    pub fn capture(stx: &Syntax, names: &Names, src: &Rc<str>) -> Self {
+    pub fn capture(stx: &Syntax, names: &Names, src: &Arc<str>) -> Self {
         let mut sources = Vec::new();
         let tree = Tree::capture(stx, names, src, &mut sources);
         Self { sources, tree }
@@ -119,7 +120,7 @@ impl SyntaxValue {
 }
 
 impl Tree {
-    fn capture(stx: &Syntax, names: &Names, src: &Rc<str>, sources: &mut Vec<Rc<str>>) -> Self {
+    fn capture(stx: &Syntax, names: &Names, src: &Arc<str>, sources: &mut Vec<Arc<str>>) -> Self {
         let mut span = |a: u32, b: u32| Substring {
             source: intern_source(sources, src),
             start: a as usize,
@@ -147,12 +148,12 @@ impl Tree {
         let name = |n| SyntaxName::capture(names, n);
         match &*stx.0 {
             Node::Missing => Self::Missing,
-            Node::Atom(s) => Self::Atom(info, s.clone()),
+            Node::Atom(s) => Self::Atom(info, Arc::from(s.as_ref())),
             Node::Ident(n, ps) => {
                 let raw = if let Info::Orig { pos, end, .. } = stx.1 {
                     span(pos, end)
                 } else {
-                    let source: Rc<str> = names.display(*n).into();
+                    let source: Arc<str> = names.display(*n).into();
                     Substring {
                         start: 0,
                         end: source.len(),
@@ -163,7 +164,7 @@ impl Tree {
                     .iter()
                     .map(|p| match p {
                         Pre::Namespace(ns) => Resolved::Namespace(name(*ns)),
-                        Pre::Decl(n, fs) => Resolved::Decl(name(*n), fs.clone()),
+                        Pre::Decl(n, fs) => Resolved::Decl(name(*n), fs.iter().map(|f| Arc::from(f.as_ref())).collect()),
                     })
                     .collect();
                 Self::Ident(info, raw, name(*n), ps)
@@ -181,14 +182,14 @@ impl Tree {
     pub fn to_syntax(&self, names: &mut Names) -> Syntax {
         let (source, node) = match self {
             Self::Missing => return Syntax::missing(),
-            Self::Atom(info, a) => (info, Node::Atom(a.clone())),
+            Self::Atom(info, a) => (info, Node::Atom(Rc::from(a.as_ref()))),
             Self::Ident(info, _, n, ps) => {
                 let n = n.intern(names);
                 let ps = ps
                     .iter()
                     .map(|p| match p {
                         Resolved::Namespace(n) => Pre::Namespace(n.intern(names)),
-                        Resolved::Decl(n, fs) => Pre::Decl(n.intern(names), fs.clone()),
+                        Resolved::Decl(n, fs) => Pre::Decl(n.intern(names), fs.iter().map(|f| Rc::from(f.as_ref())).collect()),
                     })
                     .collect();
                 (info, Node::Ident(n, ps))
@@ -217,7 +218,7 @@ impl Tree {
     }
 
     /// Lean's `Syntax.structEq`: source information is ignored and identifier spelling is compared by content.
-    fn equiv(&self, rhs: &Self, left: &[Rc<str>], right: &[Rc<str>]) -> bool {
+    fn equiv(&self, rhs: &Self, left: &[Arc<str>], right: &[Arc<str>]) -> bool {
         match (self, rhs) {
             (Self::Missing, Self::Missing) => true,
             (Self::Atom(_, a), Self::Atom(_, b)) => a == b,

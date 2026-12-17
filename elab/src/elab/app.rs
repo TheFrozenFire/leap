@@ -72,7 +72,7 @@ pub(crate) struct CommandElabSnapshot {
     marked_meta: super::MarkedMeta,
     module_macros: super::local_entries::LocalEntries<(u64, Option<Name>, std::rc::Rc<super::syntax_cmds::native_macro::NativeMacro>)>,
     macro_seq: u64,
-    rec_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<super::predef::fun_ind::RecEqnInfo>>,
+    rec_eqn_infos: rustc_hash::FxHashMap<Name, std::sync::Arc<super::predef::fun_ind::RecEqnInfo>>,
     pf_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<super::predef::partial_fixpoint::EqnInfo>>,
     fun_ind_infos: rustc_hash::FxHashMap<Name, super::predef::fun_ind::FunIndInfo>,
     height_overrides: rustc_hash::FxHashMap<Name, u32>,
@@ -1406,7 +1406,7 @@ impl<C: Core> Elab<C> {
                 }
                 LRes::ProjFn(base_s, s, field, levels) => {
                     let f3 = self.mk_base_projections(base_s, s, f)?;
-                    let Some(fi) = self.m.info().structures.get(&base_s).and_then(|si| si.field(field)).cloned() else {
+                    let Some(fi) = self.m.info().structures.get(&base_s).and_then(|si| si.field(field)) else {
                         return err("field not found");
                     };
                     if self.is_inaccessible_private(fi.proj_fn)? {
@@ -1684,12 +1684,12 @@ impl<C: Core> Elab<C> {
         // StructureInfo.fieldInfo is ordered by Name.quickLt. Field names are atomic,
         // so its hash tiebreaker is the ordering on one name component.
         let names = &self.m.st_ref().names;
-        let mut embedded: smallvec::SmallVec<[_; 4]> = si.fields.iter()
+        let mut embedded: smallvec::SmallVec<[_; 4]> = si.fields_iter()
             .filter_map(|f| Some((f.name, f.proj_fn, f.subobject?))).collect();
         embedded.sort_unstable_by(|a, b| names.lean_hash(a.0).cmp(&names.lean_hash(b.0))
             .then_with(|| crate::level::name_cmp(names, a.0, b.0)));
         let parents = embedded.into_iter().map(|(_, proj, parent)| (proj, parent))
-            .chain(si.parents.iter().map(|p| (p.proj_fn, p.struct_name)));
+            .chain(si.parents_iter().map(|p| (p.proj_fn, p.struct_name)));
         for (proj, parent) in parents {
             path.push(proj);
             if self.path_to_base_go(base, parent, seen, path) { return true; }
@@ -2089,7 +2089,7 @@ impl<C: Core> Elab<C> {
                 if let E::Const(c, _) = self.m.st().get(h)
                     && let Some(ci) = self.m.info().classes.get(&c)
                 {
-                    for &op in &ci.out_params {
+                    for &op in ci.out_params {
                         if let Some(&a) = args.get(op as usize)
                             && self.m.st_ref().get(a) == E::BVar(depth)
                         {

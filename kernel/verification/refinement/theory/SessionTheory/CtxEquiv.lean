@@ -25,6 +25,7 @@ def SubstEquiv {ζ : Sigs} (E : Env ζ) {ℓ k n : Nat} (Γ : Ctx ζ ℓ 0 n)
     (σ₁ σ₂ : Subst ζ ℓ k n) : Prop :=
   ∀ v : Var k, σ₁ v = σ₂ v ∨ ∃ T : Expr ζ ℓ n, E[Γ] ⊢ σ₁ v ≡ σ₂ v : T
 
+/-- A well-formed context is `CtxEquiv` to itself. -/
 theorem ctxEquiv_refl {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0 n}
     (hΓ : E[Γ] ⊢ ok) : CtxEquiv E Γ Γ := by
   induction hΓ with
@@ -33,6 +34,7 @@ theorem ctxEquiv_refl {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0 
     obtain ⟨u, hty⟩ := ht
     exact .snoc ih (.ofDefEq hty)
 
+/-- Type equality transports along a map of definitional equalities between contexts. -/
 theorem typeEq_map_ctx {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n}
     (h12 : ∀ {e₁ e₂ t}, E[Γ₁] ⊢ e₁ ≡ e₂ : t → E[Γ₂] ⊢ e₁ ≡ e₂ : t)
     {t₁ t₂ : Expr ζ ℓ n} (h : E[Γ₁] ⊢ t₁ ≡ t₂ typ) : E[Γ₂] ⊢ t₁ ≡ t₂ typ := by
@@ -40,6 +42,7 @@ theorem typeEq_map_ctx {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ₂ : Ctx
   | single d => obtain ⟨u, d⟩ := d; exact .ofDefEq (h12 d)
   | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
 
+/-- Type equality weakens under an added binder. -/
 theorem typeEq_wk_snoc {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0 n}
     (D : Expr ζ ℓ n) {t₁ t₂ : Expr ζ ℓ n} (h : E[Γ] ⊢ t₁ ≡ t₂ typ) :
     E[Γ.snoc D] ⊢ t₁.wk ≡ t₂.wk typ := by
@@ -49,6 +52,7 @@ theorem typeEq_wk_snoc {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0
     exact .ofDefEq (d.wk D)
   | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
 
+/-- Corresponding entries of `CtxEquiv` contexts are equal types. -/
 theorem ctxEquiv_get_eq {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     {Γ₁ Γ₂ : Ctx ζ ℓ 0 n} (h : CtxEquiv E Γ₁ Γ₂) :
     ∀ v : Var n, E[Γ₁] ⊢ Γ₁.get v ≡ Γ₂.get v typ := by
@@ -60,6 +64,7 @@ theorem ctxEquiv_get_eq {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     | last => simpa [Ctx.get] using typeEq_wk_snoc _ ht
     | cast w => simpa [Ctx.get, Nat.ne_of_lt w.isLt] using typeEq_wk_snoc _ (ih w)
 
+/-- `CtxEquiv` transports definitional equality and context well-formedness in both directions. -/
 theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     {Γ₁ Γ₂ : Ctx ζ ℓ 0 n} (h : CtxEquiv E Γ₁ Γ₂) :
     (∀ {e₁ e₂ t}, E[Γ₁] ⊢ e₁ ≡ e₂ : t → E[Γ₂] ⊢ e₁ ≡ e₂ : t) ∧
@@ -125,26 +130,31 @@ theorem ctxEquiv_transport_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
       simpa [Expr.subst_id] using h1.substitution hsub
     exact ⟨h12_snoc, h21_snoc, hwf_snoc12, hwf_snoc21⟩
 
+/-- Definitional equality transports from the left to the right context of a `CtxEquiv`. -/
 theorem ctxEquiv_toRight {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     {Γ₁ Γ₂ : Ctx ζ ℓ 0 n} (h : CtxEquiv E Γ₁ Γ₂)
     {e₁ e₂ t} (hd : E[Γ₁] ⊢ e₁ ≡ e₂ : t) : E[Γ₂] ⊢ e₁ ≡ e₂ : t :=
   (ctxEquiv_transport_all h).1 hd
 
+/-- Definitional equality transports from the right to the left context of a `CtxEquiv`. -/
 theorem ctxEquiv_toLeft {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     {Γ₁ Γ₂ : Ctx ζ ℓ 0 n} (h : CtxEquiv E Γ₁ Γ₂)
     {e₁ e₂ t} (hd : E[Γ₂] ⊢ e₁ ≡ e₂ : t) : E[Γ₁] ⊢ e₁ ≡ e₂ : t :=
   (ctxEquiv_transport_all h).2.1 hd
 
+/-- The right context of a `CtxEquiv` is well formed when the left one is. -/
 theorem ctxEquiv_wf_right {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     {Γ₁ Γ₂ : Ctx ζ ℓ 0 n} (h : CtxEquiv E Γ₁ Γ₂)
     (hΓ₁ : E[Γ₁] ⊢ ok) : E[Γ₂] ⊢ ok :=
   (ctxEquiv_transport_all h).2.2.1 hΓ₁
 
+/-- The left context of a `CtxEquiv` is well formed when the right one is. -/
 theorem ctxEquiv_wf_left {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     {Γ₁ Γ₂ : Ctx ζ ℓ 0 n} (h : CtxEquiv E Γ₁ Γ₂)
     (hΓ₂ : E[Γ₂] ⊢ ok) : E[Γ₁] ⊢ ok :=
   (ctxEquiv_transport_all h).2.2.2 hΓ₂
 
+/-- `CtxEquiv` is symmetric. -/
 theorem ctxEquiv_symm {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     {Γ₁ Γ₂ : Ctx ζ ℓ 0 n} (h : CtxEquiv E Γ₁ Γ₂) : CtxEquiv E Γ₂ Γ₁ := by
   induction h with
@@ -152,12 +162,14 @@ theorem ctxEquiv_symm {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
   | snoc hprev ht ih =>
     exact .snoc ih (typeEq_map_ctx (ctxEquiv_toRight hprev) ht.symm)
 
+/-- `SubstEquiv` is symmetric. -/
 theorem substEquiv_symm {ζ : Sigs} {E : Env ζ} {ℓ k n : Nat} {Γ : Ctx ζ ℓ 0 n}
     {σ₁ σ₂ : Subst ζ ℓ k n} (h : SubstEquiv E Γ σ₁ σ₂) : SubstEquiv E Γ σ₂ σ₁ := fun v =>
   match h v with
   | .inl heq => .inl heq.symm
   | .inr ⟨T, hd⟩ => .inr ⟨T, hd.symm⟩
 
+/-- `SubstEquiv` lifts under a binder. -/
 theorem substEquiv_lift {ζ : Sigs} {E : Env ζ} {ℓ k n : Nat} {Γ : Ctx ζ ℓ 0 n}
     {D : Expr ζ ℓ n} {σ₁ σ₂ : Subst ζ ℓ k n} (h : SubstEquiv E Γ σ₁ σ₂) :
     SubstEquiv E (Γ.snoc D) σ₁.lift σ₂.lift := fun v => by
@@ -169,6 +181,7 @@ theorem substEquiv_lift {ζ : Sigs} {E : Env ζ} {ℓ k n : Nat} {Γ : Ctx ζ �
     · exact .inl (congrArg Expr.wk heq)
     · exact .inr ⟨T.wk, Defeq.wk D hd⟩
 
+/-- Instantiating the body of a lifted substitution is extending the substitution. -/
 theorem subst_lift_inst {ζ : Sigs} {ℓ k n : Nat} (e : Expr ζ ℓ (k + 1))
     (sub : Subst ζ ℓ k n) (a : Expr ζ ℓ n) :
     (e.subst sub.lift).inst a = e.subst (sub.extend a) := by
@@ -189,6 +202,7 @@ theorem subst_lift_inst {ζ : Sigs} {ℓ k n : Nat} (e : Expr ζ ℓ (k + 1))
     rw [hsub, Expr.subst_id]
     rfl
 
+/-- `SubstEquiv` extends by definitionally equal values. -/
 theorem substEquiv_extend {ζ : Sigs} {E : Env ζ} {ℓ k n : Nat}
     {Γ : Ctx ζ ℓ 0 n} {σ₁ σ₂ : Subst ζ ℓ k n} {v₁ v₂ T : Expr ζ ℓ n}
     (hσ : SubstEquiv E Γ σ₁ σ₂) (hv : E[Γ] ⊢ v₁ ≡ v₂ : T) :
@@ -201,6 +215,7 @@ theorem substEquiv_extend {ζ : Sigs} {E : Env ζ} {ℓ k n : Nat}
     simp only [Subst.extend_castSucc]
     exact hσ j
 
+/-- Congruence of typed application. -/
 theorem app_typed_congr {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0 n}
     {f₁ f₂ a₁ a₂ D : Expr ζ ℓ n} {B : Expr ζ ℓ (n + 1)}
     (hf : E[Γ] ⊢ f₁ ≡ f₂ : .forallE D B) (ha : E[Γ] ⊢ a₁ ≡ a₂ : D) :
@@ -209,6 +224,7 @@ theorem app_typed_congr {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 
   have ⟨⟨_, hD⟩, ⟨_, hB⟩⟩ := Defeq.forallE_inv hπTy
   exact Defeq.appDF hD hB hf ha (hB.inst_congr ha)
 
+/-- Typing inversion for `canonicalProjTerm`: the parameter typings and the major premise's typing. -/
 theorem canonicalProjTerm_typing_inv {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     {Γ : Ctx ζ ℓ 0 n} {ι : IndSig}
     {η : Head ζ (.inductive ι)} {ηU : Head ζ (.inductive PUnit.sig)}
@@ -237,6 +253,7 @@ theorem canonicalProjTerm_typing_inv {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     exact Defeq.defeqDF hindEq hmaj.right
   exact ⟨hps_r, hmaj_r⟩
 
+/-- `CtxEquiv` is transitive. -/
 theorem ctxEquiv_trans {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
     ∀ {n : Nat} {Γ₁ Γ₂ Γ₃ : Ctx ζ ℓ 0 n},
       CtxEquiv E Γ₁ Γ₂ → CtxEquiv E Γ₂ Γ₃ → CtxEquiv E Γ₁ Γ₃
@@ -249,5 +266,29 @@ theorem ctxEquiv_left_ok {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
     ∀ {n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n}, CtxEquiv E Γ₁ Γ₂ → E[Γ₁] ⊢ ok
   | 0, .nil, .nil, .nil => .nil
   | _ + 1, .snoc _ _, .snoc _ _, .snoc h hA => (ctxEquiv_left_ok h).snoc hA.left
+
+/-- Type equality transports from the left to the right context of a `CtxEquiv`. -/
+theorem typeEq_ctxEquiv_toRight {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
+    {Γ₁ Γ₂ : Ctx ζ ℓ 0 n} (hEq : CtxEquiv E Γ₁ Γ₂)
+    {A B : Expr ζ ℓ n} (h : E[Γ₁] ⊢ A ≡ B typ) : E[Γ₂] ⊢ A ≡ B typ := by
+  induction h with
+  | single hd =>
+    obtain ⟨u, hd⟩ := hd
+    exact .single ⟨u, ctxEquiv_toRight hEq hd⟩
+  | tail _ hd ih =>
+    obtain ⟨u, hd⟩ := hd
+    exact ih.trans (.single ⟨u, ctxEquiv_toRight hEq hd⟩)
+
+/-- Type equality transports from the right to the left context of a `CtxEquiv`. -/
+theorem typeEq_ctxEquiv_toLeft {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
+    {Γ₁ Γ₂ : Ctx ζ ℓ 0 n} (hEq : CtxEquiv E Γ₁ Γ₂)
+    {A B : Expr ζ ℓ n} (h : E[Γ₂] ⊢ A ≡ B typ) : E[Γ₁] ⊢ A ≡ B typ := by
+  induction h with
+  | single hd =>
+    obtain ⟨u, hd⟩ := hd
+    exact .single ⟨u, ctxEquiv_toLeft hEq hd⟩
+  | tail _ hd ih =>
+    obtain ⟨u, hd⟩ := hd
+    exact ih.trans (.single ⟨u, ctxEquiv_toLeft hEq hd⟩)
 
 end Leap.SessionTheory

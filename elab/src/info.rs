@@ -1,6 +1,13 @@
 //! Elaboration data beyond kernel terms, from `TermElab.lean meta`.
 #![forbid(unsafe_code)]
+mod flat;
 mod load;
+pub(crate) use load::ProofInfoBase;
+pub use flat::{
+    AuxParentProjMap, ClassMap, CongrKindsMap, InfoNameSet, InfoNameSetIdentity, InstVec, MatcherMap, NoIndexMap,
+    ProjMap, SparseCasesMap, StructMap, StructuralRecMap,
+};
+use flat::{AddedLog, FlatInfo};
 use crate::expr::BI;
 use crate::meta::discr::{FlatNode, FlatStream, FlatTrie, FlattenScratch, Key, KeyRec, TrieRead, flatten_merged_stream};
 use crate::name::{Name, Names};
@@ -35,20 +42,52 @@ impl Red {
 /// maps each name to its latest link. Clones share both in O(1) and isolate later updates.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct RedIndex {
+    #[serde(skip)]
+    base: Option<FlatInfo>,
     heads: SharedMap<Name, u32>,
     links: crate::shared::AppendVec<(u32, Red, u32)>,
 }
 
+const RED_REFS: [Red; 5] = [
+    Red::Reducible,
+    Red::Semireducible,
+    Red::Irreducible,
+    Red::ImplicitReducible,
+    Red::InstanceReducible,
+];
+
+fn red_ref(r: Red) -> &'static Red {
+    match r {
+        Red::Reducible => &RED_REFS[0],
+        Red::Semireducible => &RED_REFS[1],
+        Red::Irreducible => &RED_REFS[2],
+        Red::ImplicitReducible => &RED_REFS[3],
+        Red::InstanceReducible => &RED_REFS[4],
+    }
+}
+
 impl RedIndex {
-    fn ptr_eq(&self, other: &Self) -> bool {
-        self.heads.ptr_eq(&other.heads) && self.links.len() == other.links.len()
+    fn from_flat(flat: FlatInfo) -> Self {
+        Self { base: Some(flat), heads: Default::default(), links: Default::default() }
     }
 
+    fn ptr_eq(&self, other: &Self) -> bool {
+        let base_eq = match (&self.base, &other.base) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.ptr_eq(b),
+            _ => false,
+        };
+        base_eq && self.heads.ptr_eq(&other.heads) && self.links.len() == other.links.len()
+    }
+
+    #[inline]
     fn contains_key(&self, n: &Name) -> bool {
-        self.heads.contains_key(n)
+        (!self.heads.is_empty() && self.heads.contains_key(n))
+            || self.base.as_ref().is_some_and(|f| f.red_contains(*n))
     }
 
     fn clear(&mut self) {
+        self.base = None;
         self.heads.clear();
         self.links = Default::default();
     }
@@ -60,19 +99,28 @@ impl RedIndex {
         self.heads.insert(name, link);
     }
 
+    #[inline]
     fn lookup_visible(&self, n: &Name, sources: &[u64]) -> Option<&Red> {
-        let mut cur = *self.heads.get(n)?;
-        let mut best: Option<(u32, &Red)> = None;
-        while cur != u32::MAX {
-            let (source, red, prev) = &self.links[cur as usize];
-            if sources.get(*source as usize / 64).is_some_and(|word| word & (1 << (*source % 64)) != 0)
-                && best.is_none_or(|(best_source, _)| *source > best_source)
-            {
-                best = Some((*source, red));
+        let mut best: Option<(u32, Red)> = None;
+        if !self.heads.is_empty() && let Some(&mut_cur) = self.heads.get(n) {
+            let mut cur = mut_cur;
+            while cur != u32::MAX {
+                let &(source, red, prev) = &self.links[cur as usize];
+                if sources.get(source as usize / 64).is_some_and(|word| word & (1 << (source % 64)) != 0)
+                    && best.is_none_or(|(best_source, _)| source > best_source)
+                {
+                    best = Some((source, red));
+                }
+                cur = prev;
             }
-            cur = *prev;
         }
-        best.map(|(_, value)| value)
+        if let Some(flat) = &self.base
+            && let Some((source, red)) = flat.red_lookup_visible(*n, sources)
+            && best.is_none_or(|(best_source, _)| source > best_source)
+        {
+            best = Some((source, red));
+        }
+        best.map(|(_, value)| red_ref(value))
     }
 }
 
@@ -89,7 +137,7 @@ pub struct RedScopeEvent {
     pub change: RedScopeChange,
 }
 
-pub type RedScope = std::rc::Rc<Vec<RedScopeEvent>>;
+pub type RedScope = std::sync::Arc<Vec<RedScopeEvent>>;
 
 /// A persistent entry in `reducibilityExtraExt`.
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -121,6 +169,46 @@ pub struct Reducibility {
 fn red_version() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+#[derive(Clone)]
+pub(crate) struct ProofReducibilityBase {
+    entries: SharedMap<Name, Option<Red>>,
+    imported: RedIndex,
+    sources: crate::shared::Shared<Vec<u64>>,
+    extra: im::Vector<RedExtra>,
+    scope: RedScope,
+    overrides: SharedMap<Name, Red>,
+    version: u64,
+}
+
+impl Reducibility {
+    pub(crate) fn snapshot_for_proof_worker(&self) -> ProofReducibilityBase {
+        ProofReducibilityBase {
+            entries: self.entries.clone(),
+            imported: self.imported.clone(),
+            sources: self.sources.clone(),
+            extra: self.extra.clone(),
+            scope: self.scope.clone(),
+            overrides: self.overrides.clone(),
+            version: self.version,
+        }
+    }
+}
+
+impl ProofReducibilityBase {
+    pub(crate) fn install(&self) -> Reducibility {
+        Reducibility {
+            entries: self.entries.clone(),
+            imported: self.imported.clone(),
+            sources: self.sources.clone(),
+            extra: self.extra.clone(),
+            scope: self.scope.clone(),
+            overrides: self.overrides.clone(),
+            memo: red_memo(),
+            version: self.version,
+        }
+    }
 }
 
 fn red_memo() -> std::cell::OnceCell<Box<[std::cell::Cell<Option<(Name, Red)>>; 1024]>> {
@@ -173,7 +261,7 @@ impl Reducibility {
 
     /// Install the local state of `reducibilityExtraExt` in the current lexical scope.
     pub(crate) fn set_scope(&mut self, scope: &RedScope) -> bool {
-        if std::rc::Rc::ptr_eq(&self.scope, scope) {
+        if std::sync::Arc::ptr_eq(&self.scope, scope) {
             return false;
         }
         self.scope.clone_from(scope);
@@ -240,12 +328,16 @@ impl Reducibility {
         let table = self.memo.get_or_init(|| vec![std::cell::Cell::new(None); 1024].into_boxed_slice().try_into().unwrap());
         let memo = &table[Self::slot(n)];
         if let Some((key, value)) = memo.get() && key == n { return value; }
-        let value = self.overrides.get(&n).or_else(|| self.get(&n)).copied().unwrap_or(Red::Semireducible);
+        let value = if !self.overrides.is_empty() { self.overrides.get(&n) } else { None }
+            .or_else(|| self.get(&n))
+            .copied()
+            .unwrap_or(Red::Semireducible);
         memo.set(Some((n, value)));
         value
     }
+    #[inline]
     pub fn get(&self, n: &Name) -> Option<&Red> {
-        if let Some(value) = self.entries.get(n) { return value.as_ref(); }
+        if !self.entries.is_empty() && let Some(value) = self.entries.get(n) { return value.as_ref(); }
         self.imported.lookup_visible(n, &self.sources)
     }
     pub fn insert(&mut self, n: Name, value: Red) -> Option<Red> {
@@ -286,6 +378,23 @@ impl Reducibility {
         self.memo.take();
         self.changed();
     }
+    fn from_flat(
+        entries: SharedMap<Name, Option<Red>>,
+        imported: RedIndex,
+        sources: Vec<u64>,
+        extra: im::Vector<RedExtra>,
+    ) -> Self {
+        Self {
+            entries,
+            imported,
+            sources: sources.into(),
+            extra,
+            scope: Default::default(),
+            overrides: Default::default(),
+            memo: red_memo(),
+            version: red_version(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -293,7 +402,7 @@ pub struct InstEntry {
     pub name: Name,
     pub class: Name,
     pub prio: u32,
-    pub synth_order: std::rc::Rc<Vec<u32>>,
+    pub synth_order: std::sync::Arc<Vec<u32>>,
     pub scope: Option<Name>,
     /// The module that added it ([`ALWAYS`] for none).
     pub module: u32,
@@ -303,7 +412,7 @@ pub struct InstEntry {
 #[derive(Clone, Default)]
 pub(crate) struct InstanceView {
     len: usize,
-    bits: std::rc::Rc<Vec<u64>>,
+    bits: std::sync::Arc<Vec<u64>>,
 }
 
 impl InstanceView {
@@ -318,7 +427,7 @@ pub enum InstanceScopeAction {
     Open(Name),
     Local(Name, u32),
     Erase(Name),
-    View(std::rc::Rc<InstanceViewChange>),
+    View(std::sync::Arc<InstanceViewChange>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -343,7 +452,7 @@ pub struct InstanceScopeEvent {
     pub action: InstanceScopeAction,
 }
 
-pub type InstanceScope = std::rc::Rc<Vec<InstanceScopeEvent>>;
+pub type InstanceScope = std::sync::Arc<Vec<InstanceScopeEvent>>;
 
 /// The module of entries every declaration sees (Lean's builtin ones).
 pub const ALWAYS: u32 = u32::MAX;
@@ -619,7 +728,7 @@ pub const CONSTS_FORMAT: u32 = 0xC057_0002;
 
 /// A fingerprint of the sources of the types `Info` is written as, which `elab.bin` records: data written by an
 /// elaborator whose types differ is refused rather than misread.
-const SCHEMA: u64 = fnv(include_bytes!("info.rs")) ^ fnv(include_bytes!("meta/discr.rs")).rotate_left(1) ^ fnv(include_bytes!("name/set.rs")).rotate_left(2);
+const SCHEMA: u64 = fnv(include_bytes!("info.rs")) ^ fnv(include_bytes!("meta/discr.rs")).rotate_left(1) ^ fnv(include_bytes!("name/set.rs")).rotate_left(2) ^ fnv(include_bytes!("info/flat.rs")).rotate_left(3);
 
 const fn fnv(b: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -741,12 +850,12 @@ pub struct SetThm {
 struct SimpEntry {
     from: (crate::shared::Identity<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
         crate::shared::Identity<FxHashMap<num_bigint::BigUint, u32>>, crate::shared::Identity<SimpSets>,
-        crate::shared::LayeredSetIdentity<Name>, crate::shared::LayeredSetIdentity<Name>),
+        InfoNameSetIdentity, InfoNameSetIdentity),
     records: std::rc::Rc<[crate::record::Record]>,
     defeq_tags: std::rc::Rc<[(bool, Name)]>,
     to: (crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
         crate::shared::Shared<FxHashMap<num_bigint::BigUint, u32>>,
-        crate::shared::LayeredSet<Name>, crate::shared::LayeredSet<Name>),
+        InfoNameSet, InfoNameSet),
 }
 
 /// The entries [`Info::simp_entries`] keeps, and whether an entry is applying its records.
@@ -764,14 +873,14 @@ pub(crate) struct SimpSaved {
     simp_data: crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
     big_lits: crate::shared::Shared<FxHashMap<num_bigint::BigUint, u32>>,
     saved_simp: crate::shared::Shared<Vec<SavedSimpSet>>,
-    defeq: crate::shared::LayeredSet<Name>,
-    backward_defeq: crate::shared::LayeredSet<Name>,
+    defeq: InfoNameSet,
+    backward_defeq: InfoNameSet,
 }
 
 /// The module's simp sets and defeq tag sets as an entry of Lean code's environment found them ([`Info::simp_identity`]).
 pub(crate) struct SimpIdentity((crate::shared::Identity<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
     crate::shared::Identity<FxHashMap<num_bigint::BigUint, u32>>, crate::shared::Identity<SimpSets>,
-    crate::shared::LayeredSetIdentity<Name>, crate::shared::LayeredSetIdentity<Name>));
+    InfoNameSetIdentity, InfoNameSetIdentity));
 
 /// A simp set read in place from `simp.bin`: the log a [`SimpSet`] keeps, written flat.
 #[derive(Clone, Copy)]
@@ -1686,10 +1795,10 @@ pub struct UnificationHintScope {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UnificationHintAction {
     Open(Name),
-    View(std::rc::Rc<UnificationHintView>),
+    View(std::sync::Arc<UnificationHintView>),
 }
 
-pub type UnificationHintScopes = std::rc::Rc<Vec<UnificationHintScope>>;
+pub type UnificationHintScopes = std::sync::Arc<Vec<UnificationHintScope>>;
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct UnificationHints {
@@ -1738,22 +1847,18 @@ impl EntryRank {
     }
 }
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Default)]
 pub struct Info {
     /// The module view this one materializes ([`Info::module_view`]), by its visible modules: the view fields hold its
     /// entries, and [`Info::restore`] takes back only a state of the same view.
-    #[serde(skip)]
     view: Option<u64>,
     /// The literals beyond `u64` in discrimination tree keys, numbered.
     pub big_lits: crate::shared::Shared<FxHashMap<num_bigint::BigUint, u32>>,
     /// The simp sets, mapped from `simp.bin`.
-    #[serde(skip)]
     pub simp_sets: crate::shared::Shared<SimpSets>,
     /// The simp sets while the data is read, which `save` writes to `simp.bin`; during a run, what the run adds to
     /// them (`Meta::add_entry`), which [`Info::simp_set`] shows after the mapped sets.
-    #[serde(skip)]
     pub(crate) simp_data: crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
-    #[serde(skip)]
     saved_simp: crate::shared::Shared<Vec<SavedSimpSet>>,
     /// What the latest entries of Lean code's environment made of the module's simp sets ([`Info::entered_simp`]),
     /// shared by the clones of this state. Native runs enter the same environment again and again (`overlay::enter`),
@@ -1761,17 +1866,14 @@ pub struct Info {
     /// an entry adding the same theorems to the same sets takes the sets the first one made. The kept entries keep
     /// the sets they made alive, and the module's own change to its sets drops them: they share the sets the entry
     /// left alone, which the change would copy.
-    #[serde(skip)]
     simp_entries: std::rc::Rc<std::cell::RefCell<SimpEntries>>,
     /// Simp entries added in the zygote while an asynchronous `simp-restage` helper child is writing `simp-N.bin`.
-    #[serde(skip)]
     pub(crate) simp_restage_delta: Option<Vec<SimpDelta>>,
     /// Unscoped instance entries added in the zygote while an asynchronous `inst-restage` helper child is writing `inst-N.bin`.
-    #[serde(skip)]
     pub(crate) inst_restage_delta: Option<Vec<(Box<[crate::meta::discr::Key]>, u32)>>,
     pub simprocs: crate::shared::Shared<Vec<SimprocEntry>>,
     pub red: Reducibility,
-    pub instances: crate::shared::AppendVec<InstEntry>,
+    pub instances: InstVec,
     /// Total instance records loaded or added (matches `instances.len()` outside local-only appends).
     instance_records: usize,
     default_instance_records: usize,
@@ -1779,57 +1881,53 @@ pub struct Info {
     /// instances are already in `inst_trie` and never re-activated via `inst_keys`).
     inst_keys: crate::shared::LayeredMap<u32, Box<[crate::meta::discr::Key]>>,
     /// The entries modules added, with the module of each, in load order.
-    added: crate::shared::AppendVec<(u32, Added)>,
+    added: AddedLog,
+    /// Precomputed mapped namespace index for the snapshot prefix of `added`.
+    namespace_flat: Option<FlatInfo>,
     /// The modules that declared each namespace (their namespace entries among `added`), indexed up to
     /// `namespace_indexed` on use: each namespace's latest link in `namespace_links`.
-    #[serde(skip)]
     namespace_heads: crate::shared::LayeredMap<Name, u32>,
     /// Links of a module that declared a namespace and the namespace's earlier link ([`NO_LINK`] for none).
-    #[serde(skip)]
     namespace_links: crate::shared::AppendVec<(u32, u32)>,
-    #[serde(skip)]
     namespace_indexed: usize,
     /// Sources in record load order, including replacement modules.
     source_order: crate::shared::Shared<Vec<u32>>,
     /// The discrimination tree of every unscoped instance loaded, each inserted once; a view sees those
     /// `inst_view` holds. Saved flat to `inst.bin` and mapped read-only on load.
-    #[serde(skip)]
     pub inst_trie: crate::meta::discr::InstTrie,
     /// The instances the current view sees.
-    #[serde(skip)]
     pub(crate) inst_view: InstanceView,
     /// Which of the first `inst_private.0` instances have a private name.
-    #[serde(skip)]
-    inst_private: (usize, std::rc::Rc<Vec<u64>>),
+    inst_private: (usize, std::sync::Arc<Vec<u64>>),
     /// Visible registrations in each namespace, in the order the import view added them.
     pub(crate) scoped_instances: SharedMap<Name, im::Vector<u32>>,
     /// Lean's `defaultInstanceExtension`: each class's default instances with their priorities and modules, in load
     /// order; `Meta::default_instances` orders them as the current module's import adds them.
     pub default_instances: SharedMap<Name, Vec<(Name, u32, u32)>>,
-    pub classes: crate::shared::NameBitMap<ClassInfo>,
-    pub structures: crate::shared::LayeredMap<Name, StructInfo>,
-    pub aux_parent_projections: crate::shared::LayeredMap<Name, (u32, bool)>,
-    pub projections: crate::shared::NameBitMap<ProjInfo>,
-    pub matchers: crate::shared::NameBitMap<MatcherInfo>,
-    pub sparse_cases_on: crate::shared::LayeredMap<Name, SparseCasesOnInfo>,
+    pub classes: ClassMap,
+    pub structures: StructMap,
+    pub aux_parent_projections: AuxParentProjMap,
+    pub projections: ProjMap,
+    pub matchers: MatcherMap,
+    pub sparse_cases_on: SparseCasesMap,
     /// The argument kinds of the realized congruence theorems `f.congr_simp` and `f.hcongr_N` (`congrKindsExt`).
-    pub congr_kinds: crate::shared::LayeredMap<Name, Box<[CongrArgKind]>>,
-    pub aux_recursors: crate::shared::NameBitSet,
+    pub congr_kinds: CongrKindsMap,
+    pub aux_recursors: InfoNameSet,
     /// `@[match_pattern]` definitions, which match reduction may unfold at any transparency.
     pub match_patterns: crate::name::NameSet,
-    pub no_confusion: crate::shared::LayeredSet<Name>,
-    pub elab_as_elim: crate::shared::LayeredSet<Name>,
-    pub elab_without_expected_type: crate::shared::LayeredSet<Name>,
+    pub no_confusion: InfoNameSet,
+    pub elab_as_elim: InfoNameSet,
+    pub elab_without_expected_type: InfoNameSet,
     pub coes: SharedMap<Name, CoeInfo>,
-    pub coe_decls: crate::shared::LayeredSet<Name>,
+    pub coe_decls: InfoNameSet,
     /// Lean's `aliasExtension`: each alias's targets with their modules, the latest loaded first; `Meta::alias_targets`
     /// orders them as the current module's import adds them.
     pub aliases: SharedMap<Name, Vec<(Name, u32)>>,
-    pub protected: crate::shared::LayeredSet<Name>,
+    pub protected: InfoNameSet,
     pub namespaces: crate::name::NameSet,
     /// Declarations tagged by Lean’s `Meta.recExt`, including packed functions and recursive theorems.
-    pub recursive: crate::name::NameSet,
-    pub structural_rec: crate::shared::LayeredMap<Name, u32>,
+    pub recursive: InfoNameSet,
+    pub structural_rec: StructuralRecMap,
     /// The additional import dependencies each module recorded (Lean's `extraModUses`, whose state a module starts
     /// empty): the module that recorded it, the dependency's module, whether exported and whether `meta`. A lane adds
     /// to a layer of its own over the zygote's set.
@@ -1843,7 +1941,6 @@ pub struct Info {
     /// (`custom_eliminator`), which load order need not follow. Scoped entries are left out.
     pub custom_eliminators: SharedMap<(bool, Vec<Name>), Vec<(u32, Name)>>,
     /// The current module view's entry order (`EntryRank`).
-    #[serde(skip)]
     pub entry_rank: EntryRank,
     /// `@[ext]` theorems (Lean's `extExtension`) with their modules, in load order.
     pub ext_theorems: im::Vector<(ExtEntry, u32)>,
@@ -1861,23 +1958,21 @@ pub struct Info {
     /// The discrimination tree keys of the simp theorems `simp [c]` (`simp [← c]` when the flag
     /// is set) makes of a theorem whose statement has `no_index` annotations, which the
     /// environment export drops; one per theorem in `preprocess` order.
-    pub no_index_keys: crate::shared::LayeredMap<(Name, bool), Vec<Vec<crate::meta::discr::Key>>>,
+    pub no_index_keys: NoIndexMap,
     /// Theorems with Lean's `@[defeq]` tag (proved by `rfl`), which `dsimp` may use.
-    pub defeq: crate::shared::LayeredSet<Name>,
+    pub defeq: InfoNameSet,
     /// Theorems with Lean's `@[backward_defeq]` tag (definitional equations at default transparency, a superset of
     /// `defeq`), which `dsimp` uses under `backward.defeqAttrib.useBackward`.
-    pub backward_defeq: crate::shared::LayeredSet<Name>,
+    pub backward_defeq: InfoNameSet,
     /// Mathlib's `@[eqns]` overrides: a declaration's equation theorems, which `getEqnsFor?`
     /// returns before Lean's own.
     pub eqns: SharedMap<Name, Vec<Name>>,
     /// Definitions by well-founded recursion and by `partial_fixpoint`, `inductive_fixpoint` or
     /// `coinductive_fixpoint` (Lean's `WF` and `PartialFixpoint` `eqnInfoExt`).
-    pub wf_rec: crate::shared::LayeredSet<Name>,
-    pub partial_fixpoint: crate::shared::LayeredSet<Name>,
-    #[serde(skip)]
+    pub wf_rec: InfoNameSet,
+    pub partial_fixpoint: InfoNameSet,
     views: crate::shared::Shared<Views>,
     /// True in a single-module forked lane: inherited view caches stay read-only and are never retired.
-    #[serde(skip)]
     in_lane: bool,
 }
 
@@ -1941,33 +2036,14 @@ impl Info {
     /// Write the data to `elab.bin`, `simp.bin`, and `inst.bin` in `dir`, after the stamp of the snapshot whose name
     /// table holds its names and the fingerprint of the types it is written as.
     pub fn save(&self, dir: &std::path::Path, stamp: u64) -> std::io::Result<()> {
-        SimpSets::save(&self.simp_data, &dir.join("simp.bin"), stamp)?;
+        let base = self.simp_sets.backing.is_some().then_some(&*self.simp_sets);
+        SimpSets::save_merged(base, &self.simp_data, &dir.join("simp.bin"), stamp)?;
         self.inst_trie.save(&dir.join("inst.bin"), stamp, SCHEMA)?;
-        crate::env::replace_with(&dir.join("elab.bin"), |file| {
-            use std::io::Write;
-            let mut w = std::io::BufWriter::with_capacity(1 << 16, file);
-            w.write_all(&stamp.to_le_bytes())?;
-            w.write_all(&SCHEMA.to_le_bytes())?;
-            bincode::serialize_into(&mut w, self).map_err(std::io::Error::other)?;
-            w.flush()
-        })
+        flat::save_elab(self, &dir.join("elab.bin"), stamp, SCHEMA)
     }
     /// The data `save` wrote to `dir`, for the snapshot with `stamp`.
     pub fn read(dir: &std::path::Path, stamp: u64) -> Info {
-        use std::io::Read;
-        let path = &dir.join("elab.bin");
-        let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let mut reader = std::io::BufReader::with_capacity(64 * 1024, file);
-        let mut header = [0u8; 16];
-        reader.read_exact(&mut header).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let saved = u64::from_le_bytes(header[..8].try_into().expect("elaboration data stamp"));
-        assert_eq!(saved, stamp, "{} was built against another name table; rebuild the snapshot with build-env", path.display());
-        let schema = u64::from_le_bytes(header[8..16].try_into().expect("elaboration data schema"));
-        assert_eq!(schema, SCHEMA, "{} was written by an elaborator with other data types; rebuild it with build-meta", path.display());
-        let mut info: Info = bincode::deserialize_from(&mut reader).expect("elaboration data");
-        info.simp_sets = SimpSets::map(&dir.join("simp.bin"), stamp).into();
-        info.inst_trie = crate::meta::discr::InstTrie::map(&dir.join("inst.bin"), stamp, SCHEMA);
-        info
+        flat::read_elab(dir, stamp, SCHEMA)
     }
     pub fn red(&self, n: Name) -> Red {
         self.red.lookup(n)
@@ -2019,11 +2095,63 @@ impl IndexRuns {
     }
 }
 
+enum RunsRef<'a> {
+    Heap(&'a IndexRuns),
+    Flat(&'a [flat::RunRec], usize),
+}
+
+impl<'a> RunsRef<'a> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Heap(r) => r.len(),
+            Self::Flat(_, len) => *len,
+        }
+    }
+    fn iter(&self) -> impl Iterator<Item = usize> + 'a {
+        let mut idx = 0usize;
+        let mut cur = 0u32;
+        let mut rem = 0u32;
+        let slice_len = match self {
+            Self::Heap(r) => r.runs.len(),
+            Self::Flat(r, _) => r.len(),
+        };
+        let heap = match self {
+            Self::Heap(r) => Some(r.runs.as_slice()),
+            Self::Flat(..) => None,
+        };
+        let flat = match self {
+            Self::Flat(r, _) => Some(*r),
+            Self::Heap(..) => None,
+        };
+        std::iter::from_fn(move || {
+            while rem == 0 {
+                if idx >= slice_len {
+                    return None;
+                }
+                let (s, n) = match (heap, flat) {
+                    (Some(h), _) => h[idx],
+                    (None, Some(f)) => (f[idx].start, f[idx].len),
+                    _ => unreachable!(),
+                };
+                idx += 1;
+                cur = s;
+                rem = n;
+            }
+            let out = cur as usize;
+            cur += 1;
+            rem -= 1;
+            Some(out)
+        })
+    }
+}
+
 #[derive(Clone, Default)]
 struct Views {
+    base_flat: Option<FlatInfo>,
+    base_sources_indexed: usize,
     added: usize,
     instances: usize,
-    /// Each source's indices among the entries modules added and among the instances.
+    /// Each source's indices among the entries modules added and among the instances (post-snapshot overrides/additions).
     sources: std::collections::BTreeMap<u32, (IndexRuns, IndexRuns)>,
     source_positions: FxHashMap<u32, u32>,
     red: RedIndex,
@@ -2048,6 +2176,76 @@ struct Views {
 const MAX_PROJECT_VIEWS: usize = 256;
 
 impl Views {
+    fn from_flat(flat: FlatInfo, inst_indexed: usize) -> Self {
+        Self {
+            added: flat.added_len(),
+            instances: inst_indexed,
+            base_sources_indexed: flat.source_order().len(),
+            red: RedIndex::from_flat(flat.clone()),
+            base_flat: Some(flat),
+            ..Self::default()
+        }
+    }
+
+    #[inline]
+    fn has_source(&self, m: u32) -> bool {
+        if self.sources.contains_key(&m) {
+            return true;
+        }
+        self.base_flat
+            .as_ref()
+            .and_then(|f| f.dep_source(m))
+            .is_some_and(|d| d.added_count > 0 || d.inst_count > 0)
+    }
+
+    #[inline]
+    fn source_pos(&self, m: u32) -> u32 {
+        if let Some(&pos) = self.source_positions.get(&m) {
+            return pos;
+        }
+        self.base_flat
+            .as_ref()
+            .and_then(|f| f.dep_source(m))
+            .filter(|d| d.pos != u32::MAX)
+            .map(|d| d.pos)
+            .expect("indexed source position")
+    }
+
+    #[inline]
+    fn source_runs(&self, m: u32) -> Option<(RunsRef<'_>, RunsRef<'_>)> {
+        if let Some((a, i)) = self.sources.get(&m) {
+            return Some((RunsRef::Heap(a), RunsRef::Heap(i)));
+        }
+        let f = self.base_flat.as_ref()?;
+        let d = f.dep_source(m)?;
+        if d.added_count == 0 && d.inst_count == 0 {
+            return None;
+        }
+        Some((
+            RunsRef::Flat(f.dep_runs(d.added_runs_start, d.added_runs_len), d.added_count as usize),
+            RunsRef::Flat(f.dep_runs(d.inst_runs_start, d.inst_runs_len), d.inst_count as usize),
+        ))
+    }
+
+    fn ensure_mutable_source(&mut self, module: u32) -> &mut (IndexRuns, IndexRuns) {
+        self.sources.entry(module).or_insert_with(|| {
+            if let Some(f) = &self.base_flat && let Some(d) = f.dep_source(module) {
+                let mut ar = IndexRuns::default();
+                for r in f.dep_runs(d.added_runs_start, d.added_runs_len) {
+                    ar.runs.push((r.start, r.len));
+                }
+                ar.len = d.added_count as usize;
+                let mut ir = IndexRuns::default();
+                for r in f.dep_runs(d.inst_runs_start, d.inst_runs_len) {
+                    ir.runs.push((r.start, r.len));
+                }
+                ir.len = d.inst_count as usize;
+                (ar, ir)
+            } else {
+                Default::default()
+            }
+        })
+    }
     fn alloc_layer(&mut self, view: Box<View>) -> usize {
         if let Some(slot) = self.free_layers.pop() {
             debug_assert!(self.layers[slot].is_none());
@@ -2107,20 +2305,44 @@ impl Views {
     }
 
     fn index(&mut self, info: &Info) {
-        for (i, &module) in info.source_order.iter().enumerate().skip(self.source_positions.len()) {
+        if self.base_flat.is_none()
+            && self.added == 0
+            && self.instances == 0
+            && let Some(flat) = info.added.base()
+            && info.added.base_len() == flat.added_len()
+            && info.instances.base_len() == flat.inst_len()
+            && info.instance_records >= flat.inst_len()
+        {
+            self.base_flat = Some(flat.clone());
+            self.added = flat.added_len();
+            self.instances = flat.inst_len();
+            self.base_sources_indexed = flat.source_order().len();
+            self.red = RedIndex::from_flat(flat.clone());
+        }
+        let pos_skip = self.base_sources_indexed + self.source_positions.len();
+        for (i, &module) in info.source_order.iter().enumerate().skip(pos_skip) {
             self.source_positions.insert(module, i as u32);
         }
         for i in self.added..info.added.len() {
-            let (module, entry) = &info.added[i];
-            self.sources.entry(*module).or_default().0.push(i);
-            if self.disk.is_some() && let Added::Red(name, value) = entry {
-                let source = self.source_positions[module];
-                self.red.insert_source(*name, source, *value);
+            if let Some((module, entry)) = info.added.extra_ref(i) {
+                self.ensure_mutable_source(*module).0.push(i);
+                if self.disk.is_some() && let Added::Red(name, value) = entry {
+                    let source = self.source_pos(*module);
+                    self.red.insert_source(*name, source, *value);
+                }
+            } else {
+                let (module, entry) = info.added.get_owned(i);
+                self.ensure_mutable_source(module).0.push(i);
+                if self.disk.is_some() && let Added::Red(name, value) = entry {
+                    let source = self.source_pos(module);
+                    self.red.insert_source(name, source, value);
+                }
             }
         }
         // The scope appends local candidates after the registrations that carry import keys.
         for i in self.instances..info.instance_records {
-            self.sources.entry(info.instances[i].module).or_default().1.push(i);
+            let module = info.instances.at(i).module;
+            self.ensure_mutable_source(module).1.push(i);
         }
         self.added = info.added.len();
         self.instances = info.instance_records;
@@ -2156,22 +2378,24 @@ impl Info {
         self.index_namespaces();
         let links = &self.namespace_links;
         let mut link = self.namespace_heads.get(&n).copied().unwrap_or(NO_LINK);
-        std::iter::from_fn(move || {
+        let extra = std::iter::from_fn(move || {
             if link == NO_LINK { return None; }
             let (m, earlier) = links[link as usize];
             link = earlier;
             Some(m)
-        })
+        });
+        let flat = self.namespace_flat.as_ref().into_iter().flat_map(move |f| f.ns_modules(n));
+        extra.chain(flat)
     }
 
     /// Index the namespace entries added so far for [`Info::namespace_modules`]. A lanes build's zygote indexes them
     /// before it forks, so that each lane's process inherits the index instead of building it.
     pub fn index_namespaces(&mut self) {
         for i in self.namespace_indexed..self.added.len() {
-            if let (m, Added::Namespace(x)) = &self.added[i] {
+            if let Some((m, x)) = self.added.module_and_ns(i) {
                 let link = u32::try_from(self.namespace_links.len()).expect("namespace links below 2^32");
-                let earlier = self.namespace_heads.insert(*x, link).unwrap_or(NO_LINK);
-                self.namespace_links.push((*m, earlier));
+                let earlier = self.namespace_heads.insert(x, link).unwrap_or(NO_LINK);
+                self.namespace_links.push((m, earlier));
             }
         }
         self.namespace_indexed = self.added.len();
@@ -2186,13 +2410,18 @@ impl Info {
         let n = self.instances.len();
         let (known, private) = &mut self.inst_private;
         if *known < n {
-            let bits = std::rc::Rc::make_mut(private);
+            let bits = std::sync::Arc::make_mut(private);
             bits.resize(n.div_ceil(64), 0);
-            for (i, e) in self.instances.iter().enumerate().skip(*known) {
-                if names.is_private(e.name) { bits[i / 64] |= 1 << (i % 64); }
+            for i in *known..n {
+                if names.is_private(self.instances.at(i).name) { bits[i / 64] |= 1 << (i % 64); }
             }
             *known = n;
         }
+    }
+
+    /// Release cached multi-module import views once the sole module in a single-module build has entered its view.
+    pub fn clear_views(&mut self) {
+        self.views = Default::default();
     }
 
     /// Mark this `Info` as belonging to a forked single-module lane: freeze layered base maps and keep inherited
@@ -2220,6 +2449,7 @@ impl Info {
         self.elab_without_expected_type.freeze_for_lane();
         self.coe_decls.freeze_for_lane();
         self.protected.freeze_for_lane();
+        self.recursive.freeze_for_lane();
         self.defeq.freeze_for_lane();
         self.backward_defeq.freeze_for_lane();
         self.wf_rec.freeze_for_lane();
@@ -2425,7 +2655,7 @@ impl Info {
         let (mut prefix, mut layer) = (0, 0);
         let mut saved = None;
         for &m in &sources[..split] {
-            if !views.sources.contains_key(&m) || (m != ALWAYS && !visible.contains(m)) { continue; }
+            if !views.has_source(m) || (m != ALWAYS && !visible.contains(m)) { continue; }
             (m, m == ALWAYS || modules.sees_entry(visible, m, || true)).hash(&mut hash);
             let key = hash.finish();
             dependencies.push((m, key));
@@ -2451,9 +2681,9 @@ impl Info {
             if !views.materializes(count, dependencies.len(), key) { continue; }
             self.restore_view(views.layers[layer].as_ref().expect("live import view"));
             for &(m, _) in &dependencies[first..count] {
-                let (added, imported) = &views.sources[&m];
-                if views.disk.is_some() { self.red.import_source(&views.red, views.source_positions[&m]); }
-                self.apply_view_source(names, modules, visible, m, added, imported, views.disk.is_some());
+                let (added, imported) = views.source_runs(m).expect("indexed source");
+                if views.disk.is_some() { self.red.import_source(&views.red, views.source_pos(m)); }
+                self.apply_view_source(names, modules, visible, m, &added, &imported, views.disk.is_some());
             }
             layer = views.alloc_layer(Box::new(self.capture_view()));
             views.bases.insert(key, layer);
@@ -2488,7 +2718,7 @@ impl Info {
         let (mut prefix, mut layer) = (0, 0);
         let mut saved = None;
         for &m in &sources[..split] {
-            if !views.sources.contains_key(&m) || (m != ALWAYS && !visible.contains(m)) { continue; }
+            if !views.has_source(m) || (m != ALWAYS && !visible.contains(m)) { continue; }
             (m, m == ALWAYS || modules.sees_entry(visible, m, || true)).hash(&mut hash);
             let key = hash.finish();
             dependencies.push(m);
@@ -2500,7 +2730,7 @@ impl Info {
         let mut proj_checkpoint = None;
         let mut pending = Vec::new();
         for &m in &sources[split..] {
-            let Some((added, instances)) = views.sources.get(&m) else { continue };
+            let Some((added, instances)) = views.source_runs(m) else { continue };
             if m != ALWAYS && !visible.contains(m) { continue; }
             let private = m == ALWAYS || modules.sees_entry(visible, m, || true);
             proj_prefix = project_prefix(proj_prefix, m, private, added.len(), instances.len());
@@ -2529,15 +2759,15 @@ impl Info {
                 self.restore_view(&View::default());
             }
             for &m in &dependencies[prefix..] {
-                let (added, imported) = &views.sources[&m];
-                if shared_red { self.red.import_source(&views.red, views.source_positions[&m]); }
-                self.apply_view_source(names, modules, visible, m, added, imported, shared_red);
+                let (added, imported) = views.source_runs(m).expect("indexed source");
+                if shared_red { self.red.import_source(&views.red, views.source_pos(m)); }
+                self.apply_view_source(names, modules, visible, m, &added, &imported, shared_red);
             }
         }
         for m in pending {
-            let (added, instances) = &views.sources[&m];
-            if shared_red { self.red.import_source(&views.red, views.source_positions[&m]); }
-            self.apply_view_source(names, modules, visible, m, added, instances, shared_red);
+            let (added, instances) = views.source_runs(m).expect("indexed source");
+            if shared_red { self.red.import_source(&views.red, views.source_pos(m)); }
+            self.apply_view_source(names, modules, visible, m, &added, &instances, shared_red);
         }
         self.views = views;
         if build_instance_view {
@@ -2551,45 +2781,61 @@ impl Info {
         let n = self.instances.len();
         let (known, private) = &mut self.inst_private;
         if *known < n {
-            let bits = std::rc::Rc::make_mut(private);
+            let bits = std::sync::Arc::make_mut(private);
             bits.resize(n.div_ceil(64), 0);
-            for (i, e) in self.instances.iter().enumerate().skip(*known) {
-                if names.is_private(e.name) { bits[i / 64] |= 1 << (i % 64); }
+            for i in *known..n {
+                if names.is_private(self.instances.at(i).name) { bits[i / 64] |= 1 << (i % 64); }
             }
             *known = n;
         }
         let private = &self.inst_private.1;
         let mut bits = vec![0u64; n.div_ceil(64)];
         let indexed = self.views.instances;
+        let mark_runs = |bits: &mut [u64], see_priv: bool, start: u32, len: u32| {
+            let s = start as usize;
+            let e = s + len as usize;
+            let mut cur = s;
+            while cur < e {
+                let w = cur / 64;
+                let lo = cur & 63;
+                let w_end = ((w + 1) * 64).min(e);
+                let cnt = w_end - cur;
+                let mask = if cnt == 64 { u64::MAX } else { ((1u64 << cnt) - 1) << lo };
+                bits[w] |= if see_priv { mask } else { mask & !private[w] };
+                cur = w_end;
+            }
+        };
+        if let Some(flat) = &self.views.base_flat {
+            for ds in flat.dep_sources() {
+                let m = ds.module;
+                if ds.inst_runs_len == 0 || self.views.sources.contains_key(&m) || (m != ALWAYS && !visible.contains(m)) {
+                    continue;
+                }
+                let see_priv = m == ALWAYS || modules.sees_entry(visible, m, || true);
+                for r in flat.dep_runs(ds.inst_runs_start, ds.inst_runs_len) {
+                    mark_runs(&mut bits, see_priv, r.start, r.len);
+                }
+            }
+        }
         for (&m, (_, instances)) in &self.views.sources {
             if instances.runs.is_empty() || (m != ALWAYS && !visible.contains(m)) {
                 continue;
             }
             let see_priv = m == ALWAYS || modules.sees_entry(visible, m, || true);
             for &(start, len) in &instances.runs {
-                let s = start as usize;
-                let e = s + len as usize;
-                let mut cur = s;
-                while cur < e {
-                    let w = cur / 64;
-                    let lo = cur & 63;
-                    let w_end = ((w + 1) * 64).min(e);
-                    let cnt = w_end - cur;
-                    let mask = if cnt == 64 { u64::MAX } else { ((1u64 << cnt) - 1) << lo };
-                    bits[w] |= if see_priv { mask } else { mask & !private[w] };
-                    cur = w_end;
-                }
+                mark_runs(&mut bits, see_priv, start, len);
             }
         }
         // Any trailing local candidates beyond `self.views.instances` (rare after `clear_local_instance_suffix`).
-        for (i, e) in self.instances.iter().enumerate().skip(indexed) {
+        for i in indexed..n {
+            let e = self.instances.at(i);
             if e.module != ALWAYS && !visible.contains(e.module) { continue; }
             let private_name = private[i / 64] & (1 << (i % 64)) != 0;
             if !private_name || e.module == ALWAYS || modules.sees_entry(visible, e.module, || true) {
                 bits[i / 64] |= 1 << (i % 64);
             }
         }
-        self.inst_view = InstanceView { len: n, bits: std::rc::Rc::new(bits) };
+        self.inst_view = InstanceView { len: n, bits: std::sync::Arc::new(bits) };
     }
     /// Retain the shared branch points of the build's dependency import sequences. Sources between two
     /// branch points can update one view without retaining their intermediate persistent-map roots.
@@ -2603,14 +2849,14 @@ impl Info {
         let limit = self.source_order[..views.base_sources]
             .iter()
             .copied()
-            .filter(|&m| m != ALWAYS && views.sources.contains_key(&m))
+            .filter(|&m| m != ALWAYS && views.has_source(m))
             .max()
             .map_or(0, |m| m as usize + 1);
         let dep_vis = modules.dep_visibility(limit);
         let active_sources: Vec<(u32, bool)> = self.source_order[..views.base_sources]
             .iter()
             .copied()
-            .filter(|m| views.sources.contains_key(m))
+            .filter(|&m| views.has_source(m))
             .map(|m| (m, m == ALWAYS || !modules.is_module(m)))
             .collect();
         let mut seen_slices: FxHashMap<(&[u64], &[u64]), u64> = FxHashMap::default();
@@ -2680,7 +2926,7 @@ impl Info {
         let mut checkpoint = layer;
         let mut pending = Vec::new();
         for &m in sources {
-            let Some((added, instances)) = views.sources.get(&m) else { continue };
+            let Some((added, instances)) = views.source_runs(m) else { continue };
             if m != ALWAYS && !visible.contains(m) { continue; }
             let private = m == ALWAYS || modules.sees_entry(visible, m, || true);
             prefix = project_prefix(prefix, m, private, added.len(), instances.len());
@@ -2700,9 +2946,9 @@ impl Info {
         const ENTRIES_PER_CHECKPOINT: usize = 256;
         let mut entries = 0;
         for (m, step_prefix) in pending {
-            let (added, instances) = &views.sources[&m];
-            if views.disk.is_some() { self.red.import_source(&views.red, views.source_positions[&m]); }
-            self.apply_view_source(names, modules, visible, m, added, instances, views.disk.is_some());
+            let (added, instances) = views.source_runs(m).expect("indexed source");
+            if views.disk.is_some() { self.red.import_source(&views.red, views.source_pos(m)); }
+            self.apply_view_source(names, modules, visible, m, &added, &instances, views.disk.is_some());
             entries += added.len() + instances.len();
             if !planned || entries >= ENTRIES_PER_CHECKPOINT {
                 let slot = views.alloc_layer(Box::new(self.capture_view()));
@@ -2719,20 +2965,20 @@ impl Info {
     }
     fn apply_view_source(&mut self, names: &Names, modules: &crate::modules::Modules,
         visible: &crate::modules::ModuleSet, m: u32,
-        added: &IndexRuns, instances: &IndexRuns, shared_red: bool) {
+        added: &RunsRef<'_>, instances: &RunsRef<'_>, shared_red: bool) {
         let private = m == ALWAYS || modules.sees_entry(visible, m, || true);
         for i in added.iter() {
-            let a = &self.added[i].1;
             // File builds retain many import views and share their source index. Declaration replays retain
             // flat persistent maps at each prefix, so an isolated realization extends one without flattening
             // the imported index again.
-            if shared_red && matches!(a, Added::Red(..)) { continue; }
-            if private || !matches!(a, Added::DefaultInstance { inst, .. } if names.is_private(*inst)) {
-                self.apply(m, a.clone());
+            if shared_red && self.added.is_red(i) { continue; }
+            let (_, a) = self.added.get_owned(i);
+            if private || !matches!(a, Added::DefaultInstance { inst, .. } if names.is_private(inst)) {
+                self.apply(m, a);
             }
         }
         for i in instances.iter() {
-            let e = &self.instances[i];
+            let e = self.instances.at(i);
             if !private && names.is_private(e.name) { continue; }
             self.register_instance_in_view(i as u32);
         }
@@ -2741,7 +2987,7 @@ impl Info {
     /// Take up instance `index` in the view: a scoped one among its namespace's registrations. The view sees an
     /// unscoped one through `inst_view`.
     pub(crate) fn register_instance_in_view(&mut self, index: u32) {
-        if let Some(namespace) = self.instances[index as usize].scope {
+        if let Some(namespace) = self.instances.at(index as usize).scope {
             self.scoped_instances.entry(namespace).or_default().push_back(index);
         }
     }
@@ -2757,7 +3003,7 @@ impl Info {
         let n = self.instances.len();
         let (known, private) = &mut self.inst_private;
         if *known < n {
-            let bits = std::rc::Rc::make_mut(private);
+            let bits = std::sync::Arc::make_mut(private);
             bits.resize(n.div_ceil(64), 0);
             for (i, e) in self.instances.iter().enumerate().skip(*known) {
                 if names.is_private(e.name) { bits[i / 64] |= 1 << (i % 64); }
@@ -2785,7 +3031,7 @@ impl Info {
             };
             if seen { bits[i / 64] |= 1 << (i % 64); }
         }
-        self.inst_view = InstanceView { len: n, bits: std::rc::Rc::new(bits) };
+        self.inst_view = InstanceView { len: n, bits: std::sync::Arc::new(bits) };
     }
 }
 
@@ -2800,13 +3046,13 @@ mod tests {
         let (n, ns) = (Name(1), Name(2));
         red.insert(n, Red::Irreducible);
         let open = RedScopeEvent { after: 0, change: RedScopeChange::Open(ns) };
-        red.set_scope(&std::rc::Rc::new(vec![open.clone()]));
+        red.set_scope(&std::sync::Arc::new(vec![open.clone()]));
         assert_eq!(red.lookup(n), Red::Irreducible);
         red.add_extra(Some(ns), n, Red::Semireducible);
         assert_eq!(red.lookup(n), Red::Semireducible);
 
         let local = RedScopeEvent { after: 1, change: RedScopeChange::Local(n, Red::Reducible) };
-        let section = std::rc::Rc::new(vec![open, local]);
+        let section = std::sync::Arc::new(vec![open, local]);
         red.set_scope(&section);
         assert_eq!(red.lookup(n), Red::Reducible);
         red.insert(n, Red::ImplicitReducible);
@@ -2816,7 +3062,7 @@ mod tests {
         red.set_scope(&Default::default());
         assert_eq!(red.lookup(n), Red::ImplicitReducible);
         let open_again = RedScopeEvent { after: 2, change: RedScopeChange::Open(ns) };
-        red.set_scope(&std::rc::Rc::new(vec![open_again]));
+        red.set_scope(&std::sync::Arc::new(vec![open_again]));
         assert_eq!(red.lookup(n), Red::Semireducible);
         red.set_scope(&Default::default());
         assert_eq!(red.lookup(n), Red::ImplicitReducible);
@@ -2829,10 +3075,8 @@ mod tests {
         let mut info = Info::default();
         info.added.push((10, Added::Namespace(n)));
         info.added.push((11, Added::Namespace(other)));
-        let encoded = bincode::serialize(&info).unwrap();
         let modules = |info: &mut Info, n| info.namespace_modules(n).collect::<Vec<_>>();
         assert_eq!(modules(&mut info, n), [10]);
-        assert_eq!(bincode::serialize(&info).unwrap(), encoded);
         let mut saved = info.clone();
         let mut branch = info.clone();
         branch.added.push((12, Added::Namespace(n)));
@@ -2841,9 +3085,15 @@ mod tests {
         assert_eq!(modules(&mut saved, n), [13, 10]);
         assert_eq!(modules(&mut info, n), [10]);
         assert_eq!(modules(&mut branch, other), [11]);
-        let mut restored: Info = bincode::deserialize(&bincode::serialize(&branch).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("leap-ns-index-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        branch.save(&dir, 42).unwrap();
+        let mut restored = Info::read(&dir, 42);
         assert_eq!(modules(&mut restored, n), [12, 10]);
         assert_eq!(modules(&mut restored, other), [11]);
+        restored.added.push((14, Added::Namespace(n)));
+        assert_eq!(modules(&mut restored, n), [14, 12, 10]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

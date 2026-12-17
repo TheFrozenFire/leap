@@ -50,7 +50,6 @@ import Layered.Check.NativeMatches
 import Layered.Check.NativeVerdicts
 import Layered.Check.NdjsonBuilders
 import Layered.Check.NdjsonDeps
-import Layered.Check.NdjsonRecords
 import Layered.Check.NdjsonTables
 import Layered.Check.NestedRestoreBasics
 import Layered.Check.NestedRestore
@@ -71,7 +70,6 @@ import Layered.Check.RecursorAssembly
 import Layered.Check.RecursorCanon
 import Layered.Check.RecursorRow
 import Layered.Check.RecursorMinor
-import Layered.Check.ShapePerm
 import Layered.Check.RecursorIH
 import Layered.Check.ShapeRead
 import Layered.Check.RecursorRowBind
