@@ -4023,7 +4023,7 @@ fn verify_command_file_name_non_interference<C: Core>(
     target: &ProbeTarget,
     env0_root: &env::State,
     epoch0: usize,
-    xcache_stored0: usize,
+    xcache_stored0: u64,
     ref_stx: &Obj<lean_rt::views::Syntax>,
     forwarded0: usize,
     mark0: usize,
