@@ -2880,6 +2880,8 @@ impl<C: Core> Meta<C> {
                 rt,
                 &target,
                 &env0_root,
+                epoch0,
+                xcache_stored0,
                 &ref_stx,
                 forwarded0,
                 mark0,
@@ -4020,6 +4022,8 @@ fn verify_command_file_name_non_interference<C: Core>(
     rt: &mut Rt<MetaHost<C>>,
     target: &ProbeTarget,
     env0_root: &env::State,
+    epoch0: usize,
+    xcache_stored0: usize,
     ref_stx: &Obj<lean_rt::views::Syntax>,
     forwarded0: usize,
     mark0: usize,
@@ -4048,6 +4052,14 @@ fn verify_command_file_name_non_interference<C: Core>(
     let Ok(snap1_opt) = snap1_raw else {
         return false;
     };
+    let env1_obj = env1_ref.to_owned();
+    // Reclaim any temporary constants discarded via `withoutModifyingEnv` (e.g. `evalExpr` inside
+    // config elaborators) before verifying that Pass 1 left the engine's constant table unchanged.
+    match forget_unseen(rt, epoch0, env1_obj.borrow()) {
+        Ok(true) => rt.elab().m.engine().xcache_keep_stored_by(xcache_stored0),
+        Ok(false) => {}
+        Err(_) => return false,
+    }
     let frontend_ref_addrs: Vec<usize> = frontend_ckpt_before
         .map(|c| c.refs.iter().map(|(r, _)| r.borrow().addr()).collect())
         .unwrap_or_default();
@@ -4068,7 +4080,6 @@ fn verify_command_file_name_non_interference<C: Core>(
     let Some(real_file_obj) = rt.host.file_name_obj.clone() else {
         return false;
     };
-    let env1_obj = env1_ref.to_owned();
     let aux_name_after_1 = {
         let e = rt.elab();
         (e.aux_name_base, e.aux_name_idx, e.aux_name_parents.clone())
@@ -4138,8 +4149,22 @@ fn verify_command_file_name_non_interference<C: Core>(
         rt.io.clear_path_redirect();
         let cmd_obs2 = rt.io.swap_observed(saved_obs2).unwrap_or_default();
 
+        let out2 = extract_command_out(&r2).map(|(e2, n2, s2)| (e2.to_owned(), n2, s2));
+        let forget2_ok = if let Some((env2_obj, _, _)) = out2.as_ref() {
+            match forget_unseen(rt, epoch0, env2_obj.borrow()) {
+                Ok(true) => {
+                    rt.elab().m.engine().xcache_keep_stored_by(xcache_stored0);
+                    true
+                }
+                Ok(false) => true,
+                Err(_) => false,
+            }
+        } else {
+            false
+        };
+
         // Snapshot Pass 2's final `ST.Ref` values and messages BEFORE restoring Pass 1's state.
-        let mut refs_match = !undo2.non_undoable;
+        let mut refs_match = forget2_ok && !undo2.non_undoable;
         if refs_match && let Some(after1) = frontend_ckpt_after_1.as_ref() {
             for (r, v1) in &after1.refs {
                 let v2 = r.borrow().get_owned();
@@ -4198,10 +4223,10 @@ fn verify_command_file_name_non_interference<C: Core>(
             && snap_msgs2.as_ref() == Some(&snap_msgs1);
 
         if pass2_clean
-            && let Some((env2_ref, next2, scopes2_none)) = extract_command_out(&r2)
-            && scopes2_none
-            && next1 == next2
-            && let (Ok(e1), Ok(e2)) = (env::Env::of(env1_obj.borrow()), env::Env::of(env2_ref))
+            && let Some((env2_obj, next2, scopes2_none)) = out2.as_ref()
+            && *scopes2_none
+            && next1 == *next2
+            && let (Ok(e1), Ok(e2)) = (env::Env::of(env1_obj.borrow()), env::Env::of(env2_obj.borrow()))
             && env::environments_equivalent(rt, env0_root.ref_handle(), e1, e2).unwrap_or(false)
             && normalize_and_promote_reads(cmd_obs1, &cmd_obs2, &target.pkg_root, &target.probe_root)
         {
@@ -4217,6 +4242,9 @@ fn verify_command_file_name_non_interference<C: Core>(
         }
         if let Ok(e0) = env::Env::of(env0_root.ref_handle()) {
             env::end_forwarded(rt, forwarded0, e0);
+        }
+        if let Ok(true) = forget_unseen(rt, epoch0, env0_root.ref_handle()) {
+            rt.elab().m.engine().xcache_keep_stored_by(xcache_stored0);
         }
     }
 
