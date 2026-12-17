@@ -454,3 +454,10 @@ fn unfold_does_not_take_an_eq_def_another_proof_realized() {
 fn a_clique_s_functional_induction_is_realized_for_its_first_function() {
     check_project(&[("CompPoly", include_str!("../fixtures/funind_clique_realization_owner.lean"))]);
 }
+
+/// The unfolding theorem realized inside a numbered equation keeps its own visibility when
+/// publication waits for the private proof's pending matcher auxiliaries.
+#[test]
+fn nested_realization_keeps_its_export_form() {
+    check_project(&[("CompPoly", include_str!("../fixtures/nested_realization_export.lean"))]);
+}

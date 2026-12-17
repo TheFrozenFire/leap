@@ -205,6 +205,15 @@ impl<C: Core> Elab<C> {
         self.realized_by.get(&n).map(|r| r.consts.clone())
     }
 
+    /// `Environment.realizeConst` merges the new constants of the realization, including
+    /// nested realizations, into the caller's branch. Only the outer request forks its generator.
+    pub(in crate::elab) fn merge_realized(&mut self, key: Name, made: &[Name]) {
+        for &n in made {
+            if n != key { self.note_realized(n); }
+        }
+        self.note_realized(key);
+    }
+
     /// `n` realized on the current branch.
     pub(in crate::elab) fn note_realized(&mut self, n: Name) {
         if self.in_imported_realization {
