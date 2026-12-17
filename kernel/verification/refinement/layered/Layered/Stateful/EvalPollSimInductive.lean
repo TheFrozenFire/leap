@@ -6239,7 +6239,8 @@ private theorem generate_inner_stage3_accepted {own : Option InputId} {input1 ou
   obtain ⟨st2L, st2M⟩ := stage_store_universes wf4.storeLevels wf4.storeMap hst2
   obtain ⟨_, preS2⟩ := body_prefix _ _ st2Run
   obtain ⟨⟨t5, _⟩, midT2, t2Run, run⟩ := body_bind_ok run
-  obtain ⟨htake2, rfl, legalS2⟩ := take_terms_src (allReplies_suffix (preS2 ▸ legal5)) t2Run
+  obtain ⟨htake2, heq5, legalS2⟩ := take_terms_src (allReplies_suffix (preS2 ▸ legal5)) t2Run
+  subst t5
   obtain ⟨c5, hc5, run⟩ := body_bind_lift_ok run
   obtain ⟨v2, hv2, run⟩ := body_bind_lift_ok run
   obtain ⟨ck4, midCk4, ck4Run, run⟩ := body_bind_ok run
