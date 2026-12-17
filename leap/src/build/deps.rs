@@ -748,17 +748,17 @@ fn link_artifact(from: &Path, to: &Path) {
 /// then each module the build made (built or stood in) in build order, with BASE's `head.jsonl`. Every module of the
 /// build has an artifact; one without (a blocked module) fails, naming it.
 /// Whether `dir`, a complete toolchain set, has the programs it ships beside its artifacts (its bin/, the layout
-/// bench/remote/cadical.sh makes and `leapmeta-key.py dir` keys): bin/cadical, which bv_decide runs beside the
+/// bench/cadical.sh makes and `leapmeta-key.py dir` keys): bin/cadical, which bv_decide runs beside the
 /// runtime's `IO.appPath` (bin/lean). `Err`: what to do about a set without them.
 pub fn toolchain_programs(dir: &Path) -> Result<(), String> {
     if dir.join("bin/cadical").is_file() { return Ok(()); }
-    Err(format!("{}: the toolchain set has no bin/cadical: refresh it (bench/remote/leap-refresh.sh), or add its programs \
-        with bench/remote/cadical.sh SET PREVIOUS", dir.display()))
+    Err(format!("{}: the toolchain set has no bin/cadical: refresh it (bench-internal/remote/leap-refresh.sh), or add its programs \
+        with bench/cadical.sh SET PREVIOUS", dir.display()))
 }
 
 /// The Lean core a toolchain set holds, by its contents: the SHA-256 (hex) of its manifest's lines outside LeapMeta,
 /// each with its newline (what `grep -v '^LeapMeta' SET/modules.txt | sha256sum` prints). A project's dependency set
-/// built over a toolchain set records it (`core-id`, bench/remote/deps-part.sh), and a build over one checks it
+/// built over a toolchain set records it (`core-id`, bench-internal/remote/deps-part.sh), and a build over one checks it
 /// ([`for_core`]).
 pub fn core_id(set: &Path) -> String {
     use sha2::Digest;
@@ -774,7 +774,7 @@ pub fn core_id(set: &Path) -> String {
 /// The dependency set a build over DEPS reads when it runs on the toolchain set `toolchain`: DEPS itself when DEPS
 /// records no Lean core (`core-id`: a set not built over a toolchain set) or `toolchain`'s ([`core_id`]); otherwise the
 /// same project's set over `toolchain`'s core that the shared data keeps beside DEPS (`by-core/CORE/NAME`,
-/// bench/remote/deps-publish.sh). Without one the build stops here: DEPS's artifacts import another Lean core than the
+/// bench-internal/remote/deps-publish.sh). Without one the build stops here: DEPS's artifacts import another Lean core than the
 /// one it would run on, which it cannot load.
 pub fn for_core(deps: &Path, toolchain: &Path) -> PathBuf {
     let Ok(recorded) = std::fs::read_to_string(deps.join("core-id")) else { return deps.to_path_buf() };
