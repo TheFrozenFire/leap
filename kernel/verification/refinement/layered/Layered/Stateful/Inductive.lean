@@ -60297,11 +60297,10 @@ private theorem block_stage_auxiliary {s cur out : parse.Input} {k : Model.K} {g
   have hFirstSafe : first.d.unsafe_ = false := (hauxFlags.1 first (List.mem_of_getElem? hFirstAt)).1
   have hFirstParams : first.d.params = nst.ps := hauxParams first (List.mem_of_getElem? hFirstAt)
   simp only [check.Checker.into_parts] at hParts1 hParts2 hParts3 hParts4
-  obtain ⟨ht2, hch1⟩ := Prod.mk.inj (Result.ok_injective hParts1)
-  obtain ⟨ht4, hch2⟩ := Prod.mk.inj (Result.ok_injective hParts2)
-  obtain ⟨ht6, hch3⟩ := Prod.mk.inj (Result.ok_injective hParts3)
-  obtain ⟨ht9, hch4⟩ := Prod.mk.inj (Result.ok_injective hParts4)
-  subst checks1' checks2 checks3 checks4
+  rcases Result.ok_injective hParts1 with ⟨⟩
+  rcases Result.ok_injective hParts2 with ⟨⟩
+  rcases Result.ok_injective hParts3 with ⟨⟩
+  rcases Result.ok_injective hParts4 with ⟨⟩
   rw [hUnivs] at hLevels hStart1 hStart2 hStart3 hUniv
   rw [p1.ctx_eq, hFirstSafe] at hStart1
   rw [p2.ctx_eq, hFirstSafe, hl1, hb1] at hStart2
@@ -60311,10 +60310,6 @@ private theorem block_stage_auxiliary {s cur out : parse.Input} {k : Model.K} {g
   have hSel2 := p2.selectStore; rw [p2.ctx_eq] at hSel2
   have hSel3 := p3.selectStore; rw [p3.ctx_eq] at hSel3
   have hSel4 := p4.selectStore; rw [p4.ctx_eq] at hSel4
-  rw [← ht2] at hRecursive hDeclare2
-  rw [← ht4] at hSel3 hStart3
-  rw [← ht6] at hDeclare3
-  rw [← ht9] at hDeps hDeclare4
   have hDepCtx' := input_context_eq hDepCtx; rw [hDepCtx'] at hKnown
   have hkVal := block_flat_k_value hK
   obtain ⟨hact, hEntryStage, hEntryKeys, hEntryWritten, hEntryArenas, hEntryInputs, hEntryPrimary,
