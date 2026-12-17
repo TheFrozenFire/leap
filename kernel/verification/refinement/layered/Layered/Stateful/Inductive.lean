@@ -44356,6 +44356,25 @@ private theorem DiscoveryEffect.advance_queue
   obtain ⟨e, he, rfl⟩ := List.mem_map.mp family
   exact safe e he d hd
 
+/-- A recursive replacement leaves a usable store for the next child, including
+when auxiliary names are allocated from the template counter. -/
+private theorem DiscoveryStore.replace {rows : U32 → Option env.Decl} {ns last : inductive.Nested}
+    {s out : parse.Input} {i j : U32}
+    (store : DiscoveryStore rows ns s) (bound : i.val < termLen s.t.scope)
+    (run : inductive.Nested.replace ns s i = .ok (.Ok j, last, out)) :
+    DiscoveryStore rows last out ∧ j.val < termLen out.t.scope := by
+  rcases store with ⟨core, wf⟩ | ⟨phys, table, handles, wf, localNames⟩
+  · unfold inductive.Nested.replace at run
+    obtain ⟨_, post, _, valid, result⟩ := nested_replace_cache_step
+      nestedReplaceUncachedNeutral _ _ _ _ _ run core wf bound
+    exact ⟨.inl ⟨post, valid⟩, result j rfl⟩
+  · obtain ⟨shape, post, pre, _, valid, names, result⟩ :=
+      nested_replace_terms_frame phys table handles wf localNames bound run
+    have kept := envHandlesIn_mono_terms phys.store.terms.store post.store.terms.store
+      phys.levels.mem post.levels.mem handles pre
+    have table' : EnvRows out.env rows := by rw [shape]; exact table
+    exact ⟨.inr ⟨post, table', kept, valid, names⟩, result j rfl⟩
+
 section DiscoveryReplace
 
 variable {base s out : parse.Input} {rows : U32 → Option env.Decl} {np : Nat}
@@ -44578,11 +44597,24 @@ private theorem discovery_proj_run {a owner idx : U32}
     exact discovery_result_node (y := .proj owner idx y) post.terms eff memo
       (DiscoveryRewrite.proj step) build ⟨y, rfl, hy⟩
 
+private def DiscoverySource (s : parse.Input) (np : Nat) (x : RawTerm) : Prop :=
+  DiscoveryReadable s x ∧ ∀ i, FreeIn i x → i.val < np
+
+private theorem DiscoverySource.mono {s t : parse.Input} {np : Nat} {x : RawTerm}
+    (h : DiscoverySource s np x) (grow : ArenasExtend s t) : DiscoverySource t np x := by
+  refine ⟨⟨fun i hi => ?_, RawTerm.LevelsOK.mono ?_ _ h.1.2⟩, h.2⟩
+  · obtain ⟨_, dn⟩ := h.1.1 i hi
+    exact ⟨_, dn.mono grow⟩
+  · rintro l ⟨u, dl⟩
+    exact ⟨u, dl.mono grow⟩
+
 private theorem discovery_miss_run
     (store : DiscoveryStore rows ns s)
     (cache : DiscoveryCacheAt lookup primary np ls N L reg s.t.scope ns)
     (read : RawTermDenotes (termCell s.t.scope) i x)
+    (source : DiscoverySource {base with t := s.t} np x)
     (children : ∀ k r, RawTermDenotes (termCell s.t.scope) k r → sizeOf r < sizeOf x →
+      DiscoverySource {base with t := s.t} np r →
       DiscoveryChild base rows lookup primary np ls N L reg ns s k r)
     (noHit : ∀ cb e, closeFreeAt np cb (block_decode N L x) = some e → dexprNoPriv e →
       ¬ ∃ hd levels args ci, ContainerHit lookup primary SessionHead.priv sessionLitSupport reg e hd levels args ci)
@@ -44612,7 +44644,9 @@ private theorem discovery_miss_run
     rw [hv] at get
     cases Result.ok_injective get
     have left := children _ _ h₁ (by simp; omega)
+      ⟨⟨fun i h => source.1.1 i (.inl h), source.1.2.1⟩, fun i h => source.2 i (.inl h)⟩
     have right := children _ _ h₂ (by simp)
+      ⟨⟨fun i h => source.1.1 i (.inr h), source.1.2.2⟩, fun i h => source.2 i (.inr h)⟩
     first
     | exact discovery_binary_run .App .app store cache left right
         (fun _ _ _ _ _ ha hb => ⟨_, _, rfl, ha, hb⟩) (fun _ _ _ _ l r => l.app r noHit) run
@@ -44624,34 +44658,70 @@ private theorem discovery_miss_run
     obtain ⟨_, _, _, hv⟩ := denotes_packed_view_of_cell hc
     rw [hv] at get
     cases Result.ok_injective get
-    exact discovery_let_run store cache (children _ _ h₁ (by simp; omega))
-      (children _ _ h₂ (by simp; omega)) (children _ _ h₃ (by simp)) run
+    exact discovery_let_run store cache (children _ _ h₁ (by simp; omega)
+      ⟨⟨fun i h => source.1.1 i (.inl h), source.1.2.1⟩, fun i h => source.2 i (.inl h)⟩)
+      (children _ _ h₂ (by simp; omega)
+      ⟨⟨fun i h => source.1.1 i (.inr (.inl h)), source.1.2.2.1⟩, fun i h => source.2 i (.inr (.inl h))⟩) (children _ _ h₃ (by simp)
+      ⟨⟨fun i h => source.1.1 i (.inr (.inr h)), source.1.2.2.2⟩, fun i h => source.2 i (.inr (.inr h))⟩) run
   | proj hc h =>
     obtain ⟨_, _, _, hv⟩ := denotes_packed_view_of_cell hc
     rw [hv] at get
     cases Result.ok_injective get
-    exact discovery_proj_run store cache (children _ _ h (by simp)) run
+    exact discovery_proj_run store cache (children _ _ h (by simp)
+      ⟨⟨fun i h => source.1.1 i (.inr h), source.1.2⟩, fun i h => source.2 i h⟩) run
+
+/-- Induct on the decoded term. A cache miss inspects the outermost container
+before descending, and each later child starts at the preceding registry added. -/
+private theorem discovery_replace_run
+    {initial : inductive.Nested} {start : parse.Input} {past : Registry}
+    (slot : ∀ h ci, lookup h = some ci → ci.siblingOccs[ci.sortIdx]? = some ci.occ)
+    (miss : ∀ {st mid added k r}, DiscoveryStore rows st mid →
+      DiscoveryEffect base rows N L np initial start st mid added →
+      DiscoverySource {base with t := mid.t} np r → RawTermDenotes (termCell mid.t.scope) k r →
+      inductive.nested_container_hit
+        inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleShared3SliceU32Bool
+        mid.t mid.env k st.skip_containers.deref (mid.t, mid.env, st.ind_names) = .ok none →
+      ∀ cb e, closeFreeAt np cb (block_decode N L r) = some e → dexprNoPriv e →
+        ¬ ∃ hd levels args ci, ContainerHit lookup primary SessionHead.priv sessionLitSupport
+          (reg ++ added) e hd levels args ci)
+    (hit : ∀ {st mid added k r result final v found}, DiscoveryStore rows st mid →
+      DiscoveryEffect base rows N L np initial start st mid added →
+      DiscoveryCacheAt lookup primary np ls N L (reg ++ added) mid.t.scope st →
+      DiscoverySource {base with t := mid.t} np r → RawTermDenotes (termCell mid.t.scope) k r →
+      inductive.nested_container_hit
+        inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleShared3SliceU32Bool
+        mid.t mid.env k st.skip_containers.deref (mid.t, mid.env, st.ind_names) = .ok (some found) →
+      inductive.Nested.replace_uncached st mid k = .ok (.Ok v, result, final) →
+      DiscoveryResult base rows lookup primary np ls N L (reg ++ added) st mid r result final v)
+    (store : DiscoveryStore rows ns s)
+    (prior : DiscoveryEffect base rows N L np initial start ns s past)
+    (cache : DiscoveryCacheAt lookup primary np ls N L (reg ++ past) s.t.scope ns)
+    (source : DiscoverySource {base with t := s.t} np x)
+    (read : RawTermDenotes (termCell s.t.scope) i x)
+    (run : inductive.Nested.replace ns s i = .ok (.Ok j, last, out)) :
+    DiscoveryResult base rows lookup primary np ls N L (reg ++ past) ns s x last out j := by
+  induction n : sizeOf x using Nat.strong_induction_on generalizing ns s past x i last out j with
+  | ind n ih =>
+    refine discovery_replace_cache slot cache read ?_ run
+    intro next uncached
+    have splitRun := uncached
+    rw [inductive.Nested.replace_uncached.eq_def] at splitRun
+    obtain ⟨opt, probe, _⟩ := bind_eq_ok splitRun
+    cases opt with
+    | some found => exact hit store prior cache source read probe uncached
+    | none =>
+      refine discovery_miss_run store cache read source ?_ (miss store prior source read probe) probe uncached
+      intro k r den smaller src st mid fresh final result v physical effect memo child
+      have den' := den.mono effect.1.2.2.1.cells
+      have after := (physical.replace (rawTermDenotes_lt physical.terms.store.terms.store den') child).1
+      have grow := arenasExtend_terms_of_prefix (s := {base with t := s.t}) store.terms physical.terms effect.1.1
+      have more := prior.trans effect store.terms physical.terms
+      rw [List.append_assoc] at memo
+      refine ⟨after, ?_⟩
+      rw [List.append_assoc]
+      exact ih _ (by omega) physical more memo (src.mono grow) den' child rfl
 
 end DiscoveryReplace
-
-/-- A recursive replacement leaves a usable store for the next child, including
-when auxiliary names are allocated from the template counter. -/
-private theorem DiscoveryStore.replace {rows : U32 → Option env.Decl} {ns last : inductive.Nested}
-    {s out : parse.Input} {i j : U32}
-    (store : DiscoveryStore rows ns s) (bound : i.val < termLen s.t.scope)
-    (run : inductive.Nested.replace ns s i = .ok (.Ok j, last, out)) :
-    DiscoveryStore rows last out ∧ j.val < termLen out.t.scope := by
-  rcases store with ⟨core, wf⟩ | ⟨phys, table, handles, wf, localNames⟩
-  · unfold inductive.Nested.replace at run
-    obtain ⟨_, post, _, valid, result⟩ := nested_replace_cache_step
-      nestedReplaceUncachedNeutral _ _ _ _ _ run core wf bound
-    exact ⟨.inl ⟨post, valid⟩, result j rfl⟩
-  · obtain ⟨shape, post, pre, _, valid, names, result⟩ :=
-      nested_replace_terms_frame phys table handles wf localNames bound run
-    have kept := envHandlesIn_mono_terms phys.store.terms.store post.store.terms.store
-      phys.levels.mem post.levels.mem handles pre
-    have table' : EnvRows out.env rows := by rw [shape]; exact table
-    exact ⟨.inr ⟨post, table', kept, valid, names⟩, result j rfl⟩
 
 private def DiscoveryMapped (N : U32 → SessionHead) (L : U32 → ULevel) (np : Nat)
     (t : term.Terms) (p : U32 × U32) (e : AuxEntryAt SessionHead Model.Name) : Prop :=
