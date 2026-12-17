@@ -1456,7 +1456,7 @@ def PrefixSafeRowRefs (es : List Model.Entry) : Prop :=
     ∀ r ∈ e.rows, r.unsafeFlag = false → r.partialFlag = false →
       (r.kind.isFormer = true ∨ ∃ ind np nf, r.kind = .ctor ind np nf) →
       ∀ ex, Model.OpenTerm.toClosedDExpr r.type.toOpen = some ex →
-        ∀ n ∈ Model.DExpr.constNames ex,
+        ∀ n ∈ Model.DExpr.allNames ex,
           ∃ r' ∈ Model.logical (es.take (i + 1)),
             r'.name = n ∧ r'.unsafeFlag = false ∧ r'.partialFlag = false
 
@@ -1558,7 +1558,8 @@ theorem RepM.safeRowRefs_logical {s : parse.Input} {k : Model.KM} {g : RepGhost}
       exact List.mem_of_getElem? hi'
     have hrPref : r ∈ Model.logical (k.toK.entries.take (i + 1)) :=
       List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨e, heInPref, hrIn⟩, hrSafe⟩
-    have hnRef : n ∈ r.refs := List.mem_append_left _ (toClosedDExpr_constNames_mem_mentions hex n hn)
+    rw [Model.openTerm_toClosedDExpr_allNames hex, Model.openTerm_allNames_toOpen] at hn
+    have hnRef : n ∈ r.refs := List.mem_append_left _ hn
     obtain ⟨r', hr'Pref, hnm⟩ := hclosed r hrPref n hnRef
     obtain ⟨hr'AllPref, hr'Safe⟩ := List.mem_filter.mp hr'Pref
     obtain ⟨e', he'Pref, hr'In⟩ := List.mem_flatMap.mp hr'AllPref

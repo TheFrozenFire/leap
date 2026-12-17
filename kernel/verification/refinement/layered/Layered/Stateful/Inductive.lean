@@ -18707,7 +18707,7 @@ private def BlockFlatCtorInputs (cur : parse.Input) {b : BlockDecl} {reg : Regis
 model form of `SafeBlockRefs`. -/
 def SafeRowRefs (rows : List Row) : Prop :=
   ∀ r ∈ rows, r.unsafeFlag = false → (r.kind.isFormer = true ∨ ∃ ind np nf, r.kind = .ctor ind np nf) →
-    ∀ e, OpenTerm.toClosedDExpr r.type.toOpen = some e → ∀ n ∈ Model.DExpr.constNames e,
+    ∀ e, OpenTerm.toClosedDExpr r.type.toOpen = some e → ∀ n ∈ Model.DExpr.allNames e,
       ∃ r' ∈ rows, r'.name = n ∧ r'.unsafeFlag = false ∧ r'.partialFlag = false
 
 /-- m3-inductive §1.8: what the checked block reads, in either storage representation and any view state. `rows` is the
@@ -24076,63 +24076,6 @@ private theorem block_ctor_insert {mode : BlockStageMode} {s a b : parse.Input}
     intro d hd v h
     obtain ⟨c, _, rfl⟩ := List.mem_map.mp hd
     intro eq; cases eq
-
-/-- Each constant name of a closed reading of a model term is among the names the term mentions. -/
-theorem toClosedDExpr_constNames_mem_mentions :
-    ∀ {t : Model.Term} {e},
-      Model.OpenTerm.toClosedDExpr t.toOpen = some e →
-      ∀ n ∈ Model.DExpr.constNames e, n ∈ t.mentions
-  | .bound _, _, h, n, hn => by
-    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h; cases hn
-  | .free _, _, h, _, _ => by
-    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h
-  | .sort _, _, h, n, hn => by
-    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h; cases hn
-  | .const nm _, _, h, n, hn => by
-    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h
-    simpa [Model.DExpr.constNames, Model.Term.mentions] using hn
-  | .natLit _, _, h, n, hn => by
-    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h; cases hn
-  | .strLit _, _, h, n, hn => by
-    simp [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr] at h; subst h; cases hn
-  | .app f a, _, h, n, hn => by
-    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
-      pure, Option.some.injEq] at h
-    obtain ⟨ef, hf, ea, ha, rfl⟩ := h
-    simp only [Model.DExpr.constNames, List.mem_append] at hn
-    rcases hn with h1 | h2
-    · exact List.mem_append_left _ (toClosedDExpr_constNames_mem_mentions hf n h1)
-    · exact List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions ha n h2)
-  | .lam d b, _, h, n, hn => by
-    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
-      pure, Option.some.injEq] at h
-    obtain ⟨ed, hd, eb, hb, rfl⟩ := h
-    simp only [Model.DExpr.constNames, List.mem_append] at hn
-    rcases hn with h1 | h2
-    · exact List.mem_append_left _ (toClosedDExpr_constNames_mem_mentions hd n h1)
-    · exact List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions hb n h2)
-  | .pi d b, _, h, n, hn => by
-    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
-      pure, Option.some.injEq] at h
-    obtain ⟨ed, hd, eb, hb, rfl⟩ := h
-    simp only [Model.DExpr.constNames, List.mem_append] at hn
-    rcases hn with h1 | h2
-    · exact List.mem_append_left _ (toClosedDExpr_constNames_mem_mentions hd n h1)
-    · exact List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions hb n h2)
-  | .letE t v b, _, h, n, hn => by
-    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
-      pure, Option.some.injEq] at h
-    obtain ⟨et, ht, ev, hv, eb, hb, rfl⟩ := h
-    simp only [Model.DExpr.constNames, List.mem_append] at hn
-    rcases hn with (h1 | h2) | h3
-    · exact List.mem_append_left _ (List.mem_append_left _ (toClosedDExpr_constNames_mem_mentions ht n h1))
-    · exact List.mem_append_left _ (List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions hv n h2))
-    · exact List.mem_append_right _ (toClosedDExpr_constNames_mem_mentions hb n h3)
-  | .proj o _ s, _, h, n, hn => by
-    simp only [Model.Term.toOpen, Model.OpenTerm.toClosedDExpr, Bind.bind, Option.bind_eq_some_iff,
-      pure, Option.some.injEq] at h
-    obtain ⟨es, hs, rfl⟩ := h
-    exact List.mem_cons_of_mem o (toClosedDExpr_constNames_mem_mentions hs n hn)
 
 private theorem block_seed_handles {cur : parse.Input} {b : BlockDecl}
     {roots : BlockExpandedRoots b List.nil} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
@@ -38542,8 +38485,8 @@ theorem rep_safe_row_refs {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : 
   intro r hr unsafeR kindR e closed n hn
   obtain ⟨hrAll, -⟩ := List.mem_filter.mp hr
   obtain ⟨h, raw, row, den⟩ := rows.complete r hrAll
-  obtain ⟨m, ment, named⟩ :=
-    denotesTerm_mentions_handle den.type n (toClosedDExpr_constNames_mem_mentions closed n hn)
+  rw [openTerm_toClosedDExpr_allNames closed, openTerm_allNames_toOpen] at hn
+  obtain ⟨m, ment, named⟩ := denotesTerm_mentions_handle den.type n hn
   have kindRaw : isInductiveKind raw.kind ∨ isConstructorKind raw.kind := by
     have dk := den.kind
     rcases kindR with former | ⟨ind, np, nf, ctor⟩
@@ -38868,7 +38811,7 @@ private theorem block_catalogue {k : Model.K} {b : BlockDecl} {seeds : List (Lis
         obtain ⟨rc, hrcMem, _, _, hrcUns, _, nf, hrcKind, hrcClosed⟩ :=
           hCtorAt ⟨m, hcsLen.symm ▸ hmLt⟩
         obtain ⟨r, hrMem, hrName, _, _⟩ :=
-          hrefs rc hrcMem hrcUns (.inr ⟨_, _, _, hrcKind⟩) _ hrcClosed n hnE
+          hrefs rc hrcMem hrcUns (.inr ⟨_, _, _, hrcKind⟩) _ hrcClosed n (dexpr_constNames_sub_allNames hnE)
         exact ⟨r, hrMem, hrName⟩
     obtain ⟨r, hrMem, hrName⟩ := hRow
     cases hf : r.kind.isFormer
@@ -72048,8 +71991,8 @@ private theorem block_finish_safe_refs
       rw [hru] at this; cases this
     | true =>
       obtain ⟨d, hdMem, hdDen⟩ := List.Forall₂.mem_right hdenS' _ hrMem
-      obtain ⟨m, hment, hmnm⟩ :=
-        denotesTerm_mentions_handle hdDen.type nm (toClosedDExpr_constNames_mem_mentions hclosed nm hnm)
+      rw [openTerm_toClosedDExpr_allNames hclosed, openTerm_allNames_toOpen] at hnm
+      obtain ⟨m, hment, hmnm⟩ := denotesTerm_mentions_handle hdDen.type nm hnm
       have hdKind : isInductiveKind d.kind ∨ isConstructorKind d.kind := by
         have dk := hdDen.kind
         rcases hrk with hF | ⟨ind, np, nf, hC⟩
@@ -74017,7 +73960,7 @@ private theorem block_no_str_old_allow {s₁ front : parse.Input} {k : Model.K} 
         exact .inr ⟨indM, npM, nfM, hkC⟩
     obtain ⟨de, hde, hconst⟩ := denotesTerm_toClosedDExpr_constNames hden0.type hrOld (freeBound_eq_zero_iff.mp hclOld)
     obtain ⟨nm, hdn1, hnmMem⟩ := hconst c hc
-    obtain ⟨r1, hr1Log, hr1Nm, -, -⟩ := hin.safeRefs r0 hr0Log (hden0.unsafeEq.symm.trans hu) hkind0 de hde nm hnmMem
+    obtain ⟨r1, hr1Log, hr1Nm, -, -⟩ := hin.safeRefs r0 hr0Log (hden0.unsafeEq.symm.trans hu) hkind0 de hde nm (dexpr_constNames_sub_allNames hnmMem)
     exact hAllowOfOldLog nm ⟨r1, hr1Log, hr1Nm⟩ c (hdn1.mono hExtS1F)
   · obtain ⟨hu, hp⟩ := hAl d hgn
     obtain ⟨hA, hC⟩ := old_ind_siblings_safe hin hinv hgn hu hp hkind
