@@ -441,8 +441,15 @@ def milestone(d, run):
     main = r.get('main', r['revision'])
     return {'source': 'milestone', 'run': run, 'time': r.get('time') or iso(d / 'result.json'), 'revision': r['revision'],
             'main': main, 'commitTime': commit_time(main), 'mathlib': r['mathlib'], 'method': r.get('method', 'milestone'),
-            'shape': r.get('shape', 'root'), 'kernel': _kernel_release(r),
+            'shape': r.get('shape', 'root'), 'kernel': _kernel_release(r), 'cpu': (r.get('machine') or {}).get('cpu'),
+            'steal': r.get('stealPercent'), 'instructions': _instructions(r),
             'note': r.get('note', ''), 'leap': leap, 'stock': stock_milestone(r)}
+
+
+def _instructions(result):
+    """The build's user-mode instructions (its window's instructions:u), the measure Boat's CPU placement does not
+    move, or None for a run whose window did not record them."""
+    return ((result.get('window') or {}).get('counters') or {}).get('instructions:u', {}).get('count')
 
 
 def deps_milestone(d):
@@ -456,7 +463,7 @@ def deps_milestone(d):
     probe = {'mathlib': m['mathlib'], 'shape': 'root', 'revision': revision, 'machine': m.get('machine') or {}}
     return {'source': 'milestone', 'run': f'{d.name}/mathlib-all', 'time': iso(d / 'mathlib-all.ended'), 'revision': revision,
             'main': revision, 'commitTime': commit_time(revision), 'mathlib': m['mathlib'], 'method': 'deps', 'shape': 'deps',
-            'kernel': _kernel_release(probe),
+            'kernel': _kernel_release(probe), 'cpu': probe['machine'].get('cpu'), 'steal': None, 'instructions': None,
             'note': '', 'leap': {'exit': 0, 'wallSeconds': m['buildSeconds'], 'peakCgroup': m['peakCgroup'], 'peakPss': m['peakTreePss']},
             'stock': stock_milestone(probe)}
 
