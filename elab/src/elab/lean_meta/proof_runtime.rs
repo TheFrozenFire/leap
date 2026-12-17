@@ -76,6 +76,7 @@ impl ProofRuntime {
             self.env_seed.ir_owners.clone(),
         );
         for src in self.build_entries.iter() {
+            let ir_none = src.ir.is_none();
             env::install_pending_module_entries(
                 &mut meta.rt,
                 &src.module,
@@ -85,6 +86,10 @@ impl ProofRuntime {
                 src.has_cold_split,
                 src.ir.clone(),
             );
+            if ir_none {
+                let id = meta.rt.host.exts.intern_module(&src.module);
+                env::ensure_module_entries_by_id(&mut meta.rt, id);
+            }
         }
         env::install_worker_init_flags(
             &mut meta.rt,

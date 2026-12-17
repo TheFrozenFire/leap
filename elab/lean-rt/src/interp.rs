@@ -79,10 +79,17 @@ enum Entry<H: Host> {
 /// Imported constant values after their initializers have run in the owner runtime.
 /// Object values are persistent or shared with a permanent reference in the owner runtime.
 #[derive(Clone)]
+enum OwnedNameComp {
+    Str(String),
+    Num(u64),
+}
+
+#[derive(Clone)]
 pub struct InitializedConstants {
     imported: usize,
     directory_key: Option<blake3::Hash>,
     values: std::sync::Arc<[(u32, usize, InitializedValue)]>,
+    local_values: std::sync::Arc<[(Vec<OwnedNameComp>, InitializedValue)]>,
 }
 
 #[derive(Clone, Copy)]
@@ -1215,10 +1222,12 @@ impl<H: Host> Rt<H> {
         self.fns.install_shared(shared);
     }
 
-    /// Take the imported constants' process-wide initialized values for another runtime.
+    /// Take the process-wide initialized constant values (both imported images and build modules) for another runtime.
     pub fn initialized_constants(&self) -> InitializedConstants {
         let imported = self.fns.imported_len();
-        let values: Vec<_> = self.entry[..imported].iter().enumerate().filter_map(|(id, entry)| {
+        let mut values = Vec::new();
+        let mut local_values = Vec::new();
+        for (id, entry) in self.entry.iter().enumerate() {
             let value = match *entry {
                 Entry::Const(value) => {
                     let head = self.fns[id].head.as_ref().expect("an initialized constant's declaration");
@@ -1233,20 +1242,50 @@ impl<H: Host> Rt<H> {
                     assert!(unsafe { Ref::from_word(value) }.is_mt(), "a shared initialized constant must be thread-safe");
                     InitializedValue::Shared(value)
                 }
-                _ => return None,
+                _ => continue,
             };
-            Some((id as u32, self.fns[id].name_addr(), value))
-        }).collect();
-        InitializedConstants { imported, directory_key: self.directory_key.clone(), values: values.into() }
+            if id < imported {
+                values.push((id as u32, self.fns[id].name_addr(), value));
+            } else {
+                let comps: Vec<OwnedNameComp> = crate::name::name_components(self.fns[id].name())
+                    .into_iter()
+                    .map(|c| match c {
+                        crate::name::Comp::Str(s) => OwnedNameComp::Str(s.to_owned()),
+                        crate::name::Comp::Num(n) => OwnedNameComp::Num(n),
+                    })
+                    .collect();
+                local_values.push((comps, value));
+            }
+        }
+        InitializedConstants {
+            imported,
+            directory_key: self.directory_key.clone(),
+            values: values.into(),
+            local_values: local_values.into(),
+        }
     }
 
-    /// Reuse initialized import values after verifying that the imported functions have the same IDs.
+    /// Reuse initialized import and build-module constant values after verifying the imported function directory.
     pub fn install_initialized_constants(&mut self, initialized: InitializedConstants) {
         assert_eq!(self.fns.imported_len(), initialized.imported, "compiler imports differ");
         assert_eq!(self.directory_key, initialized.directory_key, "compiler function directory differs");
         for &(id, name, value) in initialized.values.iter() {
             assert_eq!(self.fns[id as usize].name_addr(), name, "compiler function numbering differs");
             self.entry[id as usize] = match value {
+                InitializedValue::Persistent(value) => Entry::Const(value),
+                InitializedValue::Shared(value) => Entry::ConstShared(value),
+            };
+        }
+        for (comps, value) in initialized.local_values.iter() {
+            let mut n = crate::name::anonymous().to_owned();
+            for comp in comps {
+                n = match comp {
+                    OwnedNameComp::Str(s) => crate::name::mk_str(n, s),
+                    OwnedNameComp::Num(k) => crate::name::num_node(n, Obj::<crate::view::Nat>::small(*k as usize)),
+                };
+            }
+            let f = self.fun_id_of(n.borrow());
+            self.entry[f as usize] = match *value {
                 InitializedValue::Persistent(value) => Entry::Const(value),
                 InitializedValue::Shared(value) => Entry::ConstShared(value),
             };

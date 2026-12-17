@@ -572,9 +572,11 @@ fn install_prefetched_artifact(
     if !has_parser_entries {
         cx.export.mark_empty_built(module);
     }
-    cx.renamed.insert(index, output.renames.iter().map(|(stock, ours)| {
-        (crate::info::name(&mut meta.st.names, stock), crate::info::name(&mut meta.st.names, ours))
-    }).collect());
+    if cx.reference.is_some() && !output.renames.is_empty() {
+        cx.renamed.insert(index, output.renames.iter().map(|(stock, ours)| {
+            (crate::info::name(&mut meta.st.names, stock), crate::info::name(&mut meta.st.names, ours))
+        }).collect());
+    }
     cx.artifacts.set(k, final_hash, artifact.header.origin);
     let is_module = output.visibility.get("module").and_then(|v| v.as_bool()).unwrap_or(false);
     let self_d = output.self_digests.unwrap_or_else(|| super::interface::SelfDigests::opaque(final_hash));
@@ -3489,7 +3491,7 @@ impl Lane {
     pub(super) fn next(&mut self, stripe: &Stripe) -> Option<usize> {
         loop {
             if let Some(k) = self.queue.pop_front() { return Some(k); }
-            if super::recovery::in_lane() { return None; }
+            if super::recovery::in_lane() || self.watch.is_none() { return None; }
             self.drain(stripe);
             match self.best(stripe, |_| true, 0) {
                 (Some(k), _) => match self.admission(stripe) {

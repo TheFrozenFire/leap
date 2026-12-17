@@ -417,6 +417,18 @@ impl Parsers {
         }
     }
 
+    /// Drop startup import-loading tables after the sole module's `fe.start` has materialized its `Scope`.
+    pub fn drop_startup_bases(&mut self) {
+        self.builtin = Scope { tokens: TokenTable::default(), cats: Default::default(), scoped: Default::default(), active: Default::default(), kinds: Default::default() };
+        self.modules = Default::default();
+        self.lane_modules = Default::default();
+        self.scopes = Default::default();
+        self.layers = Vec::new();
+        self.bases = Default::default();
+        self.dependencies = Default::default();
+        self.base_layers = Default::default();
+    }
+
     /// Freeze inherited zygote parser tables so a forked lane writes only to its own overlay.
     pub fn layer_for_lane(&mut self) {
         self.lane_mode = true;
@@ -911,12 +923,12 @@ impl Parsers {
             } else {
                 let mut scope = self.builtin.clone();
                 for m in &order[..split] {
-                    self.apply_module(src, export, &mut scope, m, Failures::Keep);
+                    self.apply_module_once(src, export, &mut scope, m);
                 }
                 scope
             };
             for m in &order[split..] {
-                self.apply_module(src, export, &mut scope, m, Failures::Keep);
+                self.apply_module_once(src, export, &mut scope, m);
             }
             return scope;
         }
@@ -1058,6 +1070,38 @@ impl Parsers {
             }
         }
         complete
+    }
+
+    fn apply_module_once(&mut self, src: &mut Src, export: &Export, scope: &mut Scope, module: &str) {
+        if export.modules[module].entries.is_empty() {
+            return;
+        }
+        if let Some(entries) = self.module_get(module).cloned() {
+            for (ns, entry) in entries.iter() {
+                match ns {
+                    None => scope.apply(entry),
+                    Some(ns) => scope.scoped.entry(*ns).or_default().push_back(entry.clone()),
+                }
+            }
+            return;
+        }
+        let mut cats: FxHashSet<Name> = scope.cats.keys().copied().collect();
+        for (ns, e) in &export.modules[module].entries {
+            match self.read(src, &cats, e) {
+                Ok(x) => {
+                    if let Scoped::Category(c, _) = &x {
+                        cats.insert(*c);
+                    }
+                    match ns {
+                        None => scope.apply(&x),
+                        Some(ns) => scope.scoped.entry(*ns).or_default().push_back(x),
+                    }
+                }
+                Err(err) => {
+                    self.failures.push((Name::ANON, format!("{module}: {err}")));
+                }
+            }
+        }
     }
 
     /// Read module `m`'s entries in this process, a lanes build's zygote, so that the processes it forks next share them

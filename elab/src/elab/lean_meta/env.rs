@@ -10160,7 +10160,11 @@ fn install_pending_cold<C: Core>(
 
 /// Install a build module's deferred `Section::Entries`, `Section::ColdEntries`, and `Section::Ir` descriptors
 /// without mapping any of them in the zygote; each section is mapped lazily in the first lane that reads it.
-pub(super) fn note_build_entry_source<C: Core>(rt: &mut Rt<H<C>>, src: BuildEntrySource) {
+pub(super) fn note_build_entry_source<C: Core>(rt: &mut Rt<H<C>>, mut src: BuildEntrySource) {
+    // Workers inherit `ir_owners` directly via `Arc<IrOwnersBase>`, so drop IR decl name strings eagerly.
+    if let Some(ir) = &mut src.ir && ir.decls.is_some() {
+        ir.decls = Some(Vec::new());
+    }
     let id = rt.host.exts.intern_module(&src.module);
     rt.host.exts.build_entry_sources.insert(id, src);
 }
@@ -10223,6 +10227,8 @@ pub(super) fn install_worker_module_ids_and_ir_owners<C: Core>(
     module_names: &[String],
     ir_owners: Option<std::sync::Arc<IrOwnersBase>>,
 ) {
+    // Populate `module_indices` before interning so `module_names.images[id]` resolves every dependency image.
+    module_indices(rt);
     for name in module_names {
         let _ = rt.host.exts.intern_module(name);
     }
@@ -12464,7 +12470,9 @@ fn regular_init_fn<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Na
 /// modules it links. What the initializers register (extensions, attributes) is in the states computed afterwards.
 /// `Err`: the `IO.Error` an initializer threw, owned, as `importModules`' error.
 pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<(), O>> {
+    let ks = std::env::var_os("LEAP_KS_PROBE").is_some();
     let env_root = environment(rt, module)?;
+    if ks { crate::build::driver::ks_probe("inits.after_env"); }
     let (header, srcs) = {
         let i = imported(rt, module)?;
         (i.header.clone(), i.srcs.clone())
@@ -12473,6 +12481,11 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
         Src::Image(i) => rt.host.pending_inits.contains_key(&(*i as usize)),
         Src::Build(_, id) => !rt.host.exts.ran_build_inits.contains(id) && rt.host.exts.build_has_regular_init.get(id).copied().unwrap_or(true),
     };
+    if ks {
+        let n_img = srcs.iter().filter(|(s, _)| matches!(s, Src::Image(_)) && waiting(rt, s)).count();
+        let n_bld = srcs.iter().filter(|(s, _)| matches!(s, Src::Build(_, _)) && waiting(rt, s)).count();
+        eprintln!("[ks-detail] run_initializers: total_srcs={} waiting_img={} waiting_build={}", srcs.len(), n_img, n_bld);
+    }
     if !srcs.iter().any(|(src, _)| waiting(rt, src)) {
         return Ok(Ok(()));
     }
@@ -12486,15 +12499,26 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
             if !waiting(rt, src) {
                 continue;
             }
+            let a0 = if ks { crate::build::driver::resident_anon_mib() } else { 0 };
             let m = modules.get(k).ok_or_else(|| Trap("missing effective import".into()))?;
             if let Src::Image(i) = src {
+                let mname = if ks { lean_rt::name::to_string(rt.host.im.module_name(*i as usize)) } else { String::new() };
                 if let Err(e) = run_image_initializers(rt, *i as usize, env_root.ref_handle(), opts, m)? {
                     return Ok(Err(e));
                 }
+                if ks {
+                    let a1 = crate::build::driver::resident_anon_mib();
+                    if a1 >= a0 + 2 { eprintln!("[ks-detail] init img {mname}: {a0} -> {a1} MiB (+{}M)", a1 - a0); }
+                }
                 continue;
             }
+            let bname = if ks { if let Src::Build(_, id) = src { rt.host.exts.module_name(*id).to_string() } else { String::new() } } else { String::new() };
             let idx = Obj::<lean_rt::view::Nat>::small(k);
             let out = lean_rt::calls::run_module_inits(rt, env_root.clone().into_obj(), opts, m, idx.borrow(), Erased)?;
+            if ks {
+                let a1 = crate::build::driver::resident_anon_mib();
+                if a1 >= a0 + 2 { eprintln!("[ks-detail] init bld {bname}: {a0} -> {a1} MiB (+{}M)", a1 - a0); }
+            }
             // `EST.Out.ok ()` or `EST.Out.error e`.
             if out.borrow().obj_tag() != 0 {
                 return Ok(Err(out.borrow().erase().field(0).to_owned().into_raw()));

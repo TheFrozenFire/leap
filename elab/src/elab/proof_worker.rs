@@ -156,6 +156,8 @@ impl ProofPool {
                     }
                 };
                 let mut cursor = WorkerCursor::default();
+                let mut jobs_done: usize = 0;
+                let probe = std::env::var_os("LEAP_KS_PROBE").is_some();
                 let (lock, cv) = &*queue;
                 loop {
                     let job = {
@@ -172,6 +174,7 @@ impl ProofPool {
                     };
                     let Some(job) = job else { break };
                     job(&mut elab, &mut cursor);
+                    jobs_done += 1;
                     worker_step.store(cursor.step, std::sync::atomic::Ordering::Release);
                     if cursor.info_pure_cache.len_roots() > 1024 {
                         cursor.info_pure_cache.clear();
@@ -179,12 +182,15 @@ impl ProofPool {
                     let large_scratch = elab.m.st.ex.local_len() >= (1 << 15);
                     elab.reset();
                     crate::elab::lean_meta::trim_worker_caches(&mut elab);
-                    let released_objects = lean_rt::obj::release_unused_small_objects() != 0;
+                    let released_objects = lean_rt::obj::reclaim_unused_small_objects_now() != 0;
                     if large_scratch {
                         elab.m.st.ex.release_unused_pages();
                     }
                     if large_scratch || released_objects {
                         crate::elab::return_freed_memory();
+                    }
+                    if probe && matches!(jobs_done, 1 | 10 | 50 | 100) {
+                        crate::build::driver::ks_probe(&format!("worker.{idx}.jobs_{jobs_done}"));
                     }
                 }
             })

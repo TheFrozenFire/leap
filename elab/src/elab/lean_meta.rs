@@ -2192,6 +2192,7 @@ impl<C: Core> Meta<C> {
         if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
             eprintln!("  meta.load_images: {} ms ({} modules)", t0.elapsed().as_millis(), images.modules().len());
         }
+        crate::build::driver::ks_probe("meta.after_load_images");
         Some(Self::from_images(&path, images))
     }
 
@@ -2213,6 +2214,7 @@ impl<C: Core> Meta<C> {
             if log_startup {
                 eprintln!("  meta.{label}: {} ms", t_phase.elapsed().as_millis());
             }
+            crate::build::driver::ks_probe(&format!("meta.{label}"));
             t_phase = std::time::Instant::now();
         };
         let run_initializers = matches!(&initialization, RuntimeInitialization::Run);
@@ -2232,6 +2234,7 @@ impl<C: Core> Meta<C> {
             image_index::release_ir_pages(&im);
         }
         alias_stock_names(&mut rt, path);
+        crate::elab::return_freed_memory();
         log_meta("release_ir_pages");
         if let Some(initialized) = initialized {
             rt.install_initialized_constants(initialized);
@@ -3691,16 +3694,28 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
         .map(|()| {
             let server = options::in_server(rt);
             rt.elab().m.set_server_level(module, server);
+            crate::build::driver::ks_probe("begin_mod.after_prepare");
         })
         .and_then(|()| traces::begin_profile(rt))
-        .and_then(|()| match env::run_initializers(rt, module)? {
-            Ok(()) => Ok(()),
-            Err(e) => env::io_error_trap(rt, e, "the imports' initializers"),
+        .and_then(|()| {
+            let r = match env::run_initializers(rt, module)? {
+                Ok(()) => Ok(()),
+                Err(e) => env::io_error_trap(rt, e, "the imports' initializers"),
+            };
+            crate::elab::return_freed_memory();
+            crate::build::driver::ks_probe("begin_mod.after_inits");
+            r
         })
-        .and_then(|()| env::environment(rt, module))
+        .and_then(|()| {
+            let env = env::environment(rt, module)?;
+            crate::build::driver::ks_probe("begin_mod.after_env");
+            Ok(env)
+        })
         .and_then(|env| {
             options::apply_module(rt, &env)?;
+            crate::build::driver::ks_probe("begin_mod.after_opts");
             drop(options::install_package(rt, env)?);
+            crate::build::driver::ks_probe("begin_mod.after_pkg");
             lean_rt::calls::reset_frontend_linters(rt, Obj::scalar(0), lean_rt::typed::Erased)
         })
         .and_then(|out| io_value(rt, out, "the frontend's linter state").map(drop))
@@ -3792,13 +3807,7 @@ pub(in crate::elab) fn trim_worker_caches<C: Core>(e: &mut Elab<C>) {
     rt.host.frozen_mctxs.clear();
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
-    rt.host.info_conv = None;
     rt.host.info_lasting_exprs.clear();
-    rt.host.deprecated_args.clear();
-    rt.host.realization_snapshots.clear();
-    rt.host.options_memo.clear();
-    rt.host.eval_envs.clear();
-    rt.host.eval_envs_held.clear();
 }
 
 pub(in crate::elab) fn begin_proof_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: Option<&str>) -> Result<(), String> {
@@ -3830,13 +3839,16 @@ pub(in crate::elab) fn begin_proof_module<C: Core>(e: &mut Elab<C>, file: &str, 
             rt.elab().m.set_server_level(module, server);
         })
         .and_then(|()| traces::begin_profile(rt))
-        .and_then(|()| match env::run_initializers(rt, module)? {
-            Ok(()) => Ok(()),
-            Err(e) => env::io_error_trap(rt, e, "the imports' initializers"),
+        // The command thread already ran `env::run_initializers` for this module before capturing `ProofRuntime`,
+        // populating process-wide IO.Refs and transferring all initialized constants via `InitializedConstants`.
+        .and_then(|()| {
+            let env = env::environment(rt, module)?;
+            crate::build::driver::ks_probe("begin_proof.after_env");
+            Ok(env)
         })
-        .and_then(|()| env::environment(rt, module))
         .and_then(|env| {
             options::apply_module(rt, &env)?;
+            crate::build::driver::ks_probe("begin_proof.after_opts");
             lean_rt::calls::reset_frontend_linters(rt, Obj::scalar(0), lean_rt::typed::Erased)
         })
         .and_then(|out| io_value(rt, out, "the frontend's linter state").map(drop))
@@ -4952,6 +4964,19 @@ fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
 
 /// Whether `module`'s image takes its IR from its artifact ([`artifact_image`]).
 /// Whether `module`'s image is made from an artifact of our own build ([`artifact_image`]).
+/// Drop per-module header/directory metadata from `DEPENDENCY_IMAGES` once all images
+/// have been loaded and no child lanes will fork. Keeps module membership and hashes.
+pub(crate) fn trim_dependency_images_after_load() {
+    DEPENDENCY_IMAGES.with(|d| {
+        for img in d.borrow_mut().values_mut() {
+            img.path = std::path::PathBuf::new();
+            img.header.module = String::new();
+            img.header.direct = Vec::new();
+            img.directory.clear();
+        }
+    });
+}
+
 pub(self) fn artifact_module(module: &str) -> bool {
     toolchain_set().is_some_and(|t| t.contains_key(module)) || DEPENDENCY_IMAGES.with(|d| d.borrow().contains_key(module))
 }

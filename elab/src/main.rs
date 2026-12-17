@@ -283,38 +283,25 @@ fn command() {
 
 /// Load the environment snapshot and its elaboration data.
 pub fn load(env_dir: &str) -> meta::Meta {
-    load_from(std::path::Path::new(env_dir), None)
+    load_from(std::path::Path::new(env_dir), None, true)
 }
 
 /// Like [`load`], resolving lazy `.oleap` dependency artifacts against `artifacts_dir`.
 pub fn load_with_artifacts(env_dir: &str, artifacts_dir: &std::path::Path) -> meta::Meta {
-    load_from(std::path::Path::new(env_dir), Some(artifacts_dir))
+    load_from(std::path::Path::new(env_dir), Some(artifacts_dir), false)
 }
 
-fn load_from(dir: &std::path::Path, artifacts_dir: Option<&std::path::Path>) -> meta::Meta {
+fn load_from(dir: &std::path::Path, artifacts_dir: Option<&std::path::Path>, init_instance_view: bool) -> meta::Meta {
     let (st, env, stamp) = env::load_in(dir, artifacts_dir);
-    let mut info = info::Info::read(dir, stamp);
-    // Deserialized maps are at their exact capacity, where the misses most lookups are probe far: room for as
-    // many entries again.
-    macro_rules! reserve {
-        ($($field:ident),*) => { $(let map = &mut *info.$field; map.reserve(map.len());)* };
-    }
-    reserve!(big_lits);
-    info.aux_recursors.reserve_imported();
-    for set in [&mut info.no_confusion, &mut info.elab_as_elim, &mut info.elab_without_expected_type,
-        &mut info.coe_decls, &mut info.protected, &mut info.defeq, &mut info.wf_rec, &mut info.partial_fixpoint]
-    {
-        set.reserve_imported();
-    }
-    info.classes.reserve_imported();
-    info.structures.reserve_imported();
-    info.projections.reserve_imported();
-    info.structural_rec.reserve_imported();
-    info.no_index_keys.reserve_imported();
+    crate::build::driver::ks_probe("load_from.after_env");
+    let info = info::Info::read(dir, stamp);
+    crate::build::driver::ks_probe("load_from.after_info");
     let data_names = st.names.len() as u32;
     let mut m = meta::Meta::new(st, env, info);
     m.data_names = data_names;
-    m.initialize_instance_view();
+    if init_instance_view {
+        m.initialize_instance_view();
+    }
     m.st.set_checkpoint();
     m
 }

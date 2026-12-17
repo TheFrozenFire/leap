@@ -304,9 +304,14 @@ impl ProofPoolSession {
             let file_name = self.file_name.clone();
             let file_text = self.file_text.clone();
             let settings = self.settings.clone();
+            let w_idx = pool.worker_count();
             pool.spawn_worker(move || {
+                let probe = std::env::var_os("LEAP_KS_PROBE").is_some();
+                if probe { crate::build::driver::ks_probe(&format!("worker.{w_idx}.before_rt")); }
                 let lifetime = runtime.install()?;
+                if probe { crate::build::driver::ks_probe(&format!("worker.{w_idx}.after_rt")); }
                 let m = base.install();
+                if probe { crate::build::driver::ks_probe(&format!("worker.{w_idx}.after_base")); }
                 let mut elab = Elab::new(m);
                 elab.rec_eqn_infos = rec_eqn_infos;
                 elab.project_options = project_options;
@@ -317,7 +322,9 @@ impl ProofPoolSession {
                 elab.file_text = file_text.clone();
                 elab.file_lines = crate::parse::engine::line_starts(&file_text);
                 lean_meta::begin_proof_module(&mut elab, &file_name, &file_text, settings.as_deref())?;
+                if probe { crate::build::driver::ks_probe(&format!("worker.{w_idx}.after_begin")); }
                 lean_meta::install_worker_import_built(&mut elab, import_built)?;
+                if probe { crate::build::driver::ks_probe(&format!("worker.{w_idx}.after_import_built")); }
                 elab.m.project_opts = crate::meta::Opts::default();
                 for (k, v) in &elab.project_options { elab.m.project_opts.set(k, v); }
                 elab.m.opts = elab.m.project_opts;

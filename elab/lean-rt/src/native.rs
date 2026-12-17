@@ -292,6 +292,32 @@ pub struct Loaded {
 
 /// The table of a module of descriptor `d` mapped at `begin`, its slots starting at their stubs or at the callees an
 /// earlier run under the same function directory resolved them to (`resolved`).
+fn cached_module_lits(d: LoadedDesc, begin: usize) -> std::sync::Arc<[u64]> {
+    static LITS: std::sync::OnceLock<std::sync::Mutex<rustc_hash::FxHashMap<(usize, usize), std::sync::Arc<[u64]>>>> =
+        std::sync::OnceLock::new();
+    let key = (d.addr(), begin);
+    let cache = LITS.get_or_init(Default::default);
+    if let Some(existing) = cache.lock().unwrap().get(&key) {
+        return std::sync::Arc::clone(existing);
+    }
+    let built: std::sync::Arc<[u64]> = d.lits().iter().map(|l| {
+        if l.kind == 2 {
+            (begin + l.len as usize) as u64
+        } else {
+            let s = std::str::from_utf8(l.bytes()).expect("UTF-8 literal");
+            if l.kind == 0 {
+                cached_string(s).addr() as u64
+            } else {
+                let o = Obj::big_int(s.parse().expect("a numeral"));
+                o.mark_persistent();
+                o.into_raw() as u64
+            }
+        }
+    }).collect::<Vec<_>>().into();
+    let mut guard = cache.lock().unwrap();
+    std::sync::Arc::clone(guard.entry(key).or_insert(built))
+}
+
 fn make_table<H: Host>(rt: &Rt<H>, d: LoadedDesc, begin: usize, resolved: Option<&[u32]>) -> Box<[u64]> {
     let ns = d.nslots();
     let mut table = vec![0u64; SLOT_WORDS * ns + d.lits().len()].into_boxed_slice();
@@ -304,20 +330,8 @@ fn make_table<H: Host>(rt: &Rt<H>, d: LoadedDesc, begin: usize, resolved: Option
             table[SLOT_WORDS * k + 1] = w as u64;
         }
     }
-    for (j, l) in d.lits().iter().enumerate() {
-        table[SLOT_WORDS * ns + j] = if l.kind == 2 {
-            (begin + l.len as usize) as u64
-        } else {
-            let s = std::str::from_utf8(l.bytes()).expect("UTF-8 literal");
-            if l.kind == 0 {
-                cached_string(s).addr() as u64
-            } else {
-                let o = Obj::big_int(s.parse().expect("a numeral"));
-                o.mark_persistent();
-                o.into_raw() as u64
-            }
-        };
-    }
+    let lits = cached_module_lits(d, begin);
+    table[SLOT_WORDS * ns..].copy_from_slice(&lits);
     table
 }
 
@@ -407,6 +421,9 @@ impl<H: Host> Rt<H> {
             loaded.modules += 1;
         }
         drop(by_decl);
+        if let Some(lib_entry) = self.native.as_mut().unwrap().libraries.get_mut(library) {
+            lib_entry.resolved = Vec::new();
+        }
         // Slots resolved before point at stubs, which reach the new native code too; linking them skips the stub.
         if loaded.functions > 0 {
             self.link_native();
