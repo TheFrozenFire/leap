@@ -44783,6 +44783,40 @@ private theorem discovery_checked_params {t : term.Terms} {xs : Slice U32} {rs :
   cases den.functional den'
   exact (RawTerm.maxBound_eq_looseBound r).trans bound
 
+private theorem discovery_close_clean {np cb : Nat} {t : Model.Term} {d : DExpr SessionHead}
+    (read : closeFreeAt np cb t.toOpen = some d) : dexprNoPriv d := by
+  induction t generalizing cb d with
+  | free i =>
+    simp only [Model.Term.toOpen, closeFreeAt] at read
+    split at read <;> cases read
+    trivial
+  | app _ _ ih ig | lam _ _ ih ig | pi _ _ ih ig =>
+    simp only [Model.Term.toOpen, closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at read
+    obtain ⟨_, hx, _, hy, rfl⟩ := read
+    exact ⟨ih hx, ig hy⟩
+  | letE _ _ _ it iv ib =>
+    simp only [Model.Term.toOpen, closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at read
+    obtain ⟨_, ht, _, hv, _, hb, rfl⟩ := read
+    exact ⟨it ht, iv hv, ib hb⟩
+  | proj _ _ _ ih =>
+    simp only [Model.Term.toOpen, closeFreeAt, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at read
+    obtain ⟨_, hx, rfl⟩ := read
+    simpa only [dexprNoPriv] using ih hx
+  | _ => cases read; trivial
+
+private theorem DiscoverySource.close {s : parse.Input} {np : Nat} {x : RawTerm} {i : U32}
+    {N : U32 → SessionHead} {L : U32 → ULevel}
+    (h : DiscoverySource s np x)
+    (names : ∀ {i nm}, DenotesName s i nm → N i = .name nm)
+    (levels : ∀ {i u}, DenotesLevel s i u → L i = u)
+    (read : RawTermDenotes (termCell s.t.scope) i x) :
+    ∃ d, closeFreeAt np 0 (block_decode N L x) = some d ∧ dexprNoPriv d := by
+  obtain ⟨d, eq⟩ := discovery_scoped (block_scoped N L fun i hi => List.mem_range.mpr (h.2 i hi)) 0
+  obtain ⟨t, den⟩ := h.1.denotes read
+  obtain ⟨_, raw, decode⟩ := block_open_den names levels den
+  cases read.functional raw
+  exact ⟨d, eq, discovery_close_clean (t := t) (np := np) (cb := 0) (decode ▸ eq)⟩
+
 end DiscoverySimulation
 
 /-- M3 §2.1 N1. For the submitted seeds with resolved references, replacement gives the
