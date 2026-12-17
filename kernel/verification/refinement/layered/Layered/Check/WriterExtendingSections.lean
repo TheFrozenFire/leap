@@ -2,7 +2,7 @@ import Layered.Check.WriterFreshSections
 import Layered.Check.WriterBootstrap
 
 /-!
-# Extending-Branch Section Decomposition for Row 16 (`WriterDecodes`)
+# Extending-Branch Section Decomposition (`WriterDecodes`)
 
 Decomposes `ExtendingWriterDecodes` (`Layered.Check.WriterDecodes`) into per-section writer specs for
 `encode` over an input that extends a loaded flat image `baseImg`. Every term, level and name

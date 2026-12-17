@@ -3589,7 +3589,7 @@ theorem sep_B3_rollbackScan_pos (inp0 inp1 inp2 inp3 inp4 : Kernel.parse.Input)
     refine ⟨sub2, ?_, rfl⟩
     simp [sub2, decl2, declSubmittedSafe]
 
-/-! ### Strengthened `BadTranscript` separator (page line 551) -/
+/-! ### Strengthened `BadTranscript` separator -/
 
 /-- Negative separator (strengthened `BadTranscript`):
 a 7-event prefix whose `e6` flush returns `.Err (.Unsupported diag)` (timeout / cancellation)

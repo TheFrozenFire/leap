@@ -153,7 +153,7 @@ def dupSigEq (arenas : CapturedArenas) (s : Kernel.declaration.Signature)
   s.params.val = r.params.val ∧
   ExprTreeEq arenas arenas s.ty r.ty
 
-/-- Canonical quotient primitive signature formula matching `ideas/inductive-admission.md:279-298`. -/
+/-- Canonical quotient primitive signature formula matching `lab/ideas/kernel-soundness/inductive-admission.md:279-298`. -/
 def QuotKindMatches : Kernel.declaration.QuotientKind → KQuotKind × String
   | .«Type»      => (.type, "type")
   | .Constructor => (.mk,   "ctor")

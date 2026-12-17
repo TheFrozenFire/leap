@@ -136,24 +136,24 @@ noncomputable def lookupDeclInMap (m : Kernel.storage.Map U32 (alloc.sync.Arc Ke
 def indTotalCtors (blk : Kernel.declaration.InductiveBlock) : Nat :=
   blk.types.val.foldl (fun acc ty => acc + ty.constructors.val.length) 0
 
-/-- public role ordinal of primary family `s` (`0 ≤ s < m`): `s`. -/
+/-- Public role ordinal of primary family `s` (`0 ≤ s < m`): `s`. -/
 def indFormerOrd (s : Nat) : Nat := s
 
-/-- public role ordinal of constructor `c` of primary family `s`:
+/-- Public role ordinal of constructor `c` of primary family `s`:
 `m + Σ_{j < s} c_j + c`. -/
 def indCtorOrd (blk : Kernel.declaration.InductiveBlock) (s c : Nat) : Nat :=
   blk.types.val.length +
     ((blk.types.val.take s).foldl (fun acc ty => acc + ty.constructors.val.length) 0) + c
 
-/-- public role ordinal of primary recursor `T_s.rec`: `m + C + s`. -/
+/-- Public role ordinal of primary recursor `T_s.rec`: `m + C + s`. -/
 def indRecrOrd (blk : Kernel.declaration.InductiveBlock) (s : Nat) : Nat :=
   blk.types.val.length + indTotalCtors blk + s
 
-/-- public role ordinal of auxiliary recursor `T_0.rec_(a+1)`: `m + C + m + a`. -/
+/-- Public role ordinal of auxiliary recursor `T_0.rec_(a+1)`: `m + C + m + a`. -/
 def indAuxRecrOrd (blk : Kernel.declaration.InductiveBlock) (a : Nat) : Nat :=
   blk.types.val.length + indTotalCtors blk + blk.types.val.length + a
 
-/-- canonical primary role key order for a submitted declaration:
+/-- Canonical primary role key order for a submitted declaration:
 - for `.Inductive blk`: all primary formers `T_0, ..., T_{m-1}` followed by all constructors
   `T_0.c_0, ..., T_{m-1}.c_{k-1}` (matching ordinals `0..m-1` and `m..m+C-1`, distinct from
   `Declaration::names` used for duplicate checks);

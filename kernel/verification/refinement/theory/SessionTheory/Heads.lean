@@ -422,7 +422,7 @@ theorem TelescopeProjOK.instL {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head 
 
 /-! ### Private formation stages (`F`, `C`, `R₀`) and inductive block correspondence -/
 
-/-- Stage `F` head-rule set (`ideas/inductive-admission.md:30-38`): earlier heads unrestricted,
+/-- Stage `F` head-rule set (`lab/ideas/kernel-soundness/inductive-admission.md:30-38`): earlier heads unrestricted,
 new inductive head permits `.indDF` only (no constructors, no recursor, no ι/projections on `Head.here`). -/
 def stageFRules {ζ₀ : Sigs} {ι : IndSig} : HeadRuleSet (ζ₀.snoc (.inductive ι)) :=
   HeadRuleSet.noRec
@@ -531,7 +531,7 @@ inductive RawUniv where
   deriving DecidableEq
 
 /-- Structural raw expression tree decoded from `CapturedArenas` (for exact structural key
-comparison and FIFO nested discovery in `ideas/inductive-admission.md` §§6–7). -/
+comparison and FIFO nested discovery in `lab/ideas/kernel-soundness/inductive-admission.md` §§6–7). -/
 inductive RawExpr where
   | bound (idx : Nat)
   | sort (u : RawUniv)

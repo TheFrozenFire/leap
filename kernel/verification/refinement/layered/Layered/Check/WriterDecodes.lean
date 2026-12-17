@@ -1191,7 +1191,7 @@ structure WriterSectionsAgree (input : parse.Input) (b : ByteArray) (dir : Direc
     arenaCell input.t.scope.strs i = some s → decodeStr b dir i = some s
   bootstrap : sectionBytes b dir BOOTSTRAP = some boot
 
-/-! ### 6. Modular encoder specifications (Row 16) -/
+/-! ### 6. Modular encoder specifications -/
 
 /-- Branch-level specification of `encodeBody` for `base_img = none` (fresh branch) over any
 `bootstrap` slice and expected `reg : Option RegistryProjection`. -/

@@ -16,8 +16,8 @@ success or failure is exposed.
 
 Its result is the rows a source determines (`ImageRows`): the name keys and displays, the levels and nodes as the
 arrays they are in the file, the declaration records, the group count and the registry. Node and level handles are
-not canonical, so a source supplies these arrays exactly, order and duplicates included: the projection of the
-paper's `ImageSource`, whose handle-indexed syntax its source premises relate to its captured cells. The
+not canonical, so a source supplies these arrays exactly, order and duplicates included: a handle-indexed
+source projection whose syntax the source premises relate to its captured cells. The
 metadata, the hash tables, the declaration index, the hinted set and the free-variable cache are constrained only
 by the agreement. The group count is the number of declaration groups admitted into the source (a block counts
 once), not the number of declaration records. Padding, alignment bytes and unreferenced `BYTES`, `WORDS`, `EXTRA`,

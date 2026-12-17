@@ -36909,7 +36909,7 @@ private theorem instPis_sound
 
 
 
-/-! ### Row 7 Module 2: Decode bridges, IH scope, K0/cone worlds, gadgets, and level bounds -/
+/-! ### Decode bridges, IH scope, K0/cone worlds, gadgets, and level bounds -/
 
 private theorem openTerm_toGen_apps (t : OpenTerm) (xs : List OpenTerm) :
     OpenTerm.toGen (t.apps xs) = (OpenTerm.toGen t).apps (xs.map OpenTerm.toGen) :=
@@ -47877,7 +47877,7 @@ private theorem installedPackageT_refs_closed {C : Model.Name → Prop}
       · exact hriC.1
       · exact hriC.2 n hrhs
 
-/-- item 5 (model-level generation, restoration, and installation footprint): every name referenced
+/-- Model-level generation, restoration, and installation footprint: every name referenced
 by an installed recursor row of `GenerateViewsT` + `RestoreViewsT` + `toMemberT?` + `InstalledPackageT`
 satisfies `C`; stated for any registry, and the nested route applies it. -/
 private theorem restore_package_refs_closed {C : Model.Name → Prop}
@@ -102790,7 +102790,7 @@ private theorem block_accepted_decl_count {s₁ cur cur' out s' : parse.Input} {
   simpa only [blockFormerRows, blockFinalFormerRows, List.length_append, List.length_map, vec_deref_val,
     Nat.add_zero] using htotal
 
-/-- (`BlockRows`, `BlockCheckEv`, `blockLayoutPos_hosts`): freshness, reserved-name
+/-- `BlockRows`, `BlockCheckEv`, `blockLayoutPos_hosts`: freshness, reserved-name
 admissibility and the layout of a safe block give `RowsOf`; the layout carried to each host and the `BlockEv` there
 give `Checks`. -/
 private theorem safe_block_rows_checks {k : Model.K} {b : Model.BlockDecl} {syn : Model.BlockSyn b}
@@ -103338,7 +103338,7 @@ theorem IndFailCore.of_rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr :
     (hrep : Rep s k g ctr) : IndFailCore s k g ctr s := by
   exact IndFailCore.of_rep_extend (ArenasExtend.refl s) hrep
 
-/-- (`IndFailCore`): `transaction_result` on a refusal sets `transaction_failed`, which turns
+/-- `IndFailCore`: `transaction_result` on a refusal sets `transaction_failed`, which turns
 the failed core into `RepFailed` of the poisoned model state. -/
 theorem repFailed_of_indFailCore {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (h : IndFailCore s₀ k g ctr s) :

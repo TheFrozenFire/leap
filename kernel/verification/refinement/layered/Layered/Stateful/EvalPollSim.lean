@@ -48,7 +48,7 @@ four polling `check.Checker.telescope` instantiations.
    Both inference and sort reduction must succeed before level export, which consumes no
    polls. A failed verdict returns an error regardless of diagnostic readback, so acceptance
    requires no claim about polls during that readback.
-5. **Separate both-exit physical frame (§6b):** `EngineStepFrame` alone does not supply
+5. **Separate both-exit physical frame:** `EngineStepFrame` alone does not supply
    `TermsPhysOK`, `TermNamesIn`, `StoreTermsIn`, `LocalsIn`, `EngineNamesOK`, `CkStep`, `StoreInv`,
    or re-entry names backing. Section 6b states the separate both-exit run-form physical frame
    surfaces (`EnginePhysRunPost`: name-blind `EngineTermsPhysOK` + `TermsPrefix` + `env`/`context`
@@ -62,7 +62,7 @@ four polling `check.Checker.telescope` instantiations.
    (calling `nbe.Engine.push_local`) and `Checker.bind` are row-T transfer-only with no
    `cancelPoll`. Their source physical frames follow from `checker_local_terms_phys_frame` and
    `checker_bind_phys_frame`.
-7. **Self-chaining names half (`*NamesRunSpec`, §7):** Strengthened locally with
+7. **Self-chaining names half (`*NamesRunSpec`):** Strengthened locally with
    `EngineNamesBacking` (`EvalTransferWF`, `EngineTermsPhysOK`, `EnvRows`, `EnvHandlesIn`),
    leaving `EvalTransferWF` minimal on the false-poll/cancellation half so zero-rank private heads
    remain possible. Every `*NamesRunSpec` concludes `EngineNamesRunPost` (`EngineNamesBacking`,
