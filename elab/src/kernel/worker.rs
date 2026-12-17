@@ -1124,12 +1124,13 @@ impl BuildKernel {
     /// the kernel worker replays the section in parallel with the zygote's metadata/parser restore work,
     /// draining pending replies before any barrier (`finish`, `flush_imports`, `fork`, `restage`, `write_image`).
     pub fn import_section_async(&mut self, module: NativeModule, section: SectionAt) -> Result<(), String> {
-        const MAX_IN_FLIGHT_IMPORTS: usize = 16;
+        const MAX_IN_FLIGHT_IMPORTS: usize = 256;
         match self {
             Self::Background(w) => {
                 if w.pending.is_some() || w.deferred_failure.is_some() || w.import_failure.is_some() {
                     w.finish()?;
                 }
+                w.drain_ready()?;
                 if w.pending_imports >= MAX_IN_FLIGHT_IMPORTS {
                     w.drain_one_import()?;
                 }
@@ -1192,6 +1193,19 @@ impl BuildKernel {
             Self::Background(w) => w.drain_imports(),
             #[cfg(test)]
             Self::Local(_) => Ok(()),
+        }
+    }
+
+    /// Drain already-ready replies for pipelined imports / `begin_module_async` without blocking.
+    /// Returns `Ok(true)` once every queued import/begin request has been acknowledged.
+    pub fn try_flush_imports(&mut self) -> Result<bool, String> {
+        match self {
+            Self::Background(w) => {
+                w.drain_ready()?;
+                Ok(w.pending_imports == 0)
+            }
+            #[cfg(test)]
+            Self::Local(_) => Ok(true),
         }
     }
 
@@ -1482,6 +1496,31 @@ impl BuildKernel {
                 let idx = module.index;
                 w.request(&Request::BeginModule(module));
                 w.done()?;
+                w.active_module = Some(idx);
+                w.kept.begin_module();
+                w.absent.clear();
+                w.branch = None;
+                w.revision = None;
+                Ok(())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    /// Pipelined [`Self::begin_module`]: queues `Request::BeginModule` immediately behind any
+    /// in-flight `import_section_async` requests so header setup and initial command elaboration
+    /// overlap with workspace kernel import replay.
+    pub fn begin_module_async(&mut self, module: NativeModule) -> Result<(), String> {
+        match self {
+            Self::Background(w) => {
+                if w.pending.is_some() || w.deferred_failure.is_some() || w.import_failure.is_some() {
+                    w.finish()?;
+                }
+                w.drain_ready()?;
+                let idx = module.index;
+                w.request(&Request::BeginModule(module));
+                w.pending_imports += 1;
                 w.active_module = Some(idx);
                 w.kept.begin_module();
                 w.absent.clear();
@@ -2205,7 +2244,7 @@ pub struct KernelCommandCheckpoint {
 
 impl KernelCommandCheckpoint {
     #[cfg(test)]
-    fn empty(env_len: usize) -> Self {
+    pub(crate) fn empty(env_len: usize) -> Self {
         Self {
             depth: 0,
             prefix_hash: 0,

@@ -1190,17 +1190,6 @@ impl LspSession {
                         reset_ns += t0.elapsed().as_nanos();
                     }
                 }
-                if restore_err.is_none()
-                    && let Some(kernel) = cx.e.m.kernel.as_mut()
-                {
-                    let t_flush0 = log_startup.then(std::time::Instant::now);
-                    if let Err(err) = kernel.flush_imports() {
-                        restore_err = Some((0, format!("kernel import flush: {err}")));
-                    }
-                    if let Some(t0) = t_flush0 {
-                        r_timings.kernel_ns += t0.elapsed().as_nanos();
-                    }
-                }
                 if log_startup {
                     eprintln!(
                         "lsp ws_imports summary: n={} preinstalled={} wait_pf={}ms entries={}ms consts={}ms kernel={}ms records={}ms reset={}ms",
@@ -1241,13 +1230,9 @@ impl LspSession {
         }
         let kernel_cp0 = if let Some(kernel) = &mut cx.e.m.kernel {
             kernel
-                .begin_module(native_module.clone())
+                .begin_module_async(native_module.clone())
                 .map_err(|e| (0, format!("kernel begin_module: {e}")))?;
-            Some(
-                kernel
-                    .command_checkpoint(cx.e.m.env.len())
-                    .map_err(|e| (0, format!("kernel checkpoint: {e}")))?,
-            )
+            Some(crate::kernel::worker::KernelCommandCheckpoint::empty(cx.e.m.env.len()))
         } else {
             None
         };
@@ -1669,6 +1654,35 @@ impl LspSession {
                     self.last_text = new_text[..valid_end].to_owned();
                     return ElaborateOutcome::Cancelled;
                 }
+                if let Some(kernel) = self.cx.e.m.kernel.as_mut()
+                    && kernel.has_pending_imports()
+                {
+                    let t_k0 = log_startup.then(std::time::Instant::now);
+                    if let Err(err) = kernel.flush_imports() {
+                        extra_diags.push(fatal_header_diagnostic(
+                            file_map,
+                            cmd_start,
+                            format!("kernel import flush: {err}"),
+                        ));
+                    }
+                    if let Some(t0) = t_k0 {
+                        t_kern_ns += t0.elapsed().as_nanos();
+                    }
+                }
+                if !self.cx.e.m.kernel_pending.is_empty() {
+                    drain_pending_kernel!();
+                    let t_k0 = log_startup.then(std::time::Instant::now);
+                    let depth_before = self.cx.e.m.kernel.as_ref().map_or(0, |k| k.tentative_depth());
+                    if let Err(reason) = submit_declarations(&mut self.cx.e.m, &self.cx.unloaded, &mut stages) {
+                        extra_diags.push(fatal_header_diagnostic(file_map, cmd_start, reason));
+                    } else if self.cx.e.m.kernel.is_some() {
+                        let last_snap = self.snapshots.len().saturating_sub(1);
+                        pending_kernel = Some((last_snap, cmd_start, self.cx.e.m.env.len(), depth_before));
+                    }
+                    if let Some(t0) = t_k0 {
+                        t_kern_ns += t0.elapsed().as_nanos();
+                    }
+                }
                 drain_pending_kernel!();
                 let mut diags =
                     messages_to_diagnostics(&cmd_msgs, file_map, self.silent_diagnostic_support);
@@ -1813,7 +1827,24 @@ impl LspSession {
             if let Some(t0) = t_cmd_elab0 {
                 t_elab_ns += t0.elapsed().as_nanos();
             }
-            let has_pending_decls = !self.cx.e.m.kernel_pending.is_empty();
+            let imports_in_flight = if let Some(kernel) = self.cx.e.m.kernel.as_mut()
+                && kernel.has_pending_imports()
+            {
+                match kernel.try_flush_imports() {
+                    Ok(done) => !done,
+                    Err(err) => {
+                        extra_diags.push(fatal_header_diagnostic(
+                            file_map,
+                            cmd_start,
+                            format!("kernel import flush: {err}"),
+                        ));
+                        false
+                    }
+                }
+            } else {
+                false
+            };
+            let has_pending_decls = !imports_in_flight && !self.cx.e.m.kernel_pending.is_empty();
             let depth_grew_sync = pending_kernel.is_some_and(|(_, _, _, db)| {
                 self.cx.e.m.kernel.as_ref().is_some_and(|k| k.tentative_depth() > db + 1)
             });
@@ -1878,7 +1909,7 @@ impl LspSession {
             let t_cmd_save0 = log_startup.then(std::time::Instant::now);
             self.cx.e.reset();
             let env_len = self.cx.e.m.env.len();
-            let kernel_cp = if submitted_async.is_some() || pending_kernel.is_some() {
+            let kernel_cp = if imports_in_flight || submitted_async.is_some() || pending_kernel.is_some() {
                 None
             } else if depth_grew_sync {
                 self.cx.e.m.kernel.as_mut().and_then(|k| k.command_checkpoint(env_len).ok())
