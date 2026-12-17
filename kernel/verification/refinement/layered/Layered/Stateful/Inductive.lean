@@ -18707,7 +18707,7 @@ private def BlockFlatCtorInputs (cur : parse.Input) {b : BlockDecl} {reg : Regis
 model form of `SafeBlockRefs`. -/
 def SafeRowRefs (rows : List Row) : Prop :=
   ∀ r ∈ rows, r.unsafeFlag = false → (r.kind.isFormer = true ∨ ∃ ind np nf, r.kind = .ctor ind np nf) →
-    ∀ e, OpenTerm.toClosedDExpr r.type.toOpen = some e → ∀ n ∈ Model.DExpr.allNames e,
+    ∀ e, OpenTerm.toClosedDExpr r.type.toOpen = some e → ∀ n ∈ Leap.SessionTheory.DExpr.allNames e,
       ∃ r' ∈ rows, r'.name = n ∧ r'.unsafeFlag = false ∧ r'.partialFlag = false
 
 /-- m3-inductive §1.8: what the checked block reads, in either storage representation and any view state. `rows` is the
@@ -24081,7 +24081,7 @@ private theorem block_seed_handles {cur : parse.Input} {b : BlockDecl}
     {roots : BlockExpandedRoots b List.nil} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {seeds : List (List (DExpr SessionHead))}
     (flat : BlockFlatCtorInputs cur roots inds ctors)
-    (hs : BlockSeeds b seeds) {n : Model.Name} (hn : n ∈ seeds.flatten.flatMap Model.DExpr.allNames) :
+    (hs : BlockSeeds b seeds) {n : Model.Name} (hn : n ∈ seeds.flatten.flatMap Leap.SessionTheory.DExpr.allNames) :
     ∃ c ∈ ctors.val, ∃ tm, DenotesTerm cur c.d.ty tm ∧ ∃ h, MentionsName cur.t c.d.ty h ∧ DenotesName cur h n := by
   obtain ⟨z, hz, mem⟩ := List.mem_flatMap.mp hn
   obtain ⟨ss, hss, hz⟩ := List.mem_flatten.mp hz

@@ -1456,7 +1456,7 @@ def PrefixSafeRowRefs (es : List Model.Entry) : Prop :=
     ∀ r ∈ e.rows, r.unsafeFlag = false → r.partialFlag = false →
       (r.kind.isFormer = true ∨ ∃ ind np nf, r.kind = .ctor ind np nf) →
       ∀ ex, Model.OpenTerm.toClosedDExpr r.type.toOpen = some ex →
-        ∀ n ∈ Model.DExpr.allNames ex,
+        ∀ n ∈ Leap.SessionTheory.DExpr.allNames ex,
           ∃ r' ∈ Model.logical (es.take (i + 1)),
             r'.name = n ∧ r'.unsafeFlag = false ∧ r'.partialFlag = false
 
