@@ -247,22 +247,6 @@ private theorem has_free_at_src {s : scope_backend.Storage} {root : U32}
   rw [castRun, bind_ok, sourceNode, bind_ok]
   exact (body_lift_ok finish).1
 
-private theorem short_bound_at_src {s : scope_backend.Storage} {root : U32}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : U16}
-    (packed : ArenaWF s.packed) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.short_bound_at s root).eval
-      (Twin.Body.Kernel.scope_backend.Storage.short_bound_at s root).entry q = ok (out, rest)) :
-    s.short_bound_at root = ok out := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.short_bound_at.eq_body] at run
-  unfold scope_backend.Storage.short_bound_at
-  obtain ⟨i, castRun, afterCast⟩ := body_bind_lift_ok run
-  obtain ⟨node, _, nodeRead, finish⟩ := body_bind_ok afterCast
-  have sourceNode : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed i = ok node :=
-    arena_index_transfer .PackedNode packed.base legal nodeRead
-  rw [castRun, bind_ok, sourceNode, bind_ok]
-  exact (body_lift_ok finish).1
-
 /-- Replay the free-variable and loose-index check and its diagnostic. -/
 theorem parse.Input.check_closed_src {s : parse.Input} {n root : U32}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -300,7 +284,7 @@ theorem parse.Input.check_closed_src {s : parse.Input} {n root : U32}
     obtain ⟨sb, _, sbRun, afterSb⟩ := body_bind_ok afterDeref1
     have scopeEq1 : sc1 = s.t.scope := (Result.ok_injective derefRun1).symm
     subst sc1
-    rw [bind_ok, short_bound_at_src packed legalMid sbRun, bind_ok]
+    rw [bind_ok, scope_backend.Storage.short_bound_at_src packed legalMid sbRun, bind_ok]
     exact (body_lift_ok afterSb).1
 
 private theorem has_root_loop_src {s : env.Environment} {n : U32} {root : Str}
