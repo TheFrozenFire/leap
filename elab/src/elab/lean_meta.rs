@@ -3338,7 +3338,14 @@ pub fn release_image_pages<C: Core>(e: &mut Elab<C>) {
 /// In a lane just forked from the zygote: the tables it interns names and terms into become read-only layers under
 /// fresh ones of its own (`Names`, `Exprs` and the meta layer's name maps), so that interning writes no page the lane
 /// shares with the zygote.
+static MULTI_MODULE_BUILD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_multi_module_build(on: bool) {
+    MULTI_MODULE_BUILD.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn set_single_module_mode<C: Core>(e: &mut Elab<C>) {
+    MULTI_MODULE_BUILD.store(false, std::sync::atomic::Ordering::Relaxed);
     if let Some(mut meta) = Meta::enter(e) {
         meta.rt.host.exts.set_single_module_mode();
     }
@@ -4825,7 +4832,7 @@ pub fn set_running_program() {
 /// Whether this process runs a program (`--run-main`): its Lean code runs outside any native frame.
 /// Whether this process is running a multi-module build large enough to amortize packed read-only VMA arenas.
 pub(crate) fn is_multi_module_build() -> bool {
-    !running_program() && BUILD_MODULES.with(|b| b.borrow().len() >= 16)
+    !running_program() && MULTI_MODULE_BUILD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 pub(super) fn running_program() -> bool {

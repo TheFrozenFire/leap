@@ -459,6 +459,8 @@ fn build_with(
             },
         ));
     }
+    let selected_build_count = (full_deps..layout.names.len()).filter(|&k| selected[k]).count();
+    crate::elab::lean_meta::set_multi_module_build(selected_build_count >= 16);
     crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
@@ -944,6 +946,7 @@ fn build_with(
             native_keys.retain(|k, _| k == &only_name);
             native_keys.shrink_to_fit();
             crate::elab::lean_meta::trim_dependency_images_after_load();
+            crate::elab::lean_meta::set_single_module_mode(&mut cx.e);
             cx.e.m.kernel_replayed.clear();
             cx.e.m.kernel_replayed.shrink_to_fit();
             crate::elab::return_freed_memory();
