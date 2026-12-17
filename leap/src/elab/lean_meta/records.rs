@@ -154,8 +154,7 @@ const TAGS: [Tag; 15] = [Tag::Meta, Tag::Noncomputable, Tag::AuxRecursor, Tag::C
     Tag::CompletionBlackList];
 
 
-/// Fixed non-simp, non-grind decoded extensions (after stripping any `_private.<mod>.0.` prefix)
-/// whose entries come exclusively from one known `Record` variant.
+/// Fixed non-simp, non-grind decoded extensions whose entries come exclusively from one known `Record` variant.
 const FIXED_NON_DYNAMIC_EXTS: &[&str] = &[
     "Lean.declRangeExt",
     "Lean.Meta.instanceExtension",
@@ -163,7 +162,7 @@ const FIXED_NON_DYNAMIC_EXTS: &[&str] = &[
     "reducibilityExtra",
     "Lean.Meta.Ext.extExtension",
     "Lean.Meta.coeExt",
-    "Lean.Meta.Grind.symbolPrioExt",
+    "_private.Lean.Meta.Tactic.Grind.EMatchTheorem.0.Lean.Meta.Grind.symbolPrioExt",
     "eqnsAttribute",
     "Lean.Meta.Rfl.reflExt",
     "Lean.Meta.Monotonicity.monotoneExt",
@@ -178,23 +177,23 @@ const FIXED_NON_DYNAMIC_EXTS: &[&str] = &[
     "Lean.Meta.customEliminatorExt",
     "Lean.Meta.unificationHintExtension",
     "Lean.noConfusionExt",
-    "Lean.sparseCasesOnExt",
-    "Lean.Meta.sparseCasesOnInfoExt",
+    "_private.Lean.AuxRecursor.0.Lean.sparseCasesOnExt",
+    "_private.Lean.Meta.Constructions.SparseCasesOn.0.Lean.Meta.sparseCasesOnInfoExt",
     "Lean.Meta.congrKindsExt",
     "Lean.Meta.funIndInfoExt",
-    "Lean.structureExt",
+    "_private.Lean.Structure.0.Lean.structureExt",
     "Lean.Meta.Match.Extension.extension",
     "Lean.classExtension",
     "Lean.auxParentProjInfoExt",
     "Lean.projectionFnInfoExt",
-    "Lean.metaExt",
+    "_private.Lean.Compiler.MetaAttr.0.Lean.metaExt",
     "Lean.noncomputableExt",
     "Lean.auxRecExt",
     "Lean.Meta.matcherLikeExt",
     "Lean.defeqAttr",
     "Lean.backwardDefeqAttr",
     "Lean.protectedExt",
-    "Lean.namespacesExt",
+    "_private.Lean.Namespace.0.Lean.namespacesExt",
     "Lean.Elab.Term.elabAsElim",
     "Lean.matchPatternAttr",
     "Lean.Elab.Term.elabWithoutExpectedTypeAttr",
@@ -209,7 +208,6 @@ const DYNAMIC_RECORD_BUCKET: u8 = 44;
 
 /// Map a persistent extension name to its record target bucket (`0..44` for fixed extensions, `44` for dynamic simp/grind).
 pub(super) fn ext_record_bucket(ext: &str) -> u8 {
-    let ext = ext.rsplit_once(".0.").map_or(ext, |(_, tail)| tail);
     match FIXED_NON_DYNAMIC_EXTS.iter().position(|&e| e == ext) {
         Some(idx) => idx as u8,
         None => DYNAMIC_RECORD_BUCKET,

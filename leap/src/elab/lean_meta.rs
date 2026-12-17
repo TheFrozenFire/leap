@@ -140,10 +140,6 @@ pub struct HostFns {
 /// Extensions a command's environment keeps (carried, the module exports their entries) whose new entries are
 /// also recorded, as stock's records hold them: the `[term_elab]` and `[macro]` tables.
 const KEPT_RECORDED_EXTENSIONS: &[&str] = &["Lean.Elab.Term.termElabAttribute", "Lean.Elab.macroAttribute"];
-/// Persistent extensions a dependency's command may change outside a file build whose entries the elaboration data of a
-/// module does not carry (`TermElab.lean meta`, the dependencies' included): documentation, alias information and the
-/// lemmas `@[simps]` generated.
-const IGNORED_EXTENSIONS: &[&str] = &["Lean.docStringExt", "Batteries.Tactic.Alias.aliasExt", "simpsAttr"];
 
 /// The interpreter's host: the elaborator it runs on behalf of.
 pub struct MetaHost<C: Core> {
@@ -1068,20 +1064,12 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
     let hints = taken.iter().any(|(n, _, _)| n == overlay::UNIFICATION_HINT_EXTENSION);
     let instances = taken.iter().any(|(n, _, _)| n == instances::EXTENSION);
     let mut replayed = Vec::new();
-    let mut carried = if file_build() {
-        let mut idxs: Vec<usize> = rest.iter().map(|c| c.2).collect();
+    let mut carried: Vec<usize> = rest.iter().map(|c| c.2).chain(plain).collect();
+    if file_build() {
         for c in &taken {
-            if env::decoded(rt, &c.0).map_err(tr)? { replayed.push((c.0.clone(), c.2)); } else { idxs.push(c.2); }
+            if env::decoded(rt, &c.0).map_err(tr)? { replayed.push((c.0.clone(), c.2)); } else { carried.push(c.2); }
         }
-        idxs.extend(plain);
-        idxs
-    } else {
-        let rest: Vec<&str> = rest.iter().map(|c| c.0.as_str()).filter(|n| !IGNORED_EXTENSIONS.contains(n)).collect();
-        if !rest.is_empty() {
-            return Err(format!("meta layer: a dependency's command changed extensions whose entries the engine does not take up: {}", rest.join(", ")));
-        }
-        Vec::new()
-    };
+    }
     taken.extend(rest.iter().filter(|c| KEPT_RECORDED_EXTENSIONS.contains(&c.0.as_str())).cloned());
     let out = if taken.is_empty() {
         None
