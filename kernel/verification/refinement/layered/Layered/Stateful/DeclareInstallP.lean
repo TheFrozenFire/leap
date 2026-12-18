@@ -1598,7 +1598,7 @@ private theorem QuotTerms.level {s : parse.Input} {t out : term.Terms} {p l : U3
 
 /-- The signature stage of the primitive check on the generated program: a fresh checker on the input's terms runs
 `check_quotient_type`, and its terms return to the input. -/
-noncomputable def QuotientReplay.quotientPrimitiveTailBody {cfg : limits.Config}
+noncomputable def QuotientReplay.quotientPrimitiveTailBody (cfg : limits.Config)
     (input : parse.Input) (d : env.Decl) (kind : Str) (quot mk u v : U32) (eq : Option U32) :
     Body pureSignature (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input) :=
   ((Twin.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default.bind fun replacement =>
@@ -1613,7 +1613,7 @@ noncomputable def QuotientReplay.quotientPrimitiveTailBody {cfg : limits.Config}
                   .ok (out.1, { input with t }))
 
 /-- The signature stage of `quotient.check_primitive`. -/
-noncomputable def QuotientReplay.quotientPrimitiveTail {cfg : limits.Config}
+noncomputable def QuotientReplay.quotientPrimitiveTail (cfg : limits.Config)
     (input : parse.Input) (d : env.Decl) (kind : Str) (quot mk u v : U32) (eq : Option U32) :
     Result (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input) := do
   let (t, replacement) ← core.mem.take term.Terms.Insts.CoreDefaultDefault input.t
@@ -1626,13 +1626,13 @@ noncomputable def QuotientReplay.quotientPrimitiveTail {cfg : limits.Config}
   .ok (r, { input with t })
 
 /-- An accepting run of the primitive check's signature stage replays with the source token. -/
-private theorem quotientPrimitiveTailAcceptedSrc
+private theorem quotientPrimitiveTailAcceptedSrc {cfg : limits.Config}
     {input output : parse.Input} {d : env.Decl} {kind : Str} {quot mk u v : U32} {eq : Option U32}
     {rows : U32 → Option env.Decl} {owner : Option InputId} {q rest : Cursor pureSignature}
     (phys : RepPhysFailed input rows) (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (quotientPrimitiveTailBody input d kind quot mk u v eq).eval
-      (quotientPrimitiveTailBody input d kind quot mk u v eq).entry q = .ok ((.Ok (), output), rest)) :
-    quotientPrimitiveTail input d kind quot mk u v eq = .ok (.Ok (), output) := by
+    (run : (quotientPrimitiveTailBody cfg input d kind quot mk u v eq).eval
+      (quotientPrimitiveTailBody cfg input d kind quot mk u v eq).entry q = .ok ((.Ok (), output), rest)) :
+    quotientPrimitiveTail cfg input d kind quot mk u v eq = .ok (.Ok (), output) := by
   unfold quotientPrimitiveTailBody at run
   unfold quotientPrimitiveTail
   obtain ⟨terms, cursor, takeTerms, run⟩ := body_bind_ok run
@@ -1667,7 +1667,7 @@ private theorem quotientPrimitiveTailAcceptedSrc
 
 /-- Every returning run of the primitive check's signature stage, cancellation included, grows only the terms of
 its input and keeps their physical invariants. -/
-private theorem quotientPrimitiveTailFrame
+private theorem quotientPrimitiveTailFrame {cfg : limits.Config}
     {s output : parse.Input} {t : term.Terms} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {d : env.Decl} {kind : Str} {quot mk u v : U32} {eq : Option U32} {r : QuotVerdict}
     {owner : Option InputId} {q rest : Cursor pureSignature}
@@ -1676,8 +1676,8 @@ private theorem quotientPrimitiveTailFrame
     (eqBound : ∀ e, eq = some e → e.val < arenaLen s.env.names)
     (paramsBound : ∀ p ∈ d.params.val, p.val < arenaLen s.env.names)
     (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (quotientPrimitiveTailBody { s with t } d kind quot mk u v eq).eval
-      (quotientPrimitiveTailBody { s with t } d kind quot mk u v eq).entry q = .ok ((r, output), rest)) :
+    (run : (quotientPrimitiveTailBody cfg { s with t } d kind quot mk u v eq).eval
+      (quotientPrimitiveTailBody cfg { s with t } d kind quot mk u v eq).entry q = .ok ((r, output), rest)) :
     output = { s with t := output.t } ∧ QuotTerms s output.t := by
   have phys := state.phys hrep
   unfold quotientPrimitiveTailBody at run
@@ -1760,20 +1760,20 @@ private theorem quotientEqTerms {cfg : limits.Config} {s : parse.Input} {k : Mod
 
 /-- A returning run of the primitive check either agrees with the source or reached its signature stage, whose
 result the source then returns. -/
-private def QuotPrimReach (owner : Option InputId) (s : parse.Input) (d : env.Decl) (kind : Str) (quot mk : U32)
+private def QuotPrimReach (cfg : limits.Config) (owner : Option InputId) (s : parse.Input) (d : env.Decl) (kind : Str) (quot mk : U32)
     (eq : Option U32) (r : QuotVerdict) (out : parse.Input) (y : Result (QuotVerdict × parse.Input)) : Prop :=
   y = .ok (r, out) ∨
   ∃ (t : term.Terms) (u v : U32) (q' rest' : Cursor pureSignature),
     QuotTerms s t ∧ AllReplies (LegalReply pureClosures owner) q' ∧
-    (quotientPrimitiveTailBody { s with t } d kind quot mk u v eq).eval
-      (quotientPrimitiveTailBody { s with t } d kind quot mk u v eq).entry q' = .ok ((r, out), rest') ∧
-    ∀ r' out', quotientPrimitiveTail { s with t } d kind quot mk u v eq = .ok (r', out') → y = .ok (r', out')
+    (quotientPrimitiveTailBody cfg { s with t } d kind quot mk u v eq).eval
+      (quotientPrimitiveTailBody cfg { s with t } d kind quot mk u v eq).entry q' = .ok ((r, out), rest') ∧
+    ∀ r' out', quotientPrimitiveTail cfg { s with t } d kind quot mk u v eq = .ok (r', out') → y = .ok (r', out')
 
-private theorem QuotPrimReach.bind {α : Type} {owner : Option InputId} {s : parse.Input} {d : env.Decl}
+private theorem QuotPrimReach.bind {cfg : limits.Config} {α : Type} {owner : Option InputId} {s : parse.Input} {d : env.Decl}
     {kind : Str} {quot mk : U32} {eq : Option U32} {r : QuotVerdict} {out : parse.Input}
     {x : Result α} {f : α → Result (QuotVerdict × parse.Input)} {a : α} {P : Prop}
-    (head : x = .ok a ∧ P) (tail : P → QuotPrimReach owner s d kind quot mk eq r out (f a)) :
-    QuotPrimReach owner s d kind quot mk eq r out (Aeneas.Std.bind x f) := by
+    (head : x = .ok a ∧ P) (tail : P → QuotPrimReach cfg owner s d kind quot mk eq r out (f a)) :
+    QuotPrimReach cfg owner s d kind quot mk eq r out (Aeneas.Std.bind x f) := by
   rw [head.1, bind_ok]
   exact tail head.2
 
@@ -1832,7 +1832,7 @@ start_proof quotientPrimitiveReach {cfg : limits.Config}
     (legal : AllReplies (LegalReply pureClosures owner) q)
     (run : (Twin.Body.Kernel.quotient.check_primitive cfg s d kind quot mk eq).eval
       (Twin.Body.Kernel.quotient.check_primitive cfg s d kind quot mk eq).entry q = .ok ((r, out), rest)) :
-    QuotPrimReach owner s d kind quot mk eq r out (quotient.check_primitive cfg s d kind quot mk eq) := by
+    QuotPrimReach cfg owner s d kind quot mk eq r out (quotient.check_primitive cfg s d kind quot mk eq) := by
   have phys := hrep.2.2.1.core
   have declsNone := phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.2.2
   have declsFlat : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
@@ -2149,12 +2149,14 @@ private theorem quotientPrimitiveRun {cfg : limits.Config} {s s' : parse.Input} 
     intro settledDecls
     cases settledDecls
 
-/-- The primitive check run at a fixed cursor, as a function of its arguments. -/
-private noncomputable def quotientPrimitiveAt {cfg : limits.Config} (q : Cursor pureSignature)
+/-- The `Limits::declaring()` read and the primitive check it configures, run at a fixed cursor, as a function of
+the check's arguments. -/
+private noncomputable def quotientPrimitiveAt (q : Cursor pureSignature)
     (s : parse.Input) (d : env.Decl) (kind : Str) (quot mk : U32) (eq : Option U32) :
     Result (QuotVerdict × parse.Input) :=
-  Aeneas.Std.bind ((Twin.Body.Kernel.quotient.check_primitive cfg s d kind quot mk eq).eval
-    (Twin.Body.Kernel.quotient.check_primitive cfg s d kind quot mk eq).entry q) fun p => .ok p.1
+  let b := (Body.read (σ := pureSignature) .limitsDeclaring ()).bind fun l =>
+    Twin.Body.Kernel.quotient.check_primitive l.config s d kind quot mk eq
+  Aeneas.Std.bind (b.eval b.entry q) fun p => .ok p.1
 
 private theorem quotientPrimitiveAt_sound {owner : Option InputId} {q : Cursor pureSignature}
     (legal : AllReplies (LegalReply pureClosures owner) q) :
@@ -2163,7 +2165,10 @@ private theorem quotientPrimitiveAt_sound {owner : Option InputId} {q : Cursor p
   unfold quotientPrimitiveAt at call
   obtain ⟨⟨⟨verdict, output⟩, rest⟩, run, returned⟩ := bind_eq_ok call
   cases Result.ok_injective returned
-  exact quotientPrimitiveRun hrep hinv hsig hdH hquot hmk heq hkind legal run
+  obtain ⟨lim, mid, limRun, primRun⟩ := body_bind_ok run
+  obtain ⟨_, cut⟩ := body_read_ok limRun
+  rw [cut] at legal
+  exact quotientPrimitiveRun hrep hinv hsig hdH hquot hmk heq hkind (allReplies_suffix (u := [_]) legal) primRun
 
 private theorem nameBasesOK_of_phys {s : parse.Input} {rows : U32 → Option env.Decl}
     (phys : RepPhysFailed s rows) : NameBasesOK s.env := by
@@ -2327,13 +2332,16 @@ private theorem quotientDeclBind {α : Type} {L : Cursor pureSignature → Prop}
   obtain ⟨c, v, legal, run⟩ := tail head.2
   exact ⟨c, v, legal, by rw [head.1, bind_ok]; exact run⟩
 
-private theorem quotientPrimitiveAt_of {cfg : limits.Config} {q rest : Cursor pureSignature} {s out : parse.Input} {d : env.Decl}
-    {kind : Str} {quot mk : U32} {eq : Option U32} {r : QuotVerdict}
-    (run : (Twin.Body.Kernel.quotient.check_primitive cfg s d kind quot mk eq).eval
-      (Twin.Body.Kernel.quotient.check_primitive cfg s d kind quot mk eq).entry q = .ok ((r, out), rest)) :
+private theorem quotientPrimitiveAt_of {lim : limits.Limits} {q mid rest : Cursor pureSignature} {s out : parse.Input}
+    {d : env.Decl} {kind : Str} {quot mk : U32} {eq : Option U32} {r : QuotVerdict}
+    (read : (Body.read (σ := pureSignature) .limitsDeclaring ()).eval
+      (Body.read (σ := pureSignature) .limitsDeclaring ()).entry q = .ok (lim, mid))
+    (run : (Twin.Body.Kernel.quotient.check_primitive lim.config s d kind quot mk eq).eval
+      (Twin.Body.Kernel.quotient.check_primitive lim.config s d kind quot mk eq).entry mid = .ok ((r, out), rest)) :
     quotientPrimitiveAt q s d kind quot mk eq = .ok (r, out) := by
   unfold quotientPrimitiveAt
-  rw [run, bind_ok]
+  dsimp only
+  rw [(Body.bind_eval_ok_iff _ _).2 (by rw [bindCore, read, bind_ok]; exact run), bind_ok]
 
 /-- The membership check run at a fixed cursor. -/
 private noncomputable def quotientMemberAt (q : Cursor pureSignature) (s : parse.Input) (quot : U32) (kind : Str)
@@ -2368,11 +2376,11 @@ private theorem quotientMemberAt_of {q rest : Cursor pureSignature} {s : parse.I
   rw [run, bind_ok]
 
 /-- Every returning run of the primitive check's signature stage changes only the terms of its input. -/
-private theorem quotientPrimitiveTailShape {input output : parse.Input} {d : env.Decl} {kind : Str}
+private theorem quotientPrimitiveTailShape {cfg : limits.Config} {input output : parse.Input} {d : env.Decl} {kind : Str}
     {quot mk u v : U32} {eq : Option U32} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q rest : Cursor pureSignature}
-    (run : (quotientPrimitiveTailBody input d kind quot mk u v eq).eval
-      (quotientPrimitiveTailBody input d kind quot mk u v eq).entry q = .ok ((r, output), rest)) :
+    (run : (quotientPrimitiveTailBody cfg input d kind quot mk u v eq).eval
+      (quotientPrimitiveTailBody cfg input d kind quot mk u v eq).entry q = .ok ((r, output), rest)) :
     output = { input with t := output.t } := by
   unfold quotientPrimitiveTailBody at run
   obtain ⟨terms, takenCursor, takeTerms, run⟩ := body_bind_ok run
@@ -2626,11 +2634,17 @@ finish_proof quotientDeclareReplay := by
   | inr refused => declare_return
   | inl passed₃ =>
   cases passed₃
+  refine runStep run ?_
+  intro lim cursorL limRun run
+  have legalL : AllReplies (LegalReply pureClosures owner) cursorL := by
+    obtain ⟨_, cut⟩ := body_read_ok limRun
+    rw [cut] at legal₉
+    exact allReplies_suffix (u := [_]) legal₉
   refine runPair run ?_
   intro checked input₆ cursor₆ primRun run
-  have legal₁₀ := quotientSourceRest legal₉ primRun
+  have legal₁₀ := quotientSourceRest legalL primRun
   refine ⟨cursor₅, ?_⟩
-  simp only [quotientPrimitiveAt_of primRun, bind_ok]
+  simp only [quotientPrimitiveAt_of limRun primRun, bind_ok]
   cases checked with
   | Err err => exact ⟨fun _ _ _ _ => .ok (.Ok ()), legal₉, (body_lift_ok run).1⟩
   | Ok primOk =>
@@ -2643,7 +2657,7 @@ finish_proof quotientDeclareReplay := by
       exact quotientNameBound keys₅ den)
     (fun key chosen => by
       cases Option.some.inj chosen
-      exact quotientNameBound keys₅ eqDen) legal₉ primRun
+      exact quotientNameBound keys₅ eqDen) legalL primRun
   generalize terms₆ : input₆.t = t₆ at shape₆
   subst shape₆
   refine runLift run ?_

@@ -1219,7 +1219,6 @@ private theorem quotient_type_nonroot_inner_success {blake3 : List UInt8 → Mod
     (nonRoot : s.root = false)
     (named : declaration.Declaration.names (.Quotient raw .«Type») = .ok (names, types))
     (htaken : taken = false ↔ ∀ key ∈ names.val, g.rows key = none)
-    (fresh : declaration.identical.Input.identical_redeclaration s (.Quotient raw .«Type») = .ok (.Ok false))
     (inner : QuotientInnerAccepted s raw .«Type» before)
     (hregOk : taken = false → before.views.current.isSome → RegisterBacking before →
       parse.views.Input.register_installed before (alloc.vec.Vec.deref names) (alloc.vec.Vec.deref types) = .ok out)
@@ -4146,7 +4145,6 @@ private theorem quotient_type_root_inner_success {blake3 : List UInt8 → Model.
     (htaken : taken = false ↔ ∀ key ∈ names.val, g.rows key = none)
     (hroot : s.root = true → declaration.Input.root_declaration s (alloc.vec.Vec.deref names) (!taken) = .ok (.Ok ()))
     (hscreen : ∀ key ∈ names.val, parse.views.Input.screen_copy_name s key = .ok (.Ok ()))
-    (fresh : declaration.identical.Input.identical_redeclaration s (.Quotient raw .«Type») = .ok (.Ok false))
     (inner : QuotientInnerAccepted s raw .«Type» before)
     (hregOk : taken = false → before.views.current.isSome → RegisterBacking before →
       parse.views.Input.register_installed before (alloc.vec.Vec.deref names) (alloc.vec.Vec.deref types) = .ok out) :
@@ -4371,8 +4369,8 @@ private theorem quotient_declaration_inner_success {blake3 : List UInt8 → Mode
   by_cases isType : qk = .«Type»
   · subst qk
     cases root : s.root
-    · exact quotient_type_nonroot_inner_success rep inv quot root named htaken fresh inner hregOk hregSkip
-    · exact quotient_type_root_inner_success rep inv quot root named htaken hroot hscreen fresh inner hregOk
+    · exact quotient_type_nonroot_inner_success rep inv quot root named htaken inner hregOk hregSkip
+    · exact quotient_type_root_inner_success rep inv quot root named htaken hroot hscreen inner hregOk
   · have isMember : quotKindOfRaw qk ≠ .type := by
       cases qk <;> simp_all [quotKindOfRaw]
     cases root : s.root

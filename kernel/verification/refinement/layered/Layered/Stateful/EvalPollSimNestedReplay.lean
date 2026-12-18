@@ -355,7 +355,7 @@ theorem inductive_nested_new_template_accepted {cfg : limits.Config} {own : Opti
 
 /-- Accepted legal run of `inductive::Nested::check_original_ctors` replays to the source function and preserves the
 input's environment, views, and flat term/store well-formedness. -/
-theorem inductive_nested_check_original_ctors_accepted {cfg : limits.Config} {own : Option InputId}
+theorem inductive_nested_check_original_ctors_accepted {own : Option InputId}
     {self : inductive.Nested} {input out : parse.Input} {checks outStore : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {result : U32}
     {q rest : Cursor pureSignature}
@@ -414,7 +414,7 @@ theorem inductive_nested_check_original_ctors_accepted {cfg : limits.Config} {ow
     | Err _ => cases (Prod.mk.inj (Result.ok_injective hfin)).1
     | Ok chVal =>
       obtain ⟨_, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
-      let body := (Twin.Body.Kernel.check.Checker.with_safety cfg input.t input.env c1 store v self.unsafe_).bind fun ck =>
+      let body := (Twin.Body.Kernel.check.Checker.with_safety self.config input.t input.env c1 store v self.unsafe_).bind fun ck =>
         (Twin.Body.Kernel.inductive.param_locals ck i1.d.ty self.np).bind fun r =>
           match r.1 with
           | .Ok params =>
@@ -423,7 +423,7 @@ theorem inductive_nested_check_original_ctors_accepted {cfg : limits.Config} {ow
           | .Err e => Body.lift (Result.ok (.Err e, r.2))
       let src : Result (core.result.Result (Bool × alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize))))
           (error_ast.Error error.Diagnostic) × check.Checker) := do
-        let ck ← check.Checker.with_safety cfg input.t input.env c1 store v self.unsafe_
+        let ck ← check.Checker.with_safety self.config input.t input.env c1 store v self.unsafe_
         let (r, ck1) ← inductive.param_locals ck i1.d.ty self.np
         match r with
         | .Ok params =>
@@ -675,7 +675,7 @@ private theorem inductive_nested_check_occurrences_loop_success {own : Option In
 
 /-- Accepted legal run of `inductive::Nested::check_occurrences` replays to the source function and preserves the
 input's environment, views, and flat term/store well-formedness. -/
-theorem inductive_nested_check_occurrences_accepted {cfg : limits.Config} {own : Option InputId}
+theorem inductive_nested_check_occurrences_accepted {own : Option InputId}
     {self : inductive.Nested} {input out : parse.Input} {checks outStore : nbe.Store}
     {q rest : Cursor pureSignature}
     (terms : TermsFlatWF input.t) (levelMap : Layered.Nbe.LevelMapFlatOK input.t.u)
@@ -724,13 +724,13 @@ theorem inductive_nested_check_occurrences_accepted {cfg : limits.Config} {own :
   obtain ⟨⟨t2, checks2⟩, hinto, hfin⟩ := bind_eq_ok (body_lift_ok run).1
   obtain ⟨hrOk, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
   subst hrOk
-  let body := (Twin.Body.Kernel.check.Checker.with_safety cfg input.t input.env c1 store v self.unsafe_).bind fun ck0 =>
+  let body := (Twin.Body.Kernel.check.Checker.with_safety self.config input.t input.env c1 store v self.unsafe_).bind fun ck0 =>
     (Body.lift (nbe.Engine.initialize_locals ck0.en v1)).bind fun e0 =>
       Twin.Body.Kernel.inductive.Nested.check_occurrences_loop self { input with t := t1 } checks1 context
         { ck0 with en := { e0 with local_binders := v2 } } iter c1 ck0.en.packed ck0.en.extra ck0.en.decl_meta
         ck0.en.env ck0.en.context e0.packed e0.extra e0.decl_meta e0.env e0.context
   let src : Result (parse.Input × check.Checker × core.result.Result Unit (error_ast.Error error.Diagnostic)) := do
-    let ck0 ← check.Checker.with_safety cfg input.t input.env c1 store v self.unsafe_
+    let ck0 ← check.Checker.with_safety self.config input.t input.env c1 store v self.unsafe_
     let e0 ← nbe.Engine.initialize_locals ck0.en v1
     inductive.Nested.check_occurrences_loop self { input with t := t1 } checks1 context
       { ck0 with en := { e0 with local_binders := v2 } } iter c1 ck0.en.packed ck0.en.extra ck0.en.decl_meta
@@ -1076,19 +1076,19 @@ private theorem inductive_check_all_restored_loop_false_poll_sim {cfg : limits.C
       (fun a b => b = a ∧ a.2.1.env = input.env ∧ a.2.1.views = input.views ∧ SectionInputs a.2.1 a.2.2)
       q w rest := by
   rw [Twin.Body.Kernel.inductive.check_all_restored_loop.eq_body] at run
-  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × nbe.Store) (start : Cursor pureSignature)
+  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × limits.Config × nbe.Store) (start : Cursor pureSignature)
       (out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store)
       (finish : Cursor pureSignature) : Prop :=
     (∃ u, start = u ++ finish) ∧
-      (SectionInputs p.2.1 p.2.2 →
-        FalsePollSim own (inductive.check_all_restored_loop p.1 p.2.1 cfg p.2.2)
+      (SectionInputs p.2.1 p.2.2.2 →
+        FalsePollSim own (inductive.check_all_restored_loop p.1 p.2.1 p.2.2.1 p.2.2.2)
           (fun a b => b = a ∧ a.2.1.env = p.2.1.env ∧ a.2.1.views = p.2.1.views ∧ SectionInputs a.2.1 a.2.2)
           start out finish)
-  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, input, checks) q w rest run).2 wf
-  intro _ ⟨it, inp, chk⟩ callCore hcalls start value finish run
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, input, cfg, checks) q w rest run).2 wf
+  intro _ ⟨it, inp, cf, chk⟩ callCore hcalls start value finish run
   have hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid := fun _ _ _ _ _ h => h.1
   refine ⟨member_prefix (fun j x q w mid h => (hcalls j x q w mid h).1) _ _ run, fun wfC => ?_⟩
-  refine (?_ : MBodySpec spec (FalsePollSim own (inductive.check_all_restored_loop it inp cfg chk)
+  refine (?_ : MBodySpec spec (FalsePollSim own (inductive.check_all_restored_loop it inp cf chk)
     (fun a b => b = a ∧ a.2.1.env = inp.env ∧ a.2.1.views = inp.views ∧ SectionInputs a.2.1 a.2.2)) _)
     callCore hcalls start value finish run
   rw [inductive.check_all_restored_loop.eq_def]
@@ -1120,13 +1120,13 @@ private theorem inductive_check_all_restored_loop_success {cfg : limits.Config} 
       (Twin.Body.Kernel.inductive.check_all_restored_loop iter input cfg checks).entry q = .ok (w, rest)) :
     SuccessPolls own okResult (fun _ => True) q w rest := by
   rw [Twin.Body.Kernel.inductive.check_all_restored_loop.eq_body] at run
-  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × nbe.Store) (start : Cursor pureSignature)
+  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × limits.Config × nbe.Store) (start : Cursor pureSignature)
       (out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store)
       (finish : Cursor pureSignature) : Prop :=
     (∃ u, start = u ++ finish) ∧
       (NameMapFlatOK p.2.1.env → SuccessPolls own okResult (fun _ => True) start out finish)
-  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, input, checks) q w rest run).2 nameMap
-  intro _ ⟨it, inp, chk⟩ callCore hcalls start value finish run
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, input, cfg, checks) q w rest run).2 nameMap
+  intro _ ⟨it, inp, cf, chk⟩ callCore hcalls start value finish run
   have hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid := fun _ _ _ _ _ h => h.1
   refine ⟨member_prefix (fun j x q w mid h => (hcalls j x q w mid h).1) _ _ run, fun nmC => ?_⟩
   refine (?_ : MBodySpec spec (SuccessPolls own okResult (fun _ => True)) _) callCore hcalls start value finish run

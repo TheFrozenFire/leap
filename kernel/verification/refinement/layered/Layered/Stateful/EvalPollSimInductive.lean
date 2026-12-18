@@ -5138,19 +5138,19 @@ private theorem inductive_check_computation_rules_loop_false_poll_sim {cfg : lim
     FalsePollSim own (inductive.check_computation_rules_loop iter input cfg checks)
       (fun a b => b = a ∧ a.2.1.env = input.env ∧ a.2.1.views = input.views ∧ SectionInputs a.2.1 a.2.2) q w rest := by
   rw [Twin.Body.Kernel.inductive.check_computation_rules_loop.eq_body] at run
-  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × nbe.Store) (start : Cursor pureSignature)
+  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × limits.Config × nbe.Store) (start : Cursor pureSignature)
       (out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store)
       (finish : Cursor pureSignature) : Prop :=
     (∃ u, start = u ++ finish) ∧
-      (SectionInputs p.2.1 p.2.2 →
-        FalsePollSim own (inductive.check_computation_rules_loop p.1 p.2.1 cfg p.2.2)
+      (SectionInputs p.2.1 p.2.2.2 →
+        FalsePollSim own (inductive.check_computation_rules_loop p.1 p.2.1 p.2.2.1 p.2.2.2)
           (fun a b => b = a ∧ a.2.1.env = p.2.1.env ∧ a.2.1.views = p.2.1.views ∧ SectionInputs a.2.1 a.2.2)
           start out finish)
-  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, input, checks) q w rest run).2 wf
-  intro _ ⟨it, inp, chk⟩ callCore hcalls start value finish run
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, input, cfg, checks) q w rest run).2 wf
+  intro _ ⟨it, inp, c, chk⟩ callCore hcalls start value finish run
   have hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid := fun _ _ _ _ _ h => h.1
   refine ⟨member_prefix (fun j x q w mid h => (hcalls j x q w mid h).1) _ _ run, fun wfC => ?_⟩
-  refine (?_ : MBodySpec spec (FalsePollSim own (inductive.check_computation_rules_loop it inp cfg chk)
+  refine (?_ : MBodySpec spec (FalsePollSim own (inductive.check_computation_rules_loop it inp c chk)
     (fun a b => b = a ∧ a.2.1.env = inp.env ∧ a.2.1.views = inp.views ∧ SectionInputs a.2.1 a.2.2)) _)
     callCore hcalls start value finish run
   rw [inductive.check_computation_rules_loop.eq_def]
@@ -5214,13 +5214,13 @@ private theorem inductive_check_computation_rules_loop_success {cfg : limits.Con
       (Twin.Body.Kernel.inductive.check_computation_rules_loop iter input cfg checks).entry q = .ok (w, rest)) :
     SuccessPolls own okResult (fun _ => True) q w rest := by
   rw [Twin.Body.Kernel.inductive.check_computation_rules_loop.eq_body] at run
-  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × nbe.Store) (start : Cursor pureSignature)
+  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × limits.Config × nbe.Store) (start : Cursor pureSignature)
       (out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store)
       (finish : Cursor pureSignature) : Prop :=
     (∃ u, start = u ++ finish) ∧
       (NameMapFlatOK p.2.1.env → SuccessPolls own okResult (fun _ => True) start out finish)
-  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, input, checks) q w rest run).2 nameMap
-  intro _ ⟨it, inp, chk⟩ callCore hcalls start value finish run
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, input, cfg, checks) q w rest run).2 nameMap
+  intro _ ⟨it, inp, c, chk⟩ callCore hcalls start value finish run
   have hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid := fun _ _ _ _ _ h => h.1
   refine ⟨member_prefix (fun j x q w mid h => (hcalls j x q w mid h).1) _ _ run, fun nameMapC => ?_⟩
   refine (?_ : MBodySpec spec (SuccessPolls own okResult (fun _ => True)) _) callCore hcalls start value finish run
@@ -5942,7 +5942,7 @@ private abbrev GenInnerRes :=
   core.result.Result (alloc.vec.Vec env.Decl × Bool × Bool × U32 × alloc.vec.Vec U32)
     (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store
 
-private noncomputable def genInnerStage45Body {cfg : limits.Config} (input : parse.Input) (checks : nbe.Store)
+private noncomputable def genInnerStage45Body (cfg : limits.Config) (input : parse.Input) (checks : nbe.Store)
     (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize))))
     (recnames : Slice U32) (recps1 levels0 : alloc.vec.Vec U32)
@@ -5990,7 +5990,7 @@ private noncomputable def genInnerStage45Body {cfg : limits.Config} (input : par
                                     Body.lift (Result.ok (core.result.Result.Err e1, { input with t := a3.1 }, a3.2))))
                       (fun e1 => Body.lift (Result.ok (core.result.Result.Err e1, { input with t := a3.1 }, a3.2)))
 
-private noncomputable def genInnerStage45Src {cfg : limits.Config} (input : parse.Input) (checks : nbe.Store)
+private noncomputable def genInnerStage45Src (cfg : limits.Config) (input : parse.Input) (checks : nbe.Store)
     (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize))))
     (recnames : Slice U32) (recps1 levels0 : alloc.vec.Vec U32)
@@ -6028,18 +6028,18 @@ private noncomputable def genInnerStage45Src {cfg : limits.Config} (input : pars
     | core.result.Result.Err e1 => Result.ok (core.result.Result.Err e1, { input with t := t9 }, checks4)
   | core.result.Result.Err e1 => Result.ok (core.result.Result.Err e1, { input with t := t9 }, checks4)
 
-private theorem generate_inner_stage45_accepted {own : Option InputId} {input out : parse.Input}
+private theorem generate_inner_stage45_accepted {cfg : limits.Config} {own : Option InputId} {input out : parse.Input}
     {checks outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))}
     {recnames : Slice U32} {recps1 levels0 : alloc.vec.Vec U32}
     {unsafe_ k rec1 refl1 : Bool} {res1' elim : U32} {idx1 : alloc.vec.Vec U32}
     {val : alloc.vec.Vec env.Decl × Bool × Bool × U32 × alloc.vec.Vec U32} {q rest : Cursor pureSignature}
     (wf7 : GenInnerInputs input checks) (legal9 : AllReplies (LegalReply pureClosures own) q)
-    (run : (genInnerStage45Body input checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1'
+    (run : (genInnerStage45Body cfg input checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1'
         elim idx1).eval
-      (genInnerStage45Body input checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1'
+      (genInnerStage45Body cfg input checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1'
         elim idx1).entry q = .ok ((.Ok val, out, outStore), rest)) :
-    genInnerStage45Src input checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1' elim idx1 =
+    genInnerStage45Src cfg input checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1' elim idx1 =
       .ok (.Ok val, out, outStore) ∧
     TermsFlatWF out.t ∧ Layered.Nbe.LevelMapFlatOK out.t.u ∧ ArenaWF out.env.names ∧ GenBackingEq out input := by
   dsimp only [genInnerStage45Body] at run
@@ -6121,7 +6121,7 @@ private theorem generate_inner_stage45_accepted {own : Option InputId} {input ou
   exact bind_ok_of hsec4 (bind_ok_of hinto4' (bind_ok_of ha4 (bind_ok_of hc8 (bind_ok_of hkn
     (bind_ok_of hdep (bind_ok_of hv4 (bind_ok_of hdec (bind_ok_of hcomp (bind_ok_of hinst rfl)))))))))
 
-private noncomputable def genInnerStage3Body {cfg : limits.Config} (input1 : parse.Input) (t4 : term.Terms) (checks2 : nbe.Store)
+private noncomputable def genInnerStage3Body (cfg : limits.Config) (input1 : parse.Input) (t4 : term.Terms) (checks2 : nbe.Store)
     (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (ps params levels0 : alloc.vec.Vec U32) (recnames : Slice U32)
     (unsafe_ rec1 : Bool) (np : Usize) (refl1 : Bool) (res1' : U32) (idx1 : alloc.vec.Vec U32)
@@ -6166,12 +6166,12 @@ private noncomputable def genInnerStage3Body {cfg : limits.Config} (input1 : par
                                           Body.lift (Prod.casesOn (motive := fun _ => Result _) a6 fun elim1 t7 =>
                                             Result.ok ({ a4'.2 with t := t7, env := a5.2 }, recps2, elim1))).bind
                                     fun a7 =>
-                                      genInnerStage45Body a7.1 a4.2 inds ctors shapes
+                                      genInnerStage45Body cfg a7.1 a4.2 inds ctors shapes
                                         recnames a7.2.1 levels0 unsafe_ a3.2 rec1 refl1 res1' a7.2.2 idx1)
                               (fun e => Body.lift (Result.ok (core.result.Result.Err e, a4'.2, a4.2))))
                         (fun e => Body.lift (Result.ok (core.result.Result.Err e, { input1 with t := a4.1 }, a4.2)))
 
-private noncomputable def genInnerStage3Src {cfg : limits.Config} (input1 : parse.Input) (t4 : term.Terms) (checks2 : nbe.Store)
+private noncomputable def genInnerStage3Src (cfg : limits.Config) (input1 : parse.Input) (t4 : term.Terms) (checks2 : nbe.Store)
     (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (ps params levels0 : alloc.vec.Vec U32) (recnames : Slice U32)
     (unsafe_ rec1 : Bool) (np : Usize) (refl1 : Bool) (res1' : U32) (idx1 : alloc.vec.Vec U32)
@@ -6210,12 +6210,12 @@ private noncomputable def genInnerStage3Src {cfg : limits.Config} (input1 : pars
           let recps2 ← alloc.vec.Vec.insert recps 0#usize n
           let (elim1, t7) ← term.Terms.level input2.t (.Param n)
           Result.ok ({ input2 with t := t7, env := e1 }, recps2, elim1)
-      genInnerStage45Src input3 checks3 inds ctors shapes recnames recps1 levels0
+      genInnerStage45Src cfg input3 checks3 inds ctors shapes recnames recps1 levels0
         unsafe_ k rec1 refl1 res1' elim idx1
     | core.result.Result.Err e => Result.ok (core.result.Result.Err e, input2, checks3)
   | core.result.Result.Err e => Result.ok (core.result.Result.Err e, { input1 with t := t6 }, checks3)
 
-private theorem generate_inner_stage3_accepted {own : Option InputId} {input1 out : parse.Input}
+private theorem generate_inner_stage3_accepted {cfg : limits.Config} {own : Option InputId} {input1 out : parse.Input}
     {t4 : term.Terms} {checks2 outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {ps params levels0 : alloc.vec.Vec U32} {recnames : Slice U32}
     {unsafe_ rec1 : Bool} {np : Usize} {refl1 : Bool} {res1' : U32} {idx1 : alloc.vec.Vec U32}
@@ -6223,11 +6223,11 @@ private theorem generate_inner_stage3_accepted {own : Option InputId} {input1 ou
     {saved_locals1 : alloc.vec.Vec (U32 × Option U32)} {saved_binders1 : alloc.vec.Vec (U32 × U32)}
     {val : alloc.vec.Vec env.Decl × Bool × Bool × U32 × alloc.vec.Vec U32} {q rest : Cursor pureSignature}
     (wf4 : GenInnerInputs { input1 with t := t4 } checks2) (legal5 : AllReplies (LegalReply pureClosures own) q)
-    (run : (genInnerStage3Body input1 t4 checks2 inds ctors ps params levels0 recnames unsafe_ rec1 np refl1 res1' idx1
+    (run : (genInnerStage3Body cfg input1 t4 checks2 inds ctors ps params levels0 recnames unsafe_ rec1 np refl1 res1' idx1
         shapes saved_locals1 saved_binders1).eval
-      (genInnerStage3Body input1 t4 checks2 inds ctors ps params levels0 recnames unsafe_ rec1 np refl1 res1' idx1
+      (genInnerStage3Body cfg input1 t4 checks2 inds ctors ps params levels0 recnames unsafe_ rec1 np refl1 res1' idx1
         shapes saved_locals1 saved_binders1).entry q = .ok ((.Ok val, out, outStore), rest)) :
-    genInnerStage3Src input1 t4 checks2 inds ctors ps params levels0 recnames unsafe_ rec1 np refl1 res1' idx1 shapes
+    genInnerStage3Src cfg input1 t4 checks2 inds ctors ps params levels0 recnames unsafe_ rec1 np refl1 res1' idx1 shapes
       saved_locals1 saved_binders1 = .ok (.Ok val, out, outStore) ∧
     TermsFlatWF out.t ∧ Layered.Nbe.LevelMapFlatOK out.t.u ∧ ArenaWF out.env.names ∧ GenBackingEq out input1 := by
   dsimp only [genInnerStage3Body] at run
@@ -6287,7 +6287,7 @@ private theorem generate_inner_stage3_accepted {own : Option InputId} {input1 ou
   rw [← Aeneas.Std.bind_assoc]
   exact bind_ok_of hsec3 (bind_ok_of hkEq (bind_ok_of hinto3' (bind_ok_of hd2 (bind_ok_of hrecps (bind_ok_of huEq h45)))))
 
-private noncomputable def genInnerStage2Body {cfg : limits.Config} (input1 : parse.Input) (checks1 : nbe.Store)
+private noncomputable def genInnerStage2Body (cfg : limits.Config) (input1 : parse.Input) (checks1 : nbe.Store)
     (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (ps params levels0 names0 : alloc.vec.Vec U32) (recnames : Slice U32)
     (unsafe_ rec1 : Bool) (np : Usize) (res1' : U32) (idx1 : alloc.vec.Vec U32)
@@ -6312,12 +6312,12 @@ private noncomputable def genInnerStage2Body {cfg : limits.Config} (input1 : par
                         (Body.lift a2.2.into_parts).bind fun a3 =>
                           core.result.Result.casesOn a2.1
                             (fun val1 =>
-                              genInnerStage3Body input1 a3.1 a3.2 inds ctors ps params levels0 recnames unsafe_ rec1
+                              genInnerStage3Body cfg input1 a3.1 a3.2 inds ctors ps params levels0 recnames unsafe_ rec1
                                 np val1.1 res1' idx1 val1.2 saved_locals1 saved_binders1)
                             (fun e =>
                               Body.lift (Result.ok (core.result.Result.Err e, { input1 with t := a3.1 }, a3.2)))
 
-private noncomputable def genInnerStage2Src {cfg : limits.Config} (input1 : parse.Input) (checks1 : nbe.Store)
+private noncomputable def genInnerStage2Src (cfg : limits.Config) (input1 : parse.Input) (checks1 : nbe.Store)
     (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (ps params levels0 names0 : alloc.vec.Vec U32) (recnames : Slice U32)
     (unsafe_ rec1 : Bool) (np : Usize) (res1' : U32) (idx1 : alloc.vec.Vec U32)
@@ -6338,22 +6338,22 @@ private noncomputable def genInnerStage2Src {cfg : limits.Config} (input1 : pars
   let (t4, checks2) ← check.Checker.into_parts ck3
   match checked with
   | core.result.Result.Ok val1 =>
-    genInnerStage3Src input1 t4 checks2 inds ctors ps params levels0 recnames unsafe_ rec1 np val1.1 res1' idx1 val1.2
+    genInnerStage3Src cfg input1 t4 checks2 inds ctors ps params levels0 recnames unsafe_ rec1 np val1.1 res1' idx1 val1.2
       saved_locals1 saved_binders1
   | core.result.Result.Err e => Result.ok (core.result.Result.Err e, { input1 with t := t4 }, checks2)
 
-private theorem generate_inner_stage2_accepted {own : Option InputId} {input1 out : parse.Input}
+private theorem generate_inner_stage2_accepted {cfg : limits.Config} {own : Option InputId} {input1 out : parse.Input}
     {checks1 outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {ps params levels0 names0 : alloc.vec.Vec U32} {recnames : Slice U32}
     {unsafe_ rec1 : Bool} {np : Usize} {res1' : U32} {idx1 : alloc.vec.Vec U32}
     {saved_locals : alloc.vec.Vec (U32 × Option U32)} {saved_binders : alloc.vec.Vec (U32 × U32)}
     {val : alloc.vec.Vec env.Decl × Bool × Bool × U32 × alloc.vec.Vec U32} {q rest : Cursor pureSignature}
     (wf3 : GenInnerInputs input1 checks1) (legal4 : AllReplies (LegalReply pureClosures own) q)
-    (run : (genInnerStage2Body input1 checks1 inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1'
+    (run : (genInnerStage2Body cfg input1 checks1 inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1'
         idx1 saved_locals saved_binders).eval
-      (genInnerStage2Body input1 checks1 inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1'
+      (genInnerStage2Body cfg input1 checks1 inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1'
         idx1 saved_locals saved_binders).entry q = .ok ((.Ok val, out, outStore), rest)) :
-    genInnerStage2Src input1 checks1 inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1' idx1
+    genInnerStage2Src cfg input1 checks1 inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1' idx1
       saved_locals saved_binders = .ok (.Ok val, out, outStore) ∧
     TermsFlatWF out.t ∧ Layered.Nbe.LevelMapFlatOK out.t.u ∧ ArenaWF out.env.names ∧ GenBackingEq out input1 := by
   dsimp only [genInnerStage2Body] at run
@@ -6726,7 +6726,7 @@ private theorem RestoreInputs.withT {input : parse.Input} {t' : term.Terms}
     RestoreInputs { input with t := t' } :=
   ⟨ht, hlm, wf.names, wf.decls, wf.nameMap⟩
 
-private theorem nested_bind_src {cfg : limits.Config} {own : Option InputId} {self : inductive.Nested}
+private theorem nested_bind_src {own : Option InputId} {self : inductive.Nested}
     {input out : parse.Input} {e e2 : U32} {lambda : Bool} {q rest : Cursor pureSignature}
     (wf : RestoreInputs input) (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.inductive.Nested.bind self input e lambda).eval
@@ -6749,7 +6749,7 @@ private theorem nested_bind_src {cfg : limits.Config} {own : Option InputId} {se
   rw [Twin.Body.Kernel.check.Checker.new.eq_body] at ckRun
   obtain ⟨tok, hck, ckWF, _⟩ := checker_with_safety_entry wf.terms wf.levelMap wf.names wf.decls wf.nameMap
     (Layered.Nbe.Physical.universes_default_wf hstU).mem (Layered.Nbe.universes_default_uFlat hstU) legal2 ckRun
-  have hckNew : check.Checker.new cfg input.t input.env c st v = .ok (withTokenChecker tok ck) := hck
+  have hckNew : check.Checker.new self.config input.t input.env c st v = .ok (withTokenChecker tok ck) := hck
   obtain ⟨_, preCk⟩ := body_prefix _ _ ckRun
   have legal3 := allReplies_suffix (preCk ▸ legal2)
   obtain ⟨v1, hv1, run⟩ := body_bind_lift_ok run

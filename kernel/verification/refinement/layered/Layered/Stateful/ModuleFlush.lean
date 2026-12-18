@@ -1085,7 +1085,8 @@ private theorem query_body_root_view {s s' : parse.Input}
             obtain ⟨_, _, _, run1⟩ := bind_body_ok run
             obtain ⟨_, _, run2⟩ := bind_lift_ok run1
             obtain ⟨_, _, _, run3⟩ := bind_body_ok run2
-            have ⟨uQ, hQ⟩ := bodyRun_of_evalWith_ofBody run3
+            obtain ⟨_, _, _, run4⟩ := bind_body_ok run3
+            have ⟨uQ, hQ⟩ := bodyRun_of_evalWith_ofBody run4
             exact (query_loop0_loop0_body_root_view hQ).trans (hs4Rv.trans hinp2)
 
 /-- Lifted `parse.Input.flush` simulation under `RepM` over `BodyRun` and `SimpleReplies`: steps

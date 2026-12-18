@@ -26911,7 +26911,7 @@ def beginModuleArtifactDraw (draw₁ draw₂ : Option U64) (self : parse.Input)
 /-- Draw-explicit verbatim extraction of `parse.artifact.Input.import_hashed_artifact`
 (`Funs.lean:106245-106329`) with only `open_module_artifact` replaced by
 `openModuleArtifactDraw draw₁ draw₂`. -/
-def importHashedArtifactDraw {cfgAt : Std.Usize → limits.Config} {H : Type _} (SectionHasherInst : parse.artifact.SectionHasher H)
+def importHashedArtifactDraw {H : Type _} (SectionHasherInst : parse.artifact.SectionHasher H)
     (draw₁ draw₂ : Option U64) (self : parse.Input) (module : parse.artifact.Module)
     (bytes : Slice Std.U8) (expected_hash : Array Std.U8 32#usize) (hasher : H) :
     Result ((core.result.Result parse.artifact.manifest.Provenance
@@ -26939,7 +26939,7 @@ def importHashedArtifactDraw {cfgAt : Std.Usize → limits.Config} {H : Type _} 
           openModuleArtifactDraw draw₁ draw₂ self module val
         match r2 with
         | core.result.Result.Ok val2 =>
-          let (result, self2) ← replayAt cfgAt self1 reader1 module val1
+          let (result, self2) ← parse.artifact.replay self1 reader1 module val1
           match result with
           | core.result.Result.Ok result1 =>
             let (rows, addresses) := result1

@@ -8389,10 +8389,10 @@ theorem queryLoopRecordUpdate {cfg : limits.Config} {s out : parse.Input} {param
   dsimp only at run
   rw [Twin.Body.Kernel.parse.query.Input.query_loop0_loop0.eq_body] at run
   refine Body.mutual_spec
-    (spec := fun (_ : Unit) (p : parse.Input × alloc.vec.Vec U32 × parse.query.Query × Usize × nbe.Store)
+    (spec := fun (_ : Unit) (p : parse.Input × alloc.vec.Vec U32 × parse.query.Query × Usize × nbe.Store × limits.Config)
       _ (result : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input) _ =>
       result.2 = { p.1 with t := result.2.t }) _ ?_ () _ q (r, out) rest run
-  intro _ ⟨s, params, qry, n, store⟩ calls ih q result rest run
+  intro _ ⟨s, params, qry, n, store, c⟩ calls ih q result rest run
   dsimp only at run ⊢
   iterate 5 obtain ⟨_, _, _, run⟩ := MBody.evalWith_bind_ok run
   obtain ⟨wanted, _, run⟩ := bind_lift_ok run
@@ -8786,18 +8786,18 @@ theorem query_loop_simP {cfg : limits.Config}
   subst r'; subst s''
   rw [Twin.Body.Kernel.parse.query.Input.query_loop0_loop0.eq_body] at hrun
   refine Body.mutual_spec
-    (spec := fun (_ : Unit) (p : parse.Input × alloc.vec.Vec U32 × parse.query.Query × Usize × nbe.Store)
+    (spec := fun (_ : Unit) (p : parse.Input × alloc.vec.Vec U32 × parse.query.Query × Usize × nbe.Store × limits.Config)
       (qc : Cursor pureSignature)
       (result : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input)
       (_ : Cursor pureSignature) =>
       ∀ (k : Model.K) (g : RepGhost) (ps : List Model.Name) (kn : nbe.Known),
         FlushInput p.1 k g → SafeRowsFor p.1 k g → Model.Inv k → p.1.jobs.val = [] →
         List.Forall₂ (DenotesName p.1) p.2.1.val ps → ps.Nodup →
-        StorePhysOK p.2.2.2.2 p.1.t.scope p.1.env.names →
-        HolderOK p.1.t p.1.env p.2.2.2.2.verdict_known p.2.2.2.2.native →
+        StorePhysOK p.2.2.2.2.1 p.1.t.scope p.1.env.names →
+        HolderOK p.1.t p.1.env p.2.2.2.2.1.verdict_known p.2.2.2.2.1.native →
         nbe.Known.new p.1.env synthetic.Context.LIVE = .ok kn →
         KnownResolutions p.1.env synthetic.Context.LIVE kn →
-        QueryState g.rows p.1.env kn p.1.t p.2.2.2.2 →
+        QueryState g.rows p.1.env kn p.1.t p.2.2.2.2.1 →
         (match (generalizing := false) p.2.2.1 with
           | .Whnf e | .Infer e => e.val < termLen p.1.t.scope
           | .DefEq a b => a.val < termLen p.1.t.scope ∧ b.val < termLen p.1.t.scope) →
@@ -8808,9 +8808,9 @@ theorem query_loop_simP {cfg : limits.Config}
               scope_backend.Storage.has_free_at p.1.t.scope b = .ok false) →
         AllReplies (LegalReply pureSessionProgram.closures o) qc →
         QueryLoopPost p.1 result.2 k g p.2.2.1 p.2.2.2.1 ps result.1)
-    _ ?_ () (s, params, q, n, st) qc (r, s') rest0 hrun
+    _ ?_ () (s, params, q, n, st, cfg) qc (r, s') rest0 hrun
     k g ps kn hrep hsafe hinv hquiesc hps hnd hst hhold hkn hkr hstate hqBound hnoFree hq
-  intro _ ⟨s, params, q, n, st⟩ calls ih qc ⟨r, out⟩ rest run
+  intro _ ⟨s, params, q, n, st, c⟩ calls ih qc ⟨r, out⟩ rest run
     k g ps kn hrep hsafe hinv hquiesc hps hnd hst hhold hkn hkr hstate hqBound hnoFree hleg
   dsimp only at run ⊢
   -- Step 1: core.mem.take s.t
@@ -9105,7 +9105,7 @@ theorem query_loop_simP {cfg : limits.Config}
       | DefEq a b =>
         exact ⟨has_free_at_of_extends hgrow2.2.2.1 hnoFree.1,
           has_free_at_of_extends hgrow2.2.2.1 hnoFree.2⟩
-    have hnext := ih () ({ s with t := t2 }, params, q, n, { ck2.en.s with native := hm1 })
+    have hnext := ih () ({ s with t := t2 }, params, q, n, { ck2.en.s with native := hm1 }, c)
       mid3 (r, out) rest (MBody.evalWith_call_ok run)
       k g ps kn hrep2 hsafe2 hinv hquiesc hps2 hnd hst2Phys hhold2' hkn hkr hstate2
       hqBound2 hnoFree2 hlegAfterAuth
@@ -9986,7 +9986,11 @@ finish_proof query_simP_proof := by
   obtain ⟨hm, hpool, run8⟩ := bind_lift_ok run7
   obtain ⟨store, qSt, stRun, run9⟩ := bind_body_ok run8
   obtain ⟨uSt, hqSt⟩ := body_prefix _ _ stRun
-  obtain ⟨uLoop, hloopTail⟩ := member_prefix hpre _ _ run9
+  obtain ⟨lim, qL, limRun, run9⟩ := MBody.evalWith_bind_ok run9
+  obtain ⟨tk, hqL⟩ := body_read_ok (MBody.evalWith_ofBody_ok limRun)
+  obtain ⟨uL, hloopL⟩ := member_prefix hpre _ _ run9
+  have hloopTail : qSt = (⟨.limitsDeclaring, (), lim, tk⟩ :: uL) ++ tail := by rw [hqL, hloopL]; rfl
+  set uLoop := (⟨.limitsDeclaring, (), lim, tk⟩ :: uL : Cursor pureSignature)
   have huAfterKn : uAfterKn = uSt ++ uLoop :=
     List.append_cancel_right (by simpa [List.append_assoc, hloopTail, hafterKn] using hqSt)
   subst huAfterKn
@@ -10007,8 +10011,10 @@ finish_proof query_simP_proof := by
   have hps3 := query_parameter_names_extend hframe3.growth hps1
   have hqBound3 := query_bound_of_terms_eq (qry := qry) (congrArg parse.Input.t same3) hqBound1
   have hloopBody := MBody.evalWith_ofBody_ok run9
+  have hlegL : AllReplies (LegalReply pureSessionProgram.closures o) uL :=
+    fun x hx => hlegLoop x (List.mem_cons_of_mem _ hx)
   have qlp := query_loop_simP hrep3 hsafe3 hinv1 hjobs3 hps3 hnd hstPhys hhold hkn hkr hstate
-    hqBound3 hnoFree3 hlegLoop (bodyAt_of (body_truncate _ (hloopTail ▸ hloopBody)))
+    hqBound3 hnoFree3 hlegL (bodyAt_of (body_truncate _ (hloopL ▸ hloopBody)))
   exact query_post_of_loop hfr13 hflushOK hrep3 hps3 hnd hqBound3 qlp
 
 /-- A query on a represented input, run on replies that obey the simple host's rules.

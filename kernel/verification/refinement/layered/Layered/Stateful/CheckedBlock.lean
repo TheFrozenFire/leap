@@ -1097,7 +1097,7 @@ private noncomputable abbrev mapErrBody (f : error_ast.Error error.Diagnostic �
     (fun a => Body.lift (Result.ok (core.result.Result.Ok a)))
     (fun e => (f e).bind fun mapped => Body.lift (Result.ok (core.result.Result.Err mapped)))
 
-private noncomputable abbrev postDepsBody {cfg : limits.Config} (input9 : parse.Input) (checks6 : nbe.Store)
+private noncomputable abbrev postDepsBody (cfg : limits.Config) (input9 : parse.Input) (checks6 : nbe.Store)
     (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (restored : alloc.vec.Vec env.Decl) (recursive reflexive : Bool) (nnested : Usize)
     (result : U32) (index_levels : alloc.vec.Vec U32) :
@@ -1123,7 +1123,7 @@ private noncomputable abbrev postDepsBody {cfg : limits.Config} (input9 : parse.
                   (fun e => Body.lift (Result.ok (core.result.Result.Err e, a11.2.1, a11.2.2))))
           (fun e => Body.lift (Result.ok (core.result.Result.Err e, a10.2, checks6)))
 
-private theorem generate_nested_post_deps_twin {s₀ input4 input9 s' : parse.Input}
+private theorem generate_nested_post_deps_twin {cfg : limits.Config} {s₀ input4 input9 s' : parse.Input}
     {checks3 checks6 checks' : nbe.Store} {g : RepGhost} {rows : List Model.Row}
     {rows9 : U32 → Option env.Decl}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
@@ -1146,8 +1146,8 @@ private theorem generate_nested_post_deps_twin {s₀ input4 input9 s' : parse.In
     (hrecs4 : ∀ d ∈ restored.val, DeclNamesIn (arenaLen input4.env.names) d ∧ DeclHandlesIn input4.t d ∧
       (∀ str, d.kind ≠ .Quot str) ∧ ∀ row ∈ rows, ¬ DenotesName input4 d.name row.name)
     (leg10m : AllReplies (LegalReply pureClosures o) q)
-    (hrun : (postDepsBody input9 checks6 inds ctors restored recursive reflexive nnested result index_levels).eval
-      (postDepsBody input9 checks6 inds ctors restored recursive reflexive nnested result index_levels).entry q =
+    (hrun : (postDepsBody cfg input9 checks6 inds ctors restored recursive reflexive nnested result index_levels).eval
+      (postDepsBody cfg input9 checks6 inds ctors restored recursive reflexive nnested result index_levels).entry q =
         .ok ((r, s', checks'), rest)) :
     ArenasExtend input9 s' ∧ NeutralFailCore s₀ s' g rows ∧ BlockPackedFrame s₀ s' ∧
     (∀ recs rec refl nst res idx, r = .Ok (recs, rec, refl, nst, res, idx) →
@@ -1301,7 +1301,7 @@ private theorem generate_nested_post_deps_twin {s₀ input4 input9 s' : parse.In
           have hb := hbounds input13 hphys13 hgrow413 d (by simpa [vec_deref_val] using hd)
           exact ⟨hb.1, hb.2.1⟩
 
-private noncomputable abbrev postZeroRankBody (input5 : parse.Input) (checks3 : nbe.Store)
+private noncomputable abbrev postZeroRankBody (cfg : limits.Config) (input5 : parse.Input) (checks3 : nbe.Store)
     (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor) (nst2 : inductive.Nested)
     (restored : alloc.vec.Vec env.Decl) (recursive reflexive : Bool) (nnested : Usize)
     (result : U32) (index_levels : alloc.vec.Vec U32) :
@@ -1332,14 +1332,14 @@ private noncomputable abbrev postZeroRankBody (input5 : parse.Input) (checks3 : 
                                             (Twin.Body.Kernel.inductive.dependencies.check a9.2 known inds ctors restored.deref).bind fun r14 =>
                                               (mapErrBody (fun e => Twin.Body.Kernel.inductive.generate_nested.closure_6.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once (a9.2, inds, ctors, restored) e) r14).bind fun r15 =>
                                                 core.result.Result.casesOn r15
-                                                  (fun _ => postDepsBody a9.2 a8.2.2 inds ctors restored recursive reflexive nnested result index_levels)
+                                                  (fun _ => postDepsBody cfg a9.2 a8.2.2 inds ctors restored recursive reflexive nnested result index_levels)
                                                   (fun e => Body.lift (Result.ok (core.result.Result.Err e, a9.2, a8.2.2))))
                                     (fun e => Body.lift (Result.ok (core.result.Result.Err e, a9.2, a8.2.2))))
                           (fun e => Body.lift (Result.ok (core.result.Result.Err e, a8.2.1, a8.2.2))))
                   (fun e => Body.lift (Result.ok (core.result.Result.Err e, a7.2.1, a7.2.2))))
           (fun e => Body.lift (Result.ok (core.result.Result.Err e, a6.2, checks4)))
 
-private theorem generate_nested_post_zero_rank_twin {s₀ input4 input5 s' : parse.Input}
+private theorem generate_nested_post_zero_rank_twin {cfg : limits.Config} {s₀ input4 input5 s' : parse.Input}
     {checks3 checks' : nbe.Store} {g : RepGhost} {rows : List Model.Row}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {nst2 : inductive.Nested} {restored : alloc.vec.Vec env.Decl}
@@ -1358,8 +1358,8 @@ private theorem generate_nested_post_zero_rank_twin {s₀ input4 input5 s' : par
     (hrecs4 : ∀ d ∈ restored.val, DeclNamesIn (arenaLen input4.env.names) d ∧ DeclHandlesIn input4.t d ∧
       (∀ str, d.kind ≠ .Quot str) ∧ ∀ row ∈ rows, ¬ DenotesName input4 d.name row.name)
     (hq : AllReplies (LegalReply pureClosures o) q)
-    (hrun : (postZeroRankBody input5 checks3 inds ctors nst2 restored recursive reflexive nnested result index_levels).eval
-      (postZeroRankBody input5 checks3 inds ctors nst2 restored recursive reflexive nnested result index_levels).entry q =
+    (hrun : (postZeroRankBody cfg input5 checks3 inds ctors nst2 restored recursive reflexive nnested result index_levels).eval
+      (postZeroRankBody cfg input5 checks3 inds ctors nst2 restored recursive reflexive nnested result index_levels).entry q =
         .ok ((r, s', checks'), rest)) :
     ArenasExtend input5 s' ∧ NeutralFailCore s₀ s' g rows ∧ BlockPackedFrame s₀ s' ∧
     (∀ recs rec refl nst res idx, r = .Ok (recs, rec, refl, nst, res, idx) →
@@ -1806,10 +1806,10 @@ private theorem generate_nested_reply_of_steps {cfg : limits.Config} {reply : en
     (hzero : alloc.vec.Vec.len nst1.mapping ≠ 0#usize)
     (hcnt : inductive.Nested.set_nested_count nst1 (alloc.vec.Vec.len nst1.mapping) = .ok nst2)
     (hrn : inductive.Nested.recursor_names nst2 input2 inds recnames = .ok (.Ok (aux, recmap), input3))
-    (haux : withSavedDeclsGenAuxReply (reply input3.env) input3 (checks1, nst2, inds, ctors, aux, recmap) =
+    (haux : withSavedDeclsGenAuxReply (reply input3.env) input3 (cfg, checks1, nst2, inds, ctors, aux, recmap) =
       .ok (.Ok (recV, reflV, resV, idxV, restored), input4, cap'))
     (hzr : inductive.Nested.check_zero_rank nst2 input4 resV = .ok (.Ok (), input5))
-    (hreset : nbe.Store.reset_keeping_verdicts cap'.1 = .ok checks4)
+    (hreset : nbe.Store.reset_keeping_verdicts cap'.2.1 = .ok checks4)
     (hdi : inductive.declare_inductives input5 inds recV resV idxV.deref = .ok (.Ok (), input6))
     (hoc : inductive.Nested.check_original_ctors nst2 input6 checks4 inds ctors resV = .ok (.Ok (), input7, checks5))
     (hocc : inductive.Nested.check_occurrences nst2 input7 checks5 = .ok (.Ok (), input8, checks6))
@@ -1869,8 +1869,8 @@ private theorem generate_nested_accepted_post_deps {cfg : limits.Config} {input9
     {o : Option InputId} {q rest : Cursor pureSignature}
     (wf9 : EvalPollSim.GenInnerInputs input9 checks6)
     (hq : AllReplies (LegalReply pureClosures o) q)
-    (hrun : (postDepsBody input9 checks6 inds ctors restored recV reflV nnested resV idxV).eval
-      (postDepsBody input9 checks6 inds ctors restored recV reflV nnested resV idxV).entry q =
+    (hrun : (postDepsBody cfg input9 checks6 inds ctors restored recV reflV nnested resV idxV).eval
+      (postDepsBody cfg input9 checks6 inds ctors restored recV reflV nnested resV idxV).entry q =
         .ok ((.Ok (generated, recursive, reflexive, nested, result, idx), s', checks'), rest)) :
     ∃ vWr input10 input11 checks7 input12 checks8,
       inductive.without_rules restored.deref = .ok vWr ∧
@@ -1956,8 +1956,8 @@ private theorem generate_nested_accepted_post_zero_rank {cfg : limits.Config} {s
     {o : Option InputId} {q rest : Cursor pureSignature}
     (hstage5 : BlockStageCore s₀ g rows List.nil input5 checks)
     (hq : AllReplies (LegalReply pureClosures o) q)
-    (hrun : (postZeroRankBody input5 checks3 inds ctors nst2 restored recV reflV nnested resV idxV).eval
-      (postZeroRankBody input5 checks3 inds ctors nst2 restored recV reflV nnested resV idxV).entry q =
+    (hrun : (postZeroRankBody cfg input5 checks3 inds ctors nst2 restored recV reflV nnested resV idxV).eval
+      (postZeroRankBody cfg input5 checks3 inds ctors nst2 restored recV reflV nnested resV idxV).entry q =
         .ok ((.Ok (generated, recursive, reflexive, nested, result, idx), s', checks'), rest)) :
     ∃ checks4 input6 input7 checks5 input8 checks6 i0 input9 aCtx cCtx known vWr input10 input11 checks7 input12 checks8,
       nbe.Store.reset_keeping_verdicts checks3 = .ok checks4 ∧
@@ -2598,7 +2598,7 @@ private theorem check_block_with_store_accepted_src {cfg : limits.Config} {s tak
     (hrun : let body := Twin.Body.Kernel.inductive.check_block_with_store taken cfg checks inds ctors header .Generated
       body.eval body.entry q = .ok ((.Ok (), checked, checks'), rest)) :
     ∃ reply : env.Environment → DeclMapReply, (∀ ev, Leap.Host.Transfer.ArcReplyOK ev.decls (reply ev)) ∧
-      checkBlockWithStoreReply reply taken checks inds ctors header .Generated = .ok (.Ok (), checked, checks') ∧
+      checkBlockWithStoreReply reply taken cfg checks inds ctors header .Generated = .ok (.Ok (), checked, checks') ∧
       (∀ input1 input3 recnames pkg out outStore,
         inductive.check_block_literals taken (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) .Generated =
           .ok (.Ok (), input1) →
