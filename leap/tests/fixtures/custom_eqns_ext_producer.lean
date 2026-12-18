@@ -1,7 +1,7 @@
 module
 
-public meta import CompPoly.EqnsExt.Def
-public import CompPoly.EqnsExt.Def
+public meta import CompPoly.Bivariate.Kronecker
+public import CompPoly.Bivariate.Kronecker
 
 public section
 
