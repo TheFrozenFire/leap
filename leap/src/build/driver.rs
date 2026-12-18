@@ -3072,6 +3072,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             if terminal { break; }
             continue;
         }
+        let submits = !e.m.kernel_pending.is_empty();
         if stop_after.is_none() && let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
             return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
         }
@@ -3093,7 +3094,11 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             }
             Ok(_) => {}
         }
-        e.mark_kernel_batch();
+        // A batch's kernel messages follow its command's: a command that submits nothing keeps them there while the
+        // batch is still being checked, as Lean reports the command snapshots in order.
+        if submits || !e.m.kernel.as_ref().is_some_and(|kernel| kernel.has_pending_batch()) {
+            e.mark_kernel_batch();
+        }
         if stop_after == Some(k) {
             return first_error.unwrap_or(Status::Probed);
         }
@@ -3112,6 +3117,15 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: None, line: None, kind: None, reason: message(e, x) });
     }
     if let Some(failed) = first_error {
+        // Lean's frontend reports the kernel checks still running when the file ends, a failed file's too.
+        if let Some(kernel) = &mut e.m.kernel
+            && let Err(reason) = kernel.finish()
+        {
+            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+        }
+        if let Err(reason) = kernel_refusals(e, &mut consts) {
+            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+        }
         return failed;
     }
     let imports = fe.imports.clone();
