@@ -2,7 +2,8 @@
 (here `lean_mk_io_user_error` exported by `Init.System.IOError`). -/
 
 @[extern "lean_mk_io_user_error"]
-opaque linkedMkUserError (s : String) : IO.Error
+def linkedMkUserError (s : String) : IO.Error :=
+  IO.Error.userError s
 
 /-- info: "hello from export" -/
 #guard_msgs in
