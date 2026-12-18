@@ -75,6 +75,16 @@ pub(crate) fn record(cache: &Path, hash: &Hash) -> Option<Record> {
     Some(serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
 }
 
+/// Write `record`, the record of the partial artifact `hash`, into the user's cache `cache`, replacing it by rename.
+pub(crate) fn write(cache: &Path, hash: &Hash, record: &Record) -> Result<(), String> {
+    let dir = records(cache);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join(format!("{}.json", crate::artifact::hex(hash)));
+    let temp = dir.join(format!(".{}.{}", crate::artifact::hex(hash), std::process::id()));
+    std::fs::write(&temp, serde_json::to_vec(record).expect("a record")).map_err(|e| format!("{}: {e}", temp.display()))?;
+    std::fs::rename(&temp, &path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// The bytes `at..at + len` of `url`, by an HTTP range request.
 fn fetch_range(url: &str, at: u64, len: u64) -> Result<Vec<u8>, String> {
     let mut curl = std::process::Command::new("curl");
@@ -147,19 +157,20 @@ pub(crate) fn complete(cache: &Path, hash: &Hash) -> Result<PathBuf, CacheError>
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::env::{Block, Const, Env, Kind, Store};
 
-    /// An artifact whose Constants section has a theorem, so proof nodes end it, with Kernel and ColdEntries sections.
-    fn artifact(store: &Path) -> Hash {
+    /// An artifact whose Constants section has a theorem, so proof nodes end it, with the Records section `records` and
+    /// Kernel and ColdEntries sections.
+    pub(in crate::build) fn artifact(store: &Path, records: &[u8]) -> Hash {
         let mut st = Store::empty();
         let (name, proof) = (st.names.of("thm"), st.names.of("proof"));
         let c = Const { name, lparams: vec![], ty: st.prop(), unsafe_: false, kind: Kind::Thm { value: st.cnst(proof, &[]).into(), all: Block::Alone } };
         let constants = super::super::const_section::write(&st, &[&c], &Env::new(vec![]));
         let header = crate::artifact::Header { module: "P".into(), origin: crate::artifact::Origin::Built, base: [0; 32], direct: vec![] };
         let cold = vec![4u8; 5000];
-        crate::artifact::store(store, &header, &[], &[(Section::Constants, &constants), (Section::Records, b"records"),
+        crate::artifact::store(store, &header, &[], &[(Section::Constants, &constants), (Section::Records, records),
             (Section::Kernel, b"kernel"), (Section::ColdEntries, &cold)]).unwrap()
     }
 
@@ -171,7 +182,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let cache = root.join("cache");
         let store = cache.join("artifacts");
-        let hash = artifact(&store);
+        let hash = artifact(&store, b"records");
         let path = crate::artifact::path(&store, &hash);
         let whole = std::fs::read(&path).unwrap();
         let at = cut(&Artifact::map(&path, &hash).unwrap()).unwrap();

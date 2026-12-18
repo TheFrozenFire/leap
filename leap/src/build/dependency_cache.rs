@@ -8,13 +8,21 @@
 //! entry only under the module's own key (`build::user_cache`), so a module of other content builds from source. A
 //! module's index entry is under a key of the binary that built it, so an archive serves the binary of that identity:
 //! the one a release's install has. `LEAP_CACHE_URL` names the server's directory of the binary's Lean version, by default
-//! [`DEFAULT_URL`]'s.
+//! [`DEFAULT_URL`]'s. The archive holds each artifact's prefix up to its first theorem-proof node with its record
+//! (`partial/HASH.json`, [`super::partial`]); the rest of each artifact is in `KEY.deferred` beside it, in independent
+//! zstd frames of [`FRAME`] artifacts each, which a reader that needs a deferred part fetches by range.
 use crate::artifact::Hash;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// The release server's cache of the binary's Lean version: `https://leap.mitscha-baude.at/cache/LEAN`.
 pub(crate) const DEFAULT_URL: &str = concat!("https://leap.mitscha-baude.at/cache/", env!("LEAN_VERSION"));
+
+/// What an archive's record names as the deferred pack: the one beside the archive, whose URL `get` gives it.
+const DEFERRED: &str = "beside";
+
+/// How many artifacts' deferred suffixes a frame of the deferred pack holds: a reader that needs one fetches its frame.
+const FRAME: usize = 16;
 
 /// The zstd window of an archive (`--long=27`): a decoder takes up to 128 MiB for it.
 pub(super) const WINDOW_LOG: u32 = 27;
@@ -53,6 +61,10 @@ pub(crate) fn pinned(manifest: &str) -> Result<Vec<(String, String)>, String> {
 }
 
 /// The archive's path on the server and in a published directory: `FORMAT/KEY.tar.zst`.
+pub(crate) fn deferred_path(key: &Hash) -> String {
+    format!("{}/{}.deferred", crate::artifact::hex(&crate::artifact::toolchain()), crate::artifact::hex(key))
+}
+
 pub(crate) fn archive_path(key: &Hash) -> String {
     format!("{}/{}.tar.zst", crate::artifact::hex(&crate::artifact::toolchain()), crate::artifact::hex(key))
 }
@@ -78,6 +90,7 @@ pub(crate) fn get(key: &Hash, cache: &Path, downloading: impl FnOnce()) -> Resul
 /// [`get`] from the server directory `server`.
 fn get_from(server: &str, key: &Hash, cache: &Path, downloading: impl FnOnce()) -> Result<Got, String> {
     let url = format!("{server}/{}", archive_path(key));
+    let deferred_url = format!("{server}/{}", deferred_path(key));
     let marker = cache.join("downloads").join(crate::artifact::hex(key));
     if marker.exists() { return Ok(Got::Had); }
     let missing = marker.with_extension("missing");
@@ -140,7 +153,7 @@ fn get_from(server: &str, key: &Hash, cache: &Path, downloading: impl FnOnce()) 
         drained.map_err(|e| format!("{url}: {e}"))?;
         let (actual, bytes) = reader.finish();
         if actual != expected { return Err(format!("{url}: SHA-256 {actual}, the server's {expected}")); }
-        admit(&files, &url, &staging.join("files"), cache)?;
+        admit(&files, &url, &staging.join("files"), cache, &deferred_url)?;
         std::fs::write(&marker, format!("{url}\n")).map_err(|e| format!("{}: {e}", marker.display()))?;
         Ok(Got::Unpacked { bytes, modules: files.iter().filter(|f| f.starts_with("artifacts")).count() })
     })();
@@ -221,7 +234,7 @@ fn extract(archive: impl Read, what: &str, staging: &Path) -> Result<Vec<PathBuf
         let depth = rel.components().count();
         let safe = rel.components().all(|c| matches!(c, std::path::Component::Normal(_)))
             && match rel.components().next().map(|c| c.as_os_str()) {
-                Some(d) if d == "artifacts" || d == "index" => depth == 2,
+                Some(d) if d == "artifacts" || d == "index" || d == "partial" => depth == 2,
                 Some(d) if d == "snapshots" || d == "startup" => depth >= 3,
                 _ => false,
             };
@@ -238,17 +251,30 @@ fn extract(archive: impl Read, what: &str, staging: &Path) -> Result<Vec<PathBuf
 
 /// The files `files` an archive (named `what` in errors) unpacked into `staging`, each artifact checked against its hash
 /// and each file renamed into the cache `cache` unless the cache has it.
-fn admit(files: &[PathBuf], what: &str, staging: &Path, cache: &Path) -> Result<(), String> {
+fn admit(files: &[PathBuf], what: &str, staging: &Path, cache: &Path, deferred_url: &str) -> Result<(), String> {
     // Each artifact is checked against its hash as it enters the user's store, while its bytes are fresh: the sets made
-    // from the store take its artifacts as they are ([`super::deps::DependencySet::write`]).
+    // from the store take its artifacts as they are ([`super::deps::DependencySet::write`]). A prefix, against its hash
+    // and its record, which names the deferred pack this archive came with.
     let artifacts = staging.join("artifacts");
     let checked = super::par::map(files, |rel| {
-        let Ok(name) = rel.strip_prefix("artifacts") else { return Ok(()) };
+        let Ok(name) = rel.strip_prefix("artifacts") else { return Ok(None) };
         let hash = name.to_str().and_then(|n| n.strip_suffix(".oleap")).and_then(|h| crate::artifact::of_hex(h).ok())
             .ok_or_else(|| format!("{what}: an artifact not named by its hash: {}", rel.display()))?;
-        crate::artifact::Artifact::open(&artifacts, &hash).and_then(|a| a.verify()).map_err(|e| format!("{what}: {e}"))
+        let Some(mut record) = super::partial::record(staging, &hash) else {
+            return crate::artifact::Artifact::open(&artifacts, &hash).and_then(|a| a.verify()).map(|()| None).map_err(|e| format!("{what}: {e}"));
+        };
+        let bytes = std::fs::read(staging.join(rel)).map_err(|e| format!("{}: {e}", rel.display()))?;
+        super::partial::check_prefix(&bytes, &hash, &record).map_err(|e| format!("{what}: {}: {e}", rel.display()))?;
+        if record.deferred.url != DEFERRED { return Err(format!("{what}: {}'s record names another deferred pack", rel.display())); }
+        record.deferred.url = deferred_url.to_string();
+        Ok(Some((rel.clone(), hash, record)))
     });
-    checked.into_iter().collect::<Result<Vec<()>, String>>()?;
+    let records: Vec<_> = checked.into_iter().collect::<Result<Vec<_>, String>>()?.into_iter().flatten().collect();
+    // A record enters the user's cache before its prefix: a prefix there is admitted only by its record.
+    for (rel, hash, record) in &records {
+        if cache.join(rel).exists() { continue; }
+        super::partial::write(cache, hash, record).map_err(|e| format!("{what}: {e}"))?;
+    }
     let mut dirs: Vec<PathBuf> = files.iter().filter_map(|rel| derived(rel)).collect();
     dirs.sort_unstable();
     dirs.dedup();
@@ -258,7 +284,7 @@ fn admit(files: &[PathBuf], what: &str, staging: &Path, cache: &Path) -> Result<
             return Err(format!("{what}: {} is not a complete snapshot", dir.display()));
         }
     }
-    for rel in files.iter().filter(|rel| derived(rel).is_none()) {
+    for rel in files.iter().filter(|rel| derived(rel).is_none() && !rel.starts_with("partial")) {
         let to = cache.join(rel);
         if to.exists() { continue; }
         std::fs::create_dir_all(to.parent().expect("a cache directory")).map_err(|e| format!("{}: {e}", to.display()))?;
@@ -354,10 +380,79 @@ pub(crate) fn pack(key: &Hash, cache: &Path, files: &[PathBuf], out: &Path, thre
     let mut encoder = zstd::stream::write::Encoder::new(file, 19).map_err(|e| format!("{}: {e}", staging.display()))?;
     encoder.long_distance_matching(true).and_then(|_| encoder.window_log(WINDOW_LOG)).and_then(|_| encoder.multithread(threads))
         .map_err(|e| format!("{}: {e}", staging.display()))?;
+    // Each artifact's cut. One that has nothing past it goes whole; the others' suffixes go to the deferred pack in
+    // frames of FRAME artifacts in the archive's order, compressed in parallel and written in order.
+    let artifacts: Vec<(&PathBuf, Hash)> = files.iter().filter_map(|rel| {
+        let name = rel.strip_prefix("artifacts").ok()?.to_str()?.strip_suffix(".oleap")?;
+        Some((rel, crate::artifact::of_hex(name).ok()?))
+    }).collect();
+    let cuts = super::par::map(&artifacts, |(rel, hash)| {
+        let path = cache.join(rel);
+        let a = crate::artifact::Artifact::map(&path, hash).map_err(|e| format!("{}: {e}", rel.display()))?;
+        let cut = super::partial::cut(&a).map_err(|e| format!("{}: {e}", rel.display()))?;
+        let len = a.file.metadata().map_err(|e| format!("{}: {e}", rel.display()))?.len() as usize;
+        Ok((cut < len).then_some(cut))
+    }).into_iter().collect::<Result<Vec<Option<usize>>, String>>()?;
+    let split: Vec<(&PathBuf, Hash, usize)> = artifacts.iter().zip(&cuts).filter_map(|(&(rel, hash), &cut)| Some((rel, hash, cut?))).collect();
+    let frames: Vec<&[(&PathBuf, Hash, usize)]> = split.chunks(FRAME).collect();
+    let compressed = super::par::map(&frames, |frame| -> Result<(Vec<u8>, Vec<super::partial::Record>), String> {
+        let mut bytes = Vec::new();
+        let mut records = Vec::with_capacity(frame.len());
+        for &(rel, _, cut) in frame.iter() {
+            let whole = std::fs::read(cache.join(rel)).map_err(|e| format!("{}: {e}", rel.display()))?;
+            let (prefix, suffix) = whole.split_at(cut);
+            records.push(super::partial::Record {
+                cut: cut as u64,
+                prefix: blake3::hash(prefix).to_hex().to_string(),
+                suffix: blake3::hash(suffix).to_hex().to_string(),
+                deferred: super::partial::Deferred { url: DEFERRED.to_string(), frame_at: 0, frame: 0, offset: bytes.len() as u64, len: suffix.len() as u64 },
+            });
+            bytes.extend_from_slice(suffix);
+        }
+        let mut encoder = zstd::stream::write::Encoder::new(Vec::new(), 19).map_err(|e| e.to_string())?;
+        encoder.long_distance_matching(true).and_then(|_| encoder.window_log(WINDOW_LOG)).map_err(|e| e.to_string())?;
+        encoder.write_all(&bytes).map_err(|e| e.to_string())?;
+        Ok((encoder.finish().map_err(|e| e.to_string())?, records))
+    });
+    let deferred = out.join(deferred_path(key));
+    let deferred_staging = deferred.with_extension(format!("deferred.{}.tmp", std::process::id()));
+    let fail = |e: std::io::Error| format!("{}: {e}", deferred_staging.display());
+    let mut pack_file = std::io::BufWriter::new(std::fs::File::create(&deferred_staging).map_err(fail)?);
+    let mut records = std::collections::HashMap::with_capacity(split.len());
+    let mut at = 0u64;
+    for (frame, result) in frames.iter().zip(compressed) {
+        let (bytes, frame_records) = result?;
+        pack_file.write_all(&bytes).map_err(fail)?;
+        for (&(_, hash, _), mut record) in frame.iter().zip(frame_records) {
+            (record.deferred.frame_at, record.deferred.frame) = (at, bytes.len() as u64);
+            records.insert(hash, record);
+        }
+        at += bytes.len() as u64;
+    }
+    pack_file.into_inner().map_err(|e| fail(e.into_error()))?.sync_all().map_err(fail)?;
     let mut tar = tar::Builder::new(encoder);
     tar.mode(tar::HeaderMode::Deterministic);
+    let entry = |tar: &mut tar::Builder<_>, rel: &Path, bytes: &[u8]| -> Result<(), String> {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o644);
+        header.set_mtime(0);
+        header.set_entry_type(tar::EntryType::Regular);
+        tar.append_data(&mut header, rel, bytes).map_err(|e| format!("{}: {e}", rel.display()))
+    };
+    let hashes: std::collections::HashMap<&Path, Hash> = artifacts.iter().map(|&(rel, hash)| (rel.as_path(), hash)).collect();
     for rel in files {
-        tar.append_path_with_name(cache.join(rel), rel).map_err(|e| format!("{}: {e}", rel.display()))?;
+        match hashes.get(rel.as_path()).and_then(|hash| records.get(hash)) {
+            Some(record) => {
+                let whole = std::fs::read(cache.join(rel)).map_err(|e| format!("{}: {e}", rel.display()))?;
+                entry(&mut tar, rel, &whole[..record.cut as usize])?;
+            }
+            None => tar.append_path_with_name(cache.join(rel), rel).map_err(|e| format!("{}: {e}", rel.display()))?,
+        }
+    }
+    for &(_, hash, _) in &split {
+        let path = Path::new("partial").join(format!("{}.json", crate::artifact::hex(&hash)));
+        entry(&mut tar, &path, &serde_json::to_vec(&records[&hash]).expect("a record"))?;
     }
     let encoder = tar.into_inner().map_err(|e| format!("{}: {e}", staging.display()))?;
     let mut file = encoder.finish().map_err(|e| format!("{}: {e}", staging.display()))?;
@@ -366,6 +461,7 @@ pub(crate) fn pack(key: &Hash, cache: &Path, files: &[PathBuf], out: &Path, thre
     let sum = sha256(&staging)?;
     let name = archive.file_name().expect("the archive's name").to_string_lossy().into_owned();
     std::fs::write(archive.with_extension("zst.sha256"), format!("{sum}  {name}\n")).map_err(|e| format!("{}: {e}", archive.display()))?;
+    std::fs::rename(&deferred_staging, &deferred).map_err(|e| format!("{}: {e}", deferred.display()))?;
     std::fs::rename(&staging, &archive).map_err(|e| format!("{}: {e}", archive.display()))?;
     Ok(archive)
 }
@@ -395,16 +491,25 @@ fn tempdir(dir: &Path, what: &str) -> Result<PathBuf, String> {
 pub(super) mod tests {
     use super::*;
 
+    /// An archive of `files` of `from` taken whole, as `pack` would were they not artifacts it cuts: for inputs `pack`
+    /// refuses.
+    fn archive_of(from: &Path, files: &[PathBuf], out: &Path) -> PathBuf {
+        let archive = out.join(archive_path(&[8; 32]));
+        std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        let mut tar = tar::Builder::new(zstd::stream::write::Encoder::new(std::fs::File::create(&archive).unwrap(), 3).unwrap());
+        for rel in files { tar.append_path_with_name(from.join(rel), rel).unwrap(); }
+        tar.into_inner().unwrap().finish().unwrap();
+        archive
+    }
+
     /// A packed archive unpacks into another cache as the files it was packed from; a cache's own copy stays.
     #[test]
     fn pack_then_unpack() {
-        use crate::artifact::{Header, Origin, Section};
         let root = std::env::temp_dir().join(format!("leap-dependency-cache-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (from, to, out) = (root.join("from"), root.join("to"), root.join("out"));
         // A store artifact, named by its hash, and an index entry.
-        let header = Header { module: "A".into(), origin: Origin::Built, base: [1; 32], direct: Vec::new() };
-        let hash = crate::artifact::store(&from.join("artifacts"), &header, &[], &[(Section::Constants, b"constants")]).unwrap();
+        let hash = super::super::partial::tests::artifact(&from.join("artifacts"), b"records");
         let artifact = crate::artifact::path(Path::new("artifacts"), &hash);
         std::fs::create_dir_all(from.join("index")).unwrap();
         std::fs::write(from.join("index/k"), "{\"artifact\":\"a\"}").unwrap();
@@ -420,11 +525,15 @@ pub(super) mod tests {
         let unpack = |archive: &Path, staging: &Path, cache: &Path| -> Result<usize, String> {
             let what = archive.display().to_string();
             let files = extract(std::fs::File::open(archive).unwrap(), &what, staging)?;
-            admit(&files, &what, staging, cache)?;
+            admit(&files, &what, staging, cache, "")?;
             Ok(files.len())
         };
-        assert_eq!(unpack(&archive, &staging, &to).unwrap(), 2);
-        assert_eq!(std::fs::read(to.join(&artifact)).unwrap(), std::fs::read(from.join(&artifact)).unwrap());
+        // The artifact's prefix, its record and the index entry; the deferred pack beside the archive.
+        assert_eq!(unpack(&archive, &staging, &to).unwrap(), 3);
+        let record = super::super::partial::record(&to, &hash).unwrap();
+        let whole = std::fs::read(from.join(&artifact)).unwrap();
+        assert_eq!(std::fs::read(to.join(&artifact)).unwrap(), &whole[..record.cut as usize]);
+        assert!(out.join(deferred_path(&key)).is_file());
         assert_eq!(std::fs::read_to_string(to.join("index/k")).unwrap(), "kept");
         // An artifact not named by its hash, or whose bytes are not its hash's, enters no store.
         for (name, bytes) in [("a.oleap", std::fs::read(from.join(&artifact)).unwrap()), (artifact.file_name().unwrap().to_str().unwrap(), b"other".to_vec())] {
@@ -432,7 +541,7 @@ pub(super) mod tests {
             let _ = std::fs::remove_dir_all(&bad);
             std::fs::create_dir_all(bad.join("artifacts")).unwrap();
             std::fs::write(bad.join("artifacts").join(name), bytes).unwrap();
-            let archive = pack(&[8; 32], &bad, &[PathBuf::from("artifacts").join(name)], &root.join("out-bad").join(name), 2).unwrap();
+            let archive = archive_of(&bad, &[PathBuf::from("artifacts").join(name)], &root.join("out-bad").join(name));
             let into = root.join("into");
             let staging = tempdir(&into, "test").unwrap();
             assert!(unpack(&archive, &staging, &into).is_err(), "{name}");
@@ -475,7 +584,7 @@ pub(super) mod tests {
         let staging = tempdir(&to, "test").unwrap();
         let what = archive.display().to_string();
         let extracted = extract(std::fs::File::open(&archive).unwrap(), &what, &staging).unwrap();
-        admit(&extracted, &what, &staging, &to).unwrap();
+        admit(&extracted, &what, &staging, &to, "").unwrap();
         for name in &names {
             let dir = to.join("snapshots").join(name);
             assert!(super::super::cache::snapshot_complete(&dir, name), "{name}");
@@ -494,7 +603,7 @@ pub(super) mod tests {
         let into = root.join("into");
         let staging = tempdir(&into, "test").unwrap();
         let extracted = extract(std::fs::File::open(&archive).unwrap(), &what, &staging).unwrap();
-        assert!(admit(&extracted, &what, &staging, &into).is_err());
+        assert!(admit(&extracted, &what, &staging, &into, "").is_err());
         assert!(!into.join("snapshots").join(&names[0]).exists());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -543,15 +652,13 @@ pub(super) mod tests {
     /// SHA-256's leaves nothing in the cache and no staging behind, and says why. A dead process's staging goes.
     #[test]
     fn get_streams_and_fails_closed() {
-        use crate::artifact::{Header, Origin, Section};
         let root = std::env::temp_dir().join(format!("leap-dependency-cache-get-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let from = root.join("from");
-        let header = Header { module: "A".into(), origin: Origin::Built, base: [1; 32], direct: Vec::new() };
         // Incompressible, so that the archive is still arriving when a corrupt start fails the untar.
         let mut state = 0x9e37_79b9_7f4a_7c15u64;
-        let constants: Vec<u8> = (0..4 << 20).map(|_| { state ^= state << 13; state ^= state >> 7; state ^= state << 17; state as u8 }).collect();
-        let hash = crate::artifact::store(&from.join("artifacts"), &header, &[], &[(Section::Constants, constants.as_slice())]).unwrap();
+        let records: Vec<u8> = (0..4 << 20).map(|_| { state ^= state << 13; state ^= state >> 7; state ^= state << 17; state as u8 }).collect();
+        let hash = super::super::partial::tests::artifact(&from.join("artifacts"), &records);
         let artifact = crate::artifact::path(Path::new("artifacts"), &hash);
         std::fs::create_dir_all(from.join("index")).unwrap();
         std::fs::write(from.join("index/k"), "{\"artifact\":\"a\"}").unwrap();
@@ -573,8 +680,16 @@ pub(super) mod tests {
 
         let cache = root.join("cache-good");
         std::fs::create_dir_all(cache.join(".download-4294967295")).unwrap();
-        assert!(matches!(get_from(&serve(good.clone()), &key, &cache, || {}), Ok(Got::Unpacked { modules: 1, .. })));
-        assert_eq!(std::fs::read(cache.join(&artifact)).unwrap(), std::fs::read(from.join(&artifact)).unwrap());
+        let good_server = serve(good.clone());
+        assert!(matches!(get_from(&good_server, &key, &cache, || {}), Ok(Got::Unpacked { modules: 1, .. })));
+        // The artifact's prefix and its record, which names the deferred pack the server has beside the archive; the
+        // artifact completes from it.
+        let whole = std::fs::read(from.join(&artifact)).unwrap();
+        let record = super::super::partial::record(&cache, &hash).unwrap();
+        assert_eq!(record.deferred.url, format!("{good_server}/{}", deferred_path(&key)));
+        assert_eq!(std::fs::read(cache.join(&artifact)).unwrap(), &whole[..record.cut as usize]);
+        super::super::partial::complete(&cache, &hash).unwrap();
+        assert_eq!(std::fs::read(cache.join(&artifact)).unwrap(), whole);
         assert!(cache.join("downloads").join(crate::artifact::hex(&key)).is_file());
         assert!(!staged(&cache));
 
