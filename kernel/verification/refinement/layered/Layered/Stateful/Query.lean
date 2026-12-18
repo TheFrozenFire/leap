@@ -5637,8 +5637,8 @@ private theorem validationCheckSignatureFrame {keeps : term.Terms → term.Terms
   all_goals unwind h
   all_goals rec_terms_return h keeps laws
 
-private theorem validateCheckerFrame {cfg : limits.Config} {keeps : term.Terms → term.Terms → Prop}
-    (laws : CheckerTermFrame keeps) {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+private theorem validateCheckerFrame {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) {cfg : limits.Config} {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {s : nbe.Store} {ps : alloc.vec.Vec U32} {ck : check.Checker}
     (h : check.Checker.new cfg t ev ctx s ps = .ok ck) : keeps t ck.en.t :=
   laws.of_eq (checker_new_terms h)

@@ -182,7 +182,7 @@ theorem PayloadBlocksRead.preserves_store {cfgAt : Std.Usize → limits.Config} 
     obtain ⟨nextStore, nextNodes, nextLevels⟩ := published.preserves_terms table
       (P := fun t => ImportTermsOK t ∧ TermCellsExtends input.t.scope t.scope ∧
         ArenaExtends input.t.u.levels t.u.levels) ⟨entry, fun _ _ h => h, .refl _⟩ (by
-        intro row display checked selected replayed
+        intro _ row display checked selected replayed
         rw [decodedAt] at selected
         obtain ⟨T, decoded, _⟩ := (rowClosed row (List.mem_of_getElem? selected)).type
         obtain ⟨_, _, _, _, _, stage, final, _, _, _, _, _, _, store, levels,

@@ -86,8 +86,8 @@ private theorem with_saved_decls_gen_aux_of_twin {s s' : parse.Input}
   obtain ⟨⟨r₂, c₂, inner₁⟩, _, callRun, guardTail⟩ := body_bind_ok guardRun
   obtain ⟨guardRet, _⟩ := body_lift_ok guardTail
   cases Result.ok_injective guardRet
-  rw [Twin.Body.Kernel.inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once.eq_body] at callRun
-  obtain ⟨checks, nst, inds, ctors, auxrecnames, recmap⟩ := cap
+  rw [Twin.Body.Kernel.inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut7InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once.eq_body] at callRun
+  obtain ⟨config, checks, nst, inds, ctors, auxrecnames, recmap⟩ := cap
   dsimp only at callRun
   obtain ⟨⟨r₃, mid, checks₁⟩, qAux, auxRun, callTail⟩ := body_bind_ok callRun
   obtain ⟨callRet, _⟩ := body_lift_ok callTail
@@ -8253,8 +8253,8 @@ theorem with_saved_decls_gen_aux_twin_frame {s₀ s s' : parse.Input}
   obtain ⟨⟨r₂, c₂, inner₁⟩, _, callRun, guardTail⟩ := body_bind_ok guardRun
   obtain ⟨guardRet, _⟩ := body_lift_ok guardTail
   cases Result.ok_injective guardRet
-  rw [Twin.Body.Kernel.inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once.eq_body] at callRun
-  obtain ⟨checks, nst, inds, ctors, auxrecnames, recmap⟩ := cap
+  rw [Twin.Body.Kernel.inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut7InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once.eq_body] at callRun
+  obtain ⟨config, checks, nst, inds, ctors, auxrecnames, recmap⟩ := cap
   dsimp only at callRun
   obtain ⟨⟨r₃, mid, checks₁⟩, _, auxRun, callTail⟩ := body_bind_ok callRun
   obtain ⟨callRet, _⟩ := body_lift_ok callTail

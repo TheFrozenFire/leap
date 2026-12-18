@@ -1603,7 +1603,7 @@ theorem generate_inner_ok {cfg : limits.Config} {ctx : synthetic.Context}
             ((decls.val.map clearRules).foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
               (ctors.val.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
                 (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))) rule.rhs) :=
-  @generate_inner_ok_parts rows
+  @generate_inner_ok_parts cfg rows
     ctx inp inds ctors recnames G hokI hlwI hinstI hEI hntI hcI htys hctys
     hfs hcfs hflags hrlen hrn hrsv t i0 levels params names recps shapes res
     elim ils recursive reflexive b k decls ck0 ck1 ck2 ck3 ck4 ck5 ck7

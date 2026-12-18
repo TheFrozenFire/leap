@@ -370,19 +370,19 @@ theorem BlockPublication.rows_frame {input output : parse.Input}
 
 /-- The stored terms through a payload block are unchanged unless the actual
 first declaration is checked as a quotient primitive. -/
-theorem BlockPublication.preserves_terms {cfg : limits.Config} {input output : parse.Input}
+theorem BlockPublication.preserves_terms {input output : parse.Input}
     {group : parse.artifact.decls.Group} {declarations : alloc.vec.Vec env.Decl}
     {reader tail : parse.artifact.wire.Reader} {start : Usize} {prior : U32 → Option env.Decl}
     (publication : BlockPublication input output group declarations reader tail start)
     (before : EnvRows input.env prior) {P : term.Terms → Prop} (entry : P input.t)
-    (quotient : ∀ row display checked, declarations.val[0]? = some row →
+    (quotient : ∀ cfg row display checked, declarations.val[0]? = some row →
       quotientReplayedAt cfg input row display = Result.ok (.Ok (), checked) → P checked.t) : P output.t := by
   cases publication with
   | inserted _ _ _ checking terms _ _ _ =>
     rw [terms]
-    rcases checking with rfl | ⟨row, display, selected, call⟩
+    rcases checking with rfl | ⟨cfg, row, display, selected, call⟩
     · exact entry
-    · exact quotient row display _ selected call
+    · exact quotient cfg row display _ selected call
   | rechecked _ _ operands check post _ _ terms _ =>
     obtain ⟨_, _, checkedTerms, _⟩ := rechecked_registration_rows before operands check post
     rwa [terms, checkedTerms]

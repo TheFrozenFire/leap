@@ -3886,6 +3886,7 @@ private theorem reserved_axiom_pass {t t' : term.Terms} {ev : env.Environment}
     obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective take)
     obtain ⟨store, _, run⟩ := bind_eq_ok run
     obtain ⟨ps, _, run⟩ := bind_eq_ok run
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
     obtain ⟨ck, make, run⟩ := bind_eq_ok run
     obtain ⟨⟨r, out⟩, signature, run⟩ := bind_eq_ok run
     obtain ⟨_, _, run⟩ := bind_eq_ok run

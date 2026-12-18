@@ -490,22 +490,22 @@ private theorem mutual_definitions_compact {a b : parse.Input} {defs : alloc.vec
       exact hloop
 
 /-- Both name-table frames refer to the same actual precheck state. -/
-private theorem BlockPublication.name_fields {cfg : limits.Config} {input output : parse.Input}
+private theorem BlockPublication.name_fields {input output : parse.Input}
     {group : parse.artifact.decls.Group} {declarations : alloc.vec.Vec env.Decl}
     {reader tail : parse.artifact.wire.Reader} {start : Usize} {prior : U32 → Option env.Decl}
     (publication : BlockPublication input output group declarations reader tail start)
     (before : EnvRows input.env prior) :
     ∃ checked : parse.Input, envNameFields output.env = envNameFields checked.env ∧
       output.env.compact_name_intern = checked.env.compact_name_intern ∧
-      (checked = input ∨ ∃ row display, quotientReplayedAt cfg input row display = Result.ok (.Ok (), checked)) := by
+      (checked = input ∨ ∃ cfg row display, quotientReplayedAt cfg input row display = Result.ok (.Ok (), checked)) := by
   cases publication with
   | @inserted directory checked count reversed order kept saved checking terms work owners publish =>
     obtain ⟨_, _, _, names, _⟩ :=
       insert_registration_rows (input := { checked with count }) (before.kept kept) publish
     refine ⟨checked, names, read_block_loop0_loop1_compact _ _ _ _ _ _ _ publish, ?_⟩
-    rcases checking with same | ⟨row, display, _, check⟩
+    rcases checking with same | ⟨cfg, row, display, _, check⟩
     · exact .inl same
-    · exact .inr ⟨row, display, check⟩
+    · exact .inr ⟨cfg, row, display, check⟩
   | rechecked _ _ operands check post _ _ _ _ =>
     exact ⟨input, (rechecked_registration_rows before operands check post).2.2.2.2.1,
       by rw [post]; exact mutual_definitions_compact check, .inl rfl⟩
@@ -530,7 +530,7 @@ theorem PayloadBlocksRead.preserves_name_keys {cfgAt : Std.Usize → limits.Conf
     obtain ⟨checked, fields, compact, hbranch⟩ := published.name_fields table
     have ⟨midKeys, midCompact, midBindings⟩ :
         NameKeysOK next.env ∧ next.env.compact_name_intern = none ∧ NameBindingsKept input.env next.env := by
-      rcases hbranch with rfl | ⟨row, display, replayed⟩
+      rcases hbranch with rfl | ⟨_, row, display, replayed⟩
       · exact ⟨name_keys_frame keys fields, compact.trans hcomp, .of_fields fields⟩
       · obtain ⟨checkedKeys, checkedCompact, bindings⟩ := quotient_replay_name_keys keys hcomp replayed
         exact ⟨name_keys_frame checkedKeys fields, compact.trans checkedCompact, bindings.trans (.of_fields fields)⟩

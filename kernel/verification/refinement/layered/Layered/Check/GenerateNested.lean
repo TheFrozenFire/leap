@@ -933,9 +933,9 @@ theorem generate_nested_split {cfg : limits.Config} {input out : parse.Input} {c
       inductive.Nested.set_nested_count nst1 nested = Result.ok nst2 ∧
       inductive.Nested.recursor_names nst2 inp2 inds recnames = Result.ok (.Ok (auxrecnames, recmap), input3) ∧
       parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 input3
-        (checks1, nst2, inds, ctors, auxrecnames, recmap) = Result.ok (.Ok (recursive, reflexive, res, ils, decls), input4, c) ∧
+        (cfg, checks1, nst2, inds, ctors, auxrecnames, recmap) = Result.ok (.Ok (recursive, reflexive, res, ils, decls), input4, c) ∧
       inductive.Nested.check_zero_rank nst2 input4 res = Result.ok (.Ok (), input5) ∧
-      nbe.Store.reset_keeping_verdicts c.1 = Result.ok checks4 ∧
+      nbe.Store.reset_keeping_verdicts c.2.1 = Result.ok checks4 ∧
       inductive.declare_inductives input5 inds recursive res (alloc.vec.Vec.deref ils) = Result.ok (.Ok (), input6) ∧
       inductive.Nested.check_original_ctors nst2 input6 checks4 inds ctors res = Result.ok (.Ok (), input7, checks5) ∧
       inductive.Nested.check_occurrences nst2 input7 checks5 = Result.ok (.Ok (), input8, checks6) ∧

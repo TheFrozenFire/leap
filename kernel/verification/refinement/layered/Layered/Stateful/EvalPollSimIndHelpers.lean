@@ -96,7 +96,7 @@ theorem inductive_unannotated_tok (tok₀ : limits.CancelToken) (ck ck' : check.
   refine ⟨?_, rfl⟩
   erw [hg, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
-  have he0' := inductive_unannotated_loop_tok tok₀ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ he0
+  have he0' := inductive_unannotated_loop_tok tok₀ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ he0
   erw [he0', bind_ok]
   rfl
 
@@ -314,7 +314,7 @@ theorem checker_bind_flat_sim_gen
                   (withTokenChecker tok₀ ck).en.local_infer (withTokenChecker tok₀ ck).en.local_eval
                   (withTokenChecker tok₀ ck).en.local_values (withTokenChecker tok₀ ck).en.scope
                   (withTokenChecker tok₀ ck).en.unsafe_ (withTokenChecker tok₀ ck).en.known
-                  (withTokenChecker tok₀ ck).en.string_expansion_supported (withTokenChecker tok₀ ck).en.eager
+                  (withTokenChecker tok₀ ck).en.config (withTokenChecker tok₀ ck).en.string_expansion_supported (withTokenChecker tok₀ ck).en.eager
                   (withTokenChecker tok₀ ck).en.native (withTokenChecker tok₀ ck).en.wanted
                   (withTokenChecker tok₀ ck).en.d (withTokenChecker tok₀ ck).en.depth
                   (withTokenChecker tok₀ ck).en.depth_limit (withTokenChecker tok₀ ck).en.budget
@@ -363,7 +363,7 @@ theorem checker_bind_flat_sim_gen
                   (withTokenChecker tok₀ ck).en.local_infer (withTokenChecker tok₀ ck).en.local_eval
                   (withTokenChecker tok₀ ck).en.local_values (withTokenChecker tok₀ ck).en.scope
                   (withTokenChecker tok₀ ck).en.unsafe_ (withTokenChecker tok₀ ck).en.known
-                  (withTokenChecker tok₀ ck).en.string_expansion_supported (withTokenChecker tok₀ ck).en.eager
+                  (withTokenChecker tok₀ ck).en.config (withTokenChecker tok₀ ck).en.string_expansion_supported (withTokenChecker tok₀ ck).en.eager
                   (withTokenChecker tok₀ ck).en.native (withTokenChecker tok₀ ck).en.wanted
                   (withTokenChecker tok₀ ck).en.d (withTokenChecker tok₀ ck).en.depth
                   (withTokenChecker tok₀ ck).en.depth_limit (withTokenChecker tok₀ ck).en.budget
@@ -403,7 +403,7 @@ theorem checker_bind_flat_sim_gen
               cases Result.ok_injective hs1
               have hlo' : check.Checker.free (withTokenChecker tok₀ ck) first = Result.ok lo := hlo
               have hi' : check.Checker.free (withTokenChecker tok₀ ck) last = Result.ok i := hi
-              have hl0' := checker_bind_loop0_tok tok₀ ck _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ iter t0 body1 _ hl0
+              have hl0' := checker_bind_loop0_tok tok₀ ck _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ iter t0 body1 _ hl0
               rw [hlo', bind_ok, hi', bind_ok]
               erw [hab, bind_ok]
               simp only [Aeneas.Std.uncurry_apply_pair]
@@ -444,7 +444,7 @@ theorem checker_bind_flat_sim_gen
                   (withTokenChecker tok₀ ck).en.local_infer (withTokenChecker tok₀ ck).en.local_eval
                   (withTokenChecker tok₀ ck).en.local_values (withTokenChecker tok₀ ck).en.scope
                   (withTokenChecker tok₀ ck).en.unsafe_ (withTokenChecker tok₀ ck).en.known
-                  (withTokenChecker tok₀ ck).en.string_expansion_supported (withTokenChecker tok₀ ck).en.eager
+                  (withTokenChecker tok₀ ck).en.config (withTokenChecker tok₀ ck).en.string_expansion_supported (withTokenChecker tok₀ ck).en.eager
                   (withTokenChecker tok₀ ck).en.native (withTokenChecker tok₀ ck).en.wanted
                   (withTokenChecker tok₀ ck).en.d (withTokenChecker tok₀ ck).en.depth
                   (withTokenChecker tok₀ ck).en.depth_limit (withTokenChecker tok₀ ck).en.budget
@@ -491,7 +491,7 @@ theorem checker_bind_flat_sim_gen
                   (withTokenChecker tok₀ ck).en.local_infer (withTokenChecker tok₀ ck).en.local_eval
                   (withTokenChecker tok₀ ck).en.local_values (withTokenChecker tok₀ ck).en.scope
                   (withTokenChecker tok₀ ck).en.unsafe_ (withTokenChecker tok₀ ck).en.known
-                  (withTokenChecker tok₀ ck).en.string_expansion_supported (withTokenChecker tok₀ ck).en.eager
+                  (withTokenChecker tok₀ ck).en.config (withTokenChecker tok₀ ck).en.string_expansion_supported (withTokenChecker tok₀ ck).en.eager
                   (withTokenChecker tok₀ ck).en.native (withTokenChecker tok₀ ck).en.wanted
                   (withTokenChecker tok₀ ck).en.d (withTokenChecker tok₀ ck).en.depth
                   (withTokenChecker tok₀ ck).en.depth_limit (withTokenChecker tok₀ ck).en.budget
@@ -508,7 +508,7 @@ theorem checker_bind_flat_sim_gen
       rw [hsTok.1, bind_ok]
       dsimp only
       rw [hi0, bind_ok, hiter, bind_ok]
-      have hl1' := checker_bind_loop1_tok tok₀ ck _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ iter _ body _ hl1
+      have hl1' := checker_bind_loop1_tok tok₀ ck _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ iter _ body _ hl1
       erw [hl1', bind_ok]
       rfl
   exact ⟨htokrec.1, hwf', hfr', htokrec.2⟩

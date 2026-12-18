@@ -1520,7 +1520,7 @@ private theorem saved_auxiliary_total {inp out : parse.Input} {f f' : inductive.
     (h : parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 inp f =
       Result.ok (.Ok x, out, f'))
     (total : NameMapTotal inp.env) : NameMapTotal out.env := by
-  obtain ⟨checks, ns, inds, ctors, names, recmap⟩ := f
+  obtain ⟨config, checks, ns, inds, ctors, names, recmap⟩ := f
   erw [parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1.eq_def] at h
   obtain ⟨⟨saved, begun⟩, hsave, h⟩ := bind_eq_ok h
   obtain ⟨⟨r, checked, fDone⟩, hguard, h⟩ := bind_eq_ok h
@@ -1537,7 +1537,7 @@ private theorem saved_auxiliary_total {inp out : parse.Input} {f f' : inductive.
   erw [parse.Input.guarded0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1.eq_def] at hguard
   simp only [core.mem.replace] at hguard
   obtain ⟨⟨r, auxState, inner⟩, hclosure, hguard⟩ := bind_eq_ok hguard
-  erw [inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once.eq_def] at hclosure
+  erw [inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut7InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once.eq_def] at hclosure
   dsimp only at hclosure
   obtain ⟨⟨rAux, generated, checksDone⟩, hgen, hclosure⟩ := bind_eq_ok hclosure
   cases Result.ok_injective hclosure
