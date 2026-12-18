@@ -49,9 +49,9 @@ leap 4.36-0.9 against stock Lean 4.36.0 on Mathlib, on a 14-core Intel Core Ultr
 Our goal for Leap is to be a space for experiments and innovations around Lean that moves at the speed of coding agents.
 
 1. **Fast building and checking.** Individual users and agents build Lean and verify Lean proofs much faster than currently possible, especially during ongoing development.
-1. **Developer tooling and agent skills.** "Bun, but for Lean": a formatter, fast package and build tooling, skills that make agents better at Lean.
 1. **Scaling Lean for end-to-end software verification.** Toward verification at the assembly level and formally verified compilers.
 1. **Formal verification beyond Lean.** Bring formal verification to a wider set of languages and ecosystems.
+1. **Developer tooling and agent skills.** "Bun, but for Lean": a formatter, fast package and build tooling, skills that make agents better at Lean.
 1. **Zero-knowledge proofs in Lean.** Prove properties of closed-source software to the outside world: the statement is Lean, the proof is hidden and replaced by a zk proof that anyone can check cheaply.
 1. **The formal theory of Lean itself.** Beyond formalized kernels: an end-to-end formalized Lean compiler.
 
