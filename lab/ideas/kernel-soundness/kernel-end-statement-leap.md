@@ -89,22 +89,24 @@ theorem kernel_sound (b : BuildIdentity) (host : StdLibAndImagePremises b) :
     AdmitsAcceptingAndRejectingRuns (Runs b) ∧
     ∀ (tr : Transcript), Runs b tr →
       ∃ ms, ValidHandleInterp tr ms ∧
-      ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId → Σ ζ : Sigs, Σ E : Env ζ, Roles E),
-        -- shorthand below: write `(E i hi iid, ρ i hi iid)` for the environment and roles of `envAt i hi iid`
+      ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId → InterpretedEnv),
         (∀ i (hi : i ≤ tr.length) iid,
-          EnvWF (E i hi iid) ∧                                                    -- metalean's typing rules
-          Realizes (E i hi iid) (ρ i hi iid) (settledDecls (tr.take i) ms iid) ∧  -- 2. accepted declarations
+          let e := envAt i hi iid
+          let ds := settledDecls (tr.take i) ms iid
+          EnvWF e.env ∧                                                   -- metalean's typing rules
+          Realizes e.env e.roles ds ∧                                     -- 2. accepted declarations
           (∀ j ev, j < i → tr[j]? = some ev → ev.input = iid → ev.SinceLastRollback tr j i →
-              InspectAnswerHolds (E i hi iid) (ρ i hi iid) (settledDecls (tr.take i) ms iid) (ms (j + 1) iid) ev) ∧ -- 3a. row inspections
-          (∀ ds', ds'.Sublist (settledDecls (tr.take i) ms iid) →                   -- 4. consistency, per part
-              DependencyClosed (settledDecls (tr.take i) ms iid) ds' → StandardAxioms ds' →
-              ∃ (ζ' : Sigs) (E' : Env ζ') (ρ' : Roles E'), EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E')) ∧
-        -- 3b. Queries: certified at their own post-state `(E (j + 1), ρ (j + 1))`.
+              InspectAnswerHolds e.env e.roles ds (ms (j + 1) iid) ev) ∧  -- 3a. row inspections
+          SubenvConsistent DependencyClosed ds) ∧                         -- 4. consistency, per part
+        -- 3b. Queries: certified at their own post-state `envAt (j + 1)`.
         (∀ j (hj : j < tr.length) ev, tr[j]? = some ev →
-          QueryAnswerHolds (E (j + 1) hj ev.input) (ρ (j + 1) hj ev.input) (ms (j + 1) ev.input) ev) ∧
+          let e := envAt (j + 1) hj ev.input
+          QueryAnswerHolds e.env e.roles (ms (j + 1) ev.input) ev) ∧
         -- Stability: between rollbacks on `iid`, later environments extend earlier ones.
         (∀ i₀ i (hi₀ : i₀ ≤ tr.length) (hi : i ≤ tr.length) iid, i₀ ≤ i → NoRollbackBetween tr iid i₀ i →
-          EnvExtends (E i₀ hi₀ iid) (ρ i₀ hi₀ iid) (E i hi iid) (ρ i hi iid))
+          let e₀ := envAt i₀ hi₀ iid
+          let e₁ := envAt i hi iid
+          EnvExtends e₀.env e₀.roles e₁.env e₁.roles)
 ```
 
 **Host base (`StdLibAndImagePremises b`).** Pins `b.kernel = extractedImage` (`kernelImage`) and extends `StdLibraryLaws`, the Rust library externals and 64-bit target facts of [stateful-layer-premises.md](stateful-layer-premises.md) §0 (`Statement/BuildPremises.lean`). `StdLibraryLaws` names no build. Pure soundness (`pure_kernel_sound` in `Layered/Stateful/PureSim.lean`) is proved under it alone. The release check of §1.1 is separate from the hypotheses and conclusion of `kernel_sound`.
@@ -126,7 +128,7 @@ theorem kernel_sound (b : BuildIdentity) (host : StdLibAndImagePremises b) :
   - `defEqUnder a b n` returning `true`: under those `n` binders the two bodies are convertible in `E (j + 1)`. Returning `false` claims nothing.
 - *Row inspections* (`InspectAnswerHolds`, an inspection of a declared name at event `j` returning a row) are stated at every later `i > j` before a rollback (`SinceLastRollback tr j i`), over `(E i, ρ i)` and `settledDecls (tr.take i) ms iid`: when that name is a settled safe declaration (or one of its generated recursors), the row is what the rules define for that name — its type reads as the type of the name's term in `E i`, a constructor row is a constructor of its inductive type with the stated field count, and a recursor row is the recursor of its inductive type whose type reads as the calculus's recursor type, whose rules cover every constructor in order, and whose each rule's right-hand side is that constructor's minor applied to its fields and induction hypotheses (so it satisfies the calculus's computation rule without being a trivial self-redex). For a settled flagged declaration, the returned row carries `unsafeFlag ∨ partialFlag = true`. For an unsettled (pending) declaration, the clause claims nothing until a later flush settles it at some `i > j`.
 
-**4. Consistency.** For every part `ds'` of the accepted declarations that is closed under what it mentions (`DependencyClosed`) and whose safe axioms are `propext`, `Quot.sound` or `Classical.choice` at their standard statements (`StandardAxioms`), there is a well-formed environment of exactly `ds'`, and it is consistent: no closed term of it has type `False` (`∀ P : Prop, P`). This is the form a theorem's user reads: a declaration whose dependencies use only the standard axioms lies in a consistent environment, whatever else the input has declared. The three definitions are section 1.11.
+**4. Consistency.** `SubenvConsistent DependencyClosed ds` states that for every part `ds'` of the accepted declarations that is closed under what it mentions (`DependencyClosed`) and whose safe axioms are `propext`, `Quot.sound` or `Classical.choice` at their standard statements (`StandardAxioms`), there is a well-formed `InterpretedEnv` realizing `ds'` that is consistent: no closed term of it has type `False` (`∀ P : Prop, P`). This is the form a theorem's user reads: a declaration whose dependencies use only the standard axioms lies in a consistent environment, whatever else the input has declared. These definitions (`DependencyClosed`, `StandardAxioms`, `Consistent`, `InterpretedEnv`, and `SubenvConsistent`) are in section 1.11.
 
 ### 1.5 What the theorem assumes
 
@@ -140,7 +142,7 @@ Clause 3 for `inferUnder` is true of the kernel because `Input::query` refuses a
 
 ### 1.6 Multi-process extension (snapshots, module artifacts, and views)
 
-When snapshot I/O, `freeze`/`thaw`, import roots, and module artifacts enter the alphabet (`Statement/MultiProcessAPI.lean`, `Statement/MultiProcessHost.lean`, `Statement/MultiProcessSoundness.lean`, and `Layered/MultiProcessTheorem.lean`), cross-process transfer is stated as an **unconditional** companion theorem (`Leap.Statement.MultiProcess.kernel_sound`) over a finite acyclic family of runs `tr₁, …, trₙ` (`∀ k, MultiProcess.Runs b (MultiProcess.UsedSnapshotWrite W k) tr_k`) with causal wiring `ArtifactProvenance` and **no external-root premise**. Whenever run `tr_k` loads a bootstrap snapshot or imports a module artifact byte vector, `ArtifactProvenance` names a strictly lower-ranked `write_bootstrap` or `commit_module_artifact` site in `F` (under a rank `rank : Model.EventPos → Nat` increasing along each run and along every import and snapshot edge, covering concurrent processes sharing a cache or artifact store) that emitted the exact same bytes, and every `thaw` borrows a `Frozen` value from an earlier `freeze` in the same run. Then, **unconditionally**, *either* the family contains an explicit BLAKE3 collision between two distinct module sections it wrote (`∃ s₁ s₂ ∈ MultiProcess.emittedSections F, s₁ ≠ s₂ ∧ MultiProcess.blake3 s₁ = MultiProcess.blake3 s₂`), *or* every run `tr_k` satisfies all four clauses (`ValidFamilyInterp`, `EnvWF`/`Realizes` over the settled declarations including loaded/imported ones, carrying the producer's renamed theorem proof terms, in installed order, `CallAnswerHolds` and `MultiProcess.InspectAnswerHolds`, and per-part `Consistent` under `StandardAxioms` using `MultiProcess.DependencyClosed`, where if a part contains a quotient type, `MultiProcess.DependencyClosed` also requires it to include every inductive block in the accepted list that declares `Eq` or a numbered copy of `Eq`) together with `EnvExtends`.
+When snapshot I/O, `freeze`/`thaw`, import roots, and module artifacts enter the alphabet (`Statement/MultiProcessAPI.lean`, `Statement/MultiProcessHost.lean`, `Statement/MultiProcessSoundness.lean`, and `Layered/MultiProcessTheorem.lean`), cross-process transfer is stated as an **unconditional** companion theorem (`Leap.Statement.MultiProcess.kernel_sound`) over a finite acyclic family of runs `tr₁, …, trₙ` (`∀ k, MultiProcess.Runs b (MultiProcess.UsedSnapshotWrite W k) tr_k`) with causal wiring `ArtifactProvenance` and **no external-root premise**. Whenever run `tr_k` loads a bootstrap snapshot or imports a module artifact byte vector, `ArtifactProvenance` names a strictly lower-ranked `write_bootstrap` or `commit_module_artifact` site in `F` (under a rank `rank : Model.EventPos → Nat` increasing along each run and along every import and snapshot edge, covering concurrent processes sharing a cache or artifact store) that emitted the exact same bytes, and every `thaw` borrows a `Frozen` value from an earlier `freeze` in the same run. Then, **unconditionally**, *either* the family contains an explicit BLAKE3 collision between two distinct module sections it wrote (`∃ s₁ s₂ ∈ MultiProcess.emittedSections F, s₁ ≠ s₂ ∧ MultiProcess.blake3 s₁ = MultiProcess.blake3 s₂`), *or* every run `tr_k` satisfies all four clauses (`ValidFamilyInterp`, `EnvWF`/`Realizes` over the settled declarations including loaded/imported ones, carrying the producer's renamed theorem proof terms, in installed order, `CallAnswerHolds` and `MultiProcess.InspectAnswerHolds`, and per-part `Consistent` under `StandardAxioms` via `SubenvConsistent MultiProcess.DependencyClosed`, where if a part contains a quotient type, `MultiProcess.DependencyClosed` also requires it to include every inductive block in the accepted list that declares `Eq` or a numbered copy of `Eq`) together with `EnvExtends`.
 
 The theorem never asserts universal collision-freeness (which is false by pigeonhole) and takes no premise about the kernel: the cryptographic expectation that nobody exhibits a BLAKE3 collision among the sections Leap writes sits once in the trusted base ([stateful-layer-premises.md](stateful-layer-premises.md) §0). For the snapshot calls the base names one thing more, about the operating system and other processes: a file holds what was written to it, and the bytes of a mapping do not change while an input reads from it. The only condition on the family is about bytes: what a run reads is what an earlier run of the same build wrote. Bytes that no run in the family wrote are outside it. The kernel has no entry point that fills an input from an export without checking it, and Leap's builds start from `Kernel::empty` (`leap/src/kernel/worker.rs`, `leap/src/meta/realize.rs`) and import only artifacts that Leap's own runs wrote.
 
@@ -901,6 +903,18 @@ def StandardAxioms (ds : List Decl) : Prop :=
 strictly stronger than `Env.Con` which only asks that some closed type be uninhabited). -/
 def Consistent {ζ : Sigs} (E : Env ζ) : Prop :=
   ¬ ∃ e : Expr ζ 0 0, E[.nil] ⊢ e : .falseTy
+
+/-- A Metalean environment together with its signature and name-role mapping. -/
+structure InterpretedEnv where
+  sigs : Sigs
+  env : Env sigs
+  roles : Roles env
+
+/-- Every dependency-closed part of `ds` (under `closed`) whose safe axioms are standard is
+realized by some well-formed, consistent environment. -/
+def SubenvConsistent (closed : List Decl → List Decl → Prop) (ds : List Decl) : Prop :=
+  ∀ ds', ds'.Sublist ds → closed ds ds' → StandardAxioms ds' →
+    ∃ e : InterpretedEnv, EnvWF e.env ∧ Realizes e.env e.roles ds' ∧ Consistent e.env
 
 end Leap.Statement
 ```
