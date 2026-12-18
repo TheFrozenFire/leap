@@ -164,13 +164,6 @@ pub struct MetaHost<C: Core> {
     /// Cached canonical package root and synthetic perturbed-prefix probe target for the current module
     /// (computed once in `set_source_file`, `None` when the module's file path is not canonical).
     probe_target: Option<ProbeTarget>,
-    /// The references to the current module's `fileName` object the host and `LeapMeta` hold between commands. A
-    /// count above it between two commands means Lean code kept the object somewhere (a reference cell, an
-    /// environment extension), where a later command can inspect the real path that a probe's second run does not
-    /// replace.
-    file_name_holders: i32,
-    /// Whether the `fileName` object outlived a command in Lean code's state: no probe clears an observation after.
-    file_name_escaped: bool,
     /// Whether a command runs again under the probe's perturbed prefix, whose nested commands are not probed.
     in_file_name_probe: bool,
     diagnostic_file: Option<Obj<messages::DiagnosticFile>>,
@@ -2119,8 +2112,6 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         source_text: None,
         file_name_obj: None,
         probe_target: None,
-        file_name_holders: 0,
-        file_name_escaped: false,
         in_file_name_probe: false,
         diagnostic_file: None,
         term_fns: None,
@@ -2882,7 +2873,6 @@ impl<C: Core> Meta<C> {
         let probe_target = if rt.io.is_observing_active()
             && !rt.file_name_observed()
             && !rt.host.in_file_name_probe
-            && !rt.host.file_name_escaped
         {
             rt.host.probe_target.clone()
         } else {
@@ -3832,8 +3822,6 @@ fn set_source_file<C: Core>(rt: &mut Rt<MetaHost<C>>, file: &str, source: Obj<le
     rt.host.probe_target = compute_probe_target(file, &module_name);
     let out = lean_rt::calls::set_file(rt, file_obj, source, lean_rt::typed::Erased)?;
     rt.host.diagnostic_file = Some(io_value(rt, out, "the source file")?);
-    rt.host.file_name_holders = rt.host.file_name_obj.as_ref().map_or(0, |o| o.borrow().ref_count());
-    rt.host.file_name_escaped = false;
     Ok(())
 }
 
@@ -4214,6 +4202,10 @@ fn verify_command_file_name_non_interference<C: Core>(
     let switched = switch_source_file_obj(rt, probe_file_obj, false).is_ok();
     let mut verified = false;
     if switched {
+        // Pass 2's context has the probe's file name, but Lean code may have kept the real one in its state before
+        // (a reference cell, an extension), which Pass 2 would then read as Pass 1 does: Pass 2 tracks the real object,
+        // and any inspection of it fails the probe.
+        rt.track_file_name(real_file_obj.borrow().addr());
         let saved_obs2 = rt.io.swap_observed(Some(Default::default()));
         rt.io.set_path_redirect(vec![target.probe_root.clone()], target.pkg_root.clone());
         let (saved_inv2, cmd_inv2) = env::enter_cell_invocation(rt);
@@ -4226,6 +4218,7 @@ fn verify_command_file_name_non_interference<C: Core>(
         rt.host.lean_commands += 1;
         let r2 = run(rt, spec.clone());
         let snap2_raw = if r2.is_ok() { force_new_snapshot_tasks(rt, snap_before) } else { Ok(None) };
+        let read_kept_file_name = rt.file_name_observed();
         rt.host.lean_commands -= 1;
         rt.host.in_file_name_probe = probing;
         let scope_frame2 = std::mem::replace(&mut rt.host.scope_frame, parent2).unwrap();
@@ -4298,7 +4291,8 @@ fn verify_command_file_name_non_interference<C: Core>(
         };
         let console_diff2 = rt.elab().module_messages.diff_since(mod_msgs_mark);
 
-        let pass2_clean = refs_match
+        let pass2_clean = !read_kept_file_name
+            && refs_match
             && aux_name_after_1 == aux_name_after_2
             && quot_next_after_1 == quot_next_after_2
             && scope_frame2.is_unchanged()
@@ -6366,18 +6360,6 @@ impl<C: Core> Elab<C> {
         let stx = syntax::to_lean_owned(&mut rt.host, header);
         drop(lean_rt::calls::run_header_checks(rt, env.ref_handle(), opts, stx, lean_rt::typed::Erased).map_err(tr)?);
         Ok(())
-    }
-
-    /// Between two of the module's commands, the `fileName` object is held only where the host and `LeapMeta` hold
-    /// it. One Lean code kept (in a reference cell, an extension) is one a probe's second run does not replace, so from
-    /// then on no observation is cleared.
-    pub(crate) fn lean_meta_note_file_name_escape(&mut self) {
-        if !Meta::<C>::loaded() { return }
-        let Some(mut meta) = Meta::enter(self) else { return };
-        let host = &mut meta.rt.host;
-        if host.file_name_obj.as_ref().is_some_and(|o| o.borrow().ref_count() != host.file_name_holders) {
-            host.file_name_escaped = true;
-        }
     }
 
     /// Run stock's command linters on the info trees collected by the file frontend.
