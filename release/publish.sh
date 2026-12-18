@@ -23,8 +23,13 @@ line=main
 git -C "$here" fetch -q origin refs/heads/main:refs/remotes/origin/main "refs/heads/$line:refs/remotes/origin/$line"
 git -C "$here" merge-base --is-ancestor "$revision" "origin/$line" ||
   { echo "release/publish.sh: $revision is not on origin/$line" >&2; exit 1; }
+# A tag that exists names the build's commit (GitHub creates the release at an existing tag, whatever its --target).
+tagged=$(git -C "$here" ls-remote origin "refs/tags/$tag^{}" "refs/tags/$tag" | awk 'END {print $1}')
+[ -z "$tagged" ] || [ "$tagged" = "$revision" ] || { echo "release/publish.sh: $tag names $tagged, not $revision" >&2; exit 1; }
 
-# The build named TAG: its directory and metadata.json, then its checksum.
+# The build named TAG: its directory and metadata.json, then its checksum. The tarball is the same bytes in every
+# publication of the build under TAG: its entries sorted, owned by root, at the commit's time (SOURCE_DATE_EPOCH, the
+# build's), and gzip's header without a time.
 from=leap-${revision:0:10}-linux-x86_64 name=leap-$tag-linux-x86_64
 [ ! -e "$out" ] || { echo "release/publish.sh: $out exists" >&2; exit 1; }
 work=$(mktemp -d)
@@ -39,8 +44,9 @@ meta = json.load(open(path))
 json.dump({"tag": tag, **meta}, open(path, "w"), indent=1)
 open(path, "a").write("\n")
 META
+epoch=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["environment"]["SOURCE_DATE_EPOCH"])' "$build/build.json")
 mkdir -p "$out"
-tar -C "$work" -czf "$out/$name.tar.gz" "$name"
+tar -C "$work" --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner -cf - "$name" | gzip -n > "$out/$name.tar.gz"
 cp "$work/$name/metadata.json" "$build/build.json" "$out/"
 (cd "$out" && sha256sum "$name.tar.gz" > SHA256SUMS)
 files=("$out/SHA256SUMS" "$out/metadata.json" "$out/build.json")
@@ -48,10 +54,12 @@ files=("$out/SHA256SUMS" "$out/metadata.json" "$out/build.json")
 cp "$here/tags.txt" "$work/tags.txt"
 bash "$here/index.sh" "$work" "$tag" "$lean"
 if gh release view "$tag" -R zksecurity/leap > /dev/null 2>&1; then
-  gh release download "$tag" -R zksecurity/leap -D "$work/published" -p metadata.json -p build.json
-  for f in "$out/metadata.json" "$out/build.json"; do
+  gh release download "$tag" -R zksecurity/leap -D "$work/published" -p SHA256SUMS -p metadata.json -p build.json
+  for f in "${files[@]}"; do
     cmp -s "$f" "$work/published/${f##*/}" || { echo "release/publish.sh: $tag is published with another ${f##*/}" >&2; exit 1; }
   done
+  gh release view "$tag" -R zksecurity/leap --json assets -q '.assets[].name' | grep -qxF "$name.tar.gz" ||
+    { echo "release/publish.sh: $tag is published without $name.tar.gz" >&2; exit 1; }
 else
   awk -v h="## $tag" '$0 == h {f = 1; next} /^## / {f = 0} f' "$here/../CHANGELOG.md" | sed '/./,$!d' > "$work/notes.md"
   [ -s "$work/notes.md" ] || { echo "release/publish.sh: CHANGELOG.md has no section $tag" >&2; exit 1; }

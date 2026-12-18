@@ -5,9 +5,10 @@
 # requires the package at its tag vLEAN and imports its MODULE, built cold, its module changed and built again over the
 # dependency set (as a user's next build does, which derives the set's snapshot and startup caches), and its
 # dependencies' cache entries packed (`leap cache pack`): FORMAT/KEY.tar.zst, its .sha256 and the files beside them that
-# the pack writes. When the server has the archive of the workspace's key already, nothing is built and OUT gets only the log.
-# A workspace that does not build or pack, whose archive lacks the set's snapshot and kernel image, or whose pack leaves
-# out more than ten path-dependent modules fails. release/cache-publish.sh puts OUT on the server. Needs network and,
+# the pack writes. An archive holds a workspace's dependencies whole under the key of its largest package, the one
+# `leap cache get` tries first: NAME is that package, or the archive would be another one's. When the server has the
+# archive already, nothing is built and OUT gets only the log. A workspace that does not build or pack, whose archive
+# lacks the set's snapshot and kernel image, or whose pack leaves out more than ten path-dependent modules fails. release/cache-publish.sh puts OUT on the server. Needs network and,
 # for Mathlib, the room and cores of a large machine.
 set -euo pipefail
 tag=$1 name=$2
@@ -24,7 +25,7 @@ export HOME=$work/home ELAN_HOME=$work/home/.elan
 mkdir -p "$HOME" "$out"
 log=$out/$name.log
 sh "$here/../install.sh" "$tag" > "$log" 2>&1 || { tail -20 "$log" >&2; exit 1; }
-leap=$HOME/.leap/bin/leap lake=$HOME/.leap/bin/lake
+leap=$HOME/.leap/bin/leap lake=$HOME/.leap/front/bin/lake
 dir=$work/workspace
 mkdir -p "$dir"
 echo "leanprover/lean4:v$lean" > "$dir/lean-toolchain"
@@ -41,9 +42,11 @@ rev = "v$lean"
 name = "Cache"
 TOML
 echo "import $module" > "$dir/Cache.lean"
-(cd "$dir" && "$lake" update) >> "$log" 2>&1 || { echo "release/cache-package.sh: $name at v$lean did not resolve ($log)" >&2; exit 1; }
-archive=$(cd "$dir" && "$leap" cache key | awk -v n="$name" '$1 == n {print $2}')
-[ -n "$archive" ] || { echo "release/cache-package.sh: the workspace has no cache key of $name ($log)" >&2; exit 1; }
+# Mathlib's post-update hook would fetch stock Lean's build of it, which leap's cache does not hold.
+(cd "$dir" && MATHLIB_NO_CACHE_ON_UPDATE=1 "$lake" update) >> "$log" 2>&1 || { echo "release/cache-package.sh: $name at v$lean did not resolve ($log)" >&2; exit 1; }
+read -r first archive < <(cd "$dir" && "$leap" cache key)
+[ "${first:-}" = "$name" ] ||
+  { echo "release/cache-package.sh: the workspace's archive is ${first:-none}'s, its largest package, not $name's ($log)" >&2; exit 1; }
 if curl -fsI "https://leap.mitscha-baude.at/cache/$lean/$archive.sha256" > /dev/null; then
   echo "release/cache-package.sh: $name at v$lean for $tag is cached already ($lean/$archive)"
   exit 0

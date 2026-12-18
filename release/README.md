@@ -8,7 +8,7 @@ A release is a build published under a tag. [`build.sh`](build.sh) builds a comm
 
 ## Binary cache
 
-`leap cache get` downloads a workspace's dependencies prebuilt from the release server, so that a first build compiles only the workspace's own modules. The cache holds the packages listed in [`cached-packages.txt`](cached-packages.txt), each at its tag of the release's Lean version (Mathlib's `v4.36.0` for Lean 4.36.0), built by the release's own binary. A dependency at another revision builds from source.
+`leap cache get` downloads a workspace's dependencies prebuilt from the release server, so that a first build compiles only the workspace's own modules. The cache holds the packages listed in [`cached-packages.txt`](cached-packages.txt), each at its tag of the release's Lean version (Mathlib's `v4.36.0` for Lean 4.36.0), built by the release's own binary. A dependency at another revision builds from source. An archive holds a workspace's dependencies whole, under the key of its largest package, which `leap cache get` looks up: a package that depends on a larger one (a library on Mathlib) has no archive of its own.
 
 To get a package cached, open a pull request that adds a line to `cached-packages.txt`: the package's name as its lakefile gives it, its git URL, the module that imports what should be cached (usually the package's root) and a few words on what it is. The package needs a tag `vX.Y.Z` of each Lean version it is cached for, and must build with leap.
 
