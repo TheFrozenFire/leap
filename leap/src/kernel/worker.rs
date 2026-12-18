@@ -869,7 +869,6 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                w.settle_absent(st, env, &[pending, candidates].concat(), &[]);
                 if (limits.cancelled)() {
                     w.report = Some(super::report::Report::without_terms(super::report::Exception::Interrupted));
                     return Err("interrupted".into());
@@ -891,10 +890,16 @@ impl BuildKernel {
                     let branch = w.branch.clone();
                     let env_view = Declarations::branch(env, branch.as_ref(), w.own_from);
                     w.resolve(st, env_view);
+                    if !w.absent.is_empty() {
+                        let with_parked = w.kept.with_parked(st, env_view, pending);
+                        let all: Vec<&Const> = with_parked.iter().copied().chain(candidates.iter().copied()).collect();
+                        w.settle_absent(st, env, &all, &[]);
+                    }
                     let pending = w.kept.with_parked(st, env_view, pending);
                     let forms = w.kernel_forms(st, env_view, &pending);
                     let pending: Vec<&Const> = pending.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
                     let prefix = w.kept.unchecked(st, &pending, env_view);
+                    let prev_unresolved = w.kept.unresolved.len();
                     if pending_decide {
                         // Install any unchecked live prefix in its own ordinary tentative layer first, so
                         // the pending `decide +kernel` lemma sits in a single-declaration layer above it.
@@ -906,15 +911,10 @@ impl BuildKernel {
                             w.kept.remove_replayed(env_view, &pending);
                             w.kept.add_layer(st, env_view, &prefix);
                         }
-                        if candidates.is_empty() {
-                            return Ok(());
-                        }
                         let (packet, budget) = w.budgeted_packet(st, env_view, candidates, &[], candidates, limits);
                         w.request(&Request::Tentative(packet, None, budget));
                         w.done_unless(limits.cancelled)?;
-                        let prev_unresolved = w.kept.unresolved.len();
                         w.kept.add_layer_marked(st, env_view, candidates, 0);
-                        prev_unresolved
                     } else {
                         let mut batch = prefix;
                         batch.extend_from_slice(candidates);
@@ -925,10 +925,9 @@ impl BuildKernel {
                         w.request(&Request::Tentative(packet, mutual, budget));
                         w.done_unless(limits.cancelled)?;
                         w.kept.remove_replayed(env_view, &pending);
-                        let prev_unresolved = w.kept.unresolved.len();
                         w.kept.add_layer_marked(st, env_view, &batch, batch.len());
-                        prev_unresolved
                     }
+                    prev_unresolved
                 };
                 for u in &mut w.kept.unresolved[prev_unresolved..] {
                     u.constant = u.constant.as_ref().and_then(|c| Self::persist_const(st, c));
