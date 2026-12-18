@@ -347,7 +347,7 @@ private theorem pruned_cache_clear_spec {pc pc' : nbe.PrunedCache}
 
 /-! ### 4. `ReductionCheckpoint.restore` Specification (`scoped_whnf` Rollback) -/
 
-private theorem checkpoint_restore_extra {W G G1 Δ} {en0 en1 en2 : nbe.Engine}
+theorem checkpoint_restore_extra {W G G1 Δ} {en0 en1 en2 : nbe.Engine}
     (hinv0 : Inv W G Δ en0) (hpost1 : EnginePost W G Δ en0 en1 G1)
     (hx02 : StoreExtends (EngineRd en0) (EngineRd en2))
     (hslotEq : ∀ u, (EngineRd en2).slotVal u = (EngineRd en0).slotVal u)
@@ -358,7 +358,7 @@ private theorem checkpoint_restore_extra {W G G1 Δ} {en0 en1 en2 : nbe.Engine}
     (hstr1 : en2.string_expansion_supported = en1.string_expansion_supported)
     (hcpLocInf : en2.local_infer = en0.local_infer)
     (hcpConstInf : en2.s.const_infer = en0.s.const_infer)
-    (hcpClosed : en2.s.closed = en0.s.closed) (hsigs : en2.s.signatures = en1.s.signatures)
+    (closed : ClosedCacheOK (EngineRd en2)) (hsigs : en2.s.signatures = en1.s.signatures)
     (hscopes : en2.s.scopes = en1.s.scopes) (hlast : en2.s.last_scope = en1.s.last_scope)
     (hcontext : en2.s.context = en1.s.context) :
     LocalsAndExtraOK W G1 Δ en2 :=
@@ -409,10 +409,7 @@ private theorem checkpoint_restore_extra {W G G1 Δ} {en0 en1 en2 : nbe.Engine}
         (hpost1.ghost.valOrigin hτ).trans hGv, Evidence.mono_locals hpost1.ghost.locals hct,
         fun hne => let ⟨info, hsc, hs, ha, hu⟩ := hchk hne
           ⟨info, hpost1.ghost.scopes _ _ hsc, hs, ha, hu⟩⟩
-    closed := fun v hv => by
-      rw [hcpClosed] at hv
-      obtain ⟨a0, ha0, hcl⟩ := hinv0.extra.closed v hv
-      exact ⟨a0, ha0.mono hx02, hcl⟩
+    closed := closed
     unused0 := ⟨hx02.vals _ _ hinv0.extra.unused0.1,
       (hpost1.ghost.vals _ _ hinv0.extra.unused0.1).trans hinv0.extra.unused0.2⟩
     signatures := fun n sig hmem => by
@@ -781,7 +778,10 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
               hpost1.ext hpost1.ghost hlocLen0
           checkpoint_restore_extra hinv0 hpost1 hx02 (fun _ => rfl) hGloc (hlocs1.trans hpost1.sameLocalsVec)
             hcpLocIds hcpLocVals (by rw [hs1]) hcpRules hstr1 hcpLocInf hcpConstInf
-            hcpClosed (by rw [hs1]) (by rw [hs1])
+            (fun v hv => by
+              rw [hcpClosed] at hv
+              obtain ⟨a0, ha0, hcl⟩ := hinv0.extra.closed v hv
+              exact ⟨a0, ha0.mono hx02, hcl⟩) (by rw [hs1]) (by rw [hs1])
             (by rw [hs1]) (by rw [hs1]) }
   have stamp := rollback.inv.setWhnf (by intro f hf; change en1'.region = some f at hf; rw [inactive] at hf; cases hf)
     hgetIn hneuIn (haIn.mono hx02) (hbOut0.mono hx02) hsc hu hev

@@ -89,6 +89,16 @@ theorem Inv.startRegion {W G Δ} {en : nbe.Engine} {f : nbe.region.RegionFrame}
       exact live
     exact False.elim (ge lt)
 
+theorem EnginePost.closeRegion {W G Δ G'} {mark en : nbe.Engine} {first : nbe.region.RegionFrame}
+    (post : EnginePost W G Δ { mark with region := some first } en G')
+    (idle : mark.region = none) (trial : mark.first_trial_env = nbe.NONE) :
+    EnginePost W G Δ mark { en with region := none } G' := by
+  exact ⟨post.inv.takeRegion, post.ext, post.ghost, post.sameEnv, post.sameT, post.samePacked,
+    post.sameExtra, post.sameDeclMeta, post.sameKnown, post.sameLocalsVec, post.sameContext,
+    post.sameGeneration, post.sameParams, post.sameScope, post.sameUnsafe, post.sameSynContext,
+    post.sameD, post.sameNative, post.sameVerdictKnown,
+    .base idle rfl (fun _ h => False.elim (h trial)) post.effect.fresh⟩
+
 namespace WalkState
 
 variable {W : World} {Δ : Ctx} {start en out : nbe.Engine} {initial G G' : Ghost} {owned : Bool}
@@ -134,11 +144,7 @@ theorem commit (h : WalkState W Δ start initial true en G) :
     EnginePost W initial Δ start { en with region := none } G := by
   obtain ⟨mark, saved, _, _, before, _, idle, trial, _, _, _, _, post⟩ := h
   apply before.trans
-  exact ⟨post.inv.takeRegion, post.ext, post.ghost, post.sameEnv, post.sameT, post.samePacked,
-    post.sameExtra, post.sameDeclMeta, post.sameKnown, post.sameLocalsVec, post.sameContext,
-    post.sameGeneration, post.sameParams, post.sameScope, post.sameUnsafe, post.sameSynContext,
-    post.sameD, post.sameNative, post.sameVerdictKnown,
-    .base idle rfl (fun _ h => False.elim (h trial)) post.effect.fresh⟩
+  exact post.closeRegion idle trial
 
 end WalkState
 end Layered.Nbe.Physical

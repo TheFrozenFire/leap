@@ -765,11 +765,10 @@ structure KeyEnvCacheOK (W : World) (G : Ghost) (R : Rd) : Prop where
   sparseKeys : SparseKeysOK W G R
   sparseFrameParent : SparseFrameParentOK R
 
-theorem KeyEnvCacheOK.mono {W G G'} {R R' : Rd}
+theorem KeyEnvCacheOK.mono_with_exact {W G G'} {R R' : Rd}
     (hk : KeyEnvCacheOK W G R)
     (hx : StoreExtends R R') (hg : GhostExtends G G' R)
-    (hexact : ∀ e vars, (e, vars) ∈ R'.s.exact_vars.contents.entries →
-      (e, vars) ∈ R.s.exact_vars.contents.entries)
+    (hexact : ExactVarsOK W R')
     (hfids : ∀ f, EnvIndexHas R'.s.frame_ids f → EnvIndexHas R.s.frame_ids f)
     (hpruned : ∀ (e0 : nbe.EnvId) (raw : nbe.EnvNode), R'.s.envs.val[e0.val]? = some raw →
       R.s.envs.val[e0.val]? = some raw ∨
@@ -781,7 +780,7 @@ theorem KeyEnvCacheOK.mono {W G G'} {R R' : Rd}
       ((s, vs), c) ∈ R.s.sparse_envs.contents.entries)
     (hspKeys : ∀ k e, TableHas R'.s.sparse_keys k e → TableHas R.s.sparse_keys k e) :
     KeyEnvCacheOK W G' R' where
-  exactVars e vars hm := hk.exactVars e vars (hexact e vars hm)
+  exactVars := hexact
   frameIds f hf := (hk.frameIds f (hfids f hf)).mono hx hg
   pruned := ⟨fun env1 nd hget hne => by
     rcases hpruned env1 nd hget with hold | ⟨hp0, _⟩
@@ -813,6 +812,25 @@ theorem KeyEnvCacheOK.mono {W G G'} {R R' : Rd}
     · exact absurd hnone hfs
     · change isDenseFrameWord (frameWord raw.link) = false at hnotDense
       rw [hdense] at hnotDense; cases hnotDense
+
+theorem KeyEnvCacheOK.mono {W G G'} {R R' : Rd}
+    (hk : KeyEnvCacheOK W G R)
+    (hx : StoreExtends R R') (hg : GhostExtends G G' R)
+    (hexact : ∀ e vars, (e, vars) ∈ R'.s.exact_vars.contents.entries →
+      (e, vars) ∈ R.s.exact_vars.contents.entries)
+    (hfids : ∀ f, EnvIndexHas R'.s.frame_ids f → EnvIndexHas R.s.frame_ids f)
+    (hpruned : ∀ (e0 : nbe.EnvId) (raw : nbe.EnvNode), R'.s.envs.val[e0.val]? = some raw →
+      R.s.envs.val[e0.val]? = some raw ∨
+      (raw.pruned = nbe.ROOT ∧
+        (frameWord raw.link = nbe.NONE ∨ isDenseFrameWord (frameWord raw.link) = true)))
+    (hprunedCache : ∀ sl, sl ∈ R'.s.pruned_cache.slots.val →
+      (sl.env ≠ nbe.ROOT ∨ sl.pruned ≠ nbe.ROOT) → sl ∈ R.s.pruned_cache.slots.val)
+    (hspEnvs : ∀ s vs c, ((s, vs), c) ∈ R'.s.sparse_envs.contents.entries →
+      ((s, vs), c) ∈ R.s.sparse_envs.contents.entries)
+    (hspKeys : ∀ k e, TableHas R'.s.sparse_keys k e → TableHas R.s.sparse_keys k e) :
+    KeyEnvCacheOK W G' R' :=
+  hk.mono_with_exact hx hg (fun e vars hm => hk.exactVars e vars (hexact e vars hm))
+    hfids hpruned hprunedCache hspEnvs hspKeys
 
 theorem KeyEnvCacheOK.mono_same {W G G'} {R R' : Rd}
     (hk : KeyEnvCacheOK W G R)
@@ -978,7 +996,7 @@ structure CacheOK (W : World) (G : Ghost) (R : Rd) : Prop where
 /-- Generic monotonicity transport for `CacheOK` across append-only store growth.
 Allows overriding slot-level `whnf`/`domain`/`red` checks while transporting every
 unchanged cache table in one call. -/
-theorem CacheOK.of_growth {W : World} {G G' : Ghost} {R R' : Rd}
+theorem CacheOK.of_growth_with_metadata {W : World} {G G' : Ghost} {R R' : Rd}
     (hc : CacheOK W G R)
     (hx : StoreExtends R R')
     (hg : GhostExtends G G' R)
@@ -1028,9 +1046,11 @@ theorem CacheOK.of_growth {W : World} {G G' : Ghost} {R R' : Rd}
     (hchain : EnvChainOK R')
     (hsroots : SubstRootsOK R' ∧ G'.handles.env nbe.ROOT = .independent ∧
       ∀ (idx : Nat) (sb : nbe.Subst), R'.s.substs.val[idx]? = some sb → G'.handles.env sb.root = .independent)
-    (hscopes : R'.s.scopes = R.s.scopes)
+    (hscopes : ∀ (key : alloc.vec.Vec U32 × Bool × Bool) (sc : U32),
+      (key, sc) ∈ R'.s.scopes.contents.entries →
+      G'.scopes sc.val = some ⟨key.1.val, key.2.1, key.2.2⟩)
     (hkeyEnv : KeyEnvCacheOK W G' R')
-    (hleq : R'.s.level_eqs = R.s.level_eqs)
+    (hleq : LevelEqsOK R')
     (hsids : SubstIdsOK W R') :
     CacheOK W G' R' where
   propVal hne := by
@@ -1110,14 +1130,73 @@ theorem CacheOK.of_growth {W : World} {G G' : Ghost} {R R' : Rd}
   envChain := hchain
   substRoots := hsroots.1
   substRootsOrigin := hsroots.2
-  scopes key sc hlk := by
-    rw [hscopes] at hlk
-    exact hg.scopes _ _ (hc.scopes key sc hlk)
+  scopes := hscopes
   keyEnv := hkeyEnv
-  levelEqs := hc.levelEqs.mono hx (fun _ _ _ hm => hleq ▸ hm)
+  levelEqs := hleq
   substIds := hsids
   lists0 := hx.lists _ _ hc.lists0
   spines0 := hx.spines _ _ hc.spines0
+
+theorem CacheOK.of_growth {W : World} {G G' : Ghost} {R R' : Rd}
+    (hc : CacheOK W G R)
+    (hx : StoreExtends R R')
+    (hg : GhostExtends G G' R)
+    (hprop : R'.s.prop_val = R.s.prop_val)
+    (hwhnf : ∀ (v : nbe.V) (slot : nbe.Slot), R'.s.vals.val[v.val]? = some slot → slot.whnfMemo ≠ nbe.NONE →
+      ∃ a b, ReadsVal R' v a ∧ ReadsVal R' slot.whnfMemo b ∧
+        ScopedBy a.Below b ∧ UsableBy (G'.handles.val v) (G'.handles.val slot.whnfMemo) ∧
+        Evidence W G'.locals (G'.handles.val v) (.whnf a b))
+    (hdom : ∀ (v : nbe.V) (slot : nbe.Slot), R'.s.vals.val[v.val]? = some slot → slot.domainMemo ≠ nbe.NONE →
+      ∃ a D, ReadsVal R' v a ∧ ReadsVal R' slot.domainMemo D ∧
+        ScopedBy a.Below D ∧ UsableBy (G'.handles.val v) (G'.handles.val slot.domainMemo) ∧
+        Evidence W G'.locals (G'.handles.val v) (.dom a D))
+    (hred : ∀ (v : nbe.V) (slot : nbe.Slot), R'.s.vals.val[v.val]? = some slot →
+      slot.red ≠ nbe.NONE → slot.red ≠ STUCK_VAL →
+      ∃ a b, ReadsVal R' v a ∧ ReadsVal R' slot.red b ∧
+        ScopedBy a.Below b ∧ UsableBy (G'.handles.val v) (G'.handles.val slot.red) ∧
+        Evidence W G'.locals (G'.handles.val v) (.step a b))
+    (hprops : R'.s.props = R.s.props)
+    (heval : ∀ k v, TableHas R'.s.eval k v → TableHas R.s.eval k v)
+    (hconsts : ∀ k v, TableHas R'.s.consts k v → TableHas R.s.consts k v)
+    (htypes : R'.s.types = R.s.types)
+    (hchecked : ∀ k t, TableHas R'.s.checked k t → TableHas R.s.checked k t)
+    (hinfer : ∀ k e, TableHas R'.s.infer k e → TableHas R.s.infer k e)
+    (hct : R'.s.const_types = R.s.const_types)
+    (hunf : R'.s.unfolded = R.s.unfolded)
+    (heq : R'.s.equal = R.s.equal)
+    (hinsts : ∀ k v, LossyHas R'.s.insts k v → LossyHas R.s.insts k v)
+    (hsorts : SortTableOK R' ∧ ∀ k v, TableHas R'.s.sorts k v → G'.handles.val v = .independent)
+    (hvars : VarsTableOK R' ∧ ∀ (k : U64) (v : nbe.V), TableHas R'.s.vars k v →
+      ∃ (l : U32) (ty : nbe.V), k.val = l.val * 2 ^ 32 + ty.val ∧
+        (R'.slotVal v).isSome ∧ (R'.slotVal ty).isSome ∧ UsableBy (G'.handles.val ty) (G'.handles.val v))
+    (hheads : HeadsTableOK R' ∧ ∀ k v, TableHas R'.s.heads k v →
+      (R'.slotVal v).isSome ∧ G'.handles.val v = .independent)
+    (hlits : LiteralsOK W R' ∧ ∀ e v, (e, v) ∈ R'.s.literals.contents.entries →
+      G'.handles.val v = .independent)
+    (hnats : NatIdsOK R' ∧ ∀ b v, (b, v) ∈ R'.s.nat_ids.contents.entries →
+      G'.handles.val v = .independent)
+    (hlists : ListTablesOK R')
+    (himp : ImportedTableOK W R')
+    (hclists : ConstListsTableOK W R')
+    (hcslists : ConstSubstListsOK W R')
+    (hslev : SubstLevelsTableOK R')
+    (hslist : SubstListsTableOK R')
+    (hext : ExtendedOK R' ∧ ∀ (e : nbe.EnvId), EnvIndexHas R'.s.extended e →
+      ∃ node, R'.envAt e = some node ∧ (R'.envAt node.parent).isSome ∧ (R'.slotVal node.value).isSome ∧
+        G'.handles.env e = (G'.handles.env node.parent).join (G'.handles.val node.value))
+    (hchain : EnvChainOK R')
+    (hsroots : SubstRootsOK R' ∧ G'.handles.env nbe.ROOT = .independent ∧
+      ∀ (idx : Nat) (sb : nbe.Subst), R'.s.substs.val[idx]? = some sb → G'.handles.env sb.root = .independent)
+    (hscopes : R'.s.scopes = R.s.scopes)
+    (hkeyEnv : KeyEnvCacheOK W G' R')
+    (hleq : R'.s.level_eqs = R.s.level_eqs)
+    (hsids : SubstIdsOK W R') :
+    CacheOK W G' R' :=
+  hc.of_growth_with_metadata hx hg hprop hwhnf hdom hred hprops heval hconsts htypes hchecked
+    hinfer hct hunf heq hinsts hsorts hvars hheads hlits hnats hlists himp hclists hcslists
+    hslev hslist hext hchain hsroots
+    (fun key sc hlk => hg.scopes _ _ (hc.scopes key sc (hscopes ▸ hlk))) hkeyEnv
+    (hc.levelEqs.mono hx (fun _ _ _ hm => hleq ▸ hm)) hsids
 
 theorem CacheOK.sortsOrigin_mono {W G G'} {R R' : Rd}
     (hc : CacheOK W G R) (hg : GhostExtends G G' R)
