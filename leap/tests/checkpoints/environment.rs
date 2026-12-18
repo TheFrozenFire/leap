@@ -2001,3 +2001,11 @@ theorem let_bound_nomatch_with_dep (n : Nat) : True := by
         "nomatch_on_let_bound_equality_rejects_let_motive failed:\nstdout:\n{stdout}\nstderr:\n{stderr}",
     );
 }
+
+/// `addDecl` of an inductive declaration refuses a type or constructor with metavariables, free variables or a
+/// `_nested` name with stock's exception, before any other check and whatever the parameter count
+/// (`environment::add_inductive`).
+#[test]
+fn inductive_declaration_terms_are_checked_first() {
+    check_project(&[("Aeneas", include_str!("../fixtures/inductive_term_checks.lean"))]);
+}
