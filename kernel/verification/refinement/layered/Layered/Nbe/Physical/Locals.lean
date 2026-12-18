@@ -460,6 +460,9 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
       clearable := hcl'
       localEvalClearable := by dsimp only [en']; rw [heq]; exact hinv.localEvalClearable
       cache := hc'
+      intern := hinv.intern.same hx hg (by dsimp only [en']; rw [heq]) (by dsimp only [en']; rw [heq])
+      reverseKeys := hinv.reverseKeys.same hx (by dsimp only [en']; rw [heq])
+        (by dsimp only [en']; rw [heq]) (by dsimp only [en']; rw [heq]; rfl)
       valsRead := valsRead_push_one hinv.valsRead hx hvalsEq hvLen hReadV
       envsRead := envsRead_same_envs hinv.envsRead hx (by dsimp only [en']; rw [heq])
       envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx hg (by dsimp only [en']; rw [heq])
@@ -638,6 +641,10 @@ theorem local_step {W : World} {fs : Proof.Core.Functions}
       exact ⟨G1, hp1, (by receipt)⟩
     | Ok val =>
       obtain ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩ := hmlPost
+      obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+      split at hcall
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+        exact ⟨G1, hp1, lid, l, hgl, hidx, hr, hcl, hGv⟩
       have hcall' : (if self1.local_values.len ≤ UScalar.cast .Usize i then do
           let i2 := Usize.wrapping_add (UScalar.cast .Usize i) 1#usize
           let v ← alloc.vec.Vec.resize (core.option.Option.Insts.CoreCloneClone
@@ -814,6 +821,10 @@ theorem local_stepP {W : World} {cl : PureClosures} {own : Option InputId}
       exact ⟨G1, hp1, (by receipt)⟩
     | Ok val =>
       obtain ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩ := hmlPost
+      obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+      split at hcall
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+        exact ⟨G1, hp1, lid, l, hgl, hidx, hr, hcl, hGv⟩
       have hcall' : (if self1.local_values.len ≤ UScalar.cast .Usize i then do
           let i2 ← lift (Usize.wrapping_add (UScalar.cast .Usize i) 1#usize)
           let v ← alloc.vec.Vec.resize (core.option.Option.Insts.CoreCloneClone
