@@ -10,7 +10,10 @@
 - Compatibility fixes, each matching stock Lean's behaviour:
   - Private auxiliary declarations (such as `match_N`) of a file built at its canonical path are named as in stock Lean.
   - A command's own output (such as `dbg_trace`) is reported before the messages of the tasks it started, such as an asynchronous declaration's `declaration uses sorry`.
-  - `instantiateMVars` keeps Lean's objects once Lean code assigned their values; inductive types' terms are checked as in Lean; exported axioms and a command's auxiliary registrations are recorded once.
+  - `instantiateMVars` keeps Lean's objects once Lean code assigned their values.
+  - An inductive declaration's terms are checked first, as stock's `add_inductive` does, whatever its parameter count.
+  - A module's exported entries for realizations and the extra module uses of proof branches match stock's.
+  - A speculative branch that rolls back a command's auxiliary declarations also takes back their registrations.
 
 ## 4.35-0.10
 
