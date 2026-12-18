@@ -636,6 +636,17 @@ impl UserCache {
             if raw_path.is_empty() {
                 return None;
             }
+            if kind == "env" {
+                let value = match obj.get("value") {
+                    Some(serde_json::Value::String(s)) => Some(s.as_str()),
+                    Some(serde_json::Value::Null) => None,
+                    _ => return None,
+                };
+                if std::env::var(raw_path).ok().as_deref() != value {
+                    return None;
+                }
+                continue;
+            }
             let hash = match obj.get("hash") {
                 Some(serde_json::Value::String(s)) => Some(s.as_str()),
                 Some(serde_json::Value::Null) => None,
@@ -720,7 +731,7 @@ impl UserCache {
         build: &Path,
         path_dependent: bool,
     ) -> bool {
-        self.record_with_interface(module, key, None, None, artifact, messages, reads, source, workspace, None, build, path_dependent)
+        self.record_with_interface(module, key, None, None, artifact, messages, reads, &[], source, workspace, None, build, path_dependent)
     }
 
     /// Like [`UserCache::record`], additionally publishing under `iface_key` and storing `self_digests` so
@@ -735,6 +746,7 @@ impl UserCache {
         artifact: &Hash,
         messages: &str,
         reads: &[ObservedRead],
+        env: &[(String, Option<String>)],
         source: &Path,
         workspace: &Path,
         module_name: Option<&str>,
@@ -807,6 +819,10 @@ impl UserCache {
                 "path": stored_path.to_string_lossy(),
                 "hash": hash,
             }));
+        }
+        // The environment variables the module's elaboration read, with their values: a hit needs the same.
+        for (name, value) in env {
+            recorded_reads.push(serde_json::json!({"kind": "env", "path": name, "value": value}));
         }
         link(&crate::artifact::path(build, artifact), &crate::artifact::path(&self.store, artifact));
         self.write_source_index(key, artifact, messages, &recorded_reads, &norm_src, effective_path_dependent, self_digests);
@@ -1192,6 +1208,36 @@ mod tests {
         let nat_b = UserCache::module_key_with_natives(&base, "M", b"def x := 1", "[]", Some("bbb"));
         assert_ne!(nat_a, own_module);
         assert_ne!(nat_a, nat_b);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A module's elaboration that read environment variables serves a build only where they have the same values,
+    /// unset ones included.
+    #[test]
+    fn environment_variables_read_must_match() {
+        let root = std::env::temp_dir().join(format!("leap-user-cache-env-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
+        let build = root.join("build");
+        for dir in [&cache.store, &cache.index, &cache.modules, &build, &root.join("pkg")] { std::fs::create_dir_all(dir).unwrap(); }
+        let artifact = *blake3::hash(b"an artifact").as_bytes();
+        let file = crate::artifact::path(&build, &artifact);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"an artifact").unwrap();
+        let path = std::env::var("PATH").expect("PATH");
+        let unset = format!("LEAP_TEST_UNSET_{}", std::process::id());
+        let src = root.join("pkg/M.lean");
+        let cases: [(&[(String, Option<String>)], bool); 4] = [
+            (&[("PATH".to_string(), Some(path.clone())), (unset.clone(), None)], true),
+            (&[("PATH".to_string(), Some(format!("{path}:/elsewhere")))], false),
+            (&[("PATH".to_string(), None)], false),
+            (&[(unset.clone(), Some(String::new()))], false),
+        ];
+        for (i, (env, hits)) in cases.into_iter().enumerate() {
+            let key = [10 + i as u8; 32];
+            assert!(cache.record_with_interface(&[4; 32], &key, None, None, &artifact, "", &[], env, &src, &root, None, &build, false));
+            assert_eq!(cache.lookup(&key, &src).is_some(), hits, "{env:?}");
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 

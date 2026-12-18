@@ -1258,7 +1258,7 @@ fn build_with(
                         let _ = std::fs::write(top_out.join(format!("{m}.messages")), &messages);
                     }
                 }
-                if let (Some(cache), Some(module), Some(key), Some(reads), Status::Built { .. }) = (&cache, &module_key, &key, &reads, &s)
+                if let (Some(cache), Some(module), Some(key), Some((reads, env)), Status::Built { .. }) = (&cache, &module_key, &key, &reads, &s)
                     && let Some(path_dependent) = classify_path_dependence(
                         file_name_observed, &cx.artifacts.dir, &cx.artifacts.hash(k), &messages, &layout.files[k], &workspace, m,
                     )
@@ -1271,6 +1271,7 @@ fn build_with(
                         &cx.artifacts.hash(k),
                         &messages,
                         reads,
+                        env,
                         &layout.files[k],
                         &workspace,
                         Some(m),
