@@ -5987,6 +5987,19 @@ fn emit_status_row_to_writers(
         writeln!(w, "error: {m}: {}", row["reason"].as_str().unwrap_or("failed"))
             .expect("write the build's log");
     }
+    // Lake's `irArts` job of the module consumes its import info too, so it reports the import info's warnings again
+    // (`Ran M:irArts`), whenever the module's own job runs or replays.
+    if status == Some("built")
+        && LogLevel::Warning >= cfg.out_level
+        && let Some(warnings) = plan_warnings.get(stripped.as_str())
+    {
+        let header = format!("⚠ {progress} Ran {m}:irArts");
+        let styled = format_status_header(&header, cfg.use_ansi, false, true, Some(LogLevel::Warning));
+        writeln!(w, "{styled}").expect("write the build's log");
+        for warning in warnings.iter() {
+            writeln!(w, "{warning}").expect("write the build's log");
+        }
+    }
     let _ = w.flush();
     failed
 }
@@ -10824,6 +10837,22 @@ package dep
         let (failed, _out, err) = emit_captured(&row_warn_cached, warn_msg, 1, 2, cfg_wfail, false, &scope_a);
         assert_eq!(failed, Some("Ext.WarnA".to_owned()));
         assert!(err.contains("Replayed Ext.WarnA"), "got: {err}");
+
+        // Lake's `irArts` job of a module consumes its import info too: the import info's warning is reported under
+        // the module's job and again under `Ran M:irArts`.
+        let import_warning = vec!["warning: Ext/WarnA.lean: imports `A` from package `a`, which is designed for use with the module system; consider adding `module` to the start of this file".to_owned()];
+        let warned: rustc_hash::FxHashMap<&str, &[String]> = [("Ext.WarnA", import_warning.as_slice())].into_iter().collect();
+        for row in [&row_warn_fresh, &row_warn_cached] {
+            let (mut out_buf, mut err_buf) = (Vec::new(), Vec::new());
+            super::emit_status_row_to_writers(
+                std::path::Path::new("."), &files, &warned, row, "", 1, 2, cfg_default, false, &scope_a, &mut out_buf, &mut err_buf,
+            );
+            let err = String::from_utf8(err_buf).expect("utf-8 stderr");
+            assert_eq!(err.matches("designed for use with the module system").count(), 2, "got: {err}");
+            let job = err.find(" Ext.WarnA").expect("the module's job");
+            let ir_arts = err.find("Ran Ext.WarnA:irArts").expect("the irArts job");
+            assert!(job < ir_arts, "got: {err}");
+        }
 
         // Unrelated scheduled-only dependency (`Ext.WarnA` during dep-miss build of `App.UsesB`):
         // must NEVER fail `--wfail` or leak into raw lean whether cached or fresh.
