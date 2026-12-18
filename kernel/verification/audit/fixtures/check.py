@@ -432,10 +432,10 @@ reached_arm("rangeless-positive", STATEMENT_DEFS, REACHED_RANGELESS, REACHED_RAN
 rangeless_omitted = "\n".join(
     line for line in rangeless_table.splitlines() if "synthNoRange" not in line
 ) + "\n"
-reached_arm("rangeless-omitted", STATEMENT_DEFS, REACHED_RANGELESS, REACHED_CHECK, rangeless_omitted, [statement_error])
+reached_arm("rangeless-omitted", STATEMENT_DEFS, REACHED_RANGELESS, REACHED_RANGELESS_CHECK, rangeless_omitted, [statement_error])
 # Negative control 6b: rangeless declaration inside an explicitly listed module must also be emitted.
-REACHED_CHECK_LISTED = REACHED_CHECK.replace(
-    "exportThm StatementFixture.Defs\n", "exportThm StatementFixture.Defs Layered.ReachedFixture\n"
+REACHED_CHECK_LISTED = REACHED_RANGELESS_CHECK.replace(
+    "  StatementFixture.Defs\n", "  StatementFixture.Defs Layered.ReachedFixture\n"
 )
 rangeless_listed_table = reached_arm(
     "rangeless-listed-table", STATEMENT_DEFS, REACHED_RANGELESS, REACHED_CHECK_LISTED, "", [statement_error]
