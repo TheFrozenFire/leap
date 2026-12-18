@@ -33,7 +33,7 @@ PINNED = [
     ('fun', 'leap_kernel::limits::NEVER', False,
      'static NEVER : AtomicBool = AtomicBool :: new ( false );'),
     ('fun', 'leap_kernel::limits::DECLARING', True,
-     'thread_local ! { static DECLARING : Cell < Limits > = Cell :: new ( Limits { nat_max_size : process_nat_max_size (), .. Limits :: none () }); }'),
+     'thread_local ! { static DECLARING : Cell < Limits > = { static SIZE : std :: sync :: OnceLock < u64 > = std :: sync :: OnceLock :: new (); let nat_max_size = * SIZE . get_or_init (|| match std :: env :: var_os ( "LEAN_NAT_MAX_SIZE" ) { Some ( text ) => parse_nat_max_size ( text . as_encoded_bytes ()), None => DEFAULT_NAT_MAX_SIZE , }); Cell :: new ( Limits { nat_max_size , .. Limits :: none () }) }; }'),
     ('fun', 'leap_kernel::limits::{impl}::clone', False,
      'Clone'),
     ('fun', 'leap_kernel::limits::{impl}::never', False,
