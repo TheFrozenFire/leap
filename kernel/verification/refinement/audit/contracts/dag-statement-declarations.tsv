@@ -10194,11 +10194,13 @@ LeapRefinement.Statement.Realizes	def	Leap.Statement.ownLevels	public
 LeapRefinement.Statement.Realizes	def	Leap.Statement.quotRole	public
 LeapRefinement.Statement.Realizes	inductive	Leap.Statement.Realizes	public
 LeapRefinement.Statement.Runs	def	Leap.Statement.Runs	public
+LeapRefinement.Statement.Soundness	constructor	Leap.Statement.InterpretedEnv.mk	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.AdmitsAcceptingAndRejectingRuns	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.Consistent	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.Decl.declaresRec	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.DependencyClosed	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.StandardAxioms	public
+LeapRefinement.Statement.Soundness	def	Leap.Statement.SubenvConsistent	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.app2	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.app3	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.cTerm	public
@@ -10206,6 +10208,10 @@ LeapRefinement.Statement.Soundness	def	Leap.Statement.choiceType	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.propTerm	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.propextType	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.quotSoundType	public
+LeapRefinement.Statement.Soundness	field	Leap.Statement.InterpretedEnv.env	public
+LeapRefinement.Statement.Soundness	field	Leap.Statement.InterpretedEnv.roles	public
+LeapRefinement.Statement.Soundness	field	Leap.Statement.InterpretedEnv.sigs	public
+LeapRefinement.Statement.Soundness	inductive	Leap.Statement.InterpretedEnv	public
 Metalean.Checker.Value.PartialHead	constructor	Metalean.Checker.Value.HeadSpec.mk	public
 Metalean.Checker.Value.PartialHead	constructor	Metalean.Checker.Value.KQuotKind.ind	public
 Metalean.Checker.Value.PartialHead	constructor	Metalean.Checker.Value.KQuotKind.lift	public
