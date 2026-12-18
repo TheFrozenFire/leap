@@ -87,17 +87,45 @@ pub(crate) fn get(key: &Hash, cache: &Path, downloading: impl FnOnce()) -> Resul
             std::fs::write(&missing, format!("{url}\n")).map_err(|e| format!("{}: {e}", missing.display()))?;
             return Ok(Got::Missing);
         }
-        downloading();
-        let archive = staging.join("archive.tar.zst");
-        if !fetch(&url, &archive, std::io::IsTerminal::is_terminal(&std::io::stderr()))? { return Err(format!("{url}: not on the server")); }
         let expected = std::fs::read_to_string(&sum).map_err(|e| format!("{}: {e}", sum.display()))?;
         let expected = expected.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
-        let actual = sha256(&archive)?;
+        downloading();
+        // The archive streams from curl through the SHA-256 into the decoder and the untar, so that it is unpacked when it
+        // has arrived. Its files enter the cache only after the whole archive matched its SHA-256.
+        let mut curl = std::process::Command::new("curl");
+        let progress = std::io::IsTerminal::is_terminal(&std::io::stderr());
+        let curl_err = staging.join("curl.err");
+        curl.args([if progress { "--progress-bar" } else { "--silent" }, "--show-error", "--location", "--fail", "--output", "-"])
+            .arg(&url)
+            .stdout(std::process::Stdio::piped());
+        if progress {
+            curl.stderr(std::process::Stdio::inherit());
+        } else {
+            curl.stderr(std::fs::File::create(&curl_err).map_err(|e| format!("{}: {e}", curl_err.display()))?);
+        }
+        let mut child = curl.spawn().map_err(|e| format!("curl: {e}"))?;
+        let mut reader = Hashing::new(std::io::BufReader::with_capacity(1 << 20, child.stdout.take().expect("curl's output")));
+        let files = match extract(&mut reader, &url, &staging.join("files")) {
+            Ok(files) => files,
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e);
+            }
+        };
+        // The rest of the stream, which the untar did not need, still counts for the SHA-256.
+        let drained = std::io::copy(&mut reader, &mut std::io::sink());
+        let status = child.wait().map_err(|e| format!("curl: {e}"))?;
+        if !status.success() {
+            let err = std::fs::read_to_string(&curl_err).unwrap_or_default();
+            return Err(format!("{url}: {} ({status})", err.trim()));
+        }
+        drained.map_err(|e| format!("{url}: {e}"))?;
+        let (actual, bytes) = reader.finish();
         if actual != expected { return Err(format!("{url}: SHA-256 {actual}, the server's {expected}")); }
-        let bytes = std::fs::metadata(&archive).map_err(|e| format!("{}: {e}", archive.display()))?.len();
-        let files = unpack(&archive, &staging.join("files"), cache)?;
+        admit(&files, &url, &staging.join("files"), cache)?;
         std::fs::write(&marker, format!("{url}\n")).map_err(|e| format!("{}: {e}", marker.display()))?;
-        Ok(Got::Unpacked { bytes, files })
+        Ok(Got::Unpacked { bytes, files: files.len() })
     })();
     let _ = std::fs::remove_dir_all(&staging);
     result
@@ -118,6 +146,36 @@ fn fetch(url: &str, to: &Path, progress: bool) -> Result<bool, String> {
     }
 }
 
+/// A reader that hashes, with SHA-256, and counts every byte read through it.
+struct Hashing<R> {
+    inner: R,
+    hash: sha2::Sha256,
+    bytes: u64,
+}
+
+impl<R: Read> Hashing<R> {
+    fn new(inner: R) -> Self {
+        use sha2::Digest;
+        Self { inner, hash: sha2::Sha256::new(), bytes: 0 }
+    }
+
+    /// The SHA-256 (hex) and the count of the bytes read.
+    fn finish(self) -> (String, u64) {
+        use sha2::Digest;
+        (self.hash.finalize().iter().map(|b| format!("{b:02x}")).collect(), self.bytes)
+    }
+}
+
+impl<R: Read> Read for Hashing<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        use sha2::Digest;
+        let n = self.inner.read(buf)?;
+        self.hash.update(&buf[..n]);
+        self.bytes += n as u64;
+        Ok(n)
+    }
+}
+
 fn sha256(file: &Path) -> Result<String, String> {
     use sha2::Digest;
     let mut f = std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -131,44 +189,49 @@ fn sha256(file: &Path) -> Result<String, String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// The archive `archive` unpacked into `staging`, then each of its files renamed into the cache `cache` unless the
-/// cache has it: the number of files. An archive holds regular files under `artifacts/` and `index/` only.
-fn unpack(archive: &Path, staging: &Path, cache: &Path) -> Result<usize, String> {
-    let file = std::fs::File::open(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
-    let mut decoder = zstd::stream::read::Decoder::new(file).map_err(|e| format!("{}: {e}", archive.display()))?;
-    decoder.window_log_max(WINDOW_LOG).map_err(|e| format!("{}: {e}", archive.display()))?;
+/// The zstd-compressed tar archive `archive` (named `what` in errors) unpacked into `staging`: its files' paths. An archive
+/// holds regular files under `artifacts/` and `index/` only.
+fn extract(archive: impl Read, what: &str, staging: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut decoder = zstd::stream::read::Decoder::new(archive).map_err(|e| format!("{what}: {e}"))?;
+    decoder.window_log_max(WINDOW_LOG).map_err(|e| format!("{what}: {e}"))?;
     let mut tar = tar::Archive::new(decoder);
     let mut files = Vec::new();
-    for entry in tar.entries().map_err(|e| format!("{}: {e}", archive.display()))? {
-        let mut entry = entry.map_err(|e| format!("{}: {e}", archive.display()))?;
-        let rel = entry.path().map_err(|e| format!("{}: {e}", archive.display()))?.into_owned();
+    for entry in tar.entries().map_err(|e| format!("{what}: {e}"))? {
+        let mut entry = entry.map_err(|e| format!("{what}: {e}"))?;
+        let rel = entry.path().map_err(|e| format!("{what}: {e}"))?.into_owned();
         let safe = rel.components().all(|c| matches!(c, std::path::Component::Normal(_)))
             && matches!(rel.components().next(), Some(std::path::Component::Normal(d)) if d == "artifacts" || d == "index");
         if !safe || !entry.header().entry_type().is_file() {
-            return Err(format!("{}: unexpected entry {}", archive.display(), rel.display()));
+            return Err(format!("{what}: unexpected entry {}", rel.display()));
         }
         let to = staging.join(&rel);
         std::fs::create_dir_all(to.parent().expect("an entry's directory")).map_err(|e| format!("{}: {e}", to.display()))?;
         entry.unpack(&to).map_err(|e| format!("{}: {e}", to.display()))?;
         files.push(rel);
     }
+    Ok(files)
+}
+
+/// The files `files` an archive (named `what` in errors) unpacked into `staging`, each artifact checked against its hash
+/// and each file renamed into the cache `cache` unless the cache has it.
+fn admit(files: &[PathBuf], what: &str, staging: &Path, cache: &Path) -> Result<(), String> {
     // Each artifact is checked against its hash as it enters the user's store, while its bytes are fresh: the sets made
     // from the store take its artifacts as they are ([`super::deps::DependencySet::write`]).
     let artifacts = staging.join("artifacts");
-    let checked = super::par::map(&files, |rel| {
+    let checked = super::par::map(files, |rel| {
         let Ok(name) = rel.strip_prefix("artifacts") else { return Ok(()) };
         let hash = name.to_str().and_then(|n| n.strip_suffix(".oleap")).and_then(|h| crate::artifact::of_hex(h).ok())
-            .ok_or_else(|| format!("{}: an artifact not named by its hash: {}", archive.display(), rel.display()))?;
-        crate::artifact::Artifact::open(&artifacts, &hash).and_then(|a| a.verify()).map_err(|e| format!("{}: {e}", archive.display()))
+            .ok_or_else(|| format!("{what}: an artifact not named by its hash: {}", rel.display()))?;
+        crate::artifact::Artifact::open(&artifacts, &hash).and_then(|a| a.verify()).map_err(|e| format!("{what}: {e}"))
     });
     checked.into_iter().collect::<Result<Vec<()>, String>>()?;
-    for rel in &files {
+    for rel in files {
         let to = cache.join(rel);
         if to.exists() { continue; }
         std::fs::create_dir_all(to.parent().expect("a cache directory")).map_err(|e| format!("{}: {e}", to.display()))?;
         std::fs::rename(staging.join(rel), &to).map_err(|e| format!("{}: {e}", to.display()))?;
     }
-    Ok(files.len())
+    Ok(())
 }
 
 /// The archive of the cache files `files` (paths relative to the user's cache `cache`), as `OUT/FORMAT/KEY.tar.zst`
@@ -230,6 +293,12 @@ mod tests {
         std::fs::create_dir_all(to.join("index")).unwrap();
         std::fs::write(to.join("index/k"), "kept").unwrap();
         let staging = tempdir(&to, "test").unwrap();
+        let unpack = |archive: &Path, staging: &Path, cache: &Path| -> Result<usize, String> {
+            let what = archive.display().to_string();
+            let files = extract(std::fs::File::open(archive).unwrap(), &what, staging)?;
+            admit(&files, &what, staging, cache)?;
+            Ok(files.len())
+        };
         assert_eq!(unpack(&archive, &staging, &to).unwrap(), 2);
         assert_eq!(std::fs::read(to.join(&artifact)).unwrap(), std::fs::read(from.join(&artifact)).unwrap());
         assert_eq!(std::fs::read_to_string(to.join("index/k")).unwrap(), "kept");
