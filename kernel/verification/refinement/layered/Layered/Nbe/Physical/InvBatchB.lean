@@ -221,6 +221,7 @@ theorem Inv.setDomain {W G Δ} {en : nbe.Engine}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx (.refl _ _) rfl
       reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       levels := hinv.levels
       clearable := hinv.clearable.set_val
@@ -264,6 +265,7 @@ theorem Inv.setInsts {W G Δ} {en : nbe.Engine}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx (.refl _ _) rfl
       reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       levels := hinv.levels
       clearable := by cases hinv.clearable; constructor <;> assumption
@@ -298,6 +300,7 @@ theorem Inv.setConstTypes {W G Δ} {en : nbe.Engine}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx (.refl _ _) rfl
       reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       levels := hinv.levels
       clearable := by cases hinv.clearable; constructor <;> assumption
@@ -333,6 +336,7 @@ theorem Inv.setTypes {W G Δ} {en : nbe.Engine}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx (.refl _ _) rfl
       reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       levels := hinv.levels
       clearable := by cases hinv.clearable; constructor <;> assumption
@@ -367,6 +371,7 @@ theorem Inv.setLevelEqs {W G Δ} {en : nbe.Engine}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx (.refl _ _) rfl
       reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       levels := hinv.levels
       clearable := by cases hinv.clearable; constructor <;> assumption
@@ -451,6 +456,7 @@ theorem Inv.of_push_lamType {W G Δ} {en en' : nbe.Engine}
   exact
     { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       intern := hinv.intern.same hx hg (by rw [heq]) (by rw [heq])
+      binders := hinv.binders.mono hx hg (by rw [heq])
       reverseKeys := hinv.reverseKeys.same hx (by rw [heq]) (by rw [heq]) (by rw [heq]; rfl)
       levels := by rw [heq]; exact hinv.levels
       clearable := hcl1 hinv.clearable
@@ -606,6 +612,7 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
     exact
       { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
         intern := hinv.intern.same hx (.refl _ _) rfl rfl
+        binders := hinv.binders.mono hx (.refl _ _) rfl
         reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
         levels := hinv.levels
         clearable := hcl'
@@ -694,7 +701,7 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
     refine ⟨G', ⟨?_, hx, hg, hEenv, hEt, hEpacked, hEextra, hEdm, hEknown, hElocs,
       by rw [hEs], by rw [hEs], hEpar, hEsc, hEuns, hEctx, hEd, by rw [hEs], by rw [hEs]⟩,
       hread, hGv⟩
-    have scratch : InternState W G' en' := by
+    have scratch : InternState W G' Δ.context en' := by
       apply hinv.intern.update hx hg hEenv edit
       rintro t u ⟨_, shape, mem⟩ mark old
       rw [shape]
@@ -705,6 +712,7 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
       · exact old.vars k w keep
     exact
       { intern := scratch
+        binders := hinv.binders.mono hx hg (by rw [he1])
         reverseKeys := hinv.reverseKeys.same hx (by rw [he1]) (by rw [he1]) edit.mark
         world := hinv.world.of_same_static hEt hEpacked hEextra hEdm hEenv hEknown hElocs hEctx
         levels := by rw [hEs]; exact hinv.levels
@@ -771,6 +779,7 @@ theorem under_spec {T T2 : Type}
   have hinv1d : Inv W G1 Δ { self1 with d := d1 } :=
     { world := hp1.inv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hp1.inv.intern
+      binders := hp1.inv.binders
       reverseKeys := hp1.inv.reverseKeys
       levels := hp1.inv.levels
       clearable := hp1.inv.clearable
@@ -803,6 +812,7 @@ theorem under_spec {T T2 : Type}
     have hinv2d : Inv W G2 Δ { self2 with d := d2 } :=
       { world := hp2.inv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
         intern := hp2.inv.intern
+        binders := hp2.inv.binders
         reverseKeys := hp2.inv.reverseKeys
         levels := hp2.inv.levels
         clearable := hp2.inv.clearable
@@ -899,6 +909,7 @@ theorem Inv.of_univ_growth {W G Δ} {en : nbe.Engine} {u' : term.Universes}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx (.refl _ _) rfl
       reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       levels := hw'
       clearable := { hinv.clearable with uFlat := huFlat }
@@ -1412,6 +1423,7 @@ theorem Inv.of_subst_root {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe
         exact
           { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
             intern := hinv.intern.addSubst hx hg rfl entry edit
+            binders := hinv.binders.mono hx hg rfl
             reverseKeys := hinv.reverseKeys.insert hx edit.mark hs1Props.1
               (by change v3.val.length = _; rw [hv3Val, List.length_append, List.length_singleton, hs1Props.1])
               entry put

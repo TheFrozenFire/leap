@@ -116,7 +116,7 @@ theorem Inv.of_heartbeatP {W G Δ} {en en' : nbe.Engine}
     (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
     (by rw [he]) (by rw [he]; exact hinv.trialEvals)
     (by rw [he]) (by rw [he])
-    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
 
 /-- `charge_probe_spec` over the twin's pure core: `Layered.Nbe.charge_probe_specP` fixes every
 field outside `budget`, `probe`, `aborted`, and `failure`, so `Inv.of_control` transfers the
@@ -131,7 +131,7 @@ theorem charge_probe_specP {W G Δ} {en en' : nbe.Engine} {r : core.result.Resul
     (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
     (by rw [he]) (by rw [he]; exact hinv.trialEvals)
     (by rw [he]) (by rw [he])
-    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
 
 theorem projection_error_spec {W G Δ} {en en' : nbe.Engine} {s : nbe.V} {n i : U32} {msg : Str}
     {f : nbe.Fail} (hinv : Inv W G Δ en)

@@ -1066,7 +1066,11 @@ theorem engine_new_of_store_inv_grown {W : World} {G : Ghost}
   obtain ⟨t1, ht1, hnew⟩ := bind_eq_ok hnew
   obtain ⟨_, evalTable, hnew⟩ := bind_eq_ok hnew
   obtain ⟨bud, _, hnew⟩ := bind_eq_ok hnew
-  iterate 3 obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
+  iterate 2 obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
+  obtain ⟨_, closures, hnew⟩ := bind_eq_ok hnew
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at closures
+  obtain ⟨_, _, closures⟩ := bind_eq_ok closures
+  cases Result.ok_injective closures
   cases Result.ok_injective hnew
   -- Analyze the `s1` fast-path check on `last_scope`
   have hs1Spec : ∀ r, s1 = .inr r →
@@ -1198,6 +1202,7 @@ theorem engine_new_of_store_inv_grown {W : World} {G : Ghost}
   refine {
     world := hw
     intern := fun _ h => nomatch h
+    binders := by intro k v h; change (k, v) ∈ ([] : List (BinderKey × nbe.V)) at h; cases h
     reverseKeys := fun _ h => nomatch h
     levels := selected.levels
     clearable := selected.clearable

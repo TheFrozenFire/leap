@@ -795,11 +795,11 @@ private structure FrameChange (en : nbe.Engine) (ei : FrameIndex) (region : Acti
     ei = en.s.frame_ids ∧ u = { t with frame_ids := u.frame_ids } ∧ IdIndexReady u.frame_ids ∧
     ∀ i, EnvIndexHas u.frame_ids i → EnvIndexHas t.frame_ids i ∨ fresh i)
 
-private theorem FrameChange.intern {W G G' en} {en' : nbe.Engine} {fresh}
+private theorem FrameChange.intern {W G G' ctx en} {en' : nbe.Engine} {fresh}
     (c : FrameChange en en'.s.frame_ids en'.region fresh)
-    (before : InternState W G en) (hx : StoreExtends (EngineRd en) (EngineRd en'))
+    (before : InternState W G ctx en) (hx : StoreExtends (EngineRd en) (EngineRd en'))
     (hg : GhostExtends G G' (EngineRd en)) (env : en'.env = en.env)
-    (valid : ∀ i, fresh i → FrameEntry G' (EngineRd en') i) : InternState W G' en' := by
+    (valid : ∀ i, fresh i → FrameEntry G' (EngineRd en') i) : InternState W G' ctx en' := by
   apply before.update hx hg env c.edit
   rintro t u ⟨_, shape, ready, entries⟩ mark old
   rw [shape]
@@ -956,6 +956,7 @@ private theorem Inv.frame_ids_probe {W G Δ} {en : nbe.Engine}
         ⟨s0, ex, f0, a0, h0, hx.subst hs0, ha0.mono hx, h1, h2, h3⟩)
   have hinv' : Inv W G Δ { en with s := { en.s with frame_ids := ei }, region } :=
     { intern := change.intern hinv.intern hx (.refl _ _) rfl (fun _ h => h.elim)
+      binders := hinv.binders.mono hx (.refl _ _) rfl
       reverseKeys := hinv.reverseKeys.same hx rfl rfl change.edit.mark
       world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -1157,6 +1158,7 @@ private theorem Inv.append_frame {W G Δ} {en : nbe.Engine} {newNode : nbe.EnvNo
       exact hinv.envOrigin e0 σOld j u hσOld hcellOld
   have hinv1 : Inv W G' Δ en1 :=
     { intern := change.intern hinv.intern hx hg rfl valid
+      binders := hinv.binders.mono hx hg rfl
       reverseKeys := hinv.reverseKeys.same hx rfl rfl change.edit.mark
       world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -2979,6 +2981,7 @@ theorem Inv.setPruned {W G Δ} {en : nbe.Engine} {env1 f : nbe.EnvId}
         simp [en', empty] at nonempty⟩ }
   have hinv' : Inv W G Δ en' :=
     { intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx (.refl _ _) rfl
       reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels

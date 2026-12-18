@@ -998,6 +998,7 @@ private theorem exact_vars_step_post {W G Δ} {self : nbe.Engine} {s : nbe.Store
         ⟨s0, ex, f0, a0, h0, hx1.subst hs0, ha0.mono hx1, h1, h2, h3⟩)
   have hinv1 : Inv W G Δ en1 :=
     { intern := hinv.intern.same hx1 (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx1 (.refl _ _) rfl
       reverseKeys := hinv.reverseKeys.same hx1 rfl rfl rfl
       world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -1432,6 +1433,7 @@ private theorem complete_env_loop1_spec {W G Δ} {self : nbe.Engine} :
           ⟨s0, ex, f0, a0, h0, hx1.subst hs0, ha0.mono hx1, h1, h2, h3⟩)
     have hinv1 : Inv W G Δ en1 :=
       { intern := hinv.intern.same hx1 (.refl _ _) rfl rfl
+        binders := hinv.binders.mono hx1 (.refl _ _) rfl
         reverseKeys := hinv.reverseKeys.same hx1 rfl rfl rfl
         world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
         levels := hinv.levels
@@ -1532,6 +1534,7 @@ private theorem inv_push_frame_value {W G Δ} {en : nbe.Engine} {v : nbe.V}
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
   have hinv1 : Inv W G Δ en1 :=
     { intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx (.refl _ _) rfl
       reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -1775,6 +1778,7 @@ private theorem sparse_frame_spec {W G Δ} {en en' : nbe.Engine}
       exact hinv.envOrigin e0 σOld j v hσOld hcellOld
   have hinv1 : Inv W G' Δ en1 :=
     { intern := hinv.intern.same hx hg rfl rfl
+      binders := hinv.binders.mono hx hg rfl
       reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -3101,6 +3105,7 @@ private theorem inv_insert_sparse_key {W G Δ} {en : nbe.Engine}
         ⟨s0, ex, f0, a0, h0, hx.subst hs0, ha0.mono hx, h1, h2, h3⟩)
   have hinv1 : Inv W G Δ en1 :=
     { intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx (.refl _ _) rfl
       reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -3184,6 +3189,7 @@ private theorem inv_insert_sparse_env {W G Δ} {en : nbe.Engine}
         ⟨s0, ex, f0, a0, h0, hx.subst hs0, ha0.mono hx, h1, h2, h3⟩)
   have hinv1 : Inv W G Δ en1 :=
     { intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx (.refl _ _) rfl
       reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -3228,6 +3234,7 @@ private theorem inv_set_sparse_bytes {W G Δ} {en : nbe.Engine} {sb : Usize}
         ⟨s0, ex, f0, a0, h0, hx.subst hs0, ha0.mono hx, h1, h2, h3⟩)
   have hinv1 : Inv W G Δ en1 :=
     { intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx (.refl _ _) rfl
       reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels

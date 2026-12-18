@@ -100,6 +100,7 @@ theorem Inv.setUnfolded {W G Δ} {en : nbe.Engine}
   refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx (.refl _ _) rfl
       reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -148,6 +149,7 @@ theorem Inv.setClosed {W G Δ} {en : nbe.Engine} {c' : alloc.vec.Vec (Option Boo
   refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx (.refl _ _) rfl
       reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -206,6 +208,7 @@ theorem Inv.setLocalValues {W G Δ} {en : nbe.Engine} {lv' : alloc.vec.Vec (Opti
   refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { intern := hinv.intern
+      binders := hinv.binders
       reverseKeys := hinv.reverseKeys
       world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -1620,6 +1623,7 @@ theorem Inv.of_string_expansion_supported {W G Δ} {en en' : nbe.Engine} {b : Bo
     refine ⟨⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, hImp⟩
     exact
       { intern := hinv.intern
+        binders := hinv.binders
         reverseKeys := hinv.reverseKeys
         world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
         levels := hinv.levels
@@ -1794,6 +1798,7 @@ theorem Inv.of_list {W G Δ} {en en' : nbe.Engine} {levels : Slice U32} {l : nbe
     ⟨sl, hsl, hslVal ▸ hr.imp fun _ _ h0 => hx.lvl h0⟩⟩
   exact
     { intern := hinv.intern.same hx (.refl _ _) (by rw [heq]) (by rw [heq])
+      binders := hinv.binders.mono hx (.refl _ _) (by rw [heq])
       reverseKeys := hinv.reverseKeys.same hx (by rw [heq]) (by rw [heq]) (by rw [heq]; rfl)
       world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])

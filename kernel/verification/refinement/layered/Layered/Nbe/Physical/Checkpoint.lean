@@ -427,7 +427,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
     {cp : nbe.reduction.ReductionCheckpoint} {input out : nbe.V}
     {slot : nbe.Slot} {hd : nbe.Head} {sp : U32} {a b : CVal}
     (hinv0 : Inv W G Δ en0)
-    (inactive : en1'.region = none)
+    (inactive : en1'.region = none) (unchanged : en1'.closures = en0.closures)
     (hcp : nbe.reduction.ReductionCheckpoint.new en0 = ok cp)
     (hpost1 : EnginePost W G Δ en0 en1 G1)
     (hen1' : en1'.s = en1.s ∧ en1'.env = en1.env ∧ en1'.t = en1.t ∧ en1'.packed = en1.packed ∧
@@ -743,6 +743,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
           (hextra1.trans hpost1.sameExtra) (hdm1.trans hpost1.sameDeclMeta)
           (henv1.trans hpost1.sameEnv) (hknown1.trans hpost1.sameKnown)
           (hlocs1.trans hpost1.sameLocalsVec) (hctx1.trans hpost1.sameSynContext)
+        binders := hinv0.binders.mono hx02 hpost1.ghost unchanged
         reverseKeys := by
           intro m active
           change en1'.region.map _ = some m at active
@@ -847,13 +848,14 @@ def TrailOK (W : World) (G : Ghost) (en : nbe.Engine) (cur : nbe.V) (aCur : CVal
 
 theorem Inv.of_scratch {W G Δ} {en : nbe.Engine} {region : Option nbe.region.RegionFrame}
     (hinv : Inv W G Δ en) (mark : SameSubstMark en.region region)
-    (valid : InternState W G { en with region }) :
+    (valid : InternState W G Δ.context { en with region }) :
     EnginePost W G Δ en { en with region } G := by
   refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
     rfl, rfl, rfl, rfl⟩
   exact {
     world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
     intern := valid
+    binders := hinv.binders
     reverseKeys := hinv.reverseKeys.same (.refl _) rfl rfl mark
     levels := hinv.levels
     clearable := hinv.clearable

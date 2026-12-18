@@ -127,26 +127,6 @@ theorem trans (first : CopiedEnv R S G H e f) (second : CopiedEnv S U H J f k) :
 
 end CopiedEnv
 
-/-- A closure key stores the two children of the binder. Its origin depends on those
-children and the captured environment, independently of the binder's expression ID. -/
-noncomputable def binderOrigin (W : World) (ctx : Nat) (env : LocalOrigin) (d b : U32) :
-    LocalOrigin := by
-  classical exact if HasFree W d ∨ HasFree W b then .dependent ctx else env
-
-theorem evalOrigin_binder {W : World} {Δ : Ctx} {H : Handles} {e : nbe.EnvId} {i d b : U32}
-    (node : W.node i = some (.Lam d b) ∨ W.node i = some (.Pi d b)) :
-    evalOrigin W Δ H e i = binderOrigin W Δ.context (H.env e) d b := by
-  have free : HasFree W i ↔ HasFree W d ∨ HasFree W b := by
-    constructor
-    · intro h
-      rcases node with node | node <;> cases h <;> simp_all
-    · rintro (hd | hb)
-      · exact node.elim (fun h => .lamD h hd) (fun h => .piD h hd)
-      · exact node.elim (fun h => .lamB h hb) (fun h => .piB h hb)
-  by_cases present : HasFree W i
-  · rw [evalOrigin_has_free present, binderOrigin, ite_eq_left (free.mp present)]
-  · rw [evalOrigin_no_free present, binderOrigin, ite_eq_right (mt free.mpr present)]
-
 /-- A closure cache hit can coalesce two allocated slots. The common key fixes the
 origin on both sides, including the case of a binder with a free variable. -/
 theorem CopiedEnv.binderOrigin_eq {W : World} {R S : Rd} {G H : Ghost}

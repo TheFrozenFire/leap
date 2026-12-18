@@ -461,6 +461,7 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
       localEvalClearable := by dsimp only [en']; rw [heq]; exact hinv.localEvalClearable
       cache := hc'
       intern := hinv.intern.same hx hg (by dsimp only [en']; rw [heq]) (by dsimp only [en']; rw [heq])
+      binders := hinv.binders.mono hx hg (by dsimp only [en']; rw [heq])
       reverseKeys := hinv.reverseKeys.same hx (by dsimp only [en']; rw [heq])
         (by dsimp only [en']; rw [heq]) (by dsimp only [en']; rw [heq]; rfl)
       valsRead := valsRead_push_one hinv.valsRead hx hvalsEq hvLen hReadV

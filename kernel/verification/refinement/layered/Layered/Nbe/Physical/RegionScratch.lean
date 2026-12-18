@@ -141,7 +141,53 @@ theorem UnfoldedEntry.mono {W R G R' G' n l v} (h : UnfoldedEntry W R G n l v)
   exact ⟨us, d, val, hints, a, σ₀, hx.lvls hl, hd, hk, hsafe, hlen, ha.mono hx, hcl,
     (hg.valOrigin ha).trans ho, hroot, Evidence.mono_locals hg.locals hev⟩
 
-structure InternOK (W : World) (G : Ghost) (R : Rd) (mark : Usize) (t : nbe.region.ScratchTables) : Prop where
+/-- Whether source term `e` mentions any `Node.Free` binder. -/
+inductive HasFree (W : World) : U32 → Prop where
+  | free {e i} : W.node e = some (.Free i) → HasFree W e
+  | appL {e f a} : W.node e = some (.App f a) → HasFree W f → HasFree W e
+  | appR {e f a} : W.node e = some (.App f a) → HasFree W a → HasFree W e
+  | lamD {e d b} : W.node e = some (.Lam d b) → HasFree W d → HasFree W e
+  | lamB {e d b} : W.node e = some (.Lam d b) → HasFree W b → HasFree W e
+  | piD {e d b} : W.node e = some (.Pi d b) → HasFree W d → HasFree W e
+  | piB {e d b} : W.node e = some (.Pi d b) → HasFree W b → HasFree W e
+  | letT {e t v b} : W.node e = some (.Let t v b) → HasFree W t → HasFree W e
+  | letV {e t v b} : W.node e = some (.Let t v b) → HasFree W v → HasFree W e
+  | letB {e t v b} : W.node e = some (.Let t v b) → HasFree W b → HasFree W e
+  | proj {e n i s} : W.node e = some (.Proj n i s) → HasFree W s → HasFree W e
+
+/-- A closure key stores the two children of the binder. Its origin depends on those
+children and the captured environment, independently of the binder's expression ID. -/
+noncomputable def binderOrigin (W : World) (ctx : Nat) (env : LocalOrigin) (d b : U32) :
+    LocalOrigin := by
+  classical exact if HasFree W d ∨ HasFree W b then .dependent ctx else env
+
+abbrev BinderKey := Bool × U32 × nbe.EnvId × U32
+abbrev BinderTable := std.collections.hash.map.HashMap BinderKey nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global
+
+def BinderEntry (W : World) (G : Ghost) (ctx : Nat) (R : Rd) (key : BinderKey) (v : nbe.V) : Prop :=
+  let (pi, d, e, b) := key
+  R.slotVal v = some (if pi then .Pi d e b else .Lam d e b) ∧
+  (R.envAt e).isSome ∧ G.handles.val v = binderOrigin W ctx (G.handles.env e) d b
+
+theorem BinderEntry.mono {W G G' ctx R R' key v} (h : BinderEntry W G ctx R key v)
+    (hx : StoreExtends R R') (hg : GhostExtends G G' R) : BinderEntry W G' ctx R' key v := by
+  rcases key with ⟨pi, d, e, b⟩
+  obtain ⟨slot, valid, origin⟩ := h
+  obtain ⟨node, read⟩ := Option.isSome_iff_exists.mp valid
+  refine ⟨hx.vals _ _ slot, Option.isSome_iff_exists.mpr ⟨_, hx.envs _ _ read⟩, ?_⟩
+  rw [hg.vals _ _ slot, hg.envs _ _ read, origin]
+
+def Binders (W : World) (G : Ghost) (ctx : Nat) (R : Rd) (table : BinderTable) : Prop :=
+  ∀ k v, (k, v) ∈ table.contents.entries → BinderEntry W G ctx R k v
+
+theorem Binders.mono {W G G' ctx R R' table table'} (h : Binders W G ctx R table)
+    (hx : StoreExtends R R') (hg : GhostExtends G G' R) (same : table' = table) :
+    Binders W G' ctx R' table' := by
+  subst table'
+  exact fun k v hit => (h k v hit).mono hx hg
+
+structure InternOK (W : World) (G : Ghost) (ctx : Nat) (R : Rd) (mark : Usize) (t : nbe.region.ScratchTables) : Prop where
+  closures : Binders W G ctx R t.closures
   props : ∀ (v : nbe.V) (b : Bool), (v, b) ∈ t.props.contents.entries →
     PropEntry W R G v b
   eval : ∀ (k : U64) (v : nbe.V), TableHas t.eval k v →
@@ -186,9 +232,10 @@ structure InternOK (W : World) (G : Ghost) (R : Rd) (mark : Usize) (t : nbe.regi
   literals : ∀ k v, (k, v) ∈ t.literals.contents.entries →
     LiteralEntry W R k v ∧ G.handles.val v = .independent
 
-theorem InternOK.mono {W G G' R R' mark t} (ok : InternOK W G R mark t)
+theorem InternOK.mono {W G G' ctx R R' mark t} (ok : InternOK W G ctx R mark t)
     (hx : StoreExtends R R') (hg : GhostExtends G G' R) (env : R'.environment = R.environment) :
-    InternOK W G' R' mark t where
+    InternOK W G' ctx R' mark t where
+  closures := ok.closures.mono hx hg rfl
   props v b mem := (ok.props v b mem).mono hx hg
   eval k v mem := (ok.eval k v mem).mono hx hg
   types v t mem := (ok.types v t mem).mono hx hg
@@ -236,19 +283,19 @@ theorem InternOK.mono {W G G' R R' mark t} (ok : InternOK W G R mark t)
     · exact ⟨.inl ⟨n, key, read.mono hx⟩, (hg.valOrigin read).trans origin⟩
     · exact ⟨.inr ⟨s, key, read.mono hx⟩, (hg.valOrigin read).trans origin⟩
 
-def InternState (W : World) (G : Ghost) (e : nbe.Engine) : Prop :=
-  ∀ f, e.region = some f → InternOK W G (EngineRd e) f.vals_mark f.scratch
+def InternState (W : World) (G : Ghost) (ctx : Nat) (e : nbe.Engine) : Prop :=
+  ∀ f, e.region = some f → InternOK W G ctx (EngineRd e) f.vals_mark f.scratch
 
 namespace InternState
 
-variable {W : World} {G G' : Ghost} {e e' : nbe.Engine}
+variable {W : World} {G G' : Ghost} {ctx : Nat} {e e' : nbe.Engine}
 
-theorem update {change} (before : InternState W G e)
+theorem update {change} (before : InternState W G ctx e)
     (hx : StoreExtends (EngineRd e) (EngineRd e')) (hg : GhostExtends G G' (EngineRd e))
     (env : e'.env = e.env) (edit : ScratchEdit e.region e'.region change)
     (step : ∀ t u, change t u → ∀ mark,
-      InternOK W G' (EngineRd e') mark t → InternOK W G' (EngineRd e') mark u) :
-    InternState W G' e' := by
+      InternOK W G' ctx (EngineRd e') mark t → InternOK W G' ctx (EngineRd e') mark u) :
+    InternState W G' ctx e' := by
   intro f active
   cases mode : e.region with
   | none => rw [mode] at edit; cases (show e'.region = none from edit).symm.trans active
@@ -259,41 +306,41 @@ theorem update {change} (before : InternState W G e)
     cases active
     exact step g.scratch t applied g.vals_mark ((before g mode).mono hx hg env)
 
-theorem same (before : InternState W G e)
+theorem same (before : InternState W G ctx e)
     (hx : StoreExtends (EngineRd e) (EngineRd e')) (hg : GhostExtends G G' (EngineRd e))
-    (env : e'.env = e.env) (frame : e'.region = e.region) : InternState W G' e' :=
+    (env : e'.env = e.env) (frame : e'.region = e.region) : InternState W G' ctx e' :=
   fun f active => (before f (frame.symm.trans active)).mono hx hg env
 
-theorem sorts (h : InternState W G e) : ScratchOK e SortTableOK :=
+theorem sorts (h : InternState W G ctx e) : ScratchOK e SortTableOK :=
   fun f hf k v mem => ((h f hf).sorts k v mem).1
 
-theorem nats (h : InternState W G e) : ScratchOK e NatIdsOK :=
+theorem nats (h : InternState W G ctx e) : ScratchOK e NatIdsOK :=
   fun f hf b v mem => ((h f hf).nats b v mem).1
 
-theorem heads (h : InternState W G e) : ScratchOK e HeadsTableOK :=
+theorem heads (h : InternState W G ctx e) : ScratchOK e HeadsTableOK :=
   fun f hf k v n l key mem => ((h f hf).heads k v mem).2.2 n l key
 
-theorem vars (h : InternState W G e) : ScratchOK e VarsTableOK := by
+theorem vars (h : InternState W G ctx e) : ScratchOK e VarsTableOK := by
   intro f hf k v l ty key mem
   obtain ⟨l', ty', eq, slot, _⟩ := (h f hf).vars k v mem
   obtain ⟨rfl, rfl⟩ := pack_inj ((pack_val key).symm.trans eq)
   exact slot
 
-theorem extended (h : InternState W G e) (base : ExtendedOK (EngineRd e)) : ExtOK e := by
+theorem extended (h : InternState W G ctx e) (base : ExtendedOK (EngineRd e)) : ExtOK e := by
   intro id mem
   rcases mem with mem | ⟨f, active, mem⟩
   · exact base id mem
   · exact (h f active).extended id mem
 
-theorem origin (h : InternState W G e) (base : CacheOK W G (EngineRd e))
+theorem origin (h : InternState W G ctx e) (base : CacheOK W G (EngineRd e))
     (id : nbe.EnvId) (mem : ExtHas e id) : BindingOrigin G (EngineRd e) id := by
   rcases mem with mem | ⟨f, active, mem⟩
   · exact base.extendedOrigin id mem
   · exact (h f active).extOrigin id mem
 
-theorem neutral (before : InternState W G e)
+theorem neutral (before : InternState W G ctx e)
     (hx : StoreExtends (EngineRd e) (EngineRd e')) (hg : GhostExtends G G' (EngineRd e))
-    (env : e'.env = e.env) (edit : NeusUpdate e e') : InternState W G' e' := by
+    (env : e'.env = e.env) (edit : NeusUpdate e e') : InternState W G' ctx e' := by
   obtain ⟨index, valid, _, frame⟩ := edit
   change e'.region = e.region.map (fun f =>
     { f with scratch := { f.scratch with neus := index } }) at frame
@@ -302,10 +349,10 @@ theorem neutral (before : InternState W G e)
   obtain ⟨g, present, rfl⟩ := Option.map_eq_some_iff.mp active
   exact { (before g present).mono hx hg env with neus := valid }
 
-theorem binding (before : InternState W G e)
+theorem binding (before : InternState W G ctx e)
     (hx : StoreExtends (EngineRd e) (EngineRd e')) (hg : GhostExtends G G' (EngineRd e))
     (env : e'.env = e.env) (edit : ExtUpdate e e') (valid : ExtOK e')
-    (origins : ∀ x, ExtHas e' x → BindingOrigin G' (EngineRd e') x) : InternState W G' e' := by
+    (origins : ∀ x, ExtHas e' x → BindingOrigin G' (EngineRd e') x) : InternState W G' ctx e' := by
   obtain ⟨index, ready, _, frame⟩ := edit
   change e'.region = e.region.map (fun f =>
     { f with scratch := { f.scratch with extended := index } }) at frame
@@ -316,14 +363,14 @@ theorem binding (before : InternState W G e)
     extended := fun x mem => valid x (.inr ⟨_, active, mem⟩)
     extOrigin := fun x mem => origins x (.inr ⟨_, active, mem⟩) }
 
-theorem addSort {v : nbe.V} {l : U32} (before : InternState W G e)
+theorem addSort {v : nbe.V} {l : U32} (before : InternState W G ctx e)
     (hx : StoreExtends (EngineRd e) (EngineRd e')) (hg : GhostExtends G G' (EngineRd e))
     (env : e'.env = e.env) (slot : (EngineRd e').slotVal v = some (.Sort l))
     (origin : G'.handles.val v = .independent)
     (edit : ScratchEdit e.region e'.region (fun t u =>
       e'.s.sorts = e.s.sorts ∧ u = { t with sorts := u.sorts } ∧
       ∀ k w, TableHas u.sorts k w → (k.val = l.val ∧ w = v) ∨ TableHas t.sorts k w)) :
-    InternState W G' e' := by
+    InternState W G' ctx e' := by
   apply before.update hx hg env edit
   rintro t u ⟨_, eq, mem⟩ mark old
   rw [eq]
@@ -334,7 +381,7 @@ theorem addSort {v : nbe.V} {l : U32} (before : InternState W G e)
   · exact old.sorts k w keep
 
 theorem addNat {v : nbe.V} {i : U32} {n : num_bigint.biguint.BigUint}
-    (before : InternState W G e)
+    (before : InternState W G ctx e)
     (hx : StoreExtends (EngineRd e) (EngineRd e')) (hg : GhostExtends G G' (EngineRd e))
     (env : e'.env = e.env) (slot : (EngineRd e').slotVal v = some (.Nat i))
     (value : (EngineRd e').NatAt i n.val) (origin : G'.handles.val v = .independent)
@@ -342,7 +389,7 @@ theorem addNat {v : nbe.V} {i : U32} {n : num_bigint.biguint.BigUint}
       e'.s.nat_ids = e.s.nat_ids ∧ u = { t with nat_ids := u.nat_ids } ∧
       ∀ b w, (b, w) ∈ u.nat_ids.contents.entries →
         (b = alloc.sync.Arc.new n ∧ w = v) ∨ (b, w) ∈ t.nat_ids.contents.entries)) :
-    InternState W G' e' := by
+    InternState W G' ctx e' := by
   apply before.update hx hg env edit
   rintro t u ⟨_, eq, mem⟩ mark old
   rw [eq]
@@ -353,7 +400,7 @@ theorem addNat {v : nbe.V} {i : U32} {n : num_bigint.biguint.BigUint}
   · exact old.nats b w keep
 
 theorem addHead {v : nbe.V} {n : U32} {ls : nbe.List} {c}
-    (before : InternState W G e)
+    (before : InternState W G ctx e)
     (hx : StoreExtends (EngineRd e) (EngineRd e')) (hg : GhostExtends G G' (EngineRd e))
     (env : e'.env = e.env) (slot : (EngineRd e').slotVal v = some (.Neutral (.Const n ls c) 0#u32))
     (cls : ∀ vw, vw.env = e.env → vw.decl_meta.val = [] → nbe.View.class vw n = ok c)
@@ -363,7 +410,7 @@ theorem addHead {v : nbe.V} {n : U32} {ls : nbe.List} {c}
       ∀ k w, TableHas u.heads k w →
         (table.pack n ls = ok k ∧ w = v ∧ Kernel.env.Environment.contains_decl e.env n = ok true) ∨
         TableHas t.heads k w)) :
-    InternState W G' e' := by
+    InternState W G' ctx e' := by
   apply before.update hx hg env edit
   rintro t u ⟨_, eq, mem⟩ mark old
   rw [eq]
@@ -376,7 +423,7 @@ theorem addHead {v : nbe.V} {n : U32} {ls : nbe.List} {c}
     exact ⟨c, slot, fun vw h => cls vw (h.trans env), by change Kernel.env.Environment.contains_decl e'.env m = ok true; rw [env]; exact declared⟩
   · exact old.heads k w keep
 
-theorem addLiteral {id : U32} {v : nbe.V} (before : InternState W G e)
+theorem addLiteral {id : U32} {v : nbe.V} (before : InternState W G ctx e)
     (hx : StoreExtends (EngineRd e) (EngineRd e')) (hg : GhostExtends G G' (EngineRd e))
     (env : e'.env = e.env) (entry : LiteralEntry W (EngineRd e') id v)
     (origin : G'.handles.val v = .independent)
@@ -384,7 +431,7 @@ theorem addLiteral {id : U32} {v : nbe.V} (before : InternState W G e)
       e'.s.literals = e.s.literals ∧ u = { t with literals := u.literals } ∧
       ∀ k w, (k, w) ∈ u.literals.contents.entries →
         (k = id ∧ w = v) ∨ (k, w) ∈ t.literals.contents.entries)) :
-    InternState W G' e' := by
+    InternState W G' ctx e' := by
   apply before.update hx hg env edit
   rintro t u ⟨_, eq, mem⟩ mark old
   rw [eq]
@@ -396,7 +443,7 @@ theorem addLiteral {id : U32} {v : nbe.V} (before : InternState W G e)
 
 
 theorem substId {key : U64} {i : U32}
-    (h : InternState W G e) (base : SubstIdsOK W (EngineRd e))
+    (h : InternState W G ctx e) (base : SubstIdsOK W (EngineRd e))
     (call : nbe.region.Engine.lookup_subst_id e key = ok (some i)) :
     SubstEntry W (EngineRd e) key i := by
   unfold nbe.region.Engine.lookup_subst_id at call
@@ -417,13 +464,13 @@ theorem substId {key : U64} {i : U32}
         cases Result.ok_injective call
         exact (h f active).substIds _ _ (table_get_has' read)
 
-theorem addSubst {key : U64} {i : U32} (before : InternState W G e)
+theorem addSubst {key : U64} {i : U32} (before : InternState W G ctx e)
     (hx : StoreExtends (EngineRd e) (EngineRd e')) (hg : GhostExtends G G' (EngineRd e))
     (env : e'.env = e.env) (entry : SubstEntry W (EngineRd e') key i)
     (edit : ScratchEdit e.region e'.region (fun t u =>
       e'.s.subst_ids = e.s.subst_ids ∧ u = { t with subst_ids := u.subst_ids } ∧
       ∀ k w, TableHas u.subst_ids k w → (k = key ∧ w = i) ∨ TableHas t.subst_ids k w)) :
-    InternState W G' e' := by
+    InternState W G' ctx e' := by
   apply before.update hx hg env edit
   rintro t u ⟨_, eq, mem⟩ mark old
   rw [eq]
