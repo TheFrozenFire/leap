@@ -1253,45 +1253,33 @@ impl<'a> Zygote<'a> {
             .count()
     }
 
-    /// Return the remaining unpublished selected source modules in topological order if they form a non-empty
-    /// dependency chain (so at most one module can ever be ready at a time), none needs stock `.olean` conversion
-    /// (which relies on supervised lane crash recovery), and no exact repack is pending.
-    pub(super) fn remaining_chain(&self) -> Option<Vec<usize>> {
-        if self.has_pending_exact_repack() {
-            return None;
-        }
+    /// Whether the remaining unpublished selected modules form a non-empty dependency chain
+    /// (so at most one module can ever be ready at a time).
+    pub(super) fn is_remaining_chain(&self) -> bool {
         let chain: Vec<usize> = (self.layout.deps..self.layout.names.len())
             .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k))
             .collect();
-        if chain.iter().any(|&k| self.layout.oleans[k].is_some()) {
-            return None;
-        }
-        // Keep builds with unpublished dependency modules on the zygote path so `dep_kernel_cache`
-        // captures and publishes the dependency-set kernel image at the `dep_end` boundary.
-        if self.dep_kernel_cache.is_some() && chain.iter().any(|&k| k < self.layout.dep_end) {
-            return None;
-        }
-        is_dependency_chain(&chain, &self.lane.imports).then_some(chain)
+        is_dependency_chain(&chain, &self.lane.imports)
     }
 
-    /// Prepare to execute the remaining unpublished chain of modules directly in-process without forking lanes
-    /// or warming multi-lane caches. Returns `Some(chain)` in topological order if the remaining unpublished
-    /// selected modules form a strict dependency chain and every project import of the chain is either already
-    /// installed or built earlier in the chain.
-    pub(super) fn prepare_chain_in_process(&mut self) -> Option<Vec<usize>> {
-        self.remaining_chain()?;
+    /// Prepare to execute the sole remaining unpublished module directly in-process without forking a lane or kernel.
+    /// Returns `Some(k)` if exactly one unpublished selected module remains and all of its project imports are installed.
+    pub(super) fn prepare_single_in_process(&mut self) -> Option<usize> {
+        if self.remaining_unpublished() != 1 || self.has_pending_exact_repack() {
+            return None;
+        }
         self.emit_progress();
         self.install(&mut || false);
-        let chain = self.remaining_chain()?;
-        let mut available = self.held.present.clone();
-        for &k in &chain {
-            if self.lane.imports[k].iter().any(|&j| j >= self.layout.deps && !available[j]) {
-                return None;
-            }
-            available[k] = true;
+        if self.remaining_unpublished() != 1 || self.has_pending_exact_repack() {
+            return None;
+        }
+        let only_k = (self.layout.deps..self.layout.names.len())
+            .find(|&k| self.lane.selected[k] && !self.lane.is_published(k))?;
+        if self.lane.imports[only_k].iter().any(|&j| j >= self.layout.deps && !self.held.present[j]) {
+            return None;
         }
         self.flush_deferred_workspace_kernel();
-        Some(chain)
+        Some(only_k)
     }
 
     /// Collect the closed topological prefix of published workspace modules needed by at least one unpublished
@@ -1648,10 +1636,9 @@ impl<'a> Zygote<'a> {
         self.restage_inst_sync();
     }
 
-    /// Build shared image entry tables before forking multiple lanes, then release clean dependency
-    /// `Section::Ir`, `Section::Entries`, and `Section::Constants` pages so only pages lanes actually touch stay mapped.
-    pub(super) fn build_image_caches(&mut self) {
-        crate::elab::lean_meta::build_image_caches(&mut self.cx.e);
+    /// Verify fork invariants, freeze import layers, and release clean startup/image pages
+    /// before forking lanes.
+    pub(super) fn finish_before_fork(&mut self) {
         crate::elab::lean_meta::assert_initializers_pending(&mut self.cx.e);
         // Resolving primitives reads their names from the IR images. Do it before the
         // snapshot and release so those pages need not be inherited by every lane.
@@ -1660,6 +1647,13 @@ impl<'a> Zygote<'a> {
         crate::elab::lean_meta::release_startup_pages(&mut self.cx.e);
         crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
         self.cx.e.m.env.release_mapped_pages();
+    }
+
+    /// Build shared image entry tables before forking multiple lanes, then release clean dependency
+    /// `Section::Ir`, `Section::Entries`, and `Section::Constants` pages so only pages lanes actually touch stay mapped.
+    pub(super) fn build_image_caches(&mut self) {
+        crate::elab::lean_meta::build_image_caches(&mut self.cx.e);
+        self.finish_before_fork();
     }
 
     /// Append any newly published module status rows to `out/progress.jsonl` so `leap build` streams progress live.
@@ -2333,7 +2327,7 @@ impl<'a> Zygote<'a> {
         let remaining_source = (self.layout.deps..n)
             .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k) && self.layout.oleans[k].is_none())
             .count();
-        let warm_zygote = remaining_source > 1 && self.remaining_chain().is_none();
+        let warm_zygote = remaining_source > 1 && !self.is_remaining_chain();
         let installed_before = self.installed_count;
         let mut installed = false;
         let mut paused = false;
@@ -4325,12 +4319,6 @@ impl Lane {
         self.owned[k] = true;
         self.local[k] = true;
         self.queue.push_back(k);
-    }
-
-    /// Whether every queued module in this lane has been popped.
-    #[inline]
-    pub(super) fn queue_is_empty(&self) -> bool {
-        self.queue.is_empty()
     }
 
     /// The next module to restore or build, waiting for other lanes' checkpoints; none once every module is published, or

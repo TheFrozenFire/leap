@@ -856,8 +856,7 @@ fn build_with(
     let top_out = out;
     let lane_out;
     let mut save_lane_learning = false;
-    let mut in_process_chain = false;
-    let mut in_process_multi = false;
+    let mut in_process_single = false;
     let mut deferred_ws_restage: Option<super::checkpoint::DetachedWsKernelRestage> = None;
     let out: &Path = if let Some(lanes) = lanes.as_deref() {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
@@ -892,19 +891,16 @@ fn build_with(
         } else {
             None
         };
-        let can_in_process_chain = !*startup_only
-            && matches!(inputs, super::Inputs::Plan { .. })
-            && !toolchain
-            && parser_bootstrap.is_none()
-            && zygote.remaining_chain().is_some();
-        let mut warmed_multi_lane = false;
-        if !can_in_process_chain && zygote.remaining_unpublished() > 1 {
-            if defer_dep_parsers {
-                zygote.compile_dependency_parsers();
+        if zygote.remaining_unpublished() > 1 {
+            if zygote.is_remaining_chain() {
+                zygote.finish_before_fork();
+            } else {
+                if defer_dep_parsers {
+                    zygote.compile_dependency_parsers();
+                }
+                zygote.warm_for_multi_lane(&settings);
+                zygote.build_image_caches();
             }
-            zygote.warm_for_multi_lane(&settings);
-            zygote.build_image_caches();
-            warmed_multi_lane = true;
         }
         crate::elab::return_freed_memory();
         super::startup_files::record(inputs, &started_list);
@@ -915,60 +911,48 @@ fn build_with(
             std::mem::forget(cx);
             return Some(0);
         }
-        let chain_to_run = if can_in_process_chain {
-            zygote.prepare_chain_in_process()
+        let single_k = if matches!(inputs, super::Inputs::Plan { .. })
+            && !toolchain
+            && parser_bootstrap.is_none()
+            && zygote.remaining_unpublished() == 1
+        {
+            zygote.prepare_single_in_process()
         } else {
             None
         };
-        if let Some(chain) = chain_to_run {
-            if chain.iter().all(|&k| k >= layout.dep_end) && set.layers.is_none() {
+        if let Some(only_k) = single_k {
+            if only_k >= layout.dep_end && set.layers.is_none() {
                 zygote.save_dependency_kernel_image(&set_hashes, cache_source, layout.dep_end);
             }
             deferred_ws_restage = zygote.start_and_detach_ws_kernel_restage();
             drop(zygote);
-            let chain_names: rustc_hash::FxHashSet<&str> = chain.iter().map(|&k| layout.names[k].as_str()).collect();
-            settings.retain(|k, _| chain_names.contains(k.as_str()));
+            let only_name = layout.names[only_k].clone();
+            settings.retain(|k, _| k == &only_name);
             settings.shrink_to_fit();
-            native_keys.retain(|k, _| chain_names.contains(k.as_str()));
+            native_keys.retain(|k, _| k == &only_name);
             native_keys.shrink_to_fit();
             crate::elab::lean_meta::trim_dependency_images_after_load();
-            crate::elab::lean_meta::set_multi_module_build(false);
-            if chain.len() == 1 {
-                crate::elab::lean_meta::set_single_module_mode(&mut cx.e);
-            }
+            crate::elab::lean_meta::set_single_module_mode(&mut cx.e);
             cx.e.m.kernel_replayed.clear();
             cx.e.m.kernel_replayed.shrink_to_fit();
             crate::elab::return_freed_memory();
-            in_process_chain = true;
-            in_process_multi = chain.len() > 1;
+            in_process_single = true;
             if crate::instr::enabled() {
                 let unit = serde_json::json!({"unit": "startup", "module": null, "stage": "startup", "instructions": shared.0,
                     "cycles": shared.1, "after": [], "resource": null});
                 std::fs::write(lanes.root.join("startup.jsonl"), format!("{unit}\n")).expect("write the lanes' startup unit");
-                let _ = std::fs::write(lanes.root.join("zygote.jsonl"), "");
             }
             cx.ps.layer_for_lane();
-            if in_process_multi {
-                crate::elab::lean_meta::plan_imports(&cx.e, chain.iter().map(|&k| k as u32));
-            }
             startup = crate::instr::count_with_workers();
             startup_cycles = crate::instr::cycles_with_workers();
             lane_out = lanes.root.join("0");
             std::fs::create_dir_all(&lane_out).expect("create single lane output dir");
             cx.out = lane_out.clone();
             let s = super::checkpoint::Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
-            lane = Some(s.forked_batch(&layout, &chain, &held.present));
+            lane = Some(s.forked_batch(&layout, &[only_k], &held.present));
             stripe = Some(s);
             &lane_out
         } else {
-        if !warmed_multi_lane && zygote.remaining_unpublished() > 1 {
-            if defer_dep_parsers {
-                zygote.compile_dependency_parsers();
-            }
-            zygote.warm_for_multi_lane(&settings);
-            zygote.build_image_caches();
-            crate::elab::return_freed_memory();
-        }
         let track_mem = std::env::var_os("LEAP_PROFILE_BUILD").is_some() || !matches!(inputs, super::Inputs::Plan { .. });
         let index = match recovery::fork_lanes(lanes, out, shared, track_mem, &mut zygote) {
             recovery::Fork::Parent(code) => {
@@ -1137,7 +1121,7 @@ fn build_with(
             }
         }
         if profiling { profile_module(m, true); }
-        if stripe.is_some() && built_module.is_none() && !recovery::in_lane() && !in_process_multi {
+        if stripe.is_some() && built_module.is_none() && !recovery::in_lane() {
             crate::elab::lean_meta::plan_imports(&cx.e, [k as u32]);
         }
         built_module = Some(m.clone());
@@ -1362,13 +1346,9 @@ fn build_with(
                 // Messages Lean code logged outside a module's commands are not the module's.
                 drop(cx.e.take_module_messages());
                 if cache.is_some() { crate::elab::lean_meta::record_file_reads(&mut cx.e); }
-                let is_last_in_process = in_process_chain && lane.as_ref().is_none_or(|l| l.queue_is_empty());
-                if is_last_in_process {
-                    crate::elab::lean_meta::set_single_module_mode(&mut cx.e);
-                }
                 let drop_export_after_start = !recovery::in_lane()
                     && run_main.is_none()
-                    && (is_last_in_process || stripe.is_none() || lane.is_none())
+                    && (in_process_single || stripe.is_none() || lane.is_none())
                     && sequential.len() == 0
                     && cx.reference.is_none();
                 let s = module(&mut cx, &layout.files[k], m, k, layout.stock[k], start, settings.as_deref().map(|raw| raw.get()), drop_export_after_start, &mut stages, None);
@@ -1548,7 +1528,7 @@ fn build_with(
                 }
             } else {
                 stripe.publish(k, &line);
-                if in_process_chain {
+                if in_process_single {
                     if let Ok(mut f) = std::fs::File::options().create(true).append(true).open(top_out.join("progress.jsonl")) {
                         let _ = std::io::Write::write_all(&mut f, format!("{line}\n").as_bytes());
                     }
@@ -1635,7 +1615,7 @@ fn build_with(
     }
     // A lane's process builds the one module its zygote claimed for it: the lane's next runs in a process forked afresh.
     if recovery::in_lane() { recovery::end_lane(recovery::NEXT_MODULE); }
-    if in_process_chain { Some(0) } else { None }
+    if in_process_single { Some(0) } else { None }
 }
 
 fn compare_ir(
