@@ -3325,7 +3325,7 @@ pub(super) fn lint_command(
             }
             None => Vec::new(),
         };
-        let (refusals, rest): (Vec<_>, Vec<_>) = refusals.into_iter().partition(|r| own.contains(&r.name(e.m.st())));
+        let (refusals, rest): (Vec<_>, Vec<_>) = refusals.into_iter().partition(|r| own.contains(&r.name(&mut e.m.st)));
         later = rest;
         if !refusals.is_empty() {
             // The command's constants, which a refusal's fallback replaces, are still its effects.
