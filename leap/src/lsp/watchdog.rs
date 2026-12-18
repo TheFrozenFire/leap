@@ -213,6 +213,7 @@ impl Watchdog {
         let mut cmd = Command::new(exe);
         cmd.arg("lsp-worker")
             .env(super::template::WATCHDOG, std::process::id().to_string())
+            .env(crate::build::partial::FAILURE_VAR, cache_failure_file())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
@@ -1122,12 +1123,34 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                         }],
                     };
                     wd.refs.remove_worker(&uri);
-                    let (code, cause) = if exit == Some(1) {
-                        (ErrorCode::WorkerExited, "see stderr for exception")
+                    // A cache failure is no crash: the file reports it, and the user's remedy, as its error.
+                    let cache_failure = std::fs::read_to_string(cache_failure_file()).ok()
+                        .filter(|_| exit.is_none_or(|code| code == crate::build::partial::EXIT));
+                    let _ = std::fs::remove_file(cache_failure_file());
+                    if let Some(message) = cache_failure {
+                        let message = message.trim().strip_prefix("error: ").unwrap_or(message.trim()).to_owned();
+                        let diag_params = PublishDiagnosticsParams {
+                            uri: uri.clone(),
+                            version: Some(w.latest_version),
+                            is_incremental: wd.incremental_diagnostic_support.then_some(false),
+                            diagnostics: vec![crate::build::lsp_env::fatal_header_diagnostic(&w.doc, 0, message.clone())],
+                        };
+                        wd.fail_pending_for_uri(&uri, ErrorCode::WorkerExited, &message);
+                        if wd.write_client(&Message::notification(
+                            "textDocument/publishDiagnostics",
+                            serde_json::to_value(diag_params).expect("serialize PublishDiagnosticsParams"),
+                        )).is_err() {
+                            wd.close_all_workers();
+                            return 1;
+                        }
                     } else {
-                        (ErrorCode::WorkerCrashed, "likely due to a stack overflow or a bug")
-                    };
-                    wd.fail_pending_for_uri(&uri, code, &format!("Server process for {uri} crashed, {cause}."));
+                        let (code, cause) = if exit == Some(1) {
+                            (ErrorCode::WorkerExited, "see stderr for exception")
+                        } else {
+                            (ErrorCode::WorkerCrashed, "likely due to a stack overflow or a bug")
+                        };
+                        wd.fail_pending_for_uri(&uri, code, &format!("Server process for {uri} crashed, {cause}."));
+                    }
                     if wd.write_client(&Message::notification(
                         "$/lean/fileProgress",
                         serde_json::to_value(progress).expect("serialize LeanFileProgressParams"),
@@ -1163,6 +1186,12 @@ fn run_post_shutdown(stdin: &mut BufReader<io::Stdin>, stdout: &mut BufWriter<Fi
             Err(_) => return 1,
         }
     }
+}
+
+/// Where a worker of this watchdog, or a template's or a worker it forks, leaves the message of the cache failure it
+/// ended on (`build::partial::fatal`).
+fn cache_failure_file() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("leap-lsp-{}.cache-failure", std::process::id()))
 }
 
 #[cfg(test)]
