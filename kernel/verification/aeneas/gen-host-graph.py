@@ -1345,7 +1345,7 @@ def emit_unreached(header, bodies):
         "import Layered.Stateful.DagHost", "import LeapRefinement.Host.Refused", "",
         "/-! The opaque in-house items the multi-module dispatch `m6EntryCode` does not use, as `Host/Unreached` checks",
         "them for the session, worker and arm dispatches. -/", "",
-        f"unreached [{unused}] from [Layered.Stateful.m6EntryCode]"]) + "\n")
+        f"unreached [{unused}] from [Leap.Statement.MultiProcess.entryCode]"]) + "\n")
 
 
 # The closures a body-executing site runs: the two worker loops' `catch_worker` closures, at the ranges instance each
@@ -2181,7 +2181,7 @@ end Leap.Statement
     (ROOT / "src/LeapRefinement/Host/Twin/Program.lean").write_text(text)
     emit_fine_programs(text, "src/LeapRefinement/Host/Twin/FineProgram.lean", ["LeapRefinement.Host.Twin.Program"],
                        ["pureWorkRun", "pureCatchRun", "pureDecodeUncached", "pureSessionImpl"])
-    m6 = source_arms(PURE_M6.read_text(), "noncomputable def m6SourceCall : (c : Leap.Statement.MultiProcess.Call) → SimpleArgsM6 c → Result (SimpleOutputM6 c)\n")
+    m6 = source_arms(PURE_M6.read_text(), "noncomputable def m6SourceCall : (c : MultiProcess.Call) → SimpleArgsM6 c → Result (SimpleOutputM6 c)\n")
     lines = []
     for p, call in m6:
         if call.startswith("sessionSourceCall "):
