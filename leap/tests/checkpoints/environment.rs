@@ -1959,5 +1959,5 @@ theorem let_bound_nomatch_with_dep (n : Nat) : True := by
 /// (`environment::add_inductive`).
 #[test]
 fn inductive_declaration_terms_are_checked_first() {
-    check_project(&[("CompPoly", include_str!("../fixtures/inductive_term_checks.lean"))]);
+    check_project(&[("Aeneas", include_str!("../fixtures/inductive_term_checks.lean"))]);
 }
