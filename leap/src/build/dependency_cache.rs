@@ -59,8 +59,8 @@ pub(crate) fn archive_path(key: &Hash) -> String {
 
 /// What a download did.
 pub(crate) enum Got {
-    /// The server's archive, unpacked into the user's cache: its compressed size and the files it held.
-    Unpacked { bytes: u64, files: usize },
+    /// The server's archive, unpacked into the user's cache: its compressed size and the modules it held.
+    Unpacked { bytes: u64, modules: usize },
     /// The user's cache holds the archive already: an earlier `get` unpacked it (`downloads/KEY` in the cache).
     Had,
     /// The server has no archive of the key.
@@ -142,7 +142,7 @@ fn get_from(server: &str, key: &Hash, cache: &Path, downloading: impl FnOnce()) 
         if actual != expected { return Err(format!("{url}: SHA-256 {actual}, the server's {expected}")); }
         admit(&files, &url, &staging.join("files"), cache)?;
         std::fs::write(&marker, format!("{url}\n")).map_err(|e| format!("{}: {e}", marker.display()))?;
-        Ok(Got::Unpacked { bytes, files: files.len() })
+        Ok(Got::Unpacked { bytes, modules: files.iter().filter(|f| f.starts_with("artifacts")).count() })
     })();
     let _ = std::fs::remove_dir_all(&staging);
     result
@@ -208,7 +208,8 @@ fn sha256(file: &Path) -> Result<String, String> {
 }
 
 /// The zstd-compressed tar archive `archive` (named `what` in errors) unpacked into `staging`: its files' paths. An archive
-/// holds regular files under `artifacts/` and `index/` only.
+/// holds regular files: `artifacts/NAME` and `index/NAME`, and under `snapshots/NAME/` and `startup/NAME/` what a build
+/// derived from the set ([`derived_files`]).
 fn extract(archive: impl Read, what: &str, staging: &Path) -> Result<Vec<PathBuf>, String> {
     let mut decoder = zstd::stream::read::Decoder::new(archive).map_err(|e| format!("{what}: {e}"))?;
     decoder.window_log_max(WINDOW_LOG).map_err(|e| format!("{what}: {e}"))?;
@@ -217,8 +218,13 @@ fn extract(archive: impl Read, what: &str, staging: &Path) -> Result<Vec<PathBuf
     for entry in tar.entries().map_err(|e| format!("{what}: {e}"))? {
         let mut entry = entry.map_err(|e| format!("{what}: {e}"))?;
         let rel = entry.path().map_err(|e| format!("{what}: {e}"))?.into_owned();
+        let depth = rel.components().count();
         let safe = rel.components().all(|c| matches!(c, std::path::Component::Normal(_)))
-            && matches!(rel.components().next(), Some(std::path::Component::Normal(d)) if d == "artifacts" || d == "index" || d == "snapshots" || d == "startup");
+            && match rel.components().next().map(|c| c.as_os_str()) {
+                Some(d) if d == "artifacts" || d == "index" => depth == 2,
+                Some(d) if d == "snapshots" || d == "startup" => depth >= 3,
+                _ => false,
+            };
         if !safe || !entry.header().entry_type().is_file() {
             return Err(format!("{what}: unexpected entry {}", rel.display()));
         }
@@ -243,6 +249,15 @@ fn admit(files: &[PathBuf], what: &str, staging: &Path, cache: &Path) -> Result<
         crate::artifact::Artifact::open(&artifacts, &hash).and_then(|a| a.verify()).map_err(|e| format!("{what}: {e}"))
     });
     checked.into_iter().collect::<Result<Vec<()>, String>>()?;
+    let mut dirs: Vec<PathBuf> = files.iter().filter_map(|rel| derived(rel)).collect();
+    dirs.sort_unstable();
+    dirs.dedup();
+    for dir in dirs.iter().filter(|dir| dir.starts_with("snapshots")) {
+        let name = dir.file_name().and_then(|n| n.to_str()).expect("a snapshot's name");
+        if !super::cache::snapshot_complete(&staging.join(dir), name) {
+            return Err(format!("{what}: {} is not a complete snapshot", dir.display()));
+        }
+    }
     for rel in files.iter().filter(|rel| derived(rel).is_none()) {
         let to = cache.join(rel);
         if to.exists() { continue; }
@@ -250,10 +265,7 @@ fn admit(files: &[PathBuf], what: &str, staging: &Path, cache: &Path) -> Result<
         std::fs::rename(staging.join(rel), &to).map_err(|e| format!("{}: {e}", to.display()))?;
     }
     // What the packer's build derived from the set enters whole, each directory unless the cache has it: a snapshot as a
-    // build here would publish it, a startup cache by a rename.
-    let mut dirs: Vec<PathBuf> = files.iter().filter_map(|rel| derived(rel)).collect();
-    dirs.sort_unstable();
-    dirs.dedup();
+    // build here would publish it, a startup cache by a rename (one that a build here wrote meanwhile stays).
     for dir in dirs {
         let staged = staging.join(&dir);
         if dir.starts_with("snapshots") {
@@ -263,7 +275,11 @@ fn admit(files: &[PathBuf], what: &str, staging: &Path, cache: &Path) -> Result<
             let to = cache.join(&dir);
             if to.exists() { continue; }
             std::fs::create_dir_all(to.parent().expect("a cache directory")).map_err(|e| format!("{}: {e}", to.display()))?;
-            std::fs::rename(&staged, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+            if let Err(e) = std::fs::rename(&staged, &to)
+                && !matches!(e.kind(), std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::AlreadyExists)
+            {
+                return Err(format!("{}: {e}", to.display()));
+            }
         }
     }
     Ok(())
@@ -277,10 +293,20 @@ fn derived(rel: &Path) -> Option<PathBuf> {
     (top.as_os_str() == "snapshots" || top.as_os_str() == "startup").then(|| Path::new(top.as_os_str()).join(name))
 }
 
+/// What a build derived from a dependency set ([`derived_files`]).
+pub(crate) struct Derived {
+    /// Relative to the user's cache.
+    pub files: Vec<PathBuf>,
+    /// Whether they hold the set's dependency snapshot and kernel image.
+    pub snapshots: bool,
+}
+
 /// The files, relative to the user's cache `cache`, of what a build derives from the dependency set `set` and a first
-/// build elsewhere would make again: the set's dependency snapshot and kernel image, both complete, and the images'
-/// startup caches (`startup/*/`).
-pub(crate) fn derived_files(cache: &Path, set: &Hash) -> Result<Vec<PathBuf>, String> {
+/// build elsewhere would make again: the set's dependency snapshot and kernel image, when the build made both complete
+/// (a build over the set made the snapshot; a build of more than one module, the image), and the images' startup caches
+/// (`startup/*/` with an `olean-entries.bin`; the other startup caches are keyed by this machine's files). Files a writer
+/// left behind (`*.tmp`) are not among them.
+pub(crate) fn derived_files(cache: &Path, set: &Hash) -> Result<Derived, String> {
     fn walk(cache: &Path, rel: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
         let dir = cache.join(rel);
         let mut entries: Vec<_> = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?
@@ -288,28 +314,30 @@ pub(crate) fn derived_files(cache: &Path, set: &Hash) -> Result<Vec<PathBuf>, St
         entries.sort_by_key(|e| e.file_name());
         for entry in entries {
             let rel = rel.join(entry.file_name());
-            if entry.file_type().map_err(|e| format!("{}: {e}", rel.display()))?.is_dir() { walk(cache, &rel, files)?; } else { files.push(rel); }
+            if entry.file_type().map_err(|e| format!("{}: {e}", rel.display()))?.is_dir() {
+                walk(cache, &rel, files)?;
+            } else if rel.extension().is_none_or(|e| e != "tmp") {
+                files.push(rel);
+            }
         }
         Ok(())
     }
     let mut files = Vec::new();
-    for name in [super::cache::dependency_set(set), super::cache::kernel_image(set)] {
-        let dir = Path::new("snapshots").join(&name);
-        if !super::cache::complete(&cache.join(&dir), &name) {
-            return Err(format!("{}: not a complete snapshot: build the workspace (`leap build`) first", cache.join(&dir).display()));
-        }
-        walk(cache, &dir, &mut files)?;
+    let names = [super::cache::dependency_set(set), super::cache::kernel_image(set)];
+    let snapshots = names.iter().all(|name| super::cache::snapshot_complete(&cache.join("snapshots").join(name), name));
+    if snapshots {
+        for name in &names { walk(cache, &Path::new("snapshots").join(name), &mut files)?; }
     }
     let startup = cache.join("startup");
-    let mut caches: Vec<_> = std::fs::read_dir(&startup).map_err(|e| format!("{}: {e}", startup.display()))?
-        .collect::<Result<_, _>>().map_err(|e| format!("{}: {e}", startup.display()))?;
+    let caches: Vec<_> = match std::fs::read_dir(&startup) {
+        Ok(entries) => entries.collect::<Result<_, _>>().map_err(|e| format!("{}: {e}", startup.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("{}: {e}", startup.display())),
+    };
+    let mut caches: Vec<_> = caches.into_iter().filter(|e| e.path().join("olean-entries.bin").is_file()).collect();
     caches.sort_by_key(|e| e.file_name());
-    for entry in caches {
-        if entry.file_type().map_err(|e| format!("{}: {e}", entry.path().display()))?.is_dir() {
-            walk(cache, &Path::new("startup").join(entry.file_name()), &mut files)?;
-        }
-    }
-    Ok(files)
+    for entry in caches { walk(cache, &Path::new("startup").join(entry.file_name()), &mut files)?; }
+    Ok(Derived { files, snapshots })
 }
 
 /// The archive of the cache files `files` (paths relative to the user's cache `cache`), as `OUT/FORMAT/KEY.tar.zst`
@@ -433,8 +461,14 @@ mod tests {
         std::fs::create_dir_all(from.join("startup/abc")).unwrap();
         std::fs::write(from.join("startup/abc/olean-entries.bin"), b"entries").unwrap();
         std::fs::write(from.join("startup/region-headers.bin"), b"headers").unwrap();
-        let files = derived_files(&from, &set).unwrap();
-        assert!(files.iter().all(|f| !f.ends_with("region-headers.bin")), "{files:?}");
+        std::fs::create_dir_all(from.join("startup/local")).unwrap();
+        std::fs::write(from.join("startup/local/module-visibility.bin"), b"this machine's").unwrap();
+        std::fs::write(from.join("startup/abc/olean-entries.bin.tmp"), b"half written").unwrap();
+        let derived = derived_files(&from, &set).unwrap();
+        assert!(derived.snapshots);
+        let files = derived.files;
+        assert!(files.iter().all(|f| f.starts_with("snapshots") || f.starts_with("startup/abc")), "{files:?}");
+        assert!(files.iter().all(|f| f.extension().is_none_or(|e| e != "tmp")), "{files:?}");
         let archive = pack(&[5; 32], &from, &files, &out, 2).unwrap();
         let to = root.join("to");
         let staging = tempdir(&to, "test").unwrap();
@@ -443,7 +477,7 @@ mod tests {
         admit(&extracted, &what, &staging, &to).unwrap();
         for name in &names {
             let dir = to.join("snapshots").join(name);
-            assert!(super::super::cache::complete(&dir, name), "{name}");
+            assert!(super::super::cache::snapshot_complete(&dir, name), "{name}");
             assert_eq!(std::fs::read(dir.join("views/later.bin")).unwrap(), b"later");
             assert!(to.join("snapshots").join(format!("{name}.lease")).is_file(), "{name}");
         }
@@ -451,8 +485,8 @@ mod tests {
         // A snapshot whose files are not those its seal names enters no cache.
         let bad = root.join("bad");
         for name in &names { seal(&bad.join("snapshots").join(name), name, 11); }
-        std::fs::create_dir_all(bad.join("startup")).unwrap();
-        assert!(derived_files(&bad, &set).is_err());
+        let derived = derived_files(&bad, &set).unwrap();
+        assert!(!derived.snapshots && derived.files.is_empty(), "{:?}", derived.files);
         let files: Vec<PathBuf> = names.iter().map(|n| Path::new("snapshots").join(n).join("data.bin"))
             .chain(names.iter().map(|n| Path::new("snapshots").join(n).join("snapshot.json"))).collect();
         let archive = pack(&[6; 32], &bad, &files, &out, 2).unwrap();
@@ -529,7 +563,7 @@ mod tests {
 
         let cache = root.join("cache-good");
         std::fs::create_dir_all(cache.join(".download-4294967295")).unwrap();
-        assert!(matches!(get_from(&serve(good.clone()), &key, &cache, || {}), Ok(Got::Unpacked { files: 2, .. })));
+        assert!(matches!(get_from(&serve(good.clone()), &key, &cache, || {}), Ok(Got::Unpacked { modules: 1, .. })));
         assert_eq!(std::fs::read(cache.join(&artifact)).unwrap(), std::fs::read(from.join(&artifact)).unwrap());
         assert!(cache.join("downloads").join(crate::artifact::hex(&key)).is_file());
         assert!(!staged(&cache));

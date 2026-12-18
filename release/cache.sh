@@ -34,6 +34,9 @@ grep -v '^#' "$here/cache-workspaces.txt" | while read -r workspace source; do
     { echo "release/cache.sh: $workspace did not build with the release (cache-$workspace.log)" >&2; exit 1; }
   (cd "$dir" && "$leap" cache pack "$dist/cache") >> "$dist/cache-$workspace.log" 2>&1 ||
     { echo "release/cache.sh: packing $workspace's cache failed (cache-$workspace.log)" >&2; exit 1; }
+  # The archive carries what the build derived from the set, which a first build from it would otherwise make again.
+  grep -q "with the set's snapshot and kernel image" "$dist/cache-$workspace.log" ||
+    { echo "release/cache.sh: $workspace's archive lacks the set's snapshot and kernel image (cache-$workspace.log)" >&2; exit 1; }
   # The cache holds the workspace's dependencies whole: a module `leap cache pack` leaves out as path-dependent builds
   # from source on every user's first build, so more than a few of them is a fault of the release, not a smaller cache.
   omitted=$(sed -n 's/.*, \([0-9][0-9]*\) path-dependent omitted.*/\1/p' "$dist/cache-$workspace.log" | tail -1)

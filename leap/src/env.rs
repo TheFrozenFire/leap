@@ -2373,9 +2373,11 @@ pub fn save_lazy_deps(dir: &Path, names: &Names, env_names: u32, spec: &LazyDeps
     Ok(stamp)
 }
 
-/// `path` relative to the directory `from`: what `from.join` of it is.
+/// `path` relative to the directory `from`, both existing: what `from.join` of it is, through the directories as they
+/// are on disk.
 fn relative(path: &Path, from: &Path) -> std::path::PathBuf {
-    let (path, from) = (std::path::absolute(path).expect("an absolute path"), std::path::absolute(from).expect("an absolute path"));
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    let (path, from) = (real(path), real(from));
     let (path, from): (Vec<_>, Vec<_>) = (path.components().collect(), from.components().collect());
     let common = path.iter().zip(&from).take_while(|(a, b)| a == b).count();
     from[common..].iter().map(|_| std::path::Component::ParentDir).chain(path[common..].iter().copied()).collect()

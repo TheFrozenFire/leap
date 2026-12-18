@@ -530,12 +530,6 @@ pub(super) fn dependencies(dirs: &[&Path]) -> String {
     key.finish()
 }
 
-/// The snapshot of a dependency set: the set's key, its modules' artifact hashes in build order.
-/// Whether `dir` is a complete snapshot (a dependency snapshot or a kernel image) named `key`.
-pub(crate) fn complete(dir: &Path, key: &str) -> bool {
-    SnapshotFiles::complete(dir, key).unwrap_or(false)
-}
-
 /// Install `staged`, a sealed snapshot that `leap cache get` downloaded (a set's dependency snapshot or kernel image), as
 /// the entry of its name in the user's snapshot cache `root` (`~/.cache/leap/snapshots`), unless the cache has that
 /// entry complete: false when `staged` is not a complete snapshot of its name. Its files are synced first, as those of a
@@ -572,6 +566,7 @@ pub(crate) fn kernel_image(set: &crate::artifact::Hash) -> String {
     format!("{}-image-{abi}", crate::artifact::hex(set))
 }
 
+/// The snapshot of a dependency set: the set's key, its modules' artifact hashes in build order.
 pub(crate) fn dependency_set(set: &crate::artifact::Hash) -> String {
     let mut key = Key::new(b"dependency set snapshot with repeated declarations");
     key.bytes(set);
