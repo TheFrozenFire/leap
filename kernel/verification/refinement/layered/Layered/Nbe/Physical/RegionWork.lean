@@ -377,6 +377,7 @@ private theorem visitEnv_scan
     exact ⟨rfl, valid⟩
   obtain ⟨_, _, scan⟩ := bind_eq_ok scan
   obtain ⟨_, _, scan⟩ := bind_eq_ok scan
+  obtain ⟨_, _, scan⟩ := bind_eq_ok scan
   obtain ⟨alt, dispatch, scan⟩ := bind_eq_ok scan
   rcases alt with ⟨_, _, node⟩ | ⟨_, _, after⟩
   · obtain ⟨_, _, scan⟩ := bind_eq_ok scan
@@ -438,11 +439,13 @@ private theorem visitEnv_scan
     cases Result.ok_injective branch
     exact ⟨rfl, valid⟩
   · have eq : after = s1 := by
-      split at dispatch
+      rcases choice dispatch with ⟨_, dispatch⟩ | ⟨_, dispatch⟩
       · split at dispatch
-        · obtain ⟨_, _, dispatch⟩ := bind_eq_ok dispatch
-          cases Result.ok_injective dispatch
-          rfl
+        · split at dispatch
+          · obtain ⟨_, _, dispatch⟩ := bind_eq_ok dispatch
+            cases Result.ok_injective dispatch
+            rfl
+          · cases Result.ok_injective dispatch
         · cases Result.ok_injective dispatch
       · cases Result.ok_injective dispatch
     cases eq
