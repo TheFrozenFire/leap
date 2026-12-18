@@ -5316,7 +5316,7 @@ impl Workspace {
     /// `leap cache get`: the workspace's dependency packages from the release server's cache, unless the user's cache
     /// has them: the exit status.
     fn cache_get(&self, cfg: BuildCfg) -> i32 {
-        let plan = self.plan(&[], cfg);
+        let mut plan = self.plan(&[], cfg);
         let (rows, verified) = self.available_natives(&plan);
         let native_keys = plan.native_fingerprints(&rows, &verified);
         if !plan.dependencies().is_empty() && self.dependency_set(&plan, &native_keys, cfg.no_olean, true).is_some() {
@@ -5326,14 +5326,13 @@ impl Workspace {
         let keys = self.package_keys(&plan);
         let pinned = !keys.is_empty();
         // The dependency packages' native libraries, which a build of the workspace links, build while the archive
-        // downloads. The root package's, which the user may be editing, are left to `leap build`.
-        let dependency_natives = Plan {
-            natives: plan.natives.iter().filter(|n| plan.root.as_ref() != Some(&n.package)).cloned().collect(),
-            ..plan.clone()
-        };
+        // downloads: those of libraries with dependency modules. The root package's, which the user may be editing, are
+        // left to `leap build`.
+        let dependency_modules: rustc_hash::FxHashSet<String> = plan.dependencies().into_iter().map(|m| m.name.clone()).collect();
+        plan.natives.retain(|n| n.modules.iter().any(|m| dependency_modules.contains(m)));
         let got = std::thread::scope(|s| {
             let fetch = s.spawn(move || fetch_dependencies(keys, cfg));
-            if pinned { self.natives(&dependency_natives, cfg); }
+            if pinned { self.natives(&plan, cfg); }
             fetch.join().expect("the download")
         });
         match got {

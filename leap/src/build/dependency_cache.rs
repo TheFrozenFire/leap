@@ -126,9 +126,9 @@ fn get_from(server: &str, key: &Hash, cache: &Path, downloading: impl FnOnce()) 
             Ok(files) => files,
             Err(e) => {
                 // A curl that failed itself (a server error, a dropped connection) ended the stream early: its error is
-                // the cause. One still running is stopped.
-                drop(reader);
+                // the cause. One still running is stopped before its output closes, so that it does not fail writing.
                 let _ = child.kill();
+                drop(reader);
                 let status = child.wait().map_err(|e| format!("curl: {e}"))?;
                 return Err(if status.code().is_some_and(|c| c != 0) { curl_failed(status) } else { e });
             }
@@ -153,6 +153,7 @@ fn get_from(server: &str, key: &Hash, cache: &Path, downloading: impl FnOnce()) 
 fn fetch(url: &str, to: &Path, progress: bool) -> Result<bool, String> {
     let mut curl = std::process::Command::new("curl");
     curl.args([if progress { "--progress-bar" } else { "--silent" }, "--show-error", "--location", "--retry", "2", "--write-out", "%{http_code}", "--output"]);
+    leap_sys::process::die_with_parent_cmd(&mut curl);
     if progress { curl.stderr(std::process::Stdio::inherit()); }
     let out = curl.arg(to).arg(url).output().map_err(|e| format!("curl: {e}"))?;
     let code = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -387,7 +388,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let from = root.join("from");
         let header = Header { module: "A".into(), origin: Origin::Built, base: [1; 32], direct: Vec::new() };
-        let constants = vec![7u8; 1 << 20];
+        // Incompressible, so that the archive is still arriving when a corrupt start fails the untar.
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let constants: Vec<u8> = (0..4 << 20).map(|_| { state ^= state << 13; state ^= state >> 7; state ^= state << 17; state as u8 }).collect();
         let hash = crate::artifact::store(&from.join("artifacts"), &header, &[], &[(Section::Constants, constants.as_slice())]).unwrap();
         let artifact = crate::artifact::path(Path::new("artifacts"), &hash);
         std::fs::create_dir_all(from.join("index")).unwrap();
@@ -416,19 +419,21 @@ mod tests {
         assert!(!staged(&cache));
 
         let mut corrupt = bytes.clone();
-        let middle = corrupt.len() / 2;
-        corrupt[middle] ^= 1;
+        corrupt[64] ^= 0xff;
         let (cut, at) = server("cut", Some(bytes.as_slice()));
         std::fs::write(at.with_extension("cut"), (bytes.len() / 2).to_string()).unwrap();
-        for (name, dir, says) in [
-            ("missing", server("missing", None).0, "404"),
-            ("cut", cut, "curl: (18)"),
-            ("corrupt", server("corrupt", Some(corrupt.as_slice())).0, ""),
+        for (name, dir, from_curl) in [
+            ("missing", server("missing", None).0, Some("404")),
+            ("cut", cut, Some("curl: (18)")),
+            ("corrupt", server("corrupt", Some(corrupt.as_slice())).0, None),
         ] {
             let cache = root.join(format!("cache-{name}"));
             std::fs::create_dir_all(&cache).unwrap();
             let e = get_from(&serve(dir), &key, &cache, || {}).map(|_| ()).unwrap_err();
-            assert!(e.contains(says), "{name}: {e}");
+            match from_curl {
+                Some(says) => assert!(e.contains(says), "{name}: {e}"),
+                None => assert!(!e.contains("curl"), "{name}: {e}"),
+            }
             assert!(!cache.join(&artifact).exists(), "{name}");
             assert!(!cache.join("index/k").exists(), "{name}");
             assert!(!cache.join("downloads").join(crate::artifact::hex(&key)).exists(), "{name}");
