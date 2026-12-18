@@ -71,6 +71,14 @@ fn program_set(exe: &Path, toolchain: &DependencySet, modules: &str, base_layer:
     let cache = crate::elab::lean_meta::cache_dir();
     let dir = cache.join("sets").join(hex(&key));
     if !dir.join("modules.txt").is_file() {
+        // Outside a leap command, a read-only home cache can hold no program set, and a sandboxed build's modules are in
+        // its run's cache.
+        if crate::elab::lean_meta::cache_base_dir().is_none()
+            && let Ok(Some(home)) = crate::elab::lean_meta::read_only_home()
+        {
+            fail(&format!("{}: {} is read-only and lacks this program's modules: run it with `leap exe` in its workspace",
+                exe.display(), home.display()));
+        }
         let store = cache.join("artifacts");
         let own = &listed[base.len()..];
         // A run that caches apart from the read-only home cache took the modules the home cache had from there.

@@ -5226,7 +5226,7 @@ pub(crate) fn prepare_script_cache() -> Result<(), String> {
 }
 
 /// The home cache when it cannot be written, probed once per process.
-fn read_only_home() -> Result<Option<std::path::PathBuf>, String> {
+pub(crate) fn read_only_home() -> Result<Option<std::path::PathBuf>, String> {
     static PROBED: std::sync::OnceLock<Result<Option<std::path::PathBuf>, String>> = std::sync::OnceLock::new();
     PROBED.get_or_init(|| {
         if std::env::var_os("HOME").is_none() {
