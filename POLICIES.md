@@ -10,7 +10,11 @@ Releases of one leap version for different Lean versions are cut from the same l
 
 ## Branches
 
-`main` builds the newest released Lean version. When `main` moves to a new Lean version, the previous one continues on a `lean-X.Y` branch. From then on, only fixes for critical breakage that makes that branch unusable land on it; refactors, speed improvements and other changes don't. The next Lean version can be prepared on its own branch before its release.
+`main` builds the newest released Lean version. When `main` moves to a new Lean version, the previous one continues on a `lean-X.Y` branch. From then on, only fixes for critical breakage that makes that branch unusable land on it; refactors, speed improvements and other changes don't. The next Lean version is being prepared on the `next` branch before its release; it tracks upstream Lean developments and adapts to them quickly.
+
+Improvements and speed/memory optimizations target `main`, and `next` keeps merging them. Regular large-scale speed, memory and coverage regression tests monitor both `main` and `next`. For older version branches, we run only coverage regression tests, and only when such a branch changes.
+
+Optionally, we might occasionally decide to support 1-2 older versions with general improvements for a bit longer, even after `main` cut over to the next version.
 
 ## Compatibility
 
