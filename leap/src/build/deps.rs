@@ -1116,6 +1116,7 @@ mod tests {
     /// neither keeps a lock its parent released nor releases one its parent still holds.
     #[test]
     fn a_forked_child_neither_keeps_nor_releases_its_parents_set_locks() {
+        use super::{acquire_reader_lease, try_lock_set_exclusive};
         use std::io::{Read, Write};
         let dir = std::env::temp_dir().join(format!("leap-set-lock-fork-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
