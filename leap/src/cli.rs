@@ -6151,6 +6151,13 @@ fn run_build_streaming(
     }
     drain_file(&status_path, &mut status_offset, &mut seen, &mut seen_modules, &mut failed);
 
+    if status.code() == Some(crate::build::partial::EXIT) {
+        let log = std::fs::read_to_string(log_path).unwrap_or_default();
+        let message = crate::build::partial::failure_in(&log).unwrap_or("error: the leap cache: an artifact could not be completed");
+        clear_any_transient();
+        eprintln!("{message}");
+        exit_clean(crate::build::partial::EXIT);
+    }
     if !status.success() || !status_path.is_file() {
         fail_with_log(&format!("the build ended with {status}"), log_path);
     }
@@ -6963,7 +6970,7 @@ fn select_or_create_ws_prefix_set_in(
 
     let stand_ins: Vec<bool> = crate::build::par::map(exact_hits, |&(_, entry)| {
         let path = crate::artifact::path(store, &entry.artifact);
-        crate::artifact::Artifact::header(&path)
+        crate::artifact::Artifact::header(&path, &entry.artifact)
             .is_ok_and(|(h, _)| h.origin == crate::artifact::Origin::StandIn)
     });
     if no_olean && stand_ins.iter().any(|&s| s) {
@@ -8593,6 +8600,11 @@ fn run_lsp_dep_build(
         if is_verbose() {
             let _ = std::io::Write::write_all(&mut std::io::stderr(), out_buf.as_bytes());
             let _ = std::io::Write::write_all(&mut std::io::stderr(), err_buf.as_bytes());
+        }
+        if status.code() == Some(crate::build::partial::EXIT)
+            && let Some(message) = crate::build::partial::failure_in(&err_buf)
+        {
+            return Err(message.strip_prefix("error: ").unwrap_or(message).to_owned());
         }
         let detail = if !err_buf.trim().is_empty() {
             err_buf.trim().to_owned()

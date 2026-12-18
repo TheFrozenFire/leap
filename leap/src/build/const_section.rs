@@ -788,6 +788,11 @@ impl ConstSectionLayout {
         Self::parse_in(bytes, bytes.len())
     }
 
+    /// How many nodes precede the theorem-proof nodes: those a partial artifact's prefix has.
+    pub(crate) fn non_proof_nodes(&self) -> usize {
+        self.num_non_proof_nodes
+    }
+
     /// The layout of a partial artifact's Constants section, of `declared_len` bytes, from its prefix `bytes`, which ends
     /// at the section's first theorem-proof node.
     pub(crate) fn parse_prefix(bytes: &[u8], declared_len: usize) -> Result<Self, String> {
@@ -934,6 +939,15 @@ impl<'a> ConstSection<'a> {
         Ok(Self { bytes, layout: ConstSectionLayout::parse(bytes)? })
     }
 
+    /// The Constants section of the artifact `a`: a partial artifact's has every table and the nodes before its
+    /// theorems' proofs, which a reader of a proof completes the artifact for (`env::MappedModule`).
+    pub(crate) fn of_artifact(a: &'a crate::artifact::Artifact) -> Result<Self, String> {
+        let (_, len, _) = a.place(crate::artifact::Section::Constants)?;
+        let bytes = a.section_prefix(crate::artifact::Section::Constants)?;
+        let layout = if bytes.len() < len { ConstSectionLayout::parse_prefix(bytes, len) } else { ConstSectionLayout::parse(bytes) };
+        Ok(Self { bytes, layout: layout.map_err(|e| format!("{}: its constants section: {e}", a.path.display()))? })
+    }
+
     #[inline]
     pub(crate) fn from_layout(bytes: &'a [u8], layout: ConstSectionLayout) -> Self {
         Self { bytes, layout }
@@ -1031,7 +1045,7 @@ impl<'a> ConstSection<'a> {
         pre
     }
 
-    fn decode_decl_name(&self, id: u32, sink: &mut impl InternSink, memo: &mut DecodeMemo) -> Name {
+    pub(crate) fn decode_decl_name(&self, id: u32, sink: &mut impl InternSink, memo: &mut DecodeMemo) -> Name {
         let n = self.decode_name(id, sink, memo);
         sink.rename_decl(n)
     }
@@ -1296,6 +1310,11 @@ impl<'a> ConstSection<'a> {
 
     /// Constant `idx`'s record up to its kind's fields: its name's id, a cursor at its universe parameters' ids (a
     /// count, then the ids), its type's node and its flags word (kind in the low byte), and a cursor after them.
+    /// The theorem whose proof is node `node`, if one's is.
+    pub(crate) fn theorem_with_proof(&self, node: u32) -> Option<usize> {
+        (0..self.num_consts).find(|&i| self.kind_tag(i) == 2 && self.record_head(i).rest.u32() == node)
+    }
+
     fn record_head(&self, idx: usize) -> RecordHead<'_> {
         let off = self.u32_at(self.off_const_offsets, idx) as usize;
         let mut c = Cursor(self.bytes, self.off_const_records + off);

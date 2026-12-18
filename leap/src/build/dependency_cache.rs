@@ -688,7 +688,7 @@ pub(super) mod tests {
         let record = super::super::partial::record(&cache, &hash).unwrap();
         assert_eq!(record.deferred.url, format!("{good_server}/{}", deferred_path(&key)));
         assert_eq!(std::fs::read(cache.join(&artifact)).unwrap(), &whole[..record.cut as usize]);
-        super::super::partial::complete(&cache, &hash).unwrap();
+        super::super::partial::complete(&cache, &hash, &cache.join(&artifact)).unwrap();
         assert_eq!(std::fs::read(cache.join(&artifact)).unwrap(), whole);
         assert!(cache.join("downloads").join(crate::artifact::hex(&key)).is_file());
         assert!(!staged(&cache));

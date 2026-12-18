@@ -329,7 +329,7 @@ impl DependencySet {
             let (module, hash) = line.split_once(' ').unwrap_or_else(|| panic!("{}: a line is a module and its artifact hash", dir.display()));
             let hash = crate::artifact::of_hex(hash).unwrap_or_else(|e| panic!("{module}: an artifact hash: {e}"));
             let path = crate::artifact::path(&store, &hash);
-            let (header, directory) = Artifact::header(&path).unwrap_or_else(|e| panic!("{module}: {e}"));
+            let (header, directory) = Artifact::header(&path, &hash).unwrap_or_else(|e| panic!("{module}: {e}"));
             assert_eq!(header.module, module, "{}: modules.txt names {module} for artifact {}", dir.display(), crate::artifact::hex(&hash));
             Module { directory, header, hash, path }
         });
@@ -592,7 +592,7 @@ impl DependencySet {
         // avoiding re-reading thousands of already-validated base artifact headers from disk.
         let added = super::par::map(modules, |(module, hash)| {
             let path = crate::artifact::path(&artifacts, hash);
-            let (header, directory) = Artifact::header(&path).unwrap_or_else(|e| panic!("{module}: {e}"));
+            let (header, directory) = Artifact::header(&path, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
             assert_eq!(header.module, *module, "{}: modules.txt names {module} for artifact {}", staging.display(), crate::artifact::hex(hash));
             SetIndexEntry { hash: *hash, header, directory }
         });
@@ -701,7 +701,7 @@ impl DependencySet {
                     return cached.clone();
                 }
                 let path = crate::artifact::path(&artifacts, hash);
-                let (header, directory) = Artifact::header(&path).unwrap_or_else(|e| panic!("{module}: {e}"));
+                let (header, directory) = Artifact::header(&path, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
                 assert_eq!(header.module, *module, "{}: modules.txt names {module} for artifact {}", dir.display(), crate::artifact::hex(hash));
                 SetIndexEntry { hash: *hash, header, directory }
             });
@@ -823,6 +823,10 @@ pub fn from_build(out: &Path, base: &Path, set: &Path) {
     assert!(missing.is_empty(), "{} has no artifact for {} module(s): {}", out.display(), missing.len(), missing.join(", "));
     let out_store = out.join("artifacts");
     let user_store = super::user_cache::UserCache::open().store().to_path_buf();
+    // A set published for others holds its artifacts whole.
+    for (_, hash) in &modules {
+        super::partial::whole_or_exit(&resolve_artifact_path(&[out_store.as_path(), user_store.as_path()], hash), hash);
+    }
     DependencySet::write_from_stores(set, &base, &[out_store.as_path(), user_store.as_path()], &modules, &base.dir.join("head.jsonl"), None);
 }
 

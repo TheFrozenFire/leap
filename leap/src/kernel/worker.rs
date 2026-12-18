@@ -664,10 +664,11 @@ impl BuildKernel {
             unreachable!("BuildKernel::connect always returns Background");
         };
         for (imp_mod, imp_at, from_cache) in extra_imports {
+            let imp_at = crate::build::partial::kernel_section(imp_at);
             let req = if *from_cache {
-                Request::ImportCachedSection(imp_mod.clone(), imp_at.clone())
+                Request::ImportCachedSection(imp_mod.clone(), imp_at)
             } else {
-                Request::ImportSection(imp_mod.clone(), imp_at.clone())
+                Request::ImportSection(imp_mod.clone(), imp_at)
             };
             worker.request(&req);
             worker.pending_imports += 1;
@@ -1123,6 +1124,7 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
+                let section = crate::build::partial::kernel_section(&section);
                 let (index, hash, len) = (module.index, section.hash, section.len);
                 w.request(&Request::ImportSection(module, section));
                 w.answer()??;
@@ -1147,6 +1149,7 @@ impl BuildKernel {
                 if w.pending_imports >= MAX_IN_FLIGHT_IMPORTS {
                     w.drain_one_import()?;
                 }
+                let section = crate::build::partial::kernel_section(&section);
                 let (index, hash, len) = (module.index, section.hash, section.len);
                 w.request(&Request::ImportSection(module, section));
                 w.pending_imports += 1;
@@ -1165,6 +1168,7 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
+                let section = crate::build::partial::kernel_section(&section);
                 let (index, hash, len) = (module.index, section.hash, section.len);
                 w.request(&Request::ImportCachedSection(module, section));
                 w.answer()??;
@@ -1186,6 +1190,7 @@ impl BuildKernel {
                 if w.pending_imports >= MAX_IN_FLIGHT_IMPORTS {
                     w.drain_one_import()?;
                 }
+                let section = crate::build::partial::kernel_section(&section);
                 let (index, hash, len) = (module.index, section.hash, section.len);
                 w.request(&Request::ImportCachedSection(module, section));
                 w.pending_imports += 1;
@@ -1254,6 +1259,12 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
+                // The kernel process replays the sections past the base image's from their files.
+                let covered = base.as_ref().map_or(0, |(_, order)| order.len());
+                let BootstrapSections { partial_axioms, sections } = sections;
+                let (kept, replayed) = sections.split_at(covered.min(sections.len()));
+                let replayed = crate::build::par::map(replayed, |(m, at)| (m.clone(), crate::build::partial::kernel_section(at)));
+                let sections = BootstrapSections { partial_axioms, sections: kept.iter().cloned().chain(replayed).collect() };
                 w.request(&Request::WriteBootstrapImage(path.to_path_buf(), sections, base));
                 bincode::deserialize(&w.answer()??).map_err(|e| format!("kernel image section order: {e}"))
             }
@@ -1488,7 +1499,7 @@ impl BuildKernel {
                 w.done()?;
                 in_flight -= 1;
             }
-            w.request(&Request::ImportSection(sources.image_module(module.clone()), at.clone()));
+            w.request(&Request::ImportSection(sources.image_module(module.clone()), crate::build::partial::kernel_section(at)));
             in_flight += 1;
         }
         while in_flight > 0 {

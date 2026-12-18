@@ -1694,8 +1694,7 @@ pub(crate) fn deps_snapshot_with_progress(
             let loaded = super::par::map(chunk, |module| {
                 let a = module.open();
                 let (const_off, const_len, _) = a.place(Section::Constants).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
-                let const_bytes = a.section_lazy(Section::Constants).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
-                let sec = super::const_section::ConstSection::parse(const_bytes)
+                let sec = super::const_section::ConstSection::of_artifact(&a)
                     .unwrap_or_else(|e| panic!("{}: random-access constants section: {e}", module.header.module));
                 sec.prefault_index();
                 let rec_bytes = a.section(Section::Records).unwrap_or_else(|e| panic!("{}: {e}", module.header.module)).to_vec();
@@ -1704,8 +1703,7 @@ pub(crate) fn deps_snapshot_with_progress(
             for (offset_k, ((a, const_off, const_len, rec_bytes), module)) in loaded.into_iter().zip(chunk.iter()).enumerate() {
                 let k = start_k + offset_k;
                 lazy_modules.push((module.hash, const_off, const_len));
-                let const_bytes = a.section_lazy(Section::Constants).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
-                let sec = super::const_section::ConstSection::parse(const_bytes)
+                let sec = super::const_section::ConstSection::of_artifact(&a)
                     .unwrap_or_else(|e| panic!("{}: random-access constants section: {e}", module.header.module));
                 let mut memo = super::const_section::DecodeMemo::default();
                 let mut sink = super::const_section::MutStoreSink { st: &mut st, persist: false, renamed: &empty_renames };
@@ -2332,7 +2330,10 @@ fn embeds_source_path(
         return Ok(true);
     }
     let artifact = crate::artifact::Artifact::open(store, hash)?;
-    Ok(needles.iter().any(|n| artifact.contains_bytes(n)))
+    for n in &needles {
+        if artifact.contains_bytes(n)? { return Ok(true); }
+    }
+    Ok(false)
 }
 
 pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
