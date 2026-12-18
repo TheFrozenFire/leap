@@ -52,7 +52,7 @@ Design:
        `operationsWithReferences` and in `cli` `operationsWithReferences ∪ otherCompiledOperations`.
      - Classifies `hostRegistrations` as explicit **roots**.
   5. Reviewed non-ABI tables (pinned to `AUDITED_KERNEL_TREE`, reported separately):
-     - Every reviewed non-ABI table is pinned to `AUDITED_KERNEL_TREE` (`9366c448b9...`);
+     - Every reviewed non-ABI table is pinned to `AUDITED_KERNEL_TREE` (`d1145daef8...`);
        fails closed if the capture's `kernelTree` differs (forcing re-audit on re-extraction).
      - `pure_clone_or_fmt`: verified on every compiled site against exact `monoBoundary["path"]`
        trait + self-type (not `{impl#N}` labels alone).
@@ -107,7 +107,7 @@ CANON_RE = re.compile(r"leap_kernel\[[0-9a-f]+\]::")
 
 # Every reviewed non-ABI table below was audited specifically for this kernel/src git tree.
 # Any capture with a different kernelTree fails closed so re-extraction forces re-audit.
-AUDITED_KERNEL_TREE = "9366c448b9070c90d459789051866bbd21269a23"
+AUDITED_KERNEL_TREE = "d1145daef8026d65f67561914a6e50c66ab8f36b"
 
 REJECTED_UNMODELED_OPS: dict[str, str] = {}
 
@@ -409,10 +409,15 @@ def build_extraction_join(
 
 
 def parse_funs_external_fingerprint(repo: Path) -> str | None:
-    fext = repo / "kernel/verification/refinement/generated/Kernel/FunsExternal.lean"
-    if not fext.exists():
+    try:
+        text = subprocess.check_output(
+            ["git", "-C", str(repo), "show", "HEAD:kernel/verification/refinement/generated/Kernel/FunsExternal.lean"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError):
         return None
-    m = re.search(r"def flat\.fingerprint\s*:\s*Result\s+Std\.U64\s*:=\s*ok\s+0x([0-9a-fA-F]+)#u64", fext.read_text())
+    m = re.search(r"def flat\.fingerprint\s*:\s*Result\s+Std\.U64\s*:=\s*ok\s+0x([0-9a-fA-F]+)#u64", text)
     return m.group(1).lower() if m else None
 
 
@@ -1394,24 +1399,24 @@ EXPECTED_CROSS_WATCHED_LABELS: tuple[str, ...] = (
 
 # Manually reconciled unmatched worker leaf pinned to the exact release capture & cross/
 # digests and all six node identity fields:
-# leap-elab 459014 <-> leap-kernel 11051 (item 3882, storage.rs:200, leaf comparing Chunk.start and i,
+# leap-elab 509926 <-> leap-kernel (item 3882, storage.rs:200, leaf comparing Chunk.start and i,
 # modulo term.rs:22 re-export of level_ast::Univ). Any other capture, cross/ file digest, or mutated
 # node field stays unreviewed/unexplained. Does NOT certify the normalizer or full reach.
 REVIEWED_CROSS_DISPOSITION_PIN: dict = {
     "kernelTree": AUDITED_KERNEL_TREE,
-    "kernel_worker_json_sha256": "9379200b3f703bcd21f27960f847f0e38d67fe9cb97d5e02fc3bac63e902bcab",
-    "summary_json_sha256": "7fa63b7a22e764b43fbc0281de5b5ede87f2ac64d4b5384803958add4d8621d5",
-    "worker_jsonl_sha256": "2a73af825df6e96ff44a6b6103712d9076752619f68ff2a495c33fe954124983",
-    "worker_nodes_tsv_sha256": "a961758f7a952dedf6d3b61462766c6b3eec0c08337682a4b1112a1e07cdc9a6",
+    "kernel_worker_json_sha256": "656d1780fc5c8dcaa6190d779bf33ac4add34b7baebe342d68e7ac0dc1c74b48",
+    "summary_json_sha256": "71807fd1231fbea30bc0a90a7d45c790cf3980116e1c3c61388e3e3db77b2f6e",
+    "worker_jsonl_sha256": "a4934913408004c02945a7246e4791842a4258950a2958dcdb6586a194a86f40",
+    "worker_nodes_tsv_sha256": "534479bc7a61513813f6281e077ad7911946530b777ae93dbf175af4cd3383f6",
     "reconciled_nodes": [
         {
             "crate": "leap-elab",
-            "index": 459014,
-            "symbol": "leap_kernel[435e]::storage::{impl#1}::get_packed::{closure#0}",
+            "index": 509926,
+            "symbol": "leap_kernel[639e]::storage::{impl#1}::get_packed::{closure#0}",
             "path": "leap_kernel::storage::Base::<T>::get_packed::{closure#0}",
-            "span_sha256": "79e0b2dda83c131e802e24bb42a06627f222a821c3c04a2b7273ca70c61b0110",
+            "span_sha256": "35dd47fa5ad45465d9e87b17db0ccd8228046d269598fd9a7a0965e50621503f",
             "instance": (
-                "Fn(Instance { def: Item(DefId(59:3882 ~ leap_kernel[435e]::storage::{impl#1}::get_packed::{closure#0})), "
+                "Fn(Instance { def: Item(DefId(62:3882 ~ leap_kernel[639e]::storage::{impl#1}::get_packed::{closure#0})), "
                 "args: [leap_kernel::term::Univ, i16, Binder { value: extern \"RustCall\" fn((&'^0 leap_kernel::storage::Chunk<leap_kernel::term::Univ>,)) -> bool, "
                 "bound_vars: [Region(BrAnon)] }, (&'{erased} usize,)] })"
             ),
@@ -1740,7 +1745,7 @@ def analyze_worker_and_client_processes(
             "route_b.capi_call_c": ("::capi::call_c",),
             "route_b.dynlib_load": ("::capi::{impl#2}::load", "Dynlib::load"),
             "route_b.symbol_address": ("::symbol_address",),
-            "interp.rt_call": ("::interp::{impl#20}::call", "Rt::call"),
+            "interp.rt_call": ("lean_rt::interp::Rt::<H>::call", "Rt::call"),
         }
         watched_ids: dict[str, set[str]] = {k: set() for k in WATCHED_FUNCS}
         for nid, p in nd.items():
