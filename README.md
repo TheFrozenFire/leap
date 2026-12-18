@@ -31,8 +31,8 @@ Full Mathlib from-source build with leap 4.36-0.9 (measured at a611a785ca, which
 | --- | --- | ---: | ---: | ---: |
 | Mathlib from source (root workspace) | Wall time | 27m 56s | 14m 33s | 1.92× faster |
 | Mathlib from source (root workspace) | Peak memory (anon / PSS) | 4.93 / 6.44 GiB | 2.54 / 3.79 GiB | 0.51× / 0.59× |
-| Mathlib from source (project dependency) | Wall time | pending | pending | pending |
-| Mathlib from source (project dependency) | Peak memory (anon / PSS) | pending | pending | pending |
+| Mathlib from source (project dependency) | Wall time | 28m 05s | 14m 38s | 1.92× faster |
+| Mathlib from source (project dependency) | Peak memory (anon / PSS) | 4.70 / 7.03 GiB | 2.54 / 3.75 GiB | 0.54× / 0.53× |
 
 See the [project build comparison](bench/projects/README.md) for pinned revisions, diagnostic compatibility, build times and peak memory across Lean projects.
 
