@@ -1,12 +1,25 @@
 module
 public meta import Lean.Elab.Tactic.BuiltinTactic
+public meta import Lean.Elab.Command
 public section
 
 /-! Without `Elab.async`, a command's linters run in place, before the snapshot tasks of the theorems it elaborates
 under `set_option Elab.async true in` are done: they see their proofs' info trees as `elabAsync`'s holes, and report
 before the proofs' messages. -/
 
+open Lean Elab Command in
+elab "asyncOptionWrap " c:command : command => elabCommand c
+
+open Lean Elab Command in
+elab "asyncOptionTwice " c1:command " then " c2:command : command => do elabCommand c1; elabCommand c2
+
+-- Commands Lean code elaborates keep their proofs' trees behind holes of their own, filled when the linters wait.
+asyncOptionTwice theorem asyncOptionFirst (h : True) : True := by exact h
+  then theorem asyncOptionSecond (k : True) (j : True) : True := by exact k
+
 set_option Elab.async false
+
+asyncOptionWrap set_option Elab.async true in theorem asyncOptionWrapped (h : True) : True := by exact h
 
 set_option Elab.async true in
 theorem asyncOptionHole (h : True) : True := by exact h
