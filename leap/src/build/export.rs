@@ -169,7 +169,7 @@ impl<'a> Env<'a> {
     fn new(mut sources: Vec<Source<'a>>, modules: &[String]) -> Result<Self, String> {
         let mut st = Store::empty();
         let no_renames = FxHashMap::default();
-        let mut at = FxHashMap::default();
+        let mut at: FxHashMap<Name, (u32, u32)> = FxHashMap::default();
         let mut order = Vec::new();
         let mut twice = Vec::new();
         for (m, src) in sources.iter_mut().enumerate() {
@@ -308,13 +308,13 @@ fn quick_cmp_aux(names: &crate::name::Names, a: Name, b: Name) -> std::cmp::Orde
     if a == b { return Equal; }
     if a.is_anon() { return Less; }
     if b.is_anon() { return Greater; }
-    match (names.part(a), names.part(b)) {
+    let last = match (names.part(a), names.part(b)) {
         (Part::Num(x), Part::Num(y)) => x.cmp(&y),
         (Part::Num(_), Part::Str(_)) => Less,
         (Part::Str(_), Part::Num(_)) => Greater,
         (Part::Str(x), Part::Str(y)) => names.sym_str(x).cmp(names.sym_str(y)),
-    }
-    .then_with(|| quick_cmp_aux(names, names.prefix(a), names.prefix(b)))
+    };
+    last.then_with(|| quick_cmp_aux(names, names.prefix(a), names.prefix(b)))
 }
 
 /// A term's class under Lean's `Expr` equality with metadata removed and `nondep` cleared, as lean4export's
