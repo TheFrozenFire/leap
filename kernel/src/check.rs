@@ -29,6 +29,7 @@ pub(crate) fn check_declaration(
     let r = loop {
         let frozen = t.frozen();
         let mut en = Engine::new(
+            limits.nat_max_size,
             t,
             Some(&frozen),
             env,
@@ -166,11 +167,12 @@ impl<'a> Checker<'a> {
     /// values in `store`, which may hold values of earlier checkers over the
     /// same terms.
     /// A checker resolving spellings in `context` (in `env` without one).
-    pub(crate) fn new(t: Terms, env: &'a Environment, context: &'a crate::synthetic::Context, store: Store, params: Vec<Name>) -> Self {
-        Self::with_safety(t, env, context, store, params, false)
+    pub(crate) fn new(nat_max_size: u64, t: Terms, env: &'a Environment, context: &'a crate::synthetic::Context, store: Store, params: Vec<Name>) -> Self {
+        Self::with_safety(nat_max_size, t, env, context, store, params, false)
     }
 
     pub(crate) fn with_safety(
+        nat_max_size: u64,
         t: Terms,
         env: &'a Environment,
         context: &'a crate::synthetic::Context,
@@ -180,7 +182,7 @@ impl<'a> Checker<'a> {
     ) -> Self {
         store.new_local_context();
         Self {
-            en: Engine::new(t, None, env, context, store, params, unsafe_, false),
+            en: Engine::new(nat_max_size, t, None, env, context, store, params, unsafe_, false),
             gadgets: None,
             #[cfg(test)]
             probes: Probes::default(),
@@ -191,6 +193,7 @@ impl<'a> Checker<'a> {
     /// spanning both would, it gives each local the value it had there. No
     /// checker may have been made over the store in between.
     pub(crate) fn continuing(
+        nat_max_size: u64,
         t: Terms,
         env: &'a Environment,
         context: &'a crate::synthetic::Context,
@@ -201,7 +204,7 @@ impl<'a> Checker<'a> {
         local_binders: Vec<(u32, Expr)>,
     ) -> Self {
         let mut ck = Self {
-            en: Engine::new(t, None, env, context, store, params, unsafe_, false),
+            en: Engine::new(nat_max_size, t, None, env, context, store, params, unsafe_, false),
             gadgets: None,
             #[cfg(test)]
             probes: Probes::default(),

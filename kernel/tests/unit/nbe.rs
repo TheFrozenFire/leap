@@ -54,6 +54,7 @@ mod tests {
     /// An engine over an empty environment.
     fn engine(environment: &Environment) -> Engine<'_> {
         Engine::new(
+            crate::limits::DEFAULT_NAT_MAX_SIZE,
             Terms::new(),
             None,
             environment,
@@ -125,7 +126,7 @@ mod tests {
         let literal = input.t.app(s, literal);
         input.declare(Declaration::Definition { signature: signature(two, nt), value: literal, hints: crate::env::Hints::Regular(1), safety: Safety::Safe }).unwrap();
         input.flush().unwrap();
-        let mut en = Engine::new(std::mem::take(&mut input.t), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(crate::limits::DEFAULT_NAT_MAX_SIZE, std::mem::take(&mut input.t), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let unfolded = en.named(two, &[]);
         let value = en.eval(ROOT, literal).ok().unwrap();
         en.budget = crate::limits::Budget::from(crate::limits::Limits::spent());
@@ -143,6 +144,7 @@ mod tests {
         let wrapper = input.env.name("wrappedSucc");
         let opaque = input.env.name("opaqueNat");
         let mut en = Engine::new(
+            crate::limits::DEFAULT_NAT_MAX_SIZE,
             std::mem::take(&mut input.t), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
         );
         let succ = en.named(input.env.name_map()["Nat.succ"], &[]);
@@ -205,11 +207,11 @@ mod tests {
         input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
         let huge = 1u64 << 32;
         for (op, base, count, reason) in [
-            ("Nat.pow", 2u64, NUMERAL_MAX_BYTES / 8 + 1, "maximum numeral size"),
+            ("Nat.pow", 2u64, crate::limits::DEFAULT_NAT_MAX_SIZE / 8 + 1, "maximum numeral size"),
             ("Nat.pow", 2, huge, "32-bit unsigned integer"),
             ("Nat.pow", 1, huge, "32-bit unsigned integer"),
             ("Nat.pow", 0, huge, "32-bit unsigned integer"),
-            ("Nat.shiftLeft", 1, (NUMERAL_MAX_BYTES - 8) * 8, "size exceeds the maximum"),
+            ("Nat.shiftLeft", 1, (crate::limits::DEFAULT_NAT_MAX_SIZE - 8) * 8, "size exceeds the maximum"),
             ("Nat.shiftLeft", 1, huge, "32-bit unsigned integer"),
         ] {
             let f = input.t.constant(input.env.name_map()[op], &[]);
@@ -236,6 +238,7 @@ mod tests {
         let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
         input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
         let mut engine = Engine::new(
+            crate::limits::DEFAULT_NAT_MAX_SIZE,
             std::mem::take(&mut input.t), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
         );
         let zero = engine.nat(BigUint::zero());
@@ -261,6 +264,7 @@ mod tests {
         let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
         input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
         let mut engine = Engine::new(
+            crate::limits::DEFAULT_NAT_MAX_SIZE,
             std::mem::take(&mut input.t), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
         );
         let (add, modulo) = (input.env.name_map()["Nat.add"], input.env.name_map()["Nat.mod"]);
@@ -345,7 +349,7 @@ mod tests {
         let literal = t.node(Node::Str(Arc::new(String::new())));
         let rec_expr = t.constant(rec, &[]);
         let call = t.app(rec_expr, literal);
-        let mut en = Engine::new(t, None, env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(crate::limits::DEFAULT_NAT_MAX_SIZE, t, None, env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let call = en.eval_term(call).unwrap();
         let Val::Neutral(Head::Const(_, ls, _), sp) = en.view().val(call) else { unreachable!() };
         en.iota(rec, ls, sp).ok().expect("iota verdict").is_none()
@@ -431,7 +435,7 @@ mod tests {
         let seven = terms.node(Node::Nat(BigUint::from(7u32).into()));
         let body = terms.node(Node::Lam(ty, seven));
         let function = terms.node(Node::Lam(ty, body));
-        let mut en = Engine::new(terms, None, &environment, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(crate::limits::DEFAULT_NAT_MAX_SIZE, terms, None, &environment, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let fallback = en.eval(ROOT, function).ok().unwrap();
         en.s.unfolded.insert((add, List(0)), fallback);
         let plus = en.push(Val::Neutral(Head::Const(add, List(0), Class::Definition), 0));
@@ -468,7 +472,7 @@ mod tests {
     #[test]
     fn nested_type_comparison_aborts_an_exhausted_argument_probe() {
         let env = Environment::new();
-        let mut en = Engine::new(Terms::new(), None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(crate::limits::DEFAULT_NAT_MAX_SIZE, Terms::new(), None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let prop = en.sort(0);
         let one = en.s.u.succ(0);
         let type_ = en.sort(one);
@@ -490,6 +494,7 @@ mod tests {
     fn lambda_body_congruence_does_not_read_conversion_cache() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::DEFAULT_NAT_MAX_SIZE,
             Terms::new(),
             None,
             &environment,
@@ -533,6 +538,7 @@ mod tests {
         let (fork, lease) = terms.fork_leased();
         let frozen = fork.frozen();
         let mut engine = Engine::new(
+            crate::limits::DEFAULT_NAT_MAX_SIZE,
             fork,
             Some(&frozen),
             &environment,
@@ -579,6 +585,7 @@ mod tests {
     fn value_failures_allocate_expressions_only_at_the_boundary() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::DEFAULT_NAT_MAX_SIZE,
             Terms::new(),
             None,
             &environment,
@@ -620,6 +627,7 @@ mod tests {
     fn diagnostic_readback_failures_retain_outer_binders() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::DEFAULT_NAT_MAX_SIZE,
             Terms::new(),
             None,
             &environment,
@@ -658,6 +666,7 @@ mod tests {
     fn sparse_cached_local_type_discards_unmentioned_rigid_captures() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::DEFAULT_NAT_MAX_SIZE,
             Terms::new(),
             None,
             &environment,
@@ -705,7 +714,7 @@ mod tests {
     #[test]
     fn diagnostics_read_only_mentioned_environment_cells() {
         let environment = Environment::new();
-        let mut engine = Engine::new(Terms::new(), None, &environment, &crate::synthetic::Context::LIVE, Store::default(), Vec::new(), false, false);
+        let mut engine = Engine::new(crate::limits::DEFAULT_NAT_MAX_SIZE, Terms::new(), None, &environment, &crate::synthetic::Context::LIVE, Store::default(), Vec::new(), false, false);
         let prop = engine.t.node(Node::Sort(0));
         let value = engine.sort(0);
         let env = engine.extend(ROOT, value);
@@ -775,6 +784,7 @@ mod tests {
     fn closedness_cache_tracks_immutable_graphs_and_is_cleared_with_values() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::DEFAULT_NAT_MAX_SIZE,
             Terms::new(),
             None,
             &environment,
@@ -819,6 +829,7 @@ mod tests {
     fn exact_variables_follow_binders_lets_and_projections() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::DEFAULT_NAT_MAX_SIZE,
             Terms::new(),
             None,
             &environment,
@@ -855,6 +866,7 @@ mod tests {
     fn sparse_environment_keys_preserve_referenced_values_and_universes() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::DEFAULT_NAT_MAX_SIZE,
             Terms::new(),
             None,
             &environment,
@@ -932,6 +944,7 @@ mod tests {
     fn sparse_frames_preserve_only_support_across_boundaries_and_gaps() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::DEFAULT_NAT_MAX_SIZE,
             Terms::new(),
             None,
             &environment,
@@ -1002,6 +1015,7 @@ mod tests {
     fn sparse_key_caches_are_store_owned_accounted_and_cleared_before_id_reuse() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::DEFAULT_NAT_MAX_SIZE,
             Terms::new(),
             None,
             &environment,
@@ -1048,6 +1062,7 @@ mod tests {
     fn pruned_environment_cache_preserves_support_and_closedness_when_masks_change() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::DEFAULT_NAT_MAX_SIZE,
             Terms::new(), None, &environment, &crate::synthetic::Context::LIVE, Store::default(), Vec::new(), false, false,
         );
         let one = engine.nat(BigUint::one());
@@ -1082,7 +1097,7 @@ mod tests {
     fn structure_eta_at_a_local(input: &mut crate::parse::Input, n: Name) -> (bool, bool) {
         let ty = input.t.constant(n, &[]);
         let mut ck =
-            crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
+            crate::check::Checker::new(crate::limits::DEFAULT_NAT_MAX_SIZE, std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let a = ck.local(ty, None, None);
         let b = ck.local(ty, None, None);
         let convertible = ck.defeq(a, b).unwrap();
@@ -1201,7 +1216,7 @@ mod tests {
         // Ex.mk.{0} P p projects a proof.
         let mk_zero = input.t.constant(mk, &[0]);
         let proved = input.t.apps(mk_zero, &[truth, proof]);
-        let mut ck = crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
+        let mut ck = crate::check::Checker::new(crate::limits::DEFAULT_NAT_MAX_SIZE, std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let forged = ck.en.eval_term(forged).unwrap();
         assert!(ck.en.project(forged, ex, 0).is_err());
         let proved = ck.en.eval_term(proved).unwrap();
@@ -1234,7 +1249,7 @@ mod tests {
             levels.sort_unstable();
             levels.dedup();
         }
-        let mut ck = crate::check::Checker::new(t, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
+        let mut ck = crate::check::Checker::new(crate::limits::DEFAULT_NAT_MAX_SIZE, t, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let store = &mut ck.en.s.u;
         let zero = store.level(Univ::Zero);
         let one = store.level(Univ::Succ(zero));
@@ -1274,7 +1289,7 @@ mod tests {
     fn checked_field_projection(input: &mut crate::parse::Input, n: Name) -> bool {
         let ty = input.t.constant(n, &[]);
         let mut ck =
-            crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
+            crate::check::Checker::new(crate::limits::DEFAULT_NAT_MAX_SIZE, std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let x = ck.local(ty, None, None);
         let xv = ck.en.eval_term(x).unwrap();
         let tv = ck.en.eval_term(ty).unwrap();
@@ -1380,7 +1395,7 @@ mod tests {
         let app_130 = t.node(Node::App(b0, b130));
         let app_150 = t.node(Node::App(b0, b150));
         t.freeze();
-        let mut en = Engine::new(t, None, &env_map, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(crate::limits::DEFAULT_NAT_MAX_SIZE, t, None, &env_map, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let mut e = ROOT;
         let mut vals = Vec::new();
         let mut lv = 0;
@@ -1453,7 +1468,7 @@ mod tests {
         let env_map = Environment::new();
         let prop = t.node(Node::Sort(0));
         t.freeze();
-        let mut en = Engine::new(t, None, &env_map, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(crate::limits::DEFAULT_NAT_MAX_SIZE, t, None, &env_map, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let mut e = ROOT;
         let mut lv = 0;
         for _ in 0..5u32 {
@@ -1552,7 +1567,7 @@ mod tests {
         let dep_redex = t.node(Node::App(dep_lam, a_const));
         let expected_dep_ty = t.node(Node::App(p_const, a_const));
         t.freeze();
-        let mut en = Engine::new(t, None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(crate::limits::DEFAULT_NAT_MAX_SIZE, t, None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let t_closed = en.infer(true, ROOT, closed_redex).ok().unwrap();
         let pv = en.eval(ROOT, prop).ok().unwrap();
         assert_eq!(en.conv_types(t_closed, pv).ok(), Some(true));
@@ -1762,6 +1777,7 @@ mod tests {
         let env = Environment::new();
         let f0 = t.node(Node::Free(0));
         let mut ck = crate::check::Checker::new(
+            crate::limits::DEFAULT_NAT_MAX_SIZE,
             t,
             &env,
             &crate::synthetic::Context::LIVE,
@@ -1805,6 +1821,7 @@ mod tests {
                 .unwrap();
                 let lit = t.node(Node::Str(Arc::new("hi".to_string())));
                 let mut ck = crate::check::Checker::with_safety(
+                    crate::limits::DEFAULT_NAT_MAX_SIZE,
                     t,
                     &env,
                     &crate::synthetic::Context::LIVE,
@@ -1865,6 +1882,7 @@ mod tests {
         let bad_sort = t.node(Node::Pi(ax_e, prop));
         let good_tele = t.node(Node::Pi(ax_e, ind_e));
         let mut ck = crate::check::Checker::new(
+            crate::limits::DEFAULT_NAT_MAX_SIZE,
             t,
             &env,
             &crate::synthetic::Context::LIVE,
@@ -1934,6 +1952,7 @@ mod tests {
                 .unwrap();
                 let x_e = t.constant(x, &[]);
                 let mut ck = crate::check::Checker::with_safety(
+                    crate::limits::DEFAULT_NAT_MAX_SIZE,
                     t,
                     &env,
                     &crate::synthetic::Context::LIVE,
@@ -2019,6 +2038,7 @@ mod tests {
         .unwrap();
         let x_e = t.constant(x, &[]);
         let mut ck = crate::check::Checker::with_safety(
+            crate::limits::DEFAULT_NAT_MAX_SIZE,
             t,
             &env,
             &crate::synthetic::Context::LIVE,
