@@ -35,6 +35,8 @@ A definitional equality below includes typing of both endpoints. In a well-forme
 
 Result A supplies the corresponding nested theorems in its certified environment. Write `A ≃ B` for metalean's `TypeEq`, a chain of equalities at sorts.
 
+Each subsection below gives a **Successful operation** followed by its **Obligation in E and Γ**:
+
 ### Full inference of source e, returning type value t
 
 Given scoped denotable input and the certified context/substitution, exhibit a translation e* and a type T represented by t with `e* : T`. Full checking against a known type A additionally yields `e* : A`. If A is supplied as raw input, certify first that it is a type. A public “theorem” must have type in Prop. See `Checker/Fast/Spec.lean::InferSpec, CheckSpec, TypedSpec, CheckSpec.ofInfer`.
@@ -136,6 +138,8 @@ A key is adequate when equal keys imply the entry theorem is applicable at the h
 A source-level term ID is stable only in its immutable arena lineage. A typed result can move from a checked predecessor to a larger visible prefix by `Defeq.map`; moving to a sibling or an earlier prefix needs an independently established common origin or a dependency-local theorem.
 
 An ordinary environment extension preserves existing logical declarations. Publishing a recursor, replacing a provisional axiom with a constructor, changing a level-name mapping, or rewinding a scratch arena is not such a weakening. A failed lookup becoming successful can also change an *operational* answer.
+
+Each subsection below names the **Store data and physical key** followed by its **Invariant and admissible hits**:
 
 ### `u, imported, lists/list_ids, const_lists, level_eqs, substs/subst_ids, subst_levels, subst_lists`
 
@@ -247,6 +251,8 @@ This counts conditional mathematical redundancies. Applying them in the executab
 
 “Proved given” refers to the stated implication. If the needed bridge is open, unconditional removal from that implementation is conjectural. Rust symbol names without a path refer to `kernel/src/nbe.rs`. Baseline metalean theorems are mechanized. Result A for nested blocks has a paper proof.
 
+Each subsection below states the **Check and disposition**, followed by its **Exact premise at the call** and **Derivation, source of the premise and implementation status**:
+
 ### 1. `conv_lambdas` innermost body type inference/comparison. **Removable.**
 
 - **Exact premise at the call:** Separately typed lambdas in one world, successful domain conversion and strong recursive comparison of their opened bodies. At an explicitly shared Π, a homogeneous recursive comparison suffices.
@@ -318,6 +324,8 @@ This counts conditional mathematical redundancies. Applying them in the executab
 - **Derivation, source of the premise and implementation status:** **Proved given** discipline 6 by nested Lemma 3.3(2–3). The correspondence of the generator and exported rules to those objects is open. Keep original constructor and family-only specialization witnesses. A RHS having an independently checked type does not identify the equation it computes.
 
 The remaining decisions apply both to the twelve sites and to other callers. A local consequence assuming a stronger caller premise does not count as another globally removable check.
+
+Each subsection below names a **Check or guard** followed by the **Decision and reason**:
 
 ### Proof irrelevance
 
@@ -398,6 +406,8 @@ For `d x := unpack x x`, the closed term `d (pack d)` proves False. Checking tha
 Construct the forward and inverse telescope substitutions and prove their action on the result indices, minor binders and RHS. See `kernel/src/inductive.rs` and `lab/ideas/kernel-soundness/nested-inductive-metatheory.md` §2.2.
 
 ## Metatheorems used by the contract
+
+Each subsection below gives a **Statement and use** followed by its **Evidence and status**:
 
 ### Typing both endpoints, regularity, syntactic inversion for the introduction/elimination being observed and conversion at an equal type
 
@@ -494,6 +504,8 @@ Measured on Mathlib (about 595 G instructions total), the remaining removable ch
 - **Site 12** (retyping generated recursors and rules): **nothing measurable**.
 
 The table below lists the principal remaining differences between the Lean value kernel and `kernel/src/nbe.rs` across representation, reduction, forcing/search order, caches/keys, and checks performed, ranked by what closing each is worth (measured check-removal cost on Mathlib and significance for end-to-end equivalence).
+
+Each subsection below is titled by **Rank & category**, followed by the **Lean value kernel** status, the **Rust kernel** status, and the **Side that changes and why**:
 
 ### **1. Checks & caches** (48 G / 72% of check removals, measured as the cost of those checks on Mathlib)
 
@@ -600,6 +612,8 @@ The table below lists the principal remaining differences between the Lean value
 ## Open bridges and their cost
 
 The ordering below is a qualitative order of speed exposure. Only the cited native workload has a timing bound. A semantic bridge can be mandatory for correctness even when its absence costs little per comparison.
+
+Each subsection below gives the **Priority and open statement** followed by the **Nearest justified technique and cost**:
 
 ### 1. Native reference, arithmetic and bigint refinement
 
