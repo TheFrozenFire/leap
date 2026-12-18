@@ -1,4 +1,4 @@
-# leap 🐸
+# leap <img src="assets/leap-frog.gif" width="48" align="absmiddle" alt="">
 
 Leap is a **fast, experimental Lean 4 toolchain** written from scratch in Rust. It runs on existing Lean 4 projects as a drop-in `lake` replacement.
 
@@ -24,7 +24,7 @@ curl -fsSL https://raw.githubusercontent.com/zksecurity/leap/main/install.sh | s
 leap build
 ```
 
-For Mathlib projects, run `leap cache get` to fetch Leap's prebuilt dependency cache.
+Run `leap cache get` to fetch your dependencies prebuilt from Leap's binary cache. It holds the packages in [`release/cached-packages.txt`](release/cached-packages.txt), Mathlib among them; to get another package cached, see [binary cache](release/README.md#binary-cache).
 
 Leap has its own LSP that is compatible with the popular Lean4 VS code extension, see [editor setup](https://github.com/zksecurity/leap/blob/main/.agents/skills/leap/SKILL.md#language-server-and-editor-setup).
 
