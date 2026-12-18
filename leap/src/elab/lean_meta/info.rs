@@ -1460,7 +1460,7 @@ impl Conv {
         if !o.is_external()
             && o.is_persistent()
             && rt.host.hs.immutable_image_contains(&rt.host.im, o.addr())
-            && (o.scalar_field::<u64>(o.num_objs(), 0) & (0b111u64 << 40)) == 0
+            && (o.erase().scalar_field::<u64>(o.erase().num_objs(), 0) & (0b111u64 << 40)) == 0
         {
             return Ok(o.to_owned());
         }
