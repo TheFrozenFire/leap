@@ -1789,6 +1789,12 @@ fn startup_pack_key<'a>(sections: impl Iterator<Item = (&'a [u8; 32], usize)>) -
 fn workspace_subpack(
     dir: &std::path::Path, hashes: &rustc_hash::FxHashSet<[u8; 32]>, bytes: usize,
 ) -> Option<([u8; 32], std::path::PathBuf, std::path::PathBuf)> {
+    workspace_subpack_min(dir, hashes, bytes, 3, 4)
+}
+
+fn workspace_subpack_min(
+    dir: &std::path::Path, hashes: &rustc_hash::FxHashSet<[u8; 32]>, bytes: usize, min_num: usize, min_den: usize,
+) -> Option<([u8; 32], std::path::PathBuf, std::path::PathBuf)> {
     let mut best = None;
     let mut covered = 0;
     for file in std::fs::read_dir(dir).ok()?.flatten() {
@@ -1796,9 +1802,9 @@ fn workspace_subpack(
         if path.extension().is_none_or(|ext| ext != "idx") { continue; }
         let Ok(index) = std::fs::read(&path) else { continue };
         let Ok((key, _, entries)) = bincode::deserialize::<([u8; 32], usize, Vec<([u8; 32], PackedSection)>)>(&index) else { continue };
-        if entries.len() * 4 < hashes.len() * 3 || entries.iter().any(|(hash, _)| !hashes.contains(hash)) { continue; }
+        if entries.len() * min_den < hashes.len() * min_num || entries.iter().any(|(hash, _)| !hashes.contains(hash)) { continue; }
         let size = entries.iter().map(|(_, e)| e.size).sum::<usize>();
-        if size <= covered || size * 4 < bytes * 3 { continue; }
+        if size <= covered || size * min_den < bytes * min_num { continue; }
         let pack = path.with_extension("pack");
         if pack.is_file() && key == startup_pack_key(entries.iter().map(|(hash, e)| (hash, e.size))) {
             covered = size;
@@ -2029,8 +2035,13 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
     let (key, pack_path, idx_path) = if pack_path.is_file() && idx_path.is_file() {
         (key, pack_path, idx_path)
     } else if ALLOW_STARTUP_PACK_CREATE.with(std::cell::Cell::get)
-        && let Some(paths) = workspace_subpack(pack_path.parent().expect("region-packs dir"), &seen_hashes,
-            raw.iter().map(|r| r.3).sum())
+        && let Some(paths) = workspace_subpack_min(
+            pack_path.parent().expect("region-packs dir"),
+            &seen_hashes,
+            raw.iter().map(|r| r.3).sum(),
+            if is_multi_module_build() { 3 } else { 1 },
+            4,
+        )
     {
         paths
     } else if allow_create {

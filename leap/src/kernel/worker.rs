@@ -197,6 +197,11 @@ enum Request {
     /// Take the dependencies' kernel image at the path, of their bootstrap sections `(index, hash)` in replay order, as
     /// the kernel: before any other module.
     LoadBootstrapImage(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
+    /// Load an optional prefix bootstrap image and replay the remaining sections directly in this worker.
+    LoadAndReplayBootstrap(
+        Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>,
+        BootstrapSections,
+    ),
     /// Take the dependencies' kernel image at the path, as `LoadBootstrapImage` does, as an import root's kernel
     /// (`snapshot::load_bootstrap_mapped_root`), which publishes nothing.
     LoadRootImage(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
@@ -1297,6 +1302,26 @@ impl BuildKernel {
                 w.finish()?;
                 w.request(&Request::LoadBootstrapImage(path.to_path_buf(), sections.clone()));
                 w.pending_bootstrap = Some(sections);
+                Ok(())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    /// Load an optional prefix bootstrap image and replay the remaining dependency sections asynchronously
+    /// directly inside this worker (avoiding a blocking multi-batch bootstrap image write before elaboration).
+    pub fn load_and_replay_bootstrap_async(
+        &mut self,
+        base: Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>,
+        sections: BootstrapSections,
+        order: Vec<(u32, crate::artifact::Hash)>,
+    ) -> Result<(), String> {
+        match self {
+            Self::Background(w) => {
+                w.finish()?;
+                w.request(&Request::LoadAndReplayBootstrap(base, sections));
+                w.pending_bootstrap = Some(order);
                 Ok(())
             }
             #[cfg(test)]
@@ -2527,7 +2552,7 @@ impl Kept {
 /// Whether the worker makes its open layers part of the module before `request`: at the module's boundaries.
 fn settles(request: &Request) -> bool {
     matches!(request, Request::RegisterModule { .. } | Request::RegisterModules(..) | Request::ImportSection(..) | Request::ImportCachedSection(..)
-        | Request::AllowPreexisting(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..)
+        | Request::AllowPreexisting(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..) | Request::LoadAndReplayBootstrap(..)
         | Request::LoadRootImage(..) | Request::NewRoot | Request::EnterRoot { .. } | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Fork(..)
         | Request::WriteImage(..) | Request::StartWriteImage(..) | Request::PublishFrozen | Request::Retire | Request::Quit)
 }
@@ -3688,6 +3713,7 @@ fn requests(
                 | Request::CommitModule(_)
                 | Request::RollbackModule
                 | Request::LoadBootstrapImage(..)
+                | Request::LoadAndReplayBootstrap(..)
                 | Request::LoadRootImage(..)
                 | Request::WriteBootstrapImage(..)
                 | Request::WriteImage(..)
@@ -3830,6 +3856,51 @@ fn requests(
                     }
                     Ok(Vec::new())
                 }),
+            Request::LoadAndReplayBootstrap(base, set) => {
+                imports_since_trim = 0;
+                endpoint.imports_since_image_trim = 0;
+                endpoint.replayed_count = 0;
+                let start = if let Some((path, secs)) = base.as_ref()
+                    && !secs.is_empty()
+                    && secs.len() < set.sections.len()
+                {
+                    match load_bootstrap_image(path, secs) {
+                        Ok((input, map)) => {
+                            let _ = crate::expr::release_mmap_pages(&map);
+                            *BASE_IMAGE.lock().unwrap() = Some(std::sync::Arc::downgrade(&map));
+                            endpoint.image = Some(map);
+                            *kernel = Kernel { input, to: super::ToKernel::new() };
+                            secs.len()
+                        }
+                        Err(_) => {
+                            endpoint.image = None;
+                            *kernel = Kernel::empty(bootstrap_threads());
+                            0
+                        }
+                    }
+                } else {
+                    endpoint.image = None;
+                    *kernel = Kernel::empty(bootstrap_threads());
+                    0
+                };
+                if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
+                    eprintln!(
+                        "  kernel.image: live-replaying {}/{} modules (prefix {start})",
+                        set.sections.len() - start,
+                        set.sections.len()
+                    );
+                }
+                let res = (|| -> Result<Vec<u8>, String> {
+                    for (m, _) in &set.sections[start..] {
+                        kernel.input.name_native_module(m.index, &m.name).map_err(|e| e.to_string())?;
+                    }
+                    replay_bootstrap_sections(kernel, &set.partial_axioms, &set.sections[start..])?;
+                    release_checking_memory(kernel)?;
+                    endpoint.replayed_count = set.sections.len() - start;
+                    Ok(Vec::new())
+                })();
+                res
+            }
             Request::LoadRootImage(path, sections) => load_root_image(&path, &sections)
                 .map(|(input, map)| {
                     imports_since_trim = 0;
@@ -7026,6 +7097,82 @@ mod tests {
         ).unwrap();
         assert!(base.declared(&st, b_n));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_and_replay_bootstrap_with_concurrent_start_restage_and_check() {
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.ancestors().map(|d| d.join("leap-elab")).find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("no leap-elab binary above {}", exe.display()));
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("leap-live-bootstrap-{pid}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let a_n = st.names.of("A");
+        let b_n = st.names.of("B");
+        let c_n = st.names.of("C");
+        let c_a = Const { name: a_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let c_b = Const { name: b_n, lparams: vec![], ty: st.cnst(a_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let c_c = Const { name: c_n, lparams: vec![], ty: st.cnst(b_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let env = crate::env::Env::new(Vec::new());
+
+        let mut prod = BuildKernel::start_bin(&bin).unwrap();
+        prod.register_modules(&[(0, "M0".into()), (1, "M1".into())]).unwrap();
+        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() };
+        prod.begin_module(m0.clone()).unwrap();
+        prod.check(&st, &env, &[&c_a]).unwrap();
+        let (h0, sec0) = prod.commit_module(Provenance::Source).unwrap();
+        let base_img = dir.join("base.image");
+        prod.write_image(&base_img).unwrap();
+
+        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() };
+        prod.begin_module(m1.clone()).unwrap();
+        prod.check(&st, &env, &[&c_b]).unwrap();
+        let (h1, sec1) = prod.commit_module(Provenance::Source).unwrap();
+        drop(prod);
+
+        let sec0_path = dir.join("m0.sec");
+        let sec1_path = dir.join("m1.sec");
+        std::fs::write(&sec0_path, &sec0).unwrap();
+        std::fs::write(&sec1_path, &sec1).unwrap();
+        let boot = BootstrapSections {
+            partial_axioms: Vec::new(),
+            sections: vec![
+                (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() },
+                 SectionAt { path: sec0_path, offset: 0, len: sec0.len() as u64, hash: h0 }),
+                (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() },
+                 SectionAt { path: sec1_path, offset: 0, len: sec1.len() as u64, hash: h1 }),
+            ],
+        };
+        let order = vec![(0, h0), (1, h1)];
+
+        let mut worker = BuildKernel::start_bin(&bin).unwrap();
+        worker.load_and_replay_bootstrap_async(Some((base_img, vec![(0, h0)])), boot, order.clone()).unwrap();
+        worker.await_bootstrap_image().unwrap();
+        assert_eq!(worker.installed_sections(), order.as_slice());
+
+        let out_img = dir.join("out.image");
+        let snap = worker.start_restage(&out_img).unwrap();
+        assert_eq!(snap, order);
+
+        worker.register_modules(&[(2, "M2".into())]).unwrap();
+        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(1, h1)], partial_axioms: Vec::new() };
+        worker.begin_module(m2).unwrap();
+        worker.check(&st, &env, &[&c_c]).unwrap();
+        let (_h2, _sec2) = worker.commit_module(Provenance::Source).unwrap();
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !out_img.exists() {
+            assert!(std::time::Instant::now() < deadline, "concurrent StartWriteImage did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        drop(worker);
+
+        let (_input, _map) = load_bootstrap_image(&out_img, &order).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
