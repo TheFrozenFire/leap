@@ -4,7 +4,7 @@ import ReleaseAudit.Coverage
 namespace ReleaseAudit
 open Aeneas Aeneas.Std Leap.EndStatement Leap.Statement Layered.Stateful Layered.Host
 
-/-- Every `AbiEntry` permitted by `InventoryModeledM6`: the session entries, the fifteen M6-only
+/-- Every `AbiEntry` permitted by `MultiProcess.ConsumerCallsCovered`: the session entries, the fifteen M6-only
 entries, and the stateless exempt entry `.snapshotPath`. -/
 def modeledEntriesM6 : List AbiEntry :=
   .snapshotPath ::
@@ -30,9 +30,9 @@ private theorem callM6_entry_mem (c : MultiProcess.Call) : c.entry ∈ modeledEn
     right; right
     decide
 
-/-- Decidable check spanning both complete consumer inventories against `InventoryModeledM6`,
-using actual `CallM6` constructors as witnesses plus the explicit `.snapshotPath` exemption.
-Note: `InventoryModeledM6` (`DagSim.lean`) is an applicability check beside `kernel_sound_dag`. -/
+/-- Decidable check spanning both complete consumer inventories against `MultiProcess.ConsumerCallsCovered`,
+using actual `MultiProcess.Call` constructors as witnesses plus the explicit `.snapshotPath` exemption.
+Note: `MultiProcess.ConsumerCallsCovered` (`MultiProcessAPI.lean`) is an applicability check beside `Leap.Statement.MultiProcess.kernel_sound`. -/
 theorem inventoryModeledM6_iff (b : BuildIdentity) :
     MultiProcess.ConsumerCallsCovered b ↔
       (b.elaborator.inventory ++ b.cli.inventory).all (modeledEntriesM6.contains ·) = true := by
@@ -79,12 +79,12 @@ theorem inventoryModeledM6_iff (b : BuildIdentity) :
       · exact ⟨.cloneCheckers 0, rfl⟩
       · exact ⟨.bindCheckers 0 0, rfl⟩
 
-/-- Negative check: `Input::count` (`.count`) is explicitly rejected by `InventoryModeledM6`. -/
+/-- Negative check: `Input::count` (`.count`) is explicitly rejected by `MultiProcess.ConsumerCallsCovered`. -/
 theorem modeledEntriesM6_rejects_count : modeledEntriesM6.contains .count = false := by
   decide
 
 /-- Negative check: any build whose elaborator or CLI inventory contains `.count` fails
-`InventoryModeledM6`. -/
+`MultiProcess.ConsumerCallsCovered`. -/
 theorem not_inventoryModeledM6_of_count (b : BuildIdentity)
     (hc : AbiEntry.count ∈ b.elaborator.inventory ∨ AbiEntry.count ∈ b.cli.inventory) :
     ¬ MultiProcess.ConsumerCallsCovered b := by

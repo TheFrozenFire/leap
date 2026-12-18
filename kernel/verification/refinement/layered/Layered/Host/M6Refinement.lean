@@ -21,7 +21,7 @@ import LeapRefinement.Host.WriteBootstrapPublication
 
 Layer (B) refinement for the multi-process M6 call surface:
 connects `RunsM6 b relied tr` to `SimpleHost.RunsM6Of pureM6Program relied tr`
-(`runsM6_to_simpleHost`, consumed by `DagSim.runsM6_to_simpleSystem` → `kernel_sound_dag`).
+(`runsM6_to_simpleHost`, consumed by `DagSim.runsM6_to_simpleSystem` → `Leap.Statement.MultiProcess.kernel_sound`).
 
 Components:
 - Public-state, argument, writeback, leave-state, and caller-drop bridge (`HostStateM6.toSimple`,

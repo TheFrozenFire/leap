@@ -6,8 +6,8 @@ public import LeapRefinement.Host.Occurrence
 # The caller's obligations
 
 What a program that embeds the kernel must respect at the kernel's public boundary, for any ABI: Rust's ownership
-discipline on the handles it passes (`Borrowing`) and the pairing of each call's entry with its return
-(`ReturnPairing`). Together they are `WellBehavedCaller`.
+discipline on the handles it passes (`CallerBorrowing`) and the pairing of each call's entry with its return
+(`CallReturnPairing`). Together they are `WellBehavedCaller`.
 -/
 
 @[expose] public section
@@ -79,9 +79,9 @@ def CallReturnPairing (log : List (Label A p)) : Prop :=
 /-- A receiver handle (`D.retiredOnUnwind c`, i.e. the affected `Input`) of a call that left
 unwound is not passed to any later public call (`kernel-end-statement-leap.md`).
 Other handles (such as a shared `Checkpoint` token
-on `commitCp`) keep their normal discipline, caller `dropPublic` of any live handle (including the
+on `commitCheckpoint`) keep their normal discipline, caller `dropPublic` of any live handle (including the
 retired `Input` or a live shared token) remains admitted, and moved handles remain non-`Live` under
-`Borrowing` (so neither a later call nor `dropPublic` can use them). -/
+`CallerBorrowing` (so neither a later call nor `dropPublic` can use them). -/
 def NoReuseAfterUnwind (D : HandleDiscipline A) (log : List (Label A p)) : Prop :=
   ∀ pre l post, log = pre ++ l :: post →
     ∀ c args, l.observation = .leaveUnwoundABI c args →

@@ -28,7 +28,7 @@ Outlines M6d against the rank-based site order
 `HostSimM6`, `CertReg`, `dag_trace_sim`, and `soundDagTranscript_of_traceSim`:
 1. The serial step graph (`StepSessionM6`, `StepGraphM6`, `ExecPinnedM6`, `held_owners_distinct`), `RunsM6`
    over the concurrent host `ExecToConcurrentM6` (`Layered.Stateful.DagHost`), `thaw_in_run`, `CallM6.entry`,
-   `InventoryModeledM6`. The call surface is in `Layered.Stateful.DagTypes`.
+   `MultiProcess.ConsumerCallsCovered`. The pure call surface is in `LeapRefinement.Statement.MultiProcessAPI`.
 2. Open-checkpoint tracking (`OpenCp`, `cpStep`, `cpStackAt`, `OwnsModule`, `IsRollbackAtM6`,
    `RollsBackToM6`), rank-based causal wiring `DagWiring F`, `HasBlake3CollisionM6`, `ReadableM6`,
    `ReadableDag`, rank-terminating settled-declaration pass (`AcceptedStateM6`, `stepOwn`,
@@ -42,7 +42,7 @@ Outlines M6d against the rank-based site order
    to `Model.KM.Inv`, `QuotEqNameM6`, `Model.ArtifactsCertified`, and `AcceptedSyncM6`.
 5. Well-founded strong induction along `W.wf` (`dag_trace_sim`), settled-prefix soundness
    (`soundDagTranscript_of_traceSim`, `m6_depClosed_consistent`), and top-level assembly
-   (`pure_kernel_sound_multi_process`, `kernel_sound_dag`).
+   (`pure_kernel_sound_multi_process`, `kernel_sound_multi_process_assembled`).
 -/
 
 namespace Layered.Stateful
@@ -15066,7 +15066,7 @@ theorem dag_trace_sim {F : List MultiProcess.Transcript} (W : MultiProcess.Artif
           exact htakeEq.trans hTakeComp
   · exact .inl ((hasBlake3CollisionM6_iff_not_noHashCollision F).mpr hnc)
 
-/-! ### 6. M6d per-part consistency & top-level `kernel_sound_dag` -/
+/-! ### 6. M6d per-part consistency & top-level `kernel_sound_multi_process_assembled` -/
 
 private theorem canonicalQuotTypeAt_fam_mem {qk : Model.QuotKind} {fam mkName eqName : Model.Name}
     {ps : List Model.Name} (hne : qk ≠ .type) (hlen : ps.length = Model.quotArity qk) :

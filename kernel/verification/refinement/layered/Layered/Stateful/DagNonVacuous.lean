@@ -15,7 +15,7 @@ module artifact (`beginModuleArtifact`), and commits it (`commitModuleArtifact`)
 process 1 creates an ordinary input (`newInput oneThread`), names module `0` as `"M"`, and imports
 the exact same `(bytes, hash)` (`importModuleArtifact`), returning `.source`.
 
-This witness establishes that the hypotheses of `kernel_sound_dag` are jointly satisfiable on a
+This witness establishes that the hypotheses of `Leap.Statement.MultiProcess.kernel_sound` are jointly satisfiable on a
 non-trivial cross-process module import without BLAKE3 collision. Because the example module is
 empty, it makes no claim about replaying declarations.
 -/
@@ -29,7 +29,7 @@ open Leap.Refinement.Fixpoint (bind_eq_ok)
 
 /-! ### 1. Public statement -/
 
-/-- A concrete two-process non-vacuity witness for `kernel_sound_dag` over an empty module:
+/-- A concrete two-process non-vacuity witness for `Leap.Statement.MultiProcess.kernel_sound` over an empty module:
 process 0 commits an empty module artifact and process 1 imports the exact same bytes and hash,
 satisfying `RunsM6`, `DagWiring`, and `¬ HasBlake3CollisionM6`. This exhibits a valid cross-process
 module import over an empty module and makes no claim about replaying a declaration. -/
@@ -1150,7 +1150,7 @@ private theorem twoProcess_wiring_and_noCollision {b : BuildIdentity}
     3, 2, 0, 0, 0, witnessArg, witnessBytes, witnessHash, .source,
     by rw [htr₀]; rfl, by rw [htr₁]; rfl, rfl⟩
 
-/-- Concrete two-process non-vacuity witness for `kernel_sound_dag` over an empty module `"M"`:
+/-- Concrete two-process non-vacuity witness for `Leap.Statement.MultiProcess.kernel_sound` over an empty module `"M"`:
 process 0 creates an ordinary input (`newInput witnessOneThread`), names module `0` as `"M"`,
 opens and commits the empty module artifact (`beginModuleArtifact` + `commitModuleArtifact`), and
 process 1 creates an ordinary input, names module `0` as `"M"`, and imports the exact same bytes

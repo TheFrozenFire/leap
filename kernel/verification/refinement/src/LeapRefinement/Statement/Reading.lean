@@ -6,8 +6,8 @@ public import LeapRefinement.Statement.Realizes
 /-!
 # Reading handles
 
-What each handle of one input stands for (`Meaning`), how a meaning reads the raw levels, nodes, name keys,
-declarations and rows the kernel returns (`Meaning.read*`), and when a builder or inspection call agrees with it
+What each handle of one input stands for (`HandleInterp`), how an interpretation reads the raw levels, nodes, name keys,
+declarations and rows the kernel returns (`HandleInterp.read*`), and when a builder or inspection call agrees with it
 (`BuilderAgrees`, `InspectionAgrees`).
 -/
 
@@ -26,13 +26,13 @@ structure HandleInterp where
   level : U32 → Option ULevel
   term : U32 → Option Term
 
-/-- Extension order on `Meaning` (pointwise extension of all three partial maps). -/
+/-- Extension order on `HandleInterp` (pointwise extension of all three partial maps). -/
 def HandleInterp.le (m₁ m₂ : HandleInterp) : Prop :=
   (∀ h v, m₁.name h = some v → m₂.name h = some v) ∧
   (∀ h v, m₁.level h = some v → m₂.level h = some v) ∧
   (∀ h v, m₁.term h = some v → m₂.term h = some v)
 
-/-- `LE` notation instance for pointwise handle-interpretation extension (`Meaning.le`). -/
+/-- `LE` notation instance for pointwise handle-interpretation extension (`HandleInterp.le`). -/
 instance : LE HandleInterp := ⟨HandleInterp.le⟩
 
 /-- Decode a raw `Kernel.level_ast.Univ` in meaning `m`. -/
@@ -97,7 +97,7 @@ def InspectionAgrees (m : InputId → HandleInterp) (ev : Event) : Prop :=
       ∃ t, (m iid).readNode nd = some t ∧ (m iid).term h = some t
   | _, _ => True
 
-/-! ### Decoding raw ABI declaration and row structures in a `Meaning` (§1.9) -/
+/-! ### Decoding raw ABI declaration and row structures in a `HandleInterp` (§1.9) -/
 
 /-- Decodes a raw declaration signature (name, universe parameters, and type) using handle interpretation `m`. -/
 def HandleInterp.readSig (m : HandleInterp) (s : Kernel.declaration.Signature) : Option Signature := do
@@ -173,7 +173,7 @@ def HandleInterp.readQuotStr (s : String) : Option QuotKind :=
 
 /-- Decode a raw `Kernel.env.Kind` in `m`. Note `Kernel.env.Kind.Quot` carries only the quotient
 kind string (not family/`Eq` names), so `.quotient qk .anonymous .anonymous` is produced;
-`RowMatchesE` matches only `qk`. -/
+`DeclRowMatchesEnv` matches only `qk`. -/
 def HandleInterp.readKind (m : HandleInterp) : Kernel.env.Kind → Option Kind
   | .Axiom => some .axiom
   | .Definition v h => do pure (.definition (← m.term v) (HandleInterp.readHints h))

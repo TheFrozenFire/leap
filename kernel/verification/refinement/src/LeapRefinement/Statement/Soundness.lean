@@ -7,9 +7,9 @@ public import Model.Host
 /-!
 # Soundness of a transcript
 
-Which handle meanings a transcript has (`Readable`), what it accepted on each input (`accepted`), when a set of
+Which handle interpretations a transcript has (`ValidHandleInterp`), what it accepted on each input (`settledDecls`), when a set of
 declarations is dependency-closed, uses only the standard axioms, and is consistent, and the two notions the
-theorems are stated with: `SoundTranscript` and `NonVacuous`.
+theorems are stated with: `SoundTranscript` and `AdmitsAcceptingAndRejectingRuns`.
 -/
 
 @[expose] public section
@@ -63,7 +63,7 @@ structure ValidHandleInterp (tr : Transcript) (ms : Nat → InputId → HandleIn
     | .declare iid raw, .Ok () => ((ms i iid).readDecl raw).isSome
     | _, _ => True
 
-/-! ### The settled declaration pass (`accepted`, §1.9) -/
+/-! ### The settled declaration pass (`settledDecls`, §1.9) -/
 
 /-- State of the transcript pass for one input: declarations seen so far (each paired with whether
 a settling call has succeeded after it), plus the LIFO stack of checkpoint snapshots. -/
@@ -114,7 +114,7 @@ def settledDeclsState (tr : Transcript) (ms : Nat → InputId → HandleInterp) 
 def settledDecls (tr : Transcript) (ms : Nat → InputId → HandleInterp) (iid : InputId) : List Decl :=
   ((settledDeclsState tr ms iid).decls.filter (·.2)).map (·.1)
 
-/-! ### `DepClosed`, `StandardAxioms`, and `Consistent` (§1.11) -/
+/-! ### `DependencyClosed`, `StandardAxioms`, and `Consistent` (§1.11) -/
 
 /-- `d` can generate recursor name `n` (`T.rec` for a type `T` of `d`, or `T₀.rec_k` under the
 first type for a block with nested occurrences). -/

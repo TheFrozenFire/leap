@@ -3,11 +3,11 @@ module
 public import LeapRefinement.Statement.Reading
 
 /-!
-# End-statement `QueryAnswerHolds`, `InspectAnswerHolds`, `RowMatchesE`, and `OrientedRuleRhs` (milestone 5.0, `kernel-end-statement-leap.md` §1.10)
+# End-statement `QueryAnswerHolds`, `InspectAnswerHolds`, `DeclRowMatchesEnv`, and `RecursorRuleRhs` (milestone 5.0, `kernel-end-statement-leap.md` §1.10)
 
 Tree-level peeling helpers (`peelBinders`, `peelPis`, `peelLams`, `Term.appSpine`), local telescope
-judgments (`PeelTeleReads`, `LocalTeleWF`, `ReturnedDomainsMatch`), oriented recursor rule syntax
-(`globalMinorIdx`, `OrientedRuleRhs`), row-inspection specification (`RowMatchesE`), `QueryAnswerHolds`, and `InspectAnswerHolds`.
+judgments (`PeelTeleReads`, `LocalContextWF`, `ReturnedDomainsMatch`), oriented recursor rule syntax
+(`globalMinorIdx`, `RecursorRuleRhs`), row-inspection specification (`DeclRowMatchesEnv`), `QueryAnswerHolds`, and `InspectAnswerHolds`.
 -/
 
 @[expose] public section
@@ -36,7 +36,7 @@ def peelPis : Nat → Term → Option (List Term × Term)
 abbrev peelLams := Model.peelLams
 
 /-- Decodes `n` peeled outer `lam`/`letE` query-context binders into a Metalean local context `Ξ`.
-Sequential reading of `n` peeled `lam`/`letE` binders into `Ξ : LocalTele ζ ps.length n m`. -/
+Sequential reading of `n` peeled `lam`/`letE` binders into `Ξ : LocalContext ζ ps.length n m`. -/
 inductive PeelTeleReads {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : List Name) :
     {n m : Nat} → List (Term ⊕ (Term × Term)) → LocalContext ζ ps.length n m → Prop where
   | nil : PeelTeleReads E ρ ps List.nil .nil
