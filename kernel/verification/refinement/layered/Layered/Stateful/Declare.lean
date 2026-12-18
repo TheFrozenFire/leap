@@ -7036,13 +7036,13 @@ private theorem quotientCheckSignature {cfg : limits.Config} {s : parse.Input} {
     (fun _ => by simpa only [eqAt, Option.getD_some] using denName)
     (terms.symm ▸ typeU) (fun h => terms.symm ▸ typeV h) checkPhys.terms.terms.levels.zeroAt0 (by cases qk <;> exact tag) run
 
-private theorem primitive_eq_gate {s : parse.Input} {k : Model.K} {rows : U32 → Option env.Decl}
+private theorem primitive_eq_gate {cfg : limits.Config} {s : parse.Input} {k : Model.K} {rows : U32 → Option env.Decl}
     {eq : Option U32} {t1 : term.Terms} {eqGate}
     (termsOK : TermsPhysOK s.t) (keys : NameKeysOK s.env) (envRows : EnvRows s.env rows)
     (envNames : EnvNamesIn rows (arenaLen s.env.names)) (envHandles : EnvHandlesIn s.t rows)
     (sound : SafeQuotientRows s rows k.entries) (hinv : Model.Inv k)
     (heq : ∀ e, eq = some e → e.val < arenaLen s.env.names)
-    (universeStage : QuotTerms s t1) (eqRun : QPrim.eqGate s eq t1 = .ok eqGate) :
+    (universeStage : QuotTerms s t1) (eqRun : QPrim.eqGate cfg s eq t1 = .ok eqGate) :
     match eqGate with
     | .inl (terms, eq') => QuotTerms s terms ∧ TermsPrefix t1 terms ∧ eq' = eq ∧
         (∀ key nm, eq = some key → DenotesName s key nm → Model.HasCanonicalEqAt nm (Model.logical k.entries))

@@ -178,7 +178,7 @@ private theorem validation_branch {α : Type} {p : Prop} [Decidable p] {l r : Re
   · exact .inl h
   · exact .inr h
 
-private theorem builtins_validate_quotient_terms {cfg : limits.Config} {t out : term.Terms}
+private theorem builtins_validate_quotient_terms {t out : term.Terms}
     {ev : env.Environment} {d : env.Decl} {kind : String} {res : DeclareVerdict}
     (kindEq : d.kind = .Quot kind)
     (call : builtins.validate t ev synthetic.Context.LIVE d = .ok (res, out)) : out = t := by
@@ -680,11 +680,12 @@ resume_proof quotient_declare_twin_repM := by
     quotient_refused_ex .names eqTrace
   rename_i passed₃
   cases passed₃
-  obtain ⟨lim, cursor₆', limRun, run⟩ := body_bind_ok run
+  obtain ⟨lim, cursor₆', limRun, runL⟩ := body_bind_ok run
   obtain ⟨_, rfl⟩ := body_read_ok limRun
   replace legal₁₀ := allReplies_suffix (u := [_]) legal₁₀
   refine accepting_pick lim.config ?_
-  obtain ⟨⟨checked, input₆⟩, cursor₆, primRun, run⟩ := body_bind_ok run
+  clear run
+  obtain ⟨⟨checked, input₆⟩, cursor₆, primRun, run⟩ := body_bind_ok runL
   have legal₁₁ := quotientSourceRest legal₁₀ primRun
   obtain ⟨-, grow₅, bounds₅⟩ := quotient_name_trace_repM rep startBound eqTrace
   have rowOK₅ := packed_quotient_row

@@ -6233,7 +6233,7 @@ private theorem worker_probe_stop (x : In Engine.probe_spines_loop.index)
     let out : Out Engine.probe_spines_loop.index := .inr
       (r, first.t, first.packed, first.extra, first.decl_meta, first.env, first.context, first.s,
         first.params, first.locals, first.local_binders, first.local_infer, first.local_eval,
-        first.local_values, first.scope, first.unsafe_, first.known, first.string_expansion_supported,
+        first.local_values, first.scope, first.unsafe_, first.known, first.config, first.string_expansion_supported,
         first.eager, first.native, first.wanted, first.d, first.depth, first.depth_limit, first.budget,
         first.admission, first.in_whnf, first.first_trial_env, first.trial_evals, false, first.failure,
         iter, fun r => r)

@@ -263,9 +263,9 @@ private theorem name_quot_ctor_keys {input output : env.Environment} {n : U32}
 
 /-- Only the optional constructor spelling can change the name keys
 before the primitive sort check. -/
-theorem quotient_replay_name_keys {input output : parse.Input} {row : env.Decl} {display : U32}
+theorem quotient_replay_name_keys {cfg : limits.Config} {input output : parse.Input} {row : env.Decl} {display : U32}
     (keys : NameKeysOK input.env) (hcomp : input.env.compact_name_intern = none)
-    (replayed : quotient.check_replayed input row display = Result.ok (.Ok (), output)) :
+    (replayed : quotientReplayedAt cfg input row display = Result.ok (.Ok (), output)) :
     NameKeysOK output.env ∧ output.env.compact_name_intern = none ∧ NameBindingsKept input.env output.env := by
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, atCtor, _, primitive, _⟩ := quotient_replayed_calls replayed
   rw [quotient_primitive_frame primitive]
@@ -490,14 +490,14 @@ private theorem mutual_definitions_compact {a b : parse.Input} {defs : alloc.vec
       exact hloop
 
 /-- Both name-table frames refer to the same actual precheck state. -/
-private theorem BlockPublication.name_fields {input output : parse.Input}
+private theorem BlockPublication.name_fields {cfg : limits.Config} {input output : parse.Input}
     {group : parse.artifact.decls.Group} {declarations : alloc.vec.Vec env.Decl}
     {reader tail : parse.artifact.wire.Reader} {start : Usize} {prior : U32 → Option env.Decl}
     (publication : BlockPublication input output group declarations reader tail start)
     (before : EnvRows input.env prior) :
     ∃ checked : parse.Input, envNameFields output.env = envNameFields checked.env ∧
       output.env.compact_name_intern = checked.env.compact_name_intern ∧
-      (checked = input ∨ ∃ row display, quotient.check_replayed input row display = Result.ok (.Ok (), checked)) := by
+      (checked = input ∨ ∃ row display, quotientReplayedAt cfg input row display = Result.ok (.Ok (), checked)) := by
   cases publication with
   | @inserted directory checked count reversed order kept saved checking terms work owners publish =>
     obtain ⟨_, _, _, names, _⟩ :=
@@ -512,8 +512,8 @@ private theorem BlockPublication.name_fields {input output : parse.Input}
 
 /-- Publication retains the decoder's name interning, including the
 optional quotient constructor spelling. -/
-theorem PayloadBlocksRead.preserves_name_keys {imports needs rows directory index block input reader
-    declarations output tail} (trace : PayloadBlocksRead imports needs rows directory index block
+theorem PayloadBlocksRead.preserves_name_keys {cfgAt : Std.Usize → limits.Config} {imports needs rows directory index block input reader
+    declarations output tail} (trace : PayloadBlocksRead cfgAt imports needs rows directory index block
       input reader declarations output tail) {prior : U32 → Option env.Decl}
     (table : EnvRows input.env prior) (keys : NameKeysOK input.env)
     (hcomp : input.env.compact_name_intern = none)

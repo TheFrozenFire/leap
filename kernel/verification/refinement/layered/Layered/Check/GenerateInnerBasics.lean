@@ -1000,7 +1000,7 @@ private theorem computationLoopFrame {cfg : limits.Config} :
           (hrhs' np ni nm nmin rules k ind kind rule rmem).shrink xn.cells⟩
 
 theorem computationRulesFrame : ComputationRulesFrame := by
-  intro rows inp inp' checks checks' recs run entry hterms
+  intro cfg rows inp inp' checks checks' recs run entry hterms
   unfold inductive.check_computation_rules at run
   obtain ⟨iter, start, run⟩ := bind_eq_ok run
   simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter] at start

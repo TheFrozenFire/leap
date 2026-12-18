@@ -408,10 +408,10 @@ theorem check_block_recorded_holderP {inp out : parse.Input}
       HolderOK recorded.t inp.env store.verdict_known store.native := by
   dsimp only at run
   rw [Twin.Body.Kernel.inductive.check_block.eq_body] at run
-  obtain ⟨_, start, read, run⟩ := body_bind_ok run
+  obtain ⟨_, start, read, cont⟩ := body_bind_ok run
   obtain ⟨_, rfl⟩ := body_read_ok read
   replace legal := allReplies_suffix (u := [_]) legal
-  obtain ⟨⟨store, recorded⟩, cursor, taken, _⟩ := body_bind_ok run
+  obtain ⟨⟨store, recorded⟩, cursor, taken, _⟩ := body_bind_ok cont
   obtain ⟨_, cut⟩ := body_prefix _ _ taken
   exact ⟨store, recorded, start, cursor, legal, taken, allReplies_suffix (cut ▸ legal),
     take_package_store_frameP hs hl hi envOK keysBase cached closed package base legal taken⟩

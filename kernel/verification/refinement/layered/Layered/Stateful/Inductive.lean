@@ -17624,7 +17624,7 @@ theorem clearRules_bounds {s : parse.Input} {d : env.Decl}
         ⟨row.2.1.1, by simp [alloc.vec.Vec.new]⟩, by intro _ impossible; cases impossible⟩
 
 /-- Clearing computation rules leaves a declaration's name unchanged. -/
-theorem clearRules_name {cfg : limits.Config} (d : env.Decl) : (clearRules d).name = d.name := by
+theorem clearRules_name (d : env.Decl) : (clearRules d).name = d.name := by
   cases h : d.kind <;> simp [clearRules, h]
 
 

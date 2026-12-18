@@ -757,7 +757,7 @@ theorem declare_checked_inductives_compact {inp out : parse.Input} {inds : Slice
     first | rfl | assumption
 
 /-- `inductive::declare_constructors` writes declarations only: the compact interning table stays. -/
-theorem declare_constructors_compact {cfg : limits.Config} {inp out : parse.Input} {ctors : Slice inductive.Ctor} {np : Usize}
+theorem declare_constructors_compact {inp out : parse.Input} {ctors : Slice inductive.Ctor} {np : Usize}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.declare_constructors inp ctors np = Result.ok (r, out)) :
     out.env.compact_name_intern = inp.env.compact_name_intern := by
@@ -770,7 +770,7 @@ theorem declare_constructors_compact {cfg : limits.Config} {inp out : parse.Inpu
 #decompose inductive.generate_inner GenInnerTrackC.split
   afterLets (branch 0 (full)) => GenInnerTrackC.stage2
 
-private theorem generate_inner_trackP_stage2 {P : parse.Input → Prop} (hP : TrackPred P)
+private theorem generate_inner_trackP_stage2 {cfg : limits.Config} {P : parse.Input → Prop} (hP : TrackPred P)
     {inp out : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice U32} {names : alloc.vec.Vec U32} {i1 : inductive.Ind}
     {ps levels : alloc.vec.Vec U32} {i3 : inductive.Ind} {params : alloc.vec.Vec U32}
@@ -778,7 +778,7 @@ private theorem generate_inner_trackP_stage2 {P : parse.Input → Prop} (hP : Tr
     {t2 : term.Terms} {checks1 checks' : nbe.Store} {v : U32 × alloc.vec.Vec U32}
     {r : core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool × U32 × (alloc.vec.Vec U32))
       (error_ast.Error error.Diagnostic)}
-    (run : GenInnerTrackC.stage2 inp inds ctors recnames names i1 ps levels i3 params
+    (run : GenInnerTrackC.stage2 inp cfg inds ctors recnames names i1 ps levels i3 params
       saved_locals saved_binders t2 checks1 v = Result.ok (r, out, checks'))
     (T : P inp) (hc : inp.env.compact_name_intern = none) :
     P out := by

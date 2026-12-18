@@ -963,6 +963,7 @@ private theorem builtins_validate_someShape_priv_ext {t t' : term.Terms} {ev : e
     obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective htake)
     obtain ⟨s2, _, h⟩ := bind_eq_ok h
     obtain ⟨v, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
     obtain ⟨ck, hck, h⟩ := bind_eq_ok h
     obtain ⟨⟨r, ck1⟩, hsig, h⟩ := bind_eq_ok h
     obtain ⟨⟨t3, _⟩, hparts, h⟩ := bind_eq_ok h

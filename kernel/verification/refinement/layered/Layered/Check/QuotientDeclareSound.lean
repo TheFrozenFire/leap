@@ -247,7 +247,7 @@ private theorem primitive_universes {t t₀ t₁ : term.Terms} {u v first : U32}
     cases Result.ok_injective rest
     exact ⟨hs, hOk, hw, hi, hx, by rw [atFirst]; exact hc, fun h => (liftKind h).elim⟩
 
-private theorem checked_type_no_free {cfg : limits.Config} {ck : check.Checker} {W : Layered.Nbe.World} {e : U32}
+private theorem checked_type_no_free {ck : check.Checker} {W : Layered.Nbe.World} {e : U32}
     (storeOK : StoreOK ck.en.t.u.levels ck.en.t.scope) (overlay : ck.en.packed.val = [])
     (seen : WorldMatches W ck.en) (closed : TermClosed ck.en.t e) : ¬ HasFree W e := by
   obtain ⟨raw, read, zero⟩ := closed
@@ -410,7 +410,7 @@ private theorem quotient_declare_eq_finish {cfg : limits.Config}
     (levelU : arenaCell t₁.u.levels (u.val) = Option.map level_ast.Univ.Param d.params.val[0]?)
     (levelV : kind = toStr "lift" → arenaCell t₁.u.levels v.val = Option.map level_ast.Univ.Param d.params.val[1]?)
     {eqGate : term.Terms × Option U32 ⊕ core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input}
-    (cont : QDecl.final
+    (cont : QDecl.final cfg
         { inp with env := e3 }
         d kind quot mk u v eqGate =
       .ok (core.result.Result.Ok (), checked))
@@ -614,7 +614,7 @@ private theorem quotient_declare_eq_finish {cfg : limits.Config}
   intro W agrees
   have initialInv := (store_default_inv (W := W) (env := e3) defaulted).1
   obtain ⟨_, Δ, inv, _, _, depth, psEq, unsafety, partial_, _, _⟩ :=
-    checker_with_safety_grown_inv initialInv opened
+    checker_with_safety_grown_inv (cfg := cfg) initialInv opened
   have closed6 : TermClosed ck6.en.t d.ty := ⟨rawTy, read6, closedTy⟩
   have noFree := checked_type_no_free store6 pack6 agrees closed6
   have grownMatch : WorldMatches W { ck.en with t := t6Start, locals := locals6, local_binders := binders6 } := by
@@ -639,7 +639,7 @@ private theorem quotient_declare_eq_finish {cfg : limits.Config}
     τ, u', Δ0, locals0, depth0.trans depth, params0.trans (psEq.trans cloned), unsafe0.trans unsafety,
     partial0.trans partial_, dInfer, dWhnf⟩
 
-private theorem quotient_declare_eq_tail
+private theorem quotient_declare_eq_tail {cfg : limits.Config}
     {inp : parse.Input}
     {inp' : parse.Input}
     {d : env.Decl}
@@ -688,7 +688,7 @@ private theorem quotient_declare_eq_tail
     (levels₁ : ArenaExtends inp.t.u.levels t₁.u.levels)
     (levelU : arenaCell t₁.u.levels (u.val) = Option.map level_ast.Univ.Param d.params.val[0]?)
     (levelV : kind = toStr "lift" → arenaCell t₁.u.levels v.val = Option.map level_ast.Univ.Param d.params.val[1]?)
-    (prim : QDecl.rest
+    (prim : QDecl.rest cfg
         { inp with env := e3 }
         d kind quot mk (some eq) u t₁ v =
       .ok (core.result.Result.Ok (), checked)) :
@@ -825,7 +825,7 @@ private theorem quotient_declare_eq_tail
     wf₁ inst₁ levels₁ levelU levelV cont rejects eqGet infoKind nParams nIndices badParams badCtors
     ctorIndex ctorGet next
 
-private theorem quotient_declare_primitive_tail
+private theorem quotient_declare_primitive_tail {cfg : limits.Config}
     {inp : parse.Input}
     {inp' : parse.Input}
     {d : env.Decl}
@@ -844,7 +844,7 @@ private theorem quotient_declare_primitive_tail
     (family : kind = toStr "type" ∧ quot = d.name ∧ eA = inp.env ∨ kind ≠ toStr "type" ∧ inp.env.name (toStr "Quot") = .ok (quot, eA))
     (nameMk : eA.name (toStr "Quot.mk") = .ok (mk, eB))
     (nameEq : eB.name (toStr "Eq") = .ok (eq, e3))
-    (primitive : quotient.check_primitive
+    (primitive : quotient.check_primitive cfg
         { inp with env := e3 }
         d kind quot mk (some eq) =
       .ok (core.result.Result.Ok (), checked))
@@ -960,13 +960,13 @@ private theorem quotient_declare_primitive_tail
     keeps safe absent namesOut mapOut keysOut package termsOut closed hEOut len readP scope₁
     store₁ wf₁ inst₁ levels₁ levelU levelV prim
 
-theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : Str} {k : String}
+theorem quotient_declare_sound {cfg : limits.Config} {inp inp' : parse.Input} {d : env.Decl} {kind : Str} {k : String}
     {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows) (hk : d.kind = .Quot k)
     (hks : ∃ x, StdModel.strOfString k = Result.ok x)
     (hroot : inp.root = false)
-    (h : quotient.declare inp d kind = Result.ok (.Ok (), inp')) :
+    (h : quotientDeclareAt cfg inp d kind = Result.ok (.Ok (), inp')) :
     ∃ (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
       inp'.package_verdicts = inp.package_verdicts ∧ ck6.en.s.native.contents.entries = [] ∧
       ((kind = toStr "type" ∧ quot = d.name ∧ eA = inp.env) ∨

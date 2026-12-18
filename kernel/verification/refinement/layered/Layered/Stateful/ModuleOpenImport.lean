@@ -1169,12 +1169,12 @@ private theorem ArtifactRegistrationTrace.fixed_frame
         exact keepTail key key nm named fixedName (by simpa only [← equal] using added)
       · exact addTail j h disp nm inTail named fixedName
 
-private theorem PayloadBlocksRead.registration_directory_indices
+private theorem PayloadBlocksRead.registration_directory_indices {cfgAt : Std.Usize → limits.Config}
     {imports : Slice parse.artifact.InstalledRows} {needs : Slice parse.artifact.arena.Needs}
     {rows : parse.artifact.arena.Rows} {dir : parse.artifact.decls.Directory}
     {index block : Usize} {input out : parse.Input}
     {reader tail : parse.artifact.wire.Reader} {declarations : List (List env.Decl)}
-    (payload : PayloadBlocksRead imports needs rows dir index block input reader declarations out tail)
+    (payload : PayloadBlocksRead cfgAt imports needs rows dir index block input reader declarations out tail)
     (bound : index.val + declarations.flatten.length ≤ Usize.max)
     {prior : U32 → Option env.Decl} (beforeRows : EnvRows input.env prior)
     (distinct : (declarations.flatten.map (·.name)).Nodup) :

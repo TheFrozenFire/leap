@@ -5247,7 +5247,7 @@ theorem nested_prefix_lit {cfg : limits.Config} {u : Bool} {gL : LitGate} {Allow
       (fun r hr => (not_rawBad_iff.mp (hnl r hr)).1), hpart⟩
 
 theorem nestedPrefixFrameAt (u : Bool) : NestedPrefixFrameAt u := by
-  intro rows inp inp1 inp2 inpR inds ctors recnames nst nst1 nst2 nested auxrecnames recmap G vs checks checks1
+  intro cfg rows inp inp1 inp2 inpR inds ctors recnames nst nst1 nst2 nested auxrecnames recmap G vs checks checks1
     hok hw hi env names route cache holder base store tables compact indsOK ctorsOK safeI safeC len good
     hnew hreplace hmapping hcount hrec
   obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, hi', hc',

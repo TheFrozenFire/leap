@@ -123,13 +123,13 @@ private theorem quotient_primitive_finish {cfg : limits.Config} {input output : 
 
 /-- The optional equality check of `check_primitive`: when it does not reject, it keeps the term
 store's physical facts and continues with its terms. -/
-private theorem quotient_eq_gate_accept {input : parse.Input} {t₁ : term.Terms} {eq : U32}
+private theorem quotient_eq_gate_accept {cfg : limits.Config} {input : parse.Input} {t₁ : term.Terms} {eq : U32}
     {eqGate : term.Terms × Option U32 ⊕ core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input}
     (store₁ : StoreOK t₁.u.levels t₁.scope) (wf₁ : LevelArenaWF t₁.u.levels) (inst₁ : InstOK t₁)
     (scope₁ : t₁.scope = input.t.scope)
     (rows : ∀ key row, env.Environment.get input.env key = Result.ok (.Ok row) →
       ∃ T, RawTermDenotes (termCell input.t.scope) row.ty T)
-    (eqRun : QPrim.eqGate input (some eq) t₁ = Result.ok eqGate)
+    (eqRun : QPrim.eqGate cfg input (some eq) t₁ = Result.ok eqGate)
     (rejects : ∀ {err : error_ast.Error error.Diagnostic} {state : parse.Input},
       eqGate = .inr (.Err err, state) → False) :
     ∃ t₄, eqGate = .inl (t₄, some eq) ∧ StoreOK t₄.u.levels t₄.scope ∧ LevelArenaWF t₄.u.levels ∧
@@ -304,7 +304,7 @@ theorem quotient_primitive_sort_entry {cfg : limits.Config} {input output : pars
 That step keeps the declaration reads and the same term operands. -/
 theorem replayed_quotient_sort_entry {cfg : limits.Config} {input output : parse.Input} {d : env.Decl} {display : U32}
     {prior : U32 → Option env.Decl}
-    (call : quotient.check_replayed input d display = Result.ok (.Ok (), output))
+    (call : quotientReplayedAt cfg input d display = Result.ok (.Ok (), output))
     (table : EnvRows input.env prior)
     (store : StoreOK input.t.u.levels input.t.scope) (levels : LevelArenaWF input.t.u.levels)
     (inst : InstOK input.t)

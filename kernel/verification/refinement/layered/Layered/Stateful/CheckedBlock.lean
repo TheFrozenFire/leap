@@ -2767,10 +2767,10 @@ private theorem check_block_run_frame {s s' : parse.Input} {k : Model.K} {g : Re
     NeutralFailCore s s' g rows ∧ BlockPackedFrame s s' := by
   obtain ⟨rest, run0⟩ := of_bodyAt hrun
   rw [Twin.Body.Kernel.inductive.check_block.eq_body] at run0
-  obtain ⟨lim, start, limRun, run0⟩ := body_bind_ok run0
+  obtain ⟨lim, start, limRun, cont⟩ := body_bind_ok run0
   obtain ⟨_, rfl⟩ := body_read_ok limRun
   replace hq := allReplies_suffix (u := [_]) hq
-  obtain ⟨⟨checks, taken⟩, mid, takeRun, run1⟩ := body_bind_ok run0
+  obtain ⟨⟨checks, taken⟩, mid, takeRun, run1⟩ := body_bind_ok cont
   have split := package_store_split_runP (g := g) (modelRows := rows) hin.store hin.unpoisoned hin.forward hin.marks
     ⟨hin.caches.baseHolder, hin.caches.constant⟩ hin.checkers hin.caches.cached hin.caches.declsClosed
     hin.caches.packageHolder hq takeRun
@@ -2837,10 +2837,10 @@ theorem check_block_neutral_runP {s s' : parse.Input} {k : Model.K} {g : RepGhos
   · subst settledDecls
     obtain ⟨rest, run0⟩ := of_bodyAt hrun
     rw [Twin.Body.Kernel.inductive.check_block.eq_body] at run0
-    obtain ⟨lim, start, limRun, run0⟩ := body_bind_ok run0
+    obtain ⟨lim, start, limRun, cont⟩ := body_bind_ok run0
     obtain ⟨_, rfl⟩ := body_read_ok limRun
     replace hq := allReplies_suffix (u := [_]) hq
-    obtain ⟨⟨checks, taken⟩, mid, takeRun, run1⟩ := body_bind_ok run0
+    obtain ⟨⟨checks, taken⟩, mid, takeRun, run1⟩ := body_bind_ok cont
     have split := package_store_split_runP (g := g) (modelRows := rows) hin.store hin.unpoisoned hin.forward hin.marks
       ⟨hin.caches.baseHolder, hin.caches.constant⟩ hin.checkers hin.caches.cached hin.caches.declsClosed
       hin.caches.packageHolder hq takeRun

@@ -592,7 +592,7 @@ private theorem checkAllRestoredLoopFrame {cfg : limits.Config} {rows : U32 → 
       exact ⟨eq, grow1.trans grow2, entry2, verdicts2.trans verdicts1⟩
 
 theorem restoredFrame : RestoredFrame := by
-  intro rows inp inp' checks checks' restored h entry
+  intro cfg rows inp inp' checks checks' restored h entry
   unfold inductive.check_all_restored at h
   obtain ⟨iter, -, h⟩ := bind_eq_ok h
   exact checkAllRestoredLoopFrame iter inp checks _ h inp' checks' rfl entry

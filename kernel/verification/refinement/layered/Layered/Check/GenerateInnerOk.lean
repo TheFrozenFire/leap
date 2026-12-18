@@ -547,7 +547,7 @@ private theorem generation_context_eq {before after : parse.Input}
   · rw [← same] at fresh
     exact (Nat.not_lt_of_ge issued fresh).elim
 
-private theorem generation_k_flag {cfg : limits.Config} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+private theorem generation_k_flag {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {terms : term.Terms} {ck : check.Checker} {result : U32} {k : Bool}
     (run : (if Slice.len inds = 1#usize then do
           let isZero ← universe.Terms.level_eq terms result 0#u32
@@ -609,7 +609,7 @@ private theorem generation_k_flag {cfg : limits.Config} {inds : Slice inductive.
 
 open scoped Model.ProofParts
 
-start_proof generate_inner_ok_parts {rows : U32 → Option env.Decl} {ctx : synthetic.Context}
+start_proof generate_inner_ok_parts {cfg : limits.Config} {rows : U32 → Option env.Decl} {ctx : synthetic.Context}
     {inp : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {G : Ghost}
     (hokI : StoreOK inp.t.u.levels inp.t.scope) (hlwI : LevelArenaWF inp.t.u.levels) (hinstI : InstOK inp.t)

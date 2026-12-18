@@ -48,7 +48,7 @@ theorem PackageCapture.envCtx {entry : parse.Input} {checks : nbe.Store} (p : Pa
   fun _ _ live => input_context_envOK live cache names route p.capture
 
 /-- The locals a checker saves before handing back its parts are the engine's locals. -/
-theorem saved_locals_eq {cfg : limits.Config} {en : nbe.Engine} {s : Slice (U32 × Option U32)} {sl : alloc.vec.Vec (U32 × Option U32)}
+theorem saved_locals_eq {en : nbe.Engine} {s : Slice (U32 × Option U32)} {sl : alloc.vec.Vec (U32 × Option U32)}
     (hs : nbe.Engine.impl.locals en = Result.ok s)
     (hsl : alloc.slice.Slice.to_vec (BuiltinClone (U32 × Option U32)) s = Result.ok sl) : sl = en.locals := by
   unfold nbe.Engine.impl.locals at hs
@@ -60,7 +60,7 @@ theorem saved_locals_eq {cfg : limits.Config} {en : nbe.Engine} {s : Slice (U32 
 
 open scoped Model.ProofParts
 
-start_proof generate_inner_calls_parts {inp out : parse.Input} {checks checksOut : nbe.Store}
+start_proof generate_inner_calls_parts {cfg : limits.Config} {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds ctors names decls recursive reflexive result indexLevels}
     (run : inductive.generate_inner inp cfg checks inds ctors names =
       Result.ok (.Ok (decls, recursive, reflexive, result, indexLevels), out, checksOut)) :

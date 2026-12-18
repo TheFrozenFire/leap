@@ -1789,7 +1789,7 @@ private def EqGatePost (s : parse.Input) (eq : Option U32) : EqGate → Prop
   | .inl (t, chosen) => QuotTerms s t ∧ chosen = eq
   | .inr _ => True
 
-private theorem rejectEqKind_run {cfg : limits.Config} (input : parse.Input) {q rest : Cursor pureSignature}
+private theorem rejectEqKind_run (input : parse.Input) {q rest : Cursor pureSignature}
     {gate : EqGate} {s : parse.Input} {eq : Option U32}
     (run : (Body.lift (σ := pureSignature) (rejectEqKind input)).eval
       (Body.lift (rejectEqKind input)).entry q = .ok (gate, rest)) :
@@ -1823,7 +1823,7 @@ local macro "quotient_gate_guard " test:term : tactic => `(tactic| (
 
 /- A returning run of the primitive check on a represented input replays its universe arity, prerequisite and
 equality stages with the source, up to the signature stage. -/
-start_proof quotientPrimitiveReach
+start_proof quotientPrimitiveReach {cfg : limits.Config}
     {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {d : env.Decl}
     {kind : Str} {quot mk : U32} {eq : Option U32} {r : QuotVerdict}
     {owner : Option InputId} {q rest : Cursor pureSignature}

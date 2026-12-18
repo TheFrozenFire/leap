@@ -110,7 +110,7 @@ instance (priority := high) : RecOutStrict
      Bool × Option nbe.Failure × core.ops.range.Range Usize ×
      (core.ops.range.Range Usize → core.ops.range.Range Usize)) where
   holds := fun _ t =>
-    let (_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, nv, wn, _, _, _, _, _, _, _, _, ab, _, _, _) := t
+    let (_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, nv, wn, _, _, _, _, _, _, _, _, ab, _, _, _) := t
     nv = .Recorded ∧ wn = none ∧ ab = false
 
 open Lean Meta Elab Command Tactic

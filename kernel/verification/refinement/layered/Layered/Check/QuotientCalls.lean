@@ -507,6 +507,392 @@ noncomputable def quotientReplayedAt
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input)
   | _ => _root_.Aeneas.Std.Result.fail .panic
 
+/-- `BlockReader::read_block`'s loop at the configuration `cfg` the `Limits::declaring()` read of the block's
+quotient check returns. -/
+noncomputable def readBlockLoop0At
+  (cfg : limits.Config) (self : parse.artifact.decls.BlockReader) (i : Std.U32) (input : parse.Input)
+  (reader : parse.artifact.wire.Reader) (group : parse.artifact.decls.Group)
+  (size : Std.Usize) (start : Std.Usize)
+  (declarations : alloc.vec.Vec env.Decl) (i1 : Std.Usize) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.Input × parse.artifact.wire.Reader)
+  := do
+  if i1 < size
+  then
+    let i2 ← lift (Std.Usize.wrapping_add start i1)
+    let (r, reader1) ←
+      parse.artifact.decls.BlockReader.declaration { self with block := i }
+        input reader group i2
+    match r with
+    | core.result.Result.Ok val =>
+      let declarations1 ← alloc.vec.Vec.push declarations val
+      let i3 ← lift (Std.Usize.wrapping_add i1 1#usize)
+      readBlockLoop0At cfg self i input reader1
+        group size start declarations1 i3
+    | core.result.Result.Err e =>
+      _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input, reader1)
+  else
+    let b ←
+      parse.artifact.decls.Group.Insts.CoreCmpPartialEqGroup.eq group
+        parse.artifact.decls.Group.Partial
+    let s : _root_.Sum _ ((core.result.Result Unit (error_ast.Error
+      error.Diagnostic)) × _ × _) ←
+      if b
+      then
+        do
+        let b1 ← parse.views.Input.has_partial_axioms input
+        if b1
+        then
+          let s1 := alloc.vec.Vec.deref declarations
+          let i2 ← core.slice.Slice.iter s1
+          let m ←
+            core.iter.traits.iterator.Iterator.map.default
+              (core.iter.traits.iterator.IteratorSliceIter env.Decl)
+              parse.artifact.decls.BlockReader.read_block.closure.Insts.CoreOpsFunctionFnMutTupleShared2DeclU32
+              i2 ()
+          let names ←
+            core.iter.traits.iterator.Iterator.collect.default
+              (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
+              (core.iter.traits.iterator.IteratorSliceIter env.Decl)
+              parse.artifact.decls.BlockReader.read_block.closure.Insts.CoreOpsFunctionFnMutTupleShared2DeclU32)
+              (core.iter.traits.collect.FromIteratorVec Std.U32) m
+          let ii ← alloc.vec.IntoIteratorVec.into_iter declarations
+          let m1 ←
+            core.iter.traits.iterator.Iterator.map.default
+              (core.iter.traits.iterator.IteratorVecIntoIter env.Decl)
+              parse.artifact.decls.BlockReader.read_block.closure_1.Insts.CoreOpsFunctionFnMutTupleDeclPairDeclU32
+              ii ()
+          let definitions ←
+            core.iter.traits.iterator.Iterator.collect.default
+              (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
+              (core.iter.traits.iterator.IteratorVecIntoIter env.Decl)
+              parse.artifact.decls.BlockReader.read_block.closure_1.Insts.CoreOpsFunctionFnMutTupleDeclPairDeclU32)
+              (core.iter.traits.collect.FromIteratorVec (env.Decl × Std.U32))
+              m1
+          let (r, input1) ← parse.Input.mutual_definitions input definitions
+          match r with
+          | core.result.Result.Ok _ =>
+            let ii1 ← alloc.vec.IntoIteratorVec.into_iter names
+            let iter ←
+              core.iter.traits.iterator.Iterator.enumerate.trait_default
+                (core.iter.traits.iterator.IteratorVecIntoIter Std.U32) ii1
+            let (input2, r1) ←
+              parse.artifact.decls.BlockReader.read_block_loop0_loop0 self iter
+                i input1 reader group size start i1
+                parse.artifact.decls.Group.Partial
+            _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Ok (),
+              input2, r1))
+          | core.result.Result.Err _ =>
+            _root_.Aeneas.Std.Result.ok (Sum.inr (r, input1, reader))
+        else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+      else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+    match s with
+    | Sum.inl _ =>
+      let b1 ←
+        parse.artifact.decls.Group.Insts.CoreCmpPartialEqGroup.eq group
+          parse.artifact.decls.Group.Inductive
+      let s1 : _root_.Sum _ ((core.result.Result Unit (error_ast.Error
+        error.Diagnostic)) × _ × _) ←
+        if b1
+        then
+          do
+          let d ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              env.Decl) declarations 0#usize
+          let b2 ←
+            match d.kind with
+            | env.Kind.Inductive _ _ _ _ _ _ _ _ _ =>
+              _root_.Aeneas.Std.Result.ok true
+            | _ => _root_.Aeneas.Std.Result.ok false
+          if b2
+          then
+            let s2 := alloc.vec.Vec.deref declarations
+            let r ← parse.artifact.decls.validate_inductive_links input s2
+            match r with
+            | core.result.Result.Ok _ =>
+              _root_.Aeneas.Std.Result.ok (Sum.inl ())
+            | core.result.Result.Err _ =>
+              _root_.Aeneas.Std.Result.ok (Sum.inr (r, input, reader))
+          else
+            let e ←
+              core.convert.IntoFrom.into
+                error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                (toStr
+                "kernel artifact inductive block does not start with a former")
+            _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err e,
+              input, reader))
+        else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+      match s1 with
+      | Sum.inl _ =>
+        let b2 ←
+          parse.artifact.decls.Group.Insts.CoreCmpPartialEqGroup.eq group
+            parse.artifact.decls.Group.BootstrapInductive
+        let s2 : _root_.Sum _ ((core.result.Result Unit (error_ast.Error
+          error.Diagnostic)) × _ × _) ←
+          if b2
+          then
+            do
+            let d ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                env.Decl) declarations 0#usize
+            let o ←
+              core.option.Option.as_deref (core.ops.deref.DerefArc
+                env.Identity) d.identity
+            let b3 ←
+              match o with
+              | none => _root_.Aeneas.Std.Result.ok false
+              | some i2 =>
+                match i2 with
+                | env.Identity.Inductive _ _ _ _ _ _ _ _ =>
+                  _root_.Aeneas.Std.Result.ok true
+                | _ => _root_.Aeneas.Std.Result.ok false
+            if b3
+            then _root_.Aeneas.Std.Result.ok (Sum.inl ())
+            else
+              let e ←
+                core.convert.IntoFrom.into
+                  error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                  (toStr
+                  "kernel bootstrap inductive block does not start with a former")
+              _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err e,
+                input, reader))
+          else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+        match s2 with
+        | Sum.inl _ =>
+          let b3 ←
+            parse.artifact.decls.Group.Insts.CoreCmpPartialEqGroup.eq group
+              parse.artifact.decls.Group.Single
+          let s3 : _root_.Sum (parse.artifact.decls.Directory × parse.Input)
+            ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+            parse.Input × parse.artifact.wire.Reader) ←
+            if b3
+            then
+              do
+              let d ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  env.Decl) declarations 0#usize
+              let b4 ←
+                match d.kind with
+                | env.Kind.Quot _ => _root_.Aeneas.Std.Result.ok true
+                | _ => _root_.Aeneas.Std.Result.ok false
+              let s4 ←
+                if b4
+                then
+                  do
+                  let d1 ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      env.Decl) declarations 0#usize
+                  let i2 ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      Std.U32) self.directory.display start
+                  let (r, input1) ← quotientReplayedAt cfg input d1 i2
+                  match r with
+                  | core.result.Result.Ok _ =>
+                    _root_.Aeneas.Std.Result.ok (Sum.inl (self.directory,
+                      input1))
+                  | core.result.Result.Err _ =>
+                    _root_.Aeneas.Std.Result.ok (Sum.inr (r, input1, reader))
+                else
+                  _root_.Aeneas.Std.Result.ok (Sum.inl (self.directory, input))
+              match s4 with
+              | Sum.inl _ => _root_.Aeneas.Std.Result.ok s4
+              | Sum.inr _ => _root_.Aeneas.Std.Result.ok s4
+            else _root_.Aeneas.Std.Result.ok (Sum.inl (self.directory, input))
+          match s3 with
+          | Sum.inl p =>
+            let (d, input1) := p
+            let b4 ←
+              match group with
+              | parse.artifact.decls.Group.Inductive =>
+                _root_.Aeneas.Std.Result.ok true
+              | parse.artifact.decls.Group.BootstrapInductive =>
+                _root_.Aeneas.Std.Result.ok true
+              | _ => _root_.Aeneas.Std.Result.ok false
+            let size1 ←
+              if b4
+              then _root_.Aeneas.Std.Result.ok 1#usize
+              else _root_.Aeneas.Std.Result.ok size
+            let o ← lift (Usize.checked_add input1.count size1)
+            let r ←
+              core.option.Option.ok_or o (toStr
+                "kernel artifact declaration count overflow")
+            match r with
+            | core.result.Result.Ok val =>
+              let (s4, deref_mut_back) ←
+                lift (alloc.vec.Vec.deref_mut declarations)
+              let s5 ← lift (core.slice.Slice.reverse s4)
+              let declarations1 := deref_mut_back s5
+              let s6 : _root_.Sum (parse.Input × parse.artifact.wire.Reader)
+                ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+                parse.Input × parse.artifact.wire.Reader) ←
+                parse.artifact.decls.BlockReader.read_block_loop0_loop1 d
+                  declarations1 { input1 with count := val } reader start
+                  0#usize
+              match s6 with
+              | Sum.inl p1 =>
+                let (input2, r1) := p1
+                _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (), input2,
+                  r1)
+              | Sum.inr t => _root_.Aeneas.Std.Result.ok t
+            | core.result.Result.Err e =>
+              let e1 ←
+                error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from»
+                  e
+              _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, input1,
+                reader)
+          | Sum.inr t => _root_.Aeneas.Std.Result.ok t
+        | Sum.inr t => _root_.Aeneas.Std.Result.ok t
+      | Sum.inr t => _root_.Aeneas.Std.Result.ok t
+    | Sum.inr t => _root_.Aeneas.Std.Result.ok t
+partial_fixpoint monotonicity by kernel_monotonicity
+
+/-- `BlockReader::read_block` at the configuration `cfg` of its quotient check's read. -/
+noncomputable def readBlockAt
+  (cfg : limits.Config) (self : parse.artifact.decls.BlockReader) (input : parse.Input)
+  (reader : parse.artifact.wire.Reader) (group : parse.artifact.decls.Group)
+  (size : Std.Usize) (start : Std.Usize) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.Input × parse.artifact.wire.Reader)
+  := do
+  readBlockLoop0At cfg self self.block input
+    reader group size start (alloc.vec.Vec.new env.Decl) 0#usize
+
+/-- `read_blocks`'s loop, the quotient check of block `block` at the configuration `cfgAt block`. -/
+noncomputable def readBlocksLoopAt
+  (cfgAt : Std.Usize → limits.Config) (imported : Slice parse.artifact.InstalledRows)
+  (needs : Slice parse.artifact.arena.Needs) (input : parse.Input)
+  (reader : parse.artifact.wire.Reader) (rows : parse.artifact.arena.Rows)
+  (directory : parse.artifact.decls.Directory) (index : Std.Usize)
+  (block : Std.Usize) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.Input × parse.artifact.wire.Reader)
+  := do
+  let i := alloc.vec.Vec.len directory.groups
+  if block < i
+  then
+    let group ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        parse.artifact.decls.Group) directory.groups block
+    let size ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+        directory.sizes block
+    let i1 ← lift (Std.Usize.wrapping_add block 1#usize)
+    let r ← parse.artifact.wire.index32 i1
+    match r with
+    | core.result.Result.Ok val =>
+      let (r1, input1, reader1) ←
+        readBlockAt (cfgAt block)
+          { imported, rows, needs, directory, block := val } input reader group
+          size index
+      match r1 with
+      | core.result.Result.Ok _ =>
+        let index1 ← lift (Std.Usize.wrapping_add index size)
+        let block1 ← lift (Std.Usize.wrapping_add block 1#usize)
+        readBlocksLoopAt cfgAt imported needs input1 reader1
+          rows directory index1 block1
+      | core.result.Result.Err _ =>
+        _root_.Aeneas.Std.Result.ok (r1, input1, reader1)
+    | core.result.Result.Err e =>
+      _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input, reader)
+  else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (), input, reader)
+partial_fixpoint monotonicity by kernel_monotonicity
+
+/-- `read_blocks` with the configurations `cfgAt` of its blocks' quotient checks. -/
+noncomputable def readBlocksAt
+  (cfgAt : Std.Usize → limits.Config) (input : parse.Input) (reader : parse.artifact.wire.Reader)
+  (imported : Slice parse.artifact.InstalledRows)
+  (rows : parse.artifact.arena.Rows)
+  (directory : parse.artifact.decls.Directory)
+  (needs : Slice parse.artifact.arena.Needs) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.Input × parse.artifact.wire.Reader)
+  := do
+  readBlocksLoopAt cfgAt imported needs input reader rows
+    directory 0#usize 0#usize
+
+/-- `artifact::replay` with the configurations `cfgAt` of the quotient checks of its blocks. -/
+noncomputable def replayAt
+  (cfgAt : Std.Usize → limits.Config) (input : parse.Input) (reader : parse.artifact.wire.Reader)
+  (module : parse.artifact.Module)
+  (provenance : parse.artifact.manifest.Provenance) :
+  Result ((core.result.Result (parse.artifact.arena.Rows × (alloc.vec.Vec
+    ((Array Std.U8 32#usize) × Std.U32))) (error_ast.Error error.Diagnostic)) ×
+    parse.Input)
+  := do
+  let (r, reader1) ←
+    parse.artifact.manifest.read_references reader input module
+  match r with
+  | core.result.Result.Ok val =>
+    let i := alloc.vec.Vec.len val
+    let imported := alloc.vec.Vec.with_capacity parse.artifact.InstalledRows i
+    let imported1 ← parse.artifact.replay_loop val imported 0#usize
+    let rows ← parse.artifact.arena.Rows.Insts.CoreDefaultDefault.default
+    let s := alloc.vec.Vec.deref imported1
+    let (r1, input1, reader2, rows1) ←
+      parse.artifact.arena.read_tables input reader1 s rows
+    match r1 with
+    | core.result.Result.Ok _ =>
+      let s1 := alloc.vec.Vec.deref imported1
+      let (r2, input2, reader3, rows2) ←
+        parse.artifact.decls.read_directory input1 reader2 s1 rows1 provenance
+      match r2 with
+      | core.result.Result.Ok val1 =>
+        let s2 := alloc.vec.Vec.deref imported1
+        let s3 := alloc.vec.Vec.deref val1.blocks
+        let s4 := alloc.vec.Vec.deref val1.arities
+        let (r3, input3, reader4, rows3) ←
+          parse.artifact.arena.read_terms input2 reader3 s2 rows2 s3 s4
+        match r3 with
+        | core.result.Result.Ok val2 =>
+          let (needs, literals) := val2
+          let s5 := alloc.vec.Vec.deref imported1
+          let s6 := alloc.vec.Vec.deref needs
+          let (r4, input4, reader5) ←
+            readBlocksAt cfgAt input3 reader4 s5 rows3 val1 s6
+          match r4 with
+          | core.result.Result.Ok _ =>
+            let r5 ← parse.artifact.wire.Reader.end reader5
+            match r5 with
+            | core.result.Result.Ok _ =>
+              if literals.string
+              then
+                let s7 ← lift (Array.to_slice term.STRING_LITERAL_NAMES)
+                let r6 ← parse.Input.literal_dependencies input4 s7
+                match r6 with
+                | core.result.Result.Ok _ =>
+                  _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (rows3,
+                    val1.addresses), input4)
+                | core.result.Result.Err e =>
+                  _root_.Aeneas.Std.Result.ok (core.result.Result.Err e,
+                    input4)
+              else
+                if literals.nat
+                then
+                  let s7 ← lift (Array.to_slice term.NAT_LITERAL_NAMES)
+                  let r6 ← parse.Input.literal_dependencies input4 s7
+                  match r6 with
+                  | core.result.Result.Ok _ =>
+                    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (rows3,
+                      val1.addresses), input4)
+                  | core.result.Result.Err e =>
+                    _root_.Aeneas.Std.Result.ok (core.result.Result.Err e,
+                      input4)
+                else
+                  _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (rows3,
+                    val1.addresses), input4)
+            | core.result.Result.Err e =>
+              _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input4)
+          | core.result.Result.Err e =>
+            _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input4)
+        | core.result.Result.Err e =>
+          _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input3)
+      | core.result.Result.Err e =>
+        _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input2)
+    | core.result.Result.Err e =>
+      _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input1)
+  | core.result.Result.Err e =>
+    _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input)
+
 /-- Successful declaration preserves the actual arguments, environments and returned terms of each admission check. -/
 theorem quotient_declare_calls {cfg : limits.Config} {inp out : parse.Input} {d : env.Decl} {kind : Str}
     (call : quotientDeclareAt cfg inp d kind = Result.ok (.Ok (), out)) :
