@@ -690,7 +690,7 @@ def FamilyOK {p : RustPrefix} {J : Selection p} (D : WorldFamily p J) : Prop :=
 /-! ### Concrete M1 non-vacuity witness (`BadTranscript`) -/
 
 /-- Exact 7-call negative M1 transcript:
-same builders, `declare(Definition ⟨D, [], p⟩ p Abbrev Safe) = Ok ()`, `flush = Err (.Invalid diag)`,
+`declare(Definition ⟨D, [], p⟩ p Abbrev Safe) = Ok ()`, `flush = Err (.Invalid diag)`,
 with uncancelled host limits, retained empty seed cut at `e6`, and exact diagnostic
 `diag.exception = .DeclTypeMismatch rejected given` where `rejected` decodes in `e6.post`'s arenas
 to the submitted safe definition `D` (`params = []`, `ty = Sort 0`, `val = Sort 0`, `Abbrev`, `Safe`)
