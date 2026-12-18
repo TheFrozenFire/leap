@@ -9,9 +9,9 @@ meta import LeapRefinement.Host.Refused
 noncomputable section
 namespace Leap.EndStatement
 
-open Aeneas Aeneas.Std Leap.Host Leap.Host.Generated Leap.Host.Occurrence Leap.Statement
+open Aeneas Aeneas.Std Leap.Host Leap.Host.Generated Leap.Host.Occurrence
 
-def ArmWitness : Call → Type
+def ArmWitness : Leap.Statement.Call → Type
   | .newInput _ => Kernel.parse.Input
   | .mkStrName _ _ s => Subtype (fun _ : Kernel.parse.Input × Kernel.parse.Input => s.toUTF8.size ≤ Usize.max)
   | .mkNumName _ _ _ => Kernel.parse.Input × Kernel.parse.Input
@@ -19,7 +19,7 @@ def ArmWitness : Call → Type
   | .node _ _ => Kernel.parse.Input × Kernel.parse.Input
   | .declare _ _ => Kernel.parse.Input × Kernel.parse.Input
   | .flush _ => Kernel.parse.Input × Kernel.parse.Input
-  | .checkpoint _ => Kernel.parse.Input × Kernel.parse.Input × (core.result.Result Kernel.parse.transaction.Checkpoint KernelError)
+  | .checkpoint _ => Kernel.parse.Input × Kernel.parse.Input × (core.result.Result Kernel.parse.transaction.Checkpoint Leap.Statement.KernelError)
   | .commitCheckpoint _ _ => Kernel.parse.Input × Kernel.parse.Input × Kernel.parse.transaction.Checkpoint
   | .rollbackCheckpoint _ _ => Kernel.parse.Input × Kernel.parse.Input × Kernel.parse.transaction.Checkpoint
   | .whnfUnder _ params _ _ => Subtype (fun _ : Kernel.parse.Input × Kernel.parse.Input => params.length ≤ Usize.max)
@@ -210,7 +210,7 @@ def BodyEq (ev : CallEvent) (w : ArmWitness ev.call) (received : Cursor signatur
   let arm := armEquation ev w
   arm.body.core received = Result.ok (arm.value, [])
 
-theorem stepGraph_iff_retained (st : HostState) (ev : CallEvent) :
+theorem stepGraph_iff_retained (st : Leap.Statement.HostState) (ev : CallEvent) :
     StepGraph st ev ↔ HostFrameBetween st ev.hostObs ev.pre ∧
       ∃ w : ArmWitness ev.call, RetainedFrame ev w ∧ SourceEq ev w := by
   obtain ⟨call, pre, ret, post, obs⟩ := ev
