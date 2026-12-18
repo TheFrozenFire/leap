@@ -4428,8 +4428,8 @@ theorem tableHome1024_lt (key : U64) : (tableHome1024 key).val < 1024 := by
 
 /-- `table.words key` as a pure value. -/
 def tableWordsVal (key : U64) : Array U32 2#usize :=
-  Array.make 2#usize (List.cons (UScalar.cast .U32 (Std.UScalar.wrapping_shr_IScalar key 32#i32))
-    (List.cons (UScalar.cast .U32 key) List.nil))
+  Array.make 2#usize (List.cons (UScalar.cast .U32 key)
+    (List.cons (UScalar.cast .U32 (Std.UScalar.wrapping_shr_IScalar key 32#i32)) List.nil))
 
 theorem table_words_eq (key : U64) : table.words key = Result.ok (tableWordsVal key) := by
   unfold table.words tableWordsVal; simp [lift, bind_ok]
@@ -5016,8 +5016,8 @@ theorem tableHome1024_2 : tableHome1024 2#u64 = 241#usize :=
 theorem tableWordsVal_ne_empty_of_lt {key : U64} (h : key.val < 2 ^ 32) :
     tableWordsVal key ≠ table.EMPTY := by
   intro heq
-  have h0 := congrArg (fun a => (a.val[0]'(by simp)).val) heq
-  have hlo : (UScalar.cast UScalarTy.U32 (UScalar.wrapping_shr_IScalar key 32#i32)).val = 0 := by
+  have h1 := congrArg (fun a => (a.val[1]'(by simp)).val) heq
+  have hhi : (UScalar.cast UScalarTy.U32 (UScalar.wrapping_shr_IScalar key 32#i32)).val = 0 := by
     have hshr : (UScalar.wrapping_shr_IScalar key 32#i32).val = 0 := by
       have : key.bv.ushiftRight 32 = 0#64 := by
         apply BitVec.eq_of_toNat_eq
@@ -5031,9 +5031,9 @@ theorem tableWordsVal_ne_empty_of_lt {key : U64} (h : key.val < 2 ^ 32) :
       change (BitVec.setWidth 32 (UScalar.wrapping_shr_IScalar key 32#i32).bv).toNat = _
       rw [BitVec.toNat_setWidth]; rfl
     omega
-  have hmax : (table.EMPTY.val[0]'(by simp)).val = 4294967295 := by
+  have hmax : (table.EMPTY.val[1]'(by simp)).val = 4294967295 := by
     unfold table.EMPTY; decide
-  simp only [tableWordsVal, Array.make_val, List.getElem_cons_zero] at h0
+  simp only [tableWordsVal, Array.make_val, List.getElem_cons_succ, List.getElem_cons_zero] at h1
   omega
 
 private theorem nbe_view_val_eq (vw : nbe.View) (v : nbe.V) (slot : nbe.Slot)
