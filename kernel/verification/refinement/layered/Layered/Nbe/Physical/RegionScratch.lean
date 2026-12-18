@@ -203,13 +203,11 @@ structure InternOK (W : World) (G : Ghost) (ctx : Nat) (R : Rd) (mark : Usize) (
     EqualEntry W R G k
   unfolded : ∀ k v, TableHas t.unfolded k v → ∃ n l, table.pack n l = ok k ∧ UnfoldedEntry W R G n l v
   sparseEnvs : ∀ s vs c, ((s, vs), c) ∈ t.sparse_envs.contents.entries → SparseEntry G R s vs c
-  frameReady : IdIndexReady t.frame_ids
+  ready : Region.ScratchReady t
   frameIds : ∀ f, EnvIndexHas t.frame_ids f → FrameEntry G R f
   substIds : ∀ k i, TableHas t.subst_ids k i → SubstEntry W R k i
   whnf : ∀ k v, TableHas t.whnf k v → ProtectedWhnf W G R mark k v
   redo : ∀ p ∈ t.expensive_whnf.val, (R.slotVal p.2).isSome
-  neus : IdIndexReady t.neus
-  extReady : IdIndexReady t.extended
   extended : ∀ id, EnvIndexHas t.extended id →
     ∃ node, R.envAt id = some node ∧
       ∀ R' : Rd, StoreExtends R R' →
@@ -246,15 +244,13 @@ theorem InternOK.mono {W G G' ctx R R' mark t} (ok : InternOK W G ctx R mark t)
     obtain ⟨n, l, packed, hit⟩ := ok.unfolded k v mem
     exact ⟨n, l, packed, hit.mono hx hg⟩
   sparseEnvs s vs c mem := (ok.sparseEnvs s vs c mem).mono hx hg
-  frameReady := ok.frameReady
+  ready := ok.ready
   frameIds f mem := (ok.frameIds f mem).mono hx hg
   substIds k i mem := (ok.substIds k i mem).mono hx
   whnf k v mem := (ok.whnf k v mem).mono hx hg
   redo p mem := by
     obtain ⟨_, read⟩ := Option.isSome_iff_exists.mp (ok.redo p mem)
     exact Option.isSome_iff_exists.mpr ⟨_, hx.vals _ _ read⟩
-  neus := ok.neus
-  extReady := ok.extReady
   extended id mem := by
     obtain ⟨n, read, extend⟩ := ok.extended id mem
     exact ⟨n, hx.envs _ _ read, fun S h => extend S (hx.trans h)⟩
@@ -347,7 +343,7 @@ theorem neutral (before : InternState W G ctx e)
   intro f active
   rw [frame] at active
   obtain ⟨g, present, rfl⟩ := Option.map_eq_some_iff.mp active
-  exact { (before g present).mono hx hg env with neus := valid }
+  exact { (before g present).mono hx hg env with ready := { (before g present).ready with neus := valid } }
 
 theorem binding (before : InternState W G ctx e)
     (hx : StoreExtends (EngineRd e) (EngineRd e')) (hg : GhostExtends G G' (EngineRd e))
@@ -359,7 +355,7 @@ theorem binding (before : InternState W G ctx e)
   intro f active
   obtain ⟨g, present, rfl⟩ := Option.map_eq_some_iff.mp (frame.symm.trans active)
   exact { (before g present).mono hx hg env with
-    extReady := ready
+    ready := { (before g present).ready with extended := ready }
     extended := fun x mem => valid x (.inr ⟨_, active, mem⟩)
     extOrigin := fun x mem => origins x (.inr ⟨_, active, mem⟩) }
 
@@ -369,12 +365,13 @@ theorem addSort {v : nbe.V} {l : U32} (before : InternState W G ctx e)
     (origin : G'.handles.val v = .independent)
     (edit : ScratchEdit e.region e'.region (fun t u =>
       e'.s.sorts = e.s.sorts ∧ u = { t with sorts := u.sorts } ∧
+      (TableClearable t.sorts → TableClearable u.sorts) ∧
       ∀ k w, TableHas u.sorts k w → (k.val = l.val ∧ w = v) ∨ TableHas t.sorts k w)) :
     InternState W G' ctx e' := by
   apply before.update hx hg env edit
-  rintro t u ⟨_, eq, mem⟩ mark old
+  rintro t u ⟨_, eq, preserve, mem⟩ mark old
   rw [eq]
-  refine { old with sorts := ?_ }
+  refine { old with ready := { old.ready with sorts := preserve old.ready.sorts }, sorts := ?_ }
   intro k w hit
   rcases mem k w hit with ⟨key, rfl⟩ | keep
   · exact ⟨⟨l, key, slot⟩, origin⟩
@@ -393,7 +390,7 @@ theorem addNat {v : nbe.V} {i : U32} {n : num_bigint.biguint.BigUint}
   apply before.update hx hg env edit
   rintro t u ⟨_, eq, mem⟩ mark old
   rw [eq]
-  refine { old with nats := ?_ }
+  refine { old with ready := { old.ready with }, nats := ?_ }
   intro b w hit
   rcases mem b w hit with ⟨rfl, rfl⟩ | keep
   · exact ⟨⟨i, slot, value⟩, origin⟩
@@ -407,14 +404,15 @@ theorem addHead {v : nbe.V} {n : U32} {ls : nbe.List} {c}
     (origin : G'.handles.val v = .independent)
     (edit : ScratchEdit e.region e'.region (fun t u =>
       e'.s.heads = e.s.heads ∧ u = { t with heads := u.heads } ∧
+      (TableClearable t.heads → TableClearable u.heads) ∧
       ∀ k w, TableHas u.heads k w →
         (table.pack n ls = ok k ∧ w = v ∧ Kernel.env.Environment.contains_decl e.env n = ok true) ∨
         TableHas t.heads k w)) :
     InternState W G' ctx e' := by
   apply before.update hx hg env edit
-  rintro t u ⟨_, eq, mem⟩ mark old
+  rintro t u ⟨_, eq, preserve, mem⟩ mark old
   rw [eq]
-  refine { old with heads := ?_ }
+  refine { old with ready := { old.ready with heads := preserve old.ready.heads }, heads := ?_ }
   intro k w hit
   rcases mem k w hit with ⟨key, rfl, declared⟩ | keep
   · refine ⟨by simp [slot], origin, ?_⟩
@@ -435,7 +433,7 @@ theorem addLiteral {id : U32} {v : nbe.V} (before : InternState W G ctx e)
   apply before.update hx hg env edit
   rintro t u ⟨_, eq, mem⟩ mark old
   rw [eq]
-  refine { old with literals := ?_ }
+  refine { old with ready := { old.ready with }, literals := ?_ }
   intro k w hit
   rcases mem k w hit with ⟨rfl, rfl⟩ | keep
   · exact ⟨entry, origin⟩
@@ -469,12 +467,13 @@ theorem addSubst {key : U64} {i : U32} (before : InternState W G ctx e)
     (env : e'.env = e.env) (entry : SubstEntry W (EngineRd e') key i)
     (edit : ScratchEdit e.region e'.region (fun t u =>
       e'.s.subst_ids = e.s.subst_ids ∧ u = { t with subst_ids := u.subst_ids } ∧
+      (TableClearable t.subst_ids → TableClearable u.subst_ids) ∧
       ∀ k w, TableHas u.subst_ids k w → (k = key ∧ w = i) ∨ TableHas t.subst_ids k w)) :
     InternState W G' ctx e' := by
   apply before.update hx hg env edit
-  rintro t u ⟨_, eq, mem⟩ mark old
+  rintro t u ⟨_, eq, preserve, mem⟩ mark old
   rw [eq]
-  refine { old with substIds := ?_ }
+  refine { old with ready := { old.ready with subst_ids := preserve old.ready.subst_ids }, substIds := ?_ }
   intro k w hit
   rcases mem k w hit with ⟨rfl, rfl⟩ | keep
   · exact entry
@@ -491,6 +490,7 @@ theorem insert_subst_effect {e out : nbe.Engine} {key : U64} {i : U32}
     (∀ k w, TableHas out.s.subst_ids k w → (k = key ∧ w = i) ∨ TableHas e.s.subst_ids k w) ∧
     ScratchEdit e.region out.region (fun t u =>
       out.s.subst_ids = e.s.subst_ids ∧ u = { t with subst_ids := u.subst_ids } ∧
+      (TableClearable t.subst_ids → TableClearable u.subst_ids) ∧
       ∀ k w, TableHas u.subst_ids k w → (k = key ∧ w = i) ∨ TableHas t.subst_ids k w) ∧
     (∀ f, e.region = some f →
       ∃ old, std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
@@ -505,7 +505,7 @@ theorem insert_subst_effect {e out : nbe.Engine} {key : U64} {i : U32}
     obtain ⟨_, inserted, call⟩ := bind_eq_ok call
     cases Result.ok_injective call
     exact ⟨rfl, ready, fun _ _ h => .inr h,
-      ⟨_, rfl, rfl, rfl, fun _ _ h => table_insert_has inserted h⟩, fun _ _ => ⟨old, put⟩⟩
+      ⟨_, rfl, rfl, rfl, fun r => r.insert live inserted, fun _ _ h => table_insert_has inserted h⟩, fun _ _ => ⟨old, put⟩⟩
 
 
 def SameSubstMark (a b : Option nbe.region.RegionFrame) : Prop :=

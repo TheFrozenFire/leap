@@ -915,7 +915,10 @@ theorem Inv.stamp {W G Δ} {en out : nbe.Engine} {v w : nbe.V}
   · apply hinv.of_scratch (by rw [active]; exact ⟨_, rfl, trivial⟩)
     intro g hg
     cases hg
-    refine { hinv.intern f active with whnf := ?_ }
+    have old := hinv.intern f active
+    refine { old with
+      ready := { old.ready with whnf := old.ready.whnf.insert (table_key_u32_live v) inserted }
+      whnf := ?_ }
     intro key target mem
     rcases table_insert_has inserted mem with ⟨rfl, rfl⟩ | keep
     · have lt : v.val < f.vals_mark.val := by
@@ -981,7 +984,7 @@ theorem Inv.record_expensive {W G Δ} {en out : nbe.Engine} {v : nbe.V}
         apply inv.of_scratch (by rw [mode]; exact ⟨_, rfl, trivial⟩)
         intro g hg
         cases hg
-        refine { inv.intern f mode with redo := ?_ }
+        refine { inv.intern f mode with ready := { (inv.intern f mode).ready with }, redo := ?_ }
         intro p hp
         change p ∈ roots.val at hp
         rw [vec_push_eq push] at hp

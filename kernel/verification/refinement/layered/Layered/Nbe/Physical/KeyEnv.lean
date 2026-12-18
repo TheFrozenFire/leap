@@ -3942,7 +3942,7 @@ theorem sparse_key_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U
                       intro g hg
                       cases hg
                       have valid := post.inv.intern f mode
-                      refine { valid with sparseEnvs := ?_ }
+                      refine { valid with ready := { (valid).ready with }, sparseEnvs := ?_ }
                       intro s vs c mem
                       rcases hashmap_insert_entries_mem eq_spec_sparse_env_key insert (s, vs) c mem with
                         ⟨key, rfl⟩ | keep

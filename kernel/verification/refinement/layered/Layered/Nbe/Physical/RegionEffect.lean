@@ -94,12 +94,13 @@ def Active (e out : nbe.Engine) : Prop :=
 It does not constrain the number of checkpoints a walk may take. -/
 structure Effect (W : World) (ctx : Nat) (G : Ghost) (e out : nbe.Engine) : Prop where
   idle : e.region = none → out.region = none
+  wasIdle : out.region = none → e.region = none
   trial : Trial e out
   active : Active e out
   fresh : Fresh W ctx G (EngineRd e) (EngineRd out)
 
 theorem Effect.refl {W ctx G e} : Effect W ctx G e e :=
-  ⟨id, fun h _ => ⟨h, rfl, rfl⟩, fun _ _ hf ht hm hp =>
+  ⟨id, id, fun h _ => ⟨h, rfl, rfl⟩, fun _ _ hf ht hm hp =>
     ⟨_, hf, ht, hm, hp, rfl, fun _ => rfl⟩, .same fun _ => rfl⟩
 
 theorem prefix_of_reads {α : Type} {xs ys : List α}
@@ -121,6 +122,7 @@ theorem Effect.trans {W ctx G G' e mid out}
     (h₂ : StoreExtends (EngineRd mid) (EngineRd out))
     (hg : GhostExtends G G' (EngineRd mid)) : Effect W ctx G' e out where
   idle h := b.idle (a.idle h)
+  wasIdle h := a.wasIdle (b.wasIdle h)
   trial := by
     intro walk live
     obtain ⟨walk', first, binders⟩ := a.trial walk live
@@ -158,7 +160,7 @@ theorem Effect.base {W ctx G} {e out : nbe.Engine} (idle : e.region = none)
     (trial : Trial e out := by exact fun h _ => ⟨h, rfl, rfl⟩)
     (fresh : Fresh W ctx G (EngineRd e) (EngineRd out) := by exact .same fun _ => rfl) :
     Effect W ctx G e out :=
-  ⟨fun _ => after, trial, (fun _ _ h => nomatch idle.symm.trans h), fresh⟩
+  ⟨fun _ => after, fun _ => idle, trial, (fun _ _ h => nomatch idle.symm.trans h), fresh⟩
 
 theorem Effect.growth {W ctx G} {e out : nbe.Engine}
     (hx : StoreExtends (EngineRd e) (EngineRd out))
@@ -175,7 +177,14 @@ theorem Effect.growth {W ctx G} {e out : nbe.Engine}
       out.s.local_ids = e.s.local_ids := by exact fun _ => rfl)
     (fresh : Fresh W ctx G (EngineRd e) (EngineRd out) := by exact .same fun _ => rfl) :
     Effect W ctx G e out := by
-  refine ⟨route.1, trial, ?_, fresh⟩
+  refine ⟨route.1, ?_, trial, ?_, fresh⟩
+  · intro idle
+    cases eq : e.region with
+    | none => rfl
+    | some f =>
+      obtain ⟨_, hit, _⟩ := route.2 _ eq
+      rw [idle] at hit
+      cases hit
   intro base f active live marks pre
   obtain ⟨g, after, same⟩ := route.2 _ active
   exact ⟨g, after, first.trans live, same base marks,

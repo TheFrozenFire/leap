@@ -803,7 +803,7 @@ private theorem FrameChange.intern {W G G' ctx en} {en' : nbe.Engine} {fresh}
   apply before.update hx hg env c.edit
   rintro t u ⟨_, shape, ready, entries⟩ mark old
   rw [shape]
-  exact { old with frameReady := ready, frameIds := fun i hit =>
+  exact { old with ready := { old.ready with frame_ids := ready }, frameIds := fun i hit =>
     (entries i hit).elim (old.frameIds i) (valid i) }
 
 private def FrameVacant (ei : FrameIndex) (region : ActiveFrame) (slot : Usize) : Prop :=
@@ -883,7 +883,7 @@ private theorem select_frame {W G Δ} {en : nbe.Engine} {T U A : Type}
       obtain ⟨⟨p, ei⟩, searched, sel⟩ := bind_eq_ok sel
       cases Result.ok_injective sel
       have initial := hinv.intern a mode
-      obtain ⟨ready, sub, result⟩ := id_index_probe_spec envIdCodec _ _ initial.frameReady searched
+      obtain ⟨ready, sub, result⟩ := id_index_probe_spec envIdCodec _ _ initial.ready.frame_ids searched
       refine .inr ⟨_, _, p, rfl, ⟨hinv.clearable.frame_ids, fun _ mem => .inl mem, ?_⟩, ?_⟩
       · rw [mode]
         exact ⟨_, rfl, rfl, rfl, ready, fun i hit => .inl (sub i hit)⟩
@@ -1329,7 +1329,7 @@ theorem intern_frame_one_spec_gen {W G Δ} {en en' : nbe.Engine} {f : nbe.EnvId}
     refine ⟨hinv.clearable.frame_ids, fun _ mem => .inl mem, ?_⟩
     cases mode : en.region with
     | none => rfl
-    | some a => exact ⟨_, rfl, rfl, rfl, (hinv.intern a mode).frameReady, fun _ mem => .inl mem⟩
+    | some a => exact ⟨_, rfl, rfl, rfl, (hinv.intern a mode).ready.frame_ids, fun _ mem => .inl mem⟩
   cases p with
   | Found foundId =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -1727,7 +1727,7 @@ private theorem intern_frame_many {W G Δ} {en en' : nbe.Engine} {f : nbe.EnvId}
     refine ⟨hinv.clearable.frame_ids, fun _ mem => .inl mem, ?_⟩
     cases mode : en.region with
     | none => rfl
-    | some a => exact ⟨_, rfl, rfl, rfl, (hinv.intern a mode).frameReady, fun _ mem => .inl mem⟩
+    | some a => exact ⟨_, rfl, rfl, rfl, (hinv.intern a mode).ready.frame_ids, fun _ mem => .inl mem⟩
   cases p with
   | Found foundId =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)

@@ -157,7 +157,12 @@ theorem Inv.insertUnfolded {W G Δ} {en out : nbe.Engine} {n l v}
     intro g hg
     cases hg
     have old := hinv.intern f active
-    refine { old with unfolded := ?_ }
+    have live : k ≠ core.num.U64.MAX := by
+      obtain ⟨_, _, _, _, _, _, read, _⟩ := entry
+      exact pack_ne_empty_right packed (list_read_lt_max hinv.clearable read)
+    refine { old with
+      ready := { old.ready with unfolded := old.ready.unfolded.insert live write }
+      unfolded := ?_ }
     intro key val hit
     rcases table_insert_has write hit with ⟨rfl, rfl⟩ | keep
     · exact ⟨n, l, packed, entry⟩

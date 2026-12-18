@@ -705,7 +705,13 @@ private theorem Inv.scratchEqual {W G Δ} {en : nbe.Engine} {f : nbe.region.Regi
   intro g hg
   cases hg
   have valid := hinv.intern f active
-  refine { valid with equal := ?_ }
+  have live : key ≠ core.num.U64.MAX := by
+    obtain ⟨_, _, _, _, k, x, _⟩ := entry
+    exact table_key_pair_live k (.inl (val_read_lt_max hinv.clearable x))
+  obtain ⟨zero, one⟩ := pair_insert_clearable valid.ready.equal0 valid.ready.equal1 live idx insert
+  refine { valid with
+    ready := { valid.ready with equal0 := zero, equal1 := one }
+    equal := ?_ }
   obtain ⟨_, read, update⟩ := array2_index_mut_usize_spec idx
   intro i t atIndex k u mem
   rw [update tbl' i] at atIndex
@@ -736,13 +742,15 @@ theorem Inv.insertVerdict {W G Δ} {en out : nbe.Engine} {eager : Usize} {key : 
       obtain ⟨_, insert, call⟩ := bind_eq_ok call
       cases Result.ok_injective call
       exact hinv.scratchEqual active idx insert (positive (by assumption))
-    · obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call
-      obtain ⟨_, _, call⟩ := bind_eq_ok call
+    · obtain ⟨⟨_, _⟩, idx, call⟩ := bind_eq_ok call
+      obtain ⟨_, insert, call⟩ := bind_eq_ok call
       cases Result.ok_injective call
       apply hinv.of_scratch (by rw [active]; exact ⟨_, rfl, trivial⟩)
       intro g hg
       cases hg
-      exact { hinv.intern f active with }
+      have valid := hinv.intern f active
+      obtain ⟨zero, one⟩ := pair_insert_clearable valid.ready.unequal0 valid.ready.unequal1 live idx insert
+      exact { valid with ready := { valid.ready with unequal0 := zero, unequal1 := one } }
 
 theorem record_congruence_region_spec {W G Δ} {en out : nbe.Engine}
     {eager : Usize} {key : U64} {eq dec : Bool}
@@ -762,13 +770,15 @@ theorem record_congruence_region_spec {W G Δ} {en out : nbe.Engine}
       cases Result.ok_injective h
       exact hinv.scratchEqual active idx insert (positive (by assumption))
     · split at h
-      · obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
+      · obtain ⟨⟨_, _⟩, idx, h⟩ := bind_eq_ok h
+        obtain ⟨_, insert, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
         apply hinv.of_scratch (by rw [active]; exact ⟨_, rfl, trivial⟩)
         intro g hg
         cases hg
-        exact { hinv.intern f active with }
+        have valid := hinv.intern f active
+        obtain ⟨zero, one⟩ := pair_insert_clearable valid.ready.incongruent0 valid.ready.incongruent1 live idx insert
+        exact { valid with ready := { valid.ready with incongruent0 := zero, incongruent1 := one } }
       · cases Result.ok_injective h
         exact .refl hinv
 

@@ -2020,7 +2020,7 @@ theorem Inv.of_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.L
   obtain ⟨⟨c, hslot, hcCls⟩, hx, hcl', hheads', _, _, _, _⟩ :=
     constant_spec hinv.clearable hinv.cache.heads hinv.intern.heads hinv.world.declMetaClass
       (list_read_lt_max hinv.clearable hl) h
-  obtain ⟨heq, hheadsHas, edit, hcases⟩ := constant_engine_eq h
+  obtain ⟨heq, hheadsHas, edit, hcases⟩ := constant_engine_eq (list_read_lt_max hinv.clearable hl) h
   have hcW : c = W.cls n := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.packed en.extra
         en.decl_meta en.env en.known) := rfl
@@ -2728,7 +2728,7 @@ theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {va
       EnvRep (EngineRd en') e' (σ.push a) ∧
       UsableBy ((G.handles.env parent).join (G.handles.val val)) (G'.handles.env e') := by
   obtain ⟨hx, edit, envBound, hch', hext', hrep', heq, hcases⟩ :=
-    extend_spec hinv.clearable.extended (fun f active => (hinv.intern f active).extReady)
+    extend_spec hinv.clearable.extended (fun f active => (hinv.intern f active).ready.extended)
       hinv.clearable.envsBound hinv.cache.envChain (hinv.intern.extended hinv.cache.extended) hp hv h
   have hready' := edit.base hinv.clearable.extended
   have hno : en'.s.envs.val[nbe.NONE.val]? = none :=
@@ -2950,7 +2950,7 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
         ((headOrigin G (EngineRd en) head).join (LocalOrigin.joinList (bvs.map G.handles.val))).join
           (LocalOrigin.joinList (extra.val.map G.handles.val)) := by
   obtain ⟨hx, hcl', hread, heq, edit, hspPos, hcases⟩ :=
-    neutral_apply_slice_spec hinv.clearable (fun f active => (hinv.intern f active).neus)
+    neutral_apply_slice_spec hinv.clearable (fun f active => (hinv.intern f active).ready.neus)
       ⟨0#u32, hinv.cache.spines0⟩ hhead hsp hextra h
   rcases hcases with ⟨hvalsSame, sp', hslot0, hspH⟩ | ⟨hvLen, sp', hvalsEq, hspH⟩
   · -- Cache hit: `en'.s.vals = en.s.vals`!

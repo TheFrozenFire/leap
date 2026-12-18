@@ -60,7 +60,7 @@ theorem EnginePost.controlAfter {W G Δ G'} {en mid out : nbe.Engine}
   refine ⟨?_, post.ext, post.ghost, post.sameEnv, post.sameT, post.samePacked, post.sameExtra,
     post.sameDeclMeta, post.sameKnown, post.sameLocalsVec, post.sameContext, post.sameGeneration,
     post.sameParams, post.sameScope, post.sameUnsafe, post.sameSynContext, post.sameD, post.sameNative,
-    post.sameVerdictKnown, ⟨post.effect.idle, trial, active, post.effect.fresh⟩⟩
+    post.sameVerdictKnown, ⟨post.effect.idle, post.effect.wasIdle, trial, active, post.effect.fresh⟩⟩
   have h := post.inv
   exact {
     world := h.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
@@ -811,7 +811,7 @@ def WalkState (W : World) (Δ : Ctx) (start : nbe.Engine) (initial : Ghost)
     (owned : Bool) (en : nbe.Engine) (G : Ghost) : Prop :=
   if owned then
     ∃ mark saved first active, EnginePost W initial Δ start mark saved ∧
-      start.region = none ∧ mark.region = none ∧
+      start.region = none ∧ mark.region = none ∧ mark.first_trial_env = nbe.NONE ∧
       Region.Marks mark.s first ∧ Region.Marks mark.s active ∧
       en.region = some active ∧ Region.Prefix mark.s en.s ∧
       EnginePost W saved Δ { mark with region := some first } en G

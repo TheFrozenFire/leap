@@ -515,7 +515,7 @@ theorem Inv.of_named_empty {W G Δ} {en en' : nbe.Engine} {n : U32} {s : Slice U
 
 
 private theorem fresh_shape {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V}
-    (h : nbe.Engine.fresh en lv ty = ok (v, en')) :
+    (bound : ty.val < U32.max) (h : nbe.Engine.fresh en lv ty = ok (v, en')) :
     (∃ t, en' = { en with s := { en.s with vars := t } } ∧
       (∀ f, en.region = some f → t = en.s.vars) ∧
       ∀ k w, TableHas t k w → TableHas en.s.vars k w) ∨
@@ -526,6 +526,7 @@ private theorem fresh_shape {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V}
         TableHas en.s.vars k w) ∧
       ScratchEdit en.region en'.region (fun t u =>
         en'.s.vars = en.s.vars ∧ u = { t with vars := u.vars } ∧
+        (TableClearable t.vars → TableClearable u.vars) ∧
         ∀ k w, TableHas u.vars k w → (k.val = lv.val * 2 ^ 32 + ty.val ∧ w = v) ∨ TableHas t.vars k w)) := by
   unfold nbe.Engine.fresh at h
   obtain ⟨⟨⟩, _, h⟩ := bind_eq_ok h
@@ -553,7 +554,7 @@ private theorem fresh_shape {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V}
       cases Result.ok_injective inserted
       refine .inr ⟨by rw [eq], len, vals, fun _ _ mem => .inr (by rw [eq] at mem; exact mem), ?_⟩
       rw [frame]
-      refine ⟨_, rfl, by rw [eq], rfl, ?_⟩
+      refine ⟨_, rfl, by rw [eq], rfl, fun ready => ready.insert (pack_ne_empty_right hkey bound) ins, ?_⟩
       intro k w hit
       rcases table_insert_has ins hit with ⟨rfl, rfl⟩ | keep
       · exact .inl ⟨pack_val hkey, rfl⟩
@@ -592,7 +593,7 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
       G'.handles.val v = G.handles.val ty := by
   obtain ⟨hslot, hx, hcl', hvarsOk', _, _, _, _⟩ :=
     fresh_spec hinv.clearable hinv.cache.vars hinv.intern.vars (val_read_lt_max hinv.clearable hD) h
-  rcases fresh_shape h with ⟨t, rfl, pres, htSub⟩ | ⟨he1, hvLen, hvalsEq, hvars, edit⟩
+  rcases fresh_shape (val_read_lt_max hinv.clearable hD) h with ⟨t, rfl, pres, htSub⟩ | ⟨he1, hvLen, hvalsEq, hvars, edit⟩
   · have hsp0 : SpineHandles (EngineRd en) 0#u32 [] := SpineHandles.zero hinv.cache.spines0
     have hGv : G.handles.val v = G.handles.val ty := by
       have h1 := (hinv.neuOrigin v (.Var lv ty) 0#u32 [] hslot hsp0).1
@@ -722,9 +723,9 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
       hread, hGv⟩
     have scratch : InternState W G' Δ.context en' := by
       apply hinv.intern.update hx hg hEenv edit
-      rintro t u ⟨_, shape, mem⟩ mark old
+      rintro t u ⟨_, shape, preserve, mem⟩ mark old
       rw [shape]
-      refine { old with vars := ?_ }
+      refine { old with ready := { old.ready with vars := preserve old.ready.vars }, vars := ?_ }
       intro k w hit
       rcases mem k w hit with ⟨key, rfl⟩ | keep
       · exact ⟨lv, ty, key, hslot, readsVal_slotVal_isSome (hD.mono hx), by rw [hGv, hGty]; exact .refl _⟩
@@ -870,7 +871,7 @@ theorem under_spec {T T2 : Type}
         sameNative := hp2.sameNative.trans hp1.sameNative
         sameVerdictKnown := hp2.sameVerdictKnown.trans hp1.sameVerdictKnown
         effect := hp1.effect.trans
-          ⟨hp2.effect.idle, hp2.effect.trial, hp2.effect.active, hp2.effect.fresh⟩ hp1.ext hp2.ext hp2.ghost }
+          ⟨hp2.effect.idle, hp2.effect.wasIdle, hp2.effect.trial, hp2.effect.active, hp2.effect.fresh⟩ hp1.ext hp2.ext hp2.ghost }
   cases r0 with
   | Ok v0 =>
     unfold core.result.Result.is_err at h

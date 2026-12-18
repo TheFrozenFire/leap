@@ -103,6 +103,7 @@ theorem sort_engine_eq {e e' : nbe.Engine} {l : U32} {v : nbe.V}
     (∀ k w, TableHas e'.s.sorts k w → (k.val = l.val ∧ w = v) ∨ TableHas e.s.sorts k w) ∧
     ScratchEdit e.region e'.region (fun t u =>
       e'.s.sorts = e.s.sorts ∧ u = { t with sorts := u.sorts } ∧
+      (TableClearable t.sorts → TableClearable u.sorts) ∧
       ∀ k w, TableHas u.sorts k w → (k.val = l.val ∧ w = v) ∨ TableHas t.sorts k w) ∧
     ((e' = e ∧ (TableHas e.s.sorts (core.convert.num.FromU64U32.from l) v ∨
       ∃ f, e.region = some f ∧ TableHas f.scratch.sorts (core.convert.num.FromU64U32.from l) v)) ∨
@@ -114,7 +115,7 @@ theorem sort_engine_eq {e e' : nbe.Engine} {l : U32} {v : nbe.V}
   cases o with
   | some v0 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨rfl, fun _ _ hk => .inr hk, .refl (fun _ => ⟨rfl, rfl, fun _ _ h => .inr h⟩),
+    exact ⟨rfl, fun _ _ hk => .inr hk, .refl (fun _ => ⟨rfl, rfl, id, fun _ _ h => .inr h⟩),
       .inl ⟨rfl, lookup_sort_has ho⟩⟩
   | none =>
     obtain ⟨⟨v1, e1⟩, hpush, h⟩ := bind_eq_ok h
@@ -132,7 +133,7 @@ theorem sort_engine_eq {e e' : nbe.Engine} {l : U32} {v : nbe.V}
       · rw [he1] at hold; exact .inr hold
     · refine ⟨by rw [he1], fun _ _ hk => .inr (by rw [he1] at hk; exact hk), ?_,
         .inr ⟨hvLen, hvalsEq⟩⟩
-      refine ⟨_, rfl, by rw [he1], rfl, ?_⟩
+      refine ⟨_, rfl, by rw [he1], rfl, fun ready => ready.insert (table_key_u32_live l) ins, ?_⟩
       intro k w hk
       rcases table_insert_has ins hk with ⟨rfl, rfl⟩ | hold
       · exact .inl ⟨from_u64_u32_val l, rfl⟩
@@ -201,11 +202,12 @@ theorem nat_engine_eq {e e' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : 
       · rw [he1] at hold; exact .inr hold
 
 theorem constant_engine_eq {e e' : nbe.Engine} {n : U32} {levels : nbe.List} {v : nbe.V}
-    (h : nbe.Engine.constant e n levels = ok (v, e')) :
+    (bound : levels.val < U32.max) (h : nbe.Engine.constant e n levels = ok (v, e')) :
     e' = { e with s := { e.s with vals := e'.s.vals, heads := e'.s.heads }, region := e'.region } ∧
     (∀ k w, TableHas e'.s.heads k w → w = v ∨ TableHas e.s.heads k w) ∧
     ScratchEdit e.region e'.region (fun t u =>
       e'.s.heads = e.s.heads ∧ u = { t with heads := u.heads } ∧
+      (TableClearable t.heads → TableClearable u.heads) ∧
       ∀ k w, TableHas u.heads k w →
         (table.pack n levels = ok k ∧ w = v ∧ env.Environment.contains_decl e.env n = ok true) ∨
         TableHas t.heads k w) ∧
@@ -221,7 +223,7 @@ theorem constant_engine_eq {e e' : nbe.Engine} {n : U32} {levels : nbe.List} {v 
   cases o with
   | some v0 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨rfl, fun _ _ hk => .inr hk, .refl (fun _ => ⟨rfl, rfl, fun _ _ h => .inr h⟩),
+    exact ⟨rfl, fun _ _ hk => .inr hk, .refl (fun _ => ⟨rfl, rfl, id, fun _ _ h => .inr h⟩),
       .inl ⟨rfl, key, lookup_head_has ho⟩⟩
   | none =>
     obtain ⟨declared, tested, h⟩ := bind_eq_ok h
@@ -240,7 +242,7 @@ theorem constant_engine_eq {e e' : nbe.Engine} {n : U32} {levels : nbe.List} {v 
       refine ⟨by rw [he1], fun _ _ hk => .inr (by rw [he1] at hk; exact hk), ?_,
         .inr ⟨hvLen, c, hcAll, hvalsEq⟩⟩
       rw [he1]
-      exact .refl (fun _ => ⟨rfl, rfl, fun _ _ h => .inr h⟩)
+      exact .refl (fun _ => ⟨rfl, rfl, id, fun _ _ h => .inr h⟩)
     | true =>
       simp only [↓reduceIte] at h
       obtain ⟨_, inserted, h⟩ := bind_eq_ok h
@@ -256,7 +258,7 @@ theorem constant_engine_eq {e e' : nbe.Engine} {n : U32} {levels : nbe.List} {v 
         · rw [he1] at hold; exact .inr hold
       · refine ⟨by rw [he1], fun _ _ hk => .inr (by rw [he1] at hk; exact hk), ?_,
           .inr ⟨hvLen, c, hcAll, hvalsEq⟩⟩
-        refine ⟨_, rfl, by rw [he1], rfl, ?_⟩
+        refine ⟨_, rfl, by rw [he1], rfl, fun ready => ready.insert (pack_ne_empty_right packed bound) ins, ?_⟩
         intro k w hk
         rcases table_insert_has ins hk with ⟨rfl, rfl⟩ | hold
         · exact .inl ⟨packed, rfl, tested⟩

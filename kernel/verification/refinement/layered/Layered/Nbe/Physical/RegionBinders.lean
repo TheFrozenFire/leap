@@ -114,7 +114,7 @@ theorem Inv.insertClosure {W G Δ} {en out : nbe.Engine} {pi d e b v}
     intro g hg
     cases hg
     have old := hinv.intern f active
-    refine { old with closures := ?_ }
+    refine { old with ready := { (old).ready with }, closures := ?_ }
     intro k w hit
     rcases hashmap_insert_entries_mem eqSpec_binder ins k w hit with ⟨rfl, rfl⟩ | keep
     · exact entry
@@ -134,7 +134,12 @@ theorem Inv.insertEvalRegion {W G Δ} {en out : nbe.Engine} {k v}
     intro g hg
     cases hg
     have old := hinv.intern f active
-    refine { old with eval := ?_ }
+    have live : k ≠ core.num.U64.MAX := by
+      obtain ⟨_, _, _, _, key, read, _⟩ := entry
+      exact table_key_pair_live key (.inl (env_slot_lt_max hinv.clearable read.node.choose_spec.1))
+    refine { old with
+      ready := { old.ready with eval := old.ready.eval.insert live ins }
+      eval := ?_ }
     intro key val hit
     rcases table_insert_has ins hit with ⟨rfl, rfl⟩ | keep
     · exact entry

@@ -196,7 +196,12 @@ theorem Inv.insertChecked {W G Δ} {en out : nbe.Engine} {k : U64} {v : nbe.V}
     intro g hg
     cases hg
     have old := hinv.intern f active
-    refine { old with checked := ?_ }
+    have live : k ≠ core.num.U64.MAX := by
+      obtain ⟨_, _, _, _, key, read, _⟩ := entry
+      exact table_key_pair_live key (.inl (val_read_lt_max hinv.clearable read))
+    refine { old with
+      ready := { old.ready with checked := old.ready.checked.insert live write }
+      checked := ?_ }
     intro k' v' mem
     rcases table_insert_has write mem with ⟨rfl, rfl⟩ | keep
     · exact entry
@@ -240,7 +245,12 @@ theorem Inv.insertInfer {W G Δ} {en out : nbe.Engine} {k : U64} {v : nbe.V × U
     intro g hg
     cases hg
     have old := hinv.intern f active
-    refine { old with infer := ?_ }
+    have live : k ≠ core.num.U64.MAX := by
+      obtain ⟨_, _, _, _, key, read, _⟩ := entry
+      exact table_key_pair_live key (.inl (env_slot_lt_max hinv.clearable read.node.choose_spec.1))
+    refine { old with
+      ready := { old.ready with infer := old.ready.infer.insert live write }
+      infer := ?_ }
     intro k' v' mem
     rcases table_insert_has write mem with ⟨rfl, rfl⟩ | keep
     · exact entry
@@ -283,7 +293,7 @@ theorem Inv.insertType {W G Δ} {en out : nbe.Engine} {k : nbe.V} {v : nbe.V}
     intro g hg
     cases hg
     have old := hinv.intern f active
-    refine { old with types := ?_ }
+    refine { old with ready := { (old).ready with }, types := ?_ }
     intro k' v' mem
     rcases hashmap_insert_mem_v write k' v' mem with ⟨rfl, rfl⟩ | keep
     · exact entry
@@ -326,7 +336,7 @@ theorem Inv.insertProp {W G Δ} {en out : nbe.Engine} {k : nbe.V} {v : Bool}
     intro g hg
     cases hg
     have old := hinv.intern f active
-    refine { old with props := ?_ }
+    refine { old with ready := { (old).ready with }, props := ?_ }
     intro k' v' mem
     rcases hashmap_insert_mem_v write k' v' mem with ⟨rfl, rfl⟩ | keep
     · exact entry
