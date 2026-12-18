@@ -5808,11 +5808,29 @@ pub fn run_instructions<C: Core>() -> [u64; 2] {
     [native, ir]
 }
 
-/// Forget the declaration's terms, metavariables and contexts: the store discards them.
 /// Print what `LEAP_PROFILE_META`'s profile sampled since the last report, and restart it.
 pub fn report_profile<C: Core>() {
     if let Some(mut m) = Meta::<C>::enter_alone() {
         report_profile_of(&mut m);
+    }
+}
+
+/// The zygote, before forking a lane: print what `LEAP_PROFILE_META`'s profile and `LEAP_PROFILE_BUILD`'s categories
+/// sampled in the zygote since its last report, so that the lane, which inherits them, starts with empty ones.
+pub fn report_zygote_profile<C: Core>() {
+    if !Meta::<C>::loaded() { return; }
+    if let Some(mut m) = Meta::<C>::enter_alone() && (m.rt.profile.is_some() || m.rt.categories.is_some()) {
+        eprintln!("meta layer profile of the zygote since its previous fork:");
+        report_profile_of(&mut m);
+    }
+}
+
+/// A lane the zygote forked: `LEAP_PROFILE_META`'s profile samples the lane's own instruction counter, which starts
+/// again at the fork ([`crate::instr::after_fork`]).
+pub fn restart_profile_in_lane<C: Core>() {
+    if !Meta::<C>::loaded() { return; }
+    if let Some(mut m) = Meta::<C>::enter_alone() && let Some((every, clock)) = m.rt.profile.as_ref().map(|p| (p.every, p.clock)) {
+        m.rt.profile = Some(lean_rt::interp::Profile::new(every, clock));
     }
 }
 
