@@ -52,14 +52,14 @@ inductive PeelTeleReads {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : List Name)
 
 /-- Well-formedness of a Metalean local context `Ξ` in environment `E`.
 Every binder of `Ξ` is well formed in `E` under `Ξ.letSubst`. -/
-inductive LocalTeleWF {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
+inductive LocalContextWF {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
     {n m : Nat} → LocalContext ζ ℓ n m → Prop where
-  | nil : LocalTeleWF E .nil
+  | nil : LocalContextWF E .nil
   | snocVar {n m} {Ξ : LocalContext ζ ℓ n m} {d u} :
-      LocalTeleWF E Ξ → (E[Ξ.toCtx] ⊢ d.subst Ξ.letSubst : .sort u) → LocalTeleWF E (Ξ.snocVar d)
+      LocalContextWF E Ξ → (E[Ξ.toCtx] ⊢ d.subst Ξ.letSubst : .sort u) → LocalContextWF E (Ξ.snocVar d)
   | snocLet {n m} {Ξ : LocalContext ζ ℓ n m} {ty v u} :
-      LocalTeleWF E Ξ → (E[Ξ.toCtx] ⊢ ty.subst Ξ.letSubst : .sort u) →
-      (E[Ξ.toCtx] ⊢ v.subst Ξ.letSubst : ty.subst Ξ.letSubst) → LocalTeleWF E (Ξ.snocLet ty v)
+      LocalContextWF E Ξ → (E[Ξ.toCtx] ⊢ ty.subst Ξ.letSubst : .sort u) →
+      (E[Ξ.toCtx] ⊢ v.subst Ξ.letSubst : ty.subst Ξ.letSubst) → LocalContextWF E (Ξ.snocLet ty v)
 
 /-- The `n` outer binder domains returned by `inferUnder`/`whnfUnder` read as types convertible to
 the domains of `Ξ`. -/
@@ -167,7 +167,7 @@ def QueryAnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E)
         ps.Nodup ∧
         ∀ bs body, peelBinders n.val eTree = some (bs, body) →
         ∀ mCtx (Ξ : LocalContext ζ ps.length n.val mCtx),
-          PeelTeleReads E ρ ps bs Ξ → LocalTeleWF E Ξ →
+          PeelTeleReads E ρ ps bs Ξ → LocalContextWF E Ξ →
           ∃ (piDoms : List Term) (resBody : Term) (e' T : Expr ζ ps.length n.val) (uT : Level ps.length),
             peelPis n.val resTree = some (piDoms, resBody) ∧
             ReturnedDomainsMatch E ρ ps Ξ piDoms ∧
@@ -181,7 +181,7 @@ def QueryAnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E)
         ps.Nodup ∧
         ∀ bs body, peelBinders n.val eTree = some (bs, body) →
         ∀ mCtx (Ξ : LocalContext ζ ps.length n.val mCtx),
-          PeelTeleReads E ρ ps bs Ξ → LocalTeleWF E Ξ →
+          PeelTeleReads E ρ ps bs Ξ → LocalContextWF E Ξ →
           ∀ (e' : Expr ζ ps.length n.val) (T : Expr ζ ps.length mCtx),
             Reads E ρ ps Ξ body e' → (E[Ξ.toCtx] ⊢ e'.subst Ξ.letSubst : T) →
             ∃ (lamDoms : List Term) (resBody : Term) (w : Expr ζ ps.length n.val),
@@ -197,7 +197,7 @@ def QueryAnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E)
           peelBinders n.val aTree = some (bs₁, body₁) →
           peelBinders n.val bTree = some (bs₂, body₂) →
           ∀ mCtx (Ξ : LocalContext ζ ps.length n.val mCtx),
-            PeelTeleReads E ρ ps bs₁ Ξ → LocalTeleWF E Ξ →
+            PeelTeleReads E ρ ps bs₁ Ξ → LocalContextWF E Ξ →
             ∀ (e₁ e₂ : Expr ζ ps.length n.val) (T : Expr ζ ps.length mCtx),
               Reads E ρ ps Ξ body₁ e₁ → Reads E ρ ps Ξ body₂ e₂ →
               (E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) →

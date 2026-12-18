@@ -85,7 +85,7 @@ src/LeapRefinement/Statement/AnswerHolds.lean	def	peelBinders
 src/LeapRefinement/Statement/AnswerHolds.lean	def	peelPis
 src/LeapRefinement/Statement/AnswerHolds.lean	abbrev	peelLams
 src/LeapRefinement/Statement/AnswerHolds.lean	inductive	PeelTeleReads
-src/LeapRefinement/Statement/AnswerHolds.lean	inductive	LocalTeleWF
+src/LeapRefinement/Statement/AnswerHolds.lean	inductive	LocalContextWF
 src/LeapRefinement/Statement/AnswerHolds.lean	inductive	ReturnedDomainsMatch
 src/LeapRefinement/Statement/AnswerHolds.lean	abbrev	globalMinorIdx
 src/LeapRefinement/Statement/AnswerHolds.lean	abbrev	RecursorRuleRhs
@@ -238,7 +238,7 @@ src/LeapRefinement/Statement/BuildPremises.lean	blob	c12b944653dfd3dc2fbcc37d7bf
 src/LeapRefinement/Statement/Reads.lean	blob	3eebfde3bfdafc76a1c55760bac0bb0e0901472e
 src/LeapRefinement/Statement/Realizes.lean	blob	f9578e475ccedc0c3e1b6b7958693cdd7e6769de
 src/LeapRefinement/Statement/Reading.lean	blob	acd87e2b41c6facfec0025ef450dced2c8dbc620
-src/LeapRefinement/Statement/AnswerHolds.lean	blob	54eac72868391999672dbeea85613a3ea7819ee2
+src/LeapRefinement/Statement/AnswerHolds.lean	blob	69ac5c2c3ec3d65b04086a36c494f3d75d804f9a
 src/LeapRefinement/Statement/Soundness.lean	blob	ccc6fbfc98b182a2a2932d219d2465f54a18df19
 src/LeapRefinement/Statement/Runs.lean	blob	aa414f2b3fa24adcda2224414b8ef6adf8fd019d
 src/LeapRefinement/Statement/Host.lean	blob	6c5a0d9f5b4178031bb10ee4a9060897dc9df9fb

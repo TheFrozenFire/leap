@@ -70,18 +70,18 @@ inductive PeelTeleReads (P : Pred) (ps : List Name) (hnd : ps.Nodup) :
 
 /-- Well-formedness of a let-bearing local telescope: at each prefix, `A[σ]` is a type and (for
 `snocLet`) `v[σ] : A[σ]`. -/
-inductive LocalContextWF {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
+inductive LocalTeleWF {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
     {n m : Nat} → LocalContext ζ ℓ n m → Prop where
-  | nil : LocalContextWF E .nil
+  | nil : LocalTeleWF E .nil
   | snocVar {n m} {Ξ : LocalContext ζ ℓ n m} {A : Expr ζ ℓ n} :
-      LocalContextWF E Ξ →
+      LocalTeleWF E Ξ →
       (E[Ξ.toCtx] ⊢ A.subst Ξ.letSubst typ) →
-      LocalContextWF E (Ξ.snocVar A)
+      LocalTeleWF E (Ξ.snocVar A)
   | snocLet {n m} {Ξ : LocalContext ζ ℓ n m} {A v : Expr ζ ℓ n} :
-      LocalContextWF E Ξ →
+      LocalTeleWF E Ξ →
       (E[Ξ.toCtx] ⊢ A.subst Ξ.letSubst typ) →
       (E[Ξ.toCtx] ⊢ v.subst Ξ.letSubst : A.subst Ξ.letSubst) →
-      LocalContextWF E (Ξ.snocLet A v)
+      LocalTeleWF E (Ξ.snocLet A v)
 
 /-- Each returned domain reads coherently and converts to the corresponding binder domain of `Ξ`. -/
 inductive ReturnedDomainsMatch (P : Pred) (ps : List Name) (hnd : ps.Nodup) :
@@ -109,7 +109,7 @@ def Answers (es : List Entry) (q : Query) (ans : QueryAnswer) : Prop :=
     ∃ hnd : ps.Nodup,
       ∀ bs₁ body₁, peelBinders n q.arg1 = some (bs₁, body₁) →
       ∀ m (Ξ : LocalContext P.ζ ps.length n m),
-        PeelTeleReads P ps hnd bs₁ Ξ → LocalContextWF P.E Ξ →
+        PeelTeleReads P ps hnd bs₁ Ξ → LocalTeleWF P.E Ξ →
         match q, ans with
         | .infer _ _ _, .term res =>
             ∃ (piDoms : List Term) (resBody : Term) (e T : Expr P.ζ ps.length n) (uT : Level ps.length),

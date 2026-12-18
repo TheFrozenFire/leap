@@ -2873,7 +2873,7 @@ entire `parse.Input` untouched (`s' = s`). -/
 theorem rep_view_op_idle {s s' : parse.Input} {n : Nat} {op : Leap.Statement.ViewCallOp} {ret : U32}
     (hv : ViewsIdle s n) (hcall : op.run s = .ok (ret, s')) :
     s' = s :=
-  Layered.Session.ViewCallOp.run_idle hv hcall
+  Leap.Statement.ViewCallOp.run_idle hv hcall
 
 private theorem transaction_ready_failed {s : parse.Input} (hfail : s.transaction_failed = true)
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}

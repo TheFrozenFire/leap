@@ -48,7 +48,7 @@ theorem peelTeleReads_iff_model (P : Pred) {ps : List Name} (hnd : ps.Nodup)
 /-- `Statement.LocalTeleWF` agrees with `Model.LocalTeleWF`.
 Proof idea: structural induction on `Ξ`. -/
 theorem localTeleWF_iff_model {ζ : Sigs} (E : Env ζ) {ℓ n m : Nat} {Ξ : LocalContext ζ ℓ n m} :
-    LocalTeleWF E Ξ ↔ Model.LocalTeleWF E Ξ := by
+    LocalContextWF E Ξ ↔ Model.LocalTeleWF E Ξ := by
   constructor
   · intro h
     induction h with

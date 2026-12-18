@@ -37,8 +37,8 @@ theorem localTeleMap_eq_layered {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {�
 
 /-- `LocalTeleWF` implies Metalean context well-formedness for `Ξ.toCtx`.
 Proof idea: induction on `h`, applying `CtxWF.snoc` in `snocVar`. -/
-theorem LocalTeleWF.toCtxWF {ζ : Sigs} {E : Env ζ} {ℓ n m : Nat}
-    {Ξ : LocalContext ζ ℓ n m} (h : LocalTeleWF E Ξ) :
+theorem LocalContextWF.toCtxWF {ζ : Sigs} {E : Env ζ} {ℓ n m : Nat}
+    {Ξ : LocalContext ζ ℓ n m} (h : LocalContextWF E Ξ) :
     E[Ξ.toCtx] ⊢ ok := by
   induction h with
   | nil => exact Tele.Forall.nil
@@ -435,9 +435,9 @@ theorem PeelTeleReads.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles
 
 /-- Proof idea: induction on `h`, using `HasType.map`, `localTeleMap_toCtx`, and
 `expr_subst_localTeleMap`. -/
-theorem LocalTeleWF.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁} (ext : Env.Prefix E₀ E₁)
-    {ℓ n m : Nat} {Ξ : LocalContext ζ₀ ℓ n m} (h : LocalTeleWF E₀ Ξ) :
-    LocalTeleWF E₁ (localTeleMap ext.sigs Ξ) := by
+theorem LocalContextWF.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁} (ext : Env.Prefix E₀ E₁)
+    {ℓ n m : Nat} {Ξ : LocalContext ζ₀ ℓ n m} (h : LocalContextWF E₀ Ξ) :
+    LocalContextWF E₁ (localTeleMap ext.sigs Ξ) := by
   induction h with
   | nil => exact .nil
   | @snocVar n m Ξ d u _ hd ih =>
@@ -460,7 +460,7 @@ theorem ReturnedDomainsMatch.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ 
     {ρ₁ : Roles E₁} {ext : Env.Prefix E₀ E₁}
     (hext : Model.Roles.Extends ρ₀.toModel ρ₁.toModel ext)
     (hwf : EnvWF E₁) {ps : List Name} (hnd : ps.Nodup) {n m : Nat}
-    {Ξ : LocalContext ζ₀ ps.length n m} (hΞ : LocalTeleWF E₀ Ξ) {doms : List Term}
+    {Ξ : LocalContext ζ₀ ps.length n m} (hΞ : LocalContextWF E₀ Ξ) {doms : List Term}
     (h : ReturnedDomainsMatch E₀ ρ₀ ps Ξ doms) :
     ReturnedDomainsMatch E₁ ρ₁ ps (localTeleMap ext.sigs Ξ) doms := by
   induction h with
@@ -468,7 +468,7 @@ theorem ReturnedDomainsMatch.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ 
   | @snocVar n m Ξ d doms dom D u _ htr hdq ih =>
     cases hΞ with
     | snocVar hΞ' _ =>
-      have hΓ := LocalTeleWF.toCtxWF (LocalTeleWF.map ext hΞ')
+      have hΓ := LocalContextWF.toCtxWF (LocalContextWF.map ext hΞ')
       refine .snocVar (u := u) (D := D.map ext.sigs) (ih hΞ') ?_ ?_
       · have h' := TypedReads.map hext hwf hnd hΓ htr
         rw [Expr.map.sort] at h'; exact h'
@@ -477,7 +477,7 @@ theorem ReturnedDomainsMatch.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ 
   | @snocLet n m Ξ ty v doms dom D u _ htr hdq ih =>
     cases hΞ with
     | snocLet hΞ' _ _ =>
-      have hΓ := LocalTeleWF.toCtxWF (LocalTeleWF.map ext hΞ')
+      have hΓ := LocalContextWF.toCtxWF (LocalContextWF.map ext hΞ')
       refine .snocLet (u := u) (D := D.map ext.sigs) (ih hΞ') ?_ ?_
       · have h' := TypedReads.map hext hwf hnd hΓ htr
         rw [Expr.map.sort] at h'; exact h'
