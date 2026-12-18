@@ -82,6 +82,7 @@ impl<C: Core> Elab<C> {
         let r = r.and_then(|v| flushed.and(printed).map(|()| v));
         let mut task = std::mem::replace(&mut self.messages, outer);
         task.task_decl = decl;
+        task.task_children = self.task_logs.len() - nested;
         if lean_caller {
             self.append_native_snapshot_task(task)?;
         } else {
@@ -107,22 +108,31 @@ impl<C: Core> Elab<C> {
     }
 
     /// [`Self::report_task_logs`] with the kernel's refusals of the command's asynchronous theorems, each after its
-    /// proof task's messages (the kernel check is the task's child), and those of no task's theorem after them all.
+    /// proof task's and its children's messages (the kernel check is the task's last child, after `addDecl`'s
+    /// `sorry` warning), and those of no task's theorem after them all.
     pub(crate) fn report_task_logs_with(&mut self, start: usize, mut refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<()> {
-        for mut log in self.task_logs.split_off(start) {
+        // The refusals to report once the log at an index (a proof task's last child, or the task) is reported.
+        let mut after: Vec<(usize, Vec<crate::kernel::worker::Refusal>)> = Vec::new();
+        for (i, mut log) in self.task_logs.split_off(start).into_iter().enumerate() {
             let tasks = log.snapshot_tasks.take();
-            let decl = log.task_decl;
-            self.append_task_messages(log)?;
-            if let Some(decl) = decl {
+            if let Some(decl) = log.task_decl {
                 let (own, rest): (Vec<_>, Vec<_>) = refusals.into_iter().partition(|r| r.name(self.m.st()) == decl);
                 refusals = rest;
                 if !own.is_empty() {
-                    self.report_kernel_refusals_in_command(own, consts)?;
+                    after.push((i + log.task_children, own));
                 }
             }
+            self.append_task_messages(log)?;
             if let Some(tasks) = tasks {
                 self.report_snapshot_tasks(tasks).map_err(crate::meta::Ex::error)?;
             }
+            while let Some(k) = after.iter().position(|(at, _)| *at == i) {
+                let (_, own) = after.remove(k);
+                self.report_kernel_refusals_in_command(own, consts)?;
+            }
+        }
+        for (_, own) in after {
+            refusals.extend(own);
         }
         if !refusals.is_empty() {
             self.report_kernel_refusals_in_command(refusals, consts)?;
