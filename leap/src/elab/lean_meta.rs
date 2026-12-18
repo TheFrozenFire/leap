@@ -4554,38 +4554,32 @@ pub fn record_file_reads<C: Core>(e: &mut Elab<C>) {
 /// (declining cache publication) if the meta runtime or observation state is unavailable, or if elaboration observed
 /// `symlinkMetadata` (`lstat`), `readDir` (`listed`), or a `metadata` (`stat`) call on a non-regular file (such as a
 /// directory) or non-`NotFound` error that `UserCache` cannot content-hash.
-/// The files a module's elaboration read and the environment variables it read, with their values, which a cache hit
-/// checks again; None when it observed what the cache cannot check again where it is reused: listed directories,
-/// symbolic link metadata, metadata it cannot hash, processes run, writes outside the module's own temporary files,
-/// or a variable whose value is not text.
-pub fn take_file_reads<C: Core>(
-    e: &mut Elab<C>,
-) -> Option<(Vec<lean_rt::prims::io::ObservedRead>, Vec<(String, Option<String>)>)> {
+pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Option<Vec<lean_rt::prims::io::ObservedRead>> {
     let mut meta = Meta::enter(e)?;
     let observed = meta.rt.io.take_observed()?;
+    // What the cache cannot check again where it is reused: listed directories, symbolic link metadata, metadata it
+    // cannot hash, environment variables, processes run, and writes outside the module's own temporary files.
     if !observed.lstat.is_empty()
         || !observed.listed.is_empty()
         || observed.stat_untracked
+        || !observed.env.is_empty()
         || !observed.spawned.is_empty()
         || observed.wrote_non_temp
     {
         return None;
     }
-    let mut env = Vec::with_capacity(observed.env.len());
-    for name in &observed.env {
-        let value = match std::env::var(name) {
-            Ok(v) => Some(v),
-            Err(std::env::VarError::NotPresent) => None,
-            Err(std::env::VarError::NotUnicode(_)) => return None,
-        };
-        env.push((name.clone(), value));
-    }
     // The current directory and resolved paths are the checkout's own path, as `fileName` is.
     if observed.cwd || !observed.real.is_empty() {
         meta.rt.set_file_name_observed(true);
     }
-    let reads = observed.read_details.iter().filter(|r| !observed.is_created_temp(&r.abs)).cloned().collect();
-    Some((reads, env))
+    Some(
+        observed
+            .read_details
+            .iter()
+            .filter(|r| !observed.is_created_temp(&r.abs))
+            .cloned()
+            .collect(),
+    )
 }
 
 /// Whether Lean code inspected the current module's source `fileName` string during elaboration, clearing the tracker.
