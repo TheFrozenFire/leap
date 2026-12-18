@@ -1,7 +1,7 @@
 module
 
-public meta import EqnsExt.Def
-public import EqnsExt.Def
+public meta import CompPoly.EqnsExt.Def
+public import CompPoly.EqnsExt.Def
 
 public section
 

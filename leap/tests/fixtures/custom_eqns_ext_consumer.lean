@@ -1,8 +1,8 @@
 module
 
-public meta import EqnsExt.Def
-public meta import EqnsExt.Producer
-public import EqnsExt.Producer
+public meta import CompPoly.EqnsExt.Def
+public meta import CompPoly.EqnsExt.Producer
+public import CompPoly.EqnsExt.Producer
 
 public section
 
