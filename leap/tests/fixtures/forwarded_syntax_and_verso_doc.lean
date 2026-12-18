@@ -6,8 +6,7 @@ entries once (not duplicated by a second `forwarded_parser_entries` pass).
 
 open Lean Elab Command in
 elab "#decl_my_syn" : command => do
-  elabCommand (← `(command| syntax "my_forwarded_kw" : term))
-  elabCommand (← `(command| macro_rules | `(my_forwarded_kw) => `(42)))
+  elabCommand (← `(command| macro "my_forwarded_kw" : term => `(42)))
 
 #decl_my_syn
 

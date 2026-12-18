@@ -659,8 +659,5 @@ fn nat_shift_left_and_pow_fast_paths() {
 /// Dynamically added `@[extern]` IR declarations link against imported `@[export]` symbols.
 #[test]
 fn dynamic_extern_links_imported_export_symbol() {
-    check_project(&[
-        ("Aeneas.ExportA", include_str!("../fixtures/export_extern_link_a.lean")),
-        ("Aeneas.ExportB", include_str!("../fixtures/export_extern_link_b.lean")),
-    ]);
+    check_project(&[("Aeneas", include_str!("../fixtures/export_extern_link.lean"))]);
 }

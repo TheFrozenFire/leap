@@ -19,7 +19,8 @@ theorem nonDeprecatedUsesOld (n : Nat) : oldFn n = n := rfl
 
 open Lean Elab Command in
 elab "#run_nested_def" : command => do
-  elabCommand (← `(command| def nestedHelper : Nat := 7))
+  let id := mkIdent `nestedHelper
+  elabCommand (← `(command| def $id : Nat := 7))
 
 #run_nested_def
 

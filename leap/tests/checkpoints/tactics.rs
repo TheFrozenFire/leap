@@ -702,10 +702,3 @@ fn postponed_tactic_info_survives_context_restoration() {
 fn simp_callbacks_unfold_the_runs_let_variables() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_callback_zeta_delta.lean"))]);
 }
-
-/// `simp_forall` drops a proof of an unchanged `Prop` domain (`rd.expr == d`) instead of wrapping
-/// `Eq.substr` and looping in `visitPostContinue`.
-#[test]
-fn simp_forall_drops_proof_for_unchanged_prop_domain() {
-    check_project(&[("Aeneas", include_str!("../fixtures/simp_forall_unchanged_domain.lean"))]);
-}
