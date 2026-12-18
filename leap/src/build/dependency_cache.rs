@@ -499,8 +499,9 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// An HTTP server, on its own thread, of the files under `dir`: 404 for a file it lacks. A file with a `.cut` beside it
-    /// (holding a number N) is announced whole and sent only in its first N bytes, a connection that drops.
+    /// An HTTP server, on its own thread, of the files under `dir`: 404 for a file it lacks, a range of one when asked. A
+    /// file with a `.cut` beside it (holding a number N) is announced whole and sent only in its first N bytes, a
+    /// connection that drops.
     pub(in crate::build) fn serve(dir: PathBuf) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -517,7 +518,15 @@ pub(super) mod tests {
                 }
                 let request = String::from_utf8_lossy(&request).into_owned();
                 let file = dir.join(request.split_whitespace().nth(1).unwrap_or("/").trim_start_matches('/'));
+                // A range request (`Range: bytes=A-B`) gets those bytes.
+                let range = request.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("range: bytes=").map(str::to_owned))
+                    .and_then(|r| r.split_once('-').map(|(a, b)| (a.trim().parse::<usize>().unwrap(), b.trim().parse::<usize>().unwrap())));
                 let _ = match std::fs::read(&file) {
+                    Ok(body) if range.is_some() => {
+                        let (a, b) = range.unwrap();
+                        let head = format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b + 1 - a);
+                        stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&body[a..=b]))
+                    }
                     Ok(body) => {
                         let cut = std::fs::read_to_string(file.with_extension("cut")).map_or(body.len(), |n| n.trim().parse().unwrap());
                         let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
