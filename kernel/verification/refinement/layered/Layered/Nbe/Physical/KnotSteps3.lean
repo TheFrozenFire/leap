@@ -915,6 +915,7 @@ theorem step.Engine_increment_operand_loop {W : World} {o : Option InputId} (x :
       hpre
       (fun q hq => of_post.Engine_step (fun x w mid h => (hcc Engine.step.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_nat_from_whnf (fun x w mid h => (hcc Engine.nat_from_whnf.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_as_nat (fun x w mid h => (hcc Engine.as_nat.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_unfold_body (fun x w mid h => (hcc Engine.unfold_body.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_increment_operand_loop (fun x w mid h => (hcc Engine.increment_operand_loop.index x q w mid h).2 hq))
       q

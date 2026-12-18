@@ -1778,13 +1778,13 @@ theorem Kernel.nbe.Engine.nat_from_whnf_loop1.phys_kept : Kernel.nbe.Engine.nat_
   dsimp only at h
   obtain ⟨⟨o, pending1⟩, -, h⟩ := bind_eq_ok h
   cases o with
-  | none => cases Result.ok_injective h; exact ⟨trivial, he, trivial⟩
+  | none => cases Result.ok_injective h; exact he
   | some node =>
     simp only [lift, bind_ok] at h
     obtain ⟨s, -, h⟩ := bind_eq_ok h
     split at h
     · obtain ⟨⟨s1, back⟩, hidx, h⟩ := bind_eq_ok h
-      simp only [nbe.STUCK, bind_ok] at h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
       refine ih _ _ _ h ht ?_
       obtain ⟨het, hst, hloc, hp, hx, hf⟩ := he
       exact ⟨het, ⟨VecTermsIn.update hst.1 hidx rfl, hst.2⟩, hloc, hp, hx, hf⟩
@@ -1794,7 +1794,7 @@ helper_phys_type Kernel.nbe.Engine.finish_increment_pending_loop
 theorem Kernel.nbe.Engine.finish_increment_pending_loop.phys_kept :
     Kernel.nbe.Engine.finish_increment_pending_loop.PhysFrame := by
   unfold Kernel.nbe.Engine.finish_increment_pending_loop.PhysFrame
-  intro t
+  intro t byN isOne
   partial_induct Kernel.nbe.Engine.finish_increment_pending_loop
   intro loop ih pending e number out h ht he
   dsimp only at h
