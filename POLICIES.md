@@ -12,11 +12,13 @@ When a new release goes out, it will support at least one (the current latest) L
 
 `main` builds the newest released Lean version. When `main` moves to a new Lean version, the previous one continues on a `lean-X.Y` branch. The next Lean version is being prepared on the `next` branch before its release; it tracks upstream Lean developments and adapts to them quickly.
 
-We maintain an explicit list of old-version branches that still receive `main`'s general improvements by merging them in. Typically that list will have length 0, 1 or 2.
+We maintain an [explicit list of old-version branches](release/old-branches.txt) that still receive `main`'s general improvements by merging them in. Typically that list will have length 0, 1 or 2.
 
 Improvements and speed/memory optimizations target `main`, and `next` keeps merging them. Regular large-scale speed, memory and coverage regression tests monitor both `main` and `next`. For older version branches, we run only coverage regression tests, and only when such a branch changes.
 
 The only changes that specifically target old-version branches are when they need critical correctness fixes. That means, even as an old-version branch merges `main`, we don't validate that the speed improvements that helped main also help that old-version branch.
+
+The verified kernel on `main` supports the Lean versions of `main` and the listed old-version branches, with a switch for each kernel rule that differs between them, set by each release. `next` carries its Lean version's kernel changes on top of `main`'s kernel until it becomes `main`. When an old-version branch leaves the list, it keeps its own kernel from then on, and `main`'s kernel drops the switches only that version needed.
 
 ## Compatibility
 
