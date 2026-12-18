@@ -1365,6 +1365,39 @@ pub enum AttrKind {
     Other,
 }
 
+/// Stock's refusal of an inductive declaration (`Elab::inductive_term_refusal`).
+pub(super) enum InductRefusal {
+    /// The kind of the kernel's exception for a declaration's term (`declHasMVars`, 3, or `declHasFVars`, 4), the
+    /// declaration and the term.
+    Term(usize, Name, crate::expr::Expr),
+    /// `Kernel.Exception.other`'s message.
+    Other(String),
+}
+
+/// The first constant in `e` whose name satisfies `p`, in the order stock's `for_each` visits subterms (a function
+/// before its argument, a binder's domain before its body, a `let`'s type, value and body); with `proj`, a
+/// projection's structure name counts as a constant.
+fn first_named(st: &crate::env::Store, e: crate::expr::Expr, proj: bool, p: impl Fn(Name) -> bool) -> Option<Name> {
+    use crate::expr::E;
+    let mut todo = vec![e];
+    let mut seen = rustc_hash::FxHashSet::default();
+    while let Some(e) = todo.pop() {
+        if !seen.insert(e) {
+            continue;
+        }
+        match st.get(e) {
+            E::Const(n, _) if p(n) => return Some(n),
+            E::Proj(n, _, _) if proj && p(n) => return Some(n),
+            E::Proj(_, _, a) | E::MData(_, a) => todo.push(a),
+            E::App(f, a) => todo.extend([a, f]),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
+            E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
+            _ => {}
+        }
+    }
+    None
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum AttrTime {
     AfterTypeChecking,
@@ -3822,7 +3855,9 @@ fn restore_frontend_linter_refs_rt<C: Core>(rt: &mut Rt<MetaHost<C>>, saved: &Fr
 }
 
 /// Force newly logged snapshot tasks (`tasks[snap_before..]`) without consuming or reordering
-/// `rt.elab().messages.snapshot_tasks`, returning their unreported `Lean.Message`s.
+/// `rt.elab().messages.snapshot_tasks`, returning their unreported `Lean.Message`s. The tasks run inside the command
+/// here, where the command's caller would run them after it: each runs as a task of its own, which leaves the command's
+/// auxiliary declaration name generator as it was (Lean takes a task's generator with `mkChild` when it spawns it).
 fn force_new_snapshot_tasks<C: Core>(
     rt: &mut Rt<MetaHost<C>>, snap_before: usize,
 ) -> lean_rt::interp::R<Option<Obj<lean_rt::view::Array<lean_rt::views::BaseMessage<lean_rt::views::MessageData>>>>> {
@@ -3837,8 +3872,14 @@ fn force_new_snapshot_tasks<C: Core>(
         }
         Obj::array_of((snap_before..len).map(|i| arr.get(i).expect("snapshot task in range").to_owned()))
     };
-    let msgs = lean_rt::calls::snapshot_messages(rt, slice, lean_rt::typed::Erased)?;
-    Ok(Some(msgs))
+    let generator = {
+        let e = rt.elab();
+        (e.aux_name_base, e.aux_name_idx, e.aux_name_parents.clone())
+    };
+    let msgs = lean_rt::calls::snapshot_messages(rt, slice, lean_rt::typed::Erased);
+    let e = rt.elab();
+    (e.aux_name_base, e.aux_name_idx, e.aux_name_parents) = generator;
+    Ok(Some(msgs?))
 }
 
 #[derive(PartialEq, Eq)]
@@ -7912,6 +7953,13 @@ impl<C: Core> Elab<C> {
     /// The entry added to the module's `extraModUses` (Lean's `modifyEnv`).
     fn add_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
         if !self.realizing.is_empty() { return; }
+        // An asynchronous proof's entry stays in its branch's local state; the main branch's is everyone's.
+        if self.async_proof {
+            let branches = self.proof_mod_uses.entry((module, exported, meta)).or_default();
+            if !branches.contains(&self.decl_name) { branches.push(self.decl_name); }
+        } else {
+            self.proof_mod_uses.remove(&(module, exported, meta));
+        }
         let rec = crate::record::Record::ExtraModUse { module, exported, meta };
         if file_build() {
             self.m.log_entry(&rec);
@@ -7922,7 +7970,14 @@ impl<C: Core> Elab<C> {
         self.effects.entries.push(rec);
     }
 
+    /// Whether the module's `extraModUses` has the entry in the local state of the current branch
+    /// (`getState (asyncMode := .local)`): not when only other branches' asynchronous proofs recorded it.
     fn has_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, is_meta: bool) -> R<bool> {
+        if let Some(branches) = self.proof_mod_uses.get(&(module, exported, is_meta))
+            && !(self.async_proof && branches.contains(&self.decl_name))
+        {
+            return Ok(false);
+        }
         // Corpus builds keep their native records in Info without journaling them into Lean extension states.
         if !file_build() {
             return Ok(self.m.has_extra_mod_use(module, exported, is_meta));
@@ -8126,6 +8181,27 @@ impl<C: Core> Elab<C> {
         self.m.declare_inductive(block, nested)
     }
 
+    /// Stock's checks of an inductive declaration's terms, which `environment::add_inductive` makes before any other,
+    /// whatever its parameter count: each type and then its constructors free of metavariables (`declHasMVars`) and
+    /// free variables (`declHasFVars`), and of `_nested` names (`check_no_nested_aux`). The first refusal.
+    pub(super) fn inductive_term_refusal(&mut self, types: &[(Name, crate::expr::Expr, Vec<(Name, crate::expr::Expr)>)]) -> Option<InductRefusal> {
+        let nested = self.m.st().names.of("_nested");
+        let st = self.m.st_ref();
+        let terms = types.iter().flat_map(|(n, t, cs)| std::iter::once((*n, *t)).chain(cs.iter().copied()));
+        for (name, e) in terms {
+            if st.ex.has_any_mvar(e) {
+                return Some(InductRefusal::Term(3, name, e));
+            }
+            if st.has_fvar(e) {
+                return Some(InductRefusal::Term(4, name, e));
+            }
+            if first_named(st, e, true, |n| st.names.root(n) == nested).is_some() {
+                return Some(InductRefusal::Other(format!("invalid declaration '{}', it uses the reserved prefix '_nested'", st.names.display(name))));
+            }
+        }
+        None
+    }
+
     /// Lean's `addDecl` of an inductive block from a dependency's command elaborator: types `(name, type, ctors)` of
     /// `nparams` parameters, declared by the kernel as the native inductive elaborator declares a block, its names'
     /// namespaces registered. The block's constants, its recursors among them.
@@ -8139,10 +8215,6 @@ impl<C: Core> Elab<C> {
             }
             k
         };
-        let st = self.m.st_ref();
-        if types.iter().any(|(_, t, cs)| std::iter::once(t).chain(cs.iter().map(|(_, c)| c)).any(|&e| st.has_fvar(e) || st.has_mvar(e))) {
-            return err("addDecl from Lean code: an inductive type with free variables or metavariables");
-        }
         let all: Vec<crate::name::Name> = types.iter().map(|t| t.0).collect();
         let mut block = Vec::new();
         let mut ctor_consts = Vec::new();
