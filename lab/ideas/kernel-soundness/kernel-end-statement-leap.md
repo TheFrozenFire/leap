@@ -909,7 +909,9 @@ The three trees are the ones the kernel's reserved-name check builds for these n
 
 ### 1.12 The consistency theorems
 
-`Leap.Statement.kernel_consistent` (`Layered/Theorem.lean`) and `Leap.Statement.MultiProcess.kernel_consistent` (`Layered/MultiProcessTheorem.lean`) state consistency for the whole accepted list: at every prefix and on every input whose accepted safe axioms are all standard, the accepted declarations are realized by a well-formed environment in which no closed term has type `∀ P : Prop, P`.
+Two whole-list consistency theorems sit beside the soundness theorems: `Leap.Statement.kernel_consistent` (`Layered/Theorem.lean`, using `ConsistentTranscript` in `Statement/Soundness.lean`) for a single session, and `Leap.Statement.MultiProcess.kernel_consistent` (`Layered/MultiProcessTheorem.lean`, using `ConsistentFamily` in `Statement/MultiProcessSoundness.lean`) for a wired family of processes. Both quantify over the whole accepted list under `StandardAxioms`, without a sub-list or `DependencyClosed` hypothesis.
+
+In a single session, `kernel_consistent` takes no `StdLibAndImagePremises` premise because `Runs b tr` already carries the extracted image together with a well-behaved host and caller. At every prefix of the run and on every input, if every safe axiom accepted there is one of the three standard axioms (`propext`, `Quot.sound`, `Classical.choice` at their standard statements), then the accepted declarations are realized by a well-formed environment in which no closed term has type `∀ P : Prop, P`:
 
 ```lean
 def ConsistentTranscript (tr : Transcript) : Prop :=
@@ -919,9 +921,11 @@ def ConsistentTranscript (tr : Transcript) : Prop :=
       ∃ (ζ : Sigs) (E : Env ζ) (ρ : Roles E),
         EnvWF E ∧ Realizes E ρ (settledDecls (tr.take i) ms iid) ∧ Consistent E
 
-theorem kernel_consistent (b : BuildIdentity) (host : StdLibAndImagePremises b) :
+theorem kernel_consistent (b : BuildIdentity) :
     ∀ (tr : Transcript), Runs b tr → ConsistentTranscript tr
 ```
+
+For a wired family of processes, `Leap.Statement.MultiProcess.kernel_consistent` keeps `StdLibAndImagePremises b` because its proof uses the standard-library laws. Its conclusion is a disjunction: either two distinct committed sections of `F` share a BLAKE3 hash, or every process satisfies the same per-prefix consistency clause on every input:
 
 ```lean
 def ConsistentFamily (F : List Transcript) (W : ArtifactProvenance F) : Prop :=
@@ -939,4 +943,4 @@ theorem kernel_consistent (b : BuildIdentity) (host : StdLibAndImagePremises b) 
       (∀ (k : Nat) tr, F[k]? = some tr → Runs b (UsedSnapshotWrite W k) tr) → ConsistentFamily F W
 ```
 
-Clause 4 does not imply them: `Realizes` does not make the whole accepted list dependency-closed. They are proved beside the end theorems from the same simulation invariants (`consistent_of_whole` in `Statement/ConsistencyBridge.lean`, assembled as `Layered.Stateful.kernel_consistent_assembled` and `Layered.Stateful.kernel_consistent_multi_process_assembled`), and rest on the same base: `StdLibAndImagePremises`, the host and caller rules, the end walk's axioms, and extraction and compilation outside the proof. Non-vacuity stays the first conjunct of `kernel_sound`. They are distinct from the model-layer claim `Layered.Check.kernel_consistent` (`audit/ReleaseAudit/Claims.lean`).
+These theorems do not follow by instantiating clause 4 of `kernel_sound` on the whole list, because `Realizes` does not make the whole accepted list satisfy `DependencyClosed`. Instead, they are proved beside `kernel_sound` from the same simulation invariants (`consistent_of_whole` in `Statement/ConsistencyBridge.lean`, assembled as `Layered.Stateful.kernel_consistent_assembled` and `Layered.Stateful.kernel_consistent_multi_process_assembled`). They inherit the end theorems' trusted base (the host and caller rules, the end walk's axioms, and extraction and compilation outside the proof, plus `StdLibAndImagePremises` for the multi-process theorem), while non-vacuity remains the first conjunct of `kernel_sound`. Both are pinned by `check-statement-files.py`, exported via `#audit_export` (`audit/ReleaseAudit/Statement.lean` and `audit/ReleaseAudit/DagStatement.lean`), and walked as roots by `scripts/end_walk.lean`. Keep them distinct from the model-layer claim `Layered.Check.kernel_consistent` (`audit/ReleaseAudit/Claims.lean`).
