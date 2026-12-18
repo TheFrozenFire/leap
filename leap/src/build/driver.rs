@@ -978,6 +978,7 @@ fn build_with(
         zygote.forget_in_lane();
         // The lane: its own counters, persisted terms, recovery state, sampler and kernel worker, and its plan.
         crate::instr::after_fork();
+        crate::elab::lean_meta::restart_profile_in_lane::<crate::meta::Meta>();
         // Small objects from chunks of the lane's own: a lane that filled the inherited chunks' free cells would copy them.
         lean_rt::obj::after_fork();
         // Isolate post-fork mimalloc allocations in a fresh heap so lanes do not CoW-dirty inherited zygote slabs.
