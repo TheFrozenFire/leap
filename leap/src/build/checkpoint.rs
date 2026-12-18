@@ -1266,6 +1266,11 @@ impl<'a> Zygote<'a> {
         if chain.iter().any(|&k| self.layout.oleans[k].is_some()) {
             return None;
         }
+        // Keep builds with unpublished dependency modules on the zygote path so `dep_kernel_cache`
+        // captures and publishes the dependency-set kernel image at the `dep_end` boundary.
+        if self.dep_kernel_cache.is_some() && chain.iter().any(|&k| k < self.layout.dep_end) {
+            return None;
+        }
         is_dependency_chain(&chain, &self.lane.imports).then_some(chain)
     }
 
