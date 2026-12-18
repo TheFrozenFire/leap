@@ -5328,12 +5328,16 @@ fn make_run_cache(base: &std::path::Path, workspace: &std::path::Path) -> std::i
     Ok(dir)
 }
 
-/// `snapshot` (canonical), where a build adds what it derives from it (parser plans, views): itself, or for a snapshot of
-/// a run's read-only home cache, its mirror in the run's own cache ([`link_tree`]), whose files are the home cache's and
-/// whose additions are the run's. The kernel takes a snapshot's image from the home cache itself.
+/// `snapshot` (canonical), where a build adds what it derives from it (parser plans, views): itself, or in a run that
+/// caches apart from its read-only home cache, for a snapshot outside the run's own cache (the home cache's, or one
+/// bundled with the installation), its mirror in the run's own cache ([`link_tree`]), whose files are the snapshot's
+/// and whose additions are the run's. The kernel image and the snapshot's own data are read from the snapshot itself.
 pub(crate) fn writable_snapshot(snapshot: &std::path::Path) -> std::path::PathBuf {
-    let Some(home) = cache_base_dir() else { return snapshot.to_path_buf() };
-    if !snapshot.starts_with(std::fs::canonicalize(&home).unwrap_or(home)) {
+    if cache_base_dir().is_none() {
+        return snapshot.to_path_buf();
+    }
+    let own = cache_dir();
+    if snapshot.starts_with(std::fs::canonicalize(&own).unwrap_or(own)) {
         return snapshot.to_path_buf();
     }
     let key = blake3::hash(snapshot.as_os_str().as_encoded_bytes()).to_hex();
