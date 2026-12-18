@@ -56,7 +56,7 @@ $$\text{Rust source} \xrightarrow{\text{Charon + Aeneas}} \text{Extracted Lean} 
 | **Lean value kernel** | Value-based specification kernel in Lean, proved sound against the metatheory's contract | [Checker/Value](metalean/Metalean/Checker/Value) |
 | **Refinement** | Aeneas translation of the Rust crate into Lean and end-to-end proofs at Leap's typed kernel interface | [refinement](refinement) |
 
-The Lean value kernel is a proof device, not a checker to run. It mirrors the Rust kernel's evaluation strategy (values, closures, and result reuse) without its memory representation, so its lemmas match the shape the Rust postconditions need. The Rust kernel is not proved to simulate it, and its prototype `lean4export` reader sits outside the soundness theorems.
+The Lean value kernel is a proof device, not a checker to run: it needs no speed and no input format of its own. It mirrors the Rust kernel's evaluation strategy (values, closures, and result reuse) without its memory representation, so its lemmas match the shape the Rust postconditions need. The Rust kernel is not proved to simulate it (the two may choose different reductions, and the Rust kernel's caches have no counterpart in it), and its prototype `lean4export` reader sits outside the soundness theorems.
 
 The kernel is written to fit the proof, not the other way round: the proof defines what a sound kernel must check, and checks shown unnecessary are removed from the engine.
 

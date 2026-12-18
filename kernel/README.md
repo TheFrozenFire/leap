@@ -41,14 +41,14 @@ The command-line checker reads a [lean4export](https://github.com/leanprover/lea
 
 Unsafe and partial definition records whose `all` list names several constants form one mutual block (like `Declaration::MutualDefinitions`), with their records following each other consecutively in `all` order. Safe definition records sharing an `all` list are separate declarations, as in Lean.
 
-The tests require Python 3.10+ and the stock Lean toolchain installed by `elan toolchain install "$(cat verification/refinement/lean-toolchain)"`. The bundled `leanexport` writes declaration closures for `tests/`, and both `cargo test` and the regression oracle cache generated inputs under `target/fixtures/`. The PGO build uses the same toolchain to export `Init.Prelude`, while an ordinary `cargo build` needs only Rust.
+The tests require Python 3.10+ and the stock Lean toolchain installed by `elan toolchain install "$(cat verification/refinement/lean-toolchain)"`. The bundled `leanexport` writes declaration closures for `tests/`, and Python builds malformed records and mutations. Both `cargo test` and the regression oracle cache generated inputs under `target/fixtures/`, keyed by the generator and source contents. The PGO build uses the same toolchain to export `Init.Prelude`, while an ordinary `cargo build` needs only Rust.
 
 | Path | Contents |
 | --- | --- |
 | [`src/`](src) | The checker: ingest, term store, NbE evaluator and conversion, inductive types, quotients, and parallel checking (see [API.md](API.md)) |
-| [`verification/`](verification) | Machine-checked Lean 4.36.0 soundness, set-model, and consistency proof for the typed checking engine, with zero `sorry`s |
+| [`verification/`](verification) | Machine-checked Lean 4.36.0 soundness, set-model, and consistency proof for the typed checking engine, with zero `sorry`s (`metalean/`, `refinement/`, `aeneas/`) |
 | [`verification/metalean/`](verification/metalean) | [metalean](https://github.com/intgrah/metalean) (Apache-2.0, copied at `8b370d94`), extended here with nested inductives and generalized structure eta |
-| [`tests/`](tests) | Regression oracle (Arena, con-leche, soundness witnesses, `deviations.tsv`) and multi-thread equivalence tests |
+| [`tests/`](tests) | Regression oracle (Arena, con-leche, soundness witnesses, `deviations.tsv`) and the check that verdicts and errors do not depend on the thread count |
 
 The kernel does not have to match Lean's kernel exactly: the goal is a kernel that is sound, complete and practically as powerful as Lean's. Being stricter than Lean on inputs no elaborator produces is fine; rejecting anything real code needs is not.
 
@@ -76,7 +76,7 @@ input.flush()?;
 ```
 
 - **Typed declarations and transactions:** Intern names, levels, and de Bruijn expressions on an `Input`, submit declarations with `declare` (ordinary safe declarations queue until `flush`), and wrap tentative work in nested `checkpoint` / `commit_checkpoint` / `rollback` transactions.
-- **Bootstrap images and frozen bases:** Persist and memory-map committed module-artifact replays (`write_bootstrap`, `load_bootstrap_mapped`) or share immutable base states in memory across sessions (`freeze`, `thaw`) with zero load-time decoding.
+- **Bootstrap images and frozen bases:** Persist and memory-map committed module-artifact replays (`write_bootstrap`, `load_bootstrap_mapped`) or share immutable base states in memory across sessions (`freeze`, `thaw`) with no per-object decoding or rehashing at load time.
 - **Import roots:** Run isolated `importModules` / `mkEmptyEnvironment` environments in dedicated root views that publish nothing and isolate protected builtin spellings.
 
 See [API.md](API.md) for the full Rust API reference, handle lifetimes, structured diagnostics, binary snapshot format, and import-root semantics.
