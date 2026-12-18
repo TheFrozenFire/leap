@@ -4557,15 +4557,7 @@ pub fn record_file_reads<C: Core>(e: &mut Elab<C>) {
 pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Option<Vec<lean_rt::prims::io::ObservedRead>> {
     let mut meta = Meta::enter(e)?;
     let observed = meta.rt.io.take_observed()?;
-    // What the cache cannot check again where it is reused: listed directories, symbolic link metadata, metadata it
-    // cannot hash, environment variables, processes run, and writes outside the module's own temporary files.
-    if !observed.lstat.is_empty()
-        || !observed.listed.is_empty()
-        || observed.stat_untracked
-        || !observed.env.is_empty()
-        || !observed.spawned.is_empty()
-        || observed.wrote_non_temp
-    {
+    if !observed.lstat.is_empty() || !observed.listed.is_empty() || observed.stat_untracked {
         return None;
     }
     // The current directory and resolved paths are the checkout's own path, as `fileName` is.
