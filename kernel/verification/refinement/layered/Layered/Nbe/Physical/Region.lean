@@ -508,17 +508,6 @@ theorem TrailOK.checkpoint {W : World} {G H : Ghost} {en out : nbe.Engine} {cur 
   exact ⟨stored, h, sp, code, get, eq, now, scope, by rw [copy.1, root.1]; exact uses,
     by rw [copy.1]; exact ev.mono_locals locals⟩
 
-/-- Conversion carries the implication from the current pair back to each visited pair.
-A rollback may discard an implication but cannot reinterpret its key after ID reuse. -/
-def VisitedPair (W : World) (R : Rd) (G : Ghost) (x y : nbe.V) (a b : CVal) (key : U64) : Prop :=
-  ∃ (u v : nbe.V) (p q : CVal), key.val = u.val * 2 ^ 32 + v.val ∧
-    ReadsVal R u p ∧ ReadsVal R v q ∧
-    UsableBy ((G.handles.val u).join (G.handles.val v)) ((G.handles.val x).join (G.handles.val y)) ∧
-    ∀ Δ, LocalsExtends (G.locals Δ.context) Δ.locals →
-      ((G.handles.val u).join (G.handles.val v)).Allows Δ →
-      (Derives W Δ (.conv a b) ∨ Derives W Δ (.conv b a)) →
-      (Derives W Δ (.conv p q) ∨ Derives W Δ (.conv q p))
-
 theorem VisitedPair.checkpoint {W : World} {G H : Ghost} {R S : Rd}
     {x y x' y' : nbe.V} {a b : CVal} {key : U64} {mark : Nat}
     (pair : VisitedPair W R G x y a b key)
