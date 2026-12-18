@@ -150,7 +150,10 @@ def resolveModuleFacet (ws : Workspace) (mod : Lake.Module) (facet : Name)
       throw <| IO.userError s!"'{mod.pkg.baseName}/{mod.name}:{facet.toString false}' is not a build target (perhaps you meant 'lake query'?)"
     unless facet == `olean || facet == `leanArts || facet == `elabArts || facet == `irArts do
       throw <| IO.userError s!"unsupported module facet `{facet.toString false}` in leap (leap builds Lean module artifacts: olean, leanArts, elabArts, irArts)"
-  let row := (Json.mkObj [("target", mod.name.toString), ("modules", toJson #[mod.name]), ("exe", Json.null)], #[mod])
+  -- `olean` and `elabArts` build the module's elaboration artifacts alone, without its IR (`irArts`).
+  let elabOnly := facet == `olean || facet == `elabArts
+  let row := (Json.mkObj [("target", mod.name.toString), ("modules", toJson #[mod.name]), ("exe", Json.null),
+    ("elabOnly", toJson elabOnly)], #[mod])
   return (#[row], #[])
 
 /-- Validate a library target and optional `:facet` against Lake's facet configs and Leap's library artifacts. -/
@@ -769,6 +772,8 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
     ("packages", Json.arr packages),
     ("env", Json.arr env),
     ("customTargets", Json.arr customTargets),
+    ("elabOnlyTargets", toJson (targets.filterMap fun (row, mods) =>
+      if (row.getObjValAs? Bool "elabOnly").toOption == some true then some (mods.map (·.name)) else none).flatten),
     ("rootLeanOptions", leanOptionsJ frontend ws.leanOptions),
     ("rootLeanArgs", toJson ws.leanArgs),
     ("moreGlobalServerArgs", toJson ws.root.moreGlobalServerArgs),

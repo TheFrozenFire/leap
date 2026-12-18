@@ -28,6 +28,10 @@ pub struct Plan {
     /// Custom Lake `target` declarations requested directly (e.g. `leap build auditModules`).
     #[serde(default, rename = "customTargets")]
     pub custom_targets: Vec<CustomTarget>,
+    /// The module targets requested with a facet that builds their elaboration artifacts alone (`+M:olean`,
+    /// `+M:elabArts`): Lake runs no `irArts` job for them unless a module it builds imports them.
+    #[serde(default)]
+    pub elab_only_targets: Vec<String>,
     /// Resolved native library mappings for this build invocation, embedded directly into a per-invocation plan file
     /// so child builds never race on a shared `natives.json` and `--olean-only` builds never panic when natives are
     /// absent or stale.
@@ -222,6 +226,8 @@ pub(crate) struct PlanBin {
     leap_only: bool,
     olean_only: bool,
     custom_targets: Vec<CustomTarget>,
+    #[serde(default)]
+    elab_only_targets: Vec<String>,
     native_files: Option<Vec<NativeFileBin>>,
     root_lean_options: Option<String>,
     root_lean_args: Vec<String>,
@@ -281,6 +287,7 @@ impl PlanBin {
             leap_only: plan.leap_only,
             olean_only: plan.olean_only,
             custom_targets: plan.custom_targets.clone(),
+            elab_only_targets: plan.elab_only_targets.clone(),
             native_files: plan.native_files.as_ref().map(|rows| {
                 rows.iter()
                     .map(|r| NativeFileBin {
@@ -333,6 +340,7 @@ impl PlanBin {
             leap_only: self.leap_only,
             olean_only: self.olean_only,
             custom_targets: self.custom_targets,
+            elab_only_targets: self.elab_only_targets,
             native_files: self.native_files.map(|rows| {
                 rows.into_iter()
                     .map(|r| NativeFile {
@@ -1198,6 +1206,8 @@ pub struct WorkspaceMeta {
     #[serde(default)]
     pub custom_targets: Vec<CustomTarget>,
     #[serde(default)]
+    pub elab_only_targets: Vec<String>,
+    #[serde(default)]
     pub root_lean_options: Option<Box<RawValue>>,
     #[serde(default)]
     pub root_lean_args: Vec<String>,
@@ -1863,6 +1873,7 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
         leap_only: false,
         olean_only: false,
         custom_targets: meta.custom_targets,
+        elab_only_targets: meta.elab_only_targets,
         native_files: None,
         root_lean_options: meta.root_lean_options.filter(|o| o.get() != "[]"),
         root_lean_args: meta.root_lean_args,
@@ -2330,6 +2341,7 @@ pub fn resolve_targets_from_catalog(
         packages: catalog.packages.clone(),
         env: catalog.env.clone(),
         custom_targets: Vec::new(),
+        elab_only_targets: Vec::new(),
         root_lean_options: catalog.root_lean_options.clone(),
         root_lean_args: catalog.root_lean_args.clone(),
         more_global_server_args: catalog.more_global_server_args.clone(),
@@ -2651,6 +2663,7 @@ mod tests {
             leap_only: false,
             olean_only: true,
             custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
             native_files: None,
             root_lean_options: None,
             root_lean_args: Vec::new(),
@@ -2800,6 +2813,7 @@ mod tests {
                 Natives { package: "r".into(), library: "Left".into(), modules: vec!["Left".into()] },
             ],
             custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
             leap_only: false,
             olean_only: false,
             native_files: None,
@@ -2857,6 +2871,7 @@ mod tests {
             env: Vec::new(),
             natives: vec![Natives { package: "r".into(), library: "N0".into(), modules: vec!["N0".into()] }],
             custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
             leap_only: false,
             olean_only: false,
             native_files: None,
@@ -2992,6 +3007,7 @@ mod tests {
             leap_only: false,
             olean_only: false,
             custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
             native_files: None,
             root_lean_options: Some(RawValue::from_string(
                 r#"[{"name":"pp.proofs","value":true,"frontend":true}]"#.into(),
