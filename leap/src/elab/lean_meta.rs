@@ -4229,12 +4229,13 @@ fn verify_command_file_name_non_interference<C: Core>(
         let (r2, read_kept_file_name, sync_msgs2, snap_msgs2) = state::isolated_metavariables(rt, |rt| {
             let r2 = run(rt, spec.clone());
             let snap2_raw = if r2.is_ok() { force_new_snapshot_tasks(rt, snap_before) } else { Ok(None) };
-            let read_kept_file_name = rt.file_name_observed();
             let sync_msgs2 = render_sync_msgs_since(rt, msg_count_before);
             let snap_msgs2 = match &snap2_raw {
                 Ok(opt) => render_snapshot_msgs(rt, opt.as_ref()).ok(),
                 Err(_) => None,
             };
+            // After rendering, which runs a message's lazy parts, as Pass 1's rendering did.
+            let read_kept_file_name = rt.file_name_observed();
             Ok((r2, read_kept_file_name, sync_msgs2, snap_msgs2))
         })
         .unwrap_or_else(|t| (Err(t), true, Vec::new(), None));
