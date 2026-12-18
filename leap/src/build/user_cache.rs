@@ -902,7 +902,7 @@ impl UserCache {
             return;
         }
         // A file outside the package tree that a build of the module read at its full path may be named through its
-        // path (`../x`): the same file for both sites, another for a third.
+        // path (`../x`, kept in a reference by an earlier command): the same file for both sites, another for a third.
         let external = entry["reads"].as_array().is_some_and(|r| r.iter().any(|r| r.get("kind").and_then(|k| k.as_str()) == Some("external_abs")));
         if let Some((_, marker)) = self.read_index(key)
             && let Some(verify) = marker.get("verify")
@@ -910,7 +910,7 @@ impl UserCache {
             && let Some((_, other_entry)) = self.read_index(&key_for_path(key, other.source, other.real_source))
             && same_entry(&other_entry, &entry)
         {
-            if site.apart_from(&other) && !(prefix.is_none() && external) {
+            if site.apart_from(&other) && !external {
                 self.write_index(key, &entry);
                 if let Some(ik) = iface_key {
                     self.write_index(ik, &entry);

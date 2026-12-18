@@ -3292,17 +3292,20 @@ fn verify_prefix(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, star
 {
     drop(cx.e.take_module_messages());
     crate::elab::lean_meta::record_file_reads(&mut cx.e);
-    // The kernel has not checked these commands at the other path only to check them here: their declarations are
-    // those of the artifact it checked there, when the verification holds. Without it, the build's kernel can still
-    // install the module's artifact, which it refuses for a module begun in it.
+    // The commands run with no kernel: the build's kernel installs the module's artifact after, which it refuses for a
+    // module begun in it. Their declarations are those the kernel checked at the other path when the verification
+    // holds; a command that asks the kernel for a check or query fails the verification.
     let kernel = cx.e.m.kernel.take();
+    cx.e.m.kernel_missed = false;
     let s = module(cx, file, m, k, stock, start, settings, false, stages, Some(last));
     cx.e.m.kernel = kernel;
+    let kernel_missed = std::mem::take(&mut cx.e.m.kernel_missed);
     let reads = crate::elab::lean_meta::take_file_reads(&mut cx.e);
     let verdict = crate::elab::lean_meta::take_file_name_verdict(&mut cx.e);
     drop(cx.e.take_module_messages());
     let undone = discard_prefix(cx, m, start);
     undone
+        && !kernel_missed
         && matches!(s, Status::Probed)
         && reads.is_some()
         && verdict == Some(crate::elab::lean_meta::FileNameVerdict::Prefix { last, digest })
