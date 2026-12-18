@@ -945,7 +945,7 @@ structure CacheOK (W : World) (G : Ghost) (R : Rd) : Prop where
   extended : ExtendedOK R
   extendedOrigin : ∀ (e : nbe.EnvId), EnvIndexHas R.s.extended e →
     ∃ node, R.envAt e = some node ∧ (R.envAt node.parent).isSome ∧ (R.slotVal node.value).isSome ∧
-      UsableBy ((G.handles.env node.parent).join (G.handles.val node.value)) (G.handles.env e)
+      G.handles.env e = (G.handles.env node.parent).join (G.handles.val node.value)
   envChain : EnvChainOK R
   substRoots : SubstRootsOK R
   substRootsOrigin : G.handles.env nbe.ROOT = .independent ∧
@@ -1010,7 +1010,7 @@ theorem CacheOK.of_growth {W : World} {G G' : Ghost} {R R' : Rd}
     (hslist : SubstListsTableOK R')
     (hext : ExtendedOK R' ∧ ∀ (e : nbe.EnvId), EnvIndexHas R'.s.extended e →
       ∃ node, R'.envAt e = some node ∧ (R'.envAt node.parent).isSome ∧ (R'.slotVal node.value).isSome ∧
-        UsableBy ((G'.handles.env node.parent).join (G'.handles.val node.value)) (G'.handles.env e))
+        G'.handles.env e = (G'.handles.env node.parent).join (G'.handles.val node.value))
     (hchain : EnvChainOK R')
     (hsroots : SubstRootsOK R' ∧ G'.handles.env nbe.ROOT = .independent ∧
       ∀ (idx : Nat) (sb : nbe.Subst), R'.s.substs.val[idx]? = some sb → G'.handles.env sb.root = .independent)
@@ -1160,7 +1160,7 @@ theorem CacheOK.extendedOrigin_mono {W G G'} {R R' : Rd}
     (hsame : ∀ e, EnvIndexHas R'.s.extended e → EnvIndexHas R.s.extended e) :
     ∀ (e : nbe.EnvId), EnvIndexHas R'.s.extended e →
       ∃ node, R'.envAt e = some node ∧ (R'.envAt node.parent).isSome ∧ (R'.slotVal node.value).isSome ∧
-        UsableBy ((G'.handles.env node.parent).join (G'.handles.val node.value)) (G'.handles.env e) := by
+        G'.handles.env e = (G'.handles.env node.parent).join (G'.handles.val node.value) := by
   intro e hk
   obtain ⟨node, hnd, hpS, hvS, hu⟩ := hc.extendedOrigin e (hsame e hk)
   obtain ⟨xp, hxp⟩ := Option.isSome_iff_exists.mp hpS
