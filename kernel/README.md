@@ -1,10 +1,32 @@
 # leap-kernel
 
-A fast Lean 4 kernel in Rust. It type-checks declarations in parallel and checks all of Mathlib. It is designed around normalization by evaluation instead of the official kernel's substitution, with hash-consed values and memoized evaluation and conversion. It has no `unsafe` code.
+`leap-kernel` is a fast Lean 4 kernel in safe Rust with a [machine-checked proof of soundness and consistency](verification/README.md) for its typed checking engine.
 
-The command-line checker reads a [lean4export](https://github.com/leanprover/lean4export) NDJSON stream on standard input and exits 0 to accept, 1 to reject, 2 to decline and 3 for startup errors or panics. Unsafe and partial definition records whose `all` list names several constants form one mutual block, declared like a typed `Declaration::MutualDefinitions`; their records follow each other among the declaration records, in `all` order. Safe definition records sharing an `all` list are separate declarations, as in Lean.
+- **Soundness:** Under the documented assumptions, every safe declaration the checking engine accepts is derivable in [metalean](https://github.com/intgrah/metalean)'s typing rules.
+- **Consistency:** Under the same documented assumptions (plus inaccessible cardinals), every accepted dependency-closed part whose safe axioms are limited to Lean's three standard axioms is consistent and cannot prove `False`.
+- **Speed:** In the [Lean Kernel Arena](https://arena.lean-lang.org/)'s published Mathlib results (2026-12-17), it runs in 81.6 s virtual CPU time (36.2 s wall time on 4 threads, 3.2 GB peak memory), 25× faster in virtual CPU time than the official Lean 4.35.0 kernel (33.5 min, 9.9 GB) and about 7× faster than any other checker with a soundness or consistency proof on that run.
+- **No speed trade-offs:** The proof verifies this same optimized production engine (NbE with hash-consed values, memoized evaluation and conversion, schema-checked native `Nat` arithmetic, and parallel checking pools) rather than a slower reference checker, and `./build.sh` builds it with profile-guided optimization.
+- **Reader scope:** As a deliberate prioritization, the standalone `lean4export` NDJSON reader and export checking path are outside the proof because we verified the typed kernel interface that the Leap toolchain actually uses first.
 
-The tests require Python 3.10+ and the stock Lean toolchain installed by `elan toolchain install "$(cat verification/refinement/lean-toolchain)"`. The bundled `leanexport` writes declaration closures for the Lean sources under `tests/`. Python builds malformed records and mutations. Both `cargo test` and the regression oracle generate their inputs under `target/fixtures/`, keyed by the generator and source contents. The PGO build uses the same toolchain to export `Init.Prelude`. An ordinary `cargo build` needs only Rust.
+## Theory
+
+[Lean4Lean](https://arxiv.org/abs/2403.14064) ([`digama0/lean4lean`](https://github.com/digama0/lean4lean)) posed key metatheory conjectures for Lean 4 and noted that nested inductives and structure eta made Carneiro's 2019 soundness proof no longer directly applicable.
+
+Upstream [metalean](https://github.com/intgrah/metalean) had already proved diagonal definitional inversion, unique typing, weak-head subject reduction, and set-model consistency for non-nested mutual inductives with zero `sorry`s.
+
+Building on `metalean` with zero `sorry`s, Leap adds a substantial extension of the domain-model soundness proof and set model to nested inductive types (across `Type u`, `Prop`, and `Sort u`) and generalized structure eta. Upstream's inversion and unique-typing proofs carried over almost unchanged, while weak-head subject reduction was extended to the new rules.
+
+Every safe inductive block accepted by the Rust engine is covered by the consistency theorem. See [`verification/README.md#theory`](verification/README.md#theory) for the full breakdown, open questions, and narrow admission corner cases.
+
+## Relation to other verified checkers
+
+Verified Lean 4 kernels follow two main proof strategies. [con-leche](https://github.com/leanprover/con-leche) and its ports ([con-ron](https://github.com/leanprover/con-ron), [con-agua](https://github.com/leanprover/con-agua), and [con-panqueque](https://github.com/flamingoponderado/con-panqueque)) prove directly that accepted declarations have a set-theoretic model, bypassing an abstract typing judgment.
+
+Those checkers also verify their `lean4export` parser over the input bytes (with file reading and worker scheduling assumed or left to a small trusted driver or harness), and `con-agua` verifies its emitted x86-64 assembly to remove `rustc`/LLVM and the Lean runtime from its trusted base.
+
+[Lean4Lean](https://github.com/digama0/lean4lean) and [metalean](https://github.com/intgrah/metalean) instead go through a formal typing judgment and its metatheory, laying the groundwork `leap-kernel` builds on. `leap-kernel` follows this second approach, extends `metalean` to nested inductives and generalized structure eta, and puts that proof on a mature, fast production kernel in safe Rust that checks real Lean projects such as Mathlib.
+
+## Usage
 
 ```sh
 ./build.sh                                          # profile-guided release build
@@ -14,11 +36,19 @@ python3 tests/regress.py                            # regression oracle
 python3 tests/threads.py                            # same output with one checking thread and several
 ```
 
+The command-line checker reads a [lean4export](https://github.com/leanprover/lean4export) NDJSON stream on standard input and exits 0 to accept, 1 to reject, 2 to decline, or 3 on startup errors or panics.
+
+Unsafe and partial definition records whose `all` list names several constants form one mutual block (like `Declaration::MutualDefinitions`), with their records following each other consecutively in `all` order. Safe definition records sharing an `all` list are separate declarations, as in Lean.
+
+The tests require Python 3.10+ and the stock Lean toolchain installed by `elan toolchain install "$(cat verification/refinement/lean-toolchain)"`. The bundled `leanexport` writes declaration closures for the Lean sources under `tests/`, and Python builds malformed records and mutations.
+
+Both `cargo test` and the regression oracle generate their inputs under `target/fixtures/`, keyed by the generator and source contents. The PGO build uses the same toolchain to export `Init.Prelude`, while an ordinary `cargo build` needs only Rust.
+
 | path | what |
 | --- | --- |
 | [`src/`](src) | the checker: ingest (`parse.rs`, `ingest.rs`), term store (`arena.rs`, `term.rs`, `scope_*.rs`), evaluation and conversion (`nbe.rs`), inductive types and quotients (`inductive.rs`, `quotient.rs`), parallel checking (`check.rs`) |
-| [`verification/`](verification) | Lean 4.36.0 soundness proof for the Rust checking engine behind Leap's typed kernel interface, with no admitted proof steps (`metalean/`, `refinement/`, `aeneas/`) |
-| [`verification/metalean/`](verification/metalean) | [metalean](https://github.com/intgrah/metalean) (Apache-2.0), copied at `8b370d94471efbf806ea2027ccc08d4e5271d47d` and developed here: Lean's idealised type theory formalised in Lean, with definitional inversion, unique typing and subject reduction proved, extended to nested inductives; see [`verification/README.md`](verification/README.md) |
+| [`verification/`](verification) | Machine-checked Lean 4.36.0 soundness and consistency proof for the Rust checking engine behind Leap's typed kernel interface, with no admitted proof steps (`metalean/`, `refinement/`, `aeneas/`) |
+| [`verification/metalean/`](verification/metalean) | [metalean](https://github.com/intgrah/metalean) (Apache-2.0), copied at `8b370d94471efbf806ea2027ccc08d4e5271d47d` and developed here: Lean's idealised type theory formalised in Lean, with diagonal definitional inversion, unique typing, weak-head subject reduction, and set-model consistency proved (assuming inaccessible cardinals), extended to nested inductives; see [`verification/README.md`](verification/README.md) |
 | [`tests/`](tests) | the regression oracle: Arena tests, con-leche fixtures and known soundness-bug witnesses, with deliberate deviations from con-leche listed in `deviations.tsv`, and the check that their verdicts and errors do not depend on the thread count |
 
 The kernel does not have to match Lean's kernel exactly: the goal is a kernel that is sound, complete and practically as powerful as Lean's. Being stricter than Lean on inputs no elaborator produces is fine; rejecting anything real code needs is not.
