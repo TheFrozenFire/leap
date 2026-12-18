@@ -1662,7 +1662,7 @@ impl SimpSets {
         Self::save_merged(None, sets, path, stamp)
     }
     /// The sets `save` wrote to `path`, for the snapshot with `stamp`, mapped.
-    fn try_map(path: &std::path::Path, stamp: u64) -> Result<SimpSets, String> {
+    fn try_map(path: &std::path::Path, stamp: u64, validate_contents: bool) -> Result<SimpSets, String> {
         let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mmap = crate::artifact::map_immutable(&file).map_err(|e| format!("{}: {e}", path.display()))?;
         mmap.advise(memmap2::Advice::Random).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1713,26 +1713,6 @@ impl SimpSets {
         let origins: &[OriginRec] = bytemuck::try_cast_slice(cast(11, "origins")?).map_err(|e| format!("{}: origins: {e}", path.display()))?;
         let events: &[EventsRec] = bytemuck::try_cast_slice(cast(12, "events")?).map_err(|e| format!("{}: events: {e}", path.display()))?;
         let dir_events: &[DirEvent] = bytemuck::try_cast_slice(cast(13, "dir_events")?).map_err(|e| format!("{}: dir_events: {e}", path.display()))?;
-        for t in thms {
-            if (t.keys_start as usize).checked_add(t.keys_len as usize).is_none_or(|e| e > keys.len()) {
-                return Err(format!("{}: theorem keys range out of bounds", path.display()));
-            }
-        }
-        for ut in unfold_thms {
-            if (ut.start as usize).checked_add(ut.len as usize).is_none_or(|e| e > unfold_names.len()) {
-                return Err(format!("{}: unfold_thms range out of bounds", path.display()));
-            }
-        }
-        for c in chains {
-            if (c.start as usize).checked_add(c.len as usize).is_none_or(|e| e > chain_members.len()) {
-                return Err(format!("{}: chain range out of bounds", path.display()));
-            }
-        }
-        for ev in events {
-            if (ev.start as usize).checked_add(ev.len as usize).is_none_or(|e| e > dir_events.len()) {
-                return Err(format!("{}: events range out of bounds", path.display()));
-            }
-        }
         let check = |r: [u32; 2], len: usize| -> Result<std::ops::Range<usize>, String> {
             let s = r[0] as usize;
             let e = s.checked_add(r[1] as usize).ok_or_else(|| format!("{}: set range overflow", path.display()))?;
@@ -1741,27 +1721,90 @@ impl SimpSets {
             }
             Ok(s..e)
         };
+        if validate_contents {
+            for k in keys {
+                if !k.is_valid() {
+                    return Err(format!("{}: invalid simp key tag", path.display()));
+                }
+            }
+            for t in thms {
+                if (t.keys_start as usize).checked_add(t.keys_len as usize).is_none_or(|e| e > keys.len()) {
+                    return Err(format!("{}: theorem keys range out of bounds", path.display()));
+                }
+            }
+            for ut in unfold_thms {
+                if (ut.start as usize).checked_add(ut.len as usize).is_none_or(|e| e > unfold_names.len()) {
+                    return Err(format!("{}: unfold_thms range out of bounds", path.display()));
+                }
+            }
+            for c in chains {
+                if (c.start as usize).checked_add(c.len as usize).is_none_or(|e| e > chain_members.len()) {
+                    return Err(format!("{}: chain range out of bounds", path.display()));
+                }
+            }
+            for ev in events {
+                if (ev.start as usize).checked_add(ev.len as usize).is_none_or(|e| e > dir_events.len()) {
+                    return Err(format!("{}: events range out of bounds", path.display()));
+                }
+            }
+        }
         let mut sets = FxHashMap::with_capacity_and_hasher(recs.len(), Default::default());
         for &r in recs {
-            check(r.thms, thms.len())?;
+            let thms_r = check(r.thms, thms.len())?;
             let pre_r = check(r.pre, nodes.len())?;
             let post_r = check(r.post, nodes.len())?;
             check(r.unfold, unfold.len())?;
             check(r.unfold_thms, unfold_thms.len())?;
-            check(r.chains, chains.len())?;
-            check(r.origins, origins.len())?;
+            let chains_r = check(r.chains, chains.len())?;
+            let origins_r = check(r.origins, origins.len())?;
             check(r.events, events.len())?;
-            crate::meta::discr::InstTrie::validate_flat(&nodes[pre_r], vals, kids, table)
-                .map_err(|e| format!("{}: pre trie: {e}", path.display()))?;
-            crate::meta::discr::InstTrie::validate_flat(&nodes[post_r], vals, kids, table)
-                .map_err(|e| format!("{}: post trie: {e}", path.display()))?;
+            if validate_contents {
+                let set_thms = &thms[thms_r];
+                let set_chains = &chains[chains_r];
+                let set_origins = &origins[origins_r];
+                for t in set_thms {
+                    if t.chain != NO_LINK && (t.chain as usize) >= set_chains.len() {
+                        return Err(format!("{}: theorem chain id {} out of bounds ({})", path.display(), t.chain, set_chains.len()));
+                    }
+                }
+                for c in set_chains {
+                    for &m in &chain_members[c.start as usize..(c.start + c.len) as usize] {
+                        if (m as usize) >= set_thms.len() {
+                            return Err(format!("{}: chain member {m} out of bounds", path.display()));
+                        }
+                    }
+                }
+                for o in set_origins {
+                    if (o.thm as usize) >= set_thms.len() {
+                        return Err(format!("{}: origin theorem {} out of bounds", path.display(), o.thm));
+                    }
+                }
+                crate::meta::discr::InstTrie::validate_flat(&nodes[pre_r.clone()], vals, kids, table)
+                    .map_err(|e| format!("{}: pre trie: {e}", path.display()))?;
+                crate::meta::discr::InstTrie::validate_flat(&nodes[post_r.clone()], vals, kids, table)
+                    .map_err(|e| format!("{}: post trie: {e}", path.display()))?;
+                let check_trie_vals = |tr: std::ops::Range<usize>| -> Result<(), String> {
+                    use crate::meta::discr::{FlatTrie, TrieRead};
+                    let ft = FlatTrie { nodes: &nodes[tr], vals, kids, table };
+                    for ni in 0..ft.nodes.len() {
+                        for &v in ft.vals(ni as u32) {
+                            if (v as usize) >= set_thms.len() {
+                                return Err(format!("{}: trie value {v} out of bounds", path.display()));
+                            }
+                        }
+                    }
+                    Ok(())
+                };
+                check_trie_vals(pre_r)?;
+                check_trie_vals(post_r)?;
+            }
             sets.insert(Name(r.name), r);
         }
         Ok(SimpSets { sets, ranges, backing: Some(mmap), stamp })
     }
 
     fn map(path: &std::path::Path, stamp: u64) -> SimpSets {
-        Self::try_map(path, stamp).unwrap_or_else(|e| panic!("{e}"))
+        Self::try_map(path, stamp, false).unwrap_or_else(|e| panic!("{e}"))
     }
 }
 
@@ -2071,9 +2114,9 @@ impl Info {
     pub fn read(dir: &std::path::Path, stamp: u64) -> Info {
         flat::read_elab(dir, stamp, SCHEMA)
     }
-    /// Fallibly load and validate `elab.bin`, `simp.bin`, and `inst.bin` in `dir` against `(stamp, SCHEMA)`.
+    /// Fallibly load and deeply validate `elab.bin`, `simp.bin`, and `inst.bin` in `dir` against `(stamp, SCHEMA)`.
     pub fn try_read(dir: &std::path::Path, stamp: u64) -> Option<Info> {
-        flat::try_read_elab(dir, stamp, SCHEMA).ok()
+        flat::try_read_elab(dir, stamp, SCHEMA, true).ok()
     }
     pub fn red(&self, n: Name) -> Red {
         self.red.lookup(n)

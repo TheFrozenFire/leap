@@ -32,6 +32,13 @@ pub struct KeyRec {
     c: u32,
 }
 
+impl KeyRec {
+    #[inline]
+    pub(crate) fn is_valid(self) -> bool {
+        self.tag <= 8
+    }
+}
+
 impl Key {
     pub fn rec(self) -> KeyRec {
         let r = |tag, a, b, c| KeyRec { tag, a, b, c };
@@ -964,6 +971,48 @@ pub(crate) fn validate_flat_trie(nodes: &[FlatNode], vals: &[u32], kids: &[Kid],
             }
         }
     }
+    // Check acyclicity (rejects self-loops and cycles across `star` and `kids` edges).
+    // 0 = unvisited, 1 = on active stack, 2 = finished.
+    let mut state = vec![0u8; nodes.len()];
+    let mut stack: Vec<(usize, bool)> = Vec::new();
+    for start in 0..nodes.len() {
+        if state[start] != 0 {
+            continue;
+        }
+        stack.push((start, false));
+        while let Some((u, exiting)) = stack.pop() {
+            if exiting {
+                state[u] = 2;
+                continue;
+            }
+            if state[u] == 2 {
+                continue;
+            }
+            state[u] = 1;
+            stack.push((u, true));
+            let n = &nodes[u];
+            if n.star != u32::MAX {
+                let c = n.star as usize;
+                if state[c] == 1 {
+                    return Err(format!("node {u} star creates a cycle to {c}"));
+                }
+                if state[c] == 0 {
+                    stack.push((c, false));
+                }
+            }
+            let k_start = n.kids_start as usize;
+            let k_end = k_start + n.kids_len as usize;
+            for k in &kids[k_start..k_end] {
+                let c = k.node as usize;
+                if state[c] == 1 {
+                    return Err(format!("node {u} kid creates a cycle to {c}"));
+                }
+                if state[c] == 0 {
+                    stack.push((c, false));
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1017,7 +1066,7 @@ impl MappedFlatTrie {
         })
     }
 
-    fn try_map(path: &std::path::Path, stamp: u64, schema: u64) -> Result<Self, String> {
+    fn try_map(path: &std::path::Path, stamp: u64, schema: u64, validate_contents: bool) -> Result<Self, String> {
         let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mmap = crate::artifact::map_immutable(&file).map_err(|e| format!("{}: {e}", path.display()))?;
         mmap.advise(memmap2::Advice::Random).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1055,14 +1104,16 @@ impl MappedFlatTrie {
             .map_err(|e| format!("{}: bad kids alignment/size: {e}", path.display()))?;
         let table_s = bytemuck::try_cast_slice::<u8, u32>(&data[table.clone()])
             .map_err(|e| format!("{}: bad table alignment/size: {e}", path.display()))?;
-        validate_flat_trie(nodes_s, vals_s, kids_s, table_s)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if validate_contents {
+            validate_flat_trie(nodes_s, vals_s, kids_s, table_s)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
         let node_count = nodes_s.len();
         Ok(Self { nodes, vals, kids, table, node_count, backing: mmap })
     }
 
     fn map(path: &std::path::Path, stamp: u64, schema: u64) -> Self {
-        Self::try_map(path, stamp, schema).unwrap_or_else(|e| panic!("{e}"))
+        Self::try_map(path, stamp, schema, false).unwrap_or_else(|e| panic!("{e}"))
     }
 }
 
@@ -1155,9 +1206,9 @@ impl InstTrie {
     }
 
     /// Fallibly map a flat instance trie previously written by [`InstTrie::save`].
-    pub fn try_map(path: &std::path::Path, stamp: u64, schema: u64) -> Result<Self, String> {
+    pub fn try_map(path: &std::path::Path, stamp: u64, schema: u64, validate_contents: bool) -> Result<Self, String> {
         Ok(Self {
-            base: Some(MappedFlatTrie::try_map(path, stamp, schema)?),
+            base: Some(MappedFlatTrie::try_map(path, stamp, schema, validate_contents)?),
             added: Trie::new(),
             overridden: Default::default(),
         })
@@ -1165,7 +1216,7 @@ impl InstTrie {
 
     /// Map a flat instance trie previously written by [`InstTrie::save`].
     pub fn map(path: &std::path::Path, stamp: u64, schema: u64) -> Self {
-        Self::try_map(path, stamp, schema).unwrap_or_else(|e| panic!("{e}"))
+        Self::try_map(path, stamp, schema, false).unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// Flush `base` merged with `added` into a flat file at `path`, map it as `base`, and clear `added`.

@@ -456,7 +456,7 @@ fn try_validate_str_table(bytes: &[u8], ends: &[u32]) -> bool {
         }
         prev = end;
     }
-    true
+    prev == bytes.len()
 }
 
 fn validate_str_table(bytes: &[u8], ends: &[u32]) {

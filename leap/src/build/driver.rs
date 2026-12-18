@@ -654,7 +654,7 @@ fn build_with(
     // before any workspace names are interned.
     let shared_base_ps = if matches!(inputs, super::Inputs::Plan { .. }) && bootstrap.is_none() && !toolchain {
         let first_base_parser_name = m.st.names.len();
-        let base_parser_key = super::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[pexport.names_fingerprint()]);
+        let base_parser_key = super::cache::base_parsers(&export_key, &pexport);
         let base_parser_cache = snap.join(format!("parsers-base-{base_parser_key}.bin"));
         if let Some(ps) = crate::parse::cache::load(&base_parser_cache, &mut m.st) {
             Some((ps, true))
@@ -1789,8 +1789,57 @@ fn validate_visibility_line(line: &str) -> bool {
 }
 
 fn try_load_base_snapshot(base_dir: &Path, prefix: &[super::deps::Module]) -> Option<LoadedBaseSnapshot> {
-    let prefix_hashes: Vec<crate::artifact::Hash> = prefix.iter().map(|m| m.hash).collect();
-    let raw = crate::env::try_read_lazy_deps_raw(base_dir, &prefix_hashes)?;
+    use crate::artifact::Section;
+    use std::os::unix::fs::FileExt;
+    let mut expected_mods = Vec::with_capacity(prefix.len());
+    for m in prefix {
+        let (off, len, _) = m.directory.place(Section::Constants).ok()?;
+        expected_mods.push((m.hash, off as u64, len as u64));
+    }
+    let raw = crate::env::try_read_lazy_deps_raw(base_dir, &expected_mods)?;
+    // Validate wf/structural equation indices against the 24-byte ConstSection header of only the
+    // modules that actually contribute wf or structural entries.
+    let mut eqn_bounds: FxHashMap<usize, (Option<u32>, Option<u32>)> = FxHashMap::default();
+    for (_, &(mod_idx, wf_idx, _)) in &raw.wf_map {
+        let e = eqn_bounds.entry(mod_idx as usize).or_insert((None, None));
+        e.0 = Some(e.0.map_or(wf_idx, |cur| cur.max(wf_idx)));
+    }
+    for (_, &(mod_idx, struct_idx, _)) in &raw.structural_map {
+        let e = eqn_bounds.entry(mod_idx as usize).or_insert((None, None));
+        e.1 = Some(e.1.map_or(struct_idx, |cur| cur.max(struct_idx)));
+    }
+    if !eqn_bounds.is_empty() {
+        let checks: Vec<(usize, Option<u32>, Option<u32>)> = eqn_bounds.into_iter().map(|(k, (w, s))| (k, w, s)).collect();
+        let eqns_ok = super::par::map(&checks, |&(k, max_wf, max_st)| {
+            let (_, off, len) = expected_mods[k];
+            if len < 24 {
+                return false;
+            }
+            let Ok(f) = std::fs::File::open(&prefix[k].path) else { return false };
+            let mut hdr = [0u8; 24];
+            if f.read_exact_at(&mut hdr, off).is_err() {
+                return false;
+            }
+            if &hdr[..8] != super::const_section::MAGIC {
+                return false;
+            }
+            let ver = u32::from_le_bytes(hdr[8..12].try_into().unwrap());
+            let num_consts = u32::from_le_bytes(hdr[12..16].try_into().unwrap()) as usize;
+            let num_wf = u32::from_le_bytes(hdr[16..20].try_into().unwrap());
+            let num_struct = u32::from_le_bytes(hdr[20..24].try_into().unwrap());
+            let mod_start = if k == 0 { 0 } else { raw.module_recs[k - 1].bounds[7] as usize };
+            let mod_consts = raw.module_recs[k].bounds[7] as usize - mod_start;
+            ver == 1
+                && mod_consts == num_consts
+                && max_wf.is_none_or(|w| w < num_wf)
+                && max_st.is_none_or(|s| s < num_struct)
+        })
+        .into_iter()
+        .all(|ok| ok);
+        if !eqns_ok {
+            return None;
+        }
+    }
     let set_data: Vec<super::deps::SetModuleData> =
         serde_json::from_slice(&std::fs::read(base_dir.join(SET_DATA)).ok()?).ok()?;
     if set_data.len() != prefix.len() {
@@ -5170,7 +5219,13 @@ mod tests {
         use crate::env::{Const, Env, Kind, Store};
         use crate::record::{Record, Tag};
 
-        let root = std::env::temp_dir().join(format!("leap-driver-base-ext-{}", std::process::id()));
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let unique_base: crate::artifact::Hash =
+            *blake3::hash(format!("base-ext-{}-{nonce}", std::process::id()).as_bytes()).as_bytes();
+        let root = std::env::temp_dir().join(format!("leap-driver-base-ext-{}-{nonce}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let store = root.join("store");
         std::fs::create_dir_all(&store).unwrap();
@@ -5202,7 +5257,7 @@ mod tests {
                 "parser": parser_entries,
             });
             let mod_bytes = serde_json::to_vec(&mod_json).unwrap();
-            let hdr = Header { module: mod_name.into(), origin: Origin::Built, base: [1; 32], direct };
+            let hdr = Header { module: mod_name.into(), origin: Origin::Built, base: unique_base, direct };
             crate::artifact::store(
                 &store,
                 &hdr,
@@ -5246,7 +5301,7 @@ mod tests {
                     { "kind": ["M0", "Kind0"] }
                 ],
             })).unwrap();
-            let hdr = Header { module: "M0".into(), origin: Origin::Built, base: [1; 32], direct: vec![] };
+            let hdr = Header { module: "M0".into(), origin: Origin::Built, base: unique_base, direct: vec![] };
             crate::artifact::store(&store, &hdr, &[], &[
                 (Section::Constants, &const_bytes),
                 (Section::Records, &rec_bytes),
@@ -5286,7 +5341,7 @@ mod tests {
             let hdr = Header {
                 module: "M1".into(),
                 origin: Origin::Built,
-                base: [1; 32],
+                base: unique_base,
                 direct: vec![DirectImport { module: "M0".into(), public: true, all: false, meta: false }],
             };
             crate::artifact::store(&store, &hdr, &[], &[
@@ -5469,11 +5524,11 @@ mod tests {
             assert_eq!(normalize_mod(&p_ext, &me.st.names, mod_name), normalize_mod(&p_full, &mf.st.names, mod_name));
         }
 
-        // 6. Exercise CLI <-> LSP `parsers-base` cache reuse in both directions using the shared key.
+        // 6. Exercise CLI <-> LSP `parsers-base` cache reuse in both directions via the shared production key helper.
         {
-            // CLI builds & saves `parsers-base`, LSP reloads it via `load_export` + same `parsers` key.
+            // CLI builds & saves `parsers-base`, LSP reloads it via `load_export` + `cache::base_parsers`.
             let first_cli = me.st.names.len();
-            let cli_key = crate::build::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[p_ext.names_fingerprint()]);
+            let cli_key = crate::build::cache::base_parsers(&export_key, &p_ext);
             let cli_path = snap_ext.join(format!("parsers-base-{cli_key}.bin"));
             let mut ps_cli = crate::parse::parsers::Parsers::empty(&mut me.st.names);
             ps_cli.dependencies(&p_ext);
@@ -5483,14 +5538,14 @@ mod tests {
             let _mods_lsp = crate::modules::Modules::load_cached(&snap_ext, &mut m_lsp.st.names, &m_lsp.env);
             let p_lsp = crate::parse::cache::load_export(&snap_ext.join(format!("parser-plan-{export_key}.bin")), &mut m_lsp.st.names)
                 .expect("LSP loads CLI parser-plan");
-            let lsp_key = crate::build::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[p_lsp.names_fingerprint()]);
+            let lsp_key = crate::build::cache::base_parsers(&export_key, &p_lsp);
             assert_eq!(cli_key, lsp_key, "CLI and LSP parsers-base keys must match");
             let loaded_by_lsp = crate::parse::cache::load(&snap_ext.join(format!("parsers-base-{lsp_key}.bin")), &mut m_lsp.st);
             assert!(loaded_by_lsp.is_some(), "LSP must hit CLI-saved parsers-base");
 
             // Reverse direction: LSP saves `parsers-base` on snap_full, CLI loads it.
             let first_lsp2 = mf.st.names.len();
-            let lsp2_key = crate::build::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[p_full.names_fingerprint()]);
+            let lsp2_key = crate::build::cache::base_parsers(&export_key, &p_full);
             let lsp2_path = snap_full.join(format!("parsers-base-{lsp2_key}.bin"));
             let mut ps_lsp2 = crate::parse::parsers::Parsers::empty(&mut mf.st.names);
             ps_lsp2.dependencies(&p_full);
@@ -5500,7 +5555,7 @@ mod tests {
             let _mods_cli2 = crate::modules::Modules::load_cached(&snap_full, &mut m_cli2.st.names, &m_cli2.env);
             let p_cli2 = crate::parse::cache::load_export(&snap_full.join(format!("parser-plan-{export_key}.bin")), &mut m_cli2.st.names)
                 .expect("CLI loads LSP parser-plan");
-            let cli2_key = crate::build::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[p_cli2.names_fingerprint()]);
+            let cli2_key = crate::build::cache::base_parsers(&export_key, &p_cli2);
             assert_eq!(lsp2_key, cli2_key);
             assert!(crate::parse::cache::load(&snap_full.join(format!("parsers-base-{cli2_key}.bin")), &mut m_cli2.st).is_some(),
                 "CLI must hit LSP-saved parsers-base");
@@ -5528,13 +5583,24 @@ mod tests {
             assert!(super::try_load_base_snapshot(&bad_base, &base_set.modules).is_none());
             std::fs::write(bad_base.join(super::SET_PARTIAL_AXIOMS), &orig_pa).unwrap();
         }
-        drop((lease_ext, lease_base));
+        let remove_cached = |dir: std::path::PathBuf| {
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::remove_file(dir.with_extension("lease"));
+            let _ = std::fs::remove_file(dir.with_extension("build"));
+        };
+        let ext_cached_dir = lease_ext.path.clone();
+        let base_cached_dir = lease_base.path.clone();
 
         // 8. Suffix with non-empty renames must skip base-prefix extension cleanly.
         let snap_ren = root.join("snap-ren");
-        let _lease_ren = super::deps_snapshot(&ren_set, &snap_ren, &cache_ext);
+        let lease_ren = super::deps_snapshot(&ren_set, &snap_ren, &cache_ext);
+        let ren_cached_dir = lease_ren.path.clone();
         assert!(!snap_ren.join(super::BASE_PREFIX_META).is_file(), "suffix renames must fall back to full snapshot");
 
+        drop((lease_ren, lease_ext, lease_base));
+        remove_cached(ren_cached_dir);
+        remove_cached(ext_cached_dir);
+        remove_cached(base_cached_dir);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

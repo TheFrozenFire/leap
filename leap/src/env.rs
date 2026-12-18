@@ -2409,9 +2409,9 @@ pub struct RawLazyDeps {
 }
 
 /// Fallibly read and cross-verify the raw lazy-deps tables of a published snapshot directory `dir`
-/// against `expected_modules` (module artifact hashes in build order).
+/// against `expected_modules` (`(artifact_hash, const_section_offset, const_section_len)` in build order).
 /// Returns `None` if `dir` is not a lazy snapshot or any file is missing, truncated, or inconsistent.
-pub fn try_read_lazy_deps_raw(dir: &Path, expected_modules: &[crate::artifact::Hash]) -> Option<RawLazyDeps> {
+pub fn try_read_lazy_deps_raw(dir: &Path, expected_modules: &[(crate::artifact::Hash, u64, u64)]) -> Option<RawLazyDeps> {
     let env_bytes = std::fs::read(dir.join("env.bin")).ok()?;
     if env_bytes.len() != 24 {
         return None;
@@ -2467,11 +2467,17 @@ pub fn try_read_lazy_deps_raw(dir: &Path, expected_modules: &[crate::artifact::H
     }
     check_fit(pos, n_mods, 48)?;
     let mut modules = Vec::with_capacity(n_mods);
-    for &expected_hash in expected_modules {
+    for &(expected_hash, expected_off, expected_len) in expected_modules {
         let hash: crate::artifact::Hash = take(&mut pos, 32)?.try_into().ok()?;
         let offset = take_u64(&mut pos)?;
         let len = take_u64(&mut pos)?;
-        if hash != expected_hash || offset.checked_add(len).is_none() || usize::try_from(offset).is_err() || usize::try_from(len).is_err() {
+        if hash != expected_hash
+            || offset != expected_off
+            || len != expected_len
+            || offset.checked_add(len).is_none()
+            || usize::try_from(offset).is_err()
+            || usize::try_from(len).is_err()
+        {
             return None;
         }
         modules.push((hash, offset, len));
@@ -2492,28 +2498,38 @@ pub fn try_read_lazy_deps_raw(dir: &Path, expected_modules: &[crate::artifact::H
     let n_wf = take_u32(&mut pos)? as usize;
     check_fit(pos, n_wf, 16)?;
     let mut wf_map = rustc_hash::FxHashMap::with_capacity_and_hasher(n_wf, Default::default());
+    let mut wf_seen = rustc_hash::FxHashSet::with_capacity_and_hasher(n_wf, Default::default());
     for _ in 0..n_wf {
         let name = Name(take_u32(&mut pos)?);
         let mod_idx = take_u32(&mut pos)?;
         let wf_idx = take_u32(&mut pos)?;
         let owner = take_u32(&mut pos)?;
-        if name.0 >= env_names || (mod_idx as usize) >= n_mods || owner != mod_idx {
+        if name.0 >= env_names
+            || (mod_idx as usize) >= n_mods
+            || owner != mod_idx
+            || !wf_seen.insert((mod_idx, wf_idx))
+            || wf_map.insert(name, (mod_idx, wf_idx, owner)).is_some()
+        {
             return None;
         }
-        wf_map.insert(name, (mod_idx, wf_idx, owner));
     }
     let n_struct = take_u32(&mut pos)? as usize;
     check_fit(pos, n_struct, 16)?;
     let mut structural_map = rustc_hash::FxHashMap::with_capacity_and_hasher(n_struct, Default::default());
+    let mut struct_seen = rustc_hash::FxHashSet::with_capacity_and_hasher(n_struct, Default::default());
     for _ in 0..n_struct {
         let name = Name(take_u32(&mut pos)?);
         let mod_idx = take_u32(&mut pos)?;
         let struct_idx = take_u32(&mut pos)?;
         let owner = take_u32(&mut pos)?;
-        if name.0 >= env_names || (mod_idx as usize) >= n_mods || owner != mod_idx {
+        if name.0 >= env_names
+            || (mod_idx as usize) >= n_mods
+            || owner != mod_idx
+            || !struct_seen.insert((mod_idx, struct_idx))
+            || structural_map.insert(name, (mod_idx, struct_idx, owner)).is_some()
+        {
             return None;
         }
-        structural_map.insert(name, (mod_idx, struct_idx, owner));
     }
     let n_rep = take_u32(&mut pos)? as usize;
     check_fit(pos, n_rep, 8)?;
@@ -3240,18 +3256,20 @@ mod lazy_deps_raw_tests {
         save_lazy_deps(&snap, &names, env_names, &spec).unwrap();
 
         // Valid snapshot succeeds.
-        assert!(try_read_lazy_deps_raw(&snap, &[h0, h1]).is_some());
-        // Wrong module hashes fail.
-        assert!(try_read_lazy_deps_raw(&snap, &[h1, h0]).is_none());
+        assert!(try_read_lazy_deps_raw(&snap, &modules).is_some());
+        // Wrong module hashes or shifted artifact offset/len fail.
+        assert!(try_read_lazy_deps_raw(&snap, &[(h1, 16, 64), (h0, 16, 64)]).is_none());
+        assert!(try_read_lazy_deps_raw(&snap, &[(h0, 24, 64), (h1, 16, 64)]).is_none());
+        assert!(try_read_lazy_deps_raw(&snap, &[(h0, 16, 128), (h1, 16, 64)]).is_none());
 
         // Same-size swapped const_index pointing A at B must fail.
         let mut swapped = const_index.clone();
         swapped[na.0 as usize] = 1;
         swapped[nb.0 as usize] = 2;
         std::fs::write(snap.join("const_index.bin"), bytemuck::cast_slice(&swapped)).unwrap();
-        assert!(try_read_lazy_deps_raw(&snap, &[h0, h1]).is_none());
+        assert!(try_read_lazy_deps_raw(&snap, &modules).is_none());
         std::fs::write(snap.join("const_index.bin"), bytemuck::cast_slice(&const_index)).unwrap();
-        assert!(try_read_lazy_deps_raw(&snap, &[h0, h1]).is_some());
+        assert!(try_read_lazy_deps_raw(&snap, &modules).is_some());
 
         // Huge n_consts count exceeding remaining bytes must fail cleanly without OOM/panic.
         let orig_ld = std::fs::read(snap.join(LAZY_DEPS_FILE)).unwrap();
@@ -3260,7 +3278,7 @@ mod lazy_deps_raw_tests {
         let nc_off = 12 + fb_len + 4 + 2 * 48;
         bad_ld[nc_off..nc_off + 4].copy_from_slice(&0x7fff_ffffu32.to_le_bytes());
         std::fs::write(snap.join(LAZY_DEPS_FILE), &bad_ld).unwrap();
-        assert!(try_read_lazy_deps_raw(&snap, &[h0, h1]).is_none());
+        assert!(try_read_lazy_deps_raw(&snap, &modules).is_none());
         std::fs::write(snap.join(LAZY_DEPS_FILE), &orig_ld).unwrap();
 
         let _ = std::fs::remove_dir_all(&dir);

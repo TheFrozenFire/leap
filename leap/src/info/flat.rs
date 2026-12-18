@@ -2876,11 +2876,143 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
     })
 }
 
-pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
-    try_read_elab(dir, stamp, schema).unwrap_or_else(|e| panic!("{e}"))
+
+fn validate_elab_contents(flat: &FlatInfo, path: &Path) -> Result<(), String> {
+    let check_range = |start: u32, len: u32, total: usize, what: &str| -> Result<(), String> {
+        if (start as usize).checked_add(len as usize).is_none_or(|e| e > total) {
+            return Err(format!("{}: {what} range out of bounds", path.display()));
+        }
+        Ok(())
+    };
+
+    let u32_pool_len = flat.slice::<u32>(SEC_U32_POOL).len();
+    let name_pool_len = flat.slice::<Name>(SEC_NAME_POOL).len();
+    let alt_infos_len = flat.slice::<AltInfoRec>(SEC_ALT_INFOS).len();
+    let overlaps = flat.slice::<OverlapRec>(SEC_OVERLAPS);
+    let fields_len = flat.slice::<FieldRec>(SEC_FIELDS).len();
+    let parents_len = flat.slice::<ParentRec>(SEC_PARENTS).len();
+    let congr_bytes = flat.raw(SEC_CONGR_KIND_BYTES);
+    let no_index_lists = flat.slice::<RangeRec>(SEC_NO_INDEX_LISTS);
+    let no_index_keys = flat.slice::<KeyRec>(SEC_NO_INDEX_KEYS);
+    let added_payload = flat.raw(SEC_ADDED_PAYLOAD);
+    let added_recs = flat.slice::<AddedRec>(SEC_ADDED_RECS);
+    let inst_recs = flat.slice::<InstRec>(SEC_INSTANCES);
+
+    for r in flat.slice::<ClassRec>(SEC_CLASSES) {
+        check_range(r.out_start, r.out_len, u32_pool_len, "class out")?;
+        check_range(r.level_start, r.level_len, u32_pool_len, "class level")?;
+    }
+    for r in flat.slice::<MatcherRec>(SEC_MATCHERS) {
+        check_range(r.alt_num_params[0], r.alt_num_params[1], u32_pool_len, "matcher alt_num_params")?;
+        check_range(r.alt_infos[0], r.alt_infos[1], alt_infos_len, "matcher alt_infos")?;
+        check_range(r.discr_hnames[0], r.discr_hnames[1], name_pool_len, "matcher discr_hnames")?;
+        check_range(r.overlaps[0], r.overlaps[1], overlaps.len(), "matcher overlaps")?;
+    }
+    for r in overlaps {
+        check_range(r.start, r.len, u32_pool_len, "overlap")?;
+    }
+    for r in flat.slice::<StructRec>(SEC_STRUCTURES) {
+        check_range(r.field_names[0], r.field_names[1], name_pool_len, "struct field_names")?;
+        check_range(r.fields[0], r.fields[1], fields_len, "struct fields")?;
+        check_range(r.parents[0], r.parents[1], parents_len, "struct parents")?;
+        check_range(r.res_order[0], r.res_order[1], name_pool_len, "struct res_order")?;
+    }
+    for r in flat.slice::<SparseCasesRec>(SEC_SPARSE_CASES) {
+        check_range(r.ctors_start, r.ctors_len, name_pool_len, "sparse_cases ctors")?;
+    }
+    for r in flat.slice::<CongrKindsRec>(SEC_CONGR_KINDS) {
+        check_range(r.start, r.len, congr_bytes.len(), "congr_kinds")?;
+    }
+    for &b in congr_bytes {
+        if b > 5 {
+            return Err(format!("{}: invalid CongrArgKind tag {b}", path.display()));
+        }
+    }
+    for r in flat.slice::<NoIndexRec>(SEC_NO_INDEX) {
+        check_range(r.lists_start, r.lists_len, no_index_lists.len(), "no_index lists")?;
+    }
+    for r in no_index_lists {
+        check_range(r.start, r.len, no_index_keys.len(), "no_index keys")?;
+    }
+    for k in no_index_keys {
+        if !k.is_valid() {
+            return Err(format!("{}: invalid no_index key tag", path.display()));
+        }
+    }
+    for r in inst_recs {
+        check_range(r.synth_start, r.synth_len, u32_pool_len, "inst synth_order")?;
+    }
+    for r in added_recs {
+        let tag = r.tag_and_flags & 0xff;
+        let flags = (r.tag_and_flags >> 8) & 0xff;
+        match tag {
+            ADDED_RED | ADDED_SCOPED_RED => {
+                if flags > 4 {
+                    return Err(format!("{}: invalid Added Red flag {flags}", path.display()));
+                }
+            }
+            ADDED_COE => {
+                if flags > 2 {
+                    return Err(format!("{}: invalid Added CoeKind flag {flags}", path.display()));
+                }
+            }
+            ADDED_MATCH_PATTERN | ADDED_ALIAS | ADDED_NAMESPACE => {}
+            ADDED_PAYLOAD => {
+                check_range(r.a, r.b, added_payload.len(), "added payload")?;
+                let bytes = &added_payload[r.a as usize..(r.a as usize + r.b as usize)];
+                if bincode::deserialize::<Added>(bytes).is_err() {
+                    return Err(format!("{}: corrupt Added payload", path.display()));
+                }
+            }
+            _ => return Err(format!("{}: invalid Added tag {tag}", path.display())),
+        }
+    }
+    let red_heads = flat.aux_slice::<RedHeadRec>(AUX_RED_HEADS);
+    let red_links = flat.aux_slice::<RedLinkRec>(AUX_RED_LINKS);
+    for h in red_heads {
+        if h.link != u32::MAX && (h.link as usize) >= red_links.len() {
+            return Err(format!("{}: red head link out of bounds", path.display()));
+        }
+    }
+    for (idx, l) in red_links.iter().enumerate() {
+        if l.red > 4 {
+            return Err(format!("{}: invalid red link tag {}", path.display(), l.red));
+        }
+        if l.prev != u32::MAX && (l.prev as usize) >= idx {
+            return Err(format!("{}: red link {idx} non-acyclic prev {}", path.display(), l.prev));
+        }
+    }
+    let ns_heads = flat.aux_slice::<NsHeadRec>(AUX_NS_HEADS);
+    let ns_links = flat.aux_slice::<NsLinkRec>(AUX_NS_LINKS);
+    for h in ns_heads {
+        if h.link != NO_LINK && (h.link as usize) >= ns_links.len() {
+            return Err(format!("{}: ns head link out of bounds", path.display()));
+        }
+    }
+    for (idx, l) in ns_links.iter().enumerate() {
+        if l.prev != NO_LINK && (l.prev as usize) >= idx {
+            return Err(format!("{}: ns link {idx} non-acyclic prev {}", path.display(), l.prev));
+        }
+    }
+    let dep_runs = flat.aux_slice::<RunRec>(AUX_DEP_RUNS);
+    for ds in flat.aux_slice::<DepSourceRec>(AUX_DEP_SOURCES) {
+        check_range(ds.added_runs_start, ds.added_runs_len, dep_runs.len(), "dep added_runs")?;
+        check_range(ds.inst_runs_start, ds.inst_runs_len, dep_runs.len(), "dep inst_runs")?;
+        for rr in &dep_runs[ds.added_runs_start as usize..(ds.added_runs_start + ds.added_runs_len) as usize] {
+            check_range(rr.start, rr.len, added_recs.len(), "dep added run")?;
+        }
+        for rr in &dep_runs[ds.inst_runs_start as usize..(ds.inst_runs_start + ds.inst_runs_len) as usize] {
+            check_range(rr.start, rr.len, inst_recs.len(), "dep inst run")?;
+        }
+    }
+    Ok(())
 }
 
-pub(super) fn try_read_elab(dir: &Path, stamp: u64, schema: u64) -> Result<Info, String> {
+pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
+    try_read_elab(dir, stamp, schema, false).unwrap_or_else(|e| panic!("{e}"))
+}
+
+pub(super) fn try_read_elab(dir: &Path, stamp: u64, schema: u64, validate_contents: bool) -> Result<Info, String> {
     let path = dir.join("elab.bin");
     let file = std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mmap = crate::artifact::map_immutable(&file).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -3029,17 +3161,19 @@ pub(super) fn try_read_elab(dir: &Path, stamp: u64, schema: u64) -> Result<Info,
             if !t_len.is_power_of_two() {
                 return Err(format!("{}: map {i} table len {t_len} not power of two", path.display()));
             }
-            let table = &map_tables_all[t_start..t_start + t_len];
-            let mut has_empty = false;
-            for &entry in table {
-                if entry == 0 {
-                    has_empty = true;
-                } else if (entry - 1) as usize >= recs_len {
-                    return Err(format!("{}: map {i} table entry out of bounds", path.display()));
+            if validate_contents {
+                let table = &map_tables_all[t_start..t_start + t_len];
+                let mut has_empty = false;
+                for &entry in table {
+                    if entry == 0 {
+                        has_empty = true;
+                    } else if (entry - 1) as usize >= recs_len {
+                        return Err(format!("{}: map {i} table entry out of bounds", path.display()));
+                    }
                 }
-            }
-            if !has_empty {
-                return Err(format!("{}: map {i} table has no empty slot", path.display()));
+                if !has_empty {
+                    return Err(format!("{}: map {i} table has no empty slot", path.display()));
+                }
             }
         }
         maps[i] = FlatMap {
@@ -3058,16 +3192,18 @@ pub(super) fn try_read_elab(dir: &Path, stamp: u64, schema: u64) -> Result<Info,
         if !table.len().is_power_of_two() {
             return Err(format!("{}: {label} table not power of two", path.display()));
         }
-        let mut has_empty = false;
-        for &entry in table {
-            if entry == 0 {
-                has_empty = true;
-            } else if (entry - 1) as usize >= limit {
-                return Err(format!("{}: {label} table entry out of bounds", path.display()));
+        if validate_contents {
+            let mut has_empty = false;
+            for &entry in table {
+                if entry == 0 {
+                    has_empty = true;
+                } else if (entry - 1) as usize >= limit {
+                    return Err(format!("{}: {label} table entry out of bounds", path.display()));
+                }
             }
-        }
-        if !has_empty {
-            return Err(format!("{}: {label} table has no empty slot", path.display()));
+            if !has_empty {
+                return Err(format!("{}: {label} table has no empty slot", path.display()));
+            }
         }
         Ok(())
     };
@@ -3095,10 +3231,14 @@ pub(super) fn try_read_elab(dir: &Path, stamp: u64, schema: u64) -> Result<Info,
 
     let flat = FlatInfo(Arc::new(FlatInfoInner { backing: mmap, ranges, aux_ranges, sets, maps, red_bits }));
 
+    if validate_contents {
+        validate_elab_contents(&flat, &path)?;
+    }
+
     let tail: InfoTail = bincode::deserialize(flat.aux_raw(AUX_TAIL))
         .map_err(|e| format!("{}: elab.bin tail: {e}", path.display()))?;
-    let simp_sets = super::SimpSets::try_map(&dir.join("simp.bin"), stamp)?;
-    let inst_trie = crate::meta::discr::InstTrie::try_map(&dir.join("inst.bin"), stamp, schema)?;
+    let simp_sets = super::SimpSets::try_map(&dir.join("simp.bin"), stamp, validate_contents)?;
+    let inst_trie = crate::meta::discr::InstTrie::try_map(&dir.join("inst.bin"), stamp, schema, validate_contents)?;
 
     let source_order_vec = flat.source_order().to_vec();
     let num_sources = source_order_vec.len();
@@ -3702,6 +3842,43 @@ mod tests {
         sb[16..20].copy_from_slice(&0xffff_ff00u32.to_le_bytes());
         std::fs::write(bad_simp.join("simp.bin"), &sb).unwrap();
         assert!(Info::try_read(&bad_simp, 42).is_none());
+
+        // Bad AddedRec tag inside valid section bounds must fail try_read cleanly.
+        let bad_added = copy_base("bad-added-tag");
+        let mut eb2 = std::fs::read(bad_added.join("elab.bin")).unwrap();
+        let added_off = u32::from_le_bytes(eb2[24 + 8 * SEC_ADDED_RECS..28 + 8 * SEC_ADDED_RECS].try_into().unwrap()) as usize;
+        eb2[added_off + 4..added_off + 8].copy_from_slice(&0xffu32.to_le_bytes());
+        std::fs::write(bad_added.join("elab.bin"), &eb2).unwrap();
+        assert!(Info::try_read(&bad_added, 42).is_none());
+
+        // Self-cyclic RedLinkRec must fail try_read cleanly (no infinite loop).
+        let bad_red_cyc = copy_base("bad-red-cycle");
+        let mut eb3 = std::fs::read(bad_red_cyc.join("elab.bin")).unwrap();
+        let aux_off = u32::from_le_bytes(eb3[24 + 8 * SEC_AUX_INDEXES..28 + 8 * SEC_AUX_INDEXES].try_into().unwrap()) as usize;
+        let rl_rel = u32::from_le_bytes(eb3[aux_off + 8 * AUX_RED_LINKS..aux_off + 8 * AUX_RED_LINKS + 4].try_into().unwrap()) as usize;
+        let rl_off = aux_off + rl_rel;
+        // Set prev = 0 on link 0 -> self-cycle.
+        eb3[rl_off + 8..rl_off + 12].copy_from_slice(&0u32.to_le_bytes());
+        std::fs::write(bad_red_cyc.join("elab.bin"), &eb3).unwrap();
+        assert!(Info::try_read(&bad_red_cyc, 42).is_none());
+
+        // Self-referential star child in inst.bin trie must fail try_read cleanly.
+        let bad_inst_cyc = copy_base("bad-inst-cycle");
+        let mut ib2 = std::fs::read(bad_inst_cyc.join("inst.bin")).unwrap();
+        let nodes_off = u32::from_le_bytes(ib2[24..28].try_into().unwrap()) as usize;
+        // FlatNode.star is at byte offset 8 within node 0: set star = 0 (self-loop).
+        ib2[nodes_off + 8..nodes_off + 12].copy_from_slice(&0u32.to_le_bytes());
+        std::fs::write(bad_inst_cyc.join("inst.bin"), &ib2).unwrap();
+        assert!(Info::try_read(&bad_inst_cyc, 42).is_none());
+
+        // Out-of-bounds ThmRec.chain in simp.bin must fail try_read cleanly.
+        let bad_simp_chain = copy_base("bad-simp-chain");
+        let mut sb2 = std::fs::read(bad_simp_chain.join("simp.bin")).unwrap();
+        // array 1 in simp.bin header (offset 16 + 8*1) is thms; ThmRec.chain is the 9th u32 (offset 32).
+        let thms_off = u32::from_le_bytes(sb2[24..28].try_into().unwrap()) as usize;
+        sb2[thms_off + 32..thms_off + 36].copy_from_slice(&999u32.to_le_bytes());
+        std::fs::write(bad_simp_chain.join("simp.bin"), &sb2).unwrap();
+        assert!(Info::try_read(&bad_simp_chain, 42).is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

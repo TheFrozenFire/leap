@@ -717,25 +717,41 @@ impl Names {
         let name_table = map_table(dir.join("name_table.bin"))?;
         let sym_table = map_table(dir.join("sym_table.bin"))?;
         // Validate open-addressing tables: non-empty when populated, at least one empty (0) slot so
-        // linear probing always terminates, and every occupied slot in bounds.
+        // linear probing always terminates, exact occupancy, and lookup completeness for every base
+        // name and symbol so suffix interning can never split name identity.
         let nt = name_table.as_slice();
         if nodes_s.len() > 1 {
             if nt.is_empty() {
                 return None;
             }
-            let mut has_empty = false;
+            let mut occupied = 0usize;
             for &entry in nt {
-                if entry == 0 {
-                    has_empty = true;
-                } else {
+                if entry != 0 {
                     let id = (entry - 1) as usize;
                     if id == 0 || id >= nodes_s.len() {
                         return None;
                     }
+                    occupied += 1;
                 }
             }
-            if !has_empty {
+            if occupied != nodes_s.len() - 1 || occupied == nt.len() {
                 return None;
+            }
+            let mask = nt.len() - 1;
+            for id in 1..nodes_s.len() {
+                let node = nodes_s[id];
+                let mut j = slot(part_hash(Name(node.pre), node.part()), nt.len());
+                let want = (id as u32) + 1;
+                loop {
+                    let entry = nt[j];
+                    if entry == 0 {
+                        return None;
+                    }
+                    if entry == want {
+                        break;
+                    }
+                    j = (j + 1) & mask;
+                }
             }
         } else if nt.iter().any(|&e| e != 0) {
             return None;
@@ -745,16 +761,32 @@ impl Names {
             if st.is_empty() {
                 return None;
             }
-            let mut has_empty = false;
+            let mut occupied = 0usize;
             for &entry in st {
-                if entry == 0 {
-                    has_empty = true;
-                } else if (entry - 1) as usize >= n_syms {
-                    return None;
+                if entry != 0 {
+                    if (entry - 1) as usize >= n_syms {
+                        return None;
+                    }
+                    occupied += 1;
                 }
             }
-            if !has_empty {
+            if occupied != n_syms || occupied == st.len() {
                 return None;
+            }
+            let mask = st.len() - 1;
+            for id in 0..n_syms {
+                let mut j = slot(str_hash(syms.get(id as u32)), st.len());
+                let want = (id as u32) + 1;
+                loop {
+                    let entry = st[j];
+                    if entry == 0 {
+                        return None;
+                    }
+                    if entry == want {
+                        break;
+                    }
+                    j = (j + 1) & mask;
+                }
             }
         } else if st.iter().any(|&e| e != 0) {
             return None;
@@ -1026,6 +1058,30 @@ mod tests {
         st_bad[0] = 999_999;
         std::fs::write(bad_oob_ht.join("sym_table.bin"), bytemuck::cast_slice(&st_bad)).unwrap();
         assert!(Names::try_open_base(&bad_oob_ht).is_none());
+
+        // All-zero name_table or sym_table for populated tables must fail lookup completeness.
+        let bad_zero_nt = dir.join("bad-zero-nt");
+        std::fs::create_dir_all(&bad_zero_nt).unwrap();
+        base.save(&bad_zero_nt).unwrap();
+        let zero_nt = vec![0u32; std::fs::metadata(bad_zero_nt.join("name_table.bin")).unwrap().len() as usize / 4];
+        std::fs::write(bad_zero_nt.join("name_table.bin"), bytemuck::cast_slice(&zero_nt)).unwrap();
+        assert!(Names::try_open_base(&bad_zero_nt).is_none());
+
+        let bad_zero_st = dir.join("bad-zero-st");
+        std::fs::create_dir_all(&bad_zero_st).unwrap();
+        base.save(&bad_zero_st).unwrap();
+        let zero_st = vec![0u32; std::fs::metadata(bad_zero_st.join("sym_table.bin")).unwrap().len() as usize / 4];
+        std::fs::write(bad_zero_st.join("sym_table.bin"), bytemuck::cast_slice(&zero_st)).unwrap();
+        assert!(Names::try_open_base(&bad_zero_st).is_none());
+
+        // Unreferenced trailing symbol bytes must fail validation.
+        let bad_trail = dir.join("bad-trail");
+        std::fs::create_dir_all(&bad_trail).unwrap();
+        base.save(&bad_trail).unwrap();
+        let mut sb = std::fs::read(bad_trail.join("sym_bytes.bin")).unwrap();
+        sb.extend_from_slice(b"junk");
+        std::fs::write(bad_trail.join("sym_bytes.bin"), &sb).unwrap();
+        assert!(Names::try_open_base(&bad_trail).is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
