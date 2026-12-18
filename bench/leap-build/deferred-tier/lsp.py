@@ -1,12 +1,14 @@
-"""lsp.py FILE: open FILE in the language server (`lake serve` through leap, LEAP the binary) and print the messages of
-the diagnostics it publishes for it, one per line, once the file is processed or its worker ended."""
+"""lsp.py FILE...: open the FILEs, of one workspace, in one language server (`lake serve` through leap, LEAP the binary)
+and print the messages of the diagnostics it publishes for each, one per line as `FILE: MESSAGE`, once each file is
+processed or its worker ended."""
 import json, os, subprocess, sys, time
 
-leap, path = os.environ['LEAP'], os.path.abspath(sys.argv[1])
-uri = 'file://' + path
+leap = os.environ['LEAP']
+paths = [os.path.abspath(p) for p in sys.argv[1:]]
+uris = {'file://' + p: os.path.basename(p) for p in paths}
 # argv[0] `lake`: leap serves as Lake's `lake serve`, as an editor starts it.
 server = subprocess.Popen(['lake', 'serve'], executable=leap, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          cwd=os.path.dirname(path), start_new_session=True)
+                          cwd=os.path.dirname(paths[0]), start_new_session=True)
 
 
 def send(msg):
@@ -29,24 +31,26 @@ def receive():
     return json.loads(server.stdout.read(length))
 
 
-send({'jsonrpc': '2.0', 'id': 0, 'method': 'initialize', 'params': {'processId': os.getpid(), 'rootUri': 'file://' + os.path.dirname(path), 'capabilities': {}}})
+send({'jsonrpc': '2.0', 'id': 0, 'method': 'initialize', 'params': {'processId': os.getpid(), 'rootUri': 'file://' + os.path.dirname(paths[0]), 'capabilities': {}}})
 send({'jsonrpc': '2.0', 'method': 'initialized', 'params': {}})
-send({'jsonrpc': '2.0', 'method': 'textDocument/didOpen', 'params': {'textDocument': {'uri': uri, 'languageId': 'lean4', 'version': 1, 'text': open(path).read()}}})
-deadline, diagnostics = time.time() + 600, []
-while time.time() < deadline:
+for p in paths:
+    send({'jsonrpc': '2.0', 'method': 'textDocument/didOpen', 'params': {'textDocument': {'uri': 'file://' + p, 'languageId': 'lean4', 'version': 1, 'text': open(p).read()}}})
+deadline, diagnostics, done = time.time() + 600, {u: [] for u in uris}, set()
+while time.time() < deadline and len(done) < len(uris):
     msg = receive()
     if msg is None:
         break
     params = msg.get('params') or {}
-    if msg.get('method') == 'textDocument/publishDiagnostics' and params.get('uri') == uri:
-        diagnostics = [d['message'] for d in params['diagnostics']]
-    if msg.get('method') == '$/lean/fileProgress' and params['textDocument']['uri'] == uri:
+    if msg.get('method') == 'textDocument/publishDiagnostics' and params.get('uri') in uris:
+        diagnostics[params['uri']] = [d['message'] for d in params['diagnostics']]
+    if msg.get('method') == '$/lean/fileProgress' and params['textDocument']['uri'] in uris:
         processing = params['processing']
         # Done: nothing left to process, or a fatal error (kind 2) over the file, whose diagnostics come before it.
         if not processing or any(p.get('kind') == 2 for p in processing):
-            break
-for d in diagnostics:
-    print(d.replace('\n', ' '))
+            done.add(params['textDocument']['uri'])
+for uri, messages in diagnostics.items():
+    for d in messages:
+        print(uris[uri] + ': ' + d.replace('\n', ' '))
 send({'jsonrpc': '2.0', 'id': 1, 'method': 'shutdown', 'params': None})
 send({'jsonrpc': '2.0', 'method': 'exit', 'params': None})
 try:

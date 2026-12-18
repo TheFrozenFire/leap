@@ -13,7 +13,10 @@
 # - reading a dependency's theorem proof, with the server down, serving corrupt suffixes, then up: a cache failure ends
 #   the build, which names the module, the theorem and `leap cache get --full`, publishes nothing of the module and
 #   stands in no stock module for it; then the build completes the artifact;
-# - in the language server, the same proof with the server down, then up: the file reports the cache failure.
+# - reading the proof under --offline and --no-cache with the server up: a cache failure, and no request reaches the
+#   server; once the artifact is completed here, the same build under --offline succeeds;
+# - in the language server, the same proof with the server down, then up, beside a file that needs no deferred part:
+#   the proof's file reports the cache failure, the other none.
 # It passes when each does.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -43,7 +46,7 @@ port=0
 serve() {
   stop
   rm -f "$work/ready"
-  python3 -B "$here/deferred-tier/serve.py" "$work/served" "$port" "$work/ready" "$@" & server=$!
+  python3 -B "$here/deferred-tier/serve.py" "$work/served" "$port" "$work/ready" "$work/requests" "$@" & server=$!
   until [ -s "$work/ready" ]; do sleep 0.1; done
   port=$(cat "$work/ready")
   export LEAP_CACHE_URL=http://127.0.0.1:$port
@@ -170,11 +173,29 @@ cache_failure "$work/proof-corrupt.log" "theorem Dep.thm"
 serve
 leap build Proof > "$work/proof-up.log" 2>&1 || { cat "$work/proof-up.log" >&2; fail "proof: the build reading a proof failed with the server up"; }
 
-# 5. The language server: the same proof, down, then up.
+# 5. --offline and --no-cache: no request, however reachable the server; a completed artifact serves.
+consumer offline
+requests() { wc -l < "$work/requests"; }
+for flag in --offline --no-cache; do
+  before=$(requests)
+  status=0; leap build $flag Proof > "$work/offline$flag.log" 2>&1 || status=$?
+  [ "$status" = 76 ] || { cat "$work/offline$flag.log" >&2; fail "offline: the build under $flag reading a proof ended with $status, not 76"; }
+  cache_failure "$work/offline$flag.log" "theorem Dep.thm"
+  [ "$(requests)" = "$before" ] || fail "offline: the build under $flag sent $(( $(requests) - before )) requests to the server"
+done
+leap build Proof > "$work/offline-up.log" 2>&1 || { cat "$work/offline-up.log" >&2; fail "offline: the build reading a proof failed with the server up"; }
+printf '\n#print Dep.thm\n' >> Proof.lean
+before=$(requests)
+leap build --offline Proof > "$work/offline-local.log" 2>&1 || { cat "$work/offline-local.log" >&2; fail "offline: the build under --offline over a completed artifact failed"; }
+[ "$(requests)" = "$before" ] || fail "offline: the build under --offline over a completed artifact sent requests"
+
+# 6. The language server: the same proof, down, then up, beside a file that needs no deferred part.
 consumer editor
 stop
-LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Proof.lean > "$work/editor-down.log" 2>&1 || true
-cache_failure "$work/editor-down.log" "leap cache"
+LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Proof.lean Root.lean > "$work/editor-down.log" 2>&1 || true
+grep "^Proof.lean: " "$work/editor-down.log" > "$work/editor-down-proof.log" || true
+cache_failure "$work/editor-down-proof.log" "leap cache"
+! grep -q "^Root.lean: .*the leap cache: " "$work/editor-down.log" || { cat "$work/editor-down.log" >&2; fail "editor: the file needing no deferred part reports a cache failure"; }
 serve
 LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Proof.lean > "$work/editor-up.log" 2>&1 || true
 ! grep -q "the leap cache: " "$work/editor-up.log" || { cat "$work/editor-up.log" >&2; fail "editor: a cache failure with the server up"; }

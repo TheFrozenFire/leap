@@ -1,15 +1,18 @@
-"""serve.py DIR PORT READY [CORRUPT]: an HTTP server of DIR at PORT (any free one for 0) that answers range requests
-(`Range: bytes=A-B`), as the leap cache's server does; the port it listens at in READY once it does. With CORRUPT, a byte
+"""serve.py DIR PORT READY LOG [CORRUPT]: an HTTP server of DIR at PORT (any free one for 0) that answers range requests
+(`Range: bytes=A-B`), as the leap cache's server does; the port it listens at in READY once it does, and a line per
+request in LOG. With CORRUPT, a byte
 in the middle of each answer of a `*.deferred` file is flipped: a server whose deferred suffixes are not the ones their
 records name."""
 import http.server, os, sys
 
-root, port, ready = sys.argv[1], int(sys.argv[2]), sys.argv[3]
-corrupt = len(sys.argv) > 4
+root, port, ready, log = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+corrupt = len(sys.argv) > 5
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        with open(log, 'a') as f:
+            f.write(self.path + '\n')
         path = os.path.join(root, self.path.lstrip('/'))
         if not os.path.isfile(path):
             self.send_error(404)
