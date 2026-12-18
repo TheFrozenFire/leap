@@ -694,6 +694,12 @@ pub(super) mod tests {
         assert_eq!(std::fs::read(cache.join(&artifact)).unwrap(), whole);
         assert!(cache.join("downloads").join(crate::artifact::hex(&key)).is_file());
         assert!(!staged(&cache));
+        // `get --full`'s completion: the deferred pack downloaded whole, its artifacts completed from it.
+        let full = root.join("cache-full");
+        assert!(matches!(get_from(&good_server, &key, &full, || {}), Ok(Got::Unpacked { modules: 1, .. })));
+        assert_eq!(super::super::partial::complete_all(&full).unwrap(), 1);
+        assert_eq!(std::fs::read(full.join(&artifact)).unwrap(), whole);
+        assert_eq!(super::super::partial::complete_all(&full).unwrap(), 0);
 
         let mut corrupt = bytes.clone();
         corrupt[64] ^= 0xff;
