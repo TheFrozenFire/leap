@@ -436,7 +436,9 @@ impl<C: Core> Elab<C> {
         // among them (`doElab`). A nested command returns its tasks to its caller.
         if self.commands_running == 0 && !super::lean_meta::in_forwarded_command::<C>() {
             self.finish_output(None)?;
-            self.report_task_logs(tasks)?;
+            if !self.defer_task_logs {
+                self.report_task_logs(tasks)?;
+            }
         }
         // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
         let r = r.and(context_result);
@@ -881,6 +883,7 @@ impl<C: Core> Elab<C> {
     /// scopes open, no options set, and none of the module's matchers or auxiliary lemmas made yet.
     pub fn new_file(&mut self, module: Name, module_file: bool) {
         self.in_file = true;
+        self.top_level_commands = 0;
         self.declaration_options.clear();
         self.module = module;
         self.module_file = module_file;
