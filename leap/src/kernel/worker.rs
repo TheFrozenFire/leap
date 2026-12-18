@@ -3761,6 +3761,7 @@ fn requests(
     let mut tentative = Tentative(Vec::new());
     let mut retiring = false;
     let mut imports_since_trim: u32 = 0;
+    let mut is_root = false;
     // An import root's view, once entered: the checkpoint it lasts in, never committed.
     let mut root: Option<leap_kernel::parse::Checkpoint> = None;
     loop {
@@ -3789,7 +3790,7 @@ fn requests(
             | Request::Probe(..) | Request::KernelQuery(..) | Request::Inductive(..));
         let result = match request {
             Request::RegisterModule { index, name } => kernel.input.name_native_module(index, &name).map_err(|e| e.to_string()).and_then(|()| {
-                if !in_session() && module.0.is_none() {
+                if !in_session() && !is_root && module.0.is_none() {
                     publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
                 }
                 Ok(Vec::new())
@@ -3802,7 +3803,7 @@ fn requests(
                         break;
                     }
                 }
-                if res.is_ok() && !in_session() && module.0.is_none() {
+                if res.is_ok() && !in_session() && !is_root && module.0.is_none() {
                     publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
                 }
                 res
@@ -3840,7 +3841,7 @@ fn requests(
                 };
                 allowed.and_then(|()| import_section(kernel, &m, &at)).and_then(|()| {
                     imports_since_trim += 1;
-                    if !in_session() && module.0.is_none() {
+                    if !in_session() && !is_root && module.0.is_none() {
                         endpoint.replayed_count += 1;
                         endpoint.imports_since_image_trim += 1;
                         if endpoint.imports_since_image_trim >= IMAGE_TRIM_IMPORTS {
@@ -3886,7 +3887,7 @@ fn requests(
                         forward_commit_to_successor(succ_pid, token, m.index, at.hash)?;
                     }
                     imports_since_trim += 1;
-                    if !in_session() && module.0.is_none() {
+                    if !in_session() && !is_root && module.0.is_none() {
                         endpoint.replayed_count += 1;
                         endpoint.imports_since_image_trim += 1;
                         if endpoint.imports_since_image_trim >= IMAGE_TRIM_IMPORTS {
@@ -3907,6 +3908,7 @@ fn requests(
             Request::WriteBootstrapImage(path, set, base) => write_bootstrap_image(&path, &set, base.as_ref().map(|(p, secs)| (p.as_path(), secs.as_slice()))).map(|()| Vec::new()),
             Request::LoadBootstrapImage(path, sections) => load_bootstrap_image(&path, &sections)
                 .and_then(|(input, map)| {
+                    is_root = false;
                     imports_since_trim = 0;
                     endpoint.imports_since_image_trim = 0;
                     endpoint.replayed_count = 0;
@@ -3929,6 +3931,7 @@ fn requests(
                         return Err("LoadAndReplayBootstrap is only allowed before elaboration starts".into());
                     }
                 }
+                is_root = false;
                 imports_since_trim = 0;
                 endpoint.imports_since_image_trim = 0;
                 endpoint.replayed_count = 0;
@@ -3970,6 +3973,7 @@ fn requests(
             })(),
             Request::LoadRootImage(path, sections) => load_root_image(&path, &sections)
                 .map(|(input, map)| {
+                    is_root = true;
                     imports_since_trim = 0;
                     endpoint.imports_since_image_trim = 0;
                     let _ = crate::expr::release_mmap_pages(&map);
@@ -3978,6 +3982,7 @@ fn requests(
                     Vec::new()
                 }),
             Request::NewRoot => {
+                is_root = true;
                 imports_since_trim = 0;
                 endpoint.imports_since_image_trim = 0;
                 endpoint.image = None;
@@ -4011,7 +4016,7 @@ fn requests(
                             forward_commit_to_successor(succ_pid, token, idx, hash)?;
                         }
                     }
-                    if !in_session() && module.0.is_none() {
+                    if !in_session() && !is_root && module.0.is_none() {
                         endpoint.replayed_count += 1;
                         imports_since_trim += 1;
                         if imports_since_trim >= 32 {
@@ -4111,7 +4116,7 @@ fn requests(
             }
             Request::AwaitWriteImage(path) => await_write_image(&path).map(|()| Vec::new()),
             Request::PublishFrozen => {
-                if !in_session() && module.0.is_none() {
+                if !in_session() && !is_root && module.0.is_none() {
                     release_checking_memory(kernel)?;
                     publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
                 }
