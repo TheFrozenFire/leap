@@ -403,7 +403,7 @@ impl Handles {
         self.applications.clear();
         other.applications.clear();
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
-        fields!(conv, conv_held, conv_volatile, conv_fvar, conv_fvar_alt, conv_mixed, conv_collected, mvar_name, lmvar_name, metavariable_names, named_levels,
+        fields!(conv, conv_rev, conv_held, conv_volatile, conv_fvar, conv_fvar_alt, conv_mixed, conv_collected, alpha_shared, mvar_name, lmvar_name, metavariable_names, named_levels,
             rebound_names, level_seen, scoped_aliases);
     }
     pub(super) fn advance_named_levels(&mut self) -> usize {
@@ -3297,6 +3297,36 @@ mod tests {
         assert!(h.conv.contains_key(&at(&mvar_o)));
         assert!(!h.conv.contains_key(&at(&fvar_o)));
         assert!(!h.conv.contains_key(&at(&mixed_plain)));
+    }
+
+    #[test]
+    fn swap_metavariable_context_isolates_conv_rev_and_alpha_shared() {
+        let mut outer = Handles::default();
+        let mut inner = Handles::default();
+        let a = Obj::ctor(tags::BVAR as u8, [Obj::scalar(1)], 8);
+        let b = Obj::ctor(tags::BVAR as u8, [Obj::scalar(2)], 8);
+        let a_expr = Expr(10);
+        let b_expr = Expr(20);
+
+        outer.conv.insert(a.borrow().addr(), (a_expr, 0));
+        outer.conv_held.push(a.clone());
+        outer.conv_rev.insert(a_expr, ConvRev::Held(0));
+        assert_eq!(a.borrow().ref_count(), 2);
+        assert!(outer.conv_rev_expr(a_expr).is_some_and(|o| o.borrow().addr() == a.borrow().addr()));
+
+        // Swap into an isolated metavariable context and populate the same Held(0) slot with `b`.
+        outer.swap_metavariable_context(&mut inner);
+        assert!(outer.conv_rev_expr(a_expr).is_none());
+        outer.conv.insert(b.borrow().addr(), (b_expr, 0));
+        outer.conv_held.push(b.clone());
+        outer.conv_rev.insert(b_expr, ConvRev::Held(0));
+        assert!(outer.conv_rev_expr(a_expr).is_none());
+        assert!(outer.conv_rev_expr(b_expr).is_some_and(|o| o.borrow().addr() == b.borrow().addr()));
+
+        // Swap back: `a_expr` must still resolve to `a` and `b_expr` must not leak back.
+        outer.swap_metavariable_context(&mut inner);
+        assert!(outer.conv_rev_expr(a_expr).is_some_and(|o| o.borrow().addr() == a.borrow().addr()));
+        assert!(outer.conv_rev_expr(b_expr).is_none());
     }
 
     /// A conversion that reaches a metavariable, a universe metavariable or an external handle, itself, through a
