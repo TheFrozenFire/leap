@@ -2281,7 +2281,7 @@ fn try_start_live_ws_replay(
                 .collect();
             (l.toolchain, entries)
         });
-    let sections = super::artifacts::bootstrap_sections_from(&layout.names, &layout.imports, partial_axioms, placed, modules);
+    let sections = super::artifacts::bootstrap_sections_from(&layout.names, &layout.imports, partial_axioms, placed, modules, start);
     let mut recorded_order: Vec<(u32, crate::artifact::Hash)> =
         placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect();
     if let Some((_, ref base_secs, _)) = base {
@@ -2300,7 +2300,7 @@ fn try_start_live_ws_replay(
                         index: m.index,
                         name: m.name.clone(),
                         imports: m.imports.clone(),
-                        partial_axioms: m.partial_axioms.iter().map(|&idx| sections.partial_axioms[idx as usize].clone()).collect(),
+                        partial_axioms: Vec::new(),
                     },
                     at.clone(),
                 )

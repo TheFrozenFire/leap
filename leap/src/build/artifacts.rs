@@ -256,7 +256,7 @@ impl Artifacts {
 
     /// The dependency set's modules, whose kernel sections are `placed`, as the kernel's bootstrap replay takes them.
     pub(super) fn bootstrap_sections(&self, placed: &[SectionAt], modules: &crate::modules::Modules) -> BootstrapSections {
-        bootstrap_sections_from(&self.names, &self.direct, &self.partial_axioms, placed, modules)
+        bootstrap_sections_from(&self.names, &self.direct, &self.partial_axioms, placed, modules, 0)
     }
 
     fn native_with<A>(&self, k: usize, partial_axioms: Vec<A>) -> NativeModule<A> {
@@ -275,8 +275,18 @@ pub(super) fn bootstrap_sections_from<T>(
     partial_axioms: &[(u32, WireName)],
     placed: &[SectionAt],
     modules: &crate::modules::Modules,
+    start: usize,
 ) -> BootstrapSections {
     let sections = placed.iter().enumerate().map(|(k, at)| {
+        if k < start {
+            let native = NativeModule {
+                index: k as u32,
+                name: String::new(),
+                imports: Vec::new(),
+                partial_axioms: Vec::new(),
+            };
+            return (native, at.clone());
+        }
         let seen = seen_by_module(partial_axioms, modules, k as u32).into_iter().map(|i| i as u32).collect();
         let imports = direct[k].iter().map(|&(j, _)| (j as u32, placed[j].hash)).collect();
         let native = NativeModule {
