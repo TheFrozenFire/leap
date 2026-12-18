@@ -164,6 +164,13 @@ pub struct MetaHost<C: Core> {
     /// Cached canonical package root and synthetic perturbed-prefix probe target for the current module
     /// (computed once in `set_source_file`, `None` when the module's file path is not canonical).
     probe_target: Option<ProbeTarget>,
+    /// The references to the current module's `fileName` object the host and `LeapMeta` hold between commands. A
+    /// count above it between two commands means Lean code kept the object somewhere (a reference cell, an
+    /// environment extension), where a later command can inspect the real path that a probe's second run does not
+    /// replace.
+    file_name_holders: i32,
+    /// Whether the `fileName` object outlived a command in Lean code's state: no probe clears an observation after.
+    file_name_escaped: bool,
     /// Whether a command runs again under the probe's perturbed prefix, whose nested commands are not probed.
     in_file_name_probe: bool,
     diagnostic_file: Option<Obj<messages::DiagnosticFile>>,
@@ -2112,6 +2119,8 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         source_text: None,
         file_name_obj: None,
         probe_target: None,
+        file_name_holders: 0,
+        file_name_escaped: false,
         in_file_name_probe: false,
         diagnostic_file: None,
         term_fns: None,
@@ -2870,7 +2879,19 @@ impl<C: Core> Meta<C> {
         let parent_scope_frame = rt.host.scope_frame.replace(scopes::CommandFrame::default());
         // A command nested in another (a native command a Lean command elaborator forwards, which runs Lean code of
         // its own) is probed on its own, so the enclosing command observes `fileName` only through what it does itself.
-        let probe_target = if rt.io.is_observing_active() && !rt.file_name_observed() && !rt.host.in_file_name_probe {
+        // Between two commands the `fileName` object is held only where the host and `LeapMeta` hold it. One kept in
+        // Lean code's state is one a probe cannot replace, so from then on no observation is cleared.
+        if rt.host.lean_commands == 0
+            && rt.host.forward_depth == 0
+            && rt.host.file_name_obj.as_ref().is_some_and(|o| o.borrow().ref_count() != rt.host.file_name_holders)
+        {
+            rt.host.file_name_escaped = true;
+        }
+        let probe_target = if rt.io.is_observing_active()
+            && !rt.file_name_observed()
+            && !rt.host.in_file_name_probe
+            && !rt.host.file_name_escaped
+        {
             rt.host.probe_target.clone()
         } else {
             None
@@ -3819,6 +3840,8 @@ fn set_source_file<C: Core>(rt: &mut Rt<MetaHost<C>>, file: &str, source: Obj<le
     rt.host.probe_target = compute_probe_target(file, &module_name);
     let out = lean_rt::calls::set_file(rt, file_obj, source, lean_rt::typed::Erased)?;
     rt.host.diagnostic_file = Some(io_value(rt, out, "the source file")?);
+    rt.host.file_name_holders = rt.host.file_name_obj.as_ref().map_or(0, |o| o.borrow().ref_count());
+    rt.host.file_name_escaped = false;
     Ok(())
 }
 
@@ -3973,7 +3996,7 @@ fn render_snapshot_msgs<C: Core>(
 /// Extract `(env, next_macro_scope, scopes_opt_is_none)` from a successful `IoResult<CommandOut>` without consuming it.
 fn extract_command_out<'a>(
     r: &'a lean_rt::interp::R<Obj<lean_rt::view::IoResult<CommandOut>>>,
-) -> Option<(Ref<'a>, usize, bool)> {
+) -> Option<(Ref<'a>, usize, bool, Ref<'a>)> {
     let Ok(io_out) = r else { return None };
     let io_ref = io_out.borrow();
     if io_ref.is_scalar() || io_ref.obj_tag() != 0 {
@@ -3987,8 +4010,9 @@ fn extract_command_out<'a>(
     let env = tup.field(0);
     let tail = tup.field(1);
     let next = tail.field(0).downcast::<lean_rt::view::Nat>().ok()?.small()?;
+    let trees = tail.field(1).field(0);
     let scopes_opt = tail.field(1).field(1);
-    Some((env, next, scopes_opt.is_scalar()))
+    Some((env, next, scopes_opt.is_scalar(), trees))
 }
 
 fn observed_is_probe_clean(obs: &lean_rt::prims::io::Observed) -> bool {
@@ -3999,6 +4023,7 @@ fn observed_is_probe_clean(obs: &lean_rt::prims::io::Observed) -> bool {
         && obs.env.is_empty()
         && obs.spawned.is_empty()
         && !obs.wrote_non_temp
+        && !obs.cwd
 }
 
 /// Compare Pass 1 (`obs1`, real prefix `pkg_root`) and Pass 2 (`obs2`, perturbed prefix `probe_root` redirected to
@@ -4118,7 +4143,7 @@ fn verify_command_file_name_non_interference<C: Core>(
     scope_frame1: &scopes::CommandFrame,
     run: &mut impl FnMut(&mut Rt<MetaHost<C>>, Obj<lean_rt::views::FrameSpec>) -> lean_rt::interp::R<Obj<lean_rt::view::IoResult<CommandOut>>>,
 ) -> bool {
-    let Some((env1_ref, next1, scopes1_none)) = extract_command_out(r1) else {
+    let Some((env1_ref, next1, scopes1_none, trees1)) = extract_command_out(r1) else {
         return false;
     };
     let Ok(snap1_opt) = snap1_raw else {
@@ -4177,6 +4202,8 @@ fn verify_command_file_name_non_interference<C: Core>(
     if let Some(ckpt) = frontend_ckpt_before {
         rt.without_ref_undo(|rt| restore_frontend_linter_refs_rt(rt, ckpt));
     }
+    // The engine's cache keeps nothing Pass 1 stored: Pass 2 computes from what the command started with.
+    rt.elab().m.engine().xcache_keep_stored_by(xcache_stored0);
     crate::elab::hygiene::set_next_scope(quot_next_before);
     if rt.elab().reset_generation == generation {
         state::restore_base(rt);
@@ -4219,8 +4246,8 @@ fn verify_command_file_name_non_interference<C: Core>(
         rt.io.clear_path_redirect();
         let cmd_obs2 = rt.io.swap_observed(saved_obs2).unwrap_or_default();
 
-        let out2 = extract_command_out(&r2).map(|(e2, n2, s2)| (e2.to_owned(), n2, s2));
-        let forget2_ok = if let Some((env2_obj, _, _)) = out2.as_ref() {
+        let out2 = extract_command_out(&r2).map(|(e2, n2, s2, t2)| (e2.to_owned(), n2, s2, t2.to_owned()));
+        let forget2_ok = if let Some((env2_obj, _, _, _)) = out2.as_ref() {
             match forget_unseen(rt, epoch0, env2_obj.borrow()) {
                 Ok(true) => {
                     rt.elab().m.engine().xcache_keep_stored_by(xcache_stored0);
@@ -4295,9 +4322,11 @@ fn verify_command_file_name_non_interference<C: Core>(
             && snap_msgs2.as_ref() == Some(&snap_msgs1);
 
         if pass2_clean
-            && let Some((env2_obj, next2, scopes2_none)) = out2.as_ref()
+            && let Some((env2_obj, next2, scopes2_none, trees2)) = out2.as_ref()
             && *scopes2_none
             && next1 == *next2
+            // The info trees, which the module's later linters read.
+            && trees1.structurally_equal(trees2.borrow())
             && let (Ok(e1), Ok(e2)) = (env::Env::of(env1_obj.borrow()), env::Env::of(env2_obj.borrow()))
             && env::environments_equivalent(rt, env0_root.ref_handle(), e1, e2).unwrap_or(false)
             && normalize_and_promote_reads(cmd_obs1, &cmd_obs2, &target.pkg_root, &target.probe_root)
@@ -4536,8 +4565,20 @@ pub fn record_file_reads<C: Core>(e: &mut Elab<C>) {
 pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Option<Vec<lean_rt::prims::io::ObservedRead>> {
     let mut meta = Meta::enter(e)?;
     let observed = meta.rt.io.take_observed()?;
-    if !observed.lstat.is_empty() || !observed.listed.is_empty() || observed.stat_untracked {
+    // What the cache cannot check again where it is reused: listed directories, symbolic link metadata, metadata it
+    // cannot hash, environment variables, processes run, and writes outside the module's own temporary files.
+    if !observed.lstat.is_empty()
+        || !observed.listed.is_empty()
+        || observed.stat_untracked
+        || !observed.env.is_empty()
+        || !observed.spawned.is_empty()
+        || observed.wrote_non_temp
+    {
         return None;
+    }
+    // The current directory and resolved paths are the checkout's own path, as `fileName` is.
+    if observed.cwd || !observed.real.is_empty() {
+        meta.rt.set_file_name_observed(true);
     }
     Some(
         observed
