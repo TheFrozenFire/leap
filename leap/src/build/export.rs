@@ -28,21 +28,26 @@ pub struct Options {
 pub fn run(set_dir: &std::path::Path, modules: &[String], targets: Option<&[String]>, opts: Options, out: &mut dyn Write) -> Result<(), String> {
     let set = DependencySet::load(set_dir);
     let index: FxHashMap<&str, usize> = set.names().enumerate().map(|(k, n)| (n, k)).collect();
-    // The import closure, in the set's (build) order.
-    let mut wanted = vec![false; set.modules.len()];
-    let mut stack = Vec::new();
-    for m in modules {
-        stack.push(*index.get(m.as_str()).ok_or_else(|| format!("unknown module '{m}': not built in {}", set_dir.display()))?);
-    }
-    while let Some(k) = stack.pop() {
-        if std::mem::replace(&mut wanted[k], true) { continue; }
+    // The import closure in Lean's import order: each module after its imports, in the order its header lists them,
+    // the requested modules in theirs. Of two constants of one name, the order decides which a conflict reports and
+    // which one Lean keeps.
+    fn visit(set: &DependencySet, index: &FxHashMap<&str, usize>, k: usize, seen: &mut [bool], order: &mut Vec<usize>) -> Result<(), String> {
+        if std::mem::replace(&mut seen[k], true) { return Ok(()); }
         for d in &set.modules[k].header.direct {
-            stack.push(*index.get(d.module.as_str()).ok_or_else(|| format!("{} imports {}, which the set lacks", set.modules[k].header.module, d.module))?);
+            let i = *index.get(d.module.as_str()).ok_or_else(|| format!("{} imports {}, which the set lacks", set.modules[k].header.module, d.module))?;
+            visit(set, index, i, seen, order)?;
         }
+        order.push(k);
+        Ok(())
+    }
+    let (mut seen, mut order) = (vec![false; set.modules.len()], Vec::new());
+    for m in modules {
+        let k = *index.get(m.as_str()).ok_or_else(|| format!("unknown module '{m}': not built in {}", set_dir.display()))?;
+        visit(&set, &index, k, &mut seen, &mut order)?;
     }
     // A closure can hold more modules than a process may keep files open.
-    let maps = (0..set.modules.len()).filter(|&k| wanted[k]).map(|k| set.modules[k].open().into_section(Section::Constants))
-        .collect::<Result<Vec<_>, _>>()?;
+    let maps = order.iter().map(|&k| set.modules[k].open().into_section(Section::Constants)).collect::<Result<Vec<_>, _>>()?;
+    let names: Vec<String> = order.iter().map(|&k| set.modules[k].header.module.clone()).collect();
     let mut sources = Vec::with_capacity(maps.len());
     for (map, range) in &maps {
         let bytes = &map[range.clone()];
@@ -52,7 +57,7 @@ pub fn run(set_dir: &std::path::Path, modules: &[String], targets: Option<&[Stri
             Source::Eager(Vec::new(), bytes)
         });
     }
-    export(Env::new(sources), targets, opts, out)
+    export(Env::new(sources, &names)?, targets, opts, out)
 }
 
 /// [`run`] over stock's environment instead of an artifact set: `dir` holds the per-module binary export of a module's
@@ -60,9 +65,10 @@ pub fn run(set_dir: &std::path::Path, modules: &[String], targets: Option<&[Stri
 /// same environment on both sides, this export and stock lean4export's must be the same bytes after the header.
 pub fn run_stock(dir: &std::path::Path, targets: Option<&[String]>, opts: Options, out: &mut dyn Write) -> Result<(), String> {
     let modules = std::fs::read_to_string(dir.join("modules.txt")).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let files = (0..modules.lines().count()).map(|i| std::fs::read(dir.join(format!("{i}.bin"))).map_err(|e| format!("{i}.bin: {e}")))
+    let names: Vec<String> = modules.lines().map(str::to_owned).collect();
+    let files = (0..names.len()).map(|i| std::fs::read(dir.join(format!("{i}.bin"))).map_err(|e| format!("{i}.bin: {e}")))
         .collect::<Result<Vec<_>, _>>()?;
-    export(Env::new(files.iter().map(|b| Source::Eager(Vec::new(), b)).collect()), targets, opts, out)
+    export(Env::new(files.iter().map(|b| Source::Eager(Vec::new(), b)).collect(), &names)?, targets, opts, out)
 }
 
 fn export(mut env: Env<'_>, targets: Option<&[String]>, opts: Options, out: &mut dyn Write) -> Result<(), String> {
@@ -77,39 +83,30 @@ fn export(mut env: Env<'_>, targets: Option<&[String]>, opts: Options, out: &mut
     let mut x = Exporter::new(env, opts, out);
     x.line(&format!(
         "{{\"meta\":{{\"exporter\":{{\"name\":\"leap\",\"version\":\"3.1.0\"}},\"format\":{{\"version\":\"3.1.0\"}},\"lean\":{{\"githash\":\"{}\",\"version\":\"{}\"}}}}}}",
-        env!("LEAN_GITHASH"), lean_version()))?;
+        crate::cli::STOCK_GITHASH, crate::cli::LEAN_VERSION))?;
     for t in targets {
         x.constant(t)?;
     }
     x.out.flush().map_err(|e| e.to_string())
 }
 
-/// Lean's `versionString` for the toolchain (`leanprover/lean4:v4.36.0` → `4.36.0`).
-fn lean_version() -> &'static str {
-    let v = env!("LEAN_VERSION");
-    let v = v.rsplit(':').next().unwrap_or(v);
-    v.strip_prefix('v').unwrap_or(v)
-}
-
 /// A name as `Name.toString` prints it and `Syntax.decodeNameLit` reads it back: dot-separated, `«»` quoting a
-/// component.
+/// component, and an unquoted component of digits a number (`_private.M.0.x`).
 fn parse_name(names: &mut crate::name::Names, s: &str) -> Result<Name, String> {
-    let mut n = Name::ANON;
-    let mut part = String::new();
-    let mut quoted = false;
+    let (mut quoted, mut empty) = (false, true);
     for c in s.chars() {
         match c {
-            '«' if !quoted => quoted = true,
+            '«' if !quoted => (quoted, empty) = (true, false),
             '»' if quoted => quoted = false,
             '.' if !quoted => {
-                if part.is_empty() { return Err(format!("invalid name '{s}'")); }
-                n = names.str(n, &std::mem::take(&mut part));
+                if empty { return Err(format!("invalid name '{s}'")); }
+                empty = true;
             }
-            c => part.push(c),
+            _ => empty = false,
         }
     }
-    if quoted || part.is_empty() { return Err(format!("invalid name '{s}'")); }
-    Ok(names.str(n, &part))
+    if quoted || empty { return Err(format!("invalid name '{s}'")); }
+    Ok(crate::meta::discr::parse_name(names, s))
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -134,46 +131,96 @@ struct Env<'a> {
 }
 
 impl<'a> Env<'a> {
-    fn new(mut sources: Vec<Source<'a>>) -> Self {
+    /// The environment of `sources`, the modules `modules` in import order, as Lean's import makes it: a name two modules
+    /// define is the later module's when its constant subsumes the earlier one (`subsumesInfo`), and otherwise refused.
+    fn new(mut sources: Vec<Source<'a>>, modules: &[String]) -> Result<Self, String> {
         let mut st = Store::empty();
         let no_renames = FxHashMap::default();
         let mut at = FxHashMap::default();
         let mut order = Vec::new();
+        let mut twice = Vec::new();
         for (m, src) in sources.iter_mut().enumerate() {
             match src {
                 Source::Lazy(sec, memo) => {
                     let mut sink = MutStoreSink { st: &mut st, persist: false, renamed: &no_renames };
                     for i in 0..sec.const_count() {
                         let n = sec.decode_name(sec.const_name_and_lparams(i).0, &mut sink, memo);
-                        at.insert(n, (m as u32, i as u32));
-                        order.push(n);
+                        match at.insert(n, (m as u32, i as u32)) {
+                            Some(first) => twice.push((n, first, (m as u32, i as u32))),
+                            None => order.push(n),
+                        }
                     }
                 }
                 Source::Eager(consts, bytes) => {
                     let (s, cs) = crate::ingest::read_module(std::mem::replace(&mut st, Store::empty()), bytes);
                     st = s;
                     for (i, c) in cs.iter().enumerate() {
-                        at.insert(c.name, (m as u32, i as u32));
-                        order.push(c.name);
+                        match at.insert(c.name, (m as u32, i as u32)) {
+                            Some(first) => twice.push((c.name, first, (m as u32, i as u32))),
+                            None => order.push(c.name),
+                        }
                     }
                     *consts = cs;
                 }
             }
         }
-        Env { st, sources, at, order, decoded: FxHashMap::default(), recursors: FxHashMap::default(), no_renames }
+        let mut env = Env { st, sources, at, order, decoded: FxHashMap::default(), recursors: FxHashMap::default(), no_renames };
+        // Lean stops at the first module of the import order whose constant it refuses.
+        twice.sort_by_key(|&(_, _, (m, i))| (m, i));
+        for (n, first, then) in twice {
+            let (earlier, later) = (env.decode_at(first), env.decode_at(then));
+            if !env.subsumes(&later, &earlier) {
+                return Err(format!("import {} failed, environment already contains '{}' from {}",
+                    modules[then.0 as usize], env.st.names.display(n), modules[first.0 as usize]));
+            }
+            env.at.insert(n, then);
+        }
+        Ok(env)
     }
 
-    fn find(&mut self, n: Name) -> Option<std::rc::Rc<Const>> {
-        if let Some(c) = self.decoded.get(&n) { return Some(c.clone()); }
-        let &(m, i) = self.at.get(&n)?;
-        let c = match &mut self.sources[m as usize] {
+    fn decode_at(&mut self, (m, i): (u32, u32)) -> Const {
+        match &mut self.sources[m as usize] {
             Source::Lazy(sec, memo) => {
                 let mut sink = MutStoreSink { st: &mut self.st, persist: false, renamed: &self.no_renames };
                 sec.decode_const(i as usize, None, &mut sink, memo)
             }
             Source::Eager(consts, _) => consts[i as usize].clone(),
-        };
-        let c = std::rc::Rc::new(c);
+        }
+    }
+
+    /// Lean's `subsumesInfo` (as `meta::visible` has it): whether importing `a` over `b`, of one name, keeps `a`
+    /// without a conflict.
+    fn subsumes(&mut self, a: &Const, b: &Const) -> bool {
+        let same_type = a.lparams == b.lparams
+            && crate::meta::visible::alpha_eq(&self.st, a.ty, b.ty, &mut Default::default());
+        same_type && match (&a.kind, &b.kind) {
+            (Kind::Thm { .. }, Kind::Thm { .. }) => a.all() == b.all(),
+            (Kind::Thm { .. }, Kind::Axiom) => a.all() == [b.name] && !b.unsafe_,
+            (Kind::Axiom, Kind::Axiom) => a.unsafe_ == b.unsafe_ && self.is_prop_cheap(a.ty),
+            _ => false,
+        }
+    }
+
+    /// Lean's `isPropCheap`: whether `ty` is `∀ ..., p xs...` where `p`'s type is `∀ args..., Prop` with as many `args`
+    /// as `xs`.
+    fn is_prop_cheap(&mut self, mut ty: Expr) -> bool {
+        while let E::Pi(_, _, _, body) = self.st.get(ty) { ty = body; }
+        let mut args = 0;
+        while let E::App(f, _) = self.st.get(ty) { ty = f; args += 1; }
+        let E::Const(n, _) = self.st.get(ty) else { return false };
+        let Some(decl) = self.find(n) else { return false };
+        let mut p = decl.ty;
+        for _ in 0..args {
+            let E::Pi(_, _, _, body) = self.st.get(p) else { return false };
+            p = body;
+        }
+        matches!(self.st.get(p), E::Sort(l) if self.st.lv.is_zero(l))
+    }
+
+    fn find(&mut self, n: Name) -> Option<std::rc::Rc<Const>> {
+        if let Some(c) = self.decoded.get(&n) { return Some(c.clone()); }
+        let &at = self.at.get(&n)?;
+        let c = std::rc::Rc::new(self.decode_at(at));
         self.decoded.insert(n, c.clone());
         Some(c)
     }
@@ -209,24 +256,23 @@ impl<'a> Env<'a> {
     }
 }
 
-/// Lean's `Name.quickCmp`: by hash, then component by component from the last.
-fn quick_cmp(names: &crate::name::Names, mut a: Name, mut b: Name) -> std::cmp::Ordering {
+/// Lean's `Name.quickCmp`: by hash, then as `Name.cmp`.
+fn quick_cmp(names: &crate::name::Names, a: Name, b: Name) -> std::cmp::Ordering {
+    names.lean_hash(a).cmp(&names.lean_hash(b)).then_with(|| name_cmp(names, a, b))
+}
+
+/// Lean's `Name.cmp`: prefixes first, then the last components, a number before a string.
+fn name_cmp(names: &crate::name::Names, a: Name, b: Name) -> std::cmp::Ordering {
     use std::cmp::Ordering::*;
-    let h = names.lean_hash(a).cmp(&names.lean_hash(b));
-    if h != Equal { return h; }
-    loop {
-        if a == b { return Equal; }
-        if a.is_anon() { return Less; }
-        if b.is_anon() { return Greater; }
-        let c = match (names.part(a), names.part(b)) {
-            (Part::Num(x), Part::Num(y)) => x.cmp(&y),
-            (Part::Num(_), Part::Str(_)) => Less,
-            (Part::Str(_), Part::Num(_)) => Greater,
-            (Part::Str(x), Part::Str(y)) => names.sym_str(x).as_bytes().cmp(names.sym_str(y).as_bytes()),
-        };
-        if c != Equal { return c; }
-        (a, b) = (names.prefix(a), names.prefix(b));
-    }
+    if a == b { return Equal; }
+    if a.is_anon() { return Less; }
+    if b.is_anon() { return Greater; }
+    name_cmp(names, names.prefix(a), names.prefix(b)).then_with(|| match (names.part(a), names.part(b)) {
+        (Part::Num(x), Part::Num(y)) => x.cmp(&y),
+        (Part::Num(_), Part::Str(_)) => Less,
+        (Part::Str(_), Part::Num(_)) => Greater,
+        (Part::Str(x), Part::Str(y)) => names.sym_str(x).as_bytes().cmp(names.sym_str(y).as_bytes()),
+    })
 }
 
 /// A term's class under Lean's `Expr` equality with metadata removed and `nondep` cleared, as lean4export's
@@ -684,7 +730,7 @@ mod tests {
     /// Export `consts` (one module) for `targets`, without the header line.
     fn export(st: &Store, consts: &[&Const], targets: &[&str]) -> Vec<String> {
         let bytes = super::super::const_section::write(st, consts, &KernelEnv::new(Vec::new()));
-        let env = Env::new(vec![Source::Lazy(ConstSection::parse(&bytes).unwrap(), DecodeMemo::default())]);
+        let env = Env::new(vec![Source::Lazy(ConstSection::parse(&bytes).unwrap(), DecodeMemo::default())], &["M".to_owned()]).unwrap();
         let mut out = Vec::new();
         let mut x = Exporter::new(env, Options::default(), &mut out);
         for t in targets {
@@ -749,5 +795,51 @@ mod tests {
         let n = parse_name(&mut names, "Foo.«bar.baz».qux").unwrap();
         assert_eq!(names.parts(n).len(), 3);
         assert!(parse_name(&mut names, "Foo..bar").is_err());
+        // `decodeNameLit`: an unquoted component of digits is a number, a quoted one a string.
+        let private = parse_name(&mut names, "_private.M.0.helper").unwrap();
+        assert!(matches!(names.part(names.prefix(private)), Part::Num(0)));
+        let quoted = parse_name(&mut names, "M.«0».helper").unwrap();
+        assert!(matches!(names.part(names.prefix(quoted)), Part::Str(_)));
+    }
+
+    /// Ties of `Name.quickCmp`'s hash order as `Name.cmp` does: by prefix first.
+    #[test]
+    fn names_compare_by_prefix_first() {
+        let mut names = crate::name::Names::new();
+        let (ab, ba) = (names.of("a.b"), names.of("b.a"));
+        assert_eq!(name_cmp(&names, ab, ba), std::cmp::Ordering::Less);
+        let (a1, a_x) = (parse_name(&mut names, "a.1").unwrap(), names.of("a.x"));
+        assert_eq!(name_cmp(&names, a1, a_x), std::cmp::Ordering::Less);
+    }
+
+    /// Two modules of one closure that define one name: Lean's import keeps the later when it subsumes the earlier (a
+    /// theorem of the same statement, whatever its proof) and refuses anything else, naming both modules.
+    #[test]
+    fn a_name_two_imports_define_is_lean_imports() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let (p, q, h1, h2, t) = (st.names.of("P"), st.names.of("Q"), st.names.of("h1"), st.names.of("h2"), st.names.of("T"));
+        let (pe, qe) = (st.cnst(p, &[]), st.cnst(q, &[]));
+        let (h1e, h2e) = (st.cnst(h1, &[]), st.cnst(h2, &[]));
+        let ax = |name, ty| Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
+        let thm = |ty, value| Const { name: t, lparams: vec![], ty, kind: Kind::Thm { value: LazyExpr::ready(value), all: Block::Alone }, unsafe_: false };
+        let base = [ax(p, prop), ax(q, prop), ax(h1, pe), ax(h2, pe)];
+        let section = |consts: &[&Const]| super::super::const_section::write(&st, consts, &KernelEnv::new(Vec::new()));
+        let a = section(&[&base[0], &base[1], &base[2], &base[3], &thm(pe, h1e)]);
+        let modules = ["A".to_owned(), "B".to_owned()];
+        // The same statement with another proof: subsumed, and the later module's constant is the one exported.
+        let b = section(&[&thm(pe, h2e)]);
+        let env = Env::new(vec![
+            Source::Lazy(ConstSection::parse(&a).unwrap(), DecodeMemo::default()),
+            Source::Lazy(ConstSection::parse(&b).unwrap(), DecodeMemo::default()),
+        ], &modules).unwrap();
+        assert_eq!(env.at[&t].0, 1);
+        // Another statement: refused.
+        let b = section(&[&thm(qe, h2e)]);
+        let refused = Env::new(vec![
+            Source::Lazy(ConstSection::parse(&a).unwrap(), DecodeMemo::default()),
+            Source::Lazy(ConstSection::parse(&b).unwrap(), DecodeMemo::default()),
+        ], &modules).err().expect("a conflict");
+        assert_eq!(refused, "import B failed, environment already contains 'T' from A");
     }
 }

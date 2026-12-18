@@ -30,11 +30,11 @@ use std::process::{Command, Stdio};
 
 /// The Lean toolchain leap builds with (`artifact`'s Lean version).
 const TOOLCHAIN: &str = env!("LEAN_TOOLCHAIN");
-const LEAN_VERSION: &str = env!("LEAN_VERSION");
+pub(crate) const LEAN_VERSION: &str = env!("LEAN_VERSION");
 const LEAN_VERSION_TAG: &str = concat!(env!("LEAN_VERSION"), "-leap");
 const LAKE_VERSION: &str = "5.0.0-leap";
 /// Stock Lean's githash, which its `.olean` files and the traces of Lake's builds with it hold.
-const STOCK_GITHASH: &str = env!("LEAN_GITHASH");
+pub(crate) const STOCK_GITHASH: &str = env!("LEAN_GITHASH");
 const LEAP_VERSION: &str = env!("LEAP_VERSION");
 const LEAP_COMMIT: &str = env!("LEAP_COMMIT");
 
@@ -86,7 +86,14 @@ Usage: leap export [--export-unsafe] [--ignore-missing] MODULE... [-- NAME...]
 
 Writes the constants of the environment of MODULE (and its imports), as `leap build` built them, to stdout in
 lean4export's NDJSON format 3.1.0: the NAMEs and their dependencies, or every constant whose name is not internal.
-The declarations are lean4export's for the same environment, in the same order."
+With NAMEs, the output is lean4export's for the same environment, byte for byte after the header; without, the same
+declarations in another order.
+
+The export is what .lake/leap/set holds, as the last builds left it; it carries no claim of leap's own about the
+proofs. A checker that replays it in Lean's kernel, as comparator does, is what makes it sound.
+
+Run as `lean4export` (the leap-elab binary under that name, not the installed launcher), it takes lean4export's
+arguments: [--export-unsafe] [--ignore-missing] MODULE... [-- NAME...]; lean4export's other options are refused."
     );
 }
 
