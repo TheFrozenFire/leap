@@ -1,7 +1,7 @@
 module
 
-public meta import CompPoly.Bivariate.Basic
-public import CompPoly.Bivariate.Basic
+public meta import EqnsExt.Def
+public import EqnsExt.Def
 
 public section
 

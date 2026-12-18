@@ -1,8 +1,8 @@
 module
 
-public meta import CompPoly.Bivariate.Basic
-public meta import CompPoly.Bivariate.Bytes
-public import CompPoly.Bivariate.Bytes
+public meta import EqnsExt.Def
+public meta import EqnsExt.Producer
+public import EqnsExt.Producer
 
 public section
 
