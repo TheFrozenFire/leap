@@ -72,14 +72,21 @@ pub(crate) enum Got {
 /// unpacked, `downloads/KEY` in the cache records it, and a later `get` of the key downloads nothing. A server without
 /// the archive is asked again only after [`MISSING_FOR`] (`downloads/KEY.missing`).
 pub(crate) fn get(key: &Hash, cache: &Path, downloading: impl FnOnce()) -> Result<Got, String> {
-    let url = format!("{}/{}", url(), archive_path(key));
+    get_from(&url(), key, cache, downloading)
+}
+
+/// [`get`] from the server directory `server`.
+fn get_from(server: &str, key: &Hash, cache: &Path, downloading: impl FnOnce()) -> Result<Got, String> {
+    let url = format!("{server}/{}", archive_path(key));
     let marker = cache.join("downloads").join(crate::artifact::hex(key));
     if marker.exists() { return Ok(Got::Had); }
     let missing = marker.with_extension("missing");
     let recent = |m: std::fs::Metadata| m.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age < MISSING_FOR);
     if std::fs::metadata(&missing).is_ok_and(recent) { return Ok(Got::Missing); }
     std::fs::create_dir_all(marker.parent().expect("the downloads' directory")).map_err(|e| format!("{}: {e}", cache.display()))?;
+    remove_abandoned_downloads(cache);
     let staging = tempdir(cache, "download")?;
+    leap_sys::process::remove_dir_at_exit(staging.clone());
     let result = (|| {
         // The SHA-256 first, small: an archive the server lacks is known before anything large downloads.
         let sum = staging.join("archive.sha256");
@@ -95,9 +102,12 @@ pub(crate) fn get(key: &Hash, cache: &Path, downloading: impl FnOnce()) -> Resul
         let mut curl = std::process::Command::new("curl");
         let progress = std::io::IsTerminal::is_terminal(&std::io::stderr());
         let curl_err = staging.join("curl.err");
-        curl.args([if progress { "--progress-bar" } else { "--silent" }, "--show-error", "--location", "--fail", "--output", "-"])
+        // curl retries a server's transient error (HTTP 408, 429, 5xx), which comes before any of the archive's bytes; a
+        // retry after some had been written would fail the SHA-256.
+        curl.args([if progress { "--progress-bar" } else { "--silent" }, "--show-error", "--location", "--fail", "--retry", "2", "--output", "-"])
             .arg(&url)
             .stdout(std::process::Stdio::piped());
+        leap_sys::process::die_with_parent_cmd(&mut curl);
         if progress {
             curl.stderr(std::process::Stdio::inherit());
         } else {
@@ -105,21 +115,28 @@ pub(crate) fn get(key: &Hash, cache: &Path, downloading: impl FnOnce()) -> Resul
         }
         let mut child = curl.spawn().map_err(|e| format!("curl: {e}"))?;
         let mut reader = Hashing::new(std::io::BufReader::with_capacity(1 << 20, child.stdout.take().expect("curl's output")));
+        let curl_failed = |status: std::process::ExitStatus| {
+            let err = std::fs::read_to_string(&curl_err).unwrap_or_default();
+            match err.trim() {
+                "" => format!("{url}: curl {status}"),
+                err => format!("{url}: {err} ({status})"),
+            }
+        };
         let files = match extract(&mut reader, &url, &staging.join("files")) {
             Ok(files) => files,
             Err(e) => {
+                // A curl that failed itself (a server error, a dropped connection) ended the stream early: its error is
+                // the cause. One still running is stopped.
+                drop(reader);
                 let _ = child.kill();
-                let _ = child.wait();
-                return Err(e);
+                let status = child.wait().map_err(|e| format!("curl: {e}"))?;
+                return Err(if status.code().is_some_and(|c| c != 0) { curl_failed(status) } else { e });
             }
         };
         // The rest of the stream, which the untar did not need, still counts for the SHA-256.
         let drained = std::io::copy(&mut reader, &mut std::io::sink());
         let status = child.wait().map_err(|e| format!("curl: {e}"))?;
-        if !status.success() {
-            let err = std::fs::read_to_string(&curl_err).unwrap_or_default();
-            return Err(format!("{url}: {} ({status})", err.trim()));
-        }
+        if !status.success() { return Err(curl_failed(status)); }
         drained.map_err(|e| format!("{url}: {e}"))?;
         let (actual, bytes) = reader.finish();
         if actual != expected { return Err(format!("{url}: SHA-256 {actual}, the server's {expected}")); }
@@ -261,6 +278,19 @@ pub(crate) fn pack(key: &Hash, cache: &Path, files: &[PathBuf], out: &Path, thre
     Ok(archive)
 }
 
+/// Remove the staging directories in `cache` of downloads whose process is gone (killed by a signal, which skips the
+/// cleanup), so that they do not accumulate.
+fn remove_abandoned_downloads(cache: &Path) {
+    let Ok(entries) = std::fs::read_dir(cache) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(|n| n.strip_prefix(".download-")).and_then(|p| p.parse::<u32>().ok()) else { continue };
+        if !Path::new("/proc").join(pid.to_string()).exists() {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 /// A new directory in `dir` of this process.
 fn tempdir(dir: &Path, what: &str) -> Result<PathBuf, String> {
     let t = dir.join(format!(".{what}-{}", std::process::id()));
@@ -313,6 +343,96 @@ mod tests {
             let staging = tempdir(&into, "test").unwrap();
             assert!(unpack(&archive, &staging, &into).is_err(), "{name}");
             assert!(!into.join("artifacts").join(name).exists(), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An HTTP server, on its own thread, of the files under `dir`: 404 for a file it lacks. A file with a `.cut` beside it
+    /// (holding a number N) is announced whole and sent only in its first N bytes, a connection that drops.
+    fn serve(dir: PathBuf) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut request = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&request).into_owned();
+                let file = dir.join(request.split_whitespace().nth(1).unwrap_or("/").trim_start_matches('/'));
+                let _ = match std::fs::read(&file) {
+                    Ok(body) => {
+                        let cut = std::fs::read_to_string(file.with_extension("cut")).map_or(body.len(), |n| n.trim().parse().unwrap());
+                        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                        stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&body[..cut]))
+                    }
+                    Err(_) => stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                };
+            }
+        });
+        format!("http://{address}")
+    }
+
+    /// A served archive streams into the cache; one the server lacks, that arrives cut off, or whose bytes are not its
+    /// SHA-256's leaves nothing in the cache and no staging behind, and says why. A dead process's staging goes.
+    #[test]
+    fn get_streams_and_fails_closed() {
+        use crate::artifact::{Header, Origin, Section};
+        let root = std::env::temp_dir().join(format!("leap-dependency-cache-get-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let from = root.join("from");
+        let header = Header { module: "A".into(), origin: Origin::Built, base: [1; 32], direct: Vec::new() };
+        let constants = vec![7u8; 1 << 20];
+        let hash = crate::artifact::store(&from.join("artifacts"), &header, &[], &[(Section::Constants, constants.as_slice())]).unwrap();
+        let artifact = crate::artifact::path(Path::new("artifacts"), &hash);
+        std::fs::create_dir_all(from.join("index")).unwrap();
+        std::fs::write(from.join("index/k"), "{\"artifact\":\"a\"}").unwrap();
+        let key = [7; 32];
+        let good = root.join("good");
+        let archive = pack(&key, &from, &[artifact.clone(), PathBuf::from("index/k")], &good, 2).unwrap();
+        let sum = archive.with_extension("zst.sha256");
+        let bytes = std::fs::read(&archive).unwrap();
+        // A server like the good one, with `archive` as given or none.
+        let server = |name: &str, archive: Option<&[u8]>| {
+            let dir = root.join(name);
+            let at = dir.join(archive_path(&key));
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::copy(&sum, at.with_extension("zst.sha256")).unwrap();
+            if let Some(archive) = archive { std::fs::write(&at, archive).unwrap(); }
+            (dir, at)
+        };
+        let staged = |cache: &Path| std::fs::read_dir(cache).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".download-"));
+
+        let cache = root.join("cache-good");
+        std::fs::create_dir_all(cache.join(".download-4294967295")).unwrap();
+        assert!(matches!(get_from(&serve(good.clone()), &key, &cache, || {}), Ok(Got::Unpacked { files: 2, .. })));
+        assert_eq!(std::fs::read(cache.join(&artifact)).unwrap(), std::fs::read(from.join(&artifact)).unwrap());
+        assert!(cache.join("downloads").join(crate::artifact::hex(&key)).is_file());
+        assert!(!staged(&cache));
+
+        let mut corrupt = bytes.clone();
+        let middle = corrupt.len() / 2;
+        corrupt[middle] ^= 1;
+        let (cut, at) = server("cut", Some(bytes.as_slice()));
+        std::fs::write(at.with_extension("cut"), (bytes.len() / 2).to_string()).unwrap();
+        for (name, dir, says) in [
+            ("missing", server("missing", None).0, "404"),
+            ("cut", cut, "curl: (18)"),
+            ("corrupt", server("corrupt", Some(corrupt.as_slice())).0, ""),
+        ] {
+            let cache = root.join(format!("cache-{name}"));
+            std::fs::create_dir_all(&cache).unwrap();
+            let e = get_from(&serve(dir), &key, &cache, || {}).map(|_| ()).unwrap_err();
+            assert!(e.contains(says), "{name}: {e}");
+            assert!(!cache.join(&artifact).exists(), "{name}");
+            assert!(!cache.join("index/k").exists(), "{name}");
+            assert!(!cache.join("downloads").join(crate::artifact::hex(&key)).exists(), "{name}");
+            assert!(!staged(&cache), "{name}");
         }
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -5323,12 +5323,17 @@ impl Workspace {
             log_line(cfg, "the workspace's dependencies are in the local cache");
             return 0;
         }
-        // The native libraries a build of the workspace links build while the archive downloads.
         let keys = self.package_keys(&plan);
+        let pinned = !keys.is_empty();
+        // The dependency packages' native libraries, which a build of the workspace links, build while the archive
+        // downloads. The root package's, which the user may be editing, are left to `leap build`.
+        let dependency_natives = Plan {
+            natives: plan.natives.iter().filter(|n| plan.root.as_ref() != Some(&n.package)).cloned().collect(),
+            ..plan.clone()
+        };
         let got = std::thread::scope(|s| {
             let fetch = s.spawn(move || fetch_dependencies(keys, cfg));
-            self.natives(&plan, cfg);
-            self.custom_targets(&plan, cfg);
+            if pinned { self.natives(&dependency_natives, cfg); }
             fetch.join().expect("the download")
         });
         match got {
