@@ -14,6 +14,7 @@ use crate::level::{LNode, Level, LevelStore};
 use crate::name::{Name, Part};
 use num_bigint::BigUint;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::hash_map::Entry;
 use std::io::Write;
 
 /// lean4export's options (`--export-mdata` is refused: comparator never passes it).
@@ -145,9 +146,9 @@ impl<'a> Env<'a> {
                     let mut sink = MutStoreSink { st: &mut st, persist: false, renamed: &no_renames };
                     for i in 0..sec.const_count() {
                         let n = sec.decode_name(sec.const_name_and_lparams(i).0, &mut sink, memo);
-                        match at.insert(n, (m as u32, i as u32)) {
-                            Some(first) => twice.push((n, first, (m as u32, i as u32))),
-                            None => order.push(n),
+                        match at.entry(n) {
+                            Entry::Occupied(first) => twice.push((n, first.get().0, (m as u32, i as u32))),
+                            Entry::Vacant(slot) => { slot.insert((m as u32, i as u32)); order.push(n); }
                         }
                     }
                 }
@@ -155,9 +156,9 @@ impl<'a> Env<'a> {
                     let (s, cs) = crate::ingest::read_module(std::mem::replace(&mut st, Store::empty()), bytes);
                     st = s;
                     for (i, c) in cs.iter().enumerate() {
-                        match at.insert(c.name, (m as u32, i as u32)) {
-                            Some(first) => twice.push((c.name, first, (m as u32, i as u32))),
-                            None => order.push(c.name),
+                        match at.entry(c.name) {
+                            Entry::Occupied(first) => twice.push((c.name, first.get().0, (m as u32, i as u32))),
+                            Entry::Vacant(slot) => { slot.insert((m as u32, i as u32)); order.push(c.name); }
                         }
                     }
                     *consts = cs;
@@ -165,16 +166,21 @@ impl<'a> Env<'a> {
             }
         }
         let mut env = Env { st, sources, at, order, decoded: FxHashMap::default(), recursors: FxHashMap::default(), no_renames };
-        // Lean stops at the first module of the import order whose constant it refuses.
+        // `finalizeImport`, in import order: a later copy that subsumes the kept one replaces it, one the kept copy
+        // subsumes is dropped, and any other stops the import, naming the module that declared the name first.
         twice.sort_by_key(|&(_, _, (m, i))| (m, i));
         for (n, first, then) in twice {
-            let (earlier, later) = (env.decode_at(first), env.decode_at(then));
-            if !env.subsumes(&later, &earlier) {
+            let kept_at = env.at[&n];
+            let (kept, later) = (env.decode_at(kept_at), env.decode_at(then));
+            if env.subsumes(&later, &kept) {
+                env.at.insert(n, then);
+            } else if !env.subsumes(&kept, &later) {
                 return Err(format!("import {} failed, environment already contains '{}' from {}",
-                    modules[then.0 as usize], env.st.names.display(n), modules[first.0 as usize]));
+                    modules[then.0 as usize], env.st.names.display(n), modules[first as usize]));
             }
-            env.at.insert(n, then);
         }
+        // `subsumes` decodes through `find`; a copy decoded before the import settled may not be the one it kept.
+        env.decoded.clear();
         Ok(env)
     }
 
@@ -841,5 +847,23 @@ mod tests {
             Source::Lazy(ConstSection::parse(&b).unwrap(), DecodeMemo::default()),
         ], &modules).err().expect("a conflict");
         assert_eq!(refused, "import B failed, environment already contains 'T' from A");
+        // A later axiom of the statement the earlier theorem proves: the theorem subsumes it and stays. A third module's
+        // copy is then compared with the theorem kept, and its refusal names the module that declared the name first.
+        let modules = ["A".to_owned(), "B".to_owned(), "C".to_owned()];
+        let b = section(&[&ax(t, pe)]);
+        let three = |c: &[u8]| Env::new(vec![
+            Source::Lazy(ConstSection::parse(&a).unwrap(), DecodeMemo::default()),
+            Source::Lazy(ConstSection::parse(&b).unwrap(), DecodeMemo::default()),
+            Source::Lazy(ConstSection::parse(c).unwrap(), DecodeMemo::default()),
+        ], &modules);
+        let env = three(&section(&[&thm(pe, h2e)])).unwrap();
+        assert_eq!(env.at[&t].0, 2);
+        let refused = three(&section(&[&thm(qe, h2e)])).err().expect("a conflict");
+        assert_eq!(refused, "import C failed, environment already contains 'T' from A");
+        let kept = Env::new(vec![
+            Source::Lazy(ConstSection::parse(&a).unwrap(), DecodeMemo::default()),
+            Source::Lazy(ConstSection::parse(&b).unwrap(), DecodeMemo::default()),
+        ], &modules[..2]).unwrap();
+        assert_eq!(kept.at[&t].0, 0, "the theorem, not the axiom it subsumes");
     }
 }
