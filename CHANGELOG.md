@@ -2,15 +2,7 @@
 
 ## Unreleased
 
-## 4.37-0.11
-
-- The changes of 4.36-0.11 for Lean 4.37.0.
-- Lean 4.37's deprecation diagnostics for syntax, attributes and options, with their replacement hints, and the errors of `do ... finally` and `resolveLocalName` match stock Lean.
-- The type-class synthesis cache follows Lean 4.37's two tiers: per-class invalidation, the options it records, its reducibility and local-instance dependencies, and keys normalized over free variables.
-- Imported parsers stay lazy until their first use, and `*.moduleSummary` extensions are exported and imported.
-- Elaborator, tactic and runtime behaviour follows Lean 4.37: mutual `BEq`, `Repr` and `Hashable` deriving, definitional equality and match unification of `Float` and `Float32` literals, `cbv`, `Sym.Simp` and `simp_arith`, the caching of stuck type-class metavariables, and heartbeats kept apart for shared thunks.
-
-## 4.36-0.11
+## 4.36-0.10
 
 - The installer and `leap update` take the newest release of the Lean version leap's main line builds as the latest release; releases for other Lean versions install by their tag.
 - Builds are faster and leaner: source builds keep a smaller resident working set, fewer modules load for a build, the first build of a project with a partial dependency set starts sooner, the LCNF passes run faster, and rebuilding after an edit is quicker.
@@ -23,23 +15,9 @@
   - A module's exported entries for realizations and the extra module uses of proof branches match stock's.
   - A speculative branch that rolls back a command's auxiliary declarations also takes back their registrations.
 
-## 4.35-0.11
+## 4.35-0.10
 
-- The changes of 4.36-0.11 for Lean 4.35.0.
-
-## 4.37-0.10
-
-- The binary cache covers all of Mathlib: the file-name check no longer marks notation commands whose docstrings read the file name as path-dependent, so `leap cache get` in a Mathlib project leaves only the project's own modules to build.
-
-## 4.37-0.9
-
-- leap for Lean 4.37.0: a release of its own beside the Lean 4.36.0 and 4.35.0 ones. In a project whose `lean-toolchain` names Lean 4.37.0, an installed `leap` installs it on first use; `install.sh` installs it by its tag. Its binary cache holds Mathlib `v4.37.0` and its dependencies.
-- The changes of 4.36-0.9, and private auxiliary declarations (such as `match_N`) of a file built at its canonical path are named as in stock Lean.
-- Known gaps against stock Lean 4.37.0:
-  - Some new Lean 4.37 deprecation warnings and syntax-deprecation hints (including `linter.deprecated.automationAttr`, deprecated syntax replacements, and deprecated open/pattern/attribute hints) differ from stock Lean's wording or are not yet emitted.
-  - Three Lean 4.37 kernel-level additions are not yet in leap's verified kernel: partial-application structure eta, the `Nat.pow` 32-bit exponent guard in kernel reduction, and the order of inductive parameter-count and invalid-occurrence errors.
-  - Constants added inside nested `realizeConst` calls are kernel-checked eagerly rather than deferred to the outermost realization.
-  - Two `exponentiation.threshold` warnings of `grind` over huge-width `BitVec` literals differ from stock.
+- The changes of 4.36-0.10 for Lean 4.35.0.
 
 ## 4.35-0.9
 
