@@ -56,7 +56,7 @@ open Aeneas Aeneas.Std Result Kernel
 open Leap.EndStatement Leap.SessionTheory Leap.Refinement.Terms
 open Layered.Sim Layered.Check Layered.Session
 open Leap.Host (Cursor)
-open Leap.Statement (pureSignature ReplyState SimpleReplies pureSessionProgram FreshDraw)
+open Leap.Statement hiding Declared
 
 /-! ### Reader helpers R2–R8 (`manifest`, `arena`, `decls`) -/
 
@@ -362,7 +362,7 @@ private theorem read_directory_view_backing {r tail : parse.artifact.wire.Reader
     induction eff with
     | nil => exact prior
     | rejected rej => exact hNameEff prior rej
-    | settledDecls steps _ _ _ _ ih => exact ih (hSteps prior steps)
+    | accepted steps _ _ _ _ ih => exact ih (hSteps prior steps)
   exact hEff ⟨loc, closures⟩ (Layered.Check.ModuleCodec.read_directory_effects call)
 
 private def ReplayTransfer (owner : Option InputId) {α : Type}
