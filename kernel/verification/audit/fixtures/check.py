@@ -158,7 +158,9 @@ REACHED_HELPER = """import StatementFixture.Defs
 
 namespace Layered.ReachedFixture
 
-def predicate (p : StatementFixture.Pair) : Prop := p.left = p.right
+def helper (p : StatementFixture.Pair) : Prop := p.left = p.right
+
+def predicate (p : StatementFixture.Pair) : Prop := helper p
 
 def predicate2 (p : StatementFixture.Pair) : Prop := p.left ≤ p.right
 
@@ -261,7 +263,7 @@ reached_arm(
 reached_arm(
     "changed-visibility",
     STATEMENT_DEFS,
-    REACHED_HELPER.replace("def predicate ", "private def predicate "),
+    REACHED_HELPER.replace("def helper ", "private def helper "),
     REACHED_CHECK,
     reached_base,
     [statement_error],
