@@ -3996,6 +3996,113 @@ fn extract_command_out<'a>(
     Some((env, next, scopes_opt.is_scalar(), trees))
 }
 
+/// Whether two arrays of info trees, a command's under the real prefix and under the probe's, are equal: structurally,
+/// except that the environments a command context saved (`CommandContextInfo.env` and `cmdEnv?`), whose extension
+/// versions and constant tables are each run's own, compare as environments (`environments_equivalent` over `env0`).
+/// `same` memoizes the environment pairs found equivalent.
+fn info_trees_equal<C: Core>(
+    rt: &mut Rt<MetaHost<C>>, env0: Ref<'_>, a: Ref<'_>, b: Ref<'_>, same: &mut rustc_hash::FxHashSet<(usize, usize)>,
+) -> bool {
+    fn objs_equal<C: Core>(
+        rt: &mut Rt<MetaHost<C>>, env0: Ref<'_>, a: Ref<'_>, b: Ref<'_>, same: &mut rustc_hash::FxHashSet<(usize, usize)>,
+        each: fn(&mut Rt<MetaHost<C>>, Ref<'_>, Ref<'_>, Ref<'_>, &mut rustc_hash::FxHashSet<(usize, usize)>) -> bool,
+    ) -> bool {
+        let (Ok(xs), Ok(ys)) = (a.downcast::<lean_rt::view::Array<Any>>(), b.downcast::<lean_rt::view::Array<Any>>()) else {
+            return false;
+        };
+        xs.len() == ys.len() && (0..xs.len()).all(|i| each(rt, env0, xs.get(i).unwrap(), ys.get(i).unwrap(), same))
+    }
+    // `Lean.Environment`, which a command context saves after the command's own changes.
+    fn env_equal<C: Core>(
+        rt: &mut Rt<MetaHost<C>>, env0: Ref<'_>, a: Ref<'_>, b: Ref<'_>, same: &mut rustc_hash::FxHashSet<(usize, usize)>,
+    ) -> bool {
+        if a.same(b) || same.contains(&(a.addr(), b.addr())) {
+            return true;
+        }
+        let (Ok(e0), Ok(e1), Ok(e2)) = (env::Env::of(env0), env::Env::of(a), env::Env::of(b)) else { return false };
+        // A context's environment with constants of its own (a `withoutModifyingEnv`) has bindings the probe forgot.
+        if !e1.constants().same(e0.constants()) || !e2.constants().same(e0.constants()) {
+            return false;
+        }
+        let equal = env::environments_equivalent(rt, env0, e1, e2).unwrap_or(false);
+        if equal {
+            same.insert((a.addr(), b.addr()));
+        }
+        equal
+    }
+    // `Lean.Elab.InfoTree`: `context`, `node`, `hole`.
+    fn tree<C: Core>(
+        rt: &mut Rt<MetaHost<C>>, env0: Ref<'_>, a: Ref<'_>, b: Ref<'_>, same: &mut rustc_hash::FxHashSet<(usize, usize)>,
+    ) -> bool {
+        if a.same(b) {
+            return true;
+        }
+        if a.is_scalar() || b.is_scalar() || a.tag() != b.tag() {
+            return false;
+        }
+        match a.tag() {
+            0 => context(rt, env0, a.field(0), b.field(0), same) && tree(rt, env0, a.field(1), b.field(1), same),
+            1 => a.field(0).structurally_equal(b.field(0)) && persistent_array(rt, env0, a.field(1), b.field(1), same),
+            _ => a.structurally_equal(b),
+        }
+    }
+    // `Lean.Elab.PartialContextInfo`: a `commandCtx`'s `CommandContextInfo` compares its environments as environments.
+    fn context<C: Core>(
+        rt: &mut Rt<MetaHost<C>>, env0: Ref<'_>, a: Ref<'_>, b: Ref<'_>, same: &mut rustc_hash::FxHashSet<(usize, usize)>,
+    ) -> bool {
+        if a.same(b) {
+            return true;
+        }
+        if a.is_scalar() || b.is_scalar() || a.tag() != b.tag() {
+            return false;
+        }
+        if a.tag() != 0 {
+            return a.structurally_equal(b);
+        }
+        let (ca, cb) = (a.field(0), b.field(0));
+        if ca.num_objs() != 8 || cb.num_objs() != 8 {
+            return false;
+        }
+        let cmd_env = match (ca.field(1), cb.field(1)) {
+            (x, y) if x.is_scalar() && y.is_scalar() => true,
+            (x, y) if !x.is_scalar() && !y.is_scalar() => env_equal(rt, env0, x.field(0), y.field(0), same),
+            _ => false,
+        };
+        cmd_env
+            && (2..8).all(|i| ca.field(i).structurally_equal(cb.field(i)))
+            && env_equal(rt, env0, ca.field(0), cb.field(0), same)
+    }
+    // `Lean.PersistentArray InfoTree`: `root`, `tail`, `size`, `shift`, `tailOff`.
+    fn persistent_array<C: Core>(
+        rt: &mut Rt<MetaHost<C>>, env0: Ref<'_>, a: Ref<'_>, b: Ref<'_>, same: &mut rustc_hash::FxHashSet<(usize, usize)>,
+    ) -> bool {
+        if a.same(b) {
+            return true;
+        }
+        if a.is_scalar() || b.is_scalar() || a.num_objs() != 4 || b.num_objs() != 4 {
+            return false;
+        }
+        a.field(2).structurally_equal(b.field(2))
+            && a.field(3).structurally_equal(b.field(3))
+            && node(rt, env0, a.field(0), b.field(0), same)
+            && objs_equal(rt, env0, a.field(1), b.field(1), same, tree)
+    }
+    // `Lean.PersistentArrayNode InfoTree`: `node` of nodes, `leaf` of trees.
+    fn node<C: Core>(
+        rt: &mut Rt<MetaHost<C>>, env0: Ref<'_>, a: Ref<'_>, b: Ref<'_>, same: &mut rustc_hash::FxHashSet<(usize, usize)>,
+    ) -> bool {
+        if a.same(b) {
+            return true;
+        }
+        if a.is_scalar() || b.is_scalar() || a.tag() != b.tag() {
+            return false;
+        }
+        let each = if a.tag() == 0 { node::<C> } else { tree::<C> };
+        objs_equal(rt, env0, a.field(0), b.field(0), same, each)
+    }
+    objs_equal(rt, env0, a, b, same, tree)
+}
+
 fn observed_is_probe_clean(obs: &lean_rt::prims::io::Observed) -> bool {
     obs.listed.is_empty()
         && obs.lstat.is_empty()
@@ -4313,7 +4420,7 @@ fn verify_command_file_name_non_interference<C: Core>(
             && *scopes2_none
             && next1 == *next2
             // The info trees, which the module's later linters read.
-            && trees1.structurally_equal(trees2.borrow())
+            && info_trees_equal(rt, env0_root.ref_handle(), trees1, trees2.borrow(), &mut rustc_hash::FxHashSet::default())
             && let (Ok(e1), Ok(e2)) = (env::Env::of(env1_obj.borrow()), env::Env::of(env2_obj.borrow()))
             && env::environments_equivalent(rt, env0_root.ref_handle(), e1, e2).unwrap_or(false)
             && normalize_and_promote_reads(cmd_obs1, &cmd_obs2, &target.pkg_root, &target.probe_root)
