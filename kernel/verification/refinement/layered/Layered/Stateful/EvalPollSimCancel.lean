@@ -9699,14 +9699,14 @@ private theorem app_ctor_cancel (own : Option InputId) (x : In Engine.eval_app_l
   case none => exact collect (Result.ok_injective hs5).symm
   iterate 4 obtain ⟨_, _, hs5⟩ := bind_eq_ok hs5
   split at hs5
-  case isFalse => exact collect (Result.ok_injective hs5).symm
-  obtain ⟨⟨_, _⟩, natRun, hs5⟩ := bind_eq_ok hs5
-  cases Result.ok_injective hs5
-  obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok branch
-  cases Result.ok_injective ret
-  obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok finish
-  cases Result.ok_injective ret
-  exact .noReads (fun _ => (arithmetic_nat_abort natRun).trans (post.1 rfl)) stop.symm
+  · obtain ⟨⟨_, _⟩, natRun, hs5⟩ := bind_eq_ok hs5
+    cases Result.ok_injective hs5
+    obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok branch
+    cases Result.ok_injective ret
+    obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok finish
+    cases Result.ok_injective ret
+    exact .noReads (fun _ => (arithmetic_nat_abort natRun).trans (post.1 rfl)) stop.symm
+  · exact collect (Result.ok_injective hs5).symm
 
 set_option hygiene false in
 local macro "app_head_quiet" : tactic => `(tactic| (
