@@ -2,7 +2,19 @@
 
 ## Unreleased
 
+## 4.36-0.10
+
 - The installer and `leap update` take the newest release of the Lean version leap's main line builds as the latest release; releases for other Lean versions install by their tag.
+- Builds are faster and leaner: source builds keep a smaller resident working set, fewer modules load for a build, the first build of a project with a partial dependency set starts sooner, the LCNF passes run faster, and rebuilding after an edit is quicker.
+- The binary cache covers modules whose notation commands have docstrings that read the file name: they are no longer marked as depending on their path.
+- Compatibility fixes, each matching stock Lean's behaviour:
+  - Private auxiliary declarations (such as `match_N`) of a file built at its canonical path are named as in stock Lean.
+  - A command's own output (such as `dbg_trace`) is reported before the messages of the tasks it started, such as an asynchronous declaration's `declaration uses sorry`.
+  - `instantiateMVars` keeps Lean's objects once Lean code assigned their values; inductive types' terms are checked as in Lean; exported axioms and a command's auxiliary registrations are recorded once.
+
+## 4.35-0.10
+
+- The changes of 4.36-0.10 for Lean 4.35.0.
 
 ## 4.37-0.10
 
