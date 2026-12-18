@@ -6053,6 +6053,12 @@ impl<C: Core> Meta<C> {
     }
 }
 
+/// The state a command's linters started from ([`Elab::begin_linter_attempt`]), to run them again.
+pub(crate) struct LinterAttempt {
+    messages: super::log::MessageLog,
+    refs: Option<lean_rt::interp::RefUndoLog>,
+}
+
 impl<C: Core> Elab<C> {
     /// `Term.withoutModifyingElabMetaStateWithInfo`: discard temporary metavariables and term state
     /// on either outcome, keeping core effects such as messages, info trees and auxiliary declarations.
@@ -6375,6 +6381,33 @@ impl<C: Core> Elab<C> {
             Ok(None) => err("unsupported frontend linter command"),
             Err(message) => err(message),
         }
+    }
+
+    /// The state the command's linters start from, to run them again: the command's messages, and Lean's references
+    /// from here on (recorded for rollback until [`Self::end_linter_attempt`]).
+    pub(crate) fn begin_linter_attempt(&mut self) -> LinterAttempt {
+        if let Some(mut meta) = Meta::enter(self) {
+            meta.rt.begin_ref_undo(None);
+        }
+        LinterAttempt { messages: self.messages.clone(), refs: None }
+    }
+
+    /// The end of the linters' run: whether they logged a message.
+    pub(crate) fn end_linter_attempt(&mut self, attempt: &mut LinterAttempt) -> bool {
+        if let Some(mut meta) = Meta::enter(self) {
+            attempt.refs = Some(meta.rt.end_ref_undo());
+        }
+        self.messages.len() > attempt.messages.len()
+    }
+
+    /// Go back to the state the linters started from, when their run can be undone.
+    pub(crate) fn undo_linter_attempt(&mut self, attempt: LinterAttempt) -> R<bool> {
+        let Some(refs) = attempt.refs.filter(|r| !r.non_undoable) else { return Ok(false) };
+        let Some(mut meta) = Meta::enter(self) else { return Ok(false) };
+        meta.rt.rollback_ref_undo(&refs).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?;
+        drop(meta);
+        self.messages = attempt.messages;
+        Ok(true)
     }
 
     pub(crate) fn lean_meta_lsp_env_snapshot(&mut self) -> Result<lean_rt::obj::Obj, String> {

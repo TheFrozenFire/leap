@@ -546,6 +546,30 @@ impl<C: Core> Elab<C> {
     /// each one's message after the messages of the command that added it, and in the module's constants the
     /// replacement `addAsAxiom` gave it (a safe axiom at its type, `axiom n : sorryAx.{1} Prop true`, or none).
     /// Elaboration keeps the declaration, as Lean's main environment keeps its preliminary constant.
+    /// [`Self::report_kernel_refusals`] for refusals the command's own linters wait for (`runLintersAsync` after the
+    /// command's kernel checking tasks): their messages go to the command's log, which the linters read, after its
+    /// messages so far.
+    pub(crate) fn report_kernel_refusals_in_command(&mut self, refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<()> {
+        for r in refusals {
+            let name = r.name(self.m.st());
+            if self.suppressed_decls.contains(&name) {
+                let reason = format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message);
+                self.messages.suppressed_kernel_refusals.push_back(reason);
+            } else {
+                let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
+                match &r.report {
+                    Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep)?,
+                    None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into())?,
+                }
+            }
+            if let Some(i) = consts.iter().position(|c| c.name == name) {
+                self.refusal_fallback(&r, name, consts, i);
+            }
+        }
+        self.render_message_texts();
+        Ok(())
+    }
+
     pub(crate) fn report_kernel_refusals(&mut self, refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<Vec<String>> {
         let mut messages = Vec::with_capacity(refusals.len());
         for r in refusals {

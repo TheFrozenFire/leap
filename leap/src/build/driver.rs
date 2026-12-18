@@ -3033,8 +3033,41 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 let workers0 = (crate::instr::background(), crate::instr::tools());
                 let i0 = crate::instr::raw();
                 e.complete_command_info(0, &top_ref);
-                let linted = e.lean_meta_frontend_linters(&top_ref)
-                    .and_then(|()| if lint_in_place { e.report_task_logs(0) } else { Ok(()) });
+                let mut attempt = e.begin_linter_attempt();
+                let mut linted = e.lean_meta_frontend_linters(&top_ref);
+                let fired = e.end_linter_attempt(&mut attempt);
+                // Lean's linters run once the command's kernel checks are done (`runLintersAsync`), so that a
+                // refusal's error silences those that skip a command with errors; without `Elab.async` the kernel
+                // checks in place. The kernel's results matter to linters that logged something: only then the
+                // command waits for them, and on a refusal the linters run again after its error.
+                if linted.is_ok() && fired && !e.m.kernel_pending.is_empty() {
+                    if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
+                        return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+                    }
+                    // The earlier commands' refusals go with them.
+                    if let Err(reason) = kernel_refusals(e, &mut consts) {
+                        return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+                    }
+                    if let Some(kernel) = &mut e.m.kernel
+                        && let Err(reason) = kernel.finish()
+                    {
+                        return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+                    }
+                    let refusals = e.m.kernel.as_mut().map(|kernel| kernel.take_refusals()).unwrap_or_default();
+                    if !refusals.is_empty() {
+                        // The command's constants, which a refusal's fallback replaces, are still its effects.
+                        let mut own = std::mem::take(&mut e.effects.consts);
+                        linted = match e.undo_linter_attempt(attempt) {
+                            Ok(true) => e.report_kernel_refusals_in_command(refusals, &mut own)
+                                .and_then(|()| e.lean_meta_frontend_linters(&top_ref)),
+                            // Linters that did what cannot be undone keep their messages.
+                            Ok(false) => e.report_kernel_refusals_in_command(refusals, &mut own),
+                            Err(x) => Err(x),
+                        };
+                        e.effects.consts = own;
+                    }
+                }
+                let linted = linted.and_then(|()| if lint_in_place { e.report_task_logs(0) } else { Ok(()) });
                 if linted.is_ok() { errors = e.command_logged_errors(); }
                 stages.elaborated(i0, meta0, workers0);
                 if profiling { profile_command(m, cmd_line, k, Boundary::Last(&errors), &mut e.m); }
