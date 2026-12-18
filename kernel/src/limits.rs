@@ -10,6 +10,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(crate) const DEFAULT_NAT_MAX_SIZE: u64 = 128 * 1024 * 1024;
 
+/// Per-process kernel rules supplied by the host before checking begins.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Rules {}
+
+/// Per-process kernel configuration, carried through [`Limits`] into each checking entry point.
+#[derive(Clone, Copy)]
+pub(crate) struct Config {
+    pub(crate) nat_max_size: u64,
+    pub(crate) rules: Rules,
+}
+
+impl Config {
+    pub(crate) const DEFAULT: Self = Config { nat_max_size: DEFAULT_NAT_MAX_SIZE, rules: Rules {} };
+}
+
 /// Lean uses strtoull in base 10, checks the end pointer and ignores errno.
 /// A representable negative magnitude wraps, but either sign of overflow saturates.
 fn parse_nat_max_size(text: &[u8]) -> u64 {
@@ -47,17 +62,35 @@ fn parse_nat_max_size(text: &[u8]) -> u64 {
     }
 }
 
+static CONFIG: std::sync::OnceLock<Config> = std::sync::OnceLock::new();
+
+/// Set the process-wide kernel rules once before checking begins, combining them
+/// with `LEAN_NAT_MAX_SIZE` from the process environment. A repeat call with
+/// identical rules succeeds; a call with different rules is an error.
+pub fn configure(rules: Rules) -> Result<(), &'static str> {
+    let stored = CONFIG.get_or_init(|| {
+        let nat_max_size = match std::env::var_os("LEAN_NAT_MAX_SIZE") {
+            Some(text) => parse_nat_max_size(text.as_encoded_bytes()),
+            None => DEFAULT_NAT_MAX_SIZE,
+        };
+        Config { nat_max_size, rules }
+    });
+    if stored.rules == rules {
+        Ok(())
+    } else {
+        Err("kernel rules are already configured with a different value")
+    }
+}
+
 static NEVER: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     /// The limits of the declarations this thread declares.
     static DECLARING: Cell<Limits> = {
-        static SIZE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-        let nat_max_size = *SIZE.get_or_init(|| match std::env::var_os("LEAN_NAT_MAX_SIZE") {
-            Some(text) => parse_nat_max_size(text.as_encoded_bytes()),
-            None => DEFAULT_NAT_MAX_SIZE,
-        });
-        Cell::new(Limits { nat_max_size, ..Limits::none() })
+        // While `Rules` is empty, `configure` initializes from the environment on first access.
+        let _ = configure(Rules {});
+        let config = *CONFIG.get().expect("kernel rules are not configured");
+        Cell::new(Limits { config, ..Limits::none() })
     };
 }
 
@@ -76,7 +109,7 @@ pub fn with_limits<T>(heartbeats: u64, max_rec_depth: u32, cancel: &'static Atom
         heartbeats: if heartbeats == 0 { u64::MAX } else { heartbeats },
         max_rec_depth,
         cancel: CancelToken(cancel),
-        nat_max_size: DECLARING.get().nat_max_size,
+        config: DECLARING.get().config,
     };
     let _restore = Restore(DECLARING.replace(limits));
     f()
@@ -103,14 +136,14 @@ impl CancelToken {
 pub(crate) struct Limits {
     heartbeats: u64,
     max_rec_depth: u32,
-    pub(crate) nat_max_size: u64,
+    pub(crate) config: Config,
     cancel: CancelToken,
 }
 
 impl Limits {
     /// No limit and no cancellation.
     pub(crate) const fn none() -> Self {
-        Limits { heartbeats: u64::MAX, max_rec_depth: 0, nat_max_size: DEFAULT_NAT_MAX_SIZE, cancel: CancelToken::never() }
+        Limits { heartbeats: u64::MAX, max_rec_depth: 0, config: Config::DEFAULT, cancel: CancelToken::never() }
     }
 
     /// Those of the declarations this thread declares now.

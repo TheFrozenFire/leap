@@ -859,25 +859,46 @@ mod tests {
             }
             return;
         };
-        let limit = crate::limits::Limits::declaring().nat_max_size;
-        assert_eq!(limit, match std::env::var("LEAN_NAT_MAX_SIZE").unwrap().as_str() {
+        let raw = std::env::var("LEAN_NAT_MAX_SIZE").unwrap();
+        if matches!(raw.as_str(), "8" | "16") {
+            crate::limits::configure(crate::limits::Rules {}).unwrap();
+            crate::limits::configure(crate::limits::Rules {}).unwrap();
+        }
+        let expected = match raw.as_str() {
             "16 " => crate::limits::DEFAULT_NAT_MAX_SIZE,
             "-1" => u64::MAX,
             text => text.parse().unwrap(),
-        });
-        std::thread::spawn(move || {
-            use crate::limits::{Limits, with_limits};
-            static FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            with_limits(1, 2, &FLAG, || {
-                assert_eq!(Limits::declaring().nat_max_size, limit);
-                with_limits(3, 4, &FLAG, || assert_eq!(Limits::declaring().nat_max_size, limit));
-                assert_eq!(Limits::declaring().nat_max_size, limit);
-            });
-            assert_eq!(Limits::declaring().nat_max_size, limit);
-        }).join().unwrap();
+        };
         let bytes = fs::read(path).unwrap();
         let image = Image::load(flat::owned(&bytes), (0, 0)).unwrap();
         let mut input = from_image(image, NonZeroUsize::MIN).unwrap();
+        // Query on a fresh thread before any declaration or main-thread TLS read.
+        let mut input = std::thread::spawn(move || {
+            use crate::limits::{Limits, Rules, configure, with_limits};
+            static FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            let a = input.t.node(Node::Nat((BigUint::from(1u32) << 64usize).into()));
+            assert_eq!(input.infer_under(vec![], a, 0).is_ok(), expected >= 16);
+            let cfg = Limits::declaring().config;
+            assert_eq!(cfg.nat_max_size, expected);
+            assert!(cfg.rules == Rules {});
+            configure(Rules {}).unwrap();
+            with_limits(1, 2, &FLAG, || {
+                let inner = Limits::declaring().config;
+                assert_eq!(inner.nat_max_size, expected);
+                assert!(inner.rules == Rules {});
+                with_limits(3, 4, &FLAG, || {
+                    let nested = Limits::declaring().config;
+                    assert_eq!(nested.nat_max_size, expected);
+                    assert!(nested.rules == Rules {});
+                });
+                assert_eq!(Limits::declaring().config.nat_max_size, expected);
+            });
+            assert_eq!(Limits::declaring().config.nat_max_size, expected);
+            input
+        }).join().unwrap();
+        let limit = crate::limits::Limits::declaring().config.nat_max_size;
+        assert_eq!(limit, expected);
+        crate::limits::configure(crate::limits::Rules {}).unwrap();
         let mul = input.env.name_map()["Nat.mul"];
         let pow = input.env.name_map()["Nat.pow"];
         let succ = input.env.name_map()["Nat.succ"];

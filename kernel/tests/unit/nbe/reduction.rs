@@ -26,7 +26,7 @@ mod tests {
                 })
                 .unwrap();
             let mut en = Engine::new(
-                crate::limits::DEFAULT_NAT_MAX_SIZE,
+                crate::limits::Config::DEFAULT,
                 terms,
                 None,
                 &environment,
@@ -73,7 +73,7 @@ mod tests {
         let seven = t.node(Node::Nat(Arc::new(7_u32.into())));
         let body = t.node(Node::Let(prop, temporary, seven));
         let mut en = Engine::new(
-            crate::limits::DEFAULT_NAT_MAX_SIZE,
+            crate::limits::Config::DEFAULT,
             t,
             None,
             &environment,
@@ -139,7 +139,7 @@ mod tests {
         let body = t.node(Node::Let(sort_u, application, prop));
         t.freeze();
         let mut en = Engine::new(
-            crate::limits::DEFAULT_NAT_MAX_SIZE,
+            crate::limits::Config::DEFAULT,
             t,
             None,
             &environment,
@@ -220,7 +220,7 @@ mod tests {
         let application = t.app(f, g);
         t.freeze();
         let mut en = Engine::new(
-            crate::limits::DEFAULT_NAT_MAX_SIZE,
+            crate::limits::Config::DEFAULT,
             t,
             None,
             &environment,
