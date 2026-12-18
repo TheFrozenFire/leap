@@ -1854,12 +1854,17 @@ fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) 
 /// Hand the trees the native elaborator recorded for a command Lean code had it elaborate to the command state
 /// `s_ref` (`Command.State` in a reference) of that Lean code.
 pub(super) fn push_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: Ref<'_, lean_rt::view::StRef<lean_rt::views::CommandState>>, ts: &[Tree], holes: &InfoAssignment) -> R<()> {
-    let trees = convert(rt, ts, holes)?;
-    s_ref.take_with(rt, |_, st| {
+    // Asynchronous theorems' proof trees stay behind their holes, in the state's `lazyAssignment`, as `elabAsync`
+    // leaves them for the caller (`#guard_msgs`'s `elabCommandTopLevel`), whose linters decide when to fill them.
+    let mut lazy: Vec<_> = std::mem::take(&mut rt.elab().info.lazy).into_iter().map(|b| (b.0, b.1.0)).collect();
+    let trees = convert_lazy(rt, ts, holes, &mut lazy)?;
+    let lazy: Obj<Array<lean_rt::view::Prod<lean::Name, lean::InfoTree>>> = Obj::array_of(lazy.into_iter().map(|(id, t)| Obj::pair(id, t)));
+    s_ref.take_with(rt, |rt, st| {
         if !st.borrow().info_state().enabled() || trees.is_empty() {
             return Ok((st, ()));
         }
         let mut st = st.into_mut();
+        let mut failed = None;
         st.update_info_state(|is| {
             let mut is = is.into_mut();
             is.update_trees(|mut pa| {
@@ -1868,8 +1873,14 @@ pub(super) fn push_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: Ref<'_, lean
                 }
                 pa
             });
-            is.into_obj()
+            let is = is.into_obj();
+            if lazy.borrow().len() == 0 { return is; }
+            match lean_rt::calls::add_lazy_info(rt, is.clone(), lazy.borrow()) {
+                Ok(is) => is,
+                Err(t) => { failed = Some(t); is }
+            }
         });
+        if let Some(t) = failed { return Err(t); }
         Ok((st.into_obj(), ()))
     })
 }
