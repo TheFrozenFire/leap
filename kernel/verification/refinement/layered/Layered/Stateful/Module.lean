@@ -102,7 +102,7 @@ open Leap.Refinement.Terms (FlatBaseOK termLen map_insert_flat map_remove_flat a
 open Leap.Image (FileSink SinkFollows)
 open Leap.Host.Transfer (ArcReplyOK)
 open Leap.Host (Cursor AllReplies)
-open Leap.Statement (pureSignature ReplyState SimpleReplies pureSessionProgram pureClosures FreshDraw MultiProcess)
+open Leap.Statement
 open Leap.Host.PureRun
 
 /-! ### 1. M6 ABI decoding helpers -/
