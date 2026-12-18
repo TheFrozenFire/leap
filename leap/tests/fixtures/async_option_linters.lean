@@ -15,3 +15,6 @@ set_option Elab.async true in
 theorem asyncOptionOrder (h : True) : True := by
   run_tac do Lean.logWarning "proof"
   trivial
+
+set_option Elab.async true in
+theorem asyncOptionFrozen (h : True) (b : Bool) : True := match b with | true => h | false => h

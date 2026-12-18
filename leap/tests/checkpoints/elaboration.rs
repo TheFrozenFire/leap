@@ -819,3 +819,19 @@ fn in_place_linters_see_async_proofs_as_holes() {
     let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
     assert_eq!(messages, include_str!("../fixtures/async_option_linters.messages"));
 }
+
+/// `#guard_msgs` runs the linters of its command, which elaborates a theorem under `set_option Elab.async true in`
+/// without `Elab.async` around it, in place: the proof is a hole to them, and the empty guard fails on the unused
+/// binder they report, with stock's messages.
+#[test]
+fn guarded_in_place_linters_see_async_proofs_as_holes() {
+    // The module fails, so it is no reference of its own: it is compared with the pinned project's module of its name.
+    let module = "CompPoly.Data.Classes.LawfulBEq";
+    let project = fixture_on_stock(&[(module, include_str!("../fixtures/async_option_guard.lean"))], &[module]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, module, &[]);
+    let row = rows(&out).into_iter().find(|r| r["module"] == module).unwrap_or_else(|| panic!("{stderr}"));
+    assert_eq!(row["status"], "failed", "{row}\n{stderr}");
+    let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap();
+    assert_eq!(messages, include_str!("../fixtures/async_option_guard.messages"));
+}
