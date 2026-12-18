@@ -1,4 +1,4 @@
-# leap 🐸
+# leap <img src="assets/leap-frog.gif" width="48" align="absmiddle" alt="">
 
 Leap is a **fast, experimental Lean 4 toolchain** written from scratch in Rust. It runs on existing Lean 4 projects as a drop-in `lake` replacement.
 
@@ -24,7 +24,7 @@ curl -fsSL https://raw.githubusercontent.com/zksecurity/leap/main/install.sh | s
 leap build
 ```
 
-For Mathlib projects, run `leap cache get` to fetch Leap's prebuilt dependency cache (`leap build` also fetches it automatically when dependencies are not complete locally unless you pass `--no-cache` or `--offline`). Modules from Leap's cache are imported without re-checking locally (they rely on checks by the producing kernels), so using the cache trusts the cache host to supply genuine, unmodified output of matching kernel runs (see [kernel assumptions](kernel/verification/ASSUMPTIONS.md#multi-process-builds)).
+For Mathlib projects, run `leap cache get` to fetch Leap's prebuilt dependency cache.
 
 Leap has its own LSP that is compatible with the popular Lean4 VS code extension, see [editor setup](https://github.com/zksecurity/leap/blob/main/.agents/skills/leap/SKILL.md#language-server-and-editor-setup).
 
@@ -49,9 +49,9 @@ leap 4.36-0.9 against stock Lean 4.36.0 on Mathlib, on a 14-core Intel Core Ultr
 Our goal for Leap is to be a space for experiments and innovations around Lean that moves at the speed of coding agents.
 
 1. **Fast building and checking.** Individual users and agents build Lean and verify Lean proofs much faster than currently possible, especially during ongoing development.
-1. **Developer tooling and agent skills.** "Bun, but for Lean": a formatter, fast package and build tooling, skills that make agents better at Lean.
 1. **Scaling Lean for end-to-end software verification.** Toward verification at the assembly level and formally verified compilers.
 1. **Formal verification beyond Lean.** Bring formal verification to a wider set of languages and ecosystems.
+1. **Developer tooling and agent skills.** "Bun, but for Lean": a formatter, fast package and build tooling, skills that make agents better at Lean.
 1. **Zero-knowledge proofs in Lean.** Prove properties of closed-source software to the outside world: the statement is Lean, the proof is hidden and replaced by a zk proof that anyone can check cheaply.
 1. **The formal theory of Lean itself.** Beyond formalized kernels: an end-to-end formalized Lean compiler.
 
