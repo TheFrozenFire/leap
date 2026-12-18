@@ -109,10 +109,15 @@ const FILE_ORDER: [Section; 8] = [
     Section::Constants, Section::Kernel, Section::ColdEntries,
 ];
 
+/// Where `section` lies in [`FILE_ORDER`].
+fn file_position(section: Section) -> usize {
+    FILE_ORDER.iter().position(|&s| s == section).expect("a section in the file order")
+}
+
 /// `sections` in [`FILE_ORDER`].
 fn in_file_order<'a>(sections: &[(Section, &'a [u8])]) -> Vec<(Section, &'a [u8])> {
     let mut ordered = sections.to_vec();
-    ordered.sort_by_key(|&(section, _)| FILE_ORDER.iter().position(|&s| s == section).expect("a section in the file order"));
+    ordered.sort_by_key(|&(section, _)| file_position(section));
     ordered
 }
 
@@ -596,7 +601,7 @@ impl Artifact {
 
     /// The directory of `n` sections that ends the header of `header_len` bytes of a file of `len` bytes, after the
     /// manifest at `manifest_at`, from `tail`, the file's bytes from `tail_at`: when it reads back as one, its sections
-    /// lie in order from the header to the file's end.
+    /// lie in [`FILE_ORDER`] from the header to the file's end.
     fn read_directory(tail: &[u8], tail_at: usize, len: usize, header_len: usize, n: usize, manifest_at: usize) -> Result<Vec<Entry>, String> {
         let at = header_len.checked_sub(8 + 56 * n).filter(|&at| at >= manifest_at + 4 && at >= tail_at).ok_or("no room for the directory")?;
         let mut r = R { b: tail.get(..header_len - tail_at).ok_or("artifact header truncated")?, at: at - tail_at };
@@ -613,7 +618,9 @@ impl Artifact {
             if Some(offset) != end.checked_next_multiple_of(section.align()) || offset.checked_add(size).is_none_or(|end| end > len) {
                 return Err(format!("section {section:?} at {offset}+{size} outside the file"));
             }
-            if entries.iter().any(|e| e.section == section) { return Err(format!("section {section:?} twice")); }
+            if entries.last().is_some_and(|e| file_position(e.section) >= file_position(section)) {
+                return Err(format!("section {section:?} out of the file order"));
+            }
             end = offset + size;
             entries.push(Entry { section, offset, len: size, hash });
         }
@@ -721,6 +728,7 @@ mod tests {
     use super::*;
 
     fn encode(header: &Header, manifest: &[Import], sections: &[(Section, &[u8])]) -> (Vec<u8>, Hash) {
+        let sections = &in_file_order(sections)[..];
         let (header, entries) = directory(header, manifest, sections);
         let mut bytes = Vec::new();
         write_image(&mut bytes, &header, &entries, sections).unwrap();
@@ -771,6 +779,33 @@ mod tests {
         assert!(a.has_section(Section::ColdEntries));
         assert!(!a.has_section(Section::Module));
         assert!(a.section(Section::Module).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Sections lie in the file order whatever order their writer gives, with the deferred tier's parts last; a file
+    /// whose directory leaves that order does not read back.
+    #[test]
+    fn sections_lie_in_the_file_order() {
+        let sections: [(Section, &[u8]); 4] =
+            [(Section::ColdEntries, b"cold"), (Section::Kernel, b"kernel"), (Section::Constants, b"c"), (Section::Records, b"r")];
+        let mut reversed = sections;
+        reversed.reverse();
+        let (bytes, hash) = encode(&header(), &manifest(), &sections);
+        assert_eq!(encode(&header(), &manifest(), &reversed), (bytes.clone(), hash));
+        let dir = std::env::temp_dir().join(format!("leap-artifact-order-{}", std::process::id()));
+        let hash = store(&dir, &header(), &manifest(), &sections).unwrap();
+        let a = Artifact::open(&dir, &hash).unwrap();
+        let at = |s| a.place(s).unwrap().0;
+        assert!(at(Section::Records) < at(Section::Constants) && at(Section::Constants) < at(Section::Kernel) && at(Section::Kernel) < at(Section::ColdEntries));
+        // The directory's Records and Constants entries swapped (both 64-byte aligned): in the file, Constants before Records.
+        let (mut swapped, _) = encode(&header(), &manifest(), &sections);
+        let (header_len, entries) = { let d = a.directory(); (d.header_len, d.entries.clone()) };
+        let index = |s| entries.iter().position(|e: &Entry| e.section == s).unwrap();
+        let code_at = |i: usize| header_len - 56 * (entries.len() - i);
+        let (r, c) = (index(Section::Records), index(Section::Constants));
+        swapped[code_at(r)..code_at(r) + 4].copy_from_slice(&(Section::Constants as u32).to_le_bytes());
+        swapped[code_at(c)..code_at(c) + 4].copy_from_slice(&(Section::Records as u32).to_le_bytes());
+        assert!(Artifact::read_header(&swapped, &swapped, 0, swapped.len()).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
