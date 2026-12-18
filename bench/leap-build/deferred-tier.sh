@@ -111,8 +111,22 @@ partial() {
 import json, os, sys
 cache = sys.argv[1]
 d = os.path.join(cache, 'partial')
-print(sum(os.path.getsize(os.path.join(cache, 'artifacts', f[:-5] + '.oleap')) == json.load(open(os.path.join(d, f)))['cut']
-          for f in os.listdir(d) if f.endswith('.json')))
+files = [(os.path.join(cache, 'artifacts', f[:-5] + '.oleap'), os.path.join(d, f)) for f in os.listdir(d) if f.endswith('.json')]
+print(sum(os.path.getsize(a) == json.load(open(r))['cut'] for a, r in files if os.path.exists(a)))
+PY
+}
+# set_links_partial: how many links of the downloaded artifacts in the user cache's dependency sets are partial.
+set_links_partial() {
+  python3 - "$HOME/.cache/leap" <<'PY'
+import json, os, sys
+cache = sys.argv[1]
+cuts = {f[:-5]: json.load(open(os.path.join(cache, 'partial', f)))['cut'] for f in os.listdir(os.path.join(cache, 'partial')) if f.endswith('.json')}
+n = 0
+for root, _, names in os.walk(os.path.join(cache, 'sets')):
+    for name in names:
+        if name.endswith('.oleap') and name[:-6] in cuts and os.path.getsize(os.path.join(root, name)) == cuts[name[:-6]]:
+            n += 1
+print(n)
 PY
 }
 # cache_failure LOG WHAT: LOG reports a cache failure naming WHAT and the remedy.
@@ -158,6 +172,26 @@ cache_failure "$work/gap-down.log" "module Dep"
 serve
 leap build Root > "$work/gap-up.log" 2>&1 || { cat "$work/gap-up.log" >&2; fail "gap: the build with a coverage gap failed with the server up"; }
 
+# 3b. `get --full` before the first build, with a coverage gap and an unrelated record: the downloaded artifacts
+# complete, no set holds a link of their prefixes, and the build needs the server no more. Under --offline or
+# --no-cache, `cache get` is refused.
+consumer full
+printf '\nrequire dep2 from git "%s" @ "main"\n' "$work/dep2" >> lakefile.lean
+printf 'import Dep2\n\ntheorem Root.val : Dep.val = 41 := rfl\n' > Root.lean
+(exec -a lake "$leap" update) > "$work/full-update.log" 2>&1 || { cat "$work/full-update.log" >&2; fail "full: lake update failed"; }
+printf '{"cut":5,"prefix":"","suffix":"","deferred":{"url":"http://127.0.0.1:1/stale","frameAt":0,"frame":1,"offset":0,"len":1},"coldExts":null}' \
+  > "$HOME/.cache/leap/partial/$(printf '%064d' 0).json"
+for flag in --offline --no-cache; do
+  ! leap $flag cache get --full > "$work/full$flag.log" 2>&1 || fail "full: leap $flag cache get --full did not fail"
+  grep -q "forbid" "$work/full$flag.log" || { cat "$work/full$flag.log" >&2; fail "full: leap $flag cache get --full is no usage error"; }
+done
+leap cache get --full > "$work/full.log" 2>&1 || { cat "$work/full.log" >&2; fail "full: leap cache get --full failed"; }
+[ "$(partial)" = 0 ] || fail "full: $(partial) artifacts still partial after --full"
+[ "$(set_links_partial)" = 0 ] || fail "full: a dependency set links a prefix after --full"
+stop
+leap build Root > "$work/full-build.log" 2>&1 || { cat "$work/full-build.log" >&2; fail "full: the build after --full failed with the server down"; }
+[ "$(set_links_partial)" = 0 ] || fail "full: a dependency set links a prefix after the build"
+
 # 4. A proof read: down, corrupt, up.
 consumer proof
 stop
@@ -199,4 +233,11 @@ cache_failure "$work/editor-down-proof.log" "leap cache"
 serve
 LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Proof.lean > "$work/editor-up.log" 2>&1 || true
 ! grep -q "the leap cache: " "$work/editor-up.log" || { cat "$work/editor-up.log" >&2; fail "editor: a cache failure with the server up"; }
+# 7. The language server's template loads a partial set without its kernel image, with the server down: the kernel
+# replays the dependencies' sections, and the file reports the template's cache failure.
+consumer editor-noimage
+find "$HOME/.cache/leap/snapshots" -maxdepth 1 -name '*image*' -exec rm -rf {} +
+stop
+LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Root.lean > "$work/editor-noimage.log" 2>&1 || true
+cache_failure "$work/editor-noimage.log" "module Dep"
 echo "deferred-tier: pass"
