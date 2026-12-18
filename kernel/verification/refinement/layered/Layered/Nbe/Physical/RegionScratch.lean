@@ -58,7 +58,104 @@ theorem ProtectedWhnf.mono {W G G' R R' mark key w}
   rw [hg.valOrigin va, hg.valOrigin wb]
   exact ⟨usable, evidence.mono_locals hg.locals⟩
 
+/-- The persistent map and the packed scratch table use the same evidence for an
+unfolded definition. The source name and level-list handle survive rollback. -/
+def UnfoldedEntry (W : World) (R : Rd) (G : Ghost) (n : U32) (l : nbe.List) (v : nbe.V) : Prop :=
+  ∃ us d val hints a σ₀, R.LvlsReads l us ∧ W.decl n = some d ∧
+    d.kind = .Definition val hints ∧ d.Safe ∧ d.params.length = us.length ∧
+    ReadsVal R v a ∧ Closed a ∧ G.handles.val v = .independent ∧
+    σ₀.IsRoot d.params us ∧ Evidence W G.locals .independent (.eval σ₀ val a)
+
+def PropEntry (W : World) (R : Rd) (G : Ghost) (v : nbe.V) (b : Bool) : Prop :=
+    ∃ a, ReadsVal R v a ∧ Evidence W G.locals (G.handles.val v) (.isProp a b)
+
+theorem PropEntry.mono {W R G R' G' v b} (h : PropEntry W R G v b)
+    (hx : StoreExtends R R') (hg : GhostExtends G G' R) : PropEntry W R' G' v b := by
+  obtain ⟨a, ha, hev⟩ := h
+  exact ⟨a, ha.mono hx, by rw [hg.valOrigin ha]; exact Evidence.mono_locals hg.locals hev⟩
+
+def EvalEntry (W : World) (R : Rd) (G : Ghost) (k : U64) (v : nbe.V) : Prop :=
+    ∃ (env : nbe.EnvId) (e : U32) (σ : CEnv) (a : CVal),
+      k.val = env.val * 2 ^ 32 + e.val ∧ EnvRep R env σ ∧ ReadsVal R v a ∧
+      ScopedBy σ.Below a ∧ UsableBy (G.handles.env env) (G.handles.val v) ∧
+      Evidence W G.locals (G.handles.env env) (.eval σ e a)
+
+theorem EvalEntry.mono {W R G R' G' k v} (h : EvalEntry W R G k v)
+    (hx : StoreExtends R R') (hg : GhostExtends G G' R) : EvalEntry W R' G' k v := by
+  obtain ⟨env, e, σ, a, hkVal, henv, ha, hsc, hu, hev⟩ := h
+  exact ⟨env, e, σ, a, hkVal, henv.mono hx, ha.mono hx, hsc,
+    by rw [hg.envOrigin henv, hg.valOrigin ha]; exact hu,
+    by rw [hg.envOrigin henv]; exact Evidence.mono_locals hg.locals hev⟩
+
+def TypeEntry (W : World) (R : Rd) (G : Ghost) (v t : nbe.V) : Prop :=
+    ∃ a τ, ReadsVal R v a ∧ ReadsVal R t τ ∧ ScopedBy a.Below τ ∧
+      UsableBy (G.handles.val v) (G.handles.val t) ∧
+      Evidence W G.locals (G.handles.val v) (.vtype .io a τ)
+
+theorem TypeEntry.mono {W R G R' G' v t} (h : TypeEntry W R G v t)
+    (hx : StoreExtends R R') (hg : GhostExtends G G' R) : TypeEntry W R' G' v t := by
+  obtain ⟨a, τ, ha, hτ, hsc, hu, hev⟩ := h
+  exact ⟨a, τ, ha.mono hx, hτ.mono hx, hsc,
+    by rw [hg.valOrigin ha, hg.valOrigin hτ]; exact hu,
+    by rw [hg.valOrigin ha]; exact Evidence.mono_locals hg.locals hev⟩
+
+def CheckedEntry (W : World) (R : Rd) (G : Ghost) (k : U64) (t : nbe.V) : Prop :=
+    ∃ (sc : U32) (v : nbe.V) (a τ : CVal),
+      k.val = v.val * 2 ^ 32 + sc.val ∧ ReadsVal R v a ∧ ReadsVal R t τ ∧
+      ScopedBy a.Below τ ∧ UsableBy (G.handles.val v) (G.handles.val t) ∧
+      ScopedEvidence W G (G.handles.val v) sc.val (.vtype .full a τ)
+
+theorem CheckedEntry.mono {W R G R' G' k t} (h : CheckedEntry W R G k t)
+    (hx : StoreExtends R R') (hg : GhostExtends G G' R) : CheckedEntry W R' G' k t := by
+  obtain ⟨sc, v, a, τ, hkVal, ha, hτ, hsc, hu, hev⟩ := h
+  exact ⟨sc, v, a, τ, hkVal, ha.mono hx, hτ.mono hx, hsc,
+    by rw [hg.valOrigin ha, hg.valOrigin hτ]; exact hu,
+    by rw [hg.valOrigin ha]; exact hev.mono hg.locals hg.scopes⟩
+
+def InferEntry (W : World) (R : Rd) (G : Ghost) (k : U64) (entry : nbe.V × U32) : Prop :=
+    ∃ (env : nbe.EnvId) (e : U32) (σ : CEnv) (τ : CVal),
+      k.val = env.val * 2 ^ 32 + e.val ∧ EnvRep R env σ ∧ ReadsVal R entry.1 τ ∧
+      ScopedBy σ.Below τ ∧ UsableBy (G.handles.env env) (G.handles.val entry.1) ∧
+      InferEvidence W G (G.handles.env env) entry.2.val σ e τ
+
+theorem InferEntry.mono {W R G R' G' k entry} (h : InferEntry W R G k entry)
+    (hx : StoreExtends R R') (hg : GhostExtends G G' R) : InferEntry W R' G' k entry := by
+  obtain ⟨env, e, σ, τ, hkVal, henv, hτ, hsc, hu, hev⟩ := h
+  exact ⟨env, e, σ, τ, hkVal, henv.mono hx, hτ.mono hx, hsc,
+    by rw [hg.envOrigin henv, hg.valOrigin hτ]; exact hu,
+    by rw [hg.envOrigin henv]; exact hev.mono hg.locals hg.scopes⟩
+
+def EqualEntry (W : World) (R : Rd) (G : Ghost) (k : U64) : Prop :=
+      ∃ (x y : nbe.V) (a b : CVal), k.val = x.val * 2 ^ 32 + y.val ∧ ReadsVal R x a ∧ ReadsVal R y b ∧
+        ConversionEvidence W G.locals ((G.handles.val x).join (G.handles.val y)) a b
+
+theorem EqualEntry.mono {W R G R' G' k} (h : EqualEntry W R G k)
+    (hx : StoreExtends R R') (hg : GhostExtends G G' R) : EqualEntry W R' G' k := by
+  obtain ⟨x, y, a, b, hkVal, ha, hb, hev⟩ := h
+  exact ⟨x, y, a, b, hkVal, ha.mono hx, hb.mono hx,
+    by rw [hg.valOrigin ha, hg.valOrigin hb]; exact ConversionEvidence.mono_locals hg.locals hev⟩
+
+theorem UnfoldedEntry.mono {W R G R' G' n l v} (h : UnfoldedEntry W R G n l v)
+    (hx : StoreExtends R R') (hg : GhostExtends G G' R) : UnfoldedEntry W R' G' n l v := by
+  obtain ⟨us, d, val, hints, a, σ₀, hl, hd, hk, hsafe, hlen, ha, hcl, ho, hroot, hev⟩ := h
+  exact ⟨us, d, val, hints, a, σ₀, hx.lvls hl, hd, hk, hsafe, hlen, ha.mono hx, hcl,
+    (hg.valOrigin ha).trans ho, hroot, Evidence.mono_locals hg.locals hev⟩
+
 structure InternOK (W : World) (G : Ghost) (R : Rd) (mark : Usize) (t : nbe.region.ScratchTables) : Prop where
+  props : ∀ (v : nbe.V) (b : Bool), (v, b) ∈ t.props.contents.entries →
+    PropEntry W R G v b
+  eval : ∀ (k : U64) (v : nbe.V), TableHas t.eval k v →
+    EvalEntry W R G k v
+  types : ∀ (v w : nbe.V), (v, w) ∈ t.types.contents.entries →
+    TypeEntry W R G v w
+  checked : ∀ (k : U64) (w : nbe.V), TableHas t.checked k w →
+    CheckedEntry W R G k w
+  infer : ∀ (k : U64) (entry : nbe.V × U32), TableHas t.infer k entry →
+    InferEntry W R G k entry
+  equal : ∀ (idx : Nat) (tbl : table.Table Unit), t.equal.val[idx]? = some tbl →
+    ∀ (k : U64) (u : Unit), TableHas tbl k u →
+    EqualEntry W R G k
+  unfolded : ∀ k v, TableHas t.unfolded k v → ∃ n l, table.pack n l = ok k ∧ UnfoldedEntry W R G n l v
   sparseEnvs : ∀ s vs c, ((s, vs), c) ∈ t.sparse_envs.contents.entries → SparseEntry G R s vs c
   frameReady : IdIndexReady t.frame_ids
   frameIds : ∀ f, EnvIndexHas t.frame_ids f → FrameEntry G R f
@@ -92,6 +189,15 @@ structure InternOK (W : World) (G : Ghost) (R : Rd) (mark : Usize) (t : nbe.regi
 theorem InternOK.mono {W G G' R R' mark t} (ok : InternOK W G R mark t)
     (hx : StoreExtends R R') (hg : GhostExtends G G' R) (env : R'.environment = R.environment) :
     InternOK W G' R' mark t where
+  props v b mem := (ok.props v b mem).mono hx hg
+  eval k v mem := (ok.eval k v mem).mono hx hg
+  types v t mem := (ok.types v t mem).mono hx hg
+  checked k t mem := (ok.checked k t mem).mono hx hg
+  infer k entry mem := (ok.infer k entry mem).mono hx hg
+  equal idx tbl atIndex k u mem := (ok.equal idx tbl atIndex k u mem).mono hx hg
+  unfolded k v mem := by
+    obtain ⟨n, l, packed, hit⟩ := ok.unfolded k v mem
+    exact ⟨n, l, packed, hit.mono hx hg⟩
   sparseEnvs s vs c mem := (ok.sparseEnvs s vs c mem).mono hx hg
   frameReady := ok.frameReady
   frameIds f mem := (ok.frameIds f mem).mono hx hg

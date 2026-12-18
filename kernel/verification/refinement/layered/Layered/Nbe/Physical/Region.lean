@@ -181,14 +181,6 @@ theorem lamType {x y : nbe.V} (env : CopiedEnv R S G H e f) (dom : CopiedVal R S
   obtain ⟨_, a, rx, sy⟩ := dom
   exact ⟨origin, .lamType a σ b, .lamType old rx r, .lamType new sy s⟩
 
-/-- The persistent map and the packed scratch table use the same evidence for an
-unfolded definition. The source name and level-list handle survive rollback. -/
-def UnfoldedEntry (W : World) (R : Rd) (G : Ghost) (n : U32) (l : nbe.List) (v : nbe.V) : Prop :=
-  ∃ us d val hints a σ₀, R.LvlsReads l us ∧ W.decl n = some d ∧
-    d.kind = .Definition val hints ∧ d.Safe ∧ d.params.length = us.length ∧
-    ReadsVal R v a ∧ Closed a ∧ G.handles.val v = .independent ∧
-    σ₀.IsRoot d.params us ∧ Evidence W G.locals .independent (.eval σ₀ val a)
-
 theorem unfolded {W : World} {n : U32} {l : nbe.List}
     (copy : CopiedVal R S G H v w) (locals : LocalTable.Grows G.locals H.locals)
     (lvls : ∀ us, R.LvlsReads l us → S.LvlsReads l us)
