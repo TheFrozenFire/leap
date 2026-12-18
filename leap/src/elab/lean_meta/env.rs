@@ -2607,6 +2607,10 @@ fn indexed_constant_info<C: Core, const KERNEL: bool>(h: &mut H<C>, n: Name) -> 
     h.elab_held();
     let aux = match resolve(&h.elab_ref().m, n)? {
         Resolved::Indexed { i, axiom } => {
+            // The kernel never received an asynchronous theorem whose `commitConst` was never reached.
+            if KERNEL && h.elab_ref().m.is_commit_abandoned(i) {
+                return None;
+            }
             if let Some((c, _)) = h.exts.preliminary_consts.get(&i) {
                 return Some(c.clone());
             }
@@ -3434,6 +3438,7 @@ fn supersede_staged<C: Core>(rt: &mut Rt<H<C>>, n: Name) -> R<()> {
     let pending = &mut rt.elab().aux_decls;
     let Some(index) = pending.iter().rposition(|d| d.name == n) else { return Ok(()) };
     let d = pending.extract_from(index, |d| d.name == n).next().unwrap();
+    rt.elab().m.retract_pending_decide(&[n]);
     rt.host.exts.envs.clear();
     retire_binding(rt, n, &binding, Some(Box::new((index, d))))
 }
@@ -3506,6 +3511,7 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: Env<'_>
                 retire_binding(rt, Name(n), &binding, None)?;
                 let (index, d) = *pending;
                 let elab = rt.elab();
+                elab.m.retract_pending_decide(&[d.name]);
                 elab.aux_decls.extract_from(0, |a| a.name == d.name).for_each(drop);
                 elab.install_queued_aux(&d);
                 elab.aux_decls.splice_at(index, [d]);
@@ -4277,6 +4283,15 @@ fn find_form_miss<C: Core>(
     }
     read_grind_constant(rt, name, value.as_ref().map(State::ref_handle));
     let Some(constant) = value.map(Constant::from) else { return Ok(Obj::scalar(0)) };
+    // An asynchronous theorem whose `commitConst` was never reached: its signature stays, its full information is
+    // `mkFallbackConstInfo`'s. The exported view (an axiom at the signature) and the signature need no full view.
+    if !matches!(form, Form::Val) && !public && commit_abandoned(&rt.host, n) {
+        let fallback = Constant::from(fallback_theorem_info(&mut rt.host, n));
+        return Ok(match form {
+            Form::Info => make_form(rt, fallback, Form::Info),
+            _ => some_obj(abandoned_async_constant_info(rt.tasks.owner_id(), &constant, &fallback)),
+        });
+    }
     let o = make_form(rt, constant, form);
     if let Some(i) = slot {
         rt.host.exts.find_memo.entries[i].forms[form as usize] = Some(State::from(o.clone()));
@@ -5172,6 +5187,8 @@ lean_rt::prim! {
             None
         } else {
             with_kernel_environment(rt, checked_env, |rt| {
+                // The kernel never received an asynchronous theorem whose `commitConst` was never reached.
+                if commit_abandoned(&rt.host, n) { return Ok(Some(Obj::scalar(0))); }
                 if hidden(rt, checked_env, n) || rt.elab().m.find_kernel(n).is_none() { return Ok(None); }
                 let replacement = rt.elab().m.checked_kernel_replacement(n).map_err(|e| lean_rt::interp::Trap(format!("{e:?}")))?;
                 if let Some(c) = replacement {
@@ -5211,8 +5228,8 @@ lean_rt::prim! {
         if !checked_env.engine() || has_lean_async(checked_env) {
             return rt.fallback_fn((env, name, skip_realize));
         }
-        let _meter = super::meters::enter(super::meters::Kind::Environment);
-        let r = find_constant(rt, checked_env, name.borrow())?;
+        // `Task (Option AsyncConstantInfo)`.
+        let r = find_form(rt, checked_env, name.borrow(), Form::Async)?;
         Ok(Obj::completed_task(r, rt.tasks.owner_id()))
     }
 }
@@ -5234,6 +5251,41 @@ fn async_constant_info(owner: usize, constant: &Constant) -> Obj {
     let mut o = Obj::ctor(0, [cv.field(0).to_owned(), sig, ci], 1);
     o.set_scalar_field::<u8>(3, 0, info_kind(c) as u8);
     o
+}
+
+/// The `AsyncConstantInfo` of an asynchronous theorem whose `commitConst` was never reached: its committed signature
+/// (`constant`'s), and `fallback` (`mkFallbackConstInfo`) as its full information.
+fn abandoned_async_constant_info(owner: usize, constant: &Constant, fallback: &Constant) -> Obj {
+    let cv = constant_val(constant.ref_handle());
+    let (sig, ci) = (Obj::completed_task(cv.to_owned(), owner), Obj::completed_task(fallback.ref_handle().to_owned(), owner));
+    let mut o = Obj::ctor(0, [cv.field(0).to_owned(), sig, ci], 1);
+    o.set_scalar_field::<u8>(3, 0, info_kind(fallback.ref_handle()) as u8);
+    o
+}
+
+/// Whether the constant `n` the elaborator sees is an asynchronous theorem whose `commitConst` was never reached.
+fn commit_abandoned<C: Core>(h: &H<C>, n: Name) -> bool {
+    let m = &h.elab_ref().m;
+    matches!(C::resolve(m, n), Some(Resolved::Indexed { i, .. }) if m.is_commit_abandoned(i))
+}
+
+/// Lean's `mkFallbackConstInfo n .thm`: a theorem without universe parameters of type `sorryAx Prop true`, proved
+/// by `sorryAx (sorryAx Prop true) true`.
+fn fallback_theorem_info<C: Core>(h: &mut H<C>, n: Name) -> State {
+    let c = {
+        let st = h.elab_held().m.st();
+        let sorry = st.names.of("sorryAx");
+        let tt = st.names.of("Bool.true");
+        let tt = st.cnst(tt, &[]);
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let f = st.cnst(sorry, &[one]);
+        let prop = st.prop();
+        let ty = st.apps(f, &[prop, tt]);
+        let f = st.cnst(sorry, &[crate::level::LevelStore::ZERO]);
+        let value = st.apps(f, &[ty, tt]);
+        Const { name: n, lparams: Vec::new(), ty, kind: Kind::Thm { value: value.into(), all: crate::env::Block::Alone }, unsafe_: false }
+    };
+    State::from(encode_constant_info(h, &c))
 }
 
 /// Lean's `ConstantKind` of a `ConstantInfo` constructor.
@@ -9736,7 +9788,7 @@ thread_local! {
 }
 
 pub(super) fn zygote_pack_append(file: &std::fs::File, offset: usize, len: usize, hash: &[u8; 32]) -> Option<lean_rt::region::Region> {
-    if !super::is_multi_module_build() || crate::build::recovery::in_lane() || std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return None; }
+    if !super::is_multi_module_build() || crate::build::recovery::in_lane() || super::region_packs_off() { return None; }
     ZYGOTE_ARENA.with(|cell| {
         let mut slot = cell.borrow_mut();
         let arena = slot.get_or_insert_with(|| {
