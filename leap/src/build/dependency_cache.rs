@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 pub(crate) const DEFAULT_URL: &str = concat!("https://leap.mitscha-baude.at/cache/", env!("LEAN_VERSION"));
 
 /// The zstd window of an archive (`--long=27`): a decoder takes up to 128 MiB for it.
-const WINDOW_LOG: u32 = 27;
+pub(super) const WINDOW_LOG: u32 = 27;
 
 /// The server's directory of the binary's Lean version: `LEAP_CACHE_URL`, else [`DEFAULT_URL`].
 pub(crate) fn url() -> String {

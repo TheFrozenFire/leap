@@ -775,6 +775,14 @@ pub(crate) struct ConstSectionLayout {
 }
 
 impl ConstSectionLayout {
+    /// Where in the section `bytes` its theorem-proof nodes begin, which end it.
+    pub(crate) fn proof_nodes_at(bytes: &[u8]) -> Result<usize, String> {
+        let s = Self::parse(bytes)?;
+        let end = s.num_total_nodes.checked_mul(size_of::<Node>()).and_then(|n| s.off_nodes.checked_add(n)).ok_or("nodes: overflow")?;
+        if end != bytes.len() { return Err(format!("nodes end at {end}, the section at {}", bytes.len())); }
+        Ok(s.off_nodes + s.num_non_proof_nodes * size_of::<Node>())
+    }
+
     pub(crate) fn parse(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() < HEADER_LEN || &bytes[..8] != MAGIC {
             return Err("not a random-access constants section".into());
