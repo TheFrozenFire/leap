@@ -100,9 +100,10 @@ Subcommands:
   key                 Print the dependency cache archive keys for this workspace
   pack DIR            Pack cached dependency modules into DIR
 
-When ~/.cache/leap cannot be written (a sandbox whose image warmed it read-only), a build caches under the
-workspace's .lake/leap/run-cache instead, in a directory made new for each run. It takes cached modules, snapshots
-and native libraries from ~/.cache/leap alone, never from anything the run or the project wrote."
+When ~/.cache/leap cannot be written (a sandbox whose image warmed it read-only), a command that builds first
+removes the workspace's .lake/leap, whose contents the project could have written, and caches in .lake/leap/run-cache.
+It takes cached modules, snapshots and native libraries from ~/.cache/leap alone, never from anything the run or the
+project wrote. One such command at a time builds in a workspace."
     );
 }
 
@@ -1017,8 +1018,9 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
         eprintln!("error: unknown command '{cmd}'");
         return 1;
     }
-    // A command that builds in the workspace caches there when the home cache is read-only (a verifier's sandbox).
-    if matches!(cmd, "build" | "exe" | "exec" | "test" | "check-test" | "lint" | "check-lint" | "lean" | "serve" | "env") {
+    // A command that builds in the workspace runs over a state of its own when the home cache is read-only (a
+    // verifier's sandbox). `env` runs another command, and readers of the workspace's build (`leap export`) are left it.
+    if matches!(cmd, "build" | "exe" | "exec" | "test" | "check-test" | "lint" | "check-lint" | "lean" | "serve") {
         crate::elab::lean_meta::prepare_run_cache(&std::path::absolute(opts.workspace_dir().0).expect("the workspace's directory"));
     }
 
@@ -1253,6 +1255,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                 }
                 match parse_lean_shim_file_args(prog_args) {
                     Ok(Some((defines, file))) => {
+                        crate::elab::lean_meta::prepare_run_cache(&workspace);
                         let cfg = BuildCfg::new(LogStream::Other, &opts);
                         return run_leap_lean(&workspace, workspace_explicit, &file, cfg, &defines, LeanInvocationMode::RawLean);
                     }
