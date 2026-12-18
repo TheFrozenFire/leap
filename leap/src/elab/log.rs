@@ -191,6 +191,8 @@ pub(super) struct MessageLog {
     /// Kept separate from `entries` so stock message output stays unchanged while build/LSP still
     /// see the failure.
     pub(super) suppressed_kernel_refusals: im::Vector<String>,
+    /// For the log of an asynchronous theorem's proof task: the theorem, whose kernel check is the task's child.
+    pub(super) task_decl: Option<crate::name::Name>,
 }
 
 #[derive(Default, Clone)]

@@ -3038,13 +3038,14 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     Ok(l) => (l.linted.map(|_| ()), l.later),
                     Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
                 };
-                let linted = linted.and_then(|()| if lint_in_place { e.report_task_logs(0) } else { Ok(()) })
-                    .and_then(|()| if later.is_empty() { Ok(()) } else {
-                        let mut consts = std::mem::take(&mut e.effects.consts);
-                        let r = e.report_kernel_refusals_in_command(later, &mut consts);
-                        e.effects.consts = consts;
-                        r
-                    });
+                let linted = linted.and_then(|()| {
+                    let mut consts = std::mem::take(&mut e.effects.consts);
+                    let r = if lint_in_place { e.report_task_logs_with(0, later, &mut consts) }
+                        else if later.is_empty() { Ok(()) }
+                        else { e.report_kernel_refusals_in_command(later, &mut consts) };
+                    e.effects.consts = consts;
+                    r
+                });
                 if linted.is_ok() { errors = e.command_logged_errors(); }
                 stages.elaborated(i0, meta0, workers0);
                 if profiling { profile_command(m, cmd_line, k, Boundary::Last(&errors), &mut e.m); }

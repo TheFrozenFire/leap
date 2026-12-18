@@ -1806,15 +1806,13 @@ impl LspSession {
                         }
                         Err(reason) => extra_diags.push(fatal_header_diagnostic(file_map, cmd_start, reason)),
                     }
-                    if lint_in_place && let Err(x) = self.cx.e.report_task_logs(0) {
+                    let mut consts = std::mem::take(&mut self.cx.e.effects.consts);
+                    let reported = if lint_in_place { self.cx.e.report_task_logs_with(0, later, &mut consts) }
+                        else if later.is_empty() { Ok(()) }
+                        else { self.cx.e.report_kernel_refusals_in_command(later, &mut consts) };
+                    self.cx.e.effects.consts = consts;
+                    if let Err(x) = reported {
                         let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
-                    }
-                    if !later.is_empty() {
-                        let mut consts = std::mem::take(&mut self.cx.e.effects.consts);
-                        if let Err(x) = self.cx.e.report_kernel_refusals_in_command(later, &mut consts) {
-                            let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
-                        }
-                        self.cx.e.effects.consts = consts;
                     }
                     let (elab_msgs, _) = self.cx.e.take_command_messages();
                     cmd_msgs.extend(elab_msgs);

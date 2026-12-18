@@ -47,6 +47,16 @@ impl<C: Core> Elab<C> {
     /// records are the task's too: they become messages at its end, after its others (`wrapAsyncAsSnapshot`'s
     /// `addTraceAsMessages`).
     pub(crate) fn in_task_log<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.in_task_log_of(None, f)
+    }
+
+    /// [`Self::in_task_log`] for the proof task of the asynchronous theorem `decl`, whose kernel check its log keeps
+    /// after its messages.
+    pub(crate) fn in_decl_task_log<T>(&mut self, decl: crate::name::Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.in_task_log_of(Some(decl), f)
+    }
+
+    fn in_task_log_of<T>(&mut self, decl: Option<crate::name::Name>, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         if self.commands_running == 0 {
             return f(self);
         }
@@ -70,7 +80,8 @@ impl<C: Core> Elab<C> {
         self.traces = outer_traces;
         let printed = self.finish_output(output);
         let r = r.and_then(|v| flushed.and(printed).map(|()| v));
-        let task = std::mem::replace(&mut self.messages, outer);
+        let mut task = std::mem::replace(&mut self.messages, outer);
+        task.task_decl = decl;
         if lean_caller {
             self.append_native_snapshot_task(task)?;
         } else {
@@ -92,12 +103,29 @@ impl<C: Core> Elab<C> {
     /// messages (`#guard_msgs`'s and the frontend's reporting order): each one's messages, then the snapshot tasks Lean
     /// code started in it.
     pub(crate) fn report_task_logs(&mut self, start: usize) -> R<()> {
+        self.report_task_logs_with(start, Vec::new(), &mut Vec::new())
+    }
+
+    /// [`Self::report_task_logs`] with the kernel's refusals of the command's asynchronous theorems, each after its
+    /// proof task's messages (the kernel check is the task's child), and those of no task's theorem after them all.
+    pub(crate) fn report_task_logs_with(&mut self, start: usize, mut refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<()> {
         for mut log in self.task_logs.split_off(start) {
             let tasks = log.snapshot_tasks.take();
+            let decl = log.task_decl;
             self.append_task_messages(log)?;
+            if let Some(decl) = decl {
+                let (own, rest): (Vec<_>, Vec<_>) = refusals.into_iter().partition(|r| r.name(self.m.st()) == decl);
+                refusals = rest;
+                if !own.is_empty() {
+                    self.report_kernel_refusals_in_command(own, consts)?;
+                }
+            }
             if let Some(tasks) = tasks {
                 self.report_snapshot_tasks(tasks).map_err(crate::meta::Ex::error)?;
             }
+        }
+        if !refusals.is_empty() {
+            self.report_kernel_refusals_in_command(refusals, consts)?;
         }
         Ok(())
     }
