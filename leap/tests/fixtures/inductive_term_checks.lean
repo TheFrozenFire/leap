@@ -114,3 +114,15 @@ info: addDecl fvar: (kernel) declaration has free variables 'C.mk', expression:
 #eval show CoreM Unit from withoutModifyingEnv do
   try addDecl (.inductDecl [] 0 [ty `C [(`C.mk, mkFVar ⟨`f⟩)]] false)
   catch e => IO.println s!"addDecl fvar: {(← e.toMessageData.toString).replace " \n" "\n"}"
+
+/-- info: addDecl nested: (kernel) invalid declaration 'C.mk', it uses the reserved prefix '_nested' -/
+#guard_msgs in
+#eval show CoreM Unit from withoutModifyingEnv do
+  try addDecl (.inductDecl [] 0 [ty `C [(`C.mk, mkConst `_nested.Foo_1)]] false)
+  catch e => IO.println s!"addDecl nested: {← e.toMessageData.toString}"
+
+/-- info: addDecl wide mvar: (kernel) declaration has metavariables 'C.mk' -/
+#guard_msgs in
+#eval show CoreM Unit from withoutModifyingEnv do
+  try addDecl (.inductDecl [] 4294967296 [ty `C [(`C.mk, mkMVar ⟨`m⟩)]] false)
+  catch e => IO.println s!"addDecl wide mvar: {← e.toMessageData.toString}"
