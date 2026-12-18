@@ -441,7 +441,7 @@ mod tests {
         // without stamping visited nodes so repeated attempts still fail.
         for limit in [0u64, 7] {
             let mut en = Engine::new(
-                limit, terms, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+                crate::limits::Config { nat_max_size: limit, ..crate::limits::Config::DEFAULT }, terms, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
             );
             let succ = en.named(succ_name, &[]);
             let zero = en.named(zero_name, &[]);
@@ -486,7 +486,7 @@ mod tests {
         // wrapped successor scans, and multi-step pending additions.
         {
             let mut en = Engine::new(
-                8, terms, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+                crate::limits::Config { nat_max_size: 8, ..crate::limits::Config::DEFAULT }, terms, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
             );
             let succ = en.named(succ_name, &[]);
             let wrapped = en.push(Val::Neutral(Head::Const(wrapper, List(0), Class::Definition), 0));
@@ -557,7 +557,7 @@ mod tests {
         // At limit 16, check pow/shiftLeft estimate boundaries and unchecked ops at limit 0.
         {
             let mut en = Engine::new(
-                16, terms, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+                crate::limits::Config { nat_max_size: 16, ..crate::limits::Config::DEFAULT }, terms, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
             );
             for op_name in ["Nat.pow", "Nat.shiftLeft", "Nat.add", "Nat.mul"] {
                 let op = input.env.name_map()[op_name];
@@ -587,7 +587,7 @@ mod tests {
         }
         {
             let mut en = Engine::new(
-                0, terms, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+                crate::limits::Config { nat_max_size: 0, ..crate::limits::Config::DEFAULT }, terms, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
             );
             for op_name in ["Nat.pow", "Nat.shiftLeft", "Nat.div", "Nat.mod", "Nat.sub"] {
                 let op = input.env.name_map()[op_name];
