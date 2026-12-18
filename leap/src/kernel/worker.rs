@@ -1375,9 +1375,16 @@ impl BuildKernel {
     pub fn await_restage(&mut self, image: &std::path::Path) -> Result<(), String> {
         match self {
             Self::Background(w) => {
-                w.finish()?;
+                w.finish_bootstrap()?;
+                w.drain_imports()?;
+                if let Some(e) = &w.lost {
+                    return Err(format!("{LOST_IDLE}: {e}"));
+                }
+                if w.pending.is_some() {
+                    return Err("kernel worker has an unfinished batch".into());
+                }
                 w.request(&Request::AwaitWriteImage(image.to_path_buf()));
-                w.done().map(|_| ())
+                w.answer()?.map(|_| ())
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
@@ -2921,6 +2928,19 @@ impl TrustLog {
         let _ = self.file.write_all(record);
     }
 
+    fn try_with_exclusive_lock<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
+        loop {
+            match self.file.lock() {
+                Ok(()) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(format!("lock kernel trust log: {e}")),
+            }
+        }
+        let res = f(self);
+        let _ = self.file.unlock();
+        res
+    }
+
     fn sync(
         &mut self,
         build_started: &mut bool,
@@ -3032,8 +3052,46 @@ impl TrustState {
         if !self.build_started {
             self.build_started = true;
             if let Some(log) = &mut self.log {
-                log.append(&[TRUST_TAG_STARTED]);
+                let _ = log.try_with_exclusive_lock(|log| {
+                    log.append(&[TRUST_TAG_STARTED]);
+                    Ok(())
+                });
             }
+        }
+    }
+
+    /// Atomically verify across processes that elaboration has not started and publish all
+    /// bootstrap-replayed sections to the shared trust log under its exclusive file lock.
+    fn commit_bootstrap_sections<P>(&mut self, sections: &[(NativeModule<P>, SectionAt)]) -> Result<(), String> {
+        if let Some(mut log) = self.log.take() {
+            let res = log.try_with_exclusive_lock(|log| {
+                log.sync(&mut self.build_started, &mut self.begun, &mut self.committed);
+                if self.build_started {
+                    return Err("LoadAndReplayBootstrap raced with elaboration start".into());
+                }
+                let mut batch = Vec::with_capacity(sections.len() * 37);
+                for (m, at) in sections {
+                    if self.committed.insert((m.index, at.hash)) {
+                        batch.push(TRUST_TAG_COMMITTED);
+                        batch.extend_from_slice(&m.index.to_le_bytes());
+                        batch.extend_from_slice(&at.hash);
+                    }
+                }
+                if !batch.is_empty() {
+                    log.file.write_all(&batch).map_err(|e| format!("write kernel trust log: {e}"))?;
+                }
+                Ok(())
+            });
+            self.log = Some(log);
+            res
+        } else {
+            if self.build_started {
+                return Err("LoadAndReplayBootstrap raced with elaboration start".into());
+            }
+            for (m, at) in sections {
+                self.committed.insert((m.index, at.hash));
+            }
+            Ok(())
         }
     }
 
@@ -3964,16 +4022,12 @@ fn requests(
                 replay_bootstrap_sections(kernel, &set.partial_axioms, &set.sections[start..])?;
                 {
                     let mut t = trust.lock().unwrap();
-                    t.sync_from_log();
-                    if t.build_started {
+                    if let Err(e) = t.commit_bootstrap_sections(&set.sections[start..]) {
                         *BASE_IMAGE.lock().unwrap() = None;
                         endpoint.image = None;
                         *kernel = Kernel::empty(bootstrap_threads());
                         endpoint.replayed_count = 0;
-                        return Err("LoadAndReplayBootstrap raced with elaboration start".into());
-                    }
-                    for (m, at) in &set.sections[start..] {
-                        t.mark_committed(m.index, at.hash);
+                        return Err(e);
                     }
                 }
                 release_checking_memory(kernel)?;
@@ -7398,12 +7452,64 @@ mod tests {
         let mut worker_c = BuildKernel::start_bin_with_trust(&bin, None, trust_log, false, None).unwrap();
         worker_c.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
         worker_c.register_modules(&[(1, "M1".into())]).unwrap();
-        let imp_err = worker_c.import_section(m1, at1).expect_err("M1 must remain uncommitted in the shared trust journal");
+        let imp_err = worker_c.import_section(m1.clone(), at1.clone()).expect_err("M1 must remain uncommitted in the shared trust journal");
         assert!(imp_err.contains("uncommitted"), "{imp_err}");
 
         drop(worker_c);
         drop(worker_b);
         drop(worker_a);
+
+        // 3. Cross-process interleaving: another process starts elaboration while worker_d is
+        //    mid-replay (after the pre-replay check passes and before locked trust publication).
+        //    Holding the exclusive flock on the trust log forces worker_d to block at publication,
+        //    then appending TRUST_TAG_STARTED and releasing the lock proves worker_d sees the race,
+        //    resets its kernel, and writes zero commit records to the shared log.
+        let race_owner = BuildKernel::start_bin(&bin).unwrap();
+        let race_log = race_owner.trust_log_path().map(std::path::Path::to_path_buf).expect("trust log");
+        let mut worker_d = BuildKernel::start_bin_with_trust(&bin, None, Some(race_log.clone()), false, None).unwrap();
+        let lock_file = std::fs::OpenOptions::new().read(true).append(true).open(&race_log).unwrap();
+        lock_file.lock().unwrap();
+        worker_d.load_and_replay_bootstrap_async(
+            Some((base_img.clone(), vec![(0, h0)])),
+            BootstrapSections {
+                partial_axioms: Vec::new(),
+                sections: vec![
+                    (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() },
+                     SectionAt { path: dir.join("m0.sec"), offset: 0, len: sec0.len() as u64, hash: h0 }),
+                    (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() },
+                     at1.clone()),
+                ],
+            },
+            vec![(0, h0), (1, h1)],
+        ).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        use std::io::Write as _;
+        (&lock_file).write_all(&[TRUST_TAG_STARTED]).unwrap();
+        lock_file.unlock().unwrap();
+        drop(lock_file);
+        let race_err = worker_d.await_bootstrap_image().expect_err("mid-replay STARTED must abort trust publication");
+        assert!(
+            race_err.contains("raced with elaboration start") || race_err.contains("before elaboration starts"),
+            "{race_err}"
+        );
+        assert!(worker_d.alive(), "race abort must leave worker alive");
+        let mut worker_e = BuildKernel::start_bin_with_trust(&bin, None, Some(race_log), false, None).unwrap();
+        worker_e.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
+        worker_e.register_modules(&[(1, "M1".into())]).unwrap();
+        let race_imp_err = worker_e.import_section(m1, at1).expect_err("raced replay must not commit M1 to trust log");
+        assert!(race_imp_err.contains("uncommitted"), "{race_imp_err}");
+        drop(worker_e);
+        drop(worker_d);
+        drop(race_owner);
+
+        // 4. await_restage returns Err instead of panicking if the worker dies before replying.
+        let mut doomed = BuildKernel::start_bin(&bin).unwrap();
+        let pid_to_kill = doomed.worker_pid().unwrap();
+        leap_sys::process::kill(pid_to_kill as i32, false).unwrap();
+        let res = doomed.await_restage(&dir.join("missing.image"));
+        assert!(res.is_err(), "dead worker await_restage must return Err, not panic");
+        drop(doomed);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

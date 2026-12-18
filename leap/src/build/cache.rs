@@ -203,6 +203,13 @@ impl Lease {
     /// The set's writer lock serializes its writers. An exclusive entry lease also drains readers
     /// before an incomplete snapshot is replaced.
     pub(super) fn prepare_snapshot(&self, build: impl FnOnce(&Path)) -> io::Result<()> {
+        self.try_prepare_snapshot(|staging| {
+            build(staging);
+            Ok(())
+        })
+    }
+
+    pub(super) fn try_prepare_snapshot(&self, build: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
         let key = self.path.file_name().unwrap().to_str().unwrap();
         if SnapshotFiles::complete(&self.path, key)? { return Ok(()); }
         let file = self.file.as_ref().expect("writable snapshot lease");
@@ -212,10 +219,18 @@ impl Lease {
         if staging.try_exists()? { fs::remove_dir_all(&staging)?; }
         fs::create_dir(&staging)?;
         let _slot = maker_slot(self.path.parent().unwrap())?;
-        build(&staging);
-        SnapshotFiles::seal(&staging, key)?;
-        fs::rename(&staging, &self.path)?;
-        File::open(self.path.parent().unwrap())?.sync_all()?;
+        let res = (|| -> io::Result<()> {
+            build(&staging)?;
+            SnapshotFiles::seal(&staging, key)?;
+            fs::rename(&staging, &self.path)?;
+            File::open(self.path.parent().unwrap())?.sync_all()?;
+            Ok(())
+        })();
+        if let Err(e) = res {
+            let _ = fs::remove_dir_all(&staging);
+            let _ = lock(file, libc::LOCK_SH);
+            return Err(e);
+        }
         lock(file, libc::LOCK_SH)
     }
 
@@ -261,6 +276,84 @@ pub(crate) fn ws_dep_staging_root(source: &Path) -> PathBuf {
     }
     let root = cache_root(source);
     root.parent().unwrap_or(&root).join(".ws-dep-staging")
+}
+
+/// Exclusive lock-protected staging directory for detached dependency kernel image writes.
+/// Creating one sweeps abandoned directories left by killed/aborted builds while preserving
+/// directories whose lock file is held or whose files are still open by another process.
+pub(crate) struct WsDepStaging {
+    pub(crate) dir: PathBuf,
+    lock_path: PathBuf,
+    _lock: File,
+}
+
+impl WsDepStaging {
+    pub(crate) fn create(source: &Path) -> io::Result<Self> {
+        let parent = ws_dep_staging_root(source);
+        Self::create_in(&parent)
+    }
+
+    fn create_in(parent: &Path) -> io::Result<Self> {
+        fs::create_dir_all(parent)?;
+        prune_abandoned_ws_dep_staging(parent);
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let name = format!("dep-staging-{}-{seq}-{nanos}.d", std::process::id());
+        let lock_path = parent.join(format!("{name}.lock"));
+        let dir = parent.join(&name);
+        let lock_file = open_lock(&lock_path)?;
+        lock(&lock_file, libc::LOCK_EX | libc::LOCK_NB)?;
+        if let Err(e) = fs::create_dir(&dir) {
+            let _ = fs::remove_file(&lock_path);
+            return Err(e);
+        }
+        Ok(Self { dir, lock_path, _lock: lock_file })
+    }
+}
+
+impl Drop for WsDepStaging {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+        let _ = fs::remove_file(&self.lock_path);
+    }
+}
+
+fn prune_abandoned_ws_dep_staging(parent: &Path) {
+    let Ok(entries) = fs::read_dir(parent) else { return };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else { continue };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("dep-staging-") {
+            continue;
+        }
+        if ft.is_dir() {
+            let path = entry.path();
+            let lock_path = parent.join(format!("{name}.lock"));
+            let Ok(lock_file) = open_lock(&lock_path) else { continue };
+            if lock(&lock_file, libc::LOCK_EX | libc::LOCK_NB).is_err() {
+                continue;
+            }
+            if matches!(process_holds(&path), Ok(false)) {
+                let _ = fs::remove_dir_all(&path);
+                let _ = fs::remove_file(&lock_path);
+            }
+        } else if ft.is_file() && let Some(dir_name) = name.strip_suffix(".lock") {
+            let dir_path = parent.join(dir_name);
+            if dir_path.exists() {
+                continue;
+            }
+            let lock_path = entry.path();
+            if let Ok(lock_file) = open_lock(&lock_path)
+                && lock(&lock_file, libc::LOCK_EX | libc::LOCK_NB).is_ok()
+                && !dir_path.exists()
+            {
+                let _ = fs::remove_file(&lock_path);
+            }
+        }
+    }
 }
 
 /// Bump `key`'s lease timestamp so LRU retention keeps recently hit entries alive.
@@ -961,6 +1054,29 @@ mod tests {
         prune(root, "snap-3", SystemTime::now(), PROJECT).unwrap();
         assert!(root.join(".ws-dep-staging/dep-staging-1/kernel.image").is_file());
         assert!(!root.join(".ws-dep-staging.lease").exists());
+    }
+
+    #[test]
+    fn ws_dep_staging_cleans_abandoned_and_protects_active() {
+        let project = Project::new();
+        let parent = project.0.join("ws-dep-staging");
+        let active = WsDepStaging::create_in(&parent).unwrap();
+        let active_img = active.dir.join("kernel.image");
+        fs::write(&active_img, b"active").unwrap();
+
+        let abandoned = parent.join("dep-staging-999999-0-0.d");
+        let abandoned_lock = parent.join("dep-staging-999999-0-0.d.lock");
+        fs::create_dir_all(&abandoned).unwrap();
+        fs::write(abandoned.join("kernel.image"), b"stale").unwrap();
+        fs::write(&abandoned_lock, b"").unwrap();
+
+        let second = WsDepStaging::create_in(&parent).unwrap();
+        assert!(!abandoned.exists(), "abandoned unlocked staging dir must be pruned");
+        assert!(!abandoned_lock.exists(), "abandoned lock file must be pruned");
+        assert!(active_img.is_file(), "active locked staging dir must be preserved");
+        drop(second);
+        drop(active);
+        assert!(!active_img.exists(), "dropped staging dir must be removed");
     }
 
     #[test]

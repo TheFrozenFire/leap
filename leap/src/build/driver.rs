@@ -2162,7 +2162,7 @@ struct DeferredDepKernelReplay {
 
 struct DetachedDepKernelWrite {
     worker_pid: u32,
-    staging_dir: std::path::PathBuf,
+    _staging: super::cache::WsDepStaging,
     image: std::path::PathBuf,
     source: std::path::PathBuf,
     key: String,
@@ -2185,14 +2185,13 @@ impl DetachedDepKernelWrite {
         match wait_res {
             Ok(()) if self.image.exists() => {
                 let mut lease = super::cache::Lease::acquire(&self.source, &self.key);
-                let res = lease.prepare_snapshot(|staging| {
+                let res = lease.try_prepare_snapshot(|staging| {
                     let dst = staging.join("kernel.image");
                     if std::fs::hard_link(&self.image, &dst).is_err() {
-                        std::fs::rename(&self.image, &dst).expect("publish dependencies' kernel image");
+                        std::fs::rename(&self.image, &dst)?;
                     }
                     let section_bytes = encode_kernel_sections_pairs(&self.sections);
-                    std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)
-                        .expect("writing the dependencies' kernel section index");
+                    std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)?;
                     if let Some((dep_count, ref entries)) = self.manifest_meta
                         && self.sections.len() >= dep_count
                     {
@@ -2205,6 +2204,7 @@ impl DetachedDepKernelWrite {
                             let _ = std::fs::write(staging.join(super::checkpoint::WS_MANIFEST_FILE), &mb);
                         }
                     }
+                    Ok(())
                 });
                 if let Err(e) = res {
                     eprintln!("workspace dependency kernel image skipped: {e}");
@@ -2219,13 +2219,6 @@ impl DetachedDepKernelWrite {
                 eprintln!("workspace dependency kernel image skipped: {msg}");
             }
         }
-        let _ = std::fs::remove_dir_all(&self.staging_dir);
-    }
-}
-
-impl Drop for DetachedDepKernelWrite {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.staging_dir);
     }
 }
 
@@ -2388,27 +2381,15 @@ fn finish_live_ws_bootstrap(
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
     cx.e.m.root_kernels.sources.trust_log = kernel.trust_log_path().map(std::path::Path::to_path_buf);
 
-    // Stage outside the pruned `ws-snapshots` root (on the same filesystem) so `cache::prune`
-    // never removes the staging directory or leaves orphan `.lease` files in the snapshot root.
-    let staging_parent = super::cache::ws_dep_staging_root(&replay.source);
-    if std::fs::create_dir_all(&staging_parent).is_err() {
-        return None;
-    }
+    // Stage outside the pruned `ws-snapshots` root (on the same filesystem) with an exclusive lock
+    // so `cache::prune` never touches it and future runs sweep any staging dir left by an aborted build.
     let worker_pid = kernel.worker_pid()?;
-    static DEP_STAGING_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let seq = DEP_STAGING_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let staging_dir = staging_parent.join(format!("dep-staging-{}-{seq}-{nanos}.d", std::process::id()));
-    if std::fs::create_dir(&staging_dir).is_err() {
-        return None;
-    }
-    let image = staging_dir.join("kernel.image");
+    let staging = super::cache::WsDepStaging::create(&replay.source).ok()?;
+    let image = staging.dir.join("kernel.image");
     match kernel.start_restage(&image) {
         Ok(snapshot_sections) => Some(DetachedDepKernelWrite {
             worker_pid,
-            staging_dir,
+            _staging: staging,
             image,
             source: replay.source,
             key: replay.key,
@@ -2420,7 +2401,6 @@ fn finish_live_ws_bootstrap(
             manifest_meta: replay.manifest_meta,
         }),
         Err(e) => {
-            let _ = std::fs::remove_dir_all(&staging_dir);
             eprintln!("workspace dependency kernel image restage skipped: {e}");
             None
         }

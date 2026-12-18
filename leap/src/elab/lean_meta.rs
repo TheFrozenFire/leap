@@ -2042,14 +2042,13 @@ fn prepare_startup_pack(roots: &[String]) -> StartupPackMatch {
     if mod_count < 32 || raw.is_empty() { return StartupPackMatch::None; }
     let (key, pack_path, idx_path, _) = startup_pack_location(&mut raw);
     if STARTUP_PACK.with(|cell| cell.borrow().is_some()) {
-        return if STARTUP_PACK.with(|cell| cell.borrow().as_ref().is_some_and(|p| p.key == key)) {
-            StartupPackMatch::Full
-        } else {
-            StartupPackMatch::Partial
-        };
+        let all_covered = STARTUP_PACK.with(|cell| {
+            cell.borrow().as_ref().is_some_and(|p| seen_hashes.iter().all(|h| p.entries.contains_key(h)))
+        });
+        return if all_covered { StartupPackMatch::Full } else { StartupPackMatch::Partial };
     }
-    let ((key, pack_path, idx_path), full) = if pack_path.is_file() && idx_path.is_file() {
-        ((key, pack_path, idx_path), true)
+    let (key, pack_path, idx_path) = if pack_path.is_file() && idx_path.is_file() {
+        (key, pack_path, idx_path)
     } else if (allow_create || !is_multi_module_build())
         && let Some(paths) = workspace_subpack_min(
             pack_path.parent().expect("region-packs dir"),
@@ -2059,10 +2058,10 @@ fn prepare_startup_pack(roots: &[String]) -> StartupPackMatch {
             4,
         )
     {
-        (paths, false)
+        paths
     } else if allow_create {
         let Some(paths) = write_startup_pack_if_missing(raw, 16) else { return StartupPackMatch::None; };
-        (paths, true)
+        paths
     } else {
         return StartupPackMatch::None;
     };
@@ -2077,8 +2076,9 @@ fn prepare_startup_pack(roots: &[String]) -> StartupPackMatch {
         Some(StartupPack { key, range, entries: entries.into_iter().collect() })
     };
     if let Some(pack) = try_load() {
+        let all_covered = seen_hashes.iter().all(|h| pack.entries.contains_key(h));
         STARTUP_PACK.with(|cell| *cell.borrow_mut() = Some(pack));
-        return if full { StartupPackMatch::Full } else { StartupPackMatch::Partial };
+        return if all_covered { StartupPackMatch::Full } else { StartupPackMatch::Partial };
     }
     StartupPackMatch::None
 }
