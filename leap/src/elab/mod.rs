@@ -179,11 +179,14 @@ pub struct LocalAttrs {
 /// Definitions `compileDecls` compiles once the command has added them, with what it reports of their errors, at the
 /// reference Lean compiles them at (a definition's `preDef.ref`), which its messages take their position from. A
 /// realization's (`realizeConst`'s) compiles in the environment of the constant it was realized for.
-/// Auxiliary declarations and compilation queue entries drained by `commit_command_aux`.
+/// Auxiliary declarations, their registrations and compilation queue entries drained by `commit_command_aux`.
 #[derive(Clone)]
 pub(super) struct CommandAuxCommit {
     pub(super) mark: usize,
     pub(super) aux_decls: Vec<decl::AuxDecl>,
+    /// The auxiliary registrations (matchers, sparse `casesOn`s, reducibility) the commit's `commit_aux_info` took,
+    /// each at its position: a rollback takes them back with the declarations.
+    pub(super) aux_registrations: Vec<(usize, AuxRegistration)>,
     pub(super) compile_queue: Vec<(usize, CompileGroup)>,
     pub(super) inline_marks: Vec<(usize, (Name, u8, bool))>,
     pub(super) implemented_by: Vec<(usize, (Name, Name))>,
@@ -351,6 +354,7 @@ enum ImplicitLambda {
 #[derive(Clone)]
 pub struct AttrCtx {
     pub decl_attrs: bool,
+    pub check_deprecated: bool,
     pub aux_name_base: Name,
     pub aux_name_idx: usize,
     pub aux_name_parents: Vec<usize>,
@@ -367,10 +371,22 @@ enum AfterCompilation {
     DeclarationRange(Name, Syntax, Syntax),
 }
 
+/// Per-command pending work isolated across nested `elab_command` / `elab_nested_declaration` calls.
+struct SavedCommandWork {
+    compile_queue: Vec<CompileGroup>,
+    after_compile: Vec<AfterCompilation>,
+    after_compile_ranges: smallvec::SmallVec<[(Name, Syntax); 1]>,
+    decl_quotation: Option<hygiene::HandlerQuotation>,
+    class_def_checks: Vec<(Name, Syntax)>,
+    inline_marks: Vec<(Name, u8, bool)>,
+    implemented_by: Vec<(Name, Name)>,
+    decl_doc_lctx: Option<(crate::meta::Ctx, u64)>,
+}
+
 /// A staged auxiliary registration. When its layer is suspended, the registration's value stays with the
 /// layer until its environment is selected again.
 #[derive(Clone)]
-struct AuxRegistration {
+pub(super) struct AuxRegistration {
     layer: RecordLayer,
     restore: decl::AuxRestore,
     suspended: Option<decl::AuxRestore>,
@@ -506,6 +522,9 @@ pub struct Elab<C: Core> {
     pub parser_frontend: Option<Box<dyn ParserFrontend<C>>>,
     /// Lean's `sectionFVars`: the section variables' unique names (`varUIds`) with their locals in the declaration.
     pub section_fvars: Vec<(Name, Expr)>,
+    /// The section-variable local context (paired with `reset_generation`) captured before `addDecl`, for Verso
+    /// docstrings (`addPreDefDocs docCtx`).
+    pub(super) decl_doc_lctx: Option<(crate::meta::Ctx, u64)>,
     /// Lean's `letRecsToLift`: the `let rec` blocks registered, in registration order.
     pub let_recs_to_lift: Vec<Vec<let_rec::LetRecToLift>>,
     /// Lean's `defHeightOverrideExt`: the heights `getMaxHeight` takes for the structural `_f` helpers, abbreviations.
@@ -965,6 +984,7 @@ impl<C: Core> Elab<C> {
             syntax_ranges: Default::default(),
             parser_frontend: None,
             section_fvars: Vec::new(),
+            decl_doc_lctx: None,
             let_recs_to_lift: Vec::new(),
             height_overrides: rustc_hash::FxHashMap::default(),
             target_height: None,
@@ -1181,6 +1201,11 @@ impl<C: Core> Elab<C> {
     }
 
     /// Take the registrations of the selected environment out of the staging list.
+    /// The auxiliary registrations `commit_aux_info` takes, each at its position.
+    pub(in crate::elab) fn committable_aux_registrations(&self) -> Vec<(usize, AuxRegistration)> {
+        self.aux_restore.iter().enumerate().filter(|(_, r)| r.suspended.is_none()).map(|(i, r)| (i, r.clone())).collect()
+    }
+
     fn take_aux_registrations(&mut self) -> Vec<AuxRegistration> {
         if self.aux_restore.iter().all(|r| r.suspended.is_none()) {
             return std::mem::take(&mut self.aux_restore);
@@ -1276,6 +1301,7 @@ impl<C: Core> Elab<C> {
         // (Command.runTermElabM). The enclosing macro expansion unwinds when its command returns.
         self.term_reader.fixed = Default::default();
         self.section_fvars.clear();
+        self.decl_doc_lctx = None;
         self.let_recs_to_lift.clear();
         self.auto_bound = None;
         self.auto_bound_forbidden.clear();
