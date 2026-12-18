@@ -4065,6 +4065,9 @@ impl<'a> Engine<'a> {
             match self.step(cur, true)? {
                 Some(r) if matches!(self.view().val(r), Val::Neutral(..)) => {
                     if r == tortoise {
+                        if self.probe.is_some() {
+                            self.aborted = true;
+                        }
                         return Err(self.fail(Error::Unsupported(
                             "non-terminating weak-head reduction".into(),
                         )));

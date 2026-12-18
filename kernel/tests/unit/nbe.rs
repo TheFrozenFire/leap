@@ -2084,7 +2084,26 @@ mod tests {
             })
             .unwrap();
         }
-        let _ = prop;
+        let b0 = t.node(Node::Bound(0));
+        // `f (_ : Type 0) : Type 0 := Prop` ignores its argument.
+        let ignore_f = env.str_name(0, "ignore_f");
+        env.insert(Decl {
+            name: ignore_f,
+            params: vec![],
+            ty: t.node(Node::Pi(type0, type0)),
+            kind: Kind::Definition {
+                value: t.node(Node::Lam(type0, prop)),
+                hints: Hints::Regular(0),
+            },
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+        let ignore_f_e = t.constant(ignore_f, &[]);
+        let f_loop = t.node(Node::App(ignore_f_e, loop1_e));
+        let f_prop = t.node(Node::App(ignore_f_e, prop));
+        let _ = b0;
         t.freeze();
         let mut en = Engine::new(
             t,
@@ -2111,6 +2130,11 @@ mod tests {
                 );
             }
         }
+        // Inside an argument probe (`f loop1 =?= f Prop`), cycle detection must abort the probe
+        // and fall back to unfolding `f` rather than declining a valid equality.
+        let fl_v = en.eval(ROOT, f_loop).ok().unwrap();
+        let fp_v = en.eval(ROOT, f_prop).ok().unwrap();
+        assert_eq!(en.conv(fl_v, fp_v).ok(), Some(true));
     }
 
     #[test]
