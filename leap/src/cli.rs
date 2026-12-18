@@ -5257,8 +5257,8 @@ impl Workspace {
     }
 
     /// The release server's keys of the workspace's dependency packages that the root's manifest pins by git
-    /// revision (`build::dependency_cache::key`): the package with the most of the plan's modules first, those the plan
-    /// has none of last, in the manifest's order.
+    /// revision (`build::dependency_cache::key`), one archive each: the package with the most of the plan's modules
+    /// first, those the plan has none of last, in the manifest's order.
     fn package_keys(&self, plan: &Plan) -> Vec<(String, crate::artifact::Hash)> {
         let read = |path: &Path| std::fs::read_to_string(path).ok();
         let Some(manifest) = read(&self.dir.join("lake-manifest.json")) else { return Vec::new() };
@@ -5272,10 +5272,18 @@ impl Workspace {
         }
         packages.into_iter().filter_map(|package| {
             let (_, rev) = pins.iter().find(|(name, _)| name == package)?;
-            let own = read(&packages_dir.join(package).join("lake-manifest.json"))
-                .map_or_else(Vec::new, |m| crate::build::dependency_cache::pinned(&m).unwrap_or_default());
-            Some((package.to_string(), crate::build::dependency_cache::key(&base, package, rev, &own)))
+            Some((package.to_string(), crate::build::dependency_cache::key(&base, package, rev, &self.own_pins(package))))
         }).collect()
+    }
+
+    /// The packages, with their revisions, that the dependency package `package`'s own manifest pins: those it
+    /// depends on.
+    fn own_pins(&self, package: &str) -> Vec<(String, String)> {
+        let manifest = std::fs::read_to_string(self.dir.join("lake-manifest.json")).ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).unwrap_or_default();
+        let packages_dir = self.dir.join(manifest["packagesDir"].as_str().unwrap_or(".lake/packages"));
+        std::fs::read_to_string(packages_dir.join(package).join("lake-manifest.json")).ok()
+            .map_or_else(Vec::new, |m| crate::build::dependency_cache::pinned(&m).unwrap_or_default())
     }
 
     /// The workspace's packages configured by a `lakefile.lean`, by the name Lake's configuration trace gives each (the
@@ -5512,34 +5520,52 @@ impl Workspace {
             .unwrap_or_else(|| fail("the user's cache lacks a dependency module: build the workspace (`leap build`) first"));
         let root = crate::elab::lean_meta::cache_dir();
         let kept = portable_pack_indices(&dependencies, &entries);
-        let mut files = Vec::with_capacity(2 * kept.len());
-        for &i in &kept {
-            let (_, key, entry) = &entries[i];
-            files.push(PathBuf::from("index").join(crate::artifact::hex(key)));
-            let artifact = crate::artifact::path(cache.store(), &entry.artifact);
-            files.push(artifact.strip_prefix(&root).expect("the store in the user's cache").to_path_buf());
-        }
-        // What a build of the workspace derived from its dependency set, which a first build from the archive would
-        // otherwise make again: the set's dependency snapshot and kernel image, and the startup caches.
-        let set = self.dependency_set(&plan, &native_keys, cfg.no_olean, true)
-            .unwrap_or_else(|| fail("the user's cache lacks the workspace's dependency set: build the workspace (`leap build`) first"));
-        let derived = crate::build::dependency_cache::derived_files(&root, &load_set(&set.dir).key()).unwrap_or_else(|e| fail(&e));
-        let with = if derived.snapshots { ", with the set's snapshot and kernel image" } else { "" };
-        files.extend(derived.files);
+        let kept_set: std::collections::HashSet<usize> = kept.iter().copied().collect();
+        let keys = self.package_keys(&plan);
+        if keys.is_empty() { fail("the workspace's manifest pins no dependency package by git revision"); }
+        // What a build of the workspace derived from its dependency set, which a first build from the archives would
+        // otherwise make again (the set's dependency snapshot and kernel image, and the startup caches), goes with the
+        // archive of the package that depends on every other: the set is that package's closure.
+        let packages: std::collections::BTreeSet<&str> = dependencies.iter().filter_map(|m| m.package.as_deref()).collect();
+        let tops: Vec<&str> = keys.iter().map(|(p, _)| p.as_str()).filter(|&p| {
+            let own = self.own_pins(p);
+            packages.iter().all(|&q| q == p || own.iter().any(|(name, _)| name == q))
+        }).collect();
+        let top = (tops.len() == 1).then(|| tops[0]);
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
-        let Some((_, key)) = self.package_keys(&plan).into_iter().next() else {
-            fail("the workspace's manifest pins no dependency package by git revision")
-        };
-        let archive = crate::build::dependency_cache::pack(&key, &root, &files, out, threads).unwrap_or_else(|e| fail(&e));
-        let bytes = std::fs::metadata(&archive).map_or(0, |m| m.len());
-        let omitted = entries.len() - kept.len();
-        if omitted == 0 {
-            println!("packed {} ({} modules{with}, {} MB): {}", dependencies_label(&dependencies), kept.len(), bytes / 1_000_000, archive.display());
-        } else {
-            println!(
-                "packed {} ({} modules, {} path-dependent omitted{with}, {} MB): {}",
-                dependencies_label(&dependencies), kept.len(), omitted, bytes / 1_000_000, archive.display(),
-            );
+        for (package, key) in &keys {
+            let mine: Vec<usize> = kept.iter().copied().filter(|&i| dependencies[i].package.as_deref() == Some(package.as_str())).collect();
+            if mine.is_empty() { continue; }
+            let archive = out.join(crate::build::dependency_cache::archive_path(key));
+            // A package's archive at the same pins is the same, whichever workspace packed it first.
+            if archive.exists() {
+                println!("kept {package}'s archive, packed before: {}", archive.display());
+                continue;
+            }
+            let mut files = Vec::with_capacity(2 * mine.len());
+            for &i in &mine {
+                let (_, key, entry) = &entries[i];
+                files.push(PathBuf::from("index").join(crate::artifact::hex(key)));
+                let artifact = crate::artifact::path(cache.store(), &entry.artifact);
+                files.push(artifact.strip_prefix(&root).expect("the store in the user's cache").to_path_buf());
+            }
+            let mut with = "";
+            if top == Some(package.as_str()) {
+                let set = self.dependency_set(&plan, &native_keys, cfg.no_olean, true)
+                    .unwrap_or_else(|| fail("the user's cache lacks the workspace's dependency set: build the workspace (`leap build`) first"));
+                let derived = crate::build::dependency_cache::derived_files(&root, &load_set(&set.dir).key()).unwrap_or_else(|e| fail(&e));
+                if derived.snapshots { with = ", with the set's snapshot and kernel image"; }
+                files.extend(derived.files);
+            }
+            let archive = crate::build::dependency_cache::pack(key, &root, &files, out, threads).unwrap_or_else(|e| fail(&e));
+            let bytes = std::fs::metadata(&archive).map_or(0, |m| m.len());
+            let omitted = entries.iter().enumerate()
+                .filter(|&(i, _)| dependencies[i].package.as_deref() == Some(package.as_str()) && !kept_set.contains(&i)).count();
+            if omitted == 0 {
+                println!("packed {package} ({} modules{with}, {} MB): {}", mine.len(), bytes / 1_000_000, archive.display());
+            } else {
+                println!("packed {package} ({} modules, {omitted} path-dependent omitted{with}, {} MB): {}", mine.len(), bytes / 1_000_000, archive.display());
+            }
         }
         0
     }
@@ -5569,26 +5595,27 @@ impl Workspace {
 }
 
 /// The workspace's dependency modules from the release server's cache into the user's cache, its packages' archives
-/// (`keys`, [`Workspace::package_keys`]) tried in order until one is there, saying what came: `Unpacked` when an archive
-/// came, `Had` when the user's cache had one, `Missing` when the server has none or cannot be reached.
+/// (`keys`, [`Workspace::package_keys`]) each, saying what came: `Unpacked` when an archive came, `Had` when none did
+/// but the user's cache had one, `Missing` when the server has none or cannot be reached.
 fn fetch_dependencies(keys: Vec<(String, crate::artifact::Hash)>, cfg: BuildCfg) -> crate::build::dependency_cache::Got {
     use crate::build::dependency_cache::Got;
+    let mut got = Got::Missing;
     for (package, key) in keys {
         let downloading = || log_line(cfg, &format!("Downloading {package} from the leap cache..."));
         match crate::build::dependency_cache::get(&key, &crate::elab::lean_meta::cache_dir(), downloading) {
             Ok(Got::Unpacked { bytes, modules }) => {
                 log_line(cfg, &format!("downloaded {package} ({modules} modules, {} MB) from the leap cache", bytes / 1_000_000));
-                return Got::Unpacked { bytes, modules };
+                got = match got {
+                    Got::Unpacked { bytes: b, modules: m } => Got::Unpacked { bytes: b + bytes, modules: m + modules },
+                    _ => Got::Unpacked { bytes, modules },
+                };
             }
-            Ok(Got::Had) => return Got::Had,
+            Ok(Got::Had) => if matches!(got, Got::Missing) { got = Got::Had },
             Ok(Got::Missing) => {}
-            Err(e) => {
-                log_warn(cfg, &format!("warning: the leap cache: {e}"));
-                return Got::Missing;
-            }
+            Err(e) => log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")),
         }
     }
-    Got::Missing
+    got
 }
 
 fn exe_output_path(ws_dir: &Path, exe_file: &Path) -> PathBuf {

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # deferred-tier.sh: the leap cache's deferred tier end to end (leap/src/build/partial.rs). A producer builds a
-# workspace whose dependency is a git package and packs it (`leap cache pack`); a range-answering server serves the
-# archive and its deferred pack (deferred-tier/serve.py). Each consumer, in a home of its own on the checkout's toolchain
+# workspace whose dependency is a git package, itself on another git package, and packs them (`leap cache pack`): an
+# archive per package, the dependency set's snapshot and kernel image with the one that depends on the other; a
+# range-answering server serves the archives and their deferred packs (deferred-tier/serve.py). Each consumer, in a home of its own on the checkout's toolchain
 # set (deps/leap/NAME, NAME what `leapmeta-key.py dir HEAD` names), downloads it (`leap cache get`), which leaves the
 # dependency's artifacts partial, and builds the workspace:
 # - over the shipped kernel image, with the server down: the build fetches nothing, and the artifacts stay partial;
@@ -53,19 +54,22 @@ serve() {
 }
 stop() { [ -z "$server" ] || { kill "$server"; wait "$server" 2> /dev/null || true; server=; }; }
 
-# The dependency, a git package: a theorem whose proof only reading its value needs, and a definition.
+# The dependency's own dependency, a git package with a definition.
+mkdir -p "$work/base"
+printf 'import Lake\nopen Lake DSL\n\npackage base\n\nlean_lib Base\n' > "$work/base/lakefile.lean"
+printf 'def Base.one : Nat := 1\n' > "$work/base/Base.lean"
+cp "$repo/bench/leap-build/root/lean-toolchain" "$work/base/"
+git -C "$work/base" init -q -b main
+git -C "$work/base" add -A
+git -C "$work/base" -c user.name=t -c user.email=t@t commit -qm base
+# The dependency, a git package on Base: a theorem whose proof only reading its value needs, and a definition.
 mkdir -p "$work/dep/Dep"
-cat > "$work/dep/lakefile.lean" <<'LEAN'
-import Lake
-open Lake DSL
-
-package dep
-
-lean_lib Dep
-LEAN
-printf 'def Dep.val : Nat := 41\n\ntheorem Dep.val_pos : 0 < Dep.val := by decide\n' > "$work/dep/Dep/Basic.lean"
+printf 'import Lake\nopen Lake DSL\n\npackage dep\n\nrequire base from git "%s" @ "main"\n\nlean_lib Dep\n' "$work/base" > "$work/dep/lakefile.lean"
+printf 'import Base\n\ndef Dep.val : Nat := 40 + Base.one\n\ntheorem Dep.val_pos : 0 < Dep.val := by decide\n' > "$work/dep/Dep/Basic.lean"
 printf 'import Dep.Basic\n\ntheorem Dep.thm : Dep.val + 1 = 42 := by decide\n' > "$work/dep/Dep.lean"
 cp "$repo/bench/leap-build/root/lean-toolchain" "$work/dep/"
+(cd "$work/dep" && exec -a lake "$leap" update) > "$work/dep-update.log" 2>&1 || { cat "$work/dep-update.log" >&2; fail "lake update of dep failed"; }
+rm -rf "$work/dep/.lake"
 git -C "$work/dep" init -q -b main
 git -C "$work/dep" add -A
 git -C "$work/dep" -c user.name=t -c user.email=t@t commit -qm dep
@@ -93,7 +97,9 @@ printf '\n#check Dep.thm\n' >> Proof.lean
 leap build Root Proof > "$work/producer-again.log" 2>&1 || { cat "$work/producer-again.log" >&2; fail "the producer's second build failed"; }
 cp "$work/ws/Root.lean" "$work/ws/Proof.lean" .
 leap cache pack "$work/served" > "$work/pack.log" 2>&1 || { cat "$work/pack.log" >&2; fail "leap cache pack failed"; }
-grep -q "with the set's snapshot and kernel image" "$work/pack.log" || { cat "$work/pack.log" >&2; fail "the archive has no kernel image"; }
+grep -q "^packed dep .*with the set's snapshot and kernel image" "$work/pack.log" || { cat "$work/pack.log" >&2; fail "dep's archive has no kernel image"; }
+grep "^packed base " "$work/pack.log" | grep -qv "snapshot" || { cat "$work/pack.log" >&2; fail "no archive of base alone"; }
+[ "$(find "$work/served" -name '*.tar.zst' | wc -l)" = 2 ] || { find "$work/served" >&2; fail "not an archive per package"; }
 
 # consumer NAME: a fresh home and copy of the workspace, its dependency downloaded partial; HOME and the working
 # directory its.
@@ -105,6 +111,9 @@ consumer() {
   cd "$work/$1-ws"
   serve
   leap cache get > "$work/$1-get.log" 2>&1 || { cat "$work/$1-get.log" >&2; fail "$1: leap cache get failed"; }
+  for p in dep base; do
+    grep -q "^downloaded $p " "$work/$1-get.log" || { cat "$work/$1-get.log" >&2; fail "$1: leap cache get did not download $p's archive"; }
+  done
   ls "$HOME/.cache/leap/partial/"*.json > /dev/null 2>&1 || fail "$1: leap cache get left no partial artifact"
 }
 # partial: how many of the downloaded artifacts are still partial.
