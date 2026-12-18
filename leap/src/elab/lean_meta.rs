@@ -5145,7 +5145,7 @@ pub(crate) fn cache_dir() -> std::path::PathBuf {
     home_cache_dir()
 }
 
-/// The read-only home cache of a run that caches in its workspace ([`prepare_run_cache`]): the one cache whose module
+/// The read-only home cache of a run that caches apart from it ([`claim_workspace`]): the one cache whose module
 /// artifacts, index entries, snapshots and native libraries such a run takes without building or checking them again.
 /// What the run's own cache holds, the project could have written, so it is never a reason to skip a check.
 pub(crate) fn cache_base_dir() -> Option<std::path::PathBuf> {
@@ -5157,41 +5157,73 @@ pub(crate) fn home_cache_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("HOME").expect("HOME")).join(".cache/leap")
 }
 
-/// Names a run's cache in its workspace ([`prepare_run_cache`]) for the processes the run starts. Not a setting: a run
+/// Names a run's cache ([`claim_workspace`], [`prepare_script_cache`]) for the processes the run starts. Not a setting: a run
 /// sets it, and one that finds it set uses that cache.
 const RUN_CACHE_DIR: &str = "LEAP_RUN_CACHE_DIR";
 
-/// The home cache's directories a run's cache links in: what resolving the workspace and starting a process read, and
-/// nothing that lets a module skip its build or its check. Those (artifacts, index entries, snapshots, native libraries)
+/// The home cache's entries a run's cache links in: what resolving the workspace and starting a process read, the image
+/// hashes, and the libraries linked from a workspace's own native code (keyed by their inputs' content), but nothing that
+/// lets a module skip its build or its check. Those (artifacts, index entries, snapshots, precompiled module libraries)
 /// the run reads from the home cache itself ([`cache_base_dir`]); region packs and file stamps it does without.
-const RUN_CACHE_LINKED: &[&str] =
-    &["resolver", "startup", "startup-files", "package-configs", "lake-config", "options", "image-hashes", "toolchains"];
+const RUN_CACHE_LINKED: &[&str] = &[
+    "resolver", "startup", "startup-files", "package-configs", "lake-config", "options", "image-hashes", "toolchains",
+    "native/libraries",
+];
 
-/// When `$HOME/.cache/leap` cannot be written (a verifier's sandbox, whose image warmed it read-only), a command that
-/// builds in `workspace` runs over a state of its own: [`make_run_cache`] clears the workspace's `.lake/leap` and caches
-/// in `.lake/leap/run-cache`, and the processes the command starts inherit that cache. Called before the command starts
+/// When `$HOME/.cache/leap` cannot be written (a verifier's sandbox, whose image warmed it read-only), a command runs in
+/// one workspace over a state of its own. The first workspace a command opens makes its run: [`make_run_cache`] clears
+/// the workspace's `.lake/leap` and caches in `.lake/leap/run-cache`, which the processes the command starts inherit.
+/// The run builds in no other workspace, whose state it has not cleared. The first call comes before the command
+/// starts a thread or a process.
+pub(crate) fn claim_workspace(workspace: &std::path::Path) -> Result<(), String> {
+    let workspace = std::fs::canonicalize(workspace).map_err(|e| format!("{}: {e}", workspace.display()))?;
+    if let Some(run) = std::env::var_os(RUN_CACHE_DIR) {
+        let own = workspace.join(".lake/leap/run-cache");
+        return if std::path::Path::new(&run) == own {
+            Ok(())
+        } else {
+            Err(format!("{} is read-only, and this command caches in {}: it builds in no other workspace, such as {}",
+                home_cache_dir().display(), std::path::Path::new(&run).display(), workspace.display()))
+        };
+    }
+    let Some(home) = read_only_home()? else { return Ok(()) };
+    let dir = make_run_cache(&home, &workspace)
+        .map_err(|e| format!("{} is read-only and no cache could be made in {}/.lake/leap: {e}", home.display(), workspace.display()))?;
+    leap_sys::process::set_env_var(RUN_CACHE_DIR, &dir);
+    Ok(())
+}
+
+/// A cache of its own in the temporary directory, removed when the process exits, for a command that runs a script and
+/// builds in no workspace (`lean --run`) while `$HOME/.cache/leap` cannot be written. Called before the command starts
 /// a thread or a process.
-pub(crate) fn prepare_run_cache(workspace: &std::path::Path) {
-    if std::env::var_os(RUN_CACHE_DIR).is_some() || std::env::var_os("HOME").is_none() {
-        return;
+pub(crate) fn prepare_script_cache() -> Result<(), String> {
+    if std::env::var_os(RUN_CACHE_DIR).is_some() {
+        return Ok(());
     }
-    let home = home_cache_dir();
-    match writable(&home) {
-        Ok(true) => return,
-        Ok(false) => {}
-        Err(e) => {
-            eprintln!("error: cannot tell whether {} is writable: {e}", home.display());
-            std::process::exit(1);
+    let Some(home) = read_only_home()? else { return Ok(()) };
+    let dir = std::env::temp_dir().join(format!("leap-run-{}-{}", std::process::id(), unique_suffix()));
+    let made = std::fs::create_dir(&dir).and_then(|()| {
+        leap_sys::process::remove_dir_at_exit(dir.clone());
+        RUN_CACHE_LINKED.iter().try_for_each(|sub| link_tree(&home.join(sub), &dir.join(sub)))
+    });
+    made.map_err(|e| format!("{} is read-only and no cache could be made in {}: {e}", home.display(), dir.display()))?;
+    leap_sys::process::set_env_var(RUN_CACHE_DIR, &dir);
+    Ok(())
+}
+
+/// The home cache when it cannot be written, probed once per process.
+fn read_only_home() -> Result<Option<std::path::PathBuf>, String> {
+    static PROBED: std::sync::OnceLock<Result<Option<std::path::PathBuf>, String>> = std::sync::OnceLock::new();
+    PROBED.get_or_init(|| {
+        if std::env::var_os("HOME").is_none() {
+            return Ok(None);
         }
-    }
-    let state = workspace.join(".lake/leap");
-    match make_run_cache(&home, &state) {
-        Ok(dir) => leap_sys::process::set_env_var(RUN_CACHE_DIR, &dir),
-        Err(e) => {
-            eprintln!("error: {} is read-only and no cache could be made under {}: {e}", home.display(), state.display());
-            std::process::exit(1);
+        let home = home_cache_dir();
+        match writable(&home) {
+            Ok(writable) => Ok((!writable).then_some(home)),
+            Err(e) => Err(format!("cannot tell whether {} is writable: {e}", home.display())),
         }
-    }
+    }).clone()
 }
 
 /// Whether `dir` can be written, made if missing: `Ok(false)` only for a refusal (read-only filesystem, no permission),
@@ -5229,14 +5261,21 @@ fn unique_suffix() -> String {
     format!("{nanos:x}")
 }
 
-/// The cache of a run in the workspace whose leap state is `state` (`.lake/leap`): `state/run-cache`, with
-/// [`RUN_CACHE_LINKED`] linked from `base` (directories made, files linked, a lock, lease or build marker copied, since a
-/// run opens those to write). The run holds `state/run.lock` until it exits, waiting for another run in the workspace to
-/// end, and first removes everything else in `state`. The project can write `.lake`, so nothing found there before
-/// the run is read: not a cache, a dependency set or its memo, a plan, or a module's checkpoint from an earlier build.
-fn make_run_cache(base: &std::path::Path, state: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+/// The cache of a run in `workspace` (canonical): `.lake/leap/run-cache`, with [`RUN_CACHE_LINKED`] linked from
+/// `base` ([`link_tree`]). The run holds `.lake/leap/run.lock` until it exits, waiting for another run in the workspace
+/// to end, and first removes everything else in `.lake/leap`. The project can write `.lake`, so nothing found there
+/// before the run is read: not a cache, a dependency set or its memo, a plan, or a module's checkpoint from an earlier
+/// build. A `.lake` that is a link is refused, so the removal stays in the workspace.
+fn make_run_cache(base: &std::path::Path, workspace: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
     use std::os::unix::fs::OpenOptionsExt;
-    // A link in place of a directory or the lock is replaced, and what it points to is left alone.
+    let lake = workspace.join(".lake");
+    match std::fs::symlink_metadata(&lake) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(std::io::Error::other(format!("{} is not a directory", lake.display()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir(&lake)?,
+        Err(e) => return Err(e),
+    }
+    // A link in place of `leap` or the lock is replaced, and what it points to is left alone.
     let replace_unless = |path: &std::path::Path, keep: fn(&std::fs::FileType) -> bool| -> std::io::Result<()> {
         match std::fs::symlink_metadata(path) {
             Ok(meta) if keep(&meta.file_type()) => Ok(()),
@@ -5246,18 +5285,19 @@ fn make_run_cache(base: &std::path::Path, state: &std::path::Path) -> std::io::R
             Err(e) => Err(e),
         }
     };
-    replace_unless(state, std::fs::FileType::is_dir)?;
-    std::fs::create_dir_all(state)?;
+    let state = lake.join("leap");
+    replace_unless(&state, std::fs::FileType::is_dir)?;
+    std::fs::create_dir_all(&state)?;
     let lock_path = state.join("run.lock");
     replace_unless(&lock_path, std::fs::FileType::is_file)?;
     let lock = std::fs::OpenOptions::new().create(true).write(true).custom_flags(libc::O_NOFOLLOW).open(&lock_path)?;
     if lock.try_lock().is_err() {
-        eprintln!("waiting for another leap run in {} to end", state.display());
+        eprintln!("waiting for another leap run in {} to end", workspace.display());
         lock.lock()?;
     }
     // Held until the process exits.
     std::mem::forget(lock);
-    for entry in std::fs::read_dir(state)? {
+    for entry in std::fs::read_dir(&state)? {
         let entry = entry?;
         if entry.file_name() == "run.lock" {
             continue;
@@ -5272,32 +5312,32 @@ fn make_run_cache(base: &std::path::Path, state: &std::path::Path) -> std::io::R
     Ok(dir)
 }
 
+/// `from` at `to`: a directory made with its entries linked in turn, a file linked, a link copied, and a lock, lease or
+/// build marker copied, since a run opens those to write. Nothing when `from` is missing.
 fn link_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-    let entries = match std::fs::read_dir(from) {
-        Ok(entries) => entries,
+    let kind = match std::fs::symlink_metadata(from) {
+        Ok(meta) => meta.file_type(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
-    std::fs::create_dir_all(to)?;
-    for entry in entries {
-        let entry = entry?;
-        let (source, target) = (entry.path(), to.join(entry.file_name()));
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            link_tree(&source, &target)?;
-        } else if kind.is_symlink() {
-            std::os::unix::fs::symlink(std::fs::read_link(&source)?, &target)?;
-        } else if source.extension().is_some_and(|x| x == "lock" || x == "lease" || x == "build") {
-            // Written beside its place and renamed into it, so an interrupted copy is never taken for the file.
-            let staging = target.with_extension(format!("tmp-{}", std::process::id()));
-            std::fs::copy(&source, &staging)?;
-            let mut perms = std::fs::metadata(&staging)?.permissions();
-            std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o644);
-            std::fs::set_permissions(&staging, perms)?;
-            std::fs::rename(&staging, &target)?;
-        } else {
-            std::os::unix::fs::symlink(&source, &target)?;
+    if kind.is_dir() {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            link_tree(&entry.path(), &to.join(entry.file_name()))?;
         }
+    } else if kind.is_symlink() {
+        std::os::unix::fs::symlink(std::fs::read_link(from)?, to)?;
+    } else if from.extension().is_some_and(|x| x == "lock" || x == "lease" || x == "build") {
+        // Written beside its place and renamed into it, so an interrupted copy is never taken for the file.
+        let staging = to.with_extension(format!("tmp-{}", std::process::id()));
+        std::fs::copy(from, &staging)?;
+        let mut perms = std::fs::metadata(&staging)?.permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o644);
+        std::fs::set_permissions(&staging, perms)?;
+        std::fs::rename(&staging, to)?;
+    } else {
+        std::os::unix::fs::symlink(from, to)?;
     }
     Ok(())
 }
@@ -5308,18 +5348,20 @@ mod run_cache_tests {
 
     /// A run's cache is made new, and the workspace's leap state goes with it: a cache, a dependency set's memo or a
     /// checkpoint the project planted or an interrupted run left is removed rather than read, and the home cache's
-    /// directories that could make a module skip its build or check are not linked in at all.
+    /// entries that could make a module skip its build or check are not linked in at all.
     #[test]
     fn a_run_starts_from_no_state_and_links_no_trusted_directory() {
         let root = std::env::temp_dir().join(format!("leap-run-cache-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (home, ws) = (root.join("home"), root.join("ws"));
-        for dir in ["resolver/abc", "startup/k", "artifacts/00", "index", "snapshots/s", "native/precompiled"] {
+        for dir in ["resolver/abc", "startup/k", "artifacts/00", "index", "snapshots/s", "native/precompiled", "native/libraries"] {
             std::fs::create_dir_all(home.join(dir)).unwrap();
         }
         std::fs::write(home.join("resolver/abc/plan.json"), "{}").unwrap();
         std::fs::write(home.join("startup/k/image"), "image").unwrap();
         std::fs::write(home.join("startup/k.lease"), "").unwrap();
+        std::fs::write(home.join("image-hashes"), "").unwrap();
+        std::fs::write(home.join("native/libraries/ab.so"), "").unwrap();
         std::fs::write(home.join("index/aa"), "{}").unwrap();
         let state = ws.join(".lake/leap");
         // What a checkout can bring along: a pre-filled cache (an interrupted run's, truncated), a dependency set's memo
@@ -5330,16 +5372,18 @@ mod run_cache_tests {
         std::fs::write(state.join("dependency-set.json"), "{\"set\": \"/elsewhere\"}").unwrap();
         std::fs::create_dir_all(state.join("set/artifacts")).unwrap();
         std::fs::create_dir_all(state.join("build/checkpoints")).unwrap();
-        let dir = make_run_cache(&home, &state).unwrap();
+        let dir = make_run_cache(&home, &ws).unwrap();
         assert_eq!(dir, state.join("run-cache"));
         let mut left: Vec<_> = std::fs::read_dir(&state).unwrap().map(|e| e.unwrap().file_name()).collect();
         left.sort();
         assert_eq!(left, ["run-cache", "run.lock"], "the workspace's state before the run");
         assert!(!dir.join("index").exists(), "a planted cache");
         assert_eq!(std::fs::read_link(dir.join("resolver/abc/plan.json")).unwrap(), home.join("resolver/abc/plan.json"));
+        assert_eq!(std::fs::read_link(dir.join("image-hashes")).unwrap(), home.join("image-hashes"));
+        assert_eq!(std::fs::read_link(dir.join("native/libraries/ab.so")).unwrap(), home.join("native/libraries/ab.so"));
         let lease = std::fs::symlink_metadata(dir.join("startup/k.lease")).unwrap();
         assert!(lease.is_file() && !lease.permissions().readonly(), "a lease is the run's own file");
-        for trusted in ["artifacts", "index", "snapshots", "native"] {
+        for trusted in ["artifacts", "index", "snapshots", "native/precompiled"] {
             assert!(!dir.join(trusted).exists(), "{trusted} linked into a run's cache");
         }
         // The run holds the workspace until it ends.
@@ -5347,13 +5391,19 @@ mod run_cache_tests {
         assert!(lock.try_lock().is_err(), "another run in the workspace");
         // A project that makes `.lake/leap` a link elsewhere: the link is replaced, its target untouched.
         let elsewhere = root.join("elsewhere");
-        std::fs::create_dir_all(elsewhere.join("planted")).unwrap();
+        std::fs::create_dir_all(elsewhere.join("leap/planted")).unwrap();
         let ws2 = root.join("ws2");
         std::fs::create_dir_all(ws2.join(".lake")).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, ws2.join(".lake/leap")).unwrap();
-        make_run_cache(&home, &ws2.join(".lake/leap")).unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("leap"), ws2.join(".lake/leap")).unwrap();
+        make_run_cache(&home, &ws2).unwrap();
         assert!(!std::fs::symlink_metadata(ws2.join(".lake/leap")).unwrap().file_type().is_symlink());
-        assert!(elsewhere.join("planted").is_dir());
+        assert!(elsewhere.join("leap/planted").is_dir());
+        // One that makes `.lake` a link: refused, its target untouched.
+        let ws3 = root.join("ws3");
+        std::fs::create_dir_all(&ws3).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, ws3.join(".lake")).unwrap();
+        assert!(make_run_cache(&home, &ws3).is_err());
+        assert!(elsewhere.join("leap/planted").is_dir());
         assert_eq!(writable(&root).ok(), Some(true));
         std::fs::remove_dir_all(&root).unwrap();
     }
