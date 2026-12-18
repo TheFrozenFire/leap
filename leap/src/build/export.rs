@@ -914,9 +914,8 @@ mod tests {
             Source::Lazy(ConstSection::parse(&a).unwrap(), DecodeMemo::default()),
             Source::Lazy(ConstSection::parse(&b).unwrap(), DecodeMemo::default()),
             Source::Lazy(ConstSection::parse(c).unwrap(), DecodeMemo::default()),
-        ], &modules);
-        let env = three(&section(&[&thm(pe, h2e)])).unwrap();
-        assert_eq!(env.at[&t].0, 2);
+        ], &modules).map(|env| env.at[&t].0);
+        assert_eq!(three(&section(&[&thm(pe, h2e)])), Ok(2));
         let refused = three(&section(&[&thm(qe, h2e)])).err().expect("a conflict");
         assert_eq!(refused, "import C failed, environment already contains 'T' from A");
         let kept = Env::new(vec![
