@@ -881,12 +881,15 @@ mod tests {
         let mul = input.env.name_map()["Nat.mul"];
         let pow = input.env.name_map()["Nat.pow"];
         let succ = input.env.name_map()["Nat.succ"];
+        let zero_ctor = input.env.name_map()["Nat.zero"];
         let a = input.t.node(Node::Nat((BigUint::from(1u32) << 64usize).into()));
         let max = input.t.node(Node::Nat(BigUint::from(u64::MAX).into()));
         let f = input.t.constant(mul, &[]);
         let partial = input.t.app(f, a);
         let product = input.t.app(partial, a);
         let s = input.t.constant(succ, &[]);
+        let z = input.t.constant(zero_ctor, &[]);
+        let succ_zero = input.t.app(s, z);
         let next = input.t.app(s, max);
         let one = input.t.node(Node::Nat(BigUint::from(1u32).into()));
         let id = input.t.app(f, one);
@@ -896,11 +899,11 @@ mod tests {
             assert_eq!(input.whnf_under(vec![], a, 0).unwrap(), a);
             assert_eq!(input.infer_under(vec![], a, 0).is_ok(), limit >= 16);
             assert_eq!(input.infer_under(vec![], one, 0).is_ok(), limit >= 8);
-            for (expr, size) in [(product, 24), (next, 16), (wrapped, 16)] {
+            for (expr, size) in [(succ_zero, 8), (product, 24), (next, 16), (wrapped, 16)] {
                 let result = input.whnf_under(vec![], expr, 0);
                 if limit < size {
                     let err = result.unwrap_err();
-                    assert!(matches!(err, crate::error::Error::Unsupported(_)) && err.to_string().contains("maximum"), "{err}");
+                    assert!(matches!(err, crate::error::Error::Unsupported(_)) && err.to_string().contains("LEAN_NAT_MAX_SIZE"), "{err}");
                 } else {
                     result.unwrap();
                 }
@@ -913,11 +916,28 @@ mod tests {
         for op in [mul, pow] {
             assert_eq!(frozen.verdicts.1.get(&op), Some(&true));
         }
-        let mut thawed = thaw(&frozen, NonZeroUsize::MIN);
+        let mut thawed = thaw(&frozen, NonZeroUsize::new(2).unwrap());
         crate::native::VERIFICATIONS.with(|n| n.set(0));
         checks(&mut thawed);
         checks(&mut thawed);
         assert_eq!(crate::native::VERIFICATIONS.with(|n| n.get()), 0);
+        // Declaration check (multi-threaded flush) honours the same process limit.
+        let cp = thawed.checkpoint().unwrap();
+        let def_name = thawed.str_name(0, "TestNatLit");
+        let a_thawed = thawed.node(Node::Nat((BigUint::from(1u32) << 64usize).into()));
+        let nat_thawed = thawed.node(Node::Const(thawed.env.name_map()["Nat"], vec![]));
+        thawed.declare(crate::declaration::Declaration::Definition {
+            signature: crate::declaration::Signature { name: def_name, params: vec![], ty: nat_thawed },
+            value: a_thawed,
+            hints: crate::env::Hints::Regular(0),
+            safety: crate::declaration::Safety::Safe,
+        }).unwrap();
+        let decl_res = thawed.flush();
+        assert_eq!(decl_res.is_ok(), limit >= 16);
+        if let Err(err) = decl_res {
+            assert!(err.to_string().contains("LEAN_NAT_MAX_SIZE"), "{err}");
+        }
+        thawed.rollback(cp).unwrap();
     }
 
     /// A frozen base carries the native verdicts of the operations it declares into every input thawed from it.
