@@ -543,7 +543,7 @@ private theorem Worker.Engine.whnf (own : Option InputId) (t : term.Terms) (e : 
 
 -- The full and checking-snapshot key invariants each travel with the unchanged
 -- environment. The name induction itself only needs their shared bounds.
-private theorem worker_fixed_post {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
+theorem worker_fixed_post {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
     (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
     (teuc : TEUCFrame.holds en.t en.env en.context en')
     (key : NamesKey.of en' = NamesKey.of en)
@@ -12836,7 +12836,7 @@ private theorem worker_run (own : Option InputId) (t : term.Terms) (e : env.Envi
 
 end WorkerSteps
 
-private theorem same_names_key {en en' : nbe.Engine}
+theorem same_names_key {en en' : nbe.Engine}
     (eq : (en'.env, en'.known, en'.context, en'.params, en'.locals) =
       (en.env, en.known, en.context, en.params, en.locals)) : NamesKey.of en' = NamesKey.of en :=
   congrArg (fun t : env.Environment × nbe.Known × synthetic.Context × alloc.vec.Vec U32 ×
