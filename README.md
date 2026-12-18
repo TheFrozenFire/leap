@@ -1,4 +1,4 @@
-# leap 🐸
+# leap <img src="assets/leap-frog.gif" width="48" align="absmiddle" alt="">
 
 Leap is a **fast, experimental Lean 4 toolchain** written from scratch in Rust. It runs on existing Lean 4 projects as a drop-in `lake` replacement.
 

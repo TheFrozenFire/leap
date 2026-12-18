@@ -6,6 +6,7 @@ public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
 public import LeapRefinement.Host.Twin.Same.L001_1
 public import LeapRefinement.Host.Twin.Same.L001_3
+public import LeapRefinement.Host.Twin.Same.L002_3
 public import LeapRefinement.Host.Twin.Same.L002_4
 public import LeapRefinement.Host.Twin.Same.L004_6
 public import LeapRefinement.Host.Twin.Same.L005_5

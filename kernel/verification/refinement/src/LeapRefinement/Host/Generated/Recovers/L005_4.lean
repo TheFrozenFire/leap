@@ -4,6 +4,7 @@ module
 public import LeapRefinement.Host.Generated.Bodies.L005_4
 public import LeapRefinement.Host.Generated.Recovers.L000_7
 public import LeapRefinement.Host.Generated.Recovers.L002_5
+public import LeapRefinement.Host.Generated.Recovers.L004_5
 public import LeapRefinement.Host.Generated.Recovers.L004_6
 public import LeapRefinement.Host.Generated.Recovers.L004_7
 import all Aeneas.Std.Alloc.Vec.IntoIter

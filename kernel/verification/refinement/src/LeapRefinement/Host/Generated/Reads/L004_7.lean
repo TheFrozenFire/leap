@@ -3,8 +3,6 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L004_7
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Generated.Reads.L000_1
-public import LeapRefinement.Host.Generated.Reads.L000_6
 public import LeapRefinement.Host.Generated.Reads.L001_1
 public import LeapRefinement.Host.Generated.Reads.L001_7
 public import LeapRefinement.Host.Generated.Reads.L002_0
@@ -18,8 +16,6 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.parse.views.Input.relocate_minted_prefix
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.parse.views.Input.screen_copy_names_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.parse.views.Input.view_declaration_name_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.parse.views.ModuleViews.release_dependents
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.parse.views.prop_cheap
@@ -30,4 +26,6 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.sc
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.Storage.unpack
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.StorageView.view_node
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.term.Terms.new
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.term.Terms.param_levels
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L004_7

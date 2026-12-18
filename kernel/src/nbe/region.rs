@@ -133,6 +133,7 @@ enum EvacItem {
         values: Vec<ValRef>,
     },
     EnvPruned {
+        indexed: bool,
         parent: EnvRef,
         len: u32,
         subst: SubstRef,
@@ -425,6 +426,7 @@ impl Engine<'_> {
         vals_mark: usize,
         envs_mark: usize,
         substs_mark: usize,
+        frame_ids: &EnvIndex,
     ) -> EvacPlan {
         let mut items: Vec<EvacItem> = Vec::new();
         let mut nats: Vec<Arc<BigUint>> = Vec::new();
@@ -579,7 +581,12 @@ impl Engine<'_> {
                                 } else {
                                     Vec::new()
                                 };
+                                // Only an indexed frame has the canonical width and
+                                // origin determined by the mask and captured cells.
+                                let hash = env_frame_hash(&s.envs, &s.frame_values, e);
+                                let indexed = frame_ids.get(hash, |id| id == e).is_some();
                                 EvacItem::EnvPruned {
+                                    indexed,
                                     parent: resolve_e(node.parent),
                                     len: node.len,
                                     subst: sref,
@@ -788,30 +795,25 @@ impl Engine<'_> {
                         SubstRef::Pre(k) => k,
                         SubstRef::Plan(j) => new_substs[j],
                     };
-                    let hash = binding_hash(p, v);
-                    let e = if let Some(found) = self.lookup_extended(hash, p, v) {
-                        found
+                    // Copy the captured substitution. The ordinary extension
+                    // index assumes it can be recovered from the parent.
+                    let e = env_id(self.s.envs.len());
+                    let p_node = self.s.envs[p.0 as usize];
+                    let base_id = if p_node.is_frame() || p_node.len == 0 {
+                        p
                     } else {
-                        let e = env_id(self.s.envs.len());
-                        let p_node = self.s.envs[p.0 as usize];
-                        let base_id = if p_node.is_frame() || p_node.len == 0 {
-                            p
-                        } else {
-                            p_node.base_env()
-                        };
-                        let presence = (p_node.presence << 1) | 1;
-                        self.s.envs.push(EnvNode {
-                            parent: p,
-                            value: v,
-                            len,
-                            subst: sb,
-                            link: base_id.0,
-                            pruned: ROOT,
-                            presence,
-                        });
-                        self.insert_extended(hash, e);
-                        e
+                        p_node.base_env()
                     };
+                    let presence = (p_node.presence << 1) | 1;
+                    self.s.envs.push(EnvNode {
+                        parent: p,
+                        value: v,
+                        len,
+                        subst: sb,
+                        link: base_id.0,
+                        pruned: ROOT,
+                        presence,
+                    });
                     new_envs[idx] = e;
                 }
                 EvacItem::EnvDense { len, subst, values } => {
@@ -841,6 +843,7 @@ impl Engine<'_> {
                     new_envs[idx] = e;
                 }
                 EvacItem::EnvPruned {
+                    indexed,
                     parent,
                     len,
                     subst,
@@ -857,46 +860,8 @@ impl Engine<'_> {
                         SubstRef::Plan(j) => new_substs[j],
                     };
                     let resolved = resolve_values(values, &new_vals);
-                    let standard_frame = p == ROOT && len == 64 - presence.leading_zeros();
-                    let e = if standard_frame && presence.is_power_of_two() {
-                        let v = resolved[0];
-                        let hash = frame_hash_one(sb, presence, v);
-                        if let Some(found) = self.lookup_frame_one(hash, sb, presence, v) {
-                            found
-                        } else {
-                            let f = env_id(self.s.envs.len());
-                            self.s.envs.push(EnvNode {
-                                parent: ROOT,
-                                value: v,
-                                len,
-                                subst: sb,
-                                link: ENV_PRUNED,
-                                pruned: ROOT,
-                                presence,
-                            });
-                            self.insert_frame_id(hash, f);
-                            f
-                        }
-                    } else if standard_frame {
-                        let hash = frame_hash(sb, presence, &resolved);
-                        if let Some(found) = self.lookup_frame_slice(hash, sb, presence, &resolved) {
-                            found
-                        } else {
-                            let start = frame_id(self.s.frame_values.len());
-                            self.s.frame_values.extend_from_slice(&resolved);
-                            let f = env_id(self.s.envs.len());
-                            self.s.envs.push(EnvNode {
-                                parent: ROOT,
-                                value: V(0),
-                                len,
-                                subst: sb,
-                                link: start | ENV_PRUNED,
-                                pruned: ROOT,
-                                presence,
-                            });
-                            self.insert_frame_id(hash, f);
-                            f
-                        }
+                    new_envs[idx] = if indexed {
+                        self.intern_frame(sb, presence, &resolved)
                     } else {
                         // Preserve the width and parent of a sparse chain chunk.
                         let (start, inline_v) = if presence.is_power_of_two() {
@@ -906,19 +871,8 @@ impl Engine<'_> {
                             self.s.frame_values.extend_from_slice(&resolved);
                             (st, V(0))
                         };
-                        let f = env_id(self.s.envs.len());
-                        self.s.envs.push(EnvNode {
-                            parent: p,
-                            value: inline_v,
-                            len,
-                            subst: sb,
-                            link: start | ENV_PRUNED,
-                            pruned: ROOT,
-                            presence,
-                        });
-                        f
+                        self.sparse_frame(p, len, sb, presence, start, inline_v)
                     };
-                    new_envs[idx] = e;
                 }
                 EvacItem::Val(ev, stuck) => {
                     let v = match ev {
@@ -1059,7 +1013,14 @@ impl Engine<'_> {
         for &(_, target) in &unfolded {
             roots.push(target);
         }
-        let plan = self.evacuate(&roots, stamped, frame.vals_mark, frame.envs_mark, frame.substs_mark);
+        let plan = self.evacuate(
+            &roots,
+            stamped,
+            frame.vals_mark,
+            frame.envs_mark,
+            frame.substs_mark,
+            &frame.scratch.frame_ids,
+        );
         let before = self.s.vals.len();
         self.truncate_to_frame(&frame);
         if resume {
@@ -1517,96 +1478,6 @@ impl Engine<'_> {
     pub(super) fn insert_eval_region(&mut self, key: u64, v: V) {
         if let Some(f) = &mut self.region {
             f.scratch.eval.insert(key, v);
-        }
-    }
-
-    #[inline]
-    pub(super) fn lookup_extended(&self, hash: u32, parent: EnvId, value: V) -> Option<EnvId> {
-        let envs = &self.s.envs;
-        let matches = |id: EnvId| {
-            let n = &envs[id.0 as usize];
-            n.parent == parent && n.value == value
-        };
-        if let Some(e) = self.s.extended.get(hash, matches) {
-            return Some(e);
-        }
-        if let Some(f) = &self.region {
-            if let Some(e) = f.scratch.extended.get(hash, matches) {
-                return Some(e);
-            }
-        }
-        None
-    }
-
-    #[inline]
-    pub(super) fn insert_extended(&mut self, hash: u32, e: EnvId) {
-        let envs = &self.s.envs;
-        let idx = if let Some(f) = self.region.as_mut() {
-            &mut f.scratch.extended
-        } else {
-            &mut self.s.extended
-        };
-        if let Probe::Vacant(slot) = idx.probe(
-            hash,
-            |id| id == e,
-            |id| {
-                let n = envs[id.0 as usize];
-                binding_hash(n.parent, n.value)
-            },
-        ) {
-            idx.insert_at(slot, hash, e);
-        }
-    }
-
-    #[inline]
-    pub(super) fn lookup_frame_one(&self, hash: u32, subst: u32, m: u64, v: V) -> Option<EnvId> {
-        let envs = &self.s.envs;
-        let matches = |id: EnvId| {
-            let f = &envs[id.0 as usize];
-            f.subst == subst && f.presence == m && f.value == v
-        };
-        if let Some(e) = self.s.frame_ids.get(hash, matches) {
-            return Some(e);
-        }
-        if let Some(fr) = &self.region {
-            if let Some(e) = fr.scratch.frame_ids.get(hash, matches) {
-                return Some(e);
-            }
-        }
-        None
-    }
-
-    #[inline]
-    pub(super) fn lookup_frame_slice(&self, hash: u32, subst: u32, m: u64, captured: &[V]) -> Option<EnvId> {
-        let envs = &self.s.envs;
-        let values = &self.s.frame_values;
-        let matches = |id: EnvId| {
-            let f = &envs[id.0 as usize];
-            let old = f.frame_start() as usize;
-            f.subst == subst && f.presence == m && values[old..old + captured.len()] == *captured
-        };
-        if let Some(e) = self.s.frame_ids.get(hash, matches) {
-            return Some(e);
-        }
-        if let Some(fr) = &self.region {
-            if let Some(e) = fr.scratch.frame_ids.get(hash, matches) {
-                return Some(e);
-            }
-        }
-        None
-    }
-
-    #[inline]
-    pub(super) fn insert_frame_id(&mut self, hash: u32, f_id: EnvId) {
-        let envs = &self.s.envs;
-        let values = &self.s.frame_values;
-        let idx = if let Some(fr) = self.region.as_mut() {
-            &mut fr.scratch.frame_ids
-        } else {
-            &mut self.s.frame_ids
-        };
-        if let Probe::Vacant(slot) = idx.probe(hash, |id| id == f_id, |id| env_frame_hash(envs, values, id)) {
-            idx.insert_at(slot, hash, f_id);
         }
     }
 

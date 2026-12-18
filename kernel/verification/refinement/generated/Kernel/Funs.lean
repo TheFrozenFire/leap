@@ -13116,7 +13116,7 @@ def num_bigint.biguint.BigUint.Insts.CoreHashHash : core.hash.Hash
 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_nat_id]:
-    Source: 'src/nbe/region.rs', lines 1424:4-1430:5 -/
+    Source: 'src/nbe/region.rs', lines 1336:4-1342:5 -/
 def nbe.region.Engine.insert_nat_id
   (self : nbe.Engine) (n : alloc.sync.Arc num_bigint.biguint.BigUint)
   (v : nbe.V) :
@@ -13148,7 +13148,7 @@ def nbe.region.Engine.insert_nat_id
     _root_.Aeneas.Std.Result.ok { self with region := o1 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_nat_id]:
-    Source: 'src/nbe/region.rs', lines 1411:4-1421:5 -/
+    Source: 'src/nbe/region.rs', lines 1323:4-1333:5 -/
 def nbe.region.Engine.lookup_nat_id
   (self : nbe.Engine) (n : alloc.sync.Arc num_bigint.biguint.BigUint) :
   Result (Option nbe.V)
@@ -13186,7 +13186,7 @@ def nbe.region.Engine.lookup_nat_id
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::in_region]:
-    Source: 'src/nbe/region.rs', lines 301:4-303:5 -/
+    Source: 'src/nbe/region.rs', lines 302:4-304:5 -/
 def nbe.region.Engine.in_region (self : nbe.Engine) : Result Bool := do
   _root_.Aeneas.Std.Result.ok (core.option.Option.is_some self.region)
 
@@ -15703,7 +15703,7 @@ def nbe.V.Insts.CoreDefaultDefault : core.default.Default nbe.V := {
 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_head]:
-    Source: 'src/nbe/region.rs', lines 1468:4-1474:5 -/
+    Source: 'src/nbe/region.rs', lines 1380:4-1386:5 -/
 def nbe.region.Engine.insert_head
   (self : nbe.Engine) (key : Std.U64) (v : nbe.V) : Result nbe.Engine := do
   let (o, as_mut_back) ← core.option.Option.as_mut self.region
@@ -15724,7 +15724,7 @@ def nbe.region.Engine.insert_head
     _root_.Aeneas.Std.Result.ok { self with region := o1 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_head]:
-    Source: 'src/nbe/region.rs', lines 1455:4-1465:5 -/
+    Source: 'src/nbe/region.rs', lines 1367:4-1377:5 -/
 def nbe.region.Engine.lookup_head
   (self : nbe.Engine) (key : Std.U64) : Result (Option nbe.V) := do
   let o ←
@@ -15976,7 +15976,7 @@ def
 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::set_whnf]:
-    Source: 'src/nbe/region.rs', lines 340:4-351:5 -/
+    Source: 'src/nbe/region.rs', lines 341:4-352:5 -/
 def nbe.region.Engine.set_whnf
   (self : nbe.Engine) (v : nbe.V) (out : nbe.V) : Result nbe.Engine := do
   match self.region with
@@ -16018,7 +16018,7 @@ def nbe.region.Engine.set_whnf
       _root_.Aeneas.Std.Result.ok { self with s := { self.s with vals := v1 } }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::set_red]:
-    Source: 'src/nbe/region.rs', lines 330:4-337:5 -/
+    Source: 'src/nbe/region.rs', lines 331:4-338:5 -/
 def nbe.region.Engine.set_red
   (self : nbe.Engine) (v : nbe.V) (red : Std.U32) : Result nbe.Engine := do
   match self.region with
@@ -19291,7 +19291,7 @@ def nbe.Engine.eval_const_head
         _root_.Aeneas.Std.Result.ok (nbe.Head.Const n l c, self)
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_literal]:
-    Source: 'src/nbe/region.rs', lines 1539:4-1545:5 -/
+    Source: 'src/nbe/region.rs', lines 1451:4-1457:5 -/
 def nbe.region.Engine.insert_literal
   (self : nbe.Engine) (e : Std.U32) (v : nbe.V) : Result nbe.Engine := do
   let (o, as_mut_back) ← core.option.Option.as_mut self.region
@@ -19317,7 +19317,7 @@ def nbe.region.Engine.insert_literal
     _root_.Aeneas.Std.Result.ok { self with region := o1 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_literal]:
-    Source: 'src/nbe/region.rs', lines 1526:4-1536:5 -/
+    Source: 'src/nbe/region.rs', lines 1438:4-1448:5 -/
 def nbe.region.Engine.lookup_literal
   (self : nbe.Engine) (e : Std.U32) : Result (Option nbe.V) := do
   let o ←
@@ -21416,7 +21416,7 @@ def nbe.PrunedCache.insert
 @[global_simps, irreducible] def nbe.UNUSED : nbe.V := 0#u32
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_envs_mark::{impl core::ops::function::FnOnce<(&'_2 alloc::boxed::Box<leap_kernel::nbe::region::RegionFrame>,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_envs_mark::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/nbe/region.rs', lines 312:46-312:68 -/
+    Source: 'src/nbe/region.rs', lines 313:46-313:68 -/
 def
   nbe.region.Engine.active_envs_mark.closure.Insts.CoreOpsFunctionFnOnceTupleShared2BoxRegionFrameU32.call_once
   (_ : nbe.region.Engine.active_envs_mark.closure)
@@ -21426,7 +21426,7 @@ def
   _root_.Aeneas.Std.Result.ok (UScalar.cast .U32 tupled_args.envs_mark)
 
 /-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_envs_mark::{impl core::ops::function::FnOnce<(&'_2 alloc::boxed::Box<leap_kernel::nbe::region::RegionFrame>,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_envs_mark::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 312:46-312:68 -/
+    Source: 'src/nbe/region.rs', lines 313:46-313:68 -/
 @[reducible]
 def
   nbe.region.Engine.active_envs_mark.closure.Insts.CoreOpsFunctionFnOnceTupleShared2BoxRegionFrameU32
@@ -21437,7 +21437,7 @@ def
 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_envs_mark]:
-    Source: 'src/nbe/region.rs', lines 311:4-313:5 -/
+    Source: 'src/nbe/region.rs', lines 312:4-314:5 -/
 def nbe.region.Engine.active_envs_mark
   (self : nbe.Engine) : Result Std.U32 := do
   let o ← core.option.Option.as_ref self.region
@@ -22294,7 +22294,7 @@ def nbe.View.identity_levels
     | Sum.inr _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_subst_id]:
-    Source: 'src/nbe/region.rs', lines 1490:4-1497:5 -/
+    Source: 'src/nbe/region.rs', lines 1402:4-1409:5 -/
 def nbe.region.Engine.insert_subst_id
   (self : nbe.Engine) (key : Std.U64) (sid : Std.U32) : Result nbe.Engine := do
   let (o, as_mut_back) ← core.option.Option.as_mut self.region
@@ -22322,7 +22322,7 @@ def nbe.region.Engine.insert_subst_id
       { self with region := o1, region_subst_keys := hm }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_subst_id]:
-    Source: 'src/nbe/region.rs', lines 1477:4-1487:5 -/
+    Source: 'src/nbe/region.rs', lines 1389:4-1399:5 -/
 def nbe.region.Engine.lookup_subst_id
   (self : nbe.Engine) (key : Std.U64) : Result (Option Std.U32) := do
   let o ←
@@ -23006,7 +23006,7 @@ def nbe.Engine.neutral_proj
   nbe.Engine.neutral_apply_head self (nbe.Head.Proj n i s) s1
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_var]:
-    Source: 'src/nbe/region.rs', lines 1446:4-1452:5 -/
+    Source: 'src/nbe/region.rs', lines 1358:4-1364:5 -/
 def nbe.region.Engine.insert_var
   (self : nbe.Engine) (key : Std.U64) (v : nbe.V) : Result nbe.Engine := do
   let (o, as_mut_back) ← core.option.Option.as_mut self.region
@@ -23027,7 +23027,7 @@ def nbe.region.Engine.insert_var
     _root_.Aeneas.Std.Result.ok { self with region := o1 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_var]:
-    Source: 'src/nbe/region.rs', lines 1433:4-1443:5 -/
+    Source: 'src/nbe/region.rs', lines 1345:4-1355:5 -/
 def nbe.region.Engine.lookup_var
   (self : nbe.Engine) (key : Std.U64) : Result (Option nbe.V) := do
   let o ←
@@ -23084,7 +23084,7 @@ def nbe.Engine.fresh
         { self1 with s := { self1.s with vars := t1 } })
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_sort]:
-    Source: 'src/nbe/region.rs', lines 1402:4-1408:5 -/
+    Source: 'src/nbe/region.rs', lines 1314:4-1320:5 -/
 def nbe.region.Engine.insert_sort
   (self : nbe.Engine) (key : Std.U64) (v : nbe.V) : Result nbe.Engine := do
   let (o, as_mut_back) ← core.option.Option.as_mut self.region
@@ -23105,7 +23105,7 @@ def nbe.region.Engine.insert_sort
     _root_.Aeneas.Std.Result.ok { self with region := o1 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_sort]:
-    Source: 'src/nbe/region.rs', lines 1389:4-1399:5 -/
+    Source: 'src/nbe/region.rs', lines 1301:4-1311:5 -/
 def nbe.region.Engine.lookup_sort
   (self : nbe.Engine) (key : Std.U64) : Result (Option nbe.V) := do
   let o ←
@@ -24406,7 +24406,7 @@ def nbe.add_arity (a : Std.Usize) (b : Std.Usize) : Result Std.Usize := do
   core.option.Option.expect o (toStr "declaration arity overflow")
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_eval_region]:
-    Source: 'src/nbe/region.rs', lines 1566:4-1570:5 -/
+    Source: 'src/nbe/region.rs', lines 1478:4-1482:5 -/
 def nbe.region.Engine.insert_eval_region
   (self : nbe.Engine) (key : Std.U64) (v : nbe.V) : Result nbe.Engine := do
   match self.region with
@@ -24423,7 +24423,7 @@ def nbe.region.Engine.insert_eval_region
       }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_eval_region]:
-    Source: 'src/nbe/region.rs', lines 1548:4-1563:5 -/
+    Source: 'src/nbe/region.rs', lines 1460:4-1475:5 -/
 def nbe.region.Engine.lookup_eval_region
   (self : nbe.Engine) (key : Std.U64) : Result (Option nbe.V) := do
   let o ← core.option.Option.as_ref self.region
@@ -24490,7 +24490,7 @@ def TupleWVUT.Insts.CoreCmpEq {W : Type _} {V : Type _} {U : Type _} {T :
 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_closure]:
-    Source: 'src/nbe/region.rs', lines 1516:4-1523:5 -/
+    Source: 'src/nbe/region.rs', lines 1428:4-1435:5 -/
 def nbe.region.Engine.insert_closure
   (self : nbe.Engine) (is_pi : Bool) (d : Std.U32) (env1 : nbe.EnvId)
   (b : Std.U32) (v : nbe.V) :
@@ -24524,7 +24524,7 @@ def nbe.region.Engine.insert_closure
     _root_.Aeneas.Std.Result.ok { self with region := o1 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_closure]:
-    Source: 'src/nbe/region.rs', lines 1500:4-1513:5 -/
+    Source: 'src/nbe/region.rs', lines 1412:4-1425:5 -/
 def nbe.region.Engine.lookup_closure
   (self : nbe.Engine) (is_pi : Bool) (d : Std.U32) (env1 : nbe.EnvId)
   (b : Std.U32) :
@@ -24576,7 +24576,7 @@ def nbe.region.Engine.lookup_closure
   | Sum.inr o => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_unfolded]:
-    Source: 'src/nbe/region.rs', lines 1378:4-1384:5 -/
+    Source: 'src/nbe/region.rs', lines 1290:4-1296:5 -/
 def nbe.region.Engine.insert_unfolded
   (self : nbe.Engine) (key : (Std.U32 × nbe.List)) (v : nbe.V) :
   Result nbe.Engine
@@ -24606,7 +24606,7 @@ def nbe.region.Engine.insert_unfolded
       }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_unfolded]:
-    Source: 'src/nbe/region.rs', lines 1367:4-1375:5 -/
+    Source: 'src/nbe/region.rs', lines 1279:4-1287:5 -/
 def nbe.region.Engine.lookup_unfolded
   (self : nbe.Engine) (key : (Std.U32 × nbe.List)) :
   Result (Option nbe.V)
@@ -24658,7 +24658,7 @@ def nbe.Store.record_congruence
     else _root_.Aeneas.Std.Result.ok self
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::record_congruence_region]:
-    Source: 'src/nbe/region.rs', lines 1348:4-1364:5 -/
+    Source: 'src/nbe/region.rs', lines 1260:4-1276:5 -/
 def nbe.region.Engine.record_congruence_region
   (self : nbe.Engine) (eager : Std.Usize) (key : Std.U64) (eq : Bool)
   (within_budget : Bool) :
@@ -24703,7 +24703,7 @@ def nbe.region.Engine.record_congruence_region
       else _root_.Aeneas.Std.Result.ok self
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_conv_verdict]:
-    Source: 'src/nbe/region.rs', lines 1333:4-1345:5 -/
+    Source: 'src/nbe/region.rs', lines 1245:4-1257:5 -/
 def nbe.region.Engine.insert_conv_verdict
   (self : nbe.Engine) (eager : Std.Usize) (key : Std.U64) (verdict : Bool) :
   Result nbe.Engine
@@ -24756,7 +24756,7 @@ def nbe.region.Engine.insert_conv_verdict
         }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::is_incongruent]:
-    Source: 'src/nbe/region.rs', lines 1320:4-1330:5 -/
+    Source: 'src/nbe/region.rs', lines 1232:4-1242:5 -/
 def nbe.region.Engine.is_incongruent
   (self : nbe.Engine) (eager : Std.Usize) (key : Std.U64) : Result Bool := do
   match self.region with
@@ -24800,7 +24800,7 @@ def nbe.region.Engine.is_incongruent
           _root_.Aeneas.Std.Result.ok (core.option.Option.is_some o1)
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::is_unequal]:
-    Source: 'src/nbe/region.rs', lines 1307:4-1317:5 -/
+    Source: 'src/nbe/region.rs', lines 1219:4-1229:5 -/
 def nbe.region.Engine.is_unequal
   (self : nbe.Engine) (eager : Std.Usize) (key : Std.U64) : Result Bool := do
   match self.region with
@@ -24844,7 +24844,7 @@ def nbe.region.Engine.is_unequal
           _root_.Aeneas.Std.Result.ok (core.option.Option.is_some o1)
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::is_equal]:
-    Source: 'src/nbe/region.rs', lines 1294:4-1304:5 -/
+    Source: 'src/nbe/region.rs', lines 1206:4-1216:5 -/
 def nbe.region.Engine.is_equal
   (self : nbe.Engine) (eager : Std.Usize) (key : Std.U64) : Result Bool := do
   match self.region with
@@ -24888,7 +24888,7 @@ def nbe.region.Engine.is_equal
           _root_.Aeneas.Std.Result.ok (core.option.Option.is_some o1)
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_prop]:
-    Source: 'src/nbe/region.rs', lines 1285:4-1291:5 -/
+    Source: 'src/nbe/region.rs', lines 1197:4-1203:5 -/
 def nbe.region.Engine.insert_prop
   (self : nbe.Engine) (ty : nbe.V) (r : Bool) : Result nbe.Engine := do
   match self.region with
@@ -24913,7 +24913,7 @@ def nbe.region.Engine.insert_prop
       }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_prop]:
-    Source: 'src/nbe/region.rs', lines 1272:4-1282:5 -/
+    Source: 'src/nbe/region.rs', lines 1184:4-1194:5 -/
 def nbe.region.Engine.lookup_prop
   (self : nbe.Engine) (ty : nbe.V) : Result (Option Bool) := do
   let o ←
@@ -24939,7 +24939,7 @@ def nbe.region.Engine.lookup_prop
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_checked]:
-    Source: 'src/nbe/region.rs', lines 1263:4-1269:5 -/
+    Source: 'src/nbe/region.rs', lines 1175:4-1181:5 -/
 def nbe.region.Engine.insert_checked
   (self : nbe.Engine) (key : Std.U64) (t : nbe.V) : Result nbe.Engine := do
   match self.region with
@@ -24962,7 +24962,7 @@ def nbe.region.Engine.insert_checked
       }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_checked]:
-    Source: 'src/nbe/region.rs', lines 1250:4-1260:5 -/
+    Source: 'src/nbe/region.rs', lines 1162:4-1172:5 -/
 def nbe.region.Engine.lookup_checked
   (self : nbe.Engine) (key : Std.U64) : Result (Option nbe.V) := do
   let o ←
@@ -24982,7 +24982,7 @@ def nbe.region.Engine.lookup_checked
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_type]:
-    Source: 'src/nbe/region.rs', lines 1241:4-1247:5 -/
+    Source: 'src/nbe/region.rs', lines 1153:4-1159:5 -/
 def nbe.region.Engine.insert_type
   (self : nbe.Engine) (v : nbe.V) (t : nbe.V) : Result nbe.Engine := do
   match self.region with
@@ -25007,7 +25007,7 @@ def nbe.region.Engine.insert_type
       }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_type]:
-    Source: 'src/nbe/region.rs', lines 1228:4-1238:5 -/
+    Source: 'src/nbe/region.rs', lines 1140:4-1150:5 -/
 def nbe.region.Engine.lookup_type
   (self : nbe.Engine) (v : nbe.V) : Result (Option nbe.V) := do
   let o ←
@@ -25033,7 +25033,7 @@ def nbe.region.Engine.lookup_type
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_infer]:
-    Source: 'src/nbe/region.rs', lines 1219:4-1225:5 -/
+    Source: 'src/nbe/region.rs', lines 1131:4-1137:5 -/
 def nbe.region.Engine.insert_infer
   (self : nbe.Engine) (key : Std.U64) (val : (nbe.V × Std.U32)) :
   Result nbe.Engine
@@ -25058,7 +25058,7 @@ def nbe.region.Engine.insert_infer
       }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_infer]:
-    Source: 'src/nbe/region.rs', lines 1206:4-1216:5 -/
+    Source: 'src/nbe/region.rs', lines 1118:4-1128:5 -/
 def nbe.region.Engine.lookup_infer
   (self : nbe.Engine) (key : Std.U64) : Result (Option (nbe.V × Std.U32)) := do
   let o ←
@@ -25080,7 +25080,7 @@ def nbe.region.Engine.lookup_infer
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::truncate_to_frame]:
-    Source: 'src/nbe/region.rs', lines 728:4-739:5 -/
+    Source: 'src/nbe/region.rs', lines 735:4-746:5 -/
 def nbe.region.Engine.truncate_to_frame
   (self : nbe.Engine) (frame : nbe.region.RegionFrame) :
   Result nbe.Engine
@@ -25123,7 +25123,7 @@ def nbe.region.Engine.truncate_to_frame
     }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::exit_conv_region]: loop 0:
-    Source: 'src/nbe/region.rs', lines 1193:8-1197:9 -/
+    Source: 'src/nbe/region.rs', lines 1105:8-1109:9 -/
 @[rust_loop]
 def nbe.region.Engine.exit_conv_region_loop
   (iter : core.slice.iter.Iter Std.U64) (e : nbe.Engine) (eager : Std.Usize)
@@ -25149,7 +25149,7 @@ def nbe.region.Engine.exit_conv_region_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::exit_conv_region]:
-    Source: 'src/nbe/region.rs', lines 1184:4-1201:5 -/
+    Source: 'src/nbe/region.rs', lines 1096:4-1113:5 -/
 def nbe.region.Engine.exit_conv_region
   (self : nbe.Engine) (result : core.result.Result Bool nbe.Fail)
   (visited : Slice Std.U64) (eager : Std.Usize) :
@@ -25174,7 +25174,7 @@ def nbe.region.Engine.exit_conv_region
     _root_.Aeneas.Std.Result.ok (result, { self with region := o1 })
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::stamp_region_whnf_on_exit]:
-    Source: 'src/nbe/region.rs', lines 1176:4-1180:5 -/
+    Source: 'src/nbe/region.rs', lines 1088:4-1092:5 -/
 def nbe.region.Engine.stamp_region_whnf_on_exit
   (self : nbe.Engine) (key : nbe.V) (target : nbe.V) : Result nbe.Engine := do
   let i ← lift (UScalar.cast .Usize key)
@@ -25231,971 +25231,8 @@ def table.Table.entries
     table.Table.entries_loop iter (alloc.vec.Vec.new (Std.U64 × T))
   else _root_.Aeneas.Std.Result.ok (alloc.vec.Vec.new (Std.U64 × T))
 
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{closure#1}<'_0, '_1, '_2, '_3>}::call]:
-    Source: 'src/nbe/region.rs', lines 1695:70-1695:107 -/
-def
-  nbe.region.Engine.insert_frame_id.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32.call
-  (c : nbe.region.Engine.insert_frame_id.closure_1) (tupled_args : nbe.EnvId) :
-  Result Std.U32
-  := do
-  let (v, v1) := c
-  let s := alloc.vec.Vec.deref v
-  let s1 := alloc.vec.Vec.deref v1
-  nbe.env_frame_hash s s1 tupled_args
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{closure#1}<'_0, '_1, '_2, '_3>}::call_mut]:
-    Source: 'src/nbe/region.rs', lines 1695:70-1695:107 -/
-def
-  nbe.region.Engine.insert_frame_id.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32.call_mut
-  (state : nbe.region.Engine.insert_frame_id.closure_1) (args : nbe.EnvId) :
-  Result (Std.U32 × nbe.region.Engine.insert_frame_id.closure_1)
-  := do
-  let i ←
-    nbe.region.Engine.insert_frame_id.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32.call
-      state args
-  _root_.Aeneas.Std.Result.ok (i, state)
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{closure#1}<'_0, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe/region.rs', lines 1695:70-1695:107 -/
-def
-  nbe.region.Engine.insert_frame_id.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32.call_once
-  (c : nbe.region.Engine.insert_frame_id.closure_1) (ei : nbe.EnvId) :
-  Result Std.U32
-  := do
-  let (i, _) ←
-    nbe.region.Engine.insert_frame_id.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32.call_mut
-      c ei
-  _root_.Aeneas.Std.Result.ok i
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{closure#1}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/nbe/region.rs', lines 1695:70-1695:107 -/
-@[reducible]
-def
-  nbe.region.Engine.insert_frame_id.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32
-  : core.ops.function.FnOnce nbe.region.Engine.insert_frame_id.closure_1
-  nbe.EnvId Std.U32 := {
-  call_once :=
-    nbe.region.Engine.insert_frame_id.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32.call_once
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{closure#1}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/nbe/region.rs', lines 1695:70-1695:107 -/
-@[reducible]
-def
-  nbe.region.Engine.insert_frame_id.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32
-  : core.ops.function.FnMut nbe.region.Engine.insert_frame_id.closure_1
-  nbe.EnvId Std.U32 := {
-  FnOnceInst :=
-    nbe.region.Engine.insert_frame_id.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32
-  call_mut :=
-    nbe.region.Engine.insert_frame_id.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32.call_mut
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{closure#1}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/nbe/region.rs', lines 1695:70-1695:107 -/
-@[reducible]
-def
-  nbe.region.Engine.insert_frame_id.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32
-  : core.ops.function.Fn nbe.region.Engine.insert_frame_id.closure_1 nbe.EnvId
-  Std.U32 := {
-  FnMutInst :=
-    nbe.region.Engine.insert_frame_id.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32
-  call :=
-    nbe.region.Engine.insert_frame_id.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32.call
-}
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{closure}<'_0, '_1, '_2>}::call]:
-    Source: 'src/nbe/region.rs', lines 1695:53-1695:68 -/
-def
-  nbe.region.Engine.insert_frame_id.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
-  (c : nbe.region.Engine.insert_frame_id.closure) (tupled_args : nbe.EnvId) :
-  Result Bool
-  := do
-  nbe.EnvId.Insts.CoreCmpPartialEqEnvId.eq tupled_args c
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{closure}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/nbe/region.rs', lines 1695:53-1695:68 -/
-def
-  nbe.region.Engine.insert_frame_id.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
-  (state : nbe.region.Engine.insert_frame_id.closure) (args : nbe.EnvId) :
-  Result (Bool × nbe.region.Engine.insert_frame_id.closure)
-  := do
-  let b ←
-    nbe.region.Engine.insert_frame_id.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
-      state args
-  _root_.Aeneas.Std.Result.ok (b, state)
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/nbe/region.rs', lines 1695:53-1695:68 -/
-def
-  nbe.region.Engine.insert_frame_id.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
-  (c : nbe.region.Engine.insert_frame_id.closure) (ei : nbe.EnvId) :
-  Result Bool
-  := do
-  let (b, _) ←
-    nbe.region.Engine.insert_frame_id.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
-      c ei
-  _root_.Aeneas.Std.Result.ok b
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 1695:53-1695:68 -/
-@[reducible]
-def
-  nbe.region.Engine.insert_frame_id.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool
-  : core.ops.function.FnOnce nbe.region.Engine.insert_frame_id.closure
-  nbe.EnvId Bool := {
-  call_once :=
-    nbe.region.Engine.insert_frame_id.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 1695:53-1695:68 -/
-@[reducible]
-def
-  nbe.region.Engine.insert_frame_id.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool
-  : core.ops.function.FnMut nbe.region.Engine.insert_frame_id.closure nbe.EnvId
-  Bool := {
-  FnOnceInst :=
-    nbe.region.Engine.insert_frame_id.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool
-  call_mut :=
-    nbe.region.Engine.insert_frame_id.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 1695:53-1695:68 -/
-@[reducible]
-def
-  nbe.region.Engine.insert_frame_id.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
-  : core.ops.function.Fn nbe.region.Engine.insert_frame_id.closure nbe.EnvId
-  Bool := {
-  FnMutInst :=
-    nbe.region.Engine.insert_frame_id.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool
-  call :=
-    nbe.region.Engine.insert_frame_id.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
-}
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_frame_id]:
-    Source: 'src/nbe/region.rs', lines 1687:4-1698:5 -/
-def nbe.region.Engine.insert_frame_id
-  (self : nbe.Engine) (hash : Std.U32) (f_id : nbe.EnvId) :
-  Result nbe.Engine
-  := do
-  let (o, as_mut_back) ← core.option.Option.as_mut self.region
-  let (idx, back) ←
-    match o with
-    | none =>
-      let o1 := as_mut_back none
-      _root_.Aeneas.Std.Result.ok (self.s.frame_ids, fun ii => (ii, o1))
-    | some fr =>
-      _root_.Aeneas.Std.Result.ok (fr.scratch.frame_ids,
-        fun ii =>
-          let o1 :=
-            as_mut_back (some
-              { fr with scratch := { fr.scratch with frame_ids := ii } })
-          (self.s.frame_ids, o1))
-  let (p, idx1) ←
-    nbe.env_index.IdIndex.probe
-      nbe.EnvId.Insts.Leap_kernelNbeEnv_indexNonZeroId
-      nbe.region.Engine.insert_frame_id.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
-      nbe.region.Engine.insert_frame_id.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32
-      idx hash f_id (self.s.envs, self.s.frame_values)
-  match p with
-  | table.Probe.Found _ =>
-    let (ii, o1) := back idx1
-    _root_.Aeneas.Std.Result.ok
-      { self with s := { self.s with frame_ids := ii }, region := o1 }
-  | table.Probe.Vacant slot =>
-    let idx2 ←
-      nbe.env_index.IdIndex.insert_at
-        nbe.EnvId.Insts.Leap_kernelNbeEnv_indexNonZeroId idx1 slot hash f_id
-    let (ii, o1) := back idx2
-    _root_.Aeneas.Std.Result.ok
-      { self with s := { self.s with frame_ids := ii }, region := o1 }
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_slice::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_slice::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6>}::call]:
-    Source: 'src/nbe/region.rs', lines 1670:22-1674:9 -/
-def
-  nbe.region.Engine.lookup_frame_slice.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
-  (c : nbe.region.Engine.lookup_frame_slice.closure) (tupled_args : nbe.EnvId)
-  :
-  Result Bool
-  := do
-  let (v, i, i1, v1, s) := c
-  let i2 ← lift (UScalar.cast .Usize tupled_args)
-  let f ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.EnvNode) v
-      i2
-  let i3 ← nbe.EnvNode.frame_start f
-  let old ← lift (UScalar.cast .Usize i3)
-  if f.subst = i
-  then
-    if f.presence = i1
-    then
-      let i4 := Slice.len s
-      let i5 ← lift (Std.Usize.wrapping_add old i4)
-      let s1 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice nbe.V)
-          v1 { start := old, «end» := i5 }
-      core.slice.cmp.PartialEqSlice.eq nbe.V.Insts.CoreCmpPartialEqV s1 s
-    else _root_.Aeneas.Std.Result.ok false
-  else _root_.Aeneas.Std.Result.ok false
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_slice::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_slice::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]:
-    Source: 'src/nbe/region.rs', lines 1670:22-1674:9 -/
-def
-  nbe.region.Engine.lookup_frame_slice.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
-  (state : nbe.region.Engine.lookup_frame_slice.closure) (args : nbe.EnvId) :
-  Result (Bool × nbe.region.Engine.lookup_frame_slice.closure)
-  := do
-  let b ←
-    nbe.region.Engine.lookup_frame_slice.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
-      state args
-  _root_.Aeneas.Std.Result.ok (b, state)
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_slice::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_slice::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe/region.rs', lines 1670:22-1674:9 -/
-def
-  nbe.region.Engine.lookup_frame_slice.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
-  (c : nbe.region.Engine.lookup_frame_slice.closure) (ei : nbe.EnvId) :
-  Result Bool
-  := do
-  let (b, _) ←
-    nbe.region.Engine.lookup_frame_slice.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
-      c ei
-  _root_.Aeneas.Std.Result.ok b
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_slice::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_slice::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6>}]
-    Source: 'src/nbe/region.rs', lines 1670:22-1674:9 -/
-@[reducible]
-def
-  nbe.region.Engine.lookup_frame_slice.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool
-  : core.ops.function.FnOnce nbe.region.Engine.lookup_frame_slice.closure
-  nbe.EnvId Bool := {
-  call_once :=
-    nbe.region.Engine.lookup_frame_slice.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_slice::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_slice::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6>}]
-    Source: 'src/nbe/region.rs', lines 1670:22-1674:9 -/
-@[reducible]
-def
-  nbe.region.Engine.lookup_frame_slice.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool
-  : core.ops.function.FnMut nbe.region.Engine.lookup_frame_slice.closure
-  nbe.EnvId Bool := {
-  FnOnceInst :=
-    nbe.region.Engine.lookup_frame_slice.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool
-  call_mut :=
-    nbe.region.Engine.lookup_frame_slice.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_slice::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_slice::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6>}]
-    Source: 'src/nbe/region.rs', lines 1670:22-1674:9 -/
-@[reducible]
-def
-  nbe.region.Engine.lookup_frame_slice.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
-  : core.ops.function.Fn nbe.region.Engine.lookup_frame_slice.closure nbe.EnvId
-  Bool := {
-  FnMutInst :=
-    nbe.region.Engine.lookup_frame_slice.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool
-  call :=
-    nbe.region.Engine.lookup_frame_slice.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
-}
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_slice]:
-    Source: 'src/nbe/region.rs', lines 1667:4-1684:5 -/
-def nbe.region.Engine.lookup_frame_slice
-  (self : nbe.Engine) (hash : Std.U32) (subst : Std.U32) (m : Std.U64)
-  (captured : Slice nbe.V) :
-  Result (Option nbe.EnvId)
-  := do
-  let o ←
-    nbe.env_index.IdIndex.get nbe.EnvId.Insts.Leap_kernelNbeEnv_indexNonZeroId
-      nbe.region.Engine.lookup_frame_slice.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
-      self.s.frame_ids hash (self.s.envs, subst, m, self.s.frame_values,
-      captured)
-  match o with
-  | none =>
-    match self.region with
-    | none => _root_.Aeneas.Std.Result.ok none
-    | some fr =>
-      let o1 ←
-        nbe.env_index.IdIndex.get
-          nbe.EnvId.Insts.Leap_kernelNbeEnv_indexNonZeroId
-          nbe.region.Engine.lookup_frame_slice.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
-          fr.scratch.frame_ids hash (self.s.envs, subst, m,
-          self.s.frame_values, captured)
-      match o1 with
-      | none => _root_.Aeneas.Std.Result.ok none
-      | some _ => _root_.Aeneas.Std.Result.ok o1
-  | some _ => _root_.Aeneas.Std.Result.ok o
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_one::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_one::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}::call]:
-    Source: 'src/nbe/region.rs', lines 1651:22-1654:9 -/
-def
-  nbe.region.Engine.lookup_frame_one.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
-  (c : nbe.region.Engine.lookup_frame_one.closure) (tupled_args : nbe.EnvId) :
-  Result Bool
-  := do
-  let (v, i, i1, v1) := c
-  let i2 ← lift (UScalar.cast .Usize tupled_args)
-  let f ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.EnvNode) v
-      i2
-  if f.subst = i
-  then
-    if f.presence = i1
-    then nbe.V.Insts.CoreCmpPartialEqV.eq f.value v1
-    else _root_.Aeneas.Std.Result.ok false
-  else _root_.Aeneas.Std.Result.ok false
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_one::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_one::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}::call_mut]:
-    Source: 'src/nbe/region.rs', lines 1651:22-1654:9 -/
-def
-  nbe.region.Engine.lookup_frame_one.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
-  (state : nbe.region.Engine.lookup_frame_one.closure) (args : nbe.EnvId) :
-  Result (Bool × nbe.region.Engine.lookup_frame_one.closure)
-  := do
-  let b ←
-    nbe.region.Engine.lookup_frame_one.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
-      state args
-  _root_.Aeneas.Std.Result.ok (b, state)
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_one::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_one::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/nbe/region.rs', lines 1651:22-1654:9 -/
-def
-  nbe.region.Engine.lookup_frame_one.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
-  (c : nbe.region.Engine.lookup_frame_one.closure) (ei : nbe.EnvId) :
-  Result Bool
-  := do
-  let (b, _) ←
-    nbe.region.Engine.lookup_frame_one.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
-      c ei
-  _root_.Aeneas.Std.Result.ok b
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_one::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_one::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/nbe/region.rs', lines 1651:22-1654:9 -/
-@[reducible]
-def
-  nbe.region.Engine.lookup_frame_one.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool
-  : core.ops.function.FnOnce nbe.region.Engine.lookup_frame_one.closure
-  nbe.EnvId Bool := {
-  call_once :=
-    nbe.region.Engine.lookup_frame_one.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_one::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_one::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/nbe/region.rs', lines 1651:22-1654:9 -/
-@[reducible]
-def
-  nbe.region.Engine.lookup_frame_one.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool
-  : core.ops.function.FnMut nbe.region.Engine.lookup_frame_one.closure
-  nbe.EnvId Bool := {
-  FnOnceInst :=
-    nbe.region.Engine.lookup_frame_one.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool
-  call_mut :=
-    nbe.region.Engine.lookup_frame_one.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_one::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_one::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/nbe/region.rs', lines 1651:22-1654:9 -/
-@[reducible]
-def
-  nbe.region.Engine.lookup_frame_one.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
-  : core.ops.function.Fn nbe.region.Engine.lookup_frame_one.closure nbe.EnvId
-  Bool := {
-  FnMutInst :=
-    nbe.region.Engine.lookup_frame_one.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool
-  call :=
-    nbe.region.Engine.lookup_frame_one.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
-}
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_frame_one]:
-    Source: 'src/nbe/region.rs', lines 1649:4-1664:5 -/
-def nbe.region.Engine.lookup_frame_one
-  (self : nbe.Engine) (hash : Std.U32) (subst : Std.U32) (m : Std.U64)
-  (v : nbe.V) :
-  Result (Option nbe.EnvId)
-  := do
-  let o ←
-    nbe.env_index.IdIndex.get nbe.EnvId.Insts.Leap_kernelNbeEnv_indexNonZeroId
-      nbe.region.Engine.lookup_frame_one.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
-      self.s.frame_ids hash (self.s.envs, subst, m, v)
-  match o with
-  | none =>
-    match self.region with
-    | none => _root_.Aeneas.Std.Result.ok none
-    | some fr =>
-      let o1 ←
-        nbe.env_index.IdIndex.get
-          nbe.EnvId.Insts.Leap_kernelNbeEnv_indexNonZeroId
-          nbe.region.Engine.lookup_frame_one.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
-          fr.scratch.frame_ids hash (self.s.envs, subst, m, v)
-      match o1 with
-      | none => _root_.Aeneas.Std.Result.ok none
-      | some _ => _root_.Aeneas.Std.Result.ok o1
-  | some _ => _root_.Aeneas.Std.Result.ok o
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{closure#1}<'_0, '_1, '_2>}::call]:
-    Source: 'src/nbe/region.rs', lines 1639:12-1642:13 -/
-def
-  nbe.region.Engine.insert_extended.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32.call
-  (c : nbe.region.Engine.insert_extended.closure_1) (tupled_args : nbe.EnvId) :
-  Result Std.U32
-  := do
-  let i ← lift (UScalar.cast .Usize tupled_args)
-  let n ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.EnvNode) c i
-  nbe.binding_hash n.parent n.value
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{closure#1}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/nbe/region.rs', lines 1639:12-1642:13 -/
-def
-  nbe.region.Engine.insert_extended.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32.call_mut
-  (state : nbe.region.Engine.insert_extended.closure_1) (args : nbe.EnvId) :
-  Result (Std.U32 × nbe.region.Engine.insert_extended.closure_1)
-  := do
-  let i ←
-    nbe.region.Engine.insert_extended.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32.call
-      state args
-  _root_.Aeneas.Std.Result.ok (i, state)
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{closure#1}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/nbe/region.rs', lines 1639:12-1642:13 -/
-def
-  nbe.region.Engine.insert_extended.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32.call_once
-  (c : nbe.region.Engine.insert_extended.closure_1) (ei : nbe.EnvId) :
-  Result Std.U32
-  := do
-  let (i, _) ←
-    nbe.region.Engine.insert_extended.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32.call_mut
-      c ei
-  _root_.Aeneas.Std.Result.ok i
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{closure#1}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 1639:12-1642:13 -/
-@[reducible]
-def
-  nbe.region.Engine.insert_extended.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32
-  : core.ops.function.FnOnce nbe.region.Engine.insert_extended.closure_1
-  nbe.EnvId Std.U32 := {
-  call_once :=
-    nbe.region.Engine.insert_extended.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32.call_once
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{closure#1}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 1639:12-1642:13 -/
-@[reducible]
-def
-  nbe.region.Engine.insert_extended.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32
-  : core.ops.function.FnMut nbe.region.Engine.insert_extended.closure_1
-  nbe.EnvId Std.U32 := {
-  FnOnceInst :=
-    nbe.region.Engine.insert_extended.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32
-  call_mut :=
-    nbe.region.Engine.insert_extended.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32.call_mut
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{closure#1}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 1639:12-1642:13 -/
-@[reducible]
-def
-  nbe.region.Engine.insert_extended.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32
-  : core.ops.function.Fn nbe.region.Engine.insert_extended.closure_1 nbe.EnvId
-  Std.U32 := {
-  FnMutInst :=
-    nbe.region.Engine.insert_extended.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32
-  call :=
-    nbe.region.Engine.insert_extended.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32.call
-}
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{closure}<'_0, '_1, '_2>}::call]:
-    Source: 'src/nbe/region.rs', lines 1638:12-1638:24 -/
-def
-  nbe.region.Engine.insert_extended.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
-  (c : nbe.region.Engine.insert_extended.closure) (tupled_args : nbe.EnvId) :
-  Result Bool
-  := do
-  nbe.EnvId.Insts.CoreCmpPartialEqEnvId.eq tupled_args c
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{closure}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/nbe/region.rs', lines 1638:12-1638:24 -/
-def
-  nbe.region.Engine.insert_extended.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
-  (state : nbe.region.Engine.insert_extended.closure) (args : nbe.EnvId) :
-  Result (Bool × nbe.region.Engine.insert_extended.closure)
-  := do
-  let b ←
-    nbe.region.Engine.insert_extended.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
-      state args
-  _root_.Aeneas.Std.Result.ok (b, state)
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/nbe/region.rs', lines 1638:12-1638:24 -/
-def
-  nbe.region.Engine.insert_extended.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
-  (c : nbe.region.Engine.insert_extended.closure) (ei : nbe.EnvId) :
-  Result Bool
-  := do
-  let (b, _) ←
-    nbe.region.Engine.insert_extended.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
-      c ei
-  _root_.Aeneas.Std.Result.ok b
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 1638:12-1638:24 -/
-@[reducible]
-def
-  nbe.region.Engine.insert_extended.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool
-  : core.ops.function.FnOnce nbe.region.Engine.insert_extended.closure
-  nbe.EnvId Bool := {
-  call_once :=
-    nbe.region.Engine.insert_extended.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 1638:12-1638:24 -/
-@[reducible]
-def
-  nbe.region.Engine.insert_extended.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool
-  : core.ops.function.FnMut nbe.region.Engine.insert_extended.closure nbe.EnvId
-  Bool := {
-  FnOnceInst :=
-    nbe.region.Engine.insert_extended.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool
-  call_mut :=
-    nbe.region.Engine.insert_extended.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 1638:12-1638:24 -/
-@[reducible]
-def
-  nbe.region.Engine.insert_extended.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
-  : core.ops.function.Fn nbe.region.Engine.insert_extended.closure nbe.EnvId
-  Bool := {
-  FnMutInst :=
-    nbe.region.Engine.insert_extended.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool
-  call :=
-    nbe.region.Engine.insert_extended.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
-}
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_extended]:
-    Source: 'src/nbe/region.rs', lines 1629:4-1646:5 -/
-def nbe.region.Engine.insert_extended
-  (self : nbe.Engine) (hash : Std.U32) (e : nbe.EnvId) :
-  Result nbe.Engine
-  := do
-  let (o, as_mut_back) ← core.option.Option.as_mut self.region
-  let (idx, back) ←
-    match o with
-    | none =>
-      let o1 := as_mut_back none
-      _root_.Aeneas.Std.Result.ok (self.s.extended, fun ii => (ii, o1))
-    | some f =>
-      _root_.Aeneas.Std.Result.ok (f.scratch.extended,
-        fun ii =>
-          let o1 :=
-            as_mut_back (some
-              { f with scratch := { f.scratch with extended := ii } })
-          (self.s.extended, o1))
-  let (p, idx1) ←
-    nbe.env_index.IdIndex.probe
-      nbe.EnvId.Insts.Leap_kernelNbeEnv_indexNonZeroId
-      nbe.region.Engine.insert_extended.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
-      nbe.region.Engine.insert_extended.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32
-      idx hash e self.s.envs
-  match p with
-  | table.Probe.Found _ =>
-    let (ii, o1) := back idx1
-    _root_.Aeneas.Std.Result.ok
-      { self with s := { self.s with extended := ii }, region := o1 }
-  | table.Probe.Vacant slot =>
-    let idx2 ←
-      nbe.env_index.IdIndex.insert_at
-        nbe.EnvId.Insts.Leap_kernelNbeEnv_indexNonZeroId idx1 slot hash e
-    let (ii, o1) := back idx2
-    _root_.Aeneas.Std.Result.ok
-      { self with s := { self.s with extended := ii }, region := o1 }
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_extended::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_extended::{closure}<'_0, '_1, '_2, '_3, '_4>}::call]:
-    Source: 'src/nbe/region.rs', lines 1613:22-1616:9 -/
-def
-  nbe.region.Engine.lookup_extended.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
-  (c : nbe.region.Engine.lookup_extended.closure) (tupled_args : nbe.EnvId) :
-  Result Bool
-  := do
-  let (v, ei, v1) := c
-  let i ← lift (UScalar.cast .Usize tupled_args)
-  let n ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.EnvNode) v i
-  let b ← nbe.EnvId.Insts.CoreCmpPartialEqEnvId.eq n.parent ei
-  if b
-  then nbe.V.Insts.CoreCmpPartialEqV.eq n.value v1
-  else _root_.Aeneas.Std.Result.ok false
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_extended::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_extended::{closure}<'_0, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/nbe/region.rs', lines 1613:22-1616:9 -/
-def
-  nbe.region.Engine.lookup_extended.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
-  (state : nbe.region.Engine.lookup_extended.closure) (args : nbe.EnvId) :
-  Result (Bool × nbe.region.Engine.lookup_extended.closure)
-  := do
-  let b ←
-    nbe.region.Engine.lookup_extended.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
-      state args
-  _root_.Aeneas.Std.Result.ok (b, state)
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_extended::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_extended::{closure}<'_0, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe/region.rs', lines 1613:22-1616:9 -/
-def
-  nbe.region.Engine.lookup_extended.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
-  (c : nbe.region.Engine.lookup_extended.closure) (ei : nbe.EnvId) :
-  Result Bool
-  := do
-  let (b, _) ←
-    nbe.region.Engine.lookup_extended.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
-      c ei
-  _root_.Aeneas.Std.Result.ok b
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_extended::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_extended::{closure}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe/region.rs', lines 1613:22-1616:9 -/
-@[reducible]
-def
-  nbe.region.Engine.lookup_extended.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool
-  : core.ops.function.FnOnce nbe.region.Engine.lookup_extended.closure
-  nbe.EnvId Bool := {
-  call_once :=
-    nbe.region.Engine.lookup_extended.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_extended::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_extended::{closure}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe/region.rs', lines 1613:22-1616:9 -/
-@[reducible]
-def
-  nbe.region.Engine.lookup_extended.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool
-  : core.ops.function.FnMut nbe.region.Engine.lookup_extended.closure nbe.EnvId
-  Bool := {
-  FnOnceInst :=
-    nbe.region.Engine.lookup_extended.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool
-  call_mut :=
-    nbe.region.Engine.lookup_extended.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_extended::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_extended::{closure}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe/region.rs', lines 1613:22-1616:9 -/
-@[reducible]
-def
-  nbe.region.Engine.lookup_extended.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
-  : core.ops.function.Fn nbe.region.Engine.lookup_extended.closure nbe.EnvId
-  Bool := {
-  FnMutInst :=
-    nbe.region.Engine.lookup_extended.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool
-  call :=
-    nbe.region.Engine.lookup_extended.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
-}
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_extended]:
-    Source: 'src/nbe/region.rs', lines 1611:4-1626:5 -/
-def nbe.region.Engine.lookup_extended
-  (self : nbe.Engine) (hash : Std.U32) (parent : nbe.EnvId) (value : nbe.V) :
-  Result (Option nbe.EnvId)
-  := do
-  let o ←
-    nbe.env_index.IdIndex.get nbe.EnvId.Insts.Leap_kernelNbeEnv_indexNonZeroId
-      nbe.region.Engine.lookup_extended.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
-      self.s.extended hash (self.s.envs, parent, value)
-  match o with
-  | none =>
-    match self.region with
-    | none => _root_.Aeneas.Std.Result.ok none
-    | some f =>
-      let o1 ←
-        nbe.env_index.IdIndex.get
-          nbe.EnvId.Insts.Leap_kernelNbeEnv_indexNonZeroId
-          nbe.region.Engine.lookup_extended.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
-          f.scratch.extended hash (self.s.envs, parent, value)
-      match o1 with
-      | none => _root_.Aeneas.Std.Result.ok none
-      | some _ => _root_.Aeneas.Std.Result.ok o1
-  | some _ => _root_.Aeneas.Std.Result.ok o
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{closure#1}<'_0, '_1, '_2, '_3, '_4>}::call]:
-    Source: 'src/nbe/region.rs', lines 1605:67-1605:113 -/
-def
-  nbe.region.Engine.insert_neu.closure_1.Insts.CoreOpsFunctionFnTupleVU32.call
-  (c : nbe.region.Engine.insert_neu.closure_1) (tupled_args : nbe.V) :
-  Result Std.U32
-  := do
-  let (v, v1, v2) := c
-  let s := alloc.vec.Vec.deref v
-  let s1 := alloc.vec.Vec.deref v1
-  let s2 := alloc.vec.Vec.deref v2
-  nbe.neu_hash_of s s1 s2 tupled_args
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{closure#1}<'_0, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/nbe/region.rs', lines 1605:67-1605:113 -/
-def
-  nbe.region.Engine.insert_neu.closure_1.Insts.CoreOpsFunctionFnMutTupleVU32.call_mut
-  (state : nbe.region.Engine.insert_neu.closure_1) (args : nbe.V) :
-  Result (Std.U32 × nbe.region.Engine.insert_neu.closure_1)
-  := do
-  let i ←
-    nbe.region.Engine.insert_neu.closure_1.Insts.CoreOpsFunctionFnTupleVU32.call
-      state args
-  _root_.Aeneas.Std.Result.ok (i, state)
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{closure#1}<'_0, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe/region.rs', lines 1605:67-1605:113 -/
-def
-  nbe.region.Engine.insert_neu.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32.call_once
-  (c : nbe.region.Engine.insert_neu.closure_1) (v : nbe.V) :
-  Result Std.U32
-  := do
-  let (i, _) ←
-    nbe.region.Engine.insert_neu.closure_1.Insts.CoreOpsFunctionFnMutTupleVU32.call_mut
-      c v
-  _root_.Aeneas.Std.Result.ok i
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{closure#1}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe/region.rs', lines 1605:67-1605:113 -/
-@[reducible]
-def nbe.region.Engine.insert_neu.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32
-  : core.ops.function.FnOnce nbe.region.Engine.insert_neu.closure_1 nbe.V
-  Std.U32 := {
-  call_once :=
-    nbe.region.Engine.insert_neu.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32.call_once
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{closure#1}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe/region.rs', lines 1605:67-1605:113 -/
-@[reducible]
-def nbe.region.Engine.insert_neu.closure_1.Insts.CoreOpsFunctionFnMutTupleVU32
-  : core.ops.function.FnMut nbe.region.Engine.insert_neu.closure_1 nbe.V
-  Std.U32 := {
-  FnOnceInst :=
-    nbe.region.Engine.insert_neu.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32
-  call_mut :=
-    nbe.region.Engine.insert_neu.closure_1.Insts.CoreOpsFunctionFnMutTupleVU32.call_mut
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{closure#1}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe/region.rs', lines 1605:67-1605:113 -/
-@[reducible]
-def nbe.region.Engine.insert_neu.closure_1.Insts.CoreOpsFunctionFnTupleVU32 :
-  core.ops.function.Fn nbe.region.Engine.insert_neu.closure_1 nbe.V Std.U32
-  := {
-  FnMutInst :=
-    nbe.region.Engine.insert_neu.closure_1.Insts.CoreOpsFunctionFnMutTupleVU32
-  call :=
-    nbe.region.Engine.insert_neu.closure_1.Insts.CoreOpsFunctionFnTupleVU32.call
-}
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{closure}<'_0, '_1, '_2>}::call]:
-    Source: 'src/nbe/region.rs', lines 1605:53-1605:65 -/
-def nbe.region.Engine.insert_neu.closure.Insts.CoreOpsFunctionFnTupleVBool.call
-  (c : nbe.region.Engine.insert_neu.closure) (tupled_args : nbe.V) :
-  Result Bool
-  := do
-  nbe.V.Insts.CoreCmpPartialEqV.eq tupled_args c
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{closure}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/nbe/region.rs', lines 1605:53-1605:65 -/
-def
-  nbe.region.Engine.insert_neu.closure.Insts.CoreOpsFunctionFnMutTupleVBool.call_mut
-  (state : nbe.region.Engine.insert_neu.closure) (args : nbe.V) :
-  Result (Bool × nbe.region.Engine.insert_neu.closure)
-  := do
-  let b ←
-    nbe.region.Engine.insert_neu.closure.Insts.CoreOpsFunctionFnTupleVBool.call
-      state args
-  _root_.Aeneas.Std.Result.ok (b, state)
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/nbe/region.rs', lines 1605:53-1605:65 -/
-def
-  nbe.region.Engine.insert_neu.closure.Insts.CoreOpsFunctionFnOnceTupleVBool.call_once
-  (c : nbe.region.Engine.insert_neu.closure) (v : nbe.V) : Result Bool := do
-  let (b, _) ←
-    nbe.region.Engine.insert_neu.closure.Insts.CoreOpsFunctionFnMutTupleVBool.call_mut
-      c v
-  _root_.Aeneas.Std.Result.ok b
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 1605:53-1605:65 -/
-@[reducible]
-def nbe.region.Engine.insert_neu.closure.Insts.CoreOpsFunctionFnOnceTupleVBool
-  : core.ops.function.FnOnce nbe.region.Engine.insert_neu.closure nbe.V Bool
-  := {
-  call_once :=
-    nbe.region.Engine.insert_neu.closure.Insts.CoreOpsFunctionFnOnceTupleVBool.call_once
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 1605:53-1605:65 -/
-@[reducible]
-def nbe.region.Engine.insert_neu.closure.Insts.CoreOpsFunctionFnMutTupleVBool :
-  core.ops.function.FnMut nbe.region.Engine.insert_neu.closure nbe.V Bool := {
-  FnOnceInst :=
-    nbe.region.Engine.insert_neu.closure.Insts.CoreOpsFunctionFnOnceTupleVBool
-  call_mut :=
-    nbe.region.Engine.insert_neu.closure.Insts.CoreOpsFunctionFnMutTupleVBool.call_mut
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 1605:53-1605:65 -/
-@[reducible]
-def nbe.region.Engine.insert_neu.closure.Insts.CoreOpsFunctionFnTupleVBool :
-  core.ops.function.Fn nbe.region.Engine.insert_neu.closure nbe.V Bool := {
-  FnMutInst :=
-    nbe.region.Engine.insert_neu.closure.Insts.CoreOpsFunctionFnMutTupleVBool
-  call :=
-    nbe.region.Engine.insert_neu.closure.Insts.CoreOpsFunctionFnTupleVBool.call
-}
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_neu]:
-    Source: 'src/nbe/region.rs', lines 1596:4-1608:5 -/
-def nbe.region.Engine.insert_neu
-  (self : nbe.Engine) (hash : Std.U32) (v : nbe.V) : Result nbe.Engine := do
-  let (o, as_mut_back) ← core.option.Option.as_mut self.region
-  let (idx, back) ←
-    match o with
-    | none =>
-      let o1 := as_mut_back none
-      _root_.Aeneas.Std.Result.ok (self.s.neus, fun ii => (ii, o1))
-    | some f =>
-      _root_.Aeneas.Std.Result.ok (f.scratch.neus,
-        fun ii =>
-          let o1 :=
-            as_mut_back (some
-              { f with scratch := { f.scratch with neus := ii } })
-          (self.s.neus, o1))
-  let (p, idx1) ←
-    nbe.env_index.IdIndex.probe nbe.V.Insts.Leap_kernelNbeEnv_indexNonZeroId
-      nbe.region.Engine.insert_neu.closure.Insts.CoreOpsFunctionFnTupleVBool
-      nbe.region.Engine.insert_neu.closure_1.Insts.CoreOpsFunctionFnTupleVU32
-      idx hash v (self.s.vals, self.s.spines, self.s.spine_args)
-  match p with
-  | table.Probe.Found _ =>
-    let (ii, o1) := back idx1
-    _root_.Aeneas.Std.Result.ok
-      { self with s := { self.s with neus := ii }, region := o1 }
-  | table.Probe.Vacant slot =>
-    let idx2 ←
-      nbe.env_index.IdIndex.insert_at
-        nbe.V.Insts.Leap_kernelNbeEnv_indexNonZeroId idx1 slot hash v
-    let (ii, o1) := back idx2
-    _root_.Aeneas.Std.Result.ok
-      { self with s := { self.s with neus := ii }, region := o1 }
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_neu::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_neu::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6, '_7>}::call]:
-    Source: 'src/nbe/region.rs', lines 1577:22-1583:9 -/
-def nbe.region.Engine.lookup_neu.closure.Insts.CoreOpsFunctionFnTupleVBool.call
-  (c : nbe.region.Engine.lookup_neu.closure) (tupled_args : nbe.V) :
-  Result Bool
-  := do
-  let (v, v1, h, v2, s) := c
-  let i ← lift (UScalar.cast .Usize tupled_args)
-  let s1 ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.Slot) v i
-  match s1.val with
-  | nbe.Val.Neutral h1 sp =>
-    let i1 ← lift (UScalar.cast .Usize sp)
-    let s2 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.Spine) v1
-        i1
-    let b ← nbe.Head.Insts.CoreCmpPartialEqHead.eq h1 h
-    if b
-    then
-      let i2 ← lift (UScalar.cast .Usize s2.start)
-      let i3 ← nbe.Spine.end s2
-      let s3 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice nbe.V)
-          v2 { start := i2, «end» := i3 }
-      core.slice.cmp.PartialEqSlice.eq nbe.V.Insts.CoreCmpPartialEqV s3 s
-    else _root_.Aeneas.Std.Result.ok false
-  | _ => _root_.Aeneas.Std.Result.ok false
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_neu::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_neu::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6, '_7>}::call_mut]:
-    Source: 'src/nbe/region.rs', lines 1577:22-1583:9 -/
-def
-  nbe.region.Engine.lookup_neu.closure.Insts.CoreOpsFunctionFnMutTupleVBool.call_mut
-  (state : nbe.region.Engine.lookup_neu.closure) (args : nbe.V) :
-  Result (Bool × nbe.region.Engine.lookup_neu.closure)
-  := do
-  let b ←
-    nbe.region.Engine.lookup_neu.closure.Insts.CoreOpsFunctionFnTupleVBool.call
-      state args
-  _root_.Aeneas.Std.Result.ok (b, state)
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_neu::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_neu::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6, '_7>}::call_once]:
-    Source: 'src/nbe/region.rs', lines 1577:22-1583:9 -/
-def
-  nbe.region.Engine.lookup_neu.closure.Insts.CoreOpsFunctionFnOnceTupleVBool.call_once
-  (c : nbe.region.Engine.lookup_neu.closure) (v : nbe.V) : Result Bool := do
-  let (b, _) ←
-    nbe.region.Engine.lookup_neu.closure.Insts.CoreOpsFunctionFnMutTupleVBool.call_mut
-      c v
-  _root_.Aeneas.Std.Result.ok b
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_neu::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_neu::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6, '_7>}]
-    Source: 'src/nbe/region.rs', lines 1577:22-1583:9 -/
-@[reducible]
-def nbe.region.Engine.lookup_neu.closure.Insts.CoreOpsFunctionFnOnceTupleVBool
-  : core.ops.function.FnOnce nbe.region.Engine.lookup_neu.closure nbe.V Bool
-  := {
-  call_once :=
-    nbe.region.Engine.lookup_neu.closure.Insts.CoreOpsFunctionFnOnceTupleVBool.call_once
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_neu::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_neu::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6, '_7>}]
-    Source: 'src/nbe/region.rs', lines 1577:22-1583:9 -/
-@[reducible]
-def nbe.region.Engine.lookup_neu.closure.Insts.CoreOpsFunctionFnMutTupleVBool :
-  core.ops.function.FnMut nbe.region.Engine.lookup_neu.closure nbe.V Bool := {
-  FnOnceInst :=
-    nbe.region.Engine.lookup_neu.closure.Insts.CoreOpsFunctionFnOnceTupleVBool
-  call_mut :=
-    nbe.region.Engine.lookup_neu.closure.Insts.CoreOpsFunctionFnMutTupleVBool.call_mut
-}
-
-/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_neu::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_neu::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6, '_7>}]
-    Source: 'src/nbe/region.rs', lines 1577:22-1583:9 -/
-@[reducible]
-def nbe.region.Engine.lookup_neu.closure.Insts.CoreOpsFunctionFnTupleVBool :
-  core.ops.function.Fn nbe.region.Engine.lookup_neu.closure nbe.V Bool := {
-  FnMutInst :=
-    nbe.region.Engine.lookup_neu.closure.Insts.CoreOpsFunctionFnMutTupleVBool
-  call :=
-    nbe.region.Engine.lookup_neu.closure.Insts.CoreOpsFunctionFnTupleVBool.call
-}
-
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_neu]:
-    Source: 'src/nbe/region.rs', lines 1573:4-1593:5 -/
-def nbe.region.Engine.lookup_neu
-  (self : nbe.Engine) (hash : Std.U32) (head : nbe.Head) (args : Slice nbe.V) :
-  Result (Option nbe.V)
-  := do
-  let o ←
-    nbe.env_index.IdIndex.get nbe.V.Insts.Leap_kernelNbeEnv_indexNonZeroId
-      nbe.region.Engine.lookup_neu.closure.Insts.CoreOpsFunctionFnTupleVBool
-      self.s.neus hash (self.s.vals, self.s.spines, head, self.s.spine_args,
-      args)
-  match o with
-  | none =>
-    match self.region with
-    | none => _root_.Aeneas.Std.Result.ok none
-    | some f =>
-      let o1 ←
-        nbe.env_index.IdIndex.get nbe.V.Insts.Leap_kernelNbeEnv_indexNonZeroId
-          nbe.region.Engine.lookup_neu.closure.Insts.CoreOpsFunctionFnTupleVBool
-          f.scratch.neus hash (self.s.vals, self.s.spines, head,
-          self.s.spine_args, args)
-      match o1 with
-      | none => _root_.Aeneas.Std.Result.ok none
-      | some _ => _root_.Aeneas.Std.Result.ok o1
-  | some _ => _root_.Aeneas.Std.Result.ok o
-
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::set_domain]:
-    Source: 'src/nbe/region.rs', lines 354:4-361:5 -/
+    Source: 'src/nbe/region.rs', lines 355:4-362:5 -/
 def nbe.region.Engine.set_domain
   (self : nbe.Engine) (v : nbe.V) (dom : nbe.V) : Result nbe.Engine := do
   match self.region with
@@ -26219,7 +25256,7 @@ def nbe.region.Engine.set_domain
       _root_.Aeneas.Std.Result.ok { self with s := { self.s with vals := v1 } }
 
 /-- [leap_kernel::nbe::region::resolve_values]: loop 0:
-    Source: 'src/nbe/region.rs', lines 205:4-210:5 -/
+    Source: 'src/nbe/region.rs', lines 206:4-211:5 -/
 @[rust_loop]
 def nbe.region.resolve_values_loop
   (installed : Slice nbe.V)
@@ -26240,7 +25277,7 @@ def nbe.region.resolve_values_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::resolve_values]:
-    Source: 'src/nbe/region.rs', lines 203:0-212:1 -/
+    Source: 'src/nbe/region.rs', lines 204:0-213:1 -/
 def nbe.region.resolve_values
   (refs : alloc.vec.Vec nbe.region.ValRef) (installed : Slice nbe.V) :
   Result (alloc.vec.Vec nbe.V)
@@ -26249,7 +25286,7 @@ def nbe.region.resolve_values
   nbe.region.resolve_values_loop installed iter (alloc.vec.Vec.new nbe.V)
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::reinstall_plan]: loop 2:
-    Source: 'src/nbe/region.rs', lines 824:20-830:21 -/
+    Source: 'src/nbe/region.rs', lines 826:20-832:21 -/
 @[rust_loop]
 def nbe.region.Engine.reinstall_plan_loop0_loop0
   (iter : alloc.vec.into_iter.IntoIter nbe.region.ValRef) (e : nbe.Engine)
@@ -26283,7 +25320,7 @@ def nbe.region.Engine.reinstall_plan_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::reinstall_plan]: loop 0:
-    Source: 'src/nbe/region.rs', lines 747:13-1074:9 -/
+    Source: 'src/nbe/region.rs', lines 754:13-979:9 -/
 @[rust_loop]
 def nbe.region.Engine.reinstall_plan_loop0
   (iter : core.iter.adapters.enumerate.Enumerate (alloc.vec.into_iter.IntoIter
@@ -26370,54 +25407,42 @@ def nbe.region.Engine.reinstall_plan_loop0
           | nbe.region.SubstRef.Plan j =>
             alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
               new_substs j
-        let hash ← nbe.binding_hash p1 v4
-        let o1 ← nbe.region.Engine.lookup_extended e hash p1 v4
-        let (e3, e4) ←
-          match o1 with
-          | none =>
-            do
-            let i2 := alloc.vec.Vec.len e.s.envs
-            let e5 ← nbe.env_id i2
-            let i3 ← lift (UScalar.cast .Usize p1)
-            let p_node ←
-              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                nbe.EnvNode) e.s.envs i3
-            let b ← nbe.EnvNode.is_frame p_node
-            let (p_node1, base_id) ←
-              if b
-              then _root_.Aeneas.Std.Result.ok (p_node, p1)
-              else
-                if p_node.len = 0#u32
-                then _root_.Aeneas.Std.Result.ok (p_node, p1)
-                else
-                  do
-                  let base_id1 ← nbe.EnvNode.base_env p_node
-                  _root_.Aeneas.Std.Result.ok (p_node, base_id1)
-            let i4 ←
-              lift (Std.UScalar.wrapping_shl_IScalar p_node1.presence 1#i32)
-            let presence ← lift (i4 ||| 1#u64)
-            let v5 ←
-              alloc.vec.Vec.push e.s.envs
-                ({
-                   parent := p1,
-                   value := v4,
-                   len,
-                   subst := sb,
-                   link := base_id,
-                   pruned := nbe.ROOT,
-                   presence
-                 } : nbe.EnvNode)
-            let self ←
-              nbe.region.Engine.insert_extended
-                { e with s := { e.s with envs := v5 } } hash e5
-            _root_.Aeneas.Std.Result.ok (self, e5)
-          | some found => _root_.Aeneas.Std.Result.ok (e, found)
+        let i2 := alloc.vec.Vec.len e.s.envs
+        let e3 ← nbe.env_id i2
+        let i3 ← lift (UScalar.cast .Usize p1)
+        let p_node ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            nbe.EnvNode) e.s.envs i3
+        let b ← nbe.EnvNode.is_frame p_node
+        let (p_node1, base_id) ←
+          if b
+          then _root_.Aeneas.Std.Result.ok (p_node, p1)
+          else
+            if p_node.len = 0#u32
+            then _root_.Aeneas.Std.Result.ok (p_node, p1)
+            else
+              do
+              let base_id1 ← nbe.EnvNode.base_env p_node
+              _root_.Aeneas.Std.Result.ok (p_node, base_id1)
+        let i4 ← lift (Std.UScalar.wrapping_shl_IScalar p_node1.presence 1#i32)
+        let presence ← lift (i4 ||| 1#u64)
+        let v5 ←
+          alloc.vec.Vec.push e.s.envs
+            ({
+               parent := p1,
+               value := v4,
+               len,
+               subst := sb,
+               link := base_id,
+               pruned := nbe.ROOT,
+               presence
+             } : nbe.EnvNode)
         let (_, index_mut_back) ←
           alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
             nbe.EnvId) new_envs idx
-        let new_envs2 := index_mut_back e4
-        _root_.Aeneas.Std.Result.ok (e3, new_vals, new_envs2, new_substs,
-          iter1)
+        let new_envs2 := index_mut_back e3
+        _root_.Aeneas.Std.Result.ok ({ e with s := { e.s with envs := v5 } },
+          new_vals, new_envs2, new_substs, iter1)
       | nbe.region.EvacItem.EnvDense len subst values =>
         do
         let sb ←
@@ -26455,7 +25480,8 @@ def nbe.region.Engine.reinstall_plan_loop0
         let new_envs2 := index_mut_back e4
         _root_.Aeneas.Std.Result.ok ({ e3 with s := { e3.s with envs := v4 } },
           new_vals, new_envs2, new_substs, iter1)
-      | nbe.region.EvacItem.EnvPruned parent len subst presence values =>
+      | nbe.region.EvacItem.EnvPruned indexed parent len subst presence values
+        =>
         do
         let p1 ←
           match parent with
@@ -26472,134 +25498,43 @@ def nbe.region.Engine.reinstall_plan_loop0
               new_substs j
         let s := alloc.vec.Vec.deref new_vals
         let resolved ← nbe.region.resolve_values values s
-        let b ← nbe.EnvId.Insts.CoreCmpPartialEqEnvId.eq p1 nbe.ROOT
-        let standard_frame ←
-          if b
+        let (self, ei1) ←
+          if indexed
           then
             do
-            let i2 ← lift (core.num.U64.leading_zeros presence)
-            let i3 ← lift (Std.U32.wrapping_sub 64#u32 i2)
-            _root_.Aeneas.Std.Result.ok (Decidable.decide (len = i3))
-          else _root_.Aeneas.Std.Result.ok false
-        let s1 ←
-          if standard_frame
-          then
+            let s1 := alloc.vec.Vec.deref resolved
+            let (ei2, self1) ← nbe.Engine.intern_frame e sb presence s1
+            _root_.Aeneas.Std.Result.ok (self1, ei2)
+          else
             do
-            let b1 ← core.num.U64.is_power_of_two presence
-            if b1
-            then
-              let v4 ←
-                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                  nbe.V) resolved 0#usize
-              let hash ← nbe.frame_hash_one sb presence v4
-              let o1 ← nbe.region.Engine.lookup_frame_one e hash sb presence v4
-              match o1 with
-              | none =>
-                let i2 := alloc.vec.Vec.len e.s.envs
-                let f ← nbe.env_id i2
-                let i3 ← nbe.ENV_PRUNED
-                let v5 ←
-                  alloc.vec.Vec.push e.s.envs
-                    ({
-                       parent := nbe.ROOT,
-                       value := v4,
-                       len,
-                       subst := sb,
-                       link := i3,
-                       pruned := nbe.ROOT,
-                       presence
-                     } : nbe.EnvNode)
-                let self ←
-                  nbe.region.Engine.insert_frame_id
-                    { e with s := { e.s with envs := v5 } } hash f
-                _root_.Aeneas.Std.Result.ok (Sum.inr (self, f))
-              | some found => _root_.Aeneas.Std.Result.ok (Sum.inr (e, found))
-            else _root_.Aeneas.Std.Result.ok (Sum.inl ())
-          else _root_.Aeneas.Std.Result.ok (Sum.inl ())
-        let (e3, e4) ←
-          match s1 with
-          | Sum.inl _ =>
-            if standard_frame
-            then
-              do
-              let s2 := alloc.vec.Vec.deref resolved
-              let hash ← nbe.frame_hash sb presence s2
-              let s3 := alloc.vec.Vec.deref resolved
-              let o1 ←
-                nbe.region.Engine.lookup_frame_slice e hash sb presence s3
-              match o1 with
-              | none =>
+            let b ← core.num.U64.is_power_of_two presence
+            let (s1, start, inline_v) ←
+              if b
+              then
+                do
+                let v4 ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    nbe.V) resolved 0#usize
+                _root_.Aeneas.Std.Result.ok (e.s, 0#u32, v4)
+              else
+                do
                 let i2 := alloc.vec.Vec.len e.s.frame_values
-                let start ← nbe.frame_id i2
-                let s4 := alloc.vec.Vec.deref resolved
+                let st ← nbe.frame_id i2
+                let s2 := alloc.vec.Vec.deref resolved
                 let v4 ←
                   alloc.vec.Vec.extend_from_slice nbe.V.Insts.CoreCloneClone
-                    e.s.frame_values s4
-                let i3 := alloc.vec.Vec.len e.s.envs
-                let f ← nbe.env_id i3
-                let i4 ← nbe.ENV_PRUNED
-                let i5 ← lift (start ||| i4)
-                let v5 ←
-                  alloc.vec.Vec.push e.s.envs
-                    ({
-                       parent := nbe.ROOT,
-                       value := 0#u32,
-                       len,
-                       subst := sb,
-                       link := i5,
-                       pruned := nbe.ROOT,
-                       presence
-                     } : nbe.EnvNode)
-                let self ←
-                  nbe.region.Engine.insert_frame_id
-                    { e with s := { e.s with envs := v5, frame_values := v4 } }
-                    hash f
-                _root_.Aeneas.Std.Result.ok (self, f)
-              | some found => _root_.Aeneas.Std.Result.ok (e, found)
-            else
-              do
-              let b1 ← core.num.U64.is_power_of_two presence
-              let (s2, start, inline_v) ←
-                if b1
-                then
-                  do
-                  let v4 ←
-                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                      nbe.V) resolved 0#usize
-                  _root_.Aeneas.Std.Result.ok (e.s, 0#u32, v4)
-                else
-                  do
-                  let i2 := alloc.vec.Vec.len e.s.frame_values
-                  let st ← nbe.frame_id i2
-                  let s3 := alloc.vec.Vec.deref resolved
-                  let v4 ←
-                    alloc.vec.Vec.extend_from_slice nbe.V.Insts.CoreCloneClone
-                      e.s.frame_values s3
-                  _root_.Aeneas.Std.Result.ok ({ e.s with frame_values := v4 },
-                    st, 0#u32)
-              let i2 := alloc.vec.Vec.len s2.envs
-              let f ← nbe.env_id i2
-              let i3 ← nbe.ENV_PRUNED
-              let i4 ← lift (start ||| i3)
-              let v4 ←
-                alloc.vec.Vec.push s2.envs
-                  ({
-                     parent := p1,
-                     value := inline_v,
-                     len,
-                     subst := sb,
-                     link := i4,
-                     pruned := nbe.ROOT,
-                     presence
-                   } : nbe.EnvNode)
-              _root_.Aeneas.Std.Result.ok
-                ({ e with s := { s2 with envs := v4 } }, f)
-          | Sum.inr p2 => _root_.Aeneas.Std.Result.ok p2
+                    e.s.frame_values s2
+                _root_.Aeneas.Std.Result.ok ({ e.s with frame_values := v4 },
+                  st, 0#u32)
+            let (ei2, self1) ←
+              nbe.Engine.sparse_frame { e with s := s1 } p1 len sb presence
+                start inline_v
+            _root_.Aeneas.Std.Result.ok (self1, ei2)
         let (_, index_mut_back) ←
           alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
             nbe.EnvId) new_envs idx
-        let new_envs2 := index_mut_back e4
-        _root_.Aeneas.Std.Result.ok (e3, new_vals, new_envs2, new_substs,
+        let new_envs2 := index_mut_back ei1
+        _root_.Aeneas.Std.Result.ok (self, new_vals, new_envs2, new_substs,
           iter1)
       | nbe.region.EvacItem.Val ev stuck =>
         do
@@ -26718,74 +25653,9 @@ def nbe.region.Engine.reinstall_plan_loop0
                 _root_.Aeneas.Std.Result.ok (iter1, nbe.Head.Proj n i2 v5)
             let s := alloc.vec.Vec.deref new_vals
             let resolved_args ← nbe.region.resolve_values args s
-            let b ← alloc.vec.Vec.is_empty alloc.alloc.Global resolved_args
-            if b
-            then
-              match head with
-              | nbe.Head.Var lv ty =>
-                let key ← table.pack lv ty
-                let o1 ← nbe.region.Engine.lookup_var e key
-                match o1 with
-                | none =>
-                  let (v5, self1) ←
-                    nbe.Engine.push e (nbe.Val.Neutral head 0#u32)
-                  let self2 ← nbe.region.Engine.insert_var self1 key v5
-                  _root_.Aeneas.Std.Result.ok (self2, e4, v5)
-                | some found => _root_.Aeneas.Std.Result.ok (e, e4, found)
-              | nbe.Head.Local _ => _root_.Aeneas.Std.Result.fail panic
-              | nbe.Head.Proj _ _ _ =>
-                let s1 ← lift (Array.to_slice (Std.Array.empty nbe.V))
-                let hash ← nbe.neu_hash_args head s1
-                let s2 ← lift (Array.to_slice (Std.Array.empty nbe.V))
-                let o1 ← nbe.region.Engine.lookup_neu e hash head s2
-                match o1 with
-                | none =>
-                  let (v5, self1) ←
-                    nbe.Engine.push e (nbe.Val.Neutral head 0#u32)
-                  let self2 ← nbe.region.Engine.insert_neu self1 hash v5
-                  _root_.Aeneas.Std.Result.ok (self2, e4, v5)
-                | some found => _root_.Aeneas.Std.Result.ok (e, e4, found)
-              | nbe.Head.Const n ls _ =>
-                let key ← table.pack n ls
-                let o1 ← nbe.region.Engine.lookup_head e key
-                match o1 with
-                | none =>
-                  let (v5, self1) ←
-                    nbe.Engine.push e (nbe.Val.Neutral head 0#u32)
-                  let b1 ← env.Environment.contains_decl self1.env n
-                  if b1
-                  then
-                    let self2 ← nbe.region.Engine.insert_head self1 key v5
-                    _root_.Aeneas.Std.Result.ok (self2, e4, v5)
-                  else _root_.Aeneas.Std.Result.ok (self1, e4, v5)
-                | some found => _root_.Aeneas.Std.Result.ok (e, e4, found)
-            else
-              let s1 := alloc.vec.Vec.deref resolved_args
-              let hash ← nbe.neu_hash_args head s1
-              let s2 := alloc.vec.Vec.deref resolved_args
-              let o1 ← nbe.region.Engine.lookup_neu e hash head s2
-              match o1 with
-              | none =>
-                let i2 := alloc.vec.Vec.len e.s.spine_args
-                let start ← nbe.id i2
-                let s3 := alloc.vec.Vec.deref resolved_args
-                let v5 ←
-                  alloc.vec.Vec.extend_from_slice nbe.V.Insts.CoreCloneClone
-                    e.s.spine_args s3
-                let i3 := alloc.vec.Vec.len e.s.spines
-                let sp ← nbe.id i3
-                let i4 := alloc.vec.Vec.len resolved_args
-                let i5 ← nbe.id i4
-                let v6 ←
-                  alloc.vec.Vec.push e.s.spines ({ start, len := i5 } :
-                    nbe.Spine)
-                let (v7, self1) ←
-                  nbe.Engine.push
-                    { e with s := { e.s with spines := v6, spine_args := v5 } }
-                    (nbe.Val.Neutral head sp)
-                let self2 ← nbe.region.Engine.insert_neu self1 hash v7
-                _root_.Aeneas.Std.Result.ok (self2, e4, v7)
-              | some found => _root_.Aeneas.Std.Result.ok (e, e4, found)
+            let s1 := alloc.vec.Vec.deref resolved_args
+            let (v5, self1) ← nbe.Engine.neutral_apply_head e head s1
+            _root_.Aeneas.Std.Result.ok (self1, e4, v5)
         let (e4, v5) ←
           if stuck
           then
@@ -26812,7 +25682,7 @@ def nbe.region.Engine.reinstall_plan_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::reinstall_plan]: loop 1:
-    Source: 'src/nbe/region.rs', lines 1077:8-1090:9 -/
+    Source: 'src/nbe/region.rs', lines 982:8-995:9 -/
 @[rust_loop]
 def nbe.region.Engine.reinstall_plan_loop1
   (iter : alloc.vec.into_iter.IntoIter (Std.Usize × nbe.region.ValRef))
@@ -26858,7 +25728,7 @@ def nbe.region.Engine.reinstall_plan_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::reinstall_plan]:
-    Source: 'src/nbe/region.rs', lines 742:4-1093:5 -/
+    Source: 'src/nbe/region.rs', lines 749:4-998:5 -/
 def nbe.region.Engine.reinstall_plan
   (self : nbe.Engine) (plan : nbe.region.EvacPlan) :
   Result ((alloc.vec.Vec nbe.V) × nbe.Engine)
@@ -26884,7 +25754,7 @@ def nbe.region.Engine.reinstall_plan
   _root_.Aeneas.Std.Result.ok (v, e1)
 
 /-- [leap_kernel::nbe::region::plan_index]:
-    Source: 'src/nbe/region.rs', lines 187:0-189:1 -/
+    Source: 'src/nbe/region.rs', lines 188:0-190:1 -/
 def nbe.region.plan_index
   (index : std.collections.hash.map.HashMap Std.U32 Std.Usize
   rustc_hash.FxBuildHasher alloc.alloc.Global) (id : Std.U32) :
@@ -26897,11 +25767,11 @@ def nbe.region.plan_index
       core.cmp.EqU32 index id
   core.option.Option.expect o (toStr "missing copy plan dependency")
 
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), leap_kernel::nbe::region::EnvRef> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#3}<'_0, '_1, '_2, '_3>}::call]:
-    Source: 'src/nbe/region.rs', lines 652:44-658:29 -/
+/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), leap_kernel::nbe::region::EnvRef> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#4}<'_0, '_1, '_2, '_3>}::call]:
+    Source: 'src/nbe/region.rs', lines 659:44-665:29 -/
 def
-  nbe.region.Engine.evacuate.closure_3.Insts.CoreOpsFunctionFnTupleEnvIdEnvRef.call
-  (c : nbe.region.Engine.evacuate.closure_3) (tupled_args : nbe.EnvId) :
+  nbe.region.Engine.evacuate.closure_4.Insts.CoreOpsFunctionFnTupleEnvIdEnvRef.call
+  (c : nbe.region.Engine.evacuate.closure_4) (tupled_args : nbe.EnvId) :
   Result nbe.region.EnvRef
   := do
   let (i, hm) := c
@@ -26912,11 +25782,11 @@ def
     let i2 ← nbe.region.plan_index hm tupled_args
     _root_.Aeneas.Std.Result.ok (nbe.region.EnvRef.Plan i2)
 
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), leap_kernel::nbe::region::ValRef> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#2}<'_0, '_1, '_2, '_3>}::call]:
-    Source: 'src/nbe/region.rs', lines 645:44-651:29 -/
+/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), leap_kernel::nbe::region::ValRef> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#3}<'_0, '_1, '_2, '_3>}::call]:
+    Source: 'src/nbe/region.rs', lines 652:44-658:29 -/
 def
-  nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnTupleVValRef.call
-  (c : nbe.region.Engine.evacuate.closure_2) (tupled_args : nbe.V) :
+  nbe.region.Engine.evacuate.closure_3.Insts.CoreOpsFunctionFnTupleVValRef.call
+  (c : nbe.region.Engine.evacuate.closure_3) (tupled_args : nbe.V) :
   Result nbe.region.ValRef
   := do
   let (i, hm) := c
@@ -26927,8 +25797,77 @@ def
     let i2 ← nbe.region.plan_index hm tupled_args
     _root_.Aeneas.Std.Result.ok (nbe.region.ValRef.Plan i2)
 
+/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#2}<'_0, '_1, '_2>}::call]:
+    Source: 'src/nbe/region.rs', lines 587:66-587:78 -/
+def
+  nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
+  (c : nbe.region.Engine.evacuate.closure_2) (tupled_args : nbe.EnvId) :
+  Result Bool
+  := do
+  nbe.EnvId.Insts.CoreCmpPartialEqEnvId.eq tupled_args c
+
+/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#2}<'_0, '_1, '_2>}::call_mut]:
+    Source: 'src/nbe/region.rs', lines 587:66-587:78 -/
+def
+  nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
+  (state : nbe.region.Engine.evacuate.closure_2) (args : nbe.EnvId) :
+  Result (Bool × nbe.region.Engine.evacuate.closure_2)
+  := do
+  let b ←
+    nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
+      state args
+  _root_.Aeneas.Std.Result.ok (b, state)
+
+/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#2}<'_0, '_1, '_2>}::call_once]:
+    Source: 'src/nbe/region.rs', lines 587:66-587:78 -/
+def
+  nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
+  (c : nbe.region.Engine.evacuate.closure_2) (ei : nbe.EnvId) :
+  Result Bool
+  := do
+  let (b, _) ←
+    nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
+      c ei
+  _root_.Aeneas.Std.Result.ok b
+
+/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#2}<'_0, '_1, '_2>}]
+    Source: 'src/nbe/region.rs', lines 587:66-587:78 -/
+@[reducible]
+def
+  nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool
+  : core.ops.function.FnOnce nbe.region.Engine.evacuate.closure_2 nbe.EnvId
+  Bool := {
+  call_once :=
+    nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
+}
+
+/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#2}<'_0, '_1, '_2>}]
+    Source: 'src/nbe/region.rs', lines 587:66-587:78 -/
+@[reducible]
+def
+  nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnMutTupleEnvIdBool
+  : core.ops.function.FnMut nbe.region.Engine.evacuate.closure_2 nbe.EnvId Bool
+  := {
+  FnOnceInst :=
+    nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool
+  call_mut :=
+    nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
+}
+
+/-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#2}<'_0, '_1, '_2>}]
+    Source: 'src/nbe/region.rs', lines 587:66-587:78 -/
+@[reducible]
+def nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnTupleEnvIdBool
+  : core.ops.function.Fn nbe.region.Engine.evacuate.closure_2 nbe.EnvId Bool
+  := {
+  FnMutInst :=
+    nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnMutTupleEnvIdBool
+  call :=
+    nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
+}
+
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), leap_kernel::nbe::region::EnvRef> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#1}<'_0, '_1, '_2, '_3>}::call]:
-    Source: 'src/nbe/region.rs', lines 549:44-555:29 -/
+    Source: 'src/nbe/region.rs', lines 551:44-557:29 -/
 def
   nbe.region.Engine.evacuate.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdEnvRef.call
   (c : nbe.region.Engine.evacuate.closure_1) (tupled_args : nbe.EnvId) :
@@ -26943,7 +25882,7 @@ def
     _root_.Aeneas.Std.Result.ok (nbe.region.EnvRef.Plan i2)
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), leap_kernel::nbe::region::ValRef> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure}<'_0, '_1, '_2, '_3>}::call]:
-    Source: 'src/nbe/region.rs', lines 542:44-548:29 -/
+    Source: 'src/nbe/region.rs', lines 544:44-550:29 -/
 def nbe.region.Engine.evacuate.closure.Insts.CoreOpsFunctionFnTupleVValRef.call
   (c : nbe.region.Engine.evacuate.closure) (tupled_args : nbe.V) :
   Result nbe.region.ValRef
@@ -26957,7 +25896,7 @@ def nbe.region.Engine.evacuate.closure.Insts.CoreOpsFunctionFnTupleVValRef.call
     _root_.Aeneas.Std.Result.ok (nbe.region.ValRef.Plan i2)
 
 /-- [leap_kernel::nbe::region::plan_values]: loop 0:
-    Source: 'src/nbe/region.rs', lines 193:4-199:5 -/
+    Source: 'src/nbe/region.rs', lines 194:4-200:5 -/
 @[rust_loop]
 def nbe.region.plan_values_loop
   (index : std.collections.hash.map.HashMap Std.U32 Std.Usize
@@ -26983,7 +25922,7 @@ def nbe.region.plan_values_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::plan_values]:
-    Source: 'src/nbe/region.rs', lines 191:0-201:1 -/
+    Source: 'src/nbe/region.rs', lines 192:0-202:1 -/
 def nbe.region.plan_values
   (values : Slice nbe.V) (mark : Std.Usize)
   (index : std.collections.hash.map.HashMap Std.U32 Std.Usize
@@ -27006,7 +25945,7 @@ def alloc.vec.Vec.Insts.CoreDefaultDefault (T : Type _) : core.default.Default
 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate]: loop 5:
-    Source: 'src/nbe/region.rs', lines 633:36-637:37 -/
+    Source: 'src/nbe/region.rs', lines 640:36-644:37 -/
 @[rust_loop]
 def nbe.region.Engine.evacuate_loop0_loop0_loop0_loop0
   (iter : core.slice.iter.Iter nbe.V) (t : term.Terms) (s : nbe.Store)
@@ -27026,7 +25965,8 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0_loop0
   Std.U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global)
   (o3 : Option Std.U32) (b4 : Bool) (o4 : Option nbe.Failure)
   (live_root_count : Std.Usize) (vals_mark : Std.Usize) (envs_mark : Std.Usize)
-  (substs_mark : Std.Usize) (items : alloc.vec.Vec nbe.region.EvacItem)
+  (substs_mark : Std.Usize) (frame_ids : nbe.env_index.IdIndex nbe.EnvId)
+  (items : alloc.vec.Vec nbe.region.EvacItem)
   (nats : alloc.vec.Vec (alloc.sync.Arc num_bigint.biguint.BigUint))
   (val_map : std.collections.hash.map.HashMap Std.U32 Std.Usize
   rustc_hash.FxBuildHasher alloc.alloc.Global)
@@ -27064,29 +26004,29 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0_loop0
       then
         nbe.region.Engine.evacuate_loop0_loop0_loop0_loop0 iter1 t s v v1 v2 t1
           t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4
-          o4 live_root_count vals_mark envs_mark substs_mark items nats val_map
-          env_map subst_map seen_vals seen_envs pending_stamps work
-          evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6
-          v5 b5 i7 head sp i8 i9 head1 sp1 s2 s3
+          o4 live_root_count vals_mark envs_mark substs_mark frame_ids items
+          nats val_map env_map subst_map seen_vals seen_envs pending_stamps
+          work evacuated_vals s1 pass_roots extra_roots pass collect_stamps
+          root i6 v5 b5 i7 head sp i8 i9 head1 sp1 s2 s3
       else
         let work1 ← alloc.vec.Vec.push work (nbe.region.EvacWork.Val a1 false)
         nbe.region.Engine.evacuate_loop0_loop0_loop0_loop0 iter1 t s v v1 v2 t1
           t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4
-          o4 live_root_count vals_mark envs_mark substs_mark items nats val_map
-          env_map subst_map seen_vals seen_envs pending_stamps work1
-          evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6
-          v5 b5 i7 head sp i8 i9 head1 sp1 s2 s3
+          o4 live_root_count vals_mark envs_mark substs_mark frame_ids items
+          nats val_map env_map subst_map seen_vals seen_envs pending_stamps
+          work1 evacuated_vals s1 pass_roots extra_roots pass collect_stamps
+          root i6 v5 b5 i7 head sp i8 i9 head1 sp1 s2 s3
     else
       nbe.region.Engine.evacuate_loop0_loop0_loop0_loop0 iter1 t s v v1 v2 t1
         t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
-        live_root_count vals_mark envs_mark substs_mark items nats val_map
-        env_map subst_map seen_vals seen_envs pending_stamps work
+        live_root_count vals_mark envs_mark substs_mark frame_ids items nats
+        val_map env_map subst_map seen_vals seen_envs pending_stamps work
         evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6 v5
         b5 i7 head sp i8 i9 head1 sp1 s2 s3
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate]: loop 6:
-    Source: 'src/nbe/region.rs', lines 503:32-507:33 -/
+    Source: 'src/nbe/region.rs', lines 505:32-509:33 -/
 @[rust_loop]
 def nbe.region.Engine.evacuate_loop0_loop0_loop0_loop1
   (iter : core.slice.iter.Iter nbe.V) (t : term.Terms) (s : nbe.Store)
@@ -27106,7 +26046,8 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0_loop1
   Std.U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global)
   (o3 : Option Std.U32) (b4 : Bool) (o4 : Option nbe.Failure)
   (live_root_count : Std.Usize) (vals_mark : Std.Usize) (envs_mark : Std.Usize)
-  (substs_mark : Std.Usize) (items : alloc.vec.Vec nbe.region.EvacItem)
+  (substs_mark : Std.Usize) (frame_ids : nbe.env_index.IdIndex nbe.EnvId)
+  (items : alloc.vec.Vec nbe.region.EvacItem)
   (nats : alloc.vec.Vec (alloc.sync.Arc num_bigint.biguint.BigUint))
   (val_map : std.collections.hash.map.HashMap Std.U32 Std.Usize
   rustc_hash.FxBuildHasher alloc.alloc.Global)
@@ -27144,29 +26085,29 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0_loop1
       then
         nbe.region.Engine.evacuate_loop0_loop0_loop0_loop1 iter1 t s v v1 v2 t1
           t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4
-          o4 live_root_count vals_mark envs_mark substs_mark items nats val_map
-          env_map subst_map seen_vals seen_envs pending_stamps work
-          evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6
-          e b5 i7 en start «end» s2 i8
+          o4 live_root_count vals_mark envs_mark substs_mark frame_ids items
+          nats val_map env_map subst_map seen_vals seen_envs pending_stamps
+          work evacuated_vals s1 pass_roots extra_roots pass collect_stamps
+          root i6 e b5 i7 en start «end» s2 i8
       else
         let work1 ← alloc.vec.Vec.push work (nbe.region.EvacWork.Val v5 false)
         nbe.region.Engine.evacuate_loop0_loop0_loop0_loop1 iter1 t s v v1 v2 t1
           t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4
-          o4 live_root_count vals_mark envs_mark substs_mark items nats val_map
-          env_map subst_map seen_vals seen_envs pending_stamps work1
-          evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6
-          e b5 i7 en start «end» s2 i8
+          o4 live_root_count vals_mark envs_mark substs_mark frame_ids items
+          nats val_map env_map subst_map seen_vals seen_envs pending_stamps
+          work1 evacuated_vals s1 pass_roots extra_roots pass collect_stamps
+          root i6 e b5 i7 en start «end» s2 i8
     else
       nbe.region.Engine.evacuate_loop0_loop0_loop0_loop1 iter1 t s v v1 v2 t1
         t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
-        live_root_count vals_mark envs_mark substs_mark items nats val_map
-        env_map subst_map seen_vals seen_envs pending_stamps work
+        live_root_count vals_mark envs_mark substs_mark frame_ids items nats
+        val_map env_map subst_map seen_vals seen_envs pending_stamps work
         evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6 e
         b5 i7 en start «end» s2 i8
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate]: loop 7:
-    Source: 'src/nbe/region.rs', lines 522:36-526:37 -/
+    Source: 'src/nbe/region.rs', lines 524:36-528:37 -/
 @[rust_loop]
 def nbe.region.Engine.evacuate_loop0_loop0_loop0_loop2
   (iter : core.slice.iter.Iter nbe.V) (t : term.Terms) (s : nbe.Store)
@@ -27186,7 +26127,8 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0_loop2
   Std.U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global)
   (o3 : Option Std.U32) (b4 : Bool) (o4 : Option nbe.Failure)
   (live_root_count : Std.Usize) (vals_mark : Std.Usize) (envs_mark : Std.Usize)
-  (substs_mark : Std.Usize) (items : alloc.vec.Vec nbe.region.EvacItem)
+  (substs_mark : Std.Usize) (frame_ids : nbe.env_index.IdIndex nbe.EnvId)
+  (items : alloc.vec.Vec nbe.region.EvacItem)
   (nats : alloc.vec.Vec (alloc.sync.Arc num_bigint.biguint.BigUint))
   (val_map : std.collections.hash.map.HashMap Std.U32 Std.Usize
   rustc_hash.FxBuildHasher alloc.alloc.Global)
@@ -27224,29 +26166,29 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0_loop2
       then
         nbe.region.Engine.evacuate_loop0_loop0_loop0_loop2 iter1 t s v v1 v2 t1
           t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4
-          o4 live_root_count vals_mark envs_mark substs_mark items nats val_map
-          env_map subst_map seen_vals seen_envs pending_stamps work
-          evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6
-          e b5 i7 en start «end» s2 ei i8
+          o4 live_root_count vals_mark envs_mark substs_mark frame_ids items
+          nats val_map env_map subst_map seen_vals seen_envs pending_stamps
+          work evacuated_vals s1 pass_roots extra_roots pass collect_stamps
+          root i6 e b5 i7 en start «end» s2 ei i8
       else
         let work1 ← alloc.vec.Vec.push work (nbe.region.EvacWork.Val v5 false)
         nbe.region.Engine.evacuate_loop0_loop0_loop0_loop2 iter1 t s v v1 v2 t1
           t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4
-          o4 live_root_count vals_mark envs_mark substs_mark items nats val_map
-          env_map subst_map seen_vals seen_envs pending_stamps work1
-          evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6
-          e b5 i7 en start «end» s2 ei i8
+          o4 live_root_count vals_mark envs_mark substs_mark frame_ids items
+          nats val_map env_map subst_map seen_vals seen_envs pending_stamps
+          work1 evacuated_vals s1 pass_roots extra_roots pass collect_stamps
+          root i6 e b5 i7 en start «end» s2 ei i8
     else
       nbe.region.Engine.evacuate_loop0_loop0_loop0_loop2 iter1 t s v v1 v2 t1
         t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
-        live_root_count vals_mark envs_mark substs_mark items nats val_map
-        env_map subst_map seen_vals seen_envs pending_stamps work
+        live_root_count vals_mark envs_mark substs_mark frame_ids items nats
+        val_map env_map subst_map seen_vals seen_envs pending_stamps work
         evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6 e
         b5 i7 en start «end» s2 ei i8
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate]: loop 4:
-    Source: 'src/nbe/region.rs', lines 456:16-691:17 -/
+    Source: 'src/nbe/region.rs', lines 458:16-698:17 -/
 @[rust_loop]
 def nbe.region.Engine.evacuate_loop0_loop0_loop0
   (work : alloc.vec.Vec nbe.region.EvacWork) (t : term.Terms) (s : nbe.Store)
@@ -27266,7 +26208,8 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
   Std.U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global)
   (o3 : Option Std.U32) (b4 : Bool) (o4 : Option nbe.Failure)
   (live_root_count : Std.Usize) (vals_mark : Std.Usize) (envs_mark : Std.Usize)
-  (substs_mark : Std.Usize) (items : alloc.vec.Vec nbe.region.EvacItem)
+  (substs_mark : Std.Usize) (frame_ids : nbe.env_index.IdIndex nbe.EnvId)
+  (items : alloc.vec.Vec nbe.region.EvacItem)
   (nats : alloc.vec.Vec (alloc.sync.Arc num_bigint.biguint.BigUint))
   (val_map : std.collections.hash.map.HashMap Std.U32 Std.Usize
   rustc_hash.FxBuildHasher alloc.alloc.Global)
@@ -27312,9 +26255,9 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
             _root_.Aeneas.Std.Result.ok (Sum.inr (t, s, v, v1, v2, t1, t2, v3,
               i, b, k, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, i5, o2, hm,
               hm1, hm2, o3, b4, o4, live_root_count, vals_mark, envs_mark,
-              substs_mark, items, nats, val_map, env_map, subst_map, seen_vals,
-              seen_envs, pending_stamps, work1, evacuated_vals, s1, pass_roots,
-              extra_roots, pass, collect_stamps, root, i6))
+              substs_mark, frame_ids, items, nats, val_map, env_map, subst_map,
+              seen_vals, seen_envs, pending_stamps, work1, evacuated_vals, s1,
+              pass_roots, extra_roots, pass, collect_stamps, root, i6))
           else
             let b6 ←
               std.collections.hash.map.HashMap.contains_key core.cmp.EqU32
@@ -27327,9 +26270,9 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
               _root_.Aeneas.Std.Result.ok (Sum.inr (t, s, v, v1, v2, t1, t2,
                 v3, i, b, k, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, i5,
                 o2, hm, hm1, hm2, o3, b4, o4, live_root_count, vals_mark,
-                envs_mark, substs_mark, items, nats, val_map, env_map,
-                subst_map, seen_vals, seen_envs, pending_stamps, work1,
-                evacuated_vals, s1, pass_roots, extra_roots, pass,
+                envs_mark, substs_mark, frame_ids, items, nats, val_map,
+                env_map, subst_map, seen_vals, seen_envs, pending_stamps,
+                work1, evacuated_vals, s1, pass_roots, extra_roots, pass,
                 collect_stamps, root, i6))
             else
               let i8 ← lift (UScalar.cast .Usize v5)
@@ -27345,7 +26288,7 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
                     | nbe.Head.Var lv ty =>
                       do
                       let vr ←
-                        nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnTupleVValRef.call
+                        nbe.region.Engine.evacuate.closure_3.Insts.CoreOpsFunctionFnTupleVValRef.call
                           (vals_mark, val_map) ty
                       _root_.Aeneas.Std.Result.ok (nbe.region.EvacHead.Var lv
                         vr)
@@ -27355,7 +26298,7 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
                     | nbe.Head.Proj n1 i9 r =>
                       do
                       let vr ←
-                        nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnTupleVValRef.call
+                        nbe.region.Engine.evacuate.closure_3.Insts.CoreOpsFunctionFnTupleVValRef.call
                           (vals_mark, val_map) r
                       _root_.Aeneas.Std.Result.ok (nbe.region.EvacHead.Proj n1
                         i9 vr)
@@ -27378,24 +26321,24 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
                 | nbe.Val.Lam d env1 b7 =>
                   do
                   let er ←
-                    nbe.region.Engine.evacuate.closure_3.Insts.CoreOpsFunctionFnTupleEnvIdEnvRef.call
+                    nbe.region.Engine.evacuate.closure_4.Insts.CoreOpsFunctionFnTupleEnvIdEnvRef.call
                       (envs_mark, env_map) env1
                   _root_.Aeneas.Std.Result.ok (nats, work1,
                     nbe.region.EvacVal.Lam d er b7)
                 | nbe.Val.Pi d env1 b7 =>
                   do
                   let er ←
-                    nbe.region.Engine.evacuate.closure_3.Insts.CoreOpsFunctionFnTupleEnvIdEnvRef.call
+                    nbe.region.Engine.evacuate.closure_4.Insts.CoreOpsFunctionFnTupleEnvIdEnvRef.call
                       (envs_mark, env_map) env1
                   _root_.Aeneas.Std.Result.ok (nats, work1,
                     nbe.region.EvacVal.Pi d er b7)
                 | nbe.Val.LamType d env1 b7 =>
                   do
                   let vr ←
-                    nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnTupleVValRef.call
+                    nbe.region.Engine.evacuate.closure_3.Insts.CoreOpsFunctionFnTupleVValRef.call
                       (vals_mark, val_map) d
                   let er ←
-                    nbe.region.Engine.evacuate.closure_3.Insts.CoreOpsFunctionFnTupleEnvIdEnvRef.call
+                    nbe.region.Engine.evacuate.closure_4.Insts.CoreOpsFunctionFnTupleEnvIdEnvRef.call
                       (envs_mark, env_map) env1
                   _root_.Aeneas.Std.Result.ok (nats, work1,
                     nbe.region.EvacVal.LamType vr er b7)
@@ -27444,9 +26387,9 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
             _root_.Aeneas.Std.Result.ok (Sum.inr (t, s, v, v1, v2, t1, t2, v3,
               i, b, k, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, i5, o2, hm,
               hm1, hm2, o3, b4, o4, live_root_count, vals_mark, envs_mark,
-              substs_mark, items, nats, val_map, env_map, subst_map, seen_vals,
-              seen_envs, pending_stamps, work1, evacuated_vals, s1, pass_roots,
-              extra_roots, pass, collect_stamps, root, i6))
+              substs_mark, frame_ids, items, nats, val_map, env_map, subst_map,
+              seen_vals, seen_envs, pending_stamps, work1, evacuated_vals, s1,
+              pass_roots, extra_roots, pass, collect_stamps, root, i6))
           else
             let (o6, seen_vals1) ←
               std.collections.hash.map.HashMap.insert core.cmp.EqU32
@@ -27459,9 +26402,9 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
               _root_.Aeneas.Std.Result.ok (Sum.inr (t, s, v, v1, v2, t1, t2,
                 v3, i, b, k, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, i5,
                 o2, hm, hm1, hm2, o3, b4, o4, live_root_count, vals_mark,
-                envs_mark, substs_mark, items, nats, val_map, env_map,
-                subst_map, seen_vals1, seen_envs, pending_stamps, work1,
-                evacuated_vals, s1, pass_roots, extra_roots, pass,
+                envs_mark, substs_mark, frame_ids, items, nats, val_map,
+                env_map, subst_map, seen_vals1, seen_envs, pending_stamps,
+                work1, evacuated_vals, s1, pass_roots, extra_roots, pass,
                 collect_stamps, root, i6))
             else
               let work2 ←
@@ -27540,9 +26483,9 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
                     nbe.region.Engine.evacuate_loop0_loop0_loop0_loop0 iter t s
                       v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4
                       i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count vals_mark
-                      envs_mark substs_mark items nats val_map env_map
-                      subst_map seen_vals2 seen_envs pending_stamps1 work3
-                      evacuated_vals s1 pass_roots extra_roots pass
+                      envs_mark substs_mark frame_ids items nats val_map
+                      env_map subst_map seen_vals2 seen_envs pending_stamps1
+                      work3 evacuated_vals s1 pass_roots extra_roots pass
                       collect_stamps root i6 v5 b5 v5 head sp
                       slot.whnf_or_domain slot.red head sp spn s4
                   _root_.Aeneas.Std.Result.ok (Sum.inr work4)
@@ -27620,9 +26563,9 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
             _root_.Aeneas.Std.Result.ok (Sum.inr (t, s, v, v1, v2, t1, t2, v3,
               i, b, k, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, i5, o2, hm,
               hm1, hm2, o3, b4, o4, live_root_count, vals_mark, envs_mark,
-              substs_mark, items, nats, val_map, env_map, subst_map, seen_vals,
-              seen_envs, pending_stamps, work1, evacuated_vals, s1, pass_roots,
-              extra_roots, pass, collect_stamps, root, i6))
+              substs_mark, frame_ids, items, nats, val_map, env_map, subst_map,
+              seen_vals, seen_envs, pending_stamps, work1, evacuated_vals, s1,
+              pass_roots, extra_roots, pass, collect_stamps, root, i6))
           else
             let b6 ←
               std.collections.hash.map.HashMap.contains_key core.cmp.EqU32
@@ -27635,9 +26578,9 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
               _root_.Aeneas.Std.Result.ok (Sum.inr (t, s, v, v1, v2, t1, t2,
                 v3, i, b, k, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, i5,
                 o2, hm, hm1, hm2, o3, b4, o4, live_root_count, vals_mark,
-                envs_mark, substs_mark, items, nats, val_map, env_map,
-                subst_map, seen_vals, seen_envs, pending_stamps, work1,
-                evacuated_vals, s1, pass_roots, extra_roots, pass,
+                envs_mark, substs_mark, frame_ids, items, nats, val_map,
+                env_map, subst_map, seen_vals, seen_envs, pending_stamps,
+                work1, evacuated_vals, s1, pass_roots, extra_roots, pass,
                 collect_stamps, root, i6))
             else
               let i8 ← lift (UScalar.cast .Usize e)
@@ -27722,11 +26665,20 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
                         else
                           _root_.Aeneas.Std.Result.ok (alloc.vec.Vec.new
                             nbe.region.ValRef)
+                    let s3 := alloc.vec.Vec.deref s1.envs
+                    let s4 := alloc.vec.Vec.deref s1.frame_values
+                    let hash ← nbe.env_frame_hash s3 s4 e
+                    let o6 ←
+                      nbe.env_index.IdIndex.get
+                        nbe.EnvId.Insts.Leap_kernelNbeEnv_indexNonZeroId
+                        nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnTupleEnvIdBool
+                        frame_ids hash e
+                    let indexed := core.option.Option.is_some o6
                     let er ←
                       nbe.region.Engine.evacuate.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdEnvRef.call
                         (envs_mark, env_map) node.parent
                     _root_.Aeneas.Std.Result.ok (nbe.region.EvacItem.EnvPruned
-                      er node.len sref node.presence values)
+                      indexed er node.len sref node.presence values)
               let idx := alloc.vec.Vec.len items
               let items1 ← alloc.vec.Vec.push items evac_item
               let (_, env_map1) ←
@@ -27874,11 +26826,11 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
                         nbe.region.Engine.evacuate_loop0_loop0_loop0_loop1 iter
                           t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3
                           i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count
-                          vals_mark envs_mark substs_mark items nats val_map
-                          env_map subst_map seen_vals seen_envs2 pending_stamps
-                          work4 evacuated_vals s1 pass_roots extra_roots pass
-                          collect_stamps root i6 e b5 e node1 start «end» s5
-                          nbe.NONE
+                          vals_mark envs_mark substs_mark frame_ids items nats
+                          val_map env_map subst_map seen_vals seen_envs2
+                          pending_stamps work4 evacuated_vals s1 pass_roots
+                          extra_roots pass collect_stamps root i6 e b5 e node1
+                          start «end» s5 nbe.NONE
                       _root_.Aeneas.Std.Result.ok (Sum.inr (items, nats,
                         val_map, env_map, subst_map, seen_vals, seen_envs2,
                         pending_stamps, work5, evacuated_vals, s6))
@@ -27965,11 +26917,12 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
                               iter t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2
                               i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
                               live_root_count vals_mark envs_mark substs_mark
-                              items nats val_map env_map subst_map seen_vals
-                              seen_envs2 pending_stamps work5 evacuated_vals s1
-                              pass_roots extra_roots pass collect_stamps root
-                              i6 e b5 e { node1 with parent := ei } start «end»
-                              s5 nbe.ROOT nbe.NONE
+                              frame_ids items nats val_map env_map subst_map
+                              seen_vals seen_envs2 pending_stamps work5
+                              evacuated_vals s1 pass_roots extra_roots pass
+                              collect_stamps root i6 e b5 e
+                              { node1 with parent := ei } start «end» s5
+                              nbe.ROOT nbe.NONE
                           _root_.Aeneas.Std.Result.ok (Sum.inr (items, nats,
                             val_map, env_map, subst_map, seen_vals, seen_envs2,
                             pending_stamps, work6, evacuated_vals, s6))
@@ -27984,8 +26937,8 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
             _root_.Aeneas.Std.Result.ok (Sum.inr (t, s, v, v1, v2, t1, t2, v3,
               i, b, k, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, i5, o2, hm,
               hm1, hm2, o3, b4, o4, live_root_count, vals_mark, envs_mark,
-              substs_mark, items, nats, val_map, env_map, subst_map, seen_vals,
-              seen_envs1, pending_stamps, work2, evacuated_vals, s4,
+              substs_mark, frame_ids, items, nats, val_map, env_map, subst_map,
+              seen_vals, seen_envs1, pending_stamps, work2, evacuated_vals, s4,
               pass_roots, extra_roots, pass, collect_stamps, root, i6))
           | Sum.inr t3 => _root_.Aeneas.Std.Result.ok (Sum.inl t3)
       | nbe.region.EvacWork.Subst k1 =>
@@ -27996,9 +26949,9 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
           _root_.Aeneas.Std.Result.ok (Sum.inr (t, s, v, v1, v2, t1, t2, v3, i,
             b, k, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, i5, o2, hm, hm1,
             hm2, o3, b4, o4, live_root_count, vals_mark, envs_mark,
-            substs_mark, items, nats, val_map, env_map, subst_map, seen_vals,
-            seen_envs, pending_stamps, work1, evacuated_vals, s1, pass_roots,
-            extra_roots, pass, collect_stamps, root, i6))
+            substs_mark, frame_ids, items, nats, val_map, env_map, subst_map,
+            seen_vals, seen_envs, pending_stamps, work1, evacuated_vals, s1,
+            pass_roots, extra_roots, pass, collect_stamps, root, i6))
         else
           let b5 ←
             std.collections.hash.map.HashMap.contains_key core.cmp.EqU32
@@ -28011,9 +26964,9 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
             _root_.Aeneas.Std.Result.ok (Sum.inr (t, s, v, v1, v2, t1, t2, v3,
               i, b, k, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, i5, o2, hm,
               hm1, hm2, o3, b4, o4, live_root_count, vals_mark, envs_mark,
-              substs_mark, items, nats, val_map, env_map, subst_map, seen_vals,
-              seen_envs, pending_stamps, work1, evacuated_vals, s1, pass_roots,
-              extra_roots, pass, collect_stamps, root, i6))
+              substs_mark, frame_ids, items, nats, val_map, env_map, subst_map,
+              seen_vals, seen_envs, pending_stamps, work1, evacuated_vals, s1,
+              pass_roots, extra_roots, pass, collect_stamps, root, i6))
           else
             let i8 ← lift (UScalar.cast .Usize k1)
             let sb ←
@@ -28060,23 +27013,23 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
         t3
       nbe.region.Engine.evacuate_loop0_loop0_loop0 work2 t s v v1 v2 t1 t2 v3 i
         b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
-        live_root_count vals_mark envs_mark substs_mark items1 nats1 val_map1
-        env_map1 subst_map1 seen_vals1 seen_envs1 pending_stamps1
+        live_root_count vals_mark envs_mark substs_mark frame_ids items1 nats1
+        val_map1 env_map1 subst_map1 seen_vals1 seen_envs1 pending_stamps1
         evacuated_vals1 s3 pass_roots extra_roots pass collect_stamps root i6
     | Sum.inr t3 =>
       let (t4, s3, v5, v6, v7, t5, t6, v8, i7, b5, k1, o6, b6, n1, o7, i8, i9,
         i10, b7, a1, b8, i11, v9, i12, o8, hm3, hm4, hm5, o9, b9, o10, i13,
-        i14, i15, i16, v10, v11, hm6, hm7, hm8, hm9, hm10, v12, v13, i17, s4,
-        v14, v15, i18, b10, v16, i19) :=
+        i14, i15, i16, ii, v10, v11, hm6, hm7, hm8, hm9, hm10, v12, v13, i17,
+        s4, v14, v15, i18, b10, v16, i19) :=
         t3
       nbe.region.Engine.evacuate_loop0_loop0_loop0 v13 t4 s3 v5 v6 v7 t5 t6 v8
         i7 b5 k1 o6 b6 n1 o7 i8 i9 i10 b7 a1 b8 i11 v9 i12 o8 hm3 hm4 hm5 o9 b9
-        o10 i13 i14 i15 i16 v10 v11 hm6 hm7 hm8 hm9 hm10 v12 i17 s4 v14 v15 i18
-        b10 v16 i19
+        o10 i13 i14 i15 i16 ii v10 v11 hm6 hm7 hm8 hm9 hm10 v12 i17 s4 v14 v15
+        i18 b10 v16 i19
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate]: loop 2:
-    Source: 'src/nbe/region.rs', lines 451:12-692:13 -/
+    Source: 'src/nbe/region.rs', lines 453:12-699:13 -/
 @[rust_loop]
 def nbe.region.Engine.evacuate_loop0_loop0
   (pass_roots : alloc.vec.Vec nbe.V) (t : term.Terms) (s : nbe.Store)
@@ -28096,7 +27049,8 @@ def nbe.region.Engine.evacuate_loop0_loop0
   Std.U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global)
   (o3 : Option Std.U32) (b4 : Bool) (o4 : Option nbe.Failure)
   (live_root_count : Std.Usize) (vals_mark : Std.Usize) (envs_mark : Std.Usize)
-  (substs_mark : Std.Usize) (items : alloc.vec.Vec nbe.region.EvacItem)
+  (substs_mark : Std.Usize) (frame_ids : nbe.env_index.IdIndex nbe.EnvId)
+  (items : alloc.vec.Vec nbe.region.EvacItem)
   (nats : alloc.vec.Vec (alloc.sync.Arc num_bigint.biguint.BigUint))
   (val_map : std.collections.hash.map.HashMap Std.U32 Std.Usize
   rustc_hash.FxBuildHasher alloc.alloc.Global)
@@ -28137,8 +27091,8 @@ def nbe.region.Engine.evacuate_loop0_loop0
     then
       nbe.region.Engine.evacuate_loop0_loop0 pass_roots1 t s v v1 v2 t1 t2 v3 i
         b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
-        live_root_count vals_mark envs_mark substs_mark items nats val_map
-        env_map subst_map seen_vals seen_envs pending_stamps work
+        live_root_count vals_mark envs_mark substs_mark frame_ids items nats
+        val_map env_map subst_map seen_vals seen_envs pending_stamps work
         evacuated_vals s1 extra_roots pass collect_stamps
     else
       let b5 ←
@@ -28151,8 +27105,8 @@ def nbe.region.Engine.evacuate_loop0_loop0
       then
         nbe.region.Engine.evacuate_loop0_loop0 pass_roots1 t s v v1 v2 t1 t2 v3
           i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
-          live_root_count vals_mark envs_mark substs_mark items nats val_map
-          env_map subst_map seen_vals seen_envs pending_stamps work
+          live_root_count vals_mark envs_mark substs_mark frame_ids items nats
+          val_map env_map subst_map seen_vals seen_envs pending_stamps work
           evacuated_vals s1 extra_roots pass collect_stamps
       else
         let work1 ←
@@ -28161,18 +27115,20 @@ def nbe.region.Engine.evacuate_loop0_loop0
           seen_envs1, pending_stamps1, work2, evacuated_vals1, s2) ←
           nbe.region.Engine.evacuate_loop0_loop0_loop0 work1 t s v v1 v2 t1 t2
             v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
-            live_root_count vals_mark envs_mark substs_mark items nats val_map
-            env_map subst_map seen_vals seen_envs pending_stamps evacuated_vals
-            s1 pass_roots1 extra_roots pass collect_stamps root root
+            live_root_count vals_mark envs_mark substs_mark frame_ids items
+            nats val_map env_map subst_map seen_vals seen_envs pending_stamps
+            evacuated_vals s1 pass_roots1 extra_roots pass collect_stamps root
+            root
         nbe.region.Engine.evacuate_loop0_loop0 pass_roots1 t s v v1 v2 t1 t2 v3
           i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
-          live_root_count vals_mark envs_mark substs_mark items1 nats1 val_map1
-          env_map1 subst_map1 seen_vals1 seen_envs1 pending_stamps1 work2
-          evacuated_vals1 s2 extra_roots pass collect_stamps
+          live_root_count vals_mark envs_mark substs_mark frame_ids items1
+          nats1 val_map1 env_map1 subst_map1 seen_vals1 seen_envs1
+          pending_stamps1 work2 evacuated_vals1 s2 extra_roots pass
+          collect_stamps
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate]: loop 3:
-    Source: 'src/nbe/region.rs', lines 695:16-699:17 -/
+    Source: 'src/nbe/region.rs', lines 702:16-706:17 -/
 @[rust_loop]
 def nbe.region.Engine.evacuate_loop0_loop1
   (iter : core.slice.iter.Iter (nbe.V × nbe.V)) (t : term.Terms)
@@ -28193,7 +27149,8 @@ def nbe.region.Engine.evacuate_loop0_loop1
   Std.U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global)
   (o3 : Option Std.U32) (b4 : Bool) (o4 : Option nbe.Failure)
   (live_root_count : Std.Usize) (vals_mark : Std.Usize) (envs_mark : Std.Usize)
-  (substs_mark : Std.Usize) (items : alloc.vec.Vec nbe.region.EvacItem)
+  (substs_mark : Std.Usize) (frame_ids : nbe.env_index.IdIndex nbe.EnvId)
+  (items : alloc.vec.Vec nbe.region.EvacItem)
   (nats : alloc.vec.Vec (alloc.sync.Arc num_bigint.biguint.BigUint))
   (val_map : std.collections.hash.map.HashMap Std.U32 Std.Usize
   rustc_hash.FxBuildHasher alloc.alloc.Global)
@@ -28229,26 +27186,26 @@ def nbe.region.Engine.evacuate_loop0_loop1
       then
         nbe.region.Engine.evacuate_loop0_loop1 iter1 t s v v1 v2 t1 t2 v3 i b k
           o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
-          live_root_count vals_mark envs_mark substs_mark items nats val_map
-          env_map subst_map seen_vals seen_envs pending_stamps work
+          live_root_count vals_mark envs_mark substs_mark frame_ids items nats
+          val_map env_map subst_map seen_vals seen_envs pending_stamps work
           evacuated_vals s1 pass_roots extra_roots collect_stamps
       else
         let pass_roots1 ← alloc.vec.Vec.push pass_roots w
         nbe.region.Engine.evacuate_loop0_loop1 iter1 t s v v1 v2 t1 t2 v3 i b k
           o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
-          live_root_count vals_mark envs_mark substs_mark items nats val_map
-          env_map subst_map seen_vals seen_envs pending_stamps work
+          live_root_count vals_mark envs_mark substs_mark frame_ids items nats
+          val_map env_map subst_map seen_vals seen_envs pending_stamps work
           evacuated_vals s1 pass_roots1 extra_roots collect_stamps
     else
       nbe.region.Engine.evacuate_loop0_loop1 iter1 t s v v1 v2 t1 t2 v3 i b k o
         b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
-        live_root_count vals_mark envs_mark substs_mark items nats val_map
-        env_map subst_map seen_vals seen_envs pending_stamps work
+        live_root_count vals_mark envs_mark substs_mark frame_ids items nats
+        val_map env_map subst_map seen_vals seen_envs pending_stamps work
         evacuated_vals s1 pass_roots extra_roots collect_stamps
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate]: loop 0:
-    Source: 'src/nbe/region.rs', lines 449:8-706:9 -/
+    Source: 'src/nbe/region.rs', lines 451:8-713:9 -/
 @[rust_loop]
 def nbe.region.Engine.evacuate_loop0
   (t : term.Terms) (s : nbe.Store) (v : alloc.vec.Vec Std.U32)
@@ -28268,7 +27225,8 @@ def nbe.region.Engine.evacuate_loop0
   Std.U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global)
   (o3 : Option Std.U32) (b4 : Bool) (o4 : Option nbe.Failure)
   (live_root_count : Std.Usize) (vals_mark : Std.Usize) (envs_mark : Std.Usize)
-  (substs_mark : Std.Usize) (items : alloc.vec.Vec nbe.region.EvacItem)
+  (substs_mark : Std.Usize) (frame_ids : nbe.env_index.IdIndex nbe.EnvId)
+  (items : alloc.vec.Vec nbe.region.EvacItem)
   (nats : alloc.vec.Vec (alloc.sync.Arc num_bigint.biguint.BigUint))
   (val_map : std.collections.hash.map.HashMap Std.U32 Std.Usize
   rustc_hash.FxBuildHasher alloc.alloc.Global)
@@ -28293,9 +27251,9 @@ def nbe.region.Engine.evacuate_loop0
     pending_stamps1, work1, evacuated_vals1, s2, pass_roots1) ←
     nbe.region.Engine.evacuate_loop0_loop0 pass_roots t s v v1 v2 t1 t2 v3 i b
       k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
-      live_root_count vals_mark envs_mark substs_mark items nats val_map
-      env_map subst_map seen_vals seen_envs pending_stamps work evacuated_vals
-      s1 extra_roots pass (Decidable.decide (pass = 0#u8))
+      live_root_count vals_mark envs_mark substs_mark frame_ids items nats
+      val_map env_map subst_map seen_vals seen_envs pending_stamps work
+      evacuated_vals s1 extra_roots pass (Decidable.decide (pass = 0#u8))
   let s3 ←
     if pass = 0#u8
     then
@@ -28306,10 +27264,10 @@ def nbe.region.Engine.evacuate_loop0
       let pass_roots2 ←
         nbe.region.Engine.evacuate_loop0_loop1 iter t s v v1 v2 t1 t2 v3 i b k
           o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
-          live_root_count vals_mark envs_mark substs_mark items1 nats1 val_map1
-          env_map1 subst_map1 seen_vals1 seen_envs1 pending_stamps1 work1
-          evacuated_vals1 s2 pass_roots1 extra_roots (Decidable.decide (pass =
-          0#u8))
+          live_root_count vals_mark envs_mark substs_mark frame_ids items1
+          nats1 val_map1 env_map1 subst_map1 seen_vals1 seen_envs1
+          pending_stamps1 work1 evacuated_vals1 s2 pass_roots1 extra_roots
+          (Decidable.decide (pass = 0#u8))
       _root_.Aeneas.Std.Result.ok (Sum.inl (pass_roots2, extra_roots, 1#u8))
     else
       if pass = 1#u8
@@ -28328,7 +27286,7 @@ def nbe.region.Engine.evacuate_loop0
     let (pass_roots2, extra_roots1, pass1) := t3
     nbe.region.Engine.evacuate_loop0 t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2
       i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count vals_mark
-      envs_mark substs_mark items1 nats1 val_map1 env_map1 subst_map1
+      envs_mark substs_mark frame_ids items1 nats1 val_map1 env_map1 subst_map1
       seen_vals1 seen_envs1 pending_stamps1 work1 evacuated_vals1 s2
       pass_roots2 extra_roots1 pass1
   | Sum.inr t3 =>
@@ -28337,7 +27295,7 @@ def nbe.region.Engine.evacuate_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate]: loop 1:
-    Source: 'src/nbe/region.rs', lines 709:8-716:9 -/
+    Source: 'src/nbe/region.rs', lines 716:8-723:9 -/
 @[rust_loop]
 def nbe.region.Engine.evacuate_loop1
   (iter : alloc.vec.into_iter.IntoIter (nbe.V × nbe.V)) (vals_mark : Std.Usize)
@@ -28365,10 +27323,11 @@ def nbe.region.Engine.evacuate_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate]:
-    Source: 'src/nbe/region.rs', lines 421:4-726:5 -/
+    Source: 'src/nbe/region.rs', lines 422:4-733:5 -/
 def nbe.region.Engine.evacuate
   (self : nbe.Engine) (roots : Slice nbe.V) (live_root_count : Std.Usize)
-  (vals_mark : Std.Usize) (envs_mark : Std.Usize) (substs_mark : Std.Usize) :
+  (vals_mark : Std.Usize) (envs_mark : Std.Usize) (substs_mark : Std.Usize)
+  (frame_ids : nbe.env_index.IdIndex nbe.EnvId) :
   Result nbe.region.EvacPlan
   := do
   let val_map ←
@@ -28403,11 +27362,12 @@ def nbe.region.Engine.evacuate
       self.budget self.admission self.in_whnf self.first_trial_env
       self.trial_evals self.region_at self.region self.dropped_whnf_fps
       self.region_subst_keys self.closures self.probe self.aborted self.failure
-      live_root_count vals_mark envs_mark substs_mark (alloc.vec.Vec.new
-      nbe.region.EvacItem) (alloc.vec.Vec.new (alloc.sync.Arc
-      num_bigint.biguint.BigUint)) val_map env_map subst_map seen_vals
-      seen_envs (alloc.vec.Vec.new (nbe.V × nbe.V)) (alloc.vec.Vec.new
-      nbe.region.EvacWork) 0#usize self.s pass_roots extra_roots 0#u8
+      live_root_count vals_mark envs_mark substs_mark frame_ids
+      (alloc.vec.Vec.new nbe.region.EvacItem) (alloc.vec.Vec.new
+      (alloc.sync.Arc num_bigint.biguint.BigUint)) val_map env_map subst_map
+      seen_vals seen_envs (alloc.vec.Vec.new (nbe.V × nbe.V))
+      (alloc.vec.Vec.new nbe.region.EvacWork) 0#usize self.s pass_roots
+      extra_roots 0#u8
   let iter ← alloc.vec.IntoIteratorVec.into_iter pending_stamps
   let whnf_stamps ←
     nbe.region.Engine.evacuate_loop1 iter vals_mark val_map1 (alloc.vec.Vec.new
@@ -28417,12 +27377,12 @@ def nbe.region.Engine.evacuate
     { items, nats, whnf_stamps, root_refs, evacuated_vals }
 
 /-- [leap_kernel::nbe::region::MAX_REDO_KEYS]
-    Source: 'src/nbe/region.rs', lines 160:0-160:36 -/
+    Source: 'src/nbe/region.rs', lines 161:0-161:36 -/
 @[global_simps, irreducible]
 def nbe.region.MAX_REDO_KEYS : Std.Usize := 65536#usize
 
 /-- [leap_kernel::nbe::region::redo_roots]: loop 0:
-    Source: 'src/nbe/region.rs', lines 167:4-172:5 -/
+    Source: 'src/nbe/region.rs', lines 168:4-173:5 -/
 @[rust_loop]
 def nbe.region.redo_roots_loop0
   (iter : core.slice.iter.Iter (Std.U64 × nbe.V))
@@ -28455,7 +27415,7 @@ def nbe.region.redo_roots_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::redo_roots]: loop 1:
-    Source: 'src/nbe/region.rs', lines 175:20-175:49 -/
+    Source: 'src/nbe/region.rs', lines 176:20-176:49 -/
 @[rust_loop]
 def nbe.region.redo_roots_loop1
   (seen : std.collections.hash.map.HashMap Std.U64 Unit
@@ -28497,7 +27457,7 @@ def nbe.region.redo_roots_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::redo_roots]:
-    Source: 'src/nbe/region.rs', lines 165:0-184:1 -/
+    Source: 'src/nbe/region.rs', lines 166:0-185:1 -/
 def nbe.region.redo_roots
   (seen : std.collections.hash.map.HashMap Std.U64 Unit
   rustc_hash.FxBuildHasher alloc.alloc.Global) (frame : nbe.region.RegionFrame)
@@ -28709,7 +27669,7 @@ def nbe.region.REGION_INNER_TRIGGER : Result Std.Usize :=
   256#usize * 1024#usize
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::transfer_region]: loop 0:
-    Source: 'src/nbe/region.rs', lines 1103:8-1105:9 -/
+    Source: 'src/nbe/region.rs', lines 1008:8-1010:9 -/
 @[rust_loop]
 def nbe.region.Engine.transfer_region_loop0
   (iter : core.slice.iter.Iter (Std.U64 × nbe.V)) (roots : alloc.vec.Vec nbe.V)
@@ -28726,7 +27686,7 @@ def nbe.region.Engine.transfer_region_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::transfer_region]: loop 1:
-    Source: 'src/nbe/region.rs', lines 1108:8-1110:9 -/
+    Source: 'src/nbe/region.rs', lines 1013:8-1015:9 -/
 @[rust_loop]
 def nbe.region.Engine.transfer_region_loop1
   (iter : core.slice.iter.Iter (Std.U64 × nbe.V)) (roots : alloc.vec.Vec nbe.V)
@@ -28743,7 +27703,7 @@ def nbe.region.Engine.transfer_region_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::transfer_region]: loop 2:
-    Source: 'src/nbe/region.rs', lines 1125:12-1128:13 -/
+    Source: 'src/nbe/region.rs', lines 1037:12-1040:13 -/
 @[rust_loop]
 def nbe.region.Engine.transfer_region_loop2
   (iter : alloc.vec.into_iter.IntoIter Std.U64) (t : term.Terms)
@@ -28791,7 +27751,7 @@ def nbe.region.Engine.transfer_region_loop2
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::transfer_region]: loop 3:
-    Source: 'src/nbe/region.rs', lines 1131:8-1139:9 -/
+    Source: 'src/nbe/region.rs', lines 1043:8-1051:9 -/
 @[rust_loop]
 def nbe.region.Engine.transfer_region_loop3
   (iter : alloc.vec.into_iter.IntoIter (Std.U64 × nbe.V)) (e : nbe.Engine)
@@ -28833,7 +27793,7 @@ def nbe.region.Engine.transfer_region_loop3
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::transfer_region]: loop 4:
-    Source: 'src/nbe/region.rs', lines 1140:8-1143:9 -/
+    Source: 'src/nbe/region.rs', lines 1052:8-1055:9 -/
 @[rust_loop]
 def nbe.region.Engine.transfer_region_loop4
   (iter : alloc.vec.into_iter.IntoIter (Std.U64 × nbe.V)) (e : nbe.Engine)
@@ -28857,7 +27817,7 @@ def nbe.region.Engine.transfer_region_loop4
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::transfer_region]:
-    Source: 'src/nbe/region.rs', lines 1098:4-1147:5 -/
+    Source: 'src/nbe/region.rs', lines 1003:4-1059:5 -/
 def nbe.region.Engine.transfer_region
   (self : nbe.Engine) (frame : nbe.region.RegionFrame) (live : Slice nbe.V)
   (resume : Bool) :
@@ -28884,7 +27844,7 @@ def nbe.region.Engine.transfer_region
   let s := alloc.vec.Vec.deref roots3
   let plan ←
     nbe.region.Engine.evacuate { self with dropped_whnf_fps := hm } s stamped
-      frame.vals_mark frame.envs_mark frame.substs_mark
+      frame.vals_mark frame.envs_mark frame.substs_mark frame.scratch.frame_ids
   let before := alloc.vec.Vec.len self.s.vals
   let self1 ←
     nbe.region.Engine.truncate_to_frame { self with dropped_whnf_fps := hm }
@@ -28940,7 +27900,7 @@ def nbe.region.Engine.transfer_region
   _root_.Aeneas.Std.Result.ok (v, e1)
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::exit_whnf_region]: loop 0:
-    Source: 'src/nbe/region.rs', lines 1161:12-1163:13 -/
+    Source: 'src/nbe/region.rs', lines 1073:12-1075:13 -/
 @[rust_loop]
 def nbe.region.Engine.exit_whnf_region_loop0
   (iter : core.slice.iter.Iter nbe.V) (e : nbe.Engine) (val : nbe.V) :
@@ -28955,7 +27915,7 @@ def nbe.region.Engine.exit_whnf_region_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::exit_whnf_region]: loop 1:
-    Source: 'src/nbe/region.rs', lines 1168:8-1172:9 -/
+    Source: 'src/nbe/region.rs', lines 1080:8-1084:9 -/
 @[rust_loop]
 def nbe.region.Engine.exit_whnf_region_loop1
   (iter : core.slice.iter.Iter nbe.V) (self : nbe.Engine) (mark : Std.Usize)
@@ -28976,7 +27936,7 @@ def nbe.region.Engine.exit_whnf_region_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::exit_whnf_region]:
-    Source: 'src/nbe/region.rs', lines 1157:4-1174:5 -/
+    Source: 'src/nbe/region.rs', lines 1069:4-1086:5 -/
 def nbe.region.Engine.exit_whnf_region
   (self : nbe.Engine) (result : core.result.Result nbe.V nbe.Fail)
   (trail : Slice nbe.V) :
@@ -29015,7 +27975,7 @@ def nbe.region.Engine.exit_whnf_region
     _root_.Aeneas.Std.Result.ok (result, { self with region := o1 })
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::checkpoint_region]:
-    Source: 'src/nbe/region.rs', lines 1150:4-1153:5 -/
+    Source: 'src/nbe/region.rs', lines 1062:4-1065:5 -/
 def nbe.region.Engine.checkpoint_region
   (self : nbe.Engine) (live : Slice nbe.V) :
   Result ((alloc.vec.Vec nbe.V) × nbe.Engine)
@@ -29025,7 +27985,7 @@ def nbe.region.Engine.checkpoint_region
   nbe.region.Engine.transfer_region { self with region := o1 } frame live true
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::region_should_checkpoint]:
-    Source: 'src/nbe/region.rs', lines 408:4-416:5 -/
+    Source: 'src/nbe/region.rs', lines 409:4-417:5 -/
 def nbe.region.Engine.region_should_checkpoint
   (self : nbe.Engine) : Result Bool := do
   let o ← core.option.Option.as_ref self.region
@@ -29199,7 +28159,7 @@ def nbe.region.ScratchTables.Insts.CoreDefaultDefault.default
     }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::open_region]:
-    Source: 'src/nbe/region.rs', lines 388:4-402:5 -/
+    Source: 'src/nbe/region.rs', lines 389:4-403:5 -/
 def nbe.region.Engine.open_region (self : nbe.Engine) : Result nbe.Engine := do
   let i := alloc.vec.Vec.len self.s.vals
   let i1 := alloc.vec.Vec.len self.s.spines
@@ -29233,7 +28193,7 @@ def nbe.region.Engine.open_region (self : nbe.Engine) : Result nbe.Engine := do
     }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::maybe_open_region]:
-    Source: 'src/nbe/region.rs', lines 366:4-385:5 -/
+    Source: 'src/nbe/region.rs', lines 367:4-386:5 -/
 def nbe.region.Engine.maybe_open_region
   (self : nbe.Engine) (loop_entry_vals : Std.Usize) :
   Result (Bool × nbe.Engine)
@@ -29273,7 +28233,7 @@ def nbe.region.Engine.maybe_open_region
               _root_.Aeneas.Std.Result.ok (true, self1)
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::get_whnf]:
-    Source: 'src/nbe/region.rs', lines 316:4-327:5 -/
+    Source: 'src/nbe/region.rs', lines 317:4-328:5 -/
 def nbe.region.Engine.get_whnf
   (self : nbe.Engine) (v : nbe.V) : Result (Option nbe.V) := do
   let i ← lift (UScalar.cast .Usize v)
@@ -29295,7 +28255,7 @@ def nbe.region.Engine.get_whnf
       else _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_vals_mark::{impl core::ops::function::FnOnce<(&'_2 alloc::boxed::Box<leap_kernel::nbe::region::RegionFrame>,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_vals_mark::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/nbe/region.rs', lines 307:46-307:68 -/
+    Source: 'src/nbe/region.rs', lines 308:46-308:68 -/
 def
   nbe.region.Engine.active_vals_mark.closure.Insts.CoreOpsFunctionFnOnceTupleShared2BoxRegionFrameU32.call_once
   (_ : nbe.region.Engine.active_vals_mark.closure)
@@ -29305,7 +28265,7 @@ def
   _root_.Aeneas.Std.Result.ok (UScalar.cast .U32 tupled_args.vals_mark)
 
 /-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_vals_mark::{impl core::ops::function::FnOnce<(&'_2 alloc::boxed::Box<leap_kernel::nbe::region::RegionFrame>,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_vals_mark::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 307:46-307:68 -/
+    Source: 'src/nbe/region.rs', lines 308:46-308:68 -/
 @[reducible]
 def
   nbe.region.Engine.active_vals_mark.closure.Insts.CoreOpsFunctionFnOnceTupleShared2BoxRegionFrameU32
@@ -29316,7 +28276,7 @@ def
 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_vals_mark]:
-    Source: 'src/nbe/region.rs', lines 306:4-308:5 -/
+    Source: 'src/nbe/region.rs', lines 307:4-309:5 -/
 def nbe.region.Engine.active_vals_mark
   (self : nbe.Engine) : Result Std.U32 := do
   let o ← core.option.Option.as_ref self.region
@@ -29325,7 +28285,7 @@ def nbe.region.Engine.active_vals_mark
     o core.num.U32.MAX ()
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::val_fingerprint::{impl core::ops::function::Fn<(&'_2 mut u64, u64), ()> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::val_fingerprint::{closure}<'_0, '_1>}::call]:
-    Source: 'src/nbe/region.rs', lines 219:18-221:9 -/
+    Source: 'src/nbe/region.rs', lines 220:18-222:9 -/
 def
   nbe.region.Engine.val_fingerprint.closure.Insts.CoreOpsFunctionFnPairMut2U64U64Tuple.call
   (_ : nbe.region.Engine.val_fingerprint.closure)
@@ -29340,7 +28300,7 @@ def
 mutual
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::val_fingerprint]: loop 0:
-    Source: 'src/nbe/region.rs', lines 279:16-281:17 -/
+    Source: 'src/nbe/region.rs', lines 280:16-282:17 -/
 @[rust_loop]
 def nbe.region.Engine.val_fingerprint_loop
   (self : nbe.Engine) (iter : core.slice.iter.Iter nbe.V) (t : term.Terms)
@@ -29413,7 +28373,7 @@ def nbe.region.Engine.val_fingerprint_loop
 partial_fixpoint
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::val_fingerprint]:
-    Source: 'src/nbe/region.rs', lines 217:4-286:5 -/
+    Source: 'src/nbe/region.rs', lines 218:4-287:5 -/
 def nbe.region.Engine.val_fingerprint
   (self : nbe.Engine) (v : nbe.V) (depth : Std.U8) : Result Std.U64 := do
   if depth = 0#u8
@@ -29584,12 +28544,12 @@ partial_fixpoint
 end
 
 /-- [leap_kernel::nbe::region::MAX_REDO_ROOTS]
-    Source: 'src/nbe/region.rs', lines 161:0-161:37 -/
+    Source: 'src/nbe/region.rs', lines 162:0-162:37 -/
 @[global_simps, irreducible]
 def nbe.region.MAX_REDO_ROOTS : Std.Usize := 32768#usize
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::record_expensive_whnf]:
-    Source: 'src/nbe/region.rs', lines 289:4-298:5 -/
+    Source: 'src/nbe/region.rs', lines 290:4-299:5 -/
 def nbe.region.Engine.record_expensive_whnf
   (self : nbe.Engine) (v : nbe.V) : Result nbe.Engine := do
   let o ← core.option.Option.as_ref self.region
@@ -111639,117 +110599,116 @@ def flat.read_directory_loop0
               let i11 ← lift (Std.Usize.wrapping_sub flat.WIDE_MASKS 1#usize)
               let i12 ← Array.index_usize counts i11
               let i13 ← lift (Std.UScalar.wrapping_shl_IScalar 1#usize 31#i32)
-              let i14 ← lift (Std.Usize.wrapping_sub i13 1#usize)
-              if i12 >= i14
+              if i12 >= i13
               then _root_.Aeneas.Std.Result.ok (Sum.inl ())
               else
-                let i15 ← lift (Std.Usize.wrapping_sub flat.NATS 1#usize)
-                let i16 ← Array.index_usize counts i15
-                let i17 ← lift (UScalar.cast .Usize core.num.U32.MAX)
-                if i16 > i17
+                let i14 ← lift (Std.Usize.wrapping_sub flat.NATS 1#usize)
+                let i15 ← Array.index_usize counts i14
+                let i16 ← lift (UScalar.cast .Usize core.num.U32.MAX)
+                if i15 > i16
                 then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                 else
-                  let i18 ← lift (Std.Usize.wrapping_sub flat.STRS 1#usize)
-                  let i19 ← Array.index_usize counts i18
-                  let i20 ← lift (UScalar.cast .Usize core.num.U32.MAX)
-                  if i19 > i20
+                  let i17 ← lift (Std.Usize.wrapping_sub flat.STRS 1#usize)
+                  let i18 ← Array.index_usize counts i17
+                  let i19 ← lift (UScalar.cast .Usize core.num.U32.MAX)
+                  if i18 > i19
                   then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                   else
-                    let i21 ←
+                    let i20 ←
                       lift (Std.Usize.wrapping_sub flat.FREE_BOUNDS 1#usize)
-                    let i22 ← Array.index_usize counts i21
-                    let i23 ←
+                    let i21 ← Array.index_usize counts i20
+                    let i22 ←
                       lift (Std.Usize.wrapping_sub flat.PACKED_NODES 1#usize)
-                    let i24 ← Array.index_usize counts i23
-                    if i22 > i24
+                    let i23 ← Array.index_usize counts i22
+                    if i21 > i23
                     then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                     else
-                      let i25 ←
+                      let i24 ←
                         lift (Std.Usize.wrapping_sub flat.DECL_INDEX 1#usize)
-                      let i26 ← Array.index_usize counts i25
-                      let i27 ←
+                      let i25 ← Array.index_usize counts i24
+                      let i26 ←
                         lift (Std.Usize.wrapping_sub flat.NAMES 1#usize)
-                      let i28 ← Array.index_usize counts i27
-                      if i26 != i28
+                      let i27 ← Array.index_usize counts i26
+                      if i25 != i27
                       then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                       else
-                        let i29 ←
+                        let i28 ←
                           lift (Std.Usize.wrapping_sub flat.LEVELS 1#usize)
-                        let i30 ← Array.index_usize counts i29
-                        if i30 = 0#usize
+                        let i29 ← Array.index_usize counts i28
+                        if i29 = 0#usize
                         then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                         else
-                          let i31 ←
+                          let i30 ←
                             lift (Std.Usize.wrapping_sub flat.NAMES 1#usize)
-                          let i32 ← Array.index_usize counts i31
-                          if i32 = 0#usize
+                          let i31 ← Array.index_usize counts i30
+                          if i31 = 0#usize
                           then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                           else
-                            let i33 ←
+                            let i32 ←
                               lift (Std.Usize.wrapping_sub flat.DECLS 1#usize)
-                            let i34 ← Array.index_usize counts i33
-                            let i35 ←
+                            let i33 ← Array.index_usize counts i32
+                            let i34 ←
                               lift (Std.Usize.wrapping_sub flat.NAMES 1#usize)
-                            let i36 ← Array.index_usize counts i35
-                            if i34 > i36
+                            let i35 ← Array.index_usize counts i34
+                            if i33 > i35
                             then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                             else
-                              let i37 ←
+                              let i36 ←
                                 lift (Std.Usize.wrapping_sub flat.PACKED_NODES
                                   1#usize)
-                              let i38 ← Array.index_usize counts i37
-                              let i39 ←
+                              let i37 ← Array.index_usize counts i36
+                              let i38 ←
                                 lift (UScalar.cast .Usize core.num.U32.MAX)
-                              if i38 >= i39
+                              if i37 >= i38
                               then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                               else
-                                let i40 ←
+                                let i39 ←
                                   lift (Std.Usize.wrapping_sub flat.NAMES
                                     1#usize)
-                                let i41 ← Array.index_usize counts i40
-                                let i42 ←
+                                let i40 ← Array.index_usize counts i39
+                                let i41 ←
                                   lift (UScalar.cast .Usize core.num.U32.MAX)
-                                if i41 > i42
+                                if i40 > i41
                                 then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                                 else
-                                  let i43 ←
+                                  let i42 ←
                                     lift (Std.Usize.wrapping_sub flat.LEVELS
                                       1#usize)
-                                  let i44 ← Array.index_usize counts i43
-                                  let i45 ←
+                                  let i43 ← Array.index_usize counts i42
+                                  let i44 ←
                                     lift (UScalar.cast .Usize core.num.U32.MAX)
-                                  if i44 > i45
+                                  if i43 > i44
                                   then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                                   else
-                                    let i46 ←
+                                    let i45 ←
                                       lift (Std.Usize.wrapping_sub
                                         flat.HINT_TABLE 1#usize)
                                     let directory_end ←
-                                      Array.index_usize ends i46
-                                    let i47 ←
+                                      Array.index_usize ends i45
+                                    let i46 ←
                                       lift (Std.Usize.wrapping_sub
                                         flat.HINT_TABLE 1#usize)
-                                    let i48 ← Array.index_usize counts i47
-                                    let i49 ←
+                                    let i47 ← Array.index_usize counts i46
+                                    let i48 ←
                                       lift (Std.Usize.wrapping_sub
                                         flat.PACKED_NODES 1#usize)
-                                    let i50 ← Array.index_usize counts i49
-                                    let i51 ← lift (UScalar.cast .U32 i50)
-                                    let i52 ←
+                                    let i49 ← Array.index_usize counts i48
+                                    let i50 ← lift (UScalar.cast .U32 i49)
+                                    let i51 ←
                                       lift (Std.Usize.wrapping_sub flat.NAMES
                                         1#usize)
-                                    let i53 ← Array.index_usize counts i52
-                                    let i54 ← lift (UScalar.cast .U32 i53)
-                                    let i55 ← hint_index.keys i51 i54
-                                    let i56 ←
-                                      lift (Std.Usize.wrapping_add i55 1#usize)
-                                    if i48 != i56
+                                    let i52 ← Array.index_usize counts i51
+                                    let i53 ← lift (UScalar.cast .U32 i52)
+                                    let i54 ← hint_index.keys i50 i53
+                                    let i55 ←
+                                      lift (Std.Usize.wrapping_add i54 1#usize)
+                                    if i47 != i55
                                     then
                                       _root_.Aeneas.Std.Result.ok (Sum.inr
                                         (Sum.inl (core.result.Result.Err
                                         flat.Rejection.HintIndex)))
                                     else
-                                      let i57 ←
+                                      let i56 ←
                                         lift (Std.Usize.wrapping_sub
                                           directory_end 4#usize)
                                       let last ←
@@ -111757,36 +110716,36 @@ def flat.read_directory_loop0
                                           (core.slice.index.SliceIndexRangeUsizeSlice
                                           Std.U8) all
                                           {
-                                            start := i57,
+                                            start := i56,
                                             «end» := directory_end
                                           }
-                                      let i58 ← Slice.index_usize last 0#usize
-                                      let i59 ← lift (UScalar.cast .U32 i58)
-                                      let i60 ← Slice.index_usize last 1#usize
-                                      let i61 ← lift (UScalar.cast .U32 i60)
-                                      let i62 ←
+                                      let i57 ← Slice.index_usize last 0#usize
+                                      let i58 ← lift (UScalar.cast .U32 i57)
+                                      let i59 ← Slice.index_usize last 1#usize
+                                      let i60 ← lift (UScalar.cast .U32 i59)
+                                      let i61 ←
                                         lift (Std.UScalar.wrapping_shl_IScalar
-                                          i61 8#i32)
-                                      let i63 ← lift (i59 ||| i62)
-                                      let i64 ← Slice.index_usize last 2#usize
-                                      let i65 ← lift (UScalar.cast .U32 i64)
-                                      let i66 ←
+                                          i60 8#i32)
+                                      let i62 ← lift (i58 ||| i61)
+                                      let i63 ← Slice.index_usize last 2#usize
+                                      let i64 ← lift (UScalar.cast .U32 i63)
+                                      let i65 ←
                                         lift (Std.UScalar.wrapping_shl_IScalar
-                                          i65 16#i32)
-                                      let i67 ← lift (i63 ||| i66)
-                                      let i68 ← Slice.index_usize last 3#usize
-                                      let i69 ← lift (UScalar.cast .U32 i68)
+                                          i64 16#i32)
+                                      let i66 ← lift (i62 ||| i65)
+                                      let i67 ← Slice.index_usize last 3#usize
+                                      let i68 ← lift (UScalar.cast .U32 i67)
+                                      let i69 ←
+                                        lift (Std.UScalar.wrapping_shl_IScalar
+                                          i68 24#i32)
+                                      let records ← lift (i66 ||| i69)
                                       let i70 ←
-                                        lift (Std.UScalar.wrapping_shl_IScalar
-                                          i69 24#i32)
-                                      let records ← lift (i67 ||| i70)
-                                      let i71 ←
                                         lift (UScalar.cast .Usize records)
-                                      let i72 ←
+                                      let i71 ←
                                         lift (Std.Usize.wrapping_sub 
                                           flat.HINTS 1#usize)
-                                      let i73 ← Array.index_usize counts i72
-                                      if i71 != i73
+                                      let i72 ← Array.index_usize counts i71
+                                      if i70 != i72
                                       then
                                         _root_.Aeneas.Std.Result.ok (Sum.inr
                                           (Sum.inl (core.result.Result.Err
@@ -111810,10 +110769,10 @@ def flat.read_directory_loop0
                                             i i1 fingerprint file_len pos magic
                                             hash length stamp count counts
                                             starts ends «end» i2 directory_end
-                                            last records a a1 i58 i60 i64 i68
-                                            i73 directory_end i48 i50 i53 i44
-                                            i41 i38 i34 i36 i32 i30 i26 i28 i22
-                                            i24 i19 i16 i12 i9 i6 i3 i4 end1
+                                            last records a a1 i57 i59 i63 i67
+                                            i72 directory_end i47 i49 i52 i43
+                                            i40 i37 i33 i35 i31 i29 i25 i27 i21
+                                            i23 i18 i15 i12 i9 i6 i3 i4 end1
                                             flat.SECTIONS flat.EXTRA
                                             core.num.U32.MAX flat.LEVEL_ARGS
                                             flat.WIDE_MASKS flat.NATS

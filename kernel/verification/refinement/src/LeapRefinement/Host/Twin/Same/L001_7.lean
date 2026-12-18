@@ -16,7 +16,6 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.Storage.unpack_uncached
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.Storage.view_packed
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.StorageView.extra_at
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.StorageView.packed_ref
@@ -28,4 +27,5 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.synthetic.known.cl
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.term.Universes.level
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.term.Universes.level_allowed
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.term.Universes.positive
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L001_7

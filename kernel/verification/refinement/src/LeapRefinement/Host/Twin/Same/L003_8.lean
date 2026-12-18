@@ -16,7 +16,6 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_8 Kernel.term.Terms.Insts.CoreDefaultDefault.default
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_8 Kernel.term.Terms.freeze
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_8 Kernel.term.Terms.max
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_8 Kernel.term.Terms.succ

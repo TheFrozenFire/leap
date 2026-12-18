@@ -21,8 +21,8 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_3 Kernel.nbe.Store.re
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_3 Kernel.nbe.Store.with_verdicts
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_3 Kernel.nbe.View.peel_apps_from
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_3 Kernel.nbe.diagnostic.build_diagnostic_loop
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_3 Kernel.nbe.region.Engine.checkpoint_region
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_3 Kernel.nbe.region.Engine.exit_whnf_region
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_3 Kernel.nbe.string_schema.ground
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_3 Kernel.nbe.string_schema.matches_schema.closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_3 Kernel.nbe.string_schema.matches_schema.closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_3 Kernel.nbe.string_schema.matches_schema.closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L004_3

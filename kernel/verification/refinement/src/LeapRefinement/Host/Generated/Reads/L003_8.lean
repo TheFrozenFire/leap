@@ -16,7 +16,6 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_8 Kernel.snapshot.encode.write_hints_extending_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_8 Kernel.synthetic.known
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_8 Kernel.term.Terms.Insts.CoreDefaultDefault.default
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_8 Kernel.term.Terms.freeze
@@ -28,4 +27,5 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_8 Kernel.te
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_8 Kernel.verified_level_subst.substitute
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_8 Kernel.verified_structural.head_arity_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_8 Kernel.verified_structural.same
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_8 Kernel.verified_structural.spine_loop
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L003_8

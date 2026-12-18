@@ -12,7 +12,6 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.scope_backend.StorageView.polymorphic_at
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.snapshot.encode.shared_base_image
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.snapshot.encode.write_hints_extending_loop0_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.snapshot.encode.write_hints_fresh.closure_3.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop
@@ -24,4 +23,5 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.te
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.term.Universes.max
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.term.Universes.param_levels_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.term.Universes.rewind
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.term.Universes.succ
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L002_7

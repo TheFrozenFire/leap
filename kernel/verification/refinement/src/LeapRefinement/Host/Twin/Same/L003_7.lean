@@ -16,7 +16,6 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.const_universe_args
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.find_hinted_loop0_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.free_from_packed
@@ -28,4 +27,5 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Stor
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.StorageView.decode_view
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.snapshot.encode.write_hints_extending_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.synthetic.known
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.term.Terms.Insts.CoreDefaultDefault.default
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L003_7

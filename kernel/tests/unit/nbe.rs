@@ -2233,60 +2233,83 @@ mod tests {
 
     #[test]
     fn region_cycle_rebuilds_captured_argument_after_checkpoint() {
-        // Each cᵢ x f reduces to cᵢ₊₁ x (fun _ => x). The second
-        // argument is recreated from an environment capturing x.
-        let mut t = Terms::new();
-        let mut env = Environment::new();
-        let one = t.succ(0);
-        let prop = t.node(Node::Sort(0));
-        let ty = t.node(Node::Sort(one));
-        let arrow = t.node(Node::Pi(ty, ty));
-        let rest = t.node(Node::Pi(arrow, ty));
-        let signature = t.node(Node::Pi(ty, rest));
-        let x = t.node(Node::Bound(1));
-        let captured = t.node(Node::Bound(2));
-        let arg = t.node(Node::Lam(ty, captured));
-        let constants: Vec<_> = (0..17).map(|i| {
-            let name = env.str_name(0, &format!("cycle{i}"));
-            (name, t.constant(name, &[]))
-        }).collect();
-        for (i, &(name, _)) in constants.iter().enumerate() {
-            let next = constants[(i + 1) % constants.len()].1;
-            let with_x = t.app(next, x);
-            let body = t.app(with_x, arg);
-            let inner = t.node(Node::Lam(arrow, body));
-            let value = t.node(Node::Lam(ty, inner));
-            env.insert(Decl {
-                name,
-                params: vec![],
-                ty: signature,
-                kind: Kind::Definition { value, hints: Hints::Regular(0) },
-                unsafe_: false,
-                partial: false,
-                identity: None,
-            }).unwrap();
+        for manual in [false, true] {
+            // Each cᵢ x f reduces to cᵢ₊₁ x (fun _ => x). The second
+            // argument is recreated from an environment capturing x.
+            let mut t = Terms::new();
+            let mut env = Environment::new();
+            let one = t.succ(0);
+            let prop = t.node(Node::Sort(0));
+            let ty = t.node(Node::Sort(one));
+            let arrow = t.node(Node::Pi(ty, ty));
+            let rest = t.node(Node::Pi(arrow, ty));
+            let signature = t.node(Node::Pi(ty, rest));
+            let x = t.node(Node::Bound(1));
+            let captured = t.node(Node::Bound(2));
+            let arg = t.node(Node::Lam(ty, captured));
+            let constants: Vec<_> = (0..17).map(|i| {
+                let name = env.str_name(0, &format!("cycle{i}"));
+                (name, t.constant(name, &[]))
+            }).collect();
+            for (i, &(name, _)) in constants.iter().enumerate() {
+                let next = constants[(i + 1) % constants.len()].1;
+                let with_x = t.app(next, x);
+                let body = t.app(with_x, arg);
+                let inner = t.node(Node::Lam(arrow, body));
+                let value = t.node(Node::Lam(ty, inner));
+                env.insert(Decl {
+                    name,
+                    params: vec![],
+                    ty: signature,
+                    kind: Kind::Definition { value, hints: Hints::Regular(0) },
+                    unsafe_: false,
+                    partial: false,
+                    identity: None,
+                }).unwrap();
+            }
+            let start = t.app(constants[0].1, prop);
+            let initial_arg = t.node(Node::Lam(ty, prop));
+            let term = t.app(start, initial_arg);
+            t.freeze();
+            let mut en = Engine::new(
+                t, None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+            );
+            let v = en.eval(ROOT, term).ok().unwrap();
+            en.open_region();
+            let start = if manual {
+                let dead = en.extend(ROOT, UNUSED);
+                let next = en.step(v, true).unwrap().unwrap();
+                let captured_env = |en: &Engine<'_>, value| {
+                    let view = en.view();
+                    let (_, sp) = view.spine(value);
+                    let Val::Lam(_, e, _) = view.val(view.args(sp)[1]) else { panic!("expected captured lambda") };
+                    e
+                };
+                let before = captured_env(&en, next);
+                assert!(before.0 > dead.0);
+                let remapped = en.checkpoint_region(&[next])[0];
+                let after = captured_env(&en, remapped);
+                assert_ne!(before, after);
+                assert_eq!(en.view().lookup(after, 1).ok(), Some(en.view().args(en.view().spine(v).1)[0]));
+                remapped
+            } else {
+                v
+            };
+            // Force a nonidentity remap before the first full lap. The probe
+            // limits charged work. Following cached red links is free.
+            let dead = en.nat(BigUint::from(42u32));
+            en.region.as_mut().unwrap().next_ckpt = 12;
+            en.probe = Some(256);
+            let mut trail = SmallVec::new();
+            let mut owned = true;
+            let result = en.whnf_walk_inner(start, false, &mut owned, &mut trail);
+            assert!(en.region.as_ref().unwrap().next_ckpt > 12);
+            assert!(!matches!(en.view().val(dead), Val::Nat(_)));
+            assert!(en.exit_whnf_region(result, &trail).is_err());
+            assert!(en.region.is_none());
+            let Failure::Error(err) = en.take_failure() else { panic!("expected cycle error") };
+            assert!(err.to_string().contains("non-terminating weak-head reduction"), "{err:?}");
         }
-        let start = t.app(constants[0].1, prop);
-        let initial_arg = t.node(Node::Lam(ty, prop));
-        let term = t.app(start, initial_arg);
-        t.freeze();
-        let mut en = Engine::new(t, None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
-        let v = en.eval(ROOT, term).ok().unwrap();
-        en.open_region();
-        // Force a nonidentity remap before the first full lap. Bound the
-        // test walk with a probe so loss of cycle detection fails the test.
-        let dead = en.nat(BigUint::from(42u32));
-        en.region.as_mut().unwrap().next_ckpt = 12;
-        en.probe = Some(256);
-        let mut trail = SmallVec::new();
-        let mut owned = true;
-        let result = en.whnf_walk_inner(v, false, &mut owned, &mut trail);
-        assert!(en.region.as_ref().unwrap().next_ckpt > 12);
-        assert!(!matches!(en.view().val(dead), Val::Nat(_)));
-        assert!(en.exit_whnf_region(result, &trail).is_err());
-        assert!(en.region.is_none());
-        let Failure::Error(err) = en.take_failure() else { panic!("expected cycle error") };
-        assert!(err.to_string().contains("non-terminating weak-head reduction"), "{err:?}");
     }
 
     #[test]
@@ -2656,6 +2679,67 @@ mod tests {
             let current = en.constant(n, ls);
             assert_eq!(en.view().spine(current), (defined, 0));
             assert_eq!(en.s.vals[current.0 as usize].red, NONE);
+        }
+    }
+
+    #[test]
+    fn region_keeps_unindexed_bindings_out_of_ordinary_caches() {
+        for primed in [false, true] {
+            let mut t = Terms::new();
+            let mut env = Environment::new();
+            let u = env.str_name(0, "u");
+            let name = env.str_name(0, "poly");
+            let prop = t.node(Node::Sort(0));
+            env.insert(Decl {
+                name,
+                params: vec![u],
+                ty: prop,
+                kind: Kind::Definition { value: prop, hints: Hints::Regular(1) },
+                unsafe_: false,
+                partial: false,
+                identity: None,
+            }).unwrap();
+            t.freeze();
+            let mut en = Engine::new(
+                t, None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+            );
+            let levels = en.list(&[0]);
+            let root = en.subst_root(name, levels).ok().unwrap();
+            let subst = en.s.envs[root.0 as usize].subst;
+            let value = en.eval(ROOT, prop).unwrap();
+            if primed {
+                en.extend(ROOT, value);
+                en.intern_frame(subst, 1, &[value]);
+            }
+            en.open_region();
+            // The environment reading permits a child with its own substitution.
+            let binding = env_id(en.s.envs.len());
+            en.s.envs.push(EnvNode {
+                parent: ROOT, value, len: 1, subst, link: ROOT.0, pruned: ROOT, presence: 1,
+            });
+            let chunk = en.sparse_frame(ROOT, 1, subst, 1, 0, value);
+            let indexed = en.intern_frame(subst, 1, &[value]);
+            let values = [binding, chunk, indexed].map(|e| en.push(Val::Lam(prop, e, prop)));
+            let moved = en.checkpoint_region(&values);
+            let unpack = |en: &Engine<'_>, v| {
+                let Val::Lam(_, e, _) = en.view().val(v) else { panic!("expected closure") };
+                assert_eq!(en.s.envs[e.0 as usize].subst, subst);
+                assert_eq!(en.view().lookup(e, 0).ok(), Some(value));
+                e
+            };
+            let copied = unpack(&en, moved[0]);
+            let ordinary = en.extend(ROOT, value);
+            assert_ne!(copied, ordinary);
+            assert_eq!(en.s.envs[ordinary.0 as usize].subst, NONE);
+            let frame = en.intern_frame(subst, 1, &[value]);
+            assert_ne!(unpack(&en, moved[1]), frame);
+            assert_eq!(unpack(&en, moved[2]), frame);
+            let out = en.exit_whnf_region(Ok(moved[0]), &[]).unwrap();
+            let copied = unpack(&en, out);
+            let ordinary = en.extend(ROOT, value);
+            assert_ne!(copied, ordinary);
+            assert_eq!(en.s.envs[ordinary.0 as usize].subst, NONE);
+            en.assert_region_roots();
         }
     }
 

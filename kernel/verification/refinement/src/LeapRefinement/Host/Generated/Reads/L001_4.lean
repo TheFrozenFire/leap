@@ -13,7 +13,6 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.Input.name_key
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.artifact.InstalledRows.from_owned_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.artifact.ResolvedImports.new_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.artifact.arena.Encoder.name_loop0
@@ -25,4 +24,5 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.pa
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.checkers.Pool.impl.idle
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.fullest
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.level_mask_of
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_once
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L001_4

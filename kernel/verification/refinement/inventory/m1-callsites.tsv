@@ -965,8 +965,6 @@ alloc.vec.Vec.is_empty	Kernel.nbe.PrunedCache.clear	D	linked-model-def	M1_PUBLIC
 alloc.vec.Vec.is_empty	Kernel.nbe.PrunedCache.get	D	linked-model-def	M1_PUBLIC	axiom-free
 alloc.vec.Vec.is_empty	Kernel.nbe.PrunedCache.insert	D	linked-model-def	M1_PUBLIC	axiom-free
 alloc.vec.Vec.is_empty	Kernel.nbe.env_index.IdIndex.get	D	linked-model-def	M1_PUBLIC	axiom-free
-alloc.vec.Vec.is_empty	Kernel.nbe.region.Engine.reinstall_plan_loop0.monotonicity._proof_1	D	linked-model-def	M1_PUBLIC	axiom-free
-alloc.vec.Vec.is_empty	Kernel.nbe.region.Engine.reinstall_plan_loop0.mutual	D	linked-model-def	M1_PUBLIC	axiom-free
 alloc.vec.Vec.is_empty	Kernel.nbe.string_schema.matches_schema.closure_1.Insts.CoreOpsFunctionFnTupleShared0DeclBool.call	D	linked-model-def	M1_PUBLIC	axiom-free
 alloc.vec.Vec.is_empty	Kernel.parse.IndexMap.push_fresh	D	linked-model-def	M1_PUBLIC	axiom-free
 alloc.vec.Vec.is_empty	Kernel.parse.Input.check_queued_with_order	D	linked-model-def	M1_PUBLIC	axiom-free
@@ -1712,12 +1710,9 @@ core.option.Option.as_mut	Kernel.nbe.diagnostic.Engine.binder_failure	D	linked-m
 core.option.Option.as_mut	Kernel.nbe.diagnostic.Engine.replace_invalid_proj	D	linked-model-def	M1_PUBLIC	axiom-free
 core.option.Option.as_mut	Kernel.nbe.diagnostic.Engine.source_binder	D	linked-model-def	M1_PUBLIC	axiom-free
 core.option.Option.as_mut	Kernel.nbe.region.Engine.insert_closure	D	linked-model-def	M1_PUBLIC	axiom-free
-core.option.Option.as_mut	Kernel.nbe.region.Engine.insert_extended	D	linked-model-def	M1_PUBLIC	axiom-free
-core.option.Option.as_mut	Kernel.nbe.region.Engine.insert_frame_id	D	linked-model-def	M1_PUBLIC	axiom-free
 core.option.Option.as_mut	Kernel.nbe.region.Engine.insert_head	D	linked-model-def	M1_PUBLIC	axiom-free
 core.option.Option.as_mut	Kernel.nbe.region.Engine.insert_literal	D	linked-model-def	M1_PUBLIC	axiom-free
 core.option.Option.as_mut	Kernel.nbe.region.Engine.insert_nat_id	D	linked-model-def	M1_PUBLIC	axiom-free
-core.option.Option.as_mut	Kernel.nbe.region.Engine.insert_neu	D	linked-model-def	M1_PUBLIC	axiom-free
 core.option.Option.as_mut	Kernel.nbe.region.Engine.insert_sort	D	linked-model-def	M1_PUBLIC	axiom-free
 core.option.Option.as_mut	Kernel.nbe.region.Engine.insert_subst_id	D	linked-model-def	M1_PUBLIC	axiom-free
 core.option.Option.as_mut	Kernel.nbe.region.Engine.insert_var	D	linked-model-def	M1_PUBLIC	axiom-free
@@ -3380,10 +3375,10 @@ std.collections.hash.map.HashMap	Kernel.nbe.region.Engine.evacuate.closure	D	lin
 std.collections.hash.map.HashMap	Kernel.nbe.region.Engine.evacuate.closure.Insts.CoreOpsFunctionFnTupleVValRef.call	D	linked-model-def	M1_PUBLIC	axiom-free
 std.collections.hash.map.HashMap	Kernel.nbe.region.Engine.evacuate.closure_1	D	linked-model-def	M1_PUBLIC	axiom-free
 std.collections.hash.map.HashMap	Kernel.nbe.region.Engine.evacuate.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdEnvRef.call	D	linked-model-def	M1_PUBLIC	axiom-free
-std.collections.hash.map.HashMap	Kernel.nbe.region.Engine.evacuate.closure_2	D	linked-model-def	M1_PUBLIC	axiom-free
-std.collections.hash.map.HashMap	Kernel.nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnTupleVValRef.call	D	linked-model-def	M1_PUBLIC	axiom-free
 std.collections.hash.map.HashMap	Kernel.nbe.region.Engine.evacuate.closure_3	D	linked-model-def	M1_PUBLIC	axiom-free
-std.collections.hash.map.HashMap	Kernel.nbe.region.Engine.evacuate.closure_3.Insts.CoreOpsFunctionFnTupleEnvIdEnvRef.call	D	linked-model-def	M1_PUBLIC	axiom-free
+std.collections.hash.map.HashMap	Kernel.nbe.region.Engine.evacuate.closure_3.Insts.CoreOpsFunctionFnTupleVValRef.call	D	linked-model-def	M1_PUBLIC	axiom-free
+std.collections.hash.map.HashMap	Kernel.nbe.region.Engine.evacuate.closure_4	D	linked-model-def	M1_PUBLIC	axiom-free
+std.collections.hash.map.HashMap	Kernel.nbe.region.Engine.evacuate.closure_4.Insts.CoreOpsFunctionFnTupleEnvIdEnvRef.call	D	linked-model-def	M1_PUBLIC	axiom-free
 std.collections.hash.map.HashMap	Kernel.nbe.region.Engine.evacuate_loop0	D	linked-model-def	M1_PUBLIC	axiom-free
 std.collections.hash.map.HashMap	Kernel.nbe.region.Engine.evacuate_loop0.match_1	D	linked-model-def	M1_PUBLIC	axiom-free
 std.collections.hash.map.HashMap	Kernel.nbe.region.Engine.evacuate_loop0.monotonicity._proof_1	D	linked-model-def	M1_PUBLIC	axiom-free

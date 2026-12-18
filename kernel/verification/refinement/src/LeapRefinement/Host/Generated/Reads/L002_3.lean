@@ -9,7 +9,7 @@ public import LeapRefinement.Host.Generated.Reads.L001_2
 public import LeapRefinement.Host.Generated.Reads.L001_3
 public import LeapRefinement.Host.Generated.Reads.L001_5
 public import LeapRefinement.Host.Generated.Reads.L001_6
-public import LeapRefinement.Host.Generated.Reads.L001_8
+public import LeapRefinement.Host.Generated.Reads.L001_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
@@ -19,7 +19,6 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_3 Kernel.nb
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_3 Kernel.nbe.View.str_literal
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_3 Kernel.nbe.View.view_node.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_3 Kernel.nbe.mask_slow
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_3 Kernel.nbe.region.Engine.reinstall_plan
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_3 Kernel.nbe.string_schema.matches_schema.closure_2.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_3 Kernel.nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnOnceTupleOptionU32OptionShared0ArcDecl.call_once
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_3 Kernel.nested_key.same_levels
@@ -27,4 +26,5 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_3 Kernel.pa
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_3 Kernel.parse.Input.in_root_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_3 Kernel.parse.Input.install.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_3 Kernel.parse.Input.install.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_3 Kernel.parse.Input.mutual_definitions.closure_2.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L002_3

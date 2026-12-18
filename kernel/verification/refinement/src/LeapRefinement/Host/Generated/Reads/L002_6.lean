@@ -11,7 +11,6 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.Storage.const_universe_args_from_packed
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.Storage.free_bound_lookup
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.Storage.free_slow
@@ -23,4 +22,5 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.sc
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.Storage.view_node
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.scope_backend.StorageView.polymorphic_at
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L002_6
