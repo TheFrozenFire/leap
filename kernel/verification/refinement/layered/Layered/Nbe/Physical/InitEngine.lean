@@ -1198,6 +1198,7 @@ theorem engine_new_of_store_inv_grown {W : World} {G : Ghost}
   refine {
     world := hw
     intern := fun _ h => nomatch h
+    reverseKeys := fun _ h => nomatch h
     levels := selected.levels
     clearable := selected.clearable
     localEvalClearable := TableClearable.default evalTable

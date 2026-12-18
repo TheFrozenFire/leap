@@ -50,13 +50,15 @@ theorem hashmap_get_some_mem {K V S A Q H : Type}
   rcases Option.map_eq_some_iff.mp hsp.symm with ⟨⟨k, v'⟩, hfind, rfl⟩
   exact ⟨k, by simpa using List.find?_some hfind, List.mem_of_find?_eq_some hfind⟩
 
-theorem hashmap_insert_entries_mem {K V S A H : Type}
+/-- If an old substitution ID is reused, the current key replaces every
+entry for that ID, including any left behind by a rollback. -/
+theorem hashmap_insert_distinct {K V S A H : Type}
     {eqK : core.cmp.Eq K} {hashK : core.hash.Hash K} {build : core.hash.BuildHasher S H}
     (hEq : KernelModel.EqSpec eqK)
     {m m' : std.collections.hash.map.HashMap K V S A} {old : Option V} {k : K} {v : V}
     (h : std.collections.hash.map.HashMap.insert eqK hashK build m k v = ok (old, m')) :
     ∀ k' v', (k', v') ∈ m'.contents.entries →
-      (k' = k ∧ v' = v) ∨ (k', v') ∈ m.contents.entries := by
+      (k' = k ∧ v' = v) ∨ (k' ≠ k ∧ (k', v') ∈ m.contents.entries) := by
   unfold std.collections.hash.map.HashMap.insert at h
   rw [KernelModel.search_identity eqK hEq m.contents k] at h
   simp only [bind_ok] at h
@@ -80,10 +82,20 @@ theorem hashmap_insert_entries_mem {K V S A H : Type}
     intro k' v' hmem
     simp only [KernelModel.FiniteMap.put, KernelModel.FiniteMap.erase,
       List.mem_cons, Prod.mk.injEq, List.mem_filter] at hmem
-    rcases hmem with ⟨rfl, rfl⟩ | ⟨hmem', _⟩
+    rcases hmem with ⟨rfl, rfl⟩ | ⟨hmem', ne⟩
     · exact Or.inl ⟨rfl, rfl⟩
-    · exact Or.inr hmem'
+    · exact Or.inr ⟨by simpa using ne, hmem'⟩
   · exact absurd hput (by simp)
+
+theorem hashmap_insert_entries_mem {K V S A H : Type}
+    {eqK : core.cmp.Eq K} {hashK : core.hash.Hash K} {build : core.hash.BuildHasher S H}
+    (hEq : KernelModel.EqSpec eqK)
+    {m m' : std.collections.hash.map.HashMap K V S A} {old : Option V} {k : K} {v : V}
+    (h : std.collections.hash.map.HashMap.insert eqK hashK build m k v = ok (old, m')) :
+    ∀ k' v', (k', v') ∈ m'.contents.entries →
+      (k' = k ∧ v' = v) ∨ (k', v') ∈ m.contents.entries := by
+  intro k' v' mem
+  exact (hashmap_insert_distinct hEq h k' v' mem).imp_right And.right
 
 theorem sort_engine_eq {e e' : nbe.Engine} {l : U32} {v : nbe.V}
     (h : nbe.Engine.sort e l = ok (v, e')) :

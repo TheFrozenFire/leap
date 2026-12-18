@@ -29,6 +29,19 @@ def LiteralEntry (W : World) (R : Rd) (id : U32) (v : nbe.V) : Prop :=
   (∃ k, W.node id = some (.Nat k) ∧ ReadsVal R v (.nat k.val)) ∨
   (∃ s, W.node id = some (.Str s) ∧ ReadsVal R v (.str id))
 
+/-- Each packed forward entry and its scratch reverse mapping name a single
+declaration and level list. A stale reverse mapping is irrelevant outside its
+frame's substitution range. -/
+def SubstEntry (W : World) (R : Rd) (key : U64) (i : U32) : Prop :=
+  ∃ (n : U32) (ls : nbe.List) (d : DeclInfo) (sb : nbe.Subst),
+    key.val = n.val * 2 ^ 32 + ls.val ∧ i ≠ nbe.NONE ∧ W.decl n = some d ∧
+    R.s.substs.val[i.val]? = some sb ∧ sb.params.val = d.params ∧ sb.levels = ls
+
+theorem SubstEntry.mono {W : World} {R S : Rd} {key : U64} {i : U32}
+    (entry : SubstEntry W R key i) (ext : StoreExtends R S) : SubstEntry W S key i := by
+  obtain ⟨n, ls, d, sb, pack, live, decl, read, params, levels⟩ := entry
+  exact ⟨n, ls, d, sb, pack, live, decl, ext.substs _ _ read, params, levels⟩
+
 /-- A side stamp can only name a neutral in the protected prefix.
 The target can be anywhere in the current value arena. -/
 def ProtectedWhnf (W : World) (G : Ghost) (R : Rd) (mark : Usize) (key : U64) (w : nbe.V) : Prop :=
@@ -46,6 +59,7 @@ theorem ProtectedWhnf.mono {W G G' R R' mark key w}
   exact ⟨usable, evidence.mono_locals hg.locals⟩
 
 structure InternOK (W : World) (G : Ghost) (R : Rd) (mark : Usize) (t : nbe.region.ScratchTables) : Prop where
+  substIds : ∀ k i, TableHas t.subst_ids k i → SubstEntry W R k i
   whnf : ∀ k v, TableHas t.whnf k v → ProtectedWhnf W G R mark k v
   redo : ∀ p ∈ t.expensive_whnf.val, (R.slotVal p.2).isSome
   neus : IdIndexReady t.neus
@@ -75,6 +89,7 @@ structure InternOK (W : World) (G : Ghost) (R : Rd) (mark : Usize) (t : nbe.regi
 theorem InternOK.mono {W G G' R R' mark t} (ok : InternOK W G R mark t)
     (hx : StoreExtends R R') (hg : GhostExtends G G' R) (env : R'.environment = R.environment) :
     InternOK W G' R' mark t where
+  substIds k i mem := (ok.substIds k i mem).mono hx
   whnf k v mem := (ok.whnf k v mem).mono hx hg
   redo p mem := by
     obtain ⟨_, read⟩ := Option.isSome_iff_exists.mp (ok.redo p mem)
@@ -267,5 +282,127 @@ theorem addLiteral {id : U32} {v : nbe.V} (before : InternState W G e)
   · exact ⟨entry, origin⟩
   · exact old.literals k w keep
 
+
+theorem substId {key : U64} {i : U32}
+    (h : InternState W G e) (base : SubstIdsOK W (EngineRd e))
+    (call : nbe.region.Engine.lookup_subst_id e key = ok (some i)) :
+    SubstEntry W (EngineRd e) key i := by
+  unfold nbe.region.Engine.lookup_subst_id at call
+  obtain ⟨hit, get, call⟩ := bind_eq_ok call
+  cases hit with
+  | some x =>
+    cases Result.ok_injective call
+    exact base _ _ (table_get_has' get)
+  | none =>
+    cases active : e.region with
+    | none => rw [active] at call; cases Result.ok_injective call
+    | some f =>
+      rw [active] at call
+      obtain ⟨other, read, call⟩ := bind_eq_ok call
+      cases other with
+      | none => cases Result.ok_injective call
+      | some x =>
+        cases Result.ok_injective call
+        exact (h f active).substIds _ _ (table_get_has' read)
+
+theorem addSubst {key : U64} {i : U32} (before : InternState W G e)
+    (hx : StoreExtends (EngineRd e) (EngineRd e')) (hg : GhostExtends G G' (EngineRd e))
+    (env : e'.env = e.env) (entry : SubstEntry W (EngineRd e') key i)
+    (edit : ScratchEdit e.region e'.region (fun t u =>
+      e'.s.subst_ids = e.s.subst_ids ∧ u = { t with subst_ids := u.subst_ids } ∧
+      ∀ k w, TableHas u.subst_ids k w → (k = key ∧ w = i) ∨ TableHas t.subst_ids k w)) :
+    InternState W G' e' := by
+  apply before.update hx hg env edit
+  rintro t u ⟨_, eq, mem⟩ mark old
+  rw [eq]
+  refine { old with substIds := ?_ }
+  intro k w hit
+  rcases mem k w hit with ⟨rfl, rfl⟩ | keep
+  · exact entry
+  · exact old.substIds k w keep
+
 end InternState
+
+theorem insert_subst_effect {e out : nbe.Engine} {key : U64} {i : U32}
+    (ready : TableClearable e.s.subst_ids) (live : key ≠ core.num.U64.MAX)
+    (call : nbe.region.Engine.insert_subst_id e key i = ok out) :
+    out = { e with s := { e.s with subst_ids := out.s.subst_ids },
+                   region := out.region, region_subst_keys := out.region_subst_keys } ∧
+    TableClearable out.s.subst_ids ∧
+    (∀ k w, TableHas out.s.subst_ids k w → (k = key ∧ w = i) ∨ TableHas e.s.subst_ids k w) ∧
+    ScratchEdit e.region out.region (fun t u =>
+      out.s.subst_ids = e.s.subst_ids ∧ u = { t with subst_ids := u.subst_ids } ∧
+      ∀ k w, TableHas u.subst_ids k w → (k = key ∧ w = i) ∨ TableHas t.subst_ids k w) ∧
+    (∀ f, e.region = some f →
+      ∃ old, std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
+        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher e.region_subst_keys i key =
+          ok (old, out.region_subst_keys)) := by
+  cases active : e.region <;>
+    simp only [nbe.region.Engine.insert_subst_id, core.option.Option.as_mut, active, bind_ok] at call
+  · obtain ⟨_, inserted, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    exact ⟨rfl, ready.insert live inserted, fun _ _ h => table_insert_has inserted h, rfl, fun _ h => nomatch h⟩
+  · obtain ⟨⟨old, _⟩, put, call⟩ := bind_eq_ok call
+    obtain ⟨_, inserted, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    exact ⟨rfl, ready, fun _ _ h => .inr h,
+      ⟨_, rfl, rfl, rfl, fun _ _ h => table_insert_has inserted h⟩, fun _ _ => ⟨old, put⟩⟩
+
+
+def SameSubstMark (a b : Option nbe.region.RegionFrame) : Prop :=
+  b.map nbe.region.RegionFrame.substs_mark = a.map nbe.region.RegionFrame.substs_mark
+
+theorem ScratchEdit.mark {a b change} (edit : ScratchEdit a b change) : SameSubstMark a b := by
+  cases a with
+  | none => rw [show b = none from edit]; rfl
+  | some f =>
+    obtain ⟨_, rfl, _⟩ := edit
+    rfl
+
+theorem neus_mark {e e'} (edit : NeusUpdate e e') : SameSubstMark e.region e'.region := by
+  obtain ⟨i, _, _, frame⟩ := edit
+  change e'.region = e.region.map (fun f => { f with scratch := { f.scratch with neus := i } }) at frame
+  rw [frame]
+  cases e.region <;> rfl
+
+theorem ext_mark {e e'} (edit : ExtUpdate e e') : SameSubstMark e.region e'.region := by
+  obtain ⟨i, _, _, frame⟩ := edit
+  change e'.region = e.region.map (fun f => { f with scratch := { f.scratch with extended := i } }) at frame
+  rw [frame]
+  cases e.region <;> rfl
+
+/-- Only references in the active substitution suffix can be evacuated.
+A reverse mapping outside this range is never used as evidence. -/
+def ReverseKeys (W : World) (e : nbe.Engine) : Prop :=
+  ∀ m, e.region.map nbe.region.RegionFrame.substs_mark = some m →
+    ∀ i key, ¬ UScalar.cast .Usize i < m → i.val < e.s.substs.val.length →
+      (i, key) ∈ e.region_subst_keys.contents.entries → SubstEntry W (EngineRd e) key i
+
+theorem ReverseKeys.same {W e} {e' : nbe.Engine} (h : ReverseKeys W e) (ext : StoreExtends (EngineRd e) (EngineRd e'))
+    (slots : e'.s.substs = e.s.substs) (keys : e'.region_subst_keys = e.region_subst_keys)
+    (mark : SameSubstMark e.region e'.region) : ReverseKeys W e' := by
+  intro m active i key ge live mem
+  rw [keys] at mem
+  rw [slots] at live
+  exact (h m (mark.symm.trans active) i key ge live mem).mono ext
+
+theorem ReverseKeys.insert {W e} {e' : nbe.Engine} {i : U32} {key : U64} (h : ReverseKeys W e)
+    (ext : StoreExtends (EngineRd e) (EngineRd e'))
+    (mark : SameSubstMark e.region e'.region)
+    (next : i.val = e.s.substs.val.length)
+    (size : e'.s.substs.val.length = i.val + 1)
+    (entry : SubstEntry W (EngineRd e') key i)
+    (put : ∀ f, e.region = some f →
+      ∃ old, std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
+        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher e.region_subst_keys i key =
+          ok (old, e'.region_subst_keys)) : ReverseKeys W e' := by
+  intro m active j k ge live mem
+  have before := mark.symm.trans active
+  obtain ⟨f, present, _⟩ := Option.map_eq_some_iff.mp before
+  obtain ⟨_, ins⟩ := put f present
+  rcases hashmap_insert_distinct Leap.Refinement.Models.eqSpec_u32 ins j k mem with ⟨rfl, rfl⟩ | ⟨ne, old⟩
+  · exact entry
+  · have ne' : j.val ≠ i.val := fun eq => ne (UScalar.eq_of_val_eq eq)
+    exact (h m before j k ge (by omega) old).mono ext
+
 end Layered.Nbe.Physical

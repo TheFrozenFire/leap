@@ -265,19 +265,6 @@ theorem CopiedEnv.root {R S : Rd} {G H : Ghost} {e f : nbe.EnvId} {a b : Rd.EnvC
     cases Option.some.inj (atNode.symm.trans old)
     exact False.elim (ne cons)
 
-/-- Each packed forward entry and its scratch reverse mapping name a single
-declaration and level list. A stale reverse mapping is irrelevant outside its
-frame's substitution range. -/
-def SubstEntry (W : World) (R : Rd) (key : U64) (i : U32) : Prop :=
-  ∃ (n : U32) (ls : nbe.List) (d : DeclInfo) (sb : nbe.Subst),
-    key.val = n.val * 2 ^ 32 + ls.val ∧ i ≠ nbe.NONE ∧ W.decl n = some d ∧
-    R.s.substs.val[i.val]? = some sb ∧ sb.params.val = d.params ∧ sb.levels = ls
-
-theorem SubstEntry.mono {W : World} {R S : Rd} {key : U64} {i : U32}
-    (entry : SubstEntry W R key i) (ext : StoreExtends R S) : SubstEntry W S key i := by
-  obtain ⟨n, ls, d, sb, pack, live, decl, read, params, levels⟩ := entry
-  exact ⟨n, ls, d, sb, pack, live, decl, ext.substs _ _ read, params, levels⟩
-
 theorem CopiedSubst.mono {R S U : Rd} {i j : U32}
     (copy : CopiedSubst R S i j) (ext : StoreExtends S U) : CopiedSubst R U i j :=
   fun _ h => ext.substOpt (copy _ h)

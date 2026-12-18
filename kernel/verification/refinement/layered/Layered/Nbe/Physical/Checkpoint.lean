@@ -743,6 +743,11 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
           (hextra1.trans hpost1.sameExtra) (hdm1.trans hpost1.sameDeclMeta)
           (henv1.trans hpost1.sameEnv) (hknown1.trans hpost1.sameKnown)
           (hlocs1.trans hpost1.sameLocalsVec) (hctx1.trans hpost1.sameSynContext)
+        reverseKeys := by
+          intro m active
+          change en1'.region.map _ = some m at active
+          rw [inactive] at active
+          cases active
         intern := by
           intro f active
           change en1'.region = some f at active
@@ -841,13 +846,15 @@ def TrailOK (W : World) (G : Ghost) (en : nbe.Engine) (cur : nbe.V) (aCur : CVal
       Evidence W G.locals (G.handles.val node) (.whnf a0 aCur)
 
 theorem Inv.of_scratch {W G Δ} {en : nbe.Engine} {region : Option nbe.region.RegionFrame}
-    (hinv : Inv W G Δ en) (valid : InternState W G { en with region }) :
+    (hinv : Inv W G Δ en) (mark : SameSubstMark en.region region)
+    (valid : InternState W G { en with region }) :
     EnginePost W G Δ en { en with region } G := by
   refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
     rfl, rfl, rfl, rfl⟩
   exact {
     world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
     intern := valid
+    reverseKeys := hinv.reverseKeys.same (.refl _) rfl rfl mark
     levels := hinv.levels
     clearable := hinv.clearable
     localEvalClearable := hinv.localEvalClearable
@@ -885,7 +892,7 @@ theorem Inv.stamp {W G Δ} {en out : nbe.Engine} {v w : nbe.V}
     rw [cast_u32_usize_val, hget] at read
     cases read
     exact hinv.setWhnf hget hneu ha hb hsc hu hev
-  · apply hinv.of_scratch
+  · apply hinv.of_scratch (by rw [active]; rfl)
     intro g hg
     cases hg
     refine { hinv.intern f active with whnf := ?_ }
@@ -951,7 +958,7 @@ theorem Inv.record_expensive {W G Δ} {en out : nbe.Engine} {v : nbe.V}
       · obtain ⟨fp, _, call⟩ := bind_eq_ok call
         obtain ⟨roots, push, call⟩ := bind_eq_ok call
         cases Result.ok_injective call
-        apply inv.of_scratch
+        apply inv.of_scratch (by rw [mode]; rfl)
         intro g hg
         cases hg
         refine { inv.intern f mode with redo := ?_ }

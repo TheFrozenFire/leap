@@ -793,6 +793,7 @@ theorem locals_eq_of_same_len {G0 G1 : Ghost} {R0 R1 : Rd}
 structure Inv (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) : Prop where
   world : WorldMatches W en
   intern : InternState W G en
+  reverseKeys : ReverseKeys W en
   levels : LevelArenaWF en.s.u.levels
   clearable : StoreClearable en.s
   localEvalClearable : TableClearable en.local_eval
@@ -1431,7 +1432,8 @@ theorem Inv.of_control {W G Δ} {en en' : nbe.Engine}
     (hlocv : en'.local_values = en.local_values := by rfl)
     (hstr : en'.string_expansion_supported = en.string_expansion_supported := by rfl)
     (hli : en'.local_infer = en.local_infer := by rfl)
-    (hregion : en'.region = en.region := by rfl) :
+    (hregion : en'.region = en.region := by rfl)
+    (hkeys : en'.region_subst_keys = en.region_subst_keys := by rfl) :
     EnginePost W G Δ en en' G := by
   have hRd : EngineRd en' = EngineRd en := by
     unfold EngineRd; rw [hs, henv]
@@ -1440,6 +1442,7 @@ theorem Inv.of_control {W G Δ} {en en' : nbe.Engine}
   exact
     { world := hinv.world.of_same_static ht hpacked hextra hdm henv hknown hlocs hctx
       intern := hinv.intern.same (by rw [hRd]; exact .refl _) (.refl _ _) henv hregion
+      reverseKeys := hinv.reverseKeys.same (by rw [hRd]; exact .refl _) (by rw [hs]) hkeys (by rw [hregion]; rfl)
       levels := hs ▸ hinv.levels
       clearable := hs ▸ hinv.clearable
       localEvalClearable := hle ▸ hinv.localEvalClearable
@@ -1467,7 +1470,7 @@ theorem Inv.of_heartbeat {W G Δ} {en en' : nbe.Engine}
   exact hinv.of_control (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
     (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
     (by rw [he]) (by rw [he]; exact hinv.trialEvals)
-    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
 
 theorem Inv.setPropVal {W G Δ} {en : nbe.Engine} {v : nbe.V}
     (hinv : Inv W G Δ en)
@@ -1480,6 +1483,7 @@ theorem Inv.setPropVal {W G Δ} {en : nbe.Engine} {v : nbe.V}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       levels := hinv.levels
       clearable := by cases hinv.clearable; constructor <;> assumption
       localEvalClearable := hinv.localEvalClearable
@@ -1518,6 +1522,7 @@ theorem Inv.setConsts {W G Δ} {en : nbe.Engine}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       levels := hinv.levels
       clearable := { hinv.clearable with consts := hinv.clearable.consts.insert live ht' }
       localEvalClearable := hinv.localEvalClearable
@@ -1555,6 +1560,7 @@ theorem Inv.setConstSubstLists {W G Δ} {en : nbe.Engine}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       levels := hinv.levels
       clearable := { hinv.clearable with const_subst_lists := hinv.clearable.const_subst_lists.insert live ht' }
       localEvalClearable := hinv.localEvalClearable
@@ -1592,6 +1598,7 @@ theorem Inv.setEval {W G Δ} {en : nbe.Engine}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       levels := hinv.levels
       clearable := { hinv.clearable with eval := hinv.clearable.eval.insert live ht' }
       localEvalClearable := hinv.localEvalClearable
@@ -1626,6 +1633,7 @@ theorem Inv.setLocalEval {W G Δ} {en : nbe.Engine}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern
+      reverseKeys := hinv.reverseKeys
       levels := hinv.levels
       clearable := hinv.clearable
       localEvalClearable := hinv.localEvalClearable.insert
@@ -1676,6 +1684,7 @@ theorem Inv.setWhnf {W G Δ} {en : nbe.Engine}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       levels := hinv.levels
       clearable := hinv.clearable.set_val
       localEvalClearable := hinv.localEvalClearable
@@ -1728,6 +1737,7 @@ theorem Inv.setRed {W G Δ} {en : nbe.Engine}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       levels := hinv.levels
       clearable := hinv.clearable.set_val
       localEvalClearable := hinv.localEvalClearable
@@ -1770,6 +1780,7 @@ theorem Inv.setProps {W G Δ} {en : nbe.Engine}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
       levels := hinv.levels
       clearable := by cases hinv.clearable; constructor <;> assumption
       localEvalClearable := hinv.localEvalClearable
@@ -1854,6 +1865,7 @@ theorem Inv.of_sort {W G Δ} {en en' : nbe.Engine} {l : U32} {v : nbe.V} {u : Lv
     exact
       { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         intern := hinv.intern.addSort hx hg (by rw [heq]) hslot hGv edit
+        reverseKeys := hinv.reverseKeys.same hx (by rw [heq]) (by rw [heq]) edit.mark
         levels := by rw [heq]; exact hinv.levels
         clearable := hcl'
         localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
@@ -1938,6 +1950,7 @@ theorem Inv.of_nat {W G Δ} {en en' : nbe.Engine} {n : num_bigint.biguint.BigUin
     exact
       { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         intern := hinv.intern.addNat hx hg (by rw [heq]) hslot hnatAt hGv edit
+        reverseKeys := hinv.reverseKeys.same hx (by rw [heq]) (by rw [heq]) edit.mark
         levels := by rw [heq]; exact hinv.levels
         clearable := hcl'
         localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
@@ -2042,6 +2055,7 @@ theorem Inv.of_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.L
     exact
       { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         intern := hinv.intern.addHead hx hg (by rw [heq]) hslot hcCls hGv edit
+        reverseKeys := hinv.reverseKeys.same hx (by rw [heq]) (by rw [heq]) edit.mark
         levels := by rw [heq]; exact hinv.levels
         clearable := hcl'
         localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
@@ -2117,6 +2131,7 @@ private theorem Inv.literalNat {W G Δ} {en e1 : nbe.Engine} {id : U32} {v1 : nb
   have hp2 : EnginePost W G1 Δ e1 { e1 with s := { e1.s with literals := hm }, region := out.region } G1 :=
     ⟨{ world := hp1.inv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
        intern := hp1.inv.intern.addLiteral hx2 (.refl _ _) rfl (.inl ⟨k, hWnode, hr1.mono hx2⟩) hgo1 edit
+       reverseKeys := hp1.inv.reverseKeys.same hx2 rfl rfl edit.mark
        levels := hp1.inv.levels
        clearable := by cases hp1.inv.clearable; constructor <;> assumption
        localEvalClearable := hp1.inv.localEvalClearable
@@ -2221,6 +2236,7 @@ private theorem Inv.literalStr {W G Δ} {en e1 : nbe.Engine} {id : U32} {v1 : nb
   exact
     { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       intern := hinv.intern.addLiteral hx hg (by rw [heq]) (.inr ⟨s, hWnode, hvRead⟩) hGv edit
+      reverseKeys := hinv.reverseKeys.same hx (by rw [heq]) (by rw [heq]) edit.mark
       levels := by rw [heq]; exact hinv.levels
       clearable := hcl'
       localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
@@ -2374,6 +2390,7 @@ theorem Inv.of_import_level_src {W G Δ} {en en' : nbe.Engine} {l r : U32} {u : 
   exact
     { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       intern := hinv.intern.same hx (.refl _ _) (by rw [heq]) (by rw [heq])
+      reverseKeys := hinv.reverseKeys.same hx (by rw [heq]) (by rw [heq]) (by rw [heq]; rfl)
       levels := hw'
       clearable := hcl'
       localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
@@ -2449,6 +2466,7 @@ theorem Inv.of_const_levels_src {W G Δ} {en en' : nbe.Engine} {id n : U32}
   exact
     { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       intern := hinv.intern.same hx (.refl _ _) (by rw [heq]) (by rw [heq])
+      reverseKeys := hinv.reverseKeys.same hx (by rw [heq]) (by rw [heq]) (by rw [heq]; rfl)
       levels := hw'
       clearable := hcl'
       localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
@@ -2526,6 +2544,7 @@ theorem Inv.of_subst_level {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {l 
   exact
     { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       intern := hinv.intern.same hx (.refl _ _) (by rw [heq]) (by rw [heq])
+      reverseKeys := hinv.reverseKeys.same hx (by rw [heq]) (by rw [heq]) (by rw [heq]; rfl)
       levels := hw'
       clearable := hcl'
       localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
@@ -2592,6 +2611,7 @@ theorem Inv.of_subst_list {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {l r
   exact
     { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       intern := hinv.intern.same hx (.refl _ _) (by rw [heq]) (by rw [heq])
+      reverseKeys := hinv.reverseKeys.same hx (by rw [heq]) (by rw [heq]) (by rw [heq]; rfl)
       levels := hw'
       clearable := hcl'
       localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
@@ -2621,7 +2641,7 @@ theorem Inv.of_never_zero {W G Δ} {en en' : nbe.Engine} {n : U32}
   exact ⟨hinv.of_control (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
     (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
     (by rw [he]) (by rw [he]; exact hinv.trialEvals)
-    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]), hnz⟩
+    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]), hnz⟩
 
 theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {val : nbe.V}
     {σ : CEnv} {a : CVal}
@@ -2704,6 +2724,7 @@ theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {va
     exact
       { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         intern := hinv.intern.binding hx (.refl _ _) (by rw [heq]) edit hext' origins
+        reverseKeys := hinv.reverseKeys.same hx (by rw [heq]) (by rw [heq]) (ext_mark edit)
         levels := by rw [heq]; exact hinv.levels
         clearable := hcl'
         localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
@@ -2784,6 +2805,7 @@ theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {va
     exact
       { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         intern := hinv.intern.binding hx hg (by rw [heq]) edit hext' origins
+        reverseKeys := hinv.reverseKeys.same hx (by rw [heq]) (by rw [heq]) (ext_mark edit)
         levels := by rw [heq]; exact hinv.levels
         clearable := hcl'
         localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
@@ -2897,6 +2919,7 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
     exact
       { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         intern := hinv.intern.neutral hx (.refl _ _) (by rw [heq]) edit
+        reverseKeys := hinv.reverseKeys.same hx (by rw [heq]) (by rw [heq]) (neus_mark edit)
         levels := by rw [heq]; exact hinv.levels
         clearable := hcl'
         localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
@@ -2970,6 +2993,7 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
     exact
       { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         intern := hinv.intern.neutral hx hg (by rw [heq]) edit
+        reverseKeys := hinv.reverseKeys.same hx (by rw [heq]) (by rw [heq]) (neus_mark edit)
         levels := by rw [heq]; exact hinv.levels
         clearable := hcl'
         localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
@@ -3094,6 +3118,7 @@ private theorem Inv.of_push_closure {W G Δ} {en en' : nbe.Engine}
   exact
     { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       intern := hinv.intern.same hx hg (by rw [heq]) (by rw [heq])
+      reverseKeys := hinv.reverseKeys.same hx (by rw [heq]) (by rw [heq]) (by rw [heq]; rfl)
       levels := by rw [heq]; exact hinv.levels
       clearable := hcl1 hinv.clearable
       localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
