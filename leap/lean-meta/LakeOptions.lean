@@ -167,7 +167,12 @@ def resolveLibFacet (ws : Workspace) (lib : LeanLib) (facet : Name)
     unless facet == `default || facet == `leanArts || facet == `elabArts || facet == `irArts do
       throw <| IO.userError s!"unsupported {LeanLib.facetKind} facet `{facet.toString false}` in leap (leap builds Lean library artifacts: default, leanArts, elabArts, irArts)"
   let mods ← lib.getModuleArray
-  let row := (Json.mkObj [("target", lib.name.toString), ("modules", toJson (mods.map (·.name))), ("exe", Json.null)], mods)
+  -- `elabArts` builds the modules' elaboration artifacts alone, without their IR (`irArts`); so does `default` when
+  -- the library's default facets are `elabArts` alone.
+  let facets := if facet.isAnonymous || facet == `default then lib.defaultFacets else #[LeanLib.facetKind ++ facet]
+  let elabOnly := facets.all (· == LeanLib.elabArtsFacet)
+  let row := (Json.mkObj [("target", lib.name.toString), ("modules", toJson (mods.map (·.name))), ("exe", Json.null),
+    ("elabOnly", toJson elabOnly)], mods)
   return (#[row], #[])
 
 /-- Validate an executable target and optional `:facet` against Lake's facet configs. -/
@@ -761,6 +766,11 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
       ]
   let env := ws.augmentedEnvVars.map fun (name, value) => Json.arr #[toJson name, toJson value]
   let customTargets := custom.map fun (pkg, target) => Json.mkObj [("package", toJson pkg), ("target", toJson target)]
+  -- The modules the targets build without their IR: requested only through `elabOnly` targets.
+  let isElabOnly (row : Json) := (row.getObjValAs? Bool "elabOnly").toOption == some true
+  let irMods : NameSet := targets.foldl (init := {}) fun acc (row, mods) =>
+    if isElabOnly row then acc else mods.foldl (·.insert ·.name) acc
+  let elabOnlyMods := (targets.filter (isElabOnly ·.1)).flatMap (·.2.map (·.name)) |>.filter (!irMods.contains ·)
   let payload := (Json.mkObj [
     ("root", toJson ws.root.id?),
     ("rootBaseName", toJson ws.root.baseName),
@@ -772,8 +782,7 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
     ("packages", Json.arr packages),
     ("env", Json.arr env),
     ("customTargets", Json.arr customTargets),
-    ("elabOnlyTargets", toJson (targets.filterMap fun (row, mods) =>
-      if (row.getObjValAs? Bool "elabOnly").toOption == some true then some (mods.map (·.name)) else none).flatten),
+    ("elabOnlyTargets", toJson elabOnlyMods),
     ("rootLeanOptions", leanOptionsJ frontend ws.leanOptions),
     ("rootLeanArgs", toJson ws.leanArgs),
     ("moreGlobalServerArgs", toJson ws.root.moreGlobalServerArgs),

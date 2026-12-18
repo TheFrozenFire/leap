@@ -28,8 +28,9 @@ pub struct Plan {
     /// Custom Lake `target` declarations requested directly (e.g. `leap build auditModules`).
     #[serde(default, rename = "customTargets")]
     pub custom_targets: Vec<CustomTarget>,
-    /// The module targets requested with a facet that builds their elaboration artifacts alone (`+M:olean`,
-    /// `+M:elabArts`): Lake runs no `irArts` job for them unless a module it builds imports them.
+    /// The modules the requested targets build without their IR: module targets requested as `M:olean` or
+    /// `M:elabArts`, library targets' `elabArts`, and `lake lean`'s file, whose setup alone Lake builds. Lake runs
+    /// no `irArts` job for them unless a module it builds imports them.
     #[serde(default)]
     pub elab_only_targets: Vec<String>,
     /// Resolved native library mappings for this build invocation, embedded directly into a per-invocation plan file

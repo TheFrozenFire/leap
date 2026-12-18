@@ -2321,7 +2321,7 @@ fn build_standalone_file(
         env: Vec::new(),
         natives: Vec::new(),
         custom_targets: Vec::new(),
-        elab_only_targets: Vec::new(),
+        elab_only_targets: vec![module_name.clone()],
         leap_only: cfg.no_olean,
         olean_only: cfg.olean_only,
         native_files: None,
@@ -2544,6 +2544,8 @@ fn run_leap_lean(
                 };
                 let keep_external_deps = (!is_ad_hoc && !stripped_weak) || target_is_root;
                 restrict_plan_to_module(&mut plan, &target_name, keep_external_deps);
+                // Lake builds the file's setup alone, not its IR.
+                plan.elab_only_targets = vec![target_name.clone()];
                 if let Some(target_mod) = plan.modules.iter_mut().find(|m| m.name == target_name) {
                     apply_lean_invocation(target_mod, mode, defines);
                 }
@@ -2563,6 +2565,8 @@ fn run_leap_lean(
                             apply_lean_invocation(m, mode, defines);
                         }
                     }
+                    // Lake builds the file's setup alone, not its IR.
+                    plan.elab_only_targets.clone_from(&modules);
                     return if ws.build_with_target_file(&mut plan, &modules, cfg, update_set && !stripped_weak, raw_target_file) { 1 } else { 0 };
                 }
                 Err(PlanError::UnknownTarget) => {
@@ -6012,10 +6016,15 @@ fn emit_status_row_to_writers(
         writeln!(w, "error: {m}: {}", row["reason"].as_str().unwrap_or("failed"))
             .expect("write the build's log");
     }
-    // Lake's `irArts` job of the module consumes its import info too, so its log repeats the import info's warnings,
-    // whenever the module's own job runs or replays.
-    if status == Some("built") && !scope.no_ir_arts.contains(stripped.as_str()) {
-        let warnings = plan_warnings.get(stripped.as_str()).copied().unwrap_or_default();
+    // Lake's `irArts` job of the module consumes its import info too, so its log repeats the import info's warnings
+    // whenever the module's own job runs or replays. When the module's job fails, the `irArts` job fails with it and
+    // logs nothing.
+    if matches!(status, Some("built" | "failed")) && !scope.no_ir_arts.contains(stripped.as_str()) {
+        let warnings = if status == Some("built") {
+            plan_warnings.get(stripped.as_str()).copied().unwrap_or_default()
+        } else {
+            &[]
+        };
         let ir_lv = (!warnings.is_empty()).then_some(LogLevel::Warning);
         let ir_failed = (cfg.replay_deps || is_target) && ir_lv.is_some_and(|lv| lv >= cfg.fail_level);
         let ir_output = ir_failed || ir_lv.is_some_and(|lv| lv >= cfg.out_level);
@@ -10923,6 +10932,16 @@ package dep
         let (failed, _out, err) = emit_captured(&row_clean, "", 1, 2, cfg_verbose, false, &scope_a);
         assert!(failed.is_empty(), "got: {failed:?}");
         assert!(err.contains("✔ [1/2] Ran Ext.WarnA:irArts\n"), "got: {err}");
+        // When the module's job fails, its `irArts` job logs nothing.
+        let row_failed = serde_json::json!({"module": "Ext.WarnA", "status": "failed", "cached": false});
+        let (mut out_buf, mut err_buf) = (Vec::new(), Vec::new());
+        let failed = super::emit_status_row_to_writers(
+            std::path::Path::new("."), &files, &warned, &row_failed, err_msg, 1, 2, cfg_verbose, false, &scope_a, &mut out_buf, &mut err_buf,
+        );
+        assert_eq!(failed, ["Ext.WarnA"]);
+        let err = String::from_utf8(err_buf).expect("utf-8 stderr");
+        assert!(err.ends_with("✔ [1/2] Ran Ext.WarnA:irArts\n"), "got: {err}");
+        assert_eq!(err.matches("designed for use with the module system").count(), 1, "got: {err}");
 
         // Unrelated scheduled-only dependency (`Ext.WarnA` during dep-miss build of `App.UsesB`):
         // must NEVER fail `--wfail` or leak into raw lean whether cached or fresh.
