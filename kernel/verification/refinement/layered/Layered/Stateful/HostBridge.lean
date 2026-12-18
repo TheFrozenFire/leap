@@ -35,7 +35,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable Leap.EndStatement.LocalContext denoteCoord litC litN litL litS
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalContext denoteCoord litC litN litL litS
    StageOwnerOK splitFields ExprDenotes UnivDenotes fixedSpellings arenaCell)
 open Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Fixpoint
 open Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound

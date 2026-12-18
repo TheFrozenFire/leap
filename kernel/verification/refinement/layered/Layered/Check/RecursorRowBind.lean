@@ -20,7 +20,7 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
 open Metalean.Checker.Value
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable Leap.EndStatement.LocalContext ExprDenotes liftFree
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalContext ExprDenotes liftFree
     denoteCoord arenaCell UnivDenotes listToFinFun publicRecrTele publicPrimaryCaseBinders publicAuxCaseBinders
     recrHeadSpecWithPerm termCell)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels

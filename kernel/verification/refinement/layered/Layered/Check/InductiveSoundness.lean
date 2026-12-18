@@ -42,7 +42,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
 open Metalean.Checker.Value
-open Leap.EndStatement (Leap.EndStatement.LocalContext ExprDenotes arenaCell)
+open Leap.EndStatement (LocalContext ExprDenotes arenaCell)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 

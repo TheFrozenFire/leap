@@ -153,10 +153,10 @@ theorem realizes_pred_seed :
   declared _ h := by cases h
   kinds _ h := by cases h
   entryCount := rfl
-  position _ h := by cases h
-  named _ _ h := by cases h
+  preservesOrder _ h := by cases h
+  allNamesAccountedFor _ _ h := by cases h
   axioms η := by cases η with | there η => cases η
-  outside _ h := by cases h
+  unsafeExcluded _ h := by cases h
 
 /-! ### `EnvExtends` across `extendPred` -/
 

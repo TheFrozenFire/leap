@@ -7,7 +7,7 @@ import Layered.Check.VerifierRowReads
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Metalean Metalean.Checker.Value
-open Leap.EndStatement (Leap.EndStatement.LocalContext ExprDenotes liftFree termCell)
+open Leap.EndStatement (LocalContext ExprDenotes liftFree termCell)
 open Leap.Refinement.Terms Layered.Nbe
 
 namespace Layered.Check

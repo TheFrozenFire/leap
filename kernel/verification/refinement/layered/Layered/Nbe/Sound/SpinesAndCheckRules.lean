@@ -16,7 +16,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel Metalean
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable Leap.EndStatement.LocalContext denoteCoord litC litN litL litS
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalContext denoteCoord litC litN litL litS
    StageOwnerOK splitFields ExprDenotes UnivDenotes RawUnivDenotes fixedSpellings)
 open Leap.SessionTheory (CtxEquiv SubstEquiv ctxEquiv_toRight ctxEquiv_toLeft substEquiv_symm substEquiv_lift substEquiv_extend canonicalProjTerm_typing_inv)
 

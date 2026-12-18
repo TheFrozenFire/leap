@@ -31,7 +31,7 @@ soundness for the extracted Rust NBE evaluator (`Kernel.nbe.Engine`):
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Metalean
-open Leap.EndStatement (Leap.EndStatement.LocalContext ExprDenotes)
+open Leap.EndStatement (LocalContext ExprDenotes)
 open Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 open Leap.SessionTheory (CtxEquiv SubstEquiv)
 
