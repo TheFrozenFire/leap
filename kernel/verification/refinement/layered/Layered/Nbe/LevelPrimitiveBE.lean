@@ -1285,9 +1285,9 @@ theorem subst_level_spec {e e' : nbe.Engine} {env1 : nbe.EnvId} {l r : U32} {σ 
                 .inr ⟨hnone, sb, us, hsbGet, ⟨lvSlice, hlvGet, hlvForall⟩, hfEq⟩
               by_cases hlenEq : Slice.len (alloc.sync.Arc.deref sb.params) = Slice.len lvSlice
               · simp only [hlenEq, ↓reduceIte] at h
-                obtain ⟨⟨r1, u1⟩, hsubCall, h⟩ := bind_eq_ok h
-                obtain ⟨t', hins, h⟩ := bind_eq_ok h
-                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                obtain ⟨_, branch, h⟩ := bind_eq_ok h
+                obtain ⟨⟨r1, u1⟩, hsubCall, branch⟩ := bind_eq_ok branch
+                cases Result.ok_injective branch
                 have hlen : sb.params.val.length = us.length := by
                   have h1 : sb.params.val.length = lvSlice.val.length := by
                     simpa [Slice.len, alloc.sync.Arc.deref] using congrArg UScalar.val hlenEq
@@ -1296,6 +1296,20 @@ theorem subst_level_spec {e e' : nbe.Engine} {env1 : nbe.EnvId} {l r : U32} {σ 
                   rw [hfEq, ite_eq_left hlen]
                 obtain ⟨hw1, hext1, hread1⟩ :=
                   universes_subst_level_lvlEval hw hlvForall hl hsubCall
+                obtain ⟨_, _, h⟩ := bind_eq_ok h
+                split at h
+                · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                  have ext := StoreExtends.of_universes (s := e.s) (s' := { e.s with u := u1 })
+                    (env := e.env) hext1 rfl rfl rfl rfl rfl rfl rfl rfl rfl
+                  refine ⟨hw1, ext, { hcl with uFlat := universes_subst_level_uFlat hw hcl.uFlat hl hsubCall },
+                    hsub.mono ext rfl, ?_, rfl⟩
+                  have fn : (fun φ => u (substOf sb.params.val us φ)) = u.under σ := by
+                    funext φ; simp [Lvl.under, hfSubst]
+                  change LvlEval (arenaCell u1.levels) _ (u.under σ)
+                  rw [← fn]
+                  exact hread1
+                obtain ⟨t', hins, h⟩ := bind_eq_ok h
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                 have hext := StoreExtends.of_universes (s := e.s)
                   (s' := { e.s with u := u1, subst_levels := t' }) (env := e.env)
                   hext1 rfl rfl rfl rfl rfl rfl rfl rfl rfl
@@ -1314,14 +1328,22 @@ theorem subst_level_spec {e e' : nbe.Engine} {env1 : nbe.EnvId} {l r : U32} {σ 
                 · obtain ⟨s0, l0, f0, u0, h0, h1, h2, h3⟩ := hsub k' r' hold
                   exact ⟨s0, l0, f0, u0, h0, hext.subst h1, hext.lvl h2, hext.lvl h3⟩
               · simp only [hlenEq, ↓reduceIte] at h
-                obtain ⟨t', hins, h⟩ := bind_eq_ok h
-                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                obtain ⟨_, branch, h⟩ := bind_eq_ok h
+                cases Result.ok_injective branch
                 have hne : sb.params.val.length ≠ us.length := by
                   intro heq
                   apply hlenEq
                   apply UScalar.eq_of_val_eq
                   simpa [Slice.len, alloc.sync.Arc.deref, List.Forall₂.length_eq hlvForall] using heq
                 have hfId : σ.subst = id := by rw [hfEq, ite_eq_right hne]
+                obtain ⟨_, _, h⟩ := bind_eq_ok h
+                split at h
+                · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                  have eq : u.under σ = u := by funext φ; simp [Lvl.under, hfId]
+                  rw [eq]
+                  exact ⟨hw, .refl _, hcl, hsub, hl, rfl⟩
+                obtain ⟨t', hins, h⟩ := bind_eq_ok h
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                 have hext : StoreExtends (EngineRd e)
                     (EngineRd { e with s := { e.s with subst_levels := t' } }) :=
                   StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
@@ -1568,12 +1590,16 @@ theorem subst_list_spec {e e' : nbe.Engine} {env1 : nbe.EnvId} {l r : nbe.List}
             obtain ⟨_, hext2, hcl2, hlists2, _, _, _, _⟩ := list_spec hcl1 hlists1 hlistCall
             have hlvReads := list_reads hcl1 hlists1 hreadSl hlistCall
             have he2Eq := list_engine_eq hlistCall
-            obtain ⟨t', hins, h⟩ := bind_eq_ok h
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             have hw2 : LevelArenaWF e2.s.u.levels := by rw [he2Eq]; exact hw1
             have hsub2 : SubstLevelsTableOK (EngineRd e2) := hsub1.mono hext2 (by rw [he2Eq])
             have hsubL2 : SubstListsTableOK (EngineRd e2) :=
               hsubL.mono (hext1.trans hext2) (by rw [he2Eq, he1Eq])
+            obtain ⟨_, _, h⟩ := bind_eq_ok h
+            split at h
+            · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              exact ⟨hw2, hext1.trans hext2, hcl2, hlists2, hsub2, hsubL2, hlvReads, by rw [he2Eq, he1Eq]⟩
+            obtain ⟨t', hins, h⟩ := bind_eq_ok h
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             have hext3 : StoreExtends (EngineRd e2) (EngineRd { e2 with s := { e2.s with subst_lists := t' } }) :=
               StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
             have heq : { e2 with s := { e2.s with subst_lists := t' } } =
