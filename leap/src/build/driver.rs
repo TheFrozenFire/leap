@@ -2522,6 +2522,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let mut line_pos: usize = 0;
     let mut line_num: usize = 1;
     for k in 0.. {
+        e.lean_meta_note_file_name_escape();
         let i0 = crate::instr::raw();
         let start = fe.file.pos as usize;
         if start >= line_pos {

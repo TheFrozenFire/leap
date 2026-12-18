@@ -2879,14 +2879,6 @@ impl<C: Core> Meta<C> {
         let parent_scope_frame = rt.host.scope_frame.replace(scopes::CommandFrame::default());
         // A command nested in another (a native command a Lean command elaborator forwards, which runs Lean code of
         // its own) is probed on its own, so the enclosing command observes `fileName` only through what it does itself.
-        // Between two commands the `fileName` object is held only where the host and `LeapMeta` hold it. One kept in
-        // Lean code's state is one a probe cannot replace, so from then on no observation is cleared.
-        if rt.host.lean_commands == 0
-            && rt.host.forward_depth == 0
-            && rt.host.file_name_obj.as_ref().is_some_and(|o| o.borrow().ref_count() != rt.host.file_name_holders)
-        {
-            rt.host.file_name_escaped = true;
-        }
         let probe_target = if rt.io.is_observing_active()
             && !rt.file_name_observed()
             && !rt.host.in_file_name_probe
@@ -6382,6 +6374,18 @@ impl<C: Core> Elab<C> {
         let stx = syntax::to_lean_owned(&mut rt.host, header);
         drop(lean_rt::calls::run_header_checks(rt, env.ref_handle(), opts, stx, lean_rt::typed::Erased).map_err(tr)?);
         Ok(())
+    }
+
+    /// Between two of the module's commands, the `fileName` object is held only where the host and `LeapMeta` hold
+    /// it. One Lean code kept (in a reference cell, an extension) is one a probe's second run does not replace, so from
+    /// then on no observation is cleared.
+    pub(crate) fn lean_meta_note_file_name_escape(&mut self) {
+        if !Meta::<C>::loaded() { return }
+        let Some(mut meta) = Meta::enter(self) else { return };
+        let host = &mut meta.rt.host;
+        if host.file_name_obj.as_ref().is_some_and(|o| o.borrow().ref_count() != host.file_name_holders) {
+            host.file_name_escaped = true;
+        }
     }
 
     /// Run stock's command linters on the info trees collected by the file frontend.
