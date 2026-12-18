@@ -104,7 +104,7 @@ When ~/.cache/leap cannot be written (a sandbox whose image warmed it read-only)
 first removes its .lake/leap, whose contents the project could have written, and caches in .lake/leap/run-cache. It
 takes cached modules, snapshots and precompiled module libraries from ~/.cache/leap alone, never from anything the run
 or the project wrote, and downloads no dependencies. One such command at a time runs in a workspace, and it builds in
-no other."
+no other; `lean --run` scripts run over the toolchain alone."
     );
 }
 
@@ -5473,7 +5473,8 @@ impl Workspace {
         let cache = crate::build::user_cache::UserCache::open();
         let entries = cached_entries(&cache, &load_set(&self.base), &dependencies, &plan.settings(), &native_keys, &self.dir, true, true)
             .unwrap_or_else(|| fail("the user's cache lacks a dependency module: build the workspace (`leap build`) first"));
-        let root = crate::elab::lean_meta::cache_dir();
+        // The cache the entries are read from: the home cache, also when this run caches apart from it.
+        let root = crate::elab::lean_meta::cache_base_dir().unwrap_or_else(crate::elab::lean_meta::cache_dir);
         let kept = portable_pack_indices(&dependencies, &entries);
         let mut files = Vec::with_capacity(2 * kept.len());
         for &i in &kept {
@@ -7194,7 +7195,7 @@ pub(crate) fn lsp_workspace_modules(file: &Path, workspace_dir: &Path, lake_mode
     let dir = clean_lexical_path(&dir);
     let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
     let Ok(prefix) = try_toolchain_prefix() else { return Vec::new() };
-    if crate::elab::lean_meta::claim_workspace(&dir).is_err() {
+    if crate::elab::lean_meta::in_run(&dir).is_err() {
         return Vec::new();
     }
     let state = dir.join(".lake/leap");
@@ -8254,6 +8255,9 @@ fn cxx_runtime(objects: &[PathBuf]) -> Vec<&'static str> {
 /// - `lean FILE`: elaborates FILE via leap
 fn run_lean_script(workspace_set: Option<&Path>, file: &str, rest: &[String]) -> i32 {
     crate::elab::lean_meta::prepare_script_cache().unwrap_or_else(|e| fail(&e));
+    // With a read-only home cache, a workspace's set is what the project could have written: the script runs over the
+    // toolchain alone.
+    let workspace_set = workspace_set.filter(|_| crate::elab::lean_meta::cache_base_dir().is_none());
     let source = std::fs::read_to_string(file).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
     let module = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or_else(|| fail(&format!("{file}: not a Lean file"))).to_string();
     let toolchain = toolchain_set();
@@ -9053,7 +9057,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
         }
     };
     let state = ws_dir.join(".lake/leap");
-    let ready = crate::elab::lean_meta::claim_workspace(&ws_dir)
+    let ready = crate::elab::lean_meta::in_run(&ws_dir)
         .and_then(|()| std::fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display())));
     if let Err(e) = ready {
         return LspWorkspaceSetup {

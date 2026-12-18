@@ -5193,6 +5193,20 @@ pub(crate) fn claim_workspace(workspace: &std::path::Path) -> Result<(), String>
     Ok(())
 }
 
+/// Whether a command that has started threads (a language server's worker) may build in `workspace`: always while
+/// `$HOME/.cache/leap` can be written, and otherwise only in the workspace its run was made in ([`claim_workspace`]),
+/// which the command must have claimed before it started a thread.
+pub(crate) fn in_run(workspace: &std::path::Path) -> Result<(), String> {
+    if std::env::var_os(RUN_CACHE_DIR).is_some() {
+        return claim_workspace(workspace);
+    }
+    match read_only_home()? {
+        None => Ok(()),
+        Some(home) => Err(format!("{} is read-only: start the language server with `leap serve` in {}, which clears its \
+            .lake/leap and caches there", home.display(), workspace.display())),
+    }
+}
+
 /// A cache of its own in the temporary directory, removed when the process exits, for a command that runs a script and
 /// builds in no workspace (`lean --run`) while `$HOME/.cache/leap` cannot be written. Called before the command starts
 /// a thread or a process.
@@ -5269,11 +5283,13 @@ fn unique_suffix() -> String {
 fn make_run_cache(base: &std::path::Path, workspace: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
     use std::os::unix::fs::OpenOptionsExt;
     let lake = workspace.join(".lake");
-    match std::fs::symlink_metadata(&lake) {
-        Ok(meta) if meta.is_dir() => {}
-        Ok(_) => return Err(std::io::Error::other(format!("{} is not a directory", lake.display()))),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir(&lake)?,
+    match std::fs::create_dir(&lake) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e),
+    }
+    if !std::fs::symlink_metadata(&lake)?.is_dir() {
+        return Err(std::io::Error::other(format!("{} is not a directory", lake.display())));
     }
     // A link in place of `leap` or the lock is replaced, and what it points to is left alone.
     let replace_unless = |path: &std::path::Path, keep: fn(&std::fs::FileType) -> bool| -> std::io::Result<()> {
