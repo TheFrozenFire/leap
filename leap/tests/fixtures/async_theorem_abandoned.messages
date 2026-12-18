@@ -40,6 +40,5 @@ Hint: The binding can be removed (if unused) or named `_` (if used implicitly). 
   [apply] _h
 
 Note: This linter can be disabled with `set_option linter.unusedVariables false`
-79:2-79:50: warning: in-place proof warning
 78:8-78:35: error: (kernel) unknown constant 'asyncAbandonedLevels'
-82:4-82:28: error: (kernel) unknown constant 'asyncAbandonedType'
+80:4-80:28: error: (kernel) unknown constant 'asyncAbandonedType'

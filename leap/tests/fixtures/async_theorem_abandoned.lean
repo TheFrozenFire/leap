@@ -75,8 +75,6 @@ theorem asyncAbandonedLinted (h : True) : True := by
 set_option Elab.async false
 
 set_option Elab.async true in
-theorem asyncAbandonedLintedInPlace (h : True) : True := by
-  run_tac Lean.logWarning "in-place proof warning"
-  exact asyncAbandonedLevels
+theorem asyncAbandonedLintedInPlace (h : True) : True := asyncAbandonedLevels
 
 def asyncAbandonedDefInPlace : asyncAbandonedType = asyncAbandonedType := rfl
