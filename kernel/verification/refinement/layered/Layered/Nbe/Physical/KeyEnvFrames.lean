@@ -1254,7 +1254,9 @@ private theorem intern_frame_one_found {W G Δ} {en : nbe.Engine} {foundId : nbe
   subst hσfEq
   have hinv' := hinv.frame_ids_probe change
   refine ⟨G, σ.sparseWindow [idx] 0 fnd.len.val, fnd,
-    ⟨hinv', hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+    ⟨hinv', hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+      .growth hx (.edit change.edit)
+        (tables := by intro f hf _; rw [Region.edited_table change.edit hf]; rfl)⟩,
     hfRep.mono hx, hfndGet, hfsNe, hnotDense, hlen64, hmEqF, rfl, ?_, ?_, by rw [hfu]; exact hcapRef⟩
   · refine ⟨rfl, fun i a hc => ?_⟩
     rw [CEnv.sparseWindow_cell] at hc
@@ -1442,7 +1444,10 @@ theorem intern_frame_one_spec_gen {W G Δ} {en en' : nbe.Engine} {f : nbe.EnvId}
       hinv.append_frame (values := en.s.frame_values) (oNew := oNew) henvs1Val rfl rfl
         hfwNe hi2Len hi2Lt hi2NeNone inserted hx hg hrepNew hfids henvOrigin1
     refine ⟨G', σ.sparseWindow [idx] 0 i4.val, newNode,
-      ⟨hinv1, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+      ⟨hinv1, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+        .growth hx (.edit inserted.edit)
+          (envs := fun _ _ _ _ p => p.envs.trans ⟨_, henvs1Val.symm⟩)
+          (tables := by intro f hf _; rw [Region.edited_table inserted.edit hf]; rfl)⟩,
       hrepNew, hnewGet, hfwNe, hfwNotDense, hi4Le64, rfl, rfl, ?_, ?_, hGi2 ▸ hcapRef⟩
     · refine ⟨rfl, fun i a hc => ?_⟩
       rw [CEnv.sparseWindow_cell] at hc
@@ -1610,7 +1615,9 @@ private theorem intern_frame_found {W G Δ} {en : nbe.Engine} {foundId : nbe.Env
   have hinv' := hinv.frame_ids_probe change
   have hmask := sparse_window_mask (m := m) (width := fnd.len.val) σ (by rw [← hmEq]; exact hltPow)
   refine ⟨G, σ.sparseWindow (maskIndices 64 m.val) 0 fnd.len.val, fnd,
-    ⟨hinv', hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+    ⟨hinv', hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+      .growth hx (.edit change.edit)
+        (tables := by intro f hf _; rw [Region.edited_table change.edit hf]; rfl)⟩,
     hfRep.mono hx, hfndGet, hfsNe, hnotDense, hlen64, hmEq, rfl, hmask.1, hmask.2, by rw [hfu]; exact hcapRef⟩
 
 private theorem captured_frame_cell {R : Rd} {i2 : nbe.EnvId} {newNode : nbe.EnvNode}
@@ -1827,7 +1834,10 @@ private theorem intern_frame_many {W G Δ} {en en' : nbe.Engine} {f : nbe.EnvId}
         (by rw [hfwNew]; exact hstartNe) hi2Len hi2Lt hi2NeNone inserted hx hg hrepNew hfids henvOrigin1
     have hmask := sparse_window_mask (m := m) (width := i4.val) σ hmLtPow
     refine ⟨G', σ.sparseWindow (maskIndices 64 m.val) 0 i4.val, newNode,
-      ⟨hinv1, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+      ⟨hinv1, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+        .growth hx (.edit inserted.edit)
+          (envs := fun _ _ _ _ p => p.envs.trans ⟨_, henvs1Val.symm⟩)
+          (tables := by intro f hf _; rw [Region.edited_table inserted.edit hf]; rfl)⟩,
       hrepNew, hnewGet, hfwNew ▸ hstartNe, hfwNew ▸ hstartNotDense, hi4Le64, rfl, rfl, hmask.1, hmask.2, hGi2 ▸ hcapRef⟩
 
 /-- `nbe.Engine.intern_frame` interns a pruned sparse frame representing `σ` masked by `m`,
@@ -2848,6 +2858,8 @@ and preserves `Inv` and `PrunedCacheOK`. -/
 theorem Inv.setPruned {W G Δ} {en : nbe.Engine} {env1 f : nbe.EnvId}
     {node1 : nbe.EnvNode} {σ σ' : CEnv} {fnd : nbe.EnvNode} {pc' : nbe.PrunedCache}
     (hinv : Inv W G Δ en)
+    (guard : ∀ g, en.region = some g → pc' = en.s.pruned_cache ∧
+      UScalar.cast .U32 g.envs_mark ≤ env1)
     (hget : en.s.envs.val[env1.val]? = some node1)
     (hrep1 : EnvRep (EngineRd en) env1 σ)
     (hrepF : EnvRep (EngineRd en) f σ')
@@ -3000,7 +3012,26 @@ theorem Inv.setPruned {W G Δ} {en : nbe.Engine} {env1 f : nbe.EnvId}
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
       spinesPos := hinv.spinesPos
       extra := hinv.extra.mono hx (.refl _ _) }
-  exact ⟨hinv', hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨hinv', hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .growth hx
+      (envs := by
+        intro base g live marks pre
+        apply Region.write_suffix pre.envs
+        rw [cast_u32_usize_val]
+        have le : (UScalar.cast .U32 g.envs_mark).val ≤ env1.val := (guard g live).2
+        rw [marks.envs] at le
+        have lt : base.envs.val.length < 2 ^ 32 := by
+          have bound : en.s.envs.val.length ≤ 2 ^ 32 - 1 := by
+            simpa [U32.max, U32.numBits] using hinv.clearable.envsBound
+          have := pre.envs.length_le
+          omega
+        change ((alloc.vec.Vec.len base.envs).bv.setWidth 32).toNat ≤ env1.val at le
+        have len : (alloc.vec.Vec.len base.envs).bv.toNat = base.envs.val.length := by
+          change (alloc.vec.Vec.len base.envs).val = _
+          simp [alloc.vec.Vec.len]
+        rw [BitVec.toNat_setWidth, len, Nat.mod_eq_of_lt lt] at le
+        exact le)
+      (tables := by intro g hg _; rw [(guard g hg).1]; rfl)⟩
 
 private theorem array_index_range_to_val_k {α : Type} {n : Usize} {a : Array α n} {e : Usize} {sl : Slice α}
     (h : core.array.Array.index (core.ops.index.IndexSlice
@@ -3236,18 +3267,31 @@ theorem prune_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {m : U64}
       rw [cast_u32_usize_val] at henNodeGet
       simp only [nbe.region.Engine.in_region, bind_ok] at h
       split at h
-      · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      · obtain ⟨i, mark, h⟩ := bind_eq_ok h
         split at h
-        · obtain ⟨⟨en1, back⟩, hmut, h⟩ := bind_eq_ok h
+        · rename_i ge
+          obtain ⟨⟨en1, back⟩, hmut, h⟩ := bind_eq_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           obtain ⟨rfl, hback⟩ := vec_index_mut_usize_eq_k (by rwa [cast_u32_usize_val]) hmut
           subst hback
-          have hpost2 := Inv.setPruned hpost1.inv henNodeGet (hrep.mono hpost1.ext) hrepF hfGet
+          have hpost2 := Inv.setPruned hpost1.inv (pc' := self1.s.pruned_cache)
+            (by
+              intro g live
+              simp only [nbe.region.Engine.active_envs_mark, live, core.option.Option.as_ref, bind_ok,
+                core.option.Option.map_or,
+                nbe.region.Engine.active_envs_mark.closure.Insts.CoreOpsFunctionFnOnceTupleShared2BoxRegionFrameU32.call_once] at mark
+              have eq : UScalar.cast .U32 g.envs_mark = i := Result.ok_injective mark
+              exact ⟨rfl, eq.symm ▸ ge⟩) henNodeGet (hrep.mono hpost1.ext) hrepF hfGet
             hfsNe hnotDense hlen64 hsubEq hres (hmF ▸ hag) (by rw [hpost1.ghost.envOrigin hrep]; exact hu)
             (fun _ hsl => .inr (.inl hsl))
           exact ⟨G', hpost1.trans hpost2, σ', hrepF.mono hpost2.ext, hsubEq, hres, hag, hu⟩
         · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           exact ⟨G', hpost1, σ', hrepF, hsubEq, hres, hag, hu⟩
+      rename_i idle
+      have off : self1.region = none := by
+        cases eq : self1.region with
+        | none => rfl
+        | some g => exact False.elim (idle (by rw [eq]; rfl))
       obtain ⟨bPr, hbPr, h⟩ := bind_eq_ok h
       cases bPr with
       | true =>
@@ -3268,7 +3312,7 @@ theorem prune_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {m : U64}
           · exact .inl h0
           · exact .inr (.inl hold)
           · exact .inr (.inr ⟨rfl, hprNe⟩)
-        have hpost2 := Inv.setPruned hpost1.inv henNodeGet (hrep.mono hpost1.ext) hrepF hfGet
+        have hpost2 := Inv.setPruned hpost1.inv (by intro g hg; rw [off] at hg; cases hg) henNodeGet (hrep.mono hpost1.ext) hrepF hfGet
           hfsNe hnotDense hlen64 hsubEq hres (hmF ▸ hag) (by rw [hpost1.ghost.envOrigin hrep]; exact hu) hpcSpec
         exact ⟨G', hpost1.trans hpost2, σ', hrepF.mono hpost2.ext, hsubEq, hres, hag, hu⟩
       | false =>
@@ -3277,7 +3321,7 @@ theorem prune_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {m : U64}
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         obtain ⟨rfl, hback⟩ := vec_index_mut_usize_eq_k (by rwa [cast_u32_usize_val]) hmut
         subst hback
-        have hpost2 := Inv.setPruned hpost1.inv henNodeGet (hrep.mono hpost1.ext) hrepF hfGet
+        have hpost2 := Inv.setPruned hpost1.inv (by intro g hg; rw [off] at hg; cases hg) henNodeGet (hrep.mono hpost1.ext) hrepF hfGet
           hfsNe hnotDense hlen64 hsubEq hres (hmF ▸ hag) (by rw [hpost1.ghost.envOrigin hrep]; exact hu)
           (fun _ hsl => .inr (.inl hsl))
         exact ⟨G', hpost1.trans hpost2, σ', hrepF.mono hpost2.ext, hsubEq, hres, hag, hu⟩

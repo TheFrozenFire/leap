@@ -86,7 +86,7 @@ theorem Inv.setUnfolded {W G Δ} {en : nbe.Engine}
     {m' : std.collections.hash.map.HashMap (U32 × nbe.List) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
     {n : U32} {l : nbe.List} {v : nbe.V} {us : List Lvl} {d : DeclInfo} {val : U32}
     {hints : Kernel.env.Hints} {a : CVal} {σ₀ : CEnv}
-    (hinv : Inv W G Δ en)
+    (hinv : Inv W G Δ en) (idle : en.region = none)
     (hins : ∀ k' v', (k', v') ∈ m'.contents.entries →
       (k' = (n, l) ∧ v' = v) ∨ (k', v') ∈ en.s.unfolded.contents.entries)
     (hl : (EngineRd en).LvlsReads l us) (hd : W.decl n = some d)
@@ -97,7 +97,8 @@ theorem Inv.setUnfolded {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with unfolded := m' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with unfolded := m' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .base idle idle⟩
   exact
     { intern := hinv.intern.same hx (.refl _ _) rfl rfl
       binders := hinv.binders.mono hx (.refl _ _) rfl
@@ -147,12 +148,12 @@ theorem Inv.insertUnfolded {W G Δ} {en out : nbe.Engine} {n l v}
   · obtain ⟨⟨_, _⟩, write, insert⟩ := bind_eq_ok insert
     cases Result.ok_injective insert
     obtain ⟨_, _, _, _, _, _, hl, hd, kind, safe, len, read, closed, origin, root, ev⟩ := entry
-    exact hinv.setUnfolded (hashmap_insert_mem_u32_list write) hl hd kind safe len read closed origin root ev
+    exact hinv.setUnfolded (by assumption) (hashmap_insert_mem_u32_list write) hl hd kind safe len read closed origin root ev
   · rename_i f active
     obtain ⟨k, packed, insert⟩ := bind_eq_ok insert
     obtain ⟨_, write, insert⟩ := bind_eq_ok insert
     cases Result.ok_injective insert
-    apply hinv.of_scratch (by rw [active]; rfl)
+    apply hinv.of_scratch (by rw [active]; exact ⟨_, rfl, trivial⟩)
     intro g hg
     cases hg
     have old := hinv.intern f active
@@ -188,7 +189,8 @@ theorem Inv.setClosed {W G Δ} {en : nbe.Engine} {c' : alloc.vec.Vec (Option Boo
       hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
       (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl rfl)
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .growth hx⟩
   exact
     { intern := hinv.intern.same hx (.refl _ _) rfl rfl
       binders := hinv.binders.mono hx (.refl _ _) rfl
@@ -244,10 +246,11 @@ theorem Inv.setClosed {W G Δ} {en : nbe.Engine} {c' : alloc.vec.Vec (Option Boo
           scopeStore := hinv.extra.scopeStore.of_eq } }
 
 theorem Inv.setLocalValues {W G Δ} {en : nbe.Engine} {lv' : alloc.vec.Vec (Option nbe.V)}
-    (hinv : Inv W G Δ en)
+    (hinv : Inv W G Δ en) (idle : en.region = none)
     (hlv : LocalValuesOK G Δ { en with local_values := lv' }) :
     EnginePost W G Δ en { en with local_values := lv' } G := by
-  refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .base idle idle⟩
   exact
     { intern := hinv.intern
       binders := hinv.binders
@@ -1662,7 +1665,8 @@ theorem Inv.of_string_expansion_supported {W G Δ} {en en' : nbe.Engine} {b : Bo
         (∀ e s, W.node e = some (.Str s) → W.StringTypeSchema e) ∧
         (∀ ol, W.known.string_of_list = some ol → W.StringWrapper ol) := fun hb =>
       hinv.world.stringSchemaSupported (hb ▸ hsup) W (.refl W)
-    refine ⟨⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, hImp⟩
+    refine ⟨⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .growth (.refl _)⟩, hImp⟩
     exact
       { intern := hinv.intern
         binders := hinv.binders
@@ -1836,7 +1840,8 @@ theorem Inv.of_list {W G Δ} {en en' : nbe.Engine} {levels : Slice U32} {l : nbe
         (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]))
       (by rw [heq]) (hinv.cache.substIds.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
   refine ⟨⟨?_, hx, .refl _ _, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
+    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
+    by rw [heq] at hx ⊢; exact .growth hx⟩,
     ⟨sl, hsl, hslVal ▸ hr.imp fun _ _ h0 => hx.lvl h0⟩⟩
   exact
     { intern := hinv.intern.same hx (.refl _ _) (by rw [heq]) (by rw [heq])

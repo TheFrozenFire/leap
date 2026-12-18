@@ -90,7 +90,8 @@ theorem Inv.withProbe {W G Δ} {en : nbe.Engine} (hinv : Inv W G Δ en) (p : Opt
     EnginePost W G Δ en { en with probe := p } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with probe := p }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .growth hx⟩
   exact
     { intern := hinv.intern.same hx (.refl _ _) rfl rfl
       binders := hinv.binders.mono hx (.refl _ _) rfl
@@ -117,7 +118,8 @@ theorem Inv.withAborted {W G Δ} {en : nbe.Engine} (hinv : Inv W G Δ en) (ab : 
     EnginePost W G Δ en { en with aborted := ab } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with aborted := ab }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .growth hx⟩
   exact
     { intern := hinv.intern.same hx (.refl _ _) rfl rfl
       binders := hinv.binders.mono hx (.refl _ _) rfl
@@ -145,7 +147,8 @@ theorem Inv.withProbeAborted {W G Δ} {en : nbe.Engine} (hinv : Inv W G Δ en)
     EnginePost W G Δ en { en with probe := p, aborted := ab } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with probe := p, aborted := ab }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .growth hx⟩
   exact
     { intern := hinv.intern.same hx (.refl _ _) rfl rfl
       binders := hinv.binders.mono hx (.refl _ _) rfl
@@ -172,7 +175,8 @@ theorem Inv.withDepth {W G Δ} {en : nbe.Engine} (hinv : Inv W G Δ en) (dp : U3
     EnginePost W G Δ en { en with depth := dp } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with depth := dp }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .growth hx⟩
   exact
     { intern := hinv.intern.same hx (.refl _ _) rfl rfl
       binders := hinv.binders.mono hx (.refl _ _) rfl
@@ -308,7 +312,7 @@ theorem Inv.setEqual {W G Δ} {en : nbe.Engine}
     {eager : Usize} {tbl tbl' : table.Table Unit}
     {back : table.Table Unit → Array (table.Table Unit) 2#usize}
     {key : U64} {x y : nbe.V} {a b : CVal}
-    (hinv : Inv W G Δ en)
+    (hinv : Inv W G Δ en) (idle : en.region = none)
     (hidx : Array.index_mut_usize en.s.equal eager = ok (tbl, back))
     (ht' : table.Table.insert (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault tbl key () = ok tbl')
     (hkVal : key.val = x.val * 2 ^ 32 + y.val)
@@ -331,7 +335,8 @@ theorem Inv.setEqual {W G Δ} {en : nbe.Engine}
         · exact hinv.cache.equal eager.val tbl hget k0 u hold
       · simp only [hi, ↓reduceIte] at ht0
         exact hinv.cache.equal idx t0 ht0 k0 u hk0
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .base idle idle⟩
   exact
     { intern := hinv.intern.same hx (.refl _ _) rfl rfl
       binders := hinv.binders.mono hx (.refl _ _) rfl
@@ -358,7 +363,7 @@ theorem Inv.setUnequal {W G Δ} {en : nbe.Engine}
     {eager : Usize} {tbl tbl' : table.Table Unit}
     {back : table.Table Unit → Array (table.Table Unit) 2#usize}
     {key : U64}
-    (hinv : Inv W G Δ en)
+    (hinv : Inv W G Δ en) (idle : en.region = none)
     (live : key ≠ core.num.U64.MAX)
     (hidx : Array.index_mut_usize en.s.unequal eager = ok (tbl, back))
     (ht' : table.Table.insert (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault tbl key () = ok tbl') :
@@ -388,7 +393,8 @@ theorem Inv.setUnequal {W G Δ} {en : nbe.Engine}
       hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
       (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl rfl)
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .base idle idle⟩
   exact
     { intern := hinv.intern.same hx (.refl _ _) rfl rfl
       binders := hinv.binders.mono hx (.refl _ _) rfl
@@ -415,7 +421,7 @@ theorem Inv.setIncongruent {W G Δ} {en : nbe.Engine}
     {eager : Usize} {tbl tbl' : table.Table Unit}
     {back : table.Table Unit → Array (table.Table Unit) 2#usize}
     {key : U64}
-    (hinv : Inv W G Δ en)
+    (hinv : Inv W G Δ en) (idle : en.region = none)
     (live : key ≠ core.num.U64.MAX)
     (hidx : Array.index_mut_usize en.s.incongruent eager = ok (tbl, back))
     (ht' : table.Table.insert (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault tbl key () = ok tbl') :
@@ -445,7 +451,8 @@ theorem Inv.setIncongruent {W G Δ} {en : nbe.Engine}
       hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
       (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl rfl)
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .base idle idle⟩
   exact
     { intern := hinv.intern.same hx (.refl _ _) rfl rfl
       binders := hinv.binders.mono hx (.refl _ _) rfl
@@ -501,7 +508,8 @@ theorem Inv.setSignature {W G Δ} {en : nbe.Engine}
       hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
       (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl rfl)
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .growth hx⟩
   exact
     { intern := hinv.intern.same hx (.refl _ _) rfl rfl
       binders := hinv.binders.mono hx (.refl _ _) rfl
@@ -653,7 +661,7 @@ theorem pack_ordered_spec {x y : nbe.V} {b : Bool} {key : U64}
 
 theorem record_congruence_spec {W G Δ} {en : nbe.Engine}
     {eager : Usize} {key : U64} {eq dec : Bool} {s' : nbe.Store}
-    (hinv : Inv W G Δ en)
+    (hinv : Inv W G Δ en) (idle : en.region = none)
     (live : key ≠ core.num.U64.MAX)
     (h : nbe.Store.record_congruence en.s eager key eq dec = ok s')
     (heq : eq = true →
@@ -669,7 +677,7 @@ theorem record_congruence_spec {W G Δ} {en : nbe.Engine}
     obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     obtain ⟨x, y, a, b, hkVal, hx, hy, hev⟩ := heq rfl
-    exact Inv.setEqual hinv hidx ht1 hkVal hx hy hev
+    exact Inv.setEqual hinv idle hidx ht1 hkVal hx hy hev
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte] at h
     cases dec with
@@ -678,7 +686,7 @@ theorem record_congruence_spec {W G Δ} {en : nbe.Engine}
       obtain ⟨⟨t, back⟩, hidx, h⟩ := bind_eq_ok h
       obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      exact Inv.setIncongruent hinv live hidx ht1
+      exact Inv.setIncongruent hinv idle live hidx ht1
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at h
       cases Result.ok_injective h
@@ -693,7 +701,7 @@ private theorem Inv.scratchEqual {W G Δ} {en : nbe.Engine} {f : nbe.region.Regi
     (entry : EqualEntry W (EngineRd en) G key) :
     EnginePost W G Δ en
       { en with region := some { f with scratch := { f.scratch with equal := back tbl' } } } G := by
-  apply hinv.of_scratch (by rw [active]; rfl)
+  apply hinv.of_scratch (by rw [active]; exact ⟨_, rfl, trivial⟩)
   intro g hg
   cases hg
   have valid := hinv.intern f active
@@ -720,8 +728,8 @@ theorem Inv.insertVerdict {W G Δ} {en out : nbe.Engine} {eager : Usize} {key : 
       obtain ⟨_, insert, call⟩ := bind_eq_ok call <;>
       cases Result.ok_injective call
     · obtain ⟨_, _, _, _, k, x, y, ev⟩ := positive (by assumption)
-      exact hinv.setEqual idx insert k x y ev
-    · exact hinv.setUnequal live idx insert
+      exact hinv.setEqual (by assumption) idx insert k x y ev
+    · exact hinv.setUnequal (by assumption) live idx insert
   · rename_i f active
     split at call
     · obtain ⟨⟨_, _⟩, idx, call⟩ := bind_eq_ok call
@@ -731,7 +739,7 @@ theorem Inv.insertVerdict {W G Δ} {en out : nbe.Engine} {eager : Usize} {key : 
     · obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call
       obtain ⟨_, _, call⟩ := bind_eq_ok call
       cases Result.ok_injective call
-      apply hinv.of_scratch (by rw [active]; rfl)
+      apply hinv.of_scratch (by rw [active]; exact ⟨_, rfl, trivial⟩)
       intro g hg
       cases hg
       exact { hinv.intern f active with }
@@ -746,7 +754,7 @@ theorem record_congruence_region_spec {W G Δ} {en out : nbe.Engine}
   split at h
   · obtain ⟨_, write, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact record_congruence_spec hinv live write positive
+    exact record_congruence_spec hinv (by assumption) live write positive
   · rename_i f active
     split at h
     · obtain ⟨⟨_, _⟩, idx, h⟩ := bind_eq_ok h
@@ -757,7 +765,7 @@ theorem record_congruence_region_spec {W G Δ} {en out : nbe.Engine}
       · obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
         obtain ⟨_, _, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        apply hinv.of_scratch (by rw [active]; rfl)
+        apply hinv.of_scratch (by rw [active]; exact ⟨_, rfl, trivial⟩)
         intro g hg
         cases hg
         exact { hinv.intern f active with }

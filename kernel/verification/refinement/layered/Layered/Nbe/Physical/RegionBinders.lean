@@ -66,10 +66,11 @@ theorem Inv.lookupClosure {W G Δ} {en : nbe.Engine} {pi d e b v}
 
 private theorem Inv.of_base_binders {W G Δ} {en : nbe.Engine} {m : BinderTable}
     (hinv : Inv W G Δ en)
+    (idle : en.region = none) (outside : en.first_trial_env = nbe.NONE)
     (valid : Binders W G Δ.context (EngineRd en) m) :
     EnginePost W G Δ en { en with region := none, closures := m } G := by
   refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-    rfl, rfl, rfl, rfl⟩
+    rfl, rfl, rfl, rfl, .base idle rfl (trial := fun _ h => False.elim (h outside))⟩
   exact {
     world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
     intern := fun _ h => nomatch h
@@ -94,13 +95,14 @@ private theorem Inv.of_base_binders {W G Δ} {en : nbe.Engine} {m : BinderTable}
 
 theorem Inv.insertClosure {W G Δ} {en out : nbe.Engine} {pi d e b v}
     (hinv : Inv W G Δ en) (write : nbe.region.Engine.insert_closure en pi d e b v = ok out)
-    (entry : BinderEntry W G Δ.context (EngineRd en) (pi, d, e, b) v) :
+    (entry : BinderEntry W G Δ.context (EngineRd en) (pi, d, e, b) v)
+    (publish : en.region = none → en.first_trial_env = nbe.NONE) :
     EnginePost W G Δ en out G := by
   cases active : en.region <;>
     simp only [nbe.region.Engine.insert_closure, core.option.Option.as_mut, active, bind_ok] at write
   · obtain ⟨⟨_, _⟩, ins, write⟩ := bind_eq_ok write
     cases Result.ok_injective write
-    apply hinv.of_base_binders
+    apply hinv.of_base_binders active (publish active)
     intro k w hit
     rcases hashmap_insert_entries_mem eqSpec_binder ins k w hit with ⟨rfl, rfl⟩ | keep
     · exact entry
@@ -108,7 +110,7 @@ theorem Inv.insertClosure {W G Δ} {en out : nbe.Engine} {pi d e b v}
   · rename_i f
     obtain ⟨⟨_, _⟩, ins, write⟩ := bind_eq_ok write
     cases Result.ok_injective write
-    apply hinv.of_scratch (by rw [active]; rfl)
+    apply hinv.of_scratch (by rw [active]; exact ⟨_, rfl, trivial⟩)
     intro g hg
     cases hg
     have old := hinv.intern f active
@@ -128,7 +130,7 @@ theorem Inv.insertEvalRegion {W G Δ} {en out : nbe.Engine} {k v}
   · rename_i f active
     obtain ⟨_, ins, write⟩ := bind_eq_ok write
     cases Result.ok_injective write
-    apply hinv.of_scratch (by rw [active]; rfl)
+    apply hinv.of_scratch (by rw [active]; exact ⟨_, rfl, trivial⟩)
     intro g hg
     cases hg
     have old := hinv.intern f active

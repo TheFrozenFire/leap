@@ -398,7 +398,7 @@ theorem step.reduction_Engine_scoped_eval {W : World} {o : Option InputId} (x : 
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : ScopedEvalSpec W (fun a1 a2 a3 a4 => atCursor
+  have hS : TrialEvalSpec W (fun a1 a2 a3 a4 => atCursor
       (fun arg => (reduction.Engine.scoped_eval.member arg).evalWith cc (reduction.Engine.scoped_eval.member arg).entry) q
       (show In reduction.Engine.scoped_eval.index from (a1, a2, a3, a4))) :=
     Layered.Nbe.Physical.scoped_eval_stepP

@@ -505,9 +505,9 @@ def Post.Engine_eval_app_loop0 (W : World) (x : In Engine.eval_app_loop0.index) 
 def Post.Engine_eval_app_loop1 (W : World) (x : In Engine.eval_app_loop1.index) (w : Out Engine.eval_app_loop1.index) : Prop :=
   EvalAppLoop1Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 => point x w (show In Engine.eval_app_loop1.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31, a32, a33, a34)))
 
-/-- `Kernel.nbe.reduction.Engine.scoped_eval` satisfies `ScopedEvalSpec` at one call. -/
+/-- `Kernel.nbe.reduction.Engine.scoped_eval` satisfies `TrialEvalSpec` at one call. -/
 def Post.reduction_Engine_scoped_eval (W : World) (x : In reduction.Engine.scoped_eval.index) (w : Out reduction.Engine.scoped_eval.index) : Prop :=
-  ScopedEvalSpec W (fun a1 a2 a3 a4 => point x w (show In reduction.Engine.scoped_eval.index from (a1, a2, a3, a4)))
+  TrialEvalSpec W (fun a1 a2 a3 a4 => point x w (show In reduction.Engine.scoped_eval.index from (a1, a2, a3, a4)))
 
 /-- `Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once` satisfies `EvalClosurePackedSpec` at one call. -/
 def Post.reduction_Engine_scoped_eval_closure_Insts_CoreOpsFunctionFnOnceTupleMut5EngineResultVFail_call_once (W : World) (x : In reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.index) (w : Out reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.index) : Prop :=
@@ -3364,8 +3364,8 @@ theorem of_post.Engine_eval_app_loop1 {W : World} {F : In Engine.eval_app_loop1.
 
 theorem post_of.reduction_Engine_scoped_eval {W : World} {F : In reduction.Engine.scoped_eval.index → Core pureSignature (Out reduction.Engine.scoped_eval.index)}
     {q mid : Cursor pureSignature} {x : In reduction.Engine.scoped_eval.index} {w : Out reduction.Engine.scoped_eval.index}
-    (hS : ScopedEvalSpec W (fun a1 a2 a3 a4 => atCursor F q (show In reduction.Engine.scoped_eval.index from (a1, a2, a3, a4)))) (hF : F x q = ok (w, mid)) : Post.reduction_Engine_scoped_eval W x w := by
-  unfold Post.reduction_Engine_scoped_eval ScopedEvalSpec at *
+    (hS : TrialEvalSpec W (fun a1 a2 a3 a4 => atCursor F q (show In reduction.Engine.scoped_eval.index from (a1, a2, a3, a4)))) (hF : F x q = ok (w, mid)) : Post.reduction_Engine_scoped_eval W x w := by
+  unfold Post.reduction_Engine_scoped_eval TrialEvalSpec at *
   intros
   rename_i hp
   obtain ⟨hx, hw⟩ := point_ok hp
@@ -3375,13 +3375,13 @@ theorem post_of.reduction_Engine_scoped_eval {W : World} {F : In reduction.Engin
 
 theorem of_post.reduction_Engine_scoped_eval {W : World} {F : In reduction.Engine.scoped_eval.index → Core pureSignature (Out reduction.Engine.scoped_eval.index)}
     {q : Cursor pureSignature}
-    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W reduction.Engine.scoped_eval.index x w) : ScopedEvalSpec W (fun a1 a2 a3 a4 => atCursor F q (show In reduction.Engine.scoped_eval.index from (a1, a2, a3, a4))) := by
-  unfold ScopedEvalSpec
+    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W reduction.Engine.scoped_eval.index x w) : TrialEvalSpec W (fun a1 a2 a3 a4 => atCursor F q (show In reduction.Engine.scoped_eval.index from (a1, a2, a3, a4))) := by
+  unfold TrialEvalSpec
   intros
   rename_i hfn
   obtain ⟨mid, hF⟩ := of_atCursor hfn
   have hP : Post.reduction_Engine_scoped_eval W _ _ := h _ _ _ hF
-  unfold Post.reduction_Engine_scoped_eval ScopedEvalSpec at hP
+  unfold Post.reduction_Engine_scoped_eval TrialEvalSpec at hP
   apply hP <;> (try exact point_self _ _)
   all_goals assumption
 

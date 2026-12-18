@@ -23,6 +23,68 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Le
 
 namespace Layered.Nbe.Physical
 
+theorem Region.idle {en : nbe.Engine} {b : Bool} (flag : nbe.region.Engine.in_region en = ok b)
+    (off : ¬ b = true) : en.region = none := by
+  cases eq : en.region with
+  | none => rfl
+  | some f =>
+    rw [nbe.region.Engine.in_region, eq] at flag
+    exact False.elim (off (Result.ok_injective flag).symm)
+
+theorem Region.present {en : nbe.Engine} {b : Bool} (flag : nbe.region.Engine.in_region en = ok b)
+    (on : b = true) : en.region ≠ none := by
+  intro eq
+  rw [nbe.region.Engine.in_region, eq, on] at flag
+  cases Result.ok_injective flag
+
+theorem Region.trial_key {W G Δ} {en : nbe.Engine} {env : nbe.EnvId} {σ}
+    (hinv : Inv W G Δ en) (rep : EnvRep (EngineRd en) env σ) (ge : env ≥ en.first_trial_env) :
+    en.first_trial_env ≠ nbe.NONE := by
+  intro h
+  have lt := env_slot_lt_max hinv.clearable rep.node.choose_spec.1
+  have eq : nbe.NONE.val = U32.max := by
+    simp [nbe.NONE, core.num.U32.MAX, U32.max, U32.numBits, U32.rMax]
+  rw [h] at ge
+  exact Nat.not_lt_of_ge (show nbe.NONE.val ≤ env.val from ge) (eq.symm ▸ lt)
+
+/-- Close an observation or update its trial table. The effects are discharged
+relative to the caller, since the trial's own boundary may be reset here. -/
+theorem EnginePost.controlAfter {W G Δ G'} {en mid out : nbe.Engine}
+    (post : EnginePost W G Δ en mid G')
+    (shape : out = { mid with
+      admission := out.admission, in_whnf := out.in_whnf
+      first_trial_env := out.first_trial_env, trial_evals := out.trial_evals })
+    (valid : TrialEvalsOK W G' out) (trial : Region.Trial en out)
+    (active : Region.Active en out) : EnginePost W G Δ en out G' := by
+  rw [shape] at valid trial active ⊢
+  refine ⟨?_, post.ext, post.ghost, post.sameEnv, post.sameT, post.samePacked, post.sameExtra,
+    post.sameDeclMeta, post.sameKnown, post.sameLocalsVec, post.sameContext, post.sameGeneration,
+    post.sameParams, post.sameScope, post.sameUnsafe, post.sameSynContext, post.sameD, post.sameNative,
+    post.sameVerdictKnown, ⟨post.effect.idle, trial, active, post.effect.fresh⟩⟩
+  have h := post.inv
+  exact {
+    world := h.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
+    binders := h.binders
+    intern := h.intern
+    reverseKeys := h.reverseKeys
+    levels := h.levels
+    clearable := h.clearable
+    localEvalClearable := h.localEvalClearable
+    cache := h.cache
+    valsRead := h.valsRead
+    envsRead := h.envsRead
+    envOrigin := h.envOrigin
+    valsClass := h.valsClass
+    closureOrigin := h.closureOrigin
+    neuOrigin := h.neuOrigin
+    localHead := h.localHead
+    frame := frame_mono h.frame (.refl _ _) rfl rfl rfl rfl
+    localEval := h.localEval
+    trialEvals := valid
+    spinesPos := h.spinesPos
+    extra := h.extra.mono (.refl _) (.refl _ _) }
+
+
 /-! ### 1. Non-Mutual Helper Specifications -/
 
 theorem add_arity_val {a b c : Usize} (h : nbe.add_arity a b = ok c) :
@@ -117,6 +179,7 @@ theorem Inv.of_heartbeatP {W G Δ} {en en' : nbe.Engine}
     (by rw [he]) (by rw [he]; exact hinv.trialEvals)
     (by rw [he]) (by rw [he])
     (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+    (by rw [he]; exact .growth (.refl _))
 
 /-- `charge_probe_spec` over the twin's pure core: `Layered.Nbe.charge_probe_specP` fixes every
 field outside `budget`, `probe`, `aborted`, and `failure`, so `Inv.of_control` transfers the
@@ -132,6 +195,7 @@ theorem charge_probe_specP {W G Δ} {en en' : nbe.Engine} {r : core.result.Resul
     (by rw [he]) (by rw [he]; exact hinv.trialEvals)
     (by rw [he]) (by rw [he])
     (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+    (by rw [he]; exact .growth (.refl _))
 
 theorem projection_error_spec {W G Δ} {en en' : nbe.Engine} {s : nbe.V} {n i : U32} {msg : Str}
     {f : nbe.Fail} (hinv : Inv W G Δ en)
@@ -3389,7 +3453,7 @@ def ConvLoop0Spec (W : World)
 
 /-! ### 5. Simultaneous `CoreContract` and Admissibility on `Proof.Core` -/
 
-/-- Contract for `scoped_eval` and `eval_memo_keyed` (called only on free-variable-free expressions). -/
+/-- Contract for `eval_memo_keyed` (called only on free-variable-free expressions). -/
 def ScopedEvalSpec (W : World)
     (fn : nbe.Engine → nbe.EnvId → U32 → scope_backend.PackedNode →
       Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) : Prop :=
@@ -3398,6 +3462,17 @@ def ScopedEvalSpec (W : World)
     Inv W G Δ en → EnvRep (EngineRd en) env1 σ → σ.Below en.d.val →
     ¬ HasFree W e → (G.handles.env env1).Allows Δ → PackedAt en e p →
     fn en env1 e p = ok (r, en') →
+    EvalResult W G Δ en en' env1 e σ r
+
+/-- A trial window is entered only for a key at or above the trial boundary. -/
+def TrialEvalSpec (W : World)
+    (fn : nbe.Engine → nbe.EnvId → U32 → scope_backend.PackedNode →
+      Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {p : scope_backend.PackedNode}
+    {σ : CEnv} {r : core.result.Result nbe.V nbe.Fail},
+    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → σ.Below en.d.val →
+    ¬ HasFree W e → (G.handles.env env1).Allows Δ → PackedAt en e p →
+    en.first_trial_env ≠ nbe.NONE → fn en env1 e p = ok (r, en') →
     EvalResult W G Δ en en' env1 e σ r
 
 /-- Combined contract for the `Proof.Core` components covered across physical gate + Batches A–C
@@ -3415,7 +3490,7 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   eval_under_args_mut : EvalUnderArgsMutSpec W (Proof.Core.eval_under_args_mut fs)
   eval_under_args : EvalUnderArgsSpec W (Proof.Core.eval_under_args fs)
   eval_compound : EvalCompoundSpec W (Proof.Core.eval_compound fs)
-  scoped_eval : ScopedEvalSpec W (Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval fs)
+  scoped_eval : TrialEvalSpec W (Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval fs)
   scoped_eval_c : EvalClosurePackedSpec W (Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once fs)
   eval_let_loop : EvalLetLoopSpec W (Proof.Core.eval_let_loop fs)
   eval_let : EvalLetSpec W (Proof.Core.eval_let fs)
@@ -3579,6 +3654,9 @@ private theorem EvalCompoundSpec_adm (W : World) : @Lean.Order.admissible _ (by 
 
 private theorem ScopedEvalSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (ScopedEvalSpec W) := by
   unfold ScopedEvalSpec; admissible_call_eq_ok
+
+private theorem TrialEvalSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (TrialEvalSpec W) := by
+  unfold TrialEvalSpec; admissible_call_eq_ok
 
 private theorem EvalLetLoopSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (EvalLetLoopSpec W) := by
   unfold EvalLetLoopSpec; admissible_call_eq_ok
@@ -3981,7 +4059,7 @@ contract_adm eval_memo_keyed_c1 Proof.Core.eval_memo_keyed.closure_1.Insts.CoreO
 contract_adm eval_under_args_mut Proof.Core.eval_under_args_mut EvalUnderArgsMutSpec
 contract_adm eval_under_args Proof.Core.eval_under_args EvalUnderArgsSpec
 contract_adm eval_compound Proof.Core.eval_compound EvalCompoundSpec
-contract_adm scoped_eval Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval ScopedEvalSpec
+contract_adm scoped_eval Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval TrialEvalSpec
 contract_adm scoped_eval_c Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once EvalClosurePackedSpec
 contract_adm eval_let_loop Proof.Core.eval_let_loop EvalLetLoopSpec
 contract_adm eval_let Proof.Core.eval_let EvalLetSpec
