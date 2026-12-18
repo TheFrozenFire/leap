@@ -379,7 +379,6 @@ struct SavedCommandWork {
     decl_quotation: Option<hygiene::HandlerQuotation>,
     class_def_checks: Vec<(Name, Syntax)>,
     inline_marks: Vec<(Name, u8, bool)>,
-    extern_decls: rustc_hash::FxHashSet<Name>,
     implemented_by: Vec<(Name, Name)>,
     decl_doc_lctx: Option<(crate::meta::Ctx, u64)>,
 }

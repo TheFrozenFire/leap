@@ -455,7 +455,6 @@ impl<C: Core> Elab<C> {
             decl_quotation: self.decl_quotation.take(),
             class_def_checks: std::mem::take(&mut self.class_def_checks),
             inline_marks: std::mem::take(&mut self.inline_marks),
-            extern_decls: std::mem::take(&mut self.extern_decls),
             implemented_by: std::mem::take(&mut self.implemented_by),
             decl_doc_lctx: self.decl_doc_lctx.take(),
         }
@@ -468,7 +467,6 @@ impl<C: Core> Elab<C> {
         self.decl_quotation = work.decl_quotation;
         self.class_def_checks = work.class_def_checks;
         self.inline_marks = work.inline_marks;
-        self.extern_decls = work.extern_decls;
         self.implemented_by = work.implemented_by;
         self.decl_doc_lctx = work.decl_doc_lctx;
     }
@@ -480,7 +478,6 @@ impl<C: Core> Elab<C> {
         self.decl_quotation = None;
         self.class_def_checks.clear();
         self.inline_marks.clear();
-        self.extern_decls.clear();
         self.implemented_by.clear();
         self.decl_doc_lctx = None;
     }
