@@ -155,7 +155,7 @@ theorem engine_new_overlay_fields {t : term.Terms} {ev : env.Environment} {ctx :
   obtain ⟨o1, ho1, hk⟩ := bind_eq_ok hk
   obtain ⟨s8, hs8, hk⟩ := bind_eq_ok hk
   obtain ⟨s9, hs9, hk⟩ := bind_eq_ok hk
-  iterate 4 obtain ⟨_, _, hk⟩ := bind_eq_ok hk
+  iterate 7 obtain ⟨_, _, hk⟩ := bind_eq_ok hk
   cases Result.ok_injective hk
   subst hf1 he2 hc2
   simp only [lift] at hs4 hs6 hs8 hs9

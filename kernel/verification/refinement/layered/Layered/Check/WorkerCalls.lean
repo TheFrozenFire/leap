@@ -9,6 +9,18 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 
 namespace Layered.Check
 
+/-- Installing an attempt budget changes only the budget and the admission threshold. -/
+theorem attempt_fields {e out : nbe.Engine} {budget : limits.Budget}
+    (call : nbe.Engine.start_attempt e budget = ok out) :
+    ∃ threshold, out = { e with budget, region_at := threshold } := by
+  unfold nbe.Engine.start_attempt at call
+  obtain ⟨limited, _, call⟩ := bind_eq_ok call
+  cases limited
+  · obtain ⟨threshold, _, call⟩ := bind_eq_ok call
+    exact ⟨threshold, (Result.ok_injective call).symm⟩
+  · exact ⟨_, (Result.ok_injective call).symm⟩
+
+
 abbrev WorkerVerdict := core.result.Result Unit (error_ast.Error error.Diagnostic)
 
 /-- A chain of field tests that stops at the first unequal field, negated, decides inequality. -/
