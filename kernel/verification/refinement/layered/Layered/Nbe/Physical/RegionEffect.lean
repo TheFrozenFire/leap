@@ -32,31 +32,39 @@ def frozen (e : nbe.Engine) : nbe.Engine → nbe.Engine := fun t =>
     local_infer := e.local_infer, local_eval := e.local_eval, local_values := e.local_values
     trial_evals := e.trial_evals, closures := e.closures }
 
-/-- A binder allocated by this invocation carries exactly the origin determined
-by its captured environment and children. Older binders can belong to a different
-context. -/
+def Scalar : nbe.Val → Prop
+  | .Sort _ | .Nat _ | .Str _ => True
+  | _ => False
+
+/-- Only new slots need exact origins for re-interning. Scalars are closed.
+Older binders can belong to a different context. -/
 def Fresh (W : World) (ctx : Nat) (G : Ghost) (r s : Rd) : Prop :=
-  ∀ (v : nbe.V) (pi : Bool) d env body,
-    s.slotVal v = some (if pi then .Pi d env body else .Lam d env body) →
-    r.slotVal v = some (if pi then .Pi d env body else .Lam d env body) ∨
+  ∀ v val, s.slotVal v = some val → r.slotVal v = some val ∨
+    (Scalar val → G.handles.val v = .independent) ∧
+    ∀ (pi : Bool) d env body, val = (if pi then .Pi d env body else .Lam d env body) →
       BinderEntry W G ctx s (pi, d, env, body) v
 
 theorem Fresh.same {W ctx G r s} (eq : ∀ v, Rd.slotVal s v = Rd.slotVal r v) :
-    Fresh W ctx G r s := fun v _ _ _ _ hit => .inl ((eq v).symm.trans hit)
+    Fresh W ctx G r s := fun v _ hit => .inl ((eq v).symm.trans hit)
 
 theorem Fresh.trans {W ctx G G' r s t} (a : Fresh W ctx G r s) (b : Fresh W ctx G' s t)
     (hx : StoreExtends s t) (hg : GhostExtends G G' s) : Fresh W ctx G' r t := by
-  intro v pi d env body hit
-  rcases b v pi d env body hit with old | new
-  · exact (a v pi d env body old).imp_right fun entry => entry.mono hx hg
+  intro v val hit
+  rcases b v val hit with old | new
+  · rcases a v val old with kept | ⟨scalar, binder⟩
+    · exact .inl kept
+    · exact .inr ⟨fun h => (hg.vals _ _ old).trans (scalar h),
+        fun pi d env body h => (binder pi d env body h).mono hx hg⟩
   · exact .inr new
 
 theorem Fresh.push {W ctx G r s} {slot : nbe.Slot}
     (slots : s.s.vals.val = r.s.vals.val ++ [slot])
+    (scalar : ∀ (v : nbe.V), v.val = r.s.vals.val.length → Scalar slot.val →
+      G.handles.val v = .independent)
     (new : ∀ (v : nbe.V) (pi : Bool) d env body, v.val = r.s.vals.val.length →
       slot.val = (if pi then .Pi d env body else .Lam d env body) →
       BinderEntry W G ctx s (pi, d, env, body) v) : Fresh W ctx G r s := by
-  intro v pi d env body hit
+  intro v val hit
   unfold Rd.slotVal at hit
   rw [slots] at hit
   by_cases lt : v.val < r.s.vals.val.length
@@ -66,18 +74,34 @@ theorem Fresh.push {W ctx G r s} {slot : nbe.Slot}
   cases h : v.val - r.s.vals.val.length with
   | zero =>
     rw [h] at hit
-    exact .inr (new v pi d env body (by omega) (Option.some.inj hit))
+    have eq : slot.val = val := Option.some.inj hit
+    subst val
+    exact .inr ⟨scalar v (by omega), fun pi d env body => new v pi d env body (by omega)⟩
   | succ i => simp [h] at hit
 
 theorem Fresh.other {W ctx G} {r s : Rd} {slot : nbe.Slot}
     (slots : s.s.vals.val = r.s.vals.val ++ [slot])
-    (lam : ∀ d e b, slot.val ≠ .Lam d e b) (pi : ∀ d e b, slot.val ≠ .Pi d e b) :
+    (lam : ∀ d e b, slot.val ≠ .Lam d e b) (pi : ∀ d e b, slot.val ≠ .Pi d e b)
+    (scalar : ∀ (v : nbe.V), v.val = r.s.vals.val.length → Scalar slot.val →
+      G.handles.val v = .independent := by exact fun _ _ h => False.elim h) :
     Fresh W ctx G r s := by
-  apply Fresh.push slots
+  apply Fresh.push slots scalar
   intro v isPi d e b _ eq
   cases isPi
   · exact absurd eq (lam d e b)
   · exact absurd eq (pi d e b)
+
+theorem Fresh.scalar {W ctx G} {r s : Rd} {slot : nbe.Slot} {v : nbe.V}
+    (slots : s.s.vals.val = r.s.vals.val ++ [slot]) (idx : v.val = r.s.vals.val.length)
+    (origin : G.handles.val v = .independent) (scalar : Scalar slot.val) :
+    Fresh W ctx G r s := by
+  apply Fresh.push slots
+  · intro w hw _
+    cases UScalar.eq_of_val_eq (hw.trans idx.symm)
+    exact origin
+  · intro w pi d e b _ eq
+    rw [eq] at scalar
+    cases pi <;> cases scalar
 
 def Trial (e out : nbe.Engine) : Prop :=
   e.in_whnf = true → e.first_trial_env ≠ nbe.NONE →

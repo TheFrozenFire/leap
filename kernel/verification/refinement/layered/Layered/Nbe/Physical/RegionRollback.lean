@@ -155,6 +155,7 @@ theorem rollback {hm : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBu
       { en with region := none, dropped_whnf_fps := hm } frame = ok out) :
     EnginePost W saved Δ mark out G ∧ out.region = none ∧ out.first_trial_env = nbe.NONE ∧
     out.s.vals = mark.s.vals ∧ out.s.envs = mark.s.envs ∧ out.s.substs = mark.s.substs ∧
+    out.s.u = en.s.u ∧ out.s.lists = en.s.lists ∧
     (∀ st n, nbe.region.ScratchTables.clear frame.scratch = ok st →
       EnginePost W saved Δ { mark with region := some first }
         { out with region := some { frame with scratch := st, next_ckpt := n } } G) := by
@@ -178,7 +179,7 @@ theorem rollback {hm : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBu
       substs := mark.s.substs, closed := out.s.closed } }
   have base := reset_post (closed := out.s.closed) valid idle trial done len (keepIds len) cut
   rw [actual]
-  refine ⟨base, rfl, nontrial, rfl, rfl, rfl, ?_⟩
+  refine ⟨base, rfl, nontrial, rfl, rfl, rfl, rfl, rfl, ?_⟩
   intro st n clear
   obtain ⟨ready, empty⟩ := scratch_clear (post.inv.intern _ hit).ready clear
   exact reopen done trial nontrial beginMarks

@@ -1892,7 +1892,7 @@ theorem Inv.of_sort {W G Δ} {en en' : nbe.Engine} {l : U32} {v : nbe.V} {u : Lv
         rw [heq] at hx ⊢
         exact Region.Effect.growth hx (.edit edit)
           (vals := fun _ _ _ _ p => p.vals.trans ⟨_, hvalsEq.symm⟩)
-          (fresh := .other hvalsEq (fun _ _ _ h => by cases h) (fun _ _ _ h => by cases h))
+          (fresh := .scalar hvalsEq hvLen hGv trivial)
           (tables := by intro f hf _; rw [Region.edited_table edit hf]; rfl)⟩,
       hvRead, hGv⟩
     exact
@@ -1919,6 +1919,104 @@ theorem Inv.of_sort {W G Δ} {en en' : nbe.Engine} {l : U32} {v : nbe.V} {u : Lv
           (.inr (valsStr_push_one hinv.extra.valsStr hvalsEq (fun _ h' => by cases h')))
           (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
 
+theorem Inv.natAllocation {W G Δ} {en en' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V}
+    {i i0 : U32}
+    (hinv : Inv W G Δ en)
+    (hslot : (EngineRd en').slotVal v = some (.Nat i)) (hnatAt : (EngineRd en').NatAt i n.val)
+    (hx : StoreExtends (EngineRd en) (EngineRd en')) (hcl' : StoreClearable en'.s)
+    (hnatIds' : NatIdsOK (EngineRd en'))
+    (heq : en' = { en with s := { en.s with vals := en'.s.vals, nats := en'.s.nats, nat_ids := en'.s.nat_ids }, region := en'.region })
+    (hnatHas : ∀ b w, (b, w) ∈ en'.s.nat_ids.contents.entries →
+      w = v ∨ (b, w) ∈ en.s.nat_ids.contents.entries)
+    (edit : ScratchEdit en.region en'.region (fun t u =>
+      en'.s.nat_ids = en.s.nat_ids ∧ u = { t with nat_ids := u.nat_ids } ∧
+      ∀ b w, (b, w) ∈ u.nat_ids.contents.entries →
+        (b = alloc.sync.Arc.new n ∧ w = v) ∨ (b, w) ∈ t.nat_ids.contents.entries))
+    (hvLen : v.val = en.s.vals.val.length)
+    (hvalsEq : en'.s.vals.val = en.s.vals.val ++
+      [{ val := .Nat i0, whnf_or_domain := nbe.NONE, red := nbe.NONE }]) :
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      ReadsVal (EngineRd en') v (.nat n.val) ∧ G'.handles.val v = .independent := by
+  have hvRead : ReadsVal (EngineRd en') v (.nat n.val) := .nat hslot hnatAt
+  let G' := G.withVal v .independent
+  have hg : GhostExtends G G' (EngineRd en) :=
+    Ghost.withVal_extends (slotVal_none_of_ge (Nat.le_of_eq hvLen.symm))
+  have hGv : G'.handles.val v = .independent := by simp [G', Ghost.withVal]
+  have hc' : CacheOK W G' (EngineRd en') :=
+    hinv.cache.of_growth hx hg (by rw [heq])
+      (whnf_memo_push_blank hinv.cache hx hg hvalsEq (by simp [nbe.Slot.whnfMemo]))
+      (dom_memo_push_blank hinv.cache hx hg hvalsEq (by simp [nbe.Slot.domainMemo, nbe.Val.usesDomainMemo]))
+      (red_memo_push_blank hinv.cache hx hg hvalsEq rfl)
+      (by rw [heq])
+      (fun _ _ hk => by rw [heq] at hk; exact hk)
+      (fun _ _ hk => by rw [heq] at hk; exact hk)
+      (by rw [heq])
+      (fun _ _ hk => by rw [heq] at hk; exact hk)
+      (fun _ _ hk => by rw [heq] at hk; exact hk)
+      (by rw [heq]) (by rw [heq]) (by rw [heq])
+      (fun _ _ hk => by rw [heq] at hk; exact hk)
+      ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
+        hinv.cache.sortsOrigin_mono hg (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
+      ⟨hinv.cache.vars.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
+        hinv.cache.varsOrigin_mono hx hg (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
+      ⟨hinv.cache.heads.mono hx (by rw [heq]) (fun _ _ hk => by rw [heq] at hk; exact hk),
+        hinv.cache.headsOrigin_mono hx hg (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
+      ⟨hinv.cache.literals.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
+        hinv.cache.literalsOrigin_mono hg (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
+      ⟨hnatIds', fun b w hm => by
+        rcases hnatHas b w hm with rfl | hold
+        · exact hGv
+        · obtain ⟨_, hsw, _⟩ := hinv.cache.natIds b w hold
+          exact (hg.vals w _ hsw).trans (hinv.cache.natIdsOrigin b w hold)⟩
+      (hinv.cache.listTables.mono hx
+        (fun _ _ hk => by rw [heq] at hk; exact hk)
+        (fun _ _ hk => by rw [heq] at hk; exact hk)
+        (fun _ _ hk => by rw [heq] at hk; exact hk))
+      (hinv.cache.imported.mono hx (by rw [heq]))
+      (hinv.cache.constLists.mono hx (by rw [heq]))
+      (hinv.cache.constSubstLists.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
+      (hinv.cache.substLevels.mono hx (by rw [heq]))
+      (hinv.cache.substLists.mono hx (by rw [heq]))
+      ⟨hinv.cache.extended.mono hx (fun _ hk => by rw [heq] at hk; exact hk),
+        hinv.cache.extendedOrigin_mono hx hg (fun _ hk => by rw [heq] at hk; exact hk)⟩
+      (hinv.cache.envChain.mono_same_envs (by rw [heq]))
+      (hinv.cache.substRoots_mono hx hg (by rw [heq]))
+      (by rw [heq])
+      (hinv.cache.keyEnv.mono_same hx hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]))
+      (by rw [heq]) (hinv.cache.substIds.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
+  refine ⟨G', ⟨?_, hx, hg, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
+    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
+    by
+      rw [heq] at hx ⊢
+      exact Region.Effect.growth hx (.edit edit)
+        (vals := fun _ _ _ _ p => p.vals.trans ⟨_, hvalsEq.symm⟩)
+        (fresh := .scalar hvalsEq hvLen hGv trivial)
+        (tables := by intro f hf _; rw [Region.edited_table edit hf]; rfl)⟩,
+    hvRead, hGv⟩
+  exact
+    { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+      intern := hinv.intern.addNat hx hg (by rw [heq]) hslot hnatAt hGv edit
+      binders := hinv.binders.mono hx hg (by rw [heq])
+      reverseKeys := hinv.reverseKeys.same hx (by rw [heq]) (by rw [heq]) edit.mark
+      levels := by rw [heq]; exact hinv.levels
+      clearable := hcl'
+      localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
+      cache := hc'
+      valsRead := valsRead_push_one hinv.valsRead hx hvalsEq hvLen hvRead
+      envsRead := envsRead_same_envs hinv.envsRead hx (by rw [heq])
+      envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx hg (by rw [heq])
+      valsClass := valsClass_push_one hinv.valsClass hvalsEq (fun _ _ _ _ h' => by cases h')
+      closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen (fun _ _ _ h' => by cases h') (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') (fun _ _ _ h' => by cases h')
+      neuOrigin := neuOrigin_push_one hinv.neuOrigin hinv.valsRead hinv.localHead hx hg hvalsEq hvLen (fun _ _ _ h' => by cases h')
+      localHead := localHead_mono hinv.localHead hx hg (by rw [heq])
+      frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+      localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
+      trialEvals := trialEvals_mono hinv.trialEvals hx hg (by rw [heq])
+      spinesPos := by rw [heq]; exact hinv.spinesPos
+      extra := hinv.extra.mono hx hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) rfl
+        (.inr (valsStr_push_one hinv.extra.valsStr hvalsEq (fun _ h' => by cases h')))
+        (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
+
 theorem Inv.of_nat {W G Δ} {en en' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V}
     (hinv : Inv W G Δ en) (h : nbe.Engine.nat en n = ok (v, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
@@ -1932,84 +2030,7 @@ theorem Inv.of_nat {W G Δ} {en en' : nbe.Engine} {n : num_bigint.biguint.BigUin
       rcases hmem with mem | ⟨f, active, mem⟩
       · exact hinv.cache.natIdsOrigin b v mem
       · exact ((hinv.intern f active).nats b v mem).2⟩
-  · let G' := G.withVal v .independent
-    have hg : GhostExtends G G' (EngineRd en) :=
-      Ghost.withVal_extends (slotVal_none_of_ge (Nat.le_of_eq hvLen.symm))
-    have hGv : G'.handles.val v = .independent := by simp [G', Ghost.withVal]
-    have hc' : CacheOK W G' (EngineRd en') :=
-      hinv.cache.of_growth hx hg (by rw [heq])
-        (whnf_memo_push_blank hinv.cache hx hg hvalsEq (by simp [nbe.Slot.whnfMemo]))
-        (dom_memo_push_blank hinv.cache hx hg hvalsEq (by simp [nbe.Slot.domainMemo, nbe.Val.usesDomainMemo]))
-        (red_memo_push_blank hinv.cache hx hg hvalsEq rfl)
-        (by rw [heq])
-        (fun _ _ hk => by rw [heq] at hk; exact hk)
-        (fun _ _ hk => by rw [heq] at hk; exact hk)
-        (by rw [heq])
-        (fun _ _ hk => by rw [heq] at hk; exact hk)
-        (fun _ _ hk => by rw [heq] at hk; exact hk)
-        (by rw [heq]) (by rw [heq]) (by rw [heq])
-        (fun _ _ hk => by rw [heq] at hk; exact hk)
-        ⟨hinv.cache.sorts.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
-          hinv.cache.sortsOrigin_mono hg (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
-        ⟨hinv.cache.vars.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
-          hinv.cache.varsOrigin_mono hx hg (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
-        ⟨hinv.cache.heads.mono hx (by rw [heq]) (fun _ _ hk => by rw [heq] at hk; exact hk),
-          hinv.cache.headsOrigin_mono hx hg (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
-        ⟨hinv.cache.literals.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
-          hinv.cache.literalsOrigin_mono hg (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
-        ⟨hnatIds', fun b w hm => by
-          rcases hnatHas b w hm with rfl | hold
-          · exact hGv
-          · obtain ⟨_, hsw, _⟩ := hinv.cache.natIds b w hold
-            exact (hg.vals w _ hsw).trans (hinv.cache.natIdsOrigin b w hold)⟩
-        (hinv.cache.listTables.mono hx
-          (fun _ _ hk => by rw [heq] at hk; exact hk)
-          (fun _ _ hk => by rw [heq] at hk; exact hk)
-          (fun _ _ hk => by rw [heq] at hk; exact hk))
-        (hinv.cache.imported.mono hx (by rw [heq]))
-        (hinv.cache.constLists.mono hx (by rw [heq]))
-        (hinv.cache.constSubstLists.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
-        (hinv.cache.substLevels.mono hx (by rw [heq]))
-        (hinv.cache.substLists.mono hx (by rw [heq]))
-        ⟨hinv.cache.extended.mono hx (fun _ hk => by rw [heq] at hk; exact hk),
-          hinv.cache.extendedOrigin_mono hx hg (fun _ hk => by rw [heq] at hk; exact hk)⟩
-        (hinv.cache.envChain.mono_same_envs (by rw [heq]))
-        (hinv.cache.substRoots_mono hx hg (by rw [heq]))
-        (by rw [heq])
-        (hinv.cache.keyEnv.mono_same hx hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]))
-        (by rw [heq]) (hinv.cache.substIds.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
-    refine ⟨G', ⟨?_, hx, hg, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-      by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-      by
-        rw [heq] at hx ⊢
-        exact Region.Effect.growth hx (.edit edit)
-          (vals := fun _ _ _ _ p => p.vals.trans ⟨_, hvalsEq.symm⟩)
-          (fresh := .other hvalsEq (fun _ _ _ h => by cases h) (fun _ _ _ h => by cases h))
-          (tables := by intro f hf _; rw [Region.edited_table edit hf]; rfl)⟩,
-      hvRead, hGv⟩
-    exact
-      { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-        intern := hinv.intern.addNat hx hg (by rw [heq]) hslot hnatAt hGv edit
-        binders := hinv.binders.mono hx hg (by rw [heq])
-        reverseKeys := hinv.reverseKeys.same hx (by rw [heq]) (by rw [heq]) edit.mark
-        levels := by rw [heq]; exact hinv.levels
-        clearable := hcl'
-        localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
-        cache := hc'
-        valsRead := valsRead_push_one hinv.valsRead hx hvalsEq hvLen hvRead
-        envsRead := envsRead_same_envs hinv.envsRead hx (by rw [heq])
-        envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx hg (by rw [heq])
-        valsClass := valsClass_push_one hinv.valsClass hvalsEq (fun _ _ _ _ h' => by cases h')
-        closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen (fun _ _ _ h' => by cases h') (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') (fun _ _ _ h' => by cases h')
-        neuOrigin := neuOrigin_push_one hinv.neuOrigin hinv.valsRead hinv.localHead hx hg hvalsEq hvLen (fun _ _ _ h' => by cases h')
-        localHead := localHead_mono hinv.localHead hx hg (by rw [heq])
-        frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-        localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
-        trialEvals := trialEvals_mono hinv.trialEvals hx hg (by rw [heq])
-        spinesPos := by rw [heq]; exact hinv.spinesPos
-        extra := hinv.extra.mono hx hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) rfl
-          (.inr (valsStr_push_one hinv.extra.valsStr hvalsEq (fun _ h' => by cases h')))
-          (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
+  · exact hinv.natAllocation (n := n) hslot hnatAt hx hcl' hnatIds' heq hnatHas edit hvLen hvalsEq
 
 theorem Inv.of_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.List}
     {v : nbe.V} {us : List Lvl}
@@ -2201,7 +2222,7 @@ private theorem Inv.literalNat {W G Δ} {en e1 : nbe.Engine} {id : U32} {v1 : nb
      .growth hx2 (.edit edit) (tables := by intro f hf _; unfold hm; rw [Region.edited_table edit hf]; rfl)⟩
   exact ⟨G1, .nat k.val, hp1.trans hp2, hr1.mono hx2, .inl ⟨k, hWnode, rfl⟩, hgo1⟩
 
-private theorem Inv.literalStr {W G Δ} {en e1 : nbe.Engine} {id : U32} {v1 : nbe.V}
+theorem Inv.literalStr {W G Δ} {en e1 : nbe.Engine} {id : U32} {v1 : nbe.V}
     {out : nbe.Engine} {s} (hinv : Inv W G Δ en) (hWnode : W.node id = some (.Str s))
     (hpush : nbe.Engine.push en (.Str id) = ok (v1, e1))
     (hhm : nbe.region.Engine.insert_literal e1 id v1 = ok out) :
@@ -2286,7 +2307,7 @@ private theorem Inv.literalStr {W G Δ} {en e1 : nbe.Engine} {id : U32} {v1 : nb
       rw [heq] at hx ⊢
       exact Region.Effect.growth hx (.edit edit)
         (vals := fun _ _ _ _ p => p.vals.trans ⟨_, hvalsEq.symm⟩)
-        (fresh := .other hvalsEq (fun _ _ _ h => by cases h) (fun _ _ _ h => by cases h))
+        (fresh := .scalar hvalsEq hvLen hGv trivial)
         (tables := by intro f hf _; unfold hm; rw [Region.edited_table edit hf]; rfl)⟩,
     hvRead, .inr ⟨s, hWnode, rfl⟩, hGv⟩
   exact
@@ -3152,7 +3173,7 @@ theorem Inv.of_neutral_proj {W G Δ} {en en' : nbe.Engine} {s : nbe.V} {n i : U3
   refine ⟨G', hpost, by simpa using hread, ?_⟩
   simpa [headOrigin, hempty, LocalOrigin.joinList, LocalOrigin.join_independent_right] using hGv
 
-private theorem Inv.of_push_closure {W G Δ} {en en' : nbe.Engine}
+theorem Inv.of_push_closure {W G Δ} {en en' : nbe.Engine}
     {val : nbe.Val} {v : nbe.V} {a : CVal} {oNew : LocalOrigin}
     (hinv : Inv W G Δ en)
     (hpush : nbe.Engine.push en val = ok (v, en'))
@@ -3161,7 +3182,7 @@ private theorem Inv.of_push_closure {W G Δ} {en en' : nbe.Engine}
     (hread : ReadsVal (EngineRd en') v a)
     (hnotNeu : ∀ h sp, val ≠ .Neutral h sp)
     (hnotLT : ∀ d env1 body, val ≠ .LamType d env1 body)
-    (hnotStr : ∀ e, val ≠ .Str e)
+    (hnotStr : ∀ e, val ≠ .Str e) (notScalar : ¬ Region.Scalar val)
     (hclos : ∀ d env1 body, val = .Lam d env1 body ∨ val = .Pi d env1 body →
       UsableBy oNew (G.handles.env env1) ∧
       (HasFree W d → ∃ c, oNew = .dependent c) ∧
@@ -3178,7 +3199,7 @@ private theorem Inv.of_push_closure {W G Δ} {en en' : nbe.Engine}
     Ghost.withVal_extends (slotVal_none_of_ge (Nat.le_of_eq hvLen.symm))
   have hGv : G'.handles.val v = oNew := by simp [G', Ghost.withVal]
   have exactOrigin : Region.Fresh W Δ.context G' (EngineRd en) (EngineRd en') := by
-    apply Region.Fresh.push hvalsEq
+    apply Region.Fresh.push hvalsEq (fun _ _ h => False.elim (notScalar h))
     intro w pi d e b idx eq
     have same : w = v := UScalar.eq_of_val_eq (idx.trans hvLen.symm)
     subst w
@@ -3273,7 +3294,7 @@ theorem Inv.of_push_lam {W G Δ} {en en' : nbe.Engine}
   obtain ⟨_, _, hslot, _, hx, _⟩ := push_spec hpush
   refine Inv.of_push_closure hinv hpush (by simp [nbe.Slot.whnfMemo])
     (by simp [nbe.Slot.domainMemo, nbe.Val.usesDomainMemo])
-    (.lam hslot (hrep.mono hx)) (fun _ _ h' => by cases h') (fun _ _ _ h' => by cases h') (fun _ h' => by cases h') (fun d' env' body' h' => ?_)
+    (.lam hslot (hrep.mono hx)) (fun _ _ h' => by cases h') (fun _ _ _ h' => by cases h') (fun _ h' => by cases h') (fun h => h.elim) (fun d' env' body' h' => ?_)
     (fun d' env' body' h' => by rcases h' with h' | h' <;> cases h'; exact ⟨EnvRep.isSome hrep, evalOrigin_binder (.inl hnd)⟩)
     (fun d' env' body' h' => by rcases h' with h' | h' <;> cases h'; exact hinv.world.binder_avoids (.inl hnd))
   rcases h' with h' | h'
@@ -3300,7 +3321,7 @@ theorem Inv.of_push_pi {W G Δ} {en en' : nbe.Engine}
   obtain ⟨_, _, hslot, _, hx, _⟩ := push_spec hpush
   refine Inv.of_push_closure hinv hpush (by simp [nbe.Slot.whnfMemo])
     (by simp [nbe.Slot.domainMemo, nbe.Val.usesDomainMemo])
-    (.pi hslot (hrep.mono hx)) (fun _ _ h' => by cases h') (fun _ _ _ h' => by cases h') (fun _ h' => by cases h') (fun d' env' body' h' => ?_)
+    (.pi hslot (hrep.mono hx)) (fun _ _ h' => by cases h') (fun _ _ _ h' => by cases h') (fun _ h' => by cases h') (fun h => h.elim) (fun d' env' body' h' => ?_)
     (fun d' env' body' h' => by rcases h' with h' | h' <;> cases h'; exact ⟨EnvRep.isSome hrep, evalOrigin_binder (.inr hnd)⟩)
     (fun d' env' body' h' => by rcases h' with h' | h' <;> cases h'; exact hinv.world.binder_avoids (.inr hnd))
   rcases h' with h' | h'
