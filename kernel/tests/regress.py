@@ -133,6 +133,7 @@ def generated_cases(root):
         yield ACCEPT if path.name == "prelude.ndjson" else REJECT, f"reserved/{path.name}", path, TIMEOUT
     yield REJECT, "lean-deviations/opaque-theorem-major.ndjson", root / "opaque-theorem-major.ndjson", TIMEOUT
     yield ACCEPT, "lean-deviations/nat-alias-conversion.ndjson", root / "nat-alias-conversion.ndjson", TIMEOUT
+    yield ACCEPT, "lean-deviations/nat-big-alias-conversion.ndjson", root / "nat-big-alias-conversion.ndjson", TIMEOUT
 
 
 def parse_insns(perf_path):
