@@ -18,6 +18,8 @@ key=${sums%.tar.zst.sha256}
 [[ $key =~ ^[0-9a-f]{64}$ ]] || { echo "release/cache-publish.sh: not a key: $key" >&2; exit 1; }
 others=$(cd "$out" && find . -mindepth 1 ! -path "./$lean" ! -path "./$lean/$format" ! -path "./$lean/$format/$key.*" ! -name '*.log')
 [ -z "$others" ] || { echo "release/cache-publish.sh: $out holds more than the archive: $(echo $others)" >&2; exit 1; }
+[ -f "$dir/$key.tar.zst" ] && [ "$(awk '{print $2}' "$dir/$key.tar.zst.sha256")" = "$key.tar.zst" ] ||
+  { echo "release/cache-publish.sh: $key.tar.zst.sha256 is not the checksum of $key.tar.zst alone" >&2; exit 1; }
 (cd "$dir" && sha256sum -c --quiet "$key.tar.zst.sha256")
 mkdir -p "$cache/$lean/$format"
 chmod a+rX "$cache/$lean" "$cache/$lean/$format"

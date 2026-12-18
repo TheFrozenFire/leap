@@ -48,10 +48,12 @@ echo "import $module" > "$dir/Cache.lean"
 read -r first archive < <(cd "$dir" && "$leap" cache key)
 [ "${first:-}" = "$name" ] ||
   { echo "release/cache-package.sh: the workspace's archive is ${first:-none}'s, its largest package, not $name's ($log)" >&2; exit 4; }
-if curl -fsI "https://leap.mitscha-baude.at/cache/$lean/$archive.sha256" > /dev/null; then
-  echo "release/cache-package.sh: $name at v$lean for $tag is cached already ($lean/$archive)"
-  exit 0
-fi
+served=$(curl -sI -o /dev/null -w '%{http_code}' "https://leap.mitscha-baude.at/cache/$lean/$archive.sha256" || true)
+case $served in
+  200) echo "release/cache-package.sh: $name at v$lean for $tag is cached already ($lean/$archive)"; exit 0 ;;
+  404) ;;
+  *) echo "release/cache-package.sh: the server answered ${served:-nothing} for $lean/$archive.sha256" >&2; exit 1 ;;
+esac
 start=$SECONDS
 (cd "$dir" && "$leap" build) >> "$log" 2>&1 || { echo "release/cache-package.sh: $name did not build with $tag ($log)" >&2; exit 4; }
 printf '\n' >> "$dir/Cache.lean"
