@@ -1577,10 +1577,24 @@ initialize do
   }
   registerBuiltinAttribute attr
 "#;
-    // Negative control 3: one command keeps the file name in a reference cell without inspecting it, a later
-    // command branches on its parity: no probe replaces the kept object, so the module must fail closed.
-    let app_stash = "import Lean\ninitialize fileNameStash : IO.Ref String ← IO.mkRef \"\"\n";
-    let app_use_stash = "import App.Stash\nopen Lean Elab Command\nrun_cmd do fileNameStash.set (← getFileName)\nrun_cmd do logInfo m!\"stash.parity={(← fileNameStash.get).utf8ByteSize % 2}\"\n";
+    // Negative control 3: one command keeps the file name in a reference cell without inspecting it, and a linter
+    // (which adds nothing, so its run is probed) branches on the kept name's parity: the probe's second run does not
+    // replace the kept object, so the module must fail closed.
+    let app_stash = r#"import Lean
+open Lean Elab Command
+
+initialize fileNameStash : IO.Ref String ← IO.mkRef ""
+
+def stashLinter : Linter where
+  name := `App.stashLinter
+  run := fun _stx => do
+    let s ← fileNameStash.get
+    unless s.isEmpty do
+      logInfo m!"stash.parity={s.utf8ByteSize % 2}"
+
+initialize addLinter stashLinter
+"#;
+    let app_use_stash = "import App.Stash\nopen Lean Elab Command\nrun_cmd do fileNameStash.set (← getFileName)\ndef stashVal : Nat := 5\n";
     // Negative control 4: a command branching on the current directory's parity.
     let app_use_cwd = "import Lean\nopen Lean Elab Command\nrun_cmd do logInfo m!\"cwd.parity={(← IO.currentDir).toString.utf8ByteSize % 2}\"\n";
     let app_use_parity = r#"import App.ParityAttr
