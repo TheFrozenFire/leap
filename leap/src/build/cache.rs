@@ -881,8 +881,8 @@ mod tests {
 
     #[test]
     fn prune_ignores_dot_staging_dirs() {
-        let dir = fresh("dot-staging");
-        let root = dir.join("cache");
+        let project = Project::new();
+        let root = &project.0;
         fs::create_dir_all(root.join(".ws-dep-staging/dep-staging-1")).unwrap();
         fs::write(root.join(".ws-dep-staging/dep-staging-1/kernel.image"), b"img").unwrap();
         for i in 0..4 {
@@ -892,7 +892,7 @@ mod tests {
             SnapshotFiles::seal(&d, &k).unwrap();
             let _ = open_lock(&root.join(format!("{k}.lease"))).unwrap();
         }
-        prune(&root, "snap-3", SystemTime::now(), PROJECT).unwrap();
+        prune(root, "snap-3", SystemTime::now(), PROJECT).unwrap();
         assert!(root.join(".ws-dep-staging/dep-staging-1/kernel.image").is_file());
         assert!(!root.join(".ws-dep-staging.lease").exists());
     }
