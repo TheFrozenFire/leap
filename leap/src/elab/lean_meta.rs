@@ -6393,7 +6393,10 @@ impl<C: Core> Elab<C> {
         let result = (|| {
             let prof_linters = meta.rt.profile.is_some() || meta.rt.categories.is_some();
             let timing = prof_linters.then(|| (crate::instr::count(), std::time::Instant::now()));
-            let converted = info::convert(&mut meta.rt, &trees, &holes);
+            // The proof trees of the command's asynchronous theorems are holes the linters fill (`substituteLazy`)
+            // only when they wait for the command's tasks, as `elabAsync` leaves them.
+            let mut lazy = Vec::new();
+            let converted = info::convert_lazy(&mut meta.rt, &trees, &holes, &mut lazy);
             let converted_timing = timing.map(|(start, started)| {
                 let (at, now) = (crate::instr::count(), std::time::Instant::now());
                 meta.rt.host.linter_instructions[0] += at - start;
@@ -6404,11 +6407,13 @@ impl<C: Core> Elab<C> {
             (el.info.trees, el.info.assignment) = (trees, holes);
             let trees = converted.map_err(|Trap(t)| format!("linter info trees: {t}"))?;
             let array = info::tree_array(&trees);
-            kept_trees = trees;
+            kept_trees = info::substitute_lazy(trees, &lazy);
+            let lazy: Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::views::InfoTree>>> =
+                Obj::array_of(lazy.into_iter().map(|(id, t)| Obj::pair(id, t)));
             let stx = syntax::to_lean_cached(&mut meta.rt.host, stx);
             let outer = meta.rt.elab().begin_lint_realized();
             let r = meta.run_lean_command_impl(crate::meta::Ctx(0), stx.clone(), true, |rt, spec| {
-                lean_rt::calls::run_frontend_linters(rt, spec, stx.clone(), array.clone(), lean_rt::typed::Erased)
+                lean_rt::calls::run_frontend_linters(rt, spec, stx.clone(), array.clone(), lazy.clone(), lean_rt::typed::Erased)
             });
             meta.rt.elab().end_lint_realized(outer);
             if let Some((converted_at, converted_time)) = converted_timing {

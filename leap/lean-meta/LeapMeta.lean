@@ -4650,14 +4650,17 @@ private initialize frontendLintCommands : IO.Ref (Array Syntax) ← IO.mkRef #[]
 /-- Run the file frontend's linters with the completed command's messages and info trees, as `elabCommandTopLevel`
 runs them (`runLintersAsync`, `runStatefulLintersAsync`): under `Elab.async` in snapshot tasks of the command's, which
 run once its other snapshot tasks are done and put the info trees the linters made in a `LinterInfoGroup` node of the
-command's tree; otherwise in place. -/
-def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) :
+command's tree; otherwise in place, the proof trees of the command's asynchronous theorems still the holes `lazy`
+fills (`elabAsync`'s `lazyAssignment`). -/
+def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) (lazy : Array (MVarId × InfoTree)) :
     IO (Option (Environment × Nat × Array InfoTree × Option (List Command.Scope))) := do
   let result ← runCommand s (fun stx => do
     if !Parser.isTerminalCommand stx then
       frontendLintCommands.modify (·.push stx)
     let old ← getInfoState
-    modifyInfoState fun i => { i with trees := trees.toPArray' }
+    modifyInfoState fun i => { i with
+      trees := trees.toPArray'
+      lazyAssignment := lazy.foldl (fun a (m, t) => a.insert m (.pure t)) i.lazyAssignment }
     let linted ← getInfoState
     -- The guard elaborator runs its own top-level command and collects its linter messages.
     let linted ← if (stx.find? (·.isOfKind ``Lean.guardMsgsCmd)).isSome then pure linted else do
