@@ -195,6 +195,7 @@ theorem hashmap_insert_mem_u32_u32 {V : Type}
 theorem Inv.setDomain {W G Δ} {en : nbe.Engine}
     {v d : nbe.V} {slot : nbe.Slot} {a D : CVal}
     (hinv : Inv W G Δ en)
+    (guard : ∀ f, en.region = some f → ¬ UScalar.cast .Usize v < f.vals_mark)
     (hget : en.s.vals.val[v.val]? = some slot)
     (hdomSlot : slot.val.usesDomainMemo = true)
     (ha : ReadsVal (EngineRd en) v a)
@@ -217,7 +218,8 @@ theorem Inv.setDomain {W G Δ} {en : nbe.Engine}
     by_cases heq : u.val = i.val
     · rw [heq, List.getElem?_set_self hlt, hgetI]; rfl
     · rw [List.getElem?_set_ne (Ne.symm heq)]
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .growth hx (vals := Region.write_slot guard) (fresh := .same hslotEq)⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
@@ -250,7 +252,7 @@ theorem Inv.setDomain {W G Δ} {en : nbe.Engine}
 
 theorem Inv.setInsts {W G Δ} {en : nbe.Engine}
     {l' : table.Lossy 16#u32} {k : U64} {p a v : nbe.V} {vp va vr : CVal}
-    (hinv : Inv W G Δ en)
+    (hinv : Inv W G Δ en) (idle : en.region = none)
     (hl' : table.Lossy.insert en.s.insts k v = ok l')
     (hkVal : k.val = p.val * 2 ^ 32 + a.val)
     (hp : ReadsVal (EngineRd en) p vp) (ha : ReadsVal (EngineRd en) a va) (hv : ReadsVal (EngineRd en) v vr)
@@ -261,7 +263,8 @@ theorem Inv.setInsts {W G Δ} {en : nbe.Engine}
   obtain ⟨hready', hins⟩ := lossy_insert_spec hinv.clearable.insts hl'
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with insts := l' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .base idle idle⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
@@ -287,7 +290,7 @@ theorem Inv.setInsts {W G Δ} {en : nbe.Engine}
 theorem Inv.setConstTypes {W G Δ} {en : nbe.Engine}
     {m' : std.collections.hash.map.HashMap (U32 × nbe.List) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
     {n : U32} {l : nbe.List} {t : nbe.V} {us : List Lvl} {τ : CVal}
-    (hinv : Inv W G Δ en)
+    (hinv : Inv W G Δ en) (idle : en.region = none)
     (hins : ∀ k' t', (k', t') ∈ m'.contents.entries →
       (k' = (n, l) ∧ t' = t) ∨ (k', t') ∈ en.s.const_types.contents.entries)
     (hl : (EngineRd en).LvlsReads l us) (hτ : ReadsVal (EngineRd en) t τ)
@@ -296,7 +299,8 @@ theorem Inv.setConstTypes {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with const_types := m' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with const_types := m' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .base idle idle⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
@@ -322,7 +326,7 @@ theorem Inv.setConstTypes {W G Δ} {en : nbe.Engine}
 theorem Inv.setTypes {W G Δ} {en : nbe.Engine}
     {m' : std.collections.hash.map.HashMap nbe.V nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
     {v t : nbe.V} {a τ : CVal}
-    (hinv : Inv W G Δ en)
+    (hinv : Inv W G Δ en) (idle : en.region = none)
     (hins : ∀ v' t', (v', t') ∈ m'.contents.entries →
       (v' = v ∧ t' = t) ∨ (v', t') ∈ en.s.types.contents.entries)
     (ha : ReadsVal (EngineRd en) v a) (hτ : ReadsVal (EngineRd en) t τ)
@@ -332,7 +336,8 @@ theorem Inv.setTypes {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with types := m' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with types := m' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .base idle idle⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
@@ -367,7 +372,8 @@ theorem Inv.setLevelEqs {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with level_eqs := m' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with level_eqs := m' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .growth hx⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
@@ -451,7 +457,12 @@ theorem Inv.of_push_lamType {W G Δ} {en en' : nbe.Engine}
       (hinv.cache.keyEnv.mono_same hx hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]))
       (by rw [heq]) (hinv.cache.substIds.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
   refine ⟨G', ⟨?_, hx, hg, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
+    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
+    by
+      rw [heq] at hx ⊢
+      exact Region.Effect.growth hx
+        (vals := fun _ _ _ _ p => p.vals.trans ⟨_, hvalsEq.symm⟩)
+        (fresh := .other hvalsEq (fun _ _ _ h => by cases h) (fun _ _ _ h => by cases h))⟩,
     hread, hGv⟩
   exact
     { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
@@ -506,6 +517,7 @@ theorem Inv.of_named_empty {W G Δ} {en en' : nbe.Engine} {n : U32} {s : Slice U
 private theorem fresh_shape {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V}
     (h : nbe.Engine.fresh en lv ty = ok (v, en')) :
     (∃ t, en' = { en with s := { en.s with vars := t } } ∧
+      (∀ f, en.region = some f → t = en.s.vars) ∧
       ∀ k w, TableHas t k w → TableHas en.s.vars k w) ∨
     (en' = { en with s := { en.s with vars := en'.s.vars, vals := en'.s.vals }, region := en'.region } ∧
       v.val = en.s.vals.val.length ∧
@@ -529,7 +541,7 @@ private theorem fresh_shape {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V}
     cases o with
     | some w =>
       cases Result.ok_injective h
-      exact .inl ⟨_, rfl, fun _ _ mem => mem⟩
+      exact .inl ⟨_, rfl, fun _ _ => rfl, fun _ _ mem => mem⟩
     | none =>
       obtain ⟨⟨_, e1⟩, pushed, h⟩ := bind_eq_ok h
       obtain ⟨_, inserted, h⟩ := bind_eq_ok h
@@ -552,7 +564,7 @@ private theorem fresh_shape {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V}
   cases p with
   | Found v0 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact .inl ⟨t, rfl, htSub⟩
+    exact .inl ⟨t, rfl, fun f hf => False.elim (inactive (by rw [hf]; rfl)), htSub⟩
   | Vacant slot =>
     obtain ⟨⟨v1, e1⟩, hpush, h⟩ := bind_eq_ok h
     obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
@@ -580,7 +592,7 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
       G'.handles.val v = G.handles.val ty := by
   obtain ⟨hslot, hx, hcl', hvarsOk', _, _, _, _⟩ :=
     fresh_spec hinv.clearable hinv.cache.vars hinv.intern.vars (val_read_lt_max hinv.clearable hD) h
-  rcases fresh_shape h with ⟨t, rfl, htSub⟩ | ⟨he1, hvLen, hvalsEq, hvars, edit⟩
+  rcases fresh_shape h with ⟨t, rfl, pres, htSub⟩ | ⟨he1, hvLen, hvalsEq, hvars, edit⟩
   · have hsp0 : SpineHandles (EngineRd en) 0#u32 [] := SpineHandles.zero hinv.cache.spines0
     have hGv : G.handles.val v = G.handles.val ty := by
       have h1 := (hinv.neuOrigin v (.Var lv ty) 0#u32 [] hslot hsp0).1
@@ -607,7 +619,8 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
         hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
         (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl rfl)
         rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-    refine ⟨G, ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+    refine ⟨G, ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+      .growth hx (tables := by intro f hf _; rw [pres f hf])⟩,
       hread, hGv⟩
     exact
       { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
@@ -699,7 +712,13 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
         (by rw [hRdS])
         (hinv.cache.substIds.mono hx (fun _ _ hk => by rw [hRdS] at hk; exact hk))
     refine ⟨G', ⟨?_, hx, hg, hEenv, hEt, hEpacked, hEextra, hEdm, hEknown, hElocs,
-      by rw [hEs], by rw [hEs], hEpar, hEsc, hEuns, hEctx, hEd, by rw [hEs], by rw [hEs]⟩,
+      by rw [hEs], by rw [hEs], hEpar, hEsc, hEuns, hEctx, hEd, by rw [hEs], by rw [hEs],
+      by
+        rw [he1] at hx ⊢
+        exact Region.Effect.growth hx (.edit edit)
+          (vals := fun _ _ _ _ p => p.vals.trans ⟨_, hvalsEq.symm⟩)
+          (fresh := .other hvalsEq (fun _ _ _ h => by cases h) (fun _ _ _ h => by cases h))
+          (tables := by intro f hf _; rw [Region.edited_table edit hf]; rfl)⟩,
       hread, hGv⟩
     have scratch : InternState W G' Δ.context en' := by
       apply hinv.intern.update hx hg hEenv edit
@@ -849,7 +868,9 @@ theorem under_spec {T T2 : Type}
         sameSynContext := hp2.sameSynContext.trans hp1.sameSynContext
         sameD := hd2Eq
         sameNative := hp2.sameNative.trans hp1.sameNative
-        sameVerdictKnown := hp2.sameVerdictKnown.trans hp1.sameVerdictKnown }
+        sameVerdictKnown := hp2.sameVerdictKnown.trans hp1.sameVerdictKnown
+        effect := hp1.effect.trans
+          ⟨hp2.effect.idle, hp2.effect.trial, hp2.effect.active, hp2.effect.fresh⟩ hp1.ext hp2.ext hp2.ghost }
   cases r0 with
   | Ok v0 =>
     unfold core.result.Result.is_err at h
@@ -905,7 +926,8 @@ theorem Inv.of_univ_growth {W G Δ} {en : nbe.Engine} {u' : term.Universes}
       hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
       (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl rfl)
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .growth hx⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       intern := hinv.intern.same hx (.refl _ _) rfl rfl
@@ -1418,7 +1440,10 @@ theorem Inv.of_subst_root {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe
             have hcellOld := hcell0.back_of_envRep hx hσOld
             rw [hg.envOrigin hσOld]
             exact hinv.envOrigin e0 σOld j v0 hσOld hcellOld
-        refine ⟨G', ⟨?_, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+        refine ⟨G', ⟨?_, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+          .growth hx (.edit edit)
+            (envs := fun _ _ _ _ p => p.envs.trans ⟨_, hv1Val.symm⟩)
+            (tables := by intro f hf _; rw [Region.edited_table edit hf]; rfl)⟩,
           _, hrepNew, ⟨rfl, rfl⟩, hGi2⟩
         exact
           { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl

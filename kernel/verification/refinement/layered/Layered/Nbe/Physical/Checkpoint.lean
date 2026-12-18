@@ -427,6 +427,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
     {cp : nbe.reduction.ReductionCheckpoint} {input out : nbe.V}
     {slot : nbe.Slot} {hd : nbe.Head} {sp : U32} {a b : CVal}
     (hinv0 : Inv W G Δ en0)
+    (idle : en0.region = none) (outside : en0.in_whnf = false)
     (inactive : en1'.region = none) (unchanged : en1'.closures = en0.closures)
     (hcp : nbe.reduction.ReductionCheckpoint.new en0 = ok cp)
     (hpost1 : EnginePost W G Δ en0 en1 G1)
@@ -737,7 +738,8 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
       hsc1.trans hpost1.sameScope, huns1.trans hpost1.sameUnsafe,
       hctx1.trans hpost1.sameSynContext, hd1.trans hpost1.sameD,
       (congrArg nbe.Store.native hs1).trans hpost1.sameNative,
-      (congrArg nbe.Store.verdict_known hs1).trans hpost1.sameVerdictKnown⟩
+      (congrArg nbe.Store.verdict_known hs1).trans hpost1.sameVerdictKnown,
+      .base idle inactive (trial := by intro h; rw [outside] at h; cases h)⟩
     exact
       { world := hinv0.world.of_same_static (ht1.trans hpost1.sameT) (hpacked1.trans hpost1.samePacked)
           (hextra1.trans hpost1.sameExtra) (hdm1.trans hpost1.sameDeclMeta)
@@ -781,7 +783,8 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
             hcpLocIds hcpLocVals (by rw [hs1]) hcpRules hstr1 hcpLocInf hcpConstInf
             hcpClosed (by rw [hs1]) (by rw [hs1])
             (by rw [hs1]) (by rw [hs1]) }
-  have stamp := rollback.inv.setWhnf hgetIn hneuIn (haIn.mono hx02) (hbOut0.mono hx02) hsc hu hev
+  have stamp := rollback.inv.setWhnf (by intro f hf; change en1'.region = some f at hf; rw [inactive] at hf; cases hf)
+    hgetIn hneuIn (haIn.mono hx02) (hbOut0.mono hx02) hsc hu hev
   exact ⟨rollback.trans stamp, hbOut0.mono (hx02.trans stamp.ext)⟩
 
 /-! ### 5. `scoped_whnf_loop` Specification (`trial_evals` Drain) -/
@@ -791,7 +794,7 @@ commit (`Ok`) and error (`Err`) exits. -/
 theorem scoped_whnf_loop_spec {W G Δ} :
     ∀ {iter : alloc.vec.drain.Drain nbe.reduction.Evaluation alloc.alloc.Global}
       {en : nbe.Engine} {s' : nbe.Store},
-      Inv W G Δ en →
+      Inv W G Δ en → en.region = none →
       (∀ entry, entry ∈ iter.remaining → entry.env ≠ nbe.NONE →
         ∃ σ a, EnvRep (EngineRd en) entry.env σ ∧ ReadsVal (EngineRd en) entry.value a ∧
           ScopedBy σ.Below a ∧ UsableBy (G.handles.env entry.env) (G.handles.val entry.value) ∧
@@ -799,7 +802,7 @@ theorem scoped_whnf_loop_spec {W G Δ} :
       nbe.reduction.Engine.scoped_whnf_loop iter en.s = ok s' →
       EnginePost W G Δ en { en with s := s' } G := by
   partial_induct nbe.reduction.Engine.scoped_whnf_loop
-  intro loop ih iter en s' hinv hrem h
+  intro loop ih iter en s' hinv idle hrem h
   dsimp only at h
   unfold alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.next
     StdModel.drainIterator StdModel.drainNext at h
@@ -825,16 +828,16 @@ theorem scoped_whnf_loop_spec {W G Δ} :
       obtain ⟨σ, a, henv, hv, hsc, hu, hev⟩ :=
         hrem entry (by rw [hlist]; exact List.mem_cons_self ..) hne'
       have hp1 : EnginePost W G Δ en { en with s := { en.s with eval := t' } } G :=
-        hinv.setEval ht' (pack_val hk) henv hv hsc hu hev
+        hinv.setEval idle ht' (pack_val hk) henv hv hsc hu hev
       have hp2 : EnginePost W G Δ { en with s := { en.s with eval := t' } }
           { en with s := s' } G :=
         ih (iter := ⟨rest⟩) (en := { en with s := { en.s with eval := t' } }) (s' := s')
-          hp1.inv
+          hp1.inv idle
           (fun e0 hm hne0 => by
             obtain ⟨σ0, a0, he0, hv0, h1, h2, h3⟩ := hrest e0 hm hne0
             exact ⟨σ0, a0, he0.mono hp1.ext, hv0.mono hp1.ext, h1, h2, h3⟩) h
       exact hp1.trans hp2
-    · exact ih (iter := ⟨rest⟩) hinv hrest h
+    · exact ih (iter := ⟨rest⟩) hinv idle hrest h
 
 /-! ### 6. Trail stamps and retained reduction roots -/
 
@@ -847,16 +850,16 @@ def TrailOK (W : World) (G : Ghost) (en : nbe.Engine) (cur : nbe.V) (aCur : CVal
       Evidence W G.locals (G.handles.val node) (.whnf a0 aCur)
 
 theorem Inv.of_scratch {W G Δ} {en : nbe.Engine} {region : Option nbe.region.RegionFrame}
-    (hinv : Inv W G Δ en) (mark : SameSubstMark en.region region)
+    (hinv : Inv W G Δ en) (edit : ScratchEdit en.region region (fun _ _ => True))
     (valid : InternState W G Δ.context { en with region }) :
     EnginePost W G Δ en { en with region } G := by
   refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-    rfl, rfl, rfl, rfl⟩
+    rfl, rfl, rfl, rfl, .growth (.refl _) (.edit edit)⟩
   exact {
     world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
     intern := valid
     binders := hinv.binders
-    reverseKeys := hinv.reverseKeys.same (.refl _) rfl rfl mark
+    reverseKeys := hinv.reverseKeys.same (.refl _) rfl rfl edit.mark
     levels := hinv.levels
     clearable := hinv.clearable
     localEvalClearable := hinv.localEvalClearable
@@ -884,10 +887,10 @@ theorem Inv.recordStep {W G Δ} {en out : nbe.Engine} {v : nbe.V} {r : U32}
         ScopedBy a.Below b ∧ UsableBy (G.handles.val v) (G.handles.val r) ∧
         Evidence W G.locals (G.handles.val v) (.step a b)) :
     EnginePost W G Δ en out G := by
-  rcases Region.set_red call with rfl | ⟨_, slot, read, rfl⟩
+  rcases Region.set_red call with rfl | ⟨guard, slot, read, rfl⟩
   · exact .refl hinv
   · rw [cast_u32_usize_val] at read
-    exact hinv.setRed read hr
+    exact hinv.setRed guard read hr
 
 /-- A protected neutral uses a side stamp. A suffix neutral can be stamped
 directly. The side table stores the same semantic judgment as a slot. -/
@@ -905,11 +908,11 @@ theorem Inv.stamp {W G Δ} {en out : nbe.Engine} {v w : nbe.V}
     EnginePost W G Δ en out G := by
   rcases Region.set_whnf call with rfl | write | ⟨f, table, active, below, inserted, rfl⟩
   · exact .refl hinv
-  · obtain ⟨_, sl, read, rfl⟩ := write
+  · obtain ⟨guard, sl, read, rfl⟩ := write
     rw [cast_u32_usize_val, hget] at read
     cases read
-    exact hinv.setWhnf hget hneu ha hb hsc hu hev
-  · apply hinv.of_scratch (by rw [active]; rfl)
+    exact hinv.setWhnf guard hget hneu ha hb hsc hu hev
+  · apply hinv.of_scratch (by rw [active]; exact ⟨_, rfl, trivial⟩)
     intro g hg
     cases hg
     refine { hinv.intern f active with whnf := ?_ }
@@ -975,7 +978,7 @@ theorem Inv.record_expensive {W G Δ} {en out : nbe.Engine} {v : nbe.V}
       · obtain ⟨fp, _, call⟩ := bind_eq_ok call
         obtain ⟨roots, push, call⟩ := bind_eq_ok call
         cases Result.ok_injective call
-        apply inv.of_scratch (by rw [mode]; rfl)
+        apply inv.of_scratch (by rw [mode]; exact ⟨_, rfl, trivial⟩)
         intro g hg
         cases hg
         refine { inv.intern f mode with redo := ?_ }

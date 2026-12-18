@@ -1021,6 +1021,7 @@ def ExtendPost (e : nbe.Engine) (parent : nbe.EnvId) (value : nbe.V)
     e'.s.envs = e.s.envs ∧ e'.s.frame_values = e.s.frame_values ∧
     ∃ nd, (EngineRd e).envAt r = some nd ∧ nd.parent = parent ∧ nd.value = value) ∨
    ((EngineRd e).envAt r = none ∧
+    e.s.envs.val <+: e'.s.envs.val ∧
     (∀ e0, ExtHas e' e0 → e0 = r ∨ ExtHas e e0) ∧
     (∀ e0 nd, (EngineRd e').envAt e0 = some nd → e0 = r ∨ (EngineRd e).envAt e0 = some nd) ∧
     (∀ (e0 : nbe.EnvId) raw, e'.s.envs.val[e0.val]? = some raw →
@@ -1169,7 +1170,7 @@ private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.
     | chain he0 hf _ _ _ _ _ => rw [hnewAt] at he0; cases he0; exact absurd rfl hf
   refine ⟨hstExt, ⟨ei1, hready1, rfl, rfl⟩, ?_, hch1, hext1, hpushAny _ (.refl _) σ a (henv.mono hstExt) (ha.mono hstExt), rfl,
     .inr ⟨by simp [Rd.envAt, List.getElem?_eq_none (by omega : e.s.envs.val.length ≤ i3.val)],
-      ext_insert hsub hentries rfl rfl,
+      ⟨_, henvs1Val.symm⟩, ext_insert hsub hentries rfl rfl,
       hnewAtOnly,
       fun e0 raw hraw => by
         change envs1.val[e0.val]? = some raw at hraw
@@ -1654,7 +1655,7 @@ private theorem extend_dense_pos_finish {e e' : nbe.Engine} {s1 : nbe.Store}
   exact ⟨hstExt, ⟨ei1, hready2, rfl, rfl⟩, envsFit, hch2, hext2,
     hpushAny _ (.refl _) σ a (henv.mono hstExt) (ha.mono hstExt), he'Eq,
     .inr ⟨by simp [Rd.envAt, List.getElem?_eq_none (by omega : e.s.envs.val.length ≤ i3.val)],
-      ext_insert hsub hentries rfl rfl,
+      ⟨_, henvs1Val.symm⟩, ext_insert hsub hentries rfl rfl,
       hnewAtOnly,
       fun e0 raw hraw => by
         change envs1.val[e0.val]? = some raw at hraw
@@ -1883,7 +1884,7 @@ private theorem extend_dense_zero_finish {e e' : nbe.Engine} {s1 : nbe.Store}
   exact ⟨hstExt, ⟨ei1, hready2, rfl, rfl⟩, envsFit, hch2, hext2,
     hpushAny _ (.refl _) σ a (henv.mono hstExt) (ha.mono hstExt), he'Eq,
     .inr ⟨by simp [Rd.envAt, List.getElem?_eq_none (by omega : e.s.envs.val.length ≤ i3.val)],
-      ext_insert hsub hentries rfl rfl,
+      ⟨_, henvs1Val.symm⟩, ext_insert hsub hentries rfl rfl,
       hnewAtOnly,
       fun e0 raw hraw => by
         change envs1.val[e0.val]? = some raw at hraw
