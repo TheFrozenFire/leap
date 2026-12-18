@@ -5947,15 +5947,30 @@ fn emit_status_row_to_writers(
     let denom = total.max(index);
     let progress = format!("[{index}/{denom}]");
     if status == Some("blocked") {
-        // A module whose imports failed: its job and its `irArts` job fail with them and log nothing, which Lake
-        // shows only in verbose progress.
-        if cfg.show_progress() && !cfg.use_ansi && cfg.is_verbose() {
-            writeln!(w, "✔ {progress} Ran {m}").expect("write the build's log");
-            if !scope.no_ir_arts.contains(stripped.as_str()) {
-                writeln!(w, "✔ {progress} Ran {m}:irArts").expect("write the build's log");
+        // A module whose imports failed: its job fails with them, its log the import info's warnings, logged before
+        // the imports are fetched; its `irArts` job fails with it and logs nothing.
+        let warnings = plan_warnings.get(stripped.as_str()).copied().unwrap_or_default();
+        let lv = (!warnings.is_empty()).then_some(LogLevel::Warning);
+        let failed = (cfg.replay_deps || is_target) && lv.is_some_and(|lv| lv >= cfg.fail_level);
+        let has_output = failed || lv.is_some_and(|lv| lv >= cfg.out_level);
+        let verbose_progress = cfg.show_progress() && !cfg.use_ansi && cfg.is_verbose();
+        if has_output || verbose_progress {
+            clear_transient_on(cfg.stream, w);
+            let icon = if has_output { '⚠' } else { '✔' };
+            let verb = if failed { "Running" } else { "Ran" };
+            let header = format!("{icon} {progress} {verb} {m}");
+            writeln!(w, "{}", format_status_header(&header, cfg.use_ansi, false, has_output, lv)).expect("write the build's log");
+            if has_output {
+                for warning in warnings {
+                    writeln!(w, "{warning}").expect("write the build's log");
+                }
             }
         }
-        return Vec::new();
+        if verbose_progress && !scope.no_ir_arts.contains(stripped.as_str()) {
+            writeln!(w, "✔ {progress} Ran {m}:irArts").expect("write the build's log");
+        }
+        let _ = w.flush();
+        return failed.then(|| m.to_owned()).into_iter().collect();
     }
     let mut lines: Vec<(&'static str, String)> = plan_warnings
         .get(stripped.as_str())
@@ -10958,6 +10973,16 @@ package dep
         assert_eq!(err, "✔ [2/2] Ran App.UsesA\n✔ [2/2] Ran App.UsesA:irArts\n");
         let (failed, _out, err) = emit_captured(&row_blocked, "", 2, 2, cfg_default, false, &scope_a);
         assert!(failed.is_empty() && err.is_empty(), "got: {failed:?} {err}");
+        // Its log holds its import info's warnings, logged before its imports failed.
+        let row_blocked_warned = serde_json::json!({"module": "Ext.WarnA", "status": "blocked", "cached": false});
+        let (mut out_buf, mut err_buf) = (Vec::new(), Vec::new());
+        let failed = super::emit_status_row_to_writers(
+            std::path::Path::new("."), &files, &warned, &row_blocked_warned, "", 1, 2, cfg_wfail_plain, false, &scope_a, &mut out_buf, &mut err_buf,
+        );
+        assert_eq!(failed, ["Ext.WarnA"]);
+        let err = String::from_utf8(err_buf).expect("utf-8 stderr");
+        assert!(err.starts_with("⚠ [1/2] Running Ext.WarnA\nwarning: "), "got: {err}");
+        assert_eq!(err.matches("designed for use with the module system").count(), 1, "got: {err}");
 
         // Unrelated scheduled-only dependency (`Ext.WarnA` during dep-miss build of `App.UsesB`):
         // must NEVER fail `--wfail` or leak into raw lean whether cached or fresh.
