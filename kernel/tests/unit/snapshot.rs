@@ -843,6 +843,10 @@ mod tests {
         use num_bigint::BigUint;
         const IMAGE: &str = "LEAP_TEST_NAT_IMAGE";
         let Some(path) = std::env::var_os(IMAGE) else {
+            // Default 128 MiB limit accepts the Nat alias conversion fixture.
+            let (alias_res, _) = Input::new(NonZeroUsize::MIN)
+                .read_and_check(crate::fixtures::text!("tests/nat-alias-conversion").as_bytes(), None);
+            alias_res.unwrap();
             let fixture = Fixture::new();
             let mut input = Input::new(NonZeroUsize::MIN);
             input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
@@ -942,6 +946,11 @@ mod tests {
         checks(&mut thawed);
         checks(&mut thawed);
         assert_eq!(crate::native::VERIFICATIONS.with(|n| n.get()), 0);
+        // Conversion-order resource-cutoff regression: unfolding `oneAlias` to `Nat.succ Nat.zero` avoids numeral reduction,
+        // so Leap accepts `t` even when `LEAN_NAT_MAX_SIZE` is 0 or 7 (while stock Lean refuses it below 8).
+        let (alias_res, _) = Input::new(NonZeroUsize::MIN)
+            .read_and_check(crate::fixtures::text!("tests/nat-alias-conversion").as_bytes(), None);
+        alias_res.unwrap();
         // Declaration check (multi-threaded flush) honours the same process limit.
         let cp = thawed.checkpoint().unwrap();
         let def_name = thawed.str_name(0, "TestNatLit");

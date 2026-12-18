@@ -28,6 +28,8 @@ def generate(root: Path):
         (slices / (name + ".ndjson")).write_bytes(export(source, [name]))
     gate = KERNEL / "tests" / "lean-deviations" / "Gate.lean"
     (tests / "opaque-theorem-major.ndjson").write_bytes(export(gate, ["Issue.gateT"]))
+    nat_alias = KERNEL / "tests" / "lean-deviations" / "NatAlias.lean"
+    (tests / "nat-alias-conversion.ndjson").write_bytes(export(nat_alias, ["t"]))
     small.generate(root)
     verification.generate(root)
 
