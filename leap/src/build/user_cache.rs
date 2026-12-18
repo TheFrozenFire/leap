@@ -1470,7 +1470,7 @@ mod tests {
     fn conditional_entries_verify_and_promote_across_opposite_parity_checkouts() {
         let root = std::env::temp_dir().join(format!("leap-user-cache-conditional-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
+        let cache = UserCache::open_in(root.clone(), None);
         let build = root.join("build");
         // Checkouts `a` and `ccc` have paths of one parity, `bb` of the other.
         for dir in [&cache.store, &cache.index, &cache.modules, &build, &root.join("a/Pkg"), &root.join("bb/Pkg"), &root.join("ccc/Pkg")] {
