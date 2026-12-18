@@ -86,7 +86,7 @@ theorem RetainedFrame.sessionArgsAt {ev : CallEvent} (args : SessionArgs ev.call
   all_goals try first | rfl | exact h.1
   all_goals simp only [Leap.EndStatement.sessionArgsAt]
   all_goals rw [h.1]
-  case commitCp | rollbackCheckpoint => simp only [h.2.1]; rfl
+  case commitCheckpoint | rollbackCheckpoint => simp only [h.2.1]; rfl
   all_goals
     cases args with
     | mk x hx => simp only [dite_eq_left hx]; rfl

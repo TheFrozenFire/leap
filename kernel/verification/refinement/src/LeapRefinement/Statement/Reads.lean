@@ -28,7 +28,7 @@ structure Roles {ζ : Sigs} (E : Env ζ) where
   indDecor : ∀ {ι} (η : Head ζ (.inductive ι)), Option (IndBlockDecor E η)
   coordInj : ∀ n₁ n₂ rc, coord n₁ = some rc → coord n₂ = some rc → n₁ = n₂
   disjointFromBase : ∀ n rc, coord n = some rc →
-    rc.entryIndex ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map seed.sigs).position
+    rc.entryIndex ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map basePrefix.sigs).position
 
 /-- The seed's `PUnit`, as a head of `E`. -/
 def Roles.baseEnvHead {ζ : Sigs} {E : Env ζ} (ρ : Roles E) : Head ζ (.inductive PUnit.sig) :=

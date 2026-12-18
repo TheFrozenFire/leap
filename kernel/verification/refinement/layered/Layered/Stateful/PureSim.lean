@@ -2389,7 +2389,7 @@ private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : Simp
     (hrun : pureSessionProgram.entry c args q = .ok (out, [])) :
     sessionSourceCall c args = .ok out := by
   cases c <;> try exact hcall.elim
-  case strName iid pfx text =>
+  case mkStrName iid pfx text =>
     obtain ⟨inp, hsize⟩ := args
     have hin : hst.inputs iid = some inp := by
       change (hst.inputs iid).bind (fun x => if ht : text.toUTF8.size ≤ Usize.max
@@ -2409,7 +2409,7 @@ private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : Simp
       (fun fm hf => by rw [hintern] at hf; exact nomatch hf)
       (fun fm hf => by
         rw [show inp.env.name_map.deref.flat = none from hmap] at hf; exact nomatch hf) hq hrun'
-  case numName iid pfx k =>
+  case mkNumName iid pfx k =>
     have hin : hst.inputs iid = some args := hresolve
     obtain ⟨hphys, _⟩ := hostSim_input hsim hin
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hmap, hintern, -⟩ := hphys.unpacked
@@ -2598,7 +2598,7 @@ private theorem otherSourceGraph {c : Call} {ret : CallReturn c} {args : SimpleA
     ∃ (hpost : HostState) (obs : HostObs c), hpost.toSimple = post ∧
       hpost.nextTokenEvent = hst.nextTokenEvent ∧ StepGraph hst ⟨c, hst, ret, hpost, obs⟩ := by
   cases c <;> try exact hcall.elim
-  case strName iid pfx text =>
+  case mkStrName iid pfx text =>
     obtain ⟨inp, hsize⟩ := args
     have hin : hst.inputs iid = some inp := by
       change (hst.inputs iid).bind (fun x => if ht : text.toUTF8.size ≤ Usize.max
@@ -2609,7 +2609,7 @@ private theorem otherSourceGraph {c : Call} {ret : CallReturn c} {args : SimpleA
       simpa only [he] using hf
     exact ⟨updateHostInput hst iid out, ⟨[], [], hst.limits, [], []⟩, Option.some.inj hleave, rfl,
       graphNoDrops hst, inp, out, hsize, hin, hsource, graphUpdateInput⟩
-  case numName iid pfx value =>
+  case mkNumName iid pfx value =>
     exact ⟨updateHostInput hst iid out, ⟨[], [], hst.limits, [], []⟩, Option.some.inj hleave, rfl,
       graphNoDrops hst, args, out, hresolve, hsource, graphUpdateInput⟩
   case level iid u =>
@@ -2679,7 +2679,7 @@ theorem simple_other_step {draws draws' : Draws} {pre post : SimpleState} {ev : 
       rw [ctrSame iid]
       exact oldCtr iid
   · cases c
-    case releaseMem iid =>
+    case releaseCheckingMemory iid =>
       change parse.Input at out
       have hin : hst.inputs iid = some args := resolved
       have hleave : some (hst.toSimple.updateInput iid out) = some post := leave
