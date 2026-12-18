@@ -3034,7 +3034,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 let i0 = crate::instr::raw();
                 e.complete_command_info(0, &top_ref);
                 let linted = match lint_command(e, &cx.unloaded, stages, &top_ref, lint_in_place, true) {
-                    Ok(linted) => linted.map(|_| ()),
+                    Ok((linted, _)) => linted.map(|_| ()),
                     Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
                 };
                 let linted = linted.and_then(|()| if lint_in_place { e.report_task_logs(0) } else { Ok(()) });
@@ -3294,16 +3294,19 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
 pub(super) fn lint_command(
     e: &mut crate::elab::Elab<crate::meta::Meta>, unloaded: &Option<String>, stages: &mut Stages, top_ref: &crate::syntax::Syntax,
     lint_in_place: bool, kernel_ready: bool,
-) -> Result<crate::meta::R<Vec<crate::elab::info_tree::LeanTree>>, String> {
-    let own: Vec<crate::name::Name> = e.m.kernel_pending.to_vec();
-    let kernel_first = !lint_in_place || !e.m.opts.elab_async;
+) -> Result<(crate::meta::R<Vec<crate::elab::info_tree::LeanTree>>, bool), String> {
+    // The command's declarations the linters see the kernel's results of: all of them when the linters wait for the
+    // command's tasks, else those checked in place (added without `Elab.async`).
+    let own: Vec<crate::name::Name> = e.effects.consts.iter().map(|c| c.name)
+        .filter(|&n| !lint_in_place || !e.declared_async(n)).collect();
     let mut attempt = e.begin_linter_attempt();
     let mut linted = e.lean_meta_frontend_linters_with_trees(top_ref);
     let fired = match e.end_linter_attempt(&mut attempt) {
         Ok(fired) => fired,
         Err(x) => { linted = Err(x); false }
     };
-    if linted.is_ok() && fired && kernel_first && kernel_ready && !own.is_empty() {
+    let waited = linted.is_ok() && fired && kernel_ready && !own.is_empty();
+    if waited {
         submit_declarations(&mut e.m, unloaded, stages)?;
         // The command's own refusals; the earlier commands' stay for their reports.
         let refusals = match &mut e.m.kernel {
@@ -3327,7 +3330,7 @@ pub(super) fn lint_command(
         }
     }
     e.clear_linted_trees();
-    Ok(linted)
+    Ok((linted, waited))
 }
 
 pub(super) fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, stages: &mut Stages) -> Result<(), String> {

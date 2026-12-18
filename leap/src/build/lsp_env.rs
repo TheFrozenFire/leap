@@ -1716,6 +1716,8 @@ impl LspSession {
 
             let t_cmd_elab0 = log_startup.then(std::time::Instant::now);
             let mut cmd_info_trees: Vec<crate::elab::info_tree::LeanTree> = Vec::new();
+            // Whether the command's linters had the kernel check its declarations: the kernel moved on.
+            let mut lint_checked = false;
             let cmd = crate::elab::command::HandlerCommand::Elaborate(stx.clone());
             let mut todo = std::collections::VecDeque::from([(
                 cmd,
@@ -1791,8 +1793,12 @@ impl LspSession {
                     self.cx.e.complete_command_info(0, &top_ref);
                     let kernel_ready = !self.cx.e.m.kernel.as_ref().is_some_and(|k| k.has_pending_imports());
                     match super::driver::lint_command(&mut self.cx.e, &self.cx.unloaded, &mut stages, &top_ref, lint_in_place, kernel_ready) {
-                        Ok(Ok(trees)) => cmd_info_trees = trees,
-                        Ok(Err(x)) => {
+                        Ok((Ok(trees), waited)) => {
+                            cmd_info_trees = trees;
+                            lint_checked = waited;
+                        }
+                        Ok((Err(x), waited)) => {
+                            lint_checked = waited;
                             let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
                         }
                         Err(reason) => extra_diags.push(fatal_header_diagnostic(file_map, cmd_start, reason)),
@@ -1935,7 +1941,7 @@ impl LspSession {
             let env_len = self.cx.e.m.env.len();
             let kernel_cp = if imports_in_flight || submitted_async.is_some() || pending_kernel.is_some() {
                 None
-            } else if depth_grew_sync {
+            } else if depth_grew_sync || lint_checked {
                 self.cx.e.m.kernel.as_mut().and_then(|k| k.command_checkpoint(env_len).ok())
             } else {
                 self.snapshots.last().and_then(|s| s.kernel.clone())

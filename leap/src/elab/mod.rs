@@ -834,6 +834,12 @@ pub struct Elab<C: Core> {
 
 
 impl<C: Core> Elab<C> {
+    /// Whether the declaration `n` the file's commands added was added under `Elab.async` (its own options), the
+    /// command's options for one without its own.
+    pub(crate) fn declared_async(&self, n: Name) -> bool {
+        self.declaration_options.get(&n).map_or(self.m.opts().elab_async, |(opts, _)| opts.elab_async)
+    }
+
     /// Roll the auxiliary declarations, auxiliary lemmas and module matchers back to these lengths.
     pub(crate) fn truncate_module_lists(&mut self, aux_decls: usize, aux_lemmas: usize, matchers: usize) {
         self.aux_decls.truncate(aux_decls);
