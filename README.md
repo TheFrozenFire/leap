@@ -27,12 +27,15 @@ For the full CLI reference, flags, toolchains, caches, editor setup, platform de
 
 leap 4.36-0.9 against stock Lean 4.36.0 on Mathlib, on a 14-core Intel Core Ultra 5 235:
 
-| | Stock Lean | leap | |
+| Time | Stock Lean | leap | |
 | --- | ---: | ---: | ---: |
 | Mathlib from source | 27m 56s | 14m 33s | 1.92× faster |
-| Peak memory | 4.9 GiB | 2.5 GiB | 0.51× |
 | New project, cache download + build | 28s | 1m 05s | 2.37× slower |
-| Peak memory | 0.5 GiB | 1.2 GiB | 2.30× |
+
+| Peak memory | Stock Lean | leap | |
+| --- | ---: | ---: | ---: |
+| Mathlib from source | 4.9 GiB | 2.5 GiB | 0.51× |
+| New project, cache download + build | 0.5 GiB | 1.2 GiB | 2.30× |
 
 [Mathlib benchmarks](bench/mathlib.md) has the method and full figures, and the [project build comparison](bench/projects/README.md) covers other Lean projects.
 
