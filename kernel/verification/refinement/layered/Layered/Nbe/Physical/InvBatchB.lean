@@ -1157,6 +1157,274 @@ private theorem vec_clone_u32_val_b {v v' : alloc.vec.Vec U32}
   rw [hs, WP.spec_ok] at hsp
   exact congrArg Slice.val hsp.symm
 
+/-- Allocate the substitution and its root together. A root reconstructed from a
+captured key uses the same allocation as a fresh declaration lookup. -/
+theorem Inv.allocateSubst {W G Δ} {en result : nbe.Engine} {n : U32} {levels : nbe.List}
+    {d : DeclInfo} {us : List Lvl} {key : U64} {s1 i2 : U32} {aArc : alloc.sync.Arc (Slice U32)}
+    {v1 : alloc.vec.Vec nbe.EnvNode} {v3 : alloc.vec.Vec nbe.Subst}
+    (hinv : Inv W G Δ en) (hd : W.decl n = some d) (hl : (EngineRd en).LvlsReads levels us)
+    (hkey : table.pack n levels = ok key) (haArcVal : aArc.val = d.params)
+    (hs1 : nbe.id (alloc.vec.Vec.len en.s.substs) = ok s1)
+    (hi2 : nbe.env_id (alloc.vec.Vec.len en.s.envs) = ok i2)
+    (hv1 : alloc.vec.Vec.push en.s.envs ⟨i2, 0#u32, 0#u32, s1, i2, nbe.ROOT, 0#u64⟩ = ok v1)
+    (hv3 : alloc.vec.Vec.push en.s.substs ⟨aArc, levels, i2⟩ = ok v3)
+    (htSub : nbe.region.Engine.insert_subst_id
+      { en with s := { en.s with envs := v1, substs := v3 } } key s1 = ok result) :
+    ∃ G', EnginePost W G Δ en result G' ∧ result.first_trial_env = en.first_trial_env ∧
+      SubstEntry W (EngineRd result) key s1 ∧
+      EnvRep (EngineRd result) i2
+        (.mk (some (if d.params.length = us.length then substOf d.params us else id)) []) ∧
+      G'.handles.env i2 = .independent := by
+  obtain ⟨shape, clear, appended, edit, put⟩ := insert_subst_effect
+    (e := { en with s := { en.s with envs := v1, substs := v3 } })
+    hinv.clearable.subst_ids (pack_ne_empty_right hkey (list_read_lt_max hinv.clearable hl)) htSub
+  rw [shape]
+  have hs1Props : s1.val = en.s.substs.val.length ∧ s1 ≠ nbe.NONE := nbe_id_spec_b hs1
+  have hi2Env := env_id_spec hi2
+  have hi2Props : i2.val = en.s.envs.val.length ∧ i2 ≠ nbe.NONE :=
+    ⟨hi2Env.1, fun heq => by
+      have h1 : i2.val = nbe.NONE.val := congrArg UScalar.val heq
+      have h2 : nbe.NONE.val = U32.max := by
+        simp [nbe.NONE, core.num.U32.MAX, U32.max, U32.numBits, U32.rMax]
+      have h3 : U32.max = 2 ^ 32 - 1 := by
+        simp [U32.max, U32.numBits]
+      omega⟩
+  have hi2Fw : frameWord i2 = nbe.NONE := frameWord_of_lt hi2Env.2
+  let newEnvNode : nbe.EnvNode :=
+    { parent := i2, value := 0#u32, len := 0#u32, subst := s1,
+      link := i2, pruned := nbe.ROOT, presence := 0#u64 }
+  let newSubst : nbe.Subst := { params := aArc, levels := levels, root := i2 }
+  have hv1Val : v1.val = en.s.envs.val ++ [newEnvNode] := by
+    unfold alloc.vec.Vec.push at hv1
+    dsimp only at hv1
+    split at hv1
+    · cases Result.ok_injective hv1; simp [newEnvNode]
+    · simp at hv1
+  have hv3Val : v3.val = en.s.substs.val ++ [newSubst] := by
+    unfold alloc.vec.Vec.push at hv3
+    dsimp only at hv3
+    split at hv3
+    · cases Result.ok_injective hv3; simp [newSubst]
+    · simp at hv3
+  let en1 : nbe.Engine :=
+    { en with s := { en.s with envs := v1, substs := v3, subst_ids := result.s.subst_ids },
+              region := result.region, region_subst_keys := result.region_subst_keys }
+  have hx : StoreExtends (EngineRd en) (EngineRd en1) :=
+    { levels := fun _ _ h => h
+      vals := fun _ _ h => h
+      envs := fun e nd hnd => by
+        simp only [Rd.envAt, Option.map_eq_some_iff] at hnd ⊢
+        obtain ⟨raw, hraw, rfl⟩ := hnd
+        have hlt := (List.getElem?_eq_some_iff.mp hraw).1
+        exact ⟨raw, by change v1.val[e.val]? = some raw; rw [hv1Val, List.getElem?_append_left hlt]; exact hraw, rfl⟩
+      spines := fun _ _ h => h
+      spine_args := fun _ _ h => h
+      frame_values := fun _ _ h => h
+      lists := fun _ _ h => h
+      nats := fun _ _ h => h
+      substs := fun idx sb hsb => by
+        have hlt := (List.getElem?_eq_some_iff.mp hsb).1
+        change v3.val[idx]? = some sb
+        rw [hv3Val, List.getElem?_append_left hlt]; exact hsb
+      locals := fun _ _ h => h }
+  let G' := G.withEnv i2 .independent
+  have hi2Fresh : (EngineRd en).envAt i2 = none := by
+    simp [Rd.envAt, List.getElem?_eq_none (Nat.le_of_eq hi2Props.1.symm)]
+  have hg : GhostExtends G G' (EngineRd en) := Ghost.withEnv_extends hi2Fresh
+  have hGi2 : G'.handles.env i2 = .independent := by simp [G', Ghost.withEnv]
+  have hnewEnvAt : (EngineRd en1).envAt i2 = some (Rd.EnvCore.ofNode newEnvNode) := by
+    simp only [Rd.envAt, Option.map_eq_some_iff]
+    refine ⟨newEnvNode, ?_, rfl⟩
+    change v1.val[i2.val]? = some newEnvNode
+    rw [hv1Val, hi2Props.1, List.getElem?_append_right (Nat.le_refl _)]; simp
+  have hnewSubstAt : en1.s.substs.val[s1.val]? = some newSubst := by
+    change v3.val[s1.val]? = some newSubst
+    rw [hv3Val, hs1Props.1, List.getElem?_append_right (Nat.le_refl _)]; simp
+  have hrepNew : EnvRep (EngineRd en1) i2 (CEnv.mk (some (if d.params.length = us.length then substOf d.params us else id)) []) :=
+    .root hnewEnvAt (by simp [Rd.EnvCore.ofNode, newEnvNode, hi2Fw]) rfl
+      (.inr ⟨hs1Props.2, newSubst, us, hnewSubstAt, hx.lvls hl,
+        by simp [newSubst, haArcVal]⟩)
+  have hch1 : EnvChainOK (EngineRd en1) := by
+    intro e nd he hfs hne0
+    simp only [Rd.envAt, Option.map_eq_some_iff] at he
+    obtain ⟨raw, hraw, rfl⟩ := he
+    change v1.val[e.val]? = some raw at hraw
+    rw [hv1Val] at hraw
+    by_cases hlt : e.val < en.s.envs.val.length
+    · rw [List.getElem?_append_left hlt] at hraw
+      obtain ⟨bn, hbn, h1, h2, hpar⟩ := hinv.cache.envChain e _ (by simp [Rd.envAt, hraw]) hfs hne0
+      refine ⟨bn, hx.envs _ _ hbn, h1, h2, ?_⟩
+      rcases hpar with h3 | ⟨pn, hpn, h4, h5, h6, h7⟩
+      · exact .inl h3
+      · exact .inr ⟨pn, hx.envs _ _ hpn, h4, h5, h6, h7⟩
+    · have hle := (List.getElem?_eq_some_iff.mp hraw).1
+      simp only [List.length_append, List.length_singleton] at hle
+      have heLen : e.val = en.s.envs.val.length := by omega
+      rw [heLen, List.getElem?_append_right (Nat.le_refl _)] at hraw
+      simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hraw
+      subst hraw; exact absurd (by simp [Rd.EnvCore.ofNode, newEnvNode, hi2Fw]) hne0
+  have hsroots1 : SubstRootsOK (EngineRd en1) ∧ G'.handles.env nbe.ROOT = .independent ∧
+      ∀ (idx : Nat) (sb : nbe.Subst), en1.s.substs.val[idx]? = some sb →
+        G'.handles.env sb.root = .independent := by
+    obtain ⟨⟨rn0, hrn0, h1, h2, h3⟩, hsr⟩ := hinv.cache.substRoots
+    refine ⟨⟨⟨rn0, hx.envs _ _ hrn0, h1, h2, h3⟩, fun idx sb hsb => ?_⟩,
+      (hg.envs _ _ hrn0).trans hinv.cache.substRootsOrigin.1, fun idx sb hsb => ?_⟩
+    · change v3.val[idx]? = some sb at hsb
+      rw [hv3Val] at hsb
+      by_cases hlt : idx < en.s.substs.val.length
+      · rw [List.getElem?_append_left hlt] at hsb
+        obtain ⟨rn, hrn, ha', hb', hc'⟩ := hsr idx sb hsb
+        exact ⟨rn, hx.envs _ _ hrn, ha', hb', hc'⟩
+      · have hle := (List.getElem?_eq_some_iff.mp hsb).1
+        simp only [List.length_append, List.length_singleton] at hle
+        have hidxEq : idx = en.s.substs.val.length := by omega
+        rw [hidxEq, List.getElem?_append_right (Nat.le_refl _)] at hsb
+        simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hsb
+        subst hsb
+        exact ⟨Rd.EnvCore.ofNode newEnvNode, hnewEnvAt,
+          by simp [Rd.EnvCore.ofNode, newEnvNode, hi2Fw], rfl, hs1Props.1.trans hidxEq.symm⟩
+    · change v3.val[idx]? = some sb at hsb
+      rw [hv3Val] at hsb
+      by_cases hlt : idx < en.s.substs.val.length
+      · rw [List.getElem?_append_left hlt] at hsb
+        obtain ⟨rn, hrn, _, _, _⟩ := hsr idx sb hsb
+        exact (hg.envs _ _ hrn).trans (hinv.cache.substRootsOrigin.2 idx sb hsb)
+      · have hle := (List.getElem?_eq_some_iff.mp hsb).1
+        simp only [List.length_append, List.length_singleton] at hle
+        have hidxEq : idx = en.s.substs.val.length := by omega
+        rw [hidxEq, List.getElem?_append_right (Nat.le_refl _)] at hsb
+        simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hsb
+        subst hsb; exact hGi2
+  have hkey1 : KeyEnvCacheOK W G' (EngineRd en1) :=
+    hinv.cache.keyEnv.mono hx hg (fun _ _ h => h) (fun _ h => h)
+      (fun e raw hraw => by
+        change v1.val[e.val]? = some raw at hraw
+        rw [hv1Val] at hraw
+        by_cases hlt : e.val < en.s.envs.val.length
+        · rw [List.getElem?_append_left hlt] at hraw; exact .inl hraw
+        · have hle := (List.getElem?_eq_some_iff.mp hraw).1
+          simp only [List.length_append, List.length_singleton] at hle
+          have heLen : e.val = en.s.envs.val.length := by omega
+          rw [heLen, List.getElem?_append_right (Nat.le_refl _)] at hraw
+          simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hraw
+          subst hraw; exact .inr ⟨rfl, .inl hi2Fw⟩)
+      (fun _ h _ => h) (fun _ _ _ h => h) (fun _ _ h => h)
+  have entry : SubstEntry W (EngineRd en1) key s1 :=
+    ⟨n, levels, d, newSubst, pack_val hkey, hs1Props.2, hd, hnewSubstAt, haArcVal, rfl⟩
+  have hsids1 : SubstIdsOK W (EngineRd en1) := by
+    intro k s0 hhas
+    rcases appended k s0 hhas with ⟨rfl, rfl⟩ | hold
+    · exact entry
+    · exact SubstEntry.mono (hinv.cache.substIds k s0 hold) hx
+  have hcl1 : StoreClearable en1.s := by
+    have envBound : v1.val.length ≤ U32.max := by
+      rw [hv1Val, List.length_append, List.length_singleton, ← hi2Props.1]
+      have : U32.max = 2 ^ 32 - 1 := by simp [U32.max, U32.numBits]
+      omega
+    have substBound : v3.val.length ≤ U32.max := by
+      rw [hv3Val, List.length_append, List.length_singleton, ← hs1Props.1]
+      exact Nat.succ_le_of_lt (nbe_id_spec hs1).2
+    exact { hinv.clearable with
+      subst_ids := clear
+      envsBound := envBound
+      substsBound := substBound
+      initialized := fun hs => ⟨(hinv.clearable.initialized hs).1, by
+        change v1.val ≠ []
+        simp [hv1Val]⟩ }
+  have hc' : CacheOK W G' (EngineRd en1) :=
+    hinv.cache.of_growth hx hg rfl
+      (same_vals_whnf hinv.cache hx hg rfl)
+      (same_vals_dom hinv.cache hx hg rfl)
+      (same_vals_red hinv.cache hx hg rfl)
+      rfl (fun _ _ h => h) (fun _ _ h => h) rfl (fun _ _ h => h) (fun _ _ h => h)
+      rfl rfl rfl (fun _ _ h => h)
+      ⟨hinv.cache.sorts.mono hx (fun _ _ h => h), hinv.cache.sortsOrigin_mono hg (fun _ _ h => h)⟩
+      ⟨hinv.cache.vars.mono hx (fun _ _ h => h), hinv.cache.varsOrigin_mono hx hg (fun _ _ h => h)⟩
+      ⟨hinv.cache.heads.mono hx rfl (fun _ _ h => h), hinv.cache.headsOrigin_mono hx hg (fun _ _ h => h)⟩
+      ⟨hinv.cache.literals.mono hx (fun _ _ h => h), hinv.cache.literalsOrigin_mono hg (fun _ _ h => h)⟩
+      ⟨hinv.cache.natIds.mono hx (fun _ _ h => h), hinv.cache.natIdsOrigin_mono hg (fun _ _ h => h)⟩
+      (hinv.cache.listTables.mono hx (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h))
+      (hinv.cache.imported.mono hx rfl) (hinv.cache.constLists.mono hx rfl)
+      (hinv.cache.constSubstLists.mono hx (fun _ _ h => h))
+      (hinv.cache.substLevels.mono hx rfl) (hinv.cache.substLists.mono hx rfl)
+      ⟨hinv.cache.extended.mono hx (fun _ h => h), hinv.cache.extendedOrigin_mono hx hg (fun _ h => h)⟩
+      hch1 hsroots1 rfl hkey1 rfl hsids1
+  have henvsRead1 : EnvsReadOK (EngineRd en1) := by
+    refine ⟨fun e0 nd he0 => ?_, ?_⟩
+    · simp only [Rd.envAt, Option.map_eq_some_iff] at he0
+      obtain ⟨raw, hraw, rfl⟩ := he0
+      change v1.val[e0.val]? = some raw at hraw
+      rw [hv1Val] at hraw
+      by_cases hlt : e0.val < en.s.envs.val.length
+      · rw [List.getElem?_append_left hlt] at hraw
+        obtain ⟨σ0, hσ0⟩ := hinv.envsRead.1 e0 (Rd.EnvCore.ofNode raw) (by simp [Rd.envAt, hraw])
+        exact ⟨σ0, hσ0.mono hx⟩
+      · have hle := (List.getElem?_eq_some_iff.mp hraw).1
+        simp only [List.length_append, List.length_singleton] at hle
+        have heEq : e0 = i2 := UScalar.eq_of_val_eq (by omega)
+        subst heEq; exact ⟨_, hrepNew⟩
+    · change v1.val[nbe.NONE.val]? = none
+      rw [hv1Val]
+      have hge : en.s.envs.val.length ≤ nbe.NONE.val :=
+        List.getElem?_eq_none_iff.mp hinv.envsRead.2
+      have hltNone : en.s.envs.val.length < nbe.NONE.val := by
+        have : i2.val ≠ nbe.NONE.val := fun heq => hi2Props.2 (UScalar.eq_of_val_eq heq)
+        omega
+      exact List.getElem?_eq_none (by simp; omega)
+  have henvOrigin1 : EnvOriginOK G' (EngineRd en1) := by
+    intro e0 σ0 j v0 hrep0 hcell0
+    obtain ⟨nd0, hnd0, _, _⟩ := hrep0.node
+    by_cases heq : e0 = i2
+    · subst heq
+      cases hcell0 with
+      | consZero he _ hne => rw [hnewEnvAt] at he; cases he; exact absurd (by simp [Rd.EnvCore.ofNode, newEnvNode, hi2Fw]) hne
+      | consSucc he _ hne _ => rw [hnewEnvAt] at he; cases he; exact absurd (by simp [Rd.EnvCore.ofNode, newEnvNode, hi2Fw]) hne
+      | dense he hne _ _ _ => rw [hnewEnvAt] at he; cases he; exact absurd (by simp [Rd.EnvCore.ofNode, newEnvNode, hi2Fw]) hne
+      | frame he hne _ _ _ _ _ => rw [hnewEnvAt] at he; cases he; exact absurd (by simp [Rd.EnvCore.ofNode, newEnvNode, hi2Fw]) hne
+      | chain he hne _ _ _ _ _ => rw [hnewEnvAt] at he; cases he; exact absurd (by simp [Rd.EnvCore.ofNode, newEnvNode, hi2Fw]) hne
+    · have hndOld : (EngineRd en).envAt e0 = some nd0 := by
+        simp only [Rd.envAt, Option.map_eq_some_iff] at hnd0 ⊢
+        obtain ⟨raw, hraw, rfl⟩ := hnd0
+        change v1.val[e0.val]? = some raw at hraw
+        rw [hv1Val] at hraw
+        by_cases hlt : e0.val < en.s.envs.val.length
+        · rw [List.getElem?_append_left hlt] at hraw; exact ⟨raw, hraw, rfl⟩
+        · have hle := (List.getElem?_eq_some_iff.mp hraw).1
+          simp only [List.length_append, List.length_singleton] at hle
+          exact absurd (UScalar.eq_of_val_eq (by omega)) heq
+      obtain ⟨σOld, hσOld⟩ := hinv.envsRead.1 e0 nd0 hndOld
+      have hcellOld := hcell0.back_of_envRep hx hσOld
+      rw [hg.envOrigin hσOld]
+      exact hinv.envOrigin e0 σOld j v0 hσOld hcellOld
+  refine ⟨G', ⟨?_, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .growth hx (.edit edit)
+      (envs := fun _ _ _ _ p => p.envs.trans ⟨_, hv1Val.symm⟩)
+      (tables := by intro f hf _; rw [Region.edited_table edit hf]; rfl)⟩,
+    rfl, entry, hrepNew, hGi2⟩
+  exact
+    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
+      intern := hinv.intern.addSubst hx hg rfl entry edit
+      binders := hinv.binders.mono hx hg rfl
+      reverseKeys := hinv.reverseKeys.insert hx edit.mark hs1Props.1
+        (by change v3.val.length = _; rw [hv3Val, List.length_append, List.length_singleton, hs1Props.1])
+        entry put
+      levels := hinv.levels
+      clearable := hcl1
+      localEvalClearable := hinv.localEvalClearable
+      cache := hc'
+      valsRead := valsRead_same_vals hinv.valsRead hx rfl
+      envsRead := henvsRead1
+      envOrigin := henvOrigin1
+      valsClass := hinv.valsClass
+      closureOrigin := closureOrigin_same_vals hinv.closureOrigin hinv.valsRead hg rfl
+      neuOrigin := neuOrigin_same_vals hinv.neuOrigin hinv.valsRead hinv.localHead hx hg rfl
+      localHead := localHead_mono hinv.localHead hx hg rfl
+      frame := frame_mono hinv.frame hg rfl rfl rfl rfl
+      localEval := localEval_mono hinv.localEval hx hg rfl
+      trialEvals := trialEvals_mono hinv.trialEvals hx hg rfl
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx hg }
+
 /-- `nbe.Engine.subst_root` returns a root environment handle representing `CEnv.IsRoot d.params us`
 with independent origin, preserving `Inv` and `EnginePost` on both `Ok` and `Err`. -/
 theorem Inv.of_subst_root {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.List}
@@ -1231,262 +1499,16 @@ theorem Inv.of_subst_root {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe
         obtain ⟨v3, hv3, h⟩ := bind_eq_ok h
         obtain ⟨result, htSub, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        obtain ⟨shape, clear, appended, edit, put⟩ := insert_subst_effect
-          (e := { en with s := { en.s with envs := v1, substs := v3 } })
-          hinv.clearable.subst_ids (pack_ne_empty_right hkey (list_read_lt_max hinv.clearable hl)) htSub
-        dsimp only
-        rw [shape]
-        have hs1Props : s1.val = en.s.substs.val.length ∧ s1 ≠ nbe.NONE := nbe_id_spec_b hs1
-        have hi2Env := env_id_spec hi2
-        have hi2Props : i2.val = en.s.envs.val.length ∧ i2 ≠ nbe.NONE :=
-          ⟨hi2Env.1, fun heq => by
-            have h1 : i2.val = nbe.NONE.val := congrArg UScalar.val heq
-            have h2 : nbe.NONE.val = U32.max := by
-              simp [nbe.NONE, core.num.U32.MAX, U32.max, U32.numBits, U32.rMax]
-            have h3 : U32.max = 2 ^ 32 - 1 := by
-              simp [U32.max, U32.numBits]
-            omega⟩
-        have hi2Fw : frameWord i2 = nbe.NONE := frameWord_of_lt hi2Env.2
-        let newEnvNode : nbe.EnvNode :=
-          { parent := i2, value := 0#u32, len := 0#u32, subst := s1,
-            link := i2, pruned := nbe.ROOT, presence := 0#u64 }
-        let newSubst : nbe.Subst := { params := aArc, levels := levels, root := i2 }
-        have hv1Val : v1.val = en.s.envs.val ++ [newEnvNode] := by
-          unfold alloc.vec.Vec.push at hv1
-          dsimp only at hv1
-          split at hv1
-          · cases Result.ok_injective hv1; simp [newEnvNode]
-          · simp at hv1
-        have hv3Val : v3.val = en.s.substs.val ++ [newSubst] := by
-          unfold alloc.vec.Vec.push at hv3
-          dsimp only at hv3
-          split at hv3
-          · cases Result.ok_injective hv3; simp [newSubst]
-          · simp at hv3
         have haArcVal : aArc.val = d.params := by
           have hv2Val : v2.val = declVal.params.val := vec_clone_u32_val_b hv2
           unfold core.convert.IntoFrom.into core.convert.FromArcSliceVec at haArc
           cases Result.ok_injective haArc
           change v2.val = d.params
           rw [hv2Val, hdiP]
-        let en1 : nbe.Engine :=
-          { en with s := { en.s with envs := v1, substs := v3, subst_ids := result.s.subst_ids },
-                    region := result.region, region_subst_keys := result.region_subst_keys }
-        have hx : StoreExtends (EngineRd en) (EngineRd en1) :=
-          { levels := fun _ _ h => h
-            vals := fun _ _ h => h
-            envs := fun e nd hnd => by
-              simp only [Rd.envAt, Option.map_eq_some_iff] at hnd ⊢
-              obtain ⟨raw, hraw, rfl⟩ := hnd
-              have hlt := (List.getElem?_eq_some_iff.mp hraw).1
-              exact ⟨raw, by change v1.val[e.val]? = some raw; rw [hv1Val, List.getElem?_append_left hlt]; exact hraw, rfl⟩
-            spines := fun _ _ h => h
-            spine_args := fun _ _ h => h
-            frame_values := fun _ _ h => h
-            lists := fun _ _ h => h
-            nats := fun _ _ h => h
-            substs := fun idx sb hsb => by
-              have hlt := (List.getElem?_eq_some_iff.mp hsb).1
-              change v3.val[idx]? = some sb
-              rw [hv3Val, List.getElem?_append_left hlt]; exact hsb
-            locals := fun _ _ h => h }
-        let G' := G.withEnv i2 .independent
-        have hi2Fresh : (EngineRd en).envAt i2 = none := by
-          simp [Rd.envAt, List.getElem?_eq_none (Nat.le_of_eq hi2Props.1.symm)]
-        have hg : GhostExtends G G' (EngineRd en) := Ghost.withEnv_extends hi2Fresh
-        have hGi2 : G'.handles.env i2 = .independent := by simp [G', Ghost.withEnv]
-        have hnewEnvAt : (EngineRd en1).envAt i2 = some (Rd.EnvCore.ofNode newEnvNode) := by
-          simp only [Rd.envAt, Option.map_eq_some_iff]
-          refine ⟨newEnvNode, ?_, rfl⟩
-          change v1.val[i2.val]? = some newEnvNode
-          rw [hv1Val, hi2Props.1, List.getElem?_append_right (Nat.le_refl _)]; simp
-        have hnewSubstAt : en1.s.substs.val[s1.val]? = some newSubst := by
-          change v3.val[s1.val]? = some newSubst
-          rw [hv3Val, hs1Props.1, List.getElem?_append_right (Nat.le_refl _)]; simp
-        have hrepNew : EnvRep (EngineRd en1) i2 (CEnv.mk (some (substOf d.params us)) []) :=
-          .root hnewEnvAt (by simp [Rd.EnvCore.ofNode, newEnvNode, hi2Fw]) rfl
-            (.inr ⟨hs1Props.2, newSubst, us, hnewSubstAt, hx.lvls hl,
-              by simp [newSubst, haArcVal, hlen]⟩)
-        have hch1 : EnvChainOK (EngineRd en1) := by
-          intro e nd he hfs hne0
-          simp only [Rd.envAt, Option.map_eq_some_iff] at he
-          obtain ⟨raw, hraw, rfl⟩ := he
-          change v1.val[e.val]? = some raw at hraw
-          rw [hv1Val] at hraw
-          by_cases hlt : e.val < en.s.envs.val.length
-          · rw [List.getElem?_append_left hlt] at hraw
-            obtain ⟨bn, hbn, h1, h2, hpar⟩ := hinv.cache.envChain e _ (by simp [Rd.envAt, hraw]) hfs hne0
-            refine ⟨bn, hx.envs _ _ hbn, h1, h2, ?_⟩
-            rcases hpar with h3 | ⟨pn, hpn, h4, h5, h6, h7⟩
-            · exact .inl h3
-            · exact .inr ⟨pn, hx.envs _ _ hpn, h4, h5, h6, h7⟩
-          · have hle := (List.getElem?_eq_some_iff.mp hraw).1
-            simp only [List.length_append, List.length_singleton] at hle
-            have heLen : e.val = en.s.envs.val.length := by omega
-            rw [heLen, List.getElem?_append_right (Nat.le_refl _)] at hraw
-            simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hraw
-            subst hraw; exact absurd (by simp [Rd.EnvCore.ofNode, newEnvNode, hi2Fw]) hne0
-        have hsroots1 : SubstRootsOK (EngineRd en1) ∧ G'.handles.env nbe.ROOT = .independent ∧
-            ∀ (idx : Nat) (sb : nbe.Subst), en1.s.substs.val[idx]? = some sb →
-              G'.handles.env sb.root = .independent := by
-          obtain ⟨⟨rn0, hrn0, h1, h2, h3⟩, hsr⟩ := hinv.cache.substRoots
-          refine ⟨⟨⟨rn0, hx.envs _ _ hrn0, h1, h2, h3⟩, fun idx sb hsb => ?_⟩,
-            (hg.envs _ _ hrn0).trans hinv.cache.substRootsOrigin.1, fun idx sb hsb => ?_⟩
-          · change v3.val[idx]? = some sb at hsb
-            rw [hv3Val] at hsb
-            by_cases hlt : idx < en.s.substs.val.length
-            · rw [List.getElem?_append_left hlt] at hsb
-              obtain ⟨rn, hrn, ha', hb', hc'⟩ := hsr idx sb hsb
-              exact ⟨rn, hx.envs _ _ hrn, ha', hb', hc'⟩
-            · have hle := (List.getElem?_eq_some_iff.mp hsb).1
-              simp only [List.length_append, List.length_singleton] at hle
-              have hidxEq : idx = en.s.substs.val.length := by omega
-              rw [hidxEq, List.getElem?_append_right (Nat.le_refl _)] at hsb
-              simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hsb
-              subst hsb
-              exact ⟨Rd.EnvCore.ofNode newEnvNode, hnewEnvAt,
-                by simp [Rd.EnvCore.ofNode, newEnvNode, hi2Fw], rfl, hs1Props.1.trans hidxEq.symm⟩
-          · change v3.val[idx]? = some sb at hsb
-            rw [hv3Val] at hsb
-            by_cases hlt : idx < en.s.substs.val.length
-            · rw [List.getElem?_append_left hlt] at hsb
-              obtain ⟨rn, hrn, _, _, _⟩ := hsr idx sb hsb
-              exact (hg.envs _ _ hrn).trans (hinv.cache.substRootsOrigin.2 idx sb hsb)
-            · have hle := (List.getElem?_eq_some_iff.mp hsb).1
-              simp only [List.length_append, List.length_singleton] at hle
-              have hidxEq : idx = en.s.substs.val.length := by omega
-              rw [hidxEq, List.getElem?_append_right (Nat.le_refl _)] at hsb
-              simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hsb
-              subst hsb; exact hGi2
-        have hkey1 : KeyEnvCacheOK W G' (EngineRd en1) :=
-          hinv.cache.keyEnv.mono hx hg (fun _ _ h => h) (fun _ h => h)
-            (fun e raw hraw => by
-              change v1.val[e.val]? = some raw at hraw
-              rw [hv1Val] at hraw
-              by_cases hlt : e.val < en.s.envs.val.length
-              · rw [List.getElem?_append_left hlt] at hraw; exact .inl hraw
-              · have hle := (List.getElem?_eq_some_iff.mp hraw).1
-                simp only [List.length_append, List.length_singleton] at hle
-                have heLen : e.val = en.s.envs.val.length := by omega
-                rw [heLen, List.getElem?_append_right (Nat.le_refl _)] at hraw
-                simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hraw
-                subst hraw; exact .inr ⟨rfl, .inl hi2Fw⟩)
-            (fun _ h _ => h) (fun _ _ _ h => h) (fun _ _ h => h)
-        have entry : SubstEntry W (EngineRd en1) key s1 :=
-          ⟨n, levels, d, newSubst, pack_val hkey, hs1Props.2, hd, hnewSubstAt, haArcVal, rfl⟩
-        have hsids1 : SubstIdsOK W (EngineRd en1) := by
-          intro k s0 hhas
-          rcases appended k s0 hhas with ⟨rfl, rfl⟩ | hold
-          · exact entry
-          · exact SubstEntry.mono (hinv.cache.substIds k s0 hold) hx
-        have hcl1 : StoreClearable en1.s := by
-          have envBound : v1.val.length ≤ U32.max := by
-            rw [hv1Val, List.length_append, List.length_singleton, ← hi2Props.1]
-            have : U32.max = 2 ^ 32 - 1 := by simp [U32.max, U32.numBits]
-            omega
-          have substBound : v3.val.length ≤ U32.max := by
-            rw [hv3Val, List.length_append, List.length_singleton, ← hs1Props.1]
-            exact Nat.succ_le_of_lt (nbe_id_spec hs1).2
-          exact { hinv.clearable with
-            subst_ids := clear
-            envsBound := envBound
-            substsBound := substBound
-            initialized := fun hs => ⟨(hinv.clearable.initialized hs).1, by
-              change v1.val ≠ []
-              simp [hv1Val]⟩ }
-        have hc' : CacheOK W G' (EngineRd en1) :=
-          hinv.cache.of_growth hx hg rfl
-            (same_vals_whnf hinv.cache hx hg rfl)
-            (same_vals_dom hinv.cache hx hg rfl)
-            (same_vals_red hinv.cache hx hg rfl)
-            rfl (fun _ _ h => h) (fun _ _ h => h) rfl (fun _ _ h => h) (fun _ _ h => h)
-            rfl rfl rfl (fun _ _ h => h)
-            ⟨hinv.cache.sorts.mono hx (fun _ _ h => h), hinv.cache.sortsOrigin_mono hg (fun _ _ h => h)⟩
-            ⟨hinv.cache.vars.mono hx (fun _ _ h => h), hinv.cache.varsOrigin_mono hx hg (fun _ _ h => h)⟩
-            ⟨hinv.cache.heads.mono hx rfl (fun _ _ h => h), hinv.cache.headsOrigin_mono hx hg (fun _ _ h => h)⟩
-            ⟨hinv.cache.literals.mono hx (fun _ _ h => h), hinv.cache.literalsOrigin_mono hg (fun _ _ h => h)⟩
-            ⟨hinv.cache.natIds.mono hx (fun _ _ h => h), hinv.cache.natIdsOrigin_mono hg (fun _ _ h => h)⟩
-            (hinv.cache.listTables.mono hx (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h))
-            (hinv.cache.imported.mono hx rfl) (hinv.cache.constLists.mono hx rfl)
-            (hinv.cache.constSubstLists.mono hx (fun _ _ h => h))
-            (hinv.cache.substLevels.mono hx rfl) (hinv.cache.substLists.mono hx rfl)
-            ⟨hinv.cache.extended.mono hx (fun _ h => h), hinv.cache.extendedOrigin_mono hx hg (fun _ h => h)⟩
-            hch1 hsroots1 rfl hkey1 rfl hsids1
-        have henvsRead1 : EnvsReadOK (EngineRd en1) := by
-          refine ⟨fun e0 nd he0 => ?_, ?_⟩
-          · simp only [Rd.envAt, Option.map_eq_some_iff] at he0
-            obtain ⟨raw, hraw, rfl⟩ := he0
-            change v1.val[e0.val]? = some raw at hraw
-            rw [hv1Val] at hraw
-            by_cases hlt : e0.val < en.s.envs.val.length
-            · rw [List.getElem?_append_left hlt] at hraw
-              obtain ⟨σ0, hσ0⟩ := hinv.envsRead.1 e0 (Rd.EnvCore.ofNode raw) (by simp [Rd.envAt, hraw])
-              exact ⟨σ0, hσ0.mono hx⟩
-            · have hle := (List.getElem?_eq_some_iff.mp hraw).1
-              simp only [List.length_append, List.length_singleton] at hle
-              have heEq : e0 = i2 := UScalar.eq_of_val_eq (by omega)
-              subst heEq; exact ⟨_, hrepNew⟩
-          · change v1.val[nbe.NONE.val]? = none
-            rw [hv1Val]
-            have hge : en.s.envs.val.length ≤ nbe.NONE.val :=
-              List.getElem?_eq_none_iff.mp hinv.envsRead.2
-            have hltNone : en.s.envs.val.length < nbe.NONE.val := by
-              have : i2.val ≠ nbe.NONE.val := fun heq => hi2Props.2 (UScalar.eq_of_val_eq heq)
-              omega
-            exact List.getElem?_eq_none (by simp; omega)
-        have henvOrigin1 : EnvOriginOK G' (EngineRd en1) := by
-          intro e0 σ0 j v0 hrep0 hcell0
-          obtain ⟨nd0, hnd0, _, _⟩ := hrep0.node
-          by_cases heq : e0 = i2
-          · subst heq
-            cases hcell0 with
-            | consZero he _ hne => rw [hnewEnvAt] at he; cases he; exact absurd (by simp [Rd.EnvCore.ofNode, newEnvNode, hi2Fw]) hne
-            | consSucc he _ hne _ => rw [hnewEnvAt] at he; cases he; exact absurd (by simp [Rd.EnvCore.ofNode, newEnvNode, hi2Fw]) hne
-            | dense he hne _ _ _ => rw [hnewEnvAt] at he; cases he; exact absurd (by simp [Rd.EnvCore.ofNode, newEnvNode, hi2Fw]) hne
-            | frame he hne _ _ _ _ _ => rw [hnewEnvAt] at he; cases he; exact absurd (by simp [Rd.EnvCore.ofNode, newEnvNode, hi2Fw]) hne
-            | chain he hne _ _ _ _ _ => rw [hnewEnvAt] at he; cases he; exact absurd (by simp [Rd.EnvCore.ofNode, newEnvNode, hi2Fw]) hne
-          · have hndOld : (EngineRd en).envAt e0 = some nd0 := by
-              simp only [Rd.envAt, Option.map_eq_some_iff] at hnd0 ⊢
-              obtain ⟨raw, hraw, rfl⟩ := hnd0
-              change v1.val[e0.val]? = some raw at hraw
-              rw [hv1Val] at hraw
-              by_cases hlt : e0.val < en.s.envs.val.length
-              · rw [List.getElem?_append_left hlt] at hraw; exact ⟨raw, hraw, rfl⟩
-              · have hle := (List.getElem?_eq_some_iff.mp hraw).1
-                simp only [List.length_append, List.length_singleton] at hle
-                exact absurd (UScalar.eq_of_val_eq (by omega)) heq
-            obtain ⟨σOld, hσOld⟩ := hinv.envsRead.1 e0 nd0 hndOld
-            have hcellOld := hcell0.back_of_envRep hx hσOld
-            rw [hg.envOrigin hσOld]
-            exact hinv.envOrigin e0 σOld j v0 hσOld hcellOld
-        refine ⟨G', ⟨?_, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-          .growth hx (.edit edit)
-            (envs := fun _ _ _ _ p => p.envs.trans ⟨_, hv1Val.symm⟩)
-            (tables := by intro f hf _; rw [Region.edited_table edit hf]; rfl)⟩,
-          _, hrepNew, ⟨rfl, rfl⟩, hGi2⟩
-        exact
-          { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
-            intern := hinv.intern.addSubst hx hg rfl entry edit
-            binders := hinv.binders.mono hx hg rfl
-            reverseKeys := hinv.reverseKeys.insert hx edit.mark hs1Props.1
-              (by change v3.val.length = _; rw [hv3Val, List.length_append, List.length_singleton, hs1Props.1])
-              entry put
-            levels := hinv.levels
-            clearable := hcl1
-            localEvalClearable := hinv.localEvalClearable
-            cache := hc'
-            valsRead := valsRead_same_vals hinv.valsRead hx rfl
-            envsRead := henvsRead1
-            envOrigin := henvOrigin1
-            valsClass := hinv.valsClass
-            closureOrigin := closureOrigin_same_vals hinv.closureOrigin hinv.valsRead hg rfl
-            neuOrigin := neuOrigin_same_vals hinv.neuOrigin hinv.valsRead hinv.localHead hx hg rfl
-            localHead := localHead_mono hinv.localHead hx hg rfl
-            frame := frame_mono hinv.frame hg rfl rfl rfl rfl
-            localEval := localEval_mono hinv.localEval hx hg rfl
-            trialEvals := trialEvals_mono hinv.trialEvals hx hg rfl
-            spinesPos := hinv.spinesPos
-            extra := hinv.extra.mono hx hg }
+        obtain ⟨G', post, _, _, read, origin⟩ :=
+          hinv.allocateSubst hd hl hkey haArcVal hs1 hi2 hv1 hv3 htSub
+        rw [ite_eq_left hlen] at read
+        exact ⟨G', post, _, read, ⟨rfl, rfl⟩, origin⟩
 
 /-! ### 6. `level_eq` Soundness (`true → u = v`) and Zero-Completeness (`false → u ≠ 0`) -/
 
