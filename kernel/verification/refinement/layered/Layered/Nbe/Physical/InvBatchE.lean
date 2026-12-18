@@ -9,7 +9,7 @@ Outside-`Core` specifications and `Inv`/`EnginePost` preservation lemmas for the
 conversion components (plus standalone `conv_loop`):
 1. Field-update helpers (`Inv.withProbe`, `Inv.withAborted`, `Inv.withDepth`, `Inv.withD`,
    `Inv.setEqual`, `Inv.setUnequal`, `Inv.setIncongruent`, `Inv.setSignature`).
-2. `record_congruence_spec`, `conv_loop_spec`, `array_equal_get_spec`.
+2. `record_congruence_spec`, `conv_loop_spec`, `is_equal_spec`.
 3. `charge_probe_spec`, `guarded_spec`.
 4. `Inv.of_same_head`, `env_agree_spec`, `Inv.of_same_closure`.
 5. `Inv.of_absent_arguments`, `Inv.of_param_levels`.
@@ -557,17 +557,57 @@ theorem Inv.setSignature {W G Δ} {en : nbe.Engine}
 
 /-! ### 3. `record_congruence`, `conv_loop`, and `s.equal` Lookup -/
 
-theorem array_equal_get_spec {W G Δ} {en : nbe.Engine}
-    {eager : Usize} {tbl : table.Table Unit} {key : U64} {u : Unit}
-    {x y : nbe.V} {a b : CVal}
-    (hinv : Inv W G Δ en)
-    (hidx : Array.index_usize en.s.equal eager = ok tbl)
-    (hget : table.Table.get (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault tbl key = ok (some u))
+private theorem equal_hit {W G Δ} {en : nbe.Engine} {eager : Usize} {key : U64}
+    (hinv : Inv W G Δ en) (get : nbe.region.Engine.is_equal en eager key = ok true) :
+    EqualEntry W (EngineRd en) G key := by
+  have base {tbl u} (idx : Array.index_usize en.s.equal eager = ok tbl)
+      (hit : table.Table.get (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault tbl key = ok (some u)) :
+      EqualEntry W (EngineRd en) G key :=
+    hinv.cache.equal eager.val tbl (array2_index_usize_get idx).2 key u (table_get_has' hit)
+  unfold nbe.region.Engine.is_equal at get
+  split at get
+  · obtain ⟨tbl, idx, get⟩ := bind_eq_ok get
+    obtain ⟨o, hit, get⟩ := bind_eq_ok get
+    cases o with
+    | none => cases Result.ok_injective get
+    | some u => exact base idx hit
+  · rename_i f active
+    have scratch {tbl u} (idx : Array.index_usize f.scratch.equal eager = ok tbl)
+        (hit : table.Table.get (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault tbl key = ok (some u)) :
+        EqualEntry W (EngineRd en) G key :=
+      (hinv.intern f active).equal eager.val tbl (array2_index_usize_get idx).2 key u (table_get_has' hit)
+    simp only [lift, bind_ok] at get
+    split at get
+    · obtain ⟨tbl, idx, get⟩ := bind_eq_ok get
+      obtain ⟨o, hit, get⟩ := bind_eq_ok get
+      cases o with
+      | none => cases Result.ok_injective get
+      | some u => exact scratch idx hit
+    split at get
+    · obtain ⟨tbl, idx, get⟩ := bind_eq_ok get
+      obtain ⟨o, hit, get⟩ := bind_eq_ok get
+      cases o with
+      | none => cases Result.ok_injective get
+      | some u => exact scratch idx hit
+    obtain ⟨tbl, idx, get⟩ := bind_eq_ok get
+    obtain ⟨o, hit, get⟩ := bind_eq_ok get
+    cases o with
+    | some u => exact scratch idx hit
+    | none =>
+      simp only [core.option.Option.is_some] at get
+      obtain ⟨tbl, idx, get⟩ := bind_eq_ok get
+      obtain ⟨o, hit, get⟩ := bind_eq_ok get
+      cases o with
+      | none => cases Result.ok_injective get
+      | some u => exact base idx hit
+
+theorem is_equal_spec {W G Δ} {en : nbe.Engine}
+    {eager : Usize} {key : U64} {x y : nbe.V} {a b : CVal}
+    (hinv : Inv W G Δ en) (get : nbe.region.Engine.is_equal en eager key = ok true)
     (hkVal : key.val = x.val * 2 ^ 32 + y.val)
     (hx : ReadsVal (EngineRd en) x a) (hy : ReadsVal (EngineRd en) y b) :
     ConversionEvidence W G.locals ((G.handles.val x).join (G.handles.val y)) a b := by
-  obtain ⟨_, htbl⟩ := array2_index_usize_get hidx
-  obtain ⟨x0, y0, a0, b0, hk0, hx0, hy0, hev⟩ := hinv.cache.equal eager.val tbl htbl key u (table_get_has' hget)
+  obtain ⟨x0, y0, a0, b0, hk0, hx0, hy0, hev⟩ := equal_hit hinv get
   have hpack := pack_inj (hk0.symm.trans hkVal)
   have hxEq : x0 = x := hpack.1
   have hyEq : y0 = y := hpack.2
