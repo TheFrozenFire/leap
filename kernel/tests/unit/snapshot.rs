@@ -843,6 +843,14 @@ mod tests {
         use num_bigint::BigUint;
         const IMAGE: &str = "LEAP_TEST_NAT_IMAGE";
         let Some(path) = std::env::var_os(IMAGE) else {
+            // Default 128 MiB limit accepts both Nat alias conversion fixtures (including the 2 ^ 16777217 alias that stock refuses at 128 MiB).
+            for fixture in [
+                crate::fixtures::text!("tests/nat-alias-conversion"),
+                crate::fixtures::text!("tests/nat-big-alias-conversion"),
+            ] {
+                let (alias_res, _) = Input::new(NonZeroUsize::MIN).read_and_check(fixture.as_bytes(), None);
+                alias_res.unwrap();
+            }
             let fixture = Fixture::new();
             let mut input = Input::new(NonZeroUsize::MIN);
             input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
@@ -942,6 +950,19 @@ mod tests {
         checks(&mut thawed);
         checks(&mut thawed);
         assert_eq!(crate::native::VERIFICATIONS.with(|n| n.get()), 0);
+        // Conversion-order resource-cutoff regressions: unfolding an alias (`oneAlias` or `big`) to a structurally
+        // identical expression avoids numeral reduction, so Leap accepts `oneAlias` at all limits (including 0 and 7,
+        // where stock refuses) and accepts `big` at any limit >= 8 (including default 128 MiB, where stock refuses;
+        // limits < 8 refuse the 8-byte `2` and `16777217` literals themselves).
+        let (alias_res, _) = Input::new(NonZeroUsize::MIN)
+            .read_and_check(crate::fixtures::text!("tests/nat-alias-conversion").as_bytes(), None);
+        alias_res.unwrap();
+        let (big_res, _) = Input::new(NonZeroUsize::MIN)
+            .read_and_check(crate::fixtures::text!("tests/nat-big-alias-conversion").as_bytes(), None);
+        assert_eq!(big_res.is_ok(), limit >= 8);
+        if let Err(err) = big_res {
+            assert!(matches!(err, crate::error::Error::Unsupported(_)) && err.to_string().contains("LEAN_NAT_MAX_SIZE"), "{err}");
+        }
         // Declaration check (multi-threaded flush) honours the same process limit.
         let cp = thawed.checkpoint().unwrap();
         let def_name = thawed.str_name(0, "TestNatLit");
