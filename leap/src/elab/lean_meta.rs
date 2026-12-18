@@ -5808,11 +5808,11 @@ pub fn report_profile<C: Core>() {
     }
 }
 
-/// The zygote, before forking a lane: print what `LEAP_PROFILE_META`'s profile sampled in the zygote since its last
-/// report, so that the lane, which inherits the profile, starts with an empty one.
+/// The zygote, before forking a lane: print what `LEAP_PROFILE_META`'s profile and `LEAP_PROFILE_BUILD`'s categories
+/// sampled in the zygote since its last report, so that the lane, which inherits them, starts with empty ones.
 pub fn report_zygote_profile<C: Core>() {
     if !Meta::<C>::loaded() { return; }
-    if let Some(mut m) = Meta::<C>::enter_alone() && m.rt.profile.is_some() {
+    if let Some(mut m) = Meta::<C>::enter_alone() && (m.rt.profile.is_some() || m.rt.categories.is_some()) {
         eprintln!("meta layer profile of the zygote since its previous fork:");
         report_profile_of(&mut m);
     }
