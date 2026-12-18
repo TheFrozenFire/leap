@@ -243,6 +243,13 @@ impl Meta {
         Ok(())
     }
     pub fn add_const(&mut self, c: Const, export: Exported) {
+        self.add_const_inner(c, export, None);
+    }
+    /// Add a refused preliminary constant for elaboration while recording `held` as the kernel's replacement axiom.
+    pub fn add_const_with_held(&mut self, c: Const, export: Exported, held: Const) {
+        self.add_const_inner(c, export, Some(held));
+    }
+    fn add_const_inner(&mut self, c: Const, export: Exported, held: Option<Const>) {
         self.environment_generation += 1;
         let kind = match c.kind {
             Kind::Def { value, hints, all, partial } => {
@@ -294,7 +301,13 @@ impl Meta {
         }
         self.branch_take_up(c.name);
         if let Some(kernel) = &mut self.kernel {
-            kernel.published(&self.st, &self.env, i);
+            match held {
+                Some(mut axiom) => {
+                    axiom.ty = self.st.persist(axiom.ty).expect("the persistent segment is full");
+                    kernel.published_held(&self.st, &self.env, i, axiom);
+                }
+                None => kernel.published(&self.st, &self.env, i),
+            }
         }
     }
     /// Register an artifact-backed constant lazily during `Zygote::install` (`restore_artifact`) without decoding its

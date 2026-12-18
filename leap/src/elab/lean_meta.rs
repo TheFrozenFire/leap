@@ -7977,13 +7977,30 @@ impl<C: Core> Elab<C> {
     pub(super) fn publish_lean_const(
         &mut self, c: crate::env::Const, export: crate::modules::Exported, limit: crate::kernel::worker::CheckLimit,
     ) -> R<()> {
+        self.publish_lean_const_inner(c, export, limit, None)
+    }
+
+    pub(super) fn publish_lean_const_held(
+        &mut self, c: crate::env::Const, export: crate::modules::Exported,
+        limit: crate::kernel::worker::CheckLimit, replacement: crate::env::Const,
+    ) -> R<()> {
+        self.publish_lean_const_inner(c, export, limit, Some(replacement))
+    }
+
+    fn publish_lean_const_inner(
+        &mut self, c: crate::env::Const, export: crate::modules::Exported,
+        limit: crate::kernel::worker::CheckLimit, replacement: Option<crate::env::Const>,
+    ) -> R<()> {
         let name = c.name;
         // The kernel's `alreadyDeclared`: a constant of the name this module sees, as the caller's environment has
         // the module's constants.
         if self.m.sees_name_in_view(name) {
             return err(format!("(kernel) constant has already been declared '{}'", self.m.st_ref().names.display(name)));
         }
-        self.install_const_with_limit(c, export, limit)?;
+        match replacement {
+            Some(axiom) => self.install_const_held_with_limit(c, export, limit, axiom)?,
+            None => self.install_const_with_limit(c, export, limit)?,
+        }
         self.register_name_prefixes(name)?;
         // The environment's copy, whose terms outlive this command's.
         let added = self.m.env_get(name).cloned().expect("a constant add_const added");

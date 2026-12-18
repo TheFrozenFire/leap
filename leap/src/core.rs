@@ -181,6 +181,8 @@ pub trait Core: 'static {
     /// Add a constant a command's elaboration made (Lean's `addDecl`), for the rest of the run: `find` sees it at
     /// once, and importers that do not see the module's private part see it as `export` says.
     fn add_const(&mut self, c: Const, export: crate::modules::Exported);
+    /// Add a refused preliminary constant while binding its already-checked kernel replacement axiom.
+    fn add_const_held(&mut self, c: Const, export: crate::modules::Exported, replacement: Const);
     /// Register the structural pre-definition from which unfolding equations are stated.
     fn register_structural_eqn(&mut self, name: Name, info: crate::env::StructuralEqnInfo);
     /// Register `name`'s well-founded recursion information (`WF.eqnInfoExt`), its expressions made persistent.
@@ -1051,6 +1053,9 @@ impl Core for Meta {
     }
     fn add_const(&mut self, c: Const, export: crate::modules::Exported) {
         Meta::add_const(self, c, export)
+    }
+    fn add_const_held(&mut self, c: Const, export: crate::modules::Exported, replacement: Const) {
+        Meta::add_const_with_held(self, c, export, replacement)
     }
     fn repoint_const(&mut self, n: Name, kept: Option<u32>) -> Result<bool, String> {
         let preliminary = self.env.index_of(n).is_some_and(|i| self.kernel.as_ref().is_some_and(|k| k.preliminary_only(i)));

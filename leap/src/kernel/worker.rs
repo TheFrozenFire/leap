@@ -894,19 +894,41 @@ impl BuildKernel {
                     let pending = w.kept.with_parked(st, env_view, pending);
                     let forms = w.kernel_forms(st, env_view, &pending);
                     let pending: Vec<&Const> = pending.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
-                    let mut batch = w.kept.unchecked(st, &pending, env_view);
-                    let candidates_start = batch.len();
-                    batch.extend_from_slice(candidates);
-                    if batch.is_empty() {
-                        return Ok(());
+                    let prefix = w.kept.unchecked(st, &pending, env_view);
+                    if pending_decide {
+                        // Install any unchecked live prefix in its own ordinary tentative layer first, so
+                        // the pending `decide +kernel` lemma sits in a single-declaration layer above it.
+                        // Retracting the pending lemma then pops only that layer without parking the prefix.
+                        if !prefix.is_empty() {
+                            let (packet, budget) = w.budgeted_packet(st, env_view, &prefix, &[], &[], limits);
+                            w.request(&Request::Tentative(packet, None, budget));
+                            w.done_unless(limits.cancelled)?;
+                            w.kept.remove_replayed(env_view, &pending);
+                            w.kept.add_layer(st, env_view, &prefix);
+                        }
+                        if candidates.is_empty() {
+                            return Ok(());
+                        }
+                        let (packet, budget) = w.budgeted_packet(st, env_view, candidates, &[], candidates, limits);
+                        w.request(&Request::Tentative(packet, None, budget));
+                        w.done_unless(limits.cancelled)?;
+                        let prev_unresolved = w.kept.unresolved.len();
+                        w.kept.add_layer_marked(st, env_view, candidates, 0);
+                        prev_unresolved
+                    } else {
+                        let mut batch = prefix;
+                        batch.extend_from_slice(candidates);
+                        if batch.is_empty() {
+                            return Ok(());
+                        }
+                        let (packet, budget) = w.budgeted_packet(st, env_view, &batch, &[], candidates, limits);
+                        w.request(&Request::Tentative(packet, mutual, budget));
+                        w.done_unless(limits.cancelled)?;
+                        w.kept.remove_replayed(env_view, &pending);
+                        let prev_unresolved = w.kept.unresolved.len();
+                        w.kept.add_layer_marked(st, env_view, &batch, batch.len());
+                        prev_unresolved
                     }
-                    let (packet, budget) = w.budgeted_packet(st, env_view, &batch, &[], candidates, limits);
-                    w.request(&Request::Tentative(packet, mutual, budget));
-                    w.done_unless(limits.cancelled)?;
-                    w.kept.remove_replayed(env_view, &pending);
-                    let prev_unresolved = w.kept.unresolved.len();
-                    w.kept.add_layer_marked(st, env_view, &batch, if pending_decide { candidates_start } else { batch.len() });
-                    prev_unresolved
                 };
                 for u in &mut w.kept.unresolved[prev_unresolved..] {
                     u.constant = u.constant.as_ref().and_then(|c| Self::persist_const(st, c));
@@ -1002,7 +1024,31 @@ impl BuildKernel {
         }
     }
 
+    /// Bind a checked recovery axiom to a refused preliminary installation that the publisher just added:
+    /// records `replacement` as the kernel's held form for `index` and confirms `Confirmed::Held(index)`
+    /// when the unchecked tentative layer matches `replacement` (or retracts it on mismatch).
+    pub(crate) fn published_held(&mut self, st: &Store, env: &Env, index: usize, replacement: Const) {
+        if let Self::Background(w) = self {
+            let name = env.name_at(index);
+            w.kept.held.insert(index, replacement);
+            if let Some(candidate) = w.kept.unresolved.iter().position(|u| u.name == name) {
+                let held = &w.kept.held[&index];
+                if w.kept.unresolved[candidate].constant.as_ref().is_some_and(|checked| same(st, held, checked)) {
+                    w.kept.unresolved.swap_remove(candidate);
+                    w.kept.confirm_in_layer(name, Confirmed::Held(index));
+                    w.revision = Some(env.revision());
+                } else {
+                    let retracted = w.retract(env, &[name]);
+                    w.kept.parked.extend(retracted);
+                }
+            }
+        }
+    }
+
     /// Retract owned pending `decide +kernel` layers whose names are in `names`, without aliasing parent layers.
+    /// Note: retracting a layer also retracts every layer stacked after it and parks their confirmed installations;
+    /// pending `decide +kernel` lemmas live in their own layer above any checked prefix, and every kernel operation
+    /// (`submit`, `query`, `inductive`, `probe_declarations`, `check_tentative`) replays parked installations.
     pub(crate) fn retract_pending_decide(&mut self, env: &Env, names: &[Name]) {
         if let Self::Background(w) = self {
             let owned: Vec<Name> = w.kept.unresolved.iter()
@@ -1174,7 +1220,7 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                w.retract_pending_decide(env);
+                w.clear_pending_decide_and_replay(st, env)?;
                 w.settle_absent(st, env, &aux.iter().collect::<Vec<_>>(), queries);
                 // The packet keeps one constant per name: each query has a name of its own, which no constant has.
                 let prefix = st.names.of("_leap_kernel_query");
@@ -1901,7 +1947,7 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                w.retract_pending_decide(env);
+                w.clear_pending_decide_and_replay(st, env)?;
                 w.settle_absent(st, env, &block.iter().collect::<Vec<_>>(), &[]);
                 w.request(&Request::Inductive(Writer::transport(st, &block.iter().collect::<Vec<_>>())));
                 let bytes = w.done()?;
@@ -2270,6 +2316,8 @@ impl Worker {
         }
     }
 
+    /// Retract every unconsumed owned `pending_decide` layer and every layer stacked after it, parking any
+    /// confirmed installations from retracted layers so the next prefix flush replays them.
     fn retract_pending_decide(&mut self, env: &Env) {
         let names: Vec<Name> = self.kept.unresolved.iter()
             .filter(|u| u.pending_decide)
@@ -2281,27 +2329,43 @@ impl Worker {
         }
     }
 
+    /// Resolve newly published entries, retract unconsumed owned `pending_decide` layers (plus any layers
+    /// stacked above them), and replay any parked live installations before a direct kernel operation
+    /// (`query` or `inductive`).
+    fn clear_pending_decide_and_replay(&mut self, st: &Store, env: &Env) -> Result<(), String> {
+        let branch = self.branch.clone();
+        let env_view = Declarations::branch(env, branch.as_ref(), self.own_from);
+        self.resolve(st, env_view);
+        self.retract_pending_decide(env);
+        if !self.kept.parked.is_empty() {
+            self.submit(st, env, &[])?;
+            self.finish()?;
+        }
+        Ok(())
+    }
+
     fn submit(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
         self.finish()?;
-        self.settle_absent(st, env, cs, &[]);
         let branch = self.branch.clone();
-        let env = Declarations::branch(env, branch.as_ref(), self.own_from);
-        self.resolve(st, env);
-        if let Some(branch) = env.branch {
+        let env_view = Declarations::branch(env, branch.as_ref(), self.own_from);
+        self.resolve(st, env_view);
+        self.retract_pending_decide(env);
+        self.settle_absent(st, env, cs, &[]);
+        if let Some(branch) = env_view.branch {
             self.kept.parked.extend(cs.iter().filter(|c| branch.contains_key(&c.name)).filter_map(|&c| {
-                let (index, installed) = env.env.get_indexed(st, c.name)?;
+                let (index, installed) = env_view.env.get_indexed(st, c.name)?;
                 std::ptr::eq(c, installed).then_some(Installation { name: c.name, index })
             }));
         }
-        let cs = self.kept.with_parked(st, env, cs);
-        self.kept.remove_replayed(env, &cs);
-        let mut forms = self.kernel_forms(st, env, &cs);
+        let cs = self.kept.with_parked(st, env_view, cs);
+        self.kept.remove_replayed(env_view, &cs);
+        let mut forms = self.kernel_forms(st, env_view, &cs);
         let mut preliminary = Vec::new();
         for (&c, form) in cs.iter().zip(&mut forms) {
             if let Some((message, fallback, replacement)) = self.refused_before.remove(&c.name) {
                 preliminary.push(Refusal { name: name(st, c.name), message, report: None, fallback });
                 if let Some(replacement) = replacement {
-                    if let Some(i) = env.index_of(c.name) {
+                    if let Some(i) = env_view.index_of(c.name) {
                         self.kept.held.insert(i, replacement.clone());
                     }
                     *form = Some(replacement);
@@ -2309,14 +2373,14 @@ impl Worker {
             }
         }
         let cs: Vec<&Const> = cs.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
-        let cs = self.kept.unchecked(st, &cs, env);
+        let cs = self.kept.unchecked(st, &cs, env_view);
         if cs.is_empty() {
             self.refused.extend(preliminary);
             return Ok(())
         }
-        let (packet, written) = Writer::transport_ordered_in(st, env.env, &cs);
-        let batch = written.iter().map(|c| (c.name, self.kept.key(st, env, c), name(st, c.name))).collect();
-        let budgets = self.check_limits(st, env, &written);
+        let (packet, written) = Writer::transport_ordered_in(st, env_view.env, &cs);
+        let batch = written.iter().map(|c| (c.name, self.kept.key(st, env_view, c), name(st, c.name))).collect();
+        let budgets = self.check_limits(st, env_view, &written);
         self.request(&Request::Check(packet, budgets));
         self.pending = Some(PendingBatch { names: batch, preliminary });
         Ok(())
@@ -7119,8 +7183,6 @@ mod tests {
         };
 
         let mut st = Store::empty();
-        let one = st.lv.one();
-        let type0 = st.sort(one);
         let prop = st.prop();
         let p_n = st.names.of("P");
         let p_e = st.cnst(p_n, &[]);
@@ -7147,11 +7209,12 @@ mod tests {
         let c_lem_persisted = BuildKernel::persist_const(&mut st, &c_lem_ephemeral).unwrap();
         assert!(st.ex.is_lasting(c_lem_persisted.ty));
         assert_ne!(c_lem_ephemeral.ty, c_lem_persisted.ty, "ephemeral and persisted Expr IDs must differ");
-        // Same name, DIFFERENT (ill-typed) constant: `Type` has no proof `hp : P`.
+        // Same name and SAME statement (`P -> P`), but DIFFERENT (ill-typed) proof body `hp : P`,
+        // exercising proof-body equality rather than only type equality.
         let c_lem_bad = BuildKernel::persist_const(&mut st, &Const {
             name: lem_n,
             lparams: vec![],
-            ty: type0,
+            ty: lem_ty_ephem,
             kind: Kind::Thm { value: crate::env::LazyExpr::from(hp_e), all: Block::Alone },
             unsafe_: false,
         }).unwrap();
@@ -7287,6 +7350,242 @@ mod tests {
             assert!(bk.declared(&st, p_n) && bk.declared(&st, lem_n), "retract_pending_decide must ignore non-owned names");
             bk.retract_pending_decide(&env4, &[lem_n]);
             assert!(bk.declared(&st, p_n) && !bk.declared(&st, lem_n), "retract_pending_decide must retract owned decide layer");
+            bk.commit_module(Provenance::Source).unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn pending_decide_retract_replays_shared_layer_prefix_for_query_inductive_and_submit() {
+        use std::os::fd::AsRawFd;
+        let start_pair = || {
+            let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+            let client_rw = client.try_clone().unwrap();
+            let client_r = client;
+            let client_fd = client_r.as_raw_fd();
+            let server_rw = server.try_clone().unwrap();
+            let server_r = server;
+            let server_thread = std::thread::Builder::new()
+                .stack_size(crate::stack::STACK_BYTES)
+                .spawn(move || {
+                    let mut ep = Endpoint::local();
+                    let mut out = BufWriter::new(server_rw);
+                    let mut inp = BufReader::new(server_r);
+                    send(&mut out, &ep.response(Ok(ep.id.bytes().to_vec()), None, false)).unwrap();
+                    let trust = std::sync::Mutex::new(TrustState::new());
+                    let _ = requests(&mut test_kernel(), &mut inp, &mut out, &mut ep, &mut None, &trust);
+                })
+                .unwrap();
+            let bk = Worker::ready(None, Box::new(client_rw), Box::new(client_r), client_fd).unwrap();
+            (bk, server_thread)
+        };
+
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let p_n = st.names.of("SharedP");
+        let p_e = st.cnst(p_n, &[]);
+        let hp_n = st.names.of("shared_hp");
+        let hp_e = st.cnst(hp_n, &[]);
+        let lem_n = st.names.of("shared_decide_proof");
+        let lem_e = st.cnst(lem_n, &[]);
+        let uses_p_n = st.names.of("uses_shared_p");
+        let uses_d_n = st.names.of("uses_unconsumed_d");
+        let ind_n = st.names.of("WrapSharedP");
+        let ind_e = st.cnst(ind_n, &[]);
+        let ctor_n = st.names.of("WrapSharedP.mk");
+        let ctor_ty = st.pi(Name::ANON, crate::expr::BI::Default, p_e, ind_e);
+
+        let c_p = BuildKernel::persist_const(&mut st, &Const { name: p_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false }).unwrap();
+        let c_hp = BuildKernel::persist_const(&mut st, &Const { name: hp_n, lparams: vec![], ty: p_e, kind: Kind::Axiom, unsafe_: false }).unwrap();
+        let c_lem = BuildKernel::persist_const(&mut st, &Const {
+            name: lem_n,
+            lparams: vec![],
+            ty: p_e,
+            kind: Kind::Thm { value: crate::env::LazyExpr::from(hp_e), all: Block::Alone },
+            unsafe_: false,
+        }).unwrap();
+        let c_uses_p = BuildKernel::persist_const(&mut st, &Const {
+            name: uses_p_n,
+            lparams: vec![],
+            ty: p_e,
+            kind: Kind::Thm { value: crate::env::LazyExpr::from(hp_e), all: Block::Alone },
+            unsafe_: false,
+        }).unwrap();
+        let c_uses_d = BuildKernel::persist_const(&mut st, &Const {
+            name: uses_d_n,
+            lparams: vec![],
+            ty: p_e,
+            kind: Kind::Thm { value: crate::env::LazyExpr::from(lem_e), all: Block::Alone },
+            unsafe_: false,
+        }).unwrap();
+        let c_ind = BuildKernel::persist_const(&mut st, &Const {
+            name: ind_n,
+            lparams: vec![],
+            ty: prop,
+            kind: Kind::Induct { nparams: 0, nindices: 0, all: vec![ind_n], ctors: vec![ctor_n], is_rec: false, reflexive: false, nnested: 0 },
+            unsafe_: false,
+        }).unwrap();
+        let c_ctor = BuildKernel::persist_const(&mut st, &Const {
+            name: ctor_n,
+            lparams: vec![],
+            ty: ctor_ty,
+            kind: Kind::Ctor { induct: ind_n, cidx: 0, nparams: 0, nfields: 1 },
+            unsafe_: false,
+        }).unwrap();
+        let native = |index: u32| NativeModule {
+            index,
+            name: format!("SharedPD{index}"),
+            imports: Vec::new(),
+            partial_axioms: Vec::new(),
+        };
+
+        // 1. Live prefix `P`/`hp` first installed via the same `check_pending_decide` call as `D`
+        // (installed in its own layer below `D`), followed directly by a kernel query referencing `hp`:
+        // retracting `D` leaves `P`/`hp` installed and removes `D`.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(0, "SharedPD0").unwrap();
+            let env = Env::new(vec![c_p.clone(), c_hp.clone()]);
+            bk.begin_module(native(0)).unwrap();
+            bk.check_pending_decide(&mut st, &env, &[&c_p, &c_hp], &c_lem, &Limits::NONE).unwrap();
+            if let BuildKernel::Background(w) = &bk {
+                assert_eq!(w.kept.tentative.len(), 2, "prefix and pending decide must occupy separate layers");
+            }
+            assert!(bk.declared(&st, p_n) && bk.declared(&st, hp_n) && bk.declared(&st, lem_n));
+            // Query directly (as when `kernel_pending` is empty) referencing `hp`.
+            let ans = bk.query(&mut st, &env, &[], &[], &[hp_e], 0, crate::kernel::Op::Check).unwrap();
+            assert!(matches!(ans, crate::kernel::Answer::Checked));
+            assert!(bk.declared(&st, p_n) && bk.declared(&st, hp_n), "prefix layer must stay installed");
+            assert!(!bk.declared(&st, lem_n), "intervening query must retract unconsumed pending decide");
+            assert!(bk.query(&mut st, &env, &[], &[], &[lem_e], 0, crate::kernel::Op::Check).is_err(), "retracted decide must not be visible");
+            bk.commit_module(Provenance::Source).unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
+
+        // 2. Stacked layer after `D`: `D1` pending, then a second pending decide `D2` is stacked above `D1`
+        // and published/confirmed before an intervening query referencing `D2`: retracting `D1` also retracts
+        // `D2`'s layer and parks `D2`, and `query` replays `D2` before running so both `P` and `D2` stay available.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(1, "SharedPD1").unwrap();
+            let lem2_n = st.names.of("stacked_decide_proof_2");
+            let lem2_e = st.cnst(lem2_n, &[]);
+            let c_lem2 = BuildKernel::persist_const(&mut st, &Const {
+                name: lem2_n,
+                lparams: vec![],
+                ty: p_e,
+                kind: Kind::Thm { value: crate::env::LazyExpr::from(hp_e), all: Block::Alone },
+                unsafe_: false,
+            }).unwrap();
+            let mut env = Env::new(vec![c_p.clone(), c_hp.clone()]);
+            bk.begin_module(native(1)).unwrap();
+            bk.check_pending_decide(&mut st, &env, &[&c_p, &c_hp], &c_lem, &Limits::NONE).unwrap();
+            bk.check_pending_decide(&mut st, &env, &[], &c_lem2, &Limits::NONE).unwrap();
+            let lem2_idx = env.push(c_lem2.clone());
+            bk.published(&st, &env, lem2_idx);
+            let ans = bk.query(&mut st, &env, &[], &[], &[lem2_e], 0, crate::kernel::Op::Check).unwrap();
+            assert!(matches!(ans, crate::kernel::Answer::Checked), "stacked confirmed layer must be replayed after retracting earlier pending decide");
+            assert!(bk.declared(&st, p_n) && bk.declared(&st, lem2_n));
+            assert!(!bk.declared(&st, lem_n), "unconsumed D1 must be gone");
+            bk.commit_module(Provenance::Source).unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
+
+        // 3. Prefix `[P, hp]` + `[D]` followed directly by `inductive` referencing `P`: `P` stays installed and `D` is gone.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(2, "SharedPD2").unwrap();
+            let env = Env::new(vec![c_p.clone(), c_hp.clone()]);
+            bk.begin_module(native(2)).unwrap();
+            bk.check_pending_decide(&mut st, &env, &[&c_p, &c_hp], &c_lem, &Limits::NONE).unwrap();
+            let out = bk.inductive(&mut st, &env, &[c_ind.clone(), c_ctor.clone()]).unwrap();
+            assert!(out.iter().any(|c| c.name == ind_n), "inductive referencing P must succeed");
+            assert!(bk.declared(&st, p_n) && bk.declared(&st, hp_n), "prefix must stay installed");
+            assert!(!bk.declared(&st, lem_n), "intervening inductive must retract unconsumed pending decide");
+            bk.rollback_module().unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
+
+        // 4. Prefix `[P, hp]` + `[D]` followed by `submit`/`check` of unrelated `uses_p` and `uses_d`:
+        // `submit` must retract unconsumed `D`, keep `P`/`hp`, accept `uses_p`, and refuse `uses_d`.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(3, "SharedPD3").unwrap();
+            let mut env = Env::new(vec![c_p.clone(), c_hp.clone()]);
+            bk.begin_module(native(3)).unwrap();
+            bk.check_pending_decide(&mut st, &env, &[&c_p, &c_hp], &c_lem, &Limits::NONE).unwrap();
+            let _ = env.push(c_uses_p.clone());
+            let _ = env.push(c_uses_d.clone());
+            bk.check(&st, &env, &[&c_uses_p, &c_uses_d]).unwrap();
+            let refusals = bk.take_refusals();
+            assert_eq!(refusals.len(), 1, "only uses_unconsumed_d must be refused, got {refusals:?}");
+            assert_eq!(refusals[0].name, name(&st, uses_d_n));
+            assert!(bk.declared(&st, p_n) && bk.declared(&st, uses_p_n));
+            assert!(!bk.declared(&st, lem_n), "submit must not keep unconsumed pending decide");
+            bk.rollback_module().unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
+
+        // 5. Error recovery (`publish_refused`): check a replacement axiom via `check_tentative`, then publish
+        // the refused preliminary theorem via `published_held` with its `CheckLimit`. Must confirm `Confirmed::Held`
+        // without retracting the recovery layer, accept a dependent theorem, and preserve the held axiom + limit on replay.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(4, "SharedPD4").unwrap();
+            let rec_n = st.names.of("refused_thm");
+            let rec_e = st.cnst(rec_n, &[]);
+            let dep_rec_n = st.names.of("uses_refused_thm");
+            let c_rec_axiom = BuildKernel::persist_const(&mut st, &Const {
+                name: rec_n,
+                lparams: vec![],
+                ty: p_e,
+                kind: Kind::Axiom,
+                unsafe_: false,
+            }).unwrap();
+            // Preliminary ill-typed theorem retained for elaboration while the kernel holds `c_rec_axiom`.
+            let c_rec_prelim = BuildKernel::persist_const(&mut st, &Const {
+                name: rec_n,
+                lparams: vec![],
+                ty: p_e,
+                kind: Kind::Thm { value: crate::env::LazyExpr::from(p_e), all: Block::Alone },
+                unsafe_: false,
+            }).unwrap();
+            let c_dep_rec = BuildKernel::persist_const(&mut st, &Const {
+                name: dep_rec_n,
+                lparams: vec![],
+                ty: p_e,
+                kind: Kind::Thm { value: crate::env::LazyExpr::from(rec_e), all: Block::Alone },
+                unsafe_: false,
+            }).unwrap();
+            let mut env = Env::new(vec![c_p.clone()]);
+            bk.begin_module(native(4)).unwrap();
+            bk.check(&st, &env, &[&c_p]).unwrap();
+            bk.check_tentative(&mut st, &env, &[], &[&c_rec_axiom], false, &Limits::NONE).unwrap();
+            let rec_idx = env.push(c_rec_prelim.clone());
+            bk.published_held(&st, &env, rec_idx, c_rec_axiom.clone());
+            bk.limit_pending(rec_idx, 123_456, 789);
+            if let BuildKernel::Background(w) = &bk {
+                assert!(w.kept.unresolved.is_empty(), "published_held must confirm recovery axiom without retracting");
+                assert!(w.kept.confirmed.contains(&Confirmed::Held(rec_idx)));
+                assert!(!w.kept.confirmed.contains(&Confirmed::At(rec_idx)), "refused preliminary theorem must not be confirmed as At");
+                assert_eq!(w.limits.get(&rec_idx), Some(&CheckLimit { heartbeats: 123_456, max_rec_depth: 789 }));
+            }
+            assert!(bk.declared(&st, rec_n), "recovery axiom layer must stay installed");
+            let dep_idx = env.push(c_dep_rec.clone());
+            bk.check(&st, &env, &[&c_dep_rec]).unwrap();
+            assert!(bk.take_refusals().is_empty(), "dependent theorem must check cleanly against held recovery axiom");
+            assert!(bk.declared(&st, dep_rec_n));
+            // Retracting and replaying must replay `c_rec_axiom` (NOT `c_rec_prelim`) with its recorded limit.
+            let retracted = bk.retract(&env, &[rec_n]);
+            bk.park(retracted);
+            let _ = dep_idx;
+            bk.check(&st, &env, &[&c_dep_rec]).unwrap();
+            assert!(bk.take_refusals().is_empty(), "replay must use held recovery axiom, not refused preliminary theorem");
             bk.commit_module(Provenance::Source).unwrap();
             drop(bk);
             server_thread.join().unwrap();

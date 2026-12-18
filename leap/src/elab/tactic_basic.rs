@@ -1026,9 +1026,10 @@ impl<C: Core> Elab<C> {
             // Check the actual queued `AuxDecl` (never `m.find`, which may return an exported axiom or provisional
             // overlay). For a closed, safe, standalone theorem, keep the checked lemma in an owned pending tentative
             // layer so identical publication consumes it without re-checking.
-            if self.module_aux_lemmas.len() > made
-                && let Some(a) = self.aux_decls.last().filter(|a| a.name == n).cloned()
-            {
+            if self.module_aux_lemmas.len() > made {
+                let a = self.aux_decls.last().filter(|a| a.name == n)
+                    .expect("new aux lemma must be queued at the end of aux_decls")
+                    .clone();
                 let (ty, value) = (
                     crate::env::strip_unexported_mdata(self.m.st(), a.ty),
                     crate::env::strip_unexported_mdata(self.m.st(), a.value),
@@ -1040,9 +1041,18 @@ impl<C: Core> Elab<C> {
                     kind: a.const_kind(value),
                     unsafe_: a.unsafe_,
                 };
-                let verdict = if let Some(ex) = self.native_decl_open_refusal(&c)? {
-                    Err(ex)
-                } else if !a.unsafe_
+                match self.native_decl_open_refusal(&c) {
+                    Ok(Some(ex)) => {
+                        self.restore_env(&saved);
+                        return self.decide_kernel_failure(g, d, ex, None);
+                    }
+                    Err(e) => {
+                        self.restore_env(&saved);
+                        return Err(e);
+                    }
+                    Ok(None) => {}
+                }
+                let verdict = if !a.unsafe_
                     && a.kind == super::decl::AuxKind::Thm
                     && a.kernel_replacement.is_none()
                 {
