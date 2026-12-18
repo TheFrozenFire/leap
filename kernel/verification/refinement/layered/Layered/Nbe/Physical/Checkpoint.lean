@@ -1,3 +1,4 @@
+import Layered.Nbe.Physical.RegionFrame
 import Layered.Nbe.Physical.Inv
 
 /-!
@@ -9,7 +10,7 @@ Proves the three structural state-transition theorems needed by `whnf` / `scoped
    tables from `en1` and stamping `v.whnf_or_domain := out`, preserving `EnginePost W G Δ en0 en2 G1`.
 2. **`scoped_whnf_loop_spec`**: draining `trial_evals` into `s.eval` preserves `EnginePost`
    on both commit (`Ok`) and error (`Err`) exits.
-3. **`whnf_walk_loop1_spec`**: stamping `whnf_or_domain := cur` along a neutral trail preserves
+3. **`whnf_walk_loop0_spec`**: stamping `whnf_or_domain := cur` along a neutral trail preserves
    `EnginePost`.
 -/
 
@@ -426,6 +427,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
     {cp : nbe.reduction.ReductionCheckpoint} {input out : nbe.V}
     {slot : nbe.Slot} {hd : nbe.Head} {sp : U32} {a b : CVal}
     (hinv0 : Inv W G Δ en0)
+    (inactive : en1'.region = none)
     (hcp : nbe.reduction.ReductionCheckpoint.new en0 = ok cp)
     (hpost1 : EnginePost W G Δ en0 en1 G1)
     (hen1' : en1'.s = en1.s ∧ en1'.env = en1.env ∧ en1'.t = en1.t ∧ en1'.packed = en1.packed ∧
@@ -741,6 +743,11 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
           (hextra1.trans hpost1.sameExtra) (hdm1.trans hpost1.sameDeclMeta)
           (henv1.trans hpost1.sameEnv) (hknown1.trans hpost1.sameKnown)
           (hlocs1.trans hpost1.sameLocalsVec) (hctx1.trans hpost1.sameSynContext)
+        intern := by
+          intro f active
+          change en1'.region = some f at active
+          rw [inactive] at active
+          cases active
         levels := by rw [hs1]; exact hpost1.inv.levels
         clearable := hcl2
         localEvalClearable := hcpLocEval ▸ hinv0.localEvalClearable
@@ -823,63 +830,168 @@ theorem scoped_whnf_loop_spec {W G Δ} :
       exact hp1.trans hp2
     · exact ih (iter := ⟨rest⟩) hinv hrest h
 
-/-! ### 6. `whnf_walk_loop1` Specification (WHNF Trail Stamping) -/
+/-! ### 6. Trail stamps and retained reduction roots -/
 
-/-- Stamping `whnf_or_domain := cur` on every neutral node in `trail` preserves
-`Inv`, `EnginePost`, and returns `cur` unchanged. -/
-theorem whnf_walk_loop1_spec {W G Δ} {cur : nbe.V} {b : CVal} :
-    ∀ {iter : smallvec.IntoIter (Array nbe.V 8#usize) nbe.V}
-      {en en' : nbe.Engine} {cur' : nbe.V},
-      Inv W G Δ en →
-      ReadsVal (EngineRd en) cur b →
-      (∀ node, node ∈ iter.remaining →
-        ∃ slot h sp a, en.s.vals.val[node.val]? = some slot ∧ slot.val = .Neutral h sp ∧
-          ReadsVal (EngineRd en) node a ∧ ScopedBy a.Below b ∧
-          UsableBy (G.handles.val node) (G.handles.val cur) ∧
-          Evidence W G.locals (G.handles.val node) (.whnf a b)) →
-      nbe.Engine.whnf_walk_loop1 iter en cur = ok (en', cur') →
-      EnginePost W G Δ en en' G ∧ cur' = cur := by
+def TrailOK (W : World) (G : Ghost) (en : nbe.Engine) (cur : nbe.V) (aCur : CVal)
+    (trail : List nbe.V) : Prop :=
+  ∀ node ∈ trail,
+    ∃ sl h0 sp0 a0, en.s.vals.val[node.val]? = some sl ∧ sl.val = .Neutral h0 sp0 ∧
+      ReadsVal (EngineRd en) node a0 ∧ ScopedBy a0.Below aCur ∧
+      UsableBy (G.handles.val node) (G.handles.val cur) ∧
+      Evidence W G.locals (G.handles.val node) (.whnf a0 aCur)
+
+theorem Inv.of_scratch {W G Δ} {en : nbe.Engine} {region : Option nbe.region.RegionFrame}
+    (hinv : Inv W G Δ en) (valid : InternState W G { en with region }) :
+    EnginePost W G Δ en { en with region } G := by
+  refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    rfl, rfl, rfl, rfl⟩
+  exact {
+    world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
+    intern := valid
+    levels := hinv.levels
+    clearable := hinv.clearable
+    localEvalClearable := hinv.localEvalClearable
+    cache := hinv.cache
+    valsRead := hinv.valsRead
+    envsRead := hinv.envsRead
+    envOrigin := hinv.envOrigin
+    valsClass := hinv.valsClass
+    closureOrigin := hinv.closureOrigin
+    neuOrigin := hinv.neuOrigin
+    localHead := hinv.localHead
+    frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
+    localEval := localEval_mono hinv.localEval (.refl _) (.refl _ _) rfl
+    trialEvals := trialEvals_mono hinv.trialEvals (.refl _) (.refl _ _) rfl
+    spinesPos := hinv.spinesPos
+    extra := hinv.extra.mono (.refl _) (.refl _ _) }
+
+/-- A protected neutral uses a side stamp. A suffix neutral can be stamped
+directly. The side table stores the same semantic judgment as a slot. -/
+theorem Inv.stamp {W G Δ} {en out : nbe.Engine} {v w : nbe.V}
+    {slot : nbe.Slot} {h : nbe.Head} {sp : U32} {a b : CVal}
+    (hinv : Inv W G Δ en)
+    (hget : en.s.vals.val[v.val]? = some slot)
+    (hneu : slot.val = .Neutral h sp)
+    (ha : ReadsVal (EngineRd en) v a)
+    (hb : ReadsVal (EngineRd en) w b)
+    (hsc : ScopedBy a.Below b)
+    (hu : UsableBy (G.handles.val v) (G.handles.val w))
+    (hev : Evidence W G.locals (G.handles.val v) (.whnf a b))
+    (call : nbe.region.Engine.set_whnf en v w = ok out) :
+    EnginePost W G Δ en out G := by
+  rcases Region.set_whnf call with rfl | write | ⟨f, table, active, below, inserted, rfl⟩
+  · exact .refl hinv
+  · obtain ⟨_, sl, read, rfl⟩ := write
+    rw [cast_u32_usize_val, hget] at read
+    cases read
+    exact hinv.setWhnf hget hneu ha hb hsc hu hev
+  · apply hinv.of_scratch
+    intro g hg
+    cases hg
+    refine { hinv.intern f active with whnf := ?_ }
+    intro key target mem
+    rcases table_insert_has inserted mem with ⟨rfl, rfl⟩ | keep
+    · have lt : v.val < f.vals_mark.val := by
+        rw [← cast_u32_usize_val v]
+        exact below
+      exact ⟨v, h, sp, a, b, from_u64_u32_val v, lt, by simp [Rd.slotVal, hget, hneu],
+        ha, hb, hsc, hu, hev⟩
+    · exact (hinv.intern f active).whnf key target keep
+
+theorem whnf_walk_loop0_spec {W G Δ} {cur : nbe.V} {b : CVal} :
+    ∀ (iter : core.slice.iter.Iter nbe.V) (en out : nbe.Engine),
+      nbe.Engine.whnf_walk_loop0 iter en cur = ok out →
+      Inv W G Δ en → ReadsVal (EngineRd en) cur b →
+      TrailOK W G en cur b (iter.slice.val.drop iter.i) →
+      EnginePost W G Δ en out G := by
+  partial_induct nbe.Engine.whnf_walk_loop0
+  intro loop ih iter en out call inv current trail
+  dsimp only at call
+  obtain ⟨⟨item, next⟩, step, call⟩ := bind_eq_ok call
+  unfold core.slice.iter.IteratorSliceIter.next at step
+  split at step
+  · rename_i bound
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective step)
+    have lt : iter.i < iter.slice.val.length := by simpa [Slice.len] using bound
+    rw [List.drop_eq_getElem_cons lt] at trail
+    obtain ⟨mid, stamp, call⟩ := bind_eq_ok call
+    obtain ⟨slot, hd, sp, a, hit, neu, read, sc, usable, ev⟩ :=
+      trail _ (List.mem_cons_self ..)
+    have post := inv.stamp hit neu read current sc usable ev stamp
+    apply post.trans
+    apply ih _ _ _ call post.inv (current.mono post.ext)
+    intro v member
+    obtain ⟨sl, h, spine, val, raw, head, hv, bound, valid, evidence⟩ :=
+      trail v (List.mem_cons_of_mem _ member)
+    have seen := post.ext.vals v (.Neutral h spine) (by simp [Rd.slotVal, raw, head])
+    unfold Rd.slotVal at seen
+    cases read' : mid.s.vals.val[v.val]? with
+    | none => simp [read'] at seen
+    | some new =>
+      simp [read'] at seen
+      exact ⟨new, h, spine, val, rfl, seen, hv.mono post.ext, bound, valid, evidence⟩
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective step)
+    cases Result.ok_injective call
+    exact .refl inv
+
+/-- A fingerprint can retain a live handle. It never certifies a reduction. -/
+theorem Inv.record_expensive {W G Δ} {en out : nbe.Engine} {v : nbe.V}
+    (inv : Inv W G Δ en) (live : ((EngineRd en).slotVal v).isSome)
+    (call : nbe.region.Engine.record_expensive_whnf en v = ok out) :
+    EnginePost W G Δ en out G := by
+  cases mode : en.region with
+  | none =>
+    simp only [nbe.region.Engine.record_expensive_whnf, core.option.Option.as_ref, mode, bind_ok] at call
+    cases Result.ok_injective call
+    exact .refl inv
+  | some f =>
+    simp only [nbe.region.Engine.record_expensive_whnf, core.option.Option.as_ref, mode, lift, bind_ok] at call
+    split at call
+    · split at call
+      · obtain ⟨fp, _, call⟩ := bind_eq_ok call
+        obtain ⟨roots, push, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        apply inv.of_scratch
+        intro g hg
+        cases hg
+        refine { inv.intern f mode with redo := ?_ }
+        intro p hp
+        change p ∈ roots.val at hp
+        rw [vec_push_eq push] at hp
+        rcases List.mem_append.mp hp with old | new
+        · exact (inv.intern f mode).redo p old
+        · rw [List.mem_singleton] at new
+          subst p
+          exact live
+      · cases Result.ok_injective call
+        exact .refl inv
+    · cases Result.ok_injective call
+      exact .refl inv
+
+theorem whnf_walk_loop1_spec {W G Δ} :
+    ∀ (iter : core.slice.iter.Iter nbe.V) (en out : nbe.Engine),
+      nbe.Engine.whnf_walk_loop1 iter en = ok out →
+      Inv W G Δ en → (∀ v ∈ iter.slice.val.drop iter.i, ((EngineRd en).slotVal v).isSome) →
+      EnginePost W G Δ en out G := by
   partial_induct nbe.Engine.whnf_walk_loop1
-  intro loop ih iter en en' cur' hinv hb htrail h
-  dsimp only at h
-  unfold smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.next at h
-  cases hrem : iter.remaining with
-  | nil =>
-    rw [hrem] at h; simp only [bind_ok] at h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨EnginePost.refl hinv, rfl⟩
-  | cons node rest =>
-    rw [hrem] at h; simp only [lift, bind_ok] at h
-    obtain ⟨⟨sl, back⟩, hidx, h⟩ := bind_eq_ok h
-    obtain ⟨slot, hd, sp, a, hget, hneu, ha, hsc, hu, hev⟩ :=
-      htrail node (by rw [hrem]; exact List.mem_cons_self ..)
-    have hiVal : (UScalar.cast .Usize node).val = node.val := cast_u32_usize_val node
-    obtain ⟨hsl, rfl⟩ := vec_index_mut_usize_spec (hiVal ▸ hget) hidx
-    rw [hsl] at h
-    let sl' : nbe.Slot := { slot with whnf_or_domain := cur }
-    have hp1 : EnginePost W G Δ en
-        { en with s := { en.s with vals := en.s.vals.set (UScalar.cast .Usize node) sl' } } G :=
-      hinv.setWhnf hget hneu ha hb hsc hu hev
-    have hrest : ∀ nd, nd ∈ rest →
-        ∃ sl0 h0 sp0 a0,
-          (en.s.vals.set (UScalar.cast .Usize node) sl').val[nd.val]? = some sl0 ∧
-          sl0.val = .Neutral h0 sp0 ∧
-          ReadsVal (EngineRd { en with s := { en.s with vals := en.s.vals.set (UScalar.cast .Usize node) sl' } }) nd a0 ∧
-          ScopedBy a0.Below b ∧
-          UsableBy (G.handles.val nd) (G.handles.val cur) ∧
-          Evidence W G.locals (G.handles.val nd) (.whnf a0 b) := by
-      intro nd hmem
-      obtain ⟨sl0, h0, sp0, a0, hget0, hneu0, ha0, hsc0, hu0, hev0⟩ :=
-        htrail nd (by rw [hrem]; exact List.mem_cons_of_mem _ hmem)
-      rw [alloc.vec.Vec.set_val_eq, hiVal]
-      by_cases heq : nd.val = node.val
-      · have hlt : node.val < en.s.vals.val.length := (List.getElem?_eq_some_iff.mp hget).1
-        rw [heq, List.getElem?_set_self hlt]
-        rw [heq, hget] at hget0; cases hget0
-        exact ⟨{ slot with whnf_or_domain := cur }, hd, sp, a0, rfl, hneu, ha0.mono hp1.ext, hsc0, hu0, hev0⟩
-      · rw [List.getElem?_set_ne (Ne.symm heq)]
-        exact ⟨sl0, h0, sp0, a0, hget0, hneu0, ha0.mono hp1.ext, hsc0, hu0, hev0⟩
-    obtain ⟨hp2, hcur⟩ := ih (iter := ⟨rest⟩) hp1.inv (hb.mono hp1.ext) hrest h
-    exact ⟨hp1.trans hp2, hcur⟩
+  intro loop ih iter en out call inv live
+  dsimp only at call
+  obtain ⟨⟨item, next⟩, step, call⟩ := bind_eq_ok call
+  unfold core.slice.iter.IteratorSliceIter.next at step
+  split at step
+  · rename_i bound
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective step)
+    have lt : iter.i < iter.slice.val.length := by simpa [Slice.len] using bound
+    rw [List.drop_eq_getElem_cons lt] at live
+    obtain ⟨mid, add, call⟩ := bind_eq_ok call
+    have post := inv.record_expensive (live _ (List.mem_cons_self ..)) add
+    apply post.trans
+    apply ih _ _ _ call post.inv
+    intro v mem
+    obtain ⟨_, read⟩ := Option.isSome_iff_exists.mp (live v (List.mem_cons_of_mem _ mem))
+    exact Option.isSome_iff_exists.mpr ⟨_, post.ext.vals _ _ read⟩
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective step)
+    cases Result.ok_injective call
+    exact .refl inv
 
 end Layered.Nbe.Physical

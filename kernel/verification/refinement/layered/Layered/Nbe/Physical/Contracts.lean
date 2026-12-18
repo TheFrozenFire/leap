@@ -738,14 +738,6 @@ def ObserveWhnfSpec (W : World)
     fn en v nm start = ok (r, en') →
     WhnfResult W G Δ en en' v a r
 
-def TrailOK (W : World) (G : Ghost) (en : nbe.Engine) (cur : nbe.V) (aCur : CVal)
-    (trail : List nbe.V) : Prop :=
-  ∀ node ∈ trail,
-    ∃ sl h0 sp0 a0, en.s.vals.val[node.val]? = some sl ∧ sl.val = .Neutral h0 sp0 ∧
-      ReadsVal (EngineRd en) node a0 ∧ ScopedBy a0.Below aCur ∧
-      UsableBy (G.handles.val node) (G.handles.val cur) ∧
-      Evidence W G.locals (G.handles.val node) (.whnf a0 aCur)
-
 def WhnfWalkLoop0Spec (W : World)
     (fn : nbe.Engine → nbe.V → Bool → nbe.V → nbe.V → Usize → Usize →
       smallvec.SmallVec (Array nbe.V 8#usize) nbe.V →
