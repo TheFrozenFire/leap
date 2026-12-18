@@ -803,7 +803,7 @@ private theorem exactVars_workerPost {rows : U32 → Option env.Decl}
     obtain ⟨next, call, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     obtain ⟨hvals, hu⟩ := exactVarsLoop_arenas _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-      _ _ _ _ call
+      _ _ _ _ _ call
     have hwf' := evalTransferWF_of_same_arenas (en' := { en with s := next }) hwf rfl rfl hu
     have hW : WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows { en with s := next } := fun h =>
       { tNames := h.tNames

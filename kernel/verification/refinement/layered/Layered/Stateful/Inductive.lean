@@ -78322,7 +78322,7 @@ private theorem withSavedDeclsGenAuxReply_ok_elim {cfg : limits.Config} {cur out
     obtain ⟨hOkEq, hRestEq⟩ := Prod.mk.inj (Result.ok_injective hrun)
     obtain ⟨rfl, hCapEq⟩ := Prod.mk.inj hRestEq
     cases core.result.Result.Ok.inj hOkEq
-    have hScratchEq : checks1 = scratch := congrArg Prod.fst hCapEq
+    have hScratchEq : checks1 = scratch := congrArg (fun p => p.2.1) hCapEq
     subst hScratchEq
     unfold inductive.generate_auxiliary at hauxRun
     obtain ⟨⟨rGen, generatedAt, scratchGen⟩, hgenWrap, hauxRun⟩ := bind_eq_ok hauxRun
@@ -82675,7 +82675,7 @@ private theorem generateNestedReply_nested_parts {cfg : limits.Config} {reply : 
   obtain ⟨hnstEq, htail4⟩ := Prod.mk.inj htail3
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj htail4
   exact ⟨inp1, inp2, inputR, input4, input5, input6, input7, input8, input9, input10, input11, input12,
-    ch1, checks4, checks5, checks6, checks7, checks8, cap4.1, nst, nst1, nst2, order, auxrecnames, recmap, without,
+    ch1, checks4, checks5, checks6, checks7, checks8, cap4.2.1, nst, nst1, nst2, order, auxrecnames, recmap, without,
     hnstEq.symm, hnew, hrc, hgroup, hnonempty, hset, hrecnames, hsaved', hzr, hreset, hdeclInds, horiginal, hocc,
     hdeclCtors, hwithout, hdeclare, hcheckRestored, hcompRules, hinstall⟩
 
@@ -83270,7 +83270,7 @@ private theorem block_nested_physical_post {cfg : limits.Config} {s₁ front cur
       obtain ⟨out4, href4, hs⟩ := bind_eq_ok hs
       obtain ⟨hOkEq, hPairEq⟩ := Prod.mk.inj (Result.ok_injective hs)
       obtain ⟨rfl, hcapEq⟩ := Prod.mk.inj hPairEq
-      have hchEq : chOut = finalAux := congrArg Prod.fst hcapEq
+      have hchEq : chOut = finalAux := congrArg (fun p => p.2.1) hcapEq
       subst hchEq
       have hvalEq := core.result.Result.Ok.inj hOkEq
       subst hvalEq
