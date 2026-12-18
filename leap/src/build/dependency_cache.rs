@@ -316,6 +316,9 @@ pub(crate) fn derived_files(cache: &Path, set: &Hash) -> Result<Vec<PathBuf>, St
 /// with its SHA-256 beside it: zstd at level 19 with a window of 2^27, compressed on `threads` threads. Its path.
 pub(crate) fn pack(key: &Hash, cache: &Path, files: &[PathBuf], out: &Path, threads: u32) -> Result<PathBuf, String> {
     let archive = out.join(archive_path(key));
+    // An archive is one workspace's dependency set with what its build derived from that set: another workspace's pack
+    // under the same key would replace it with a set its consumers do not have.
+    if archive.exists() { return Err(format!("{}: packed already", archive.display())); }
     let dir = archive.parent().expect("the format's directory");
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let staging = archive.with_extension(format!("zst.{}.tmp", std::process::id()));
@@ -381,6 +384,8 @@ mod tests {
         let key = [7; 32];
         let archive = pack(&key, &from, &files, &out, 2).unwrap();
         assert!(archive.with_extension("zst.sha256").is_file());
+        // An archive once packed stays: another pack under its key is refused.
+        assert!(pack(&key, &from, &files, &out, 2).is_err());
         std::fs::create_dir_all(to.join("index")).unwrap();
         std::fs::write(to.join("index/k"), "kept").unwrap();
         let staging = tempdir(&to, "test").unwrap();
@@ -399,7 +404,7 @@ mod tests {
             let _ = std::fs::remove_dir_all(&bad);
             std::fs::create_dir_all(bad.join("artifacts")).unwrap();
             std::fs::write(bad.join("artifacts").join(name), bytes).unwrap();
-            let archive = pack(&[8; 32], &bad, &[PathBuf::from("artifacts").join(name)], &out, 2).unwrap();
+            let archive = pack(&[8; 32], &bad, &[PathBuf::from("artifacts").join(name)], &root.join("out-bad").join(name), 2).unwrap();
             let into = root.join("into");
             let staging = tempdir(&into, "test").unwrap();
             assert!(unpack(&archive, &staging, &into).is_err(), "{name}");
