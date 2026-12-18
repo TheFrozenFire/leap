@@ -143,10 +143,11 @@ const DEPTH_LIMIT: u32 = 500_000;
 /// Conversion steps an argument-by-argument comparison may take before the
 /// heads are unfolded instead.
 const PROBE_BUDGET: u32 = 2048;
-/// Cap on the memoization trail recorded by `whnf_walk` and `conv`.
-/// The initial entry is always recorded; long reduction walks still cache their
-/// prefix without growing unbounded loop-local vectors.
-const WALK_TRAIL_LIMIT: usize = 4096;
+/// Cap on the memoization trail recorded by `conv`.
+/// The initial pair is always recorded; long lazy-delta sequences still cache
+/// their prefix without growing an unbounded `visited` vector or polluting
+/// `equal`/`unequal` with millions of transient pairs.
+const CONV_VISITED_LIMIT: usize = 4096;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
 pub(crate) struct V(u32);
@@ -4072,9 +4073,7 @@ impl<'a> Engine<'a> {
                             "non-terminating weak-head reduction".into(),
                         )));
                     }
-                    if trail.len() < WALK_TRAIL_LIMIT {
-                        trail.push(cur);
-                    }
+                    trail.push(cur);
                     steps = steps.saturating_add(1);
                     if steps == power {
                         tortoise = r;
@@ -5837,7 +5836,7 @@ impl<'a> Engine<'a> {
             if self.s.unequal[eager].get(key).is_some() {
                 break false;
             }
-            if visited.len() < WALK_TRAIL_LIMIT {
+            if visited.len() < CONV_VISITED_LIMIT {
                 visited.push(key);
             }
             match self.guarded(|en| en.conv_step(x, y))? {

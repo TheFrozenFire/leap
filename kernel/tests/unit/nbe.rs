@@ -2085,14 +2085,17 @@ mod tests {
             .unwrap();
         }
         let b0 = t.node(Node::Bound(0));
-        // `f (_ : Type 0) : Type 0 := Prop` ignores its argument.
+        // `f (x : Type 0) : Type 0 := (fun _ => Prop) x` mentions `x` so argument 0 is not
+        // marked absent, forcing `conv`'s argument probe to inspect `loop1 =?= Prop` before unfolding `f`.
+        let inner_lam = t.node(Node::Lam(type0, prop));
+        let ignore_body = t.node(Node::App(inner_lam, b0));
         let ignore_f = env.str_name(0, "ignore_f");
         env.insert(Decl {
             name: ignore_f,
             params: vec![],
             ty: t.node(Node::Pi(type0, type0)),
             kind: Kind::Definition {
-                value: t.node(Node::Lam(type0, prop)),
+                value: t.node(Node::Lam(type0, ignore_body)),
                 hints: Hints::Regular(0),
             },
             unsafe_: false,
@@ -2103,7 +2106,6 @@ mod tests {
         let ignore_f_e = t.constant(ignore_f, &[]);
         let f_loop = t.node(Node::App(ignore_f_e, loop1_e));
         let f_prop = t.node(Node::App(ignore_f_e, prop));
-        let _ = b0;
         t.freeze();
         let mut en = Engine::new(
             t,
@@ -2130,16 +2132,24 @@ mod tests {
                 );
             }
         }
-        // Inside an argument probe (`f loop1 =?= f Prop`), cycle detection must abort the probe
-        // and fall back to unfolding `f` rather than declining a valid equality.
+        // Direct probe check: with `self.probe = Some(_)`, a detected cycle sets `self.aborted`.
+        let loop1_v = en.eval(ROOT, loop1_e).ok().unwrap();
+        en.probe = Some(PROBE_BUDGET);
+        assert!(en.whnf(loop1_v).is_err());
+        assert!(en.aborted);
+        en.aborted = false;
+        en.probe = None;
+        let _ = en.take_failure();
+        // End-to-end argument probe: `ignore_f loop1 =?= ignore_f Prop` aborts the probe and
+        // falls back to unfolding `ignore_f`, returning `Ok(true)`.
         let fl_v = en.eval(ROOT, f_loop).ok().unwrap();
         let fp_v = en.eval(ROOT, f_prop).ok().unwrap();
         assert_eq!(en.conv(fl_v, fp_v).ok(), Some(true));
     }
 
     #[test]
-    fn whnf_walk_and_conv_cap_long_trails() {
-        let len = WALK_TRAIL_LIMIT + 100;
+    fn conv_caps_long_visited_trails() {
+        let len = CONV_VISITED_LIMIT + 100;
         let mut t = Terms::new();
         let mut env = Environment::new();
         let one = t.succ(0);
@@ -2178,7 +2188,7 @@ mod tests {
             .unwrap();
         }
         t.freeze();
-        // 1. `conv` walks > WALK_TRAIL_LIMIT lazy-delta steps without unbounded `visited` / `equal`.
+        // 1. `conv` walks > CONV_VISITED_LIMIT lazy-delta steps without unbounded `visited` / `equal`.
         let mut en = Engine::new(
             t,
             None,
@@ -2194,15 +2204,15 @@ mod tests {
         assert_eq!(en.conv(a0, b0).ok(), Some(true));
         let key0 = if a0 < b0 { pack(a0.0, b0.0) } else { pack(b0.0, a0.0) };
         assert!(en.s.equal[0].get(key0).is_some());
-        assert!(en.s.equal[0].len() <= WALK_TRAIL_LIMIT);
-        // 2. `whnf_walk` walks > WALK_TRAIL_LIMIT steps, returns `Prop`, caches start & end, skips excess.
+        assert!(en.s.equal[0].len() <= CONV_VISITED_LIMIT);
+        // 2. `whnf_walk` still stamps every node on a terminating walk past CONV_VISITED_LIMIT.
         en.s.clear();
         let a0_2 = en.eval(ROOT, a_exprs[0].1).ok().unwrap();
         let prop_v = en.eval(ROOT, prop).ok().unwrap();
         assert_eq!(en.whnf(a0_2).ok(), Some(prop_v));
         assert_eq!(en.s.vals[a0_2.0 as usize].whnf_or_domain, prop_v.0);
-        let mid_v = en.eval(ROOT, a_exprs[WALK_TRAIL_LIMIT + 10].1).ok().unwrap();
-        assert_eq!(en.s.vals[mid_v.0 as usize].whnf_or_domain, NONE);
+        let mid_v = en.eval(ROOT, a_exprs[CONV_VISITED_LIMIT + 10].1).ok().unwrap();
+        assert_eq!(en.s.vals[mid_v.0 as usize].whnf_or_domain, prop_v.0);
     }
 
     #[test]
