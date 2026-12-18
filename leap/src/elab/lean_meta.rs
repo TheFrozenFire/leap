@@ -6392,12 +6392,18 @@ impl<C: Core> Elab<C> {
         LinterAttempt { messages: self.messages.clone(), refs: None }
     }
 
-    /// The end of the linters' run: whether they logged a message.
-    pub(crate) fn end_linter_attempt(&mut self, attempt: &mut LinterAttempt) -> bool {
+    /// The end of the linters' run: whether they logged a message, also in the snapshot task they run in under
+    /// `Elab.async`, which is the command's last and reports now.
+    pub(crate) fn end_linter_attempt(&mut self, attempt: &mut LinterAttempt) -> R<bool> {
+        let reported = match self.messages.snapshot_tasks.take() {
+            Some(tasks) => self.report_snapshot_tasks(tasks).map_err(crate::meta::Ex::error),
+            None => Ok(()),
+        };
         if let Some(mut meta) = Meta::enter(self) {
             attempt.refs = Some(meta.rt.end_ref_undo());
         }
-        self.messages.len() > attempt.messages.len()
+        reported?;
+        Ok(self.messages.len() > attempt.messages.len())
     }
 
     /// Go back to the state the linters started from, when their run can be undone.

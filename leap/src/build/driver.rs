@@ -3035,7 +3035,10 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 e.complete_command_info(0, &top_ref);
                 let mut attempt = e.begin_linter_attempt();
                 let mut linted = e.lean_meta_frontend_linters(&top_ref);
-                let fired = e.end_linter_attempt(&mut attempt);
+                let fired = match e.end_linter_attempt(&mut attempt) {
+                    Ok(fired) => fired,
+                    Err(x) => { linted = linted.and(Err(x)); false }
+                };
                 // Lean's linters run once the command's kernel checks are done (`runLintersAsync`), so that a
                 // refusal's error silences those that skip a command with errors; without `Elab.async` the kernel
                 // checks in place. The kernel's results matter to linters that logged something: only then the
