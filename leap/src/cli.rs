@@ -3474,7 +3474,33 @@ impl Workspace {
                 let _ = std::fs::remove_file(stock_out);
                 *self.inline_stock.borrow_mut() = Some(map);
             }
-            let Some(meta_observed) = observed else { return Ok(plan) };
+            let Some(mut meta_observed) = observed else { return Ok(plan) };
+            let meta_tmp = PathBuf::from(format!("{}.tmp", meta_out.display()));
+            let mut ephemeral_strip: Vec<PathBuf> = vec![meta_out.clone(), meta_tmp];
+            if let Some(ref natives_out) = natives_out_opt {
+                ephemeral_strip.push(natives_out.clone());
+                ephemeral_strip.push(PathBuf::from(format!("{}.tmp", natives_out.display())));
+            }
+            if let Some(ref check_out) = natives_check_out_opt {
+                ephemeral_strip.push(check_out.clone());
+                ephemeral_strip.push(PathBuf::from(format!("{}.tmp", check_out.display())));
+            }
+            if let Some(ref check_sep) = natives_check_sep_opt {
+                ephemeral_strip.push(check_sep.clone());
+                ephemeral_strip.push(PathBuf::from(format!("{}.tmp", check_sep.display())));
+            }
+            if let Some(ref after_obs) = natives_after_obs_opt {
+                ephemeral_strip.push(after_obs.clone());
+            }
+            if let Some(ref stock_list) = stock_list_opt {
+                ephemeral_strip.push(stock_list.clone());
+            }
+            if let Some(ref stock_out) = stock_out_opt {
+                ephemeral_strip.push(stock_out.clone());
+                ephemeral_strip.push(PathBuf::from(format!("{}.tmp", stock_out.display())));
+            }
+            let ephemeral_refs: Vec<&Path> = ephemeral_strip.iter().map(PathBuf::as_path).collect();
+            Self::strip_observed_paths(&mut meta_observed, &ephemeral_refs);
             let mut plan_observed = meta_observed.clone();
             for file in &scanned_files {
                 plan_observed.read.insert(file.clone());
@@ -3482,26 +3508,11 @@ impl Workspace {
             }
             // Prepare target-independent WorkspaceCatalog and post-build `natives-check` cache payloads.
             let mut catalog_obs = meta_observed;
-            let meta_tmp = PathBuf::from(format!("{}.tmp", meta_out.display()));
             let kept_path = self.kept();
-            let mut strip_list: Vec<PathBuf> = vec![meta_out.clone(), meta_tmp, kept_path];
-            if let Some(ref natives_out) = natives_out_opt {
-                strip_list.push(natives_out.clone());
-                strip_list.push(PathBuf::from(format!("{}.tmp", natives_out.display())));
-            }
-            if let Some(ref check_out) = natives_check_out_opt {
-                strip_list.push(check_out.clone());
-                strip_list.push(PathBuf::from(format!("{}.tmp", check_out.display())));
-            }
-            if let Some(ref check_sep) = natives_check_sep_opt {
-                strip_list.push(check_sep.clone());
-                strip_list.push(PathBuf::from(format!("{}.tmp", check_sep.display())));
-            }
-            if let Some(ref after_obs) = natives_after_obs_opt {
-                strip_list.push(after_obs.clone());
-            }
+            Self::strip_observed_paths(&mut catalog_obs, &[kept_path.as_path()]);
+            let mut strip_list = ephemeral_strip;
+            strip_list.push(kept_path);
             let strip_refs: Vec<&Path> = strip_list.iter().map(PathBuf::as_path).collect();
-            Self::strip_observed_paths(&mut catalog_obs, &strip_refs);
             if inline_natives_sent
                 && let (Some(check_out), Some(after_obs_path)) = (&natives_check_out_opt, &natives_after_obs_opt)
                 && let Ok(nc_bytes) = std::fs::read(check_out)

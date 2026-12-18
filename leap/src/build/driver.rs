@@ -763,6 +763,7 @@ fn build_with(
     let lane_out;
     let mut save_lane_learning = false;
     let mut in_process_single = false;
+    let mut deferred_ws_restage: Option<super::checkpoint::DetachedWsKernelRestage> = None;
     let out: &Path = if let Some(lanes) = lanes.as_deref() {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
         let dep_kernel_cache = (matches!(inputs, super::Inputs::Plan { .. })
@@ -823,6 +824,7 @@ fn build_with(
             if only_k >= layout.dep_end {
                 zygote.save_dependency_kernel_image(&set_hashes, cache_source, layout.dep_end);
             }
+            deferred_ws_restage = zygote.start_and_detach_ws_kernel_restage();
             drop(zygote);
             let only_name = layout.names[only_k].clone();
             settings.retain(|k, _| k == &only_name);
@@ -1463,6 +1465,9 @@ fn build_with(
     let teardown = crate::instr::count_with_workers();
     if recovery::in_lane() && let (Some(path), Some(m)) = (super::census::file(), &built_module) {
         super::census::append(&path, &cx.e.m, &cx.ps, "lane", m);
+    }
+    if let Some(restage) = deferred_ws_restage.take() {
+        restage.finish(&mut cx.e.m.kernel, &cx.artifacts);
     }
     if recovery::in_lane() {
         // `_exit` closes the lane's kernel session socket and the zygote cancels it immediately: skip the synchronous `Quit` RPC.
