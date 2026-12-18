@@ -18,3 +18,15 @@ theorem asyncOptionOrder (h : True) : True := by
 
 set_option Elab.async true in
 theorem asyncOptionFrozen (h : True) (b : Bool) : True := match b with | true => h | false => h
+
+/--
+warning: Variable name `h` is not explicitly referenced.
+
+Hint: The binding can be removed (if unused) or named `_` (if used implicitly). Alternatively, prefix the name with `_` to silence this warning:
+  [apply] _h
+
+Note: This linter can be disabled with `set_option linter.unusedVariables false`
+-/
+#guard_msgs in
+set_option Elab.async true in
+theorem asyncOptionGuard (h : True) : True := by exact h
