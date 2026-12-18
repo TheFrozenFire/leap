@@ -778,10 +778,11 @@ def NeutralWhnfSpec (W : World)
     (fn : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {v : nbe.V} {slot : nbe.Slot} {hd : nbe.Head} {sp : U32}
     {a : CVal} {r : core.result.Result nbe.V nbe.Fail},
-    Inv W G Δ en → en.s.vals.val[v.val]? = some slot → slot.val = .Neutral hd sp →
+    Inv W G Δ { en with in_whnf := false } → en.region = none → en.in_whnf = true →
+    en.s.vals.val[v.val]? = some slot → slot.val = .Neutral hd sp →
     ReadsVal (EngineRd en) v a → a.Below en.d.val → (G.handles.val v).Allows Δ →
     fn en v = ok (r, en') →
-    WhnfResult W G Δ en en' v a r
+    WhnfResult W G Δ { en with in_whnf := false } en' v a r
 
 /-- `whnf_walk` in either mode: a successor scan stops at a successor and stamps nothing. -/
 def WhnfWalkSpec (W : World)
@@ -799,10 +800,11 @@ def ObserveWhnfSpec (W : World)
   ∀ {G Δ} {en en' : nbe.Engine} {v : nbe.V} {nm : U32} {start : Usize}
     {slot : nbe.Slot} {hd : nbe.Head} {sp : U32}
     {a : CVal} {r : core.result.Result nbe.V nbe.Fail},
-    Inv W G Δ en → en.s.vals.val[v.val]? = some slot → slot.val = .Neutral hd sp →
+    Inv W G Δ { en with in_whnf := false } → en.region = none → en.in_whnf = true →
+    en.s.vals.val[v.val]? = some slot → slot.val = .Neutral hd sp →
     ReadsVal (EngineRd en) v a → a.Below en.d.val → (G.handles.val v).Allows Δ →
     fn en v nm start = ok (r, en') →
-    WhnfResult W G Δ en en' v a r
+    WhnfResult W G Δ { en with in_whnf := false } en' v a r
 
 /-- Before admission the loop extends its caller. Once it owns the frame,
 the stable reference point is the store at opening. Suffix IDs at intermediate
