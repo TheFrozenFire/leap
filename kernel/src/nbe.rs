@@ -2290,7 +2290,24 @@ impl<'a> Engine<'a> {
         self.constant(n, l)
     }
 
+    // Each interning operation chooses its index once. Passing a literal
+    // bool to an inlined body keeps the scratch probe out of the hot path.
+    // Nothing between reservation and insertion can open or close a frame.
     fn neutral_apply_head(&mut self, head: Head, args: &[V]) -> V {
+        if self.region.is_some() {
+            return self.neutral_apply_head_scratch(head, args);
+        }
+        self.neutral_apply_head_inner(false, head, args)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn neutral_apply_head_scratch(&mut self, head: Head, args: &[V]) -> V {
+        self.neutral_apply_head_inner(true, head, args)
+    }
+
+    #[inline(always)]
+    fn neutral_apply_head_inner(&mut self, scratch: bool, head: Head, args: &[V]) -> V {
         let total = args.len();
         let hash = neu_hash_args(head, args);
         let vals = &self.s.vals;
@@ -2310,7 +2327,8 @@ impl<'a> Engine<'a> {
             s.len as usize == total && &spine_args[s.start as usize..s.end()] == args
         };
         let hash_of = |id: V| neu_hash_of(vals, spines, spine_args, id);
-        let probe = if let Some(active) = self.region.as_mut() {
+        let probe = if scratch {
+            let active = self.region.as_mut().expect("active region");
             if args.last().is_none_or(|v| (v.0 as usize) < active.vals_mark) {
                 if let Some(hit) = self.s.neus.get(hash, matches) {
                     return hit;
@@ -2336,7 +2354,8 @@ impl<'a> Engine<'a> {
             sp
         };
         let v = self.push(Val::Neutral(head, sp));
-        if let Some(active) = self.region.as_mut() {
+        if scratch {
+            let active = self.region.as_mut().expect("active region");
             active.scratch.neus.insert_at(slot, hash, v);
         } else {
             self.s.neus.insert_at(slot, hash, v);
@@ -2345,6 +2364,20 @@ impl<'a> Engine<'a> {
     }
 
     fn neutral_apply_slice(&mut self, head: Head, prefix_sp: u32, extra: &[V]) -> V {
+        if self.region.is_some() {
+            return self.neutral_apply_slice_scratch(head, prefix_sp, extra);
+        }
+        self.neutral_apply_slice_inner(false, head, prefix_sp, extra)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn neutral_apply_slice_scratch(&mut self, head: Head, prefix_sp: u32, extra: &[V]) -> V {
+        self.neutral_apply_slice_inner(true, head, prefix_sp, extra)
+    }
+
+    #[inline(always)]
+    fn neutral_apply_slice_inner(&mut self, scratch: bool, head: Head, prefix_sp: u32, extra: &[V]) -> V {
         if prefix_sp == 0 {
             return self.neutral_apply_head(head, extra);
         }
@@ -2372,7 +2405,8 @@ impl<'a> Engine<'a> {
             stored[..plen] == *prefix && stored[plen..] == *extra
         };
         let hash_of = |id: V| neu_hash_of(vals, spines, spine_args, id);
-        let probe = if let Some(active) = self.region.as_mut() {
+        let probe = if scratch {
+            let active = self.region.as_mut().expect("active region");
             if extra.last().is_none_or(|v| (v.0 as usize) < active.vals_mark) {
                 if let Some(hit) = self.s.neus.get(hash, matches) {
                     return hit;
@@ -2401,7 +2435,8 @@ impl<'a> Engine<'a> {
             sp
         };
         let v = self.push(Val::Neutral(head, sp));
-        if let Some(active) = self.region.as_mut() {
+        if scratch {
+            let active = self.region.as_mut().expect("active region");
             active.scratch.neus.insert_at(slot, hash, v);
         } else {
             self.s.neus.insert_at(slot, hash, v);
@@ -2434,6 +2469,20 @@ impl<'a> Engine<'a> {
     // ------------------------------------------------------------ environments
 
     fn extend(&mut self, parent: EnvId, value: V) -> EnvId {
+        if self.region.is_some() {
+            return self.extend_scratch(parent, value);
+        }
+        self.extend_inner(false, parent, value)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn extend_scratch(&mut self, parent: EnvId, value: V) -> EnvId {
+        self.extend_inner(true, parent, value)
+    }
+
+    #[inline(always)]
+    fn extend_inner(&mut self, scratch: bool, parent: EnvId, value: V) -> EnvId {
         let hash = binding_hash(parent, value);
         let envs = &self.s.envs;
         let matches = |id: EnvId| {
@@ -2444,7 +2493,8 @@ impl<'a> Engine<'a> {
             let n = &envs[id.0 as usize];
             binding_hash(n.parent, n.value)
         };
-        let probe = if let Some(active) = self.region.as_mut() {
+        let probe = if scratch {
+            let active = self.region.as_mut().expect("active region");
             if (value.0 as usize) < active.vals_mark && (parent.0 as usize) < active.envs_mark {
                 if let Some(hit) = self.s.extended.get(hash, matches) {
                     return hit;
@@ -2512,7 +2562,8 @@ impl<'a> Engine<'a> {
                 presence: (p.presence << 1) | 1,
             });
         }
-        if let Some(active) = self.region.as_mut() {
+        if scratch {
+            let active = self.region.as_mut().expect("active region");
             active.scratch.extended.insert_at(slot, hash, e);
         } else {
             self.s.extended.insert_at(slot, hash, e);
@@ -2841,6 +2892,20 @@ impl<'a> Engine<'a> {
 
     /// Intern a 1-variable pruned frame inline in `EnvNode::value` (no `frame_values` entry).
     fn intern_frame_one(&mut self, subst: u32, m: u64, v: V) -> EnvId {
+        if self.region.is_some() {
+            return self.intern_frame_one_scratch(subst, m, v);
+        }
+        self.intern_frame_one_inner(false, subst, m, v)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn intern_frame_one_scratch(&mut self, subst: u32, m: u64, v: V) -> EnvId {
+        self.intern_frame_one_inner(true, subst, m, v)
+    }
+
+    #[inline(always)]
+    fn intern_frame_one_inner(&mut self, scratch: bool, subst: u32, m: u64, v: V) -> EnvId {
         debug_assert!(m.is_power_of_two());
         let hash = frame_hash_one(subst, m, v);
         let envs = &self.s.envs;
@@ -2850,7 +2915,8 @@ impl<'a> Engine<'a> {
             f.subst == subst && f.presence == m && f.value == v
         };
         let hash_of = |id: EnvId| env_frame_hash(envs, values, id);
-        let probe = if let Some(active) = self.region.as_mut() {
+        let probe = if scratch {
+            let active = self.region.as_mut().expect("active region");
             if (v.0 as usize) < active.vals_mark {
                 if let Some(hit) = self.s.frame_ids.get(hash, matches) {
                     return hit;
@@ -2873,7 +2939,8 @@ impl<'a> Engine<'a> {
                     pruned: ROOT,
                     presence: m,
                 });
-                if let Some(active) = self.region.as_mut() {
+                if scratch {
+                    let active = self.region.as_mut().expect("active region");
                     active.scratch.frame_ids.insert_at(slot, hash, f);
                 } else {
                     self.s.frame_ids.insert_at(slot, hash, f);
@@ -2885,6 +2952,20 @@ impl<'a> Engine<'a> {
 
     /// Intern a pruned frame holding `captured` values for `(subst, m)`.
     fn intern_frame(&mut self, subst: u32, m: u64, captured: &[V]) -> EnvId {
+        if self.region.is_some() {
+            return self.intern_frame_scratch(subst, m, captured);
+        }
+        self.intern_frame_inner(false, subst, m, captured)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn intern_frame_scratch(&mut self, subst: u32, m: u64, captured: &[V]) -> EnvId {
+        self.intern_frame_inner(true, subst, m, captured)
+    }
+
+    #[inline(always)]
+    fn intern_frame_inner(&mut self, scratch: bool, subst: u32, m: u64, captured: &[V]) -> EnvId {
         debug_assert_eq!(captured.len(), m.count_ones() as usize);
         if captured.len() == 1 {
             return self.intern_frame_one(subst, m, captured[0]);
@@ -2900,7 +2981,8 @@ impl<'a> Engine<'a> {
                 && values[old..old + captured.len()] == *captured
         };
         let hash_of = |id: EnvId| env_frame_hash(envs, values, id);
-        let probe = if let Some(active) = self.region.as_mut() {
+        let probe = if scratch {
+            let active = self.region.as_mut().expect("active region");
             if captured.last().is_none_or(|v| (v.0 as usize) < active.vals_mark) {
                 if let Some(hit) = self.s.frame_ids.get(hash, matches) {
                     return hit;
@@ -2925,7 +3007,8 @@ impl<'a> Engine<'a> {
                     pruned: ROOT,
                     presence: m,
                 });
-                if let Some(active) = self.region.as_mut() {
+                if scratch {
+                    let active = self.region.as_mut().expect("active region");
                     active.scratch.frame_ids.insert_at(slot, hash, f);
                 } else {
                     self.s.frame_ids.insert_at(slot, hash, f);
