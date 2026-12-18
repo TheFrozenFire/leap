@@ -3322,7 +3322,7 @@ private theorem sparse_key_loop1_loop1_spec {en : nbe.Engine}
         cases hr1 with
         | root at0 frame _ _ => rw [hcurAt] at at0; cases at0; exact absurd frame hfs
         | cons at0 frame _ _ _ _ => rw [hcurAt] at at0; cases at0; exact absurd frame hfs
-        | dense at0 _ _ _ _ _ _ _ _ fit => rw [hcurAt] at at0; cases at0; exact fit
+        | dense at0 _ _ _ _ _ _ _ _ fit => rw [hcurAt] at at0; cases at0; exact fit.1
         | frame at0 _ sparse _ _ _ _ _ _ _ _ =>
           rw [hcurAt] at at0; cases at0
           change isDenseFrameWord (frameWord node.link) = false at sparse

@@ -1211,7 +1211,8 @@ private theorem extend_dense_pos_pushAny {e : nbe.Engine} {s1 : nbe.Store}
       isDenseFrameWord (start ||| DENSE_FRAME_MASK) = true ∧
       DENSE_FRAME_MASK.val ≤ (start ||| DENSE_FRAME_MASK).val ∧
       (start ||| DENSE_FRAME_MASK).val - DENSE_FRAME_MASK.val = start.val)
-    (denseFit : (start ||| DENSE_FRAME_MASK).val - DENSE_FRAME_MASK.val + len.val < DENSE_FRAME_MASK.val)
+    (denseFit : (start ||| DENSE_FRAME_MASK).val - DENSE_FRAME_MASK.val + len.val < DENSE_FRAME_MASK.val ∧
+      len.val < 2 ^ 30)
     (hfvTotal : v2.val = e.s.frame_values.val ++ (value :: vsMid) ++
       ((s1.frame_values.val.drop ((frameWord base_node.link) &&& ~~~DENSE_FRAME_MASK).val).take
         (i15.val - ((frameWord base_node.link) &&& ~~~DENSE_FRAME_MASK).val)))
@@ -1560,7 +1561,7 @@ private theorem extend_dense_pos_finish {e e' : nbe.Engine} {s1 : nbe.Store}
       ((frameWord base_node.link) &&& ~~~DENSE_FRAME_MASK).val).take
         (i15.val - ((frameWord base_node.link) &&& ~~~DENSE_FRAME_MASK).val) at hv2Val
   have denseFit : (start ||| DENSE_FRAME_MASK).val - DENSE_FRAME_MASK.val + len.val <
-      DENSE_FRAME_MASK.val := by
+      DENSE_FRAME_MASK.val ∧ len.val < 2 ^ 30 := by
     rw [hdenseWord.2.2.2, hstartLen, lenVal]
     have : DENSE_FRAME_MASK.val = 2 ^ 31 := rfl; omega
   obtain ⟨i14, hi14, h⟩ := bind_eq_ok h
@@ -1726,7 +1727,7 @@ private theorem extend_dense_zero_finish {e e' : nbe.Engine} {s1 : nbe.Store}
     change base_node.len.val = 0
     omega
   have denseFit : (start ||| DENSE_FRAME_MASK).val - DENSE_FRAME_MASK.val + len.val <
-      DENSE_FRAME_MASK.val := by
+      DENSE_FRAME_MASK.val ∧ len.val < 2 ^ 30 := by
     rw [hdenseWord.2.2.2, hstartLen, lenVal]
     have : DENSE_FRAME_MASK.val = 2 ^ 31 := rfl; omega
   obtain ⟨i12, hi12, h⟩ := bind_eq_ok h

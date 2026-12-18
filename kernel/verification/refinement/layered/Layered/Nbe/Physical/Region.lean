@@ -306,11 +306,11 @@ theorem CopiedEnv.dense {R S : Rd} {G H : Ghost} {e f : nbe.EnvId} {a b : Rd.Env
   | root atNode none _ _ | cons atNode none _ _ _ _ =>
     cases Option.some.inj (atNode.symm.trans old)
     exact False.elim (frame none)
-  | dense atNode _ _ _ sub count arity stored reads _ =>
+  | dense atNode _ _ _ sub count arity stored reads bound =>
     cases Option.some.inj (atNode.symm.trans old)
     have len := copies.length_eq
     refine .dense new frame' dense' high (subst _ sub) (by rw [size]; omega)
-      (by omega) values' ?_ fit
+      (by omega) values' ?_ ⟨fit, size.symm ▸ bound.2⟩
     intro i hi
     have xi : i < xs.length := by omega
     have cell := Option.some.inj ((values i xi).symm.trans (stored i (by omega)))
