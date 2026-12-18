@@ -451,6 +451,9 @@ pub struct Elab<C: Core> {
     task_logs: Vec<log::MessageLog>,
     /// The `elab_command`s running, which report the task logs started inside them.
     commands_running: usize,
+    /// Whether the file command leaves its task logs for the frontend to report after its linters, which may run
+    /// before its snapshot tasks are done (`runLintersAsync` without `Elab.async`).
+    pub(crate) defer_task_logs: bool,
     pending_diagnostics: lean_meta::Captures,
     traces: lean_meta::traces::Traces,
     /// The traces before the innermost open trace node's: those of its body come after (Lean's `withTraceNode`
@@ -469,6 +472,10 @@ pub struct Elab<C: Core> {
     /// The position where the top-level command being elaborated begins (`Command.Context.cmdPos`, `doElab`'s
     /// `beginPos`): its first token's, the whitespace before it being the previous command's trailing whitespace.
     pub command_pos: u32,
+    /// The number of top-level commands of the file entered so far (the end of input counts as one).
+    pub top_level_commands: usize,
+    /// Whether the top-level command is the end of input.
+    pub end_of_input: bool,
     /// The namespaces this file's `namespace` and `section` commands registered.
     pub file_namespaces: rustc_hash::FxHashSet<Name>,
     /// The namespaces the current command registered that importers do not know yet.
@@ -732,6 +739,9 @@ pub struct Elab<C: Core> {
     /// The command's constants Lean code declared again after going back from the environment of their earlier
     /// constant (`supersede_hidden`).
     pub(in crate::elab) superseded: rustc_hash::FxHashSet<Name>,
+    /// The asynchronous theorem the current declaration installed at its signature when its proof never reached
+    /// `commitConst`, with its elaborated attributes, which the main branch still applies.
+    pub(super) abandoned_theorem: Option<(Name, Vec<Syntax>)>,
     /// The module's declarations the kernel refused that Lean's environment keeps as their preliminary constants
     /// (`publish_refused`): the module's constant of each is `addAsAxiom`'s axiom.
     pub(crate) refused_consts: Vec<Name>,
@@ -948,6 +958,7 @@ impl<C: Core> Elab<C> {
             m,
             reference: Syntax::missing(),
             messages: Default::default(),
+            defer_task_logs: false,
             task_logs: Vec::new(),
             commands_running: 0,
             pending_diagnostics: Default::default(),
@@ -960,6 +971,8 @@ impl<C: Core> Elab<C> {
             scope: Scope::default(),
             project_options: Vec::new(),
             command_pos: 0,
+            top_level_commands: 0,
+            end_of_input: false,
             scopes: Vec::new(),
             next_scope_id: 1,
             scope_generation: 0,
@@ -1074,6 +1087,7 @@ impl<C: Core> Elab<C> {
             realization_aux_lemma_skip: (0, 0),
             realization_snap: rustc_hash::FxHashMap::default(),
             superseded: Default::default(),
+            abandoned_theorem: None,
             refused_consts: Vec::new(),
             realized_undo: Vec::new(),
             realized_by: Default::default(),
@@ -3184,6 +3198,9 @@ impl<C: Core> Elab<C> {
             aux_lemmas: self.module_aux_lemmas.extract_from(0, |l| l.name == n).collect(),
             matchers: self.module_matchers.extract_from(0, |m| m.name == n).collect(),
         };
+        if !held.aux_decls.is_empty() {
+            self.m.retract_pending_decide(&[n]);
+        }
         self.unregister_name_prefixes(n);
         if !(held.consts.is_empty() && held.aux_decls.is_empty() && held.aux_lemmas.is_empty() && held.matchers.is_empty()) {
             self.held_realizations.insert(n, held);
