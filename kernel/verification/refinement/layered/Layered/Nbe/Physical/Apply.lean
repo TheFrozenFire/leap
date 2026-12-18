@@ -7,10 +7,10 @@ import Layered.Nbe.Physical.Contracts
 
 Proves `apply_step` on the `Proof.Core` block:
 - `Neutral (.Const n _ .Constructor) 0#u32` with `some n = en.known.nat_succ` and `nat_value a = some bu`:
-  allocates `nat (bu + 1)` via `Inv.of_nat` (`Derives.succLit`).
-- All other `Neutral head sp`: allocates via `Inv.of_neutral_apply_slice`, using `Inv.spinesPos`
-  (`sp ≠ 0#u32 → args ≠ []`) and `Inv.valsClass` to establish `NeutralApplication`
-  (`Derives.neutralApp`).
+  allocates `nat (bu + 1)` via `Inv.of_nat` (`Derives.succLit`) when `bu + 1` fits the numeral bound
+  (`numeral_bytes (bu + 1) ≤ NUMERAL_MAX_BYTES`), and otherwise a neutral application as below.
+- All other `Neutral head sp`: allocates via `Inv.of_neutral_apply_slice`, using `Inv.valsClass` to
+  establish `NeutralApplication` (`Derives.neutralApp`).
 - `Lam d env1 body`: extends via `Inv.of_extend`, combines `ClosureOriginOK` (`HasFree W body →
   ∃ c, G.handles.val f = .dependent c`) with `hc.eval` (`Derives.beta`).
 - Non-function values: returns `Err` via `diagnostic`, preserving `EnginePost.refl`.

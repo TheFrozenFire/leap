@@ -11,7 +11,7 @@ import SessionTheory.ListLemmas
 Proves the `Proof.Core` step theorems of the `eval_app` family plus standalone `eval_term_spec`:
 - `eval_lam_args_loop_step`, `eval_lam_args_step` (the lambda-argument walk, flushing a full
   `pushed` buffer into the environment),
-- the neutral collectors `eval_app_loop{0,2,3,4}` (constant heads) and `eval_app_loop5_loop{0,1,2,3}`,
+- the neutral collectors `eval_app_loop{1,2,3,4}` (constant heads) and `eval_app_loop5_loop{0,1,2,3}`,
 - `eval_app_loop0_step` (the application chain after `Nat.succ` of a literal),
 - `eval_app_loop5_step` (the outer spine loop) and `eval_app_step`,
 - standalone `eval_term_spec` (`nbe.Engine.eval_term`).
