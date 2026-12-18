@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The installer and `leap update` take the newest release of the Lean version leap's main line builds as the latest release; releases for other Lean versions install by their tag.
+
 ## 4.36-0.9
 
 - Releases are published as GitHub Releases of zksecurity/leap, and the installer and `leap update`/`leap toolchain` find them there. An installation older than this release looks for updates on the old release server: run the installer once (`curl -fsSL https://raw.githubusercontent.com/zksecurity/leap/main/install.sh | sh`) to move it over.
