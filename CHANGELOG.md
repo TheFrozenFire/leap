@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- The installer and `leap update` take the newest release of the Lean version leap's main line builds as the latest release; releases for other Lean versions install by their tag.
+
+## 4.37-0.9
+
+- leap for Lean 4.37.0: a release of its own beside the Lean 4.36.0 and 4.35.0 ones. In a project whose `lean-toolchain` names Lean 4.37.0, an installed `leap` installs it on first use; `install.sh` installs it by its tag. Its binary cache holds Mathlib `v4.37.0` and its dependencies.
+- The changes of 4.36-0.9, and private auxiliary declarations (such as `match_N`) of a file built at its canonical path are named as in stock Lean.
+- Known gaps against stock Lean 4.37.0:
+  - Some new Lean 4.37 deprecation warnings and syntax-deprecation hints (including `linter.deprecated.automationAttr`, deprecated syntax replacements, and deprecated open/pattern/attribute hints) differ from stock Lean's wording or are not yet emitted.
+  - Three Lean 4.37 kernel-level additions are not yet in leap's verified kernel: partial-application structure eta, the `Nat.pow` 32-bit exponent guard in kernel reduction, and the order of inductive parameter-count and invalid-occurrence errors.
+  - Constants added inside nested `realizeConst` calls are kernel-checked eagerly rather than deferred to the outermost realization.
+  - Two `exponentiation.threshold` warnings of `grind` over huge-width `BitVec` literals differ from stock.
+
+## 4.35-0.9
+
+- The changes of 4.36-0.9 for Lean 4.35.0, and private auxiliary declarations (such as `match_N`) of a file built at its canonical path are named as in stock Lean.
+
 ## 4.36-0.9
 
 - Releases are published as GitHub Releases of zksecurity/leap, and the installer and `leap update`/`leap toolchain` find them there. An installation older than this release looks for updates on the old release server: run the installer once (`curl -fsSL https://raw.githubusercontent.com/zksecurity/leap/main/install.sh | sh`) to move it over.
