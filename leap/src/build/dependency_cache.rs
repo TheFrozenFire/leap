@@ -95,12 +95,12 @@ pub(crate) enum Got {
 /// (`~/.cache/leap`): each file written beside its place and renamed into it, a file the cache already has kept. Once
 /// unpacked, `downloads/KEY` in the cache records it, and a later `get` of the key downloads nothing. A server without
 /// the archive is asked again only after [`MISSING_FOR`] (`downloads/KEY.missing`).
-pub(crate) fn get(key: &Hash, cache: &Path, downloading: impl FnOnce()) -> Result<Got, String> {
-    get_from(&url(), key, cache, downloading)
+pub(crate) fn get(key: &Hash, cache: &Path, derived: bool, downloading: impl FnOnce()) -> Result<Got, String> {
+    get_from(&url(), key, cache, derived, downloading)
 }
 
 /// [`get`] from the server directory `server`.
-fn get_from(server: &str, key: &Hash, cache: &Path, downloading: impl FnOnce()) -> Result<Got, String> {
+fn get_from(server: &str, key: &Hash, cache: &Path, derived: bool, downloading: impl FnOnce()) -> Result<Got, String> {
     let url = format!("{server}/{}", archive_path(key));
     let deferred_url = format!("{server}/{}", deferred_path(key));
     let marker = cache.join("downloads").join(crate::artifact::hex(key));
@@ -165,7 +165,7 @@ fn get_from(server: &str, key: &Hash, cache: &Path, downloading: impl FnOnce()) 
         drained.map_err(|e| format!("{url}: {e}"))?;
         let (actual, bytes) = reader.finish();
         if actual != expected { return Err(format!("{url}: SHA-256 {actual}, the server's {expected}")); }
-        admit(&files, &url, &staging.join("files"), cache, &deferred_url)?;
+        admit(&files, &url, &staging.join("files"), cache, &deferred_url, derived)?;
         // The marker names the archive and the artifacts it brought, which `get --full` completes.
         let artifacts: String = files.iter().filter_map(|rel| rel.strip_prefix("artifacts").ok()?.to_str()?.strip_suffix(".oleap"))
             .map(|hash| format!("{hash}\n")).collect();
@@ -269,7 +269,7 @@ fn extract(archive: impl Read, what: &str, staging: &Path) -> Result<Vec<PathBuf
 
 /// The files `files` an archive (named `what` in errors) unpacked into `staging`, each artifact checked against its hash
 /// and each file renamed into the cache `cache` unless the cache has it.
-fn admit(files: &[PathBuf], what: &str, staging: &Path, cache: &Path, deferred_url: &str) -> Result<(), String> {
+fn admit(files: &[PathBuf], what: &str, staging: &Path, cache: &Path, deferred_url: &str, derived: bool) -> Result<(), String> {
     // Each artifact is checked against its hash as it enters the user's store, while its bytes are fresh: the sets made
     // from the store take its artifacts as they are ([`super::deps::DependencySet::write`]). A prefix, against its hash
     // and its record, which names the deferred pack this archive came with.
@@ -288,7 +288,9 @@ fn admit(files: &[PathBuf], what: &str, staging: &Path, cache: &Path, deferred_u
         Ok(Some((rel.clone(), hash, record)))
     });
     let records: Vec<_> = checked.into_iter().collect::<Result<Vec<_>, String>>()?.into_iter().flatten().collect();
-    let mut dirs: Vec<PathBuf> = files.iter().filter_map(|rel| derived(rel)).collect();
+    // What its packer's build derived from its dependency set enters only from the archive of the package whose closure
+    // the workspace's set is: the archive of a package it depends on carries that package's set's.
+    let mut dirs: Vec<PathBuf> = if derived { files.iter().filter_map(|rel| derived_dir(rel)).collect() } else { Vec::new() };
     dirs.sort_unstable();
     dirs.dedup();
     for dir in dirs.iter().filter(|dir| dir.starts_with("snapshots")) {
@@ -302,7 +304,7 @@ fn admit(files: &[PathBuf], what: &str, staging: &Path, cache: &Path, deferred_u
     for (rel, hash, record) in &records {
         super::partial::admit(cache, hash, record, &staging.join(rel)).map_err(|e| format!("{what}: {e}"))?;
     }
-    for rel in files.iter().filter(|rel| derived(rel).is_none() && !rel.starts_with("partial") && !prefixes.contains(rel.as_path())) {
+    for rel in files.iter().filter(|rel| derived_dir(rel).is_none() && !rel.starts_with("partial") && !prefixes.contains(rel.as_path())) {
         let to = cache.join(rel);
         if to.exists() { continue; }
         std::fs::create_dir_all(to.parent().expect("a cache directory")).map_err(|e| format!("{}: {e}", to.display()))?;
@@ -331,7 +333,7 @@ fn admit(files: &[PathBuf], what: &str, staging: &Path, cache: &Path, deferred_u
 
 /// The directory, `snapshots/NAME` or `startup/NAME`, of a file of what a build derived from the dependency set
 /// ([`derived_files`]); none for an artifact or an index entry.
-fn derived(rel: &Path) -> Option<PathBuf> {
+fn derived_dir(rel: &Path) -> Option<PathBuf> {
     let mut parts = rel.components();
     let (Some(top), Some(name)) = (parts.next(), parts.next()) else { return None };
     (top.as_os_str() == "snapshots" || top.as_os_str() == "startup").then(|| Path::new(top.as_os_str()).join(name))
@@ -555,7 +557,7 @@ pub(super) mod tests {
         let unpack = |archive: &Path, staging: &Path, cache: &Path| -> Result<usize, String> {
             let what = archive.display().to_string();
             let files = extract(std::fs::File::open(archive).unwrap(), &what, staging)?;
-            admit(&files, &what, staging, cache, "")?;
+            admit(&files, &what, staging, cache, "", true)?;
             Ok(files.len())
         };
         // The artifact's prefix, its record and the index entry; the deferred pack beside the archive.
@@ -615,7 +617,7 @@ pub(super) mod tests {
         let staging = tempdir(&to, "test").unwrap();
         let what = archive.display().to_string();
         let extracted = extract(std::fs::File::open(&archive).unwrap(), &what, &staging).unwrap();
-        admit(&extracted, &what, &staging, &to, "").unwrap();
+        admit(&extracted, &what, &staging, &to, "", true).unwrap();
         for name in &names {
             let dir = to.join("snapshots").join(name);
             assert!(super::super::cache::snapshot_complete(&dir, name), "{name}");
@@ -634,7 +636,7 @@ pub(super) mod tests {
         let into = root.join("into");
         let staging = tempdir(&into, "test").unwrap();
         let extracted = extract(std::fs::File::open(&archive).unwrap(), &what, &staging).unwrap();
-        assert!(admit(&extracted, &what, &staging, &into, "").is_err());
+        assert!(admit(&extracted, &what, &staging, &into, "", true).is_err());
         assert!(!into.join("snapshots").join(&names[0]).exists());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -712,7 +714,7 @@ pub(super) mod tests {
         let cache = root.join("cache-good");
         std::fs::create_dir_all(cache.join(".download-4294967295")).unwrap();
         let good_server = serve(good.clone());
-        assert!(matches!(get_from(&good_server, &key, &cache, || {}), Ok(Got::Unpacked { modules: 1, .. })));
+        assert!(matches!(get_from(&good_server, &key, &cache, true, || {}), Ok(Got::Unpacked { modules: 1, .. })));
         // The artifact's prefix and its record, which names the deferred pack the server has beside the archive; the
         // artifact completes from it.
         let whole = std::fs::read(from.join(&artifact)).unwrap();
@@ -725,7 +727,7 @@ pub(super) mod tests {
         assert!(!staged(&cache));
         // `get --full`'s completion: the deferred pack downloaded whole, its artifacts completed from it.
         let full = root.join("cache-full");
-        assert!(matches!(get_from(&good_server, &key, &full, || {}), Ok(Got::Unpacked { modules: 1, .. })));
+        assert!(matches!(get_from(&good_server, &key, &full, true, || {}), Ok(Got::Unpacked { modules: 1, .. })));
         assert_eq!(admitted(&full, &key).unwrap(), vec![hash], "the marker names the archive's artifacts");
         assert_eq!(super::super::partial::complete_all(&full, &[hash]).unwrap(), 1);
         assert_eq!(std::fs::read(full.join(&artifact)).unwrap(), whole);
@@ -742,7 +744,7 @@ pub(super) mod tests {
         ] {
             let cache = root.join(format!("cache-{name}"));
             std::fs::create_dir_all(&cache).unwrap();
-            let e = get_from(&serve(dir), &key, &cache, || {}).map(|_| ()).unwrap_err();
+            let e = get_from(&serve(dir), &key, &cache, true, || {}).map(|_| ()).unwrap_err();
             match from_curl {
                 Some(says) => assert!(e.contains(says), "{name}: {e}"),
                 None => assert!(!e.contains("curl"), "{name}: {e}"),

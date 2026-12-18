@@ -38,7 +38,7 @@ grep -v '^#' "$here/cache-workspaces.txt" | while read -r workspace source; do
   find "$dir" -name '*.lean' -not -path '*/.lake/*' -exec sh -c 'printf "\n" >> "$1"' _ {} \;
   (cd "$dir" && "$leap" build) >> "$dist/cache-$workspace.log" 2>&1 ||
     { echo "release/cache.sh: $workspace's modules did not build again over its set (cache-$workspace.log)" >&2; exit 1; }
-  (cd "$dir" && "$leap" cache pack "$dist/cache") >> "$dist/cache-$workspace.log" 2>&1 ||
+  (cd "$dir" && "$leap" cache pack "$dist/cache" "$workspace") >> "$dist/cache-$workspace.log" 2>&1 ||
     { echo "release/cache.sh: packing $workspace's cache failed (cache-$workspace.log)" >&2; exit 1; }
   # The archive carries what the build derived from the set, which a first build from it would otherwise make again.
   grep -q "with the set's snapshot and kernel image" "$dist/cache-$workspace.log" ||

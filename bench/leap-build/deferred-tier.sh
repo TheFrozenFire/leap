@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # deferred-tier.sh: the leap cache's deferred tier end to end (leap/src/build/partial.rs). A producer builds a
-# workspace whose dependency is a git package, itself on another git package, and packs them (`leap cache pack`): an
-# archive per package, the dependency set's snapshot and kernel image with the one that depends on the other; a
-# range-answering server serves the archives and their deferred packs (deferred-tier/serve.py). Each consumer, in a home of its own on the checkout's toolchain
+# workspace whose dependency is a git package, itself on another git package, and packs each (`leap cache pack`): an
+# archive per package, each with the dependency set's snapshot and kernel image, which a consumer takes from the archive
+# of the package that depends on the other alone; a range-answering server serves the archives and their deferred packs
+# (deferred-tier/serve.py). Each consumer, in a home of its own on the checkout's toolchain
 # set (deps/leap/NAME, NAME what `leapmeta-key.py dir HEAD` names), downloads it (`leap cache get`), which leaves the
 # dependency's artifacts partial, and builds the workspace:
 # - over the shipped kernel image, with the server down: the build fetches nothing, and the artifacts stay partial;
@@ -96,9 +97,11 @@ printf '\ntheorem Root.again : Dep.val = 41 := Root.val\n' >> Root.lean
 printf '\n#check Dep.thm\n' >> Proof.lean
 leap build Root Proof > "$work/producer-again.log" 2>&1 || { cat "$work/producer-again.log" >&2; fail "the producer's second build failed"; }
 cp "$work/ws/Root.lean" "$work/ws/Proof.lean" .
-leap cache pack "$work/served" > "$work/pack.log" 2>&1 || { cat "$work/pack.log" >&2; fail "leap cache pack failed"; }
+for p in dep base; do
+  leap cache pack "$work/served" $p >> "$work/pack.log" 2>&1 || { cat "$work/pack.log" >&2; fail "leap cache pack of $p failed"; }
+done
 grep -q "^packed dep .*with the set's snapshot and kernel image" "$work/pack.log" || { cat "$work/pack.log" >&2; fail "dep's archive has no kernel image"; }
-grep "^packed base " "$work/pack.log" | grep -qv "snapshot" || { cat "$work/pack.log" >&2; fail "no archive of base alone"; }
+grep -q "^packed base (1 modules" "$work/pack.log" || { cat "$work/pack.log" >&2; fail "base's archive does not hold base alone"; }
 [ "$(find "$work/served" -name '*.tar.zst' | wc -l)" = 2 ] || { find "$work/served" >&2; fail "not an archive per package"; }
 
 # consumer NAME: a fresh home and copy of the workspace, its dependency downloaded partial; HOME and the working
