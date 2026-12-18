@@ -305,7 +305,7 @@ pub(crate) struct Derived {
 /// build elsewhere would make again: the set's dependency snapshot and kernel image, when the build made both complete
 /// (a build over the set made the snapshot; a build of more than one module, the image), and the images' startup caches
 /// (`startup/*/` with an `olean-entries.bin`; the other startup caches are keyed by this machine's files). Files a writer
-/// left behind (`*.tmp`) are not among them.
+/// left behind (`*.tmp`, `*.new`) are not among them.
 pub(crate) fn derived_files(cache: &Path, set: &Hash) -> Result<Derived, String> {
     fn walk(cache: &Path, rel: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
         let dir = cache.join(rel);
@@ -316,7 +316,7 @@ pub(crate) fn derived_files(cache: &Path, set: &Hash) -> Result<Derived, String>
             let rel = rel.join(entry.file_name());
             if entry.file_type().map_err(|e| format!("{}: {e}", rel.display()))?.is_dir() {
                 walk(cache, &rel, files)?;
-            } else if rel.extension().is_none_or(|e| e != "tmp") {
+            } else if rel.extension().is_none_or(|e| e != "tmp" && e != "new") {
                 files.push(rel);
             }
         }
@@ -464,11 +464,12 @@ mod tests {
         std::fs::create_dir_all(from.join("startup/local")).unwrap();
         std::fs::write(from.join("startup/local/module-visibility.bin"), b"this machine's").unwrap();
         std::fs::write(from.join("startup/abc/olean-entries.bin.tmp"), b"half written").unwrap();
+        std::fs::write(from.join("startup/abc/ir-functions.bin.7.1.new"), b"half written").unwrap();
         let derived = derived_files(&from, &set).unwrap();
         assert!(derived.snapshots);
         let files = derived.files;
         assert!(files.iter().all(|f| f.starts_with("snapshots") || f.starts_with("startup/abc")), "{files:?}");
-        assert!(files.iter().all(|f| f.extension().is_none_or(|e| e != "tmp")), "{files:?}");
+        assert!(files.iter().all(|f| f.extension().is_none_or(|e| e != "tmp" && e != "new")), "{files:?}");
         let archive = pack(&[5; 32], &from, &files, &out, 2).unwrap();
         let to = root.join("to");
         let staging = tempdir(&to, "test").unwrap();

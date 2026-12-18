@@ -32,6 +32,12 @@ grep -v '^#' "$here/cache-workspaces.txt" | while read -r workspace source; do
   start=$SECONDS
   (cd "$dir" && "$leap" build) > "$dist/cache-$workspace.log" 2>&1 ||
     { echo "release/cache.sh: $workspace did not build with the release (cache-$workspace.log)" >&2; exit 1; }
+  # A consumer's first build derives the set's dependency snapshot and startup caches, which this cold build, making the
+  # dependencies and the workspace's modules together over the toolchain, does not: the workspace's modules, changed,
+  # build again over the set, as a consumer's would.
+  find "$dir" -name '*.lean' -not -path '*/.lake/*' -exec sh -c 'printf "\n" >> "$1"' _ {} \;
+  (cd "$dir" && "$leap" build) >> "$dist/cache-$workspace.log" 2>&1 ||
+    { echo "release/cache.sh: $workspace's modules did not build again over its set (cache-$workspace.log)" >&2; exit 1; }
   (cd "$dir" && "$leap" cache pack "$dist/cache") >> "$dist/cache-$workspace.log" 2>&1 ||
     { echo "release/cache.sh: packing $workspace's cache failed (cache-$workspace.log)" >&2; exit 1; }
   # The archive carries what the build derived from the set, which a first build from it would otherwise make again.
