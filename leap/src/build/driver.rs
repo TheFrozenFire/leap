@@ -2184,32 +2184,33 @@ impl DetachedDepKernelWrite {
         };
         match wait_res {
             Ok(()) if self.image.exists() => {
-                let mut lease = super::cache::Lease::acquire(&self.source, &self.key);
-                let res = lease.try_prepare_snapshot(|staging| {
-                    let dst = staging.join("kernel.image");
-                    if std::fs::hard_link(&self.image, &dst).is_err() {
-                        std::fs::rename(&self.image, &dst)?;
-                    }
-                    let section_bytes = encode_kernel_sections_pairs(&self.sections);
-                    std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)?;
-                    if let Some((dep_count, ref entries)) = self.manifest_meta
-                        && self.sections.len() >= dep_count
-                    {
-                        let manifest = super::checkpoint::build_dep_kernel_manifest(
-                            dep_count,
-                            &self.sections[..dep_count],
-                            entries.iter().cloned(),
-                        );
-                        if let Ok(mb) = bincode::serialize(&manifest) {
-                            let _ = std::fs::write(staging.join(super::checkpoint::WS_MANIFEST_FILE), &mb);
+                let res = (|| -> std::io::Result<()> {
+                    let mut lease = super::cache::Lease::try_acquire(&self.source, &self.key)?;
+                    lease.try_prepare_snapshot(|staging| {
+                        let dst = staging.join("kernel.image");
+                        if std::fs::hard_link(&self.image, &dst).is_err() {
+                            std::fs::rename(&self.image, &dst)?;
                         }
-                    }
-                    Ok(())
-                });
+                        let section_bytes = encode_kernel_sections_pairs(&self.sections);
+                        std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)?;
+                        if let Some((dep_count, ref entries)) = self.manifest_meta
+                            && self.sections.len() >= dep_count
+                        {
+                            let manifest = super::checkpoint::build_dep_kernel_manifest(
+                                dep_count,
+                                &self.sections[..dep_count],
+                                entries.iter().cloned(),
+                            );
+                            if let Ok(mb) = bincode::serialize(&manifest) {
+                                let _ = std::fs::write(staging.join(super::checkpoint::WS_MANIFEST_FILE), &mb);
+                            }
+                        }
+                        Ok(())
+                    })?;
+                    lease.try_published()
+                })();
                 if let Err(e) = res {
                     eprintln!("workspace dependency kernel image skipped: {e}");
-                } else {
-                    lease.published();
                 }
             }
             Ok(()) => {

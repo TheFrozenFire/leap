@@ -57,6 +57,16 @@ fn lock_path(path: &Path, operation: i32) -> std::io::Result<File> {
     }
 }
 
+fn same_inode(file: &File, path: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let fm = file.metadata()?;
+    match std::fs::metadata(path) {
+        Ok(pm) => Ok(fm.ino() == pm.ino() && fm.dev() == pm.dev()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 fn process_gone(error: &std::io::Error) -> bool {
     error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
 }
@@ -168,6 +178,12 @@ impl Lease {
         Self::in_project(&root, key, retention)
     }
 
+    /// Fallible variant of [`Self::acquire`] for optional cache publication paths that must not abort a build.
+    pub fn try_acquire(source: &Path, key: &str) -> io::Result<Self> {
+        let (root, retention) = project_cache(source);
+        Self::try_in_project(&root, key, retention)
+    }
+
     /// Take a non-blocking shared lease on an already-published snapshot for `key` under `source`'s cache
     /// without blocking on writers, touching its lease timestamp so LRU retention keeps it warm.
     pub fn try_acquire_existing(source: &Path, key: &str) -> Option<Self> {
@@ -183,21 +199,25 @@ impl Lease {
     }
 
     fn in_project(root: &Path, key: &str, retention: Retention) -> Self {
-        std::fs::create_dir_all(root).expect("create project cache");
+        Self::try_in_project(root, key, retention).expect("acquire project cache lease")
+    }
+
+    fn try_in_project(root: &Path, key: &str, retention: Retention) -> io::Result<Self> {
+        std::fs::create_dir_all(root)?;
         // The set's writer lock first, then the project lock: no process waits for a set while holding the project
         // lock, which covers only opening a lease and pruning (prune unlinks the lease files of the sets it removes).
-        let writer = lock_path(&root.join(format!("{key}.build")), libc::LOCK_EX).expect("lock cache set");
-        let project = open_lock(&root.join(".lock")).expect("project cache lock");
-        lock(&project, libc::LOCK_EX).expect("lock project cache");
-        let file = open_lock(&root.join(format!("{key}.lease"))).expect("cache lease");
-        lock(&file, libc::LOCK_SH).expect("lease cache");
-        file.set_modified(SystemTime::now()).expect("touch cache lease");
+        let writer = lock_path(&root.join(format!("{key}.build")), libc::LOCK_EX)?;
+        let project = open_lock(&root.join(".lock"))?;
+        lock(&project, libc::LOCK_EX)?;
+        let file = open_lock(&root.join(format!("{key}.lease")))?;
+        lock(&file, libc::LOCK_SH)?;
+        file.set_modified(SystemTime::now())?;
         // Reserve space for this set before constructing a potentially large snapshot. A run's own cache keeps every
         // set until the run removes it.
         if !root.join(key).exists() && std::env::var_os(RUN_CACHE).is_none() {
-            prune(root, key, SystemTime::now(), retention).expect("prune project cache");
+            prune(root, key, SystemTime::now(), retention)?;
         }
-        Self { path: root.join(key), file: Some(file), writer: Some(writer) }
+        Ok(Self { path: root.join(key), file: Some(file), writer: Some(writer) })
     }
 
     /// The set's writer lock serializes its writers. An exclusive entry lease also drains readers
@@ -235,11 +255,16 @@ impl Lease {
     }
 
     pub fn published(&mut self) {
+        self.try_published().expect("touch cache lease");
+    }
+
+    pub fn try_published(&mut self) -> io::Result<()> {
         if let Some(ref file) = self.file {
-            file.set_modified(SystemTime::now()).expect("touch cache lease");
+            file.set_modified(SystemTime::now())?;
         }
         // The writer lock covers publication; subsequent runs can share the snapshot while this lease lives.
         self.writer.take();
+        Ok(())
     }
 }
 
@@ -302,26 +327,36 @@ impl WsDepStaging {
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let name = format!("dep-staging-{}-{seq}-{nanos}.d", std::process::id());
-        let lock_path = parent.join(format!("{name}.lock"));
+        let lock_file_path = parent.join(format!("{name}.lock"));
         let dir = parent.join(&name);
-        let lock_file = open_lock(&lock_path)?;
-        lock(&lock_file, libc::LOCK_EX | libc::LOCK_NB)?;
+        // Verify the locked fd matches the live path inode so a concurrent orphan sweep cannot
+        // leave us holding a lock on an unlinked inode before `create_dir`.
+        let lock_file = lock_path(&lock_file_path, libc::LOCK_EX | libc::LOCK_NB)?;
         if let Err(e) = fs::create_dir(&dir) {
-            let _ = fs::remove_file(&lock_path);
+            if matches!(same_inode(&lock_file, &lock_file_path), Ok(true)) {
+                let _ = fs::remove_file(&lock_file_path);
+            }
             return Err(e);
         }
-        Ok(Self { dir, lock_path, _lock: lock_file })
+        Ok(Self { dir, lock_path: lock_file_path, _lock: lock_file })
     }
 }
 
 impl Drop for WsDepStaging {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
-        let _ = fs::remove_file(&self.lock_path);
+        if matches!(same_inode(&self._lock, &self.lock_path), Ok(true)) {
+            let _ = fs::remove_file(&self.lock_path);
+        }
     }
 }
 
 fn prune_abandoned_ws_dep_staging(parent: &Path) {
+    // Serialize sweeps so two sweepers cannot race while unlinking abandoned lock files.
+    let Ok(sweep_lock) = open_lock(&parent.join(".sweep.lock")) else { return };
+    if lock(&sweep_lock, libc::LOCK_EX | libc::LOCK_NB).is_err() {
+        return;
+    }
     let Ok(entries) = fs::read_dir(parent) else { return };
     for entry in entries.flatten() {
         let Ok(ft) = entry.file_type() else { continue };
@@ -331,26 +366,26 @@ fn prune_abandoned_ws_dep_staging(parent: &Path) {
         }
         if ft.is_dir() {
             let path = entry.path();
-            let lock_path = parent.join(format!("{name}.lock"));
-            let Ok(lock_file) = open_lock(&lock_path) else { continue };
-            if lock(&lock_file, libc::LOCK_EX | libc::LOCK_NB).is_err() {
-                continue;
-            }
+            let lock_file_path = parent.join(format!("{name}.lock"));
+            let Ok(lock_file) = lock_path(&lock_file_path, libc::LOCK_EX | libc::LOCK_NB) else { continue };
             if matches!(process_holds(&path), Ok(false)) {
                 let _ = fs::remove_dir_all(&path);
-                let _ = fs::remove_file(&lock_path);
+                if matches!(same_inode(&lock_file, &lock_file_path), Ok(true)) {
+                    let _ = fs::remove_file(&lock_file_path);
+                }
             }
         } else if ft.is_file() && let Some(dir_name) = name.strip_suffix(".lock") {
             let dir_path = parent.join(dir_name);
             if dir_path.exists() {
                 continue;
             }
-            let lock_path = entry.path();
-            if let Ok(lock_file) = open_lock(&lock_path)
+            let lock_file_path = entry.path();
+            if let Ok(lock_file) = File::options().read(true).write(true).open(&lock_file_path)
                 && lock(&lock_file, libc::LOCK_EX | libc::LOCK_NB).is_ok()
+                && matches!(same_inode(&lock_file, &lock_file_path), Ok(true))
                 && !dir_path.exists()
             {
-                let _ = fs::remove_file(&lock_path);
+                let _ = fs::remove_file(&lock_file_path);
             }
         }
     }

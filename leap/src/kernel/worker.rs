@@ -1365,9 +1365,11 @@ impl BuildKernel {
         old.drain_ready()?;
         assert!(old.pending.is_none() && old.deferred_failure.is_none() && old.refused.is_empty() && old.refused_before.is_empty()
             && old.branch.is_none() && old.revision.is_none(), "restaging a kernel worker that checks declarations");
+        old.finish_bootstrap()?;
+        old.drain_imports()?;
         let snapshot = old.installed.clone();
         old.request(&Request::StartWriteImage(image.to_path_buf(), snapshot.clone()));
-        old.pending_imports += 1;
+        old.answer()??;
         Ok(snapshot)
     }
 
@@ -2924,10 +2926,6 @@ impl TrustLog {
         Ok(Self { file, read_offset: 0 })
     }
 
-    fn append(&mut self, record: &[u8]) {
-        let _ = self.file.write_all(record);
-    }
-
     fn try_with_exclusive_lock<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
         loop {
             match self.file.lock() {
@@ -2941,12 +2939,38 @@ impl TrustLog {
         res
     }
 
-    fn sync(
+    fn try_with_shared_lock<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
+        loop {
+            match self.file.lock_shared() {
+                Ok(()) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(format!("lock kernel trust log: {e}")),
+            }
+        }
+        let res = f(self);
+        let _ = self.file.unlock();
+        res
+    }
+
+    /// Append `record` atomically while holding the exclusive lock, rolling back any short write
+    /// with `set_len` so a failed write cannot leave a torn record hiding later markers.
+    fn try_append_atomic(&mut self, record: &[u8]) -> Result<(), String> {
+        let prev_len = self.file.metadata()
+            .map_err(|e| format!("stat kernel trust log: {e}"))?
+            .len();
+        if let Err(e) = self.file.write_all(record) {
+            let _ = self.file.set_len(prev_len);
+            return Err(format!("write kernel trust log: {e}"));
+        }
+        Ok(())
+    }
+
+    fn try_sync(
         &mut self,
         build_started: &mut bool,
         begun: &mut rustc_hash::FxHashSet<u32>,
         committed: &mut rustc_hash::FxHashSet<(u32, crate::artifact::Hash)>,
-    ) {
+    ) -> Result<(), String> {
         use std::os::unix::fs::FileExt;
         let mut data = Vec::new();
         let mut buf = [0u8; 4096];
@@ -2959,33 +2983,44 @@ impl TrustLog {
                     pos += n as u64;
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
+                Err(e) => return Err(format!("read kernel trust log: {e}")),
             }
         }
         let mut i = 0usize;
+        let mut next_started = *build_started;
+        let mut new_begun = Vec::new();
+        let mut new_committed = Vec::new();
         while i < data.len() {
             match data[i] {
                 TRUST_TAG_STARTED => {
-                    *build_started = true;
+                    next_started = true;
                     i += 1;
                 }
                 TRUST_TAG_BEGUN => {
-                    if i + 5 > data.len() { break; }
+                    if i + 5 > data.len() {
+                        return Err("truncated BEGUN record in kernel trust log".into());
+                    }
                     let idx = u32::from_le_bytes(data[i + 1..i + 5].try_into().unwrap());
-                    begun.insert(idx);
+                    new_begun.push(idx);
                     i += 5;
                 }
                 TRUST_TAG_COMMITTED => {
-                    if i + 37 > data.len() { break; }
+                    if i + 37 > data.len() {
+                        return Err("truncated COMMITTED record in kernel trust log".into());
+                    }
                     let idx = u32::from_le_bytes(data[i + 1..i + 5].try_into().unwrap());
                     let hash: crate::artifact::Hash = data[i + 5..i + 37].try_into().unwrap();
-                    committed.insert((idx, hash));
+                    new_committed.push((idx, hash));
                     i += 37;
                 }
-                _ => break,
+                tag => return Err(format!("corrupt tag {tag:#x} in kernel trust log")),
             }
         }
+        *build_started = next_started;
+        begun.extend(new_begun);
+        committed.extend(new_committed);
         self.read_offset += i as u64;
+        Ok(())
     }
 }
 
@@ -3025,7 +3060,7 @@ impl TrustState {
     fn with_log(path: &std::path::Path) -> Result<Self, String> {
         let mut state = Self::new();
         state.log = Some(TrustLog::open(path)?);
-        state.sync_from_log();
+        state.try_sync_from_log()?;
         Ok(state)
     }
 
@@ -3042,81 +3077,95 @@ impl TrustState {
         state
     }
 
-    fn sync_from_log(&mut self) {
-        if let Some(log) = &mut self.log {
-            log.sync(&mut self.build_started, &mut self.begun, &mut self.committed);
+    fn try_sync_from_log(&mut self) -> Result<(), String> {
+        if let Some(mut log) = self.log.take() {
+            let res = log.try_with_shared_lock(|log| {
+                log.try_sync(&mut self.build_started, &mut self.begun, &mut self.committed)
+            });
+            self.log = Some(log);
+            res
+        } else {
+            Ok(())
         }
     }
 
-    fn mark_started(&mut self) {
+    fn mark_started(&mut self) -> Result<(), String> {
         if !self.build_started {
-            self.build_started = true;
             if let Some(log) = &mut self.log {
-                let _ = log.try_with_exclusive_lock(|log| {
-                    log.append(&[TRUST_TAG_STARTED]);
-                    Ok(())
-                });
+                log.try_with_exclusive_lock(|log| log.try_append_atomic(&[TRUST_TAG_STARTED]))?;
             }
+            self.build_started = true;
         }
+        Ok(())
     }
 
     /// Atomically verify across processes that elaboration has not started and publish all
     /// bootstrap-replayed sections to the shared trust log under its exclusive file lock.
+    /// Local `committed` state is updated only after the journal append succeeds.
     fn commit_bootstrap_sections<P>(&mut self, sections: &[(NativeModule<P>, SectionAt)]) -> Result<(), String> {
+        let mut pending: Vec<(u32, crate::artifact::Hash)> = Vec::new();
         if let Some(mut log) = self.log.take() {
             let res = log.try_with_exclusive_lock(|log| {
-                log.sync(&mut self.build_started, &mut self.begun, &mut self.committed);
+                log.try_sync(&mut self.build_started, &mut self.begun, &mut self.committed)?;
                 if self.build_started {
                     return Err("LoadAndReplayBootstrap raced with elaboration start".into());
                 }
+                let mut seen = rustc_hash::FxHashSet::default();
                 let mut batch = Vec::with_capacity(sections.len() * 37);
                 for (m, at) in sections {
-                    if self.committed.insert((m.index, at.hash)) {
+                    let entry = (m.index, at.hash);
+                    if !self.committed.contains(&entry) && seen.insert(entry) {
+                        pending.push(entry);
                         batch.push(TRUST_TAG_COMMITTED);
                         batch.extend_from_slice(&m.index.to_le_bytes());
                         batch.extend_from_slice(&at.hash);
                     }
                 }
                 if !batch.is_empty() {
-                    log.file.write_all(&batch).map_err(|e| format!("write kernel trust log: {e}"))?;
+                    log.try_append_atomic(&batch)?;
                 }
                 Ok(())
             });
             self.log = Some(log);
-            res
+            res?;
         } else {
             if self.build_started {
                 return Err("LoadAndReplayBootstrap raced with elaboration start".into());
             }
             for (m, at) in sections {
-                self.committed.insert((m.index, at.hash));
+                pending.push((m.index, at.hash));
             }
-            Ok(())
         }
+        self.committed.extend(pending);
+        Ok(())
     }
 
-    fn mark_begun(&mut self, idx: u32) {
-        self.mark_started();
-        if self.begun.insert(idx)
-            && let Some(log) = &mut self.log
-        {
-            let mut rec = [0u8; 5];
-            rec[0] = TRUST_TAG_BEGUN;
-            rec[1..5].copy_from_slice(&idx.to_le_bytes());
-            log.append(&rec);
+    fn mark_begun(&mut self, idx: u32) -> Result<(), String> {
+        self.mark_started()?;
+        if !self.begun.contains(&idx) {
+            if let Some(log) = &mut self.log {
+                let mut rec = [0u8; 5];
+                rec[0] = TRUST_TAG_BEGUN;
+                rec[1..5].copy_from_slice(&idx.to_le_bytes());
+                log.try_with_exclusive_lock(|log| log.try_append_atomic(&rec))?;
+            }
+            self.begun.insert(idx);
         }
+        Ok(())
     }
 
-    fn mark_committed(&mut self, idx: u32, hash: crate::artifact::Hash) {
-        if self.committed.insert((idx, hash))
-            && let Some(log) = &mut self.log
-        {
-            let mut rec = [0u8; 37];
-            rec[0] = TRUST_TAG_COMMITTED;
-            rec[1..5].copy_from_slice(&idx.to_le_bytes());
-            rec[5..37].copy_from_slice(&hash);
-            log.append(&rec);
+    fn mark_committed(&mut self, idx: u32, hash: crate::artifact::Hash) -> Result<(), String> {
+        if !self.committed.contains(&(idx, hash)) {
+            if let Some(log) = &mut self.log {
+                let mut rec = [0u8; 37];
+                rec[0] = TRUST_TAG_COMMITTED;
+                rec[1..5].copy_from_slice(&idx.to_le_bytes());
+                rec[5..37].copy_from_slice(&hash);
+                log.try_with_exclusive_lock(|log| log.try_append_atomic(&rec))?;
+            }
+            self.committed.insert((idx, hash));
         }
+        Ok(())
     }
 
     fn is_in_user_cache(&self, path: &std::path::Path) -> bool {
@@ -3193,13 +3242,13 @@ fn inherit_trust_from(old_pid: u32) -> Result<(), String> {
     }
     let mut t = process_trust().lock().unwrap();
     if started[0] != 0 {
-        t.mark_started();
+        t.mark_started()?;
     }
     for b in begun {
-        t.mark_begun(b);
+        t.mark_begun(b)?;
     }
     for (idx, hash) in committed {
-        t.mark_committed(idx, hash);
+        t.mark_committed(idx, hash)?;
     }
     Ok(())
 }
@@ -3413,7 +3462,7 @@ fn listen_for_forks() -> Result<(), String> {
                         .and_then(|sock_name| {
                             let snap = LATEST_FROZEN.lock().unwrap().clone()
                                 .ok_or_else(|| "kernel worker has no frozen snapshot".to_string())?;
-                            process_trust().lock().unwrap().mark_started();
+                            process_trust().lock().unwrap().mark_started()?;
                             let id = open_session_from_frozen(snap.0, &sock_name, threads)?;
                             Ok((id, snap.1))
                         });
@@ -3486,8 +3535,7 @@ fn listen_for_forks() -> Result<(), String> {
                     let ok = {
                         let mut t = process_trust().lock().unwrap();
                         if t.inherit_token == Some(token) {
-                            t.mark_committed(idx, hash);
-                            true
+                            t.mark_committed(idx, hash).is_ok()
                         } else {
                             false
                         }
@@ -3866,35 +3914,34 @@ fn requests(
                 }
                 res
             }
-            Request::AllowPreexisting(pairs) => {
+            Request::AllowPreexisting(pairs) => (|| -> Result<Vec<u8>, String> {
                 let mut t = trust.lock().unwrap();
-                t.sync_from_log();
+                t.try_sync_from_log()?;
                 if t.build_started {
-                    Err("cannot register preexisting kernel sections after build started".into())
-                } else {
-                    for (idx, hash) in pairs {
-                        t.mark_committed(idx, hash);
-                    }
-                    Ok(Vec::new())
+                    return Err("cannot register preexisting kernel sections after build started".into());
                 }
-            }
+                for (idx, hash) in pairs {
+                    t.mark_committed(idx, hash)?;
+                }
+                Ok(Vec::new())
+            })(),
             Request::ImportSection(m, at) => {
                 let allowed = {
                     let mut t = trust.lock().unwrap();
                     if t.committed.contains(&(m.index, at.hash)) {
                         Ok(())
                     } else {
-                        t.sync_from_log();
-                        if t.committed.contains(&(m.index, at.hash)) {
-                            Ok(())
-                        } else if !t.build_started {
-                            t.mark_committed(m.index, at.hash);
-                            Ok(())
-                        } else if module.0.is_none() && t.is_in_trusted_store(&at.path) {
-                            Ok(())
-                        } else {
-                            Err(format!("refusing to import uncommitted kernel section for module {} ({})", m.name, crate::artifact::hex(&at.hash)))
-                        }
+                        t.try_sync_from_log().and_then(|()| {
+                            if t.committed.contains(&(m.index, at.hash)) {
+                                Ok(())
+                            } else if !t.build_started {
+                                t.mark_committed(m.index, at.hash)
+                            } else if module.0.is_none() && t.is_in_trusted_store(&at.path) {
+                                Ok(())
+                            } else {
+                                Err(format!("refusing to import uncommitted kernel section for module {} ({})", m.name, crate::artifact::hex(&at.hash)))
+                            }
+                        })
                     }
                 };
                 allowed.and_then(|()| import_section(kernel, &m, &at)).and_then(|()| {
@@ -3923,22 +3970,23 @@ fn requests(
                     if t.committed.contains(&(m.index, at.hash)) {
                         Ok(())
                     } else {
-                        t.sync_from_log();
-                        if t.committed.contains(&(m.index, at.hash)) {
-                            Ok(())
-                        } else if t.begun.contains(&m.index) {
-                            Err(format!("refusing to import cached kernel section for module {} already begun in this build", m.name))
-                        } else if t.is_in_user_cache(&at.path) || !t.build_started || (module.0.is_none() && t.is_in_trusted_store(&at.path)) {
-                            Ok(())
-                        } else {
-                            Err(format!("refusing to import cached kernel section outside user cache: {}", at.path.display()))
-                        }
+                        t.try_sync_from_log().and_then(|()| {
+                            if t.committed.contains(&(m.index, at.hash)) {
+                                Ok(())
+                            } else if t.begun.contains(&m.index) {
+                                Err(format!("refusing to import cached kernel section for module {} already begun in this build", m.name))
+                            } else if t.is_in_user_cache(&at.path) || !t.build_started || (module.0.is_none() && t.is_in_trusted_store(&at.path)) {
+                                Ok(())
+                            } else {
+                                Err(format!("refusing to import cached kernel section outside user cache: {}", at.path.display()))
+                            }
+                        })
                     }
                 };
                 allowed.and_then(|()| import_section(kernel, &m, &at)).and_then(|()| {
                     let succ = {
                         let mut t = trust.lock().unwrap();
-                        t.mark_committed(m.index, at.hash);
+                        t.mark_committed(m.index, at.hash)?;
                         t.successor
                     };
                     if let Some((succ_pid, token)) = succ {
@@ -3985,7 +4033,7 @@ fn requests(
             Request::LoadAndReplayBootstrap(base, set) => (|| -> Result<Vec<u8>, String> {
                 {
                     let mut t = trust.lock().unwrap();
-                    t.sync_from_log();
+                    t.try_sync_from_log()?;
                     if t.build_started || module.0.is_some() || root.is_some() {
                         return Err("LoadAndReplayBootstrap is only allowed before elaboration starts".into());
                     }
@@ -4061,9 +4109,12 @@ fn requests(
             // A module the kernel cannot enter (an import clash) leaves no transaction behind.
             Request::BeginModule(m) => {
                 let idx = m.index;
-                module.begin(kernel, m).map(|()| {
-                    trust.lock().unwrap().mark_begun(idx);
-                    Vec::new()
+                module.begin(kernel, m).and_then(|()| {
+                    if let Err(e) = trust.lock().unwrap().mark_begun(idx) {
+                        let _ = module.rollback(kernel);
+                        return Err(e);
+                    }
+                    Ok(Vec::new())
                 })
             }
             Request::CommitModule(provenance) => {
@@ -4072,7 +4123,7 @@ fn requests(
                     if let Some(idx) = mod_idx {
                         let succ = {
                             let mut t = trust.lock().unwrap();
-                            t.mark_committed(idx, hash);
+                            t.mark_committed(idx, hash)?;
                             t.successor
                         };
                         if let Some((succ_pid, token)) = succ {
@@ -4154,13 +4205,16 @@ fn requests(
             }
             Request::Fork(name, threads) => {
                 if module.0.is_some() { return Err("opening a kernel session inside a module".into()); }
-                trust.lock().unwrap().mark_started();
-                if imports_since_trim > 0 {
-                    // Trim decoded snapshot pages if over budget without forcing a global mimalloc purge on every fork;
-                    // `ImportSection` runs the full `release_checking_memory` (including `mi_collect(true)`) every 32 imports.
-                    kernel.input.release_checking_memory().map_err(|e| e.to_string())?;
+                if let Err(e) = trust.lock().unwrap().mark_started() {
+                    Err(e)
+                } else {
+                    if imports_since_trim > 0 {
+                        // Trim decoded snapshot pages if over budget without forcing a global mimalloc purge on every fork;
+                        // `ImportSection` runs the full `release_checking_memory` (including `mi_collect(true)`) every 32 imports.
+                        kernel.input.release_checking_memory().map_err(|e| e.to_string())?;
+                    }
+                    return Ok(Stop::Fork(name, threads));
                 }
-                return Ok(Stop::Fork(name, threads));
             }
             Request::WriteImage(path, sections) => if module.0.is_some() {
                 Err("restaging a kernel worker inside a module".into())
@@ -4174,8 +4228,11 @@ fn requests(
                 res
             },
             Request::StartWriteImage(path, sections) => {
-                if module.0.is_some() { return Err("restaging a kernel worker inside a module".into()); }
-                return Ok(Stop::StartWriteImage(path, sections));
+                if module.0.is_some() {
+                    Err("restaging a kernel worker inside a module".into())
+                } else {
+                    return Ok(Stop::StartWriteImage(path, sections));
+                }
             }
             Request::AwaitWriteImage(path) => await_write_image(&path).map(|()| Vec::new()),
             Request::PublishFrozen => {
@@ -5886,7 +5943,7 @@ mod tests {
         // Simulate an LSP template worker whose `build_started` is already set by an earlier `Request::Fork`.
         let mut ts = TrustState::new();
         ts.trusted_store = Some(std::fs::canonicalize(&store).unwrap());
-        ts.mark_started();
+        ts.mark_started().unwrap();
         let trust = std::sync::Mutex::new(ts);
 
         let mut reqs = Vec::new();
@@ -6382,8 +6439,8 @@ mod tests {
         // Phase 2: simulate a round-0 fork setting `build_started = true` and a lane committing non-prefix module 2.
         {
             let mut t = trust.lock().unwrap();
-            t.mark_started();
-            t.mark_committed(2, at_non.hash);
+            t.mark_started().unwrap();
+            t.mark_committed(2, at_non.hash).unwrap();
         }
 
         // Phase 3: stale prefix member triggers fallback AFTER build_started:
@@ -6672,7 +6729,7 @@ mod tests {
         assert!(bk.declared(&st, d_pre.name));
         assert!(bk.declared(&st, d_after.name));
         let (m_p3, at_p3) = make_section(3, "StillPending", &d_pend1, "pend1.sec");
-        trust.lock().unwrap().mark_committed(3, at_p3.hash);
+        trust.lock().unwrap().mark_committed(3, at_p3.hash).unwrap();
         bk.import_section_async(
             NativeModule { index: m_p3.index, name: m_p3.name.clone(), imports: Vec::new(), partial_axioms: Vec::new() },
             at_p3.clone(),
@@ -7509,6 +7566,106 @@ mod tests {
         let res = doomed.await_restage(&dir.join("missing.image"));
         assert!(res.is_err(), "dead worker await_restage must return Err, not panic");
         drop(doomed);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trust_log_fails_closed_on_io_error_and_torn_record() {
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("leap-trust-io-fail-{pid}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Build a real kernel section for M1 so we can exercise LoadAndReplayBootstrap + ImportSection end-to-end.
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.ancestors().map(|d| d.join("leap-elab")).find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("no leap-elab binary above {}", exe.display()));
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let a_n = st.names.of("A");
+        let c_a = Const { name: a_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let env = crate::env::Env::new(Vec::new());
+        let mut prod = BuildKernel::start_bin(&bin).unwrap();
+        prod.register_modules(&[(0, "M0".into())]).unwrap();
+        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() };
+        prod.begin_module(m0.clone()).unwrap();
+        prod.check(&st, &env, &[&c_a]).unwrap();
+        let (h0, sec0) = prod.commit_module(Provenance::Source).unwrap();
+        drop(prod);
+        let sec0_path = dir.join("m0.sec");
+        std::fs::write(&sec0_path, &sec0).unwrap();
+        let at0 = SectionAt { path: sec0_path, offset: 0, len: sec0.len() as u64, hash: h0 };
+
+        let log_path = dir.join("trust.log");
+        std::fs::write(&log_path, b"").unwrap();
+
+        // 1. Injected write failure (read-only fd): LoadAndReplayBootstrap fails in commit_bootstrap_sections,
+        //    does NOT grant local trust in `committed`, resets kernel, and leaves the journal clean.
+        let mut ts = TrustState::new();
+        ts.log = Some(TrustLog { file: std::fs::File::open(&log_path).unwrap(), read_offset: 0 });
+        assert!(ts.mark_started().is_err(), "failed STARTED write must return Err");
+        assert!(!ts.build_started, "failed STARTED write must not set build_started locally");
+        let trust = std::sync::Mutex::new(ts);
+
+        let mut kernel = test_kernel();
+        let mut ep = Endpoint::local();
+        let mut frozen = None;
+        let mut reqs1 = Vec::new();
+        send(&mut reqs1, &Request::LoadAndReplayBootstrap(
+            None,
+            BootstrapSections {
+                partial_axioms: Vec::new(),
+                sections: vec![(
+                    NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() },
+                    at0.clone(),
+                )],
+            },
+        )).unwrap();
+        send(&mut reqs1, &Request::Quit).unwrap();
+        let mut out1 = Vec::new();
+        requests(&mut kernel, &mut reqs1.as_slice(), &mut out1, &mut ep, &mut frozen, &trust).unwrap();
+        let mut cur1 = out1.as_slice();
+        let pub_err = receive::<Response>(&mut cur1).unwrap().result.unwrap_err();
+        assert!(pub_err.contains("write kernel trust log"), "unexpected error: {pub_err}");
+        assert!(!trust.lock().unwrap().committed.contains(&(0, h0)), "failed journal write must not trust digest locally");
+
+        // Peer appends STARTED afterwards; the same worker syncs it and refuses ImportSection for M0.
+        let mut peer = TrustState::with_log(&log_path).unwrap();
+        peer.mark_started().unwrap();
+        let mut reqs2 = Vec::new();
+        send(&mut reqs2, &Request::RegisterModule { index: 0, name: "M0".into() }).unwrap();
+        send(&mut reqs2, &Request::ImportSection(m0.clone(), at0.clone())).unwrap();
+        send(&mut reqs2, &Request::Quit).unwrap();
+        let mut out2 = Vec::new();
+        requests(&mut kernel, &mut reqs2.as_slice(), &mut out2, &mut ep, &mut frozen, &trust).unwrap();
+        let mut cur2 = out2.as_slice();
+        assert!(receive::<Response>(&mut cur2).unwrap().result.is_ok());
+        let imp_err = receive::<Response>(&mut cur2).unwrap().result.unwrap_err();
+        assert!(imp_err.contains("uncommitted kernel section"), "same worker must refuse M0 after failed publication: {imp_err}");
+
+        // 2. Real ENOSPC via /dev/full on try_append_atomic fails closed.
+        if let Ok(full_file) = std::fs::OpenOptions::new().read(true).write(true).open("/dev/full") {
+            let mut full_log = TrustLog { file: full_file, read_offset: 0 };
+            assert!(full_log.try_append_atomic(&[TRUST_TAG_STARTED]).is_err());
+        }
+
+        // 3. A torn record hiding a later STARTED marker fails closed on try_sync_from_log.
+        let torn_path = dir.join("torn.log");
+        let mut torn_bytes = vec![TRUST_TAG_COMMITTED; 10];
+        torn_bytes.push(TRUST_TAG_STARTED);
+        std::fs::write(&torn_path, &torn_bytes).unwrap();
+        assert!(TrustState::with_log(&torn_path).is_err(), "torn trust log record must fail closed");
+
+        // 4. start_restage failure consumes its own reply and does not poison pending_imports / register_modules.
+        let mut w = BuildKernel::start_bin(&bin).unwrap();
+        w.register_modules(&[(0, "M0".into())]).unwrap();
+        w.begin_module(m0).unwrap();
+        let restage_err = w.start_restage(&dir.join("in-module.image")).expect_err("start_restage inside module must fail");
+        assert!(restage_err.contains("inside a module"), "{restage_err}");
+        w.rollback_module().unwrap();
+        w.register_modules(&[(1, "M1".into())]).unwrap();
+        drop(w);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
