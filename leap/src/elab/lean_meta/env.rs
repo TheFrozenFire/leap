@@ -5020,6 +5020,75 @@ pub(super) fn induct_num_params_in_env<C: Core>(
     }
 }
 
+/// Number of constructors of inductive `name` in `env`.
+/// `Some(None)` if not an inductive; `None` for non-engine environments.
+pub(super) fn induct_num_ctors_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+) -> R<Option<Option<usize>>> {
+    let checked_env = match rt.host.exts.checked_env.as_ref().and_then(|c| Env::of_checked(env, c)) {
+        Some(checked) if !has_lean_async(checked) => checked,
+        _ => {
+            let checked = Env::of(env)?;
+            if !checked.engine() || has_lean_async(checked) {
+                return Ok(None);
+            }
+            checked
+        }
+    };
+    let name_any = name.erase();
+    if checked_env.engine() && checked_env.full() && !name_any.is_scalar() {
+        let id = checked_env.scope();
+        let consts = checked_env.constants();
+        if (id == 0 || rt.host.exts.realizations.active() == id) && constants_ref(consts).extra.is_none() {
+            let public = checked_env.exporting();
+            let generation = memo_generation(&mut rt.host);
+            let bindings = &constants_ref(consts).bindings;
+            if let Some(i) = rt.host.exts.find_memo.get(name_any, bindings, public, generation) {
+                let entry = &rt.host.exts.find_memo.entries[i];
+                let v = entry.value.ref_handle();
+                if v.is_scalar() {
+                    return Ok(Some(None));
+                }
+                if let Ok(ci) = v.downcast::<lean_rt::views::ConstantInfo>() {
+                    return match ci.view() {
+                        lean_rt::views::ConstantInfoView::InductInfo(ind) => {
+                            let mut n = 0usize;
+                            let mut cs = ind.val().ctors();
+                            while let Some((_, tail)) = cs.uncons() {
+                                n += 1;
+                                cs = tail;
+                            }
+                            Ok(Some(Some(n)))
+                        }
+                        _ => Ok(Some(None)),
+                    };
+                }
+            }
+        }
+    }
+    let res = find_constant(rt, checked_env, name_any)?;
+    let Ok(opt) = res.borrow().downcast::<lean_rt::view::Opt<lean_rt::views::ConstantInfo>>() else {
+        return Ok(None);
+    };
+    match opt.get() {
+        Some(ci) => match ci.view() {
+            lean_rt::views::ConstantInfoView::InductInfo(ind) => {
+                let mut n = 0usize;
+                let mut cs = ind.val().ctors();
+                while let Some((_, tail)) = cs.uncons() {
+                    n += 1;
+                    cs = tail;
+                }
+                Ok(Some(Some(n)))
+            }
+            _ => Ok(Some(None)),
+        },
+        None => Ok(Some(None)),
+    }
+}
+
 /// The constant `name` of `env` (both borrowed), an `Option ConstantInfo`.
 fn find_constant<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) -> R<Obj> {
     find_form(rt, env, name, Form::Info)
