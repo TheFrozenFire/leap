@@ -84,7 +84,9 @@ fn print_cache_help() {
 Usage: leap [OPTIONS] cache <subcommand>
 
 Subcommands:
-  get                 Download the workspace's dependencies from the leap cache
+  get [--full]        Download the workspace's dependencies from the leap cache (with --full, also the parts of
+                      their artifacts a build fetches when it needs them: theorem proofs, kernel sections, cold
+                      entries)
   status              Show ~/.cache/leap disk usage by category
   clean               Clear cached build data under ~/.cache/leap (keeps toolchains)
   key                 Print the dependency cache archive keys for this workspace
@@ -1136,13 +1138,17 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                 }
                 [sub] if sub == "get" => {
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
-                    workspace_at(&workspace).cache_get(cfg)
+                    workspace_at(&workspace).cache_get(cfg, false)
+                }
+                [sub, full] if sub == "get" && full == "--full" => {
+                    let cfg = BuildCfg::new(LogStream::Build, &opts);
+                    workspace_at(&workspace).cache_get(cfg, true)
                 }
                 [sub, out] if sub == "pack" => {
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
                     workspace_at(&workspace).pack_dependencies(Path::new(out), cfg)
                 }
-                _ => fail_usage("expected `cache <get|status|clean|key|pack DIR>` (run `leap cache --help` for usage)"),
+                _ => fail_usage("expected `cache <get [--full]|status|clean|key|pack DIR>` (run `leap cache --help` for usage)"),
             }
         }
         "lean" => {
@@ -5406,7 +5412,25 @@ impl Workspace {
 
     /// `leap cache get`: the workspace's dependency packages from the release server's cache, unless the user's cache
     /// has them: the exit status.
-    fn cache_get(&self, cfg: BuildCfg) -> i32 {
+    fn cache_get(&self, cfg: BuildCfg, full: bool) -> i32 {
+        let status = self.get_dependencies(cfg);
+        if status != 0 || !full { return status; }
+        // The deferred parts of the user cache's partial artifacts, each deferred pack downloaded whole.
+        match crate::build::partial::complete_all(&crate::elab::lean_meta::cache_dir()) {
+            Ok(0) => 0,
+            Ok(n) => {
+                log_line(cfg, &format!("completed {n} artifacts from the leap cache's deferred packs"));
+                0
+            }
+            Err(e) => {
+                log_warn(cfg, &format!("error: {e}"));
+                1
+            }
+        }
+    }
+
+    /// `leap cache get`'s download: the exit status.
+    fn get_dependencies(&self, cfg: BuildCfg) -> i32 {
         let mut plan = self.plan(&[], cfg);
         let (rows, verified) = self.available_natives(&plan);
         let native_keys = plan.native_fingerprints(&rows, &verified);

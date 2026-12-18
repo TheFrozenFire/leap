@@ -150,6 +150,11 @@ fn fetch_range(url: &str, at: u64, len: u64) -> Result<Vec<u8>, String> {
 /// over the partial file. The prefix is the store's, or `prefix_from`'s, a link of it elsewhere (a dependency set's), when
 /// the store has none. Its path.
 pub(crate) fn complete(cache: &Path, hash: &Hash, prefix_from: &Path) -> Result<PathBuf, CacheError> {
+    complete_with(cache, hash, prefix_from, |d| fetch_range(&d.url, d.frame_at, d.frame))
+}
+
+/// [`complete`], with `frame` giving the compressed frame of the deferred pack a record names.
+fn complete_with(cache: &Path, hash: &Hash, prefix_from: &Path, frame: impl Fn(&Deferred) -> Result<Vec<u8>, String>) -> Result<PathBuf, CacheError> {
     let fail = |cause: String| CacheError { artifact: *hash, module: None, theorem: None, cause };
     let store = cache.join("artifacts");
     let path = crate::artifact::path(&store, hash);
@@ -178,7 +183,7 @@ pub(crate) fn complete(cache: &Path, hash: &Hash, prefix_from: &Path) -> Result<
         return Err(fail(format!("{}: not the partial artifact its record names", source.display())));
     }
     let d = &record.deferred;
-    let frame = fetch_range(&d.url, d.frame_at, d.frame).map_err(&fail)?;
+    let frame = frame(d).map_err(&fail)?;
     let mut decoder = zstd::stream::read::Decoder::new(&frame[..]).map_err(|e| fail(format!("{}: {e}", d.url)))?;
     decoder.window_log_max(super::dependency_cache::WINDOW_LOG).map_err(|e| fail(format!("{}: {e}", d.url)))?;
     let mut bytes = Vec::new();
@@ -205,6 +210,48 @@ pub(crate) fn complete(cache: &Path, hash: &Hash, prefix_from: &Path) -> Result<
     }
     std::fs::rename(&temp, &path).map_err(|e| fail(format!("{}: {e}", path.display())))?;
     Ok(path)
+}
+
+/// Complete every partial artifact of the user's cache `cache` (`leap cache get --full`): each deferred pack its records
+/// name downloaded whole, once, and its artifacts completed from it. How many it completed.
+pub(crate) fn complete_all(cache: &Path) -> Result<usize, CacheError> {
+    let dir = records(cache);
+    let mut by_pack: std::collections::BTreeMap<String, Vec<Hash>> = Default::default();
+    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let Some(hash) = name.to_str().and_then(|n| n.strip_suffix(".json")).and_then(|h| crate::artifact::of_hex(h).ok()) else { continue };
+        let Some(record) = record(cache, &hash) else { continue };
+        let path = crate::artifact::path(&cache.join("artifacts"), &hash);
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() == record.cut) {
+            by_pack.entry(record.deferred.url).or_default().push(hash);
+        }
+    }
+    let mut completed = 0;
+    for (url, hashes) in by_pack {
+        let fail = |cause: String| CacheError { artifact: hashes[0], module: None, theorem: None, cause };
+        let pack = dir.join(format!(".pack-{}", std::process::id()));
+        let mut curl = std::process::Command::new("curl");
+        curl.args(["--silent", "--show-error", "--location", "--fail", "--retry", "2", "--output"]).arg(&pack).arg(&url);
+        leap_sys::process::die_with_parent_cmd(&mut curl);
+        let out = curl.output().map_err(|e| fail(format!("curl: {e}")))?;
+        if !out.status.success() {
+            let _ = std::fs::remove_file(&pack);
+            return Err(fail(format!("{url}: {} ({})", String::from_utf8_lossy(&out.stderr).trim(), out.status)));
+        }
+        let file = std::fs::File::open(&pack).map_err(|e| fail(format!("{}: {e}", pack.display())))?;
+        let result = hashes.iter().try_for_each(|hash| {
+            let path = crate::artifact::path(&cache.join("artifacts"), hash);
+            complete_with(cache, hash, &path, |d| {
+                use std::os::unix::fs::FileExt;
+                let mut bytes = vec![0; usize::try_from(d.frame).map_err(|_| "a frame past memory")?];
+                file.read_exact_at(&mut bytes, d.frame_at).map_err(|e| format!("{url}: {e}"))?;
+                Ok(bytes)
+            }).map(|_| completed += 1)
+        });
+        let _ = std::fs::remove_file(&pack);
+        result?;
+    }
+    Ok(completed)
 }
 
 /// The file of the artifact `hash` at `path` complete: as it is when whole, else, a partial artifact's prefix, the

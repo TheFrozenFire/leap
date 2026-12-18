@@ -387,7 +387,9 @@ pub(crate) fn pack(key: &Hash, cache: &Path, files: &[PathBuf], out: &Path, thre
         Some((rel, crate::artifact::of_hex(name).ok()?))
     }).collect();
     let cuts = super::par::map(&artifacts, |(rel, hash)| {
-        let path = cache.join(rel);
+        // A partial artifact of the packer's cache, which a `get` put there, completes first: an archive holds artifacts
+        // whole, cut here.
+        let path = super::partial::whole(&cache.join(rel), hash).map_err(|e| format!("{}: {e}", rel.display()))?;
         let a = crate::artifact::Artifact::map(&path, hash).map_err(|e| format!("{}: {e}", rel.display()))?;
         let cut = super::partial::cut(&a).map_err(|e| format!("{}: {e}", rel.display()))?;
         let len = a.file.metadata().map_err(|e| format!("{}: {e}", rel.display()))?.len() as usize;
