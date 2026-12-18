@@ -5173,8 +5173,8 @@ mod startup_cache_tests {
         let h4 = [4u8; 32];
         // Pack covers 2 of 4 sections (50% count, 50% bytes): passes 1/4, fails 3/4.
         let entries = vec![
-            (h1, PackedSection { offset: 0, size: 100 }),
-            (h2, PackedSection { offset: 100, size: 100 }),
+            (h1, PackedSection { offset: 0, size: 100, root_rel: 0, parts_rel: [0; 4] }),
+            (h2, PackedSection { offset: 100, size: 100, root_rel: 0, parts_rel: [0; 4] }),
         ];
         let key = startup_pack_key(entries.iter().map(|(h, e)| (h, e.size)));
         let idx_path = dir.join("half.idx");
