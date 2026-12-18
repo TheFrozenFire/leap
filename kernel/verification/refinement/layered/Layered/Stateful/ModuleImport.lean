@@ -6674,14 +6674,14 @@ private theorem bindRangeLoopSupport {self : check.Checker}
     {e : env.Environment} {c : synthetic.Context} {s : nbe.Store} {v : alloc.vec.Vec U32}
     {v1 : alloc.vec.Vec (U32 × Option U32)} {v2 : alloc.vec.Vec (U32 × U32)}
     {t1 t2 : table.Table nbe.V} {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool}
-    {k : nbe.Known} {o : Option Bool} {b1 : Bool} {nativeMode : nbe.Native} {wanted : Option U32} {i1 i2 i3 : U32}
+    {k : nbe.Known} {cf : limits.Config} {o : Option Bool} {b1 : Bool} {nativeMode : nbe.Native} {wanted : Option U32} {i1 i2 i3 : U32}
     {b2 : limits.Budget} {a : nbe.reduction.Admission} {b3 : Bool} {i4 : U32}
     {v4 : alloc.vec.Vec nbe.reduction.Evaluation} {o1 : Option U32} {b4 : Bool} {fl : Option nbe.Failure}
     {o2 : Option inductive.Gadgets}
     {lambda : Bool} {first last first1 last1 lo : U32} :
     ∀ (iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32))
       (t : term.Terms) (body : U32) (res : term.Terms × U32),
-      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 nativeMode wanted i1 i2 i3 b2 a b3
+      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 nativeMode wanted i1 i2 i3 b2 a b3
         i4 v4 o1 b4 fl o2 body lambda first last first1 last1 lo = Result.ok res →
       ReplaySupport t res.1 := by
   partial_induct check.Checker.bind_loop0
@@ -6710,13 +6710,13 @@ private theorem bindFreeLoopSupport {self : check.Checker}
     {e : env.Environment} {c : synthetic.Context} {s : nbe.Store} {v : alloc.vec.Vec U32}
     {v1 : alloc.vec.Vec (U32 × Option U32)} {v2 : alloc.vec.Vec (U32 × U32)}
     {t1 t2 : table.Table nbe.V} {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool}
-    {k : nbe.Known} {o : Option Bool} {b1 : Bool} {nativeMode : nbe.Native} {wanted : Option U32} {i1 i2 i3 : U32}
+    {k : nbe.Known} {cf : limits.Config} {o : Option Bool} {b1 : Bool} {nativeMode : nbe.Native} {wanted : Option U32} {i1 i2 i3 : U32}
     {b2 : limits.Budget} {a : nbe.reduction.Admission} {b3 : Bool} {i4 : U32}
     {v4 : alloc.vec.Vec nbe.reduction.Evaluation} {o1 : Option U32} {b4 : Bool} {fl : Option nbe.Failure}
     {lambda : Bool} :
     ∀ (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32))
       (t : term.Terms) (body : U32) (res : term.Terms × U32),
-      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 nativeMode wanted i1 i2 i3 b2 a b3
+      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 nativeMode wanted i1 i2 i3 b2 a b3
         i4 v4 o1 b4 fl body lambda = Result.ok res →
       ReplaySupport t res.1 := by
   partial_induct check.Checker.bind_loop1
@@ -7592,7 +7592,7 @@ private theorem replayCheckerPacked {s : parse.Input} {rows : U32 → Option env
     supported.strings supported.chains ⟨supported.heads, supported.previous⟩
   exact ⟨growth, packed, .of_parts backing layout.bases layout.levelMap.flat⟩
 
-private theorem replayEqPacked {s : parse.Input} {rows : U32 → Option env.Decl}
+private theorem replayEqPacked {cfg : limits.Config} {s : parse.Input} {rows : U32 → Option env.Decl}
     {key eu formerKey ctorKey : U32} {former ctor : env.Decl}
     {params : alloc.vec.Vec U32} {st : nbe.Store} {ck checked : check.Checker} {status : BlockVerdict}
     (hp : RepPacked s rows) (eqBound : key.val < arenaLen s.env.names)
@@ -7601,7 +7601,7 @@ private theorem replayEqPacked {s : parse.Input} {rows : U32 → Option env.Decl
     (ctorRead : env.Environment.get s.env ctorKey = .ok (.Ok ctor))
     (defaulted : nbe.Store.Insts.CoreDefaultDefault.default = .ok st)
     (cloned : alloc.vec.CloneVec.clone core.clone.CloneU32 former.params = .ok params)
-    (opened : check.Checker.new s.t s.env synthetic.Context.LIVE st params = .ok ck)
+    (opened : check.Checker.new cfg s.t s.env synthetic.Context.LIVE st params = .ok ck)
     (call : quotient.check_eq ck key eu former ctor = .ok (status, checked)) :
     ArenasExtend s { s with t := checked.en.t } ∧ RepPacked { s with t := checked.en.t } rows ∧
     ReplayTermBacking s.t checked.en.t := by
@@ -7624,7 +7624,7 @@ private theorem replayEqPacked {s : parse.Input} {rows : U32 → Option env.Decl
   exact replayCheckerPacked hp termsAt envAt phys pref keptEnv backing
     layout (replayQuotientEqSupport call)
 
-private theorem replayTypePacked {s : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
+private theorem replayTypePacked {cfg : limits.Config} {s : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
     {quot mk eq u v : U32} {kind : Str} {params : alloc.vec.Vec U32} {st : nbe.Store}
     {ck checked : check.Checker} {status : BlockVerdict}
     (hp : RepPacked s rows) (row : PackedDeclOK s d)
@@ -7632,7 +7632,7 @@ private theorem replayTypePacked {s : parse.Input} {rows : U32 → Option env.De
     (eqBound : eq.val < arenaLen s.env.names)
     (defaulted : nbe.Store.Insts.CoreDefaultDefault.default = .ok st)
     (cloned : alloc.vec.CloneVec.clone core.clone.CloneU32 d.params = .ok params)
-    (opened : check.Checker.new s.t s.env synthetic.Context.LIVE st params = .ok ck)
+    (opened : check.Checker.new cfg s.t s.env synthetic.Context.LIVE st params = .ok ck)
     (call : quotient.check_quotient_type ck d kind quot mk eq u v = .ok (status, checked)) :
     ArenasExtend s { s with t := checked.en.t } ∧ RepPacked { s with t := checked.en.t } rows ∧
     ReplayTermBacking s.t checked.en.t := by
@@ -8251,15 +8251,15 @@ private theorem quotientCheckTypeRunPacked
     exact quotient_type_verdict_packed tok packed startTerms startEnv stageWF stageReady
       built checkLegal run
 
-private theorem quotientCheckerNewRun
+private theorem quotientCheckerNewRun {cfg : limits.Config}
     {s : parse.Input} {rows : U32 → Option env.Decl} {params : alloc.vec.Vec U32}
     {st : nbe.Store} {ck : check.Checker} {owner : Option InputId} {q rest : Cursor pureSignature}
     (rep : RepPacked s rows)
     (defaulted : nbe.Store.Insts.CoreDefaultDefault.default = .ok st)
     (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.check.Checker.new s.t s.env synthetic.Context.LIVE st params).eval
-      (Twin.Body.Kernel.check.Checker.new s.t s.env synthetic.Context.LIVE st params).entry q = .ok (ck, rest)) :
-    ∃ src, check.Checker.new s.t s.env synthetic.Context.LIVE st params = .ok src ∧
+    (run : (Twin.Body.Kernel.check.Checker.new cfg s.t s.env synthetic.Context.LIVE st params).eval
+      (Twin.Body.Kernel.check.Checker.new cfg s.t s.env synthetic.Context.LIVE st params).entry q = .ok (ck, rest)) :
+    ∃ src, check.Checker.new cfg s.t s.env synthetic.Context.LIVE st params = .ok src ∧
       CheckerEqModToken ck src ∧ RecordedModeOK ck.en ∧ EvalTransferWF ck.en := by
   obtain ⟨_, _, usedLegal, newRun⟩ := eval_to_consumed _ legal run
   obtain ⟨src, built, token, ready, terms, environment⟩ := checker_new_sim
@@ -8417,27 +8417,27 @@ local macro "quotient_prerequisite " needed:ident ", " guardRun:ident ", " messa
 
 private abbrev QuotientEqGate := (term.Terms × Option U32) ⊕ (BlockVerdict × parse.Input)
 
-private noncomputable def quotientEqGateTail (s : parse.Input) (t : term.Terms)
+private noncomputable def quotientEqGateTail {cfg : limits.Config} (s : parse.Input) (t : term.Terms)
     (param key : U32) (selected : Option U32) (former ctor : env.Decl) : Result QuotientEqGate := do
   let (eu, t) ← term.Terms.level t (.Param param)
   let (t, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault t
   let store ← nbe.Store.Insts.CoreDefaultDefault.default
   let params ← alloc.vec.CloneVec.clone core.clone.CloneU32 former.params
-  let ck ← check.Checker.new t s.env synthetic.Context.LIVE store params
+  let ck ← check.Checker.new cfg t s.env synthetic.Context.LIVE store params
   let (verdict, checked) ← quotient.check_eq ck key eu former ctor
   let (t, _) ← checked.into_parts
   match verdict with
   | .Ok _ => .ok (.inl (t, selected))
   | .Err _ => .ok (.inr (verdict, { s with t }))
 
-private noncomputable def quotientEqGateTailBody (s : parse.Input) (t : term.Terms)
+private noncomputable def quotientEqGateTailBody {cfg : limits.Config} (s : parse.Input) (t : term.Terms)
     (param key : U32) (former ctor : env.Decl) : Body pureSignature QuotientEqGate :=
   (Twin.Body.Kernel.term.Terms.level t (.Param param)).bind fun level =>
     (Twin.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default.bind fun replacement =>
       Body.lift (.ok (level.2, replacement))).bind fun taken =>
       Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default.bind fun store =>
         (Body.lift (alloc.vec.CloneVec.clone core.clone.CloneU32 former.params)).bind fun params =>
-          (Twin.Body.Kernel.check.Checker.new taken.1 s.env synthetic.Context.LIVE store params).bind fun ck =>
+          (Twin.Body.Kernel.check.Checker.new cfg taken.1 s.env synthetic.Context.LIVE store params).bind fun ck =>
             (Twin.Body.Kernel.quotient.check_eq ck key level.1 former ctor).bind fun checked =>
               Body.lift (let (verdict, ck) := checked
                 do
@@ -8833,7 +8833,7 @@ private theorem quotient_second_level_frame {owner : Option InputId}
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
     exact ⟨rfl, firstGrowth, firstPhys, firstBacking⟩
 
-theorem replayQuotientPrimitiveRunPacked
+theorem replayQuotientPrimitiveRunPacked {cfg : limits.Config}
     {s out : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
     {kind : Str} {quot mk : U32} {eq : Option U32}
     {owner : Option InputId} {q rest : Cursor pureSignature} {status : BlockVerdict}
@@ -8841,9 +8841,9 @@ theorem replayQuotientPrimitiveRunPacked
     (quotBound : quot.val < arenaLen s.env.names) (mkBound : mk.val < arenaLen s.env.names)
     (eqBound : ∀ key, eq = some key → key.val < arenaLen s.env.names)
     (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.quotient.check_primitive s d kind quot mk eq).eval
-      (Twin.Body.Kernel.quotient.check_primitive s d kind quot mk eq).entry q = .ok ((status, out), rest)) :
-    (status = .Ok () → quotient.check_primitive s d kind quot mk eq = .ok (status, out)) ∧
+    (run : (Twin.Body.Kernel.quotient.check_primitive cfg s d kind quot mk eq).eval
+      (Twin.Body.Kernel.quotient.check_primitive cfg s d kind quot mk eq).entry q = .ok ((status, out), rest)) :
+    (status = .Ok () → quotient.check_primitive cfg s d kind quot mk eq = .ok (status, out)) ∧
       ArenasExtend s out ∧ RepPacked out rows ∧ ReplayTermBacking s.t out.t ∧
       out = { s with t := out.t } := by
   unfold Twin.Body.Kernel.quotient.check_primitive at run
@@ -8936,12 +8936,12 @@ theorem replayQuotientPrimitiveRunPacked
 
 end
 
-private theorem replayQuotientPrimitivePacked {s s' : parse.Input} {rows : U32 → Option env.Decl}
+private theorem replayQuotientPrimitivePacked {cfg : limits.Config} {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {d : env.Decl} {kind : Str} {quot mk : U32} {eq : Option U32} {status : BlockVerdict}
     (hp : RepPacked s rows) (wellFormed : PackedDeclOK s d)
     (quotBound : quot.val < arenaLen s.env.names) (mkBound : mk.val < arenaLen s.env.names)
     (eqBound : ∀ key, eq = some key → key.val < arenaLen s.env.names)
-    (call : quotient.check_primitive s d kind quot mk eq = .ok (status, s')) :
+    (call : quotient.check_primitive cfg s d kind quot mk eq = .ok (status, s')) :
     ArenasExtend s s' ∧ RepPacked s' rows ∧ ReplayTermBacking s.t s'.t := by
   unfold quotient.check_primitive at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -9133,14 +9133,14 @@ private def QuotientNameStage (s : parse.Input) (rows : U32 → Option env.Decl)
   | .inr (_, output) =>
     ArenasExtend s output ∧ RepPacked output rows ∧ ReplayTermBacking s.t output.t
 
-private theorem replayQuotientPacked {s s' : parse.Input} {rows : U32 → Option env.Decl}
+private theorem replayQuotientPacked {cfg : limits.Config} {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {d : env.Decl} {display : U32} {status : BlockVerdict}
     (hp : RepPacked s rows) (wellFormed : PackedDeclOK s d)
     (primitive : ∀ {a b : parse.Input} {quot mk : U32} {eq : Option U32} {kind : Str} {res : BlockVerdict},
       RepPacked a rows → PackedDeclOK a d →
       quot.val < arenaLen a.env.names → mk.val < arenaLen a.env.names →
       (∀ key, eq = some key → key.val < arenaLen a.env.names) →
-      quotient.check_primitive a d kind quot mk eq = .ok (res, b) →
+      quotient.check_primitive cfg a d kind quot mk eq = .ok (res, b) →
       ArenasExtend a b ∧ RepPacked b rows ∧ ReplayTermBacking a.t b.t)
     (call : quotient.check_replayed s d display = .ok (status, s')) :
     ArenasExtend s s' ∧ RepPacked s' rows ∧ ReplayTermBacking s.t s'.t := by
@@ -12886,7 +12886,7 @@ private theorem poisonAfterDeclaration {s s' : parse.Input}
 
 open Leap.Host Leap.Host.PureRun Leap.Statement in
 /-- A generated quotient checker run that grew a packed input preserves the representation used on refusal. -/
-theorem quotient_primitive_poisoned_repM {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+theorem quotient_primitive_poisoned_repM {cfg : limits.Config} {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {raw : env.Decl} {kind : Str} {quot mk eq : U32}
     {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {owner : Option InputId} {q rest : Cursor pureSignature}
@@ -12894,8 +12894,8 @@ theorem quotient_primitive_poisoned_repM {s s' : parse.Input} {k : Model.KM} {g 
     (quotBound : quot.val < arenaLen s.env.names) (mkBound : mk.val < arenaLen s.env.names)
     (eqBound : eq.val < arenaLen s.env.names)
     (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.quotient.check_primitive s raw kind quot mk (some eq)).eval
-      (Twin.Body.Kernel.quotient.check_primitive s raw kind quot mk (some eq)).entry q = .ok ((status, s'), rest)) :
+    (run : (Twin.Body.Kernel.quotient.check_primitive cfg s raw kind quot mk (some eq)).eval
+      (Twin.Body.Kernel.quotient.check_primitive cfg s raw kind quot mk (some eq)).entry q = .ok ((status, s'), rest)) :
     ArenasExtend s s' ∧ RepMFailed { s' with transaction_failed := true } { k with failed := true } g ctr := by
   obtain ⟨-, grow, packed, backing, shape⟩ :=
     replayQuotientPrimitiveRunPacked rep.packed wellFormed quotBound mkBound (by rintro _ ⟨⟩; exact eqBound) legal run
@@ -12910,13 +12910,13 @@ theorem quotient_primitive_poisoned_repM {s s' : parse.Input} {k : Model.KM} {g 
   have rewrap : { g with rows := g.rows } = g := by cases g; rfl
   exact ⟨grow, rewrap ▸ poisonAfterDeclaration rep grow packed (fun _ _ h => h) views marks caches⟩
 
-theorem quotient_primitive_live_repM {s s' : parse.Input}
+theorem quotient_primitive_live_repM {cfg : limits.Config} {s s' : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {raw : env.Decl} {kind : Str} {quot mk eq : U32}
     (rep : RepM s k g ctr) (wellFormed : PackedDeclOK s raw)
     (quotBound : quot.val < arenaLen s.env.names) (mkBound : mk.val < arenaLen s.env.names)
     (eqBound : eq.val < arenaLen s.env.names)
-    (call : quotient.check_primitive s raw kind quot mk (some eq) = .ok (.Ok (), s')) :
+    (call : quotient.check_primitive cfg s raw kind quot mk (some eq) = .ok (.Ok (), s')) :
     ArenasExtend s s' ∧ RepM s' k g ctr := by
   obtain ⟨grow, packed, backing⟩ :=
     replayQuotientPrimitivePacked rep.packed wellFormed quotBound mkBound
@@ -14231,7 +14231,7 @@ private noncomputable def finishReplayedEqChoice (s : parse.Input) (picked : Opt
     let diagnostic ← error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from» err
     .ok (.inr (.Err diagnostic, s))
 
-private noncomputable def replayedAfterName (s : parse.Input) (d : env.Decl) (kind : String)
+private noncomputable def replayedAfterName {cfg : limits.Config} (s : parse.Input) (d : env.Decl) (kind : String)
     (family mk display : U32) : Result (BlockVerdict × parse.Input) := do
   let b3 ←
     alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq kind
@@ -14258,7 +14258,7 @@ private noncomputable def replayedAfterName (s : parse.Input) (d : env.Decl) (ki
     let s5 ←
       alloc.string.String.Insts.CoreOpsDerefDerefStr.deref kind
     let (r2, input1) ←
-      quotient.check_primitive s d s5 family mk
+      quotient.check_primitive cfg s d s5 family mk
         eq
     match r2 with
     | core.result.Result.Ok _ =>
@@ -14285,7 +14285,7 @@ private noncomputable def replayedAfterName (s : parse.Input) (d : env.Decl) (ki
     | core.result.Result.Err _ => Result.ok (r2, input1)
   | Sum.inr p1 => Result.ok p1
 
-private noncomputable def replayedAfterNameBody (s : parse.Input) (d : env.Decl) (kind : String)
+private noncomputable def replayedAfterNameBody {cfg : limits.Config} (s : parse.Input) (d : env.Decl) (kind : String)
     (family mk display : U32) : Body pureSignature (BlockVerdict × parse.Input) :=
   (Body.lift (alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq kind (toStr "lift"))).bind fun liftKind =>
     (if liftKind = true then
@@ -14295,7 +14295,7 @@ private noncomputable def replayedAfterNameBody (s : parse.Input) (d : env.Decl)
       Sum.casesOn eqChoice
         (fun eq =>
           (Body.lift (alloc.string.String.Insts.CoreOpsDerefDerefStr.deref kind)).bind fun tag =>
-            (Twin.Body.Kernel.quotient.check_primitive s d tag family mk eq).bind fun checked =>
+            (Twin.Body.Kernel.quotient.check_primitive cfg s d tag family mk eq).bind fun checked =>
               core.result.Result.casesOn checked.1
                 (Function.const _ (replayedMemberTailBody kind checked.2 family display))
                 (fun err => Body.lift (.ok (.Err err, checked.2))))

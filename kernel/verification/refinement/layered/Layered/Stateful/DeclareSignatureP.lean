@@ -96,16 +96,16 @@ private def sourceBudget : limits.Budget :=
   { left := core.num.U64.MAX, cancel := ⟨⟨1, false⟩⟩, reached := none }
 
 /-- Replay fresh checker construction with the source budget while preserving the host run’s terms and environment. -/
-theorem check.Checker.new_fresh_normalize_budget_src {t : term.Terms} {ev : env.Environment}
+theorem check.Checker.new_fresh_normalize_budget_src {cfg : limits.Config} {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {store : nbe.Store} {params : alloc.vec.Vec U32}
     {out : check.Checker} {o : Option InputId} {q rest : Cursor pureSignature}
     (fresh : store.last_scope.2.2.2 = 0#u32)
     (flat : ∀ fm, (alloc.sync.Arc.deref ev.name_map).flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.check.Checker.new t ev ctx store params).eval
-      (Twin.Body.Kernel.check.Checker.new t ev ctx store params).entry q = Result.ok (out, rest)) :
-    check.Checker.new t ev ctx store params =
+    (run : (Twin.Body.Kernel.check.Checker.new cfg t ev ctx store params).eval
+      (Twin.Body.Kernel.check.Checker.new cfg t ev ctx store params).entry q = Result.ok (out, rest)) :
+    check.Checker.new cfg t ev ctx store params =
       Result.ok { out with en := { out.en with budget := sourceBudget } } ∧
     out.en.t = t ∧ out.en.env = ev ∧ out.en.s.u = store.u := by
   rw [Twin.Body.Kernel.check.Checker.new.eq_body, Twin.Body.Kernel.check.Checker.with_safety.eq_body] at run
@@ -209,7 +209,7 @@ private theorem fresh_default_store {st : nbe.Store}
 private abbrev ReservedVerdict := core.result.Result Unit (error_ast.Error error.Diagnostic)
 
 /-- Replay validation of an axiom once the canonical signature builder is available. -/
-theorem builtins.validate_axiom_of_signature_src {t : term.Terms} {ev : env.Environment}
+theorem builtins.validate_axiom_of_signature_src {cfg : limits.Config} {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {row : env.Decl} {out : ReservedVerdict × term.Terms}
     {o : Option InputId} {q rest : Cursor pureSignature}
     (isAxiom : row.kind = .Axiom) (names : ArenaWF ev.names) (unpacked : ev.name_map.flat = none)
@@ -341,7 +341,7 @@ theorem builtins.validate_axiom_of_signature_src {t : term.Terms} {ev : env.Envi
         check.Checker.new_fresh_normalize_budget_src (fresh_default_store store)
           (fun fm flat => by change ev.name_map.flat = some fm at flat; rw [unpacked] at flat; cases flat)
           legal mk
-      change check.Checker.new t' ev ctx st _ = Result.ok (withBudget ck sourceBudget) at source
+      change check.Checker.new cfg t' ev ctx st _ = Result.ok (withBudget ck sourceBudget) at source
       rw [source, bind_ok]
       obtain ⟨_, pre⟩ := body_prefix _ _ mk
       replace legal := allReplies_suffix (pre ▸ legal)
@@ -3402,7 +3402,7 @@ private theorem validation_bind_post {α β : Type} {x : Result α} {y : α}
   rw [first, bind_ok]
   exact next
 
-private theorem validate_flat_after_shape {t : term.Terms} {ev : env.Environment}
+private theorem validate_flat_after_shape {cfg : limits.Config} {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {row : env.Decl} {nm : Str} {arity : Usize} {shape : builtins.Shape}
     {out : ReservedVerdict × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
     (names : ArenaWF ev.names) (nameMap : NameMapFlatOK ev)
@@ -3422,7 +3422,7 @@ private theorem validate_flat_after_shape {t : term.Terms} {ev : env.Environment
           Body.lift (Result.ok (p.1, spare))).bind fun taken =>
           (Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default).bind fun st =>
             (Body.lift (alloc.vec.CloneVec.clone core.clone.CloneU32 row.params)).bind fun v =>
-              (Twin.Body.Kernel.check.Checker.new taken.1 ev ctx st v).bind fun ck =>
+              (Twin.Body.Kernel.check.Checker.new cfg taken.1 ev ctx st v).bind fun ck =>
                 (Twin.Body.Kernel.builtins.check_signature ck nm p.2 row.ty).bind fun sig =>
                   Body.lift (do let p1 ← check.Checker.into_parts sig.2; Result.ok (sig.1, p1.1)))
       b.eval b.entry q = Result.ok (out, rest)) :
@@ -3436,7 +3436,7 @@ private theorem validate_flat_after_shape {t : term.Terms} {ev : env.Environment
       let (t2, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault t1
       let s2 ← nbe.Store.Insts.CoreDefaultDefault.default
       let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 row.params
-      let ck ← check.Checker.new t2 ev ctx s2 v
+      let ck ← check.Checker.new cfg t2 ev ctx s2 v
       let (r, ck1) ← builtins.check_signature ck nm u row.ty
       let (t4, _) ← check.Checker.into_parts ck1
       Result.ok (r, t4)) = Result.ok out ∧ Layered.Nbe.LevelMapFlatOK out.2.u := by
@@ -3483,7 +3483,7 @@ private theorem validate_flat_after_shape {t : term.Terms} {ev : env.Environment
   obtain ⟨ck, _, mk, run⟩ := body_bind_ok run
   obtain ⟨source, initialTerms, initialEnv, initialUniverses⟩ :=
     check.Checker.new_fresh_normalize_budget_src (fresh_default_store store) nameMap legal mk
-  change check.Checker.new t' ev ctx st _ = Result.ok (withBudget ck sourceBudget) at source
+  change check.Checker.new cfg t' ev ctx st _ = Result.ok (withBudget ck sourceBudget) at source
   rw [source, bind_ok]
   replace legal := legal_after_body legal mk
   obtain ⟨⟨verdict, checked⟩, _, signatureRun, run⟩ := body_bind_ok run

@@ -552,43 +552,43 @@ def CheckCtorClosureNamesPred (t : term.Terms) (P : U32 → Prop)
 only when `ctx.live = true`), establishing `CheckerEqModToken`, `RecordedModeOK`, and `t`/`env`
 identity. -/
 def CheckerWithSafetySimSpec : Prop :=
-  ∀ {own : Option InputId} {used : Cursor pureSignature}
+  ∀ {cfg : limits.Config} {own : Option InputId} {used : Cursor pureSignature}
     {t : term.Terms} {env1 : env.Environment} {ctx : synthetic.Context}
     {store : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker},
     (ctx.live = true → NameMapFlatOK env1) →
     AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.with_safety t env1 ctx store params unsafe_).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.with_safety t env1 ctx store params unsafe_).entry used =
+    (Leap.Host.Twin.Body.Kernel.check.Checker.with_safety cfg t env1 ctx store params unsafe_).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.with_safety cfg t env1 ctx store params unsafe_).entry used =
       .ok (ck, []) →
-    ∃ ck₀, check.Checker.with_safety t env1 ctx store params unsafe_ = .ok ck₀ ∧
+    ∃ ck₀, check.Checker.with_safety cfg t env1 ctx store params unsafe_ = .ok ck₀ ∧
       CheckerEqModToken ck ck₀ ∧ RecordedModeOK ck.en ∧ ck.en.t = t ∧ ck.en.env = env1
 
 /-- Statement surface for `check.Checker.new`. -/
 def CheckerNewSimSpec : Prop :=
-  ∀ {own : Option InputId} {used : Cursor pureSignature}
+  ∀ {cfg : limits.Config} {own : Option InputId} {used : Cursor pureSignature}
     {t : term.Terms} {env1 : env.Environment} {ctx : synthetic.Context}
     {store : nbe.Store} {params : alloc.vec.Vec U32} {ck : check.Checker},
     (ctx.live = true → NameMapFlatOK env1) →
     AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.new t env1 ctx store params).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.new t env1 ctx store params).entry used =
+    (Leap.Host.Twin.Body.Kernel.check.Checker.new cfg t env1 ctx store params).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.new cfg t env1 ctx store params).entry used =
       .ok (ck, []) →
-    ∃ ck₀, check.Checker.new t env1 ctx store params = .ok ck₀ ∧
+    ∃ ck₀, check.Checker.new cfg t env1 ctx store params = .ok ck₀ ∧
       CheckerEqModToken ck ck₀ ∧ RecordedModeOK ck.en ∧ ck.en.t = t ∧ ck.en.env = env1
 
 /-- Statement surface for `check.Checker.continuing`. -/
 def CheckerContinuingSimSpec : Prop :=
-  ∀ {own : Option InputId} {used : Cursor pureSignature}
+  ∀ {cfg : limits.Config} {own : Option InputId} {used : Cursor pureSignature}
     {t : term.Terms} {env1 : env.Environment} {ctx : synthetic.Context}
     {store : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool}
     {locals : alloc.vec.Vec (U32 × Option U32)} {local_binders : alloc.vec.Vec (U32 × U32)}
     {ck : check.Checker},
     (ctx.live = true → NameMapFlatOK env1) →
     AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.continuing t env1 ctx store params unsafe_ locals local_binders).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.continuing t env1 ctx store params unsafe_ locals local_binders).entry used =
+    (Leap.Host.Twin.Body.Kernel.check.Checker.continuing cfg t env1 ctx store params unsafe_ locals local_binders).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.continuing cfg t env1 ctx store params unsafe_ locals local_binders).entry used =
       .ok (ck, []) →
-    ∃ ck₀, check.Checker.continuing t env1 ctx store params unsafe_ locals local_binders = .ok ck₀ ∧
+    ∃ ck₀, check.Checker.continuing cfg t env1 ctx store params unsafe_ locals local_binders = .ok ck₀ ∧
       CheckerEqModToken ck ck₀ ∧ RecordedModeOK ck.en ∧ ck.en.t = t ∧ ck.en.env = env1
 
 /-- Row-T transfer specification for `check.Checker.local` (calls

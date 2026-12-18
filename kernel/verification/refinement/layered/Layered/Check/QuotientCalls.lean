@@ -216,9 +216,300 @@ private theorem ctorChoice {ctor : Option U32} {inp : parse.Input} {stage : Sum 
     | Err e => cases Result.ok_injective call; exact .inr ⟨e, rfl⟩
     | Ok _ => cases Result.ok_injective call; exact .inl ⟨rfl, by rintro _ ⟨⟩; exact checked⟩
 
+/-- `quotient.declare` (`quotient.rs`) after its `Limits::declaring()` read, at the configuration `cfg` that read returned. -/
+noncomputable def quotientDeclareAt
+  (cfg : limits.Config) (input : parse.Input) (d : env.Decl) (kind : Str) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.Input)
+  := do
+  let r ← parse.Input.check_closed input d.name d.ty
+  match r with
+  | core.result.Result.Ok _ =>
+    let r1 ← quotient.primitive_name kind
+    match r1 with
+    | core.result.Result.Ok val =>
+      let b ← parse.Input.is_root input
+      let (input1, display) ←
+        if b
+        then
+          do
+          let (display1, input2) ← parse.views.Input.display_name input d.name
+          _root_.Aeneas.Std.Result.ok (input2, display1)
+        else _root_.Aeneas.Std.Result.ok (input, d.name)
+      let a ← env.Environment.impl.names input1.env
+      let i ← lift (UScalar.cast .Usize display)
+      let a1 ←
+        verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord a i
+      let s ← lift (alloc.sync.Arc.as_ref a1)
+      let b1 ←
+        core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr s val
+      if b1
+      then
+        let e ←
+          core.convert.IntoFrom.into
+            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+            "invalid quotient name")
+        _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input1)
+      else
+        let b2 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "type")
+        let (input2, quot) ←
+          if b2
+          then _root_.Aeneas.Std.Result.ok (input1, d.name)
+          else
+            do
+            let (quot1, input3) ← quotient.prerequisite input1 (toStr "Quot")
+            _root_.Aeneas.Std.Result.ok (input3, quot1)
+        let (mk1, input3) ← quotient.prerequisite input2 (toStr "Quot.mk")
+        let b3 ←
+          core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr kind
+            (toStr "type")
+        let s1 ←
+          if b3
+          then
+            do
+            let r2 ← parse.views.Input.check_dependency_visibility input3 quot
+            match r2 with
+            | core.result.Result.Ok _ =>
+              _root_.Aeneas.Std.Result.ok (Sum.inl input3)
+            | core.result.Result.Err _ =>
+              _root_.Aeneas.Std.Result.ok (Sum.inr (r2, input3))
+          else _root_.Aeneas.Std.Result.ok (Sum.inl input3)
+        match s1 with
+        | Sum.inl input4 =>
+          let b4 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "lift")
+          let b5 ←
+            if b4
+            then _root_.Aeneas.Std.Result.ok true
+            else
+              do
+              let b6 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "ind")
+              if b6
+              then _root_.Aeneas.Std.Result.ok true
+              else _root_.Aeneas.Std.Result.ok false
+          let s2 ←
+            if b5
+            then
+              do
+              let r2 ← parse.views.Input.check_dependency_visibility input4 mk1
+              match r2 with
+              | core.result.Result.Ok _ =>
+                _root_.Aeneas.Std.Result.ok (Sum.inl ())
+              | core.result.Result.Err _ =>
+                _root_.Aeneas.Std.Result.ok (Sum.inr (r2, input4))
+            else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+          match s2 with
+          | Sum.inl _ =>
+            let (eq, input5) ← quotient.prerequisite input4 (toStr "Eq")
+            let r2 ← parse.views.Input.check_dependency_visibility input5 eq
+            match r2 with
+            | core.result.Result.Ok _ =>
+              let o ← quotient.first_constructor input5 eq
+              let s3 ←
+                match o with
+                | none => _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                | some ctor =>
+                  do
+                  let r3 ←
+                    parse.views.Input.check_dependency_visibility input5 ctor
+                  match r3 with
+                  | core.result.Result.Ok _ =>
+                    _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                  | core.result.Result.Err _ =>
+                    _root_.Aeneas.Std.Result.ok (Sum.inr (r3, input5))
+              match s3 with
+              | Sum.inl _ =>
+                let (r3, input6) ←
+                  quotient.check_primitive cfg input5 d kind quot mk1
+                    (some eq)
+                match r3 with
+                | core.result.Result.Ok _ =>
+                  let b6 ←
+                    core.cmp.impls.PartialEqShared.ne
+                      Str.Insts.CoreCmpPartialEqStr kind (toStr "type")
+                  let s4 ←
+                    if b6
+                    then
+                      do
+                      let b7 ← quotient.member_rule
+                      if b7
+                      then
+                        let r4 ←
+                          parse.views.Input.check_quotient_member input6 quot
+                            kind display
+                        match r4 with
+                        | core.result.Result.Ok _ =>
+                          _root_.Aeneas.Std.Result.ok (Sum.inl input6)
+                        | core.result.Result.Err _ =>
+                          _root_.Aeneas.Std.Result.ok (Sum.inr (r4, input6))
+                      else _root_.Aeneas.Std.Result.ok (Sum.inl input6)
+                    else _root_.Aeneas.Std.Result.ok (Sum.inl input6)
+                  match s4 with
+                  | Sum.inl input7 =>
+                    let (r4, t) ←
+                      builtins.validate input7.t input7.env
+                        synthetic.Context.LIVE d
+                    match r4 with
+                    | core.result.Result.Ok _ =>
+                      parse.Input.insert_decl { input7 with t } d
+                    | core.result.Result.Err _ =>
+                      _root_.Aeneas.Std.Result.ok (r4, { input7 with t })
+                  | Sum.inr p => _root_.Aeneas.Std.Result.ok p
+                | core.result.Result.Err _ =>
+                  _root_.Aeneas.Std.Result.ok (r3, input6)
+              | Sum.inr p => _root_.Aeneas.Std.Result.ok p
+            | core.result.Result.Err _ =>
+              _root_.Aeneas.Std.Result.ok (r2, input5)
+          | Sum.inr p => _root_.Aeneas.Std.Result.ok p
+        | Sum.inr p => _root_.Aeneas.Std.Result.ok p
+    | core.result.Result.Err e =>
+      _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input)
+  | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, input)
+
+/-- `quotient.check_replayed` (`quotient.rs`) after its `Limits::declaring()` read, at the configuration `cfg` that read returned. -/
+noncomputable def quotientReplayedAt
+  (cfg : limits.Config) (input : parse.Input) (d : env.Decl) (display : Std.U32) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.Input)
+  := do
+  match d.kind with
+  | env.Kind.Quot kind =>
+    let kind1 ← alloc.string.String.Insts.CoreCloneClone.clone kind
+    let a ← env.Environment.impl.names input.env
+    let i ← lift (UScalar.cast .Usize display)
+    let a1 ←
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord a i
+    let s ← lift (alloc.sync.Arc.as_ref a1)
+    let s1 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref kind1
+    let r ← quotient.primitive_name s1
+    match r with
+    | core.result.Result.Ok val =>
+      let b ←
+        core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr s val
+      if b
+      then
+        let e ←
+          core.convert.IntoFrom.into
+            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+            "invalid kernel artifact quotient name")
+        _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input)
+      else
+        let o ← quotient.family input d
+        let r1 ←
+          core.option.Option.ok_or o (toStr
+            "kernel artifact quotient primitive names no single Quot")
+        match r1 with
+        | core.result.Result.Ok val1 =>
+          let s2 ← alloc.string.String.as_str kind1
+          let b1 ← Str.Insts.CoreCmpPartialEqStr.eq s2 (toStr "lift")
+          let b2 ←
+            if b1
+            then _root_.Aeneas.Std.Result.ok true
+            else
+              do
+              let b3 ← Str.Insts.CoreCmpPartialEqStr.eq s2 (toStr "ind")
+              if b3
+              then _root_.Aeneas.Std.Result.ok true
+              else _root_.Aeneas.Std.Result.ok false
+          let s3 : _root_.Sum _ ((core.result.Result Unit (error_ast.Error
+            error.Diagnostic)) × _) ←
+            if b2
+            then
+              do
+              let (mk_display, e) ←
+                env.Environment.name input.env (toStr "Quot.mk")
+              let o1 ←
+                parse.views.Input.quotient_member { input with env := e } val1
+                  (toStr "ctor") mk_display
+              let r2 ←
+                core.option.Option.ok_or o1 (toStr
+                  "kernel artifact quotient eliminator has no Quot.mk")
+              match r2 with
+              | core.result.Result.Ok val2 =>
+                _root_.Aeneas.Std.Result.ok (Sum.inl (e, val2))
+              | core.result.Result.Err e1 =>
+                let e2 ←
+                  error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from»
+                    e1
+                _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err
+                  e2, { input with env := e }))
+            else _root_.Aeneas.Std.Result.ok (Sum.inl (input.env, 0#u32))
+          match s3 with
+          | Sum.inl p =>
+            let (e, mk1) := p
+            let b3 ←
+              alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq kind1
+                (toStr "lift")
+            let s4 : _root_.Sum (Option Std.U32) ((core.result.Result Unit
+              (error_ast.Error error.Diagnostic)) × _) ←
+              if b3
+              then
+                do
+                let o1 ← quotient.single_inductive { input with env := e } d.ty
+                let r2 ←
+                  core.option.Option.ok_or o1 (toStr
+                    "kernel artifact Quot.lift names no single Eq")
+                match r2 with
+                | core.result.Result.Ok val2 =>
+                  _root_.Aeneas.Std.Result.ok (Sum.inl (some val2))
+                | core.result.Result.Err e1 =>
+                  let e2 ←
+                    error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from»
+                      e1
+                  _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err
+                    e2, { input with env := e }))
+              else _root_.Aeneas.Std.Result.ok (Sum.inl none)
+            match s4 with
+            | Sum.inl eq =>
+              let s5 ←
+                alloc.string.String.Insts.CoreOpsDerefDerefStr.deref kind1
+              let (r2, input1) ←
+                quotient.check_primitive cfg { input with env := e } d s5
+                  val1 mk1 eq
+              match r2 with
+              | core.result.Result.Ok _ =>
+                let b4 ←
+                  alloc.string.String.Insts.CoreCmpPartialEqShared0Str.ne kind1
+                    (toStr "type")
+                if b4
+                then
+                  let b5 ← quotient.member_rule
+                  if b5
+                  then
+                    let s6 ←
+                      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
+                        kind1
+                    let r3 ←
+                      parse.views.Input.check_quotient_member input1 val1 s6
+                        display
+                    match r3 with
+                    | core.result.Result.Ok _ =>
+                      _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (),
+                        input1)
+                    | core.result.Result.Err _ =>
+                      _root_.Aeneas.Std.Result.ok (r3, input1)
+                  else
+                    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (),
+                      input1)
+                else
+                  _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (),
+                    input1)
+              | core.result.Result.Err _ =>
+                _root_.Aeneas.Std.Result.ok (r2, input1)
+            | Sum.inr p1 => _root_.Aeneas.Std.Result.ok p1
+          | Sum.inr p => _root_.Aeneas.Std.Result.ok p
+        | core.result.Result.Err e =>
+          let e1 ←
+            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from» e
+          _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, input)
+    | core.result.Result.Err e =>
+      _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input)
+  | _ => _root_.Aeneas.Std.Result.fail .panic
+
 /-- Successful declaration preserves the actual arguments, environments and returned terms of each admission check. -/
-theorem quotient_declare_calls {inp out : parse.Input} {d : env.Decl} {kind : Str}
-    (call : quotient.declare inp d kind = Result.ok (.Ok (), out)) :
+theorem quotient_declare_calls {cfg : limits.Config} {inp out : parse.Input} {d : env.Decl} {kind : Str}
+    (call : quotientDeclareAt cfg inp d kind = Result.ok (.Ok (), out)) :
     ∃ spelling display first quot selected mk atMk eq atEq ctor checked t,
     parse.Input.check_closed inp d.name d.ty = Result.ok (.Ok ()) ∧
     quotient.primitive_name kind = Result.ok (.Ok spelling) ∧
@@ -235,11 +526,11 @@ theorem quotient_declare_calls {inp out : parse.Input} {d : env.Decl} {kind : St
     parse.views.Input.check_dependency_visibility atEq eq = Result.ok (.Ok ()) ∧
     quotient.first_constructor atEq eq = Result.ok ctor ∧
     (∀ c, ctor = some c → parse.views.Input.check_dependency_visibility atEq c = Result.ok (.Ok ())) ∧
-    quotient.check_primitive atEq d kind quot mk (some eq) = Result.ok (.Ok (), checked) ∧
+    quotient.check_primitive cfg atEq d kind quot mk (some eq) = Result.ok (.Ok (), checked) ∧
     (kind ≠ toStr "type" → parse.views.Input.check_quotient_member checked quot kind display = Result.ok (.Ok ())) ∧
     builtins.validate checked.t checked.env synthetic.Context.LIVE d = Result.ok (.Ok (), t) ∧
     parse.Input.insert_decl_arc {checked with t} d = Result.ok (.Ok (), out) := by
-  unfold quotient.declare at call
+  unfold quotientDeclareAt at call
   obtain ⟨r, closed, call⟩ := bind_eq_ok call
   cases r with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective call)).1
@@ -328,9 +619,9 @@ theorem quotient_declare_calls {inp out : parse.Input} {d : env.Decl} {kind : St
 
 
 -- The primitive checker inlines the guards for the family, constructor and equality rows.
-theorem check_primitive_first_constructor {inp out : parse.Input} {d : env.Decl} {kind : Str}
+theorem check_primitive_first_constructor {cfg : limits.Config} {inp out : parse.Input} {d : env.Decl} {kind : Str}
     {quot mk eq : U32}
-    (run : quotient.check_primitive inp d kind quot mk (some eq) = Result.ok (.Ok (), out)) :
+    (run : quotient.check_primitive cfg inp d kind quot mk (some eq) = Result.ok (.Ok (), out)) :
     ∃ ctor, quotient.first_constructor inp eq = Result.ok (some ctor) := by
   unfold quotient.check_primitive at run
   obtain ⟨b, liftFlag, run⟩ := bind_eq_ok run
@@ -440,8 +731,8 @@ theorem quotient_prerequisite_nonroot {inp inp' : parse.Input} {text : Str} {n :
 
 /-- For a session input, each executed lookup threads its returned name table. The last visibility
 test is forced by the one-constructor check on Eq in the successful primitive admission. -/
-theorem quotient_declare_nonroot_calls {inp out : parse.Input} {d : env.Decl} {kind : Str}
-    (root : inp.root = false) (call : quotient.declare inp d kind = Result.ok (.Ok (), out)) :
+theorem quotient_declare_nonroot_calls {cfg : limits.Config} {inp out : parse.Input} {d : env.Decl} {kind : Str}
+    (root : inp.root = false) (call : quotientDeclareAt cfg inp d kind = Result.ok (.Ok (), out)) :
     ∃ spelling quot mk eq ctor eA eB eC checked t,
     parse.Input.check_closed inp d.name d.ty = Result.ok (.Ok ()) ∧
     quotient.primitive_name kind = Result.ok (.Ok spelling) ∧
@@ -457,7 +748,7 @@ theorem quotient_declare_nonroot_calls {inp out : parse.Input} {d : env.Decl} {k
     parse.views.Input.check_dependency_visibility {inp with env := eC} eq = Result.ok (.Ok ()) ∧
     quotient.first_constructor {inp with env := eC} eq = Result.ok (some ctor) ∧
     parse.views.Input.check_dependency_visibility {inp with env := eC} ctor = Result.ok (.Ok ()) ∧
-    quotient.check_primitive {inp with env := eC} d kind quot mk (some eq) = Result.ok (.Ok (), checked) ∧
+    quotient.check_primitive cfg {inp with env := eC} d kind quot mk (some eq) = Result.ok (.Ok (), checked) ∧
     (kind ≠ toStr "type" → storage.packed.OwnerMap.owner checked.views.owners quot = Result.ok checked.views.current ∧
       parse.views.Input.quotient_member checked quot kind d.name = Result.ok none) ∧
     builtins.validate checked.t checked.env synthetic.Context.LIVE d = Result.ok (.Ok (), t) ∧
@@ -490,8 +781,8 @@ private theorem failed_replay {α : Type} {v : α} (h : Result.fail .panic = Res
 /-- A replayed primitive gets its family from the declaration and its eliminator
 dependencies from that family and the row's type. The member check sees the
 returned primitive state, before the artifact reader installs the row. -/
-theorem quotient_replayed_calls {inp out : parse.Input} {d : env.Decl} {display : U32}
-    (call : quotient.check_replayed inp d display = Result.ok (.Ok (), out)) :
+theorem quotient_replayed_calls {cfg : limits.Config} {inp out : parse.Input} {d : env.Decl} {display : U32}
+    (call : quotientReplayedAt cfg inp d display = Result.ok (.Ok (), out)) :
     ∃ k kind spelling quot e mk eq,
       d.kind = .Quot k ∧ StdModel.strOfString k = Result.ok kind ∧
       quotient.primitive_name kind = Result.ok (.Ok spelling) ∧
@@ -504,9 +795,9 @@ theorem quotient_replayed_calls {inp out : parse.Input} {d : env.Decl} {display 
        (kind ≠ toStr "lift" ∧ kind ≠ toStr "ind" ∧ e = inp.env ∧ mk = 0#u32)) ∧
       ((kind = toStr "lift" ∧ ∃ n, eq = some n ∧ quotient.single_inductive {inp with env := e} d.ty = Result.ok (some n)) ∨
        (kind ≠ toStr "lift" ∧ eq = none)) ∧
-      quotient.check_primitive {inp with env := e} d kind quot mk eq = Result.ok (.Ok (), out) ∧
+      quotient.check_primitive cfg {inp with env := e} d kind quot mk eq = Result.ok (.Ok (), out) ∧
       (kind ≠ toStr "type" → parse.views.Input.check_quotient_member out quot kind display = Result.ok (.Ok ())) := by
-  unfold quotient.check_replayed at call
+  unfold quotientReplayedAt at call
   cases dk : d.kind <;> simp only [dk] at call <;> try exact (failed_replay call).elim
   rename_i k
   simp only [alloc.string.String.Insts.CoreCloneClone.clone, env.Environment.impl.names, lift, bind_ok] at call

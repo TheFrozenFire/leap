@@ -1550,24 +1550,24 @@ finish_proof quotientCheckTypeFrame := by
   frame_finish lastArgs
 
 /-- A fresh checker on the live context keeps the universes of its store. -/
-theorem QuotientReplay.quotientCheckerNewUniverses
+theorem QuotientReplay.quotientCheckerNewUniverses {cfg : limits.Config}
     {t : term.Terms} {ev : env.Environment} {params : alloc.vec.Vec U32}
     {st : nbe.Store} {ck : check.Checker}
-    (call : check.Checker.new t ev synthetic.Context.LIVE st params = .ok ck) :
+    (call : check.Checker.new cfg t ev synthetic.Context.LIVE st params = .ok ck) :
     ck.en.s.u = st.u := by
   unfold check.Checker.new at call
   exact checker_with_safety_universes call
 
 /-- A fresh checker on a represented input replays with the source token and is recorded and well formed. -/
-private theorem quotientCheckerNewRun
+private theorem quotientCheckerNewRun {cfg : limits.Config}
     {s : parse.Input} {rows : U32 → Option env.Decl} {params : alloc.vec.Vec U32}
     {st : nbe.Store} {ck : check.Checker} {owner : Option InputId} {q rest : Cursor pureSignature}
     (phys : RepPhysFailed s rows)
     (defaulted : nbe.Store.Insts.CoreDefaultDefault.default = .ok st)
     (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.check.Checker.new s.t s.env synthetic.Context.LIVE st params).eval
-      (Twin.Body.Kernel.check.Checker.new s.t s.env synthetic.Context.LIVE st params).entry q = .ok (ck, rest)) :
-    ∃ src, check.Checker.new s.t s.env synthetic.Context.LIVE st params = .ok src ∧
+    (run : (Twin.Body.Kernel.check.Checker.new cfg s.t s.env synthetic.Context.LIVE st params).eval
+      (Twin.Body.Kernel.check.Checker.new cfg s.t s.env synthetic.Context.LIVE st params).entry q = .ok (ck, rest)) :
+    ∃ src, check.Checker.new cfg s.t s.env synthetic.Context.LIVE st params = .ok src ∧
       CheckerEqModToken ck src ∧ RecordedModeOK ck.en ∧ EvalTransferWF ck.en ∧
       ck.en.t = s.t ∧ ck.en.env = s.env := by
   obtain ⟨used, split, usedLegal, newRun⟩ := eval_to_consumed _ legal run
@@ -1598,14 +1598,14 @@ private theorem QuotTerms.level {s : parse.Input} {t out : term.Terms} {p l : U3
 
 /-- The signature stage of the primitive check on the generated program: a fresh checker on the input's terms runs
 `check_quotient_type`, and its terms return to the input. -/
-noncomputable def QuotientReplay.quotientPrimitiveTailBody
+noncomputable def QuotientReplay.quotientPrimitiveTailBody {cfg : limits.Config}
     (input : parse.Input) (d : env.Decl) (kind : Str) (quot mk u v : U32) (eq : Option U32) :
     Body pureSignature (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input) :=
   ((Twin.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default.bind fun replacement =>
     Body.lift (.ok (input.t, replacement))).bind fun terms =>
       Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default.bind fun store =>
         (Body.lift (alloc.vec.CloneVec.clone core.clone.CloneU32 d.params)).bind fun params =>
-          (Twin.Body.Kernel.check.Checker.new terms.1 input.env synthetic.Context.LIVE store params).bind fun ck =>
+          (Twin.Body.Kernel.check.Checker.new cfg terms.1 input.env synthetic.Context.LIVE store params).bind fun ck =>
             (Body.lift (lift (core.option.Option.unwrap_or eq 0#u32))).bind fun eqKey =>
               (Twin.Body.Kernel.quotient.check_quotient_type ck d kind quot mk eqKey u v).bind fun out =>
                 Body.lift do
@@ -1613,13 +1613,13 @@ noncomputable def QuotientReplay.quotientPrimitiveTailBody
                   .ok (out.1, { input with t }))
 
 /-- The signature stage of `quotient.check_primitive`. -/
-noncomputable def QuotientReplay.quotientPrimitiveTail
+noncomputable def QuotientReplay.quotientPrimitiveTail {cfg : limits.Config}
     (input : parse.Input) (d : env.Decl) (kind : Str) (quot mk u v : U32) (eq : Option U32) :
     Result (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input) := do
   let (t, replacement) ← core.mem.take term.Terms.Insts.CoreDefaultDefault input.t
   let store ← nbe.Store.Insts.CoreDefaultDefault.default
   let params ← alloc.vec.CloneVec.clone core.clone.CloneU32 d.params
-  let ck ← check.Checker.new t input.env synthetic.Context.LIVE store params
+  let ck ← check.Checker.new cfg t input.env synthetic.Context.LIVE store params
   let eqKey ← lift (core.option.Option.unwrap_or eq 0#u32)
   let (r, checked) ← quotient.check_quotient_type ck d kind quot mk eqKey u v
   let (t, store) ← checked.into_parts
@@ -1726,7 +1726,7 @@ private theorem quotientPrimitiveTailFrame
   rwa [keptEnv, ckEnv] at named
 
 /-- The equality check of the primitive stage keeps the grown terms of a represented input physical. -/
-private theorem quotientEqTerms {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {t : term.Terms}
+private theorem quotientEqTerms {cfg : limits.Config} {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {t : term.Terms}
     {key eu formerKey ctorKey : U32} {former ctor : env.Decl}
     {params : alloc.vec.Vec U32} {st : nbe.Store} {ck checked : check.Checker} {status : QuotVerdict}
     (hrep : Rep s k g ctr) (state : QuotTerms s t) (eqBound : key.val < arenaLen s.env.names)
@@ -1735,7 +1735,7 @@ private theorem quotientEqTerms {s : parse.Input} {k : Model.K} {g : RepGhost} {
     (ctorRead : env.Environment.get s.env ctorKey = .ok (.Ok ctor))
     (defaulted : nbe.Store.Insts.CoreDefaultDefault.default = .ok st)
     (cloned : alloc.vec.CloneVec.clone core.clone.CloneU32 former.params = .ok params)
-    (opened : check.Checker.new t s.env synthetic.Context.LIVE st params = .ok ck)
+    (opened : check.Checker.new cfg t s.env synthetic.Context.LIVE st params = .ok ck)
     (call : quotient.check_eq ck key eu former ctor = .ok (status, checked)) :
     QuotTerms s checked.en.t := by
   have phys := state.phys hrep
@@ -1789,7 +1789,7 @@ private def EqGatePost (s : parse.Input) (eq : Option U32) : EqGate → Prop
   | .inl (t, chosen) => QuotTerms s t ∧ chosen = eq
   | .inr _ => True
 
-private theorem rejectEqKind_run (input : parse.Input) {q rest : Cursor pureSignature}
+private theorem rejectEqKind_run {cfg : limits.Config} (input : parse.Input) {q rest : Cursor pureSignature}
     {gate : EqGate} {s : parse.Input} {eq : Option U32}
     (run : (Body.lift (σ := pureSignature) (rejectEqKind input)).eval
       (Body.lift (rejectEqKind input)).entry q = .ok (gate, rest)) :
@@ -1830,9 +1830,9 @@ start_proof quotientPrimitiveReach
     (hrep : Rep s k g ctr) (paramsBound : ∀ p ∈ d.params.val, p.val < arenaLen s.env.names)
     (eqBound : ∀ key, eq = some key → key.val < arenaLen s.env.names)
     (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.quotient.check_primitive s d kind quot mk eq).eval
-      (Twin.Body.Kernel.quotient.check_primitive s d kind quot mk eq).entry q = .ok ((r, out), rest)) :
-    QuotPrimReach owner s d kind quot mk eq r out (quotient.check_primitive s d kind quot mk eq) := by
+    (run : (Twin.Body.Kernel.quotient.check_primitive cfg s d kind quot mk eq).eval
+      (Twin.Body.Kernel.quotient.check_primitive cfg s d kind quot mk eq).entry q = .ok ((r, out), rest)) :
+    QuotPrimReach owner s d kind quot mk eq r out (quotient.check_primitive cfg s d kind quot mk eq) := by
   have phys := hrep.2.2.1.core
   have declsNone := phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.2.2
   have declsFlat : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
@@ -2096,7 +2096,7 @@ finish_proof quotientPrimitiveReach := by
 /-- The run of the primitive check on a represented input satisfies the conclusion of the source simulation: an
 accepting or refusing run that the source replays applies `quotient_check_primitive_sim`, and a run whose signature
 stage refuses, cancellation included, keeps the input represented with grown terms. -/
-private theorem quotientPrimitiveRun {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+private theorem quotientPrimitiveRun {cfg : limits.Config} {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {d : env.Decl} {kind : Str} {quot mk : U32} {eq : Option U32}
     {sig : Model.Signature} {qk : Model.QuotKind} {quotNm mkNm : Model.Name} {r : QuotVerdict}
     {owner : Option InputId} {q rest : Cursor pureSignature}
@@ -2107,8 +2107,8 @@ private theorem quotientPrimitiveRun {s s' : parse.Input} {k : Model.K} {g : Rep
     (hkind : strToUTF8? kind = some (match qk with
       | .type => "type" | .ctor => "ctor" | .lift => "lift" | .ind => "ind"))
     (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.quotient.check_primitive s d kind quot mk eq).eval
-      (Twin.Body.Kernel.quotient.check_primitive s d kind quot mk eq).entry q = .ok ((r, s'), rest)) :
+    (run : (Twin.Body.Kernel.quotient.check_primitive cfg s d kind quot mk eq).eval
+      (Twin.Body.Kernel.quotient.check_primitive cfg s d kind quot mk eq).entry q = .ok ((r, s'), rest)) :
     ArenasExtend s s' ∧ s'.env = s.env ∧
     (r = .Ok () →
       Rep s' k g ctr ∧
@@ -2122,7 +2122,7 @@ private theorem quotientPrimitiveRun {s s' : parse.Input} {k : Model.K} {g : Rep
         q.unsafe_ = false ∧ q.«partial» = false)) ∧
     (∀ err, r = .Err err → IndFailCore s k g ctr s') := by
   have keys := hrep.2.2.1.core.keys
-  have replayed : quotient.check_primitive s d kind quot mk eq = .ok (r, s') ∨
+  have replayed : quotient.check_primitive cfg s d kind quot mk eq = .ok (r, s') ∨
       (∃ err, r = .Err err) ∧ s' = { s with t := s'.t } ∧ QuotTerms s s'.t := by
     rcases quotientPrimitiveReach hrep hdH.2.2.1 heq legal run with direct |
       ⟨t, u, v, q', rest', state, legal', tail, compose⟩
@@ -2150,11 +2150,11 @@ private theorem quotientPrimitiveRun {s s' : parse.Input} {k : Model.K} {g : Rep
     cases settledDecls
 
 /-- The primitive check run at a fixed cursor, as a function of its arguments. -/
-private noncomputable def quotientPrimitiveAt (q : Cursor pureSignature)
+private noncomputable def quotientPrimitiveAt {cfg : limits.Config} (q : Cursor pureSignature)
     (s : parse.Input) (d : env.Decl) (kind : Str) (quot mk : U32) (eq : Option U32) :
     Result (QuotVerdict × parse.Input) :=
-  Aeneas.Std.bind ((Twin.Body.Kernel.quotient.check_primitive s d kind quot mk eq).eval
-    (Twin.Body.Kernel.quotient.check_primitive s d kind quot mk eq).entry q) fun p => .ok p.1
+  Aeneas.Std.bind ((Twin.Body.Kernel.quotient.check_primitive cfg s d kind quot mk eq).eval
+    (Twin.Body.Kernel.quotient.check_primitive cfg s d kind quot mk eq).entry q) fun p => .ok p.1
 
 private theorem quotientPrimitiveAt_sound {owner : Option InputId} {q : Cursor pureSignature}
     (legal : AllReplies (LegalReply pureClosures owner) q) :
@@ -2327,10 +2327,10 @@ private theorem quotientDeclBind {α : Type} {L : Cursor pureSignature → Prop}
   obtain ⟨c, v, legal, run⟩ := tail head.2
   exact ⟨c, v, legal, by rw [head.1, bind_ok]; exact run⟩
 
-private theorem quotientPrimitiveAt_of {q rest : Cursor pureSignature} {s out : parse.Input} {d : env.Decl}
+private theorem quotientPrimitiveAt_of {cfg : limits.Config} {q rest : Cursor pureSignature} {s out : parse.Input} {d : env.Decl}
     {kind : Str} {quot mk : U32} {eq : Option U32} {r : QuotVerdict}
-    (run : (Twin.Body.Kernel.quotient.check_primitive s d kind quot mk eq).eval
-      (Twin.Body.Kernel.quotient.check_primitive s d kind quot mk eq).entry q = .ok ((r, out), rest)) :
+    (run : (Twin.Body.Kernel.quotient.check_primitive cfg s d kind quot mk eq).eval
+      (Twin.Body.Kernel.quotient.check_primitive cfg s d kind quot mk eq).entry q = .ok ((r, out), rest)) :
     quotientPrimitiveAt q s d kind quot mk eq = .ok (r, out) := by
   unfold quotientPrimitiveAt
   rw [run, bind_ok]
@@ -2388,15 +2388,15 @@ private theorem quotientPrimitiveTailShape {input output : parse.Input} {d : env
   rw [← outputEq]
 
 /-- A returning run of the primitive check changes only the terms of its input. -/
-private theorem quotientPrimitiveShape {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+private theorem quotientPrimitiveShape {cfg : limits.Config} {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {d : env.Decl} {kind : Str} {quot mk : U32} {eq : Option U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {owner : Option InputId} {q rest : Cursor pureSignature}
     (hrep : Rep s k g ctr) (paramsBound : ∀ p ∈ d.params.val, p.val < arenaLen s.env.names)
     (eqBound : ∀ key, eq = some key → key.val < arenaLen s.env.names)
     (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.quotient.check_primitive s d kind quot mk eq).eval
-      (Twin.Body.Kernel.quotient.check_primitive s d kind quot mk eq).entry q = .ok ((r, out), rest)) :
+    (run : (Twin.Body.Kernel.quotient.check_primitive cfg s d kind quot mk eq).eval
+      (Twin.Body.Kernel.quotient.check_primitive cfg s d kind quot mk eq).entry q = .ok ((r, out), rest)) :
     out = { s with t := out.t } := by
   rcases quotientPrimitiveReach hrep paramsBound eqBound legal run with direct |
     ⟨t, u, v, q', rest', -, -, tail, -⟩

@@ -1062,7 +1062,6 @@ theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
         cases hbu; exact ⟨n.val, rfl, fun _ _ _ => .asNatLit .whnfRefl⟩⟩
     split at hs
     · obtain ⟨_, -, hs⟩ := bind_eq_ok hs
-      obtain ⟨_, -, hs⟩ := bind_eq_ok hs
       split at hs
       · obtain ⟨⟨f, self1⟩, hov, hs⟩ := bind_eq_ok hs
         cases Result.ok_injective hs
@@ -1106,24 +1105,50 @@ theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
               simp only [↓reduceIte] at hs2
               split at hs2
               · rename_i hsp0
-                obtain ⟨bu, hbu, hs2⟩ := bind_eq_ok hs2
-                cases Result.ok_injective hs2
-                simp only [num_bigint.biguint.BigUint.Insts.CoreConvertFromU64.from_spec,
-                  Result.ok.injEq] at hbu
-                subst hbu
-                cases Result.ok_injective hs3
-                cases Result.ok_injective hs1
-                cases Result.ok_injective hs
-                cases Result.ok_injective hcall
-                have hcZero : W.known.nat_zero = some c :=
-                  hinv.world.known ▸ known_slot_of_eq (hbVal ▸ hb)
-                have haShape := nat_zero_shape hinv hRead hsv hsp0
-                obtain ⟨us, rfl⟩ := haShape
-                refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => ?_⟩
-                cases h
-                exact ⟨G, EnginePost.refl hinv, fun bu hbu hNR => by
-                  cases hbu
-                  exact ⟨0, by simp, fun _ _ _ => .asNatZero .whnfRefl (hNR.1 c hcZero)⟩⟩
+                obtain ⟨gate, hgate, hs2⟩ := bind_eq_ok hs2
+                cases gate with
+                | inr p =>
+                  obtain ⟨f, self1, hov, rfl⟩ : ∃ f self1, en.oversized_nat = ok (f, self1) ∧ p = (.Err f, self1) := by
+                    split at hgate
+                    · split at hgate
+                      · obtain ⟨⟨f, self1⟩, hov, hgate⟩ := bind_eq_ok hgate
+                        cases Result.ok_injective hgate
+                        exact ⟨f, self1, hov, rfl⟩
+                      · cases Result.ok_injective hgate
+                    · cases Result.ok_injective hgate
+                  obtain ⟨hpov, hfov⟩ := oversized_nat_post hinv hov
+                  cases Result.ok_injective hs2
+                  cases Result.ok_injective hs3
+                  cases Result.ok_injective hs1
+                  cases Result.ok_injective hs
+                  cases Result.ok_injective hcall
+                  exact ⟨fun _ _ h => (by cases h; exact ⟨G, f, rfl, hpov, hfov⟩), fun _ _ _ _ _ h => (by cases h)⟩
+                | inl c3 =>
+                  obtain rfl : c3 = en.config := by
+                    split at hgate
+                    · split at hgate
+                      · obtain ⟨_, _, hgate⟩ := bind_eq_ok hgate
+                        cases Result.ok_injective hgate
+                      · exact (Sum.inl.inj (Result.ok_injective hgate)).symm
+                    · exact (Sum.inl.inj (Result.ok_injective hgate)).symm
+                  obtain ⟨bu, hbu, hs2⟩ := bind_eq_ok hs2
+                  cases Result.ok_injective hs2
+                  simp only [num_bigint.biguint.BigUint.Insts.CoreConvertFromU64.from_spec,
+                    Result.ok.injEq] at hbu
+                  subst hbu
+                  cases Result.ok_injective hs3
+                  cases Result.ok_injective hs1
+                  cases Result.ok_injective hs
+                  cases Result.ok_injective hcall
+                  have hcZero : W.known.nat_zero = some c :=
+                    hinv.world.known ▸ known_slot_of_eq (hbVal ▸ hb)
+                  have haShape := nat_zero_shape hinv hRead hsv hsp0
+                  obtain ⟨us, rfl⟩ := haShape
+                  refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => ?_⟩
+                  cases h
+                  exact ⟨G, EnginePost.refl hinv, fun bu hbu hNR => by
+                    cases hbu
+                    exact ⟨0, by simp, fun _ _ _ => .asNatZero .whnfRefl (hNR.1 c hcZero)⟩⟩
               · simp at hs2
           | inl u =>
             obtain ⟨b1, hb1, hs3⟩ := bind_eq_ok hs3
@@ -1506,7 +1531,6 @@ theorem nat_from_whnf_loop_stepP {W : World} {cl : PureClosures} {own : Option I
         cases hbu; exact ⟨n.val, rfl, fun _ _ _ => .asNatLit .whnfRefl⟩⟩
     split at hs
     · obtain ⟨_, -, hs⟩ := bind_eq_ok hs
-      obtain ⟨_, -, hs⟩ := bind_eq_ok hs
       split at hs
       · obtain ⟨⟨f, self1⟩, hov, hs⟩ := bind_eq_ok hs
         rw [finErr _ (Result.ok_injective hs).symm]
@@ -1545,23 +1569,48 @@ theorem nat_from_whnf_loop_stepP {W : World} {cl : PureClosures} {own : Option I
               simp only [↓reduceIte] at hs2
               split at hs2
               · rename_i hsp0
-                obtain ⟨bu, hbu, hs2⟩ := bind_eq_ok hs2
-                cases Result.ok_injective hs2
-                simp only [num_bigint.biguint.BigUint.Insts.CoreConvertFromU64.from_spec,
-                  Result.ok.injEq] at hbu
-                subst hbu
-                cases Result.ok_injective hs3
-                cases Result.ok_injective hs3map
-                rw [finBreak _ (Result.ok_injective hs1map).symm]
-                have hcZero : W.known.nat_zero = some c :=
-                  hinv.world.known ▸ known_slot_of_eq (hbVal ▸ hb)
-                have haShape := nat_zero_shape hinv hRead hsv hsp0
-                obtain ⟨us, rfl⟩ := haShape
-                refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => ?_⟩
-                cases h
-                exact ⟨G, EnginePost.refl hinv, fun bu hbu hNR => by
-                  cases hbu
-                  exact ⟨0, by simp, fun _ _ _ => .asNatZero .whnfRefl (hNR.1 c hcZero)⟩⟩
+                obtain ⟨gate, hgate, hs2⟩ := bind_eq_ok hs2
+                cases gate with
+                | inr p =>
+                  obtain ⟨f, self1, hov, rfl⟩ : ∃ f self1, en.oversized_nat = ok (f, self1) ∧ p = (.Err f, self1) := by
+                    split at hgate
+                    · split at hgate
+                      · obtain ⟨⟨f, self1⟩, hov, hgate⟩ := bind_eq_ok hgate
+                        cases Result.ok_injective hgate
+                        exact ⟨f, self1, hov, rfl⟩
+                      · cases Result.ok_injective hgate
+                    · cases Result.ok_injective hgate
+                  obtain ⟨hpov, hfov⟩ := oversized_nat_post hinv hov
+                  cases Result.ok_injective hs2
+                  cases Result.ok_injective hs3
+                  cases Result.ok_injective hs3map
+                  rw [finErr _ (Result.ok_injective hs1map).symm]
+                  exact ⟨fun _ _ h => (by cases h; exact ⟨G, f, rfl, hpov, hfov⟩), fun _ _ _ _ _ h => (by cases h)⟩
+                | inl c3 =>
+                  obtain rfl : c3 = en.config := by
+                    split at hgate
+                    · split at hgate
+                      · obtain ⟨_, _, hgate⟩ := bind_eq_ok hgate
+                        cases Result.ok_injective hgate
+                      · exact (Sum.inl.inj (Result.ok_injective hgate)).symm
+                    · exact (Sum.inl.inj (Result.ok_injective hgate)).symm
+                  obtain ⟨bu, hbu, hs2⟩ := bind_eq_ok hs2
+                  cases Result.ok_injective hs2
+                  simp only [num_bigint.biguint.BigUint.Insts.CoreConvertFromU64.from_spec,
+                    Result.ok.injEq] at hbu
+                  subst hbu
+                  cases Result.ok_injective hs3
+                  cases Result.ok_injective hs3map
+                  rw [finBreak _ (Result.ok_injective hs1map).symm]
+                  have hcZero : W.known.nat_zero = some c :=
+                    hinv.world.known ▸ known_slot_of_eq (hbVal ▸ hb)
+                  have haShape := nat_zero_shape hinv hRead hsv hsp0
+                  obtain ⟨us, rfl⟩ := haShape
+                  refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => ?_⟩
+                  cases h
+                  exact ⟨G, EnginePost.refl hinv, fun bu hbu hNR => by
+                    cases hbu
+                    exact ⟨0, by simp, fun _ _ _ => .asNatZero .whnfRefl (hNR.1 c hcZero)⟩⟩
               · simp at hs2
           | inl u =>
             obtain ⟨b1, hb1, h3a⟩ := bind_lift_ok h3a

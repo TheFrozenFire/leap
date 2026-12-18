@@ -33,9 +33,9 @@ private theorem quotient_name_of {x : Str}
   rcases hx with rfl | rfl | rfl | rfl <;> simp
 
 /-- `Checker::new` over a term store and environment, without overlays. -/
-private theorem checker_new_fields {t : term.Terms} {ev : env.Environment} {s : nbe.Store}
+private theorem checker_new_fields {cfg : limits.Config} {t : term.Terms} {ev : env.Environment} {s : nbe.Store}
     {params : alloc.vec.Vec U32} {ck : check.Checker}
-    (h : check.Checker.new t ev synthetic.Context.LIVE s params = Result.ok ck) :
+    (h : check.Checker.new cfg t ev synthetic.Context.LIVE s params = Result.ok ck) :
     ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = synthetic.Context.LIVE ∧
       KnownOK ev synthetic.Context.LIVE ck.en.known ∧
       nbe.Known.new ev synthetic.Context.LIVE = Result.ok ck.en.known ∧
@@ -54,10 +54,10 @@ private theorem checker_new_fields {t : term.Terms} {ev : env.Environment} {s : 
   exact ⟨ht, hev, hctx, knownOK_live hkn, hkn, hn, hm, hl, hKey, hKeep, hClear⟩
 
 /-- The private checker of a quotient primitive starts with no native verdicts. -/
-private theorem checker_new_default_native {t : term.Terms} {ev : env.Environment}
+private theorem checker_new_default_native {cfg : limits.Config} {t : term.Terms} {ev : env.Environment}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {ck : check.Checker}
     (hs : nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s)
-    (h : check.Checker.new t ev synthetic.Context.LIVE s params = Result.ok ck) :
+    (h : check.Checker.new cfg t ev synthetic.Context.LIVE s params = Result.ok ck) :
     ck.en.s.native.contents.entries = [] := by
   obtain ⟨_, _, _, _, _, _, _, _, _, keep, clear⟩ := checker_new_fields h
   by_cases same : s.verdict_known = ck.en.known
@@ -247,7 +247,7 @@ private theorem primitive_universes {t t₀ t₁ : term.Terms} {u v first : U32}
     cases Result.ok_injective rest
     exact ⟨hs, hOk, hw, hi, hx, by rw [atFirst]; exact hc, fun h => (liftKind h).elim⟩
 
-private theorem checked_type_no_free {ck : check.Checker} {W : Layered.Nbe.World} {e : U32}
+private theorem checked_type_no_free {cfg : limits.Config} {ck : check.Checker} {W : Layered.Nbe.World} {e : U32}
     (storeOK : StoreOK ck.en.t.u.levels ck.en.t.scope) (overlay : ck.en.packed.val = [])
     (seen : WorldMatches W ck.en) (closed : TermClosed ck.en.t e) : ¬ HasFree W e := by
   obtain ⟨raw, read, zero⟩ := closed
@@ -292,10 +292,10 @@ private theorem checked_type_no_free {ck : check.Checker} {W : Layered.Nbe.World
   afterLets (branch 1 (afterLets (branch 0 (afterLets (branch 0 (full)))))) => QDecl.rest
 
 /-- A successful primitive check sees safe prerequisite rows in the input table. -/
-theorem quotient_primitive_prerequisites {inp out : parse.Input} {d : env.Decl} {kind : Str}
+theorem quotient_primitive_prerequisites {cfg : limits.Config} {inp out : parse.Input} {d : env.Decl} {kind : Str}
     {quot mk : U32} {eq : Option U32} {rows : U32 → Option env.Decl}
     (table : EnvRows inp.env rows)
-    (run : quotient.check_primitive inp d kind quot mk eq = .ok (.Ok (), out)) :
+    (run : quotient.check_primitive cfg inp d kind quot mk eq = .ok (.Ok (), out)) :
     (kind ≠ toStr "type" → ∃ q, rows quot = some q ∧ q.kind = .Quot "type" ∧
       q.unsafe_ = false ∧ q.«partial» = false) ∧
     ((kind = toStr "lift" ∨ kind = toStr "ind") → ∃ q, rows mk = some q ∧ q.kind = .Quot "ctor" ∧
@@ -360,7 +360,7 @@ theorem quotient_primitive_prerequisites {inp out : parse.Input} {d : env.Decl} 
       exact primitive_prior_row (inp := inp) (msg := toStr "quotient eliminators require the primitive Quot.mk constructor") table (lit_fits "ctor" (by decide)) mkRun yes
   exact ⟨requiredQ, requiredMk⟩
 
-private theorem quotient_declare_eq_finish
+private theorem quotient_declare_eq_finish {cfg : limits.Config}
     {inp : parse.Input}
     {inp' : parse.Input}
     {d : env.Decl}
@@ -442,7 +442,7 @@ private theorem quotient_declare_eq_finish
         let (t3, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault t2
         let s4 ← nbe.Store.Insts.CoreDefaultDefault.default
         let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 info.params
-        let eqcheck ← check.Checker.new t3 e3 synthetic.Context.LIVE s4 v1
+        let eqcheck ← check.Checker.new cfg t3 e3 synthetic.Context.LIVE s4 v1
         let (r2, eqcheck1) ← quotient.check_eq eqcheck eq eu info constructor
         let (t4, _) ← eqcheck1.into_parts
         match r2 with
@@ -518,7 +518,7 @@ private theorem quotient_declare_eq_finish
     let (t5, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault t₄
     let st ← nbe.Store.Insts.CoreDefaultDefault.default
     let ps ← alloc.vec.CloneVec.clone core.clone.CloneU32 d.params
-    let ck ← check.Checker.new t5 e3 synthetic.Context.LIVE st ps
+    let ck ← check.Checker.new cfg t5 e3 synthetic.Context.LIVE st ps
     let eqKey ← lift (core.option.Option.unwrap_or (some eq) 0#u32)
     let (verdict, checked) ← quotient.check_quotient_type ck d kind quot mk eqKey u v
     let (t6, _) ← check.Checker.into_parts checked

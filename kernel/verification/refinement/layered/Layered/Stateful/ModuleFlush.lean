@@ -895,11 +895,11 @@ private theorem check_string_literals_body_root_view {s s' : parse.Input} {root 
       obtain ⟨_, hOut⟩ := Prod.mk.inj (Result.ok_injective hfin)
       rw [← hOut]; exact hloopRv
 
-private theorem query_loop0_loop0_body_root_view {s s' : parse.Input}
+private theorem query_loop0_loop0_body_root_view {cfg : limits.Config} {s s' : parse.Input}
     {params : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize} {st : nbe.Store}
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
     {used rest : Cursor pureSignature}
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.query_loop0_loop0 s params q n st)
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.query_loop0_loop0 s params q n st cfg)
       used rest (r, s')) :
     s'.root_view = s.root_view :=
   congrArg (·.root_view) (queryLoopRecordUpdate hrun)
