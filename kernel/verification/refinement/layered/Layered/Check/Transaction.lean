@@ -1054,9 +1054,9 @@ theorem input_rollback_world
 (`parse.rs`), each node built over well-formed children. -/
 inductive BuilderRun : parse.Input → parse.Input → Prop
   | refl (inp : parse.Input) : BuilderRun inp inp
-  | mkStrName {inp inp1 inp' : parse.Input} {pre n : U32} {part : Str}
+  | strName {inp inp1 inp' : parse.Input} {pre n : U32} {part : Str}
       (h : parse.Input.str_name inp pre part = Result.ok (n, inp1)) (r : BuilderRun inp1 inp') : BuilderRun inp inp'
-  | mkNumName {inp inp1 inp' : parse.Input} {pre n : U32} {part : num_bigint.biguint.BigUint}
+  | numName {inp inp1 inp' : parse.Input} {pre n : U32} {part : num_bigint.biguint.BigUint}
       (h : parse.Input.num_name inp pre part = Result.ok (n, inp1)) (r : BuilderRun inp1 inp') : BuilderRun inp inp'
   | level {inp inp1 inp' : parse.Input} {lv : level_ast.Univ} {idx : U32}
       (h : parse.Input.level inp lv = Result.ok (idx, inp1)) (r : BuilderRun inp1 inp') : BuilderRun inp inp'
@@ -1197,7 +1197,7 @@ theorem builderRun_inv {rows : U32 → Option env.Decl} {inp inp' : parse.Input}
   induction hr with
   | refl inp =>
     exact ⟨hok, hlw, hinst, hE, hnt, hc, hj, TermsPrefix.refl _, rfl⟩
-  | mkStrName h rest ih =>
+  | strName h rest ih =>
     obtain ⟨hcall, hfr⟩ := str_name_env h
     obtain ⟨_, _, _, _, _, _, hnt1, hE1, _⟩ := input_str_name_sound hnt hc hE h
     have hc1 := str_name_compact_none hc hcall
@@ -1207,7 +1207,7 @@ theorem builderRun_inv {rows : U32 → Option env.Decl} {inp inp' : parse.Input}
       ih (ht1 ▸ hok) (ht1 ▸ hlw) (ht1 ▸ hinst) hE1 hnt1 hc1 hj1
     refine ⟨hok', hlw', hinst', hE', hnt', hc', hj', ht1 ▸ hpre', ?_⟩
     rw [hfr', hfr]
-  | mkNumName h rest ih =>
+  | numName h rest ih =>
     obtain ⟨hcall, hfr⟩ := num_name_env h
     obtain ⟨_, _, _, _, _, _, hnt1, hE1, _⟩ := input_num_name_sound hnt hc hE h
     have hc1 := num_name_compact_none hc hcall
@@ -1411,11 +1411,11 @@ private theorem builderRun_base_len {a b : parse.Input} (h : BuilderRun a b) :
     b.t.scope.base_len = a.t.scope.base_len := by
   induction h with
   | refl => rfl
-  | mkStrName hs _ ih =>
+  | strName hs _ ih =>
     obtain ⟨-, hfr⟩ := str_name_env hs
     have ht : _ = _ := congrArg parse.Input.t hfr
     rw [ih, ht]
-  | mkNumName hs _ ih =>
+  | numName hs _ ih =>
     obtain ⟨-, hfr⟩ := num_name_env hs
     have ht : _ = _ := congrArg parse.Input.t hfr
     rw [ih, ht]

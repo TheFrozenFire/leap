@@ -16,7 +16,7 @@ public boundary, the concurrent runtime of one process, and the execution predic
 
 @[expose] public section
 
-open Aeneas Aeneas.Std Kernel Leap.Host Leap.Host.Occurrence Classical
+open Aeneas Aeneas.Std Kernel Leap.Host Leap.Host.Occurrence
 open Leap.EndStatement (ReceiverAccess SessionArgs SessionWriteback sessionEntryCode)
 
 namespace Leap.Statement.MultiProcess
@@ -139,6 +139,7 @@ def argsAt (st : HostState) : (c : Call) → Args c → Prop
   | .cloneCheckers pid, args => st.pools pid = some args.down
   | .bindCheckers iid pid, args => st.inputs iid = some args.down.1 ∧ st.pools pid = some args.down.2
 
+open Classical in
 /-- The session part of the leave state: the post state of a returning session call. -/
 noncomputable def sessionLeaveState (st : HostState) (c : Leap.Statement.Call) (args : SessionArgs c) (ret : Leap.Statement.CallReturn c)
     (out : SessionWriteback c args ret) : Option HostState :=
@@ -162,6 +163,7 @@ def RetainedSession (c : Leap.Statement.Call) (pre : HostState) (ret : Leap.Stat
     (args : SessionArgs c) (out : SessionWriteback c args ret) : Prop :=
   sessionArgsAt pre c = some args ∧ sessionLeaveState pre c args ret out = some post
 
+open Classical in
 /-- The post state of a returning bootstrap load. -/
 noncomputable def loadLeaveState (st : HostState) (ret : core.result.Result InputId IoError)
     (raw : core.result.Result parse.Input IoError) : Option HostState :=
@@ -170,6 +172,7 @@ noncomputable def loadLeaveState (st : HostState) (ret : core.result.Result Inpu
   | .Err e, .Err e' => if e = e' then some st else none
   | _, _ => none
 
+open Classical in
 /-- The post state of a returning multi-process call, or `none` when its return disagrees with the
 kernel's raw result. -/
 noncomputable def leaveState (st : HostState) (c : Call) (args : Args c) (ret : CallReturn c)
@@ -225,6 +228,7 @@ def dropState (st : HostState) : Drop → HostState
   | .frozen fid => { st with frozens := setFn st.frozens fid none }
   | .pool pid => st.dropPool pid
 
+open Classical in
 /-- `PublicOps` for the multi-process ABI. Pool drops require a live entry; input/token/modToken/frozen
 keep their unconditional drop semantics. -/
 noncomputable def publicOps (p : Nat) : PublicOps abi p where
