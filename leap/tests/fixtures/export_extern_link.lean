@@ -5,6 +5,5 @@
 def linkedMkUserError (s : String) : IO.Error :=
   IO.Error.userError s
 
-/-- info: "hello from export" -/
-#guard_msgs in
-#eval toString (linkedMkUserError "hello from export")
+def main : IO Unit :=
+  IO.println (toString (linkedMkUserError "hello from export"))

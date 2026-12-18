@@ -3876,6 +3876,39 @@ mod tests {
         assert!(!rt.file_name_observed(), "cleared tracker must ignore later accesses");
     }
 
+    #[test]
+    fn add_ir_decl_links_extern_against_export_symbols() {
+        let mut rt = Rt::new(TestHost);
+        let anon = Obj::<crate::views::Name>::anonymous_impl();
+        let target_name = crate::name::mk_str(anon.clone(), "exportedTarget");
+        let target_id = rt.fun_id_of(target_name.borrow());
+        let mut syms = FxHashMap::default();
+        syms.insert("my_exported_sym".to_string(), target_id);
+        rt.export_symbols = std::sync::Arc::new(syms);
+
+        let ext_name = crate::name::mk_str(anon.clone(), "dynamicExtern");
+        let entry = Obj::ctor(
+            2,
+            [
+                crate::name::mk_str(anon, "all").erase(),
+                Obj::<crate::view::Str>::string_of("my_exported_sym").erase(),
+            ],
+            0,
+        );
+        let ext_list = Obj::ctor(1, [entry, Obj::scalar(0)], 0);
+        let decl = Obj::ctor(
+            1,
+            [ext_name.clone().erase(), Obj::array_of(std::iter::empty::<Obj>()), Obj::scalar(7), ext_list],
+            0,
+        )
+        .downcast::<crate::views::IrDecl>()
+        .unwrap();
+
+        rt.add_ir_decl(decl.borrow());
+        let ext_id = rt.fun_id_of(ext_name.borrow());
+        assert!(matches!(rt.fns[ext_id as usize].kind, Kind::Alias(id) if id == target_id));
+    }
+
     fn ref_word<'a>(w: u64) -> Ref<'a> {
         // SAFETY: test helper borrowing a live Lean value word.
         unsafe { Ref::from_word(w) }
