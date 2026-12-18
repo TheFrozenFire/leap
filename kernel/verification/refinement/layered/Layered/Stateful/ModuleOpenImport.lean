@@ -14,7 +14,7 @@ open Leap.EndStatement Leap.SessionTheory Leap.Refinement.Terms Leap.Refinement.
 open Layered.Sim Layered.Check Layered.Session
 open Leap.Host
 open Leap.Host.PureRun
-open Leap.Statement
+open Leap.Statement hiding Declared
 
 /-- Reader helper R9a (`open_module_artifact`) over `BodyRun` and `SimpleReplies`: flushes pending
 jobs, verifies `k.nativeNameOf M.index = some M.name` and `k.artifactOf M.index = none`, opens the
