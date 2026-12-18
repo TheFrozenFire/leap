@@ -3,11 +3,11 @@ module
 public import LeapRefinement.Statement.Reading
 
 /-!
-# End-statement `QueryAnswerHolds`, `InspectAnswerHolds`, `DeclRowMatchesEnv`, and `RecursorRuleRhs` (milestone 5.0, `kernel-end-statement-leap.md` §1.10)
+# End-statement `QueryAnswerHolds`, `InspectAnswerHolds`, `RowMatchesEnv`, and `RecursorRuleRhs` (milestone 5.0, `kernel-end-statement-leap.md` §1.10)
 
 Tree-level peeling helpers (`peelBinders`, `peelPis`, `peelLams`, `Term.appSpine`), local telescope
 judgments (`PeelTeleReads`, `LocalContextWF`, `ReturnedDomainsMatch`), oriented recursor rule syntax
-(`globalMinorIdx`, `RecursorRuleRhs`), row-inspection specification (`DeclRowMatchesEnv`), `QueryAnswerHolds`, and `InspectAnswerHolds`.
+(`globalMinorIdx`, `RecursorRuleRhs`), row-inspection specification (`RowMatchesEnv`), `QueryAnswerHolds`, and `InspectAnswerHolds`.
 -/
 
 @[expose] public section

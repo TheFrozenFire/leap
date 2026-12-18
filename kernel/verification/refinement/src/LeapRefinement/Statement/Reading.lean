@@ -173,7 +173,7 @@ def HandleInterp.readQuotStr (s : String) : Option QuotKind :=
 
 /-- Decode a raw `Kernel.env.Kind` in `m`. Note `Kernel.env.Kind.Quot` carries only the quotient
 kind string (not family/`Eq` names), so `.quotient qk .anonymous .anonymous` is produced;
-`DeclRowMatchesEnv` matches only `qk`. -/
+`RowMatchesEnv` matches only `qk`. -/
 def HandleInterp.readKind (m : HandleInterp) : Kernel.env.Kind → Option Kind
   | .Axiom => some .axiom
   | .Definition v h => do pure (.definition (← m.term v) (HandleInterp.readHints h))
