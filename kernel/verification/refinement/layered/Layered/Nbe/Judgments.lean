@@ -284,10 +284,6 @@ def NatPredV (W : World) : CVal → CVal → Prop
   | .neutral (.const s _ .Constructor) [a], r => W.known.nat_succ = some s ∧ r = a
   | _, _ => False
 
-/-- Successor constructor applied to a numeral literal (`nbe.rs:2548-2555`). -/
-def SuccLit (W : World) (h : CHead) (args : List CVal) (a : CVal) : Prop :=
-  ∃ n us k, W.known.nat_succ = some n ∧ h = .const n us .Constructor ∧ args = [] ∧ a = .nat k
-
 /-- Neutral application guard (`Judgments.lean:700`, updated for flat spines). -/
 def NeutralApplication (W : World) (h : CHead) (args : List CVal) (a : CVal) : Prop :=
   ∀ n us k, h = .const n us .Constructor → args = [] →
