@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-## 4.36-0.10
+## 4.37-0.11
+
+- The changes of 4.36-0.11 for Lean 4.37.0.
+
+## 4.36-0.11
 
 - The installer and `leap update` take the newest release of the Lean version leap's main line builds as the latest release; releases for other Lean versions install by their tag.
 - Builds are faster and leaner: source builds keep a smaller resident working set, fewer modules load for a build, the first build of a project with a partial dependency set starts sooner, the LCNF passes run faster, and rebuilding after an edit is quicker.
@@ -15,9 +19,9 @@
   - A module's exported entries for realizations and the extra module uses of proof branches match stock's.
   - A speculative branch that rolls back a command's auxiliary declarations also takes back their registrations.
 
-## 4.35-0.10
+## 4.35-0.11
 
-- The changes of 4.36-0.10 for Lean 4.35.0.
+- The changes of 4.36-0.11 for Lean 4.35.0.
 
 ## 4.37-0.10
 
