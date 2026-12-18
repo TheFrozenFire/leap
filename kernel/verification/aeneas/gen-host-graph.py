@@ -1345,7 +1345,7 @@ def emit_unreached(header, bodies):
         "import Layered.Stateful.DagHost", "import LeapRefinement.Host.Refused", "",
         "/-! The opaque in-house items the multi-module dispatch `m6EntryCode` does not use, as `Host/Unreached` checks",
         "them for the session, worker and arm dispatches. -/", "",
-        f"unreached [{unused}] from [Layered.Stateful.m6EntryCode]"]) + "\n")
+        f"unreached [{unused}] from [Leap.Statement.MultiProcess.entryCode]"]) + "\n")
 
 
 # The closures a body-executing site runs: the two worker loops' `catch_worker` closures, at the ranges instance each
