@@ -948,15 +948,15 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                             };
                             let mut stream = match UnixStream::connect_addr(&super::template::address(&socket)) {
                                 Ok(s) => s,
-                                Err(e) => { fail_ev(format!("connect to the language server's template: {e}")); return; }
+                                Err(e) => { fail_ev(template_ended(&socket, format!("connect to the language server's template: {e}"))); return; }
                             };
                             if stream.write_all(&[super::template::CMD_FORK]).is_err() {
-                                fail_ev("the language server's template ended".into());
+                                fail_ev(template_ended(&socket, "the language server's template ended".into()));
                                 return;
                             }
                             let mut reader = BufReader::new(match stream.try_clone() {
                                 Ok(s) => s,
-                                Err(e) => { fail_ev(e.to_string()); return; }
+                                Err(e) => { fail_ev(template_ended(&socket, e.to_string())); return; }
                             });
                             match jsonrpc::read_message(&mut reader) {
                                 Ok(Some(Message::Notification { method, .. })) if method == "$/leap/forked" => {}
@@ -966,11 +966,11 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                                     fail_ev(err);
                                     return;
                                 }
-                                _ => { fail_ev("the language server's template ended".into()); return; }
+                                _ => { fail_ev(template_ended(&socket, "the language server's template ended".into())); return; }
                             }
                             let msg = Message::notification("$/leap/handoff", serde_json::to_value(handoff).expect("serialize Handoff"));
                             if jsonrpc::write_message(&mut stream, &msg).is_err() {
-                                fail_ev("the language server's template ended".into());
+                                fail_ev(template_ended(&socket, "the language server's template ended".into()));
                                 return;
                             }
                             if tx.send(Event::WorkerStream { uri: reader_uri.clone(), generation, reader_id: new_reader_id, stream }).is_err() {
@@ -1132,7 +1132,10 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                     // A cache failure is no crash: the file reports it, and the user's remedy, as its error.
                     let failure_file = cache_failure_file(&uri, generation, reader_id);
                     let cache_failure = std::fs::read_to_string(&failure_file).ok()
-                        .filter(|_| exit.is_none_or(|code| code == crate::build::partial::EXIT));
+                        .filter(|_| exit.is_none_or(|code| code == crate::build::partial::EXIT))
+                        .or_else(|| (exit == Some(crate::build::partial::EXIT)).then(|| {
+                            "error: the leap cache: the file's worker ended on a cache failure; `leap cache get --full` downloads every artifact whole".to_string()
+                        }));
                     let _ = std::fs::remove_file(&failure_file);
                     if let Some(message) = cache_failure {
                         let message = message.trim().strip_prefix("error: ").unwrap_or(message.trim()).to_owned();
@@ -1193,6 +1196,11 @@ fn run_post_shutdown(stdin: &mut BufReader<io::Stdin>, stdout: &mut BufWriter<Fi
             Err(_) => return 1,
         }
     }
+}
+
+/// Why the template at socket `socket` failed a worker: its cache failure, when it ended on one, else `other`.
+fn template_ended(socket: &str, other: String) -> String {
+    super::template::cache_failure(socket).unwrap_or(other)
 }
 
 /// Where the worker of document `uri` of this watchdog, of generation `generation`, started (`reader_id` 0) or forked

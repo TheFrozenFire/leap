@@ -5573,8 +5573,17 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
             holds: env::is_cold_entry_ext,
             exts,
             map: Box::new(move || {
+                // The artifact completed, on the very file mapped: a record removed meanwhile leaves the prefix, which
+                // has no cold entries to map.
                 let path = crate::build::partial::whole_or_exit(&path, &hash);
-                let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{name}: {}: {e}", path.display()));
+                let fail = |cause: String| -> ! {
+                    crate::build::partial::fatal(&crate::build::partial::CacheError { artifact: hash, module: Some(name.clone()), theorem: None, cause })
+                };
+                let file = std::fs::File::open(&path).unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
+                let len = file.metadata().unwrap_or_else(|e| fail(format!("{}: {e}", path.display()))).len() as usize;
+                if !directory.within(crate::artifact::Section::ColdEntries, len) {
+                    fail(format!("{}: {len} bytes, without its cold entries, and no record admits it as a prefix", path.display()));
+                }
                 let (reg, _) = map_region(&name, crate::artifact::Section::ColdEntries, &path, &file, &directory).unwrap_or_else(|e| panic!("{e}"));
                 let rels = cached_region_header(&cold_hash).map_or([0; 4], |c| c.parts_rel);
                 cold_parts(reg, rels, false, cold_hash, imports.get(), empty.get(), is_module)

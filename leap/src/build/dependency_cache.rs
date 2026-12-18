@@ -69,6 +69,18 @@ pub(crate) fn archive_path(key: &Hash) -> String {
     format!("{}/{}.tar.zst", crate::artifact::hex(&crate::artifact::toolchain()), crate::artifact::hex(key))
 }
 
+/// The artifacts the server's archive of `key` brought into the user's cache `cache`, which a `get` unpacked
+/// (`downloads/KEY`): none when it did not.
+pub(crate) fn admitted(cache: &Path, key: &Hash) -> Result<Vec<Hash>, String> {
+    let marker = cache.join("downloads").join(crate::artifact::hex(key));
+    let text = match std::fs::read_to_string(&marker) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", marker.display())),
+    };
+    text.lines().skip(1).map(|h| crate::artifact::of_hex(h).map_err(|e| format!("{}: {e}", marker.display()))).collect()
+}
+
 /// What a download did.
 pub(crate) enum Got {
     /// The server's archive, unpacked into the user's cache: its compressed size and the modules it held.
@@ -154,7 +166,10 @@ fn get_from(server: &str, key: &Hash, cache: &Path, downloading: impl FnOnce()) 
         let (actual, bytes) = reader.finish();
         if actual != expected { return Err(format!("{url}: SHA-256 {actual}, the server's {expected}")); }
         admit(&files, &url, &staging.join("files"), cache, &deferred_url)?;
-        std::fs::write(&marker, format!("{url}\n")).map_err(|e| format!("{}: {e}", marker.display()))?;
+        // The marker names the archive and the artifacts it brought, which `get --full` completes.
+        let artifacts: String = files.iter().filter_map(|rel| rel.strip_prefix("artifacts").ok()?.to_str()?.strip_suffix(".oleap"))
+            .map(|hash| format!("{hash}\n")).collect();
+        std::fs::write(&marker, format!("{url}\n{artifacts}")).map_err(|e| format!("{}: {e}", marker.display()))?;
         Ok(Got::Unpacked { bytes, modules: files.iter().filter(|f| f.starts_with("artifacts")).count() })
     })();
     let _ = std::fs::remove_dir_all(&staging);
@@ -708,6 +723,7 @@ pub(super) mod tests {
         // `get --full`'s completion: the deferred pack downloaded whole, its artifacts completed from it.
         let full = root.join("cache-full");
         assert!(matches!(get_from(&good_server, &key, &full, || {}), Ok(Got::Unpacked { modules: 1, .. })));
+        assert_eq!(admitted(&full, &key).unwrap(), vec![hash], "the marker names the archive's artifacts");
         assert_eq!(super::super::partial::complete_all(&full, &[hash]).unwrap(), 1);
         assert_eq!(std::fs::read(full.join(&artifact)).unwrap(), whole);
         assert_eq!(super::super::partial::complete_all(&full, &[hash]).unwrap(), 0);

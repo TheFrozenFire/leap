@@ -1268,7 +1268,8 @@ impl BuildKernel {
                     let replayed = crate::build::par::map(replayed, |(m, at)| (m.clone(), crate::build::partial::kernel_section(at)));
                     BootstrapSections { partial_axioms, sections: kept.iter().cloned().chain(replayed).collect() }
                 };
-                let covered = base.as_ref().map_or(0, |(_, order)| order.len());
+                // The base the kernel process considers, as it filters it.
+                let covered = base.as_ref().filter(|(_, order)| !order.is_empty() && order.len() < sections.sections.len()).map_or(0, |(_, order)| order.len());
                 let sections = complete_from(sections, covered);
                 let order = |w: &mut Worker| -> Result<Option<Vec<(u32, crate::artifact::Hash)>>, String> {
                     bincode::deserialize(&w.answer()??).map_err(|e| format!("kernel image section order: {e}"))

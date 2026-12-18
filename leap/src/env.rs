@@ -786,24 +786,31 @@ pub struct MappedModule {
 /// Map `Section::Constants` (`offset..offset+len`) of the artifact `artifact` at `path` with `MADV_RANDOM`, so that
 /// sparse lookups do not read ahead into unused constants or theorem proofs: the bytes the file has of it, which a
 /// partial artifact's record admits ending at its first theorem-proof node, and its layout checked against them.
-fn map_constants(path: &Path, offset: usize, len: usize, artifact: &crate::artifact::Hash) -> MappedConstants {
-    let fail = |e: String| -> ! { panic!("{}: the constants section of the dependency artifact: {e}", path.display()) };
-    let file = std::fs::File::open(path).unwrap_or_else(|e| fail(e.to_string()));
-    let file_len = file.metadata().unwrap_or_else(|e| fail(e.to_string())).len() as usize;
-    let end = offset.checked_add(len).unwrap_or_else(|| fail("past memory".into()));
+/// A file that is neither, shorter with no record of its cut (one removed meanwhile), is refused: a mapping past a file's
+/// end reads zeros or faults.
+fn map_constants(path: &Path, offset: usize, len: usize, artifact: &crate::artifact::Hash) -> Result<MappedConstants, String> {
+    let fail = |e: String| format!("{}: the constants section of the dependency artifact: {e}", path.display());
+    let file = std::fs::File::open(path).map_err(|e| fail(e.to_string()))?;
+    let file_len = file.metadata().map_err(|e| fail(e.to_string()))?.len() as usize;
+    let end = offset.checked_add(len).ok_or_else(|| fail("past memory".into()))?;
     let partial = end > file_len;
-    if partial && !(file_len > offset && crate::artifact::recorded_cut(artifact).unwrap_or_else(|e| fail(e)) == Some(file_len)) {
-        fail(format!("{file_len} bytes, which end before the section's {end} and are no partial artifact's prefix"));
+    if partial && !(file_len > offset && crate::artifact::recorded_cut(artifact).map_err(fail)? == Some(file_len)) {
+        return Err(fail(format!("{file_len} bytes, which end before the section's {end} and are no partial artifact's prefix")));
     }
     let readable = if partial { file_len - offset } else { len };
-    let slice = map_const_slice(&file, offset, readable).unwrap_or_else(|e| fail(e.to_string()));
+    let slice = map_const_slice(&file, offset, readable).map_err(|e| fail(e.to_string()))?;
     let parsed = if partial {
         crate::build::const_section::ConstSectionLayout::parse_prefix(slice.data(), len)
     } else {
         crate::build::const_section::ConstSectionLayout::parse(slice.data())
     };
-    let layout = parsed.unwrap_or_else(|e| fail(e));
-    MappedConstants { slice, layout, partial }
+    let layout = parsed.map_err(fail)?;
+    Ok(MappedConstants { slice, layout, partial })
+}
+
+/// End the process on `cause`, a cache failure of the artifact `artifact` (`build::partial::fatal`).
+fn constants_failure(artifact: &crate::artifact::Hash, theorem: Option<String>, cause: String) -> ! {
+    crate::build::partial::fatal(&crate::build::partial::CacheError { artifact: *artifact, module: None, theorem, cause })
 }
 
 impl MappedModule {
@@ -823,7 +830,8 @@ impl MappedModule {
     }
 
     fn mapped(&self) -> &MappedConstants {
-        self.mapped.get_or_init(|| map_constants(&self.path, self.offset, self.len, &self.artifact))
+        self.mapped.get_or_init(|| map_constants(&self.path, self.offset, self.len, &self.artifact)
+            .unwrap_or_else(|cause| constants_failure(&self.artifact, None, cause)))
     }
 
     /// Release clean mapped `Section::Constants` pages from this process's page tables (`MADV_DONTNEED`).
@@ -856,18 +864,24 @@ impl MappedModule {
             return self.section();
         }
         let c = self.completed.get_or_init(|| {
-            let path = crate::build::partial::whole(&self.path, &self.artifact).unwrap_or_else(|mut e| {
+            let theorem = || {
                 let sec = self.section();
-                e.theorem = sec.theorem_with_proof(node).map(|i| {
+                sec.theorem_with_proof(node).map(|i| {
                     let mut memo = crate::build::const_section::DecodeMemo::default();
                     let name = sec.decode_decl_name(sec.const_name_and_lparams(i).0, &mut crate::build::const_section::SharedStoreSink { st }, &mut memo);
                     st.names.display(name)
-                });
+                })
+            };
+            let path = crate::build::partial::whole(&self.path, &self.artifact).unwrap_or_else(|mut e| {
+                e.theorem = theorem();
                 crate::build::partial::fatal(&e)
             });
-            let c = map_constants(&path, self.offset, self.len, &self.artifact);
-            assert!(!c.partial, "{}: a completed artifact's constants section whole", path.display());
-            c
+            // The file whole, or, its record removed meanwhile, a prefix no record admits: a cache failure.
+            match map_constants(&path, self.offset, self.len, &self.artifact) {
+                Ok(c) if !c.partial => c,
+                Ok(_) => constants_failure(&self.artifact, theorem(), format!("{}: still partial after its completion", path.display())),
+                Err(cause) => constants_failure(&self.artifact, theorem(), cause),
+            }
         });
         crate::build::const_section::ConstSection::from_layout(c.slice.data(), c.layout)
     }

@@ -231,7 +231,7 @@ pub(crate) fn complete(cache: &Path, hash: &Hash, prefix_from: &Path) -> Result<
 
 /// [`complete`] under the artifact's lock ([`lock`]), `frame` giving the decompressed frame of the deferred pack a
 /// record names.
-fn complete_locked(cache: &Path, hash: &Hash, prefix_from: &Path, frame: impl FnOnce(&Deferred) -> Result<Vec<u8>, String>) -> Result<PathBuf, CacheError> {
+fn complete_locked<F: AsRef<[u8]>>(cache: &Path, hash: &Hash, prefix_from: &Path, frame: impl FnOnce(&Deferred) -> Result<F, String>) -> Result<PathBuf, CacheError> {
     let fail = |cause: String| CacheError { artifact: *hash, module: None, theorem: None, cause };
     let store = cache.join("artifacts");
     let path = crate::artifact::path(&store, hash);
@@ -260,6 +260,7 @@ fn complete_locked(cache: &Path, hash: &Hash, prefix_from: &Path, frame: impl Fn
     }
     let d = &record.deferred;
     let bytes = frame(d).map_err(&fail)?;
+    let bytes = bytes.as_ref();
     let suffix = usize::try_from(d.offset).ok().zip(usize::try_from(d.len).ok())
         .and_then(|(at, len)| bytes.get(at..at.checked_add(len)?))
         .ok_or_else(|| fail(format!("{}: the frame holds no bytes {}..+{}", d.url, d.offset, d.len)))?;
@@ -329,7 +330,7 @@ pub(crate) fn complete_all(cache: &Path, hashes: &[Hash]) -> Result<usize, Cache
             for hash in hashes {
                 let _lock = lock(cache, hash).map_err(|e| fail(hash, e))?;
                 let path = crate::artifact::path(&cache.join("artifacts"), hash);
-                complete_locked(cache, hash, &path, |_| Ok(bytes.clone()))?;
+                complete_locked(cache, hash, &path, |_| Ok(&bytes[..]))?;
             }
             Ok(hashes.len())
         });
@@ -675,6 +676,32 @@ pub(super) mod tests {
         }).unwrap();
         let line = failure_in(&stderr).unwrap_or_else(|| panic!("no cache failure in:\n{stderr}"));
         assert!(line.contains("--offline or --no-cache") && line.contains("leap cache get --full"), "{line}");
+    }
+
+    /// A record removed after a module's prefix was mapped (`leap cache clean` meanwhile) leaves a prefix no record
+    /// admits: reading its proof is a cache failure, which names the theorem, not a fault.
+    #[test]
+    fn a_proof_after_its_record_went_ends_the_process() {
+        let stderr = in_home("build::partial::tests::a_proof_after_its_record_went_ends_the_process", EXIT, &[], || {
+            let (cache, hash) = user_cache_with_artifact();
+            let (path, _, _) = install(&cache, &hash, "http://127.0.0.1:1/deferred", false);
+            let a = Artifact::map(&path, &hash).unwrap();
+            let (offset, len, _) = a.place(Section::Constants).unwrap();
+            let mut env = Env::new(vec![]);
+            let m = env.add_mapped_module(crate::env::MappedModule::deferred(path, offset, len, hash));
+            let st = Store::empty();
+            let c = {
+                let sec = env.mapped_module(m).section();
+                let mut memo = super::super::const_section::DecodeMemo::default();
+                sec.decode_const(0, Some(m), &mut super::super::const_section::SharedStoreSink { st: &st }, &mut memo)
+            };
+            std::fs::remove_file(crate::artifact::partial_record(&cache, &hash)).unwrap();
+            let Kind::Thm { value, .. } = &c.kind else { panic!("a theorem") };
+            env.thm_value(&st, value);
+            panic!("the proof read");
+        }).unwrap();
+        let line = failure_in(&stderr).unwrap_or_else(|| panic!("no cache failure in:\n{stderr}"));
+        assert!(line.contains("theorem thm") && line.contains("no partial artifact's prefix"), "{line}");
     }
 
     /// A prefix enters the user's store with its record, unless the store has the artifact: a whole one stays whole.
