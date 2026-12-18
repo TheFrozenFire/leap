@@ -5163,6 +5163,7 @@ mod startup_cache_tests {
 
     #[test]
     fn workspace_subpack_min_respects_threshold_ratio() {
+        use super::{PackedSection, startup_pack_key, workspace_subpack, workspace_subpack_min};
         let dir = std::env::temp_dir().join(format!("leap-subpack-ratio-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

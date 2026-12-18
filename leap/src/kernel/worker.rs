@@ -6942,7 +6942,7 @@ mod tests {
         let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() };
         producer.begin_module(m0.clone()).unwrap();
         producer.check(&st, &env, &[&c_a]).unwrap();
-        let (h0, sec0) = producer.commit_module(Provenance::Source).unwrap();
+        let (h0, _sec0) = producer.commit_module(Provenance::Source).unwrap();
         let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() };
         producer.begin_module(m1.clone()).unwrap();
         producer.check(&st, &env, &[&c_b]).unwrap();
