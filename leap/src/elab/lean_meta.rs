@@ -1962,7 +1962,7 @@ enum StartupPackMatch {
 }
 
 fn prepare_startup_pack(roots: &[String]) -> StartupPackMatch {
-    if std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return false; }
+    if std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return StartupPackMatch::None; }
     // Only write a new pack when building enough modules that lane forking amortizes pack creation,
     // or when building over a cached workspace-prefix set shared across incremental edits.
     let allow_create = is_multi_module_build() || ALLOW_STARTUP_PACK_CREATE.with(std::cell::Cell::get);
