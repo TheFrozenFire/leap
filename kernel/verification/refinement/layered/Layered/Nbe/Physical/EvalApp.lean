@@ -2140,7 +2140,7 @@ private theorem eval_const_head_spec {W G Δ} {en en' : nbe.Engine} {vw : nbe.Vi
         obtain ⟨hp2, hl2⟩ := hp1.inv.of_subst_list (hrep.mono hp1.ext) hl1 hsubL
         have hp12 := hp1.trans hp2
         split at h
-        · obtain ⟨_, _, h⟩ := bind_eq_ok h
+        · obtain ⟨_, frameMode, h⟩ := bind_eq_ok h
           split at h
           · obtain ⟨v, hv, h⟩ := bind_eq_ok h
             obtain ⟨c, hc, h⟩ := bind_eq_ok h
@@ -2152,7 +2152,7 @@ private theorem eval_const_head_spec {W G Δ} {en en' : nbe.Engine} {vw : nbe.Vi
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           have hsr2 : (EngineRd self2).SubstReads envNd.subst σ.subst :=
             hp12.ext.subst (envRep_subst_reads hrep hgetE)
-          have hp3 := hp2.inv.setConstSubstLists ht' (pack_val hkey) hnone hsr2 hndW hls hl2
+          have hp3 := hp2.inv.setConstSubstLists (Region.idle frameMode (by assumption)) ht' (pack_val hkey) hnone hsr2 hndW hls hl2
           exact ⟨hp.a, us, ls, l, c, hndW, hls, rfl, hp12.trans hp3, hp3.ext.lvls hl2,
             hcls (hp12.trans hp3) hv hc⟩
         · obtain ⟨v, hv, h⟩ := bind_eq_ok h

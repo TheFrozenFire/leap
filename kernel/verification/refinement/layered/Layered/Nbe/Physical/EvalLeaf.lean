@@ -123,13 +123,13 @@ theorem eval_leaf_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨⟨v1, self1⟩, hsort, h⟩ := bind_eq_ok h
         have h0R : (EngineRd en).LvlReads 0#u32 Lvl.zero := LvlEval.zero hinv.levels.zeroAt0
         obtain ⟨G1, hp1, hr1, hGv1⟩ := hinv.of_sort h0R hsort
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨_, frameMode, h⟩ := bind_eq_ok h
         split at h
         · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           exact ⟨G1, hp1, .sort Lvl.zero, hr1, fun _ _ => .sort,
             by rw [hGv1]; exact LocalOrigin.Refines.independent _, fun _ _ _ => .sort hndW hl0 rfl⟩
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        have hp2 := hp1.inv.setPropVal hr1 hGv1
+        have hp2 := hp1.inv.setPropVal (Region.idle frameMode (by assumption)) hr1 hGv1
         refine ⟨G1, hp1.trans hp2, .sort Lvl.zero, hr1.mono hp2.ext, fun _ _ => .sort,
           by rw [hGv1]; exact LocalOrigin.Refines.independent _, ?_⟩
         intro Δ' _ _
@@ -164,7 +164,7 @@ theorem eval_leaf_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨_, _, h⟩ := bind_eq_ok h
         obtain ⟨_, _, h⟩ := bind_eq_ok h
         split at h
-        · obtain ⟨_, _, h⟩ := bind_eq_ok h
+        · obtain ⟨_, frameMode, h⟩ := bind_eq_ok h
           split at h
           · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             refine ⟨G3, hp13, .sort (u.under σ), hr3, fun _ _ => .sort,
@@ -174,7 +174,7 @@ theorem eval_leaf_step {W : World} {fs : Proof.Core.Functions}
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           have hsr3 : (EngineRd self3).SubstReads envNd.subst σ.subst :=
             hp13.ext.subst (envRep_subst_reads hrep hgetE)
-          have hp4 := hp3.inv.setConsts ht' (pack_val hkey) (hinv.world.nodeBound hndW) hsr3 hr3 (fun _ => .sort) hGv3 hevAll
+          have hp4 := hp3.inv.setConsts (Region.idle frameMode (by assumption)) ht' (pack_val hkey) (hinv.world.nodeBound hndW) hsr3 hr3 (fun _ => .sort) hGv3 hevAll
           refine ⟨G3, hp13.trans hp4, .sort (u.under σ), hr3.mono hp4.ext, fun _ _ => .sort,
             by rw [hGv3]; exact LocalOrigin.Refines.independent _,
             fun Δ' hcur _ => hevAll σ rfl Δ' hcur trivial⟩
@@ -244,7 +244,7 @@ theorem eval_leaf_step {W : World} {fs : Proof.Core.Functions}
         split at h
         · obtain ⟨b1, _, h⟩ := bind_eq_ok h
           split at h
-          · obtain ⟨_, _, h⟩ := bind_eq_ok h
+          · obtain ⟨_, frameMode, h⟩ := bind_eq_ok h
             split at h
             · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
               refine ⟨G3, hp13, _, hr3, fun k _ => hclA k,
@@ -254,7 +254,7 @@ theorem eval_leaf_step {W : World} {fs : Proof.Core.Functions}
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             have hsr3 : (EngineRd self3).SubstReads envNd.subst σ.subst :=
               hp13.ext.subst (envRep_subst_reads hrep hgetE)
-            have hp4 := hp3.inv.setConsts ht' (pack_val hkey) (hinv.world.nodeBound hndW) hsr3 hr3 hclA hGv3 hevAll
+            have hp4 := hp3.inv.setConsts (Region.idle frameMode (by assumption)) ht' (pack_val hkey) (hinv.world.nodeBound hndW) hsr3 hr3 hclA hGv3 hevAll
             refine ⟨G3, hp13.trans hp4, _, hr3.mono hp4.ext,
               fun k _ => hclA k,
               by rw [hGv3]; exact LocalOrigin.Refines.independent _,
@@ -413,13 +413,13 @@ theorem eval_leaf_stepP {W : World} {cl : PureClosures} {own : Option InputId}
         obtain ⟨⟨v1, self1⟩, hsort, h⟩ := bind_eq_ok h
         have h0R : (EngineRd en).LvlReads 0#u32 Lvl.zero := LvlEval.zero hinv.levels.zeroAt0
         obtain ⟨G1, hp1, hr1, hGv1⟩ := hinv.of_sort h0R hsort
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨_, frameMode, h⟩ := bind_eq_ok h
         split at h
         · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           exact ⟨G1, hp1, .sort Lvl.zero, hr1, fun _ _ => .sort,
             by rw [hGv1]; exact LocalOrigin.Refines.independent _, fun _ _ _ => .sort hndW hl0 rfl⟩
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        have hp2 := hp1.inv.setPropVal hr1 hGv1
+        have hp2 := hp1.inv.setPropVal (Region.idle frameMode (by assumption)) hr1 hGv1
         refine ⟨G1, hp1.trans hp2, .sort Lvl.zero, hr1.mono hp2.ext, fun _ _ => .sort,
           by rw [hGv1]; exact LocalOrigin.Refines.independent _, ?_⟩
         intro Δ' _ _
@@ -464,7 +464,7 @@ theorem eval_leaf_stepP {W : World} {cl : PureClosures} {own : Option InputId}
         obtain ⟨_, _, h⟩ := bind_eq_ok h
         obtain ⟨_, _, h⟩ := bind_eq_ok h
         split at h
-        · obtain ⟨_, _, h⟩ := bind_eq_ok h
+        · obtain ⟨_, frameMode, h⟩ := bind_eq_ok h
           split at h
           · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             refine ⟨G3, hp13, .sort (u.under σ), hr3, fun _ _ => .sort,
@@ -474,7 +474,7 @@ theorem eval_leaf_stepP {W : World} {cl : PureClosures} {own : Option InputId}
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           have hsr3 : (EngineRd self3).SubstReads envNd.subst σ.subst :=
             hp13.ext.subst (envRep_subst_reads hrep hgetE)
-          have hp4 := hp3.inv.setConsts ht' (pack_val hkey) (hinv.world.nodeBound hndW) hsr3 hr3 (fun _ => .sort) hGv3 hevAll
+          have hp4 := hp3.inv.setConsts (Region.idle frameMode (by assumption)) ht' (pack_val hkey) (hinv.world.nodeBound hndW) hsr3 hr3 (fun _ => .sort) hGv3 hevAll
           refine ⟨G3, hp13.trans hp4, .sort (u.under σ), hr3.mono hp4.ext, fun _ _ => .sort,
             by rw [hGv3]; exact LocalOrigin.Refines.independent _,
             fun Δ' hcur _ => hevAll σ rfl Δ' hcur trivial⟩
@@ -564,7 +564,7 @@ theorem eval_leaf_stepP {W : World} {cl : PureClosures} {own : Option InputId}
           have _ := hContainsDecl hp3.inv hcdT hleg3
           obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
           split at h
-          · obtain ⟨_, _, h⟩ := bind_eq_ok h
+          · obtain ⟨_, frameMode, h⟩ := bind_eq_ok h
             split at h
             · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
               refine ⟨G3, hp13, _, hr3, fun k _ => hclA k,
@@ -574,7 +574,7 @@ theorem eval_leaf_stepP {W : World} {cl : PureClosures} {own : Option InputId}
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             have hsr3 : (EngineRd self3).SubstReads envNd.subst σ.subst :=
               hp13.ext.subst (envRep_subst_reads hrep hgetE)
-            have hp4 := hp3.inv.setConsts ht' (pack_val hkey) (hinv.world.nodeBound hndW) hsr3 hr3 hclA hGv3 hevAll
+            have hp4 := hp3.inv.setConsts (Region.idle frameMode (by assumption)) ht' (pack_val hkey) (hinv.world.nodeBound hndW) hsr3 hr3 hclA hGv3 hevAll
             refine ⟨G3, hp13.trans hp4, _, hr3.mono hp4.ext,
               fun k _ => hclA k,
               by rw [hGv3]; exact LocalOrigin.Refines.independent _,

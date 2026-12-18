@@ -448,7 +448,18 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
     by dsimp only [en']; rw [heq], by dsimp only [en']; rw [heq],
     by dsimp only [en']; rw [heq], by dsimp only [en']; rw [heq],
     by dsimp only [en']; rw [heq], by dsimp only [en']; rw [heq],
-    by dsimp only [en']; rw [heq], by dsimp only [en']; rw [heq]⟩,
+    by dsimp only [en']; rw [heq], by dsimp only [en']; rw [heq],
+    by
+      dsimp only [en'] at hx ⊢
+      rw [heq] at hx ⊢
+      exact Region.Effect.growth hx
+        (vals := fun _ _ _ _ p => p.vals.trans ⟨_, hvalsEq.symm⟩)
+        (fresh := .other hvalsEq (fun _ _ _ h => by cases h) (fun _ _ _ h => by cases h))
+        (localIds := by
+          intro same
+          change v1.val.length = en.s.locals.val.length at same
+          rw [hv1Val, List.length_append, List.length_singleton] at same
+          omega)⟩,
     hGlNew, hReadV, hClV, hGv⟩
   exact
     { world := hinv.world.of_same_static
@@ -642,7 +653,7 @@ theorem local_step {W : World} {fs : Proof.Core.Functions}
       exact ⟨G1, hp1, (by receipt)⟩
     | Ok val =>
       obtain ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩ := hmlPost
-      obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨_, frameMode, hcall⟩ := bind_eq_ok hcall
       split at hcall
       · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
         exact ⟨G1, hp1, lid, l, hgl, hidx, hr, hcl, hGv⟩
@@ -667,7 +678,7 @@ theorem local_step {W : World} {fs : Proof.Core.Functions}
           · rw [cast_u32_usize_val]
             exact ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩
           · exact hp1.inv.extra.localValues k x (vec_resize_option_get hvRes k x hkOld)
-        have hp2 := Inv.setLocalValues hp1.inv hlv'
+        have hp2 := Inv.setLocalValues hp1.inv (Region.idle frameMode (by assumption)) hlv'
         exact ⟨G1, hp1.trans hp2, lid, l, hgl, hidx, hr, hcl, hGv⟩
       · obtain ⟨⟨cur, back⟩, hmut, hcall'⟩ := bind_eq_ok hcall'
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
@@ -677,7 +688,7 @@ theorem local_step {W : World} {fs : Proof.Core.Functions}
           · rw [cast_u32_usize_val]
             exact ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩
           · exact hp1.inv.extra.localValues k x hkOld
-        have hp2 := Inv.setLocalValues hp1.inv hlv'
+        have hp2 := Inv.setLocalValues hp1.inv (Region.idle frameMode (by assumption)) hlv'
         exact ⟨G1, hp1.trans hp2, lid, l, hgl, hidx, hr, hcl, hGv⟩
 
 
@@ -822,7 +833,7 @@ theorem local_stepP {W : World} {cl : PureClosures} {own : Option InputId}
       exact ⟨G1, hp1, (by receipt)⟩
     | Ok val =>
       obtain ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩ := hmlPost
-      obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨_, frameMode, hcall⟩ := bind_eq_ok hcall
       split at hcall
       · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
         exact ⟨G1, hp1, lid, l, hgl, hidx, hr, hcl, hGv⟩
@@ -848,7 +859,7 @@ theorem local_stepP {W : World} {cl : PureClosures} {own : Option InputId}
           · rw [cast_u32_usize_val]
             exact ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩
           · exact hp1.inv.extra.localValues k x (vec_resize_option_get hvRes k x hkOld)
-        have hp2 := Inv.setLocalValues hp1.inv hlv'
+        have hp2 := Inv.setLocalValues hp1.inv (Region.idle frameMode (by assumption)) hlv'
         exact ⟨G1, hp1.trans hp2, lid, l, hgl, hidx, hr, hcl, hGv⟩
       · obtain ⟨⟨cur, back⟩, hmut, hcall'⟩ := bind_eq_ok hcall'
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
@@ -858,7 +869,7 @@ theorem local_stepP {W : World} {cl : PureClosures} {own : Option InputId}
           · rw [cast_u32_usize_val]
             exact ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩
           · exact hp1.inv.extra.localValues k x hkOld
-        have hp2 := Inv.setLocalValues hp1.inv hlv'
+        have hp2 := Inv.setLocalValues hp1.inv (Region.idle frameMode (by assumption)) hlv'
         exact ⟨G1, hp1.trans hp2, lid, l, hgl, hidx, hr, hcl, hGv⟩
 
 end Layered.Nbe.Physical

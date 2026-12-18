@@ -3753,13 +3753,13 @@ private theorem guardedConstInfer {W G Δ} {en : nbe.Engine}
         (∀ u ∈ ls.map (fun u φ => u (f φ)), Lvl.AllowedIn info.params u) ∧
         (sub = nbe.NONE → ∀ j ∈ Leap.EndStatement.UniverseArgs.toList us, W.LevelUsesOnly j info.params)) :
     r = .Ok ty ∧ EnginePost W G Δ en out G := by
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, frameMode, call⟩ := bind_eq_ok call
   split at call
   · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
     exact ⟨rfl, .refl hinv⟩
   obtain ⟨_, insert, call⟩ := bind_eq_ok call
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
-  exact ⟨rfl, hinv.setConstInfer insert hkVal hnode hargs hsub hlvls hsrc hd hlen hτ hcl ho hev hchk⟩
+  exact ⟨rfl, hinv.setConstInfer (Region.idle frameMode (by assumption)) insert hkVal hnode hargs hsub hlvls hsrc hd hlen hτ hcl ho hev hchk⟩
 
 include hc in
 private theorem infer_const_branch
@@ -4446,7 +4446,7 @@ private theorem inferLocalCache
             cases Result.ok_injective hs
             exact .inr ⟨G2, .Err e1, self2, rfl, hp2, (by assumption)⟩
           | Ok val =>
-            obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+            obtain ⟨_, frameMode, hs⟩ := bind_eq_ok hs
             split at hs
             · cases Result.ok_injective hs
               obtain ⟨τ, hvalR, hscτ, huτ, hevτ⟩ := hres1
@@ -4459,7 +4459,7 @@ private theorem inferLocalCache
             obtain ⟨t', ht', hs⟩ := bind_eq_ok hs
             cases Result.ok_injective hs
             obtain ⟨τ, hvalR, hscτ, huτ, hevτ⟩ := hres1
-            have hp3 := hp2.inv.setLocalInfer ht' (pack_val hkey) (hrootRep.mono hp2.ext)
+            have hp3 := hp2.inv.setLocalInfer (Region.idle frameMode (by assumption)) ht' (pack_val hkey) (hrootRep.mono hp2.ext)
               hvalR hscτ huτ hevτ
             obtain ⟨info0, hscInfo0, hder0⟩ := hevτ
             rw [evalOrigin_has_free hhf]
@@ -10439,7 +10439,7 @@ private theorem inferLocalCacheP
             exact ⟨hqSEq ▸ hqG, .inr ⟨G2, .Err e1, self2, rfl, hp2, (by assumption)⟩⟩
           | Ok val =>
             obtain ⟨hs', hqSEq⟩ := MBody.evalWith_lift_ok hs
-            obtain ⟨_, _, hs'⟩ := bind_eq_ok hs'
+            obtain ⟨_, frameMode, hs'⟩ := bind_eq_ok hs'
             split at hs'
             · cases Result.ok_injective hs'
               obtain ⟨τ, hvalR, hscτ, huτ, hevτ⟩ := hres1
@@ -10452,7 +10452,7 @@ private theorem inferLocalCacheP
             obtain ⟨t', ht', hs'⟩ := bind_eq_ok hs'
             cases Result.ok_injective hs'
             obtain ⟨τ, hvalR, hscτ, huτ, hevτ⟩ := hres1
-            have hp3 := hp2.inv.setLocalInfer ht' (pack_val hkey) (hrootRep.mono hp2.ext)
+            have hp3 := hp2.inv.setLocalInfer (Region.idle frameMode (by assumption)) ht' (pack_val hkey) (hrootRep.mono hp2.ext)
               hvalR hscτ huτ hevτ
             obtain ⟨info0, hscInfo0, hder0⟩ := hevτ
             rw [evalOrigin_has_free hhf]

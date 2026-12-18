@@ -207,7 +207,8 @@ theorem under01Boolcongruent_stepclosure_step {W : World} {fs : Proof.Core.Funct
       sameSynContext := hp2.sameSynContext
       sameD := hd2Eq.trans hp1.sameD.symm
       sameNative := hp2.sameNative
-      sameVerdictKnown := hp2.sameVerdictKnown }
+      sameVerdictKnown := hp2.sameVerdictKnown
+      effect := ⟨hp2.effect.idle, hp2.effect.trial, hp2.effect.active, hp2.effect.fresh⟩ }
   have hp12 := hp1.trans hp2d
   obtain ⟨bErr, hbErr, h⟩ := bind_eq_ok h
   cases r1 with
@@ -2365,7 +2366,8 @@ theorem under01Boolcongruent_stepclosure_stepP {W : World} {cl : PureClosures} {
       sameSynContext := hp2.sameSynContext
       sameD := hd2Eq.trans hp1.sameD.symm
       sameNative := hp2.sameNative
-      sameVerdictKnown := hp2.sameVerdictKnown }
+      sameVerdictKnown := hp2.sameVerdictKnown
+      effect := ⟨hp2.effect.idle, hp2.effect.trial, hp2.effect.active, hp2.effect.fresh⟩ }
   have hp12 := hp1.trans hp2d
   obtain ⟨bErr, hbErr, h⟩ := bind_eq_ok h
   cases r1 with

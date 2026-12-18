@@ -139,7 +139,7 @@ private theorem lam_domain_closure_branch {W G Δ} {en en' : nbe.Engine}
       have hevDom : Evidence W G1.locals (G.handles.val v) (.dom a D) :=
         fun Δ' hcur hΔ' => hmkDom (hevD Δ' hcur (hRef Δ' hΔ'))
       have hvOrig1 : G1.handles.val v = G.handles.val v := hp1.ghost.valOrigin hread
-      rcases Region.set_domain write with rfl | ⟨_, s1, hget1, rfl⟩
+      rcases Region.set_domain write with rfl | ⟨guard, s1, hget1, rfl⟩
       · exact ⟨G1, hp1, D, hD, hscA, huVal, hevDom⟩
       rw [cast_u32_usize_val] at hget1
       have hs1Val : s1.val = slot.val := by
@@ -147,7 +147,7 @@ private theorem lam_domain_closure_branch {W G Δ} {en en' : nbe.Engine}
         have hsv1 := hp1.ext.vals v slot.val hsv0
         simp only [Rd.slotVal, hget1, Option.map_some, Option.some.injEq] at hsv1
         exact hsv1
-      have hp2 := Inv.setDomain hp1.inv hget1 (hs1Val ▸ hdomSlot) (hread.mono hp1.ext) hD hscA
+      have hp2 := Inv.setDomain hp1.inv guard hget1 (hs1Val ▸ hdomSlot) (hread.mono hp1.ext) hD hscA
         (hvOrig1.symm ▸ huVal) (hvOrig1.symm ▸ hevDom)
       exact ⟨G1, hp1.trans hp2, D, hD.mono hp2.ext, hscA, huVal, hevDom⟩
 
@@ -671,13 +671,13 @@ theorem instantiate_step {W : World} {fs : Proof.Core.Functions}
             fun Δ' hcur hΔ' => .instPi (hevVr Δ' hcur hΔ')
           have hPOrig2 : G2.handles.val p = G.handles.val p := hp2.ghost.valOrigin (.pi hsv henvR)
           have hAOrig2 : G2.handles.val a = G.handles.val a := hp2.ghost.valOrigin haR
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨_, frameMode, h⟩ := bind_eq_ok h
           split at h
           · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             exact ⟨G2, hp2, vr, hvr, hscInst, huVr, hevInst⟩
           obtain ⟨l', hl', h⟩ := bind_eq_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          have hp3 := Inv.setInsts hp2.inv hl' (pack_val hkey)
+          have hp3 := Inv.setInsts hp2.inv (Region.idle frameMode (by assumption)) hl' (pack_val hkey)
             ((Reads.pi hsv henvR).mono hp2.ext) (haR.mono hp2.ext) hvr hscInst
             (hPOrig2.symm ▸ hAOrig2.symm ▸ huVr) (hPOrig2.symm ▸ hAOrig2.symm ▸ hevInst)
           exact ⟨G2, hp2.trans hp3, vr, hvr.mono hp3.ext, hscInst, huVr, hevInst⟩
@@ -813,7 +813,7 @@ private theorem lam_domain_closure_branchP {W G Δ} {cl : PureClosures} {own : O
       have hevDom : Evidence W G1.locals (G.handles.val v) (.dom a D) :=
         fun Δ' hcur hΔ' => hmkDom (hevD Δ' hcur (hRef Δ' hΔ'))
       have hvOrig1 : G1.handles.val v = G.handles.val v := hp1.ghost.valOrigin hread
-      rcases Region.set_domain write with rfl | ⟨_, s1, hget1, rfl⟩
+      rcases Region.set_domain write with rfl | ⟨guard, s1, hget1, rfl⟩
       · exact ⟨G1, hp1, D, hD, hscA, huVal, hevDom⟩
       rw [cast_u32_usize_val] at hget1
       have hs1Val : s1.val = slot.val := by
@@ -821,7 +821,7 @@ private theorem lam_domain_closure_branchP {W G Δ} {cl : PureClosures} {own : O
         have hsv1 := hp1.ext.vals v slot.val hsv0
         simp only [Rd.slotVal, hget1, Option.map_some, Option.some.injEq] at hsv1
         exact hsv1
-      have hp2 := Inv.setDomain hp1.inv hget1 (hs1Val ▸ hdomSlot) (hread.mono hp1.ext) hD hscA
+      have hp2 := Inv.setDomain hp1.inv guard hget1 (hs1Val ▸ hdomSlot) (hread.mono hp1.ext) hD hscA
         (hvOrig1.symm ▸ huVal) (hvOrig1.symm ▸ hevDom)
       exact ⟨G1, hp1.trans hp2, D, hD.mono hp2.ext, hscA, huVal, hevDom⟩
 
@@ -1466,13 +1466,13 @@ theorem instantiate_stepP {W : World} {cl : PureClosures} {own : Option InputId}
             fun Δ' hcur hΔ' => .instPi (hevVr Δ' hcur hΔ')
           have hPOrig2 : G2.handles.val p = G.handles.val p := hp2.ghost.valOrigin (.pi hsv henvR)
           have hAOrig2 : G2.handles.val a = G.handles.val a := hp2.ghost.valOrigin haR
-          obtain ⟨_, _, h'⟩ := bind_eq_ok h'
+          obtain ⟨_, frameMode, h'⟩ := bind_eq_ok h'
           split at h'
           · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
             exact ⟨G2, hp2, vr, hvr, hscInst, huVr, hevInst⟩
           obtain ⟨l', hl', h'⟩ := bind_eq_ok h'
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-          have hp3 := Inv.setInsts hp2.inv hl' (pack_val hkey)
+          have hp3 := Inv.setInsts hp2.inv (Region.idle frameMode (by assumption)) hl' (pack_val hkey)
             ((Reads.pi hsv henvR).mono hp2.ext) (haR.mono hp2.ext) hvr hscInst
             (hPOrig2.symm ▸ hAOrig2.symm ▸ huVr) (hPOrig2.symm ▸ hAOrig2.symm ▸ hevInst)
           exact ⟨G2, hp2.trans hp3, vr, hvr.mono hp3.ext, hscInst, huVr, hevInst⟩

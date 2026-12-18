@@ -143,13 +143,13 @@ theorem const_type_step {W : World} {fs : Proof.Core.Functions}
             have hGval2 : G2.handles.val val2 = .independent := usableBy_indep_eq huT
             have hevCT : Evidence W G2.locals .independent (.constType n us T) :=
               fun Δ' hcur _ => .constType hdi hlen hroot1 (hdiTy ▸ hevT Δ' hcur trivial)
-            obtain ⟨_, _, h⟩ := bind_eq_ok h
+            obtain ⟨_, frameMode, h⟩ := bind_eq_ok h
             split at h
             · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
               exact ⟨G2, hp12, T, hT, hclT, hGval2, hevCT⟩
             obtain ⟨_, hins, h⟩ := bind_eq_ok h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            have hp3 := Inv.setConstTypes hp2.inv (hashmap_insert_mem_u32_list hins)
+            have hp3 := Inv.setConstTypes hp2.inv (Region.idle frameMode (by assumption)) (hashmap_insert_mem_u32_list hins)
               (hp12.ext.lvls hl) hT hclT hGval2 hevCT
             exact ⟨G2, hp12.trans hp3, T, hT.mono hp3.ext, hclT, hGval2, hevCT⟩
 
@@ -288,13 +288,13 @@ theorem const_type_stepP {W : World} {c : PureClosures} {o : Option InputId}
             have hGval2 : G2.handles.val val2 = .independent := usableBy_indep_eq huT
             have hevCT : Evidence W G2.locals .independent (.constType n us T) :=
               fun Δ' hcur _ => .constType hdi hlen hroot1 (hdiTy ▸ hevT Δ' hcur trivial)
-            obtain ⟨_, _, h⟩ := bind_eq_ok h
+            obtain ⟨_, frameMode, h⟩ := bind_eq_ok h
             split at h
             · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
               exact ⟨G2, hp12, T, hT, hclT, hGval2, hevCT⟩
             obtain ⟨_, hins, h⟩ := bind_eq_ok h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            have hp3 := Inv.setConstTypes hp2.inv (hashmap_insert_mem_u32_list hins)
+            have hp3 := Inv.setConstTypes hp2.inv (Region.idle frameMode (by assumption)) (hashmap_insert_mem_u32_list hins)
               (hp12.ext.lvls hl) hT hclT hGval2 hevCT
             exact ⟨G2, hp12.trans hp3, T, hT.mono hp3.ext, hclT, hGval2, hevCT⟩
 

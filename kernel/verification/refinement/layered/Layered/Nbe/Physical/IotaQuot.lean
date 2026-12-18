@@ -917,7 +917,7 @@ private theorem iota_after_lit {W : World} {fs : Proof.Core.Functions} (ih : Cor
                                     have := hrhsU ΔTest trivial
                                     rw [hG] at this; change c0 + 1 = c0 at this; omega
                                 have hrhsCl : Closed rhs := fun k => hrhsSc k (hσClosed k)
-                                obtain ⟨active, _, h⟩ := bind_eq_ok h
+                                obtain ⟨active, frameMode, h⟩ := bind_eq_ok h
                                 split at h
                                 · have hp11 := EnginePost.refl hp10.inv
                                   have hp811 := hp9.trans (hp10.trans hp11)
@@ -940,7 +940,7 @@ private theorem iota_after_lit {W : World} {fs : Proof.Core.Functions} (ih : Cor
                                     (hIotaCheckEv'.mono_locals hp811.ghost.locals)
                                     hroot0 (hrhsR.mono hp11.ext) hrhsCl hrhsO hrhsEv h
                                 obtain ⟨⟨_, hm⟩, hins, h⟩ := bind_eq_ok h
-                                have hp11 := Inv.setRules hp10.inv
+                                have hp11 := Inv.setRules hp10.inv (Region.idle frameMode (by assumption))
                                   (hashmap_insert_mem_u32_3 hins) hdi
                                   (lvlsReads_mono_iq hlvls hp010.ext) hlenUs hroot0
                                   hrhsR hrhsCl hrhsO hrhsEv
@@ -2678,7 +2678,7 @@ private theorem iota_rule_evalP {W : World} {cl : PureClosures} {own : Option In
           have := hrhsU ΔTest trivial
           rw [hG] at this; change c0 + 1 = c0 at this; omega
       have hrhsCl : Closed rhs := fun k => hrhsSc k (hσClosed k)
-      obtain ⟨active, _, h_after_ev⟩ := bind_lift_ok h_after_ev
+      obtain ⟨active, frameMode, h_after_ev⟩ := bind_lift_ok h_after_ev
       dsimp only at h_after_ev
       by_cases ha : active = true
       · replace h_after_ev := (evalWith_dite_pos ha).symm.trans h_after_ev
@@ -2704,7 +2704,7 @@ private theorem iota_rule_evalP {W : World} {cl : PureClosures} {own : Option In
           hroot0 (hrhsR.mono hp11.ext) hrhsCl hrhsO hrhsEv h_after_ev
       replace h_after_ev := (evalWith_dite_neg ha).symm.trans h_after_ev
       obtain ⟨⟨_, hm⟩, hins, h_after_ev⟩ := bind_lift_ok h_after_ev
-      have hp11 := Inv.setRules hp10.inv
+      have hp11 := Inv.setRules hp10.inv (Region.idle frameMode (by assumption))
         (hashmap_insert_mem_u32_3 hins) hdi
         (lvlsReads_mono_iq hlvls hp010.ext) hlenUs hroot0
         hrhsR hrhsCl hrhsO hrhsEv
