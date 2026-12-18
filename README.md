@@ -1,6 +1,6 @@
-# leap
+# leap 🐸
 
-Leap is a **fast, experimental Lean 4 toolchain** written from scratch in Rust. It runs on existing Lean 4 projects as a drop-in `lake` replacement, without changing `lean-toolchain` or replacing your Lean installation.
+Leap is a **fast, experimental Lean 4 toolchain** written from scratch in Rust. It runs on existing Lean 4 projects as a drop-in `lake` replacement.
 
 Leap's own Lean kernel has a [machine-checked proof of soundness and consistency](kernel/verification/README.md) and is >50x faster than the official kernel on the [Lean Kernel Arena](https://arena.lean-lang.org/). At the time of writing it's by far the fastest formally verified checker.
 
@@ -49,9 +49,9 @@ leap 4.36-0.9 against stock Lean 4.36.0 on Mathlib, on a 14-core Intel Core Ultr
 Our goal for Leap is to be a space for experiments and innovations around Lean that moves at the speed of coding agents.
 
 1. **Fast building and checking.** Individual users and agents build Lean and verify Lean proofs much faster than currently possible, especially during ongoing development.
-1. **Developer tooling and agent skills.** "Bun, but for Lean": a formatter, fast package and build tooling, skills that make agents better at Lean.
 1. **Scaling Lean for end-to-end software verification.** Toward verification at the assembly level and formally verified compilers.
 1. **Formal verification beyond Lean.** Bring formal verification to a wider set of languages and ecosystems.
+1. **Developer tooling and agent skills.** "Bun, but for Lean": a formatter, fast package and build tooling, skills that make agents better at Lean.
 1. **Zero-knowledge proofs in Lean.** Prove properties of closed-source software to the outside world: the statement is Lean, the proof is hidden and replaced by a zk proof that anyone can check cheaply.
 1. **The formal theory of Lean itself.** Beyond formalized kernels: an end-to-end formalized Lean compiler.
 
