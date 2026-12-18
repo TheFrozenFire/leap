@@ -49,6 +49,12 @@ fn command() {
     if std::path::Path::new(&args[0]).file_name().is_some_and(|name| name == "lake") {
         std::process::exit(cli::lake_main(&args[1..]));
     }
+    // Run as `lean4export`, the exporter comparator starts (`COMPARATOR_LEAN4EXPORT`) with its arguments: Landlock
+    // lets it execute this one binary, so it cannot be a script running `leap export`.
+    if std::path::Path::new(&args[0]).file_name().is_some_and(|name| name == "lean4export") {
+        let export: Vec<String> = std::iter::once("export".to_string()).chain(args[1..].iter().cloned()).collect();
+        std::process::exit(cli::main(&export));
+    }
     // Run as `lean`, for `--server`, `--version`, `--run`, and Lake target helpers (`cli::lean_main`).
     if std::path::Path::new(&args[0]).file_name().is_some_and(|name| name == "lean") {
         std::process::exit(cli::lean_main(&args[1..]));
