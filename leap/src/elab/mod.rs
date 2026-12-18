@@ -3198,6 +3198,9 @@ impl<C: Core> Elab<C> {
             aux_lemmas: self.module_aux_lemmas.extract_from(0, |l| l.name == n).collect(),
             matchers: self.module_matchers.extract_from(0, |m| m.name == n).collect(),
         };
+        if !held.aux_decls.is_empty() {
+            self.m.retract_pending_decide(&[n]);
+        }
         self.unregister_name_prefixes(n);
         if !(held.consts.is_empty() && held.aux_decls.is_empty() && held.aux_lemmas.is_empty() && held.matchers.is_empty()) {
             self.held_realizations.insert(n, held);
