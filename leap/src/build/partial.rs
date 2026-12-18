@@ -34,6 +34,9 @@ pub(crate) struct Record {
     pub prefix: String,
     pub suffix: String,
     pub deferred: Deferred,
+    /// The extensions whose entries the artifact's ColdEntries section holds, as its module data names them
+    /// (`ModuleData::cold_entries_exts`): none when it does not, an empty list when it holds none.
+    pub cold_exts: Option<Vec<String>>,
 }
 
 /// Why an artifact could not be completed: no verdict on the Lean input, a cache failure the build reports as such. It
@@ -70,13 +73,24 @@ pub(crate) const FAILURE_FILE: &str = "cache-failure.txt";
 /// build's supervisor ([`FAILURE_FILE`] in its recovery directory), the language server's watchdog.
 pub(crate) const FAILURE_VAR: &str = "LEAP_CACHE_FAILURE";
 
-/// End the process on the cache failure `e`: its message on standard error, beginning with [`MESSAGE`], and in the file
-/// [`FAILURE_VAR`] names, and the exit status [`EXIT`]. The process exits at once, without unwinding: no Lean code
-/// catches a cache failure, and no stand-in or cache entry is made of the module.
+/// The file where [`fatal`] leaves its message, when this process's is not the one [`FAILURE_VAR`] names: a language
+/// server's worker forked from its template, which another worker started.
+static FAILURE_FILE_OF: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Leave the message of a cache failure this process ends on in `file` ([`fatal`]).
+pub(crate) fn report_failures_to(file: PathBuf) {
+    *FAILURE_FILE_OF.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
+}
+
+/// End the process on the cache failure `e`: its message on standard error, beginning with [`MESSAGE`], and in this
+/// process's failure file ([`report_failures_to`], else [`FAILURE_VAR`]'s), and the exit status [`EXIT`]. The process
+/// exits at once, without unwinding: no Lean code catches a cache failure, and no stand-in or cache entry is made of the
+/// module.
 pub(crate) fn fatal(e: &CacheError) -> ! {
     use std::io::Write;
     let message = format!("error: {e}");
-    if let Some(file) = std::env::var_os(FAILURE_VAR) {
+    let file = FAILURE_FILE_OF.lock().ok().and_then(|f| f.clone()).or_else(|| std::env::var_os(FAILURE_VAR).map(PathBuf::from));
+    if let Some(file) = file {
         let _ = std::fs::write(&file, &message);
     }
     let _ = std::io::stdout().flush();
@@ -112,10 +126,22 @@ pub(crate) fn records(cache: &Path) -> PathBuf {
 
 /// The record of the artifact `hash` that `leap cache get` wrote partial in the user's cache `cache`, which stays when
 /// it is completed: none for an artifact that came whole.
-pub(crate) fn record(cache: &Path, hash: &Hash) -> Option<Record> {
+pub(crate) fn record(cache: &Path, hash: &Hash) -> Result<Option<Record>, String> {
     let path = crate::artifact::partial_record(cache, hash);
-    let bytes = std::fs::read(&path).ok()?;
-    Some(serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    serde_json::from_slice(&bytes).map(Some).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// A name for a file written beside its place in `dir` and renamed into it, of the artifact `hash`: one of its own in
+/// this process, so that two writers of the same artifact never share one.
+fn temp(dir: &Path, what: &str, hash: &Hash) -> PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    dir.join(format!(".{what}-{}-{}-{n}", crate::artifact::hex(hash), std::process::id()))
 }
 
 /// Write `record`, the record of the partial artifact `hash`, into the user's cache `cache`, replacing it by rename.
@@ -123,9 +149,46 @@ pub(crate) fn write(cache: &Path, hash: &Hash, record: &Record) -> Result<(), St
     let dir = records(cache);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let path = dir.join(format!("{}.json", crate::artifact::hex(hash)));
-    let temp = dir.join(format!(".{}.{}", crate::artifact::hex(hash), std::process::id()));
-    std::fs::write(&temp, serde_json::to_vec(record).expect("a record")).map_err(|e| format!("{}: {e}", temp.display()))?;
-    std::fs::rename(&temp, &path).map_err(|e| format!("{}: {e}", path.display()))
+    let temp = temp(&dir, "record", hash);
+    let written = std::fs::write(&temp, serde_json::to_vec(record).expect("a record")).and_then(|()| std::fs::rename(&temp, &path));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("{}: {e}", path.display()));
+    }
+    Ok(())
+}
+
+/// The lock on the artifact `hash` in the user's cache `cache`, under which its place in the store changes: one
+/// completion or admission of it at a time.
+fn lock(cache: &Path, hash: &Hash) -> Result<std::fs::File, String> {
+    let dir = records(cache);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let lock = dir.join(format!("{}.lock", crate::artifact::hex(hash)));
+    super::cache::lock_path(&lock, libc::LOCK_EX).map_err(|e| format!("{}: {e}", lock.display()))
+}
+
+/// Admit the prefix at `staged` of the partial artifact `hash`, whose record is `record`, into the user's cache `cache`
+/// (`leap cache get`): the record, then the prefix, at the artifact's place in the store, unless the store has the
+/// artifact, a prefix or whole, which it keeps: a whole artifact never goes back to a prefix.
+pub(crate) fn admit(cache: &Path, hash: &Hash, record: &Record, staged: &Path) -> Result<(), String> {
+    let _lock = lock(cache, hash)?;
+    let path = crate::artifact::path(&cache.join("artifacts"), hash);
+    if path.try_exists().map_err(|e| format!("{}: {e}", path.display()))? { return Ok(()); }
+    write(cache, hash, record)?;
+    std::fs::create_dir_all(path.parent().expect("the store")).map_err(|e| format!("{}: {e}", path.display()))?;
+    std::fs::rename(staged, &path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The variable that forbids this process and those it starts to download from the leap cache (`--offline`,
+/// `--no-cache`): a deferred part it needs is then a cache failure.
+pub(crate) const NO_FETCH_VAR: &str = "LEAP_NO_CACHE_FETCH";
+
+/// Whether this process may download a deferred part ([`NO_FETCH_VAR`]).
+fn fetch_allowed() -> Result<(), String> {
+    match std::env::var_os(NO_FETCH_VAR) {
+        Some(_) => Err("this build does not download from the leap cache (--offline or --no-cache)".into()),
+        None => Ok(()),
+    }
 }
 
 /// The bytes `at..at + len` of `url`, by an HTTP range request.
@@ -145,29 +208,42 @@ fn fetch_range(url: &str, at: u64, len: u64) -> Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
+/// The decompressed frame `compressed` of the deferred pack at `url`.
+fn decode_frame(url: &str, compressed: &[u8]) -> Result<Vec<u8>, String> {
+    let mut decoder = zstd::stream::read::Decoder::new(compressed).map_err(|e| format!("{url}: {e}"))?;
+    decoder.window_log_max(super::dependency_cache::WINDOW_LOG).map_err(|e| format!("{url}: {e}"))?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut decoder, &mut bytes).map_err(|e| format!("{url}: a frame of the deferred pack: {e}"))?;
+    Ok(bytes)
+}
+
 /// The artifact `hash` of the user's cache `cache` complete at its place in the user's store: as it is when complete,
 /// else its deferred suffix fetched, checked and joined to its prefix, the whole checked against `hash` and renamed
 /// over the partial file. The prefix is the store's, or `prefix_from`'s, a link of it elsewhere (a dependency set's), when
 /// the store has none. Its path.
 pub(crate) fn complete(cache: &Path, hash: &Hash, prefix_from: &Path) -> Result<PathBuf, CacheError> {
-    complete_with(cache, hash, prefix_from, |d| fetch_range(&d.url, d.frame_at, d.frame))
+    let _lock = lock(cache, hash).map_err(|cause| CacheError { artifact: *hash, module: None, theorem: None, cause })?;
+    complete_locked(cache, hash, prefix_from, |d| {
+        fetch_allowed()?;
+        decode_frame(&d.url, &fetch_range(&d.url, d.frame_at, d.frame)?)
+    })
 }
 
-/// [`complete`], with `frame` giving the compressed frame of the deferred pack a record names.
-fn complete_with(cache: &Path, hash: &Hash, prefix_from: &Path, frame: impl Fn(&Deferred) -> Result<Vec<u8>, String>) -> Result<PathBuf, CacheError> {
+/// [`complete`] under the artifact's lock ([`lock`]), `frame` giving the decompressed frame of the deferred pack a
+/// record names.
+fn complete_locked(cache: &Path, hash: &Hash, prefix_from: &Path, frame: impl FnOnce(&Deferred) -> Result<Vec<u8>, String>) -> Result<PathBuf, CacheError> {
     let fail = |cause: String| CacheError { artifact: *hash, module: None, theorem: None, cause };
     let store = cache.join("artifacts");
     let path = crate::artifact::path(&store, hash);
-    let records = records(cache);
-    std::fs::create_dir_all(&records).map_err(|e| fail(format!("{}: {e}", records.display())))?;
-    // One completion of an artifact at a time; a second waits and finds it complete.
-    let lock = records.join(format!("{}.lock", crate::artifact::hex(hash)));
-    let _lock = super::cache::lock_path(&lock, libc::LOCK_EX).map_err(|e| fail(format!("{}: {e}", lock.display())))?;
-    let Some(record) = record(cache, hash) else {
+    let Some(record) = record(cache, hash).map_err(&fail)? else {
         return Err(fail(format!("{}: no record of a partial artifact", path.display())));
     };
-    let len = |p: &Path| std::fs::metadata(p).map(|m| m.len()).ok();
-    let source = match len(&path) {
+    let len = |p: &Path| match std::fs::metadata(p) {
+        Ok(m) => Ok(Some(m.len())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(fail(format!("{}: {e}", p.display()))),
+    };
+    let source = match len(&path)? {
         // A completion renamed the whole over the prefix, which only a verified whole replaces.
         Some(n) if n != record.cut => {
             Artifact::map(&path, hash).map_err(|e| fail(format!("neither the partial artifact its record names nor complete: {e}")))?;
@@ -183,11 +259,7 @@ fn complete_with(cache: &Path, hash: &Hash, prefix_from: &Path, frame: impl Fn(&
         return Err(fail(format!("{}: not the partial artifact its record names", source.display())));
     }
     let d = &record.deferred;
-    let frame = frame(d).map_err(&fail)?;
-    let mut decoder = zstd::stream::read::Decoder::new(&frame[..]).map_err(|e| fail(format!("{}: {e}", d.url)))?;
-    decoder.window_log_max(super::dependency_cache::WINDOW_LOG).map_err(|e| fail(format!("{}: {e}", d.url)))?;
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut decoder, &mut bytes).map_err(|e| fail(format!("{}: a frame of the deferred pack: {e}", d.url)))?;
+    let bytes = frame(d).map_err(&fail)?;
     let suffix = usize::try_from(d.offset).ok().zip(usize::try_from(d.len).ok())
         .and_then(|(at, len)| bytes.get(at..at.checked_add(len)?))
         .ok_or_else(|| fail(format!("{}: the frame holds no bytes {}..+{}", d.url, d.offset, d.len)))?;
@@ -195,61 +267,74 @@ fn complete_with(cache: &Path, hash: &Hash, prefix_from: &Path, frame: impl Fn(&
         return Err(fail(format!("{}: the deferred suffix is not the one its record names", d.url)));
     }
     std::fs::create_dir_all(&store).map_err(|e| fail(format!("{}: {e}", store.display())))?;
-    let temp = store.join(format!(".complete-{}-{}", crate::artifact::hex(hash), std::process::id()));
+    let temp = temp(&store, "complete", hash);
     let written = (|| {
-        let mut file = std::fs::File::create(&temp)?;
-        std::io::Write::write_all(&mut file, &prefix)?;
-        std::io::Write::write_all(&mut file, suffix)?;
-        file.sync_all()
+        let mut file = std::fs::File::create(&temp).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut file, &prefix).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut file, suffix).map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        Artifact::map(&temp, hash).and_then(|a| a.verify())?;
+        std::fs::rename(&temp, &path).map_err(|e| format!("{}: {e}", path.display()))
     })();
-    written.map_err(|e| fail(format!("{}: {e}", temp.display())))?;
-    let checked = Artifact::map(&temp, hash).and_then(|a| a.verify());
-    if let Err(e) = checked {
+    if let Err(e) = written {
         let _ = std::fs::remove_file(&temp);
-        return Err(fail(e));
+        return Err(fail(format!("{}: {e}", temp.display())));
     }
-    std::fs::rename(&temp, &path).map_err(|e| fail(format!("{}: {e}", path.display())))?;
     Ok(path)
 }
 
-/// Complete every partial artifact of the user's cache `cache` (`leap cache get --full`): each deferred pack its records
-/// name downloaded whole, once, and its artifacts completed from it. How many it completed.
-pub(crate) fn complete_all(cache: &Path) -> Result<usize, CacheError> {
-    let dir = records(cache);
-    let mut by_pack: std::collections::BTreeMap<String, Vec<Hash>> = Default::default();
-    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-        let name = entry.file_name();
-        let Some(hash) = name.to_str().and_then(|n| n.strip_suffix(".json")).and_then(|h| crate::artifact::of_hex(h).ok()) else { continue };
-        let Some(record) = record(cache, &hash) else { continue };
-        let path = crate::artifact::path(&cache.join("artifacts"), &hash);
-        if std::fs::metadata(&path).is_ok_and(|m| m.len() == record.cut) {
-            by_pack.entry(record.deferred.url).or_default().push(hash);
+/// Complete the partial artifacts among `hashes` in the user's cache `cache` (`leap cache get --full`, a workspace's
+/// dependency set's): each deferred pack their records name downloaded whole, once, each of its frames decompressed
+/// once, its frames in parallel, and the artifacts completed from it. How many it completed.
+pub(crate) fn complete_all(cache: &Path, hashes: &[Hash]) -> Result<usize, CacheError> {
+    let fail = |hash: &Hash, cause: String| CacheError { artifact: *hash, module: None, theorem: None, cause };
+    // By pack, by frame, the artifacts still partial.
+    let mut by_pack: std::collections::BTreeMap<String, std::collections::BTreeMap<(u64, u64), Vec<Hash>>> = Default::default();
+    for hash in hashes {
+        let Some(record) = record(cache, hash).map_err(|e| fail(hash, e))? else { continue };
+        let path = crate::artifact::path(&cache.join("artifacts"), hash);
+        let len = std::fs::metadata(&path).map_err(|e| fail(hash, format!("{}: {e}", path.display())))?.len();
+        if len == record.cut {
+            let d = record.deferred;
+            by_pack.entry(d.url).or_default().entry((d.frame_at, d.frame)).or_default().push(*hash);
         }
     }
     let mut completed = 0;
-    for (url, hashes) in by_pack {
-        let fail = |cause: String| CacheError { artifact: hashes[0], module: None, theorem: None, cause };
-        let pack = dir.join(format!(".pack-{}", std::process::id()));
-        let mut curl = std::process::Command::new("curl");
-        curl.args(["--silent", "--show-error", "--location", "--fail", "--retry", "2", "--output"]).arg(&pack).arg(&url);
-        leap_sys::process::die_with_parent_cmd(&mut curl);
-        let out = curl.output().map_err(|e| fail(format!("curl: {e}")))?;
-        if !out.status.success() {
-            let _ = std::fs::remove_file(&pack);
-            return Err(fail(format!("{url}: {} ({})", String::from_utf8_lossy(&out.stderr).trim(), out.status)));
-        }
-        let file = std::fs::File::open(&pack).map_err(|e| fail(format!("{}: {e}", pack.display())))?;
-        let result = hashes.iter().try_for_each(|hash| {
-            let path = crate::artifact::path(&cache.join("artifacts"), hash);
-            complete_with(cache, hash, &path, |d| {
-                use std::os::unix::fs::FileExt;
-                let mut bytes = vec![0; usize::try_from(d.frame).map_err(|_| "a frame past memory")?];
-                file.read_exact_at(&mut bytes, d.frame_at).map_err(|e| format!("{url}: {e}"))?;
-                Ok(bytes)
-            }).map(|_| completed += 1)
+    for (url, frames) in by_pack {
+        let first = *frames.values().next().and_then(|h| h.first()).expect("a pack's artifact");
+        let pack = temp(&records(cache), "pack", &first);
+        let downloaded = (|| {
+            let mut curl = std::process::Command::new("curl");
+            curl.args(["--silent", "--show-error", "--location", "--fail", "--retry", "2", "--output"]).arg(&pack).arg(&url);
+            leap_sys::process::die_with_parent_cmd(&mut curl);
+            let out = curl.output().map_err(|e| format!("curl: {e}"))?;
+            if !out.status.success() {
+                return Err(format!("{url}: {} ({})", String::from_utf8_lossy(&out.stderr).trim(), out.status));
+            }
+            std::fs::File::open(&pack).map_err(|e| format!("{}: {e}", pack.display()))
+        })();
+        let file = match downloaded {
+            Ok(file) => file,
+            Err(e) => {
+                let _ = std::fs::remove_file(&pack);
+                return Err(fail(&first, e));
+            }
+        };
+        let frames: Vec<((u64, u64), Vec<Hash>)> = frames.into_iter().collect();
+        let results = super::par::map(&frames, |&((at, len), ref hashes)| -> Result<usize, CacheError> {
+            use std::os::unix::fs::FileExt;
+            let mut compressed = vec![0; usize::try_from(len).map_err(|_| fail(&hashes[0], format!("{url}: a frame past memory")))?];
+            file.read_exact_at(&mut compressed, at).map_err(|e| fail(&hashes[0], format!("{url}: {e}")))?;
+            let bytes = decode_frame(&url, &compressed).map_err(|e| fail(&hashes[0], e))?;
+            for hash in hashes {
+                let _lock = lock(cache, hash).map_err(|e| fail(hash, e))?;
+                let path = crate::artifact::path(&cache.join("artifacts"), hash);
+                complete_locked(cache, hash, &path, |_| Ok(bytes.clone()))?;
+            }
+            Ok(hashes.len())
         });
         let _ = std::fs::remove_file(&pack);
-        result?;
+        for result in results { completed += result?; }
     }
     Ok(completed)
 }
@@ -257,25 +342,33 @@ pub(crate) fn complete_all(cache: &Path) -> Result<usize, CacheError> {
 /// The file of the artifact `hash` at `path` complete: as it is when whole, else, a partial artifact's prefix, the
 /// artifact completed in the user's store ([`complete`]) and linked in its place, by rename as a new inode, so that what
 /// a reader mapped of the prefix stays as it was and its store (a dependency set's, a build's) holds the artifact whole.
+/// A file that is neither, shorter than its directory names with no record of that cut, is as it is: its readers
+/// refuse it.
 pub(crate) fn whole(path: &Path, hash: &Hash) -> Result<PathBuf, CacheError> {
     let fail = |cause: String| CacheError { artifact: *hash, module: None, theorem: None, cause };
-    let len = std::fs::metadata(path).map_err(|e| fail(format!("{}: {e}", path.display())))?.len();
-    let cut = crate::artifact::recorded_cut(hash).map_err(&fail)?;
-    if cut.is_none_or(|cut| cut as u64 != len) {
-        return Ok(path.to_path_buf());
-    }
-    let completed = complete(&crate::artifact::user_cache(), hash, path)?;
+    let cache = crate::artifact::user_cache();
+    let partial = |path: &Path| -> Result<bool, CacheError> {
+        let len = std::fs::metadata(path).map_err(|e| fail(format!("{}: {e}", path.display())))?.len();
+        Ok(crate::artifact::recorded_cut(hash).map_err(&fail)?.is_some_and(|cut| cut as u64 == len))
+    };
+    if !partial(path)? { return Ok(path.to_path_buf()); }
+    let _lock = lock(&cache, hash).map_err(&fail)?;
+    // Another completion may have linked the whole here meanwhile.
+    if !partial(path)? { return Ok(path.to_path_buf()); }
+    let completed = complete_locked(&cache, hash, path, |d| {
+        fetch_allowed()?;
+        decode_frame(&d.url, &fetch_range(&d.url, d.frame_at, d.frame)?)
+    })?;
     if completed != path {
-        let temp = path.with_file_name(format!(".whole-{}-{}", crate::artifact::hex(hash), std::process::id()));
-        let _ = std::fs::remove_file(&temp);
+        let dir = path.parent().expect("an artifact's store");
+        let temp = temp(dir, "whole", hash);
         let linked = std::fs::hard_link(&completed, &temp).or_else(|e| match e.kind() {
             std::io::ErrorKind::CrossesDevices => std::fs::copy(&completed, &temp).map(|_| ()),
             _ => Err(e),
         }).and_then(|()| std::fs::rename(&temp, path));
-        if let Err(e) = linked {
-            let _ = std::fs::remove_file(&temp);
-            return Err(fail(format!("{}: {e}", path.display())));
-        }
+        // A rename of one link of an inode over another of it leaves both.
+        let _ = std::fs::remove_file(&temp);
+        linked.map_err(|e| fail(format!("{}: {e}", path.display())))?;
     }
     Ok(path.to_path_buf())
 }
@@ -302,20 +395,25 @@ pub(crate) fn verify(a: &Artifact) -> Result<(), String> {
 /// [`verify`], with the scratch buffer `buf` ([`Artifact::verify_with_buf`]).
 pub(crate) fn verify_with_buf(a: &Artifact, buf: &mut [u8]) -> Result<(), String> {
     if !a.is_partial() { return a.verify_with_buf(buf); }
-    let record = record(&crate::artifact::user_cache(), &a.hash)
+    let record = record(&crate::artifact::user_cache(), &a.hash)?
         .ok_or_else(|| format!("{}: a partial artifact without its record", a.path.display()))?;
     a.verify_prefix(&record.prefix)
 }
 
 /// The file at `path`, of an artifact named by its hash, with the bytes `offset..offset + len` of a section in it: as
-/// it is when it has them, else, a partial artifact's prefix, completed in its place first ([`whole`]); a failure to
-/// complete it ends the process ([`fatal`]).
+/// it is when it has them, else, a partial artifact's prefix, completed in its place first ([`whole`]). A failure to
+/// complete it, or a file that still lacks them, ends the process ([`fatal`]).
 pub(crate) fn with_section(path: &Path, offset: u64, len: u64) -> PathBuf {
-    let readable = std::fs::metadata(path).is_ok_and(|m| offset.checked_add(len).is_some_and(|end| end <= m.len()));
-    if readable { return path.to_path_buf(); }
+    let readable = |path: &Path| std::fs::metadata(path).is_ok_and(|m| offset.checked_add(len).is_some_and(|end| end <= m.len()));
+    if readable(path) { return path.to_path_buf(); }
     let hash = path.file_stem().and_then(|s| s.to_str()).and_then(|s| crate::artifact::of_hex(s).ok())
         .unwrap_or_else(|| panic!("{}: a section past its file's end, not of an artifact named by its hash", path.display()));
-    whole_or_exit(path, &hash)
+    let whole = whole_or_exit(path, &hash);
+    if !readable(&whole) {
+        fatal(&CacheError { artifact: hash, module: None, theorem: None,
+            cause: format!("{}: the bytes {offset}..+{len} lie past its end, and no record admits it as a prefix", whole.display()) });
+    }
+    whole
 }
 
 /// The kernel section `at` with its bytes in its file ([`with_section`]): a partial artifact lacks its Kernel section,
@@ -339,7 +437,7 @@ pub(super) mod tests {
         let header = crate::artifact::Header { module: "P".into(), origin: crate::artifact::Origin::Built, base: [0; 32], direct: vec![] };
         let cold = vec![4u8; 5000];
         crate::artifact::store(store, &header, &[], &[(Section::Constants, &constants), (Section::Records, records),
-            (Section::Kernel, b"kernel"), (Section::ColdEntries, &cold)]).unwrap()
+            (Section::Module, br#"{"cold_entries_exts":["Lean.declRangeExt"]}"#), (Section::Kernel, b"kernel"), (Section::ColdEntries, &cold)]).unwrap()
     }
 
     /// A partial artifact's prefix checks against its hash and cut; a prefix with another cut or another byte does not;
@@ -374,6 +472,7 @@ pub(super) mod tests {
         let record = |suffix_digest: String| Record {
             cut: at as u64, prefix: blake3::hash(prefix).to_hex().to_string(), suffix: suffix_digest,
             deferred: Deferred { url: url.clone(), frame_at: 7, frame: frame.len() as u64, offset: 100, len: suffix.len() as u64 },
+            cold_exts: None,
         };
         let write_record = |r: &Record| {
             std::fs::create_dir_all(records(&cache)).unwrap();
@@ -387,13 +486,13 @@ pub(super) mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), prefix);
         // The record's suffix: complete, a link of the prefix elsewhere the prefix still, the record kept for it.
         write_record(&record(blake3::hash(suffix).to_hex().to_string()));
-        check_prefix(prefix, &hash, &self::record(&cache, &hash).unwrap()).unwrap();
+        check_prefix(prefix, &hash, &self::record(&cache, &hash).unwrap().unwrap()).unwrap();
         let link = root.join("link.oleap");
         std::fs::hard_link(&path, &link).unwrap();
         assert_eq!(complete(&cache, &hash, &path).unwrap(), path);
         assert_eq!(std::fs::read(&path).unwrap(), whole);
         assert_eq!(std::fs::read(&link).unwrap(), prefix);
-        assert!(self::record(&cache, &hash).is_some());
+        assert!(self::record(&cache, &hash).unwrap().is_some());
         assert_eq!(complete(&cache, &hash, &link).unwrap(), path);
         // A store without the artifact completes it from a link of its prefix elsewhere.
         std::fs::remove_file(&path).unwrap();
@@ -413,7 +512,7 @@ pub(super) mod tests {
     /// Run the test `name` again in a child process whose home is a new directory, so that the user's cache, whose
     /// records admit partial artifacts, is the test's: `body` runs in the child. The parent checks that the child exited
     /// with `exit` and gives its error output.
-    pub(in crate::build) fn in_home(name: &str, exit: i32, body: impl FnOnce()) -> Option<String> {
+    pub(in crate::build) fn in_home(name: &str, exit: i32, envs: &[(&str, &str)], body: impl FnOnce()) -> Option<String> {
         if std::env::var_os("LEAP_TEST_IN_HOME").is_some() {
             body();
             return None;
@@ -423,7 +522,7 @@ pub(super) mod tests {
         std::fs::create_dir_all(&home).unwrap();
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args([name, "--exact", "--nocapture", "--test-threads=1"])
-            .env("HOME", &home).env("LEAP_TEST_IN_HOME", "1").env_remove(FAILURE_VAR)
+            .env("HOME", &home).env("LEAP_TEST_IN_HOME", "1").env_remove(FAILURE_VAR).env_remove(NO_FETCH_VAR).envs(envs.iter().copied())
             .output().unwrap();
         let _ = std::fs::remove_dir_all(&home);
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -444,6 +543,7 @@ pub(super) mod tests {
         write(cache, hash, &Record {
             cut: at as u64, prefix: blake3::hash(prefix).to_hex().to_string(), suffix: blake3::hash(suffix).to_hex().to_string(),
             deferred: Deferred { url: url.into(), frame_at: 0, frame: frame.len() as u64, offset: 0, len: suffix.len() as u64 },
+            cold_exts: None,
         }).unwrap();
         std::fs::write(&path, prefix).unwrap();
         (path, whole, frame)
@@ -460,7 +560,7 @@ pub(super) mod tests {
     /// its record names is admitted, wherever a link puts it.
     #[test]
     fn readers_take_a_partial_artifact_s_prefix() {
-        in_home("build::partial::tests::readers_take_a_partial_artifact_s_prefix", 0, || {
+        in_home("build::partial::tests::readers_take_a_partial_artifact_s_prefix", 0, &[], || {
             let (cache, hash) = user_cache_with_artifact();
             let (path, whole, _) = install(&cache, &hash, "http://127.0.0.1:1/none", false);
             let prefix_len = std::fs::metadata(&path).unwrap().len() as usize;
@@ -474,7 +574,7 @@ pub(super) mod tests {
             assert_eq!(a.section_prefix(Section::Constants).unwrap().len(), prefix_len - offset);
             assert!(a.contains_bytes(b"records").is_err());
             assert!(a.verify().is_err(), "a prefix is not the artifact");
-            let record = record(&cache, &hash).unwrap();
+            let record = record(&cache, &hash).unwrap().unwrap();
             a.verify_prefix(&record.prefix).unwrap();
             assert!(a.verify_prefix(&blake3::hash(b"other").to_hex().to_string()).is_err());
             verify(&a).unwrap();
@@ -504,7 +604,7 @@ pub(super) mod tests {
     /// mapping of the prefix stays as it was.
     #[test]
     fn a_proof_completes_the_artifact() {
-        in_home("build::partial::tests::a_proof_completes_the_artifact", 0, || {
+        in_home("build::partial::tests::a_proof_completes_the_artifact", 0, &[], || {
             let (cache, hash) = user_cache_with_artifact();
             let served = cache.join("served");
             std::fs::create_dir_all(&served).unwrap();
@@ -547,16 +647,61 @@ pub(super) mod tests {
     /// on a cache failure, which names the module, the theorem and `leap cache get --full`.
     #[test]
     fn a_proof_offline_ends_the_process() {
-        let stderr = in_home("build::partial::tests::a_proof_offline_ends_the_process", EXIT, || read_the_proof(false)).unwrap();
+        let stderr = in_home("build::partial::tests::a_proof_offline_ends_the_process", EXIT, &[], || read_the_proof(false)).unwrap();
         let line = failure_in(&stderr).unwrap_or_else(|| panic!("no cache failure in:\n{stderr}"));
         assert!(line.contains("module P") && line.contains("theorem thm") && line.contains("leap cache get --full"), "{line}");
     }
 
     #[test]
     fn a_proof_of_a_corrupt_suffix_ends_the_process() {
-        let stderr = in_home("build::partial::tests::a_proof_of_a_corrupt_suffix_ends_the_process", EXIT, || read_the_proof(true)).unwrap();
+        let stderr = in_home("build::partial::tests::a_proof_of_a_corrupt_suffix_ends_the_process", EXIT, &[], || read_the_proof(true)).unwrap();
         let line = failure_in(&stderr).unwrap_or_else(|| panic!("no cache failure in:\n{stderr}"));
         assert!(line.contains("not the one its record names") && line.contains("theorem thm"), "{line}");
+    }
+
+    /// Under `--offline` or `--no-cache` ([`NO_FETCH_VAR`]), a proof whose suffix the server has is a cache failure,
+    /// fetched from nowhere.
+    #[test]
+    fn a_proof_under_no_fetch_ends_the_process() {
+        let stderr = in_home("build::partial::tests::a_proof_under_no_fetch_ends_the_process", EXIT, &[(NO_FETCH_VAR, "1")], || {
+            let (cache, hash) = user_cache_with_artifact();
+            let served = cache.join("served");
+            std::fs::create_dir_all(&served).unwrap();
+            let url = format!("{}/deferred", super::super::dependency_cache::tests::serve(served.clone()));
+            let (path, _, frame) = install(&cache, &hash, &url, false);
+            std::fs::write(served.join("deferred"), &frame).unwrap();
+            whole_or_exit(&path, &hash);
+            panic!("completed");
+        }).unwrap();
+        let line = failure_in(&stderr).unwrap_or_else(|| panic!("no cache failure in:\n{stderr}"));
+        assert!(line.contains("--offline or --no-cache") && line.contains("leap cache get --full"), "{line}");
+    }
+
+    /// A prefix enters the user's store with its record, unless the store has the artifact: a whole one stays whole.
+    #[test]
+    fn admission_never_replaces_a_whole_artifact() {
+        let root = std::env::temp_dir().join(format!("leap-partial-admit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cache = root.join("cache");
+        let hash = artifact(&cache.join("artifacts"), b"records");
+        let path = crate::artifact::path(&cache.join("artifacts"), &hash);
+        let whole = std::fs::read(&path).unwrap();
+        let at = cut(&Artifact::map(&path, &hash).unwrap()).unwrap();
+        let record = Record { cut: at as u64, prefix: blake3::hash(&whole[..at]).to_hex().to_string(), suffix: blake3::hash(&whole[at..]).to_hex().to_string(),
+            deferred: Deferred { url: "http://127.0.0.1:1/none".into(), frame_at: 0, frame: 1, offset: 0, len: 1 }, cold_exts: Some(Vec::new()) };
+        let staged = root.join("staged");
+        std::fs::write(&staged, &whole[..at]).unwrap();
+        admit(&cache, &hash, &record, &staged).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), whole);
+        assert!(staged.exists());
+        std::fs::remove_file(&path).unwrap();
+        admit(&cache, &hash, &record, &staged).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), &whole[..at]);
+        assert_eq!(self::record(&cache, &hash).unwrap(), Some(record));
+        // A record that does not read is an error, not an artifact that came whole.
+        std::fs::write(crate::artifact::partial_record(&cache, &hash), b"{").unwrap();
+        assert!(self::record(&cache, &hash).is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Read the theorem proof of a partial artifact whose suffix is not to be had: none is served when `corrupt` is

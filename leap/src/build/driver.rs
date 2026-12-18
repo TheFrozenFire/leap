@@ -2168,7 +2168,7 @@ fn load_parser_bootstrap(set: super::deps::DependencySet, names: &mut crate::nam
     st.names = std::mem::take(names);
     let mut consts = Vec::new();
     for module in set.modules {
-        let artifact = module.open();
+        let artifact = module.open_whole();
         let bytes = artifact.section(crate::artifact::Section::Constants).expect("parser bootstrap constants");
         let (next, cs) = crate::ingest::read_module(st, bytes);
         st = next;

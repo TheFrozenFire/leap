@@ -5552,23 +5552,32 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
         }
         // A partial artifact lacks its cold entries until it is completed (`build::partial`): they are mapped on first
         // use, the artifact completed first.
-        let readable = std::fs::metadata(&d.path).map(|m| m.len() as usize).unwrap_or_else(|e| panic!("{module}: {}: {e}", d.path.display()));
+        // The length of the very file mapped: a completion meanwhile renames the whole over the path, not over it.
+        let file = open_file(&mut file_slot, module, &d.path);
+        let readable = file.metadata().map(|m| m.len() as usize).unwrap_or_else(|e| panic!("{module}: {}: {e}", d.path.display()));
         if d.directory.within(crate::artifact::Section::ColdEntries, readable) {
-            let (reg, _) = map_region(module, crate::artifact::Section::ColdEntries, &d.path, open_file(&mut file_slot, module, &d.path), &d.directory)
+            let (reg, _) = map_region(module, crate::artifact::Section::ColdEntries, &d.path, file, &d.directory)
                 .unwrap_or_else(|e| panic!("{e}"));
             let rels = cached_region_header(&cold_hash).map_or([0; 4], |c| c.parts_rel);
             return lean_rt::images::ProvidedCold::Mapped(cold_parts(reg, rels, false, cold_hash, imports, empty, is_module));
         }
         let (name, path, hash, directory) = (module.to_string(), d.path.clone(), d.hash, d.directory.clone());
+        let persistent = |o: Ref<'static>| Persistent::of(o).expect("a persistent object");
+        let (imports, empty) = (persistent(imports), persistent(empty));
+        // The partial artifact's record names the extensions its cold entries hold, as its module data does.
+        let exts = crate::build::partial::record(&crate::artifact::user_cache(), &d.hash).unwrap_or_else(|cause| {
+            crate::build::partial::fatal(&crate::build::partial::CacheError { artifact: d.hash, module: Some(module.to_string()), theorem: None, cause })
+        }).and_then(|r| r.cold_exts);
         lean_rt::images::ProvidedCold::Deferred(lean_rt::images::DeferredCold {
             fingerprint: *blake3::Hasher::new_derive_key("leap deferred cold entries").update(&cold_hash).finalize().as_bytes(),
             holds: env::is_cold_entry_ext,
+            exts,
             map: Box::new(move || {
                 let path = crate::build::partial::whole_or_exit(&path, &hash);
                 let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{name}: {}: {e}", path.display()));
                 let (reg, _) = map_region(&name, crate::artifact::Section::ColdEntries, &path, &file, &directory).unwrap_or_else(|e| panic!("{e}"));
                 let rels = cached_region_header(&cold_hash).map_or([0; 4], |c| c.parts_rel);
-                cold_parts(reg, rels, false, cold_hash, imports, empty, is_module)
+                cold_parts(reg, rels, false, cold_hash, imports.get(), empty.get(), is_module)
             }),
         })
     });

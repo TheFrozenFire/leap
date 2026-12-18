@@ -142,6 +142,12 @@ impl Module {
     pub fn open(&self) -> Artifact {
         Artifact::remap(&self.path, &self.hash, &self.header, &self.directory).unwrap_or_else(|e| panic!("{}: {e}", self.header.module))
     }
+
+    /// [`Module::open`], the artifact completed first when partial (`super::partial::whole_artifact`), for a reader of
+    /// all of it; a failure to complete it ends the process.
+    pub fn open_whole(&self) -> Artifact {
+        super::partial::whole_artifact(self.open()).unwrap_or_else(|e| super::partial::fatal(&e))
+    }
 }
 
 const SET_INDEX: &str = "set-index.bin";
@@ -449,7 +455,7 @@ impl DependencySet {
         fn section(a: &Artifact, s: Section) -> &[u8] { a.section(s).unwrap_or_else(|err| panic!("{}: {err}", a.header.module)) }
         let mut visibility = BufWriter::new(std::fs::File::create(e.join("visibility.jsonl")).expect("create dependency visibility"));
         for (k, module) in self.modules.iter().enumerate() {
-            let a = &module.open();
+            let a = &module.open_whole();
             std::fs::write(e.join(format!("{k}.bin")), section(a, Section::Constants)).expect("write constants");
             std::fs::write(m.join(format!("{k}.jsonl")), section(a, Section::Records)).expect("write records");
             let data: serde_json::Value = crate::json::from_slice_deep(section(a, Section::Module)).expect("module data");

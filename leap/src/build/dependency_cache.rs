@@ -260,7 +260,7 @@ fn admit(files: &[PathBuf], what: &str, staging: &Path, cache: &Path, deferred_u
         let Ok(name) = rel.strip_prefix("artifacts") else { return Ok(None) };
         let hash = name.to_str().and_then(|n| n.strip_suffix(".oleap")).and_then(|h| crate::artifact::of_hex(h).ok())
             .ok_or_else(|| format!("{what}: an artifact not named by its hash: {}", rel.display()))?;
-        let Some(mut record) = super::partial::record(staging, &hash) else {
+        let Some(mut record) = super::partial::record(staging, &hash).map_err(|e| format!("{what}: {e}"))? else {
             return crate::artifact::Artifact::open(&artifacts, &hash).and_then(|a| a.verify()).map(|()| None).map_err(|e| format!("{what}: {e}"));
         };
         let bytes = std::fs::read(staging.join(rel)).map_err(|e| format!("{}: {e}", rel.display()))?;
@@ -270,11 +270,6 @@ fn admit(files: &[PathBuf], what: &str, staging: &Path, cache: &Path, deferred_u
         Ok(Some((rel.clone(), hash, record)))
     });
     let records: Vec<_> = checked.into_iter().collect::<Result<Vec<_>, String>>()?.into_iter().flatten().collect();
-    // A record enters the user's cache before its prefix: a prefix there is admitted only by its record.
-    for (rel, hash, record) in &records {
-        if cache.join(rel).exists() { continue; }
-        super::partial::write(cache, hash, record).map_err(|e| format!("{what}: {e}"))?;
-    }
     let mut dirs: Vec<PathBuf> = files.iter().filter_map(|rel| derived(rel)).collect();
     dirs.sort_unstable();
     dirs.dedup();
@@ -284,7 +279,12 @@ fn admit(files: &[PathBuf], what: &str, staging: &Path, cache: &Path, deferred_u
             return Err(format!("{what}: {} is not a complete snapshot", dir.display()));
         }
     }
-    for rel in files.iter().filter(|rel| derived(rel).is_none() && !rel.starts_with("partial")) {
+    // Checked whole, the archive enters the user's cache: each prefix with its record, which admits it, first.
+    let prefixes: rustc_hash::FxHashSet<&Path> = records.iter().map(|(rel, _, _)| rel.as_path()).collect();
+    for (rel, hash, record) in &records {
+        super::partial::admit(cache, hash, record, &staging.join(rel)).map_err(|e| format!("{what}: {e}"))?;
+    }
+    for rel in files.iter().filter(|rel| derived(rel).is_none() && !rel.starts_with("partial") && !prefixes.contains(rel.as_path())) {
         let to = cache.join(rel);
         if to.exists() { continue; }
         std::fs::create_dir_all(to.parent().expect("a cache directory")).map_err(|e| format!("{}: {e}", to.display()))?;
@@ -393,14 +393,23 @@ pub(crate) fn pack(key: &Hash, cache: &Path, files: &[PathBuf], out: &Path, thre
         let a = crate::artifact::Artifact::map(&path, hash).map_err(|e| format!("{}: {e}", rel.display()))?;
         let cut = super::partial::cut(&a).map_err(|e| format!("{}: {e}", rel.display()))?;
         let len = a.file.metadata().map_err(|e| format!("{}: {e}", rel.display()))?.len() as usize;
-        Ok((cut < len).then_some(cut))
-    }).into_iter().collect::<Result<Vec<Option<usize>>, String>>()?;
-    let split: Vec<(&PathBuf, Hash, usize)> = artifacts.iter().zip(&cuts).filter_map(|(&(rel, hash), &cut)| Some((rel, hash, cut?))).collect();
-    let frames: Vec<&[(&PathBuf, Hash, usize)]> = split.chunks(FRAME).collect();
+        if cut == len { return Ok(None); }
+        // The cold extensions the module data names, which a reader of the prefix maps the cold entries for alone.
+        #[derive(serde::Deserialize)]
+        struct Cold { #[serde(default)] cold_entries_exts: Option<Vec<String>> }
+        if !a.has_section(crate::artifact::Section::Module) { return Ok(Some((cut, None))); }
+        let module = a.section(crate::artifact::Section::Module).map_err(|e| format!("{}: {e}", rel.display()))?;
+        let cold: Cold = crate::json::from_slice_deep(module).map_err(|e| format!("{}: its module data: {e}", rel.display()))?;
+        Ok(Some((cut, cold.cold_entries_exts)))
+    }).into_iter().collect::<Result<Vec<Option<(usize, Option<Vec<String>>)>>, String>>()?;
+    let split: Vec<(&PathBuf, Hash, usize, Option<Vec<String>>)> = artifacts.iter().zip(cuts)
+        .filter_map(|(&(rel, hash), cut)| { let (cut, cold) = cut?; Some((rel, hash, cut, cold)) }).collect();
+    let frames: Vec<&[(&PathBuf, Hash, usize, Option<Vec<String>>)]> = split.chunks(FRAME).collect();
     let compressed = super::par::map(&frames, |frame| -> Result<(Vec<u8>, Vec<super::partial::Record>), String> {
         let mut bytes = Vec::new();
         let mut records = Vec::with_capacity(frame.len());
-        for &(rel, _, cut) in frame.iter() {
+        for (rel, _, cut, cold) in frame.iter() {
+            let cut = *cut;
             let whole = std::fs::read(cache.join(rel)).map_err(|e| format!("{}: {e}", rel.display()))?;
             let (prefix, suffix) = whole.split_at(cut);
             records.push(super::partial::Record {
@@ -408,6 +417,7 @@ pub(crate) fn pack(key: &Hash, cache: &Path, files: &[PathBuf], out: &Path, thre
                 prefix: blake3::hash(prefix).to_hex().to_string(),
                 suffix: blake3::hash(suffix).to_hex().to_string(),
                 deferred: super::partial::Deferred { url: DEFERRED.to_string(), frame_at: 0, frame: 0, offset: bytes.len() as u64, len: suffix.len() as u64 },
+                cold_exts: cold.clone(),
             });
             bytes.extend_from_slice(suffix);
         }
@@ -425,7 +435,7 @@ pub(crate) fn pack(key: &Hash, cache: &Path, files: &[PathBuf], out: &Path, thre
     for (frame, result) in frames.iter().zip(compressed) {
         let (bytes, frame_records) = result?;
         pack_file.write_all(&bytes).map_err(fail)?;
-        for (&(_, hash, _), mut record) in frame.iter().zip(frame_records) {
+        for (&(_, hash, _, _), mut record) in frame.iter().zip(frame_records) {
             (record.deferred.frame_at, record.deferred.frame) = (at, bytes.len() as u64);
             records.insert(hash, record);
         }
@@ -452,7 +462,7 @@ pub(crate) fn pack(key: &Hash, cache: &Path, files: &[PathBuf], out: &Path, thre
             None => tar.append_path_with_name(cache.join(rel), rel).map_err(|e| format!("{}: {e}", rel.display()))?,
         }
     }
-    for &(_, hash, _) in &split {
+    for &(_, hash, _, _) in &split {
         let path = Path::new("partial").join(format!("{}.json", crate::artifact::hex(&hash)));
         entry(&mut tar, &path, &serde_json::to_vec(&records[&hash]).expect("a record"))?;
     }
@@ -532,7 +542,8 @@ pub(super) mod tests {
         };
         // The artifact's prefix, its record and the index entry; the deferred pack beside the archive.
         assert_eq!(unpack(&archive, &staging, &to).unwrap(), 3);
-        let record = super::super::partial::record(&to, &hash).unwrap();
+        let record = super::super::partial::record(&to, &hash).unwrap().unwrap();
+        assert_eq!(record.cold_exts, Some(vec!["Lean.declRangeExt".to_string()]), "the cold extensions the module data names");
         let whole = std::fs::read(from.join(&artifact)).unwrap();
         assert_eq!(std::fs::read(to.join(&artifact)).unwrap(), &whole[..record.cut as usize]);
         assert!(out.join(deferred_path(&key)).is_file());
@@ -687,7 +698,7 @@ pub(super) mod tests {
         // The artifact's prefix and its record, which names the deferred pack the server has beside the archive; the
         // artifact completes from it.
         let whole = std::fs::read(from.join(&artifact)).unwrap();
-        let record = super::super::partial::record(&cache, &hash).unwrap();
+        let record = super::super::partial::record(&cache, &hash).unwrap().unwrap();
         assert_eq!(record.deferred.url, format!("{good_server}/{}", deferred_path(&key)));
         assert_eq!(std::fs::read(cache.join(&artifact)).unwrap(), &whole[..record.cut as usize]);
         super::super::partial::complete(&cache, &hash, &cache.join(&artifact)).unwrap();
@@ -697,9 +708,9 @@ pub(super) mod tests {
         // `get --full`'s completion: the deferred pack downloaded whole, its artifacts completed from it.
         let full = root.join("cache-full");
         assert!(matches!(get_from(&good_server, &key, &full, || {}), Ok(Got::Unpacked { modules: 1, .. })));
-        assert_eq!(super::super::partial::complete_all(&full).unwrap(), 1);
+        assert_eq!(super::super::partial::complete_all(&full, &[hash]).unwrap(), 1);
         assert_eq!(std::fs::read(full.join(&artifact)).unwrap(), whole);
-        assert_eq!(super::super::partial::complete_all(&full).unwrap(), 0);
+        assert_eq!(super::super::partial::complete_all(&full, &[hash]).unwrap(), 0);
 
         let mut corrupt = bytes.clone();
         corrupt[64] ^= 0xff;

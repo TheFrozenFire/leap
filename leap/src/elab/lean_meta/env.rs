@@ -10471,7 +10471,7 @@ fn header_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, part: im
                 let i = i as usize;
                 if let Some(part) = part {
                     let cold = if is_cold_entry_ext(&name) {
-                        rt.host.im.cold_olean(i)
+                        rt.host.im.cold_olean_for(i, &name)
                     } else {
                         None
                     };
@@ -10649,7 +10649,7 @@ fn single_module_server_entries<C: Core>(
             let img = img as usize;
             if let Some(part) = part {
                 let cold = if is_cold_entry_ext(&name) {
-                    rt.host.im.cold_olean(img)
+                    rt.host.im.cold_olean_for(img, &name)
                 } else {
                     None
                 };

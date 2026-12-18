@@ -36,13 +36,14 @@ pub struct DeferredCold {
     pub fingerprint: [u8; 32],
     /// Whether the parts may hold entries of an extension of this name.
     pub holds: fn(&str) -> bool,
+    /// The extensions the parts hold entries of, when known: those of no other extension are absent.
+    pub exts: Option<Vec<String>>,
     /// Map the parts, called once, on the thread that first reads them: each a `ModuleData` root.
-    pub map: Box<dyn Fn() -> [Region; 3]>,
+    pub map: Box<dyn Fn() -> [Region; 3] + Send + Sync>,
 }
 
 // SAFETY: names are made persistent at import, region mappings live for the process, and
-// the mutable fields publish each module's mapped parts once. A deferred cold part's mapper holds persistent objects
-// and paths only, and runs once, under the images' mapping lock.
+// the mutable fields publish each module's mapped parts once.
 unsafe impl Send for Module {}
 unsafe impl Sync for Module {}
 
@@ -63,7 +64,18 @@ impl Module {
 
     /// Whether the module's cold parts are deferred and may hold entries of extension `ext`.
     fn defers(&self, ext: &str) -> bool {
-        self.cold.as_ref().and_then(|c| c.deferred.as_ref()).is_some_and(|d| (d.holds)(ext))
+        self.cold.as_ref().and_then(|c| c.deferred.as_ref()).is_some_and(|d| d.may_hold(ext))
+    }
+
+    /// Whether the module's cold parts are deferred and known to hold no entries of extension `ext`.
+    fn lacks(&self, ext: &str) -> bool {
+        self.cold.as_ref().and_then(|c| c.deferred.as_ref()).is_some_and(|d| !d.may_hold(ext))
+    }
+}
+
+impl DeferredCold {
+    fn may_hold(&self, ext: &str) -> bool {
+        (self.holds)(ext) && self.exts.as_ref().is_none_or(|exts| exts.iter().any(|e| e == ext))
     }
 }
 
@@ -263,6 +275,14 @@ impl Images {
         self.mapped.generation.fetch_add(1, Ordering::Relaxed);
         cold.parts.set(parts).expect("the first mapping of a module's cold parts");
         Some(parts)
+    }
+
+    /// Module `i`'s cold parts that may hold entries of extension `ext`, mapped now if deferred: none when it has none,
+    /// or when its deferred parts are known to hold none of `ext`, whose entries in the module are then its `.olean`
+    /// parts', none.
+    pub fn cold_olean_for(&self, i: usize, ext: &str) -> Option<[Region; 3]> {
+        if self.modules()[i].lacks(ext) { return None; }
+        self.cold_olean(i)
     }
 
     /// The exported and private entries of extension `ext` in module `i`'s cold parts, mapped now if deferred.
@@ -557,6 +577,61 @@ mod tests {
             assert_eq!(worker.join().unwrap(), result);
             assert_eq!((result.3, result.4), (initial + 1, 5));
         });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A provided module's deferred cold parts are mapped only for an extension they hold, by their known list where
+    /// there is one: the entry table's rows (`deferred_cold`), and both ways IR entries are read, before the entry
+    /// directory is built and over it.
+    #[test]
+    fn deferred_cold_parts_map_for_their_extensions_alone() {
+        let dir = std::env::temp_dir().join(format!("leap-deferred-cold-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let empty = || Obj::array(std::iter::empty());
+        let data = |exts: &[(&str, u64)]| {
+            let entries = Obj::array(exts.iter().map(|&(ext, v)| {
+                Obj::ctor(0, [Obj::<crate::views::Name>::of_str(ext).erase(), Obj::array([Obj::scalar(v as usize)].into_iter())], 0)
+            }).collect::<Vec<_>>().into_iter());
+            Obj::ctor(0, [empty(), empty(), empty(), empty(), entries], 1)
+        };
+        let file = |name: &str, base: usize, root: Obj| {
+            let region = region::compact(root.borrow(), base, &mut |_| unreachable!()).unwrap();
+            let path = dir.join(name);
+            std::fs::write(&path, region.bytes).unwrap();
+            region::read(&path, &[]).unwrap()
+        };
+        let hot = file("hot", 0x5a77_0000_0000, data(&[("hotExt", 1)]));
+        let ir = file("ir", 0x5a77_0001_0000, data(&[]));
+        file("cold", 0x5a77_0002_0000, data(&[("coldExt", 2)]));
+        let cold = dir.join("cold");
+        let maps = std::sync::Arc::new([AtomicUsize::new(0), AtomicUsize::new(0)]);
+        // Module A's cold parts hold coldExt, B's nothing.
+        let provided = |m: usize, exts: Vec<String>| {
+            let maps = maps.clone();
+            Provided { ir: Some(ir), olean: [hot; 3], path: dir.join(format!("M{m}")), cold_olean: Some(ProvidedCold::Deferred(DeferredCold {
+                fingerprint: [m as u8; 32], holds: |_| true, exts: Some(exts),
+                map: Box::new({ let cold = cold.clone(); move || { maps[m].fetch_add(1, Ordering::Relaxed); [region::read(&cold, &[]).unwrap(); 3] } }),
+            })) }
+        };
+        let (a, b) = (Obj::<crate::views::Name>::of_str("A").persist(), Obj::<crate::views::Name>::of_str("B").persist());
+        let mut given = |n: &str| Some(if n == "A" { provided(0, vec!["coldExt".into()]) } else { provided(1, Vec::new()) });
+        let images = Images::imported(vec![dir.clone()], &[a, b], &mut given).unwrap();
+        let (ia, ib) = (images.modules().iter().position(|m| crate::name::to_string(m.name) == "A").unwrap(), 1 - images.modules().iter().position(|m| crate::name::to_string(m.name) == "A").unwrap());
+        let mapped = || [maps[0].load(Ordering::Relaxed), maps[1].load(Ordering::Relaxed)];
+        assert_eq!(images.deferred_cold("coldExt"), vec![ia]);
+        assert!(images.deferred_cold("otherExt").is_empty() && images.deferred_cold("hotExt").is_empty());
+        assert!(images.cold_olean_for(ib, "coldExt").is_none());
+        assert_eq!(mapped(), [0, 0]);
+        // IR entries before the directory, then over it: an extension no list names maps nothing.
+        for pass in 0..2 {
+            assert!(images.ir_extension_entries("otherExt").unwrap().is_empty());
+            if pass == 0 { assert_eq!(mapped(), [0, 0]); }
+            let rows = images.ir_extension_entries("coldExt").unwrap();
+            assert_eq!(rows.iter().map(|&(i, _)| i).collect::<Vec<_>>(), vec![ia]);
+            images.entry_directory().unwrap();
+        }
+        assert_eq!(mapped(), [1, 0]);
+        assert!(images.cold_entries(ia, "coldExt")[1].is_some());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

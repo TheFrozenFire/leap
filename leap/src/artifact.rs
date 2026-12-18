@@ -509,16 +509,8 @@ impl Artifact {
         let (_, _, header_len) = Self::read_head(bytes)?;
         if header_len > cut { return Err("the cut falls in the header".into()); }
         if blake3::hash(&bytes[..header_len]).as_bytes() != hash { return Err("the header and directory are not the artifact's".into()); }
-        // The file's length the directory declares: its last section's end, at the section count that reads back.
-        let declared = (1..=SECTIONS.len()).find_map(|n| {
-            let at = header_len.checked_sub(8 + 56 * n)?;
-            let count = u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize;
-            let last = at + 8 + 56 * (n - 1);
-            let offset = u64::from_le_bytes(bytes.get(last + 8..last + 16)?.try_into().ok()?);
-            let len = u64::from_le_bytes(bytes.get(last + 16..last + 24)?.try_into().ok()?);
-            (count == n).then(|| usize::try_from(offset.checked_add(len)?).ok()).flatten()
-        }).ok_or("no directory")?;
-        let (_, _, entries, _) = Self::read_header(bytes, bytes, 0, Extent::Whole(declared))?;
+        // The one directory that reads back over a file cut at `cut`.
+        let (_, _, entries, _) = Self::read_header(bytes, bytes, 0, Extent::Cut(cut))?;
         let mut at_proofs = false;
         for e in &entries {
             let end = e.offset + e.len;

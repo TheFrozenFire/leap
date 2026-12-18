@@ -43,6 +43,7 @@ enum WorkerSink {
 }
 
 struct WorkerHandle {
+    uri: String,
     generation: u64,
     reader_id: u64,
     child: Option<Child>,
@@ -72,6 +73,9 @@ impl WorkerHandle {
     fn terminate(mut self) {
         let _ = self.send(&Message::notification("exit", Value::Null));
         self.sink = WorkerSink::Closed;
+        for reader_id in 0..=self.reader_id {
+            let _ = std::fs::remove_file(cache_failure_file(&self.uri, self.generation, reader_id));
+        }
         if let Some(mut child) = self.child.take() {
             for _ in 0..20 {
                 if let Ok(Some(_)) = child.try_wait() {
@@ -213,7 +217,7 @@ impl Watchdog {
         let mut cmd = Command::new(exe);
         cmd.arg("lsp-worker")
             .env(super::template::WATCHDOG, std::process::id().to_string())
-            .env(crate::build::partial::FAILURE_VAR, cache_failure_file())
+            .env(crate::build::partial::FAILURE_VAR, cache_failure_file(&uri, generation, 0))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
@@ -250,6 +254,7 @@ impl Watchdog {
             other => other,
         };
         let mut handle = WorkerHandle {
+            uri: uri.clone(),
             generation,
             reader_id,
             child: Some(child),
@@ -922,6 +927,7 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                         let module_name = ready.module_name.clone();
                         let version = ready.init.version;
                         let handoff = super::worker::Handoff {
+                            cache_failure: cache_failure_file(&uri, generation, new_reader_id),
                             init: ready.init,
                             config: ready.config,
                             module_name: ready.module_name,
@@ -1124,9 +1130,10 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                     };
                     wd.refs.remove_worker(&uri);
                     // A cache failure is no crash: the file reports it, and the user's remedy, as its error.
-                    let cache_failure = std::fs::read_to_string(cache_failure_file()).ok()
+                    let failure_file = cache_failure_file(&uri, generation, reader_id);
+                    let cache_failure = std::fs::read_to_string(&failure_file).ok()
                         .filter(|_| exit.is_none_or(|code| code == crate::build::partial::EXIT));
-                    let _ = std::fs::remove_file(cache_failure_file());
+                    let _ = std::fs::remove_file(&failure_file);
                     if let Some(message) = cache_failure {
                         let message = message.trim().strip_prefix("error: ").unwrap_or(message.trim()).to_owned();
                         let diag_params = PublishDiagnosticsParams {
@@ -1188,10 +1195,11 @@ fn run_post_shutdown(stdin: &mut BufReader<io::Stdin>, stdout: &mut BufWriter<Fi
     }
 }
 
-/// Where a worker of this watchdog, or a template's or a worker it forks, leaves the message of the cache failure it
-/// ended on (`build::partial::fatal`).
-fn cache_failure_file() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("leap-lsp-{}.cache-failure", std::process::id()))
+/// Where the worker of document `uri` of this watchdog, of generation `generation`, started (`reader_id` 0) or forked
+/// by its template for it, leaves the message of the cache failure it ended on (`build::partial::fatal`).
+fn cache_failure_file(uri: &str, generation: u64, reader_id: u64) -> std::path::PathBuf {
+    let uri = &blake3::hash(uri.as_bytes()).to_hex()[..16];
+    std::env::temp_dir().join(format!("leap-lsp-{}-{uri}-{generation}-{reader_id}.cache-failure", std::process::id()))
 }
 
 #[cfg(test)]
