@@ -16179,7 +16179,9 @@ theorem soundDagTranscript_of_traceSim {F : List MultiProcess.Transcript} {W : M
       | _ => exact trivial
     · intro ds' hsub hdep hax
       rw [hacc] at hsub hdep
-      exact m6_depClosed_consistent_take hI hQ hSync.settledLeChecked hsub hdep hax
+      obtain ⟨ζ', E', ρ', hwf', hreal', hcon'⟩ :=
+        m6_depClosed_consistent_take hI hQ hSync.settledLeChecked hsub hdep hax
+      exact ⟨⟨ζ', E', ρ'⟩, hwf', hreal', hcon'⟩
   · intro j hj ev iid hev hinp
     change MultiProcess.CallAnswerHolds (P (j + 1) hj iid).E (Roles.ofModel (P (j + 1) hj iid).ρ)
       (ms k (j + 1) iid) ev
