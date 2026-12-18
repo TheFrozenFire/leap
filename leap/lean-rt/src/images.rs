@@ -15,7 +15,7 @@ pub struct Module {
     /// `.olean`, `.olean.server`, `.olean.private`, once loaded.
     olean: OnceLock<[Region; 3]>,
     /// Cold compiler/LSP `.olean` parts (`Section::ColdEntries`), when separated from `olean`.
-    cold_olean: Option<[Region; 3]>,
+    cold: Option<Cold>,
     pub path: PathBuf,
     /// For a module whose `.olean` parts are provided and whose IR is the search path's, the image built with that IR:
     /// its private `.olean` part (or, outside the module system, the IR's own `.olean`), once loaded.
@@ -23,14 +23,48 @@ pub struct Module {
     ir_provided: bool,
 }
 
+/// A module's cold `.olean` parts: mapped, or mapped on first use ([`DeferredCold`]).
+struct Cold {
+    parts: OnceLock<[Region; 3]>,
+    deferred: Option<DeferredCold>,
+}
+
+/// Cold `.olean` parts whose bytes are not mapped at import (a partial artifact lacks them until it is completed): not
+/// in the images' entry directory, an extension's entries of them read on first use ([`Images::cold_entries`]).
+pub struct DeferredCold {
+    /// The parts' fingerprint, which the startup caches key on: another than that of the parts mapped.
+    pub fingerprint: [u8; 32],
+    /// Whether the parts may hold entries of an extension of this name.
+    pub holds: fn(&str) -> bool,
+    /// Map the parts, called once, on the thread that first reads them: each a `ModuleData` root.
+    pub map: Box<dyn Fn() -> [Region; 3]>,
+}
+
 // SAFETY: names are made persistent at import, region mappings live for the process, and
-// the mutable fields publish each module's mapped parts once.
+// the mutable fields publish each module's mapped parts once. A deferred cold part's mapper holds persistent objects
+// and paths only, and runs once, under the images' mapping lock.
 unsafe impl Send for Module {}
 unsafe impl Sync for Module {}
 
 impl Module {
     pub fn mapped_olean(&self) -> Option<[Region; 3]> { self.olean.get().copied() }
-    pub fn mapped_cold_olean(&self) -> Option<[Region; 3]> { self.cold_olean }
+    pub fn mapped_cold_olean(&self) -> Option<[Region; 3]> { self.cold.as_ref().and_then(|c| c.parts.get().copied()) }
+
+    /// The cold parts' fingerprint, mapped or not.
+    pub fn cold_fingerprint(&self) -> Option<[u8; 32]> {
+        let cold = self.cold.as_ref()?;
+        Some(cold.deferred.as_ref().map_or_else(|| cold.parts.get().expect("mapped cold parts")[2].fingerprint, |d| d.fingerprint))
+    }
+
+    /// The cold parts the entry directory scans: those mapped at import.
+    fn scanned_cold(&self) -> Option<[Region; 3]> {
+        self.cold.as_ref().filter(|c| c.deferred.is_none()).and_then(|c| c.parts.get().copied())
+    }
+
+    /// Whether the module's cold parts are deferred and may hold entries of extension `ext`.
+    fn defers(&self, ext: &str) -> bool {
+        self.cold.as_ref().and_then(|c| c.deferred.as_ref()).is_some_and(|d| (d.holds)(ext))
+    }
 }
 
 /// A module's image made from elsewhere than its `.olean` and `.ir` on the search path (an artifact of our own build):
@@ -39,8 +73,14 @@ impl Module {
 pub struct Provided {
     pub ir: Option<Region>,
     pub olean: [Region; 3],
-    pub cold_olean: Option<[Region; 3]>,
+    pub cold_olean: Option<ProvidedCold>,
     pub path: PathBuf,
+}
+
+/// A provided module's cold `.olean` parts.
+pub enum ProvidedCold {
+    Mapped([Region; 3]),
+    Deferred(DeferredCold),
 }
 
 /// Nonempty directory rows are kept in module order. `None` denotes a missing entry.
@@ -111,7 +151,7 @@ impl Images {
         let _mapping = self.mapped.mapping.lock().unwrap();
         ranges.extend(self.modules().iter().flat_map(|module| {
             std::iter::once(module.ir).chain(module.ir_sig).chain(module.mapped_olean().into_iter().flatten())
-                .chain(module.cold_olean.into_iter().flatten())
+                .chain(module.mapped_cold_olean().into_iter().flatten())
                 .chain(module.ir_olean.get().copied())
         }).map(|region| (region.begin, region.begin + region.size)));
         self.generation()
@@ -171,7 +211,7 @@ impl Images {
         let mut directory = ImageEntries::default();
         let mut names = NameMap::default();
         for i in range {
-            for parts in [Some(self.olean(i)?), self.modules()[i].cold_olean].into_iter().flatten() {
+            for parts in [Some(self.olean(i)?), self.modules()[i].scanned_cold()].into_iter().flatten() {
                 for (side, part) in [0, 2].into_iter().enumerate() {
                     Self::collect_root_entries(parts[part].root(), i, side, &mut names, &mut directory);
                 }
@@ -205,6 +245,35 @@ impl Images {
     pub fn ir_extension_entry(&self, ext: &str, module: usize) -> Result<Option<Persistent>, region::Error> {
         let Some(rows) = self.ir_entry_directory()?.get(ext) else { return Ok(None); };
         Ok(rows.binary_search_by_key(&module, |&(m, _)| m).ok().and_then(|idx| rows[idx].1[0]))
+    }
+
+    /// The modules whose deferred cold parts may hold entries of extension `ext`, which the entry directory leaves out
+    /// ([`Images::cold_entries`]).
+    pub fn deferred_cold(&self, ext: &str) -> Vec<usize> {
+        self.modules().iter().enumerate().filter(|(_, m)| m.defers(ext)).map(|(i, _)| i).collect()
+    }
+
+    /// Module `i`'s cold parts, mapped now if deferred.
+    pub fn cold_olean(&self, i: usize) -> Option<[Region; 3]> {
+        let cold = self.modules()[i].cold.as_ref()?;
+        if let Some(parts) = cold.parts.get() { return Some(*parts); }
+        let _mapping = self.mapped.mapping.lock().unwrap();
+        if let Some(parts) = cold.parts.get() { return Some(*parts); }
+        let parts = (cold.deferred.as_ref().expect("unmapped cold parts are deferred").map)();
+        self.mapped.generation.fetch_add(1, Ordering::Relaxed);
+        cold.parts.set(parts).expect("the first mapping of a module's cold parts");
+        Some(parts)
+    }
+
+    /// The exported and private entries of extension `ext` in module `i`'s cold parts, mapped now if deferred.
+    pub fn cold_entries(&self, i: usize, ext: &str) -> [Option<Persistent>; 2] {
+        let Some(parts) = self.cold_olean(i) else { return [None; 2] };
+        let mut directory = ImageEntries::default();
+        let mut names = NameMap::default();
+        for (side, part) in [0, 2].into_iter().enumerate() {
+            Self::collect_root_entries(parts[part].root(), i, side, &mut names, &mut directory);
+        }
+        directory.get(ext).and_then(|rows| rows.first()).map_or([None; 2], |&(_, arrays)| arrays)
     }
 
     /// The entries of extension `ext` of each module whose image has them: its exported and private entries arrays.
@@ -245,6 +314,11 @@ impl Images {
                     }
                 }
             }
+            let deferred: Vec<usize> = range.filter(|&i| self.modules()[i].defers(ext)).collect();
+            if !deferred.is_empty() {
+                out.extend(deferred.into_iter().filter_map(|i| Some((i, self.cold_entries(i, ext))).and_then(|(i, [_, p])| Some((i, p?.get())))));
+                out.sort_by_key(|&(i, _)| i);
+            }
             return Ok(out);
         }
         let mut out = Vec::new();
@@ -266,11 +340,9 @@ impl Images {
                 module.ir_olean.get().expect("loaded above").root()
             };
             let found = Self::entries(root, ext).or_else(|| {
-                if module.ir_provided {
-                    module.cold_olean.and_then(|cold| Self::entries(cold[2].root(), ext))
-                } else {
-                    None
-                }
+                if !module.ir_provided { return None; }
+                let cold = if module.defers(ext) { self.cold_olean(i) } else { module.mapped_cold_olean() };
+                cold.and_then(|cold| Self::entries(cold[2].root(), ext))
             });
             if let Some(es) = found {
                 out.push((i, es));
@@ -329,7 +401,7 @@ impl Images {
         let mut modules = Vec::new();
         let mut seen = NameSet::default();
         // Depth-first, post-order, with an explicit stack: (module, its image, next import index).
-        type Image = (Region, Option<Region>, PathBuf, Option<([Region; 3], Option<[Region; 3]>, bool)>);
+        type Image = (Region, Option<Region>, PathBuf, Option<([Region; 3], Option<ProvidedCold>, bool)>);
         let mut stack: Vec<(Ref<'static, crate::views::Name>, Option<Image>, usize)> = roots.iter().rev().map(|&r| (r, None, 0)).collect();
         while let Some((n, img, next)) = stack.pop() {
             let (ir, ir_sig, path, olean) = match img {
@@ -368,12 +440,15 @@ impl Images {
                 stack.push((m, None, 0));
             } else {
                 let n = n.lasting();
-                let ir_provided = olean.is_none_or(|(_, _, provided)| provided);
-                let (olean, cold_olean) = match olean {
-                    Some((parts, cold, _)) => (OnceLock::from(parts), cold),
+                let ir_provided = olean.as_ref().is_none_or(|(_, _, provided)| *provided);
+                let (olean, cold) = match olean {
+                    Some((parts, cold, _)) => (OnceLock::from(parts), cold.map(|cold| match cold {
+                        ProvidedCold::Mapped(parts) => Cold { parts: OnceLock::from(parts), deferred: None },
+                        ProvidedCold::Deferred(d) => Cold { parts: OnceLock::new(), deferred: Some(d) },
+                    })),
                     None => (OnceLock::new(), None),
                 };
-                modules.push(Module { name: n, ir, ir_sig, olean, cold_olean, path, ir_olean: OnceLock::new(), ir_provided });
+                modules.push(Module { name: n, ir, ir_sig, olean, cold, path, ir_olean: OnceLock::new(), ir_provided });
             }
         }
         Ok(modules)
