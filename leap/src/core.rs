@@ -226,6 +226,13 @@ pub trait Core: 'static {
     }
     /// Check and keep a batch. An explicit mutual block contains precisely the submitted definitions.
     fn check_declaration_batch(&mut self, cs: &[&Const], mutual: bool, limits: &crate::kernel::worker::Limits) -> R<()>;
+    /// Check a closed, safe, standalone `decide +kernel` auxiliary theorem and keep it in an owned pending
+    /// layer until identical publication consumes it or an intervening operation/scope exit retracts it.
+    fn check_pending_decide(&mut self, c: &Const) -> R<()>;
+    /// Retract owned pending `decide +kernel` layers whose names are in `names`.
+    fn retract_pending_decide(&mut self, names: &[Name]);
+    /// Retract all unconsumed owned pending `decide +kernel` layers.
+    fn retract_all_pending_decide(&mut self);
     /// The kernel heartbeat budget of declarations checked after their command, keyed by their installation.
     fn limit_pending_declarations(&mut self, names: &[Name], heartbeats: u64, max_rec_depth: u32);
     /// Check a declaration against its live auxiliary prefix without publishing either. The auxiliary
@@ -1163,7 +1170,26 @@ impl Core for Meta {
         let pending = self.kernel_pending.iter().map(|&n| {
             self.env.get(&self.st, n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
         }).collect::<R<Vec<_>>>()?;
-        kernel.check_tentative(&self.st, &self.env, &pending, cs, mutual, limits).map_err(crate::meta::Ex::error)
+        kernel.check_tentative(&mut self.st, &self.env, &pending, cs, mutual, limits).map_err(crate::meta::Ex::error)
+    }
+    fn check_pending_decide(&mut self, c: &Const) -> R<()> {
+        self.select_kernel_branch();
+        let limits = crate::kernel::worker::Limits::from_options(self.opts());
+        let Some(kernel) = self.kernel.as_mut() else { return Ok(()) };
+        let pending = self.kernel_pending.iter().map(|&n| {
+            self.env.get(&self.st, n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
+        }).collect::<R<Vec<_>>>()?;
+        kernel.check_pending_decide(&mut self.st, &self.env, &pending, c, &limits).map_err(crate::meta::Ex::error)
+    }
+    fn retract_pending_decide(&mut self, names: &[Name]) {
+        if let Some(kernel) = self.kernel.as_mut() {
+            kernel.retract_pending_decide(&self.env, names);
+        }
+    }
+    fn retract_all_pending_decide(&mut self) {
+        if let Some(kernel) = self.kernel.as_mut() {
+            kernel.retract_all_pending_decide(&self.env);
+        }
     }
     fn limit_pending_declarations(&mut self, names: &[Name], heartbeats: u64, max_rec_depth: u32) {
         if let Some(kernel) = self.kernel.as_mut() {

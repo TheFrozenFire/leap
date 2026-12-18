@@ -443,6 +443,9 @@ impl<C: Core> Elab<C> {
         if r.is_err() {
             self.clear_command_work();
         }
+        if self.commands_running == 0 {
+            self.m.retract_all_pending_decide();
+        }
         self.restore_command_work(outer_work);
         r
     }

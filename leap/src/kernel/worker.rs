@@ -807,11 +807,64 @@ impl BuildKernel {
         }
     }
 
+    /// Persist closed expressions of `c` into the lasting segment (matching `Meta::add_const`) so
+    /// checked identity survives ephemeral `Store` rewinds. Returns `None` if any term is open or
+    /// the persistent segment is full, in which case publication conservatively retracts and re-checks.
+    fn persist_const(st: &mut Store, c: &Const) -> Option<Const> {
+        let persist_expr = |st: &mut Store, e: Expr| -> Option<Expr> {
+            if st.ex.has_fvar(e) || st.ex.has_any_mvar(e) {
+                return None;
+            }
+            st.persist(e)
+        };
+        let ty = persist_expr(st, c.ty)?;
+        let kind = match c.kind.clone() {
+            Kind::Def { value, hints, all, partial } => {
+                Kind::Def { value: persist_expr(st, value)?, hints, all, partial }
+            }
+            Kind::Thm { value, all } => {
+                let value = match value.get_ready() {
+                    Some(e) => crate::env::LazyExpr::from(persist_expr(st, e)?),
+                    None => value,
+                };
+                Kind::Thm { value, all }
+            }
+            Kind::Opaque { value, all } => {
+                Kind::Opaque { value: persist_expr(st, value)?, all }
+            }
+            Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k } => {
+                let mut persisted_rules = Vec::with_capacity(rules.len());
+                for r in rules {
+                    persisted_rules.push(crate::env::RecRule {
+                        rhs: persist_expr(st, r.rhs)?,
+                        ..r
+                    });
+                }
+                Kind::Rec { all, nparams, nindices, nmotives, nminors, rules: persisted_rules, k }
+            }
+            other => other,
+        };
+        Some(Const { ty, kind, ..c.clone() })
+    }
+
     /// Lean's synchronous `addDecl` check of a batch before the elaborator publishes it: the kernel checks it once,
     /// with the pending declarations it depends on, and keeps it installed as a layer, which `retract` takes back
     /// until the module ends, for an environment restored to before the batch (Lean code may retry with other
     /// declarations of the same names). A refused batch leaves nothing installed.
-    pub fn check_tentative(&mut self, st: &Store, env: &Env, pending: &[&Const], candidates: &[&Const], mutual: bool, limits: &Limits) -> Result<(), String> {
+    pub fn check_tentative(&mut self, st: &mut Store, env: &Env, pending: &[&Const], candidates: &[&Const], mutual: bool, limits: &Limits) -> Result<(), String> {
+        self.check_tentative_with(st, env, pending, candidates, mutual, limits, false)
+    }
+
+    /// Check a closed, safe, standalone `decide +kernel` auxiliary theorem and keep it in an owned pending
+    /// tentative layer until identical publication consumes it or an intervening operation/scope exit retracts it.
+    pub fn check_pending_decide(&mut self, st: &mut Store, env: &Env, pending: &[&Const], candidate: &Const, limits: &Limits) -> Result<(), String> {
+        self.check_tentative_with(st, env, pending, &[candidate], false, limits, true)
+    }
+
+    fn check_tentative_with(
+        &mut self, st: &mut Store, env: &Env, pending: &[&Const], candidates: &[&Const],
+        mutual: bool, limits: &Limits, pending_decide: bool,
+    ) -> Result<(), String> {
         let mutual = mutual.then_some(candidates.len());
         match self {
             Self::Background(w) => {
@@ -821,22 +874,43 @@ impl BuildKernel {
                     w.report = Some(super::report::Report::without_terms(super::report::Exception::Interrupted));
                     return Err("interrupted".into());
                 }
-                let branch = w.branch.clone();
-                let env = Declarations::branch(env, branch.as_ref(), w.own_from);
-                w.kept.resolve(env);
-                let pending = w.kept.with_parked(st, env, pending);
-                let forms = w.kernel_forms(st, env, &pending);
-                let pending: Vec<&Const> = pending.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
-                let mut batch = w.kept.unchecked(st, &pending, env);
-                batch.extend_from_slice(candidates);
-                if batch.is_empty() {
-                    return Ok(());
+                if pending_decide {
+                    // Retract any earlier pending decide entry of the same name before retrying it.
+                    let clash: Vec<Name> = candidates.iter().map(|c| c.name)
+                        .filter(|n| w.kept.unresolved.iter().any(|u| u.pending_decide && u.name == *n))
+                        .collect();
+                    if !clash.is_empty() {
+                        let retracted = w.retract(env, &clash);
+                        w.kept.parked.extend(retracted);
+                    }
+                } else {
+                    // A non-decide tentative batch may reference or alias an unpublished decide lemma.
+                    w.retract_pending_decide(env);
                 }
-                let (packet, budget) = w.budgeted_packet(st, env, &batch, &[], candidates, limits);
-                w.request(&Request::Tentative(packet, mutual, budget));
-                w.done_unless(limits.cancelled)?;
-                w.kept.remove_replayed(env, &pending);
-                w.kept.add_layer(st, env, &batch);
+                let prev_unresolved = {
+                    let branch = w.branch.clone();
+                    let env_view = Declarations::branch(env, branch.as_ref(), w.own_from);
+                    w.resolve(st, env_view);
+                    let pending = w.kept.with_parked(st, env_view, pending);
+                    let forms = w.kernel_forms(st, env_view, &pending);
+                    let pending: Vec<&Const> = pending.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
+                    let mut batch = w.kept.unchecked(st, &pending, env_view);
+                    let candidates_start = batch.len();
+                    batch.extend_from_slice(candidates);
+                    if batch.is_empty() {
+                        return Ok(());
+                    }
+                    let (packet, budget) = w.budgeted_packet(st, env_view, &batch, &[], candidates, limits);
+                    w.request(&Request::Tentative(packet, mutual, budget));
+                    w.done_unless(limits.cancelled)?;
+                    w.kept.remove_replayed(env_view, &pending);
+                    let prev_unresolved = w.kept.unresolved.len();
+                    w.kept.add_layer_marked(st, env_view, &batch, if pending_decide { candidates_start } else { batch.len() });
+                    prev_unresolved
+                };
+                for u in &mut w.kept.unresolved[prev_unresolved..] {
+                    u.constant = u.constant.as_ref().and_then(|c| Self::persist_const(st, c));
+                }
                 Ok(())
             }
             #[cfg(test)]
@@ -858,12 +932,15 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
+                // Retract any unconsumed pending decide layer so a dependent staged prefix never submits a duplicate name.
+                w.retract_pending_decide(env);
                 if !w.absent.is_empty() {
                     let all = pending.iter().copied().chain(staged.iter().map(|(c, _)| c)).chain(candidates.iter().copied());
                     w.settle_absent(st, env, &all.collect::<Vec<_>>(), &[]);
                 }
-                let env = Declarations::branch(env, w.branch.as_ref(), w.own_from);
-                w.kept.resolve(env);
+                let branch = w.branch.clone();
+                let env = Declarations::branch(env, branch.as_ref(), w.own_from);
+                w.resolve(st, env);
                 let pending = w.kept.with_parked(st, env, pending);
                 let forms = w.kernel_forms(st, env, &pending);
                 let pending: Vec<_> = pending.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
@@ -906,15 +983,43 @@ impl BuildKernel {
         }
     }
 
-    /// Bind a checked declaration to the installation its publisher just added.
-    pub(crate) fn published(&mut self, env: &Env, index: usize) {
+    /// Bind a checked declaration to the installation its publisher just added, only when the published
+    /// constant matches the checked constant. On mismatch, retract the stale tentative layer so the published
+    /// constant is checked normally.
+    pub(crate) fn published(&mut self, st: &Store, env: &Env, index: usize) {
         if let Self::Background(w) = self {
             let name = env.name_at(index);
-            if let Some(candidate) = w.kept.unresolved.iter().position(|&(n, _)| n == name) {
-                w.kept.unresolved.swap_remove(candidate);
-                w.kept.confirm_in_layer(name, Confirmed::At(index));
-                w.revision = Some(env.revision());
+            if let Some(candidate) = w.kept.unresolved.iter().position(|u| u.name == name) {
+                if w.kept.unresolved[candidate].constant.as_ref().is_some_and(|checked| same(st, env.at(st, index), checked)) {
+                    w.kept.unresolved.swap_remove(candidate);
+                    w.kept.confirm_in_layer(name, Confirmed::At(index));
+                    w.revision = Some(env.revision());
+                } else {
+                    let retracted = w.retract(env, &[name]);
+                    w.kept.parked.extend(retracted);
+                }
             }
+        }
+    }
+
+    /// Retract owned pending `decide +kernel` layers whose names are in `names`, without aliasing parent layers.
+    pub(crate) fn retract_pending_decide(&mut self, env: &Env, names: &[Name]) {
+        if let Self::Background(w) = self {
+            let owned: Vec<Name> = w.kept.unresolved.iter()
+                .filter(|u| u.pending_decide && names.contains(&u.name))
+                .map(|u| u.name)
+                .collect();
+            if !owned.is_empty() {
+                let retracted = w.retract(env, &owned);
+                w.kept.parked.extend(retracted);
+            }
+        }
+    }
+
+    /// Retract all unconsumed owned pending `decide +kernel` layers.
+    pub(crate) fn retract_all_pending_decide(&mut self, env: &Env) {
+        if let Self::Background(w) = self {
+            w.retract_pending_decide(env);
         }
     }
 
@@ -1037,8 +1142,9 @@ impl BuildKernel {
     pub fn checked_replacement(&mut self, st: &mut Store, env: &Env, n: Name) -> Result<Option<Option<Const>>, String> {
         let Self::Background(w) = self else { return Ok(None) };
         w.finish()?;
-        let env = Declarations::branch(env, w.branch.as_ref(), w.own_from);
-        w.kept.resolve(env);
+        let branch = w.branch.clone();
+        let env = Declarations::branch(env, branch.as_ref(), w.own_from);
+        w.resolve(st, env);
         let Some(i) = env.index_of(n) else { return Ok(None) };
         Ok(w.kept.checked_replacement(st, env.env, i))
     }
@@ -1052,8 +1158,9 @@ impl BuildKernel {
             Self::Local(_) => return Vec::new(),
         };
         if w.kept.held.is_empty() && w.kept.fallbacks.is_empty() { return Vec::new(); }
-        let view = Declarations::branch(env, w.branch.as_ref(), w.own_from);
-        w.kept.resolve(view);
+        let branch = w.branch.clone();
+        let view = Declarations::branch(env, branch.as_ref(), w.own_from);
+        w.resolve(st, view);
         let held = w.kept.held.keys().filter(|&i| !w.kept.fallbacks.contains_key(i));
         held.chain(w.kept.fallbacks.keys()).copied()
             .filter(|&i| view.index_of(env.name_at(i)) == Some(i))
@@ -1067,6 +1174,7 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
+                w.retract_pending_decide(env);
                 w.settle_absent(st, env, &aux.iter().collect::<Vec<_>>(), queries);
                 // The packet keeps one constant per name: each query has a name of its own, which no constant has.
                 let prefix = st.names.of("_leap_kernel_query");
@@ -1625,6 +1733,10 @@ impl BuildKernel {
                 if !w.absent.is_empty() {
                     return Err(RequestError::Refused(format!("{} declarations the module's environment does not have are still in the kernel", w.absent.len())));
                 }
+                let pending_decide = w.kept.unresolved.iter().filter(|u| u.pending_decide).count();
+                if pending_decide > 0 {
+                    return Err(RequestError::Refused(format!("{pending_decide} pending decide +kernel declarations were never published to the module's environment")));
+                }
                 if matches!(provenance, Provenance::StandIn)
                     && (!w.refused.is_empty()
                         || !w.refused_before.is_empty()
@@ -1700,6 +1812,9 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
+                if w.kept.unresolved.iter().any(|u| u.pending_decide) {
+                    return Err("cannot checkpoint command with unconsumed pending decide +kernel layer".into());
+                }
                 let depth = w.kept.tentative.len();
                 let prefix_hash = w.kept.tentative.last().map_or(0, |l| l.prefix_hash);
                 Ok(KernelCommandCheckpoint {
@@ -1786,6 +1901,7 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
+                w.retract_pending_decide(env);
                 w.settle_absent(st, env, &block.iter().collect::<Vec<_>>(), &[]);
                 w.request(&Request::Inductive(Writer::transport(st, &block.iter().collect::<Vec<_>>())));
                 let bytes = w.done()?;
@@ -1801,8 +1917,14 @@ impl BuildKernel {
                     }
                 }
                 // A layer, confirmed by position once the caller has added them.
+                let persisted: Vec<(Name, Option<Const>)> = out.iter().map(|c| (c.name, Self::persist_const(st, c))).collect();
                 w.kept.push_layer(out.iter().map(|c| c.name).collect(), Vec::new());
-                w.kept.unresolved.extend(out.iter().map(|c| (c.name, None)));
+                w.kept.unresolved.extend(persisted.into_iter().map(|(name, constant)| Unresolved {
+                    name,
+                    checked_at: None,
+                    constant,
+                    pending_decide: false,
+                }));
                 Ok(out)
             }
             #[cfg(test)]
@@ -1947,10 +2069,48 @@ enum Confirmed {
     Named(Name),
 }
 
-/// Whether `a` and `b` are one constant: the same name, universe parameters, kind, type and value.
-fn same(a: &Const, b: &Const) -> bool {
-    a.name == b.name && a.lparams == b.lparams && a.ty == b.ty && a.value_identity() == b.value_identity() && a.unsafe_ == b.unsafe_
-        && std::mem::discriminant(&a.kind) == std::mem::discriminant(&b.kind)
+/// Whether `a` and `b` are one constant: the same name, universe parameters, kind, type and value,
+/// independent of ephemeral-vs-persisted expression storage. For recursors, binder names and annotations
+/// are ignored because `declare_inductive` restores user-facing binder names after `kernel.inductive`.
+fn same(st: &Store, a: &Const, b: &Const) -> bool {
+    let binders = !matches!(a.kind, Kind::Rec { .. });
+    if a.name != b.name || a.lparams != b.lparams || a.unsafe_ != b.unsafe_ || !st.expr_equal(a.ty, b.ty, binders) {
+        return false;
+    }
+    match (&a.kind, &b.kind) {
+        (Kind::Axiom, Kind::Axiom) => true,
+        (Kind::Def { value: va, hints: ha, all: aa, partial: pa }, Kind::Def { value: vb, hints: hb, all: ab, partial: pb }) => {
+            ha == hb && aa == ab && pa == pb && st.expr_equal(*va, *vb, true)
+        }
+        (Kind::Thm { value: va, all: aa }, Kind::Thm { value: vb, all: ab }) => {
+            aa == ab && (
+                va.identity() == vb.identity()
+                || (va.source().is_some() && va.source() == vb.source())
+                || matches!((va.get_ready(), vb.get_ready()), (Some(ea), Some(eb)) if st.expr_equal(ea, eb, true))
+            )
+        }
+        (Kind::Opaque { value: va, all: aa }, Kind::Opaque { value: vb, all: ab }) => {
+            aa == ab && st.expr_equal(*va, *vb, true)
+        }
+        (Kind::Quot(qa), Kind::Quot(qb)) => qa == qb,
+        (
+            Kind::Induct { nparams: pa, nindices: ia, all: aa, ctors: ca, is_rec: ra, reflexive: xa, nnested: na },
+            Kind::Induct { nparams: pb, nindices: ib, all: ab, ctors: cb, is_rec: rb, reflexive: xb, nnested: nb },
+        ) => pa == pb && ia == ib && aa == ab && ca == cb && ra == rb && xa == xb && na == nb,
+        (
+            Kind::Ctor { induct: ia, cidx: ca, nparams: pa, nfields: fa },
+            Kind::Ctor { induct: ib, cidx: cb, nparams: pb, nfields: fb },
+        ) => ia == ib && ca == cb && pa == pb && fa == fb,
+        (
+            Kind::Rec { all: aa, nparams: pa, nindices: ia, nmotives: ma, nminors: na, rules: ra, k: ka },
+            Kind::Rec { all: ab, nparams: pb, nindices: ib, nmotives: mb, nminors: nb, rules: rb, k: kb },
+        ) => {
+            aa == ab && pa == pb && ia == ib && ma == mb && na == nb && ka == kb
+                && ra.len() == rb.len()
+                && ra.iter().zip(rb).all(|(x, y)| x.ctor == y.ctor && x.nfields == y.nfields && st.expr_equal(x.rhs, y.rhs, false))
+        }
+        _ => false,
+    }
 }
 
 /// The constant index as the caller's Lean environment sees it, from the kernel's first own position on
@@ -2042,6 +2202,9 @@ impl Worker {
         if same_overlay && self.revision == Some(env.revision()) {
             return;
         }
+        if !same_overlay {
+            self.retract_pending_decide(env);
+        }
         let mut changed = self.revision.map_or_else(Vec::new, |revision| env.unselected_since(revision));
         if !same_overlay {
             let previous = self.branch.as_ref();
@@ -2099,11 +2262,31 @@ impl Worker {
         (packet, Budget { prefix, candidates: limits.check_limit() })
     }
 
+    fn resolve(&mut self, st: &Store, env: Declarations<'_>) {
+        let mismatched = self.kept.resolve(st, env);
+        if !mismatched.is_empty() {
+            let retracted = self.retract(env.env, &mismatched);
+            self.kept.parked.extend(retracted);
+        }
+    }
+
+    fn retract_pending_decide(&mut self, env: &Env) {
+        let names: Vec<Name> = self.kept.unresolved.iter()
+            .filter(|u| u.pending_decide)
+            .map(|u| u.name)
+            .collect();
+        if !names.is_empty() {
+            let retracted = self.retract(env, &names);
+            self.kept.parked.extend(retracted);
+        }
+    }
+
     fn submit(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
         self.finish()?;
         self.settle_absent(st, env, cs, &[]);
-        let env = Declarations::branch(env, self.branch.as_ref(), self.own_from);
-        self.kept.resolve(env);
+        let branch = self.branch.clone();
+        let env = Declarations::branch(env, branch.as_ref(), self.own_from);
+        self.resolve(st, env);
         if let Some(branch) = env.branch {
             self.kept.parked.extend(cs.iter().filter(|c| branch.contains_key(&c.name)).filter_map(|&c| {
                 let (index, installed) = env.env.get_indexed(st, c.name)?;
@@ -2364,13 +2547,21 @@ impl Worker {
     }
 }
 
+#[derive(Clone)]
+struct Unresolved {
+    name: Name,
+    checked_at: Option<usize>,
+    constant: Option<Const>,
+    pending_decide: bool,
+}
+
 /// O(1) checkpoint of the open module's kernel tentative stack and client-side bookkeeping at a command boundary.
 #[derive(Clone)]
 pub struct KernelCommandCheckpoint {
     depth: usize,
     prefix_hash: u64,
     env_len: usize,
-    unresolved: Vec<(Name, Option<usize>)>,
+    unresolved: Vec<Unresolved>,
     held: rustc_hash::FxHashMap<usize, Const>,
     fallbacks: FxHashMap<usize, Fallback>,
     preliminary_only: FxHashSet<usize>,
@@ -2409,8 +2600,9 @@ fn mix_layer_hash(prev: u64, id: u64) -> u64 {
 struct Kept {
     confirmed: FxHashSet<Confirmed>,
     /// Constants the kernel has that the elaborator's environment does not have yet: an inductive block's, a
-    /// tentative batch's candidates until they are published, with the position the name had when they were checked.
-    unresolved: Vec<(Name, Option<usize>)>,
+    /// tentative batch's candidates until they are published, with the position the name had when they were checked
+    /// and the exact checked constant.
+    unresolved: Vec<Unresolved>,
     /// The axioms the kernel holds for installations of the module's environment, by their positions
     /// (`BuildKernel::hold`).
     held: rustc_hash::FxHashMap<usize, Const>,
@@ -2457,9 +2649,9 @@ impl Kept {
     /// has.
     fn key<'a>(&self, st: &'a Store, env: impl Into<Declarations<'a>>, c: &Const) -> Option<Confirmed> {
         let Some((i, indexed)) = env.into().get_indexed(st, c.name) else { return Some(Confirmed::Named(c.name)) };
-        if same(indexed, c) {
+        if same(st, indexed, c) {
             Some(Confirmed::At(i))
-        } else if self.held.get(&i).is_some_and(|h| same(h, c)) {
+        } else if self.held.get(&i).is_some_and(|h| same(st, h, c)) {
             Some(Confirmed::Held(i))
         } else {
             None
@@ -2496,19 +2688,28 @@ impl Kept {
             self.recompute_prefix_hashes(idx);
         }
     }
-    /// Confirm by position what the kernel has that the environment has added since it was checked: the published
-    /// constant, or the held axiom when the kernel holds one for that position.
-    fn resolve<'a>(&mut self, env: impl Into<Declarations<'a>>) {
+    /// Confirm by position what the kernel has that the environment has added since it was checked, only when the
+    /// published constant (or held axiom) matches the checked constant. Returns any names whose published constant
+    /// differs from the checked one so the caller retracts their stale tentative layers.
+    fn resolve<'a>(&mut self, st: &'a Store, env: impl Into<Declarations<'a>>) -> Vec<Name> {
         let env = env.into();
-        for (n, checked_at) in std::mem::take(&mut self.unresolved) {
-            match env.index_of(n) {
-                Some(i) if Some(i) != checked_at => {
-                    let k = if self.held.contains_key(&i) { Confirmed::Held(i) } else { Confirmed::At(i) };
-                    self.confirm_in_layer(n, k);
+        let mut mismatched = Vec::new();
+        for u in std::mem::take(&mut self.unresolved) {
+            match env.get_indexed(st, u.name) {
+                Some((i, indexed)) if Some(i) != u.checked_at => {
+                    if let Some(checked) = &u.constant && self.held.get(&i).is_some_and(|h| same(st, h, checked)) {
+                        self.confirm_in_layer(u.name, Confirmed::Held(i));
+                    } else if u.constant.as_ref().is_some_and(|checked| same(st, indexed, checked)) {
+                        self.confirm_in_layer(u.name, Confirmed::At(i));
+                    } else {
+                        mismatched.push(u.name);
+                        self.unresolved.push(u);
+                    }
                 }
-                _ => self.unresolved.push((n, checked_at)),
+                _ => self.unresolved.push(u),
             }
         }
+        mismatched
     }
     fn unchecked<'a, 'e>(&self, st: &'e Store, cs: &[&'a Const], env: impl Into<Declarations<'e>>) -> Vec<&'a Const> {
         let env = env.into();
@@ -2581,11 +2782,19 @@ impl Kept {
     /// A batch the worker installed as a tentative layer: what the environment has is confirmed by position, the
     /// rest once it is published.
     fn add_layer<'a>(&mut self, st: &'a Store, env: impl Into<Declarations<'a>>, batch: &[&Const]) {
+        self.add_layer_marked(st, env, batch, batch.len());
+    }
+    fn add_layer_marked<'a>(&mut self, st: &'a Store, env: impl Into<Declarations<'a>>, batch: &[&Const], pending_decide_from: usize) {
         let env = env.into();
         self.push_layer(batch.iter().map(|c| c.name).collect(), Vec::new());
-        for &c in batch {
+        for (idx, &c) in batch.iter().enumerate() {
             match self.key(st, env, c) {
-                Some(Confirmed::Named(_)) | None => self.unresolved.push((c.name, env.index_of(c.name))),
+                Some(Confirmed::Named(_)) | None => self.unresolved.push(Unresolved {
+                    name: c.name,
+                    checked_at: env.index_of(c.name),
+                    constant: Some(c.clone()),
+                    pending_decide: idx >= pending_decide_from,
+                }),
                 Some(k) => self.confirm_in_layer(c.name, k),
             }
         }
@@ -2604,7 +2813,7 @@ impl Kept {
             names.extend(layer.names);
             keys.extend(layer.keys);
         }
-        self.unresolved.retain(|(n, _)| !names.contains(n));
+        self.unresolved.retain(|u| !names.contains(&u.name));
         for key in &keys {
             self.confirmed.remove(key);
             if let Confirmed::At(index) | Confirmed::Held(index) = *key {
@@ -2626,7 +2835,7 @@ impl Kept {
             names.extend(layer.names);
             keys.extend(layer.keys);
         }
-        self.unresolved.retain(|(n, _)| !names.contains(n));
+        self.unresolved.retain(|u| !names.contains(&u.name));
         for key in &keys {
             self.confirmed.remove(key);
             if let Confirmed::At(index) | Confirmed::Held(index) = *key {
@@ -5312,7 +5521,7 @@ mod tests {
         // A candidate the environment does not have yet is confirmed by position once published, in its layer.
         kept.add_layer(&st, &env, &[&c]);
         let published = Env::new(vec![a.clone(), b.clone(), c.clone()]);
-        kept.resolve(&published);
+        assert!(kept.resolve(&st, &published).is_empty());
         assert!(kept.unchecked(&st, &[&c], &published).is_empty());
         kept.retract(&published, 0);
         assert_eq!(names(kept.unchecked(&st, &[&a, &c], &published)), [c.name]);
@@ -5338,7 +5547,7 @@ mod tests {
         let mut kept = Kept::default();
         kept.begin_module();
         kept.add_layer(&st, &env, &[&second]);
-        kept.resolve(&env);
+        assert!(kept.resolve(&st, &env).is_empty());
         assert_eq!(names(kept.unchecked(&st, &[&first], &env)), [n]);
         kept.retract(&env, 0);
         // `first` is refused and the kernel holds `second` for it.
@@ -5379,7 +5588,7 @@ mod tests {
         kept.add_layer(&st, Declarations::branch(&env, None, own_from), &[&q]);
         assert!(kept.confirmed.is_empty());
         let i = env.push_repeated(q.clone());
-        kept.resolve(Declarations::branch(&env, None, own_from));
+        assert!(kept.resolve(&st, Declarations::branch(&env, None, own_from)).is_empty());
         assert!(kept.confirmed.contains(&Confirmed::At(i)) && !kept.confirmed.contains(&Confirmed::At(0)));
         let parked = kept.retract(&env, 0);
         assert!(parked == [Installation { name: q.name, index: i }]);
@@ -6798,10 +7007,10 @@ mod tests {
         // and MUST NOT let pre-`begin_module` `published` skip strict checking of a same-named bad decl.
         bk.begin_module(native(0)).unwrap();
         bk.check(&st, &env, &[&c_nat, &c_zero]).unwrap();
-        // `c_good_target` is not in `env`, so `check_tentative` records `(target_n, None)` in `unresolved`.
-        bk.check_tentative(&st, &env, &[], &[&c_good_target], false, &Limits::NONE).unwrap();
+        // `c_good_target` is not in `env`, so `check_tentative` records `target_n` in `unresolved`.
+        bk.check_tentative(&mut st, &env, &[], &[&c_good_target], false, &Limits::NONE).unwrap();
         if let BuildKernel::Background(w) = &bk {
-            assert!(w.kept.unresolved.iter().any(|&(n, _)| n == target_n));
+            assert!(w.kept.unresolved.iter().any(|u| u.name == target_n));
         }
         bk.commit_module(Provenance::Source).unwrap();
         if let BuildKernel::Background(w) = &bk {
@@ -6811,7 +7020,7 @@ mod tests {
 
         // Simulate `install_stand_in` publishing a same-named ill-typed decl BEFORE `begin_module`.
         let bad_idx = env.push(c_bad_target.clone());
-        bk.published(&env, bad_idx);
+        bk.published(&st, &env, bad_idx);
         bk.begin_module(native(1)).unwrap();
         let err = bk.check_stand_in(&st, &env, &[&c_nat, &c_zero, &c_bad_target], &Limits::NONE).unwrap_err();
         assert_eq!(err.kind, "kernel", "expected kernel rejection of ill-typed target, got {err:?}");
@@ -6847,7 +7056,7 @@ mod tests {
         bk.rollback_module().unwrap();
 
         bk.begin_module(native(2)).unwrap();
-        bk.check_tentative(&st, &env, &[], &[&c_nat, &c_zero, &c_good_target], false, &Limits::NONE).unwrap();
+        bk.check_tentative(&mut st, &env, &[], &[&c_nat, &c_zero, &c_good_target], false, &Limits::NONE).unwrap();
         assert!(bk.check_stand_in(&st, &env, &[&c_valid], &Limits::NONE).is_err());
         assert!(bk.commit_module(Provenance::StandIn).is_err());
         bk.rollback_module().unwrap();
@@ -6873,15 +7082,215 @@ mod tests {
             assert!(!w.kept.in_module());
         }
         let mut root_env = Env::new(vec![]);
-        bk_root.check_tentative(&st, &root_env, &[], &[&c_valid], false, &Limits::NONE).unwrap();
+        bk_root.check_tentative(&mut st, &root_env, &[], &[&c_valid], false, &Limits::NONE).unwrap();
         let root_idx = root_env.push(c_valid.clone());
-        bk_root.published(&root_env, root_idx);
+        bk_root.published(&st, &root_env, root_idx);
         if let BuildKernel::Background(w) = &bk_root {
             assert!(w.kept.unresolved.is_empty(), "non-module published must resolve unresolved entries");
             assert!(w.kept.confirmed.contains(&Confirmed::At(root_idx)));
         }
         drop(bk_root);
         root_thread.join().unwrap();
+    }
+
+    #[test]
+    fn pending_decide_identity_confirm_mismatch_probe_and_commit_guard() {
+        use std::os::fd::AsRawFd;
+        let start_pair = || {
+            let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+            let client_rw = client.try_clone().unwrap();
+            let client_r = client;
+            let client_fd = client_r.as_raw_fd();
+            let server_rw = server.try_clone().unwrap();
+            let server_r = server;
+            let server_thread = std::thread::Builder::new()
+                .stack_size(crate::stack::STACK_BYTES)
+                .spawn(move || {
+                    let mut ep = Endpoint::local();
+                    let mut out = BufWriter::new(server_rw);
+                    let mut inp = BufReader::new(server_r);
+                    send(&mut out, &ep.response(Ok(ep.id.bytes().to_vec()), None, false)).unwrap();
+                    let trust = std::sync::Mutex::new(TrustState::new());
+                    let _ = requests(&mut test_kernel(), &mut inp, &mut out, &mut ep, &mut None, &trust);
+                })
+                .unwrap();
+            let bk = Worker::ready(None, Box::new(client_rw), Box::new(client_r), client_fd).unwrap();
+            (bk, server_thread)
+        };
+
+        let mut st = Store::empty();
+        let one = st.lv.one();
+        let type0 = st.sort(one);
+        let prop = st.prop();
+        let p_n = st.names.of("P");
+        let p_e = st.cnst(p_n, &[]);
+        let hp_n = st.names.of("hp");
+        let hp_e = st.cnst(hp_n, &[]);
+        let lem_n = st.names.of("decide_proof_1");
+        let lem_e = st.cnst(lem_n, &[]);
+        let dep_n = st.names.of("uses_decide_proof");
+        let c_p = BuildKernel::persist_const(&mut st, &Const { name: p_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false }).unwrap();
+        let c_hp = BuildKernel::persist_const(&mut st, &Const { name: hp_n, lparams: vec![], ty: p_e, kind: Kind::Axiom, unsafe_: false }).unwrap();
+        // Build `c_lem_ephemeral` BEFORE persisting so its `Expr`s are genuinely ephemeral, then persist a
+        // separate copy so persistence + rewind survival is exercised.
+        let lem_ty_ephem = st.pi(Name::ANON, crate::expr::BI::Default, p_e, p_e);
+        let b0 = st.bvar(0);
+        let lem_val_ephem = st.lam(Name::ANON, crate::expr::BI::Default, p_e, b0);
+        assert!(!st.ex.is_lasting(lem_ty_ephem) && !st.ex.is_lasting(lem_val_ephem));
+        let c_lem_ephemeral = Const {
+            name: lem_n,
+            lparams: vec![],
+            ty: lem_ty_ephem,
+            kind: Kind::Thm { value: crate::env::LazyExpr::from(lem_val_ephem), all: Block::Alone },
+            unsafe_: false,
+        };
+        let c_lem_persisted = BuildKernel::persist_const(&mut st, &c_lem_ephemeral).unwrap();
+        assert!(st.ex.is_lasting(c_lem_persisted.ty));
+        assert_ne!(c_lem_ephemeral.ty, c_lem_persisted.ty, "ephemeral and persisted Expr IDs must differ");
+        // Same name, DIFFERENT (ill-typed) constant: `Type` has no proof `hp : P`.
+        let c_lem_bad = BuildKernel::persist_const(&mut st, &Const {
+            name: lem_n,
+            lparams: vec![],
+            ty: type0,
+            kind: Kind::Thm { value: crate::env::LazyExpr::from(hp_e), all: Block::Alone },
+            unsafe_: false,
+        }).unwrap();
+        let c_dep = BuildKernel::persist_const(&mut st, &Const {
+            name: dep_n,
+            lparams: vec![],
+            ty: lem_ty_ephem,
+            kind: Kind::Thm { value: crate::env::LazyExpr::from(lem_e), all: Block::Alone },
+            unsafe_: false,
+        }).unwrap();
+        let native = |index: u32| NativeModule {
+            index,
+            name: format!("PD{index}"),
+            imports: Vec::new(),
+            partial_axioms: Vec::new(),
+        };
+
+        // 1. Identical publication confirms `pending_decide` across an ephemeral `Store` rewind and skips re-checking;
+        // unconsumed `pending_decide` blocks both `command_checkpoint` and `commit_module(Provenance::Source)`.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(0, "PD0").unwrap();
+            let mut env = Env::new(vec![c_p.clone(), c_hp.clone()]);
+            bk.begin_module(native(0)).unwrap();
+            bk.check(&st, &env, &[&c_p, &c_hp]).unwrap();
+            bk.check_pending_decide(&mut st, &env, &[], &c_lem_ephemeral, &Limits::NONE).unwrap();
+            // Simulate declaration-end ephemeral rewind between check and publication.
+            st.ex.rewind();
+            st.lv.rewind();
+            assert!(bk.command_checkpoint(env.len()).is_err(), "unconsumed pending decide must block checkpoint");
+            assert!(bk.commit_module(Provenance::Source).is_err(), "unconsumed pending decide must refuse commit");
+            let idx = env.push(c_lem_persisted.clone());
+            bk.published(&st, &env, idx);
+            if let BuildKernel::Background(w) = &bk {
+                assert!(w.kept.unresolved.is_empty(), "identical publication must consume pending decide");
+                assert!(w.kept.confirmed.contains(&Confirmed::At(idx)));
+                assert!(w.kept.unchecked(&st, &[&c_lem_persisted], &env).is_empty(), "confirmed lemma must not re-check");
+            }
+            bk.check(&st, &env, &[&c_lem_persisted]).unwrap();
+            assert!(bk.take_refusals().is_empty());
+            bk.commit_module(Provenance::Source).unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
+
+        // 2. Same-name DIFFERENT constant published via `published`: must NOT confirm, must retract and refuse on check.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(1, "PD1").unwrap();
+            let mut env1 = Env::new(vec![c_p.clone(), c_hp.clone()]);
+            bk.begin_module(native(1)).unwrap();
+            bk.check(&st, &env1, &[&c_p, &c_hp]).unwrap();
+            bk.check_pending_decide(&mut st, &env1, &[], &c_lem_persisted, &Limits::NONE).unwrap();
+            let bad_idx = env1.push(c_lem_bad.clone());
+            bk.published(&st, &env1, bad_idx);
+            if let BuildKernel::Background(w) = &bk {
+                assert!(w.kept.unresolved.is_empty(), "mismatched publication must clear stale unresolved");
+                assert!(!w.kept.confirmed.contains(&Confirmed::At(bad_idx)), "mismatched constant must not confirm");
+                assert_eq!(w.kept.unchecked(&st, &[&c_lem_bad], &env1).len(), 1, "mismatched constant must still check");
+            }
+            assert!(!bk.declared(&st, lem_n), "mismatched publication must retract old tentative layer");
+            bk.check(&st, &env1, &[&c_lem_bad]).unwrap();
+            let refusals = bk.take_refusals();
+            assert_eq!(refusals.len(), 1, "kernel must refuse the mismatched ill-typed constant, got {refusals:?}");
+            bk.rollback_module().unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
+
+        // 3. Same-name DIFFERENT constant arriving via `Kept::resolve` (without `published`): must NOT confirm and must refuse.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(2, "PD2").unwrap();
+            let mut env2 = Env::new(vec![c_p.clone(), c_hp.clone()]);
+            bk.begin_module(native(2)).unwrap();
+            bk.check(&st, &env2, &[&c_p, &c_hp]).unwrap();
+            bk.check_pending_decide(&mut st, &env2, &[], &c_lem_persisted, &Limits::NONE).unwrap();
+            let bad_idx2 = env2.push(c_lem_bad.clone());
+            // Exercise `Worker::resolve` directly (without `published`): must retract stale layer and not confirm `bad_idx2`.
+            if let BuildKernel::Background(w) = &mut bk {
+                let env_view = Declarations::branch(&env2, None, w.own_from);
+                w.resolve(&st, env_view);
+                assert!(w.kept.unresolved.is_empty(), "resolve must clear mismatched unresolved entry");
+                assert!(!w.kept.confirmed.contains(&Confirmed::At(bad_idx2)), "resolve must not confirm mismatched constant");
+                assert_eq!(w.kept.unchecked(&st, &[&c_lem_bad], env_view).len(), 1);
+            }
+            assert!(!bk.declared(&st, lem_n), "resolve must retract stale pending decide layer on mismatch");
+            bk.check(&st, &env2, &[&c_lem_bad]).unwrap();
+            let refusals2 = bk.take_refusals();
+            assert_eq!(refusals2.len(), 1, "resolve must reject mismatched constant and re-check it, got {refusals2:?}");
+            if let BuildKernel::Background(w) = &bk {
+                assert!(w.kept.fallbacks.contains_key(&bad_idx2), "refused mismatched constant must record a kernel fallback");
+            }
+            bk.rollback_module().unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
+
+        // 4. Intervening `probe_declarations` with dependent staged prefix referencing `lem_n` must retract
+        // the pending decide layer cleanly and succeed with zero duplicate-declaration refusal.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(3, "PD3").unwrap();
+            let env3 = Env::new(vec![c_p.clone(), c_hp.clone()]);
+            bk.begin_module(native(3)).unwrap();
+            bk.check(&st, &env3, &[&c_p, &c_hp]).unwrap();
+            bk.check_pending_decide(&mut st, &env3, &[], &c_lem_persisted, &Limits::NONE).unwrap();
+            let probe_refusals = bk.probe_declarations(
+                &mut st,
+                &env3,
+                &[],
+                &[(c_lem_persisted.clone(), CheckLimit::default())],
+                &[&c_dep],
+                false,
+                &Limits::NONE,
+            ).unwrap();
+            assert!(probe_refusals.is_empty(), "dependent staged probe must succeed without duplicate error: {probe_refusals:?}");
+            assert!(!bk.declared(&st, lem_n), "probe must leave pending decide retracted");
+            bk.commit_module(Provenance::Source).unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
+
+        // 5. Scoped `retract_pending_decide` retracts only the owned pending decide name, leaving parent layers intact.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(4, "PD4").unwrap();
+            let env4 = Env::new(vec![c_p.clone(), c_hp.clone()]);
+            bk.begin_module(native(4)).unwrap();
+            bk.check(&st, &env4, &[&c_p, &c_hp]).unwrap();
+            bk.check_pending_decide(&mut st, &env4, &[], &c_lem_persisted, &Limits::NONE).unwrap();
+            bk.retract_pending_decide(&env4, &[p_n]);
+            assert!(bk.declared(&st, p_n) && bk.declared(&st, lem_n), "retract_pending_decide must ignore non-owned names");
+            bk.retract_pending_decide(&env4, &[lem_n]);
+            assert!(bk.declared(&st, p_n) && !bk.declared(&st, lem_n), "retract_pending_decide must retract owned decide layer");
+            bk.commit_module(Provenance::Source).unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
     }
 
     #[test]

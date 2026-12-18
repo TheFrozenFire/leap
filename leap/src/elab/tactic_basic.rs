@@ -1022,11 +1022,36 @@ impl<C: Core> Elab<C> {
             let saved = self.save_env();
             let made = self.module_aux_lemmas.len();
             let n = self.mk_aux_lemma_kind(lps.clone(), p, v, "_proof", true, false, false)?;
-            // `mkAuxLemma` under `Elab.async := false`: the kernel's verdict on a new lemma is the tactic's, though our
-            // build checks the command's declarations after it (the lemma is checked here, then left to that check).
-            if self.module_aux_lemmas.len() > made && let Some(c) = self.m.find(n).cloned() {
-                let verdict = self.m.check_declarations(&[&c]);
-                self.m.retract_declarations(&[n])?;
+            // `mkAuxLemma` under `Elab.async := false`: the kernel's verdict on a new lemma is the tactic's.
+            // Check the actual queued `AuxDecl` (never `m.find`, which may return an exported axiom or provisional
+            // overlay). For a closed, safe, standalone theorem, keep the checked lemma in an owned pending tentative
+            // layer so identical publication consumes it without re-checking.
+            if self.module_aux_lemmas.len() > made
+                && let Some(a) = self.aux_decls.last().filter(|a| a.name == n).cloned()
+            {
+                let (ty, value) = (
+                    crate::env::strip_unexported_mdata(self.m.st(), a.ty),
+                    crate::env::strip_unexported_mdata(self.m.st(), a.value),
+                );
+                let c = crate::env::Const {
+                    name: a.name,
+                    lparams: a.lparams.clone(),
+                    ty,
+                    kind: a.const_kind(value),
+                    unsafe_: a.unsafe_,
+                };
+                let verdict = if let Some(ex) = self.native_decl_open_refusal(&c)? {
+                    Err(ex)
+                } else if !a.unsafe_
+                    && a.kind == super::decl::AuxKind::Thm
+                    && a.kernel_replacement.is_none()
+                {
+                    self.m.check_pending_decide(&c)
+                } else {
+                    let verdict = self.m.check_declarations(&[&c]);
+                    self.m.retract_declarations(&[n])?;
+                    verdict
+                };
                 if let Err(e) = verdict {
                     let report = self.m.take_kernel_report();
                     self.restore_env(&saved);

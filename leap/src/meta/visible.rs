@@ -294,7 +294,7 @@ impl Meta {
         }
         self.branch_take_up(c.name);
         if let Some(kernel) = &mut self.kernel {
-            kernel.published(&self.env, i);
+            kernel.published(&self.st, &self.env, i);
         }
     }
     /// Register an artifact-backed constant lazily during `Zygote::install` (`restore_artifact`) without decoding its
@@ -313,7 +313,7 @@ impl Meta {
         }
         self.branch_take_up(name);
         if let Some(kernel) = &mut self.kernel {
-            kernel.published(&self.env, i);
+            kernel.published(&self.st, &self.env, i);
         }
     }
     /// `c`, the module's checked constant of its name, in place of the installation the module's elaboration had
