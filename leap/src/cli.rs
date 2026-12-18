@@ -2544,8 +2544,6 @@ fn run_leap_lean(
                 };
                 let keep_external_deps = (!is_ad_hoc && !stripped_weak) || target_is_root;
                 restrict_plan_to_module(&mut plan, &target_name, keep_external_deps);
-                // Lake builds the file's setup alone, not its IR.
-                plan.elab_only_targets = vec![target_name.clone()];
                 if let Some(target_mod) = plan.modules.iter_mut().find(|m| m.name == target_name) {
                     apply_lean_invocation(target_mod, mode, defines);
                 }
@@ -2565,8 +2563,6 @@ fn run_leap_lean(
                             apply_lean_invocation(m, mode, defines);
                         }
                     }
-                    // Lake builds the file's setup alone, not its IR.
-                    plan.elab_only_targets.clone_from(&modules);
                     return if ws.build_with_target_file(&mut plan, &modules, cfg, update_set && !stripped_weak, raw_target_file) { 1 } else { 0 };
                 }
                 Err(PlanError::UnknownTarget) => {
@@ -3685,6 +3681,8 @@ impl Workspace {
         update_set: bool,
         raw_target_file: Option<&str>,
     ) -> bool {
+        // Lake builds the file's setup alone, not its IR.
+        plan.elab_only_targets = modules.to_vec();
         self.build_inner(plan, modules, cfg, update_set, false, raw_target_file)
     }
 
@@ -5892,7 +5890,7 @@ fn emit_status_row_to_writers(
     stderr_w: &mut dyn std::io::Write,
 ) -> Vec<String> {
     let status = row["status"].as_str();
-    if status == Some("blocked") {
+    if status == Some("blocked") && cfg.is_raw_lean() {
         return Vec::new();
     }
     let m = row["module"].as_str().expect("a status row's module");
@@ -5948,6 +5946,17 @@ fn emit_status_row_to_writers(
     };
     let denom = total.max(index);
     let progress = format!("[{index}/{denom}]");
+    if status == Some("blocked") {
+        // A module whose imports failed: its job and its `irArts` job fail with them and log nothing, which Lake
+        // shows only in verbose progress.
+        if cfg.show_progress() && !cfg.use_ansi && cfg.is_verbose() {
+            writeln!(w, "✔ {progress} Ran {m}").expect("write the build's log");
+            if !scope.no_ir_arts.contains(stripped.as_str()) {
+                writeln!(w, "✔ {progress} Ran {m}:irArts").expect("write the build's log");
+            }
+        }
+        return Vec::new();
+    }
     let mut lines: Vec<(&'static str, String)> = plan_warnings
         .get(stripped.as_str())
         .map(|ws| ws.iter().map(|w| ("warning", w.clone())).collect())
@@ -10942,6 +10951,13 @@ package dep
         let err = String::from_utf8(err_buf).expect("utf-8 stderr");
         assert!(err.ends_with("✔ [1/2] Ran Ext.WarnA:irArts\n"), "got: {err}");
         assert_eq!(err.matches("designed for use with the module system").count(), 1, "got: {err}");
+        // A blocked importer's jobs show only in verbose progress, with nothing logged.
+        let row_blocked = serde_json::json!({"module": "App.UsesA", "status": "blocked", "cached": false});
+        let (failed, _out, err) = emit_captured(&row_blocked, "", 2, 2, cfg_verbose, false, &scope_a);
+        assert!(failed.is_empty(), "got: {failed:?}");
+        assert_eq!(err, "✔ [2/2] Ran App.UsesA\n✔ [2/2] Ran App.UsesA:irArts\n");
+        let (failed, _out, err) = emit_captured(&row_blocked, "", 2, 2, cfg_default, false, &scope_a);
+        assert!(failed.is_empty() && err.is_empty(), "got: {failed:?} {err}");
 
         // Unrelated scheduled-only dependency (`Ext.WarnA` during dep-miss build of `App.UsesB`):
         // must NEVER fail `--wfail` or leak into raw lean whether cached or fresh.

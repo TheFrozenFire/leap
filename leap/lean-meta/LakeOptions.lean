@@ -448,6 +448,7 @@ def pkgConfigJ (pkg : Package) (lakeOpts : NameMap String) : Json :=
     ("globs", Json.arr (lib.config.globs.map globJ)),
     ("precompileModules", toJson lib.config.precompileModules),
     ("hasExtraDeps", toJson (!lib.config.needs.isEmpty || !lib.extraDepTargets.isEmpty)),
+    ("elabOnlyDefault", toJson (lib.defaultFacets.all (· == LeanLib.elabArtsFacet))),
     ("lean", leanCfgJ lib.config.toLeanConfig)
   ]
   let exes := pkg.leanExes.map fun exe => Json.mkObj [
@@ -753,7 +754,8 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
         ("precompile", toJson lib.precompileModules),
         ("allowNonModules", toJson lib.allowNonModules),
         ("requiresModuleSystem", toJson lib.requiresModuleSystem),
-        ("hasNatives", toJson (hasNatives lib))
+        ("hasNatives", toJson (hasNatives lib)),
+        ("elabOnlyDefault", toJson (lib.defaultFacets.all (· == LeanLib.elabArtsFacet)))
       ]
     for exe in pkg.leanExes.reverse do
       exes := exes.push <| Json.mkObj [
