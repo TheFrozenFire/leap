@@ -52,7 +52,7 @@ $$\text{Rust source} \xrightarrow{\text{Charon + Aeneas}} \text{Extracted Lean} 
 | Layer | Role | Location |
 | --- | --- | --- |
 | **Rules** | Lean's idealized typing rules in metalean, extended with nested inductive blocks and generalized structure eta | [metalean](metalean/Metalean) |
-| **Metatheory** | Definitional inversion, unique typing, weak-head subject reduction, and set-theoretic model soundness and consistency | [metalean](metalean/Metalean) |
+| **Metatheory** | Diagonal definitional inversion, unique typing, weak-head subject reduction, and set-theoretic model soundness and consistency | [metalean](metalean/Metalean) |
 | **Lean value kernel** | Value-based specification kernel in Lean, proved sound against the metatheory's contract | [Checker/Value](metalean/Metalean/Checker/Value) |
 | **Refinement** | Aeneas translation of the Rust crate into Lean and end-to-end proofs at Leap's typed kernel interface | [refinement](refinement) |
 
@@ -97,7 +97,7 @@ The known cases where Leap's inductive admission checks decline or reject a safe
 - Nested blocks triggering Leap's ordinary-group cycle or own-prefix guards, its auxiliary index-level check, or (only for `Prop`/`Sort u` blocks nesting through an already-nested container) its zero-rank check.
 - Raw declarations relying on stock's late checking of constructor parameter domains or dropped nested parameters in an environment that already contains the new constructors and recursors.
 
-Outside the proof: strengthening has no counterpart in upstream metalean or this fork, off-diagonal no-confusion (such as `Sort` vs `forallE`) is not stated as a separate lemma, and neutral/spine inversion, Church-Rosser (bypassed by domain semantics), termination, normalisation, and completeness are not proved.
+Outside the proof: strengthening has no counterpart in upstream metalean or this fork, off-diagonal no-confusion (such as `Sort` vs `forallE`) is not stated as a separate lemma, and neutral/spine inversion, Church-Rosser (bypassed by domain semantics), termination, normalisation, and completeness are not proved. See [REFERENCE.md](REFERENCE.md) for exact metatheory theorem names, source files, and inductive guards.
 
 ### Relation to other verified checkers
 
@@ -124,7 +124,7 @@ The refinement proof translates the `leap-kernel` Rust crate into Lean 4.36.0 us
 - **Micro-pass audit:** [REPRODUCE.md](aeneas/REPRODUCE.md) §5 documents a static audit of all 62 pass-list entries and post-list stages in `aeneas-pp` under Leap's extraction flags.
 - **Drop, lock, and opaque-source checks:** the translation script checks drop-elaborated MIR for guard drops, staged drops, and staging locks, and checks LLBC against opaque-source rules with control tests.
 - **Release codegen parity:** both Charon passes run with `-Cdebug-assertions=no` and `-Coverflow-checks=no`, matching release builds.
-- **Verbatim output and digests:** generated Lean files are copied with no post-extraction rewrites, checked against external templates, and stamped with source, script, generated-file, and ABI digests verified by `audit/check-image.py`.
+- **Verbatim output and digests:** generated Lean files are copied with no post-extraction rewrites, checked against external templates, and stamped in `Generated.stamp` with sources, `translate.sh`, and generated-file digests. `audit/check-image.py` recomputes those three digests and separately checks the linked ABI fingerprint against `FunsExternal.lean` (see [REFERENCE.md](REFERENCE.md) for the script and file list).
 
 To reproduce the extraction after installing the pinned toolchain and building `charon-pp` and `aeneas-pp`:
 
@@ -151,7 +151,7 @@ bash ../audit/run.sh OUT ""
 - **Axiom and sorry audit:** `ReleaseAudit` and `scripts/end_walk.lean` check every theorem across the proof libraries against the permitted library boundary and confirm zero `sorryAx` dependencies.
 - **Pinned statement manifest:** the build compares elaborated types, predicate bodies, and constructor fields reachable from exported claims against the reviewed manifest (`audit/contracts/expected.tsv`), catching unintended statement drift.
 - **Independent replay and negative fixtures:** `audit/run.sh` runs prebuild integrity checks (`check-image.py`, import checks, statement-file checks), `lake build`, negative audit fixtures, and `leanchecker --fresh` replay.
-- **Release coverage:** production coverage helpers verify supplied call lists against the modeled session and multi-process alphabets, while [release consumer inventories](consumer-inventory/README.md) pair compiler captures with executable digests. See [Assumptions and evidence](ASSUMPTIONS.md) for applying the theorems to a shipped build.
+- **Release coverage:** production coverage helpers verify supplied call lists against the modeled session and multi-process alphabets, while [release consumer inventories](consumer-inventory/README.md) pair compiler captures with executable digests. See [REFERENCE.md](REFERENCE.md) for registered audit claims and library boundaries, and [Assumptions and evidence](ASSUMPTIONS.md) for applying the theorems to a shipped build.
 
 ## Design notes
 

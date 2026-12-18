@@ -2,7 +2,7 @@
 
 `leap-kernel` accelerates fourteen binary `Nat` operations (`add`, `sub`, `mul`, `pow`, `div`, `mod`, `gcd`, `beq`, `ble`, `land`, `lor`, `xor`, `shiftLeft`, `shiftRight`) on numerals using big integers (`kernel/src/native.rs`).
 
-An operation runs natively only after its installed definition satisfies a finite set of equation schemas. From those schemas, $\mathrm{op}\,(N\,a)\,(N\,b) \equiv N\,(f\,a\,b)$ (or the corresponding `Bool` literal) follows for all numerals by induction in the metatheory (`verified_eq` and `native_row_sound` in `theory/Model/Native/Ops.lean`), matching metalean's verified accelerations targeting Lean 4.35 definitions.
+An operation runs natively only after its installed definition satisfies a finite set of equation schemas. From those schemas, $\mathrm{op}\,(N\,a)\,(N\,b) \equiv N\,(f\,a\,b)$ (or the corresponding `Bool` literal of $f\,a\,b$) follows for all numerals by induction in the metatheory (`verified_eq` and `native_row_sound` in `theory/Model/Native/Ops.lean`), matching metalean's verified accelerations (`Checker/Fast/Acceleration/`) targeting Lean 4.35 definitions.
 
 ## Schemas
 
@@ -12,11 +12,12 @@ A single generic lemma recovers an open metalean `Rule Γ lhs rhs T` from that c
 
 | Family | Operations | Verified equations |
 | --- | --- | --- |
-| **Primitive recursion** | `add`, `sub`, `mul`, `pow`, `beq`, `ble`, `shiftLeft` | Base and successor equations on the second argument (both for `beq`, `ble`), with `sub` via `pred`, `mul` over `add`, `pow`/`shiftLeft` over `mul` |
+| **Primitive recursion** | `add`, `sub`, `mul`, `pow`, `beq`, `ble`, `shiftLeft` | Base and successor equations on the second argument (both for `beq`, `ble`), with `sub` via `pred`, `mul` over `add`, `pow`/`shiftLeft` over `mul` (as in metalean's `AccelVerify`) |
 | **Right shift** | `shiftRight` | `x >>> 0 ≡ x` and `x >>> succ y ≡ (x >>> y) / 2` over `div` |
-| **Fuel recursion** | `div`, `mod` | `Nat.div.go`, `Nat.modCore.go`, and `mod`'s wrapper: `1 ≤ y` entry via `Nat.decLe`, step recursion on `x - y` with typed `Nat.div_rec_fuel_lemma`, building on `sub` and `ble` |
-| **`WellFounded.Nat.fix`** | `gcd`, `land`, `lor`, `xor` | Functional `G` from the body, `fix.go` unfolding with typed `WellFounded.Nat.fix._proof_1`, `eager`, per-op zero/halving steps (`Nat.bitwise`), and 4 truth-table schemas, building on `mod`, `beq`, `div`, `add` |
-| **Decidability** | `Decidable`, `dite`, `Nat.decLe`, `instDecidableEqNat`/`Bool` | `dite` reduction on `Decidable.intro` in both branches and unfolding of decidability instances to `ble`, `beq`, and literal comparison |
+| **Fuel recursion** | `div`, `mod` | `Nat.div.go`, `Nat.modCore.go`, and `mod`'s wrapper: `1 ≤ y` entry via `Nat.decLe` starting `go y hy (succ x) x (Nat.lt_succ_self x)`; each step tests `y ≤ x` and recurs on `x - y` with typed `Nat.div_rec_fuel_lemma x y fuel hy hle h`, building on `sub` and `ble` |
+| **`WellFounded.Nat.fix`** | `gcd` | Functional `G` from the body, `fix.go` unfolding with typed `WellFounded.Nat.fix._proof_1 … : μ y < k`, `eager`, and `gcd`'s zero test and recursive call on `⟨n % m, m⟩` with its private `_proof_1`, building on `mod` and `beq` |
+| **`WellFounded.Nat.fix`** | `land`, `lor`, `xor` (via `Nat.bitwise`) | Functional `G` and `fix.go` unfolding as above, plus `Nat.bitwise`'s zero tests, halving call with its private `_proof_1`, low-bit test, and four truth-table schemas, building on `mod`, `beq`, `div`, and `add` |
+| **Decidability** | `Decidable`, `Bool.Reflects`, `dite`, `Nat.decLe`, `instDecidableEqNat`, `instDecidableEqBool` | `dite` reduction on `Decidable.intro` in both branches and unfolding of decidability instances to `ble`, `beq`, and literal comparison |
 
 ## Helpers and witnesses
 
@@ -32,7 +33,7 @@ Schema checks run on a fresh engine with native arithmetic disabled, a fresh sto
 
 An evaluator never runs schema checks directly. Instead:
 
-- When a declaration check or query (`whnf`, `isDefEq`, `check`) hits an unverified operation, it stops via its budget and records the wanted operation.
+- When a declaration check or a `Kernel.whnf` / `isDefEq` / `check` query hits an unverified operation, it stops via its budget and records the wanted operation.
 - Its owner (`check_declaration`, `Input::query`) verifies the operation's schemas on a separate engine and replays the check from the start.
 - Inductive checks record verdicts once up front before installing provisional rows, keeping those verdicts in later stages only under an identical resolution of engine-known names. Quotient checks use no native operations.
 

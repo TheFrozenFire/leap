@@ -20,13 +20,13 @@ python3 "$tools/check-data.py" "$record" data dist/bin
 | `summary/leap-elab/sites.json` | Typed source sites, monomorphic MIR boundaries, kernel callbacks with argument types/spans, dispatchers, forks, signals, and extern registrations |
 | `indirect.jsonl` | Possible target candidates (matched by signature or vtable across captured crates); empty lists mark sites with no captured Rust candidate |
 | `capture/*/mono.tsv` | Raw monomorphic instances, sources, and call edges |
-| `native/native.json` | Index of release native libraries; per-library JSONL records module/function indices, offsets, arities, and direct/adapter addresses verified against executable load segments |
+| `native/native.json` | Index of release native libraries (`leap_native_index`); per-library JSONL records module/function indices, offsets, arities, and direct/adapter addresses verified against executable load segments |
 
 How the mode walk summarizes reachability:
 
 - **Per-mode reachability:** Follows same-address-space MIR references from each mode's root (including inlined code, local address-taking, and local vtables) without merging cross-process re-exec targets or whole-binary indirect candidates from other modes.
 - **Cross-process handoffs:** Re-exec targets identified by literal process arguments are recorded separately in `modeSummary[mode].processHandoffs` and `processHandoffModes`.
-- **Unresolved indirect sites:** `modeSummary` reports `reachedNodes`, `indirectSites`, and same-address-space `withoutCandidates`, mirrored per manifest in `unresolvedByMode`. `otherCompiledOperations` lists definitions unreferenced in that mode's graph.
+- **Unresolved indirect sites:** `modeSummary` reports per-mode `reachedNodes`, `indirectSites`, and same-address-space `withoutCandidates`. Each manifest's `unresolvedByMode` records the `withoutCandidates` count per selected mode, and `otherCompiledOperations` lists operations with no reference from any of the manifest's selected roots.
 - **Runtime native libraries:** Native libraries supplied by a workspace at runtime carry their own descriptors outside `native/native.json`.
 
 ## Reproducing the capture

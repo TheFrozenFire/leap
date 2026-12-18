@@ -41,30 +41,20 @@ The command-line checker reads a [lean4export](https://github.com/leanprover/lea
 
 Unsafe and partial definition records whose `all` list names several constants form one mutual block (like `Declaration::MutualDefinitions`), with their records following each other consecutively in `all` order. Safe definition records sharing an `all` list are separate declarations, as in Lean.
 
-The tests require Python 3.10+ and the stock Lean toolchain installed by `elan toolchain install "$(cat verification/refinement/lean-toolchain)"`. Both `cargo test` and the regression oracle cache generated inputs under `target/fixtures/`. The PGO build uses the same toolchain to export `Init.Prelude`, while an ordinary `cargo build` needs only Rust.
+The tests require Python 3.10+ and the stock Lean toolchain installed by `elan toolchain install "$(cat verification/refinement/lean-toolchain)"`. The bundled `leanexport` writes declaration closures for `tests/`, and both `cargo test` and the regression oracle cache generated inputs under `target/fixtures/`. The PGO build uses the same toolchain to export `Init.Prelude`, while an ordinary `cargo build` needs only Rust.
 
 | Path | Contents |
 | --- | --- |
-| [`src/`](src) | The checker: ingest, term store, NbE evaluator and conversion, inductive types, quotients, and parallel checking |
+| [`src/`](src) | The checker: ingest, term store, NbE evaluator and conversion, inductive types, quotients, and parallel checking (see [API.md](API.md)) |
 | [`verification/`](verification) | Machine-checked Lean 4.36.0 soundness, set-model, and consistency proof for the typed checking engine, with zero `sorry`s |
 | [`verification/metalean/`](verification/metalean) | [metalean](https://github.com/intgrah/metalean) (Apache-2.0, copied at `8b370d94`), extended here with nested inductives and generalized structure eta |
 | [`tests/`](tests) | Regression oracle (Arena, con-leche, soundness witnesses, `deviations.tsv`) and multi-thread equivalence tests |
 
 The kernel does not have to match Lean's kernel exactly: the goal is a kernel that is sound, complete and practically as powerful as Lean's. Being stricter than Lean on inputs no elaborator produces is fine; rejecting anything real code needs is not.
 
-## Bootstrap images and frozen bases
+## Rust library API
 
-The `leap_kernel::snapshot` module persists and maps committed module-artifact replays (`write_bootstrap`, `load_bootstrap_mapped`, `load_bootstrap_mapped_root`) and shares immutable base states across sessions in memory (`freeze`, `thaw`). Base file names are keyed by the kernel build's ABI fingerprint.
-
-The binary format stores fixed-width little-endian arrays, offset-based pools, a dense declaration index, and precomputed open-addressing tables hashed with `leap-splitmix32-v1`. Loading validates the header, section bounds, widths, table capacities, and replay registry, then reads aligned slices via safe `bytemuck` APIs on a little-endian host with no per-object decoding or rehashing at load time.
-
-- **Storage boundary:** `storage::Base` and `storage::Map` form the boundary for translation and proofs. A base denotes an immutable sequence whose references stay valid for its lifetime, arenas append above the base, forks share the base with independent mutable suffixes, and mutable map entries or deletions shadow the base.
-- **Lazy decoding and evaluation:** Pages decode on first access (names, declarations, and literal payloads). The evaluator borrows contiguous slices for ordinary frozen terms and falls back to packed records on a miss.
-- **Proof coverage:** The soundness proofs cover storage usage and snapshot load/write code under the documented file, mapping, host, and artifact-provenance rules (undisturbed staging files, byte-stable mapped backing, and matching bytes from an earlier commit or write; see [base assumptions](../lab/ideas/kernel-soundness/stateful-layer-premises.md)).
-
-## Typed declarations
-
-The typed Rust API submits declarations directly through kernel handles without export indices or JSON:
+Leap calls `leap-kernel` directly through its typed Rust interface without export indices or JSON:
 
 ```rust
 use leap_kernel::{
@@ -85,25 +75,8 @@ input.declare(Declaration::Definition {
 input.flush()?;
 ```
 
-- **Handles and terms:** Names, expressions, and universe levels are interned on an `Input` (anonymous name is `0`, zero universe is `0`) and stay valid while referenced. Binders use de Bruijn indices, and elaborator metadata does not affect kernel expressions.
-- **Declaration kinds:** `Declaration` covers axioms, definitions (with hints and safety), theorems, opaque constants, inductive blocks, and the four quotient primitives. Inductive blocks validate the whole mutual package and generate all recursors (including nested ones), so callers cannot submit raw constructors or recursors.
-- **Queuing and flush:** `declare` queues safety, dependency, scope, and typing checks shared with the NDJSON path, and `flush` finishes queued checks and reports the first error in submission order. Candidates enter the environment before checking, so after an error roll back an active checkpoint or discard the input. Typed declarations never rewind generated terms.
-- **Structured diagnostics:** `KernelException` returns expression handles imported into the returning input, retaining source binder handles on local entries and let mismatches while keeping kernel syntax nameless. `Error::provisional_constants()` returns provisionally installed signatures (including nested auxiliaries). `KernelException::Other` preserves Lean 4.35's message text, while the CLI adds declaration and line prefixes separately.
+- **Typed declarations and transactions:** Intern names, levels, and de Bruijn expressions on an `Input`, submit declarations with `declare` (ordinary safe declarations queue until `flush`), and wrap tentative work in nested `checkpoint` / `commit_checkpoint` / `rollback` transactions.
+- **Bootstrap images and frozen bases:** Persist and memory-map committed module-artifact replays (`write_bootstrap`, `load_bootstrap_mapped`) or share immutable base states in memory across sessions (`freeze`, `thaw`) with zero load-time decoding.
+- **Import roots:** Run isolated `importModules` / `mkEmptyEnvironment` environments in dedicated root views that publish nothing and isolate protected builtin spellings.
 
-### Checkpoints, rollback, and handle lifetimes
-
-`checkpoint` finishes earlier checks and opens a nested transaction over the accepted prefix, closed innermost first with `commit_checkpoint` or `rollback`. Committing folds declarations into the enclosing transaction, while a failed transaction rejects further declarations, checkpoints, and flushes until rolled back.
-
-Rollback joins all workers, discards queued jobs, restores environment state and journals without copying or scanning the base environment, resets value stores and scratch caches, and leaves the enclosing transaction active. Do not retain storage forks or environment snapshots across transaction operations.
-
-- **Preserved handles:** Handles created before a checkpoint survive `declare`, `flush`, freezing, cache resets, and rollback (including handles created immediately before the checkpoint). Handles created after the checkpoint are invalidated and their IDs may be reused, so callers must clear memo entries for them.
-- **Copy names on rollback:** Rollback forgets module-view copy names minted by `Input::declaration_name` (even those minted before the checkpoint) so display names resolve to themselves again. Mint copy names again after rolling back.
-- **Identical redeclarations:** Re-submitting an identical typed declaration (same kind, safety, universe parameters, type, body, hints, and inductive group order) is accepted without re-checking or incrementing the declaration count. Partially matching blocks or differing fields error, and the NDJSON reader rejects all duplicates.
-
-## Import roots
-
-An import root represents the environment a running Lean program creates with `importModules` or `mkEmptyEnvironment`. Each root uses its own `Input` (empty or loaded from a dependencies bootstrap image), imports the relevant build-module sections, and enters a root view with a partial-axiom mask whose checkpoint is never committed.
-
-A root input publishes nothing (`write_bootstrap`, `freeze`, module-artifact commits, and the export reader all refuse it) and declares only inside its view. Protected spellings and fixed builtin names always receive fresh copy names in a root view rather than occupying their exact keys, so root-declared types never hijack builtins while imported builtins keep their exact keys. Root quotient primitives are copies as well and resolve `Eq` through the root's view, matching stock Lean.
-
-The elaborator runs each root's kernel in its own worker process, started at the root's first check and closed when its module finishes. A root can only import dependencies and build modules already loaded in that process.
+See [API.md](API.md) for the full Rust API reference, handle lifetimes, structured diagnostics, binary snapshot format, and import-root semantics.

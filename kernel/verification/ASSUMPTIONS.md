@@ -17,10 +17,10 @@ Applying the proof requires answering two independent questions:
 
 ## What a successful check means
 
-The [single-session theorem](refinement/layered/Layered/Theorem.lean) models a history of calls and answers on kernel states (called *inputs* in the code). At each point in that history, its conclusion gives:
+The [single-session theorems](refinement/layered/Layered/Theorem.lean) model a history of calls and answers on kernel states (called *inputs* in the code). At each point in that history, the theorems and their proofs establish:
 
 - **Soundness:** a well-formed metalean environment for all safe declarations whose checks have settled (passed checking and not been rolled back), justifying successful inspections and positive query answers under their stated conditions. A negative answer or refusal does not prove equality or typing is impossible.
-- **Set-theoretic model:** Assuming a strictly increasing infinite sequence of inaccessible cardinals, every typing and typed equality derivable in metalean holds in every set-theoretic model of a well-formed environment (in particular, every provable proposition is true in the model), and the consistency proof constructs such a model for each accepted dependency-closed part using only Lean's three standard axioms.
+- **Set-theoretic model:** Assuming a strictly increasing infinite sequence of inaccessible cardinals, every typing and typed equality derivable in metalean holds in every set-theoretic model of a well-formed environment under every valuation satisfying the context (in particular, every provable proposition is true in the model), and the consistency proof constructs such a model for each accepted dependency-closed part using only Lean's three standard axioms.
 - **Consistency:** If every accepted safe axiom on an input is one of `propext`, `Classical.choice`, and `Quot.sound` at their standard types, `Leap.Statement.kernel_consistent` gives a well-formed, consistent environment realizing all settled declarations (no closed term of type `∀ P : Prop, P`). Even when other declarations use `sorryAx`, `kernel_sound` gives the same guarantee for any dependency-closed subset (including required built-ins) using only those axioms.
 
 ### Error recovery and replacement axioms
