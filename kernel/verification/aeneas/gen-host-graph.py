@@ -2181,7 +2181,7 @@ end Leap.Statement
     (ROOT / "src/LeapRefinement/Host/Twin/Program.lean").write_text(text)
     emit_fine_programs(text, "src/LeapRefinement/Host/Twin/FineProgram.lean", ["LeapRefinement.Host.Twin.Program"],
                        ["pureWorkRun", "pureCatchRun", "pureDecodeUncached", "pureSessionImpl"])
-    m6 = source_arms(PURE_M6.read_text(), "noncomputable def m6SourceCall : (c : Leap.Statement.MultiProcess.Call) → SimpleArgsM6 c → Result (SimpleOutputM6 c)\n")
+    m6 = source_arms(PURE_M6.read_text(), "noncomputable def m6SourceCall : (c : MultiProcess.Call) → SimpleArgsM6 c → Result (SimpleOutputM6 c)\n")
     lines = []
     for p, call in m6:
         if call.startswith("sessionSourceCall "):
