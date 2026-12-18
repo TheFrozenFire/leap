@@ -706,10 +706,9 @@ def PrunedCacheOK (G : Ghost) (R : Rd) : Prop :=
         (∀ i, i < 64 → pnd.presence.val.testBit i = true → σ'.cell i = σ.cell i) ∧
         UsableBy (G.handles.env sl.env) (G.handles.env sl.pruned)))
 
-/-- Soundness invariant for canonical sparse-environment deduplication (`s.sparse_envs`). -/
-def SparseEnvsOK (G : Ghost) (R : Rd) : Prop :=
-  ∀ (subst : U32) (values : alloc.vec.Vec (U32 × nbe.V)) (canonical : nbe.EnvId),
-    ((subst, values), canonical) ∈ R.s.sparse_envs.contents.entries →
+/-- The canonical environment contains exactly the captured cells. -/
+def SparseEntry (G : Ghost) (R : Rd) (subst : U32) (values : alloc.vec.Vec (U32 × nbe.V))
+    (canonical : nbe.EnvId) : Prop :=
     ∃ (fo : Option (Assign → Assign)) (σ' : CEnv),
       R.SubstOptReads subst fo ∧ EnvRep R canonical σ' ∧
       σ'.substOpt = fo ∧
@@ -717,6 +716,26 @@ def SparseEnvsOK (G : Ghost) (R : Rd) : Prop :=
       (∀ i a, σ'.cell i = some a → ∃ p ∈ values.val, p.1.val = i ∧ ReadsVal R p.2 a) ∧
       UsableBy (LocalOrigin.joinList (values.val.map (fun p => G.handles.val p.2)))
         (G.handles.env canonical)
+
+theorem SparseEntry.mono {G G' R R' subst values canonical} (h : SparseEntry G R subst values canonical)
+    (hx : StoreExtends R R') (hg : GhostExtends G G' R) : SparseEntry G' R' subst values canonical := by
+    obtain ⟨fo, σ', hsub, hrep, hso, hall, hcell, hu⟩ := h
+    have hmapEq : values.val.map (fun p => G'.handles.val p.2) =
+        values.val.map (fun p => G.handles.val p.2) := by
+      apply List.map_congr_left
+      intro p hp
+      obtain ⟨a, ha, _⟩ := hall p hp
+      exact hg.valOrigin ha
+    refine ⟨fo, σ', hx.substOpt hsub, hrep.mono hx, hso,
+      fun p hp => let ⟨a, ha, hc⟩ := hall p hp; ⟨a, ha.mono hx, hc⟩,
+      fun i a hc => let ⟨p, hp, hi, ha⟩ := hcell i a hc; ⟨p, hp, hi, ha.mono hx⟩,
+      by rw [hmapEq, hg.envOrigin hrep]; exact hu⟩
+
+/-- Soundness invariant for canonical sparse-environment deduplication (`s.sparse_envs`). -/
+def SparseEnvsOK (G : Ghost) (R : Rd) : Prop :=
+  ∀ (subst : U32) (values : alloc.vec.Vec (U32 × nbe.V)) (canonical : nbe.EnvId),
+    ((subst, values), canonical) ∈ R.s.sparse_envs.contents.entries →
+    SparseEntry G R subst values canonical
 
 /-- Soundness invariant for the `(env, expr) ↦ keyEnv` sparse-key table (`s.sparse_keys`). -/
 def SparseKeysOK (W : World) (G : Ghost) (R : Rd) : Prop :=
@@ -779,18 +798,8 @@ theorem KeyEnvCacheOK.mono {W G G'} {R R' : Rd}
           (hk.pruned.2 sl (hprunedCache sl hsl (.inr hpne))).2 hpne
         exact ⟨σ, σ', pnd, h1.mono hx, h2.mono hx, hx.envs _ _ h3, h4, h5, h6, h7, h8, h9,
           by rw [hg.envOrigin h1, hg.envOrigin h2]; exact h10⟩⟩⟩
-  sparseEnvs subst values canonical hm := by
-    obtain ⟨fo, σ', hsub, hrep, hso, hall, hcell, hu⟩ := hk.sparseEnvs subst values canonical (hspEnvs _ _ _ hm)
-    have hmapEq : values.val.map (fun p => G'.handles.val p.2) =
-        values.val.map (fun p => G.handles.val p.2) := by
-      apply List.map_congr_left
-      intro p hp
-      obtain ⟨a, ha, _⟩ := hall p hp
-      exact hg.valOrigin ha
-    refine ⟨fo, σ', hx.substOpt hsub, hrep.mono hx, hso,
-      fun p hp => let ⟨a, ha, hc⟩ := hall p hp; ⟨a, ha.mono hx, hc⟩,
-      fun i a hc => let ⟨p, hp, hi, ha⟩ := hcell i a hc; ⟨p, hp, hi, ha.mono hx⟩,
-      by rw [hmapEq, hg.envOrigin hrep]; exact hu⟩
+  sparseEnvs subst values canonical hm :=
+    (hk.sparseEnvs subst values canonical (hspEnvs _ _ _ hm)).mono hx hg
   sparseKeys k keyEnv htab := by
     obtain ⟨env1, e, σ, σ', hkVal, h1, h2, hag, hres, hu⟩ := hk.sparseKeys k keyEnv (hspKeys k keyEnv htab)
     exact ⟨env1, e, σ, σ', hkVal, h1.mono hx, h2.mono hx, hag, hres,
