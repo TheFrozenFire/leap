@@ -249,6 +249,20 @@ pub(crate) fn ws_kernel_root(source: &Path) -> PathBuf {
     user.join("projects").join(format!("{name}-{}-ws-kernels", &identity.to_hex()[..16]))
 }
 
+/// Separate staging directory on the same filesystem as `cache_root(source)` for background
+/// dependency kernel image writes, outside the pruned snapshot directory.
+pub(crate) fn ws_dep_staging_root(source: &Path) -> PathBuf {
+    if let Some(run) = std::env::var_os(RUN_CACHE) {
+        return PathBuf::from(run).join(".ws-dep-staging");
+    }
+    let user = crate::elab::lean_meta::cache_dir();
+    if source.starts_with(&user) {
+        return user.join("ws-dep-staging");
+    }
+    let root = cache_root(source);
+    root.parent().unwrap_or(&root).join(".ws-dep-staging")
+}
+
 /// Bump `key`'s lease timestamp so LRU retention keeps recently hit entries alive.
 pub(crate) fn touch_lease(root: &Path, key: &str) {
     let lease_path = root.join(format!("{key}.lease"));
@@ -434,6 +448,7 @@ fn prune(root: &Path, current: &str, now: SystemTime, retention: Retention) -> s
         let entry = entry?;
         if !entry.file_type()?.is_dir() { continue; }
         let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') { continue; }
         // A key may contain dots (a bootstrap set's names the kernel base file).
         let key = name.strip_suffix(".tmp").unwrap_or(&name);
         if key == current {
@@ -862,6 +877,24 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(try_lease_existing(&project.0, "base").is_none());
+    }
+
+    #[test]
+    fn prune_ignores_dot_staging_dirs() {
+        let dir = fresh("dot-staging");
+        let root = dir.join("cache");
+        fs::create_dir_all(root.join(".ws-dep-staging/dep-staging-1")).unwrap();
+        fs::write(root.join(".ws-dep-staging/dep-staging-1/kernel.image"), b"img").unwrap();
+        for i in 0..4 {
+            let k = format!("snap-{i}");
+            let d = root.join(&k);
+            fs::create_dir_all(&d).unwrap();
+            SnapshotFiles::seal(&d, &k).unwrap();
+            let _ = open_lock(&root.join(format!("{k}.lease"))).unwrap();
+        }
+        prune(&root, "snap-3", SystemTime::now(), PROJECT).unwrap();
+        assert!(root.join(".ws-dep-staging/dep-staging-1/kernel.image").is_file());
+        assert!(!root.join(".ws-dep-staging.lease").exists());
     }
 
     #[test]

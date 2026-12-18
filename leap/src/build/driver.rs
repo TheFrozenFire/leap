@@ -804,7 +804,8 @@ fn build_with(
     let load = crate::instr::raw() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
     // Held to the end of the build, as the dependency snapshot's lease is.
-    let bootstrap_lease = bootstrap_lease_early.or_else(|| kernel_prep.map(|prep| prep.finish()));
+    let mut bootstrap_lease = bootstrap_lease_early.or_else(|| kernel_prep.map(|prep| prep.finish()));
+    let mut _live_ws_base_lease: Option<std::fs::File> = None;
     startup_phase("dependencies' kernel image", &mut phase);
     // A lanes build's startup ends when the zygote has warmed what the lanes share, just before it forks them.
     // For release packaging include the lazy reads during helper elaboration.
@@ -819,7 +820,7 @@ fn build_with(
     if !defer_kernel_init {
         if let Some(replay) = deferred_dep_replay.take() {
             if cx.e.m.kernel.is_some() {
-                deferred_dep_write = finish_live_ws_bootstrap(&mut cx, replay);
+                deferred_dep_write = finish_live_ws_bootstrap(&mut cx, replay, &mut bootstrap_lease, &mut _live_ws_base_lease);
             }
         } else if cx.e.m.kernel.is_some() {
             install_dependencies(&mut cx, bootstrap_lease.as_ref().expect("the dependencies' kernel image"));
@@ -2160,6 +2161,7 @@ struct DeferredDepKernelReplay {
     source: std::path::PathBuf,
     base_lease: Option<std::fs::File>,
     base_image: (std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
+    placed: Vec<crate::kernel::worker::SectionAt>,
     suffix_registered: Vec<(u32, String)>,
     suffix_imported: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt)>,
     recorded_order: Vec<(u32, crate::artifact::Hash)>,
@@ -2174,11 +2176,10 @@ struct DetachedDepKernelWrite {
     key: String,
     sections: Vec<(u32, crate::artifact::Hash)>,
     manifest_meta: Option<DepManifestMeta>,
-    _base_lease: Option<std::fs::File>,
 }
 
 impl DetachedDepKernelWrite {
-    fn finish(mut self, kernel: &mut Option<crate::kernel::worker::BuildKernel>) {
+    fn finish(self, kernel: &mut Option<crate::kernel::worker::BuildKernel>) {
         let wait_res = if let Some(k) = kernel.as_mut()
             && k.worker_pid() == Some(self.worker_pid)
             && k.alive()
@@ -2227,7 +2228,6 @@ impl DetachedDepKernelWrite {
             }
         }
         let _ = std::fs::remove_dir_all(&self.staging_dir);
-        self._base_lease.take();
     }
 }
 
@@ -2321,6 +2321,7 @@ fn try_start_live_ws_replay(
         source: source.to_path_buf(),
         base_lease,
         base_image,
+        placed: placed.to_vec(),
         suffix_registered,
         suffix_imported,
         recorded_order,
@@ -2328,19 +2329,79 @@ fn try_start_live_ws_replay(
     })
 }
 
-fn finish_live_ws_bootstrap(cx: &mut Cx, replay: DeferredDepKernelReplay) -> Option<DetachedDepKernelWrite> {
+fn build_dep_kernel_image_from_placed(
+    artifacts: &super::artifacts::Artifacts,
+    modules: &crate::modules::Modules,
+    source: &Path,
+    key: &str,
+    placed: &[crate::kernel::worker::SectionAt],
+    manifest_meta: Option<DepManifestMeta>,
+) -> DependencyImage {
+    let sections = artifacts.bootstrap_sections(placed, modules);
+    let mut lease = super::cache::Lease::acquire(source, key);
+    lease.prepare_snapshot(|staging| {
+        let mut kernel = crate::kernel::worker::BuildKernel::start()
+            .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' kernel image: {e}"));
+        let recorded_order: Vec<(u32, crate::artifact::Hash)> = placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect();
+        kernel.write_bootstrap_image(&staging.join("kernel.image"), sections, None)
+            .unwrap_or_else(|e| panic!("writing the dependencies' kernel image: {e}"));
+        let section_bytes = encode_kernel_sections_pairs(&recorded_order);
+        std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)
+            .unwrap_or_else(|e| panic!("writing the dependencies' kernel section index: {e}"));
+        if let Some((dep_count, ref entries)) = manifest_meta
+            && recorded_order.len() >= dep_count
+        {
+            let manifest = super::checkpoint::build_dep_kernel_manifest(
+                dep_count,
+                &recorded_order[..dep_count],
+                entries.iter().cloned(),
+            );
+            if let Ok(mb) = bincode::serialize(&manifest) {
+                let _ = std::fs::write(staging.join(super::checkpoint::WS_MANIFEST_FILE), &mb);
+            }
+        }
+    }).expect("prepare the dependencies' kernel image");
+    lease.published();
+    let secs = read_kernel_sections(&lease.path, placed, placed.len())
+        .unwrap_or_else(|| placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
+    DependencyImage { lease, sections: secs }
+}
+
+fn finish_live_ws_bootstrap(
+    cx: &mut Cx,
+    replay: DeferredDepKernelReplay,
+    bootstrap_lease: &mut Option<DependencyImage>,
+    base_lease_slot: &mut Option<std::fs::File>,
+) -> Option<DetachedDepKernelWrite> {
+    let await_res = cx.e.m.kernel.as_mut().expect("the build's kernel").await_bootstrap_image();
+    if let Err(e) = await_res {
+        eprintln!("workspace prefix kernel image unreadable ({e}); rebuilding dependencies' kernel image");
+        let modules = cx.e.m.modules.as_ref().expect("the build's modules");
+        let dep_img = build_dep_kernel_image_from_placed(
+            &cx.artifacts,
+            modules,
+            &replay.source,
+            &replay.key,
+            &replay.placed,
+            replay.manifest_meta,
+        );
+        install_dependencies(cx, &dep_img);
+        *bootstrap_lease = Some(dep_img);
+        return None;
+    }
+    // Retain the base-image lease for the full build independently of optional background publication.
+    *base_lease_slot = replay.base_lease;
     let kernel = cx.e.m.kernel.as_mut().expect("the build's kernel");
-    kernel
-        .await_bootstrap_image()
-        .unwrap_or_else(|e| panic!("finishing live workspace kernel replay: {e}"));
     cx.e.m.root_kernels.sources.image = Some(replay.base_image);
     cx.e.m.root_kernels.sources.registered.extend(replay.suffix_registered);
     cx.e.m.root_kernels.sources.imported.extend(replay.suffix_imported);
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
     cx.e.m.root_kernels.sources.trust_log = kernel.trust_log_path().map(std::path::Path::to_path_buf);
 
-    let root = super::cache::cache_root(&replay.source);
-    if std::fs::create_dir_all(&root).is_err() {
+    // Stage outside the pruned `ws-snapshots` root (on the same filesystem) so `cache::prune`
+    // never removes the staging directory or leaves orphan `.lease` files in the snapshot root.
+    let staging_parent = super::cache::ws_dep_staging_root(&replay.source);
+    if std::fs::create_dir_all(&staging_parent).is_err() {
         return None;
     }
     let worker_pid = kernel.worker_pid()?;
@@ -2349,7 +2410,7 @@ fn finish_live_ws_bootstrap(cx: &mut Cx, replay: DeferredDepKernelReplay) -> Opt
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let staging_dir = root.join(format!("dep-staging-{}-{seq}-{nanos}.d", std::process::id()));
+    let staging_dir = staging_parent.join(format!("dep-staging-{}-{seq}-{nanos}.d", std::process::id()));
     if std::fs::create_dir(&staging_dir).is_err() {
         return None;
     }
@@ -2367,7 +2428,6 @@ fn finish_live_ws_bootstrap(cx: &mut Cx, replay: DeferredDepKernelReplay) -> Opt
                 replay.recorded_order
             },
             manifest_meta: replay.manifest_meta,
-            _base_lease: replay.base_lease,
         }),
         Err(e) => {
             let _ = std::fs::remove_dir_all(&staging_dir);

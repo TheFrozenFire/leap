@@ -3926,7 +3926,8 @@ fn requests(
                 }),
             Request::LoadAndReplayBootstrap(base, set) => (|| -> Result<Vec<u8>, String> {
                 {
-                    let t = trust.lock().unwrap();
+                    let mut t = trust.lock().unwrap();
+                    t.sync_from_log();
                     if t.build_started || module.0.is_some() || root.is_some() {
                         return Err("LoadAndReplayBootstrap is only allowed before elaboration starts".into());
                     }
@@ -3963,6 +3964,14 @@ fn requests(
                 replay_bootstrap_sections(kernel, &set.partial_axioms, &set.sections[start..])?;
                 {
                     let mut t = trust.lock().unwrap();
+                    t.sync_from_log();
+                    if t.build_started {
+                        *BASE_IMAGE.lock().unwrap() = None;
+                        endpoint.image = None;
+                        *kernel = Kernel::empty(bootstrap_threads());
+                        endpoint.replayed_count = 0;
+                        return Err("LoadAndReplayBootstrap raced with elaboration start".into());
+                    }
                     for (m, at) in &set.sections[start..] {
                         t.mark_committed(m.index, at.hash);
                     }
@@ -7298,6 +7307,103 @@ mod tests {
         assert!(check_w.declared(&st, b_n));
         drop(check_w);
         drop(w);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_and_replay_bootstrap_rejects_second_worker_after_start_and_recovers_corrupt_base() {
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.ancestors().map(|d| d.join("leap-elab")).find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("no leap-elab binary above {}", exe.display()));
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("leap-live-bootstrap-two-workers-{pid}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let a_n = st.names.of("A");
+        let b_n = st.names.of("B");
+        let c_a = Const { name: a_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let c_b = Const { name: b_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let env = crate::env::Env::new(Vec::new());
+
+        let mut prod = BuildKernel::start_bin(&bin).unwrap();
+        prod.register_modules(&[(0, "M0".into()), (1, "M1".into())]).unwrap();
+        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() };
+        prod.begin_module(m0.clone()).unwrap();
+        prod.check(&st, &env, &[&c_a]).unwrap();
+        let (h0, sec0) = prod.commit_module(Provenance::Source).unwrap();
+        let base_img = dir.join("base.image");
+        prod.write_image(&base_img).unwrap();
+
+        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() };
+        prod.begin_module(m1.clone()).unwrap();
+        prod.check(&st, &env, &[&c_b]).unwrap();
+        let (h1, sec1) = prod.commit_module(Provenance::Source).unwrap();
+        drop(prod);
+
+        let sec0_path = dir.join("m0.sec");
+        let sec1_path = dir.join("m1.sec");
+        std::fs::write(&sec0_path, &sec0).unwrap();
+        std::fs::write(&sec1_path, &sec1).unwrap();
+        let at1 = SectionAt { path: sec1_path.clone(), offset: 0, len: sec1.len() as u64, hash: h1 };
+        let boot = BootstrapSections {
+            partial_axioms: Vec::new(),
+            sections: vec![
+                (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() },
+                 SectionAt { path: sec0_path, offset: 0, len: sec0.len() as u64, hash: h0 }),
+                (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() },
+                 at1.clone()),
+            ],
+        };
+
+        // 1. Corrupt prefix image returns Err and leaves the worker usable for fallback load_bootstrap_image.
+        let corrupt_img = dir.join("corrupt.image");
+        std::fs::write(&corrupt_img, b"not a valid kernel snapshot").unwrap();
+        let mut recover = BuildKernel::start_bin(&bin).unwrap();
+        recover.load_and_replay_bootstrap_async(
+            Some((corrupt_img, vec![(0, h0)])),
+            boot.clone(),
+            vec![(0, h0), (1, h1)],
+        ).unwrap();
+        assert!(recover.await_bootstrap_image().is_err(), "corrupt prefix image must fail LoadAndReplayBootstrap");
+        assert!(recover.alive(), "failed prefix load must leave worker alive for fallback");
+        recover.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
+        assert!(recover.declared(&st, a_n));
+        drop(recover);
+
+        // 2. Two already-running workers sharing one trust journal: once A begins a module,
+        //    B must see build_started via sync_from_log() and refuse LoadAndReplayBootstrap
+        //    without appending M1 to the journal.
+        let mut worker_a = BuildKernel::start_bin(&bin).unwrap();
+        let trust_log = worker_a.trust_log_path().map(std::path::Path::to_path_buf);
+        let mut worker_b = BuildKernel::start_bin_with_trust(&bin, None, trust_log.clone(), false, None).unwrap();
+        worker_a.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
+        worker_b.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
+
+        worker_a.register_modules(&[(2, "M2".into())]).unwrap();
+        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() };
+        worker_a.begin_module(m2).unwrap();
+
+        worker_b.load_and_replay_bootstrap_async(
+            Some((base_img.clone(), vec![(0, h0)])),
+            boot,
+            vec![(0, h0), (1, h1)],
+        ).unwrap();
+        let err = worker_b.await_bootstrap_image().expect_err("already-running worker B must reject replay after A began a module");
+        assert!(err.contains("before elaboration starts"), "{err}");
+
+        // Confirm M1 was NOT appended to the shared trust journal.
+        let mut worker_c = BuildKernel::start_bin_with_trust(&bin, None, trust_log, false, None).unwrap();
+        worker_c.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
+        worker_c.register_modules(&[(1, "M1".into())]).unwrap();
+        let imp_err = worker_c.import_section(m1, at1).expect_err("M1 must remain uncommitted in the shared trust journal");
+        assert!(imp_err.contains("uncommitted"), "{imp_err}");
+
+        drop(worker_c);
+        drop(worker_b);
+        drop(worker_a);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
