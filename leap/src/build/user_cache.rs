@@ -180,6 +180,8 @@ pub(crate) struct UserCache {
     modules: PathBuf,
     stamps_dir: Option<PathBuf>,
     file_stamps: RwLock<Option<FileStampStore>>,
+    /// The index of an archive being admitted, read where the cache's own has no entry ([`UserCache::with_staged`]).
+    staged: Option<PathBuf>,
 }
 
 impl Drop for UserCache {
@@ -228,7 +230,16 @@ impl UserCache {
         for dir in [&store, &index, &modules] {
             std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
         }
-        UserCache { store, index, modules, stamps_dir: Some(stamps_dir), file_stamps: RwLock::new(None) }
+        UserCache { store, index, modules, stamps_dir: Some(stamps_dir), file_stamps: RwLock::new(None), staged: None }
+    }
+
+    /// The user's cache with `staged`, the index entries of a downloaded archive not yet admitted, read where its own
+    /// index has none: what a lookup of the archive's package's modules finds once it is admitted, from which `leap cache
+    /// get` computes the keys it admits. It keeps no file stamps.
+    pub(crate) fn with_staged(staged: PathBuf) -> UserCache {
+        let root = crate::elab::lean_meta::cache_dir();
+        UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: None,
+            file_stamps: RwLock::new(None), staged: Some(staged) }
     }
 
     /// Preload the workspace's settled file-stamp cache before a parallel lookup batch.
@@ -560,12 +571,13 @@ impl UserCache {
     }
 
     fn read_index(&self, key: &Hash) -> Option<(PathBuf, serde_json::Value)> {
-        let path = self.index.join(crate::artifact::hex(key));
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        let read = |path: PathBuf| match std::fs::read_to_string(&path) {
+            Ok(text) => Some((path, text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => panic!("{}: {e}", path.display()),
         };
+        let name = crate::artifact::hex(key);
+        let (path, text) = read(self.index.join(&name)).or_else(|| read(self.staged.as_ref()?.join(&name)))?;
         let entry: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         Some((path, entry))
     }
@@ -1169,7 +1181,7 @@ mod tests {
     fn another_binarys_entry_misses() {
         let root = std::env::temp_dir().join(format!("leap-user-cache-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None), staged: None };
         let build = root.join("build");
         for dir in [&cache.store, &cache.index, &cache.modules, &build] { std::fs::create_dir_all(dir).unwrap(); }
         let artifact = *blake3::hash(b"an artifact").as_bytes();
@@ -1201,7 +1213,7 @@ mod tests {
     fn reads_follow_the_checkout() {
         let root = std::env::temp_dir().join(format!("leap-user-cache-reads-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None), staged: None };
         let build = root.join("build");
         for dir in [&cache.store, &cache.index, &cache.modules, &build, &root.join("a/pkg/Src"), &root.join("a/pkg/js"), &root.join("b/pkg/Src"), &root.join("b/pkg/js")] {
             std::fs::create_dir_all(dir).unwrap();
@@ -1227,7 +1239,7 @@ mod tests {
     fn path_dependent_entries_isolate_checkouts_without_thrashing() {
         let root = std::env::temp_dir().join(format!("leap-user-cache-pathdep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None), staged: None };
         let build = root.join("build");
         for dir in [&cache.store, &cache.index, &cache.modules, &build, &root.join("checkout-a/Src"), &root.join("checkout-b/Src")] {
             std::fs::create_dir_all(dir).unwrap();
@@ -1295,7 +1307,7 @@ mod tests {
         use crate::artifact::{Header, Origin, Section};
         let root = std::env::temp_dir().join(format!("leap-user-cache-standin-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None), staged: None };
         let build = root.join("build");
         let (ws_a, ws_b, shared) = (root.join("ws-a"), root.join("ws-checkout-b"), root.join("shared"));
         for dir in [&cache.store, &cache.index, &cache.modules, &build, &ws_a, &ws_b, &shared] {
@@ -1388,7 +1400,7 @@ mod tests {
         use crate::artifact::{Header, Origin, Section};
         let root = std::env::temp_dir().join(format!("leap-user-cache-symlink-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None), staged: None };
         let build = root.join("build");
         let (ws1, ws2, ws3, shared, targets) = (
             root.join("ws-1"),
@@ -1507,7 +1519,7 @@ mod tests {
         use crate::artifact::{Header, Origin, Section};
         let root = std::env::temp_dir().join(format!("leap-user-cache-symdir-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None), staged: None };
         let build = root.join("build");
         let (ws_sym, external, ws_real, ws_decoy) = (
             root.join("ws-sym"),
@@ -1954,7 +1966,7 @@ mod tests {
         use crate::artifact::{Header, Origin, Section};
         let root = std::env::temp_dir().join(format!("leap-user-cache-derived-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None), staged: None };
         let build = root.join("build");
         let tool_bin = root.join("toolchain/bin/cadical");
         let (wt1, wt2) = (root.join("wt1"), root.join("wt2"));

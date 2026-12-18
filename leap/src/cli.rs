@@ -3730,12 +3730,12 @@ impl Workspace {
         if !cfg.no_cache && !cfg.olean_only {
             if dependencies.is_empty() {
                 // A workspace that imports none of its dependency packages yet has them ready for when it does.
-                fetch_dependencies(self.archive_keys(plan), cfg);
+                self.admit_archives(plan, &native_keys, download_archives(self.archive_keys(plan), cfg), cfg);
             } else if !matches!(dep_match, DependencySetMatch::Complete(_)) {
                 let dep_mods = plan.dependencies();
                 let what = dependencies_label(&dep_mods);
                 drop(dep_mods);
-                match fetch_dependencies(self.archive_keys(plan), cfg) {
+                match self.admit_archives(plan, &native_keys, download_archives(self.archive_keys(plan), cfg), cfg) {
                     crate::build::dependency_cache::Got::Missing => log_line(cfg, &format!("{what} not in the leap cache")),
                     crate::build::dependency_cache::Got::Had => {}
                     crate::build::dependency_cache::Got::Unpacked { .. } => {
@@ -5292,6 +5292,68 @@ impl Workspace {
         keys.into_iter().map(|(p, k, _)| { let top = tops.len() == 1 && tops[0] == p; (p, k, top) }).collect()
     }
 
+    /// Admit the downloaded archives `downloads` ([`download_archives`]), a package's after those it depends on, each
+    /// under the keys of its package's own modules ([`Workspace::package_index_keys`]), saying what came: `Unpacked` when
+    /// an archive came, `Had` when none did but the user's cache had one, `Missing` when none was there. An archive with
+    /// an entry under another key is refused, with a warning.
+    fn admit_archives(&self, plan: &Plan, native_keys: &std::collections::HashMap<String, String>,
+        downloads: Vec<(String, crate::build::dependency_cache::Fetched)>, cfg: BuildCfg) -> crate::build::dependency_cache::Got
+    {
+        use crate::build::dependency_cache::{Fetched, Got};
+        let cache = crate::elab::lean_meta::cache_dir();
+        let mut got = Got::Missing;
+        for (package, fetched) in downloads {
+            match fetched {
+                Fetched::Staged(staged) => {
+                    let keys = self.package_index_keys(plan, native_keys, &package, &staged, cfg);
+                    match staged.admit(&cache, &keys) {
+                        Ok(Got::Unpacked { bytes, modules }) => {
+                            log_line(cfg, &format!("downloaded {package} ({modules} modules, {} MB) from the leap cache", bytes / 1_000_000));
+                            got = match got {
+                                Got::Unpacked { bytes: b, modules: m } => Got::Unpacked { bytes: b + bytes, modules: m + modules },
+                                _ => Got::Unpacked { bytes, modules },
+                            };
+                        }
+                        Ok(_) => {}
+                        Err(e) => log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")),
+                    }
+                }
+                Fetched::Had => if matches!(got, Got::Missing) { got = Got::Had },
+                Fetched::Missing => {}
+            }
+        }
+        got
+    }
+
+    /// The keys under which the archive `staged` of the dependency package `package` may enter the user's cache: those
+    /// this workspace computes for the package's own modules, from their sources, settings and imports, the imports of
+    /// other packages as the user's cache has them and the package's own as the archive's entries resolve them. The
+    /// modules are the workspace's of the package, and when the archive holds more of them, those of its default
+    /// targets (`@PACKAGE`).
+    fn package_index_keys(&self, plan: &Plan, native_keys: &std::collections::HashMap<String, String>, package: &str,
+        staged: &crate::build::dependency_cache::Staged, cfg: BuildCfg) -> std::collections::HashSet<crate::artifact::Hash>
+    {
+        let closure: std::collections::HashSet<String> =
+            std::iter::once(package.to_string()).chain(self.own_pins(package).into_iter().map(|(name, _)| name)).collect();
+        let keys_of = |plan: &Plan, native_keys: &std::collections::HashMap<String, String>| -> std::collections::HashSet<crate::artifact::Hash> {
+            let deps = plan.dependencies();
+            let modules: Vec<&crate::build::plan::Module> =
+                deps.iter().copied().filter(|m| m.package.as_deref().is_some_and(|p| closure.contains(p))).collect();
+            let own: std::collections::HashSet<&str> =
+                modules.iter().filter(|m| m.package.as_deref() == Some(package)).map(|m| m.name.as_str()).collect();
+            let cache = crate::build::user_cache::UserCache::with_staged(staged.index());
+            cached_prefix(&cache, &load_set(&self.base), &modules, &plan.settings(), native_keys, &self.dir, true, true, false)
+                .into_iter().filter(|(name, ..)| own.contains(name.as_str())).map(|(_, key, _, _)| key).collect()
+        };
+        let mut keys = keys_of(plan, native_keys);
+        if staged.index_keys().iter().any(|key| !keys.contains(key)) {
+            let all = self.plan(&[format!("@{package}")], cfg);
+            let (rows, verified) = self.available_natives(&all);
+            keys.extend(keys_of(&all, &all.native_fingerprints(&rows, &verified)));
+        }
+        keys
+    }
+
     /// The packages, with their revisions, that the dependency package `package`'s own manifest pins: those it
     /// depends on.
     fn own_pins(&self, package: &str) -> Vec<(String, String)> {
@@ -5505,11 +5567,14 @@ impl Workspace {
         // left to `leap build`.
         let dependency_modules: rustc_hash::FxHashSet<String> = plan.dependencies().into_iter().map(|m| m.name.clone()).collect();
         plan.natives.retain(|n| n.modules.iter().any(|m| dependency_modules.contains(m)));
-        let got = std::thread::scope(|s| {
-            let fetch = s.spawn(move || fetch_dependencies(keys, cfg));
+        let downloads = std::thread::scope(|s| {
+            let fetch = s.spawn(move || download_archives(keys, cfg));
             if pinned { self.natives(&plan, cfg); }
             fetch.join().expect("the download")
         });
+        // The archives enter the user's cache under the keys of their modules, which take the native libraries'.
+        let (rows, verified) = self.available_natives(&plan);
+        let got = self.admit_archives(&plan, &plan.native_fingerprints(&rows, &verified), downloads, cfg);
         match got {
             crate::build::dependency_cache::Got::Unpacked { .. } => 0,
             crate::build::dependency_cache::Got::Had => {
@@ -5594,28 +5659,18 @@ impl Workspace {
     }
 }
 
-/// The workspace's dependency modules from the release server's cache into the user's cache, its packages' archives
-/// (`keys`, [`Workspace::archive_keys`]) each, saying what came: `Unpacked` when an archive came, `Had` when none did
-/// but the user's cache had one, `Missing` when the server has none or cannot be reached.
-fn fetch_dependencies(keys: Vec<(String, crate::artifact::Hash, bool)>, cfg: BuildCfg) -> crate::build::dependency_cache::Got {
-    use crate::build::dependency_cache::Got;
-    let mut got = Got::Missing;
-    for (package, key, top) in keys {
+/// The archives of the workspace's dependency packages (`keys`, [`Workspace::archive_keys`]) downloaded and checked, not
+/// yet in the user's cache ([`Workspace::admit_archives`]): a package whose download fails, with a warning, as missing.
+fn download_archives(keys: Vec<(String, crate::artifact::Hash, bool)>, cfg: BuildCfg)
+    -> Vec<(String, crate::build::dependency_cache::Fetched)>
+{
+    use crate::build::dependency_cache::Fetched;
+    keys.into_iter().map(|(package, key, top)| {
         let downloading = || log_line(cfg, &format!("Downloading {package} from the leap cache..."));
-        match crate::build::dependency_cache::get(&key, &crate::elab::lean_meta::cache_dir(), top, downloading) {
-            Ok(Got::Unpacked { bytes, modules }) => {
-                log_line(cfg, &format!("downloaded {package} ({modules} modules, {} MB) from the leap cache", bytes / 1_000_000));
-                got = match got {
-                    Got::Unpacked { bytes: b, modules: m } => Got::Unpacked { bytes: b + bytes, modules: m + modules },
-                    _ => Got::Unpacked { bytes, modules },
-                };
-            }
-            Ok(Got::Had) => if matches!(got, Got::Missing) { got = Got::Had },
-            Ok(Got::Missing) => {}
-            Err(e) => log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")),
-        }
-    }
-    got
+        let fetched = crate::build::dependency_cache::download(&key, &crate::elab::lean_meta::cache_dir(), top, downloading)
+            .unwrap_or_else(|e| { log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")); Fetched::Missing });
+        (package, fetched)
+    }).collect()
 }
 
 fn exe_output_path(ws_dir: &Path, exe_file: &Path) -> PathBuf {
