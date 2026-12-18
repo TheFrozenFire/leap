@@ -102,7 +102,7 @@ info: wideFvarType: (kernel) declaration has free variables 'A', expression:
 
 /-- info: addDecl mvar: (kernel) declaration has metavariables 'C.mk' -/
 #guard_msgs in
-#eval show CoreM Unit from do
+#eval show CoreM Unit from withoutModifyingEnv do
   try addDecl (.inductDecl [] 0 [ty `C [(`C.mk, mkMVar ⟨`m⟩)]] false)
   catch e => IO.println s!"addDecl mvar: {← e.toMessageData.toString}"
 
@@ -111,6 +111,6 @@ info: addDecl fvar: (kernel) declaration has free variables 'C.mk', expression:
   f
 -/
 #guard_msgs in
-#eval show CoreM Unit from do
+#eval show CoreM Unit from withoutModifyingEnv do
   try addDecl (.inductDecl [] 0 [ty `C [(`C.mk, mkFVar ⟨`f⟩)]] false)
   catch e => IO.println s!"addDecl fvar: {(← e.toMessageData.toString).replace " \n" "\n"}"
