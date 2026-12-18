@@ -63,15 +63,14 @@ split_l014_rec Engine.native_arithmetic 64
 split_l014_rec Engine.native_arithmetic 56
 split_l014_rec Engine.native_arithmetic 48
 split_l014_rec Engine.native_arithmetic 48
-split_l014_rec Engine.native_arithmetic 48
-split_l014_rec Engine.native_arithmetic 48
 derive_l014_rec Engine.native_arithmetic
 derive_l014_rec Engine.native_operands
 derive_l014_rec Engine.increment_operand
 split_l014_rec Engine.increment_operand_loop 128
+split_l014_rec Engine.increment_operand_loop 128
 derive_l014_rec Engine.increment_operand_loop
 derive_l014_rec Engine.nat_from_whnf
-derive_l014_rec Engine.nat_from_whnf_loop
+derive_l014_rec Engine.nat_from_whnf_loop0
 derive_l014_rec Engine.as_nat
 
 end Layered.Stateful.EvalPollSim.RecL014

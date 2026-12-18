@@ -79,9 +79,12 @@ derive_l014_step Engine.native_operands
 derive_l014_step Engine.increment_operand
 split_l014_step Engine.increment_operand_loop 8
 split_l014_step Engine.increment_operand_loop 8
+split_l014_step Engine.increment_operand_loop 8
+split_l014_step Engine.increment_operand_loop 8
+split_l014_step Engine.increment_operand_loop 8
 derive_l014_step Engine.increment_operand_loop
 derive_l014_step Engine.nat_from_whnf
-derive_l014_step Engine.nat_from_whnf_loop
+derive_l014_step Engine.nat_from_whnf_loop0
 derive_l014_step Engine.as_nat
 
 end Layered.Stateful.EvalPollSim.L014

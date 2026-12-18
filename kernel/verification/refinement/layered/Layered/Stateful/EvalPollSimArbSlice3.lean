@@ -74,7 +74,8 @@ split_l014_teuc Engine.native_arithmetic 12
 derive_l014_teuc Engine.native_arithmetic
 derive_l014_teuc Engine.native_operands
 derive_l014_teuc Engine.increment_operand
+split_l014_teuc Engine.increment_operand_loop 12
 derive_l014_teuc Engine.increment_operand_loop
 derive_l014_teuc Engine.nat_from_whnf
-derive_l014_teuc Engine.nat_from_whnf_loop
+derive_l014_teuc Engine.nat_from_whnf_loop0
 derive_l014_teuc Engine.as_nat
