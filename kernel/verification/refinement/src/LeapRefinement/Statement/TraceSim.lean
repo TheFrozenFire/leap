@@ -1433,4 +1433,31 @@ theorem envAt_of_trace_sim (tr : Transcript) (ms : Nat → InputId → HandleInt
     rw [heq]
     exact hc.extends_le h1 (hbound i hi iid)
 
+/-- From `TraceInv`, at every prefix and on every input whose settled declarations use only the standard axioms,
+those declarations are realized by a well-formed, consistent environment (`consistent_of_whole`). -/
+theorem consistent_of_trace_sim (tr : Transcript) (ms : Nat → InputId → HandleInterp)
+    (k : Nat → InputId → K) (tids : Nat → InputId → List TokenId)
+    (hinit : ∀ iid, k 0 iid = K.init ∧ tids 0 iid = [])
+    (hstep : ∀ i ev iid, tr[i]? = some ev →
+      ModelEventSim ms iid i ev (k i iid) (k (i + 1) iid) (tids i iid) (tids (i + 1) iid)) :
+    ∀ (i : Nat), i ≤ tr.length → ∀ (iid : InputId),
+      let ds := settledDecls (tr.take i) ms iid
+      StandardAxioms ds →
+      ∃ e : InterpretedEnv, EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env := by
+  obtain ⟨chain, hTI, -⟩ := trace_sim_core tr ms k tids hinit hstep
+  intro i hi iid hax
+  obtain ⟨hinv, -, -, hs⟩ := hTI i hi iid
+  have hacc : settledDecls (tr.take i) ms iid =
+      ((k i iid).entries.take (settledCount (settledDeclsState (tr.take i) ms iid).decls)).map
+        (·.decl) := hs.accepted_eq
+  dsimp only at hax ⊢
+  rw [hacc] at hax ⊢
+  obtain ⟨ζ, E, ρ, hwf, hreal, hcon⟩ :=
+    consistent_of_whole (inv_take (inv_entries hinv) _)
+      (fun e he => by
+        rw [← checkedPrefix_take hs.settledLeChecked] at he
+        exact pred_of_mem_takeWhile he)
+      hax
+  exact ⟨⟨ζ, E, ρ⟩, hwf, hreal, hcon⟩
+
 end Leap.Statement

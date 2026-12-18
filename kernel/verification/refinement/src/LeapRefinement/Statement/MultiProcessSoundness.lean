@@ -380,4 +380,17 @@ def KernelSoundConclusion (b : BuildIdentity) : Prop :=
       ValidFamilyInterp F W ms ∧
       ∀ (k : Nat) (tr : Transcript), F[k]? = some tr → SoundProcessTranscript F W ms importRen k tr
 
+/-- Either two distinct committed sections of `F` share a BLAKE3 hash, or: for every process, at every prefix of
+its transcript and on every input, if every safe axiom accepted there is one of the three standard ones, the
+accepted declarations are realized by a well-formed environment in which no closed term has type `∀ P : Prop, P`. -/
+def ConsistentFamily (F : List Transcript) (W : ArtifactProvenance F) : Prop :=
+  HasBlake3Collision F ∨
+  ∃ (ms : Nat → Nat → InputId → HandleInterp) (importRen : Model.EventPos → Model.Renaming),
+    ValidFamilyInterp F W ms ∧
+    ∀ (k : Nat) (tr : Transcript), F[k]? = some tr →
+      ∀ (i : Nat), i ≤ tr.length → ∀ (iid : InputId),
+        let ds := settledDecls F W ms importRen k i iid
+        StandardAxioms ds →
+        ∃ e : InterpretedEnv, Metalean.EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env
+
 end Leap.Statement.MultiProcess

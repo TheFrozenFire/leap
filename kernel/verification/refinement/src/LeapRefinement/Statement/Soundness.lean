@@ -243,4 +243,14 @@ def AdmitsAcceptingAndRejectingRuns (runs : Transcript → Prop) : Prop :=
       ⟨.flush iid, .Err err⟩
     ]))
 
+/-- At every prefix of `tr` and on every input, if every safe axiom accepted there is one of the three standard
+ones, the accepted declarations are realized by a well-formed environment in which no closed term has type
+`∀ P : Prop, P`. -/
+def ConsistentTranscript (tr : Transcript) : Prop :=
+  ∃ ms, ValidHandleInterp tr ms ∧
+    ∀ (i : Nat), i ≤ tr.length → ∀ (iid : InputId),
+      let ds := settledDecls (tr.take i) ms iid
+      StandardAxioms ds →
+      ∃ e : InterpretedEnv, EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env
+
 end Leap.Statement
