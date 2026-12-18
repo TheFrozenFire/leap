@@ -18,8 +18,9 @@
 #                     pinned Rust toolchain, found directly relative to bin/leap-elab
 #   src/lean/         Lean's sources of the toolchain's version, as a stock toolchain has them
 #   elan/             an empty elan installation of the toolchain, whose prefix leap gives Lake and reads nothing of
-#   metadata.json     the commit, the toolchain, the artifact format (SET/format) and LeapMeta's key (publishing adds the
-#                     tag, which `leap --version` reports)
+#   metadata.json     the commit, the toolchain, the artifact format (SET/format), LeapMeta's key, and the binary's
+#                     build identity and toolchain set's key (buildId, baseKey: `leap-elab cache-identity`, which the
+#                     binary cache's keys hash); publishing adds the tag, which `leap --version` reports
 #
 # Beside the tarball, OUT gets the record of the binaries' build: cargo-build.log, cargo's verbose output (its command and
 # every crate's rustc invocation, the environment cargo sets for each), and build.json: the cargo command, the Rust
@@ -96,10 +97,12 @@ cp -a "${ELAN_HOME:-$HOME/.elan}/toolchains/$toolchain/src/lean" "$root/src/lean
 mkdir -p "$stage/home"
 HOME=$stage/home LEAP_TOOLCHAIN=$root/toolchain "$root/bin/leap-elab" bundle-programs "$root/programs"
 
-python3 - "$root/metadata.json" "$revision" "$set" "$lean_toolchain" <<'META'
+# What the binary's keys in the release server's cache hash besides a package's own (release/cache-key.py reads them).
+LEAP_TOOLCHAIN=$root/toolchain "$root/bin/leap-elab" cache-identity > "$stage/identity.json"
+python3 - "$root/metadata.json" "$revision" "$set" "$lean_toolchain" "$stage/identity.json" <<'META'
 import json, sys
 from pathlib import Path
-out, revision, set_, toolchain = sys.argv[1:]
+out, revision, set_, toolchain, identity = sys.argv[1:]
 s = Path(set_)
 Path(out).write_text(json.dumps({
     "revision": revision,
@@ -107,6 +110,7 @@ Path(out).write_text(json.dumps({
     "toolchain": toolchain,
     "artifactFormat": (s / "format").read_text().strip(),
     "leapmetaKey": (s / "leapmeta-key").read_text().strip(),
+    **json.loads(Path(identity).read_text()),
 }, indent=1) + "\n")
 META
 

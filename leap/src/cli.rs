@@ -7331,6 +7331,15 @@ pub fn lake_options_command(args: &[String]) -> i32 {
     0
 }
 
+/// `leap-elab cache-identity`: what this binary's keys in the release server's cache hash besides a package's own
+/// (`build::dependency_cache::key`), as JSON: its build identity and its toolchain set's key. release/build.sh records them
+/// in a release's metadata.json, from which release/cache-key.py computes an archive's key without running the binary.
+pub fn cache_identity_command() -> i32 {
+    let base = load_set(&toolchain_set()).key();
+    println!("{}", serde_json::json!({"buildId": env!("LEAP_BUILD_ID"), "baseKey": crate::artifact::hex(&base)}));
+    0
+}
+
 /// `bundle-programs DIR`: build leap's built-in helper programs (`LakeOptions` resolver and `LeapServer` LSP adapter)
 /// over the active toolchain set and copy their module artifacts and manifests into `DIR/<kind>/<key>/` for release
 /// tarballs so first-run `leap build` and `lake serve` do not compile them from source.
