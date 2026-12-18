@@ -1080,7 +1080,7 @@ run_meta do
 /// ran `commit_command_aux` inside the rolled-back branch.
 #[test]
 fn command_aux_survives_speculative_commit_rollback() {
-    check_project(&[("CompPoly", include_str!("../fixtures/command_aux_backtrack.lean"))]);
+    check_project(&[("Aeneas", include_str!("../fixtures/command_aux_backtrack.lean"))]);
 }
 
 /// Two parallel `leap build` runs in separate worktrees sharing one `~/.cache/leap` at default parallelism both pass
@@ -1661,6 +1661,54 @@ def parityVal : Nat := 3
     );
 }
 
+/// The `fileName` probe runs the snapshot tasks (the linters) of the commands of a module at its canonical path inside
+/// each command. Lean runs them as tasks of their own, so the auxiliary declaration names after a linted command are
+/// stock's, with one lane and with the default lanes.
+#[test]
+fn file_name_probe_keeps_auxiliary_names_after_linted_commands() {
+    use std::fs;
+    let fixture = Project::temporary("file-name-probe-aux-names");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let ws = root.join("ws");
+    fs::create_dir_all(ws.join("App")).unwrap();
+    fs::write(ws.join("lean-toolchain"), concat!(env!("LEAN_TOOLCHAIN"), "\n")).unwrap();
+    fs::write(ws.join("lakefile.lean"), "import Lake\nopen Lake DSL\n\npackage app\n\n@[default_target]\nlean_lib App\n").unwrap();
+    // Stock Lean 4.36 names the matcher `f.match_1` and the auxiliary declaration after `f` `match_5`.
+    let source = "module\npublic meta import Lean.Elab.Tactic.BuiltinTactic\npublic section\ndef f : Nat → Nat\n  | 0 => 1\n  | _ => 2\nrun_meta do Lean.logInfo (toString (← Lean.mkAuxDeclName `match))\n";
+    for (module, lanes) in [("Probe", Some("1")), ("ProbeLanes", None)] {
+        fs::write(ws.join(format!("App/{module}.lean")), source).unwrap();
+        let mut command = Command::new(&leap);
+        command
+            .env("HOME", &leap_home)
+            .env("XDG_CACHE_HOME", leap_home.join(".cache"))
+            .env("ELAN_HOME", &elan)
+            .env("LEAP_BUILD_CACHE", run_cache())
+            .env("LAKE_NO_CACHE", "1")
+            .env("LEAP_NATIVE", "off")
+            .env_remove("LEAN_PATH")
+            .env_remove("LEAP_LEAN_PATH")
+            .current_dir(&ws)
+            .args(["build", &format!("App.{module}")]);
+        match lanes {
+            Some(n) => command.env("LEAP_BUILD_LANES", n),
+            None => command.env_remove("LEAP_BUILD_LANES"),
+        };
+        let out = run_fixture_command(&mut command);
+        assert!(
+            out.status.success(),
+            "App.{module} failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+        let messages = fs::read_to_string(ws.join(format!(".lake/leap/build/App.{module}.messages"))).unwrap_or_default();
+        assert!(
+            messages.contains(&format!("_private.App.{module}.0.match_5")),
+            "App.{module} (lanes {lanes:?}) must name the auxiliary declaration as stock does:\n{messages}",
+        );
+    }
+}
+
 /// When a ready wave of modules whose `module_key`s are already in the user cache (`!unrecorded`) all miss the cache
 /// because a shared import was rebuilt with a new artifact/interface, `publish_cached` must return `true` after marking
 /// them uncached so `install` settles their imports (including cached siblings) before lane claim.
@@ -1952,4 +2000,12 @@ theorem let_bound_nomatch_with_dep (n : Nat) : True := by
         out.status.success(),
         "nomatch_on_let_bound_equality_rejects_let_motive failed:\nstdout:\n{stdout}\nstderr:\n{stderr}",
     );
+}
+
+/// `addDecl` of an inductive declaration refuses a type or constructor with metavariables, free variables or a
+/// `_nested` name with stock's exception, before any other check and whatever the parameter count
+/// (`environment::add_inductive`).
+#[test]
+fn inductive_declaration_terms_are_checked_first() {
+    check_project(&[("Aeneas", include_str!("../fixtures/inductive_term_checks.lean"))]);
 }
