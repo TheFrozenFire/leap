@@ -101,7 +101,7 @@ pub(crate) fn download(key: &Hash, cache: &Path, derived: bool, downloading: imp
 
 /// What [`download`] found.
 pub(crate) enum Fetched {
-    /// The server's archive, checked, its artifacts admitted and its entries staged ([`Staged::admit`]).
+    /// The server's archive, checked and staged ([`Staged::admit_artifacts`], [`Staged::admit`]).
     Staged(Staged),
     /// The user's cache holds the archive already.
     Had,
@@ -109,12 +109,24 @@ pub(crate) enum Fetched {
     Missing,
 }
 
-/// A downloaded archive, checked against its SHA-256, its artifacts in the user's cache, which content-addresses them, its
-/// index entries and derived files beside it, not yet in it.
+/// An artifact of a staged archive, checked against its hash: of the module its header names, a prefix with its record
+/// ([`super::partial`]) or whole.
+struct StagedArtifact {
+    rel: PathBuf,
+    hash: Hash,
+    module: String,
+    record: Option<super::partial::Record>,
+}
+
+/// A downloaded archive, checked against its SHA-256, its artifacts against their hashes and its index entries for
+/// their form, beside the user's cache, not yet in it: its artifacts enter first ([`Staged::admit_artifacts`]), then its
+/// index entries and derived files ([`Staged::admit`]).
 pub(crate) struct Staged {
     url: String,
     staging: PathBuf,
     files: Vec<PathBuf>,
+    artifacts: Vec<StagedArtifact>,
+    artifacts_admitted: bool,
     bytes: u64,
     marker: PathBuf,
     derived: bool,
@@ -128,12 +140,34 @@ impl Staged {
 
     /// The keys of the archive's index entries.
     pub(crate) fn index_keys(&self) -> Vec<Hash> {
-        self.files.iter().filter_map(|rel| crate::artifact::of_hex(rel.strip_prefix("index").ok()?.to_str()?).ok()).collect()
+        self.files.iter().filter_map(|rel| rel.strip_prefix("index").ok())
+            .map(|name| crate::artifact::of_hex(name.to_str().expect("an index entry named by its key")).expect("an index entry named by its key"))
+            .collect()
     }
 
-    /// Admit the archive into the user's cache `cache`, and record it: refused whole when it has an index entry under
-    /// a key outside `keys`, which its caller computed for the package's own modules.
+    /// The modules of the archive's artifacts, as their headers, which their hashes bind, name them.
+    pub(crate) fn modules(&self) -> impl Iterator<Item = &str> {
+        self.artifacts.iter().map(|a| a.module.as_str())
+    }
+
+    /// Admit the archive's artifacts into the user's cache `cache`, which content-addresses them: refused whole, none
+    /// entering, when one is of a module that `owns` does not hold, its caller's of the archive's package. The cache
+    /// takes an artifact's prefix with its record, which it checks no further than its hash binds it, from the archive of
+    /// the artifact's own package alone.
+    pub(crate) fn admit_artifacts(&mut self, cache: &Path, owns: impl Fn(&str) -> bool) -> Result<(), String> {
+        if let Some(a) = self.artifacts.iter().find(|a| !owns(&a.module)) {
+            return Err(format!("{}: an artifact of module {}, not one of the package's", self.url, a.module));
+        }
+        move_artifacts(&self.artifacts, &self.url, &self.staging.join("files"), cache)?;
+        self.artifacts_admitted = true;
+        Ok(())
+    }
+
+    /// Admit the archive's index entries and derived files into the user's cache `cache`, its artifacts there
+    /// ([`Staged::admit_artifacts`]), and record it: refused whole when it has an index entry under a key outside
+    /// `keys`, which its caller computed for the package's own modules.
     pub(crate) fn admit(self, cache: &Path, keys: &std::collections::HashSet<Hash>) -> Result<Got, String> {
+        assert!(self.artifacts_admitted, "an archive's artifacts admitted before its entries");
         if let Some(key) = self.index_keys().iter().find(|k| !keys.contains(*k)) {
             return Err(format!("{}: an index entry under {}, not a key of the package's own modules", self.url, crate::artifact::hex(key)));
         }
@@ -221,11 +255,13 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: bool, download
         drained.map_err(|e| format!("{url}: {e}"))?;
         let (actual, bytes) = reader.finish();
         if actual != expected { return Err(format!("{url}: SHA-256 {actual}, the server's {expected}")); }
-        admit_artifacts(&files, &url, &staging.join("files"), cache, &deferred_url)?;
-        Ok(Some((files, bytes)))
+        let artifacts = check_artifacts(&files, &url, &staging.join("files"), &deferred_url)?;
+        check_entries(&files, &url, &staging.join("files"))?;
+        Ok(Some((files, artifacts, bytes)))
     })();
     match result {
-        Ok(Some((files, bytes))) => Ok(Fetched::Staged(Staged { url, staging, files, bytes, marker, derived })),
+        Ok(Some((files, artifacts, bytes))) =>
+            Ok(Fetched::Staged(Staged { url, staging, files, artifacts, artifacts_admitted: false, bytes, marker, derived })),
         Ok(None) => {
             let _ = std::fs::remove_dir_all(&staging);
             Ok(Fetched::Missing)
@@ -325,44 +361,68 @@ fn extract(archive: impl Read, what: &str, staging: &Path) -> Result<Vec<PathBuf
     Ok(files)
 }
 
-/// The files `files` an archive (named `what` in errors) unpacked into `staging`, each artifact checked against its hash
-/// and each file renamed into the cache `cache` unless the cache has it.
-fn admit_artifacts(files: &[PathBuf], what: &str, staging: &Path, cache: &Path, deferred_url: &str) -> Result<(), String> {
-    // Each artifact is checked against its hash as it enters the user's store, while its bytes are fresh: the sets made
-    // from the store take its artifacts as they are ([`super::deps::DependencySet::write`]). A prefix, against its hash
-    // and its record, which names the deferred pack this archive came with.
+/// The artifacts among the files `files` an archive (named `what` in errors) unpacked into `staging`, each checked
+/// against its hash, a prefix against its hash and its record, whose deferred pack becomes `deferred_url`'s, the one
+/// this archive came with. Each is checked while its bytes are fresh: the sets made from the store take its artifacts as
+/// they are ([`super::deps::DependencySet::write`]).
+fn check_artifacts(files: &[PathBuf], what: &str, staging: &Path, deferred_url: &str) -> Result<Vec<StagedArtifact>, String> {
     let artifacts = staging.join("artifacts");
     let checked = super::par::map(files, |rel| {
         let Ok(name) = rel.strip_prefix("artifacts") else { return Ok(None) };
         let hash = name.to_str().and_then(|n| n.strip_suffix(".oleap")).and_then(|h| crate::artifact::of_hex(h).ok())
             .ok_or_else(|| format!("{what}: an artifact not named by its hash: {}", rel.display()))?;
         let Some(mut record) = super::partial::record(staging, &hash).map_err(|e| format!("{what}: {e}"))? else {
-            return crate::artifact::Artifact::open(&artifacts, &hash).and_then(|a| a.verify()).map(|()| None).map_err(|e| format!("{what}: {e}"));
+            let a = crate::artifact::Artifact::open(&artifacts, &hash).map_err(|e| format!("{what}: {e}"))?;
+            a.verify().map_err(|e| format!("{what}: {e}"))?;
+            return Ok(Some(StagedArtifact { rel: rel.clone(), hash, module: a.header.module.clone(), record: None }));
         };
         let bytes = std::fs::read(staging.join(rel)).map_err(|e| format!("{}: {e}", rel.display()))?;
         super::partial::check_prefix(&bytes, &hash, &record).map_err(|e| format!("{what}: {}: {e}", rel.display()))?;
         if record.deferred.url != DEFERRED { return Err(format!("{what}: {}'s record names another deferred pack", rel.display())); }
         record.deferred.url = deferred_url.to_string();
-        Ok(Some((rel.clone(), hash, record)))
+        let module = crate::artifact::Artifact::head(&bytes).map_err(|e| format!("{what}: {}: {e}", rel.display()))?.module;
+        Ok(Some(StagedArtifact { rel: rel.clone(), hash, module, record: Some(record) }))
     });
-    let records: Vec<_> = checked.into_iter().collect::<Result<Vec<_>, String>>()?.into_iter().flatten().collect();
-    // Checked whole, the artifacts enter the user's store, which content-addresses them: each prefix with its record,
-    // which admits it, first.
-    let prefixes: rustc_hash::FxHashSet<&Path> = records.iter().map(|(rel, _, _)| rel.as_path()).collect();
-    for (rel, hash, record) in &records {
-        super::partial::admit(cache, hash, record, &staging.join(rel)).map_err(|e| format!("{what}: {e}"))?;
+    Ok(checked.into_iter().collect::<Result<Vec<_>, String>>()?.into_iter().flatten().collect())
+}
+
+/// The checked artifacts `artifacts` of an archive (named `what` in errors) staged in `staging` into the user's cache
+/// `cache`, which content-addresses them, unless it has them: each prefix with its record, which admits it, first.
+fn move_artifacts(artifacts: &[StagedArtifact], what: &str, staging: &Path, cache: &Path) -> Result<(), String> {
+    for a in artifacts {
+        let Some(record) = &a.record else { continue };
+        super::partial::admit(cache, &a.hash, record, &staging.join(&a.rel)).map_err(|e| format!("{what}: {e}"))?;
     }
-    for rel in files.iter().filter(|rel| rel.starts_with("artifacts") && !prefixes.contains(rel.as_path())) {
-        let to = cache.join(rel);
+    for a in artifacts.iter().filter(|a| a.record.is_none()) {
+        let to = cache.join(&a.rel);
         if to.exists() { continue; }
         std::fs::create_dir_all(to.parent().expect("a cache directory")).map_err(|e| format!("{}: {e}", to.display()))?;
-        std::fs::rename(staging.join(rel), &to).map_err(|e| format!("{}: {e}", to.display()))?;
+        std::fs::rename(staging.join(&a.rel), &to).map_err(|e| format!("{}: {e}", to.display()))?;
+    }
+    Ok(())
+}
+
+/// Check the index entries among the files `files` an archive (named `what` in errors) unpacked into `staging` for the
+/// form a lookup reads (`build::user_cache`): each named by its key in lowercase hex, an object with its artifact's hash,
+/// its reads and its messages.
+fn check_entries(files: &[PathBuf], what: &str, staging: &Path) -> Result<(), String> {
+    for rel in files.iter().filter(|rel| rel.starts_with("index")) {
+        let name = rel.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if crate::artifact::of_hex(name).ok().is_none_or(|key| crate::artifact::hex(&key) != name) {
+            return Err(format!("{what}: an index entry not named by its key: {}", rel.display()));
+        }
+        let text = std::fs::read_to_string(staging.join(rel)).map_err(|e| format!("{}: {e}", rel.display()))?;
+        let entry: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{what}: {}: {e}", rel.display()))?;
+        let artifact = entry["artifact"].as_str().is_some_and(|h| crate::artifact::of_hex(h).is_ok());
+        if !artifact || !entry["reads"].is_array() || !entry["messages"].is_string() {
+            return Err(format!("{what}: {}: not an index entry", rel.display()));
+        }
     }
     Ok(())
 }
 
 /// The index entries of a staged archive's files `files` (named `what`) in `staging`, whose artifacts are in the user's
-/// cache `cache` ([`admit_artifacts`]), into it, and with `derived` what its packer's build derived from its dependency
+/// cache `cache` ([`move_artifacts`]), into it, and with `derived` what its packer's build derived from its dependency
 /// set: each directory unless the cache has it, a snapshot as a build here would publish it, a startup cache by a
 /// rename (one that a build here wrote meanwhile stays).
 fn admit_entries(files: &[PathBuf], what: &str, staging: &Path, cache: &Path, derived: bool) -> Result<(), String> {
@@ -596,10 +656,11 @@ fn tempdir(dir: &Path, what: &str) -> Result<PathBuf, String> {
 pub(super) mod tests {
     use super::*;
 
-    /// A download from `server` admitted with every index key it stages.
+    /// A download from `server` admitted with every module its artifacts are of and every index key it stages.
     fn get_from(server: &str, key: &Hash, cache: &Path, derived: bool, downloading: impl FnOnce()) -> Result<Got, String> {
         match download_from(server, key, cache, derived, downloading)? {
-            Fetched::Staged(staged) => {
+            Fetched::Staged(mut staged) => {
+                staged.admit_artifacts(cache, |_| true)?;
                 let keys = staged.index_keys().into_iter().collect();
                 staged.admit(cache, &keys)
             }
@@ -608,9 +669,16 @@ pub(super) mod tests {
         }
     }
 
-    /// An archive's index entries enter only under the keys its caller computed for its package's modules: one under
-    /// another key refuses the archive, its entries, derived files and marker kept out; its artifacts, content-addressed,
-    /// are in the store.
+    /// The artifacts of the files `files` an archive (named `what`) unpacked into `staging`, checked, into the cache
+    /// `cache`.
+    fn admit_artifacts(files: &[PathBuf], what: &str, staging: &Path, cache: &Path) -> Result<(), String> {
+        move_artifacts(&check_artifacts(files, what, staging, "")?, what, staging, cache)
+    }
+
+    /// An archive's artifacts enter only when they are of its package's modules, and its index entries only under the
+    /// keys its caller computed for them: an artifact of another module refuses the archive, nothing of it entering; an
+    /// entry under another key refuses it, its entries, derived files and marker kept out, its artifacts, which the
+    /// store content-addresses, in. An entry not named by its key, or not of an entry's form, refuses it at download.
     #[test]
     fn an_archive_enters_under_its_keys_alone() {
         let root = std::env::temp_dir().join(format!("leap-dependency-cache-keys-{}", std::process::id()));
@@ -619,27 +687,51 @@ pub(super) mod tests {
         let hash = super::super::partial::tests::artifact(&from.join("artifacts"), b"records");
         let artifact = crate::artifact::path(Path::new("artifacts"), &hash);
         std::fs::create_dir_all(from.join("index")).unwrap();
+        let entry = format!("{{\"artifact\":\"{}\",\"reads\":[],\"messages\":\"\"}}", crate::artifact::hex(&hash));
         let (own, other) = ([1u8; 32], [2u8; 32]);
         for key in [own, other] {
-            std::fs::write(from.join("index").join(crate::artifact::hex(&key)), "{\"artifact\":\"a\"}").unwrap();
+            std::fs::write(from.join("index").join(crate::artifact::hex(&key)), &entry).unwrap();
         }
         let files = [artifact.clone(), Path::new("index").join(crate::artifact::hex(&own)), Path::new("index").join(crate::artifact::hex(&other))];
         let key = [7; 32];
         let out = root.join("out");
         pack(&key, &from, &files, &out, 2).unwrap();
         let server = serve(out.clone());
-        let admitted = |cache: &Path, keys: &[[u8; 32]]| match download_from(&server, &key, cache, true, || {}).unwrap() {
-            Fetched::Staged(staged) => staged.admit(cache, &keys.iter().copied().collect()),
+        let admitted = |cache: &Path, module: &str, keys: &[[u8; 32]]| match download_from(&server, &key, cache, true, || {}).unwrap() {
+            Fetched::Staged(mut staged) => {
+                assert_eq!(staged.modules().collect::<Vec<_>>(), ["P"]);
+                staged.admit_artifacts(cache, |m| m == module)?;
+                staged.admit(cache, &keys.iter().copied().collect())
+            }
             _ => panic!("not staged"),
         };
+        let foreign = root.join("foreign");
+        assert!(admitted(&foreign, "Q", &[own, other]).is_err());
+        assert!(!foreign.join(&artifact).exists());
+        assert!(!crate::artifact::partial_record(&foreign, &hash).exists());
+        assert!(!foreign.join("index").join(crate::artifact::hex(&own)).exists());
         let refused = root.join("refused");
-        assert!(admitted(&refused, &[own]).is_err());
+        assert!(admitted(&refused, "P", &[own]).is_err());
         assert!(!refused.join("index").join(crate::artifact::hex(&own)).exists());
         assert!(!refused.join("downloads").join(crate::artifact::hex(&key)).exists());
         assert!(refused.join(&artifact).exists());
         let taken = root.join("taken");
-        assert!(matches!(admitted(&taken, &[own, other]), Ok(Got::Unpacked { .. })));
+        assert!(matches!(admitted(&taken, "P", &[own, other]), Ok(Got::Unpacked { .. })));
         assert!(taken.join("index").join(crate::artifact::hex(&other)).exists());
+        let lettered = crate::artifact::hex(&[0xab; 32]);
+        for (name, text) in [(lettered.to_uppercase(), entry.clone()), ("k".to_string(), entry.clone()), (lettered, "{\"artifact\":\"a\"}".to_string())] {
+            let bad = root.join("bad");
+            let _ = std::fs::remove_dir_all(&bad);
+            std::fs::create_dir_all(bad.join("index")).unwrap();
+            std::fs::write(bad.join("index").join(&name), &text).unwrap();
+            let out = root.join("out-bad");
+            let _ = std::fs::remove_dir_all(&out);
+            archive_of(&bad, &[Path::new("index").join(&name)], &out);
+            std::fs::write(out.join(archive_path(&[8; 32])).with_extension("zst.sha256"), sha256(&out.join(archive_path(&[8; 32]))).unwrap()).unwrap();
+            let into = root.join("into");
+            assert!(download_from(&serve(out), &[8; 32], &into, true, || {}).is_err(), "{name}");
+            assert!(!into.join("index").join(&name).exists(), "{name}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -677,7 +769,7 @@ pub(super) mod tests {
         let unpack = |archive: &Path, staging: &Path, cache: &Path| -> Result<usize, String> {
             let what = archive.display().to_string();
             let files = extract(std::fs::File::open(archive).unwrap(), &what, staging)?;
-            admit_artifacts(&files, &what, staging, cache, "")?;
+            admit_artifacts(&files, &what, staging, cache)?;
             admit_entries(&files, &what, staging, cache, true)?;
             Ok(files.len())
         };
@@ -738,7 +830,7 @@ pub(super) mod tests {
         let staging = tempdir(&to, "test").unwrap();
         let what = archive.display().to_string();
         let extracted = extract(std::fs::File::open(&archive).unwrap(), &what, &staging).unwrap();
-        admit_artifacts(&extracted, &what, &staging, &to, "").unwrap();
+        admit_artifacts(&extracted, &what, &staging, &to).unwrap();
         admit_entries(&extracted, &what, &staging, &to, true).unwrap();
         for name in &names {
             let dir = to.join("snapshots").join(name);
@@ -758,7 +850,7 @@ pub(super) mod tests {
         let into = root.join("into");
         let staging = tempdir(&into, "test").unwrap();
         let extracted = extract(std::fs::File::open(&archive).unwrap(), &what, &staging).unwrap();
-        assert!(admit_artifacts(&extracted, &what, &staging, &into, "").and_then(|()| admit_entries(&extracted, &what, &staging, &into, true)).is_err());
+        assert!(admit_artifacts(&extracted, &what, &staging, &into).and_then(|()| admit_entries(&extracted, &what, &staging, &into, true)).is_err());
         assert!(!into.join("snapshots").join(&names[0]).exists());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -816,10 +908,11 @@ pub(super) mod tests {
         let hash = super::super::partial::tests::artifact(&from.join("artifacts"), &records);
         let artifact = crate::artifact::path(Path::new("artifacts"), &hash);
         std::fs::create_dir_all(from.join("index")).unwrap();
-        std::fs::write(from.join("index/k"), "{\"artifact\":\"a\"}").unwrap();
+        let entry = Path::new("index").join(crate::artifact::hex(&[1; 32]));
+        std::fs::write(from.join(&entry), format!("{{\"artifact\":\"{}\",\"reads\":[],\"messages\":\"\"}}", crate::artifact::hex(&hash))).unwrap();
         let key = [7; 32];
         let good = root.join("good");
-        let archive = pack(&key, &from, &[artifact.clone(), PathBuf::from("index/k")], &good, 2).unwrap();
+        let archive = pack(&key, &from, &[artifact.clone(), entry.clone()], &good, 2).unwrap();
         let sum = archive.with_extension("zst.sha256");
         let bytes = std::fs::read(&archive).unwrap();
         // A server like the good one, with `archive` as given or none.
@@ -872,7 +965,7 @@ pub(super) mod tests {
                 None => assert!(!e.contains("curl"), "{name}: {e}"),
             }
             assert!(!cache.join(&artifact).exists(), "{name}");
-            assert!(!cache.join("index/k").exists(), "{name}");
+            assert!(!cache.join(&entry).exists(), "{name}");
             assert!(!cache.join("downloads").join(crate::artifact::hex(&key)).exists(), "{name}");
             assert!(!staged(&cache), "{name}");
         }

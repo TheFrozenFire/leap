@@ -102,7 +102,7 @@ for p in dep base; do
   leap cache pack "$work/served" $p >> "$work/pack.log" 2>&1 || { cat "$work/pack.log" >&2; fail "leap cache pack of $p failed"; }
 done
 grep -q "^packed dep .*with the set's snapshot and kernel image" "$work/pack.log" || { cat "$work/pack.log" >&2; fail "dep's archive has no kernel image"; }
-grep -q "^packed base (1 modules" "$work/pack.log" || { cat "$work/pack.log" >&2; fail "base's archive does not hold base alone"; }
+grep -q "^packed base (1 modules, [0-9]* MB)" "$work/pack.log" || { cat "$work/pack.log" >&2; fail "base's archive does not hold base alone, without the set's derived files"; }
 [ "$(find "$work/served" -name '*.tar.zst' | wc -l)" = 2 ] || { find "$work/served" >&2; fail "not an archive per package"; }
 
 # consumer NAME: a fresh home and copy of the workspace, its dependency downloaded partial; HOME and the working

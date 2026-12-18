@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # release/cache.sh DIST: the binary cache of the release that release/build.sh made in DIST, into DIST/cache: each
 # workspace of release/cache-workspaces.txt built cold with the release, in a HOME of its own (an empty ~/.cache/leap),
-# then its dependency modules' cache entries packed (`leap cache pack`) as DIST/cache/FORMAT/KEY.tar.zst with its
-# .sha256. An archive holds one workspace's dependency set with what its build derived from it, so no two workspaces
-# share an archive's key, and `leap cache pack` refuses to replace one. A key serves this release's binary only. A workspace that does
-# not build or pack, or whose pack leaves out more than ten path-dependent modules, fails the release. Needs network
+# then each dependency package its manifest pins by git revision packed (`leap cache pack`) as DIST/cache/FORMAT/KEY.tar.zst
+# with its .sha256 and deferred pack. An archive holds one package's modules under a key of the package at its revision
+# with the packages its own manifest pins, so workspaces on the same package share its archive, which the first one
+# packs; the archive of the package whose closure is the workspace's dependency set also holds what its build derived
+# from the set. A key serves this release's binary only. A workspace that does not build or pack, or whose packs leave
+# out more than ten path-dependent modules, fails the release. Needs network
 # (the workspaces' packages are cloned) and room for the builds. The extracted release passes release/smoke.sh first, or nothing is built and the release stops there.
 set -euo pipefail
 dist=$(realpath "$1")
@@ -38,15 +40,22 @@ grep -v '^#' "$here/cache-workspaces.txt" | while read -r workspace source; do
   find "$dir" -name '*.lean' -not -path '*/.lake/*' -exec sh -c 'printf "\n" >> "$1"' _ {} \;
   (cd "$dir" && "$leap" build) >> "$dist/cache-$workspace.log" 2>&1 ||
     { echo "release/cache.sh: $workspace's modules did not build again over its set (cache-$workspace.log)" >&2; exit 1; }
-  (cd "$dir" && "$leap" cache pack "$dist/cache" "$workspace") >> "$dist/cache-$workspace.log" 2>&1 ||
-    { echo "release/cache.sh: packing $workspace's cache failed (cache-$workspace.log)" >&2; exit 1; }
-  # The archive carries what the build derived from the set, which a first build from it would otherwise make again.
+  packed=$work/packed/$workspace
+  python3 -c 'import json, sys; [print(p["name"]) for p in json.load(open(sys.argv[1]))["packages"] if "rev" in p]' "$dir/lake-manifest.json" |
+    while read -r package; do
+      # The archive holds the package's default targets, beyond the modules the workspace imports.
+      (cd "$dir" && "$leap" build "@$package" && "$leap" cache pack "$packed" "$package") >> "$dist/cache-$workspace.log" 2>&1 ||
+        { echo "release/cache.sh: packing $workspace's $package failed (cache-$workspace.log)" >&2; exit 1; }
+    done
+  # An archive another workspace packed first stays.
+  cp -rn "$packed/." "$dist/cache/"
+  # The archives carry what the build derived from the set, which a first build from them would otherwise make again.
   grep -q "with the set's snapshot and kernel image" "$dist/cache-$workspace.log" ||
-    { echo "release/cache.sh: $workspace's archive lacks the set's snapshot and kernel image (cache-$workspace.log)" >&2; exit 1; }
+    { echo "release/cache.sh: $workspace's archives lack the set's snapshot and kernel image (cache-$workspace.log)" >&2; exit 1; }
   # The cache holds the workspace's dependencies whole: a module `leap cache pack` leaves out as path-dependent builds
   # from source on every user's first build, so more than a few of them is a fault of the release, not a smaller cache.
-  omitted=$(sed -n 's/.*, \([0-9][0-9]*\) path-dependent omitted.*/\1/p' "$dist/cache-$workspace.log" | tail -1)
-  [ "${omitted:-0}" -le 10 ] ||
+  omitted=$(sed -n 's/.*, \([0-9][0-9]*\) path-dependent omitted.*/\1/p' "$dist/cache-$workspace.log" | awk '{ n += $1 } END { print n + 0 }')
+  [ "$omitted" -le 10 ] ||
     { echo "release/cache.sh: $workspace's cache leaves out $omitted path-dependent modules (cache-$workspace.log)" >&2; exit 1; }
   echo "release/cache.sh: $workspace built in $((SECONDS - start)) s, packed: $(cd "$dir" && "$leap" cache key)"
   rm -rf "$dir"
