@@ -95,4 +95,337 @@ theorem domain {W : World} {slot : nbe.Slot} {t : nbe.V}
 
 end CopiedVal
 
+/-- Captured environments retain their complete cell lists, including holes, and substitution. -/
+def CopiedEnv (R S : Rd) (G H : Ghost) (e f : nbe.EnvId) : Prop :=
+  H.handles.env f = G.handles.env e ∧ ∃ σ, EnvRep R e σ ∧ EnvRep S f σ
+
+namespace CopiedEnv
+
+variable {R S U : Rd} {G H J : Ghost} {e f k : nbe.EnvId}
+
+theorem read (copy : CopiedEnv R S G H e f) {σ} (h : EnvRep R e σ) : EnvRep S f σ := by
+  obtain ⟨_, τ, old, new⟩ := copy
+  exact Reads.functional old h ▸ new
+
+theorem of_prefix (valid : EnvsReadOK U) (before : StoreExtends U R) (after : StoreExtends U S)
+    (gb : GhostExtends J G U) (ga : GhostExtends J H U) (lt : e.val < U.s.envs.val.length) :
+    CopiedEnv R S G H e e := by
+  have allocated : (U.envAt e).isSome := by simp [Rd.envAt, lt]
+  obtain ⟨node, found⟩ := Option.isSome_iff_exists.mp allocated
+  obtain ⟨σ, read⟩ := valid.1 e node found
+  exact ⟨(ga.envOrigin read).trans (gb.envOrigin read).symm, σ, read.mono before, read.mono after⟩
+
+theorem mono (copy : CopiedEnv R S G H e f) (ext : StoreExtends S U) (ghost : GhostExtends H J S) :
+    CopiedEnv R U G J e f := by
+  obtain ⟨origin, σ, old, new⟩ := copy
+  exact ⟨(ghost.envOrigin new).trans origin, σ, old, new.mono ext⟩
+
+theorem trans (first : CopiedEnv R S G H e f) (second : CopiedEnv S U H J f k) :
+    CopiedEnv R U G J e k := by
+  obtain ⟨origin, σ, old, mid⟩ := first
+  exact ⟨second.1.trans origin, σ, old, second.read mid⟩
+
+end CopiedEnv
+
+namespace CopiedVal
+
+variable {R S : Rd} {G H : Ghost} {v w : nbe.V} {e f : nbe.EnvId} {d b : U32}
+
+theorem lam (env : CopiedEnv R S G H e f) (origin : H.handles.val w = G.handles.val v)
+    (old : R.slotVal v = some (.Lam d e b)) (new : S.slotVal w = some (.Lam d f b)) :
+    CopiedVal R S G H v w := by
+  obtain ⟨_, σ, r, s⟩ := env
+  exact ⟨origin, .lam d σ b, .lam old r, .lam new s⟩
+
+theorem pi (env : CopiedEnv R S G H e f) (origin : H.handles.val w = G.handles.val v)
+    (old : R.slotVal v = some (.Pi d e b)) (new : S.slotVal w = some (.Pi d f b)) :
+    CopiedVal R S G H v w := by
+  obtain ⟨_, σ, r, s⟩ := env
+  exact ⟨origin, .pi d σ b, .pi old r, .pi new s⟩
+
+theorem lamType {x y : nbe.V} (env : CopiedEnv R S G H e f) (dom : CopiedVal R S G H x y)
+    (origin : H.handles.val w = G.handles.val v)
+    (old : R.slotVal v = some (.LamType x e b)) (new : S.slotVal w = some (.LamType y f b)) :
+    CopiedVal R S G H v w := by
+  obtain ⟨_, σ, r, s⟩ := env
+  obtain ⟨_, a, rx, sy⟩ := dom
+  exact ⟨origin, .lamType a σ b, .lamType old rx r, .lamType new sy s⟩
+
+/-- An unfolded definition is independent of the current context. Its level list stays
+in the persistent arena even when the value and substitution arenas are truncated. -/
+theorem unfolded {W : World} {n : U32} {l : nbe.List}
+    (copy : CopiedVal R S G H v w) (locals : LocalTable.Grows G.locals H.locals)
+    (lvls : ∀ us, R.LvlsReads l us → S.LvlsReads l us)
+    (cache : CacheOK W G R) (hit : ((n, l), v) ∈ R.s.unfolded.contents.entries) :
+    ∃ us d val hints a σ₀, S.LvlsReads l us ∧ W.decl n = some d ∧
+      d.kind = .Definition val hints ∧ d.Safe ∧ d.params.length = us.length ∧
+      ReadsVal S w a ∧ Closed a ∧ H.handles.val w = .independent ∧
+      σ₀.IsRoot d.params us ∧ Evidence W H.locals .independent (.eval σ₀ val a) := by
+  obtain ⟨us, decl, val, hints, a, root, levels, hd, kind, safe, arity, read, closed, origin,
+    hroot, evidence⟩ := cache.unfolded n l v hit
+  exact ⟨us, decl, val, hints, a, root, lvls us levels, hd, kind, safe, arity, copy.read read,
+    closed, copy.1.trans origin, hroot, evidence.mono_locals locals⟩
+
+end CopiedVal
+
+/-- A substitution can move, but its parameters and interned list of levels stay fixed.
+In particular, the absence of a substitution is distinct from an explicit identity. -/
+def CopiedSubst (R S : Rd) (i j : U32) : Prop :=
+  ∀ f, R.SubstOptReads i f → S.SubstOptReads j f
+
+namespace CopiedSubst
+
+theorem none {R S : Rd} : CopiedSubst R S nbe.NONE nbe.NONE := by
+  intro f h
+  rcases h with h | ⟨ne, _⟩
+  · exact Or.inl h
+  · exact False.elim (ne rfl)
+
+theorem reinstall {R S : Rd} {i j : U32} {old new : nbe.Subst}
+    (read : R.s.substs.val[i.val]? = some old) (write : S.s.substs.val[j.val]? = some new)
+    (hi : i ≠ nbe.NONE) (hj : j ≠ nbe.NONE) (params : new.params = old.params)
+    (levels : new.levels = old.levels) (lists : ∀ us, R.LvlsReads old.levels us → S.LvlsReads old.levels us) :
+    CopiedSubst R S i j := by
+  intro f h
+  rcases h with ⟨absent, _⟩ | ⟨_, sb, us, stored, values, eq⟩
+  · exact False.elim (hi absent)
+  cases Option.some.inj (stored.symm.trans read)
+  refine Or.inr ⟨hj, new, us, write, ?_, ?_⟩
+  · rw [levels]
+    exact lists us values
+  · rw [params]
+    exact eq
+
+end CopiedSubst
+
+/-- Each remapped argument reads as the same code, in the same position. -/
+theorem CopiedVal.spine {R S : Rd} {G H : Ghost} {sp sq : U32}
+    {xs ys : List nbe.V} {args : List CVal}
+    (old : SpineHandles R sp xs) (new : SpineHandles S sq ys)
+    (copies : List.Forall₂ (CopiedVal R S G H) xs ys)
+    (read : Reads R .spine sp args) : Reads S .spine sq args := by
+  obtain ⟨vs, hv, values⟩ := SpineHandles.of_reads read
+  cases SpineHandles.functional old hv
+  obtain ⟨node, atNode, size, stored⟩ := new
+  have length := copies.length_eq
+  have arity := values.length_eq
+  refine .spine atNode size (length.symm.trans arity) stored ?_
+  intro i hi
+  exact (List.Forall₂.getElem copies i (by omega) hi).read (List.Forall₂.getElem values i (by omega) (by omega))
+
+theorem CopiedEnv.root {R S : Rd} {G H : Ghost} {e f : nbe.EnvId} {a b : Rd.EnvCore}
+    (valid : EnvsReadOK R) (old : R.envAt e = some a) (new : S.envAt f = some b)
+    (cons : a.frame_start = nbe.NONE) (empty : a.len = 0#u32)
+    (cons' : b.frame_start = nbe.NONE) (empty' : b.len = 0#u32)
+    (subst : CopiedSubst R S a.subst b.subst) (origin : H.handles.env f = G.handles.env e) :
+    CopiedEnv R S G H e f := by
+  obtain ⟨σ, read⟩ := valid.1 e a old
+  refine ⟨origin, σ, read, ?_⟩
+  cases read with
+  | root atNode _ _ sub =>
+    cases Option.some.inj (atNode.symm.trans old)
+    exact .root new cons' empty' (subst _ sub)
+  | cons atNode _ len _ _ _ =>
+    cases Option.some.inj (atNode.symm.trans old)
+    rw [empty] at len
+    cases len
+  | dense atNode ne _ _ _ _ _ _ _ _ | frame atNode ne _ _ _ _ _ _ _ _ _ | chain atNode ne _ _ _ _ _ _ _ _ _ _ _ =>
+    cases Option.some.inj (atNode.symm.trans old)
+    exact False.elim (ne cons)
+
+theorem CopiedEnv.cons {R S : Rd} {G H : Ghost} {e f : nbe.EnvId} {a b : Rd.EnvCore}
+    (valid : EnvsReadOK R) (old : R.envAt e = some a) (new : S.envAt f = some b)
+    (cons : a.frame_start = nbe.NONE) (nonempty : a.len ≠ 0#u32)
+    (cons' : b.frame_start = nbe.NONE) (size : b.len = a.len)
+    (subst : CopiedSubst R S a.subst b.subst) (origin : H.handles.env f = G.handles.env e)
+    (value : CopiedVal R S G H a.value b.value) (parent : CopiedEnv R S G H a.parent b.parent) :
+    CopiedEnv R S G H e f := by
+  obtain ⟨σ, read⟩ := valid.1 e a old
+  refine ⟨origin, σ, read, ?_⟩
+  cases read with
+  | root atNode _ empty _ =>
+    cases Option.some.inj (atNode.symm.trans old)
+    exact False.elim (nonempty empty)
+  | cons atNode _ len sub val rest =>
+    cases Option.some.inj (atNode.symm.trans old)
+    exact .cons new cons' (by rw [size, len]) (subst _ sub) (value.read val) (parent.read rest)
+  | dense atNode ne _ _ _ _ _ _ _ _ | frame atNode ne _ _ _ _ _ _ _ _ _ | chain atNode ne _ _ _ _ _ _ _ _ _ _ _ =>
+    cases Option.some.inj (atNode.symm.trans old)
+    exact False.elim (ne cons)
+
+/-- Dense frames use their own contiguous argument array. Rebuilding one need not
+recreate the sequence of cons nodes from which the dense frame was first formed. -/
+theorem CopiedEnv.dense {R S : Rd} {G H : Ghost} {e f : nbe.EnvId} {a b : Rd.EnvCore}
+    {xs ys : List nbe.V}
+    (valid : EnvsReadOK R) (old : R.envAt e = some a) (new : S.envAt f = some b)
+    (frame : a.frame_start ≠ nbe.NONE) (dense : isDenseFrameWord a.frame_start = true)
+    (frame' : b.frame_start ≠ nbe.NONE) (dense' : isDenseFrameWord b.frame_start = true)
+    (high : DENSE_FRAME_MASK.val ≤ b.frame_start.val)
+    (fit : b.frame_start.val - DENSE_FRAME_MASK.val + b.len.val < DENSE_FRAME_MASK.val)
+    (size : b.len = a.len) (subst : CopiedSubst R S a.subst b.subst)
+    (origin : H.handles.env f = G.handles.env e)
+    (length : xs.length = a.len.val)
+    (values : ∀ i (hi : i < xs.length), denseFrameValue R.s a.frame_start i = some (xs[i]'hi))
+    (values' : ∀ i (hi : i < ys.length), denseFrameValue S.s b.frame_start i = some (ys[i]'hi))
+    (copies : List.Forall₂ (CopiedVal R S G H) xs ys) : CopiedEnv R S G H e f := by
+  obtain ⟨σ, read⟩ := valid.1 e a old
+  refine ⟨origin, σ, read, ?_⟩
+  cases read with
+  | root atNode none _ _ | cons atNode none _ _ _ _ =>
+    cases Option.some.inj (atNode.symm.trans old)
+    exact False.elim (frame none)
+  | dense atNode _ _ _ sub count arity stored reads _ =>
+    cases Option.some.inj (atNode.symm.trans old)
+    have len := copies.length_eq
+    refine .dense new frame' dense' high (subst _ sub) (by rw [size]; omega)
+      (by omega) values' ?_ fit
+    intro i hi
+    have xi : i < xs.length := by omega
+    have cell := Option.some.inj ((values i xi).symm.trans (stored i (by omega)))
+    have cp := List.Forall₂.getElem copies i xi hi
+    rw [cell] at cp
+    exact cp.read (reads i (by omega))
+  | frame atNode _ sparse _ _ _ _ _ _ _ _ | chain atNode _ sparse _ _ _ _ _ _ _ _ _ _ =>
+    cases Option.some.inj (atNode.symm.trans old)
+    exact absurd (dense.symm.trans sparse) (by decide)
+
+/-- For a sparse frame the copy plan visits only the set bits of the mask.
+The predicate covers both inline captures and offsets in the shared array. -/
+def CopiedCells (R S : Rd) (G H : Ghost) (a b : FrameRegion) : Prop :=
+  ∀ (i : Nat), a.mask.val.testBit i = true → ∀ v, frameValue R.s a i = some v →
+    ∃ w, frameValue S.s b i = some w ∧ CopiedVal R S G H v w
+
+theorem CopiedCells.read {R S : Rd} {G H : Ghost} {a b : FrameRegion}
+    {cells : List (Option CVal)} (copy : CopiedCells R S G H a b)
+    (holes : ∀ i, i < cells.length → (cells[i]? = some none ↔ a.mask.val.testBit i = false))
+    (someCell : ∀ i x, cells[i]? = some (some x) → (frameValue R.s a i).isSome)
+    (values : ∀ i x, cells[i]? = some (some x) → ∀ v, frameValue R.s a i = some v → ReadsVal R v x)
+    (i : Nat) (x : CVal) (cell : cells[i]? = some (some x)) :
+    ∃ w, frameValue S.s b i = some w ∧ ReadsVal S w x := by
+  have bit : a.mask.val.testBit i = true := by
+    have lt := (List.getElem?_eq_some_iff.mp cell).1
+    cases h : a.mask.val.testBit i with
+    | true => rfl
+    | false =>
+      have absent := (holes i lt).mpr h
+      rw [cell] at absent
+      cases absent
+  obtain ⟨v, atV⟩ := Option.isSome_iff_exists.mp (someCell i x cell)
+  obtain ⟨w, atW, copied⟩ := copy i bit v atV
+  exact ⟨w, atW, copied.read (values i x cell v atV)⟩
+
+/-- Preserve the width of every sparse chunk, even when its highest set bit is
+below the end of the chunk. A zero mask is valid, including at length zero. -/
+theorem CopiedEnv.sparse {R S : Rd} {G H : Ghost} {e f : nbe.EnvId} {a b : Rd.EnvCore}
+    (valid : EnvsReadOK R) (old : R.envAt e = some a) (new : S.envAt f = some b)
+    (frame : a.frame_start ≠ nbe.NONE) (sparse : isDenseFrameWord a.frame_start = false)
+    (frame' : b.frame_start ≠ nbe.NONE) (sparse' : isDenseFrameWord b.frame_start = false)
+    (size : b.len = a.len) (mask : b.region.mask = a.region.mask)
+    (subst : CopiedSubst R S a.subst b.subst) (origin : H.handles.env f = G.handles.env e)
+    (parent : CopiedEnv R S G H a.parent b.parent) (copies : CopiedCells R S G H a.region b.region) :
+    CopiedEnv R S G H e f := by
+  obtain ⟨σ, read⟩ := valid.1 e a old
+  refine ⟨origin, σ, read, ?_⟩
+  cases read with
+  | root atNode none _ _ | cons atNode none _ _ _ _ =>
+    cases Option.some.inj (atNode.symm.trans old)
+    exact False.elim (frame none)
+  | dense atNode _ dense _ _ _ _ _ _ _ =>
+    cases Option.some.inj (atNode.symm.trans old)
+    exact absurd (dense.symm.trans sparse) (by decide)
+  | frame atNode _ _ fr bound sub length holes someCell vals cap =>
+    cases Option.some.inj (atNode.symm.trans old)
+    cases fr
+    have transfer := copies.read holes someCell vals
+    refine .frame new frame' sparse' rfl (by rw [mask, size]; exact bound)
+      (subst _ sub) (by rw [size]; exact length) (by rw [mask]; exact holes) ?_ ?_ (by rw [size]; exact cap)
+    · intro i x cell
+      obtain ⟨w, hw, _⟩ := transfer i x cell
+      exact Option.isSome_iff_exists.mpr ⟨w, hw⟩
+    · intro i x cell v hv
+      obtain ⟨w, hw, read⟩ := transfer i x cell
+      exact Option.some.inj (hw.symm.trans hv) ▸ read
+  | chain atNode _ _ fr width sub rest tail length total holes someCell vals =>
+    cases Option.some.inj (atNode.symm.trans old)
+    cases fr
+    have transfer := copies.read holes someCell vals
+    refine .chain new frame' sparse' rfl width (subst _ sub) (parent.read rest)
+      tail length (by rw [size]; exact total) (by rw [mask]; exact holes) ?_ ?_
+    · intro i x cell
+      obtain ⟨w, hw, _⟩ := transfer i x cell
+      exact Option.isSome_iff_exists.mpr ⟨w, hw⟩
+    · intro i x cell v hv
+      obtain ⟨w, hw, read⟩ := transfer i x cell
+      exact Option.some.inj (hw.symm.trans hv) ▸ read
+
+/-- Shared and inline spine arguments have the same origins after remapping. -/
+theorem CopiedVal.origins {R S : Rd} {G H : Ghost} {xs ys : List nbe.V}
+    (copies : List.Forall₂ (CopiedVal R S G H) xs ys) :
+    ys.map H.handles.val = xs.map G.handles.val := by
+  induction copies with
+  | nil => rfl
+  | cons h _ ih => simp only [List.map_cons, h.1, ih]
+
+def CopiedHead (R S : Rd) (G H : Ghost) (h k : nbe.Head) : Prop :=
+  headOrigin H S k = headOrigin G R h ∧ ∀ a, Reads R .head h a → Reads S .head k a
+
+namespace CopiedHead
+
+variable {R S : Rd} {G H : Ghost} {v w : nbe.V}
+
+theorem rigid (i : U32) (copy : CopiedVal R S G H v w) :
+    CopiedHead R S G H (.Var i v) (.Var i w) := by
+  refine ⟨copy.1, ?_⟩
+  intro a read
+  cases read with
+  | rigid ty => exact .rigid (copy.read ty)
+
+theorem proj (n i : U32) (copy : CopiedVal R S G H v w) :
+    CopiedHead R S G H (.Proj n i v) (.Proj n i w) := by
+  refine ⟨copy.1, ?_⟩
+  intro a read
+  cases read with
+  | proj recv => exact .proj (copy.read recv)
+
+theorem const (n : U32) (ls : nbe.List) (c : nbe.Class)
+    (levels : ∀ us, R.LvlsReads ls us → S.LvlsReads ls us) :
+    CopiedHead R S G H (.Const n ls c) (.Const n ls c) := by
+  refine ⟨rfl, ?_⟩
+  intro a read
+  cases read with
+  | const h => exact .const (levels _ h)
+
+/-- Local publication forces commit. On any rollback both the head and its type
+belong to the prefix. -/
+theorem loc {i : U32} {info : nbe.LocalInfo}
+    (old : R.s.locals.val[i.val]? = some info) (new : S.s.locals.val[i.val]? = some info)
+    (head : CopiedVal R S G H info.head info.head) (ty : CopiedVal R S G H info.ty info.ty) :
+    CopiedHead R S G H (.Local i) (.Local i) := by
+  constructor
+  · simp only [headOrigin, new, old, head.1]
+  · intro a read
+    cases read with
+    | loc stored typeRead =>
+      cases Option.some.inj (stored.symm.trans old)
+      exact .loc new (ty.read typeRead)
+
+end CopiedHead
+
+theorem CopiedVal.neutral {R S : Rd} {G H : Ghost} {v w : nbe.V} {h k : nbe.Head} {sp sq : U32}
+    {xs ys : List nbe.V} (valid : ValsReadOK R)
+    (old : R.slotVal v = some (.Neutral h sp)) (new : S.slotVal w = some (.Neutral k sq))
+    (oldSpine : SpineHandles R sp xs) (newSpine : SpineHandles S sq ys)
+    (head : CopiedHead R S G H h k) (copies : List.Forall₂ (CopiedVal R S G H) xs ys)
+    (source : NeuOriginOK G R) (target : NeuOriginOK H S) : CopiedVal R S G H v w := by
+  constructor
+  · rw [(target w k sq ys new newSpine).1, (source v h sp xs old oldSpine).1, head.1, CopiedVal.origins copies]
+  · obtain ⟨slot, hit, _⟩ := Option.map_eq_some_iff.mp old
+    obtain ⟨a, read⟩ := valid v slot hit
+    refine ⟨a, read, ?_⟩
+    cases read with
+    | neutral raw hd args =>
+      cases Option.some.inj (raw.symm.trans old)
+      exact .neutral new (head.2 _ hd) (CopiedVal.spine oldSpine newSpine copies args)
+    | _ => simp_all
+
 end Layered.Nbe.Physical
