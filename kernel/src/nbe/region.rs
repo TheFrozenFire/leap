@@ -1010,59 +1010,10 @@ impl Engine<'_> {
                                 }
                             };
                             let resolved_args = resolve_values(args, &new_vals);
-                            if resolved_args.is_empty() {
-                                match head {
-                                    Head::Const(n, ls, _) => {
-                                        let key = pack(n, ls.0);
-                                        if let Some(found) = self.lookup_head(key) {
-                                            found
-                                        } else {
-                                            let v = self.push(Val::Neutral(head, 0));
-                                            if self.env.contains_decl(n) {
-                                                self.insert_head(key, v);
-                                            }
-                                            v
-                                        }
-                                    }
-                                    Head::Var(lv, ty) => {
-                                        let key = pack(lv, ty.0);
-                                        if let Some(found) = self.lookup_var(key) {
-                                            found
-                                        } else {
-                                            let v = self.push(Val::Neutral(head, 0));
-                                            self.insert_var(key, v);
-                                            v
-                                        }
-                                    }
-                                    Head::Proj(..) => {
-                                        let hash = neu_hash_args(head, &[]);
-                                        if let Some(found) = self.lookup_neu(hash, head, &[]) {
-                                            found
-                                        } else {
-                                            let v = self.push(Val::Neutral(head, 0));
-                                            self.insert_neu(hash, v);
-                                            v
-                                        }
-                                    }
-                                    Head::Local(_) => unreachable!("empty-spine Head::Local must be pre-mark"),
-                                }
-                            } else {
-                                let hash = neu_hash_args(head, &resolved_args);
-                                if let Some(found) = self.lookup_neu(hash, head, &resolved_args) {
-                                    found
-                                } else {
-                                    let start = id(self.s.spine_args.len());
-                                    self.s.spine_args.extend_from_slice(&resolved_args);
-                                    let sp = id(self.s.spines.len());
-                                    self.s.spines.push(Spine {
-                                        start,
-                                        len: id(resolved_args.len()),
-                                    });
-                                    let v = self.push(Val::Neutral(head, sp));
-                                    self.insert_neu(hash, v);
-                                    v
-                                }
-                            }
+                            // A captured constant may still be opaque after a declaration
+                            // appears. Intern its full head, including the captured class,
+                            // even when there are no arguments.
+                            self.neutral_apply_head(head, &resolved_args)
                         }
                     };
                     if stuck && self.s.vals[v.0 as usize].red == NONE {
@@ -1566,44 +1517,6 @@ impl Engine<'_> {
     pub(super) fn insert_eval_region(&mut self, key: u64, v: V) {
         if let Some(f) = &mut self.region {
             f.scratch.eval.insert(key, v);
-        }
-    }
-
-    #[inline]
-    pub(super) fn lookup_neu(&self, hash: u32, head: Head, args: &[V]) -> Option<V> {
-        let vals = &self.s.vals;
-        let spines = &self.s.spines;
-        let spine_args = &self.s.spine_args;
-        let matches = |id: V| {
-            let Val::Neutral(h, sp) = vals[id.0 as usize].val else {
-                return false;
-            };
-            let s = spines[sp as usize];
-            h == head && &spine_args[s.start as usize..s.end()] == args
-        };
-        if let Some(v) = self.s.neus.get(hash, matches) {
-            return Some(v);
-        }
-        if let Some(f) = &self.region {
-            if let Some(v) = f.scratch.neus.get(hash, matches) {
-                return Some(v);
-            }
-        }
-        None
-    }
-
-    #[inline]
-    pub(super) fn insert_neu(&mut self, hash: u32, v: V) {
-        let vals = &self.s.vals;
-        let spines = &self.s.spines;
-        let spine_args = &self.s.spine_args;
-        let idx = if let Some(f) = self.region.as_mut() {
-            &mut f.scratch.neus
-        } else {
-            &mut self.s.neus
-        };
-        if let Probe::Vacant(slot) = idx.probe(hash, |id| id == v, |id| neu_hash_of(vals, spines, spine_args, id)) {
-            idx.insert_at(slot, hash, v);
         }
     }
 

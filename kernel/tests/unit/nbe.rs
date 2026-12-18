@@ -2290,6 +2290,48 @@ mod tests {
     }
 
     #[test]
+    fn region_empty_spine_cycle_across_checkpoint() {
+        let mut t = Terms::new();
+        let mut env = Environment::new();
+        let one = t.succ(0);
+        let ty = t.node(Node::Sort(one));
+        let chain: Vec<_> = (0..17).map(|i| {
+            let n = env.str_name(0, &format!("c{i}"));
+            (n, t.constant(n, &[]))
+        }).collect();
+        let tail = chain[0].1;
+        for (i, &(name, _)) in chain.iter().enumerate() {
+            let value = chain.get(i + 1).map_or(tail, |&(_, e)| e);
+            env.insert(Decl {
+                name,
+                params: vec![],
+                ty,
+                kind: Kind::Definition { value, hints: Hints::Regular(0) },
+                unsafe_: false,
+                partial: false,
+                identity: None,
+            }).unwrap();
+        }
+        t.freeze();
+        let mut en = Engine::new(t, None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        en.open_region();
+        let dead = en.nat(BigUint::from(42u32));
+        let start = en.eval(ROOT, chain[0].1).unwrap();
+        // After the first step both current and tortoise name the second
+        // empty-spine constant. The dead slot forces its ID to change.
+        en.region.as_mut().unwrap().next_ckpt = 3;
+        en.probe = Some(256);
+        let mut trail = SmallVec::new();
+        let mut owned = true;
+        let result = en.whnf_walk_inner(start, false, &mut owned, &mut trail);
+        assert!(en.region.as_ref().unwrap().next_ckpt > 3);
+        assert_eq!(en.view().spine(dead), (Head::Const(chain[1].0, List(0), Class::Definition), 0));
+        assert!(en.exit_whnf_region(result, &trail).is_err());
+        let Failure::Error(err) = en.take_failure() else { panic!("expected cycle error") };
+        assert!(err.to_string().contains("non-terminating weak-head reduction"), "{err:?}");
+    }
+
+    #[test]
     fn region_published_locals_survive_success_and_failure() {
         for conversion in [false, true] {
             for fail in [false, true] {
@@ -2563,6 +2605,58 @@ mod tests {
         en.assert_region_roots();
 
         assert_eq!(en.s.vals[pre_v.0 as usize].whnf_or_domain, pre_snap_whnf);
+    }
+
+    #[test]
+    fn region_preserves_captured_constant_class() {
+        for (primed, old_first) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mut t = Terms::new();
+            let mut env = Environment::new();
+            let n = env.str_name(0, "captured");
+            let prop = t.node(Node::Sort(0));
+            let one = t.succ(0);
+            let ty = t.node(Node::Sort(one));
+            env.insert(Decl {
+                name: n,
+                params: vec![],
+                ty,
+                kind: Kind::Definition { value: prop, hints: Hints::Regular(1) },
+                unsafe_: false,
+                partial: false,
+                identity: None,
+            })
+            .unwrap();
+            t.freeze();
+            let mut en = Engine::new(t, None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+            let ls = en.list(&[]);
+            if primed {
+                en.constant(n, ls);
+            }
+            en.open_region();
+            // Model a head captured while its declaration was still unknown.
+            let opaque = Head::Const(n, ls, Class::Opaque);
+            let defined = Head::Const(n, ls, Class::Definition);
+            // The hash deliberately omits class. The equality check must include it.
+            let heads = if old_first { [opaque, defined] } else { [defined, opaque] };
+            let pair = heads.map(|head| en.neutral_apply_head(head, &[]));
+            let old = usize::from(!old_first);
+            en.set_red(pair[old], STUCK);
+            let remapped = en.checkpoint_region(&[pair[0], pair[1], pair[old]]);
+            assert_eq!(remapped[old], remapped[2]);
+            for i in 0..2 {
+                assert_eq!(en.view().spine(remapped[i]), (heads[i], 0));
+                assert_eq!(en.s.vals[remapped[i].0 as usize].red, if i == old { STUCK } else { NONE });
+            }
+            let current = en.constant(n, ls);
+            assert_eq!(en.view().spine(current), (defined, 0));
+            assert_eq!(en.s.vals[current.0 as usize].red, NONE);
+            let result = en.exit_whnf_region(Ok(remapped[old]), &[]).ok().unwrap();
+            assert_eq!(en.view().spine(result), (opaque, 0));
+            assert_eq!(en.s.vals[result.0 as usize].red, STUCK);
+            let current = en.constant(n, ls);
+            assert_eq!(en.view().spine(current), (defined, 0));
+            assert_eq!(en.s.vals[current.0 as usize].red, NONE);
+        }
     }
 
     #[test]
