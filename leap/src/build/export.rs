@@ -42,11 +42,13 @@ pub fn run(set_dir: &std::path::Path, modules: &[String], targets: Option<&[Stri
         Ok(())
     }
     let (mut seen, mut order) = (vec![false; set.modules.len()], Vec::new());
+    // Modules by name, as `decodeNameLit` reads the set's and the requested ones: `«»`-quoting where it is optional.
     let mut module_names = crate::name::Names::new();
+    let by_name: FxHashMap<Name, usize> = set.names().enumerate()
+        .filter_map(|(k, n)| Some((decode_name_lit(&mut module_names, n).ok()??, k))).collect();
     for m in modules {
-        let name = decode_name_lit(&mut module_names, m)?;
-        let name = module_names.display(name);
-        let k = *index.get(name.as_str()).ok_or_else(|| format!("unknown module '{m}': not built in {}", set_dir.display()))?;
+        let k = decode_name_lit(&mut module_names, m)?.and_then(|name| by_name.get(&name).copied())
+            .ok_or_else(|| format!("unknown module '{m}': not built in {}", set_dir.display()))?;
         visit(&set, &index, k, &mut seen, &mut order)?;
     }
     // A closure can hold more modules than a process may keep files open.
@@ -77,7 +79,18 @@ pub fn run_stock(dir: &std::path::Path, targets: Option<&[String]>, opts: Option
 
 fn export(mut env: Env<'_>, targets: Option<&[String]>, opts: Options, out: &mut dyn Write) -> Result<(), String> {
     let targets: Vec<Name> = match targets {
-        Some(ts) => ts.iter().map(|t| decode_name_lit(&mut env.st.names, t)).collect::<Result<_, _>>()?,
+        Some(ts) => {
+            let mut names = Vec::with_capacity(ts.len());
+            for t in ts {
+                match decode_name_lit(&mut env.st.names, t)? {
+                    Some(n) => names.push(n),
+                    // A numeric component no name of leap's has: no constant of the environment.
+                    None if opts.ignore_missing => {}
+                    None => return Err(format!("Constant {t} not found in environment.")),
+                }
+            }
+            names
+        }
         None => {
             // Stock's order here is its `HashMap`'s; the targeted form, which comparator uses, has the caller's.
             let all: Vec<Name> = env.order.clone();
@@ -96,10 +109,11 @@ fn export(mut env: Env<'_>, targets: Option<&[String]>, opts: Options, out: &mut
 
 /// `Syntax.decodeNameLit` of `` `s ``, as lean4export reads its arguments (`splitNameLitAux`): dot-separated components,
 /// each `«»`-quoted (a string, whatever it holds up to the first `»`), an identifier, or digits (a number).
-fn decode_name_lit(names: &mut crate::name::Names, s: &str) -> Result<Name, String> {
+/// `None` for a valid name with a numeric component of 2^64 or more, which no name of leap's has.
+fn decode_name_lit(names: &mut crate::name::Names, s: &str) -> Result<Option<Name>, String> {
     use crate::parse::chars::{ID_BEGIN_ESCAPE, ID_END_ESCAPE, is_id_first, is_id_rest};
     let invalid = || format!("invalid name '{s}'");
-    let mut n = Name::ANON;
+    let (mut n, mut too_large) = (Name::ANON, false);
     let mut rest = s;
     loop {
         let curr = rest.chars().next().ok_or_else(invalid)?;
@@ -113,14 +127,16 @@ fn decode_name_lit(names: &mut crate::name::Names, s: &str) -> Result<Name, Stri
             len
         } else if curr.is_ascii_digit() {
             let len = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
-            let k = rest[..len].parse().map_err(|_| format!("name '{s}': leap's numeric name components are below 2^64"))?;
-            n = names.num(n, k);
+            match rest[..len].parse() {
+                Ok(k) => n = names.num(n, k),
+                Err(_) => too_large = true,
+            }
             len
         } else {
             return Err(invalid());
         };
         rest = &rest[len..];
-        if rest.is_empty() { return Ok(n); }
+        if rest.is_empty() { return Ok((!too_large).then_some(n)); }
         rest = rest.strip_prefix('.').ok_or_else(invalid)?;
     }
 }
@@ -141,8 +157,9 @@ struct Env<'a> {
     /// Every constant, in module order and each module's order.
     order: Vec<Name>,
     decoded: FxHashMap<Name, std::rc::Rc<Const>>,
-    /// Each module's recursors by name with their `all`, made when one of its inductives is exported.
-    recursors: FxHashMap<u32, Vec<(Name, Vec<Name>)>>,
+    /// Each module's recursors by the inductives their `all` names, in `NameSet` order, made when one of its inductives
+    /// is exported.
+    recursors: FxHashMap<u32, FxHashMap<Name, Vec<Name>>>,
     no_renames: FxHashMap<Name, Name>,
 }
 
@@ -251,29 +268,32 @@ impl<'a> Env<'a> {
     fn recursors_of(&mut self, ind: Name) -> Vec<Name> {
         let Some(&(m, _)) = self.at.get(&ind) else { return Vec::new() };
         if !self.recursors.contains_key(&m) {
-            let mut recs = Vec::new();
+            let mut by_ind: FxHashMap<Name, Vec<Name>> = FxHashMap::default();
             match &mut self.sources[m as usize] {
                 Source::Lazy(sec, memo) => {
                     let mut sink = MutStoreSink { st: &mut self.st, persist: false, renamed: &self.no_renames };
                     for i in 0..sec.const_count() {
                         if sec.kind_tag(i) != Kind::RECURSOR { continue; }
-                        let (c, _) = sec.decode_const_shell(i, None, false, &mut sink, memo);
-                        if let Kind::Rec { all, .. } = c.kind { recs.push((c.name, all)); }
+                        let name = sec.decode_name(sec.const_name_and_lparams(i).0, &mut sink, memo);
+                        for ind in sec.recursor_all(i, &mut sink, memo) { by_ind.entry(ind).or_default().push(name); }
                     }
                 }
                 Source::Eager(consts, _) => {
                     for c in consts.iter() {
-                        if let Kind::Rec { all, .. } = &c.kind { recs.push((c.name, all.clone())); }
+                        if let Kind::Rec { all, .. } = &c.kind {
+                            for &ind in all { by_ind.entry(ind).or_default().push(c.name); }
+                        }
                     }
                 }
             }
-            self.recursors.insert(m, recs);
+            let names = &self.st.names;
+            for recs in by_ind.values_mut() {
+                recs.sort_by(|&a, &b| quick_cmp(names, a, b));
+                recs.dedup();
+            }
+            self.recursors.insert(m, by_ind);
         }
-        let mut out: Vec<Name> = self.recursors[&m].iter().filter(|(_, all)| all.contains(&ind)).map(|(n, _)| *n).collect();
-        let names = &self.st.names;
-        out.sort_by(|&a, &b| quick_cmp(names, a, b));
-        out.dedup();
-        out
+        self.recursors[&m].get(&ind).cloned().unwrap_or_default()
     }
 }
 
@@ -756,7 +776,7 @@ mod tests {
         let mut out = Vec::new();
         let mut x = Exporter::new(env, Options::default(), &mut out);
         for t in targets {
-            let n = decode_name_lit(&mut x.env.st.names, t).unwrap();
+            let n = decode_name_lit(&mut x.env.st.names, t).unwrap().unwrap();
             x.constant(n).unwrap();
         }
         x.out.flush().unwrap();
@@ -814,21 +834,21 @@ mod tests {
     #[test]
     fn names_decode_as_decode_name_lit() {
         let mut names = crate::name::Names::new();
-        let n = decode_name_lit(&mut names, "Foo.«bar.baz».qux").unwrap();
+        let n = decode_name_lit(&mut names, "Foo.«bar.baz».qux").unwrap().unwrap();
         assert_eq!(names.parts(n).len(), 3);
         for bad in ["Foo..bar", "Foo.", "", "1a", "a b", "«a", "+"] {
             assert!(decode_name_lit(&mut names, bad).is_err(), "{bad}");
         }
         // An unquoted component of digits is a number, a quoted one a string.
-        let private = decode_name_lit(&mut names, "_private.M.0.helper").unwrap();
+        let private = decode_name_lit(&mut names, "_private.M.0.helper").unwrap().unwrap();
         assert!(matches!(names.part(names.prefix(private)), Part::Num(0)));
-        let quoted = decode_name_lit(&mut names, "M.«0».helper").unwrap();
+        let quoted = decode_name_lit(&mut names, "M.«0».helper").unwrap().unwrap();
         assert!(matches!(names.part(names.prefix(quoted)), Part::Str(_)));
         // A quoted component ends at the first `»`, and holds whatever comes before it.
-        let q = decode_name_lit(&mut names, "«a«b»").unwrap();
+        let q = decode_name_lit(&mut names, "«a«b»").unwrap().unwrap();
         assert_eq!(names.last_str(q), Some("a«b"));
-        assert_eq!(decode_name_lit(&mut names, "«Init».Prelude").unwrap(), names.of("Init.Prelude"));
-        assert!(decode_name_lit(&mut names, "a.99999999999999999999").is_err());
+        assert_eq!(decode_name_lit(&mut names, "«Init».Prelude").unwrap().unwrap(), names.of("Init.Prelude"));
+        assert_eq!(decode_name_lit(&mut names, "a.99999999999999999999"), Ok(None), "no name of leap's");
     }
 
     /// Ties of `Name.quickCmp`'s hash order as `quickCmpAux` breaks them: by the last components first.
@@ -837,7 +857,7 @@ mod tests {
         let mut names = crate::name::Names::new();
         let (ab, ba) = (names.of("a.b"), names.of("b.a"));
         assert_eq!(quick_cmp_aux(&names, ab, ba), std::cmp::Ordering::Greater);
-        let (x1, ax) = (decode_name_lit(&mut names, "x.1").unwrap(), names.of("a.x"));
+        let (x1, ax) = (decode_name_lit(&mut names, "x.1").unwrap().unwrap(), names.of("a.x"));
         assert_eq!(quick_cmp_aux(&names, x1, ax), std::cmp::Ordering::Less);
     }
 
