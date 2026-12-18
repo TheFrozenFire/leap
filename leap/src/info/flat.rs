@@ -2905,7 +2905,7 @@ fn validate_elab_contents(flat: &FlatInfo, path: &Path) -> Result<(), String> {
     for r in flat.slice::<MatcherRec>(SEC_MATCHERS) {
         check_range(r.alt_num_params[0], r.alt_num_params[1], u32_pool_len, "matcher alt_num_params")?;
         check_range(r.alt_infos[0], r.alt_infos[1], alt_infos_len, "matcher alt_infos")?;
-        check_range(r.discr_hnames[0], r.discr_hnames[1], name_pool_len, "matcher discr_hnames")?;
+        check_range(r.discr_hnames[0], r.discr_hnames[1], u32_pool_len, "matcher discr_hnames")?;
         check_range(r.overlaps[0], r.overlaps[1], overlaps.len(), "matcher overlaps")?;
     }
     for r in overlaps {
@@ -3003,6 +3003,105 @@ fn validate_elab_contents(flat: &FlatInfo, path: &Path) -> Result<(), String> {
         }
         for rr in &dep_runs[ds.inst_runs_start as usize..(ds.inst_runs_start + ds.inst_runs_len) as usize] {
             check_range(rr.start, rr.len, inst_recs.len(), "dep inst run")?;
+        }
+    }
+
+    // Validate hash-table lookup completeness and membership bitsets for all 9 flat maps
+    // plus AUX_RED_TABLE / red_bits and AUX_NS_TABLE so collect_entries / lookups cannot panic.
+    let check_name_map = |map_idx: usize, count: usize, key_of: &dyn Fn(usize) -> u32, label: &str| -> Result<(), String> {
+        let m = flat.0.maps[map_idx];
+        if count == 0 {
+            return Ok(());
+        }
+        let table: &[u32] = bytemuck::cast_slice(&flat.0.backing[m.table_off..m.table_off + m.table_byte_len]);
+        let occupied = table.iter().filter(|&&e| e != 0).count();
+        if occupied != count {
+            return Err(format!("{}: {label} table occupancy {occupied} != {count}", path.display()));
+        }
+        for idx in 0..count {
+            let key = Name(key_of(idx));
+            if !flat.map_may_contain(map_idx, key) {
+                return Err(format!("{}: {label} bitset missing entry {idx}", path.display()));
+            }
+            if flat.probe_table_only(m, key, key_of) != Some(idx) {
+                return Err(format!("{}: {label} table missing entry {idx}", path.display()));
+            }
+        }
+        Ok(())
+    };
+    let classes = flat.slice::<ClassRec>(SEC_CLASSES);
+    check_name_map(MAP_CLASSES, classes.len(), &|i| classes[i].key, "classes")?;
+    let projections = flat.slice::<ProjRec>(SEC_PROJECTIONS);
+    check_name_map(MAP_PROJECTIONS, projections.len(), &|i| projections[i].key, "projections")?;
+    let matchers = flat.slice::<MatcherRec>(SEC_MATCHERS);
+    check_name_map(MAP_MATCHERS, matchers.len(), &|i| matchers[i].key, "matchers")?;
+    let structures = flat.slice::<StructRec>(SEC_STRUCTURES);
+    check_name_map(MAP_STRUCTURES, structures.len(), &|i| structures[i].key, "structures")?;
+    let sparse_cases = flat.slice::<SparseCasesRec>(SEC_SPARSE_CASES);
+    check_name_map(MAP_SPARSE_CASES, sparse_cases.len(), &|i| sparse_cases[i].key, "sparse_cases")?;
+    let congr_kinds = flat.slice::<CongrKindsRec>(SEC_CONGR_KINDS);
+    check_name_map(MAP_CONGR_KINDS, congr_kinds.len(), &|i| congr_kinds[i].key, "congr_kinds")?;
+    let structural_rec = flat.slice::<U32MapRec>(SEC_STRUCTURAL_REC);
+    check_name_map(MAP_STRUCTURAL_REC, structural_rec.len(), &|i| structural_rec[i].key, "structural_rec")?;
+    let aux_parent = flat.slice::<AuxParentRec>(SEC_AUX_PARENT_PROJ);
+    check_name_map(MAP_AUX_PARENT_PROJ, aux_parent.len(), &|i| aux_parent[i].key, "aux_parent_proj")?;
+
+    let no_index = flat.slice::<NoIndexRec>(SEC_NO_INDEX);
+    if !no_index.is_empty() {
+        let m = flat.0.maps[MAP_NO_INDEX];
+        let table: &[u32] = bytemuck::cast_slice(&flat.0.backing[m.table_off..m.table_off + m.table_byte_len]);
+        let occupied = table.iter().filter(|&&e| e != 0).count();
+        if occupied != no_index.len() {
+            return Err(format!("{}: no_index table occupancy {occupied} != {}", path.display(), no_index.len()));
+        }
+        let mask = table.len() - 1;
+        for (idx, r) in no_index.iter().enumerate() {
+            if r.inv > 1 || !flat.map_may_contain(MAP_NO_INDEX, Name(r.name)) {
+                return Err(format!("{}: no_index entry {idx} invalid or missing in bitset", path.display()));
+            }
+            let mut slot = no_index_hash(r.name, r.inv) & mask;
+            loop {
+                let entry = table[slot];
+                if entry == 0 {
+                    return Err(format!("{}: no_index table missing entry {idx}", path.display()));
+                }
+                if (entry - 1) as usize == idx {
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+    }
+
+    let red_table = flat.aux_slice::<u32>(AUX_RED_TABLE);
+    if !red_heads.is_empty() {
+        if red_table.is_empty() || red_table.iter().filter(|&&e| e != 0).count() != red_heads.len() {
+            return Err(format!("{}: red table occupancy mismatch", path.display()));
+        }
+        for h in red_heads {
+            if flat.red_head(Name(h.name)) != Some(h.link) {
+                return Err(format!("{}: red head/bitset lookup mismatch", path.display()));
+            }
+        }
+    }
+    let ns_table = flat.aux_slice::<u32>(AUX_NS_TABLE);
+    if !ns_heads.is_empty() {
+        if ns_table.is_empty() || ns_table.iter().filter(|&&e| e != 0).count() != ns_heads.len() {
+            return Err(format!("{}: ns table occupancy mismatch", path.display()));
+        }
+        let mask = ns_table.len() - 1;
+        for (idx, h) in ns_heads.iter().enumerate() {
+            let mut slot = name_hash(h.name) & mask;
+            loop {
+                let entry = ns_table[slot];
+                if entry == 0 {
+                    return Err(format!("{}: ns table missing entry {idx}", path.display()));
+                }
+                if (entry - 1) as usize == idx {
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
         }
     }
     Ok(())
@@ -3239,6 +3338,11 @@ pub(super) fn try_read_elab(dir: &Path, stamp: u64, schema: u64, validate_conten
         .map_err(|e| format!("{}: elab.bin tail: {e}", path.display()))?;
     let simp_sets = super::SimpSets::try_map(&dir.join("simp.bin"), stamp, validate_contents)?;
     let inst_trie = crate::meta::discr::InstTrie::try_map(&dir.join("inst.bin"), stamp, schema, validate_contents)?;
+    if validate_contents {
+        inst_trie
+            .validate_vals_lt(flat.inst_len())
+            .map_err(|e| format!("{}: {e}", dir.join("inst.bin").display()))?;
+    }
 
     let source_order_vec = flat.source_order().to_vec();
     let num_sources = source_order_vec.len();
@@ -3501,8 +3605,23 @@ mod tests {
         // Verify double round-trip (save -> read -> mutate -> save -> read).
         branch.red.insert(Name(300), Red::ImplicitReducible);
         branch.coes.insert(Name(400), CoeInfo { kind: CoeKind::Coe, num_args: 1, coercee: 0 });
+        assert!(Info::try_read(&dir1, 99).is_some(), "round-trip fixture must pass deep Info::try_read");
+        // All-zero map hash table on a populated map (matchers) must fail Info::try_read.
+        let bad_zero_map = tmp_dir("r1-zero-map");
+        for f in ["elab.bin", "simp.bin", "inst.bin"] {
+            std::fs::copy(dir1.join(f), bad_zero_map.join(f)).unwrap();
+        }
+        let mut eb_zm = std::fs::read(bad_zero_map.join("elab.bin")).unwrap();
+        let mt_off = u32::from_le_bytes(eb_zm[24 + 8 * SEC_MAP_TABLES..28 + 8 * SEC_MAP_TABLES].try_into().unwrap()) as usize;
+        let mt_len = u32::from_le_bytes(eb_zm[28 + 8 * SEC_MAP_TABLES..32 + 8 * SEC_MAP_TABLES].try_into().unwrap()) as usize;
+        eb_zm[mt_off..mt_off + mt_len].fill(0);
+        std::fs::write(bad_zero_map.join("elab.bin"), &eb_zm).unwrap();
+        assert!(Info::try_read(&bad_zero_map, 99).is_none());
+        let _ = std::fs::remove_dir_all(&bad_zero_map);
+
         let dir2 = tmp_dir("r2");
         branch.save(&dir2, 100).unwrap();
+        assert!(Info::try_read(&dir2, 100).is_some(), "double round-trip fixture must pass deep Info::try_read");
         let mut r2 = Info::read(&dir2, 100);
         assert!(!r2.protected.contains(&Name(2)));
         assert!(r2.protected.contains(&Name(5000)));
@@ -3879,6 +3998,23 @@ mod tests {
         sb2[thms_off + 32..thms_off + 36].copy_from_slice(&999u32.to_le_bytes());
         std::fs::write(bad_simp_chain.join("simp.bin"), &sb2).unwrap();
         assert!(Info::try_read(&bad_simp_chain, 42).is_none());
+
+        // Zero-node inst.bin trie (missing root) must fail try_read cleanly.
+        let bad_inst_empty = copy_base("bad-inst-empty");
+        let mut ib3 = std::fs::read(bad_inst_empty.join("inst.bin")).unwrap();
+        ib3[28..32].copy_from_slice(&0u32.to_le_bytes());
+        std::fs::write(bad_inst_empty.join("inst.bin"), &ib3).unwrap();
+        assert!(Info::try_read(&bad_inst_empty, 42).is_none());
+
+        // Out-of-bounds instance leaf value in inst.bin must fail try_read cleanly.
+        let bad_inst_val = copy_base("bad-inst-val");
+        let mut ib4 = std::fs::read(bad_inst_val.join("inst.bin")).unwrap();
+        let vals_off = u32::from_le_bytes(ib4[32..36].try_into().unwrap()) as usize;
+        let vals_len = u32::from_le_bytes(ib4[36..40].try_into().unwrap()) as usize;
+        assert!(vals_len >= 4, "base fixture must have at least one instance leaf value");
+        ib4[vals_off..vals_off + 4].copy_from_slice(&999u32.to_le_bytes());
+        std::fs::write(bad_inst_val.join("inst.bin"), &ib4).unwrap();
+        assert!(Info::try_read(&bad_inst_val, 42).is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

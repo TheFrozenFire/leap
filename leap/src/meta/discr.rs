@@ -924,6 +924,9 @@ impl Trie {
 const INST_TRIE_MAGIC: &[u8; 8] = b"LEAPINST";
 
 pub(crate) fn validate_flat_trie(nodes: &[FlatNode], vals: &[u32], kids: &[Kid], table: &[u32]) -> Result<(), String> {
+    if nodes.is_empty() {
+        return Err("flat trie has no root node".into());
+    }
     for (i, n) in nodes.iter().enumerate() {
         let v_end = (n.vals_start as usize).checked_add(n.vals_len as usize)
             .ok_or_else(|| format!("node {i} vals overflow"))?;
@@ -1203,6 +1206,20 @@ impl InstTrie {
     /// is within bounds and terminates probing.
     pub(crate) fn validate_flat(nodes: &[FlatNode], vals: &[u32], kids: &[Kid], table: &[u32]) -> Result<(), String> {
         validate_flat_trie(nodes, vals, kids, table)
+    }
+
+    /// Validate that every leaf value in the mapped base trie is strictly less than `limit`.
+    pub(crate) fn validate_vals_lt(&self, limit: usize) -> Result<(), String> {
+        let Some(base) = self.base.as_ref() else { return Ok(()) };
+        let ft = base.flat();
+        for ni in 0..ft.nodes.len() {
+            for &v in ft.vals(ni as u32) {
+                if (v as usize) >= limit {
+                    return Err(format!("instance trie leaf value {v} out of bounds ({limit})"));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Fallibly map a flat instance trie previously written by [`InstTrie::save`].
