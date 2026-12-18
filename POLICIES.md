@@ -6,11 +6,11 @@ How leap is versioned, branched and kept compatible with Lean, and why.
 
 A release tag is `<lean version>-<major>.<minor>`: the Lean version leap builds, then leap's own version, e.g. `4.36-0.9` for leap 0.9 building Lean 4.36. There are no patch releases: a fix ships as the next minor version, e.g. `4.36-0.10` after `4.36-0.9`.
 
-One leap version is released for every maintained Lean version together, cut from the same leap code, each a release of its own with its own binary and toolchain set, e.g. `4.35-0.10`, `4.36-0.10` and `4.37-0.10`. So the same leap version means the same leap across Lean versions. A Lean version that is no longer maintained skips the leap versions after it. [`release/`](release) holds the release tooling and the lists of published tags.
+Releases of one leap version for different Lean versions are cut from the same leap code, each a release of its own with its own binary and toolchain set, e.g. `4.36-0.10` and `4.37-0.10`. So the same leap version means the same leap across Lean versions. An older Lean version gets a new release only for a fix of critical breakage. [`release/`](release) holds the release tooling and the lists of published tags.
 
 ## Branches
 
-`main` builds the newest released Lean version. One to three older Lean versions stay maintained on `lean-X.Y` branches, which merge `main` to keep its fixes and improvements, with only the changes their Lean version needs on top. The next Lean version can be prepared on its own branch before its release. Changes land on `main` first; a maintenance branch takes them through its next merge of `main`.
+`main` builds the newest released Lean version. When `main` moves to a new Lean version, the previous one continues on a `lean-X.Y` branch. From then on, only fixes for critical breakage that makes that branch unusable land on it; refactors, speed improvements and other changes don't. The next Lean version can be prepared on its own branch before its release.
 
 ## Compatibility
 
