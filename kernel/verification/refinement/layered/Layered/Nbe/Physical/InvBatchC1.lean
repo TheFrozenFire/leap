@@ -120,6 +120,48 @@ theorem Inv.setUnfolded {W G Δ} {en : nbe.Engine}
       spinesPos := hinv.spinesPos
       extra := hinv.extra.mono hx (.refl _ _) }
 
+theorem Inv.lookupUnfolded {W G Δ} {en : nbe.Engine} {n l v}
+    (hinv : Inv W G Δ en) (get : nbe.region.Engine.lookup_unfolded en (n, l) = ok (some v)) :
+    UnfoldedEntry W (EngineRd en) G n l v := by
+  unfold nbe.region.Engine.lookup_unfolded at get
+  obtain ⟨o, base, get⟩ := bind_eq_ok get
+  cases o with
+  | some _ =>
+    cases Result.ok_injective get
+    exact hinv.cache.unfolded _ _ _ (hashmap_get_mem_u32_list base)
+  | none =>
+    dsimp only at get
+    split at get
+    · cases Result.ok_injective get
+    · rename_i f active
+      obtain ⟨k, packed, get⟩ := bind_eq_ok get
+      obtain ⟨n', l', packed', valid⟩ := (hinv.intern f active).unfolded k v (table_get_has' get)
+      obtain ⟨rfl, rfl⟩ := pack_inj ((pack_val packed').symm.trans (pack_val packed))
+      exact valid
+
+theorem Inv.insertUnfolded {W G Δ} {en out : nbe.Engine} {n l v}
+    (hinv : Inv W G Δ en) (insert : nbe.region.Engine.insert_unfolded en (n, l) v = ok out)
+    (entry : UnfoldedEntry W (EngineRd en) G n l v) : EnginePost W G Δ en out G := by
+  unfold nbe.region.Engine.insert_unfolded at insert
+  split at insert
+  · obtain ⟨⟨_, _⟩, write, insert⟩ := bind_eq_ok insert
+    cases Result.ok_injective insert
+    obtain ⟨_, _, _, _, _, _, hl, hd, kind, safe, len, read, closed, origin, root, ev⟩ := entry
+    exact hinv.setUnfolded (hashmap_insert_mem_u32_list write) hl hd kind safe len read closed origin root ev
+  · rename_i f active
+    obtain ⟨k, packed, insert⟩ := bind_eq_ok insert
+    obtain ⟨_, write, insert⟩ := bind_eq_ok insert
+    cases Result.ok_injective insert
+    apply hinv.of_scratch (by rw [active]; rfl)
+    intro g hg
+    cases hg
+    have old := hinv.intern f active
+    refine { old with unfolded := ?_ }
+    intro key val hit
+    rcases table_insert_has write hit with ⟨rfl, rfl⟩ | keep
+    · exact ⟨n, l, packed, entry⟩
+    exact old.unfolded key val keep
+
 theorem Inv.setClosed {W G Δ} {en : nbe.Engine} {c' : alloc.vec.Vec (Option Bool)}
     (hinv : Inv W G Δ en)
     (hcl : ClosedCacheOK (EngineRd { en with s := { en.s with closed := c' } })) :
