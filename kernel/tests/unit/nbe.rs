@@ -2141,10 +2141,23 @@ mod tests {
         en.probe = None;
         let _ = en.take_failure();
         // End-to-end argument probe: `ignore_f loop1 =?= ignore_f Prop` aborts the probe and
-        // falls back to unfolding `ignore_f`, returning `Ok(true)`.
+        // falls back to unfolding `ignore_f`, returning `Ok(true)` even under a finite budget.
+        en.budget = crate::limits::Budget::fixed(10_000);
         let fl_v = en.eval(ROOT, f_loop).ok().unwrap();
         let fp_v = en.eval(ROOT, f_prop).ok().unwrap();
         assert_eq!(en.conv(fl_v, fp_v).ok(), Some(true));
+        assert!(!en.budget.spent());
+        // With a finite heartbeat limit and no active probe, a detected cycle reports the
+        // same `DeterministicTimeout` error as exhausting the heartbeat budget.
+        assert!(en.whnf(loop1_v).is_err());
+        assert!(en.budget.spent());
+        let Failure::Error(timeout_err) = en.take_failure() else {
+            panic!("expected DeterministicTimeout on whnf cycle under finite budget");
+        };
+        assert!(
+            matches!(timeout_err.exception(), KernelException::DeterministicTimeout),
+            "unexpected error under finite budget: {timeout_err}"
+        );
     }
 
     #[test]
