@@ -2643,6 +2643,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             if terminal { break; }
             continue;
         }
+        let submits = !e.m.kernel_pending.is_empty();
         if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
             return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
         }
@@ -2664,7 +2665,11 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             }
             Ok(_) => {}
         }
-        e.mark_kernel_batch();
+        // A batch's kernel messages follow its command's: a command that submits nothing keeps them there while the
+        // batch is still being checked, as Lean reports the command snapshots in order.
+        if submits || !e.m.kernel.as_ref().is_some_and(|kernel| kernel.has_pending_batch()) {
+            e.mark_kernel_batch();
+        }
         if terminal { break; }
     }
     let meta0 = meta_instructions();
