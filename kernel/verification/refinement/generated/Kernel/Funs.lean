@@ -12511,10 +12511,10 @@ def nbe.Engine.absent_arguments_loop0
   (v1 : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32)) (t1 : table.Table nbe.V)
   (t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : Std.U32)
-  (b : Bool) (k : nbe.Known) (i1 : Std.U64) (o : Option Bool) (b1 : Bool)
-  (n : nbe.Native) (o1 : Option Std.U32) (i2 : Std.U32) (i3 : Std.U32)
-  (i4 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
-  (i5 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
+  (b : Bool) (k : nbe.Known) (c1 : limits.Config) (o : Option Bool) (b1 : Bool)
+  (n : nbe.Native) (o1 : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32)
+  (i3 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
+  (i4 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
   (o2 : Option Std.U32) (b4 : Bool) (o3 : Option nbe.Failure) (body : Std.U32)
   (arity : Std.I32) :
   Result (Std.U32 × Std.I32)
@@ -12539,18 +12539,18 @@ def nbe.Engine.absent_arguments_loop0
             scope := i,
             unsafe_ := b,
             known := k,
-            nat_max_size := i1,
+            config := c1,
             string_expansion_supported := o,
             eager := b1,
             native := n,
             wanted := o1,
-            d := i2,
-            depth := i3,
-            depth_limit := i4,
+            d := i1,
+            depth := i2,
+            depth_limit := i3,
             budget := b2,
             admission := a,
             in_whnf := b3,
-            first_trial_env := i5,
+            first_trial_env := i4,
             trial_evals := v4,
             probe := o2,
             aborted := b4,
@@ -12567,8 +12567,8 @@ def nbe.Engine.absent_arguments_loop0
     else
       let (_, body1) ← scope_backend.PackedNode.binary p
       let arity1 ← lift (Std.I32.wrapping_add arity 1#i32)
-      nbe.Engine.absent_arguments_loop0 self t e c s v v1 v2 t1 t2 v3 i b k i1
-        o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 body1 arity1
+      nbe.Engine.absent_arguments_loop0 self t e c s v v1 v2 t1 t2 v3 i b k c1
+        o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3 body1 arity1
   else _root_.Aeneas.Std.Result.ok (body, arity)
 partial_fixpoint monotonicity by kernel_monotonicity
 
@@ -12581,16 +12581,16 @@ def nbe.Engine.absent_arguments_loop1
   (v1 : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32)) (t1 : table.Table nbe.V)
   (t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : Std.U32)
-  (b : Bool) (k : nbe.Known) (i1 : Std.U64) (o : Option Bool) (b1 : Bool)
-  (n : nbe.Native) (o1 : Option Std.U32) (i2 : Std.U32) (i3 : Std.U32)
-  (i4 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
-  (i5 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
+  (b : Bool) (k : nbe.Known) (c1 : limits.Config) (o : Option Bool) (b1 : Bool)
+  (n : nbe.Native) (o1 : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32)
+  (i3 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
+  (i4 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
   (o2 : Option Std.U32) (b4 : Bool) (o3 : Option nbe.Failure) (n1 : Std.U32)
-  (i6 : Std.U32) (v5 : alloc.vec.Vec Std.U32) (ty : Std.U32) (value : Std.U32)
+  (i5 : Std.U32) (v5 : alloc.vec.Vec Std.U32) (ty : Std.U32) (value : Std.U32)
   (h : env.Hints) (b5 : Bool) (b6 : Bool)
   (o4 : Option (alloc.sync.Arc env.Identity)) (value1 : Std.U32)
   (body : Std.U32) (arity : Std.I32) (used : Std.U64) (ty1 : Std.U32)
-  (absent : Std.U64) (iter : core.ops.range.Range Std.I32) (i7 : Std.U64)
+  (absent : Std.U64) (iter : core.ops.range.Range Std.I32) (i6 : Std.U64)
   (s1 : Slice scope_backend.PackedNode) (s2 : Slice (Array Std.U32 2#usize))
   (s3 : Slice env.DeclMeta) (e1 : env.Environment) :
   Result Std.U64
@@ -12600,7 +12600,7 @@ def nbe.Engine.absent_arguments_loop1
   let s4 ←
     match o5 with
     | none => _root_.Aeneas.Std.Result.ok (Sum.inl ())
-    | some i8 =>
+    | some i7 =>
       do
       let v6 ←
         nbe.Engine.view
@@ -12620,18 +12620,18 @@ def nbe.Engine.absent_arguments_loop1
               scope := i,
               unsafe_ := b,
               known := k,
-              nat_max_size := i1,
+              config := c1,
               string_expansion_supported := o,
               eager := b1,
               native := n,
               wanted := o1,
-              d := i2,
-              depth := i3,
-              depth_limit := i4,
+              d := i1,
+              depth := i2,
+              depth_limit := i3,
               budget := b2,
               admission := a,
               in_whnf := b3,
-              first_trial_env := i5,
+              first_trial_env := i4,
               trial_evals := v4,
               probe := o2,
               aborted := b4,
@@ -12647,11 +12647,11 @@ def nbe.Engine.absent_arguments_loop1
       then _root_.Aeneas.Std.Result.ok (Sum.inl ())
       else
         let (_, rest) ← scope_backend.PackedNode.binary p
-        let i9 ← lift (Std.I32.wrapping_sub arity 1#i32)
-        let i10 ← lift (Std.I32.wrapping_sub i9 i8)
-        let i11 ← lift (Std.UScalar.wrapping_shr_IScalar used i10)
-        let i12 ← lift (i11 &&& 1#u64)
-        if i12 = 0#u64
+        let i8 ← lift (Std.I32.wrapping_sub arity 1#i32)
+        let i9 ← lift (Std.I32.wrapping_sub i8 i7)
+        let i10 ← lift (Std.UScalar.wrapping_shr_IScalar used i9)
+        let i11 ← lift (i10 &&& 1#u64)
+        if i11 = 0#u64
         then
           let v7 ←
             nbe.Engine.view
@@ -12671,54 +12671,54 @@ def nbe.Engine.absent_arguments_loop1
                   scope := i,
                   unsafe_ := b,
                   known := k,
-                  nat_max_size := i1,
+                  config := c1,
                   string_expansion_supported := o,
                   eager := b1,
                   native := n,
                   wanted := o1,
-                  d := i2,
-                  depth := i3,
-                  depth_limit := i4,
+                  d := i1,
+                  depth := i2,
+                  depth_limit := i3,
                   budget := b2,
                   admission := a,
                   in_whnf := b3,
-                  first_trial_env := i5,
+                  first_trial_env := i4,
                   trial_evals := v4,
                   probe := o2,
                   aborted := b4,
                   failure := o3
               }
-          let i13 ← nbe.View.mask v7 rest
-          let i14 ← lift (i13 &&& 1#u64)
-          if i14 = 0#u64
+          let i12 ← nbe.View.mask v7 rest
+          let i13 ← lift (i12 &&& 1#u64)
+          if i13 = 0#u64
           then
-            let i15 ← lift (Std.UScalar.wrapping_shl_IScalar 1#u64 i8)
-            let absent1 ← lift (absent ||| i15)
+            let i14 ← lift (Std.UScalar.wrapping_shl_IScalar 1#u64 i7)
+            let absent1 ← lift (absent ||| i14)
             _root_.Aeneas.Std.Result.ok (Sum.inr (t, e, c, s, v, v1, v2, t1,
-              t2, v3, i, b, k, i1, o, b1, n, o1, i2, i3, i4, b2, a, b3, i5, v4,
-              o2, b4, o3, n1, i6, v5, ty, value, h, b5, b6, o4, value1, body,
-              arity, used, rest, absent1, iter1, i7, s1, s2, s3, e1))
+              t2, v3, i, b, k, c1, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4,
+              o2, b4, o3, n1, i5, v5, ty, value, h, b5, b6, o4, value1, body,
+              arity, used, rest, absent1, iter1, i6, s1, s2, s3, e1))
           else
             _root_.Aeneas.Std.Result.ok (Sum.inr (t, e, c, s, v, v1, v2, t1,
-              t2, v3, i, b, k, i1, o, b1, n, o1, i2, i3, i4, b2, a, b3, i5, v4,
-              o2, b4, o3, n1, i6, v5, ty, value, h, b5, b6, o4, value1, body,
-              arity, used, rest, absent, iter1, i7, s1, s2, s3, e1))
+              t2, v3, i, b, k, c1, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4,
+              o2, b4, o3, n1, i5, v5, ty, value, h, b5, b6, o4, value1, body,
+              arity, used, rest, absent, iter1, i6, s1, s2, s3, e1))
         else
           _root_.Aeneas.Std.Result.ok (Sum.inr (t, e, c, s, v, v1, v2, t1, t2,
-            v3, i, b, k, i1, o, b1, n, o1, i2, i3, i4, b2, a, b3, i5, v4, o2,
-            b4, o3, n1, i6, v5, ty, value, h, b5, b6, o4, value1, body, arity,
-            used, rest, absent, iter1, i7, s1, s2, s3, e1))
+            v3, i, b, k, c1, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, o2,
+            b4, o3, n1, i5, v5, ty, value, h, b5, b6, o4, value1, body, arity,
+            used, rest, absent, iter1, i6, s1, s2, s3, e1))
   match s4 with
   | Sum.inl _ => _root_.Aeneas.Std.Result.ok absent
   | Sum.inr t3 =>
-    let (t4, e2, c1, s5, v6, v7, v8, t5, t6, v9, i8, b7, k1, i9, o6, b8, n2,
-      o7, i10, i11, i12, b9, a1, b10, i13, v10, o8, b11, o9, i14, i15, v11,
-      i16, i17, h1, b12, b13, o10, i18, i19, i20, i21, i22, i23, r, i24, s6,
-      s7, s8, e3) :=
+    let (t4, e2, c2, s5, v6, v7, v8, t5, t6, v9, i7, b7, k1, c3, o6, b8, n2,
+      o7, i8, i9, i10, b9, a1, b10, i11, v10, o8, b11, o9, i12, i13, v11, i14,
+      i15, h1, b12, b13, o10, i16, i17, i18, i19, i20, i21, r, i22, s6, s7, s8,
+      e3) :=
       t3
-    nbe.Engine.absent_arguments_loop1 self t4 e2 c1 s5 v6 v7 v8 t5 t6 v9 i8 b7
-      k1 i9 o6 b8 n2 o7 i10 i11 i12 b9 a1 b10 i13 v10 o8 b11 o9 i14 i15 v11 i16
-      i17 h1 b12 b13 o10 i18 i19 i20 i21 i22 i23 r i24 s6 s7 s8 e3
+    nbe.Engine.absent_arguments_loop1 self t4 e2 c2 s5 v6 v7 v8 t5 t6 v9 i7 b7
+      k1 c3 o6 b8 n2 o7 i8 i9 i10 b9 a1 b10 i11 v10 o8 b11 o9 i12 i13 v11 i14
+      i15 h1 b12 b13 o10 i16 i17 i18 i19 i20 i21 r i22 s6 s7 s8 e3
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::absent_arguments]:
@@ -12742,7 +12742,7 @@ def nbe.Engine.absent_arguments
             nbe.Engine.absent_arguments_loop0 self self.t self.env self.context
               self.s self.params self.locals self.local_binders
               self.local_infer self.local_eval self.local_values self.scope
-              self.unsafe_ self.known self.nat_max_size
+              self.unsafe_ self.known self.config
               self.string_expansion_supported self.eager self.native
               self.wanted self.d self.depth self.depth_limit self.budget
               self.admission self.in_whnf self.first_trial_env self.trial_evals
@@ -12756,7 +12756,7 @@ def nbe.Engine.absent_arguments
               nbe.Engine.absent_arguments_loop1 self self.t self.env
                 self.context self.s self.params self.locals self.local_binders
                 self.local_infer self.local_eval self.local_values self.scope
-                self.unsafe_ self.known self.nat_max_size
+                self.unsafe_ self.known self.config
                 self.string_expansion_supported self.eager self.native
                 self.wanted self.d self.depth self.depth_limit self.budget
                 self.admission self.in_whnf self.first_trial_env
@@ -15744,10 +15744,10 @@ def nbe.Engine.closed_loop_loop
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32)) (t1 : table.Table nbe.V)
   (t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : Std.U32)
-  (b : Bool) (k : nbe.Known) (i1 : Std.U64) (o : Option Bool) (b1 : Bool)
-  (n : nbe.Native) (o1 : Option Std.U32) (i2 : Std.U32) (i3 : Std.U32)
-  (i4 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
-  (i5 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
+  (b : Bool) (k : nbe.Known) (c1 : limits.Config) (o : Option Bool) (b1 : Bool)
+  (n : nbe.Native) (o1 : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32)
+  (i3 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
+  (i4 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
   (o2 : Option Std.U32) (b4 : Bool) (o3 : Option nbe.Failure) (root : nbe.V) :
   Result (Bool × nbe.Store)
   := do
@@ -15756,20 +15756,20 @@ def nbe.Engine.closed_loop_loop
   | none => _root_.Aeneas.Std.Result.ok (true, s)
   | some p =>
     let (v5, done1) := p
-    let i6 ← lift (UScalar.cast .Usize v5)
+    let i5 ← lift (UScalar.cast .Usize v5)
     let o5 ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Option Bool))
-        s.closed i6
+        s.closed i5
     let s1 ←
       match o5 with
       | none =>
         if done1
         then
           do
-          let i7 ← lift (UScalar.cast .Usize v5)
+          let i6 ← lift (UScalar.cast .Usize v5)
           let (_, index_mut_back) ←
             alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-              (Option Bool)) s.closed i7
+              (Option Bool)) s.closed i6
           let v6 := index_mut_back (some true)
           _root_.Aeneas.Std.Result.ok (Sum.inl (v6, todo1))
         else
@@ -15792,18 +15792,18 @@ def nbe.Engine.closed_loop_loop
                   scope := i,
                   unsafe_ := b,
                   known := k,
-                  nat_max_size := i1,
+                  config := c1,
                   string_expansion_supported := o,
                   eager := b1,
                   native := n,
                   wanted := o1,
-                  d := i2,
-                  depth := i3,
-                  depth_limit := i4,
+                  d := i1,
+                  depth := i2,
+                  depth_limit := i3,
                   budget := b2,
                   admission := a,
                   in_whnf := b3,
-                  first_trial_env := i5,
+                  first_trial_env := i4,
                   trial_evals := v4,
                   probe := o2,
                   aborted := b4,
@@ -15818,17 +15818,17 @@ def nbe.Engine.closed_loop_loop
                 match h with
                 | nbe.Head.Var _ _ =>
                   do
-                  let i7 ← lift (UScalar.cast .Usize v5)
+                  let i6 ← lift (UScalar.cast .Usize v5)
                   let (_, index_mut_back) ←
                     alloc.vec.Vec.index_mut
                       (core.slice.index.SliceIndexUsizeSlice (Option Bool))
-                      s.closed i7
+                      s.closed i6
                   let v8 := index_mut_back (some false)
-                  let i8 ← lift (UScalar.cast .Usize root)
+                  let i7 ← lift (UScalar.cast .Usize root)
                   let (_, index_mut_back1) ←
                     alloc.vec.Vec.index_mut
                       (core.slice.index.SliceIndexUsizeSlice (Option Bool)) v8
-                      i8
+                      i7
                   let v9 := index_mut_back1 (some false)
                   _root_.Aeneas.Std.Result.ok (Sum.inr (false,
                     { s with closed := v9 }))
@@ -15860,18 +15860,18 @@ def nbe.Engine.closed_loop_loop
                         scope := i,
                         unsafe_ := b,
                         known := k,
-                        nat_max_size := i1,
+                        config := c1,
                         string_expansion_supported := o,
                         eager := b1,
                         native := n,
                         wanted := o1,
-                        d := i2,
-                        depth := i3,
-                        depth_limit := i4,
+                        d := i1,
+                        depth := i2,
+                        depth_limit := i3,
                         budget := b2,
                         admission := a,
                         in_whnf := b3,
-                        first_trial_env := i5,
+                        first_trial_env := i4,
                         trial_evals := v4,
                         probe := o2,
                         aborted := b4,
@@ -15890,10 +15890,10 @@ def nbe.Engine.closed_loop_loop
               _root_.Aeneas.Std.Result.ok (Sum.inl (todo1, env1))
             | _ =>
               do
-              let i7 ← lift (UScalar.cast .Usize v5)
+              let i6 ← lift (UScalar.cast .Usize v5)
               let (_, index_mut_back) ←
                 alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-                  (Option Bool)) s.closed i7
+                  (Option Bool)) s.closed i6
               let v8 := index_mut_back (some true)
               _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl (v8, todo1)))
           let s3 : _root_.Sum ((alloc.vec.Vec (Option Bool)) × (alloc.vec.Vec
@@ -15921,18 +15921,18 @@ def nbe.Engine.closed_loop_loop
                       scope := i,
                       unsafe_ := b,
                       known := k,
-                      nat_max_size := i1,
+                      config := c1,
                       string_expansion_supported := o,
                       eager := b1,
                       native := n,
                       wanted := o1,
-                      d := i2,
-                      depth := i3,
-                      depth_limit := i4,
+                      d := i1,
+                      depth := i2,
+                      depth_limit := i3,
                       budget := b2,
                       admission := a,
                       in_whnf := b3,
-                      first_trial_env := i5,
+                      first_trial_env := i4,
                       trial_evals := v4,
                       probe := o2,
                       aborted := b4,
@@ -15957,18 +15957,18 @@ def nbe.Engine.closed_loop_loop
                       scope := i,
                       unsafe_ := b,
                       known := k,
-                      nat_max_size := i1,
+                      config := c1,
                       string_expansion_supported := o,
                       eager := b1,
                       native := n,
                       wanted := o1,
-                      d := i2,
-                      depth := i3,
-                      depth_limit := i4,
+                      d := i1,
+                      depth := i2,
+                      depth_limit := i3,
                       budget := b2,
                       admission := a,
                       in_whnf := b3,
-                      first_trial_env := i5,
+                      first_trial_env := i4,
                       trial_evals := v4,
                       probe := o2,
                       aborted := b4,
@@ -15985,8 +15985,8 @@ def nbe.Engine.closed_loop_loop
           | Sum.inl p1 =>
             let (v8, todo2) := p1
             _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl (t, e, c,
-              { s with closed := v8 }, v, v1, v2, t1, t2, v3, i, b, k, i1, o,
-              b1, n, o1, i2, i3, i4, b2, a, b3, i5, v4, o2, b4, o3, root,
+              { s with closed := v8 }, v, v1, v2, t1, t2, v3, i, b, k, c1, o,
+              b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, o2, b4, o3, root,
               todo2)))
           | Sum.inr p1 => _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr p1))
       | some closed =>
@@ -15994,10 +15994,10 @@ def nbe.Engine.closed_loop_loop
         then _root_.Aeneas.Std.Result.ok (Sum.inl (s.closed, todo1))
         else
           do
-          let i7 ← lift (UScalar.cast .Usize root)
+          let i6 ← lift (UScalar.cast .Usize root)
           let (_, index_mut_back) ←
             alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-              (Option Bool)) s.closed i7
+              (Option Bool)) s.closed i6
           let v6 := index_mut_back o5
           _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr (false,
             { s with closed := v6 })))
@@ -16005,15 +16005,15 @@ def nbe.Engine.closed_loop_loop
     | Sum.inl p1 =>
       let (v6, todo2) := p1
       nbe.Engine.closed_loop_loop self todo2 t e c { s with closed := v6 } v v1
-        v2 t1 t2 v3 i b k i1 o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 root
+        v2 t1 t2 v3 i b k c1 o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3 root
     | Sum.inr s2 =>
       match s2 with
       | Sum.inl t3 =>
-        let (t4, e1, c1, s3, v6, v7, v8, t5, t6, v9, i7, b5, k1, i8, o6, b6,
-          n1, o7, i9, i10, i11, b7, a1, b8, i12, v10, o8, b9, o9, v11, v12) :=
+        let (t4, e1, c2, s3, v6, v7, v8, t5, t6, v9, i6, b5, k1, c3, o6, b6,
+          n1, o7, i7, i8, i9, b7, a1, b8, i10, v10, o8, b9, o9, v11, v12) :=
           t3
-        nbe.Engine.closed_loop_loop self v12 t4 e1 c1 s3 v6 v7 v8 t5 t6 v9 i7
-          b5 k1 i8 o6 b6 n1 o7 i9 i10 i11 b7 a1 b8 i12 v10 o8 b9 o9 v11
+        nbe.Engine.closed_loop_loop self v12 t4 e1 c2 s3 v6 v7 v8 t5 t6 v9 i6
+          b5 k1 c3 o6 b6 n1 o7 i7 i8 i9 b7 a1 b8 i10 v10 o8 b9 o9 v11
       | Sum.inr p1 => _root_.Aeneas.Std.Result.ok p1
 partial_fixpoint monotonicity by kernel_monotonicity
 
@@ -16029,7 +16029,7 @@ def nbe.Engine.closed_loop
     nbe.Engine.closed_loop_loop self ret self.t self.env self.context 
       self.s self.params self.locals self.local_binders self.local_infer
       self.local_eval self.local_values self.scope self.unsafe_ self.known
-      self.nat_max_size self.string_expansion_supported self.eager self.native
+      self.config self.string_expansion_supported self.eager self.native
       self.wanted self.d self.depth self.depth_limit self.budget self.admission
       self.in_whnf self.first_trial_env self.trial_evals self.probe
       self.aborted self.failure root
@@ -16072,7 +16072,7 @@ def error.Diagnostic.resource
   error.Diagnostic.new exception (error.Presentation.Text s)
 
 /-- [leap_kernel::limits::exceeded]:
-    Source: 'src/limits.rs', lines 194:0-200:1 -/
+    Source: 'src/limits.rs', lines 227:0-233:1 -/
 def limits.exceeded
   (limit : limits.Exceeded) : Result (error_ast.Error error.Diagnostic) := do
   match limit with
@@ -16088,7 +16088,7 @@ def limits.exceeded
     _root_.Aeneas.Std.Result.ok (error_ast.Error.Unsupported d)
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Budget}::beat]:
-    Source: 'src/limits.rs', lines 162:4-177:5 -/
+    Source: 'src/limits.rs', lines 195:4-210:5 -/
 def limits.Budget.beat
   (self : limits.Budget) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -18810,28 +18810,28 @@ def nbe.Engine.complete_env_loop0
   (v1 : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32)) (t1 : table.Table nbe.V)
   (t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : Std.U32)
-  (b : Bool) (k : nbe.Known) (i1 : Std.U64) (o : Option Bool) (b1 : Bool)
-  (n : nbe.Native) (o1 : Option Std.U32) (i2 : Std.U32) (i3 : Std.U32)
-  (i4 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
-  (i5 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
+  (b : Bool) (k : nbe.Known) (c1 : limits.Config) (o : Option Bool) (b1 : Bool)
+  (n : nbe.Native) (o1 : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32)
+  (i3 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
+  (i4 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
   (o2 : Option Std.U32) (b4 : Bool) (o3 : Option nbe.Failure)
   (env1 : nbe.EnvId) (todo : alloc.vec.Vec nbe.EnvId) :
   Result (_root_.Sum (nbe.Store × Std.U32 × (alloc.vec.Vec nbe.EnvId))
     (nbe.Fail × nbe.Engine))
   := do
-  let i6 ← lift (core.convert.num.FromU64U32.from env1)
+  let i5 ← lift (core.convert.num.FromU64U32.from env1)
   let o4 ←
     table.Table.get (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault
-      s.complete_envs i6
+      s.complete_envs i5
   let b5 := core.option.Option.is_none o4
   let s1 ←
     if b5
     then
       do
-      let i7 ← lift (UScalar.cast .Usize env1)
+      let i6 ← lift (UScalar.cast .Usize env1)
       let node ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.EnvNode)
-          s.envs i7
+          s.envs i6
       let todo1 ← alloc.vec.Vec.push todo env1
       let s2 ←
         if node.len = 0#u32
@@ -18847,11 +18847,11 @@ def nbe.Engine.complete_env_loop0
               if b7
               then _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl ()))
               else
-                let i8 := node.parent
-                let i9 ← lift (UScalar.cast .Usize i8)
+                let i7 := node.parent
+                let i8 ← lift (UScalar.cast .Usize i7)
                 let en ←
                   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                    nbe.EnvNode) s.envs i9
+                    nbe.EnvNode) s.envs i8
                 let width ← lift (Std.U32.wrapping_sub node.len en.len)
                 if width > 64#u32
                 then
@@ -18873,18 +18873,18 @@ def nbe.Engine.complete_env_loop0
                           scope := i,
                           unsafe_ := b,
                           known := k,
-                          nat_max_size := i1,
+                          config := c1,
                           string_expansion_supported := o,
                           eager := b1,
                           native := n,
                           wanted := o1,
-                          d := i2,
-                          depth := i3,
-                          depth_limit := i4,
+                          d := i1,
+                          depth := i2,
+                          depth_limit := i3,
                           budget := b2,
                           admission := a,
                           in_whnf := b3,
-                          first_trial_env := i5,
+                          first_trial_env := i4,
                           trial_evals := v4,
                           probe := o2,
                           aborted := b4,
@@ -18897,8 +18897,8 @@ def nbe.Engine.complete_env_loop0
                     then _root_.Aeneas.Std.Result.ok core.num.U64.MAX
                     else
                       do
-                      let i10 ← lift (Std.U64.wrapping_shl 1#u64 width)
-                      _root_.Aeneas.Std.Result.ok (Std.U64.wrapping_sub i10
+                      let i9 ← lift (Std.U64.wrapping_shl 1#u64 width)
+                      _root_.Aeneas.Std.Result.ok (Std.U64.wrapping_sub i9
                         1#u64)
                   if node.presence != mask
                   then
@@ -18920,18 +18920,18 @@ def nbe.Engine.complete_env_loop0
                             scope := i,
                             unsafe_ := b,
                             known := k,
-                            nat_max_size := i1,
+                            config := c1,
                             string_expansion_supported := o,
                             eager := b1,
                             native := n,
                             wanted := o1,
-                            d := i2,
-                            depth := i3,
-                            depth_limit := i4,
+                            d := i1,
+                            depth := i2,
+                            depth_limit := i3,
                             budget := b2,
                             admission := a,
                             in_whnf := b3,
-                            first_trial_env := i5,
+                            first_trial_env := i4,
                             trial_evals := v4,
                             probe := o2,
                             aborted := b4,
@@ -18943,8 +18943,8 @@ def nbe.Engine.complete_env_loop0
           match s3 with
           | Sum.inl env2 =>
             _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl (t, e, c, s, v, v1,
-              v2, t1, t2, v3, i, b, k, i1, o, b1, n, o1, i2, i3, i4, b2, a, b3,
-              i5, v4, o2, b4, o3, env2, todo1)))
+              v2, t1, t2, v3, i, b, k, c1, o, b1, n, o1, i1, i2, i3, b2, a, b3,
+              i4, v4, o2, b4, o3, env2, todo1)))
           | Sum.inr s4 =>
             match s4 with
             | Sum.inl _ => _root_.Aeneas.Std.Result.ok (Sum.inl ())
@@ -18958,11 +18958,11 @@ def nbe.Engine.complete_env_loop0
   | Sum.inr s2 =>
     match s2 with
     | Sum.inl t3 =>
-      let (t4, e1, c1, s3, v5, v6, v7, t5, t6, v8, i7, b6, k1, i8, o5, b7, n1,
-        o6, i9, i10, i11, b8, a1, b9, i12, v9, o7, b10, o8, ei, v10) :=
+      let (t4, e1, c2, s3, v5, v6, v7, t5, t6, v8, i6, b6, k1, c3, o5, b7, n1,
+        o6, i7, i8, i9, b8, a1, b9, i10, v9, o7, b10, o8, ei, v10) :=
         t3
-      nbe.Engine.complete_env_loop0 self t4 e1 c1 s3 v5 v6 v7 t5 t6 v8 i7 b6 k1
-        i8 o5 b7 n1 o6 i9 i10 i11 b8 a1 b9 i12 v9 o7 b10 o8 ei v10
+      nbe.Engine.complete_env_loop0 self t4 e1 c2 s3 v5 v6 v7 t5 t6 v8 i6 b6 k1
+        c3 o5 b7 n1 o6 i7 i8 i9 b8 a1 b9 i10 v9 o7 b10 o8 ei v10
     | Sum.inr p => _root_.Aeneas.Std.Result.ok (Sum.inr p)
 partial_fixpoint monotonicity by kernel_monotonicity
 
@@ -18993,7 +18993,7 @@ def nbe.Engine.complete_env
     nbe.Engine.complete_env_loop0 self self.t self.env self.context self.s
       self.params self.locals self.local_binders self.local_infer
       self.local_eval self.local_values self.scope self.unsafe_ self.known
-      self.nat_max_size self.string_expansion_supported self.eager self.native
+      self.config self.string_expansion_supported self.eager self.native
       self.wanted self.d self.depth self.depth_limit self.budget self.admission
       self.in_whnf self.first_trial_env self.trial_evals self.probe
       self.aborted self.failure env1 (alloc.vec.Vec.new nbe.EnvId)
@@ -19374,25 +19374,25 @@ def nbe.Engine.exact_vars_loop0_loop0
   (v1 : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32)) (t1 : table.Table nbe.V)
   (t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : Std.U32)
-  (b : Bool) (k : nbe.Known) (i1 : Std.U64) (o : Option Bool) (b1 : Bool)
-  (n : nbe.Native) (o1 : Option Std.U32) (i2 : Std.U32) (i3 : Std.U32)
-  (i4 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
-  (i5 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
+  (b : Bool) (k : nbe.Known) (c1 : limits.Config) (o : Option Bool) (b1 : Bool)
+  (n : nbe.Native) (o1 : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32)
+  (i3 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
+  (i4 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
   (o2 : Option Std.U32) (b4 : Bool) (o3 : Option nbe.Failure) (e1 : Std.U32)
   (ret : alloc.vec.Vec (Std.U32 × Bool)) (e2 : Std.U32) (ready : Bool)
   (e3 : Std.U32) (ready1 : Bool) (bits : Std.U64)
-  (vars : alloc.vec.Vec Std.U32) (i6 : Std.U64) :
+  (vars : alloc.vec.Vec Std.U32) (i5 : Std.U64) :
   Result (alloc.vec.Vec Std.U32)
   := do
   if bits != 0#u64
   then
-    let i7 ← core.num.U64.trailing_zeros bits
-    let vars1 ← alloc.vec.Vec.push vars i7
-    let i8 ← lift (Std.U64.wrapping_sub bits 1#u64)
-    let bits1 ← lift (bits &&& i8)
-    nbe.Engine.exact_vars_loop0_loop0 t e c s v v1 v2 t1 t2 v3 i b k i1 o b1 n
-      o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 e1 ret e2 ready e3 ready1 bits1 vars1
-      i6
+    let i6 ← core.num.U64.trailing_zeros bits
+    let vars1 ← alloc.vec.Vec.push vars i6
+    let i7 ← lift (Std.U64.wrapping_sub bits 1#u64)
+    let bits1 ← lift (bits &&& i7)
+    nbe.Engine.exact_vars_loop0_loop0 t e c s v v1 v2 t1 t2 v3 i b k c1 o b1 n
+      o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3 e1 ret e2 ready e3 ready1 bits1 vars1
+      i5
   else _root_.Aeneas.Std.Result.ok vars
 partial_fixpoint monotonicity by kernel_monotonicity
 
@@ -19405,10 +19405,10 @@ def nbe.Engine.exact_vars_loop0
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32)) (t1 : table.Table nbe.V)
   (t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : Std.U32)
-  (b : Bool) (k : nbe.Known) (i1 : Std.U64) (o : Option Bool) (b1 : Bool)
-  (n : nbe.Native) (o1 : Option Std.U32) (i2 : Std.U32) (i3 : Std.U32)
-  (i4 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
-  (i5 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
+  (b : Bool) (k : nbe.Known) (c1 : limits.Config) (o : Option Bool) (b1 : Bool)
+  (n : nbe.Native) (o1 : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32)
+  (i3 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
+  (i4 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
   (o2 : Option Std.U32) (b4 : Bool) (o3 : Option nbe.Failure) (e1 : Std.U32) :
   Result nbe.Store
   := do
@@ -19446,18 +19446,18 @@ def nbe.Engine.exact_vars_loop0
                 scope := i,
                 unsafe_ := b,
                 known := k,
-                nat_max_size := i1,
+                config := c1,
                 string_expansion_supported := o,
                 eager := b1,
                 native := n,
                 wanted := o1,
-                d := i2,
-                depth := i3,
-                depth_limit := i4,
+                d := i1,
+                depth := i2,
+                depth_limit := i3,
                 budget := b2,
                 admission := a,
                 in_whnf := b3,
-                first_trial_env := i5,
+                first_trial_env := i4,
                 trial_evals := v4,
                 probe := o2,
                 aborted := b4,
@@ -19470,7 +19470,7 @@ def nbe.Engine.exact_vars_loop0
             do
             let vars ←
               nbe.Engine.exact_vars_loop0_loop0 t e c s v v1 v2 t1 t2 v3 i b k
-                i1 o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 e1 ret1 e2 ready
+                c1 o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3 e1 ret1 e2 ready
                 e2 ready bits (alloc.vec.Vec.new Std.U32)
                 scope_backend.ALL_VARIABLES
             _root_.Aeneas.Std.Result.ok (Sum.inl (ret1, vars))
@@ -19496,18 +19496,18 @@ def nbe.Engine.exact_vars_loop0
                       scope := i,
                       unsafe_ := b,
                       known := k,
-                      nat_max_size := i1,
+                      config := c1,
                       string_expansion_supported := o,
                       eager := b1,
                       native := n,
                       wanted := o1,
-                      d := i2,
-                      depth := i3,
-                      depth_limit := i4,
+                      d := i1,
+                      depth := i2,
+                      depth_limit := i3,
                       budget := b2,
                       admission := a,
                       in_whnf := b3,
-                      first_trial_env := i5,
+                      first_trial_env := i4,
                       trial_evals := v4,
                       probe := o2,
                       aborted := b4,
@@ -19516,9 +19516,9 @@ def nbe.Engine.exact_vars_loop0
               let nv ← nbe.View.view_node v6 e2
               let s3 : _root_.Sum _ (_ × (alloc.vec.Vec Std.U32)) ←
                 match nv with
-                | scope_backend.NodeView.Bound i6 =>
+                | scope_backend.NodeView.Bound i5 =>
                   do
-                  let vars ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) i6
+                  let vars ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) i5
                   _root_.Aeneas.Std.Result.ok (Sum.inr (ret1, vars))
                 | scope_backend.NodeView.App a1 b6 =>
                   do
@@ -19641,18 +19641,18 @@ def nbe.Engine.exact_vars_loop0
                       scope := i,
                       unsafe_ := b,
                       known := k,
-                      nat_max_size := i1,
+                      config := c1,
                       string_expansion_supported := o,
                       eager := b1,
                       native := n,
                       wanted := o1,
-                      d := i2,
-                      depth := i3,
-                      depth_limit := i4,
+                      d := i1,
+                      depth := i2,
+                      depth_limit := i3,
                       budget := b2,
                       admission := a,
                       in_whnf := b3,
-                      first_trial_env := i5,
+                      first_trial_env := i4,
                       trial_evals := v4,
                       probe := o2,
                       aborted := b4,
@@ -19690,30 +19690,30 @@ def nbe.Engine.exact_vars_loop0
         match s2 with
         | Sum.inl p1 =>
           let (todo, vars) := p1
-          let i6 := alloc.vec.Vec.len vars
-          let i7 ← core.mem.size_of Std.U32
-          let i8 ← lift (Std.Usize.wrapping_mul i6 i7)
-          let i9 ← lift (Std.Usize.wrapping_add s.sparse_bytes i8)
+          let i5 := alloc.vec.Vec.len vars
+          let i6 ← core.mem.size_of Std.U32
+          let i7 ← lift (Std.Usize.wrapping_mul i5 i6)
+          let i8 ← lift (Std.Usize.wrapping_add s.sparse_bytes i7)
           let (_, hm) ←
             std.collections.hash.map.HashMap.insert core.cmp.EqU32
               U32.Insts.CoreHashHash
               rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
               s.exact_vars e2 vars
           _root_.Aeneas.Std.Result.ok (Sum.inr (t, e, c,
-            { s with exact_vars := hm, sparse_bytes := i9 }, v, v1, v2, t1, t2,
-            v3, i, b, k, i1, o, b1, n, o1, i2, i3, i4, b2, a, b3, i5, v4, o2,
+            { s with exact_vars := hm, sparse_bytes := i8 }, v, v1, v2, t1, t2,
+            v3, i, b, k, c1, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, o2,
             b4, o3, e1, todo))
         | Sum.inr v6 => _root_.Aeneas.Std.Result.ok (Sum.inl v6)
     match s1 with
     | Sum.inl todo =>
-      nbe.Engine.exact_vars_loop0 self todo t e c s v v1 v2 t1 t2 v3 i b k i1 o
-        b1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 e1
+      nbe.Engine.exact_vars_loop0 self todo t e c s v v1 v2 t1 t2 v3 i b k c1 o
+        b1 n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3 e1
     | Sum.inr t3 =>
-      let (t4, e3, c1, s2, v5, v6, v7, t5, t6, v8, i6, b6, k1, i7, o5, b7, n1,
-        o6, i8, i9, i10, b8, a1, b9, i11, v9, o7, b10, o8, i12, v10) :=
+      let (t4, e3, c2, s2, v5, v6, v7, t5, t6, v8, i5, b6, k1, c3, o5, b7, n1,
+        o6, i6, i7, i8, b8, a1, b9, i9, v9, o7, b10, o8, i10, v10) :=
         t3
-      nbe.Engine.exact_vars_loop0 self v10 t4 e3 c1 s2 v5 v6 v7 t5 t6 v8 i6 b6
-        k1 i7 o5 b7 n1 o6 i8 i9 i10 b8 a1 b9 i11 v9 o7 b10 o8 i12
+      nbe.Engine.exact_vars_loop0 self v10 t4 e3 c2 s2 v5 v6 v7 t5 t6 v8 i5 b6
+        k1 c3 o5 b7 n1 o6 i6 i7 i8 b8 a1 b9 i9 v9 o7 b10 o8 i10
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::exact_vars]:
@@ -19737,8 +19737,8 @@ def nbe.Engine.exact_vars
       nbe.Engine.exact_vars_loop0 self ret self.t self.env self.context 
         self.s self.params self.locals self.local_binders self.local_infer
         self.local_eval self.local_values self.scope self.unsafe_ self.known
-        self.nat_max_size self.string_expansion_supported self.eager
-        self.native self.wanted self.d self.depth self.depth_limit self.budget
+        self.config self.string_expansion_supported self.eager self.native
+        self.wanted self.d self.depth self.depth_limit self.budget
         self.admission self.in_whnf self.first_trial_env self.trial_evals
         self.probe self.aborted self.failure e
     _root_.Aeneas.Std.Result.ok { self with s }
@@ -23986,14 +23986,14 @@ def native.Op.Insts.CoreCmpPartialEqOp.eq
   _root_.Aeneas.Std.Result.ok (Decidable.decide (self1 = other1))
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Budget}::spent]:
-    Source: 'src/limits.rs', lines 151:4-153:5 -/
+    Source: 'src/limits.rs', lines 184:4-186:5 -/
 def limits.Budget.spent (self : limits.Budget) : Result Bool := do
   if self.left = 0#u64
   then _root_.Aeneas.Std.Result.ok true
   else _root_.Aeneas.Std.Result.ok (core.option.Option.is_some self.reached)
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Budget}::stop]:
-    Source: 'src/limits.rs', lines 146:4-148:5 -/
+    Source: 'src/limits.rs', lines 179:4-181:5 -/
 def limits.Budget.stop (self : limits.Budget) : Result limits.Budget := do
   _root_.Aeneas.Std.Result.ok { self with left := 0#u64 }
 
@@ -25289,7 +25289,7 @@ def nbe.Engine.apply_open
               let n1 ←
                 Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add bu bu1
               let i ← nbe.numeral_bytes n1
-              if i <= self.nat_max_size
+              if i <= self.config.nat_max_size
               then
                 let (v4, self1) ← nbe.Engine.nat self n1
                 _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v4, self1)
@@ -25643,7 +25643,9 @@ def nbe.Engine.eval_app_loop5_open
                           let o ← nbe.View.nat_value v2 val
                           let s5 ←
                             match o with
-                            | none => _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                            | none =>
+                              _root_.Aeneas.Std.Result.ok (Sum.inl
+                                self1.config)
                             | some num =>
                               do
                               let bu ←
@@ -25652,15 +25654,17 @@ def nbe.Engine.eval_app_loop5_open
                                 Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add
                                   num bu
                               let i3 ← nbe.numeral_bytes n1
-                              if i3 <= self1.nat_max_size
+                              if i3 <= self1.config.nat_max_size
                               then
                                 let (f1, self2) ← nbe.Engine.nat self1 n1
                                 _root_.Aeneas.Std.Result.ok (Sum.inr (self2,
                                   env1, first_f, first_a, fp, f2, a2, head, hp,
                                   args, f1, i1, pk, pk1, e, c))
-                              else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                              else
+                                _root_.Aeneas.Std.Result.ok (Sum.inl
+                                  self1.config)
                           match s5 with
-                          | Sum.inl _ =>
+                          | Sum.inl c2 =>
                             let i3 ← lift (Std.Usize.wrapping_add i1 1#usize)
                             let vals ←
                               smallvec.SmallVec.with_capacity
@@ -25669,11 +25673,12 @@ def nbe.Engine.eval_app_loop5_open
                               smallvec.SmallVec.push
                                 (ArrayT16.Insts.SmallvecArray nbe.V) vals val
                             let (r1, self2) ←
-                              rec23 self1 env1 first_f first_a fp f2 a2 head hp
-                                args f i1 h sp n l sp n val vals1 pk pk1 i2 e c
-                                self.packed self.extra self.decl_meta 
-                                self.env self.context self1.packed self1.extra
-                                self1.decl_meta self1.env self1.context
+                              rec23 { self1 with config := c2 } env1 first_f
+                                first_a fp f2 a2 head hp args f i1 h sp n l sp
+                                n val vals1 pk pk1 i2 e c self.packed
+                                self.extra self.decl_meta self.env self.context
+                                self1.packed self1.extra self1.decl_meta
+                                self1.env self1.context
                             _root_.Aeneas.Std.Result.ok (Sum.inl (r1, self2))
                           | Sum.inr t =>
                             _root_.Aeneas.Std.Result.ok (Sum.inr t)
@@ -26103,7 +26108,7 @@ def nbe.Engine.eval_app_open
                 let next ←
                   Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add num bu
                 let i ← nbe.numeral_bytes next
-                if i <= self2.nat_max_size
+                if i <= self2.config.nat_max_size
                 then
                   let (v2, self3) ← nbe.Engine.nat self2 next
                   _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v2, self3)
@@ -26161,8 +26166,7 @@ def nbe.Engine.eval_app_open
             let b3 ←
               core.option.Option.Insts.CoreCmpPartialEqOption.eq
                 core.cmp.PartialEqU32 (some n) self1.known.nat_succ
-            let s1 : _root_.Sum Unit ((core.result.Result nbe.V nbe.Fail) ×
-              nbe.Engine) ←
+            let s1 ←
               if b3
               then
                 if i > 0#usize
@@ -26181,11 +26185,12 @@ def nbe.Engine.eval_app_open
                         o ()
                     let s2 ←
                       match next_num with
-                      | none => _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                      | none =>
+                        _root_.Aeneas.Std.Result.ok (Sum.inl self2.config)
                       | some next_num1 =>
                         do
                         let i3 ← nbe.numeral_bytes next_num1
-                        if i3 <= self2.nat_max_size
+                        if i3 <= self2.config.nat_max_size
                         then
                           let (f, self3) ← nbe.Engine.nat self2 next_num1
                           let (r1, self4) ←
@@ -26199,9 +26204,9 @@ def nbe.Engine.eval_app_open
                               self2.packed self2.extra self2.decl_meta
                               self2.env self2.context
                           _root_.Aeneas.Std.Result.ok (Sum.inr (r1, self4))
-                        else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                        else _root_.Aeneas.Std.Result.ok (Sum.inl self2.config)
                     match s2 with
-                    | Sum.inl _ =>
+                    | Sum.inl c =>
                       let i3 ← lift (Std.Usize.wrapping_add i1 1#usize)
                       let vals ←
                         smallvec.SmallVec.with_capacity
@@ -26210,15 +26215,16 @@ def nbe.Engine.eval_app_open
                         smallvec.SmallVec.push (ArrayT16.Insts.SmallvecArray
                           nbe.V) vals val
                       let (r1, self3) ←
-                        rec18 self2 env1 first_f first_a fp f2 a2 head hp args
-                          n l «class» n «class» i1 val vals1
-                          nbe.Class.Constructor scope_backend.PackedKind.Const
+                        rec18 { self2 with config := c } env1 first_f first_a
+                          fp f2 a2 head hp args n l «class» n «class» i1 val
+                          vals1 nbe.Class.Constructor
+                          scope_backend.PackedKind.Const
                           scope_backend.PackedKind.App i2 self.env self.context
                           self1.packed self1.extra self1.decl_meta self1.env
                           self1.context self2.packed self2.extra
                           self2.decl_meta self2.env self2.context
                       _root_.Aeneas.Std.Result.ok (Sum.inr (r1, self3))
-                    | Sum.inr _ => _root_.Aeneas.Std.Result.ok s2
+                    | Sum.inr p => _root_.Aeneas.Std.Result.ok (Sum.inr p)
                   | core.result.Result.Err _ =>
                     _root_.Aeneas.Std.Result.ok (Sum.inr (r, self2))
                 else _root_.Aeneas.Std.Result.ok (Sum.inl ())
@@ -26451,7 +26457,7 @@ def nbe.Engine.apply_many_loop0_open
                     Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add bu
                       bu1
                   let i2 ← nbe.numeral_bytes n1
-                  if i2 <= self.nat_max_size
+                  if i2 <= self.config.nat_max_size
                   then
                     let (f1, self1) ← nbe.Engine.nat self n1
                     let i3 ← lift (Std.Usize.wrapping_add i 1#usize)
@@ -27109,21 +27115,22 @@ def nbe.Engine.nat_from_whnf_loop0_open
                       num_bigint.biguint.BigUint) nbe.Fail) × _) ←
                       if succs != 0#u64
                       then
-                        if self.nat_max_size < 8#u64
+                        if self.config.nat_max_size < 8#u64
                         then
                           do
                           let (f, self1) ← nbe.Engine.oversized_nat self
                           _root_.Aeneas.Std.Result.ok (Sum.inr
                             (core.result.Result.Err f, self1))
-                        else _root_.Aeneas.Std.Result.ok (Sum.inl ())
-                      else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                        else _root_.Aeneas.Std.Result.ok (Sum.inl self.config)
+                      else _root_.Aeneas.Std.Result.ok (Sum.inl self.config)
                     match s3 with
-                    | Sum.inl _ =>
+                    | Sum.inl c3 =>
                       let bu ←
                         num_bigint.biguint.BigUint.Insts.CoreConvertFromU64.from
                           succs
-                      _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl (self, v,
-                        succs, pending, some bu)))
+                      _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl
+                        ({ self with config := c3 }, v, succs, pending, some
+                        bu)))
                     | Sum.inr p =>
                       _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr p))
                   else _root_.Aeneas.Std.Result.ok (Sum.inl ())
@@ -27238,7 +27245,7 @@ def nbe.Engine.nat_from_whnf_loop0_open
       if succs != 0#u64
       then
         let i ← nbe.numeral_bytes result
-        if i > self.nat_max_size
+        if i > self.config.nat_max_size
         then
           let (f, self1) ← nbe.Engine.oversized_nat self
           _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr (core.result.Result.Err
@@ -28145,7 +28152,7 @@ def nbe.Engine.native_arithmetic_open
                               let i1 ← nbe.numeral_bytes a
                               let i2 ←
                                 lift (core.convert.num.FromU64U32.from val1)
-                              let i3 ← self3.nat_max_size / i2
+                              let i3 ← self3.config.nat_max_size / i2
                               if i1 > i3
                               then
                                 let d ←
@@ -28340,7 +28347,7 @@ def nbe.Engine.native_arithmetic_open
                             let i3 ← i2 / 8#u64
                             let i4 ← lift (Std.U64.wrapping_add i1 i3)
                             let i5 ← lift (Std.U64.wrapping_add i4 1#u64)
-                            if i5 > self3.nat_max_size
+                            if i5 > self3.config.nat_max_size
                             then
                               let (f, self4) ← nbe.Engine.oversized_nat self3
                               _root_.Aeneas.Std.Result.ok (Sum.inr
@@ -28377,7 +28384,7 @@ def nbe.Engine.native_arithmetic_open
                     if b3
                     then
                       let i1 ← nbe.numeral_bytes result
-                      if i1 > e1.nat_max_size
+                      if i1 > e1.config.nat_max_size
                       then
                         let (f, self3) ← nbe.Engine.oversized_nat e1
                         _root_.Aeneas.Std.Result.ok (core.result.Result.Err f,
@@ -28587,7 +28594,7 @@ def nbe.Engine.increment_operand_loop_open
                           Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add
                             n bu2
                         let i3 ← nbe.numeral_bytes bu3
-                        if i3 > self3.nat_max_size
+                        if i3 > self3.config.nat_max_size
                         then
                           let (f, self4) ← nbe.Engine.oversized_nat self3
                           _root_.Aeneas.Std.Result.ok (Sum.inr
@@ -30626,7 +30633,7 @@ def nbe.Engine.value_type_open
         (alloc.sync.Arc num_bigint.biguint.BigUint)) self.s.nats i1
     let bu ← lift (alloc.sync.Arc.deref a)
     let i2 ← nbe.numeral_bytes bu
-    if i2 > self.nat_max_size
+    if i2 > self.config.nat_max_size
     then
       let (f, self1) ← nbe.Engine.oversized_nat self
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, self1)
@@ -32238,7 +32245,7 @@ def nbe.Engine.infer_open
     let i ← scope_backend.PackedNode.unary p
     let bu ← scope_backend.Storage.nat_literal_at s i
     let i1 ← nbe.numeral_bytes bu
-    if i1 > self.nat_max_size
+    if i1 > self.config.nat_max_size
     then
       let (f, self1) ← nbe.Engine.oversized_nat self
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, self1)
@@ -34949,9 +34956,9 @@ def nbe.Engine.probe_spines_loop_open
     (alloc.vec.Vec Std.U32) × (alloc.vec.Vec (Std.U32 × (Option Std.U32))) ×
     (alloc.vec.Vec (Std.U32 × Std.U32)) × (table.Table nbe.V) × (table.Table
     nbe.V) × (alloc.vec.Vec (Option nbe.V)) × Std.U32 × Bool × nbe.Known ×
-    Std.U64 × (Option Bool) × Bool × nbe.Native × (Option Std.U32) × Std.U32 ×
-    Std.U32 × Std.U32 × limits.Budget × nbe.reduction.Admission × Bool ×
-    Std.U32 × (alloc.vec.Vec nbe.reduction.Evaluation) × Bool × (Option
+    limits.Config × (Option Bool) × Bool × nbe.Native × (Option Std.U32) ×
+    Std.U32 × Std.U32 × Std.U32 × limits.Budget × nbe.reduction.Admission ×
+    Bool × Std.U32 × (alloc.vec.Vec nbe.reduction.Evaluation) × Bool × (Option
     nbe.Failure) × (core.ops.range.Range Std.Usize) × (core.ops.range.Range
     Std.Usize → core.ops.range.Range Std.Usize))))
   (iter : core.ops.range.Range Std.Usize) (e : nbe.Engine) (x : nbe.V)
@@ -34966,11 +34973,12 @@ def nbe.Engine.probe_spines_loop_open
     nbe.Store × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec (Std.U32 × (Option
     Std.U32))) × (alloc.vec.Vec (Std.U32 × Std.U32)) × (table.Table nbe.V) ×
     (table.Table nbe.V) × (alloc.vec.Vec (Option nbe.V)) × Std.U32 × Bool ×
-    nbe.Known × Std.U64 × (Option Bool) × Bool × nbe.Native × (Option Std.U32)
-    × Std.U32 × Std.U32 × Std.U32 × limits.Budget × nbe.reduction.Admission ×
-    Bool × Std.U32 × (alloc.vec.Vec nbe.reduction.Evaluation) × Bool × (Option
-    nbe.Failure) × (core.ops.range.Range Std.Usize) × (core.ops.range.Range
-    Std.Usize → core.ops.range.Range Std.Usize)))
+    nbe.Known × limits.Config × (Option Bool) × Bool × nbe.Native × (Option
+    Std.U32) × Std.U32 × Std.U32 × Std.U32 × limits.Budget ×
+    nbe.reduction.Admission × Bool × Std.U32 × (alloc.vec.Vec
+    nbe.reduction.Evaluation) × Bool × (Option nbe.Failure) ×
+    (core.ops.range.Range Std.Usize) × (core.ops.range.Range Std.Usize →
+    core.ops.range.Range Std.Usize)))
   := do
   let (o, iter1) ←
     core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
@@ -35030,8 +35038,8 @@ def nbe.Engine.probe_spines_loop_open
                   self.context, self.s, self.params, self.locals,
                   self.local_binders, self.local_infer, self.local_eval,
                   self.local_values, self.scope, self.unsafe_, self.known,
-                  self.nat_max_size, self.string_expansion_supported,
-                  self.eager, self.native, self.wanted, self.d, self.depth,
+                  self.config, self.string_expansion_supported, self.eager,
+                  self.native, self.wanted, self.d, self.depth,
                   self.depth_limit, self.budget, self.admission, self.in_whnf,
                   self.first_trial_env, self.trial_evals, b3, self.failure,
                   iter2, fun r1 => r1)))
@@ -35041,7 +35049,7 @@ def nbe.Engine.probe_spines_loop_open
                 self.context, self.s, self.params, self.locals,
                 self.local_binders, self.local_infer, self.local_eval,
                 self.local_values, self.scope, self.unsafe_, self.known,
-                self.nat_max_size, self.string_expansion_supported, self.eager,
+                self.config, self.string_expansion_supported, self.eager,
                 self.native, self.wanted, self.d, self.depth, self.depth_limit,
                 self.budget, self.admission, self.in_whnf,
                 self.first_trial_env, self.trial_evals, b3, self.failure,
@@ -35077,9 +35085,9 @@ def nbe.Engine.probe_spines_open
     (alloc.vec.Vec Std.U32) × (alloc.vec.Vec (Std.U32 × (Option Std.U32))) ×
     (alloc.vec.Vec (Std.U32 × Std.U32)) × (table.Table nbe.V) × (table.Table
     nbe.V) × (alloc.vec.Vec (Option nbe.V)) × Std.U32 × Bool × nbe.Known ×
-    Std.U64 × (Option Bool) × Bool × nbe.Native × (Option Std.U32) × Std.U32 ×
-    Std.U32 × Std.U32 × limits.Budget × nbe.reduction.Admission × Bool ×
-    Std.U32 × (alloc.vec.Vec nbe.reduction.Evaluation) × Bool × (Option
+    limits.Config × (Option Bool) × Bool × nbe.Native × (Option Std.U32) ×
+    Std.U32 × Std.U32 × Std.U32 × limits.Budget × nbe.reduction.Admission ×
+    Bool × Std.U32 × (alloc.vec.Vec nbe.reduction.Evaluation) × Bool × (Option
     nbe.Failure) × (core.ops.range.Range Std.Usize) × (core.ops.range.Range
     Std.Usize → core.ops.range.Range Std.Usize))))
   (rec131 : nbe.Engine → Std.U32 → Result ((core.result.Result nbe.Signature
@@ -35143,8 +35151,8 @@ def nbe.Engine.probe_spines_open
             (alloc.vec.Vec (Std.U32 × (Option Std.U32))) × (alloc.vec.Vec
             (Std.U32 × Std.U32)) × (table.Table nbe.V) × (table.Table nbe.V) ×
             (alloc.vec.Vec (Option nbe.V)) × Std.U32 × Bool × nbe.Known ×
-            Std.U64 × (Option Bool) × Bool × nbe.Native × (Option Std.U32) ×
-            Std.U32 × Std.U32 × Std.U32 × limits.Budget ×
+            limits.Config × (Option Bool) × Bool × nbe.Native × (Option
+            Std.U32) × Std.U32 × Std.U32 × Std.U32 × limits.Budget ×
             nbe.reduction.Admission × Bool × Std.U32 × (alloc.vec.Vec
             nbe.reduction.Evaluation) × Bool × (Option nbe.Failure) ×
             (core.ops.range.Range Std.Usize) × (core.ops.range.Range Std.Usize
@@ -35158,7 +35166,7 @@ def nbe.Engine.probe_spines_open
             _root_.Aeneas.Std.Result.ok (core.result.Result.Ok b1, e)
           | Sum.inr t =>
             let (r, t1, s4, s5, s6, e, c, s7, v4, v5, v6, t2, t3, v7, i2, b1,
-              k, i3, o, b2, n, o1, i4, i5, i6, b3, a, b4, i7, v8, b5, o2, _, _)
+              k, c1, o, b2, n, o1, i3, i4, i5, b3, a, b4, i6, v8, b5, o2, _, _)
               :=
               t
             _root_.Aeneas.Std.Result.ok (r,
@@ -35179,18 +35187,18 @@ def nbe.Engine.probe_spines_open
                 scope := i2,
                 unsafe_ := b1,
                 known := k,
-                nat_max_size := i3,
+                config := c1,
                 string_expansion_supported := o,
                 eager := b2,
                 native := n,
                 wanted := o1,
-                d := i4,
-                depth := i5,
-                depth_limit := i6,
+                d := i3,
+                depth := i4,
+                depth_limit := i5,
                 budget := b3,
                 admission := a,
                 in_whnf := b4,
-                first_trial_env := i7,
+                first_trial_env := i6,
                 trial_evals := v8,
                 probe := none,
                 aborted := b5,
@@ -38656,11 +38664,12 @@ def nbe.Engine.probe_spines_loop
     nbe.Store × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec (Std.U32 × (Option
     Std.U32))) × (alloc.vec.Vec (Std.U32 × Std.U32)) × (table.Table nbe.V) ×
     (table.Table nbe.V) × (alloc.vec.Vec (Option nbe.V)) × Std.U32 × Bool ×
-    nbe.Known × Std.U64 × (Option Bool) × Bool × nbe.Native × (Option Std.U32)
-    × Std.U32 × Std.U32 × Std.U32 × limits.Budget × nbe.reduction.Admission ×
-    Bool × Std.U32 × (alloc.vec.Vec nbe.reduction.Evaluation) × Bool × (Option
-    nbe.Failure) × (core.ops.range.Range Std.Usize) × (core.ops.range.Range
-    Std.Usize → core.ops.range.Range Std.Usize)))
+    nbe.Known × limits.Config × (Option Bool) × Bool × nbe.Native × (Option
+    Std.U32) × Std.U32 × Std.U32 × Std.U32 × limits.Budget ×
+    nbe.reduction.Admission × Bool × Std.U32 × (alloc.vec.Vec
+    nbe.reduction.Evaluation) × Bool × (Option nbe.Failure) ×
+    (core.ops.range.Range Std.Usize) × (core.ops.range.Range Std.Usize →
+    core.ops.range.Range Std.Usize)))
   :=
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 125) iter e x y sx sy ax
     lenx ay leny ignorable decided e1 c s s1 s2 e2 c1
@@ -42005,12 +42014,12 @@ def
   (v1 : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32)) (t1 : table.Table nbe.V)
   (t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : Std.U32)
-  (b : Bool) (k : nbe.Known) (i1 : Std.U64) (o : Option Bool) (b1 : Bool)
-  (n : nbe.Native) (o1 : Option Std.U32) (i2 : Std.U32) (i3 : Std.U32)
-  (i4 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
-  (i5 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
-  (o2 : Option Std.U32) (b4 : Bool) (o3 : Option nbe.Failure) (i6 : Std.Usize)
-  (ty : Std.U32) (value : Option Std.U32) (i7 : Std.Usize) (ty1 : Std.U32)
+  (b : Bool) (k : nbe.Known) (c : limits.Config) (o : Option Bool) (b1 : Bool)
+  (n : nbe.Native) (o1 : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32)
+  (i3 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
+  (i4 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
+  (o2 : Option Std.U32) (b4 : Bool) (o3 : Option nbe.Failure) (i5 : Std.Usize)
+  (ty : Std.U32) (value : Option Std.U32) (i6 : Std.Usize) (ty1 : Std.U32)
   (value1 : Option Std.U32) (index : Std.U32)
   (iter : core.slice.iter.Iter (Std.U32 × Std.U32)) :
   Result (Option Std.U32)
@@ -42025,18 +42034,18 @@ def
       then _root_.Aeneas.Std.Result.ok (Sum.inl (some source))
       else
         _root_.Aeneas.Std.Result.ok (Sum.inr (t, s, v, v1, v2, t1, t2, v3, i,
-          b, k, i1, o, b1, n, o1, i2, i3, i4, b2, a, b3, i5, v4, o2, b4, o3,
-          i6, ty, value, i7, ty1, value1, index, iter1))
+          b, k, c, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, o2, b4, o3, i5,
+          ty, value, i6, ty1, value1, index, iter1))
   match s1 with
   | Sum.inl binder => _root_.Aeneas.Std.Result.ok binder
   | Sum.inr t3 =>
-    let (t4, s2, v5, v6, v7, t5, t6, v8, i8, b5, k1, i9, o5, b6, n1, o6, i10,
-      i11, i12, b7, a1, b8, i13, v9, o7, b9, o8, i14, i15, o9, i16, i17, o10,
-      i18, i19) :=
+    let (t4, s2, v5, v6, v7, t5, t6, v8, i7, b5, k1, c1, o5, b6, n1, o6, i8,
+      i9, i10, b7, a1, b8, i11, v9, o7, b9, o8, i12, i13, o9, i14, i15, o10,
+      i16, i17) :=
       t3
     nbe.diagnostic.Engine.diagnostic_context.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared2PairU32OptionU32LocalDeclaration.call_mut_loop
-      t4 s2 v5 v6 v7 t5 t6 v8 i8 b5 k1 i9 o5 b6 n1 o6 i10 i11 i12 b7 a1 b8 i13
-      v9 o7 b9 o8 i14 i15 o9 i16 i17 o10 i18 i19
+      t4 s2 v5 v6 v7 t5 t6 v8 i7 b5 k1 c1 o5 b6 n1 o6 i8 i9 i10 b7 a1 b8 i11 v9
+      o7 b9 o8 i12 i13 o9 i14 i15 o10 i16 i17
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::diagnostic::{leap_kernel::nbe::Engine<'_0>}::diagnostic_context::{impl core::ops::function::FnMut<((usize, &'_2 (u32, core::option::Option<u32>)),), leap_kernel::error::LocalDeclaration> for leap_kernel::nbe::diagnostic::{leap_kernel::nbe::Engine<'_0>}::diagnostic_context::{closure}<'_0, '_1, '_2, '_3, '_4>}::call_mut]:
@@ -42056,7 +42065,7 @@ def
   let binder ←
     nbe.diagnostic.Engine.diagnostic_context.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared2PairU32OptionU32LocalDeclaration.call_mut_loop
       c.t c.s c.params c.locals c.local_binders c.local_infer c.local_eval
-      c.local_values c.scope c.unsafe_ c.known c.nat_max_size
+      c.local_values c.scope c.unsafe_ c.known c.config
       c.string_expansion_supported c.eager c.native c.wanted c.d c.depth
       c.depth_limit c.budget c.admission c.in_whnf c.first_trial_env
       c.trial_evals c.probe c.aborted c.failure i ty value i ty value index
@@ -42828,19 +42837,19 @@ def check.Checker.consecutive_loop
   (v1 : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32)) (t1 : table.Table nbe.V)
   (t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : Std.U32)
-  (b : Bool) (k : nbe.Known) (i1 : Std.U64) (o : Option Bool) (b1 : Bool)
-  (n : nbe.Native) (o1 : Option Std.U32) (i2 : Std.U32) (i3 : Std.U32)
-  (i4 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
-  (i5 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
+  (b : Bool) (k : nbe.Known) (c : limits.Config) (o : Option Bool) (b1 : Bool)
+  (n : nbe.Native) (o1 : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32)
+  (i3 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
+  (i4 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
   (o2 : Option Std.U32) (b4 : Bool) (o3 : Option nbe.Failure)
-  (o4 : Option inductive.Gadgets) (i6 : Std.Usize) :
+  (o4 : Option inductive.Gadgets) (i5 : Std.Usize) :
   Result Bool
   := do
-  let i7 := Slice.len vars
-  if i6 < i7
+  let i6 := Slice.len vars
+  if i5 < i6
   then
-    let i8 ← Slice.index_usize vars i6
-    let i9 ←
+    let i7 ← Slice.index_usize vars i5
+    let i8 ←
       check.Checker.free
         {
           en :=
@@ -42858,28 +42867,28 @@ def check.Checker.consecutive_loop
                 scope := i,
                 unsafe_ := b,
                 known := k,
-                nat_max_size := i1,
+                config := c,
                 string_expansion_supported := o,
                 eager := b1,
                 native := n,
                 wanted := o1,
-                d := i2,
-                depth := i3,
-                depth_limit := i4,
+                d := i1,
+                depth := i2,
+                depth_limit := i3,
                 budget := b2,
                 admission := a,
                 in_whnf := b3,
-                first_trial_env := i5,
+                first_trial_env := i4,
                 trial_evals := v4,
                 probe := o2,
                 aborted := b4,
                 failure := o3
             },
           gadgets := o4
-        } i8
-    let i10 ← lift (Std.Usize.wrapping_sub i6 1#usize)
-    let i11 ← Slice.index_usize vars i10
-    let i12 ←
+        } i7
+    let i9 ← lift (Std.Usize.wrapping_sub i5 1#usize)
+    let i10 ← Slice.index_usize vars i9
+    let i11 ←
       check.Checker.free
         {
           en :=
@@ -42897,32 +42906,32 @@ def check.Checker.consecutive_loop
                 scope := i,
                 unsafe_ := b,
                 known := k,
-                nat_max_size := i1,
+                config := c,
                 string_expansion_supported := o,
                 eager := b1,
                 native := n,
                 wanted := o1,
-                d := i2,
-                depth := i3,
-                depth_limit := i4,
+                d := i1,
+                depth := i2,
+                depth_limit := i3,
                 budget := b2,
                 admission := a,
                 in_whnf := b3,
-                first_trial_env := i5,
+                first_trial_env := i4,
                 trial_evals := v4,
                 probe := o2,
                 aborted := b4,
                 failure := o3
             },
           gadgets := o4
-        } i11
-    let i13 ← lift (Std.U32.wrapping_add i12 1#u32)
-    if i9 != i13
+        } i10
+    let i12 ← lift (Std.U32.wrapping_add i11 1#u32)
+    if i8 != i12
     then _root_.Aeneas.Std.Result.ok false
     else
-      let i14 ← lift (Std.Usize.wrapping_add i6 1#usize)
-      check.Checker.consecutive_loop self vars t s v v1 v2 t1 t2 v3 i b k i1 o
-        b1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 o4 i14
+      let i13 ← lift (Std.Usize.wrapping_add i5 1#usize)
+      check.Checker.consecutive_loop self vars t s v v1 v2 t1 t2 v3 i b k c o
+        b1 n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3 o4 i13
   else _root_.Aeneas.Std.Result.ok true
 partial_fixpoint monotonicity by kernel_monotonicity
 
@@ -42934,7 +42943,7 @@ def check.Checker.consecutive
   check.Checker.consecutive_loop self vars self.en.t self.en.s self.en.params
     self.en.locals self.en.local_binders self.en.local_infer self.en.local_eval
     self.en.local_values self.en.scope self.en.unsafe_ self.en.known
-    self.en.nat_max_size self.en.string_expansion_supported self.en.eager
+    self.en.config self.en.string_expansion_supported self.en.eager
     self.en.native self.en.wanted self.en.d self.en.depth self.en.depth_limit
     self.en.budget self.en.admission self.en.in_whnf self.en.first_trial_env
     self.en.trial_evals self.en.probe self.en.aborted self.en.failure
@@ -42964,10 +42973,10 @@ def check.Checker.bind_loop0
   (v1 : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32)) (t1 : table.Table nbe.V)
   (t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : Std.U32)
-  (b : Bool) (k : nbe.Known) (i1 : Std.U64) (o : Option Bool) (b1 : Bool)
-  (n : nbe.Native) (o1 : Option Std.U32) (i2 : Std.U32) (i3 : Std.U32)
-  (i4 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
-  (i5 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
+  (b : Bool) (k : nbe.Known) (c1 : limits.Config) (o : Option Bool) (b1 : Bool)
+  (n : nbe.Native) (o1 : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32)
+  (i3 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
+  (i4 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
   (o2 : Option Std.U32) (b4 : Bool) (o3 : Option nbe.Failure)
   (o4 : Option inductive.Gadgets) (body : Std.U32) (lambda : Bool)
   (first : Std.U32) (last : Std.U32) (first1 : Std.U32) (last1 : Std.U32)
@@ -42980,7 +42989,7 @@ def check.Checker.bind_loop0
       iter
   match o5 with
   | none => _root_.Aeneas.Std.Result.ok (t, body)
-  | some i6 =>
+  | some i5 =>
     let s1 ←
       nbe.Engine.impl.locals
         {
@@ -42999,31 +43008,31 @@ def check.Checker.bind_loop0
             scope := i,
             unsafe_ := b,
             known := k,
-            nat_max_size := i1,
+            config := c1,
             string_expansion_supported := o,
             eager := b1,
             native := n,
             wanted := o1,
-            d := i2,
-            depth := i3,
-            depth_limit := i4,
+            d := i1,
+            depth := i2,
+            depth_limit := i3,
             budget := b2,
             admission := a,
             in_whnf := b3,
-            first_trial_env := i5,
+            first_trial_env := i4,
             trial_evals := v4,
             probe := o2,
             aborted := b4,
             failure := o3
         }
-    let i7 ← lift (UScalar.cast .Usize i6)
-    let (ty, _) ← Slice.index_usize s1 i7
+    let i6 ← lift (UScalar.cast .Usize i5)
+    let (ty, _) ← Slice.index_usize s1 i6
     let (t3, ty1) ←
-      if i6 > lo
+      if i5 > lo
       then
         do
-        let i8 ← lift (Std.U32.wrapping_sub i6 1#u32)
-        let (ty2, t4) ← term.Terms.abstract_range t ty lo i8
+        let i7 ← lift (Std.U32.wrapping_sub i5 1#u32)
+        let (ty2, t4) ← term.Terms.abstract_range t ty lo i7
         _root_.Aeneas.Std.Result.ok (t4, ty2)
       else _root_.Aeneas.Std.Result.ok (t, ty)
     let n1 ←
@@ -43031,8 +43040,8 @@ def check.Checker.bind_loop0
       then _root_.Aeneas.Std.Result.ok (expr_ast.Node.Lam ty1 body)
       else _root_.Aeneas.Std.Result.ok (expr_ast.Node.Pi ty1 body)
     let (body1, t4) ← term.Terms.node t3 n1
-    check.Checker.bind_loop0 self iter1 t4 e c s v v1 v2 t1 t2 v3 i b k i1 o b1
-      n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 o4 body1 lambda first last first1
+    check.Checker.bind_loop0 self iter1 t4 e c s v v1 v2 t1 t2 v3 i b k c1 o b1
+      n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3 o4 body1 lambda first last first1
       last1 lo
 partial_fixpoint monotonicity by kernel_monotonicity
 
@@ -43047,10 +43056,10 @@ def check.Checker.bind_loop1
   (v1 : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32)) (t1 : table.Table nbe.V)
   (t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : Std.U32)
-  (b : Bool) (k : nbe.Known) (i1 : Std.U64) (o : Option Bool) (b1 : Bool)
-  (n : nbe.Native) (o1 : Option Std.U32) (i2 : Std.U32) (i3 : Std.U32)
-  (i4 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
-  (i5 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
+  (b : Bool) (k : nbe.Known) (c1 : limits.Config) (o : Option Bool) (b1 : Bool)
+  (n : nbe.Native) (o1 : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32)
+  (i3 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
+  (i4 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
   (o2 : Option Std.U32) (b4 : Bool) (o3 : Option nbe.Failure) (body : Std.U32)
   (lambda : Bool) :
   Result (term.Terms × Std.U32)
@@ -43065,8 +43074,8 @@ def check.Checker.bind_loop1
     let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref t
     let nv ← scope_backend.Storage.view_node s1 v5
     match nv with
-    | scope_backend.NodeView.Free i6 =>
-      let (body1, t3) ← term.Terms.abstract_free t body i6 0#u32
+    | scope_backend.NodeView.Free i5 =>
+      let (body1, t3) ← term.Terms.abstract_free t body i5 0#u32
       let s2 ←
         nbe.Engine.impl.locals
           {
@@ -43085,32 +43094,32 @@ def check.Checker.bind_loop1
               scope := i,
               unsafe_ := b,
               known := k,
-              nat_max_size := i1,
+              config := c1,
               string_expansion_supported := o,
               eager := b1,
               native := n,
               wanted := o1,
-              d := i2,
-              depth := i3,
-              depth_limit := i4,
+              d := i1,
+              depth := i2,
+              depth_limit := i3,
               budget := b2,
               admission := a,
               in_whnf := b3,
-              first_trial_env := i5,
+              first_trial_env := i4,
               trial_evals := v4,
               probe := o2,
               aborted := b4,
               failure := o3
           }
-      let i7 ← lift (UScalar.cast .Usize i6)
-      let (ty, _) ← Slice.index_usize s2 i7
+      let i6 ← lift (UScalar.cast .Usize i5)
+      let (ty, _) ← Slice.index_usize s2 i6
       let n1 ←
         if lambda
         then _root_.Aeneas.Std.Result.ok (expr_ast.Node.Lam ty body1)
         else _root_.Aeneas.Std.Result.ok (expr_ast.Node.Pi ty body1)
       let (body2, t4) ← term.Terms.node t3 n1
-      check.Checker.bind_loop1 self iter1 t4 e c s v v1 v2 t1 t2 v3 i b k i1 o
-        b1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 body2 lambda
+      check.Checker.bind_loop1 self iter1 t4 e c s v v1 v2 t1 t2 v3 i b k c1 o
+        b1 n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3 body2 lambda
     | _ => _root_.Aeneas.Std.Result.fail panic
 partial_fixpoint monotonicity by kernel_monotonicity
 
@@ -43152,14 +43161,13 @@ def check.Checker.bind
               check.Checker.bind_loop0 self iter t self.en.env self.en.context
                 self.en.s self.en.params self.en.locals self.en.local_binders
                 self.en.local_infer self.en.local_eval self.en.local_values
-                self.en.scope self.en.unsafe_ self.en.known
-                self.en.nat_max_size self.en.string_expansion_supported
-                self.en.eager self.en.native self.en.wanted self.en.d
-                self.en.depth self.en.depth_limit self.en.budget
-                self.en.admission self.en.in_whnf self.en.first_trial_env
-                self.en.trial_evals self.en.probe self.en.aborted
-                self.en.failure self.gadgets body1 lambda first last first last
-                lo
+                self.en.scope self.en.unsafe_ self.en.known self.en.config
+                self.en.string_expansion_supported self.en.eager self.en.native
+                self.en.wanted self.en.d self.en.depth self.en.depth_limit
+                self.en.budget self.en.admission self.en.in_whnf
+                self.en.first_trial_env self.en.trial_evals self.en.probe
+                self.en.aborted self.en.failure self.gadgets body1 lambda first
+                last first last lo
             _root_.Aeneas.Std.Result.ok (Sum.inr (body2,
               { self with en := { self.en with t := t1 } }))
           else _root_.Aeneas.Std.Result.ok (Sum.inl ())
@@ -43178,7 +43186,7 @@ def check.Checker.bind
       check.Checker.bind_loop1 self iter self.en.t self.en.env self.en.context
         self.en.s self.en.params self.en.locals self.en.local_binders
         self.en.local_infer self.en.local_eval self.en.local_values
-        self.en.scope self.en.unsafe_ self.en.known self.en.nat_max_size
+        self.en.scope self.en.unsafe_ self.en.known self.en.config
         self.en.string_expansion_supported self.en.eager self.en.native
         self.en.wanted self.en.d self.en.depth self.en.depth_limit
         self.en.budget self.en.admission self.en.in_whnf
@@ -44136,7 +44144,7 @@ def nbe.reduction.Admission.new
   _root_.Aeneas.Std.Result.ok { head := none, observe_at := i1 }
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Budget}::unlimited]:
-    Source: 'src/limits.rs', lines 136:4-138:5 -/
+    Source: 'src/limits.rs', lines 169:4-171:5 -/
 def limits.Budget.unlimited : Result limits.Budget := do
   let ct ← limits.CancelToken.never
   _root_.Aeneas.Std.Result.ok
@@ -44145,7 +44153,7 @@ def limits.Budget.unlimited : Result limits.Budget := do
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new]:
     Source: 'src/nbe.rs', lines 1862:4-1934:5 -/
 def nbe.Engine.new
-  (nat_max_size : Std.U64) (t : term.Terms) (frozen : Option term.Frozen)
+  (config : limits.Config) (t : term.Terms) (frozen : Option term.Frozen)
   (env1 : env.Environment) (context : synthetic.Context) (s : nbe.Store)
   (params : alloc.vec.Vec Std.U32) (unsafe_ : Bool) («partial» : Bool) :
   Result nbe.Engine
@@ -44256,7 +44264,7 @@ def nbe.Engine.new
       scope := scope1,
       unsafe_,
       known,
-      nat_max_size,
+      config,
       string_expansion_supported := none,
       eager := false,
       native := nbe.Native.Recorded,
@@ -44285,30 +44293,29 @@ def nbe.Store.new_local_context (self : nbe.Store) : Result nbe.Store := do
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::with_safety]:
     Source: 'src/check.rs', lines 174:4-190:5 -/
 def check.Checker.with_safety
-  (nat_max_size : Std.U64) (t : term.Terms) (env1 : env.Environment)
+  (config : limits.Config) (t : term.Terms) (env1 : env.Environment)
   (context : synthetic.Context) (store : nbe.Store)
   (params : alloc.vec.Vec Std.U32) (unsafe_ : Bool) :
   Result check.Checker
   := do
   let store1 ← nbe.Store.new_local_context store
-  let e ←
-    nbe.Engine.new nat_max_size t none env1 context store1 params unsafe_ false
+  let e ← nbe.Engine.new config t none env1 context store1 params unsafe_ false
   _root_.Aeneas.Std.Result.ok { en := e, gadgets := none }
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::new]:
     Source: 'src/check.rs', lines 170:4-172:5 -/
 def check.Checker.new
-  (nat_max_size : Std.U64) (t : term.Terms) (env1 : env.Environment)
+  (config : limits.Config) (t : term.Terms) (env1 : env.Environment)
   (context : synthetic.Context) (store : nbe.Store)
   (params : alloc.vec.Vec Std.U32) :
   Result check.Checker
   := do
-  check.Checker.with_safety nat_max_size t env1 context store params false
+  check.Checker.with_safety config t env1 context store params false
 
 /-- [leap_kernel::quotient::check_primitive]:
     Source: 'src/quotient.rs', lines 158:0-237:1 -/
 def quotient.check_primitive
-  (nat_max_size : Std.U64) (input : parse.Input) (d : env.Decl) (kind : Str)
+  (config : limits.Config) (input : parse.Input) (d : env.Decl) (kind : Str)
   (quot : Std.U32) (mk : Std.U32) (eq : Option Std.U32) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
     parse.Input)
@@ -44613,7 +44620,7 @@ def quotient.check_primitive
                                           alloc.vec.CloneVec.clone
                                             core.clone.CloneU32 val.params
                                         let eqcheck ←
-                                          check.Checker.new nat_max_size t3
+                                          check.Checker.new config t3 
                                             input.env synthetic.Context.LIVE s4
                                             v1
                                         let (r2, eqcheck1) ←
@@ -44675,8 +44682,7 @@ def quotient.check_primitive
           let s3 ← nbe.Store.Insts.CoreDefaultDefault.default
           let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 d.params
           let ck ←
-            check.Checker.new nat_max_size t3 input.env synthetic.Context.LIVE
-              s3 v1
+            check.Checker.new config t3 input.env synthetic.Context.LIVE s3 v1
           let i2 ← lift (core.option.Option.unwrap_or eq1 0#u32)
           let (r, ck1) ← quotient.check_quotient_type ck d kind quot mk i2 u v
           let (t4, _) ← check.Checker.into_parts ck1
@@ -45935,6 +45941,13 @@ def limits.DEFAULT_NAT_MAX_SIZE : Result Std.U64 := do
   let i ← 128#u64 * 1024#u64
   i * 1024#u64
 
+/-- [leap_kernel::limits::{leap_kernel::limits::Config}::DEFAULT]
+    Source: 'src/limits.rs', lines 25:4-25:100 -/
+@[global_simps, irreducible]
+def limits.Config.DEFAULT : Result limits.Config := do
+  let i ← limits.DEFAULT_NAT_MAX_SIZE
+  _root_.Aeneas.Std.Result.ok { nat_max_size := i, rules := () }
+
 /-- [leap_kernel::builtins::{leap_kernel::builtins::Ctors}::name]:
     Source: 'src/builtins.rs', lines 29:4-41:5 -/
 def builtins.Ctors.name
@@ -47051,8 +47064,8 @@ def builtins.validate
                 core.mem.take term.Terms.Insts.CoreDefaultDefault t1
               let s2 ← nbe.Store.Insts.CoreDefaultDefault.default
               let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 d.params
-              let i2 ← limits.DEFAULT_NAT_MAX_SIZE
-              let ck ← check.Checker.new i2 t2 env1 context s2 v
+              let c ← limits.Config.DEFAULT
+              let ck ← check.Checker.new c t2 env1 context s2 v
               let (r, ck1) ← builtins.check_signature ck «name» u d.ty
               let (t3, _) ← check.Checker.into_parts ck1
               _root_.Aeneas.Std.Result.ok (r, t3)
@@ -47165,8 +47178,8 @@ def quotient.declare
               | Sum.inl _ =>
                 let l ← limits.Limits.declaring
                 let (r3, input6) ←
-                  quotient.check_primitive l.nat_max_size input5 d kind quot
-                    mk1 (some eq)
+                  quotient.check_primitive l.config input5 d kind quot mk1
+                    (some eq)
                 match r3 with
                 | core.result.Result.Ok _ =>
                   let b6 ←
@@ -53417,7 +53430,7 @@ def nbe.Store.with_verdicts
     { s with native := verdicts, verdict_known := known }
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Budget}::fixed]:
-    Source: 'src/limits.rs', lines 141:4-143:5 -/
+    Source: 'src/limits.rs', lines 174:4-176:5 -/
 def limits.Budget.fixed (heartbeats : Std.U64) : Result limits.Budget := do
   let ct ← limits.CancelToken.never
   _root_.Aeneas.Std.Result.ok
@@ -53431,9 +53444,9 @@ def nbe.Engine.without_native
   Result nbe.Engine
   := do
   let s ← nbe.Store.Insts.CoreDefaultDefault.default
-  let i ← limits.DEFAULT_NAT_MAX_SIZE
+  let c ← limits.Config.DEFAULT
   let en ←
-    nbe.Engine.new i t none env1 context s (alloc.vec.Vec.new Std.U32) false
+    nbe.Engine.new c t none env1 context s (alloc.vec.Vec.new Std.U32) false
       false
   let b ← limits.Budget.fixed heartbeats
   _root_.Aeneas.Std.Result.ok
@@ -59825,7 +59838,7 @@ def inductive.Nested.bind
   let c ← lift (alloc.sync.Arc.deref context)
   let s ← nbe.Store.Insts.CoreDefaultDefault.default
   let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 self.ps
-  let ck ← check.Checker.new self.nat_max_size t input.env c s v
+  let ck ← check.Checker.new self.config t input.env c s v
   let v1 ←
     alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × (Option Std.U32)))
       self.locals
@@ -60893,10 +60906,10 @@ def inductive.unannotated_loop
   (v1 : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32)) (t1 : table.Table nbe.V)
   (t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : Std.U32)
-  (b : Bool) (k : nbe.Known) (i1 : Std.U64) (o : Option Bool) (b1 : Bool)
-  (n : nbe.Native) (o1 : Option Std.U32) (i2 : Std.U32) (i3 : Std.U32)
-  (i4 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
-  (i5 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
+  (b : Bool) (k : nbe.Known) (c1 : limits.Config) (o : Option Bool) (b1 : Bool)
+  (n : nbe.Native) (o1 : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32)
+  (i3 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
+  (i4 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
   (o2 : Option Std.U32) (b4 : Bool) (o3 : Option nbe.Failure)
   (g : inductive.Gadgets) (ty : Std.U32) (gadgets : inductive.Gadgets)
   (e1 : Std.U32) :
@@ -60908,11 +60921,11 @@ def inductive.unannotated_loop
     nbe.Store × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec (Std.U32 × (Option
     Std.U32))) × (alloc.vec.Vec (Std.U32 × Std.U32)) × (table.Table nbe.V) ×
     (table.Table nbe.V) × (alloc.vec.Vec (Option nbe.V)) × Std.U32 × Bool ×
-    nbe.Known × Std.U64 × (Option Bool) × Bool × nbe.Native × (Option Std.U32)
-    × Std.U32 × Std.U32 × Std.U32 × limits.Budget × nbe.reduction.Admission ×
-    Bool × Std.U32 × (alloc.vec.Vec nbe.reduction.Evaluation) × (Option
-    Std.U32) × Bool × (Option nbe.Failure) × inductive.Gadgets × Std.U32 ×
-    inductive.Gadgets × Std.U32) ←
+    nbe.Known × limits.Config × (Option Bool) × Bool × nbe.Native × (Option
+    Std.U32) × Std.U32 × Std.U32 × Std.U32 × limits.Budget ×
+    nbe.reduction.Admission × Bool × Std.U32 × (alloc.vec.Vec
+    nbe.reduction.Evaluation) × (Option Std.U32) × Bool × (Option nbe.Failure)
+    × inductive.Gadgets × Std.U32 × inductive.Gadgets × Std.U32) ←
     match nv with
     | scope_backend.NodeView.App f a1 =>
       do
@@ -60956,7 +60969,7 @@ def inductive.unannotated_loop
         | Sum.inl p =>
           let (g1, e2) := p
           _root_.Aeneas.Std.Result.ok (Sum.inr (t, e, c, s, v, v1, v2, t1, t2,
-            v3, i, b, k, i1, o, b1, n, o1, i2, i3, i4, b2, a, b3, i5, v4, o2,
+            v3, i, b, k, c1, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, o2,
             b4, o3, g, ty, g1, e2))
         | Sum.inr _ => _root_.Aeneas.Std.Result.ok (Sum.inl ())
       match s5 with
@@ -60966,11 +60979,11 @@ def inductive.unannotated_loop
   match s2 with
   | Sum.inl _ => _root_.Aeneas.Std.Result.ok e1
   | Sum.inr t3 =>
-    let (t4, e2, c1, s3, v5, v6, v7, t5, t6, v8, i6, b5, k1, i7, o4, b6, n1,
-      o5, i8, i9, i10, b7, a1, b8, i11, v9, o6, b9, o7, g1, i12, g2, i13) :=
+    let (t4, e2, c2, s3, v5, v6, v7, t5, t6, v8, i5, b5, k1, c3, o4, b6, n1,
+      o5, i6, i7, i8, b7, a1, b8, i9, v9, o6, b9, o7, g1, i10, g2, i11) :=
       t3
-    inductive.unannotated_loop t4 e2 c1 s3 v5 v6 v7 t5 t6 v8 i6 b5 k1 i7 o4 b6
-      n1 o5 i8 i9 i10 b7 a1 b8 i11 v9 o6 b9 o7 g1 i12 g2 i13
+    inductive.unannotated_loop t4 e2 c2 s3 v5 v6 v7 t5 t6 v8 i5 b5 k1 c3 o4 b6
+      n1 o5 i6 i7 i8 b7 a1 b8 i9 v9 o6 b9 o7 g1 i10 g2 i11
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::unannotated]:
@@ -60988,10 +61001,10 @@ def inductive.unannotated
     inductive.unannotated_loop ck.en.t ck.en.env ck.en.context ck.en.s
       ck.en.params ck.en.locals ck.en.local_binders ck.en.local_infer
       ck.en.local_eval ck.en.local_values ck.en.scope ck.en.unsafe_ ck.en.known
-      ck.en.nat_max_size ck.en.string_expansion_supported ck.en.eager
-      ck.en.native ck.en.wanted ck.en.d ck.en.depth ck.en.depth_limit
-      ck.en.budget ck.en.admission ck.en.in_whnf ck.en.first_trial_env
-      ck.en.trial_evals ck.en.probe ck.en.aborted ck.en.failure g ty gadgets ty
+      ck.en.config ck.en.string_expansion_supported ck.en.eager ck.en.native
+      ck.en.wanted ck.en.d ck.en.depth ck.en.depth_limit ck.en.budget
+      ck.en.admission ck.en.in_whnf ck.en.first_trial_env ck.en.trial_evals
+      ck.en.probe ck.en.aborted ck.en.failure g ty gadgets ty
   _root_.Aeneas.Std.Result.ok (e, { ck with gadgets := (some g) })
 
 /-- [leap_kernel::inductive::whnf_fields::{impl core::ops::function::FnMut<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::whnf_fields::{closure}<'_0>}::call_mut]:
@@ -61878,7 +61891,7 @@ def inductive.recursor_rules_preserve_types
 /-- [leap_kernel::inductive::check_recursor_rules]:
     Source: 'src/inductive.rs', lines 1994:0-2009:1 -/
 def inductive.check_recursor_rules
-  (input : parse.Input) (nat_max_size : Std.U64) (checks : nbe.Store)
+  (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (d : env.Decl) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
     parse.Input × nbe.Store)
@@ -61889,8 +61902,7 @@ def inductive.check_recursor_rules
   let (t, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault input.t
   let c1 ← lift (alloc.sync.Arc.deref context)
   let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 d.params
-  let ck ←
-    check.Checker.with_safety nat_max_size t input.env c1 store v d.unsafe_
+  let ck ← check.Checker.with_safety config t input.env c1 store v d.unsafe_
   let (r, ck1) ← inductive.recursor_rules_preserve_types ck d
   let (t1, checks1) ← check.Checker.into_parts ck1
   _root_.Aeneas.Std.Result.ok (r, { input with t := t1 }, checks1)
@@ -61900,7 +61912,7 @@ def inductive.check_recursor_rules
 @[rust_loop]
 def inductive.check_computation_rules_loop
   (iter : core.slice.iter.Iter env.Decl) (input : parse.Input)
-  (nat_max_size : Std.U64) (checks : nbe.Store) :
+  (config : limits.Config) (checks : nbe.Store) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
     parse.Input × nbe.Store)
   := do
@@ -61910,10 +61922,10 @@ def inductive.check_computation_rules_loop
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (), input, checks)
   | some d =>
     let (r, input1, checks1) ←
-      inductive.check_recursor_rules input nat_max_size checks d
+      inductive.check_recursor_rules input config checks d
     match r with
     | core.result.Result.Ok _ =>
-      inductive.check_computation_rules_loop iter1 input1 nat_max_size checks1
+      inductive.check_computation_rules_loop iter1 input1 config checks1
     | core.result.Result.Err _ =>
       _root_.Aeneas.Std.Result.ok (r, input1, checks1)
 partial_fixpoint monotonicity by kernel_monotonicity
@@ -61921,7 +61933,7 @@ partial_fixpoint monotonicity by kernel_monotonicity
 /-- [leap_kernel::inductive::check_computation_rules]:
     Source: 'src/inductive.rs', lines 1988:0-1993:1 -/
 def inductive.check_computation_rules
-  (input : parse.Input) (nat_max_size : Std.U64) (checks : nbe.Store)
+  (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (recs : Slice env.Decl) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
     parse.Input × nbe.Store)
@@ -61929,7 +61941,7 @@ def inductive.check_computation_rules
   let iter ←
     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
       recs
-  inductive.check_computation_rules_loop iter input nat_max_size checks
+  inductive.check_computation_rules_loop iter input config checks
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::reset_keeping_verdicts]:
     Source: 'src/nbe.rs', lines 830:4-832:5 -/
@@ -67082,15 +67094,14 @@ def inductive.dependencies.check
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::continuing]:
     Source: 'src/check.rs', lines 195:4-215:5 -/
 def check.Checker.continuing
-  (nat_max_size : Std.U64) (t : term.Terms) (env1 : env.Environment)
+  (config : limits.Config) (t : term.Terms) (env1 : env.Environment)
   (context : synthetic.Context) (store : nbe.Store)
   (params : alloc.vec.Vec Std.U32) (unsafe_ : Bool)
   (locals : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
   (local_binders : alloc.vec.Vec (Std.U32 × Std.U32)) :
   Result check.Checker
   := do
-  let e ←
-    nbe.Engine.new nat_max_size t none env1 context store params unsafe_ false
+  let e ← nbe.Engine.new config t none env1 context store params unsafe_ false
   let e1 ← nbe.Engine.initialize_locals e locals
   _root_.Aeneas.Std.Result.ok
     { en := { e1 with local_binders }, gadgets := none }
@@ -67098,7 +67109,7 @@ def check.Checker.continuing
 /-- [leap_kernel::inductive::generate_inner]:
     Source: 'src/inductive.rs', lines 1226:0-1325:1 -/
 def inductive.generate_inner
-  (input : parse.Input) (nat_max_size : Std.U64) (checks : nbe.Store)
+  (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
   (recnames : Slice Std.U32) :
   Result ((core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool × Std.U32
@@ -67130,7 +67141,7 @@ def inductive.generate_inner
   let c1 ← lift (alloc.sync.Arc.deref context)
   let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 ps
   let ck ←
-    check.Checker.with_safety nat_max_size t1 input.env c1 store v i3.d.unsafe_
+    check.Checker.with_safety config t1 input.env c1 store v i3.d.unsafe_
   let (result, ck1, params) ←
     inductive.check_formers_and_domains ck inds ctors i1.params
       (alloc.vec.Vec.new Std.U32)
@@ -67160,8 +67171,8 @@ def inductive.generate_inner
       let c3 ← lift (alloc.sync.Arc.deref context1)
       let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 ps
       let ck2 ←
-        check.Checker.continuing nat_max_size t3 input1.env c3 store1 v1
-          i3.d.unsafe_ saved_locals saved_binders
+        check.Checker.continuing config t3 input1.env c3 store1 v1 i3.d.unsafe_
+          saved_locals saved_binders
       let s5 := alloc.vec.Vec.deref params
       let s6 := alloc.vec.Vec.deref levels
       let s7 := alloc.vec.Vec.deref names
@@ -67186,7 +67197,7 @@ def inductive.generate_inner
         let c5 ← lift (alloc.sync.Arc.deref context2)
         let v2 ← alloc.vec.CloneVec.clone core.clone.CloneU32 ps
         let ck4 ←
-          check.Checker.continuing nat_max_size t5 input1.env c5 store2 v2
+          check.Checker.continuing config t5 input1.env c5 store2 v2
             i3.d.unsafe_ saved_locals1 saved_binders1
         let s9 := alloc.vec.Vec.deref params
         let (only_prop, ck5) ←
@@ -67237,7 +67248,7 @@ def inductive.generate_inner
             let c7 ← lift (alloc.sync.Arc.deref context3)
             let v3 ← alloc.vec.CloneVec.clone core.clone.CloneU32 recps1
             let ck7 ←
-              check.Checker.with_safety nat_max_size t7 input3.env c7 store3 v3
+              check.Checker.with_safety config t7 input3.env c7 store3 v3
                 i3.d.unsafe_
             let s10 := alloc.vec.Vec.deref shapes
             let s11 := alloc.vec.Vec.deref recps1
@@ -67266,8 +67277,7 @@ def inductive.generate_inner
                 | core.result.Result.Ok _ =>
                   let s16 := alloc.vec.Vec.deref val3
                   let (r4, input5, checks5) ←
-                    inductive.check_computation_rules input4 nat_max_size
-                      checks4 s16
+                    inductive.check_computation_rules input4 config checks4 s16
                   match r4 with
                   | core.result.Result.Ok _ =>
                     let s17 := alloc.vec.Vec.deref val3
@@ -67328,7 +67338,7 @@ def
 /-- [leap_kernel::inductive::generate]:
     Source: 'src/inductive.rs', lines 1201:0-1211:1 -/
 def inductive.generate
-  (input : parse.Input) (nat_max_size : Std.U64) (checks : nbe.Store)
+  (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
   (recnames : Slice Std.U32) :
   Result ((core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool × Std.U32
@@ -67336,7 +67346,7 @@ def inductive.generate
     parse.Input × nbe.Store)
   := do
   let (r, input1, checks1) ←
-    inductive.generate_inner input nat_max_size checks inds ctors recnames
+    inductive.generate_inner input config checks inds ctors recnames
   let r1 ←
     core.result.Result.map_err
       inductive.generate.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
@@ -67346,7 +67356,7 @@ def inductive.generate
 /-- [leap_kernel::inductive::generate_auxiliary]:
     Source: 'src/inductive.rs', lines 3619:0-3637:1 -/
 def inductive.generate_auxiliary
-  (input : parse.Input) (nat_max_size : Std.U64) (checks : nbe.Store)
+  (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (nested : inductive.Nested) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (auxrecnames : Slice Std.U32)
   (recmap : Slice (Std.U32 × Std.U32)) :
@@ -67357,7 +67367,7 @@ def inductive.generate_auxiliary
   let s := alloc.vec.Vec.deref nested.inds
   let s1 := alloc.vec.Vec.deref nested.ctors
   let (r, input1, checks1) ←
-    inductive.generate input nat_max_size checks s s1 auxrecnames
+    inductive.generate input config checks s s1 auxrecnames
   let r1 ←
     core.result.Result.map_err
       inductive.generate_auxiliary.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
@@ -67393,7 +67403,7 @@ def inductive.generate_auxiliary
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input1, checks1)
 
 /-- [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::parse::Input,), core::result::Result<(bool, bool, u32, alloc::vec::Vec<u32>, alloc::vec::Vec<leap_kernel::env::Decl>), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::generate_nested::{closure#1}<'_0, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/inductive.rs', lines 3808:31-3808:131 -/
+    Source: 'src/inductive.rs', lines 3808:31-3808:125 -/
 def
   inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut7InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once
   (c : inductive.generate_nested.closure_1) (tupled_args : parse.Input) :
@@ -67401,12 +67411,12 @@ def
     × (alloc.vec.Vec env.Decl)) (error_ast.Error error.Diagnostic)) ×
     inductive.generate_nested.closure_1 × parse.Input)
   := do
-  let (i, s, n, s1, s2, v, v1) := c
+  let (c1, s, n, s1, s2, v, v1) := c
   let s3 := alloc.vec.Vec.deref v
   let s4 := alloc.vec.Vec.deref v1
   let (r, tupled_args1, s5) ←
-    inductive.generate_auxiliary tupled_args i s n s1 s2 s3 s4
-  _root_.Aeneas.Std.Result.ok (r, (i, s5, n, s1, s2, v, v1), tupled_args1)
+    inductive.generate_auxiliary tupled_args c1 s n s1 s2 s3 s4
+  _root_.Aeneas.Std.Result.ok (r, (c1, s5, n, s1, s2, v, v1), tupled_args1)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::guarded::<_, (bool, bool, u32, alloc::vec::Vec<u32>, alloc::vec::Vec<leap_kernel::env::Decl>), leap_kernel::inductive::generate_nested::{closure#1}<_, _, _, _, _, _, _>>]:
     Source: 'src/parse.rs', lines 2850:4-2855:5 -/
@@ -67416,14 +67426,14 @@ def parse.Input.guarded0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
     × (alloc.vec.Vec env.Decl)) (error_ast.Error error.Diagnostic)) ×
     parse.Input × inductive.generate_nested.closure_1)
   := do
-  let (i, _, n, s, s1, v, v1) := f
+  let (c, _, n, s, s1, v, v1) := f
   let (failed, b) := core.mem.replace self.transaction_failed true
-  let (r, c, self1) ←
+  let (r, c1, self1) ←
     inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut7InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once
       f { self with transaction_failed := b }
-  let (_, s2, _, _, _, _, _) := c
+  let (_, s2, _, _, _, _, _) := c1
   _root_.Aeneas.Std.Result.ok (r, { self1 with transaction_failed := failed },
-    (i, s2, n, s, s1, v, v1))
+    (c, s2, n, s, s1, v, v1))
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::commit]:
     Source: 'src/storage.rs', lines 694:4-699:5 -/
@@ -67719,9 +67729,9 @@ def
     × (alloc.vec.Vec env.Decl)) (error_ast.Error error.Diagnostic)) ×
     parse.Input × inductive.generate_nested.closure_1)
   := do
-  let (i, _, n, s, s1, v, v1) := f
+  let (c, _, n, s, s1, v, v1) := f
   let (saved, e) ← env.Environment.save_decls self.env
-  let (r, self1, c) ←
+  let (r, self1, c1) ←
     parse.Input.guarded0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
       { self with env := e } f
   match r with
@@ -67729,12 +67739,12 @@ def
     let e1 ← env.Environment.restore_decls self1.env saved
     let self2 ←
       parse.views.Input.refresh_context { self1 with env := e1 } false
-    let (_, s2, _, _, _, _, _) := c
-    _root_.Aeneas.Std.Result.ok (r, self2, (i, s2, n, s, s1, v, v1))
+    let (_, s2, _, _, _, _, _) := c1
+    _root_.Aeneas.Std.Result.ok (r, self2, (c, s2, n, s, s1, v, v1))
   | core.result.Result.Err _ =>
     let e1 ← env.Environment.discard_decls self1.env saved
-    let (_, s2, _, _, _, _, _) := c
-    _root_.Aeneas.Std.Result.ok (r, { self1 with env := e1 }, (i, s2, n, s, s1,
+    let (_, s2, _, _, _, _, _) := c1
+    _root_.Aeneas.Std.Result.ok (r, { self1 with env := e1 }, (c, s2, n, s, s1,
       v, v1))
 
 /-- [leap_kernel::inductive::restored_types]: loop 0:
@@ -67784,7 +67794,7 @@ def inductive.restored_types
 /-- [leap_kernel::inductive::check_restored]:
     Source: 'src/inductive.rs', lines 3592:0-3607:1 -/
 def inductive.check_restored
-  (input : parse.Input) (nat_max_size : Std.U64) (checks : nbe.Store)
+  (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (d : env.Decl) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
     parse.Input × nbe.Store)
@@ -67795,8 +67805,7 @@ def inductive.check_restored
   let (t, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault input.t
   let c1 ← lift (alloc.sync.Arc.deref context)
   let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 d.params
-  let ck ←
-    check.Checker.with_safety nat_max_size t input.env c1 store v d.unsafe_
+  let ck ← check.Checker.with_safety config t input.env c1 store v d.unsafe_
   let (r, ck1) ← inductive.restored_types ck d
   let (t1, checks1) ← check.Checker.into_parts ck1
   _root_.Aeneas.Std.Result.ok (r, { input with t := t1 }, checks1)
@@ -67806,7 +67815,7 @@ def inductive.check_restored
 @[rust_loop]
 def inductive.check_all_restored_loop
   (iter : core.slice.iter.Iter env.Decl) (input : parse.Input)
-  (nat_max_size : Std.U64) (checks : nbe.Store) :
+  (config : limits.Config) (checks : nbe.Store) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
     parse.Input × nbe.Store)
   := do
@@ -67815,11 +67824,10 @@ def inductive.check_all_restored_loop
   | none =>
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (), input, checks)
   | some d =>
-    let (r, input1, checks1) ←
-      inductive.check_restored input nat_max_size checks d
+    let (r, input1, checks1) ← inductive.check_restored input config checks d
     match r with
     | core.result.Result.Ok _ =>
-      inductive.check_all_restored_loop iter1 input1 nat_max_size checks1
+      inductive.check_all_restored_loop iter1 input1 config checks1
     | core.result.Result.Err _ =>
       _root_.Aeneas.Std.Result.ok (r, input1, checks1)
 partial_fixpoint monotonicity by kernel_monotonicity
@@ -67827,7 +67835,7 @@ partial_fixpoint monotonicity by kernel_monotonicity
 /-- [leap_kernel::inductive::check_all_restored]:
     Source: 'src/inductive.rs', lines 3918:0-3923:1 -/
 def inductive.check_all_restored
-  (input : parse.Input) (nat_max_size : Std.U64) (checks : nbe.Store)
+  (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (restored : Slice env.Decl) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
     parse.Input × nbe.Store)
@@ -67835,7 +67843,7 @@ def inductive.check_all_restored
   let iter ←
     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
       restored
-  inductive.check_all_restored_loop iter input nat_max_size checks
+  inductive.check_all_restored_loop iter input config checks
 
 /-- [leap_kernel::inductive::declare_inductives::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::declare_inductives::{closure}<'_0>}::call_mut]:
     Source: 'src/inductive.rs', lines 3878:32-3878:44 -/
@@ -69048,8 +69056,7 @@ def inductive.Nested.check_original_ctors
   let c1 ← lift (alloc.sync.Arc.deref context)
   let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 self.ps
   let ck ←
-    check.Checker.with_safety self.nat_max_size t input.env c1 store v
-      self.unsafe_
+    check.Checker.with_safety self.config t input.env c1 store v self.unsafe_
   let i1 ← Slice.index_usize inds 0#usize
   let (r, ck1) ← inductive.param_locals ck i1.d.ty self.np
   match r with
@@ -69130,8 +69137,7 @@ def inductive.Nested.check_occurrences
   let c1 ← lift (alloc.sync.Arc.deref context)
   let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 self.ps
   let ck ←
-    check.Checker.with_safety self.nat_max_size t input.env c1 store v
-      self.unsafe_
+    check.Checker.with_safety self.config t input.env c1 store v self.unsafe_
   let v1 ←
     alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × (Option Std.U32)))
       self.locals
@@ -72636,7 +72642,7 @@ def inductive.Ind.Insts.CoreCloneClone : core.clone.Clone inductive.Ind := {
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::new_inner]:
     Source: 'src/inductive.rs', lines 2398:4-2447:5 -/
 def inductive.Nested.new_inner
-  (input : parse.Input) (nat_max_size : Std.U64) (checks : nbe.Store)
+  (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
   (skip_containers : alloc.vec.Vec Std.U32) (local_names : Option Std.U32) :
   Result ((core.result.Result inductive.Nested (error_ast.Error
@@ -72655,7 +72661,7 @@ def inductive.Nested.new_inner
   let c1 ← lift (alloc.sync.Arc.deref context)
   let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 ps
   let ck ←
-    check.Checker.with_safety nat_max_size t1 input.env c1 store v i2.d.unsafe_
+    check.Checker.with_safety config t1 input.env c1 store v i2.d.unsafe_
   let i3 ← Slice.index_usize inds 0#usize
   let (params, ck1) ← inductive.param_locals ck i3.d.ty i.params
   let s1 ← nbe.Engine.impl.locals ck1.en
@@ -72686,7 +72692,7 @@ def inductive.Nested.new_inner
         Std.U32 Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok
       {
-        nat_max_size,
+        config,
         params := val,
         locals,
         local_binders,
@@ -72712,14 +72718,14 @@ def inductive.Nested.new_inner
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::new_template]:
     Source: 'src/inductive.rs', lines 2388:4-2397:5 -/
 def inductive.Nested.new_template
-  (input : parse.Input) (nat_max_size : Std.U64) (checks : nbe.Store)
+  (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
   (skip_containers : alloc.vec.Vec Std.U32) :
   Result ((core.result.Result inductive.Nested (error_ast.Error
     error.Diagnostic)) × parse.Input × nbe.Store)
   := do
-  inductive.Nested.new_inner input nat_max_size checks inds ctors
-    skip_containers (some core.num.U32.MAX)
+  inductive.Nested.new_inner input config checks inds ctors skip_containers
+    (some core.num.U32.MAX)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::zero_rank_nested_family]: loop 2:
     Source: 'src/inductive.rs', lines 2668:8-2672:9 -/
@@ -73001,7 +73007,7 @@ def inductive.Nested.zero_rank_nested_family_loop0
     let s1 := alloc.vec.Vec.deref k_ctors
     let v ← alloc.slice.Slice.to_vec core.clone.CloneU32 k_all
     let (r, input1, tmpl_checks1) ←
-      inductive.Nested.new_template input self.nat_max_size tmpl_checks s s1 v
+      inductive.Nested.new_template input self.config tmpl_checks s s1 v
     match r with
     | core.result.Result.Ok val =>
       let (r1, val1, input2) ← inductive.Nested.replace_ctors val input1
@@ -73529,18 +73535,18 @@ def inductive.Nested.check_zero_rank
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::new]:
     Source: 'src/inductive.rs', lines 2380:4-2382:5 -/
 def inductive.Nested.new
-  (input : parse.Input) (nat_max_size : Std.U64) (checks : nbe.Store)
+  (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor) :
   Result ((core.result.Result inductive.Nested (error_ast.Error
     error.Diagnostic)) × parse.Input × nbe.Store)
   := do
-  inductive.Nested.new_inner input nat_max_size checks inds ctors
-    (alloc.vec.Vec.new Std.U32) none
+  inductive.Nested.new_inner input config checks inds ctors (alloc.vec.Vec.new
+    Std.U32) none
 
 /-- [leap_kernel::inductive::generate_nested]:
     Source: 'src/inductive.rs', lines 3777:0-3833:1 -/
 def inductive.generate_nested
-  (input : parse.Input) (nat_max_size : Std.U64) (checks : nbe.Store)
+  (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
   (recnames : Slice Std.U32) (records : inductive.BlockRecords) :
   Result ((core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool ×
@@ -73551,7 +73557,7 @@ def inductive.generate_nested
   if b
   then
     let (r, input1, checks1) ←
-      inductive.Nested.new input nat_max_size checks inds ctors
+      inductive.Nested.new input config checks inds ctors
     match r with
     | core.result.Result.Ok val =>
       let (r1, val1, input2) ← inductive.Nested.replace_ctors val input1
@@ -73602,8 +73608,8 @@ def inductive.generate_nested
                 let (auxrecnames, recmap) := val2
                 let (r4, input4, c) ←
                   parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
-                    input3 (nat_max_size, checks2, nested, inds, ctors,
-                    auxrecnames, recmap)
+                    input3 (config, checks2, nested, inds, ctors, auxrecnames,
+                    recmap)
                 match r4 with
                 | core.result.Result.Ok val3 =>
                   let (recursive, reflexive, result, index_levels, restored) :=
@@ -73677,8 +73683,8 @@ def inductive.generate_nested
                               | core.result.Result.Ok _ =>
                                 let s5 := alloc.vec.Vec.deref restored
                                 let (r18, input11, checks7) ←
-                                  inductive.check_all_restored input10
-                                    nat_max_size checks6 s5
+                                  inductive.check_all_restored input10 config
+                                    checks6 s5
                                 let r19 ←
                                   core.result.Result.map_err
                                     inductive.generate_nested.closure_8.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
@@ -73688,7 +73694,7 @@ def inductive.generate_nested
                                   let s6 := alloc.vec.Vec.deref restored
                                   let (r20, input12, checks8) ←
                                     inductive.check_computation_rules input11
-                                      nat_max_size checks7 s6
+                                      config checks7 s6
                                   let r21 ←
                                     core.result.Result.map_err
                                       inductive.generate_nested.closure_9.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
@@ -73750,7 +73756,7 @@ def inductive.generate_nested
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input1, checks1)
   else
     let (r, input1, checks1) ←
-      inductive.generate input nat_max_size checks inds ctors recnames
+      inductive.generate input config checks inds ctors recnames
     match r with
     | core.result.Result.Ok val =>
       let (generated, recursive, reflexive, result, index_levels) := val
@@ -77076,7 +77082,7 @@ partial_fixpoint monotonicity by kernel_monotonicity
 /-- [leap_kernel::inductive::check_block_with_store]:
     Source: 'src/inductive.rs', lines 777:0-823:1 -/
 def inductive.check_block_with_store
-  (input : parse.Input) (nat_max_size : Std.U64) (checks : nbe.Store)
+  (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
   (header : inductive.BlockHeader) (recursors : inductive.BlockRecords) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -77159,8 +77165,8 @@ def inductive.check_block_with_store
                 let s19 := alloc.vec.Vec.deref ctors
                 let s20 := alloc.vec.Vec.deref recnames
                 let (r6, input4, checks1) ←
-                  inductive.generate_nested input3 nat_max_size checks s18 s19
-                    s20 recursors1
+                  inductive.generate_nested input3 config checks s18 s19 s20
+                    recursors1
                 match r6 with
                 | core.result.Result.Ok val =>
                   let (generated, recursive, reflexive, nested, result,
@@ -77255,8 +77261,8 @@ def inductive.check_block
   let l ← limits.Limits.declaring
   let (checks, input1) ← parse.Input.take_package_store input
   let (result, input2, checks1) ←
-    inductive.check_block_with_store input1 l.nat_max_size checks inds ctors
-      header recursors
+    inductive.check_block_with_store input1 l.config checks inds ctors header
+      recursors
   let input3 ← parse.Input.return_package_verdicts input2 checks1
   _root_.Aeneas.Std.Result.ok (result, input3)
 
@@ -88525,8 +88531,8 @@ def quotient.check_replayed
               let s5 ←
                 alloc.string.String.Insts.CoreOpsDerefDerefStr.deref kind1
               let (r2, input1) ←
-                quotient.check_primitive l.nat_max_size { input with env := e }
-                  d s5 val1 mk1 eq
+                quotient.check_primitive l.config { input with env := e } d s5
+                  val1 mk1 eq
               match r2 with
               | core.result.Result.Ok _ =>
                 let b4 ←
@@ -96030,7 +96036,7 @@ def synthetic.Context.impl.live (self : synthetic.Context) : Result Bool := do
   _root_.Aeneas.Std.Result.ok self.live
 
 /-- [leap_kernel::limits::recursion_limit]:
-    Source: 'src/limits.rs', lines 190:0-192:1 -/
+    Source: 'src/limits.rs', lines 223:0-225:1 -/
 def limits.recursion_limit
   (configured : Std.U32) (physical : Std.U32) : Result Std.U32 := do
   if configured = 0#u32
@@ -96052,7 +96058,7 @@ def nbe.Engine.native_on_demand (self : nbe.Engine) : Result nbe.Engine := do
   _root_.Aeneas.Std.Result.ok { self with native := nbe.Native.OnDemand }
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Budget}::finish]:
-    Source: 'src/limits.rs', lines 180:4-185:5 -/
+    Source: 'src/limits.rs', lines 213:4-218:5 -/
 def limits.Budget.finish
   {T : Type _} (self : limits.Budget)
   (r : core.result.Result T (error_ast.Error error.Diagnostic)) :
@@ -96065,13 +96071,13 @@ def limits.Budget.finish
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Budget}::from]:
-    Source: 'src/limits.rs', lines 156:4-158:5 -/
+    Source: 'src/limits.rs', lines 189:4-191:5 -/
 def limits.Budget.from (limits1 : limits.Limits) : Result limits.Budget := do
   _root_.Aeneas.Std.Result.ok
     { left := limits1.heartbeats, cancel := limits1.cancel, reached := none }
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Limits}::max_rec_depth]:
-    Source: 'src/limits.rs', lines 121:4-123:5 -/
+    Source: 'src/limits.rs', lines 154:4-156:5 -/
 def limits.Limits.impl.max_rec_depth
   (self : limits.Limits) : Result Std.U32 := do
   _root_.Aeneas.Std.Result.ok self.max_rec_depth
@@ -96294,7 +96300,7 @@ def check.check_declaration_loop
   let frozen ← term.Terms.frozen t
   let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 d.params
   let en ←
-    nbe.Engine.new limits1.nat_max_size t (some frozen) env1 context store v
+    nbe.Engine.new limits1.config t (some frozen) env1 context store v
       d.unsafe_ d.partial
   let en1 ← nbe.Engine.native_on_demand en
   let i ← limits.Limits.impl.max_rec_depth limits1
@@ -110339,8 +110345,81 @@ def level_ast.Univ.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq level_ast.Univ := {
 }
 
+/-- [leap_kernel::limits::{impl core::clone::Clone for leap_kernel::limits::Rules}::clone]:
+    Source: 'src/limits.rs', lines 14:9-14:14
+    Visibility: public -/
+def limits.Rules.Insts.CoreCloneClone.clone
+  (self : limits.Rules) : Result limits.Rules := do
+  _root_.Aeneas.Std.Result.ok self
+
+/-- Trait implementation: [leap_kernel::limits::{impl core::clone::Clone for leap_kernel::limits::Rules}]
+    Source: 'src/limits.rs', lines 14:9-14:14 -/
+@[reducible]
+def limits.Rules.Insts.CoreCloneClone : core.clone.Clone limits.Rules := {
+  clone := limits.Rules.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [leap_kernel::limits::{impl core::marker::Copy for leap_kernel::limits::Rules}]
+    Source: 'src/limits.rs', lines 14:16-14:20 -/
+@[reducible]
+def limits.Rules.Insts.CoreMarkerCopy : core.marker.Copy limits.Rules := {
+  cloneInst := limits.Rules.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [leap_kernel::limits::{impl core::marker::StructuralPartialEq for leap_kernel::limits::Rules}]
+    Source: 'src/limits.rs', lines 14:22-14:31 -/
+@[reducible]
+def limits.Rules.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq limits.Rules := {
+}
+
+/-- [leap_kernel::limits::{impl core::cmp::PartialEq<leap_kernel::limits::Rules> for leap_kernel::limits::Rules}::eq]:
+    Source: 'src/limits.rs', lines 14:22-14:31
+    Visibility: public -/
+def limits.Rules.Insts.CoreCmpPartialEqRules.eq
+  (_ : limits.Rules) (_ : limits.Rules) : Result Bool := do
+  _root_.Aeneas.Std.Result.ok true
+
+/-- Trait implementation: [leap_kernel::limits::{impl core::cmp::PartialEq<leap_kernel::limits::Rules> for leap_kernel::limits::Rules}]
+    Source: 'src/limits.rs', lines 14:22-14:31 -/
+@[reducible]
+impl_def limits.Rules.Insts.CoreCmpPartialEqRules : core.cmp.PartialEq
+  limits.Rules limits.Rules := {
+  eq := limits.Rules.Insts.CoreCmpPartialEqRules.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    limits.Rules.Insts.CoreCmpPartialEqRules
+}
+
+/-- Trait implementation: [leap_kernel::limits::{impl core::cmp::Eq for leap_kernel::limits::Rules}]
+    Source: 'src/limits.rs', lines 14:33-14:35 -/
+@[reducible]
+def limits.Rules.Insts.CoreCmpEq : core.cmp.Eq limits.Rules := {
+  partialEqInst := limits.Rules.Insts.CoreCmpPartialEqRules
+}
+
+/-- [leap_kernel::limits::{impl core::clone::Clone for leap_kernel::limits::Config}::clone]:
+    Source: 'src/limits.rs', lines 18:9-18:14
+    Visibility: public -/
+def limits.Config.Insts.CoreCloneClone.clone
+  (self : limits.Config) : Result limits.Config := do
+  _root_.Aeneas.Std.Result.ok self
+
+/-- Trait implementation: [leap_kernel::limits::{impl core::clone::Clone for leap_kernel::limits::Config}]
+    Source: 'src/limits.rs', lines 18:9-18:14 -/
+@[reducible]
+def limits.Config.Insts.CoreCloneClone : core.clone.Clone limits.Config := {
+  clone := limits.Config.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [leap_kernel::limits::{impl core::marker::Copy for leap_kernel::limits::Config}]
+    Source: 'src/limits.rs', lines 18:16-18:20 -/
+@[reducible]
+def limits.Config.Insts.CoreMarkerCopy : core.marker.Copy limits.Config := {
+  cloneInst := limits.Config.Insts.CoreCloneClone
+}
+
 /-- [leap_kernel::limits::parse_nat_max_size]: loop 0:
-    Source: 'src/limits.rs', lines 17:10-17:24 -/
+    Source: 'src/limits.rs', lines 32:10-32:24 -/
 @[rust_loop]
 def limits.parse_nat_max_size_loop0
   (text : Slice Std.U8) (i : Std.Usize) : Result Std.Usize := do
@@ -110375,7 +110454,7 @@ def limits.parse_nat_max_size_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::limits::parse_nat_max_size]: loop 2:
-    Source: 'src/limits.rs', lines 35:4-48:1 -/
+    Source: 'src/limits.rs', lines 50:4-63:1 -/
 @[rust_loop]
 def limits.parse_nat_max_size_loop1_loop0
   (text : Slice Std.U8) (i : Std.Usize) (negative : Bool) (j : Std.Usize)
@@ -110401,7 +110480,7 @@ def limits.parse_nat_max_size_loop1_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::limits::parse_nat_max_size]: loop 1:
-    Source: 'src/limits.rs', lines 28:4-48:1 -/
+    Source: 'src/limits.rs', lines 43:4-63:1 -/
 @[rust_loop]
 def limits.parse_nat_max_size_loop1
   (text : Slice Std.U8) (i : Std.Usize) (negative : Bool) (j : Std.Usize) :
@@ -110455,7 +110534,7 @@ def limits.parse_nat_max_size_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::limits::parse_nat_max_size]:
-    Source: 'src/limits.rs', lines 15:0-48:1 -/
+    Source: 'src/limits.rs', lines 30:0-63:1 -/
 def limits.parse_nat_max_size (text : Slice Std.U8) : Result Std.U64 := do
   let i ← limits.parse_nat_max_size_loop0 text 0#usize
   let i1 := Slice.len text
@@ -110495,14 +110574,14 @@ def limits.parse_nat_max_size (text : Slice Std.U8) : Result Std.U64 := do
     | Sum.inr i4 => _root_.Aeneas.Std.Result.ok i4
 
 /-- [leap_kernel::limits::{impl core::clone::Clone for leap_kernel::limits::Exceeded}::clone]:
-    Source: 'src/limits.rs', lines 64:9-64:14
+    Source: 'src/limits.rs', lines 97:9-97:14
     Visibility: public -/
 def limits.Exceeded.Insts.CoreCloneClone.clone
   (self : limits.Exceeded) : Result limits.Exceeded := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::limits::{impl core::clone::Clone for leap_kernel::limits::Exceeded}]
-    Source: 'src/limits.rs', lines 64:9-64:14 -/
+    Source: 'src/limits.rs', lines 97:9-97:14 -/
 @[reducible]
 def limits.Exceeded.Insts.CoreCloneClone : core.clone.Clone limits.Exceeded
   := {
@@ -110510,7 +110589,7 @@ def limits.Exceeded.Insts.CoreCloneClone : core.clone.Clone limits.Exceeded
 }
 
 /-- Trait implementation: [leap_kernel::limits::{impl core::marker::Copy for leap_kernel::limits::Exceeded}]
-    Source: 'src/limits.rs', lines 64:16-64:20 -/
+    Source: 'src/limits.rs', lines 97:16-97:20 -/
 @[reducible]
 def limits.Exceeded.Insts.CoreMarkerCopy : core.marker.Copy limits.Exceeded
   := {
@@ -110518,7 +110597,7 @@ def limits.Exceeded.Insts.CoreMarkerCopy : core.marker.Copy limits.Exceeded
 }
 
 /-- Trait implementation: [leap_kernel::limits::{impl core::clone::Clone for leap_kernel::limits::CancelToken}]
-    Source: 'src/limits.rs', lines 86:9-86:14 -/
+    Source: 'src/limits.rs', lines 119:9-119:14 -/
 @[reducible]
 def limits.CancelToken.Insts.CoreCloneClone : core.clone.Clone
   limits.CancelToken := {
@@ -110526,7 +110605,7 @@ def limits.CancelToken.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [leap_kernel::limits::{impl core::marker::Copy for leap_kernel::limits::CancelToken}]
-    Source: 'src/limits.rs', lines 86:16-86:20 -/
+    Source: 'src/limits.rs', lines 119:16-119:20 -/
 @[reducible]
 def limits.CancelToken.Insts.CoreMarkerCopy : core.marker.Copy
   limits.CancelToken := {
@@ -110534,36 +110613,36 @@ def limits.CancelToken.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [leap_kernel::limits::{impl core::clone::Clone for leap_kernel::limits::Limits}::clone]:
-    Source: 'src/limits.rs', lines 102:9-102:14
+    Source: 'src/limits.rs', lines 135:9-135:14
     Visibility: public -/
 def limits.Limits.Insts.CoreCloneClone.clone
   (self : limits.Limits) : Result limits.Limits := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::limits::{impl core::clone::Clone for leap_kernel::limits::Limits}]
-    Source: 'src/limits.rs', lines 102:9-102:14 -/
+    Source: 'src/limits.rs', lines 135:9-135:14 -/
 @[reducible]
 def limits.Limits.Insts.CoreCloneClone : core.clone.Clone limits.Limits := {
   clone := limits.Limits.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [leap_kernel::limits::{impl core::marker::Copy for leap_kernel::limits::Limits}]
-    Source: 'src/limits.rs', lines 102:16-102:20 -/
+    Source: 'src/limits.rs', lines 135:16-135:20 -/
 @[reducible]
 def limits.Limits.Insts.CoreMarkerCopy : core.marker.Copy limits.Limits := {
   cloneInst := limits.Limits.Insts.CoreCloneClone
 }
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Limits}::none]:
-    Source: 'src/limits.rs', lines 112:4-114:5 -/
+    Source: 'src/limits.rs', lines 145:4-147:5 -/
 def limits.Limits.none : Result limits.Limits := do
   let ct ← limits.CancelToken.never
-  let i ← limits.DEFAULT_NAT_MAX_SIZE
+  let c ← limits.Config.DEFAULT
   _root_.Aeneas.Std.Result.ok
     {
       heartbeats := core.num.U64.MAX,
       max_rec_depth := 0#u32,
-      nat_max_size := i,
+      config := c,
       cancel := ct
     }
 
@@ -112100,34 +112179,34 @@ def parse.query.check_levels_loop0_loop0
   (v : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
   (v1 : alloc.vec.Vec (Std.U32 × Std.U32)) (t1 : table.Table nbe.V)
   (t2 : table.Table nbe.V) (v2 : alloc.vec.Vec (Option nbe.V)) (i : Std.U32)
-  (b : Bool) (k : nbe.Known) (i1 : Std.U64) (o : Option Bool) (b1 : Bool)
-  (n : nbe.Native) (o1 : Option Std.U32) (i2 : Std.U32) (i3 : Std.U32)
-  (i4 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
-  (i5 : Std.U32) (v3 : alloc.vec.Vec nbe.reduction.Evaluation)
+  (b : Bool) (k : nbe.Known) (c : limits.Config) (o : Option Bool) (b1 : Bool)
+  (n : nbe.Native) (o1 : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32)
+  (i3 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
+  (i4 : Std.U32) (v3 : alloc.vec.Vec nbe.reduction.Evaluation)
   (o2 : Option Std.U32) (b4 : Bool) (o3 : Option nbe.Failure)
   (o4 : Option inductive.Gadgets) (root : Std.U32) (t3 : term.Terms)
   (seen : std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
   alloc.alloc.Global) (todo : alloc.vec.Vec Std.U32) (expr : Std.U32)
-  (expr1 : Std.U32) (i6 : Std.U32) (empty : Bool) (s1 : scope_backend.Storage)
+  (expr1 : Std.U32) (i5 : Std.U32) (empty : Bool) (s1 : scope_backend.Storage)
   (empty1 : Bool) (ls : smallvec.SmallVec (Array Std.U32 4#usize) Std.U32)
-  (i7 : Std.Usize) :
+  (i6 : Std.Usize) :
   Result (_root_.Sum (error_ast.Error error.Diagnostic) term.Terms)
   := do
-  let i8 ← smallvec.SmallVec.len (ArrayT4.Insts.SmallvecArray Std.U32) ls
-  if i7 < i8
+  let i7 ← smallvec.SmallVec.len (ArrayT4.Insts.SmallvecArray Std.U32) ls
+  if i6 < i7
   then
     let level ←
       smallvec.SmallVec.Insts.CoreOpsIndexIndex.index
         (ArrayT4.Insts.SmallvecArray Std.U32)
-        (core.slice.index.SliceIndexUsizeSlice Std.U32) ls i7
+        (core.slice.index.SliceIndexUsizeSlice Std.U32) ls i6
     let s2 := alloc.vec.Vec.deref ck.en.params
     let b5 ← term.Universes.level_allowed t3.u level s2
     if b5
     then
-      let i9 ← lift (Std.Usize.wrapping_add i7 1#usize)
-      parse.query.check_levels_loop0_loop0 ck t s params v v1 t1 t2 v2 i b k i1
-        o b1 n o1 i2 i3 i4 b2 a b3 i5 v3 o2 b4 o3 o4 root t3 seen todo expr
-        expr1 i6 empty s1 empty1 ls i9
+      let i8 ← lift (Std.Usize.wrapping_add i6 1#usize)
+      parse.query.check_levels_loop0_loop0 ck t s params v v1 t1 t2 v2 i b k c
+        o b1 n o1 i1 i2 i3 b2 a b3 i4 v3 o2 b4 o3 o4 root t3 seen todo expr
+        expr1 i5 empty s1 empty1 ls i8
     else
       let s3 := alloc.vec.Vec.deref ck.en.params
       let e ← error.undefined_universe ck.en.env t3.u.levels level s3
@@ -112144,10 +112223,10 @@ def parse.query.check_levels_loop0
   (v : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
   (v1 : alloc.vec.Vec (Std.U32 × Std.U32)) (t1 : table.Table nbe.V)
   (t2 : table.Table nbe.V) (v2 : alloc.vec.Vec (Option nbe.V)) (i : Std.U32)
-  (b : Bool) (k : nbe.Known) (i1 : Std.U64) (o : Option Bool) (b1 : Bool)
-  (n : nbe.Native) (o1 : Option Std.U32) (i2 : Std.U32) (i3 : Std.U32)
-  (i4 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
-  (i5 : Std.U32) (v3 : alloc.vec.Vec nbe.reduction.Evaluation)
+  (b : Bool) (k : nbe.Known) (c : limits.Config) (o : Option Bool) (b1 : Bool)
+  (n : nbe.Native) (o1 : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32)
+  (i3 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
+  (i4 : Std.U32) (v3 : alloc.vec.Vec nbe.reduction.Evaluation)
   (o2 : Option Std.U32) (b4 : Bool) (o3 : Option nbe.Failure)
   (o4 : Option inductive.Gadgets) (root : Std.U32) (t3 : term.Terms)
   (seen : std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
@@ -112181,7 +112260,7 @@ def parse.query.check_levels_loop0
             let e ← error.undefined_universe ck.en.env t3.u.levels level s4
             _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr
               (core.result.Result.Err e)))
-        | scope_backend.NodeView.Const i6 empty =>
+        | scope_backend.NodeView.Const i5 empty =>
           if empty
           then
             _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl (t3, seen1, todo1)))
@@ -112191,8 +112270,8 @@ def parse.query.check_levels_loop0
             let ls ← scope_backend.Storage.const_universe_args s3 expr
             let s4 : _root_.Sum (error_ast.Error error.Diagnostic) term.Terms ←
               parse.query.check_levels_loop0_loop0 ck t s params v v1 t1 t2 v2
-                i b k i1 o b1 n o1 i2 i3 i4 b2 a b3 i5 v3 o2 b4 o3 o4 root t3
-                seen1 todo1 expr expr i6 empty s1 empty ls 0#usize
+                i b k c o b1 n o1 i1 i2 i3 b2 a b3 i4 v3 o2 b4 o3 o4 root t3
+                seen1 todo1 expr expr i5 empty s1 empty ls 0#usize
             match s4 with
             | Sum.inl e =>
               _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr
@@ -112206,11 +112285,11 @@ def parse.query.check_levels_loop0
           _root_.Aeneas.Std.Result.ok (Sum.inl (seen1, todo1, a1, b6))
         | scope_backend.NodeView.Pi a1 b6 =>
           _root_.Aeneas.Std.Result.ok (Sum.inl (seen1, todo1, a1, b6))
-        | scope_backend.NodeView.Let a1 b6 c =>
+        | scope_backend.NodeView.Let a1 b6 c1 =>
           do
           let todo2 ← alloc.vec.Vec.push todo1 a1
           let todo3 ← alloc.vec.Vec.push todo2 b6
-          let todo4 ← alloc.vec.Vec.push todo3 c
+          let todo4 ← alloc.vec.Vec.push todo3 c1
           _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl (t3, seen1, todo4)))
         | scope_backend.NodeView.Proj _ _ s3 =>
           do
@@ -112234,11 +112313,11 @@ def parse.query.check_levels_loop0
       | Sum.inl t4 =>
         let (t5, seen2, todo2) := t4
         parse.query.check_levels_loop0 ck todo2 t s params v v1 t1 t2 v2 i b k
-          i1 o b1 n o1 i2 i3 i4 b2 a b3 i5 v3 o2 b4 o3 o4 root t5 seen2
+          c o b1 n o1 i1 i2 i3 b2 a b3 i4 v3 o2 b4 o3 o4 root t5 seen2
       | Sum.inr r => _root_.Aeneas.Std.Result.ok r
     else
-      parse.query.check_levels_loop0 ck todo1 t s params v v1 t1 t2 v2 i b k i1
-        o b1 n o1 i2 i3 i4 b2 a b3 i5 v3 o2 b4 o3 o4 root t3 seen1
+      parse.query.check_levels_loop0 ck todo1 t s params v v1 t1 t2 v2 i b k c
+        o b1 n o1 i1 i2 i3 b2 a b3 i4 v3 o2 b4 o3 o4 root t3 seen1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::query::check_levels]:
@@ -112256,7 +112335,7 @@ def parse.query.check_levels
   let ret := alloc.slice.Slice.into_vec y
   parse.query.check_levels_loop0 ck ret ck.en.t ck.en.s ck.en.params
     ck.en.locals ck.en.local_binders ck.en.local_infer ck.en.local_eval
-    ck.en.local_values ck.en.scope ck.en.unsafe_ ck.en.known ck.en.nat_max_size
+    ck.en.local_values ck.en.scope ck.en.unsafe_ ck.en.known ck.en.config
     ck.en.string_expansion_supported ck.en.eager ck.en.native ck.en.wanted
     ck.en.d ck.en.depth ck.en.depth_limit ck.en.budget ck.en.admission
     ck.en.in_whnf ck.en.first_trial_env ck.en.trial_evals ck.en.probe
@@ -112484,14 +112563,13 @@ def parse.query.answer
 def parse.query.Input.query_loop0_loop0
   (self : parse.Input) (params : alloc.vec.Vec Std.U32)
   (query : parse.query.Query) (n : Std.Usize) (store : nbe.Store)
-  (nat_max_size : Std.U64) :
+  (config : limits.Config) :
   Result ((core.result.Result parse.query.Answer (error_ast.Error
     error.Diagnostic)) × parse.Input)
   := do
   let (t, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault self.t
   let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 params
-  let ck ←
-    check.Checker.new nat_max_size t self.env synthetic.Context.LIVE store v
+  let ck ← check.Checker.new config t self.env synthetic.Context.LIVE store v
   let e ← nbe.Engine.native_on_demand ck.en
   let (r, ck1) ← parse.query.answer { ck with en := e } query n
   let wanted ← nbe.Engine.impl.wanted ck1.en
@@ -112504,7 +112582,7 @@ def parse.query.Input.query_loop0_loop0
       native.authorized t1 self.env synthetic.Context.LIVE hm op
     let store2 := verdicts_back hm1
     parse.query.Input.query_loop0_loop0 { self with t := t2 } params query n
-      store2 nat_max_size
+      store2 config
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::query::{leap_kernel::parse::Input}::query]: loop 0:
@@ -112659,7 +112737,7 @@ def parse.query.Input.query_loop0
             let store ← nbe.Store.with_verdicts known hm
             let l ← limits.Limits.declaring
             parse.query.Input.query_loop0_loop0 self3 params query2 n store
-              l.nat_max_size
+              l.config
           | Sum.inr p => _root_.Aeneas.Std.Result.ok p
         | Sum.inr p => _root_.Aeneas.Std.Result.ok p
       | core.result.Result.Err e =>

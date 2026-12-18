@@ -348,12 +348,24 @@ structure synthetic.Context where
   known : nbe.Known
   live : Bool
 
+/-- [leap_kernel::limits::Rules]
+    Source: 'src/limits.rs', lines 15:0-15:19
+    Visibility: public -/
+@[reducible]
+def limits.Rules := Unit
+
+/-- [leap_kernel::limits::Config]
+    Source: 'src/limits.rs', lines 19:0-22:1 -/
+structure limits.Config where
+  nat_max_size : Std.U64
+  rules : limits.Rules
+
 /-- [leap_kernel::limits::Limits]
-    Source: 'src/limits.rs', lines 103:0-108:1 -/
+    Source: 'src/limits.rs', lines 136:0-141:1 -/
 structure limits.Limits where
   heartbeats : Std.U64
   max_rec_depth : Std.U32
-  nat_max_size : Std.U64
+  config : limits.Config
   cancel : limits.CancelToken
 
 /-- [leap_kernel::env::Identity]
@@ -1211,7 +1223,7 @@ def inductive.check_ctor.closure :=
 /-- [leap_kernel::inductive::Nested]
     Source: 'src/inductive.rs', lines 2350:0-2377:1 -/
 structure inductive.Nested where
-  nat_max_size : Std.U64
+  config : limits.Config
   params : alloc.vec.Vec Std.U32
   locals : alloc.vec.Vec (Std.U32 × (Option Std.U32))
   local_binders : alloc.vec.Vec (Std.U32 × Std.U32)
@@ -1232,9 +1244,9 @@ structure inductive.Nested where
   local_names : Option Std.U32
 
 /-- [leap_kernel::inductive::generate_nested::{closure#1}]
-    Source: 'src/inductive.rs', lines 3808:31-3808:131 -/
+    Source: 'src/inductive.rs', lines 3808:31-3808:125 -/
 def inductive.generate_nested.closure_1 :=
-  Std.U64 × nbe.Store × inductive.Nested × Slice inductive.Ind × Slice
+  limits.Config × nbe.Store × inductive.Nested × Slice inductive.Ind × Slice
   inductive.Ctor × alloc.vec.Vec Std.U32 × alloc.vec.Vec (Std.U32 × Std.U32)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step::{closure}]
@@ -1686,14 +1698,14 @@ structure nbe.reduction.Admission where
   observe_at : Std.Usize
 
 /-- [leap_kernel::limits::Exceeded]
-    Source: 'src/limits.rs', lines 65:0-65:39 -/
+    Source: 'src/limits.rs', lines 98:0-98:39 -/
 @[discriminant isize]
 inductive limits.Exceeded where
 | Heartbeats : limits.Exceeded
 | Cancelled : limits.Exceeded
 
 /-- [leap_kernel::limits::Budget]
-    Source: 'src/limits.rs', lines 128:0-132:1 -/
+    Source: 'src/limits.rs', lines 161:0-165:1 -/
 structure limits.Budget where
   left : Std.U64
   cancel : limits.CancelToken
@@ -1718,7 +1730,7 @@ structure nbe.Engine where
   scope : Std.U32
   unsafe_ : Bool
   known : nbe.Known
-  nat_max_size : Std.U64
+  config : limits.Config
   string_expansion_supported : Option Bool
   eager : Bool
   native : nbe.Native

@@ -866,8 +866,17 @@ axiom mimalloc.MiMalloc.Insts.CoreAllocGlobalGlobalAlloc.realloc
   mimalloc.MiMalloc → MutRawPtr Std.U8 → core.alloc.layout.Layout → Std.Usize →
     Result (MutRawPtr Std.U8)
 
+/-- [leap_kernel::limits::CONFIG]
+    Source: 'src/limits.rs', lines 65:0-65:72 -/
+axiom limits.CONFIG : Result (std.sync.once_lock.OnceLock limits.Config)
+
+/-- [leap_kernel::limits::configure]:
+    Source: 'src/limits.rs', lines 70:0-83:1
+    Visibility: public -/
+axiom limits.configure : limits.Rules → Result (core.result.Result Unit Str)
+
 /-- [leap_kernel::limits::with_limits]:
-    Source: 'src/limits.rs', lines 24:0-32:1
+    Source: 'src/limits.rs', lines 103:0-116:1
     Visibility: public -/
 axiom limits.with_limits
   {T : Type _} {T1 : Type _} (coreopsfunctionFnOnceT1TupleTInst :
@@ -888,7 +897,7 @@ axiom alloc.sync.Arc.strong_count
   {T : Type _} (A : Type _) : alloc.sync.Arc T → Result Std.Usize
 
 /-- The ABI emitted by the stamped kernel's build script. -/
-def flat.fingerprint : Result Std.U64 := ok 0x9890c20177a99d14#u64
+def flat.fingerprint : Result Std.U64 := ok 0xf3847a7a168dc2ac#u64
 
 axiom flat.invalidDataError : Str → core.io.error.Error
 
