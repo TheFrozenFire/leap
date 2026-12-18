@@ -4016,6 +4016,118 @@ mod tests {
         std::fs::write(bad_inst_val.join("inst.bin"), &ib4).unwrap();
         assert!(Info::try_read(&bad_inst_val, 42).is_none());
 
+        // Indexed trie (> INDEX_MIN kids) tests: all-zero hash tables and shared child nodes in both inst.bin and simp.bin.
+        let indexed_dir = dir.join("indexed-base");
+        std::fs::create_dir_all(&indexed_dir).unwrap();
+        let mut idx_info = Info::default();
+        for i in 0..10u32 {
+            let inst_name = names.of(&format!("My.IdxInst{i}"));
+            let thm_name = names.of(&format!("My.IdxThm{i}"));
+            idx_info.apply_record(
+                &mut names,
+                &Record::Instance {
+                    name: inst_name,
+                    class: Some(n_cls),
+                    priority: 100,
+                    synth_order: vec![],
+                    scope: None,
+                    keys: vec![format!("const:My.IdxK{i}:0")],
+                },
+                0,
+                None,
+                false,
+            );
+            idx_info.apply_record(
+                &mut names,
+                &Record::SimpThm {
+                    set: n_simp,
+                    thm: Some(thm_name),
+                    proof: Some(thm_name),
+                    inv: false,
+                    keys: vec![format!("const:My.IdxS{i}:0")],
+                    priority: 1000,
+                    post: true,
+                    perm: false,
+                    rfl: false,
+                    scope: None,
+                    level_params: vec![],
+                },
+                0,
+                None,
+                false,
+            );
+        }
+        idx_info.view(&names, |_, _| true);
+        idx_info.save(&indexed_dir, 42).unwrap();
+        assert!(Info::try_read(&indexed_dir, 42).is_some(), "valid indexed fixture must pass Info::try_read");
+
+        let copy_indexed = |sub: &str| {
+            let d = dir.join(sub);
+            std::fs::create_dir_all(&d).unwrap();
+            for f in ["elab.bin", "simp.bin", "inst.bin"] {
+                std::fs::copy(indexed_dir.join(f), d.join(f)).unwrap();
+            }
+            d
+        };
+
+        // 1. All-zero hash table on a populated inst.bin node must fail try_read cleanly.
+        let bad_inst_zero_tbl = copy_indexed("bad-inst-zero-table");
+        let mut iz = std::fs::read(bad_inst_zero_tbl.join("inst.bin")).unwrap();
+        let it_off = u32::from_le_bytes(iz[48..52].try_into().unwrap()) as usize;
+        let it_len = u32::from_le_bytes(iz[52..56].try_into().unwrap()) as usize;
+        assert!(it_len > 0, "indexed inst.bin must have a non-empty trie hash table");
+        iz[it_off..it_off + it_len].fill(0);
+        std::fs::write(bad_inst_zero_tbl.join("inst.bin"), &iz).unwrap();
+        assert!(Info::try_read(&bad_inst_zero_tbl, 42).is_none());
+
+        // 2. All-zero hash table on a populated simp.bin node must fail try_read cleanly.
+        let bad_simp_zero_tbl = copy_indexed("bad-simp-zero-table");
+        let mut sz = std::fs::read(bad_simp_zero_tbl.join("simp.bin")).unwrap();
+        // array 6 in simp.bin header (offset 16 + 8*6 = 64) is `table`.
+        let st_off = u32::from_le_bytes(sz[64..68].try_into().unwrap()) as usize;
+        let st_len = u32::from_le_bytes(sz[68..72].try_into().unwrap()) as usize;
+        assert!(st_len > 0, "indexed simp.bin must have a non-empty trie hash table");
+        sz[st_off..st_off + st_len].fill(0);
+        std::fs::write(bad_simp_zero_tbl.join("simp.bin"), &sz).unwrap();
+        assert!(Info::try_read(&bad_simp_zero_tbl, 42).is_none());
+
+        // 3. Shared child node across two kids (acyclic DAG) in inst.bin must fail try_read cleanly.
+        let bad_inst_shared_kids = copy_indexed("bad-inst-shared-kids");
+        let mut isk = std::fs::read(bad_inst_shared_kids.join("inst.bin")).unwrap();
+        let ik_off = u32::from_le_bytes(isk[40..44].try_into().unwrap()) as usize;
+        let ik_len = u32::from_le_bytes(isk[44..48].try_into().unwrap()) as usize;
+        let kid_sz = std::mem::size_of::<crate::meta::discr::Kid>();
+        assert!(ik_len >= 2 * kid_sz, "indexed inst.bin must have at least two kids");
+        let child0: [u8; 4] = isk[ik_off + 16..ik_off + 20].try_into().unwrap();
+        let child1: [u8; 4] = isk[ik_off + kid_sz + 16..ik_off + kid_sz + 20].try_into().unwrap();
+        assert_ne!(child0, child1);
+        isk[ik_off + kid_sz + 16..ik_off + kid_sz + 20].copy_from_slice(&child0);
+        std::fs::write(bad_inst_shared_kids.join("inst.bin"), &isk).unwrap();
+        assert!(Info::try_read(&bad_inst_shared_kids, 42).is_none());
+
+        // 4. Shared child node across star + kid (acyclic DAG) in inst.bin must fail try_read cleanly.
+        let bad_inst_shared_star = copy_indexed("bad-inst-shared-star");
+        let mut iss = std::fs::read(bad_inst_shared_star.join("inst.bin")).unwrap();
+        let in_off = u32::from_le_bytes(iss[24..28].try_into().unwrap()) as usize;
+        // Root node 0's `star` field (offset 8..12) set to child0 (already targeted by kids[0]).
+        iss[in_off + 8..in_off + 12].copy_from_slice(&child0);
+        std::fs::write(bad_inst_shared_star.join("inst.bin"), &iss).unwrap();
+        assert!(Info::try_read(&bad_inst_shared_star, 42).is_none());
+
+        // 5. Shared child node across two kids (acyclic DAG) in simp.bin must fail try_read cleanly.
+        let bad_simp_shared_kids = copy_indexed("bad-simp-shared-kids");
+        let mut ssk = std::fs::read(bad_simp_shared_kids.join("simp.bin")).unwrap();
+        // array 5 in simp.bin header (offset 16 + 8*5 = 56) is `kids`.
+        let sk_off = u32::from_le_bytes(ssk[56..60].try_into().unwrap()) as usize;
+        let sk_len = u32::from_le_bytes(ssk[60..64].try_into().unwrap()) as usize;
+        assert!(sk_len >= 2 * kid_sz, "indexed simp.bin must have at least two kids");
+        let schild0: [u8; 4] = ssk[sk_off + 16..sk_off + 20].try_into().unwrap();
+        let schild1: [u8; 4] = ssk[sk_off + kid_sz + 16..sk_off + kid_sz + 20].try_into().unwrap();
+        assert_ne!(schild0, schild1);
+        ssk[sk_off + kid_sz + 16..sk_off + kid_sz + 20].copy_from_slice(&schild0);
+        std::fs::write(bad_simp_shared_kids.join("simp.bin"), &ssk).unwrap();
+        assert!(Info::try_read(&bad_simp_shared_kids, 42).is_none());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

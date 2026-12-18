@@ -927,14 +927,24 @@ pub(crate) fn validate_flat_trie(nodes: &[FlatNode], vals: &[u32], kids: &[Kid],
     if nodes.is_empty() {
         return Err("flat trie has no root node".into());
     }
+    // Track incoming edges across `star` and `kids` so every non-root node has at most one parent
+    // and root node 0 has no parent (prevents shared DAG nodes causing exponential merge expansion).
+    let mut has_parent = vec![false; nodes.len()];
     for (i, n) in nodes.iter().enumerate() {
         let v_end = (n.vals_start as usize).checked_add(n.vals_len as usize)
             .ok_or_else(|| format!("node {i} vals overflow"))?;
         if v_end > vals.len() {
             return Err(format!("node {i} vals out of bounds"));
         }
-        if n.star != u32::MAX && (n.star as usize) >= nodes.len() {
-            return Err(format!("node {i} star out of bounds"));
+        if n.star != u32::MAX {
+            let c = n.star as usize;
+            if c >= nodes.len() {
+                return Err(format!("node {i} star out of bounds"));
+            }
+            if c == 0 || has_parent[c] {
+                return Err(format!("node {i} star shares or re-enters node {c}"));
+            }
+            has_parent[c] = true;
         }
         let k_start = n.kids_start as usize;
         let k_end = k_start.checked_add(n.kids_len as usize)
@@ -943,9 +953,14 @@ pub(crate) fn validate_flat_trie(nodes: &[FlatNode], vals: &[u32], kids: &[Kid],
             return Err(format!("node {i} kids out of bounds"));
         }
         for k in &kids[k_start..k_end] {
-            if k.key.tag > 8 || (k.node as usize) >= nodes.len() {
+            let c = k.node as usize;
+            if k.key.tag > 8 || c >= nodes.len() {
                 return Err(format!("node {i} invalid kid"));
             }
+            if c == 0 || has_parent[c] {
+                return Err(format!("node {i} kid shares or re-enters node {c}"));
+            }
+            has_parent[c] = true;
         }
         if n.table_len > 0 {
             let t_len = n.table_len as usize;
@@ -958,11 +973,14 @@ pub(crate) fn validate_flat_trie(nodes: &[FlatNode], vals: &[u32], kids: &[Kid],
             if t_end > table.len() {
                 return Err(format!("node {i} table out of bounds"));
             }
+            let t = &table[t_start..t_end];
             let mut has_empty = false;
-            for &entry in &table[t_start..t_end] {
+            let mut occupied = 0usize;
+            for &entry in t {
                 if entry == 0 {
                     has_empty = true;
                 } else {
+                    occupied += 1;
                     let kid_idx = (entry - 1) as usize;
                     if kid_idx < k_start || kid_idx >= k_end {
                         return Err(format!("node {i} table entry out of bounds"));
@@ -971,6 +989,28 @@ pub(crate) fn validate_flat_trie(nodes: &[FlatNode], vals: &[u32], kids: &[Kid],
             }
             if !has_empty {
                 return Err(format!("node {i} table has no empty slot"));
+            }
+            if occupied != n.kids_len as usize {
+                return Err(format!("node {i} table occupancy {occupied} != {}", n.kids_len));
+            }
+            let mask = t_len - 1;
+            for kid_idx in k_start..k_end {
+                let r = kids[kid_idx].key;
+                let mut slot = r.slot(n.table_len);
+                loop {
+                    let entry = t[slot];
+                    if entry == 0 {
+                        return Err(format!("node {i} table missing kid {kid_idx}"));
+                    }
+                    let s_idx = (entry - 1) as usize;
+                    if kids[s_idx].key == r {
+                        if s_idx != kid_idx {
+                            return Err(format!("node {i} duplicate key in table for kid {kid_idx}"));
+                        }
+                        break;
+                    }
+                    slot = (slot + 1) & mask;
+                }
             }
         }
     }
