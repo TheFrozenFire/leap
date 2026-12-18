@@ -6641,7 +6641,8 @@ mod tests {
             )
         };
         let (m_dep, at_dep) = make_section(0, "Dep", &d_dep, "dep.sec");
-        let (m_next, at_next) = make_section(1, "Next", &d_next, "next.sec");
+        let (_, at_next) = make_section(1, "Next", &d_next, "next.sec");
+        let m_next = NativeModule { index: 1, name: "Next".into(), imports: Vec::new(), partial_axioms: Vec::new() };
         let dep_img = dir.join("dep.image");
         write_bootstrap_image(&dep_img, &BootstrapSections { partial_axioms: Vec::new(), sections: vec![(m_dep, at_dep.clone())] }, None).unwrap();
 
