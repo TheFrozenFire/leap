@@ -3832,11 +3832,11 @@ fn force_new_snapshot_tasks<C: Core>(
     };
     let generator = {
         let e = rt.elab();
-        (e.aux_name_idx, e.aux_name_parents.clone())
+        (e.aux_name_base, e.aux_name_idx, e.aux_name_parents.clone())
     };
     let msgs = lean_rt::calls::snapshot_messages(rt, slice, lean_rt::typed::Erased);
     let e = rt.elab();
-    (e.aux_name_idx, e.aux_name_parents) = generator;
+    (e.aux_name_base, e.aux_name_idx, e.aux_name_parents) = generator;
     Ok(Some(msgs?))
 }
 
