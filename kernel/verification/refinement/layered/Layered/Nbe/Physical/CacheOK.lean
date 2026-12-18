@@ -640,17 +640,23 @@ def ExactVarsEntry (W : World) (e : U32) (vars : alloc.vec.Vec U32) : Prop :=
 def ExactVarsOK (W : World) (R : Rd) : Prop :=
   ∀ e vars, (e, vars) ∈ R.s.exact_vars.contents.entries → ExactVarsEntry W e vars
 
+/-- The sparse layout stores one capture inline and every other arity in the arena. -/
+def FrameStorage (R : Rd) (node : Rd.EnvCore) (vs : List nbe.V) : Prop :=
+  ((vs.length = 1 ∧ vs = [node.value] ∧ (R.slotVal node.value).isSome) ∨
+       (vs.length ≠ 1 ∧ ∀ (k : Nat) (hk : k < vs.length),
+         R.s.frame_values.val[node.frame_start.val + k]? = some (vs[k]'hk) ∧
+         (R.slotVal (vs[k]'hk)).isSome))
+
 /-- Physical captures and their exact origin, shared by both frame indexes. -/
 def FrameEntry (G : Ghost) (R : Rd) (f : nbe.EnvId) : Prop :=
     ∃ (node : Rd.EnvCore) (σ : CEnv) (vs : List nbe.V),
       R.envAt f = some node ∧ EnvRep R f σ ∧
       node.frame_start ≠ nbe.NONE ∧ isDenseFrameWord node.frame_start = false ∧
-      node.len.val ≤ 64 ∧ node.presence.val < 2 ^ node.len.val ∧
+      (node.len.val ≤ 64 ∧
+        node.len = U32.wrapping_sub 64#u32 (core.num.U64.leading_zeros node.presence)) ∧
+      node.presence.val < 2 ^ node.len.val ∧
       vs.length = ((List.range 64).filter (node.presence.val.testBit ·)).length ∧
-      ((vs.length = 1 ∧ vs = [node.value] ∧ (R.slotVal node.value).isSome) ∨
-       (vs.length ≠ 1 ∧ ∀ (k : Nat) (hk : k < vs.length),
-         R.s.frame_values.val[node.frame_start.val + k]? = some (vs[k]'hk) ∧
-         (R.slotVal (vs[k]'hk)).isSome)) ∧
+      FrameStorage R node vs ∧
       G.handles.env f = LocalOrigin.joinList (vs.map G.handles.val)
 
 theorem FrameEntry.mono {G G' R R' f} (h : FrameEntry G R f)

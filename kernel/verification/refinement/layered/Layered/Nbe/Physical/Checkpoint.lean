@@ -849,17 +849,18 @@ def TrailOK (W : World) (G : Ghost) (en : nbe.Engine) (cur : nbe.V) (aCur : CVal
       UsableBy (G.handles.val node) (G.handles.val cur) ∧
       Evidence W G.locals (G.handles.val node) (.whnf a0 aCur)
 
-theorem Inv.of_scratch {W G Δ} {en : nbe.Engine} {region : Option nbe.region.RegionFrame}
-    (hinv : Inv W G Δ en) (edit : ScratchEdit en.region region (fun _ _ => True))
+theorem Inv.of_region {W G Δ} {en : nbe.Engine} {region : Option nbe.region.RegionFrame}
+    (hinv : Inv W G Δ en) (route : Region.SameMarks en.region region)
+    (mark : SameSubstMark en.region region)
     (valid : InternState W G Δ.context { en with region }) :
     EnginePost W G Δ en { en with region } G := by
   refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-    rfl, rfl, rfl, rfl, .growth (.refl _) (.edit edit)⟩
+    rfl, rfl, rfl, rfl, .growth (.refl _) route⟩
   exact {
     world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
     intern := valid
     binders := hinv.binders
-    reverseKeys := hinv.reverseKeys.same (.refl _) rfl rfl edit.mark
+    reverseKeys := hinv.reverseKeys.same (.refl _) rfl rfl mark
     levels := hinv.levels
     clearable := hinv.clearable
     localEvalClearable := hinv.localEvalClearable
@@ -876,6 +877,12 @@ theorem Inv.of_scratch {W G Δ} {en : nbe.Engine} {region : Option nbe.region.Re
     trialEvals := trialEvals_mono hinv.trialEvals (.refl _) (.refl _ _) rfl
     spinesPos := hinv.spinesPos
     extra := hinv.extra.mono (.refl _) (.refl _ _) }
+
+theorem Inv.of_scratch {W G Δ} {en : nbe.Engine} {region : Option nbe.region.RegionFrame}
+    (hinv : Inv W G Δ en) (edit : ScratchEdit en.region region (fun _ _ => True))
+    (valid : InternState W G Δ.context { en with region }) :
+    EnginePost W G Δ en { en with region } G :=
+  hinv.of_region (.edit edit) edit.mark valid
 
 /-- The guarded red write can skip an older slot. A write that goes through
 requires exactly one step, even during a scanning walk. -/

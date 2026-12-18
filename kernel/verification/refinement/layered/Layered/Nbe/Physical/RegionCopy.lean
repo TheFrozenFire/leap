@@ -1,3 +1,4 @@
+import Layered.Nbe.Physical.RegionCells
 import Layered.Nbe.Physical.RegionRollback
 import Layered.Nbe.Physical.RegionInstall
 
@@ -16,7 +17,8 @@ variable {W : World} {Δ : Ctx} {old start en out mark : nbe.Engine} {G H J save
   {frame first : nbe.region.RegionFrame} {xs : List Source} {vs es ss : alloc.vec.Vec U32}
 
 def input (old : nbe.Engine) (frame : nbe.region.RegionFrame) : Input :=
-  ⟨old.s, old.region_subst_keys, frame.vals_mark, frame.envs_mark, frame.substs_mark⟩
+  ⟨old.s, old.region_subst_keys, frame.vals_mark, frame.envs_mark, frame.substs_mark,
+    frame.scratch.frame_ids⟩
 
 structure Snapshot (W : World) (Δ : Ctx) (old start : nbe.Engine) (G : Ghost)
     (frame : nbe.region.RegionFrame) : Prop where
@@ -27,7 +29,7 @@ structure Snapshot (W : World) (Δ : Ctx) (old start : nbe.Engine) (G : Ghost)
   vals : ∀ v, UScalar.cast .Usize v < frame.vals_mark →
     CopiedVal (EngineRd old) (EngineRd start) G G v v
   envs : ∀ e, UScalar.cast .Usize e < frame.envs_mark →
-    CopiedEnv (EngineRd old) (EngineRd start) G G e e
+    CopiedFrame (EngineRd old) (EngineRd start) G G e e
   substs : ∀ k, UScalar.cast .Usize k < frame.substs_mark →
     CopiedSubst (EngineRd old) (EngineRd start) k k
   level : ∀ l u, (EngineRd old).LvlReads l u → (EngineRd start).LvlReads l u
@@ -78,7 +80,7 @@ theorem snapshot (valid : Inv W saved Δ mark) (marks : Marks mark.s frame)
     exact lt
   · intro e lt
     rw [marks.envs] at lt
-    apply CopiedEnv.of_prefix valid.envsRead before ext ghost ghost
+    apply CopiedFrame.of_prefix valid.envsRead before ext ghost ghost
     rw [← cast_u32_usize_val]
     exact lt
   · intro k lt f read
@@ -119,7 +121,7 @@ structure CursorOK (W : World) (Δ : Ctx) (old start : nbe.Engine) (G : Ghost)
   post : EnginePost W G Δ start en H
   trial : en.first_trial_env = nbe.NONE
   vals : Installed xs ValueAt (CopiedVal (EngineRd old) (EngineRd en) G H) vs
-  envs : Installed xs EnvAt (CopiedEnv (EngineRd old) (EngineRd en) G H) es
+  envs : Installed xs EnvAt (CopiedFrame (EngineRd old) (EngineRd en) G H) es
   substs : Installed xs SubstAt (CopiedSubst (EngineRd old) (EngineRd en)) ss
 
 namespace CursorOK
@@ -157,7 +159,7 @@ theorem environment (state : CursorOK W Δ old start G xs en H vs es ss)
     {e f : U32} {idx : Usize} {prev back}
     (pos : idx.val = xs.length)
     (write : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) es idx =
-      ok (prev, back)) (copy : CopiedEnv (EngineRd old) (EngineRd en) G H e f) :
+      ok (prev, back)) (copy : CopiedFrame (EngineRd old) (EngineRd en) G H e f) :
     CursorOK W Δ old start G (xs ++ [.environment e]) en H vs (back f) ss := by
   refine ⟨state.post, state.trial, state.vals.skip value_split ?_,
     state.envs.write env_split pos write ?_, state.substs.skip subst_split ?_⟩
@@ -173,7 +175,7 @@ theorem substitution (state : CursorOK W Δ old start G xs en H vs es ss)
       ok (prev, back))
     (write' : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) ss idx =
       ok (prev', back'))
-    (root : CopiedEnv (EngineRd old) (EngineRd en) G H e f)
+    (root : CopiedFrame (EngineRd old) (EngineRd en) G H e f)
     (subst : CopiedSubst (EngineRd old) (EngineRd en) k l) :
     CursorOK W Δ old start G (xs ++ [.substitution k e]) en H vs (back f) (back' l) := by
   refine ⟨state.post, state.trial, state.vals.skip value_split ?_,

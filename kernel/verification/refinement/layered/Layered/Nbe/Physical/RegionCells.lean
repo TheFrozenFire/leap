@@ -79,4 +79,72 @@ theorem CellsBack.origin (cells : CellsBack R S G H e f) (valid : EnvOriginOK G 
   rw [origin]
   exact valid _ _ _ _ rep cell
 
+theorem CellsBack.dense {xs ys : List nbe.V}
+    (old : R.envAt e = some a) (new : S.envAt f = some b)
+    (frame : a.frame_start ≠ nbe.NONE) (dense : isDenseFrameWord a.frame_start = true)
+    (frame' : b.frame_start ≠ nbe.NONE) (dense' : isDenseFrameWord b.frame_start = true)
+    (size : b.len = a.len) (length : xs.length = a.len.val)
+    (values : ∀ i (hi : i < xs.length), denseFrameValue R.s a.frame_start i = some (xs[i]'hi))
+    (values' : ∀ i (hi : i < ys.length), denseFrameValue S.s b.frame_start i = some (ys[i]'hi))
+    (copies : List.Forall₂ (CopiedVal R S G H) xs ys) : CellsBack R S G H e f := by
+  intro i w hit
+  cases hit with
+  | consZero h eq | consSucc h eq =>
+    cases Option.some.inj (h.symm.trans new)
+    exact absurd eq frame'
+  | dense h _ _ lt read =>
+    cases Option.some.inj (h.symm.trans new)
+    rw [size] at lt
+    have xi := lt.trans_eq length.symm
+    have yi := xi.trans_eq copies.length_eq
+    cases Option.some.inj (read.symm.trans (values' i yi))
+    exact ⟨_, .dense old frame dense lt (values i xi), (copies.getElem i xi yi).1⟩
+  | frame h _ ne | chain h _ ne =>
+    cases Option.some.inj (h.symm.trans new)
+    exact absurd (ne.symm.trans dense') (by decide)
+
+/-- Every set bit has a corresponding source and destination capture. -/
+def CapturePairs (R S : Rd) (G H : Ghost) (a b : FrameRegion) : Prop :=
+  ∀ i, a.mask.val.testBit i = true → ∃ v w,
+    frameValue R.s a i = some v ∧ frameValue S.s b i = some w ∧ CopiedVal R S G H v w
+
+theorem CapturePairs.forward {x y : FrameRegion} (pairs : CapturePairs R S G H x y) :
+    CopiedCells R S G H x y := by
+  intro i bit v read
+  obtain ⟨u, w, old, new, copy⟩ := pairs i bit
+  cases Option.some.inj (old.symm.trans read)
+  exact ⟨w, new, copy⟩
+
+theorem CellsBack.sparse (old : R.envAt e = some a) (new : S.envAt f = some b)
+    (frame : a.frame_start ≠ nbe.NONE) (sparse : isDenseFrameWord a.frame_start = false)
+    (frame' : b.frame_start ≠ nbe.NONE) (sparse' : isDenseFrameWord b.frame_start = false)
+    (size : b.len = a.len) (mask : b.presence = a.presence)
+    (parent : 64 < a.len.val → CopiedFrame R S G H a.parent b.parent)
+    (pairs : CapturePairs R S G H a.region b.region) : CellsBack R S G H e f := by
+  intro i w hit
+  cases hit with
+  | consZero h eq | consSucc h eq =>
+    cases Option.some.inj (h.symm.trans new)
+    exact absurd eq frame'
+  | dense h _ ne =>
+    cases Option.some.inj (h.symm.trans new)
+    exact absurd (ne.symm.trans sparse') (by decide)
+  | frame h _ _ low lt bit read =>
+    cases Option.some.inj (h.symm.trans new)
+    rw [mask] at bit
+    rw [size] at lt
+    obtain ⟨u, v, prev, now, copy⟩ := pairs i bit
+    cases Option.some.inj (now.symm.trans read)
+    exact ⟨_, .frame old frame sparse low lt bit prev, copy.1⟩
+  | chain h _ _ link pos width below =>
+    cases Option.some.inj (h.symm.trans new)
+    have parent := parent (by rw [size] at width; omega)
+    obtain ⟨_, _, src, dst⟩ := parent.env
+    obtain ⟨p, hp, _, lp⟩ := src.node
+    obtain ⟨q, hq, _, lq⟩ := dst.node
+    cases Option.some.inj (hq.symm.trans link)
+    obtain ⟨v, cell, origin⟩ := parent.cells _ _ below
+    rw [size, ← lp.trans lq.symm]
+    exact ⟨v, .chain old frame sparse hp (by omega) (by rw [size] at width; omega) cell, origin⟩
+
 end Layered.Nbe.Physical.Region

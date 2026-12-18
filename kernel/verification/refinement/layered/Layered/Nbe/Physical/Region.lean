@@ -354,7 +354,7 @@ theorem CopiedEnv.sparse {R S : Rd} {G H : Ghost} {e f : nbe.EnvId} {a b : Rd.En
     (frame' : b.frame_start ≠ nbe.NONE) (sparse' : isDenseFrameWord b.frame_start = false)
     (size : b.len = a.len) (mask : b.region.mask = a.region.mask)
     (subst : CopiedSubst R S a.subst b.subst) (origin : H.handles.env f = G.handles.env e)
-    (parent : CopiedEnv R S G H a.parent b.parent) (copies : CopiedCells R S G H a.region b.region) :
+    (parent : 64 < a.len.val → CopiedEnv R S G H a.parent b.parent) (copies : CopiedCells R S G H a.region b.region) :
     CopiedEnv R S G H e f := by
   obtain ⟨σ, read⟩ := valid.1 e a old
   refine ⟨origin, σ, read, ?_⟩
@@ -381,7 +381,7 @@ theorem CopiedEnv.sparse {R S : Rd} {G H : Ghost} {e f : nbe.EnvId} {a b : Rd.En
     cases Option.some.inj (atNode.symm.trans old)
     cases fr
     have transfer := copies.read holes someCell vals
-    refine .chain new frame' sparse' rfl width (subst _ sub) (parent.read rest)
+    refine .chain new frame' sparse' rfl width (subst _ sub) ((parent (by omega)).read rest)
       tail length (by rw [size]; exact total) (by rw [mask]; exact holes) ?_ ?_
     · intro i x cell
       obtain ⟨w, hw, _⟩ := transfer i x cell

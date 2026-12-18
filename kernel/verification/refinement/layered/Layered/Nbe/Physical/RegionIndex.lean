@@ -108,13 +108,13 @@ theorem plan_env_ref {mark : Usize} {xs : List Source} {m : Index} {e ref}
 
 theorem plan_val_child {mark : Usize} {xs : List Source} {m : Index} {v ref}
     (known : Indexed (ValueAt xs) m)
-    (call : nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnTupleVValRef.call
+    (call : nbe.region.Engine.evacuate.closure_3.Insts.CoreOpsFunctionFnTupleVValRef.call
       (mark, m) v = ok ref) : Planned mark (ValueAt xs) v ref :=
   plan_val_ref known call
 
 theorem plan_env_child {mark : Usize} {xs : List Source} {m : Index} {e ref}
     (known : Indexed (EnvAt xs) m)
-    (call : nbe.region.Engine.evacuate.closure_3.Insts.CoreOpsFunctionFnTupleEnvIdEnvRef.call
+    (call : nbe.region.Engine.evacuate.closure_4.Insts.CoreOpsFunctionFnTupleEnvIdEnvRef.call
       (mark, m) e = ok ref) : PlannedEnv mark xs e ref :=
   plan_env_ref known call
 

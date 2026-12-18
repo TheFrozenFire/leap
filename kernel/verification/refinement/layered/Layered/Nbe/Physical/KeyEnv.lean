@@ -40,7 +40,7 @@ private theorem slice_index_usize_eq_ke {α : Type} {s : Slice α} {i : Usize} {
   · simp at h
   · cases Result.ok_injective h; assumption
 
-private theorem vec_push_val_ke {α : Type} {v v' : alloc.vec.Vec α} {x : α}
+theorem vec_push_val_ke {α : Type} {v v' : alloc.vec.Vec α} {x : α}
     (h : alloc.vec.Vec.push v x = ok v') : v'.val = v.val ++ [x] := by
   unfold alloc.vec.Vec.push at h
   dsimp only at h
@@ -706,7 +706,7 @@ private theorem prunedCacheOK_mono_same_envs {G G'} {R R' : Rd}
     exact ⟨σ0, σ0', pnd, h1.mono hx, h2.mono hx, hx.envs _ _ h3, h4, h5, h6, h7, h8, h9,
       by rw [hg.envOrigin h1, hg.envOrigin h2]; exact h10⟩
 
-private theorem env_node_is_cons_spec {n : nbe.EnvNode} {b : Bool}
+theorem env_node_is_cons_spec {n : nbe.EnvNode} {b : Bool}
     (h : nbe.EnvNode.is_cons n = ok b) :
     b = decide (frameWord n.link = nbe.NONE) := by
   unfold nbe.EnvNode.is_cons at h
@@ -1490,14 +1490,12 @@ theorem complete_env_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId}
 
 /-! ### 5. `sparse_frame_spec` and `prune_sparse_spec` -/
 
-private theorem inv_push_frame_value {W G Δ} {en : nbe.Engine} {v : nbe.V}
+theorem Inv.appendCaptures {W G Δ} {en : nbe.Engine} {vs : List nbe.V}
     {fv1 : alloc.vec.Vec nbe.V}
-    (hinv : Inv W G Δ en)
-    (hpush : alloc.vec.Vec.push en.s.frame_values v = ok fv1) :
+    (hinv : Inv W G Δ en) (hfvVal : fv1.val = en.s.frame_values.val ++ vs) :
     let en1 : nbe.Engine := { en with s := { en.s with frame_values := fv1 } }
     EnginePost W G Δ en en1 G := by
   intro en1
-  have hfvVal : fv1.val = en.s.frame_values.val ++ [v] := vec_push_val_ke hpush
   have hx : StoreExtends (EngineRd en) (EngineRd en1) :=
     { levels := fun _ _ h => h
       vals := fun _ _ h => h
@@ -1562,45 +1560,25 @@ private theorem inv_push_frame_value {W G Δ} {en : nbe.Engine} {v : nbe.V}
   exact ⟨hinv1, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
     .growth hx⟩
 
-/-- `nbe.Engine.sparse_frame` appends a non-dense sparse frame node representing `σNew`,
-assigning it origin `oNew` when every cell of the new node has origin usable by `oNew`. -/
-private theorem sparse_frame_spec {W G Δ} {en en' : nbe.Engine}
-    {parent id' : nbe.EnvId} {len subst start inlineVal : U32} {mask : U64}
-    {σNew : CEnv} {oNew : LocalOrigin}
-    (hinv : Inv W G Δ en)
-    (hstartLt : start.val < 2 ^ 30)
-    (hparentLen : len.val ≤ 64 → ∃ pn, (EngineRd en).envAt parent = some pn ∧ pn.len = 0#u32)
-    (h : nbe.Engine.sparse_frame en parent len subst mask start inlineVal = ok (id', en'))
-    (hrepNew : EnvRep (EngineRd en') id' σNew)
-    (horigNew : ∀ j v, EnvHasCell (EngineRd en') id' j v → UsableBy oNew (G.handles.val v)) :
-    let G' := G.withEnv id' oNew
-    EnginePost W G Δ en en' G' ∧
-    G'.handles.env id' = oNew := by
-  intro G'
-  unfold nbe.Engine.sparse_frame at h
-  obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
-  obtain ⟨ep, hep, h⟩ := bind_eq_ok h
-  obtain ⟨lnk, hlnk, h⟩ := bind_eq_ok h
-  obtain ⟨envs1, henvs1, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  obtain ⟨hi1Val, hi1Lt30⟩ := env_id_spec hi1
-  have hmax : U32.max = 2 ^ 32 - 1 := by simp [U32.max, U32.numBits]
-  have hi1Lt : i1.val < U32.max := by omega
-  have hnoneVal : nbe.NONE.val = 2 ^ 32 - 1 := by unfold nbe.NONE; decide
-  have hi1NeNone : i1 ≠ nbe.NONE := fun heq => by have := congrArg UScalar.val heq; omega
-  have hi1Len : i1.val = en.s.envs.val.length := by simpa [alloc.vec.Vec.len] using hi1Val
-  have hepEq : ep = 0x40000000#u32 := by
-    unfold nbe.ENV_PRUNED at hep; have := Result.ok_injective hep; subst this; decide
-  have hlnkEq : lnk = start ||| 0x40000000#u32 := by
-    rw [hepEq] at hlnk; simp only [lift] at hlnk; exact (Result.ok_injective hlnk).symm
-  have hstartNe : frameWord lnk ≠ nbe.NONE := by
-    rw [hlnkEq, show (0x40000000#u32) = 1073741824#u32 by decide, frameWord_sparse_or hstartLt]
-    intro heq; have := congrArg UScalar.val heq; omega
-  let newNode : nbe.EnvNode :=
-    { parent := parent, value := inlineVal, len := len, subst := subst,
-      link := lnk, pruned := nbe.ROOT, presence := mask }
-  have henvs1Val : envs1.val = en.s.envs.val ++ [newNode] := vec_push_val_ke henvs1
-  let en1 : nbe.Engine := { en with s := { en.s with envs := envs1 } }
+/-- Chain facts required at the newly allocated handle. -/
+def ChainLink (R : Rd) (node : Rd.EnvCore) : Prop :=
+  node.frame_start = nbe.NONE → node.len ≠ 0#u32 →
+    ∃ bn, R.envAt node.base = some bn ∧
+      bn.len.val < node.len.val ∧
+      (bn.len = 0#u32 ∨ bn.frame_start ≠ nbe.NONE) ∧
+      ((node.parent = node.base ∧ bn.len.val + 1 = node.len.val) ∨
+        ∃ pn, R.envAt node.parent = some pn ∧ pn.frame_start = nbe.NONE ∧
+          bn.len.val < pn.len.val ∧ pn.len.val + 1 = node.len.val ∧ pn.base = node.base)
+
+theorem appended_env {en : nbe.Engine} {envs1 : alloc.vec.Vec nbe.EnvNode}
+    {i1 : nbe.EnvId} {newNode : nbe.EnvNode} (G : Ghost) (oNew : LocalOrigin)
+    (hi1Len : i1.val = en.s.envs.val.length)
+    (henvs1Val : envs1.val = en.s.envs.val ++ [newNode]) :
+    let en1 : nbe.Engine := { en with s := { en.s with envs := envs1 } }
+    let G' := G.withEnv i1 oNew
+    StoreExtends (EngineRd en) (EngineRd en1) ∧ GhostExtends G G' (EngineRd en) ∧
+    G'.handles.env i1 = oNew ∧ (EngineRd en1).envAt i1 = some (Rd.EnvCore.ofNode newNode) := by
+  intro en1 G'
   have hx : StoreExtends (EngineRd en) (EngineRd en1) :=
     { levels := fun _ _ h => h
       vals := fun _ _ h => h
@@ -1624,6 +1602,33 @@ private theorem sparse_frame_spec {W G Δ} {en en' : nbe.Engine}
     exact List.getElem?_eq_none (by omega)
   have hg : GhostExtends G G' (EngineRd en) := Ghost.withEnv_extends hfresh
   have hGi1 : G'.handles.env i1 = oNew := by simp [G', Ghost.withEnv]
+  exact ⟨hx, hg, hGi1, by simp [Rd.envAt, hnewGet]⟩
+
+/-- Append an unindexed node, preserving all prior cache entries. -/
+theorem Inv.appendEnv {W G Δ} {en : nbe.Engine} {envs1 : alloc.vec.Vec nbe.EnvNode}
+    {i1 : nbe.EnvId} {newNode : nbe.EnvNode} {σNew : CEnv} {oNew : LocalOrigin}
+    (hinv : Inv W G Δ en)
+    (hi1 : nbe.env_id (alloc.vec.Vec.len en.s.envs) = ok i1)
+    (henvs1Val : envs1.val = en.s.envs.val ++ [newNode])
+    (hpruned : newNode.pruned = nbe.ROOT)
+    (hparentLen : frameWord newNode.link ≠ nbe.NONE →
+      isDenseFrameWord (frameWord newNode.link) = false → newNode.len.val ≤ 64 →
+      ∃ pn, (EngineRd en).envAt newNode.parent = some pn ∧ pn.len = 0#u32) :
+    let en' : nbe.Engine := { en with s := { en.s with envs := envs1 } }
+    let G' := G.withEnv i1 oNew
+    ChainLink (EngineRd en') (Rd.EnvCore.ofNode newNode) →
+    EnvRep (EngineRd en') i1 σNew →
+    (∀ j v, EnvHasCell (EngineRd en') i1 j v → UsableBy oNew (G.handles.val v)) →
+    EnginePost W G Δ en en' G' ∧ G'.handles.env i1 = oNew := by
+  intro _ G' hcons hrepNew horigNew
+  obtain ⟨hi1Val, hi1Lt30⟩ := env_id_spec hi1
+  have hmax : U32.max = 2 ^ 32 - 1 := by simp [U32.max, U32.numBits]
+  have hi1Lt : i1.val < U32.max := by omega
+  have hnoneVal : nbe.NONE.val = 2 ^ 32 - 1 := by unfold nbe.NONE; decide
+  have hi1NeNone : i1 ≠ nbe.NONE := fun heq => by have := congrArg UScalar.val heq; omega
+  have hi1Len : i1.val = en.s.envs.val.length := by simpa [alloc.vec.Vec.len] using hi1Val
+  let en1 : nbe.Engine := { en with s := { en.s with envs := envs1 } }
+  obtain ⟨hx, hg, hGi1, _⟩ := appended_env (en := en) G oNew hi1Len henvs1Val
   have hprunedNew : ∀ (e0 : nbe.EnvId) (raw : nbe.EnvNode), en1.s.envs.val[e0.val]? = some raw →
       en.s.envs.val[e0.val]? = some raw ∨ raw.pruned = nbe.ROOT := by
     intro e0 raw hraw
@@ -1636,7 +1641,7 @@ private theorem sparse_frame_spec {W G Δ} {en en' : nbe.Engine}
       simp only [List.length_singleton] at hlenR
       have h0 : e0.val - en.s.envs.val.length = 0 := by omega
       rw [h0] at hraw; simp only [List.getElem?_cons_zero, Option.some.injEq] at hraw
-      subst hraw; exact .inr rfl
+      subst hraw; exact .inr hpruned
   have hch1 : EnvChainOK (EngineRd en1) := by
     intro e0 nd he0 hfs hlen0
     simp only [Rd.envAt, Option.map_eq_some_iff] at he0
@@ -1657,7 +1662,7 @@ private theorem sparse_frame_spec {W G Δ} {en en' : nbe.Engine}
       have h0 : e0.val - en.s.envs.val.length = 0 := by omega
       rw [h0] at hraw; simp only [List.getElem?_cons_zero, Option.some.injEq] at hraw
       subst hraw
-      exact absurd hfs hstartNe
+      exact hcons hfs hlen0
   have hcl1 : StoreClearable en1.s := by
     have bound : envs1.val.length ≤ U32.max := by
       rw [henvs1Val, List.length_append, List.length_singleton, ← hi1Len]
@@ -1715,7 +1720,7 @@ private theorem sparse_frame_spec {W G Δ} {en en' : nbe.Engine}
           have h0 : e0.val - en.s.envs.val.length = 0 := by omega
           rw [h0] at hraw; simp only [List.getElem?_cons_zero, Option.some.injEq] at hraw
           subst hraw
-          obtain ⟨pn, hpn, hlen0⟩ := hparentLen hle64
+          obtain ⟨pn, hpn, hlen0⟩ := hparentLen hfs hnotDense hle64
           exact ⟨pn, hx.envs _ _ hpn, hlen0⟩ }
   have hc1 : CacheOK W G' (EngineRd en1) :=
     hinv.cache.of_growth hx hg rfl
@@ -1802,6 +1807,43 @@ private theorem sparse_frame_spec {W G Δ} {en en' : nbe.Engine}
       extra := hinv.extra.mono hx hg }
   exact ⟨⟨hinv1, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
     .growth hx (envs := fun _ _ _ _ p => p.envs.trans ⟨_, henvs1Val.symm⟩)⟩, hGi1⟩
+
+/-- `nbe.Engine.sparse_frame` appends a non-dense sparse frame node representing `σNew`,
+assigning it origin `oNew` when every cell of the new node has origin usable by `oNew`. -/
+private theorem sparse_frame_spec {W G Δ} {en en' : nbe.Engine}
+    {parent id' : nbe.EnvId} {len subst start inlineVal : U32} {mask : U64}
+    {σNew : CEnv} {oNew : LocalOrigin}
+    (hinv : Inv W G Δ en)
+    (hstartLt : start.val < 2 ^ 30)
+    (hparentLen : len.val ≤ 64 → ∃ pn, (EngineRd en).envAt parent = some pn ∧ pn.len = 0#u32)
+    (h : nbe.Engine.sparse_frame en parent len subst mask start inlineVal = ok (id', en'))
+    (hrepNew : EnvRep (EngineRd en') id' σNew)
+    (horigNew : ∀ j v, EnvHasCell (EngineRd en') id' j v → UsableBy oNew (G.handles.val v)) :
+    let G' := G.withEnv id' oNew
+    EnginePost W G Δ en en' G' ∧
+    G'.handles.env id' = oNew := by
+  intro G'
+  unfold nbe.Engine.sparse_frame at h
+  obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+  obtain ⟨ep, hep, h⟩ := bind_eq_ok h
+  obtain ⟨lnk, hlnk, h⟩ := bind_eq_ok h
+  obtain ⟨envs1, henvs1, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  obtain ⟨_, hi1Lt30⟩ := env_id_spec hi1
+  have hnoneVal : nbe.NONE.val = 2 ^ 32 - 1 := by unfold nbe.NONE; decide
+  have hepEq : ep = 0x40000000#u32 := by
+    unfold nbe.ENV_PRUNED at hep; have := Result.ok_injective hep; subst this; decide
+  have hlnkEq : lnk = start ||| 0x40000000#u32 := by
+    rw [hepEq] at hlnk; simp only [lift] at hlnk; exact (Result.ok_injective hlnk).symm
+  have hstartNe : frameWord lnk ≠ nbe.NONE := by
+    rw [hlnkEq, show (0x40000000#u32) = 1073741824#u32 by decide, frameWord_sparse_or hstartLt]
+    intro heq; have := congrArg UScalar.val heq; omega
+  let newNode : nbe.EnvNode :=
+    { parent := parent, value := inlineVal, len := len, subst := subst,
+      link := lnk, pruned := nbe.ROOT, presence := mask }
+  have henvs1Val : envs1.val = en.s.envs.val ++ [newNode] := vec_push_val_ke henvs1
+  exact hinv.appendEnv hi1 henvs1Val rfl (fun _ _ => hparentLen)
+    (fun hfs => (hstartNe hfs).elim) hrepNew horigNew
 
 private theorem prune_sparse_loop0_loop0_spec {values : Slice (U32 × nbe.V)}
     {i len subst parent «end» base i1 v s e1 c}
@@ -1921,7 +1963,7 @@ private theorem prune_sparse_loop0_loop1_spec {W G Δ} {values : Slice (U32 × n
     have hi3Val := u64_shiftLeft_one_val hi3 hi2_64
     have hi4Val := usize_succ_val_ke hi4 hiLtV values.property
     have hpushVal := vec_push_val_ke hpush
-    have hp1 := inv_push_frame_value hinv hpush
+    have hp1 := hinv.appendCaptures hpushVal
     have hmask1Bit : ∀ b, (mask ||| i3).val.testBit b = true ↔ mask.val.testBit b = true ∨ b = i2.val := by
       intro b
       rw [UScalar.val_or, Nat.testBit_or, Bool.or_eq_true, hi3Val, Nat.testBit_two_pow,
@@ -4694,7 +4736,7 @@ theorem prune_pushed_spec {W G Δ} {en en' : nbe.Engine} {base : nbe.EnvId}
         · have h2 := List.Forall₂.getElem hargs (pushed.val.length - 1 - idx0) hpIdx (by omega)
           rw [← hvEq]; simpa [hlenEq] using h2
       have hvUs : UsableBy o (G.handles.val v) := huPushed v (hvEq ▸ List.getElem_mem hpIdx)
-      obtain ⟨G', σ', _, hp', hrep', _, _, _, _, _, hsub', hres', hag', hu'⟩ :=
+      obtain ⟨G', σ', _, hp', hrep', _, _, _, _, _, hsub', hres', hag', hu', _⟩ :=
         intern_frame_one_spec_gen hinv hneEnvs hallow hsub0 hidx0Lt64 hmPow hcellP hvUs hif
       rw [pushArgs_substOpt] at hsub'
       exact ⟨G', hp', σ', hrep', hsub', hres', hag', hu'⟩
@@ -4735,7 +4777,7 @@ theorem prune_pushed_spec {W G Δ} {en en' : nbe.Engine} {base : nbe.EnvId}
           rwa [show idx0 - as_.length = i5.val by omega]
         have hvUs : UsableBy o (G.handles.val val) :=
           (hinv.envOrigin base σ i5.val val hrep hcellBase).trans huBase
-        obtain ⟨G', σ', _, hp2, hrep', _, _, _, _, _, hsub', hres', hag', hu'⟩ :=
+        obtain ⟨G', σ', _, hp2, hrep', _, _, _, _, _, hsub', hres', hag', hu', _⟩ :=
           intern_frame_one_spec_gen hinv hneEnvs hallow hsub0 hidx0Lt64 hmPow hcellP hvUs hif
         rw [pushArgs_substOpt] at hsub'
         exact ⟨G', hp2, σ', hrep', hsub', hres', hag', hu'⟩
@@ -4811,7 +4853,7 @@ theorem prune_pushed_spec {W G Δ} {en en' : nbe.Engine} {base : nbe.EnvId}
             have h1 : s2.val[j]? = some v := by rw [hs2Val, List.getElem?_take_of_lt (by omega)]; exact hvGet
             rw [List.getElem?_eq_getElem hj] at h1; exact Option.some.inj h1
           exact ⟨a, hσc, hs2At ▸ hva, hs2At ▸ huV⟩
-        obtain ⟨G', σ', _, hp', hrep', _, _, _, _, _, hsub', hres', hag', hu'⟩ :=
+        obtain ⟨G', σ', _, hp', hrep', _, _, _, _, _, hsub', hres', hag', hu', _⟩ :=
           intern_frame_spec_gen hinv hneEnvs hallow hsub0 hs2Len hcellsS2 hif
         rw [pushArgs_substOpt] at hsub'
         exact ⟨G', hp', σ', hrep', hsub', hres', hag', hu'⟩

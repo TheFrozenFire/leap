@@ -20,12 +20,18 @@ def readEnv (es : alloc.vec.Vec nbe.EnvId) (r : nbe.region.EnvRef) : Result nbe.
   | .Pre x => ok x
   | .Plan i => alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.EnvId) es i
 
+theorem CursorOK.resolveFrame (state : CursorOK W Δ old start G xs en H vs es ss)
+    (snap : Snapshot W Δ old start G frame)
+    (planned : PlannedEnv frame.envs_mark xs e ref) (read : readEnv es ref = ok f) :
+    CopiedFrame (EngineRd old) (EngineRd en) G H e f :=
+  state.envs.resolve_env (fun _ lt => (snap.envs _ lt).mono state.post.ext state.post.ghost) planned
+    (by cases ref <;> exact read)
+
 theorem CursorOK.resolveEnv (state : CursorOK W Δ old start G xs en H vs es ss)
     (snap : Snapshot W Δ old start G frame)
     (planned : PlannedEnv frame.envs_mark xs e ref) (read : readEnv es ref = ok f) :
     CopiedEnv (EngineRd old) (EngineRd en) G H e f :=
-  state.envs.resolve_env (fun _ lt => (snap.envs _ lt).mono state.post.ext state.post.ghost) planned
-    (by cases ref <;> exact read)
+  (state.resolveFrame snap planned read).env
 
 theorem CursorOK.resolveVal {vr}
     (state : CursorOK W Δ old start G xs en H vs es ss)

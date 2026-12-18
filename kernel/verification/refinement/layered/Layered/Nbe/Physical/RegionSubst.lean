@@ -99,6 +99,8 @@ theorem substitution_step {v0 e0 k0 env ctx stamps refs count} {idx : Usize}
   have copy := CopiedSubst.of_key source entry
     (fun l us h => (state.post.trans post).ext.lvls (snap.lists l us h))
   have root := CopiedEnv.substRoot snap.valid.envsRead snap.valid.cache post.inv.cache stored hit copy
-  exact ⟨rfl, J, (state.advance post trial).substitution position write' write root copy⟩
+  obtain ⟨_, atRoot, cons, empty, _⟩ := post.inv.cache.substRoots.2 _ _ hit
+  exact ⟨rfl, J, (state.advance post trial).substitution position write' write
+    ⟨root, .root atRoot cons empty⟩ copy⟩
 
 end Layered.Nbe.Physical.Region

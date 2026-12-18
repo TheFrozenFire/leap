@@ -640,7 +640,7 @@ private theorem nat_or_two_pow_eq_add {a k : Nat} (hlt : a < 2 ^ k) :
         rw [Nat.pow_succ] at h1; omega
       simp [hne, Nat.testBit_lt_two_pow haLt, Nat.testBit_lt_two_pow hsumLt]
 
-private theorem dense_word_or_props {start : U32} (hlt : start.val + 1 < DENSE_FRAME_MASK.val) :
+theorem dense_word_or_props {start : U32} (hlt : start.val + 1 < DENSE_FRAME_MASK.val) :
     let w := start ||| DENSE_FRAME_MASK
     w ≠ nbe.NONE ∧
     isDenseFrameWord w = true ∧

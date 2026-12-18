@@ -142,6 +142,24 @@ theorem resolve_values {installed : Slice nbe.V} {refs : alloc.vec.Vec nbe.regio
   rw [eq]
   exact matches'
 
+theorem resolve_ordered {mark : Usize} {atIndex : nbe.V → Usize → Prop} {installed : Slice nbe.V}
+    {copy : nbe.V → nbe.V → Prop} {xs : List nbe.V} {refs : List nbe.region.ValRef}
+    {out : List nbe.V}
+    (kept : ∀ x, UScalar.cast .Usize x < mark → copy x x)
+    (moved : ∀ x i y, atIndex x i → installed.val[i.val]? = some y → copy x y)
+    (plan : List.Forall₂ (Planned mark atIndex) xs refs)
+    (resolved : List.Forall₂ (Resolved installed) refs out) : List.Forall₂ copy xs out := by
+  suffices ∀ vs rs ws, List.Forall₂ (Planned mark atIndex) vs rs →
+      List.Forall₂ (Resolved installed) rs ws → List.Forall₂ copy vs ws from
+    this xs refs out plan resolved
+  intro vs rs ws left
+  induction left generalizing ws with
+  | nil => intro right; cases right; exact .nil
+  | cons h _ ih =>
+    intro right
+    cases right with
+    | cons h' tail => exact .cons (planned_resolved kept moved h h') (ih _ tail)
+
 /-- A successful resolution preserves the pointwise copy relation on the whole
 vector, including duplicated references and mixed prefix/suffix dependencies. -/
 theorem resolve_copies {mark : Usize} {atIndex : nbe.V → Usize → Prop} {installed : Slice nbe.V}
@@ -151,17 +169,7 @@ theorem resolve_copies {mark : Usize} {atIndex : nbe.V → Usize → Prop} {inst
     (moved : ∀ x i y, atIndex x i → installed.val[i.val]? = some y → copy x y)
     (plan : List.Forall₂ (Planned mark atIndex) xs refs.val)
     (call : nbe.region.resolve_values refs installed = ok out) : List.Forall₂ copy xs out.val := by
-  have resolved := resolve_values call
-  suffices ∀ vs rs ws, List.Forall₂ (Planned mark atIndex) vs rs →
-      List.Forall₂ (Resolved installed) rs ws → List.Forall₂ copy vs ws from
-    this xs refs.val out.val plan resolved
-  intro vs rs ws left
-  induction left generalizing ws with
-  | nil => intro right; cases right; exact .nil
-  | cons h _ ih =>
-    intro right
-    cases right with
-    | cons h' tail => exact .cons (planned_resolved kept moved h h') (ih _ tail)
+  exact resolve_ordered kept moved plan (resolve_values call)
 
 /-- Only the owner's live roots are returned to its caller. The remainder is
 reserved for the retention hints and scratch entries. -/

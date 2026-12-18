@@ -1,4 +1,5 @@
 import Layered.Nbe.Physical.RegionIndex
+import Layered.Nbe.IdIndex
 
 /-! # Source witnesses for the region copy plan
 
@@ -21,6 +22,7 @@ structure Input where
   vals : Usize
   envs : Usize
   substs : Usize
+  frames : nbe.env_index.IdIndex nbe.EnvId
 
 inductive Head (s : Input) (xs : List Source) : nbe.Head → nbe.region.EvacHead → Prop where
   | var {lv ty vr} : Planned s.vals (ValueAt xs) ty vr → Head s xs (.Var lv ty) (.Var lv vr)
@@ -63,16 +65,17 @@ inductive SparseCells (s : Input) (xs : List Source) (node : nbe.EnvNode)
     node.presence ≠ 0#u64 → core.num.U64.count_ones node.presence = ok count →
     Cells s xs node count refs → SparseCells s xs node refs
 
-inductive Env (s : Input) (xs : List Source) (node : nbe.EnvNode)
+inductive Env (s : Input) (xs : List Source) (e : nbe.EnvId) (node : nbe.EnvNode)
     (sr : nbe.region.SubstRef) : nbe.region.EvacItem → Prop where
   | cons {er vr} : nbe.EnvNode.is_cons node = ok true →
     PlannedEnv s.envs xs node.parent er → Planned s.vals (ValueAt xs) node.value vr →
-    Env s xs node sr (.EnvCons er vr node.len sr)
+    Env s xs e node sr (.EnvCons er vr node.len sr)
   | dense {refs} : nbe.EnvNode.is_cons node = ok false → nbe.EnvNode.is_dense node = ok true →
-    Cells s xs node node.len refs → Env s xs node sr (.EnvDense node.len sr refs)
-  | pruned {er refs} : nbe.EnvNode.is_cons node = ok false → nbe.EnvNode.is_dense node = ok false →
+    Cells s xs node node.len refs → Env s xs e node sr (.EnvDense node.len sr refs)
+  | pruned {er refs indexed} : nbe.EnvNode.is_cons node = ok false → nbe.EnvNode.is_dense node = ok false →
     PlannedEnv s.envs xs node.parent er → SparseCells s xs node refs →
-    Env s xs node sr (.EnvPruned er node.len sr node.presence refs)
+    (indexed = true → EnvIndexHas s.frames e) →
+    Env s xs e node sr (.EnvPruned indexed er node.len sr node.presence refs)
 
 inductive Item (s : Input) (ns : List Payload) (xs : List Source) :
     Source → nbe.region.EvacItem → Prop where
@@ -82,7 +85,7 @@ inductive Item (s : Input) (ns : List Payload) (xs : List Source) :
     Item s ns xs (.value v) (.Val ev (decide (slot.red = stuck)))
   | env {e node sr item} : ¬ UScalar.cast .Usize e < s.envs →
     s.store.envs.val[e.val]? = some node → PlannedSubst s.substs xs node.subst sr →
-    Env s xs node sr item → Item s ns xs (.environment e) item
+    Env s xs e node sr item → Item s ns xs (.environment e) item
   | subst {k sb key} : ¬ UScalar.cast .Usize k < s.substs →
     s.store.substs.val[k.val]? = some sb → (k, key) ∈ s.keys.contents.entries →
     Item s ns xs (.substitution k sb.root)
@@ -149,12 +152,12 @@ def Built (s : Input) (items : alloc.vec.Vec nbe.region.EvacItem)
 /-- Chasing dense frame cells can only add work. The borrowed store is returned intact. -/
 theorem dense_store
     {t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
-    live_root_count vals_mark envs_mark substs_mark items nats val_map env_map subst_map seen_vals
+    live_root_count vals_mark envs_mark substs_mark frames items nats val_map env_map subst_map seen_vals
     seen_envs pending_stamps evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6 e b5 i7
     en start «end» s2 i8} :
     ∀ iter work out after,
       nbe.region.Engine.evacuate_loop0_loop0_loop0_loop1 iter t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2
-      i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count vals_mark envs_mark substs_mark items
+      i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count vals_mark envs_mark substs_mark frames items
       nats val_map env_map subst_map seen_vals seen_envs pending_stamps work evacuated_vals s1 pass_roots
       extra_roots pass collect_stamps root i6 e b5 i7 en start «end» s2 i8 = ok (out, after) → after = s1
       := by
@@ -177,12 +180,12 @@ theorem dense_store
 /-- The same read-only guarantee holds for a multi-cell sparse frame. -/
 theorem pruned_store
     {t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
-    live_root_count vals_mark envs_mark substs_mark items nats val_map env_map subst_map seen_vals
+    live_root_count vals_mark envs_mark substs_mark frames items nats val_map env_map subst_map seen_vals
     seen_envs pending_stamps evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6 e b5 i7
     en start «end» s2 ei i8} :
     ∀ iter work out after,
       nbe.region.Engine.evacuate_loop0_loop0_loop0_loop2 iter t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2
-      i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count vals_mark envs_mark substs_mark items
+      i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count vals_mark envs_mark substs_mark frames items
       nats val_map env_map subst_map seen_vals seen_envs pending_stamps work evacuated_vals s1 pass_roots
       extra_roots pass collect_stamps root i6 e b5 i7 en start «end» s2 ei i8 = ok (out, after) → after =
       s1 := by
