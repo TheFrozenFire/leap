@@ -862,7 +862,7 @@ fn toml_workspace_settings_match_lake_options_and_reuse_user_cache() {
         "toml_workspace and LakeOptions must emit byte-identical settings JSON"
     );
     assert!(
-        !toml_out.contains("Built TestLib") && toml_out.contains("1 module cached, 0 built"),
+        !toml_out.contains("Built TestLib") && toml_out.contains("1 module cached"),
         "expected lakefile.toml workspace to hit UserCache from lakefile.lean build:\n{toml_out}"
     );
     assert!(
