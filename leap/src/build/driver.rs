@@ -2595,7 +2595,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             // asynchronously) are its elaboration's, as Lean's `elabCommandTopLevel` runs them (`runLintersAsync`):
             // under `Elab.async` once the tasks are done, their messages first; otherwise in place, before them.
             let mut errors = Vec::new();
-            let lint_in_place = last_handler && !e.m.opts().elab_async;
+            let lint_in_place = last_handler && !e.m.opts.elab_async;
             if !lint_in_place && let Err(x) = e.report_task_logs(0) {
                 return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: message(e, x) });
             }
