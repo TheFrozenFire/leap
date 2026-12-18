@@ -1663,14 +1663,15 @@ fn prefault_artifact_headers(roots: &[String]) {
                     stack.push(imp.module.clone());
                 }
             }
+            let in_pack = |h: &[u8; 32]| STARTUP_PACK.with(|p| p.borrow().as_ref().is_some_and(|p| p.entries.contains_key(h)));
             let entries = d.directory.place(crate::artifact::Section::Entries).ok().and_then(|(o, l, h)| {
-                let hit = cached_region_header(&h).is_some_and(|c| c.parts_rel[0] != 0 && c.parts_rel[1] != 0 && c.parts_rel[2] != 0);
+                let hit = in_pack(&h) || cached_region_header(&h).is_some_and(|c| c.parts_rel[0] != 0 && c.parts_rel[1] != 0 && c.parts_rel[2] != 0);
                 (!hit).then_some((o as u64, l))
             });
             let want_ir = complete || toolchain.as_ref().is_some_and(|t| t.contains_key(&name)) || !toolchain_module(&name);
             let ir = (want_ir && d.directory.has_section(crate::artifact::Section::Ir))
                 .then(|| d.directory.place(crate::artifact::Section::Ir).ok().and_then(|(o, l, h)| {
-                    cached_region_header(&h).is_none().then_some((o as u64, l))
+                    (!in_pack(&h) && cached_region_header(&h).is_none()).then_some((o as u64, l))
                 }))
                 .flatten();
             if entries.is_some() || ir.is_some() {
@@ -1786,6 +1787,12 @@ fn startup_pack_key<'a>(sections: impl Iterator<Item = (&'a [u8; 32], usize)>) -
 fn workspace_subpack(
     dir: &std::path::Path, hashes: &rustc_hash::FxHashSet<[u8; 32]>, bytes: usize,
 ) -> Option<([u8; 32], std::path::PathBuf, std::path::PathBuf)> {
+    workspace_subpack_min(dir, hashes, bytes, 3, 4)
+}
+
+fn workspace_subpack_min(
+    dir: &std::path::Path, hashes: &rustc_hash::FxHashSet<[u8; 32]>, bytes: usize, min_num: usize, min_den: usize,
+) -> Option<([u8; 32], std::path::PathBuf, std::path::PathBuf)> {
     let mut best: Option<(usize, std::cmp::Reverse<usize>, ([u8; 32], std::path::PathBuf, std::path::PathBuf))> = None;
     for file in std::fs::read_dir(dir).ok()?.flatten() {
         let path = file.path();
@@ -1801,7 +1808,7 @@ fn workspace_subpack(
                 matched_bytes += e.size;
             }
         }
-        if matched_count * 4 < hashes.len() * 3 || matched_bytes * 4 < bytes * 3 { continue; }
+        if matched_count * min_den < hashes.len() * min_num || matched_bytes * min_den < bytes * min_num { continue; }
         let score = (matched_bytes, std::cmp::Reverse(entries.len()));
         if best.as_ref().is_some_and(|(b_bytes, b_len, _)| score <= (*b_bytes, *b_len)) { continue; }
         let pack = path.with_extension("pack");
@@ -1949,8 +1956,15 @@ pub(crate) fn set_allow_startup_pack_create(allow: bool) {
     ALLOW_STARTUP_PACK_CREATE.with(|c| c.set(allow));
 }
 
-fn prepare_startup_pack(roots: &[String]) -> bool {
-    if std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return false; }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StartupPackMatch {
+    None,
+    Partial,
+    Full,
+}
+
+fn prepare_startup_pack(roots: &[String]) -> StartupPackMatch {
+    if std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return StartupPackMatch::None; }
     // Only write a new pack when building enough modules that lane forking amortizes pack creation,
     // or when building over a cached workspace-prefix set shared across incremental edits.
     let allow_create = is_multi_module_build() || ALLOW_STARTUP_PACK_CREATE.with(std::cell::Cell::get);
@@ -2025,23 +2039,31 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
             }
         });
     }
-    if mod_count < 32 || raw.is_empty() { return false; }
+    if mod_count < 32 || raw.is_empty() { return StartupPackMatch::None; }
     let (key, pack_path, idx_path, _) = startup_pack_location(&mut raw);
     if STARTUP_PACK.with(|cell| cell.borrow().is_some()) {
-        return STARTUP_PACK.with(|cell| cell.borrow().as_ref().is_some_and(|p| p.key == key));
+        let all_covered = STARTUP_PACK.with(|cell| {
+            cell.borrow().as_ref().is_some_and(|p| seen_hashes.iter().all(|h| p.entries.contains_key(h)))
+        });
+        return if all_covered { StartupPackMatch::Full } else { StartupPackMatch::Partial };
     }
     let (key, pack_path, idx_path) = if pack_path.is_file() && idx_path.is_file() {
         (key, pack_path, idx_path)
-    } else if allow_create
-        && let Some(paths) = workspace_subpack(pack_path.parent().expect("region-packs dir"), &seen_hashes,
-            raw.iter().map(|r| r.3).sum())
+    } else if (allow_create || !is_multi_module_build())
+        && let Some(paths) = workspace_subpack_min(
+            pack_path.parent().expect("region-packs dir"),
+            &seen_hashes,
+            raw.iter().map(|r| r.3).sum(),
+            if is_multi_module_build() { 3 } else { 1 },
+            4,
+        )
     {
         paths
     } else if allow_create {
-        let Some(paths) = write_startup_pack_if_missing(raw, 16) else { return false; };
+        let Some(paths) = write_startup_pack_if_missing(raw, 16) else { return StartupPackMatch::None; };
         paths
     } else {
-        return false;
+        return StartupPackMatch::None;
     };
     let try_load = || -> Option<StartupPack> {
         let idx_bytes = std::fs::read(&idx_path).ok()?;
@@ -2054,10 +2076,11 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
         Some(StartupPack { key, range, entries: entries.into_iter().collect() })
     };
     if let Some(pack) = try_load() {
+        let all_covered = seen_hashes.iter().all(|h| pack.entries.contains_key(h));
         STARTUP_PACK.with(|cell| *cell.borrow_mut() = Some(pack));
-        return true;
+        return if all_covered { StartupPackMatch::Full } else { StartupPackMatch::Partial };
     }
-    false
+    StartupPackMatch::None
 }
 
 /// The images of the requested modules, `LeapMeta` and their imports, found on the Lean path.
@@ -2076,7 +2099,7 @@ fn load_images(path: &str, names: Vec<String>) -> Images {
             ordered.push(n);
         }
     }
-    if !prepare_startup_pack(&ordered) {
+    if prepare_startup_pack(&ordered) != StartupPackMatch::Full {
         prefault_artifact_headers(&ordered);
     }
     let roots: Vec<_> = ordered.iter().map(|n| Obj::<lean_rt::views::Name>::of_str(n).persist()).collect();
@@ -2870,7 +2893,10 @@ impl<C: Core> Meta<C> {
         let parent_scope_frame = rt.host.scope_frame.replace(scopes::CommandFrame::default());
         // A command nested in another (a native command a Lean command elaborator forwards, which runs Lean code of
         // its own) is probed on its own, so the enclosing command observes `fileName` only through what it does itself.
-        let probe_target = if rt.io.is_observing_active() && !rt.file_name_observed() && !rt.host.in_file_name_probe {
+        let probe_target = if rt.io.is_observing_active()
+            && !rt.file_name_observed()
+            && !rt.host.in_file_name_probe
+        {
             rt.host.probe_target.clone()
         } else {
             None
@@ -3999,6 +4025,7 @@ fn observed_is_probe_clean(obs: &lean_rt::prims::io::Observed) -> bool {
         && obs.env.is_empty()
         && obs.spawned.is_empty()
         && !obs.wrote_non_temp
+        && !obs.cwd
 }
 
 /// Compare Pass 1 (`obs1`, real prefix `pkg_root`) and Pass 2 (`obs2`, perturbed prefix `probe_root` redirected to
@@ -4087,6 +4114,12 @@ fn normalize_and_promote_reads(
 /// replays the command under a disjoint, opposite-parity synthetic prefix redirected to `target.pkg_root`, verifying
 /// identical environment updates, messages, console output, snapshot-task messages, pre-existing `ST.Ref` final
 /// values, and package-relative IO reads. Fails closed (`false`) on any discrepancy or non-undoable effect.
+///
+/// The info trees the command returns are not compared. The module's later linters read them, so a command that puts
+/// data derived from the path in an info tree, read later by a linter that does not itself inspect `fileName`, is
+/// published as portable. Comparing them needs a comparison up to a renaming of the metavariables and free variables
+/// each pass makes: the engine numbers its own monotonically, so Pass 2's names and the `MetavarContext` maps keyed
+/// by them differ from Pass 1's.
 #[allow(clippy::too_many_arguments)]
 fn verify_command_file_name_non_interference<C: Core>(
     rt: &mut Rt<MetaHost<C>>,
@@ -4177,6 +4210,8 @@ fn verify_command_file_name_non_interference<C: Core>(
     if let Some(ckpt) = frontend_ckpt_before {
         rt.without_ref_undo(|rt| restore_frontend_linter_refs_rt(rt, ckpt));
     }
+    // The engine's cache keeps nothing Pass 1 stored: Pass 2 computes from what the command started with.
+    rt.elab().m.engine().xcache_keep_stored_by(xcache_stored0);
     crate::elab::hygiene::set_next_scope(quot_next_before);
     if rt.elab().reset_generation == generation {
         state::restore_base(rt);
@@ -4195,6 +4230,10 @@ fn verify_command_file_name_non_interference<C: Core>(
     let switched = switch_source_file_obj(rt, probe_file_obj, false).is_ok();
     let mut verified = false;
     if switched {
+        // Pass 2's context has the probe's file name, but Lean code may have kept the real one in its state before
+        // (a reference cell, an extension), which Pass 2 would then read as Pass 1 does: Pass 2 tracks the real object,
+        // and any inspection of it fails the probe.
+        rt.track_file_name(real_file_obj.borrow().addr());
         let saved_obs2 = rt.io.swap_observed(Some(Default::default()));
         rt.io.set_path_redirect(vec![target.probe_root.clone()], target.pkg_root.clone());
         let (saved_inv2, cmd_inv2) = env::enter_cell_invocation(rt);
@@ -4205,8 +4244,24 @@ fn verify_command_file_name_non_interference<C: Core>(
         let parent2 = rt.host.scope_frame.replace(scopes::CommandFrame::default());
         let probing = std::mem::replace(&mut rt.host.in_file_name_probe, true);
         rt.host.lean_commands += 1;
-        let r2 = run(rt, spec.clone());
-        let snap2_raw = if r2.is_ok() { force_new_snapshot_tasks(rt, snap_before) } else { Ok(None) };
+        // Pass 2 runs with a metavariable state of its own (`state::isolated_metavariables`): the universe
+        // metavariables Pass 1 left in the engine do not reach the context Pass 2's Lean code sees (through the
+        // level extensions and the named-level log, which restoring the base keeps), and Pass 1's numbering and
+        // handles are as Pass 1 left them after.
+        // Its messages are rendered inside, while the metavariable names they print are Pass 2's.
+        let (r2, read_kept_file_name, sync_msgs2, snap_msgs2) = state::isolated_metavariables(rt, |rt| {
+            let r2 = run(rt, spec.clone());
+            let snap2_raw = if r2.is_ok() { force_new_snapshot_tasks(rt, snap_before) } else { Ok(None) };
+            let sync_msgs2 = render_sync_msgs_since(rt, msg_count_before);
+            let snap_msgs2 = match &snap2_raw {
+                Ok(opt) => render_snapshot_msgs(rt, opt.as_ref()).ok(),
+                Err(_) => None,
+            };
+            // After rendering, which runs a message's lazy parts, as Pass 1's rendering did.
+            let read_kept_file_name = rt.file_name_observed();
+            Ok((r2, read_kept_file_name, sync_msgs2, snap_msgs2))
+        })
+        .unwrap_or_else(|t| (Err(t), true, Vec::new(), None));
         rt.host.lean_commands -= 1;
         rt.host.in_file_name_probe = probing;
         let scope_frame2 = std::mem::replace(&mut rt.host.scope_frame, parent2).unwrap();
@@ -4272,14 +4327,10 @@ fn verify_command_file_name_non_interference<C: Core>(
             (e.aux_name_base, e.aux_name_idx, e.aux_name_parents.clone())
         };
         let quot_next_after_2 = crate::elab::hygiene::next_scope();
-        let sync_msgs2 = render_sync_msgs_since(rt, msg_count_before);
-        let snap_msgs2 = match &snap2_raw {
-            Ok(opt) => render_snapshot_msgs(rt, opt.as_ref()).ok(),
-            Err(_) => None,
-        };
         let console_diff2 = rt.elab().module_messages.diff_since(mod_msgs_mark);
 
-        let pass2_clean = refs_match
+        let pass2_clean = !read_kept_file_name
+            && refs_match
             && aux_name_after_1 == aux_name_after_2
             && quot_next_after_1 == quot_next_after_2
             && scope_frame2.is_unchanged()
@@ -4315,9 +4366,8 @@ fn verify_command_file_name_non_interference<C: Core>(
         if let Ok(e0) = env::Env::of(env0_root.ref_handle()) {
             env::end_forwarded(rt, forwarded0, e0);
         }
-        if let Ok(true) = forget_unseen(rt, epoch0, env0_root.ref_handle()) {
-            rt.elab().m.engine().xcache_keep_stored_by(xcache_stored0);
-        }
+        let _ = forget_unseen(rt, epoch0, env0_root.ref_handle());
+        rt.elab().m.engine().xcache_keep_stored_by(xcache_stored0);
     }
 
     rt.without_ref_undo(|rt| {
@@ -4532,12 +4582,17 @@ pub fn record_file_reads<C: Core>(e: &mut Elab<C>) {
 /// lexical paths and builtin static-relative `include_str` provenance, which ends the recording. Returns `None`
 /// (declining cache publication) if the meta runtime or observation state is unavailable, or if elaboration observed
 /// `symlinkMetadata` (`lstat`), `readDir` (`listed`), or a `metadata` (`stat`) call on a non-regular file (such as a
-/// directory) or non-`NotFound` error that `UserCache` cannot content-hash.
+/// directory) or non-`NotFound` error that `UserCache` cannot content-hash. A read of the current directory or a resolved
+/// path, which are the checkout's own path, marks `fileName` observed, so it precedes [`take_file_name_observed`].
 pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Option<Vec<lean_rt::prims::io::ObservedRead>> {
     let mut meta = Meta::enter(e)?;
     let observed = meta.rt.io.take_observed()?;
     if !observed.lstat.is_empty() || !observed.listed.is_empty() || observed.stat_untracked {
         return None;
+    }
+    // The current directory and resolved paths are the checkout's own path, as `fileName` is.
+    if observed.cwd || !observed.real.is_empty() {
+        meta.rt.set_file_name_observed(true);
     }
     Some(
         observed
@@ -5154,6 +5209,36 @@ mod trace_messages_tests {
 #[cfg(test)]
 mod startup_cache_tests {
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn workspace_subpack_min_respects_threshold_ratio() {
+        use super::{PackedSection, startup_pack_key, workspace_subpack, workspace_subpack_min};
+        let dir = std::env::temp_dir().join(format!("leap-subpack-ratio-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let h1 = [1u8; 32];
+        let h2 = [2u8; 32];
+        let h3 = [3u8; 32];
+        let h4 = [4u8; 32];
+        // Pack covers 2 of 4 sections (50% count, 50% bytes): passes 1/4, fails 3/4.
+        let entries = vec![
+            (h1, PackedSection { offset: 0, size: 100, root_rel: 0, parts_rel: [0; 4] }),
+            (h2, PackedSection { offset: 100, size: 100, root_rel: 0, parts_rel: [0; 4] }),
+        ];
+        let key = startup_pack_key(entries.iter().map(|(h, e)| (h, e.size)));
+        let idx_path = dir.join("half.idx");
+        let pack_path = dir.join("half.pack");
+        std::fs::write(&pack_path, vec![0u8; 200]).unwrap();
+        std::fs::write(&idx_path, bincode::serialize(&(key, 200usize, entries)).unwrap()).unwrap();
+
+        let wanted: rustc_hash::FxHashSet<[u8; 32]> = [h1, h2, h3, h4].into_iter().collect();
+        assert!(workspace_subpack(&dir, &wanted, 400).is_none());
+        let hit = workspace_subpack_min(&dir, &wanted, 400, 1, 4).expect("1/4 threshold should accept 50% subpack");
+        assert_eq!(hit.0, key);
+        assert_eq!(hit.1, pack_path);
+        assert_eq!(hit.2, idx_path);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn workspace_subpack_requires_compatible_sections_and_version() {
