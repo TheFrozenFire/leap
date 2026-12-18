@@ -2383,6 +2383,128 @@ fn relative(path: &Path, from: &Path) -> std::path::PathBuf {
     from[common..].iter().map(|_| std::path::Component::ParentDir).chain(path[common..].iter().copied()).collect()
 }
 
+/// Raw decoded tables from a lazy dependency snapshot directory, used to extend a base snapshot
+/// with additional workspace modules without re-reading base `.oleap` artifacts.
+pub struct RawLazyDeps {
+    pub env_names: u32,
+    pub stamp: u64,
+    pub modules: Vec<(crate::artifact::Hash, u64, u64)>,
+    pub consts: Vec<(Name, u32, u32, u32)>,
+    pub wf_map: rustc_hash::FxHashMap<Name, (u32, u32, u32)>,
+    pub structural_map: rustc_hash::FxHashMap<Name, (u32, u32, u32)>,
+    pub repeated: Vec<[u32; 2]>,
+    pub const_index: Vec<u32>,
+    pub module_recs: Vec<ModuleRec>,
+}
+
+/// Fallibly read the raw lazy-deps tables of a published snapshot directory `dir`.
+/// Returns `None` if `dir` is not a lazy snapshot or any file is missing/truncated/corrupt.
+pub fn try_read_lazy_deps_raw(dir: &Path) -> Option<RawLazyDeps> {
+    let env_bytes = std::fs::read(dir.join("env.bin")).ok()?;
+    if env_bytes.len() != 24 {
+        return None;
+    }
+    let env_names = u32::from_le_bytes(env_bytes[0..4].try_into().ok()?);
+    // Lazy snapshots write zero levels, level lists, bignats, strs, and kvs.
+    if env_bytes[4..24].iter().any(|&b| b != 0) {
+        return None;
+    }
+    let stamp_bytes = std::fs::read(dir.join("stamp.bin")).ok()?;
+    let stamp = u64::from_le_bytes(stamp_bytes.try_into().ok()?);
+    let const_index_bytes = std::fs::read(dir.join("const_index.bin")).ok()?;
+    if const_index_bytes.len() % 4 != 0 {
+        return None;
+    }
+    let mut const_index = vec![0u32; const_index_bytes.len() / 4];
+    bytemuck::cast_slice_mut::<u32, u8>(&mut const_index).copy_from_slice(&const_index_bytes);
+
+    let mod_recs_bytes = std::fs::read(dir.join("modules.bin")).ok()?;
+    let rec_sz = std::mem::size_of::<ModuleRec>();
+    if mod_recs_bytes.len() % rec_sz != 0 {
+        return None;
+    }
+    let mut module_recs = vec![ModuleRec { hash: 0, bounds: [0; 8] }; mod_recs_bytes.len() / rec_sz];
+    bytemuck::cast_slice_mut::<ModuleRec, u8>(&mut module_recs).copy_from_slice(&mod_recs_bytes);
+
+    let data = std::fs::read(dir.join(LAZY_DEPS_FILE)).ok()?;
+    if data.len() < 8 || &data[..8] != LAZY_DEPS_MAGIC {
+        return None;
+    }
+    let mut pos = 8usize;
+    let take = |pos: &mut usize, n: usize| -> Option<&[u8]> {
+        let end = pos.checked_add(n)?;
+        let slice = data.get(*pos..end)?;
+        *pos = end;
+        Some(slice)
+    };
+    let take_u32 = |pos: &mut usize| -> Option<u32> {
+        Some(u32::from_le_bytes(take(pos, 4)?.try_into().ok()?))
+    };
+    let take_u64 = |pos: &mut usize| -> Option<u64> {
+        Some(u64::from_le_bytes(take(pos, 8)?.try_into().ok()?))
+    };
+    let fb_len = take_u32(&mut pos)? as usize;
+    let _ = std::str::from_utf8(take(&mut pos, fb_len)?).ok()?;
+    let n_mods = take_u32(&mut pos)? as usize;
+    let mut modules = Vec::with_capacity(n_mods);
+    for _ in 0..n_mods {
+        let hash: crate::artifact::Hash = take(&mut pos, 32)?.try_into().ok()?;
+        let offset = take_u64(&mut pos)?;
+        let len = take_u64(&mut pos)?;
+        modules.push((hash, offset, len));
+    }
+    let n_consts = take_u32(&mut pos)? as usize;
+    let mut consts = Vec::with_capacity(n_consts);
+    for _ in 0..n_consts {
+        let name = Name(take_u32(&mut pos)?);
+        let mod_idx = take_u32(&mut pos)?;
+        let const_idx = take_u32(&mut pos)?;
+        let lparams = take_u32(&mut pos)?;
+        consts.push((name, mod_idx, const_idx, lparams));
+    }
+    let n_wf = take_u32(&mut pos)? as usize;
+    let mut wf_map = rustc_hash::FxHashMap::with_capacity_and_hasher(n_wf, Default::default());
+    for _ in 0..n_wf {
+        let name = Name(take_u32(&mut pos)?);
+        wf_map.insert(name, (take_u32(&mut pos)?, take_u32(&mut pos)?, take_u32(&mut pos)?));
+    }
+    let n_struct = take_u32(&mut pos)? as usize;
+    let mut structural_map = rustc_hash::FxHashMap::with_capacity_and_hasher(n_struct, Default::default());
+    for _ in 0..n_struct {
+        let name = Name(take_u32(&mut pos)?);
+        structural_map.insert(name, (take_u32(&mut pos)?, take_u32(&mut pos)?, take_u32(&mut pos)?));
+    }
+    let n_rep = take_u32(&mut pos)? as usize;
+    let mut repeated = Vec::with_capacity(n_rep);
+    for _ in 0..n_rep {
+        let prev = take_u32(&mut pos)?;
+        let next = take_u32(&mut pos)?;
+        if prev >= next || (next as usize) >= n_consts {
+            return None;
+        }
+        repeated.push([prev, next]);
+    }
+    if pos != data.len() || module_recs.len() != n_mods {
+        return None;
+    }
+    if let Some(last) = module_recs.last()
+        && last.bounds[7] as usize != n_consts
+    {
+        return None;
+    }
+    Some(RawLazyDeps {
+        env_names,
+        stamp,
+        modules,
+        consts,
+        wf_map,
+        structural_map,
+        repeated,
+        const_index,
+        module_recs,
+    })
+}
+
 fn read_lazy_deps(
     path: &Path,
     artifacts_dir: Option<&Path>,

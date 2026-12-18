@@ -2020,6 +2020,32 @@ impl Info {
     pub fn read(dir: &std::path::Path, stamp: u64) -> Info {
         flat::read_elab(dir, stamp, SCHEMA)
     }
+    /// Fallibly load `dir` if `elab.bin`, `simp.bin`, and `inst.bin` all exist and match `(stamp, SCHEMA)`.
+    pub fn try_read(dir: &std::path::Path, stamp: u64) -> Option<Info> {
+        use std::io::Read;
+        let check_header = |file: &str, min_len: usize, stamp_off: usize, schema_off: usize| -> bool {
+            let Ok(mut f) = std::fs::File::open(dir.join(file)) else { return false };
+            let Ok(meta) = f.metadata() else { return false };
+            if (meta.len() as usize) < min_len {
+                return false;
+            }
+            let need = (stamp_off + 8).max(schema_off + 8);
+            let mut buf = vec![0u8; need];
+            if f.read_exact(&mut buf).is_err() {
+                return false;
+            }
+            let s_stamp = u64::from_le_bytes(buf[stamp_off..stamp_off + 8].try_into().unwrap());
+            let s_schema = u64::from_le_bytes(buf[schema_off..schema_off + 8].try_into().unwrap());
+            s_stamp == stamp && s_schema == SCHEMA
+        };
+        if !check_header("elab.bin", 24 + 8 * 29, 0, 8)
+            || !check_header("simp.bin", 16, 0, 8)
+            || !check_header("inst.bin", 56, 8, 16)
+        {
+            return None;
+        }
+        Some(flat::read_elab(dir, stamp, SCHEMA))
+    }
     pub fn red(&self, n: Name) -> Red {
         self.red.lookup(n)
     }

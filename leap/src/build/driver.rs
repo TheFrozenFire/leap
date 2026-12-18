@@ -613,20 +613,30 @@ fn build_with(
     let export_key = super::cache::parser_plan(parse, &plan);
     let plan_cache = snap.join(format!("parser-plan-{export_key}.bin"));
     let mut pexport = crate::parse::cache::load_export(&plan_cache, &mut m.st.names).unwrap_or_else(|| {
-        // The dependencies' parser entries are their artifacts'.
-        let mut export = crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names);
-        // Read the builtin state and resolve its initializer names in the same set as their declarations.
-        if let Some((boot, parser)) = bootstrap.as_ref().zip(bootstrap_parser.as_ref()) {
-            let builtin = crate::parse::state::Export::load(parser.to_str().expect("bootstrap parser path"), &mut m.st.names).take_builtin();
-            export.set_builtin(boot.renaming(&mut m.st.names).apply(builtin));
+        let extended = if matches!(inputs, super::Inputs::Plan { .. })
+            && bootstrap.is_none()
+        {
+            try_extend_parser_export(&snap, cache_source, parse, &set, &set_renames, &mut m.st.names)
         } else {
-            let pairs: Vec<_> = set_renamed.iter().map(|(&a, &b)| (a, b)).collect();
-            let builtin = export.take_builtin();
-            export.set_builtin(super::equiv::RecordRenaming::new(&m.st.names, &pairs).apply(builtin));
-        }
-        for (name, module) in set.parser_modules(&mut m.st.names) {
-            export.add(name, module);
-        }
+            None
+        };
+        let export = extended.unwrap_or_else(|| {
+            // The dependencies' parser entries are their artifacts'.
+            let mut export = crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names);
+            // Read the builtin state and resolve its initializer names in the same set as their declarations.
+            if let Some((boot, parser)) = bootstrap.as_ref().zip(bootstrap_parser.as_ref()) {
+                let builtin = crate::parse::state::Export::load(parser.to_str().expect("bootstrap parser path"), &mut m.st.names).take_builtin();
+                export.set_builtin(boot.renaming(&mut m.st.names).apply(builtin));
+            } else {
+                let pairs: Vec<_> = set_renamed.iter().map(|(&a, &b)| (a, b)).collect();
+                let builtin = export.take_builtin();
+                export.set_builtin(super::equiv::RecordRenaming::new(&m.st.names, &pairs).apply(builtin));
+            }
+            for (name, module) in set.parser_modules(&mut m.st.names) {
+                export.add(name, module);
+            }
+            export
+        });
         assert_eq!(super::cache::parser_plan(parse, &plan), export_key, "parser export changed while preparing its import plan");
         crate::parse::cache::save_export(&plan_cache, &m.st.names, first_export_name, export)
     });
@@ -644,7 +654,7 @@ fn build_with(
     // before any workspace names are interned.
     let shared_base_ps = if matches!(inputs, super::Inputs::Plan { .. }) && bootstrap.is_none() && !toolchain {
         let first_base_parser_name = m.st.names.len();
-        let base_parser_key = super::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[]);
+        let base_parser_key = super::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[pexport.names_fingerprint()]);
         let base_parser_cache = snap.join(format!("parsers-base-{base_parser_key}.bin"));
         if let Some(ps) = crate::parse::cache::load(&base_parser_cache, &mut m.st) {
             Some((ps, true))
@@ -1717,6 +1727,124 @@ fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mu
 pub(super) const SET_DATA: &str = "set-data.json";
 /// Sparse export forms from the dependency set, indexed before same-named declarations are merged.
 pub(super) const SET_PARTIAL_AXIOMS: &str = "partial-axioms.bin";
+/// Metadata recorded when a snapshot was extended directly from an earlier published base prefix snapshot.
+const BASE_PREFIX_META: &str = "base-prefix.bin";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct BasePrefixMeta {
+    base_snap_key: String,
+    base_set_key: crate::artifact::Hash,
+    base_stamp: u64,
+    base_env_names: u32,
+    layers_base: u32,
+}
+
+fn try_acquire_base_snapshot_lease(source: &Path, key: &str) -> Option<super::cache::Lease> {
+    if let Some(lease) = super::cache::Lease::try_acquire_bundled(key) {
+        return Some(lease);
+    }
+    if let Some(lease) = super::cache::Lease::try_acquire_existing(source, key) {
+        return Some(lease);
+    }
+    if source.file_name() == Some(std::ffi::OsStr::new("ws-snapshots")) {
+        let base_source = crate::elab::lean_meta::cache_dir();
+        if base_source != source
+            && let Some(lease) = super::cache::Lease::try_acquire_existing(&base_source, key)
+        {
+            return Some(lease);
+        }
+    }
+    None
+}
+
+struct LoadedBaseSnapshot {
+    raw: crate::env::RawLazyDeps,
+    set_data: Vec<super::deps::SetModuleData>,
+    visibility_lines: Vec<String>,
+    partial_axioms: Vec<(u32, crate::kernel::worker::WireName)>,
+    names: crate::name::Names,
+    info: crate::info::Info,
+}
+
+fn try_load_base_snapshot(base_dir: &Path, prefix: &[super::deps::Module]) -> Option<LoadedBaseSnapshot> {
+    let raw = crate::env::try_read_lazy_deps_raw(base_dir)?;
+    if raw.modules.len() != prefix.len()
+        || !raw.modules.iter().zip(prefix).all(|((h, _, _), m)| *h == m.hash)
+    {
+        return None;
+    }
+    let set_data: Vec<super::deps::SetModuleData> =
+        serde_json::from_slice(&std::fs::read(base_dir.join(SET_DATA)).ok()?).ok()?;
+    if set_data.len() != prefix.len() {
+        return None;
+    }
+    let visibility_text = std::fs::read_to_string(base_dir.join("visibility.jsonl")).ok()?;
+    let visibility_lines: Vec<String> = visibility_text.lines().map(str::to_owned).collect();
+    if visibility_lines.len() != prefix.len() {
+        return None;
+    }
+    let partial_axioms: Vec<(u32, crate::kernel::worker::WireName)> =
+        bincode::deserialize(&std::fs::read(base_dir.join(SET_PARTIAL_AXIOMS)).ok()?).ok()?;
+    let names = crate::name::Names::try_open_base(base_dir)?;
+    if names.len() != raw.env_names as usize {
+        return None;
+    }
+    let info = crate::info::Info::try_read(base_dir, raw.stamp)?;
+    Some(LoadedBaseSnapshot { raw, set_data, visibility_lines, partial_axioms, names, info })
+}
+
+fn try_extend_parser_export(
+    snap: &Path,
+    cache_source: &Path,
+    parse: &Path,
+    set: &super::deps::DependencySet,
+    set_renames: &FxHashMap<u32, Vec<(Name, Name)>>,
+    names: &mut crate::name::Names,
+) -> Option<crate::parse::state::Export> {
+    let meta: BasePrefixMeta = bincode::deserialize(&std::fs::read(snap.join(BASE_PREFIX_META)).ok()?).ok()?;
+    let layers_base = meta.layers_base as usize;
+    if layers_base == 0
+        || layers_base >= set.modules.len()
+        || set_renames.keys().any(|&k| k as usize >= layers_base)
+    {
+        return None;
+    }
+    let actual_base_key = super::deps::DependencySet::key_of(set.modules[..layers_base].iter().map(|m| &m.hash));
+    if actual_base_key != meta.base_set_key {
+        return None;
+    }
+    let base_lease = try_acquire_base_snapshot_lease(cache_source, &meta.base_snap_key)?;
+    let base_dir = &base_lease.path;
+    let stamp_bytes = std::fs::read(base_dir.join("stamp.bin")).ok()?;
+    let stamp = u64::from_le_bytes(stamp_bytes.try_into().ok()?);
+    let env_bytes = std::fs::read(base_dir.join("env.bin")).ok()?;
+    if env_bytes.len() != 24 {
+        return None;
+    }
+    let env_names = u32::from_le_bytes(env_bytes[0..4].try_into().ok()?);
+    if stamp != meta.base_stamp || env_names != meta.base_env_names || names.len() < env_names as usize {
+        return None;
+    }
+    let base_plan = bincode::serialize(&("plan-v1", meta.base_set_key)).ok()?;
+    let base_export_key = super::cache::parser_plan(parse, &base_plan);
+    let base_plan_cache = base_dir.join(format!("parser-plan-{base_export_key}.bin"));
+    let mid_delta = crate::parse::cache::read_pre_names(&base_plan_cache, env_names as usize)?;
+    let export = crate::parse::cache::extend_export_from_base(
+        &base_plan_cache,
+        env_names as usize,
+        mid_delta,
+        names,
+        |names| set.parser_modules_from(layers_base, names),
+    )?;
+    if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
+        eprintln!(
+            "  parser-plan: extended base prefix {layers_base}/{} modules",
+            set.modules.len()
+        );
+    }
+    drop(base_lease);
+    Some(export)
+}
 
 pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, source: &Path) -> super::cache::Lease {
     deps_snapshot_with_progress(set, snap, source, &mut |_| {})
@@ -1746,49 +1874,177 @@ fn deps_snapshot_with_hook(
     lease.prepare_snapshot(|temp| {
         use crate::artifact::Section;
         on_phase("Preparing startup snapshot (loading dependencies)...");
-        let (set_data, visibility_lines, raw_partial_axioms) = set.snapshot_module_data();
-        startup_phase("cache module data", &mut phase);
-        let mut st = crate::env::Store::empty();
-        // Partial axiom exports from each module's ModuleData (no constant decoding needed).
-        let mut partial_axioms = Vec::new();
-        {
-            let mut scratch = crate::name::Names::new();
-            for (k, axioms) in raw_partial_axioms.iter().enumerate() {
-                for j in axioms {
-                    let n = crate::info::name(&mut scratch, j);
-                    partial_axioms.push((k as u32, crate::kernel::worker::wire_name(&scratch, n)));
+
+        // Try extending an already-published base prefix snapshot (typically the external dependency layer)
+        // so workspace-suffix snapshots avoid re-reading and re-indexing thousands of unchanged base modules.
+        let mut base_lease_guard: Option<super::cache::Lease> = None;
+        let mut base_prefix_meta: Option<BasePrefixMeta> = None;
+        let mut extended_state: Option<(
+            usize,
+            LoadedBaseSnapshot,
+            Vec<super::deps::SetModuleData>,
+            Vec<String>,
+            Vec<Vec<serde_json::Value>>,
+        )> = None;
+        if let Some(layers) = set.layers {
+            let mut candidates = Vec::new();
+            for n in [layers.base, layers.toolchain] {
+                if n > 0 && n < set.modules.len() && !candidates.contains(&n) {
+                    candidates.push(n);
+                }
+            }
+            for n in candidates {
+                let base_set_key = super::deps::DependencySet::key_of(set.modules[..n].iter().map(|m| &m.hash));
+                let base_snap_key = super::cache::dependency_set(&base_set_key);
+                let Some(b_lease) = try_acquire_base_snapshot_lease(source, &base_snap_key) else { continue };
+                let (suffix_data, suffix_vis, suffix_axioms) = set.snapshot_module_data_range(n);
+                if suffix_data.iter().any(|d| !d.renames.is_empty()) {
+                    continue;
+                }
+                if let Some(loaded) = try_load_base_snapshot(&b_lease.path, &set.modules[..n]) {
+                    base_prefix_meta = Some(BasePrefixMeta {
+                        base_snap_key,
+                        base_set_key,
+                        base_stamp: loaded.raw.stamp,
+                        base_env_names: loaded.raw.env_names,
+                        layers_base: n as u32,
+                    });
+                    base_lease_guard = Some(b_lease);
+                    extended_state = Some((n, loaded, suffix_data, suffix_vis, suffix_axioms));
+                    break;
                 }
             }
         }
-        let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
-        on_module_data(&partial_axioms, &is_module);
-        std::fs::write(temp.join(SET_PARTIAL_AXIOMS), bincode::serialize(&partial_axioms).expect("the set's partial axiom exports"))
+
+        let (
+            start_mod,
+            set_data,
+            visibility_lines,
+            mut st,
+            mut info,
+            from_added,
+            from_inst,
+            mut lazy_modules,
+            mut lazy_consts,
+            mut const_index,
+            mut repeated,
+            mut module_recs,
+            mut wf_map,
+            mut structural_map,
+        ) = if let Some((n, loaded, suffix_data, suffix_vis, suffix_axioms)) = extended_state {
+            startup_phase("cache module data", &mut phase);
+            if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
+                eprintln!("  deps_snapshot: extended base prefix {n}/{} modules", set.modules.len());
+            }
+            let mut set_data = loaded.set_data;
+            set_data.extend(suffix_data);
+            let mut visibility_lines = loaded.visibility_lines;
+            visibility_lines.extend(suffix_vis);
+            let mut partial_axioms = loaded.partial_axioms;
+            {
+                let mut scratch = crate::name::Names::new();
+                for (offset, axioms) in suffix_axioms.iter().enumerate() {
+                    let k = (n + offset) as u32;
+                    for j in axioms {
+                        let nm = crate::info::name(&mut scratch, j);
+                        partial_axioms.push((k, crate::kernel::worker::wire_name(&scratch, nm)));
+                    }
+                }
+            }
+            let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
+            on_module_data(&partial_axioms, &is_module);
+            std::fs::write(
+                temp.join(SET_PARTIAL_AXIOMS),
+                bincode::serialize(&partial_axioms).expect("the set's partial axiom exports"),
+            )
             .expect("write the set's partial axiom exports");
-        drop(partial_axioms);
-        drop(raw_partial_axioms);
-        // Apply `head.jsonl` (renamed for the set's auxiliary declarations) before module records.
-        let mut info = crate::info::Info::default();
-        {
-            let mut scratch = crate::name::Names::new();
-            let pairs: Vec<_> = super::deps::renames(&set_data, &mut scratch).into_iter().flatten().collect();
-            let renaming = super::equiv::RecordRenaming::new(&scratch, &pairs);
-            let head = std::fs::read_to_string(set.dir.join("head.jsonl")).expect("the set's head.jsonl");
-            let head: String = head.lines().filter(|l| !l.is_empty())
-                .map(|l| renaming.apply(crate::json::from_str_deep(l).expect("a head.jsonl record")).to_string() + "\n").collect();
-            info.load_bytes(&mut st.names, head.as_bytes(), crate::info::ALWAYS, "head.jsonl");
-        }
+            drop(partial_axioms);
+            let mut st = crate::env::Store::empty();
+            st.names = loaded.names;
+            let info = loaded.info;
+            let from_added = info.added_len();
+            let from_inst = info.instances.len();
+            let mut lazy_modules = loaded.raw.modules;
+            lazy_modules.reserve(set.modules.len() - n);
+            let mut module_recs = loaded.raw.module_recs;
+            module_recs.reserve(set.modules.len() - n);
+            (
+                n,
+                set_data,
+                visibility_lines,
+                st,
+                info,
+                Some(from_added),
+                Some(from_inst),
+                lazy_modules,
+                loaded.raw.consts,
+                loaded.raw.const_index,
+                loaded.raw.repeated,
+                module_recs,
+                loaded.raw.wf_map,
+                loaded.raw.structural_map,
+            )
+        } else {
+            let (set_data, visibility_lines, raw_partial_axioms) = set.snapshot_module_data();
+            startup_phase("cache module data", &mut phase);
+            let mut st = crate::env::Store::empty();
+            // Partial axiom exports from each module's ModuleData (no constant decoding needed).
+            let mut partial_axioms = Vec::new();
+            {
+                let mut scratch = crate::name::Names::new();
+                for (k, axioms) in raw_partial_axioms.iter().enumerate() {
+                    for j in axioms {
+                        let n = crate::info::name(&mut scratch, j);
+                        partial_axioms.push((k as u32, crate::kernel::worker::wire_name(&scratch, n)));
+                    }
+                }
+            }
+            let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
+            on_module_data(&partial_axioms, &is_module);
+            std::fs::write(
+                temp.join(SET_PARTIAL_AXIOMS),
+                bincode::serialize(&partial_axioms).expect("the set's partial axiom exports"),
+            )
+            .expect("write the set's partial axiom exports");
+            drop(partial_axioms);
+            drop(raw_partial_axioms);
+            // Apply `head.jsonl` (renamed for the set's auxiliary declarations) before module records.
+            let mut info = crate::info::Info::default();
+            {
+                let mut scratch = crate::name::Names::new();
+                let pairs: Vec<_> = super::deps::renames(&set_data, &mut scratch).into_iter().flatten().collect();
+                let renaming = super::equiv::RecordRenaming::new(&scratch, &pairs);
+                let head = std::fs::read_to_string(set.dir.join("head.jsonl")).expect("the set's head.jsonl");
+                let head: String = head
+                    .lines()
+                    .filter(|l| !l.is_empty())
+                    .map(|l| renaming.apply(crate::json::from_str_deep(l).expect("a head.jsonl record")).to_string() + "\n")
+                    .collect();
+                info.load_bytes(&mut st.names, head.as_bytes(), crate::info::ALWAYS, "head.jsonl");
+            }
+            (
+                0,
+                set_data,
+                visibility_lines,
+                st,
+                info,
+                None,
+                None,
+                Vec::with_capacity(set.modules.len()),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::with_capacity(set.modules.len()),
+                FxHashMap::default(),
+                FxHashMap::default(),
+            )
+        };
+
         let empty_renames = FxHashMap::default();
-        let mut lazy_modules = Vec::with_capacity(set.modules.len());
-        let mut lazy_consts: Vec<(Name, u32, u32, u32)> = Vec::new();
-        let mut const_index_map: FxHashMap<Name, u32> = FxHashMap::default();
-        let mut repeated: Vec<[u32; 2]> = Vec::new();
-        let mut module_recs: Vec<crate::env::ModuleRec> = Vec::with_capacity(set.modules.len());
-        let mut wf_map: FxHashMap<Name, (u32, u32, u32)> = FxHashMap::default();
-        let mut structural_map: FxHashMap<Name, (u32, u32, u32)> = FxHashMap::default();
         on_phase("Preparing startup snapshot (indexing declarations and metadata)...");
         const BATCH: usize = 256;
-        for (base_k, chunk) in set.modules.chunks(BATCH).enumerate() {
-            let start_k = base_k * BATCH;
+        for (base_k, chunk) in set.modules[start_mod..].chunks(BATCH).enumerate() {
+            let start_k = start_mod + base_k * BATCH;
             let loaded = super::par::map(chunk, |module| {
                 let a = module.open();
                 let (const_off, const_len, _) = a.place(Section::Constants).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
@@ -1813,7 +2069,12 @@ fn deps_snapshot_with_hook(
                     // Independent imports may prove the same theorem with different dependencies.
                     // Preserve each row so the importing module can select the last subsuming proof.
                     let idx = lazy_consts.len() as u32;
-                    if let Some(prev) = const_index_map.insert(name, idx) {
+                    let name_idx = name.0 as usize;
+                    if name_idx >= const_index.len() {
+                        const_index.resize(name_idx + 1, u32::MAX);
+                    }
+                    let prev = std::mem::replace(&mut const_index[name_idx], idx);
+                    if prev != u32::MAX {
                         repeated.push([prev, idx]);
                     }
                     lazy_consts.push((name, k as u32, i as u32, lparams));
@@ -1830,13 +2091,11 @@ fn deps_snapshot_with_hook(
                 info.load_bytes(&mut st.names, &rec_bytes, k as u32, &module.header.module);
             }
         }
-        drop(const_index_map);
         startup_phase("cache lazy index & metadata", &mut phase);
-        info.view(&st.names, |_, _| true);
-        let max_const_name = lazy_consts.iter().map(|&(n, ..)| n.0 as usize + 1).max().unwrap_or(0);
-        let mut const_index = vec![u32::MAX; max_const_name];
-        for (idx, &(name, ..)) in lazy_consts.iter().enumerate() {
-            const_index[name.0 as usize] = idx as u32;
+        if let (Some(fa), Some(fi)) = (from_added, from_inst) {
+            info.extend_full_view(fa, fi);
+        } else {
+            info.view(&st.names, |_, _| true);
         }
         let wf_lazy: Vec<_> = wf_map.into_iter().map(|(n, (m, i, owner))| (n, m, i, owner)).collect();
         let structural_lazy: Vec<_> = structural_map.into_iter().map(|(n, (m, i, owner))| (n, m, i, owner)).collect();
@@ -1868,6 +2127,14 @@ fn deps_snapshot_with_hook(
         drop((lazy_modules, lazy_consts, wf_lazy, structural_lazy, const_index, module_recs, repeated, modules_txt, imports_txt, visibility_jsonl, export_format, st));
         info.save(temp, stamp).expect("save the dependencies' elaboration data");
         drop(info);
+        if let Some(meta) = &base_prefix_meta {
+            std::fs::write(
+                temp.join(BASE_PREFIX_META),
+                bincode::serialize(meta).expect("serialize base prefix metadata"),
+            )
+            .expect("write base prefix metadata");
+        }
+        drop(base_lease_guard);
         std::fs::write(temp.join(SET_DATA), serde_json::to_vec(&set_data).expect("the set's module data")).expect("write the set's module data");
         startup_phase("cache snapshot write", &mut phase);
     }).expect("prepare dependency snapshot");
@@ -4851,5 +5118,269 @@ mod tests {
         f.build = None;
         f.stand_in = Some(Cause::Panic("stand-in failed".into()));
         assert!(!super::needs_dedicated_kernel(Some(&f), false, false, true));
+    }
+
+    #[test]
+    fn base_prefix_extension_matches_full_snapshot_and_parser_export() {
+        use crate::artifact::{DirectImport, Header, Origin, Section};
+        use crate::build::const_section;
+        use crate::build::deps::{DependencySet, Layers, BUILTIN_PARSER};
+        use crate::env::{Const, Env, Kind, Store};
+        use crate::record::{Record, Tag};
+
+        let root = std::env::temp_dir().join(format!("leap-driver-base-ext-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = root.join("store");
+        std::fs::create_dir_all(&store).unwrap();
+        let head = root.join("head.jsonl");
+        let parse = root.join("parse.jsonl");
+        std::fs::write(&head, "").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"tokens\":[\"t0\"]}}\n").unwrap();
+
+        let make_art = |mod_name: &str, direct: Vec<DirectImport>, const_names: &[&str], recs: &[Record], parser_entries: serde_json::Value, renames: serde_json::Value, partial_axioms: serde_json::Value| {
+            let mut st = Store::empty();
+            let prop = st.prop();
+            let mut cs = Vec::new();
+            for &cn in const_names {
+                let n = st.names.of(cn);
+                cs.push(Const { name: n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false });
+            }
+            let refs: Vec<&Const> = cs.iter().collect();
+            let const_bytes = const_section::write(&st, &refs, &Env::new(Vec::new()));
+            let rec_bytes = crate::record_bin::encode(&st.names, recs);
+            let imports_json: Vec<serde_json::Value> = direct.iter().map(|d| {
+                serde_json::json!({ "module": d.module, "exported": d.public, "all": d.all })
+            }).collect();
+            let mod_json = serde_json::json!({
+                "renames": renames,
+                "recursion": {},
+                "visibility": { "module": false, "defs": [] },
+                "partial_axioms": partial_axioms,
+                "imports": imports_json,
+                "parser": parser_entries,
+            });
+            let mod_bytes = serde_json::to_vec(&mod_json).unwrap();
+            let hdr = Header { module: mod_name.into(), origin: Origin::Built, base: [1; 32], direct };
+            crate::artifact::store(
+                &store,
+                &hdr,
+                &[],
+                &[
+                    (Section::Constants, &const_bytes),
+                    (Section::Records, &rec_bytes),
+                    (Section::Module, &mod_bytes),
+                ],
+            )
+            .unwrap()
+        };
+
+        // Base module M0: declares A and Dup, adds Protected(A) + Reducibility(A) + parser token/kind.
+        let mut st_rec = Store::empty();
+        let n_a = st_rec.names.of("M0.A");
+        let n_b = st_rec.names.of("M1.B");
+        let h0 = {
+            let mut st = Store::empty();
+            let prop = st.prop();
+            let a = st.names.of("M0.A");
+            let dup = st.names.of("Shared.Dup");
+            let cs = vec![
+                Const { name: a, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false },
+                Const { name: dup, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false },
+            ];
+            let refs: Vec<&Const> = cs.iter().collect();
+            let const_bytes = const_section::write(&st, &refs, &Env::new(Vec::new()));
+            let rec_bytes = crate::record_bin::encode(&st.names, &[
+                Record::Tag(Tag::Protected, a),
+                Record::Reducibility { name: a, status: "reducible".into(), scope: None },
+            ]);
+            let mod_bytes = serde_json::to_vec(&serde_json::json!({
+                "renames": [],
+                "recursion": {},
+                "visibility": { "module": false, "defs": [] },
+                "partial_axioms": [["M0", "PA"]],
+                "imports": [],
+                "parser": [
+                    { "token": "tok0" },
+                    { "kind": ["M0", "Kind0"] }
+                ],
+            })).unwrap();
+            let hdr = Header { module: "M0".into(), origin: Origin::Built, base: [1; 32], direct: vec![] };
+            crate::artifact::store(&store, &hdr, &[], &[
+                (Section::Constants, &const_bytes),
+                (Section::Records, &rec_bytes),
+                (Section::Module, &mod_bytes),
+            ]).unwrap()
+        };
+        let _ = (n_a, n_b);
+
+        // Suffix module M1: imports M0, declares M1.B and repeats Shared.Dup, overrides Reducibility(M0.A).
+        let h1 = {
+            let mut st = Store::empty();
+            let prop = st.prop();
+            let b = st.names.of("M1.B");
+            let a = st.names.of("M0.A");
+            let dup = st.names.of("Shared.Dup");
+            let cs = vec![
+                Const { name: b, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false },
+                Const { name: dup, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false },
+            ];
+            let refs: Vec<&Const> = cs.iter().collect();
+            let const_bytes = const_section::write(&st, &refs, &Env::new(Vec::new()));
+            let rec_bytes = crate::record_bin::encode(&st.names, &[
+                Record::Tag(Tag::Protected, b),
+                Record::Reducibility { name: a, status: "irreducible".into(), scope: None },
+            ]);
+            let mod_bytes = serde_json::to_vec(&serde_json::json!({
+                "renames": [],
+                "recursion": {},
+                "visibility": { "module": false, "defs": [] },
+                "partial_axioms": [["M1", "PA"]],
+                "imports": [{ "module": "M0", "exported": true, "all": false }],
+                "parser": [
+                    { "token": "tok1" },
+                    { "kind": ["M1", "Kind1"] }
+                ],
+            })).unwrap();
+            let hdr = Header {
+                module: "M1".into(),
+                origin: Origin::Built,
+                base: [1; 32],
+                direct: vec![DirectImport { module: "M0".into(), public: true, all: false, meta: false }],
+            };
+            crate::artifact::store(&store, &hdr, &[], &[
+                (Section::Constants, &const_bytes),
+                (Section::Records, &rec_bytes),
+                (Section::Module, &mod_bytes),
+            ]).unwrap()
+        };
+
+        // Suffix module M1_renamed with non-empty renames: must fall back to full build (no BASE_PREFIX_META).
+        let h1_ren = make_art(
+            "M1",
+            vec![DirectImport { module: "M0".into(), public: true, all: false, meta: false }],
+            &["M1.B"],
+            &[],
+            serde_json::json!([]),
+            serde_json::json!([[["Old", "Aux"], ["New", "Aux"]]]),
+            serde_json::json!([]),
+        );
+
+        let empty_dir = root.join("empty-set");
+        crate::build::deps::empty(&head, &parse, &empty_dir);
+        let empty_set = DependencySet::load(&empty_dir);
+
+        let base_dir = root.join("base-set");
+        DependencySet::write(&base_dir, &empty_set, &store, &[("M0".into(), h0)], &head, None);
+        let base_set = DependencySet::load(&base_dir);
+
+        let ext_set_dir = root.join("ext-set");
+        DependencySet::write(
+            &ext_set_dir,
+            &base_set,
+            &store,
+            &[("M1".into(), h1)],
+            &head,
+            Some(Layers { toolchain: 1, base: 1 }),
+        );
+        let ext_set = DependencySet::load(&ext_set_dir);
+
+        let full_set_dir = root.join("full-set");
+        DependencySet::write(&full_set_dir, &base_set, &store, &[("M1".into(), h1)], &head, None);
+        let full_set = DependencySet::load(&full_set_dir);
+
+        let ren_set_dir = root.join("ren-set");
+        DependencySet::write(
+            &ren_set_dir,
+            &base_set,
+            &store,
+            &[("M1".into(), h1_ren)],
+            &head,
+            Some(Layers { toolchain: 1, base: 1 }),
+        );
+        let ren_set = DependencySet::load(&ren_set_dir);
+
+        // Cache roots: cache_ext has base snapshot pre-populated; cache_full is fresh.
+        let cache_ext = root.join("cache-ext");
+        let cache_full = root.join("cache-full");
+        std::fs::create_dir_all(&cache_ext).unwrap();
+        std::fs::create_dir_all(&cache_full).unwrap();
+
+        let snap_base = root.join("snap-base");
+        let _lease_base = super::deps_snapshot(&base_set, &snap_base, &cache_ext);
+        // Populate module-visibility.bin + parser-plan-*.bin on base snapshot (just like build_with).
+        {
+            let mut bm = crate::load_with_artifacts(snap_base.to_str().unwrap(), &base_set.dir.join("artifacts"));
+            let _mods = crate::modules::Modules::load_cached(&snap_base, &mut bm.st.names, &bm.env);
+            let first = bm.st.names.len();
+            let base_plan = bincode::serialize(&("plan-v1", base_set.key())).unwrap();
+            let base_parse = base_set.dir.join(BUILTIN_PARSER);
+            let base_ek = crate::build::cache::parser_plan(&base_parse, &base_plan);
+            let mut ex = crate::parse::state::Export::load(base_parse.to_str().unwrap(), &mut bm.st.names);
+            for (name, module) in base_set.parser_modules(&mut bm.st.names) {
+                ex.add(name, module);
+            }
+            let _ = crate::parse::cache::save_export(&snap_base.join(format!("parser-plan-{base_ek}.bin")), &bm.st.names, first, ex);
+        }
+
+        // Build extended snapshot (must hit base-prefix extension) vs full snapshot.
+        let snap_ext = root.join("snap-ext");
+        let snap_full = root.join("snap-full");
+        let _lease_ext = super::deps_snapshot(&ext_set, &snap_ext, &cache_ext);
+        let _lease_full = super::deps_snapshot(&full_set, &snap_full, &cache_full);
+
+        assert!(snap_ext.join(super::BASE_PREFIX_META).is_file(), "layered snapshot must record base-prefix.bin");
+        assert!(!snap_full.join(super::BASE_PREFIX_META).is_file(), "unlayered snapshot must not record base-prefix.bin");
+
+        // Compare loaded environments and infos.
+        let mut me = crate::load_with_artifacts(snap_ext.to_str().unwrap(), &ext_set.dir.join("artifacts"));
+        let mut mf = crate::load_with_artifacts(snap_full.to_str().unwrap(), &full_set.dir.join("artifacts"));
+        assert_eq!(me.env.len(), mf.env.len());
+        let ea = me.st.names.of("M0.A");
+        let fa = mf.st.names.of("M0.A");
+        let eb = me.st.names.of("M1.B");
+        let fb = mf.st.names.of("M1.B");
+        let ed = me.st.names.of("Shared.Dup");
+        let fd = mf.st.names.of("Shared.Dup");
+        assert_eq!(me.env.index_of(ea), mf.env.index_of(fa));
+        assert_eq!(me.env.index_of(eb), mf.env.index_of(fb));
+        assert_eq!(me.env.index_of(ed), mf.env.index_of(fd));
+        assert_eq!(me.env.repeated().find(|&(n, _)| n == ed).map(|(_, xs)| xs), mf.env.repeated().find(|&(n, _)| n == fd).map(|(_, xs)| xs));
+        assert_eq!(me.info.red(ea), mf.info.red(fa));
+        assert_eq!(me.info.protected.contains(&ea), mf.info.protected.contains(&fa));
+        assert_eq!(me.info.protected.contains(&eb), mf.info.protected.contains(&fb));
+        assert_eq!(
+            std::fs::read(snap_ext.join(super::SET_PARTIAL_AXIOMS)).unwrap(),
+            std::fs::read(snap_full.join(super::SET_PARTIAL_AXIOMS)).unwrap(),
+        );
+        assert_eq!(
+            std::fs::read(snap_ext.join(super::SET_DATA)).unwrap(),
+            std::fs::read(snap_full.join(super::SET_DATA)).unwrap(),
+        );
+        assert_eq!(
+            std::fs::read(snap_ext.join("visibility.jsonl")).unwrap(),
+            std::fs::read(snap_full.join("visibility.jsonl")).unwrap(),
+        );
+
+        // Compare base-extended parser export vs full parser export.
+        let _mods_e = crate::modules::Modules::load_cached(&snap_ext, &mut me.st.names, &me.env);
+        let _mods_f = crate::modules::Modules::load_cached(&snap_full, &mut mf.st.names, &mf.env);
+        let ext_parse = ext_set.dir.join(BUILTIN_PARSER);
+        let empty_renames = rustc_hash::FxHashMap::default();
+        let p_ext = super::try_extend_parser_export(&snap_ext, &cache_ext, &ext_parse, &ext_set, &empty_renames, &mut me.st.names)
+            .expect("parser-plan base extension must hit");
+        let mut p_full = crate::parse::state::Export::load(ext_parse.to_str().unwrap(), &mut mf.st.names);
+        for (name, module) in full_set.parser_modules(&mut mf.st.names) {
+            p_full.add(name, module);
+        }
+        assert_eq!(*p_ext.builtin(), *p_full.builtin());
+        assert_eq!(p_ext.module_entries("M0").len(), p_full.module_entries("M0").len());
+        assert_eq!(p_ext.module_entries("M1").len(), p_full.module_entries("M1").len());
+
+        // Suffix with non-empty renames must skip base-prefix extension cleanly.
+        let snap_ren = root.join("snap-ren");
+        let _lease_ren = super::deps_snapshot(&ren_set, &snap_ren, &cache_ext);
+        assert!(!snap_ren.join(super::BASE_PREFIX_META).is_file(), "suffix renames must fall back to full snapshot");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

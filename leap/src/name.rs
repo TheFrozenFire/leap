@@ -46,12 +46,35 @@ impl BNode {
     }
 }
 
+/// Backing for a snapshot's hash table: either leaked static mapping (`map_base`/`map_prefix`)
+/// or an owned `Mmap` that unmaps cleanly on drop (`open_base`).
+enum TableSlice {
+    Static(&'static [u32]),
+    Mapped(memmap2::Mmap),
+}
+
+impl Default for TableSlice {
+    fn default() -> Self {
+        Self::Static(&[])
+    }
+}
+
+impl TableSlice {
+    #[inline(always)]
+    fn as_slice(&self) -> &[u32] {
+        match self {
+            Self::Static(s) => s,
+            Self::Mapped(m) => bytemuck::cast_slice(m),
+        }
+    }
+}
+
 /// The hash tables of a snapshot's names and symbols, mapped from its files: open addressing over one more than
 /// each id (0 for an empty slot); the anonymous name is not in its table.
 #[derive(Default)]
 struct Base {
-    name_table: &'static [u32],
-    sym_table: &'static [u32],
+    name_table: TableSlice,
+    sym_table: TableSlice,
     names: usize,
     symbols: usize,
 }
@@ -187,6 +210,9 @@ impl Names {
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
+    pub fn base_len(&self) -> usize {
+        self.base.names
+    }
     /// In a lane just forked from the zygote: the name and symbol tables the zygote filled become read-only layers
     /// under fresh ones the lane adds to, so that its interning writes no page it shares with the zygote.
     pub(crate) fn layer_for_lane(&mut self) {
@@ -227,7 +253,7 @@ impl Names {
     }
     /// The base's symbol `s`.
     fn base_sym(&self, s: &str) -> Option<u32> {
-        let t = self.base.sym_table;
+        let t = self.base.sym_table.as_slice();
         if t.is_empty() {
             return None;
         }
@@ -245,7 +271,7 @@ impl Names {
     }
     /// The base's name `pre.p`.
     fn base_find(&self, pre: Name, p: Part, hash: u64) -> Option<Name> {
-        let t = self.base.name_table;
+        let t = self.base.name_table.as_slice();
         if pre.0 as usize >= self.base.names || matches!(p, Part::Str(s) if s as usize >= self.base.symbols) {
             return None;
         }
@@ -615,16 +641,21 @@ impl Names {
         n.depth.truncate(names);
         n.syms.truncate(syms);
         let (name_table, sym_table) = n.tables();
-        n.base = Base { name_table: Vec::leak(name_table), sym_table: Vec::leak(sym_table), names, symbols: syms };
+        n.base = Base {
+            name_table: TableSlice::Static(Vec::leak(name_table)),
+            sym_table: TableSlice::Static(Vec::leak(sym_table)),
+            names,
+            symbols: syms,
+        };
         n
     }
-    /// The names `save` wrote to `dir`, mapped.
+    /// The names `save` wrote to `dir`, mapped (leaking hash table mmaps for process-lifetime snapshots).
     pub fn map_base(dir: &Path) -> Names {
         let nodes = MapVec::of_file(&dir.join("name_nodes.bin"));
         let syms = StrTable::of_files(&dir.join("sym_bytes.bin"), &dir.join("sym_end.bin"));
         let base = Base {
-            name_table: bytemuck::cast_slice(map(&dir.join("name_table.bin"))),
-            sym_table: bytemuck::cast_slice(map(&dir.join("sym_table.bin"))),
+            name_table: TableSlice::Static(bytemuck::cast_slice(map(&dir.join("name_table.bin")))),
+            sym_table: TableSlice::Static(bytemuck::cast_slice(map(&dir.join("sym_table.bin")))),
             names: nodes.len(),
             symbols: syms.len(),
         };
@@ -635,6 +666,54 @@ impl Names {
             syms,
             ..Default::default()
         }
+    }
+    /// Like [`Self::map_base`], but owns its hash-table mappings so dropping the returned [`Names`]
+    /// unmaps every file cleanly. Returns `None` if any required file is missing or malformed.
+    pub fn try_open_base(dir: &Path) -> Option<Names> {
+        let map_table = |path: std::path::PathBuf| -> Option<TableSlice> {
+            let f = std::fs::File::open(&path).ok()?;
+            let len = f.metadata().ok()?.len();
+            if len == 0 {
+                return Some(TableSlice::Static(&[]));
+            }
+            if len % 4 != 0 || !(len / 4).is_power_of_two() {
+                return None;
+            }
+            let m = crate::artifact::map_immutable(&f).ok()?;
+            let _ = m.advise(memmap2::Advice::Random);
+            Some(TableSlice::Mapped(m))
+        };
+        let nodes_path = dir.join("name_nodes.bin");
+        let depth_path = dir.join("name_depth.bin");
+        let sym_bytes_path = dir.join("sym_bytes.bin");
+        let sym_end_path = dir.join("sym_end.bin");
+        let nodes_len = std::fs::metadata(&nodes_path).ok()?.len();
+        let depth_len = std::fs::metadata(&depth_path).ok()?.len();
+        let sym_end_len = std::fs::metadata(&sym_end_path).ok()?.len();
+        if nodes_len == 0
+            || nodes_len % (std::mem::size_of::<BNode>() as u64) != 0
+            || depth_len % 4 != 0
+            || nodes_len / (std::mem::size_of::<BNode>() as u64) != depth_len / 4
+            || sym_end_len % 4 != 0
+            || !sym_bytes_path.is_file()
+        {
+            return None;
+        }
+        let name_table = map_table(dir.join("name_table.bin"))?;
+        let sym_table = map_table(dir.join("sym_table.bin"))?;
+        let nodes = MapVec::of_file(&nodes_path);
+        let depth = MapVec::of_file(&depth_path);
+        let syms = StrTable::of_files(&sym_bytes_path, &sym_end_path);
+        if name_table.as_slice().is_empty() && nodes.len() > 1 {
+            return None;
+        }
+        let base = Base {
+            name_table,
+            sym_table,
+            names: nodes.len(),
+            symbols: syms.len(),
+        };
+        Some(Names { base, nodes, depth, syms, ..Default::default() })
     }
 }
 
@@ -647,7 +726,11 @@ enum Component { Str(String), Num(u64) }
 
 impl NameDelta {
     pub(crate) fn capture(names: &Names, first: usize) -> Self {
-        Self((first..names.len()).map(|i| {
+        Self::capture_range(names, first, names.len())
+    }
+
+    pub(crate) fn capture_range(names: &Names, first: usize, end: usize) -> Self {
+        Self((first..end).map(|i| {
             let n = Name(i as u32);
             (names.prefix(n), match names.part(n) {
                 Part::Str(s) => Component::Str(names.sym_str(s).to_string()), Part::Num(k) => Component::Num(k),
@@ -661,6 +744,48 @@ impl NameDelta {
             let n = match part { Component::Str(s) => names.str(prefix, &s), Component::Num(k) => names.num(prefix, k) };
             assert_eq!(n.0 as usize, first + i, "cached name table");
         }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Validate that every entry's prefix lies strictly before its own original id (`orig_first + i`),
+    /// so [`Self::remap_from`] cannot fail mid-interning.
+    pub(crate) fn prefixes_valid(&self, orig_first: usize) -> bool {
+        self.0.iter().enumerate().all(|(i, (prefix, _))| (prefix.0 as usize) < orig_first + i)
+    }
+
+    /// Intern a `NameDelta` captured at `orig_first` into `names`, where ids `0..base_env_names` are identical
+    /// to the original table and ids `base_env_names..orig_first` map through `mid_remap`.
+    /// Returns the remapped [`Name`] for each original id `orig_first + i`.
+    pub(crate) fn remap_from(
+        self,
+        orig_first: usize,
+        base_env_names: usize,
+        mid_remap: &[Name],
+        names: &mut Names,
+    ) -> Option<Vec<Name>> {
+        if orig_first != base_env_names + mid_remap.len() || !self.prefixes_valid(orig_first) {
+            return None;
+        }
+        let mut out = Vec::with_capacity(self.0.len());
+        for (prefix, part) in self.0 {
+            let pid = prefix.0 as usize;
+            let mapped_pre = if pid < base_env_names {
+                prefix
+            } else if pid < orig_first {
+                mid_remap[pid - base_env_names]
+            } else {
+                out[pid - orig_first]
+            };
+            let n = match part {
+                Component::Str(s) => names.str(mapped_pre, &s),
+                Component::Num(k) => names.num(mapped_pre, k),
+            };
+            out.push(n);
+        }
+        Some(out)
     }
 }
 
@@ -723,6 +848,74 @@ mod tests {
             assert_eq!(mapped.len(), first);
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn try_open_base_and_name_delta_remap_match_full_table() {
+        let dir = std::env::temp_dir().join(format!("leap-name-open-base-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Build base table + save.
+        let mut base = Names::new();
+        let a = base.of("Base.Alpha");
+        let b = base.num(a, 7);
+        let c = base.of("Base.Beta.Gamma");
+        let base_env_names = base.len();
+        base.save(&dir).unwrap();
+
+        // Simulate base snapshot load -> mid_delta (module names) -> export_delta (parser names).
+        let mut base_loaded = Names::try_open_base(&dir).expect("open base");
+        assert_eq!(base_loaded.len(), base_env_names);
+        let m1 = base_loaded.of("ModOnly.One");
+        let m2 = base_loaded.of("ModOnly.Two");
+        let mid_delta = NameDelta::capture(&base_loaded, base_env_names);
+        let orig_first = base_loaded.len();
+        let e1 = base_loaded.str(m1, "ParserDecl");
+        let e2 = base_loaded.num(e1, 3);
+        let e3 = base_loaded.str(b, "OnBase");
+        let export_delta = NameDelta::capture(&base_loaded, orig_first);
+
+        // Now build extended table: base + workspace names inserted BEFORE mid/export names.
+        let mut ext = Names::try_open_base(&dir).expect("open base for extend");
+        let ws1 = ext.of("Workspace.NewMod");
+        let ws2 = ext.str(c, "WsSub");
+        assert!(ws1.0 as usize >= base_env_names && ws2.0 as usize >= base_env_names);
+        // Save extended table and reopen to verify owned mmaps + resave parity.
+        let dir2 = dir.join("ext");
+        std::fs::create_dir_all(&dir2).unwrap();
+        ext.save(&dir2).unwrap();
+        let mut ext_reloaded = Names::try_open_base(&dir2).expect("reopen ext");
+        assert_eq!(ext_reloaded.display(a), "Base.Alpha");
+        assert_eq!(ext_reloaded.display(b), "Base.Alpha.7");
+        assert_eq!(ext_reloaded.display(ws1), "Workspace.NewMod");
+        assert_eq!(ext_reloaded.display(ws2), "Base.Beta.Gamma.WsSub");
+
+        // Remap mid_delta and export_delta into ext_reloaded.
+        let mid_remap = mid_delta.remap_from(base_env_names, base_env_names, &[], &mut ext_reloaded).unwrap();
+        let exp_remap = export_delta.remap_from(orig_first, base_env_names, &mid_remap, &mut ext_reloaded).unwrap();
+        let resolve = |old: Name| -> Name {
+            let id = old.0 as usize;
+            if id < base_env_names {
+                old
+            } else if id < orig_first {
+                mid_remap[id - base_env_names]
+            } else {
+                exp_remap[id - orig_first]
+            }
+        };
+        assert_eq!(ext_reloaded.display(resolve(m1)), "ModOnly.One");
+        assert_eq!(ext_reloaded.display(resolve(m2)), "ModOnly.Two");
+        assert_eq!(ext_reloaded.display(resolve(e1)), "ModOnly.One.ParserDecl");
+        assert_eq!(ext_reloaded.display(resolve(e2)), "ModOnly.One.ParserDecl.3");
+        assert_eq!(ext_reloaded.display(resolve(e3)), "Base.Alpha.7.OnBase");
+
+        // Out-of-bounds prefix fails cleanly without panicking.
+        let bad = NameDelta(vec![(Name(99999), Component::Str("x".into()))]);
+        assert!(!bad.prefixes_valid(base_env_names));
+        assert!(bad.remap_from(base_env_names, base_env_names, &[], &mut ext_reloaded).is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

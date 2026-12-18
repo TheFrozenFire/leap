@@ -3485,4 +3485,115 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir1);
         let _ = std::fs::remove_dir_all(&dir2);
     }
+
+    #[test]
+    fn extend_full_view_from_base_matches_single_pass_info() {
+        use crate::record::{Record, Tag};
+        let dir = tmp_dir("extend-full-view");
+        let base_dir = dir.join("base");
+        let ext_dir = dir.join("ext");
+        let full_dir = dir.join("full");
+        for d in [&base_dir, &ext_dir, &full_dir] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+
+        let mut names = Names::new();
+        let n_red = names.of("My.Red");
+        let n_scope = names.of("My.Scope");
+        let n_cls = names.of("My.Class");
+        let n_inst1 = names.of("My.Inst1");
+        let n_inst2 = names.of("My.Inst2");
+        let n_sinst1 = names.of("My.ScopedInst1");
+        let n_sinst2 = names.of("My.ScopedInst2");
+        let n_alias = names.of("My.Alias");
+        let n_tgt1 = names.of("My.Target1");
+        let n_tgt2 = names.of("My.Target2");
+        let n_ns1 = names.of("My.Ns1");
+        let n_ns2 = names.of("My.Ns2");
+        let n_simp = names.of("simp");
+        let n_thm1 = names.of("My.Thm1");
+        let n_thm2 = names.of("My.Thm2");
+        let n_mp1 = names.of("My.Mp1");
+        let n_mp2 = names.of("My.Mp2");
+        let n_coe1 = names.of("My.Coe1");
+        let n_coe2 = names.of("My.Coe2");
+        let n_prot1 = names.of("My.Prot1");
+        let n_prot2 = names.of("My.Prot2");
+
+        let base_recs = vec![
+            (0u32, Record::Reducibility { name: n_red, status: "reducible".into(), scope: None }),
+            (0, Record::Reducibility { name: n_red, status: "irreducible".into(), scope: Some(n_scope) }),
+            (0, Record::Instance { name: n_inst1, class: Some(n_cls), priority: 100, synth_order: vec![0], scope: None, keys: vec!["const:My.Class:0".into()] }),
+            (0, Record::Instance { name: n_sinst1, class: Some(n_cls), priority: 50, synth_order: vec![], scope: Some(n_scope), keys: vec!["const:My.Class:0".into()] }),
+            (0, Record::DefaultInstance { name: n_inst1, class: n_cls, priority: 100 }),
+            (0, Record::Alias { name: n_alias, target: n_tgt1 }),
+            (0, Record::Tag(Tag::Namespace, n_ns1)),
+            (0, Record::Tag(Tag::MatchPattern, n_mp1)),
+            (0, Record::Tag(Tag::Protected, n_prot1)),
+            (0, Record::Coe { name: n_coe1, ty: "coe".into(), num_args: 1, coercee: 0, scope: None }),
+            (0, Record::SimpThm { set: n_simp, thm: Some(n_thm1), proof: Some(n_thm1), inv: false, keys: vec!["const:My.Thm1:0".into()], priority: 1000, post: true, perm: false, rfl: false, scope: None, level_params: vec![] }),
+        ];
+        let suffix_recs = vec![
+            (1u32, Record::Reducibility { name: n_red, status: "irreducible".into(), scope: None }),
+            (1, Record::Instance { name: n_inst2, class: Some(n_cls), priority: 200, synth_order: vec![0, 1], scope: None, keys: vec!["const:My.Class:0".into()] }),
+            (1, Record::Instance { name: n_sinst2, class: Some(n_cls), priority: 80, synth_order: vec![], scope: Some(n_scope), keys: vec!["const:My.Class:0".into()] }),
+            (1, Record::DefaultInstance { name: n_inst2, class: n_cls, priority: 200 }),
+            (1, Record::Alias { name: n_alias, target: n_tgt2 }),
+            (1, Record::Tag(Tag::Namespace, n_ns2)),
+            (1, Record::Tag(Tag::MatchPattern, n_mp2)),
+            (1, Record::Tag(Tag::Protected, n_prot2)),
+            (1, Record::Coe { name: n_coe2, ty: "coeFun".into(), num_args: 2, coercee: 1, scope: None }),
+            (1, Record::SimpThm { set: n_simp, thm: Some(n_thm2), proof: Some(n_thm2), inv: false, keys: vec!["const:My.Thm2:0".into()], priority: 1000, post: true, perm: false, rfl: false, scope: None, level_params: vec![] }),
+        ];
+
+        // 1. Build base and save.
+        let mut base = Info::default();
+        for (m, r) in &base_recs {
+            base.apply_record(&mut names, r, *m, None, false);
+        }
+        base.view(&names, |_, _| true);
+        base.save(&base_dir, 42).unwrap();
+
+        // 2. Extend from base via try_read + apply_record + extend_full_view + save.
+        let mut ext = Info::try_read(&base_dir, 42).expect("try_read base");
+        let from_added = ext.added_len();
+        let from_inst = ext.instances.len();
+        for (m, r) in &suffix_recs {
+            ext.apply_record(&mut names, r, *m, None, false);
+        }
+        ext.extend_full_view(from_added, from_inst);
+        ext.save(&ext_dir, 99).unwrap();
+
+        // 3. Single-pass full build.
+        let mut full = Info::default();
+        for (m, r) in base_recs.iter().chain(&suffix_recs) {
+            full.apply_record(&mut names, r, *m, None, false);
+        }
+        full.view(&names, |_, _| true);
+        full.save(&full_dir, 99).unwrap();
+
+        // 4. Reload both and assert exact equivalence across all view & indexed structures.
+        let e = Info::read(&ext_dir, 99);
+        let f = Info::read(&full_dir, 99);
+        assert_eq!(e.red(n_red), f.red(n_red));
+        assert_eq!(e.red.extra_len(), f.red.extra_len());
+        assert_eq!(e.instances.len(), f.instances.len());
+        assert_eq!(e.added_len(), f.added_len());
+        assert_eq!(e.scoped_instances.get(&n_scope).map(|v| v.iter().copied().collect::<Vec<_>>()),
+                   f.scoped_instances.get(&n_scope).map(|v| v.iter().copied().collect::<Vec<_>>()));
+        assert_eq!(e.default_instances_of(n_cls), f.default_instances_of(n_cls));
+        assert_eq!(e.alias_targets(n_alias), f.alias_targets(n_alias));
+        assert_eq!(e.namespaces.contains(&n_ns1), f.namespaces.contains(&n_ns1));
+        assert_eq!(e.namespaces.contains(&n_ns2), f.namespaces.contains(&n_ns2));
+        assert_eq!(e.match_patterns.contains(&n_mp1), f.match_patterns.contains(&n_mp1));
+        assert_eq!(e.match_patterns.contains(&n_mp2), f.match_patterns.contains(&n_mp2));
+        assert_eq!(e.protected.contains(&n_prot1), f.protected.contains(&n_prot1));
+        assert_eq!(e.protected.contains(&n_prot2), f.protected.contains(&n_prot2));
+        assert_eq!(e.coes.len(), f.coes.len());
+        assert_eq!(e.simp_sets.get(&n_simp).unwrap().len(), f.simp_sets.get(&n_simp).unwrap().len());
+        // Check stamp mismatch returns None from try_read.
+        assert!(Info::try_read(&base_dir, 999).is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
