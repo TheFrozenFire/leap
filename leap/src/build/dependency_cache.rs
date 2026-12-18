@@ -218,7 +218,7 @@ fn extract(archive: impl Read, what: &str, staging: &Path) -> Result<Vec<PathBuf
         let mut entry = entry.map_err(|e| format!("{what}: {e}"))?;
         let rel = entry.path().map_err(|e| format!("{what}: {e}"))?.into_owned();
         let safe = rel.components().all(|c| matches!(c, std::path::Component::Normal(_)))
-            && matches!(rel.components().next(), Some(std::path::Component::Normal(d)) if d == "artifacts" || d == "index");
+            && matches!(rel.components().next(), Some(std::path::Component::Normal(d)) if d == "artifacts" || d == "index" || d == "snapshots" || d == "startup");
         if !safe || !entry.header().entry_type().is_file() {
             return Err(format!("{what}: unexpected entry {}", rel.display()));
         }
@@ -243,13 +243,73 @@ fn admit(files: &[PathBuf], what: &str, staging: &Path, cache: &Path) -> Result<
         crate::artifact::Artifact::open(&artifacts, &hash).and_then(|a| a.verify()).map_err(|e| format!("{what}: {e}"))
     });
     checked.into_iter().collect::<Result<Vec<()>, String>>()?;
-    for rel in files {
+    for rel in files.iter().filter(|rel| derived(rel).is_none()) {
         let to = cache.join(rel);
         if to.exists() { continue; }
         std::fs::create_dir_all(to.parent().expect("a cache directory")).map_err(|e| format!("{}: {e}", to.display()))?;
         std::fs::rename(staging.join(rel), &to).map_err(|e| format!("{}: {e}", to.display()))?;
     }
+    // What the packer's build derived from the set enters whole, each directory unless the cache has it: a snapshot as a
+    // build here would publish it, a startup cache by a rename.
+    let mut dirs: Vec<PathBuf> = files.iter().filter_map(|rel| derived(rel)).collect();
+    dirs.sort_unstable();
+    dirs.dedup();
+    for dir in dirs {
+        let staged = staging.join(&dir);
+        if dir.starts_with("snapshots") {
+            let installed = super::cache::install(&cache.join("snapshots"), &staged).map_err(|e| format!("{}: {e}", staged.display()))?;
+            if !installed { return Err(format!("{what}: {} is not a complete snapshot", dir.display())); }
+        } else {
+            let to = cache.join(&dir);
+            if to.exists() { continue; }
+            std::fs::create_dir_all(to.parent().expect("a cache directory")).map_err(|e| format!("{}: {e}", to.display()))?;
+            std::fs::rename(&staged, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+        }
+    }
     Ok(())
+}
+
+/// The directory, `snapshots/NAME` or `startup/NAME`, of a file of what a build derived from the dependency set
+/// ([`derived_files`]); none for an artifact or an index entry.
+fn derived(rel: &Path) -> Option<PathBuf> {
+    let mut parts = rel.components();
+    let (Some(top), Some(name)) = (parts.next(), parts.next()) else { return None };
+    (top.as_os_str() == "snapshots" || top.as_os_str() == "startup").then(|| Path::new(top.as_os_str()).join(name))
+}
+
+/// The files, relative to the user's cache `cache`, of what a build derives from the dependency set `set` and a first
+/// build elsewhere would make again: the set's dependency snapshot and kernel image, both complete, and the images'
+/// startup caches (`startup/*/`).
+pub(crate) fn derived_files(cache: &Path, set: &Hash) -> Result<Vec<PathBuf>, String> {
+    fn walk(cache: &Path, rel: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+        let dir = cache.join(rel);
+        let mut entries: Vec<_> = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?
+            .collect::<Result<_, _>>().map_err(|e| format!("{}: {e}", dir.display()))?;
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let rel = rel.join(entry.file_name());
+            if entry.file_type().map_err(|e| format!("{}: {e}", rel.display()))?.is_dir() { walk(cache, &rel, files)?; } else { files.push(rel); }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    for name in [super::cache::dependency_set(set), super::cache::kernel_image(set)] {
+        let dir = Path::new("snapshots").join(&name);
+        if !super::cache::complete(&cache.join(&dir), &name) {
+            return Err(format!("{}: not a complete snapshot: build the workspace (`leap build`) first", cache.join(&dir).display()));
+        }
+        walk(cache, &dir, &mut files)?;
+    }
+    let startup = cache.join("startup");
+    let mut caches: Vec<_> = std::fs::read_dir(&startup).map_err(|e| format!("{}: {e}", startup.display()))?
+        .collect::<Result<_, _>>().map_err(|e| format!("{}: {e}", startup.display()))?;
+    caches.sort_by_key(|e| e.file_name());
+    for entry in caches {
+        if entry.file_type().map_err(|e| format!("{}: {e}", entry.path().display()))?.is_dir() {
+            walk(cache, &Path::new("startup").join(entry.file_name()), &mut files)?;
+        }
+    }
+    Ok(files)
 }
 
 /// The archive of the cache files `files` (paths relative to the user's cache `cache`), as `OUT/FORMAT/KEY.tar.zst`
@@ -345,6 +405,57 @@ mod tests {
             assert!(unpack(&archive, &staging, &into).is_err(), "{name}");
             assert!(!into.join("artifacts").join(name).exists(), "{name}");
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// What a build derived from a set travels with the archive: its dependency snapshot and kernel image are installed
+    /// whole in the snapshot cache, a startup cache in `startup`; a snapshot that is not complete is refused.
+    #[test]
+    fn derived_files_travel_and_install() {
+        let root = std::env::temp_dir().join(format!("leap-dependency-cache-derived-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (from, out) = (root.join("from"), root.join("out"));
+        let set = [3; 32];
+        let names = [super::super::cache::dependency_set(&set), super::super::cache::kernel_image(&set)];
+        // A sealed snapshot: its files and `snapshot.json` naming them with their lengths, and a later cache beside them.
+        let seal = |dir: &Path, key: &str, len: usize| {
+            std::fs::create_dir_all(dir.join("views")).unwrap();
+            std::fs::write(dir.join("data.bin"), vec![1u8; 10]).unwrap();
+            std::fs::write(dir.join("views/later.bin"), b"later").unwrap();
+            std::fs::write(dir.join("snapshot.json"), format!("{{\"key\":\"{key}\",\"files\":{{\"data.bin\":{len}}}}}")).unwrap();
+        };
+        for name in &names { seal(&from.join("snapshots").join(name), name, 10); }
+        std::fs::create_dir_all(from.join("startup/abc")).unwrap();
+        std::fs::write(from.join("startup/abc/olean-entries.bin"), b"entries").unwrap();
+        std::fs::write(from.join("startup/region-headers.bin"), b"headers").unwrap();
+        let files = derived_files(&from, &set).unwrap();
+        assert!(files.iter().all(|f| !f.ends_with("region-headers.bin")), "{files:?}");
+        let archive = pack(&[5; 32], &from, &files, &out, 2).unwrap();
+        let to = root.join("to");
+        let staging = tempdir(&to, "test").unwrap();
+        let what = archive.display().to_string();
+        let extracted = extract(std::fs::File::open(&archive).unwrap(), &what, &staging).unwrap();
+        admit(&extracted, &what, &staging, &to).unwrap();
+        for name in &names {
+            let dir = to.join("snapshots").join(name);
+            assert!(super::super::cache::complete(&dir, name), "{name}");
+            assert_eq!(std::fs::read(dir.join("views/later.bin")).unwrap(), b"later");
+            assert!(to.join("snapshots").join(format!("{name}.lease")).is_file(), "{name}");
+        }
+        assert_eq!(std::fs::read(to.join("startup/abc/olean-entries.bin")).unwrap(), b"entries");
+        // A snapshot whose files are not those its seal names enters no cache.
+        let bad = root.join("bad");
+        for name in &names { seal(&bad.join("snapshots").join(name), name, 11); }
+        std::fs::create_dir_all(bad.join("startup")).unwrap();
+        assert!(derived_files(&bad, &set).is_err());
+        let files: Vec<PathBuf> = names.iter().map(|n| Path::new("snapshots").join(n).join("data.bin"))
+            .chain(names.iter().map(|n| Path::new("snapshots").join(n).join("snapshot.json"))).collect();
+        let archive = pack(&[6; 32], &bad, &files, &out, 2).unwrap();
+        let into = root.join("into");
+        let staging = tempdir(&into, "test").unwrap();
+        let extracted = extract(std::fs::File::open(&archive).unwrap(), &what, &staging).unwrap();
+        assert!(admit(&extracted, &what, &staging, &into).is_err());
+        assert!(!into.join("snapshots").join(&names[0]).exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

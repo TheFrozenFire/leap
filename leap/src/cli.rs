@@ -5459,6 +5459,11 @@ impl Workspace {
             let artifact = crate::artifact::path(cache.store(), &entry.artifact);
             files.push(artifact.strip_prefix(&root).expect("the store in the user's cache").to_path_buf());
         }
+        // What a build of the workspace derived from its dependency set, which a first build from the archive would
+        // otherwise make again: the set's dependency snapshot and kernel image, and the startup caches.
+        let set = self.dependency_set(&plan, &native_keys, cfg.no_olean, true)
+            .unwrap_or_else(|| fail("the user's cache lacks the workspace's dependency set: build the workspace (`leap build`) first"));
+        files.extend(crate::build::dependency_cache::derived_files(&root, &load_set(&set.dir).key()).unwrap_or_else(|e| fail(&e)));
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
         let Some((_, key)) = self.package_keys(&plan).into_iter().next() else {
             fail("the workspace's manifest pins no dependency package by git revision")

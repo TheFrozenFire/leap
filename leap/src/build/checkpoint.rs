@@ -3203,7 +3203,7 @@ impl<'a> Zygote<'a> {
             let cfg = self.dep_kernel_cache.as_ref().unwrap();
             let set_key = super::deps::DependencySet::key_of(cfg.base_hashes.iter().chain(dep_hashes.iter()));
             let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
-            (cfg.cache_source.clone(), format!("{}-image-{abi}", crate::artifact::hex(&set_key)))
+            (cfg.cache_source.clone(), super::cache::kernel_image(&set_key))
         };
         if super::cache::snapshot_complete(&super::cache::cache_root(&cache_source).join(&cache_key), &cache_key) {
             if self.ws_kernel_capture.is_some()
@@ -3511,7 +3511,7 @@ impl<'a> Zygote<'a> {
             set_hashes[..self.layout.deps].iter().chain(dep_hashes.iter()),
         );
         let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
-        let key = format!("{}-image-{abi}", crate::artifact::hex(&set_key));
+        let key = super::cache::kernel_image(&set_key);
         if super::cache::snapshot_complete(&super::cache::cache_root(cache_source).join(&key), &key) {
             return;
         }

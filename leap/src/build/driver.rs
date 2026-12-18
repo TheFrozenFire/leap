@@ -1962,11 +1962,7 @@ pub(super) fn try_read_dep_kernel_sections(
     set: &super::deps::DependencySet,
     source: &Path,
 ) -> Option<Vec<(u32, crate::artifact::Hash)>> {
-    let abi = leap_kernel::snapshot::path(Path::new(""))
-        .to_string_lossy()
-        .trim_start_matches(".kernelbase-")
-        .to_string();
-    let key = format!("{}-image-{abi}", crate::artifact::hex(&set.key()));
+    let key = super::cache::kernel_image(&set.key());
     let (dir, _lease) = if let Some(lease) = super::cache::Lease::try_acquire_bundled(&key) {
         (lease.path.clone(), None)
     } else {
@@ -2049,7 +2045,7 @@ fn start_prepare_dependencies(
         artifacts.set_kernel(k, hash);
         placed.push(crate::kernel::worker::SectionAt { path: module.path.clone(), offset: offset as u64, len: len as u64, hash });
     }
-    let key = format!("{}-image-{abi}", crate::artifact::hex(&set.key()));
+    let key = super::cache::kernel_image(&set.key());
     if let Some(lease) = super::cache::Lease::try_acquire_bundled(&key)
         .or_else(|| super::cache::Lease::try_acquire_existing(source, &key))
     {
@@ -2143,7 +2139,7 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
             (l.toolchain, entries)
         });
     // The set's identities also bind the import flags and export forms used when checking each section.
-    let key = format!("{}-image-{abi}", crate::artifact::hex(&set.key()));
+    let key = super::cache::kernel_image(&set.key());
     let mut lease = super::cache::Lease::acquire(source, &key);
     lease.prepare_snapshot(|staging| {
         let modules = cx.e.m.modules.as_ref().expect("the build's modules");

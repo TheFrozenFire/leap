@@ -531,7 +531,48 @@ pub(super) fn dependencies(dirs: &[&Path]) -> String {
 }
 
 /// The snapshot of a dependency set: the set's key, its modules' artifact hashes in build order.
-pub(super) fn dependency_set(set: &crate::artifact::Hash) -> String {
+/// Whether `dir` is a complete snapshot (a dependency snapshot or a kernel image) named `key`.
+pub(crate) fn complete(dir: &Path, key: &str) -> bool {
+    SnapshotFiles::complete(dir, key).unwrap_or(false)
+}
+
+/// Install `staged`, a sealed snapshot that `leap cache get` downloaded (a set's dependency snapshot or kernel image), as
+/// the entry of its name in the user's snapshot cache `root` (`~/.cache/leap/snapshots`), unless the cache has that
+/// entry complete: false when `staged` is not a complete snapshot of its name. Its files are synced first, as those of a
+/// snapshot made here are, and it takes the cache's lease and writer lock as a build making it would.
+pub(crate) fn install(root: &Path, staged: &Path) -> io::Result<bool> {
+    let key = staged.file_name().and_then(|n| n.to_str()).expect("a snapshot's name");
+    if !SnapshotFiles::complete(staged, key)? { return Ok(false); }
+    let mut lease = Lease::in_project(root, key, USER);
+    if !SnapshotFiles::complete(&lease.path, key)? {
+        sync_tree(staged)?;
+        let file = lease.file.as_ref().expect("writable snapshot lease");
+        lock(file, libc::LOCK_EX)?;
+        if lease.path.try_exists()? { fs::remove_dir_all(&lease.path)?; }
+        fs::rename(staged, &lease.path)?;
+        File::open(root)?.sync_all()?;
+        lock(file, libc::LOCK_SH)?;
+    }
+    lease.published();
+    Ok(true)
+}
+
+/// Sync the files under `dir`, and the directories.
+fn sync_tree(dir: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() { sync_tree(&entry.path())?; } else { File::open(entry.path())?.sync_all()?; }
+    }
+    File::open(dir)?.sync_all()
+}
+
+/// The name, in a snapshot cache, of the kernel image of the dependency set `set` for this kernel's ABI.
+pub(crate) fn kernel_image(set: &crate::artifact::Hash) -> String {
+    let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
+    format!("{}-image-{abi}", crate::artifact::hex(set))
+}
+
+pub(crate) fn dependency_set(set: &crate::artifact::Hash) -> String {
     let mut key = Key::new(b"dependency set snapshot with repeated declarations");
     key.bytes(set);
     key.finish()
