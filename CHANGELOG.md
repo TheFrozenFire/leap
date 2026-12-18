@@ -2,7 +2,30 @@
 
 ## Unreleased
 
+## 4.37-0.11
+
+- The changes of 4.36-0.11 for Lean 4.37.0.
+- Lean 4.37's deprecation diagnostics for syntax, attributes and options, with their replacement hints, and the errors of `do ... finally` and `resolveLocalName` match stock Lean.
+- The type-class synthesis cache follows Lean 4.37's two tiers: per-class invalidation, the options it records, its reducibility and local-instance dependencies, and keys normalized over free variables.
+- Imported parsers stay lazy until their first use, and `*.moduleSummary` extensions are exported and imported.
+- Elaborator, tactic and runtime behaviour follows Lean 4.37: mutual `BEq`, `Repr` and `Hashable` deriving, definitional equality and match unification of `Float` and `Float32` literals, `cbv`, `Sym.Simp` and `simp_arith`, the caching of stuck type-class metavariables, and heartbeats kept apart for shared thunks.
+
+## 4.36-0.11
+
 - The installer and `leap update` take the newest release of the Lean version leap's main line builds as the latest release; releases for other Lean versions install by their tag.
+- Builds are faster and leaner: source builds keep a smaller resident working set, fewer modules load for a build, the first build of a project with a partial dependency set starts sooner, the LCNF passes run faster, and rebuilding after an edit is quicker.
+- The binary cache covers modules whose notation commands have docstrings that read the file name: they are no longer marked as depending on their path.
+- Compatibility fixes, each matching stock Lean's behaviour:
+  - Private auxiliary declarations (such as `match_N`) of a file built at its canonical path are named as in stock Lean.
+  - A command's own output (such as `dbg_trace`) is reported before the messages of the tasks it started, such as an asynchronous declaration's `declaration uses sorry`.
+  - `instantiateMVars` keeps Lean's objects once Lean code assigned their values.
+  - An inductive declaration's terms are checked first, as stock's `add_inductive` does, whatever its parameter count.
+  - A module's exported entries for realizations and the extra module uses of proof branches match stock's.
+  - A speculative branch that rolls back a command's auxiliary declarations also takes back their registrations.
+
+## 4.35-0.11
+
+- The changes of 4.36-0.11 for Lean 4.35.0.
 
 ## 4.37-0.10
 
