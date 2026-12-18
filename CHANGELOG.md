@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Builds work where `~/.cache/leap` is read-only, as in a verifier's sandbox: a build caches in a directory of its own under `.lake/leap/run-cache`, made new for each run, and takes cached modules, snapshots and native libraries from `~/.cache/leap` alone. `lake env` sets `LEAN_SYSROOT`, and an artifact another user owns is copied where the system refuses a hard link to it.
+
 ## 4.36-0.10
 
 - The installer and `leap update` take the newest release of the Lean version leap's main line builds as the latest release; releases for other Lean versions install by their tag.

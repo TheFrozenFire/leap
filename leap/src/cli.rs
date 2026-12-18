@@ -88,7 +88,11 @@ Subcommands:
   status              Show ~/.cache/leap disk usage by category
   clean               Clear cached build data under ~/.cache/leap (keeps toolchains)
   key                 Print the dependency cache archive keys for this workspace
-  pack DIR            Pack cached dependency modules into DIR"
+  pack DIR            Pack cached dependency modules into DIR
+
+When ~/.cache/leap cannot be written (a sandbox whose image warmed it read-only), a build caches under the
+workspace's .lake/leap/run-cache instead, in a directory made new for each run. It takes cached modules, snapshots
+and native libraries from ~/.cache/leap alone, never from anything the run or the project wrote."
     );
 }
 
@@ -1003,6 +1007,10 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
         eprintln!("error: unknown command '{cmd}'");
         return 1;
     }
+    // A command that builds in the workspace caches there when the home cache is read-only (a verifier's sandbox).
+    if matches!(cmd, "build" | "exe" | "exec" | "test" | "check-test" | "lint" | "check-lint" | "lean" | "serve" | "env") {
+        crate::elab::lean_meta::prepare_run_cache(&std::path::absolute(opts.workspace_dir().0).expect("the workspace's directory"));
+    }
 
     match cmd {
         "help" => {
@@ -1123,8 +1131,8 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             }
             let (workspace, _) = opts.workspace_dir();
             match &args[i..] {
-                [sub] if sub == "status" => cache_status(&crate::elab::lean_meta::cache_dir()),
-                [sub] if sub == "clean" => cache_clean(&crate::elab::lean_meta::cache_dir()),
+                [sub] if sub == "status" => cache_status(&crate::elab::lean_meta::home_cache_dir()),
+                [sub] if sub == "clean" => cache_clean(&crate::elab::lean_meta::home_cache_dir()),
                 [sub] if sub == "key" => {
                     let cfg = BuildCfg::new(LogStream::Other, &opts);
                     let ws = workspace_at(&workspace);
@@ -1256,9 +1264,13 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                 path_entries.extend(std::env::split_paths(&existing));
             }
             let joined_path = std::env::join_paths(path_entries).unwrap_or_default();
-            let status = std::process::Command::new(prog)
-                .args(prog_args)
-                .env("PATH", joined_path)
+            let mut command = std::process::Command::new(prog);
+            command.args(prog_args).env("PATH", joined_path);
+            // Lake's `lake env` names the toolchain as `lean --print-prefix` does; a verifier's runner puts its `bin` on PATH.
+            if let Some(root) = exe_root() {
+                command.env("LEAN_SYSROOT", root);
+            }
+            let status = command
                 .status()
                 .unwrap_or_else(|e| fail(&format!("{prog}: {e}")));
             status.code().unwrap_or(1)
@@ -1658,7 +1670,7 @@ fn remove_links_into(toolchain_links: &Path, removed: &[PathBuf]) -> Result<(), 
 /// version was in it but current's, with the toolchain links in `~/.cache/leap/toolchains` that pointed into them.
 /// Returns `(count_removed, bytes_freed)`.
 fn prune_old_releases(home: &Path) -> Result<(usize, u64), String> {
-    prune_old_releases_in(home, &crate::elab::lean_meta::cache_dir().join("toolchains"))
+    prune_old_releases_in(home, &crate::elab::lean_meta::home_cache_dir().join("toolchains"))
 }
 
 fn prune_old_releases_in(home: &Path, toolchain_links: &Path) -> Result<(usize, u64), String> {
@@ -1812,7 +1824,7 @@ fn run_toolchain(args: &[String], leading: &CliOptions) -> i32 {
         }
         [sub, arg] if sub == "remove" => {
             let lean = version(arg);
-            let links = crate::elab::lean_meta::cache_dir().join("toolchains");
+            let links = crate::elab::lean_meta::home_cache_dir().join("toolchains");
             let freed = remove_toolchain_in(&home, &lean, &links).unwrap_or_else(|e| fail(&e));
             println!("Removed the leap toolchain for Lean {lean} ({}).", format_bytes(freed));
             0
@@ -2882,7 +2894,7 @@ impl Workspace {
     }
 
     fn start_pack_prewarm(&self) {
-        if self.pack_prewarm.borrow().0.is_some() || std::env::var_os("LEAP_NO_REGION_PACK").is_some() {
+        if self.pack_prewarm.borrow().0.is_some() || crate::elab::lean_meta::region_packs_off() {
             return;
         }
         // Only prewarm the 1.4 GiB toolchain region pack on cold runs for multi-package workspaces.

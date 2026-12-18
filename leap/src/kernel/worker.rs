@@ -3101,9 +3101,9 @@ struct TrustState {
     build_started: bool,
     begun: rustc_hash::FxHashSet<u32>,
     committed: rustc_hash::FxHashSet<(u32, crate::artifact::Hash)>,
+    /// The user cache's artifacts, whose sections a build imports without checking them again: a run's read-only home
+    /// cache (`lean_meta::cache_base_dir`) when it has one, never the run's own cache, which the project can write.
     cache_artifacts_dir: std::path::PathBuf,
-    /// The read-only home cache's artifacts, which a run's cache links to (`lean_meta::cache_base_dir`).
-    base_artifacts_dir: Option<std::path::PathBuf>,
     /// Prebuilt workspace artifact store trusted by an `lsp-template` kernel worker across forked file sessions.
     trusted_store: Option<std::path::PathBuf>,
     log: Option<TrustLog>,
@@ -3116,17 +3116,14 @@ struct TrustState {
 
 impl TrustState {
     fn new() -> Self {
-        let dir = crate::elab::lean_meta::cache_dir().join("artifacts");
+        let root = crate::elab::lean_meta::cache_base_dir().unwrap_or_else(crate::elab::lean_meta::cache_dir);
+        let dir = root.join("artifacts");
         let cache_artifacts_dir = std::fs::canonicalize(&dir).unwrap_or(dir);
-        let base_artifacts_dir = crate::elab::lean_meta::cache_base_dir()
-            .map(|base| base.join("artifacts"))
-            .map(|dir| std::fs::canonicalize(&dir).unwrap_or(dir));
         Self {
             build_started: false,
             begun: Default::default(),
             committed: Default::default(),
             cache_artifacts_dir,
-            base_artifacts_dir,
             trusted_store: None,
             log: None,
             successor: None,
@@ -3275,7 +3272,7 @@ impl TrustState {
     fn is_in_user_cache(&self, path: &std::path::Path) -> bool {
         let Ok(canon) = std::fs::canonicalize(path) else { return false };
         let base = std::fs::canonicalize(&self.cache_artifacts_dir).unwrap_or_else(|_| self.cache_artifacts_dir.clone());
-        canon.starts_with(&base) || self.base_artifacts_dir.as_ref().is_some_and(|dir| canon.starts_with(dir))
+        canon.starts_with(&base)
     }
 
     fn is_in_trusted_store(&self, path: &std::path::Path) -> bool {

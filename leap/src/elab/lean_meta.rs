@@ -1930,7 +1930,7 @@ fn toolchain_sections(set: &crate::build::deps::DependencySet) -> Vec<([u8; 32],
 /// A toolchain pack takes the place of the individual artifact mappings. Don't read the
 /// latter into the page cache when the build is about to map the pack instead.
 pub(crate) fn has_startup_pack(set: &crate::build::deps::DependencySet) -> bool {
-    if std::env::var_os("LEAP_NO_REGION_PACK").is_some() || !cache_dir().join("region-packs").is_dir() {
+    if region_packs_off() || !cache_dir().join("region-packs").is_dir() {
         return false;
     }
     let (_, pack, index, _) = startup_pack_location(&mut toolchain_sections(set));
@@ -1939,7 +1939,7 @@ pub(crate) fn has_startup_pack(set: &crate::build::deps::DependencySet) -> bool 
 
 /// Pre-build the startup region pack on disk for a toolchain dependency set while the resolver runs.
 pub fn prewarm_startup_pack_from_set(set: &crate::build::deps::DependencySet) {
-    if std::env::var_os("LEAP_NO_REGION_PACK").is_some() || set.modules.len() < 32 {
+    if region_packs_off() || set.modules.len() < 32 {
         return;
     }
     let raw = toolchain_sections(set);
@@ -1964,7 +1964,7 @@ enum StartupPackMatch {
 }
 
 fn prepare_startup_pack(roots: &[String]) -> StartupPackMatch {
-    if std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return StartupPackMatch::None; }
+    if region_packs_off() { return StartupPackMatch::None; }
     // Only write a new pack when building enough modules that lane forking amortizes pack creation,
     // or when building over a cached workspace-prefix set shared across incremental edits.
     let allow_create = is_multi_module_build() || ALLOW_STARTUP_PACK_CREATE.with(std::cell::Cell::get);
@@ -5145,96 +5145,216 @@ pub(crate) fn cache_dir() -> std::path::PathBuf {
     home_cache_dir()
 }
 
-/// The read-only home cache a run's cache mirrors ([`init_cache_dir`]), when it has one: what it links to is the
-/// user's cache as much as the run's own files are.
+/// The read-only home cache of a run that caches in its workspace ([`prepare_run_cache`]): the one cache whose module
+/// artifacts, index entries, snapshots and native libraries such a run takes without building or checking them again.
+/// What the run's own cache holds, the project could have written, so it is never a reason to skip a check.
 pub(crate) fn cache_base_dir() -> Option<std::path::PathBuf> {
     std::env::var_os(RUN_CACHE_DIR).map(|_| home_cache_dir())
 }
 
-fn home_cache_dir() -> std::path::PathBuf {
+/// `$HOME/.cache/leap`, whatever cache a run uses: what `leap cache` maintains.
+pub(crate) fn home_cache_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("HOME").expect("HOME")).join(".cache/leap")
 }
 
-/// Files of the home cache up to this size a run's mirror copies rather than links ([`init_cache_dir`]).
-const MIRROR_COPY_BYTES: u64 = 64 << 10;
+/// Names a run's cache in its workspace ([`prepare_run_cache`]) for the processes the run starts. Not a setting: a run
+/// sets it, and one that finds it set uses that cache.
+const RUN_CACHE_DIR: &str = "LEAP_RUN_CACHE_DIR";
 
-/// Names the cache of a run whose home cache is read-only ([`init_cache_dir`]) for the processes it starts.
-const RUN_CACHE_DIR: &str = "LEAP_CACHE_DIR";
+/// The home cache's directories a run's cache links in: what resolving the workspace and starting a process read, and
+/// nothing that lets a module skip its build or its check. Those (artifacts, index entries, snapshots, native libraries)
+/// the run reads from the home cache itself ([`cache_base_dir`]); region packs and file stamps it does without.
+const RUN_CACHE_LINKED: &[&str] =
+    &["resolver", "startup", "startup-files", "package-configs", "lake-config", "options", "image-hashes", "toolchains"];
 
-/// When `$HOME/.cache/leap` cannot be written (a verifier's sandbox, whose image warmed it read-only), this run caches
-/// in `.lake/leap/cache` of the working directory instead: its directories mirror the home cache's and its files are
-/// symbolic links into it, so a lookup finds what the image holds and what the run writes lands in its own directory.
-/// Runs once, before any thread starts.
-pub(crate) fn init_cache_dir() {
+/// When `$HOME/.cache/leap` cannot be written (a verifier's sandbox, whose image warmed it read-only), a command that
+/// builds in `workspace` caches in a directory of its own under `.lake/leap/run-cache` instead, made for this run
+/// ([`make_run_cache`]). Called before the command starts a thread or a process.
+pub(crate) fn prepare_run_cache(workspace: &std::path::Path) {
     if std::env::var_os(RUN_CACHE_DIR).is_some() || std::env::var_os("HOME").is_none() {
         return;
     }
     let home = home_cache_dir();
-    if writable(&home) {
-        return;
+    match writable(&home) {
+        Ok(true) => return,
+        Ok(false) => {}
+        Err(e) => {
+            eprintln!("error: cannot tell whether {} is writable: {e}", home.display());
+            std::process::exit(1);
+        }
     }
-    let Ok(cwd) = std::env::current_dir() else { return };
-    let run = cwd.join(".lake/leap/cache");
-    if let Err(e) = mirror_cache(&home, &run) {
-        eprintln!("error: {} is read-only and {} could not take its place: {e}", home.display(), run.display());
-        std::process::exit(1);
+    let root = workspace.join(".lake/leap/run-cache");
+    match make_run_cache(&home, &root) {
+        Ok(dir) => leap_sys::process::set_env_var(RUN_CACHE_DIR, &dir),
+        Err(e) => {
+            eprintln!("error: {} is read-only and no cache could be made under {}: {e}", home.display(), root.display());
+            std::process::exit(1);
+        }
     }
-    leap_sys::process::set_env_var(RUN_CACHE_DIR, &run);
 }
 
-fn writable(dir: &std::path::Path) -> bool {
-    let probe = dir.join(format!(".write-probe-{}", std::process::id()));
-    std::fs::create_dir_all(dir).is_ok() && std::fs::File::create(&probe).is_ok() && std::fs::remove_file(&probe).is_ok()
-}
-
-/// `run` made a mirror of `base` (directories made, files and links linked), once: concurrent runs in one workspace
-/// wait for the first under a lock, and `.mirrored` marks it done.
-fn mirror_cache(base: &std::path::Path, run: &std::path::Path) -> std::io::Result<()> {
-    // A later run reads the mirror the build made, and may have no write access at all (comparator's exporter).
-    if run.join(".mirrored").exists() {
-        return Ok(());
+/// Whether `dir` can be written, made if missing: `Ok(false)` only for a refusal (read-only filesystem, no permission),
+/// any other failure (a full disk) an error rather than a reason to cache elsewhere. The probe is an unnamed file
+/// (`O_TMPFILE`), so processes sharing the directory cannot collide on it.
+fn writable(dir: &std::path::Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let refused = |e: &std::io::Error| {
+        matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem)
+            || e.raw_os_error() == Some(libc::EPERM)
+    };
+    match std::fs::create_dir_all(dir) {
+        Ok(()) => {}
+        Err(e) if refused(&e) => return Ok(false),
+        Err(e) => return Err(e),
     }
-    std::fs::create_dir_all(run)?;
-    let lock = std::fs::File::create(run.join(".mirror.lock"))?;
-    lock.lock()?;
-    let done = run.join(".mirrored");
-    if done.exists() {
-        return Ok(());
-    }
-    fn walk(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-        let entries = match std::fs::read_dir(from) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e),
-        };
-        for entry in entries {
-            let entry = entry?;
-            let (source, target) = (entry.path(), to.join(entry.file_name()));
-            let kind = entry.file_type()?;
-            if kind.is_dir() {
-                std::fs::create_dir_all(&target)?;
-                walk(&source, &target)?;
-            } else if target.symlink_metadata().is_err() {
-                // A link keeps its own target, which may be relative to its directory. A small file (a lock, a lease's
-                // timestamp, an index entry) is copied, since a run may open it to write; a large one is content
-                // written once, linked to.
-                if kind.is_symlink() {
-                    std::os::unix::fs::symlink(std::fs::read_link(&source)?, &target)?;
-                } else if entry.metadata()?.len() <= MIRROR_COPY_BYTES {
-                    // `copy` keeps the read-only base's permissions; the run's copy is its own to write.
-                    std::fs::copy(&source, &target)?;
-                    let mut perms = std::fs::metadata(&target)?.permissions();
-                    std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o644);
-                    std::fs::set_permissions(&target, perms)?;
-                } else {
-                    std::os::unix::fs::symlink(&source, &target)?;
-                }
+    match std::fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_TMPFILE).open(dir) {
+        Ok(_) => Ok(true),
+        Err(e) if refused(&e) => Ok(false),
+        Err(e) if e.raw_os_error() == Some(libc::EOPNOTSUPP) || e.raw_os_error() == Some(libc::EISDIR) => {
+            // A filesystem without O_TMPFILE: a named probe no other process picks.
+            let probe = dir.join(format!(".write-probe-{}-{}", std::process::id(), unique_suffix()));
+            match std::fs::File::create_new(&probe) {
+                Ok(_) => std::fs::remove_file(&probe).map(|()| true),
+                Err(e) if refused(&e) => Ok(false),
+                Err(e) => Err(e),
             }
         }
-        Ok(())
+        Err(e) => Err(e),
     }
-    walk(base, run)?;
-    std::fs::File::create(done).map(drop)
+}
+
+fn unique_suffix() -> String {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    format!("{nanos:x}")
+}
+
+/// A new cache for this run under `root`: its directory, named for this process and locked by it until it exits, with
+/// [`RUN_CACHE_LINKED`] linked from `base` (directories made, files linked, a lock, lease or build marker copied, since
+/// a run opens those to write). First every directory under `root` no live run holds is removed: one an interrupted
+/// run left, or one the project brought along, is never used.
+fn make_run_cache(base: &std::path::Path, root: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    match std::fs::symlink_metadata(root) {
+        Ok(meta) if !meta.is_dir() => std::fs::remove_file(root)?,
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    std::fs::create_dir_all(root)?;
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.extension().is_some_and(|x| x == "lock") {
+            continue;
+        }
+        let lock = path.with_extension("lock");
+        let held = std::fs::File::open(&lock).ok().is_some_and(|f| f.try_lock().is_err());
+        if held {
+            continue;
+        }
+        if entry.file_type()?.is_dir() { std::fs::remove_dir_all(&path)? } else { std::fs::remove_file(&path)? }
+        let _ = std::fs::remove_file(&lock);
+    }
+    let name = format!("{}-{}", std::process::id(), unique_suffix());
+    let lock = std::fs::File::create_new(root.join(format!("{name}.lock")))?;
+    lock.lock()?;
+    // Held until the process exits: it marks the directory as in use.
+    std::mem::forget(lock);
+    let dir = root.join(&name);
+    std::fs::create_dir(&dir)?;
+    for sub in RUN_CACHE_LINKED {
+        link_tree(&base.join(sub), &dir.join(sub))?;
+    }
+    Ok(dir)
+}
+
+fn link_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    let entries = match std::fs::read_dir(from) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    std::fs::create_dir_all(to)?;
+    for entry in entries {
+        let entry = entry?;
+        let (source, target) = (entry.path(), to.join(entry.file_name()));
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            link_tree(&source, &target)?;
+        } else if kind.is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(&source)?, &target)?;
+        } else if source.extension().is_some_and(|x| x == "lock" || x == "lease" || x == "build") {
+            // Written beside its place and renamed into it, so an interrupted copy is never taken for the file.
+            let staging = target.with_extension(format!("tmp-{}", std::process::id()));
+            std::fs::copy(&source, &staging)?;
+            let mut perms = std::fs::metadata(&staging)?.permissions();
+            std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o644);
+            std::fs::set_permissions(&staging, perms)?;
+            std::fs::rename(&staging, &target)?;
+        } else {
+            std::os::unix::fs::symlink(&source, &target)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod run_cache_tests {
+    use super::{make_run_cache, writable};
+
+    /// A run's cache is made new: what an interrupted run left, or the project brought, under `.lake/leap/run-cache` is
+    /// removed rather than used (a concurrent run's directory is kept), and the home cache's directories that could make
+    /// a module skip its build or check are not linked in at all.
+    #[test]
+    fn a_run_cache_is_new_and_links_no_trusted_directory() {
+        let root = std::env::temp_dir().join(format!("leap-run-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, ws) = (root.join("home"), root.join("ws"));
+        for dir in ["resolver/abc", "startup/k", "artifacts/00", "index", "snapshots/s", "native/precompiled"] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+        }
+        std::fs::write(home.join("resolver/abc/plan.json"), "{}").unwrap();
+        std::fs::write(home.join("startup/k/image"), "image").unwrap();
+        std::fs::write(home.join("startup/k.lease"), "").unwrap();
+        std::fs::write(home.join("index/aa"), "{}").unwrap();
+        let runs = ws.join(".lake/leap/run-cache");
+        // An interrupted run's half-made directory (its lock no longer held), and one the project planted.
+        std::fs::create_dir_all(runs.join("1-dead/index")).unwrap();
+        std::fs::write(runs.join("1-dead/index/aa"), "{\"artifact\": \"tru").unwrap();
+        std::fs::write(runs.join("1-dead.lock"), "").unwrap();
+        std::fs::create_dir_all(runs.join("planted/index")).unwrap();
+        // A run still going: its lock held.
+        std::fs::create_dir_all(runs.join("2-live")).unwrap();
+        let live = std::fs::File::create(runs.join("2-live.lock")).unwrap();
+        live.lock().unwrap();
+        let dir = make_run_cache(&home, &runs).unwrap();
+        assert!(!runs.join("1-dead").exists() && !runs.join("1-dead.lock").exists(), "an interrupted run's cache");
+        assert!(!runs.join("planted").exists(), "a planted cache");
+        assert!(runs.join("2-live").is_dir(), "a live run's cache");
+        assert_eq!(std::fs::read_link(dir.join("resolver/abc/plan.json")).unwrap(), home.join("resolver/abc/plan.json"));
+        let lease = std::fs::symlink_metadata(dir.join("startup/k.lease")).unwrap();
+        assert!(lease.is_file() && !lease.permissions().readonly(), "a lease is the run's own file");
+        for trusted in ["artifacts", "index", "snapshots", "native"] {
+            assert!(!dir.join(trusted).exists(), "{trusted} linked into a run's cache");
+        }
+        drop(live);
+        // A project that makes `.lake/leap/run-cache` a link elsewhere: the link is replaced, its target untouched.
+        let elsewhere = root.join("elsewhere");
+        std::fs::create_dir_all(elsewhere.join("planted")).unwrap();
+        let ws2 = root.join("ws2");
+        std::fs::create_dir_all(ws2.join(".lake/leap")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, ws2.join(".lake/leap/run-cache")).unwrap();
+        make_run_cache(&home, &ws2.join(".lake/leap/run-cache")).unwrap();
+        assert!(!std::fs::symlink_metadata(ws2.join(".lake/leap/run-cache")).unwrap().file_type().is_symlink());
+        assert!(elsewhere.join("planted").is_dir());
+        assert_eq!(writable(&root).ok(), Some(true));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+/// Whether region packs are off: by `LEAP_NO_REGION_PACK`, or in a run that caches in its workspace, whose packs the
+/// project could have written ([`cache_base_dir`]).
+pub(crate) fn region_packs_off() -> bool {
+    std::env::var_os("LEAP_NO_REGION_PACK").is_some() || cache_base_dir().is_some()
 }
 
 /// The startup cache directory of `key` (`startup/` in [`cache_dir`], named by the key's first 16 bytes), created and
