@@ -54,6 +54,8 @@ The kernel does not have to match Lean's kernel exactly: the goal is a kernel th
 
 As in stock Lean, inspecting only the head of a `Nat.succ` chain whose predecessor values contain no bound variables (`Head::Var`) can require an initial pass over the whole chain. After a successful scan, Leap marks the visited successors so that peeling the chain can reuse the check, while a fresh prefix still counts the full suffix.
 
+When a weak-head reduction returns to a value it has already visited, the kernel stops instead of running on. Under an unlimited heartbeat budget it declines the declaration (exit status 2 for the command-line checker) with the message `non-terminating weak-head reduction`, and under a finite heartbeat budget the check ends through the heartbeat limit. Terms whose reduction does not revisit a value are unaffected.
+
 ## Rust library API
 
 Leap calls `leap-kernel` directly through its typed Rust interface without export indices or JSON:
