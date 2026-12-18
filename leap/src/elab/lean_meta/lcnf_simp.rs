@@ -4591,15 +4591,13 @@ impl<'a> SimpRunner<'a> {
                 }
                 if let LcnfLetValueView::Const(cc) = decl.borrow().value().view() {
                     let fallback_to_lean = if self.builtin_only_folders {
-                        let c_name = cc.decl_name().to_owned();
-                        let c_args = cc.args().to_owned();
                         match super::lcnf_const_fold::try_builtin_constant_fold(
                             rt,
                             self.env.borrow(),
                             self.phase,
                             &mut self.overlay,
-                            c_name.borrow(),
-                            c_args.borrow(),
+                            cc.decl_name(),
+                            cc.args(),
                         )? {
                             super::lcnf_const_fold::ConstFoldOut::None => false,
                             super::lcnf_const_fold::ConstFoldOut::Folded { mut aux, value } => {

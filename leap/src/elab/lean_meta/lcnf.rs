@@ -5635,6 +5635,32 @@ impl FloatLetInCtx {
         self.go_with_decls(rt, code, Vec::new(), c_st, core_st)
     }
 
+    fn go_fun_decl<C: Core>(
+        &mut self,
+        rt: &mut Rt<MetaHost<C>>,
+        fd: Ref<'_, LcnfFunDecl>,
+        c_st: Ref<'_, StRef<CompilerMState>>,
+        core_st: Ref<'_, StRef<CoreState>>,
+    ) -> R<Option<Option<Obj<LcnfFunDecl>>>> {
+        let old_val = fd.value();
+        let Some(new_val) = self.go(rt, old_val.to_owned(), c_st, core_st)? else {
+            return Ok(None);
+        };
+        if new_val.borrow().same(old_val) {
+            return Ok(Some(None));
+        }
+        let d = Obj::<LcnfFunDecl>::new(
+            fd.fvar_id().to_owned(),
+            fd.binder_name().to_owned(),
+            fd.params().to_owned(),
+            fd.type_().to_owned(),
+            new_val,
+        );
+        let fv = fd.fvar_id();
+        self.updated_funs.push((fvar_hash_index(fv), fv.to_owned(), d.clone()));
+        Ok(Some(Some(d)))
+    }
+
     fn go_with_decls<C: Core>(
         &mut self,
         rt: &mut Rt<MetaHost<C>>,
@@ -5643,8 +5669,29 @@ impl FloatLetInCtx {
         c_st: Ref<'_, StRef<CompilerMState>>,
         core_st: Ref<'_, StRef<CoreState>>,
     ) -> R<Option<Obj<LcnfCode>>> {
-        // `decls` holds declarations in oldest-first order (`push`), including any already-floated
-        // `Fun`/`Jp` declarations pushed down from an enclosing `Cases`.
+        // `decls` holds declarations in oldest-first order (`push`). Re-run `go` on any `Fun`/`Jp`
+        // floated down from an enclosing `Cases` because `FloatLetIn` is not idempotent when `owned`
+        // conflicts unblock further floating on a second pass (matching Lean's `attachCodeDecls` + `go`).
+        for d in &mut decls {
+            let replacement = match d.borrow().view() {
+                LcnfCodeDeclView::Jp(c) => {
+                    let Some(upd) = self.go_fun_decl(rt, c.decl(), c_st, core_st)? else {
+                        return Ok(None);
+                    };
+                    upd.map(Obj::<LcnfCodeDecl>::jp)
+                }
+                LcnfCodeDeclView::Fun(c) => {
+                    let Some(upd) = self.go_fun_decl(rt, c.decl(), c_st, core_st)? else {
+                        return Ok(None);
+                    };
+                    upd.map(Obj::<LcnfCodeDecl>::fun)
+                }
+                _ => None,
+            };
+            if let Some(rep) = replacement {
+                *d = rep;
+            }
+        }
         loop {
             let next = match code.borrow().view() {
                 LcnfCodeView::Let(c) => {
@@ -5653,48 +5700,18 @@ impl FloatLetInCtx {
                 }
                 LcnfCodeView::Jp(c) => {
                     let fd = c.decl();
-                    let old_val = fd.value();
-                    let Some(new_val) = self.go(rt, old_val.to_owned(), c_st, core_st)? else {
+                    let Some(upd) = self.go_fun_decl(rt, fd, c_st, core_st)? else {
                         return Ok(None);
                     };
-                    let new_fd = if new_val.borrow().same(old_val) {
-                        fd.to_owned()
-                    } else {
-                        let d = Obj::<LcnfFunDecl>::new(
-                            fd.fvar_id().to_owned(),
-                            fd.binder_name().to_owned(),
-                            fd.params().to_owned(),
-                            fd.type_().to_owned(),
-                            new_val,
-                        );
-                        let fv = fd.fvar_id();
-                        self.updated_funs.push((fvar_hash_index(fv), fv.to_owned(), d.clone()));
-                        d
-                    };
-                    decls.push(Obj::<LcnfCodeDecl>::jp(new_fd));
+                    decls.push(Obj::<LcnfCodeDecl>::jp(upd.unwrap_or_else(|| fd.to_owned())));
                     c.k().to_owned()
                 }
                 LcnfCodeView::Fun(c) => {
                     let fd = c.decl();
-                    let old_val = fd.value();
-                    let Some(new_val) = self.go(rt, old_val.to_owned(), c_st, core_st)? else {
+                    let Some(upd) = self.go_fun_decl(rt, fd, c_st, core_st)? else {
                         return Ok(None);
                     };
-                    let new_fd = if new_val.borrow().same(old_val) {
-                        fd.to_owned()
-                    } else {
-                        let d = Obj::<LcnfFunDecl>::new(
-                            fd.fvar_id().to_owned(),
-                            fd.binder_name().to_owned(),
-                            fd.params().to_owned(),
-                            fd.type_().to_owned(),
-                            new_val,
-                        );
-                        let fv = fd.fvar_id();
-                        self.updated_funs.push((fvar_hash_index(fv), fv.to_owned(), d.clone()));
-                        d
-                    };
-                    decls.push(Obj::<LcnfCodeDecl>::fun(new_fd));
+                    decls.push(Obj::<LcnfCodeDecl>::fun(upd.unwrap_or_else(|| fd.to_owned())));
                     c.k().to_owned()
                 }
                 LcnfCodeView::Jmp(_) | LcnfCodeView::Return(_) | LcnfCodeView::Unreach(_) => {
