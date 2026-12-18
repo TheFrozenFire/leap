@@ -4702,15 +4702,13 @@ private theorem freezeSite_eq_some_of_uniq {tr : MultiProcess.Transcript} {i jF 
       tr[j₁]? = some (⟨.freeze iidF₁, .Ok fid⟩ : MultiProcess.Event) →
       tr[j₂]? = some (⟨.freeze iidF₂, .Ok fid⟩ : MultiProcess.Event) → j₁ = j₂ ∧ iidF₁ = iidF₂) :
     MultiProcess.freezeSite tr i fid = some (jF, iidF) := by
-  unfold MultiProcess.freezeSite
-  cases hfs : (List.range i).findSome? (fun j =>
-      match (tr[j]? : Option MultiProcess.Event) with
-      | some ⟨.freeze iid0, .Ok f⟩ => if f = fid then some (j, iid0) else none
-      | _ => none) with
+  cases hfs : MultiProcess.freezeSite tr i fid with
   | none =>
+    unfold MultiProcess.freezeSite at hfs
     have hnone := List.findSome?_eq_none_iff.mp hfs jF (List.mem_range.mpr hjF)
     simp [hevF] at hnone
   | some p =>
+    unfold MultiProcess.freezeSite at hfs
     obtain ⟨j0, hj0, hval⟩ := List.exists_of_findSome?_eq_some hfs
     have hj0Lt : j0 < i := List.mem_range.mp hj0
     cases hget : tr[j0]? with
