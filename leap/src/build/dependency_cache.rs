@@ -323,7 +323,7 @@ pub(crate) fn derived_files(cache: &Path, set: &Hash) -> Result<Derived, String>
         Ok(())
     }
     let mut files = Vec::new();
-    let names = [super::cache::dependency_set(set), super::cache::kernel_image(set)];
+    let names = [super::cache::dependency_set(set), super::cache::KernelImageKeys::dependencies().key(set)];
     let snapshots = names.iter().all(|name| super::cache::snapshot_complete(&cache.join("snapshots").join(name), name));
     if snapshots {
         for name in &names { walk(cache, &Path::new("snapshots").join(name), &mut files)?; }
@@ -449,7 +449,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let (from, out) = (root.join("from"), root.join("out"));
         let set = [3; 32];
-        let names = [super::super::cache::dependency_set(&set), super::super::cache::kernel_image(&set)];
+        let names = [super::super::cache::dependency_set(&set), super::super::cache::KernelImageKeys::dependencies().key(&set)];
         // A sealed snapshot: its files and `snapshot.json` naming them with their lengths, and a later cache beside them.
         let seal = |dir: &Path, key: &str, len: usize| {
             std::fs::create_dir_all(dir.join("views")).unwrap();
