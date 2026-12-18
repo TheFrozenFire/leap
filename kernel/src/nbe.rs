@@ -1290,7 +1290,8 @@ pub(crate) fn named_reduction(name: &str) -> bool {
 const NUMERAL_MAX_BYTES: u64 = 128 * 1024 * 1024;
 
 fn numeral_bytes(n: &BigUint) -> u64 {
-    n.bits().div_ceil(64).max(1) * 8
+    let limbs = n.bits().div_ceil(64);
+    if limbs == 0 { 8 } else { limbs * 8 }
 }
 
 /// One step of conversion: a verdict, or an equivalent pair to compare next.
@@ -3944,31 +3945,48 @@ impl<'a> Engine<'a> {
     /// never normalizes an open chain down a large literal, in weak head normalization and in conversion alike.
     fn nat_from_whnf(&mut self, mut v: V) -> Result<Option<BigUint>> {
         let mut succs = 0u64;
-        loop {
+        let mut pending = Vec::new();
+        let number = loop {
             if let Some(n) = self.view().nat_value(v) {
                 let result = n + succs;
                 if succs != 0 && numeral_bytes(&result) > NUMERAL_MAX_BYTES {
                     return Err(self.oversized_nat());
                 }
-                return Ok(Some(result));
+                break Some(result);
             }
             let Val::Neutral(Head::Const(c, _, Class::Constructor), sp) = self.view().val(v) else {
-                return Ok(None);
+                break None;
             };
             if Some(c) == self.known.nat_zero && sp == 0 {
-                return Ok(Some(BigUint::from(succs)));
+                break Some(BigUint::from(succs));
             }
             if Some(c) == self.known.nat_succ && self.view().spine_len(sp) == 1 {
                 succs = succs.checked_add(1).expect("nat successor count overflow");
+                if self.s.vals[v.0 as usize].red == NONE {
+                    pending.push(v);
+                }
                 let pred = self.view().args(sp)[0];
                 if !self.closed(pred) {
-                    return Ok(None);
+                    break None;
                 }
-                v = self.whnf(pred)?;
+                v = if matches!(self.view().val(pred), Val::Neutral(..)) {
+                    self.whnf_walk(pred, true)?
+                } else {
+                    pred
+                };
                 continue;
             }
-            return Ok(None);
+            break None;
+        };
+        // A fitting numeral has fitting suffixes. A stuck tail also leaves
+        // every enclosing successor neutral. Only publish after the scan,
+        // so an error or probe abort cannot skip a later size check.
+        while let Some(node) = pending.pop() {
+            if self.s.vals[node.0 as usize].red == NONE {
+                self.s.vals[node.0 as usize].red = STUCK;
+            }
         }
+        Ok(number)
     }
 
     // ------------------------------------------------------------ reduction
@@ -3981,7 +3999,7 @@ impl<'a> Engine<'a> {
             return Ok(V(self.s.vals[v.0 as usize].whnf_or_domain));
         }
         if self.in_whnf {
-            return self.whnf_walk(v);
+            return self.whnf_walk(v, false);
         }
         self.in_whnf = true;
         let start = self.s.vals.len();
@@ -3990,7 +4008,7 @@ impl<'a> Engine<'a> {
         {
             self.observe_whnf(v, name, start)
         } else {
-            self.whnf_walk(v)
+            self.whnf_walk(v, false)
         };
         self.in_whnf = false;
         result
@@ -4006,7 +4024,7 @@ impl<'a> Engine<'a> {
         {
             return self.scoped_whnf(v);
         }
-        let result = self.whnf_walk(v);
+        let result = self.whnf_walk(v, false);
         if self.can_reclaim(start, &result) {
             self.admission.head = Some(name);
         }
@@ -4018,12 +4036,23 @@ impl<'a> Engine<'a> {
             && self.s.vals.len() - start >= (start / 16).max(16 * 1024)
     }
 
-    fn whnf_walk(&mut self, v: V) -> Result<V> {
+    fn whnf_walk(&mut self, v: V, scanning_nat: bool) -> Result<V> {
         let mut cur = v;
         let mut trail = SmallVec::<[V; 8]>::new();
         loop {
             if self.s.vals[cur.0 as usize].whnf_or_domain != NONE {
                 cur = V(self.s.vals[cur.0 as usize].whnf_or_domain);
+                break;
+            }
+            // The caller accumulates successors, including ones exposed by
+            // unfolding. Leave the trail unstamped until the size is known.
+            if scanning_nat
+                && let Val::Neutral(Head::Const(n, _, Class::Constructor), sp) = self.view().val(cur)
+                && Some(n) == self.known.nat_succ && self.view().spine_len(sp) == 1
+            {
+                if self.s.vals[cur.0 as usize].red == NONE {
+                    self.charge_probe()?;
+                }
                 break;
             }
             match self.step(cur, true)? {
@@ -4042,8 +4071,10 @@ impl<'a> Engine<'a> {
                 }
             }
         }
-        for node in trail {
-            self.s.vals[node.0 as usize].whnf_or_domain = cur.0;
+        if !scanning_nat {
+            for node in trail {
+                self.s.vals[node.0 as usize].whnf_or_domain = cur.0;
+            }
         }
         Ok(cur)
     }
@@ -4084,12 +4115,7 @@ impl<'a> Engine<'a> {
             Head::Const(n, _, Class::Constructor)
                 if Some(n) == en.known.nat_succ && en.view().spine_len(sp) == 1 =>
             {
-                let pred = en.view().args(sp)[0];
-                if en.closed(pred) && let Some(number) = en.as_nat(pred)?
-                    && numeral_bytes(&(number + 1u32)) > NUMERAL_MAX_BYTES
-                {
-                    return Err(en.oversized_nat());
-                }
+                en.nat_from_whnf(v)?;
                 Ok(None)
             }
             Head::Const(n, levels, Class::Definition) => en.unfold(n, levels, sp, whnf),

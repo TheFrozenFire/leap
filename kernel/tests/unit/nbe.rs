@@ -137,6 +137,59 @@ mod tests {
     }
 
     #[test]
+    fn successor_scan_is_iterative_and_only_marks_complete_walks() {
+        let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
+        input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
+        let wrapper = input.env.name("wrappedSucc");
+        let opaque = input.env.name("opaqueNat");
+        let mut en = Engine::new(
+            std::mem::take(&mut input.t), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+        );
+        let succ = en.named(input.env.name_map()["Nat.succ"], &[]);
+        let zero = en.named(input.env.name_map()["Nat.zero"], &[]);
+        let stuck = en.push(Val::Neutral(Head::Const(opaque, List(0), Class::Opaque), 0));
+        let wrapped = en.push(Val::Neutral(Head::Const(wrapper, List(0), Class::Definition), 0));
+        en.s.unfolded.insert((wrapper, List(0)), succ);
+        en.limit_recursion(4);
+        let mut chain = zero;
+        for _ in 0..1200 {
+            chain = en.neutral_apply(succ, chain);
+        }
+        en.probe = Some(10);
+        assert!(en.as_nat(chain).is_err());
+        assert!(en.aborted);
+        en.aborted = false;
+        en.failure = None;
+        let mut cursor = chain;
+        for _ in 0..1200 {
+            let slot = &en.s.vals[cursor.0 as usize];
+            assert_eq!((slot.red, slot.whnf_or_domain), (NONE, NONE));
+            cursor = en.nat_predecessor(cursor);
+        }
+        for _ in 0..2 {
+            en.probe = Some(2048);
+            assert_eq!(en.as_nat(chain).ok().flatten(), Some(BigUint::from(1200u32)));
+        }
+        en.probe = None;
+        for tail in [zero, stuck] {
+            let mut root = tail;
+            for _ in 0..20_000 {
+                root = en.neutral_apply(wrapped, root);
+            }
+            let mut cursor = en.weak_head(root).unwrap();
+            // Peeling a validated chain needs no more head reduction steps.
+            en.probe = Some(0);
+            for _ in 0..20_000 {
+                assert_eq!(en.s.vals[cursor.0 as usize].red, STUCK);
+                let pred = en.nat_predecessor(cursor);
+                cursor = en.weak_head(pred).unwrap();
+            }
+            assert_eq!(cursor, tail);
+            en.probe = None;
+        }
+    }
+
+    #[test]
     fn numeral_size_charges_whole_limbs_even_for_scalars() {
         for (n, bytes) in [(0, 8), (1, 8), (u64::MAX, 8)] {
             assert_eq!(numeral_bytes(&BigUint::from(n)), bytes);
