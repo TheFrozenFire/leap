@@ -506,31 +506,31 @@ impl Names {
         let scopes = self.strip_prefix(base, n).expect("macro scope prefix");
         self.append(out, scopes)
     }
+    /// Lean's `Name.hasMacroScopes`: the last string component, after any numerals, is the `_hyg` marker.
     pub fn has_macro_scopes(&self, mut n: Name) -> bool {
-        // Macro scopes end in a numeral after a `_hyg` marker; check for `_@`.
         while !n.is_anon() {
-            if let Part::Str(s) = self.part(n)
-                && self.sym_str(s) == "_@"
-            {
-                return true;
+            match self.part(n) {
+                Part::Str(s) => return self.sym_str(s) == "_hyg",
+                Part::Num(_) => n = self.prefix(n),
             }
-            n = self.prefix(n);
         }
         false
     }
-    /// The name without macro scopes: the components before `_@`.
+    /// Lean's `Name.eraseMacroScopes`: for a name with macro scopes, the components before its last `_@`.
     pub fn erase_macro_scopes(&self, n: Name) -> Name {
+        if !self.has_macro_scopes(n) {
+            return n;
+        }
         let mut m = n;
-        let mut cut = None;
         while !m.is_anon() {
             if let Part::Str(s) = self.part(m)
                 && self.sym_str(s) == "_@"
             {
-                cut = Some(self.prefix(m));
+                return self.prefix(m);
             }
             m = self.prefix(m);
         }
-        cut.unwrap_or(n)
+        Name::ANON
     }
     /// Whether some component starts with `_` (Lean's `isInternal`).
     pub fn is_internal(&self, mut n: Name) -> bool {
