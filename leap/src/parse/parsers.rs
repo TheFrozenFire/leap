@@ -1602,7 +1602,7 @@ mod tests {
         let mut parsers = Parsers::empty(&mut names);
         parsers.builtin.kinds.insert(kind);
         parsers.release_single_module_scratch();
-        assert!(parsers.builtin.kinds.contains(kind));
+        assert!(parsers.builtin.kinds.contains(&kind));
     }
 }
 
