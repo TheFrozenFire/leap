@@ -17,10 +17,10 @@ python3 "$tools/check-data.py" "$record" data dist/bin
 
 | File | Contents |
 | --- | --- |
-| `summary/leap-elab/sites.json` | Typed source sites, monomorphic MIR boundaries, kernel callbacks with argument types/spans, dispatchers, forks, signals, and extern registrations |
-| `indirect.jsonl` | Possible target candidates (matched by signature or vtable across captured crates); empty lists mark sites with no captured Rust candidate |
+| `summary/leap-elab/sites.json` | Typed source sites (site numbers are local to the archived capture), monomorphic MIR boundaries, kernel callbacks with argument types/spans, dispatchers, forks, signals, and extern registrations |
+| `indirect.jsonl` | Possible target candidates carrying compilation target and local instance ID across the captured crate set (matched by signature or vtable); empty lists mark sites with no captured Rust candidate |
 | `capture/*/mono.tsv` | Raw monomorphic instances, sources, and call edges |
-| `native/native.json` | Index of release native libraries (`leap_native_index`); per-library JSONL records module/function indices, offsets, arities, and direct/adapter addresses verified against executable load segments |
+| `native/native.json` | Index of release native libraries (`leap_native_index`); per-library JSONL records module/function indices, offsets, arities, direct/adapter virtual addresses (verified against executable load segments), and optional name addresses |
 
 How the mode walk summarizes reachability:
 

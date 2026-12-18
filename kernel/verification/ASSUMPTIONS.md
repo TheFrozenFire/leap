@@ -45,7 +45,7 @@ Its conclusion includes one explicit alternative to soundness: two distinct modu
 | Logical foundations and modeled libraries match their specs | [Base assumptions](../../lab/ideas/kernel-soundness/stateful-layer-premises.md) (Lean axioms, inaccessible cardinals, Rust library laws) and [host rules](refinement/src/LeapRefinement/Host/WellBehaved.lean) | These are assumptions about the proof system, OS, and external libraries, not proved properties of them. |
 | Clients respect handle ownership and borrowing | [Caller rules](refinement/src/LeapRefinement/Statement/Host.lean), [worker.rs](../../leap/src/kernel/worker.rs), and [checker dispatch tests](../src/parse/checkers.rs) | Every call path must pair exits, honor borrows, and retire unwound inputs. Shared pointer counts alone do not prove reader lifetimes. |
 | Imported data comes from its producer and stays intact | [snapshot.rs](../src/snapshot.rs), [checkpoint.rs](../../leap/src/build/checkpoint.rs), and [multi-process host rules](refinement/src/LeapRefinement/Statement/MultiProcessHost.lean) | A rename does not rule out interference with a staging file, mapped bytes must stay stable, and read permission does not prove provenance. |
-| All paths reaching the kernel are accounted for | [Consumer inventories](consumer-inventory/README.md), [native ABI](../../leap/lean-rt/src/native/abi.rs), [foreign calls](../../leap/lean-rt/src/capi.rs), and worker startup | Direct call lists miss callbacks, loaded native code, and IPC. Every command, worker, and subprocess needs its own assessment. |
+| All paths reaching the kernel are accounted for | [Consumer inventories](consumer-inventory/README.md), [native ABI](../../leap/lean-rt/src/native/abi.rs), [foreign calls](../../leap/lean-rt/src/capi.rs), and worker startup | Direct call lists miss callbacks, loaded native code, and IPC, and a possible target is not necessarily the actual target. Every command, worker, and subprocess needs its own assessment. |
 
 ## How to check a particular build
 
@@ -57,7 +57,7 @@ python3 -I kernel/verification/audit/check-image.py HEAD
 
 This verifies the source tree, extraction recipe, generated files, and kernel interface fingerprint against the proof statement.
 
-To check the proof itself, follow the [build and audit instructions](README.md#checking-the-proof-and-audit) and run the axiom walk from `kernel/verification/refinement/` to confirm neither theorem depends on `sorryAx`:
+To check the proof itself, follow the [build and audit instructions](README.md#checking-the-proof-and-audit) and run the axiom walk from `kernel/verification/refinement/` to confirm neither theorem depends on `sorryAx` (Lean can build a theorem that depends on an admitted step):
 
 ```sh
 lake env lean -DmaxHeartbeats=20000 scripts/end_walk.lean
@@ -65,6 +65,6 @@ lake env lean -DmaxHeartbeats=20000 scripts/end_walk.lean
 
 For a distributed executable, start from the release record under `consumer-inventory/releases/<tag>/` once published (`release.json` for source, compiler, and executable digests; `cli.json` and `elaborator-worker.json` for compiled operations) and follow the [inventory verification steps](consumer-inventory/README.md).
 
-A release assessment should pin the exact distribution, inventory, and proof revisions, link each process's entry points, callbacks, lifetimes, and error paths, and mark unresolved paths explicitly. Auditing the kernel worker alone leaves the client and other processes open.
+A release assessment should pin the exact distribution, inventory, and proof revisions, link each process's entry points, callbacks, lifetimes, and error paths, and mark unresolved paths explicitly. If a matching record or argument is missing, coverage remains unestablished, and auditing the kernel worker alone leaves the client and other processes open.
 
 See the [elaborator caller guide](../../leap/KERNEL-CALLERS.md) for concrete change scenarios and [production applicability](../../lab/ideas/kernel-soundness/production-applicability.md) for the call-boundary and release-coverage conditions.
