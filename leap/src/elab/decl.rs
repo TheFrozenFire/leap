@@ -1967,7 +1967,7 @@ impl<C: Core> Elab<C> {
             } else {
                 ty
             };
-            Some((lparams, ty))
+            Some((lparams, ty, self.async_theorem_export(decl_name)))
         } else {
             None
         };
@@ -2019,13 +2019,15 @@ impl<C: Core> Elab<C> {
             header, ty, ty_stx, saved, header_ids, bfvars, body_lctx, used_for_thm, var_ids,
             fun_local, termination, user_univs, modifiers, fork,
         };
-        let result = if let Some((lparams, ty)) = signature {
+        let result = if let Some((lparams, ty, export)) = signature {
+            let abandoned = crate::env::Const { name: decl_name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Axiom, unsafe_: false };
             let commit = AsyncProofCommit { lparams, ty, decl_name, decl: decl.clone(), decl_id: decl_id.clone(),
                 fun_local, fun_lctx, info_enabled: proof_info.is_some() };
             self.in_task_log(|me| me.elaborate_decl_body(inputs).and_then(|proof| {
                 me.commit_async_decl_body(proof, commit)
             }).or_else(|ex| {
                 me.log_exception(ex)?;
+                me.install_abandoned_theorem(abandoned, export)?;
                 Err(Ex::abort())
             }))
         } else {
@@ -2044,6 +2046,36 @@ impl<C: Core> Elab<C> {
             self.info.trees.push(Tree::Context(context, Box::new(body)));
         }
         result
+    }
+
+    /// `addConstAsync`'s exported view of an asynchronous theorem (`exportedKind?`): an axiom at its signature, unless
+    /// it is private outside `backward.privateInPublic`.
+    fn async_theorem_export(&self, name: Name) -> crate::modules::Exported {
+        use crate::modules::Exported;
+        if !self.module_file {
+            return Exported::AsIs;
+        }
+        match self.private_decl_export(name) {
+            Some(Exported::Absent) => Exported::Absent,
+            _ => Exported::Axiom,
+        }
+    }
+
+    /// The main branch's constant of an asynchronous theorem whose proof never reached `commitConst`, at the signature
+    /// `sig` (an axiom's) that `commitSignature` committed: the elaborator keeps its signature, Lean code's `find?`
+    /// sees `mkFallbackConstInfo`, and the kernel never receives it.
+    fn install_abandoned_theorem(&mut self, sig: crate::env::Const, export: crate::modules::Exported) -> R<()> {
+        let name = sig.name;
+        // A proof the kernel refused left its own constant.
+        if self.m.sees_name_in_view(name) {
+            return Ok(());
+        }
+        let value = self.mk_sorry(sig.ty, true)?;
+        let c = crate::env::Const { kind: crate::env::Kind::Thm { value: value.into(), all: crate::env::Block::Alone }, ..sig };
+        self.install_const_with_limit(c, export, crate::kernel::worker::CheckLimit::default())?;
+        self.m.kernel_omit(name);
+        self.m.abandon_commit(name);
+        self.register_name_prefixes(name)
     }
 
     /// Check a proof against its committed signature and add the branch's binder info.
