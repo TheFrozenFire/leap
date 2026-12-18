@@ -22,16 +22,18 @@ example : loopNat 100 = 100 := by decide
 
 -- 2) `instantiateMVars` preserves pointer identity on unchanged and assigned-mvar shared Exprs
 open Lean Meta in
-#eval show MetaM Unit from do
+unsafe def checkInstantiateMVarsPtrId : MetaM Unit := do
   let e := mkApp (mkConst ``Nat.succ) (mkConst ``Nat.zero)
   let e' ← instantiateMVars e
-  unless unsafe ptrAddrUnsafe e == ptrAddrUnsafe e' do
+  unless ptrAddrUnsafe e == ptrAddrUnsafe e' do
     throwError "instantiateMVars lost pointer identity on mvar-free expr"
   let m ← mkFreshExprMVar (some (mkConst ``Nat))
   m.mvarId!.assign e
   let m' ← instantiateMVars m
-  unless unsafe ptrAddrUnsafe e == ptrAddrUnsafe m' do
+  unless ptrAddrUnsafe e == ptrAddrUnsafe m' do
     throwError "instantiateMVars lost pointer identity through mvar assignment"
+
+#eval checkInstantiateMVarsPtrId
 
 -- 3) Mutual clique smart unfolding
 mutual
