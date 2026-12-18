@@ -74,6 +74,8 @@ git -C "$work/dep" -c user.name=t -c user.email=t@t commit -qm dep
 mkdir -p "$work/ws"
 cp "$repo/bench/leap-build/root/lean-toolchain" "$work/ws/"
 printf 'import Lake\nopen Lake DSL\n\npackage ws\n\nrequire dep from git "%s" @ "main"\n\nlean_lib Root\nlean_lib Proof\n' "$work/dep" > "$work/ws/lakefile.lean"
+# Root, the default target, gives `cache get` the dependency modules it looks for in the user's cache.
+sed -i 's/^lean_lib Root$/@[default_target]\nlean_lib Root/' "$work/ws/lakefile.lean"
 printf 'import Dep\n\ntheorem Root.val : Dep.val = 41 := rfl\n' > "$work/ws/Root.lean"
 printf 'import Dep\n\n#print Dep.thm\n' > "$work/ws/Proof.lean"
 
@@ -206,6 +208,15 @@ status=0; leap build Proof > "$work/proof-corrupt.log" 2>&1 || status=$?
 cache_failure "$work/proof-corrupt.log" "theorem Dep.thm"
 serve
 leap build Proof > "$work/proof-up.log" 2>&1 || { cat "$work/proof-up.log" >&2; fail "proof: the build reading a proof failed with the server up"; }
+
+# 4b. `get --full` after a get that admitted the archive and ended before its marker: the cache's hits are completed,
+# and a build reading the proof then needs no server.
+consumer interrupted
+rm "$HOME/.cache/leap/downloads/"[0-9a-f]*[0-9a-f]
+leap cache get --full > "$work/interrupted.log" 2>&1 || { cat "$work/interrupted.log" >&2; fail "interrupted: leap cache get --full failed"; }
+[ "$(partial)" = 0 ] || { cat "$work/interrupted.log" >&2; fail "interrupted: $(partial) artifacts still partial after --full"; }
+stop
+leap build --offline Proof > "$work/interrupted-build.log" 2>&1 || { cat "$work/interrupted-build.log" >&2; fail "interrupted: the build reading a proof failed offline after --full"; }
 
 # 5. --offline and --no-cache: no request, however reachable the server; a completed artifact serves.
 consumer offline
