@@ -13,7 +13,7 @@ Design documents for parts of leap, and directions we mean to pursue.
 ## Kernel soundness
 
 - [What Leap's kernel guarantee covers](kernel-soundness/production-applicability.md): the scope of the kernel's soundness theorems, call alphabet, and release-coverage checklist.
-- [The kernel's end statement in leap's terms](kernel-soundness/kernel-end-statement-leap.md): the single-session (`kernel_sound`) and multi-process (`kernel_sound_dag`) soundness theorems stated in terms of Leap's calls and metalean's typing rules.
+- [The kernel's end statement in leap's terms](kernel-soundness/kernel-end-statement-leap.md): the single-session (`Leap.Statement.kernel_sound`) and multi-process (`Leap.Statement.MultiProcess.kernel_sound`) soundness theorems stated in terms of Leap's calls and metalean's typing rules.
 - [Kernel soundness: trusted base and assumptions](kernel-soundness/stateful-layer-premises.md): what remains trusted outside the proof and the conditions required to apply the theorems.
 - [A derivation contract for the value-based kernel](kernel-soundness/kernel-contract.md): how safe declaration checking yields derivations while keeping closures, numeral computation, and sharing.
 - [The calculus boundary for a value-based Lean kernel](kernel-soundness/calculus-boundary.md): how native arithmetic, projections, and partially applied recursors cross into metalean's typing derivations.
@@ -28,6 +28,7 @@ Design documents for parts of leap, and directions we mean to pursue.
 - [Faster compilation and the development loop](faster-compilation.md): the time from an edit to usable feedback.
 - [Disable local kernel type checking during iteration](skip-local-type-checking.md): deferred or offloaded checking, kept apart from checked artifacts.
 - [Evaluate a custom kernel for zk verification and fast native checking](custom-kernel.md): a Lean-compatible checker built for proving its execution.
+- [Fast first build from the leap cache](fast-cache-first-build.md): a fresh project's first build from the cache, much faster than stock's.
 - [Content-addressed declaration store](content-addressed-store.md): facts about declarations keyed by address.
 - [Checking without a small kernel](beyond-the-kernel.md): the alternatives to the de Bruijn criterion and what each gives up.
 - [zk proofs of kernel checking](zk-kernel.md): succinct proofs that a kernel accepted an environment.

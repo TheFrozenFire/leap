@@ -44,3 +44,50 @@ info: theorem body lhs arg: shared
 info: theorem body rhs arg: shared
 -/
 #guard_msgs in #eval run
+
+unsafe def runEngine : MetaM Unit := do
+  let nat := mkConst ``Nat
+  let m0 ← mkFreshExprMVar nat
+  m0.mvarId!.assign (mkNatLit 1)
+  let k ← mkFreshExprMVar nat
+  let _ ← isDefEq k (mkApp2 (mkConst ``Nat.add) (mkNatLit 2) (mkNatLit 3))
+  let some kv ← getExprMVarAssignment? k.mvarId! | throwError "unassigned"
+  let a ← instantiateMVars (mkApp (mkConst ``Nat.succ) k)
+  same "instantiateMVars unifier-assigned value" a.appArg! kv
+  let f := mkApp (mkConst ``Nat.succ) (mkNatLit 7)
+  let b ← instantiateMVars (mkApp2 (mkConst ``Nat.add) f k)
+  same "instantiateMVars keeps the term's own subterm" b.appFn!.appArg! f
+  same "instantiateMVars unifier-assigned value across calls" b.appArg! a.appArg!
+
+/--
+info: instantiateMVars unifier-assigned value: shared
+---
+info: instantiateMVars keeps the term's own subterm: shared
+---
+info: instantiateMVars unifier-assigned value across calls: shared
+-/
+#guard_msgs in #eval runEngine
+
+unsafe def runBinder : MetaM Unit := do
+  let nat := mkConst ``Nat
+  withLocalDeclD `x nat fun x => do
+    let q ← mkFreshExprMVar nat
+    let _ ← isDefEq q (mkApp (mkConst ``Nat.succ) (mkNatLit 4))
+    let some qv ← getExprMVarAssignment? q.mvarId! | throwError "unassigned"
+    let body := mkApp2 (mkConst ``Nat.add) q x
+    let i ← instantiateMVars body
+    same "instantiateMVars of a term with no value Lean code assigned" i.appFn!.appArg! qv
+    let lam ← mkLambdaFVars #[x] body
+    same "mkLambdaFVars body keeps the assigned value" lam.bindingBody!.appFn!.appArg! qv
+    let c := mkApp (mkConst ``Nat.succ) (mkNatLit 5)
+    let lam' ← mkLambdaFVars #[x] (mkApp2 (mkConst ``Nat.add) c x)
+    same "mkLambdaFVars body keeps a closed subterm" lam'.bindingBody!.appFn!.appArg! c
+
+/--
+info: instantiateMVars of a term with no value Lean code assigned: shared
+---
+info: mkLambdaFVars body keeps the assigned value: shared
+---
+info: mkLambdaFVars body keeps a closed subterm: shared
+-/
+#guard_msgs in #eval runBinder

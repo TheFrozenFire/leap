@@ -76,7 +76,7 @@ enum Entry<H: Host> {
     Native(crate::native::NativeFn),
 }
 
-const ENTRY_CHUNK: usize = 256;
+const ENTRY_CHUNK: usize = 16;
 
 /// Two-level chunked entry dispatch table so untouched imported functions default to `Entry::Slow` without
 /// allocating dense per-function storage.
@@ -605,7 +605,9 @@ impl<H: Host> Clone for Fun<H> {
     }
 }
 
-const FN_CHUNK: usize = 256;
+// Startup calls initializers scattered through the imported directory. Decode their
+// immediate neighbors together without allocating a page of unrelated functions.
+const FN_CHUNK: usize = 8;
 
 enum ImportedStorage<H: Host> {
     Eager(Box<[Fun<H>]>),
@@ -741,6 +743,7 @@ pub struct SharedImports<H: Host> {
     names: crate::load::FunctionIndex,
     reduced: FxHashMap<u32, u32>,
     exported: FxHashMap<u32, u32>,
+    export_symbols: std::sync::Arc<FxHashMap<String, u32>>,
     inits: FxHashMap<u32, u32>,
     uninitialized: FxHashMap<u32, u32>,
     key: Option<blake3::Hash>,
@@ -1240,6 +1243,7 @@ pub struct Rt<H: Host> {
     /// Original reduced bodies behind full-arity overrides, without the adapter back to the override.
     pub(crate) reduced_original: FxHashMap<u32, u32>,
     pub(crate) exported_original: FxHashMap<u32, u32>,
+    pub(crate) export_symbols: std::sync::Arc<FxHashMap<String, u32>>,
     /// Initializers: a nullary declaration's value is computed by the `IO` action of its `[init]` function.
     pub inits: FxHashMap<u32, u32>,
     /// The regular `[init]` initializers of declarations whose module's initialization waits for an import
@@ -1311,6 +1315,8 @@ pub struct Rt<H: Host> {
     pub(crate) ref_undo_local_context: Option<(usize, usize)>,
     /// Pre-existing `ST.Ref` snapshots and newly-created ref/promise addresses for the active probe scope.
     pub(crate) ref_undo: Option<RefUndoLog>,
+    /// The enclosing probe scopes' `(local_context, log)`, innermost last, while a probe scope is nested in another.
+    pub(crate) ref_undo_stack: Vec<(Option<(usize, usize)>, Option<RefUndoLog>)>,
 }
 
 /// Undo log of pre-existing `ST.Ref` mutations during a single non-interference probe scope.
@@ -1348,7 +1354,7 @@ pub(crate) fn observe_str_capi(addr: usize) {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Entries::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), learning: None, directory_key: None, file_name_ptr: 0, file_name_observed: false, ref_undo_active: false, ref_undo_local_context: None, ref_undo: None }
+        Rt { registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), export_symbols: std::sync::Arc::new(FxHashMap::default()), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Entries::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), learning: None, directory_key: None, file_name_ptr: 0, file_name_observed: false, ref_undo_active: false, ref_undo_local_context: None, ref_undo: None, ref_undo_stack: Vec::new() }
     }
 
     /// Track observations of the current module's `fileName` string object at `addr`.
@@ -1404,19 +1410,58 @@ impl<H: Host> Rt<H> {
     /// non-interference comparison. When `local_context` is `Some((min, max))`, non-persistent,
     /// non-shared `ST.Ref`s whose `cell_context()` lies in `[min, max)` were allocated inside this
     /// scope (including inline native `Form::RefMk` allocations) and are excluded as local state.
+    /// A scope begun inside another is nested in it: the enclosing scope resumes when it ends.
     pub fn begin_ref_undo(&mut self, local_context: Option<(usize, usize)>) {
+        if self.ref_undo_active {
+            let outer = (self.ref_undo_local_context.take(), self.ref_undo.take());
+            self.ref_undo_stack.push(outer);
+        }
         self.ref_undo_active = true;
         self.ref_undo_local_context = local_context;
         self.ref_undo = None;
         REF_UNDO_WATCH.with(|c| c.set(true));
     }
 
-    /// End `ST.Ref` mutation recording and return the collected undo log.
+    /// End `ST.Ref` mutation recording and return the collected undo log. When the scope was nested, the enclosing
+    /// scope resumes and takes what the nested one recorded that it would have recorded itself: the original values of
+    /// references that are pre-existing for it, the references created since it began, and whether anything was not
+    /// undoable.
     pub fn end_ref_undo(&mut self) -> RefUndoLog {
-        self.ref_undo_active = false;
-        self.ref_undo_local_context = None;
-        REF_UNDO_WATCH.with(|c| c.set(false));
-        self.ref_undo.take().unwrap_or_default()
+        let log = self.ref_undo.take().unwrap_or_default();
+        let Some((outer_context, outer_log)) = self.ref_undo_stack.pop() else {
+            self.ref_undo_active = false;
+            self.ref_undo_local_context = None;
+            REF_UNDO_WATCH.with(|c| c.set(false));
+            return log;
+        };
+        self.ref_undo_local_context = outer_context;
+        let mut outer = outer_log.unwrap_or_default();
+        for (&addr, (reference, original)) in &log.originals {
+            if let Some((min_ctx, max_ctx)) = outer_context {
+                let r = reference.borrow();
+                let ctx = r.cell_context();
+                if !r.is_persistent() && !r.is_shared_cell() && ctx >= min_ctx && ctx < max_ctx {
+                    continue;
+                }
+            }
+            if !outer.created.contains(&addr) && !outer.originals.contains_key(&addr) {
+                outer.originals.insert(addr, (reference.clone(), original.clone()));
+            }
+        }
+        outer.created.extend(log.created.iter().copied());
+        outer.non_undoable |= log.non_undoable;
+        self.ref_undo = Some(outer);
+        log
+    }
+
+    /// Run `f` with `ST.Ref` undo recording paused, for writes that restore recorded values.
+    pub fn without_ref_undo<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let active = std::mem::replace(&mut self.ref_undo_active, false);
+        let watch = REF_UNDO_WATCH.with(|c| c.replace(false));
+        let result = f(self);
+        self.ref_undo_active = active;
+        REF_UNDO_WATCH.with(|c| c.set(watch));
+        result
     }
 
     /// Record a freshly allocated `ST.Ref` or `IO.Promise` inside the active undo scope.
@@ -1471,11 +1516,12 @@ impl<H: Host> Rt<H> {
 
     /// Restore every pre-existing `ST.Ref` recorded in `log` to its pre-scope value.
     pub fn rollback_ref_undo(&mut self, log: &RefUndoLog) -> R<()> {
-        debug_assert!(!self.ref_undo_active, "rollback_ref_undo expects ref_undo inactive");
-        for (ref_obj, orig_val) in log.originals.values() {
-            let _ = crate::prims::sys::swap_ref(self, ref_obj.borrow(), orig_val.clone())?;
-        }
-        Ok(())
+        self.without_ref_undo(|rt| {
+            for (ref_obj, orig_val) in log.originals.values() {
+                let _ = crate::prims::sys::swap_ref(rt, ref_obj.borrow(), orig_val.clone())?;
+            }
+            Ok(())
+        })
     }
 
     /// Replace the temporary cold-load name hash map with a compact imported `FunctionIndex` and trim slack.
@@ -1551,6 +1597,7 @@ impl<H: Host> Rt<H> {
             } else { self.imported_names.clone() },
             reduced: self.reduced_original.iter().filter(|entry| only_imported(*entry)).map(|(&a, &b)| (a, b)).collect(),
             exported: self.exported_original.iter().filter(|entry| only_imported(*entry)).map(|(&a, &b)| (a, b)).collect(),
+            export_symbols: std::sync::Arc::clone(&self.export_symbols),
             inits: self.inits.iter().filter(|entry| only_imported(*entry)).map(|(&a, &b)| (a, b)).collect(),
             uninitialized: self.uninitialized.iter().filter(|entry| only_imported(*entry)).map(|(&a, &b)| (a, b)).collect(),
             key: self.directory_key,
@@ -1565,6 +1612,7 @@ impl<H: Host> Rt<H> {
         self.imported_names = shared.names;
         self.reduced_original = shared.reduced;
         self.exported_original = shared.exported;
+        self.export_symbols = shared.export_symbols;
         self.inits = shared.inits;
         self.uninitialized = shared.uninitialized;
         self.directory_key = shared.key;
@@ -1582,7 +1630,7 @@ impl<H: Host> Rt<H> {
             let value = match entry {
                 Entry::Const(value) => {
                     let head = self.fns[id].head.as_ref().expect("an initialized constant's declaration");
-                    if head.ret.is_obj() && value & 1 == 0 {
+                    if head.ret_is_obj() && value & 1 == 0 {
                         // SAFETY: `Entry::Const` for an object return type holds a persistent live Lean object.
                         assert!(unsafe { Ref::from_word(value) }.is_persistent(), "an initialized constant must be persistent");
                     }
@@ -1855,6 +1903,14 @@ impl<H: Host> Rt<H> {
             && let Err(e) = b.1.check(f.head.as_ref().unwrap())
         {
             self.signature_errors.push(format!("primitive {}: {e}", name.to_string()));
+        }
+        if d.erase().tag() == 1 && !self.export_symbols.is_empty() {
+            let imp = self.fns[id as usize].head.as_ref()
+                .and_then(|h| h.extern_symbols())
+                .and_then(|syms| syms.iter().find_map(|s| self.export_symbols.get(s).copied()));
+            if let Some(imp) = imp {
+                self.export(id, imp);
+            }
         }
         self.native_for_added(id, d.addr());
         self.learn_decl(id, d.addr());
@@ -2575,6 +2631,14 @@ impl<H: Host> Rt<H> {
         self.entry[f as usize] = Entry::Prim(p, owned);
     }
 
+    /// Release clean directory pages touched while resolving the startup functions.
+    pub fn release_directory_pages(&self) {
+        if let ImportedStorage::Mapped { src, .. } = &self.fns.imported.storage {
+            src.release_pages();
+        }
+        self.imported_names.release_pages();
+    }
+
     /// Resolve what the first call of each primitive would: its entry and its inline form. A process forks its lanes
     /// after this, so that their first calls read these instead of writing pages they share with it.
     pub fn resolve_primitives(&mut self) {
@@ -2934,8 +2998,8 @@ impl<H: Host> Rt<H> {
             }
             // The initializer's `IO α` boxes a scalar `α`; the declaration holds it unboxed, as EmitC's
             // initialization unboxes it.
-            let ret = &self.fns[f as usize].head.as_ref().unwrap().ret;
-            if ret.is_obj() { a.into_raw() as u64 } else { unbox_scalar_ref(ret, a.borrow()) }
+            let ret = self.fns[f as usize].head.as_ref().unwrap().return_type();
+            if ret.is_obj() { a.into_raw() as u64 } else { unbox_scalar_ref(&ret, a.borrow()) }
         } else if !self.trace
             && let Some(n) = self.fns[f as usize].native.or_else(|| self.resolve_image_native(f).map(|(n, _)| n))
         {
@@ -2946,7 +3010,7 @@ impl<H: Host> Rt<H> {
             let prog = self.code(f);
             self.enter(f, &prog, &[])?
         };
-        let ret_obj = self.fns[f as usize].head.as_ref().unwrap().ret.is_obj();
+        let ret_obj = self.fns[f as usize].head.as_ref().unwrap().ret_is_obj();
         let mut shared = false;
         if ret_obj && v != 0 && v & 1 == 0 {
             // SAFETY: the constant's non-scalar object value, owned until marked persistent below.
@@ -3852,6 +3916,39 @@ mod tests {
         assert!(!rt.file_name_observed());
         rt.observe_str(file.borrow().addr());
         assert!(!rt.file_name_observed(), "cleared tracker must ignore later accesses");
+    }
+
+    #[test]
+    fn add_ir_decl_links_extern_against_export_symbols() {
+        let mut rt = Rt::new(TestHost);
+        let anon = Obj::<crate::views::Name>::anonymous_impl();
+        let target_name = crate::name::mk_str(anon.clone(), "exportedTarget");
+        let target_id = rt.fun_id_of(target_name.borrow());
+        let mut syms = FxHashMap::default();
+        syms.insert("my_exported_sym".to_string(), target_id);
+        rt.export_symbols = std::sync::Arc::new(syms);
+
+        let ext_name = crate::name::mk_str(anon.clone(), "dynamicExtern");
+        let entry = Obj::ctor(
+            2,
+            [
+                crate::name::mk_str(anon, "all").erase(),
+                Obj::<crate::view::Str>::string_of("my_exported_sym").erase(),
+            ],
+            0,
+        );
+        let ext_list = Obj::ctor(1, [entry, Obj::scalar(0)], 0);
+        let decl = Obj::ctor(
+            1,
+            [ext_name.clone().erase(), Obj::array_of(std::iter::empty::<Obj>()).erase(), Obj::scalar(7), ext_list],
+            0,
+        )
+        .downcast::<crate::views::IrDecl>()
+        .unwrap();
+
+        rt.add_ir_decl(decl.borrow());
+        let ext_id = rt.fun_id_of(ext_name.borrow());
+        assert!(matches!(rt.fns[ext_id as usize].kind, Kind::Alias(id) if id == target_id));
     }
 
     fn ref_word<'a>(w: u64) -> Ref<'a> {
