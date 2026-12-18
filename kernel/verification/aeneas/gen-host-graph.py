@@ -91,7 +91,7 @@ def core_gates():
 
 def check_inputs():
     stamp = (ROOT / "inventory/m1-closure.stamp").read_text()
-    image = stamp.split("[generated_stamp]\n", 1)[1].split("\n\n", 1)[0]
+    image = stamp.split("[generated_stamp]\n", 1)[1].split("\n[", 1)[0].rstrip("\n")
     if image.splitlines() != (GEN / "Generated.stamp").read_text().splitlines():
         raise ValueError("call-site inventory belongs to a different kernel image")
     for line in stamp.split("[sha256]\n", 1)[1].splitlines():
