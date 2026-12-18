@@ -1,4 +1,4 @@
-import Layered.Nbe.Physical.Inv
+import Layered.Nbe.Physical.Contracts
 
 /-! # Reduction regions
 
@@ -427,5 +427,54 @@ theorem CopiedVal.neutral {R S : Rd} {G H : Ghost} {v w : nbe.V} {h k : nbe.Head
       cases Option.some.inj (raw.symm.trans old)
       exact .neutral new (head.2 _ hd) (CopiedVal.spine oldSpine newSpine copies args)
     | _ => simp_all
+
+/-- A checkpoint drops trail entries for suffix IDs. Every surviving step leads
+to the same code, even when the current value itself moved. -/
+theorem TrailOK.checkpoint {W : World} {G H : Ghost} {en out : nbe.Engine} {cur next : nbe.V}
+    {a : CVal} {trail kept : List nbe.V}
+    (steps : TrailOK W G en cur a trail)
+    (root : CopiedVal (EngineRd en) (EngineRd out) G H cur next)
+    (retained : ∀ v ∈ kept, v ∈ trail ∧ CopiedVal (EngineRd en) (EngineRd out) G H v v)
+    (locals : LocalTable.Grows G.locals H.locals) : TrailOK W H out next a kept := by
+  intro v mem
+  obtain ⟨prior, copy⟩ := retained v mem
+  obtain ⟨slot, head, spine, code, hit, neutral, read, scope, uses, ev⟩ := steps v prior
+  have tag : code.IsNeutral := ReadsVal.isNeutral_of_slot read (head := head) (spine := spine)
+    (by simp only [Rd.slotVal, hit, Option.map_some, neutral])
+  have now := copy.read read
+  obtain ⟨raw, atV⟩ := Option.isSome_iff_exists.mp (ReadsVal.isSome now)
+  obtain ⟨stored, get, _⟩ := Option.map_eq_some_iff.mp atV
+  obtain ⟨h, sp, eq⟩ := ReadsVal.neutral_slot now tag get
+  exact ⟨stored, h, sp, code, get, eq, now, scope, by rw [copy.1, root.1]; exact uses,
+    by rw [copy.1]; exact ev.mono_locals locals⟩
+
+/-- Conversion carries the implication from the current pair back to each visited pair.
+A rollback may discard an implication but cannot reinterpret its key after ID reuse. -/
+def VisitedPair (W : World) (R : Rd) (G : Ghost) (x y : nbe.V) (a b : CVal) (key : U64) : Prop :=
+  ∃ (u v : nbe.V) (p q : CVal), key.val = u.val * 2 ^ 32 + v.val ∧
+    ReadsVal R u p ∧ ReadsVal R v q ∧
+    UsableBy ((G.handles.val u).join (G.handles.val v)) ((G.handles.val x).join (G.handles.val y)) ∧
+    ∀ Δ, LocalsExtends (G.locals Δ.context) Δ.locals →
+      ((G.handles.val u).join (G.handles.val v)).Allows Δ →
+      (Derives W Δ (.conv a b) ∨ Derives W Δ (.conv b a)) →
+      (Derives W Δ (.conv p q) ∨ Derives W Δ (.conv q p))
+
+theorem VisitedPair.checkpoint {W : World} {G H : Ghost} {R S : Rd}
+    {x y x' y' : nbe.V} {a b : CVal} {key : U64} {mark : Nat}
+    (pair : VisitedPair W R G x y a b key)
+    (left : CopiedVal R S G H x x') (right : CopiedVal R S G H y y')
+    (hi : key.val / 2 ^ 32 < mark) (lo : key.val % 2 ^ 32 < mark)
+    (kept : ∀ v : nbe.V, v.val < mark → CopiedVal R S G H v v)
+    (locals : LocalTable.Grows G.locals H.locals) : VisitedPair W S H x' y' a b key := by
+  obtain ⟨u, v, p, q, packed, first, second, uses, derive⟩ := pair
+  have bound : v.val < 2 ^ 32 := v.hBounds
+  have cu := kept u (by omega)
+  have cv := kept v (by omega)
+  refine ⟨u, v, p, q, packed, cu.read first, cv.read second, ?_, ?_⟩
+  · rw [cu.1, cv.1, left.1, right.1]
+    exact uses
+  · rw [cu.1, cv.1]
+    intro Δ ext
+    exact derive Δ (fun i l h => ext i l (locals _ _ _ h))
 
 end Layered.Nbe.Physical
