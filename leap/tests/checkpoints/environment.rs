@@ -2088,3 +2088,22 @@ fn abandoned_async_theorem_keeps_its_signature() {
     let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap();
     assert_eq!(messages, include_str!("../fixtures/async_theorem_abandoned.messages"));
 }
+
+/// Two modules that declare a theorem of one name whose types differ only in a `let`'s `nonDep` (`have` against `let`):
+/// Lean's import compares the types by `Expr` equality, so a module importing both is refused, naming the module that
+/// declared the name first.
+#[test]
+fn import_refuses_copies_whose_types_differ_in_non_dep() {
+    let importer = "CompPoly";
+    let project = fixture_on_stock(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/import_conflict_have.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("../fixtures/import_conflict_let.lean")),
+        (importer, include_str!("../fixtures/import_conflict_importer.lean")),
+    ], &[importer]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, importer, &[]);
+    let row = rows(&out).into_iter().find(|r| r["module"] == importer).unwrap_or_else(|| panic!("{stderr}"));
+    assert_eq!((&row["status"], &row["stage"]), (&"failed".into(), &"import".into()), "{row}\n{stderr}");
+    assert_eq!(row["reason"], "import CompPoly.Data.Classes.LawfulBEq failed, environment already contains 'importConflictT' \
+        from CompPoly.Data.Bytes.Bias", "{row}");
+}

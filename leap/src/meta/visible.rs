@@ -960,9 +960,10 @@ impl Meta {
             names.display(modules.name(owner)), names.display(name), names.display(modules.name(first))))
     }
 
-    /// Lean's `subsumesInfo`: whether importing `a` over `b`, of one name, keeps `a` without a conflict.
+    /// Lean's `subsumesInfo`: whether importing `a` over `b`, of one name, keeps `a` without a conflict. The types compare
+    /// by Lean's `Expr` equality, which counts metadata and `let`'s `nonDep` and ignores binder names and infos.
     fn subsumes(&self, a: &Const, b: &Const) -> bool {
-        a.name == b.name && a.lparams == b.lparams && alpha_eq(&self.st, a.ty, b.ty, &mut Default::default()) && match (&a.kind, &b.kind) {
+        a.name == b.name && a.lparams == b.lparams && self.st.expr_eqv(a.ty, b.ty) && match (&a.kind, &b.kind) {
             (Kind::Thm { .. }, Kind::Thm { .. }) => a.all() == b.all(),
             (Kind::Thm { .. }, Kind::Axiom) => a.all() == [b.name] && !b.unsafe_,
             (Kind::Axiom, Kind::Axiom) => a.unsafe_ == b.unsafe_ && self.is_prop_cheap(a.ty),
