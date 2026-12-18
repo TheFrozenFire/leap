@@ -1080,7 +1080,7 @@ run_meta do
 /// ran `commit_command_aux` inside the rolled-back branch.
 #[test]
 fn command_aux_survives_speculative_commit_rollback() {
-    check_project(&[("CompPoly", include_str!("../fixtures/command_aux_backtrack.lean"))]);
+    check_project(&[("Aeneas", include_str!("../fixtures/command_aux_backtrack.lean"))]);
 }
 
 /// Two parallel `leap build` runs in separate worktrees sharing one `~/.cache/leap` at default parallelism both pass

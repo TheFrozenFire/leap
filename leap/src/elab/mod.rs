@@ -179,11 +179,14 @@ pub struct LocalAttrs {
 /// Definitions `compileDecls` compiles once the command has added them, with what it reports of their errors, at the
 /// reference Lean compiles them at (a definition's `preDef.ref`), which its messages take their position from. A
 /// realization's (`realizeConst`'s) compiles in the environment of the constant it was realized for.
-/// Auxiliary declarations and compilation queue entries drained by `commit_command_aux`.
+/// Auxiliary declarations, their registrations and compilation queue entries drained by `commit_command_aux`.
 #[derive(Clone)]
 pub(super) struct CommandAuxCommit {
     pub(super) mark: usize,
     pub(super) aux_decls: Vec<decl::AuxDecl>,
+    /// The auxiliary registrations (matchers, sparse `casesOn`s, reducibility) the commit's `commit_aux_info` took,
+    /// each at its position: a rollback takes them back with the declarations.
+    pub(super) aux_registrations: Vec<(usize, AuxRegistration)>,
     pub(super) compile_queue: Vec<(usize, CompileGroup)>,
     pub(super) inline_marks: Vec<(usize, (Name, u8, bool))>,
     pub(super) implemented_by: Vec<(usize, (Name, Name))>,
@@ -370,7 +373,7 @@ enum AfterCompilation {
 /// A staged auxiliary registration. When its layer is suspended, the registration's value stays with the
 /// layer until its environment is selected again.
 #[derive(Clone)]
-struct AuxRegistration {
+pub(super) struct AuxRegistration {
     layer: RecordLayer,
     restore: decl::AuxRestore,
     suspended: Option<decl::AuxRestore>,
@@ -1176,6 +1179,11 @@ impl<C: Core> Elab<C> {
     }
 
     /// Take the registrations of the selected environment out of the staging list.
+    /// The auxiliary registrations `commit_aux_info` takes, each at its position.
+    pub(in crate::elab) fn committable_aux_registrations(&self) -> Vec<(usize, AuxRegistration)> {
+        self.aux_restore.iter().enumerate().filter(|(_, r)| r.suspended.is_none()).map(|(i, r)| (i, r.clone())).collect()
+    }
+
     fn take_aux_registrations(&mut self) -> Vec<AuxRegistration> {
         if self.aux_restore.iter().all(|r| r.suspended.is_none()) {
             return std::mem::take(&mut self.aux_restore);
