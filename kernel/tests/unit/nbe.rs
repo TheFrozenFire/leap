@@ -137,6 +137,48 @@ mod tests {
     }
 
     #[test]
+    fn numeral_size_charges_whole_limbs_even_for_scalars() {
+        for (n, bytes) in [(0, 8), (1, 8), (u64::MAX, 8)] {
+            assert_eq!(numeral_bytes(&BigUint::from(n)), bytes);
+        }
+        for (bit, bytes) in [(64usize, 16), (127, 16), (128, 24)] {
+            assert_eq!(numeral_bytes(&(BigUint::one() << bit)), bytes);
+        }
+    }
+
+    #[test]
+    fn native_size_estimates_and_count_precedence() {
+        let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
+        input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
+        let huge = 1u64 << 32;
+        for (op, base, count, reason) in [
+            ("Nat.pow", 2u64, NUMERAL_MAX_BYTES / 8 + 1, "maximum numeral size"),
+            ("Nat.pow", 2, huge, "32-bit unsigned integer"),
+            ("Nat.pow", 1, huge, "32-bit unsigned integer"),
+            ("Nat.pow", 0, huge, "32-bit unsigned integer"),
+            ("Nat.shiftLeft", 1, (NUMERAL_MAX_BYTES - 8) * 8, "size exceeds the maximum"),
+            ("Nat.shiftLeft", 1, huge, "32-bit unsigned integer"),
+        ] {
+            let f = input.t.constant(input.env.name_map()[op], &[]);
+            let a = input.t.node(Node::Nat(BigUint::from(base).into()));
+            let b = input.t.node(Node::Nat(BigUint::from(count).into()));
+            let partial = input.t.app(f, a);
+            let e = input.t.app(partial, b);
+            for _ in 0..2 {
+                let err = input.whnf_under(vec![], e, 0).unwrap_err();
+                assert!(matches!(err, crate::error::Error::Unsupported(_)) && err.to_string().contains(reason), "{err}");
+            }
+        }
+        let shift = input.t.constant(input.env.name_map()["Nat.shiftLeft"], &[]);
+        let zero = input.t.node(Node::Nat(BigUint::zero().into()));
+        let count = input.t.node(Node::Nat(BigUint::from(huge).into()));
+        let partial = input.t.app(shift, zero);
+        let expr = input.t.app(partial, count);
+        let result = input.whnf_under(vec![], expr, 0).unwrap();
+        assert_eq!(input.t.unpack(result), Node::Nat(BigUint::zero().into()));
+    }
+
+    #[test]
     fn native_gcd_and_pow_on_two_zeros() {
         let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
         input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
