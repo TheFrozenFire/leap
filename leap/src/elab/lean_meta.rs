@@ -5584,7 +5584,7 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
                 if !directory.within(crate::artifact::Section::ColdEntries, len) {
                     fail(format!("{}: {len} bytes, without its cold entries, and no record admits it as a prefix", path.display()));
                 }
-                let (reg, _) = map_region(&name, crate::artifact::Section::ColdEntries, &path, &file, &directory).unwrap_or_else(|e| panic!("{e}"));
+                let (reg, _) = map_region(&name, crate::artifact::Section::ColdEntries, &path, &file, &directory).unwrap_or_else(|e| fail(e));
                 let rels = cached_region_header(&cold_hash).map_or([0; 4], |c| c.parts_rel);
                 cold_parts(reg, rels, false, cold_hash, imports.get(), empty.get(), is_module)
             }),

@@ -5423,11 +5423,14 @@ impl Workspace {
     fn cache_get(&self, cfg: BuildCfg, full: bool) -> i32 {
         let status = self.get_dependencies(cfg);
         if status != 0 || !full { return status; }
-        // The deferred parts of the partial artifacts the workspace's archives brought, each deferred pack downloaded
-        // whole. No set is made of them first: its links would stay the prefixes.
+        // The deferred parts of the partial artifacts of the workspace's dependency modules the user's cache has, and of
+        // those the workspace's archives brought (of a dependency the cache does not have whole), each deferred pack
+        // downloaded whole. No set is made of them first: its links would stay the prefixes.
         let plan = self.plan(&[], cfg);
+        let (rows, verified) = self.available_natives(&plan);
+        let native_keys = plan.native_fingerprints(&rows, &verified);
+        let (mut hashes, _) = self.cached_dependencies(&plan, &native_keys, cfg.no_olean);
         let cache = crate::elab::lean_meta::cache_dir();
-        let mut hashes = Vec::new();
         for (_, key) in self.package_keys(&plan) {
             match crate::build::dependency_cache::admitted(&cache, &key) {
                 Ok(admitted) => hashes.extend(admitted),
@@ -5437,6 +5440,8 @@ impl Workspace {
                 }
             }
         }
+        hashes.sort_unstable();
+        hashes.dedup();
         match crate::build::partial::complete_all(&crate::elab::lean_meta::cache_dir(), &hashes) {
             Ok(0) => 0,
             Ok(n) => {

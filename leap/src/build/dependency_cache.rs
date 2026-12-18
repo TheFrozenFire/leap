@@ -169,7 +169,10 @@ fn get_from(server: &str, key: &Hash, cache: &Path, downloading: impl FnOnce()) 
         // The marker names the archive and the artifacts it brought, which `get --full` completes.
         let artifacts: String = files.iter().filter_map(|rel| rel.strip_prefix("artifacts").ok()?.to_str()?.strip_suffix(".oleap"))
             .map(|hash| format!("{hash}\n")).collect();
-        std::fs::write(&marker, format!("{url}\n{artifacts}")).map_err(|e| format!("{}: {e}", marker.display()))?;
+        // Written whole beside it and renamed into place: a marker read is never one being written.
+        let staged = staging.join("marker");
+        std::fs::write(&staged, format!("{url}\n{artifacts}")).map_err(|e| format!("{}: {e}", staged.display()))?;
+        std::fs::rename(&staged, &marker).map_err(|e| format!("{}: {e}", marker.display()))?;
         Ok(Got::Unpacked { bytes, modules: files.iter().filter(|f| f.starts_with("artifacts")).count() })
     })();
     let _ = std::fs::remove_dir_all(&staging);
