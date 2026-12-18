@@ -2063,6 +2063,8 @@ private theorem prune_sparse_maskIndices_notPow
     omega
   exact ⟨hsubListEq, hnotPow⟩
 
+-- An interior sparse frame can be interned by itself during a checkpoint.
+-- Its origin therefore covers just the suffix it captures.
 private theorem prune_sparse_step_rep {en0 en e2 self1' : nbe.Engine}
     {env1 parent id1 : nbe.EnvId} {σ : CEnv}
     {values : Slice (U32 × nbe.V)} {len subst base i2 i6 start lnk1 : U32}
@@ -2082,7 +2084,7 @@ private theorem prune_sparse_step_rep {en0 en e2 self1' : nbe.Engine}
     (hparInv : «end».val < values.val.length →
       base.val % 64 = 0 ∧ base.val < len.val ∧
       EnvRep (EngineRd en) parent (σ.sparseWindow (values.val.map (·.1.val)) base.val (len.val - base.val)) ∧
-      (∀ j u, EnvHasCell (EngineRd en) parent j u → ∃ p ∈ values.val, p.2 = u))
+      (∀ j u, EnvHasCell (EngineRd en) parent j u → ∃ p ∈ values.val.drop «end».val, p.2 = u))
     (hgeB : ∀ (k : Nat) (hk : k < values.val.length), «end».val ≤ k → base.val ≤ (values.val[k]'hk).1.val)
     (hi1Val : i1.val = «end».val - 1)
     (hi1Lt : i1.val < values.val.length)
@@ -2115,7 +2117,7 @@ private theorem prune_sparse_step_rep {en0 en e2 self1' : nbe.Engine}
         link := lnk1, pruned := nbe.ROOT, presence := mask })) :
     EnvRep (EngineRd self1') id1
       (σ.sparseWindow (values.val.map (·.1.val)) (i2 &&& ~~~63#u32).val (len.val - (i2 &&& ~~~63#u32).val)) ∧
-    (∀ j u, EnvHasCell (EngineRd self1') id1 j u → ∃ p ∈ values.val, p.2 = u) := by
+    (∀ j u, EnvHasCell (EngineRd self1') id1 j u → ∃ p ∈ values.val.drop first.val, p.2 = u) := by
   let base1Val := (i2 &&& ~~~63#u32).val
   let idxList := values.val.map (·.1.val)
   let tail := if «end».val < values.val.length then len.val - base.val else 0
@@ -2211,7 +2213,7 @@ private theorem prune_sparse_step_rep {en0 en e2 self1' : nbe.Engine}
       have hparMono := (hparRep.mono hp1Ext).mono hx2
       rwa [show base1Val + width = base.val by omega, show tail = len.val - base.val by
         dsimp only [tail]; rw [ite_eq_left_of_eq_true _ _ (eq_true hendLt)]]
-  have hcellsId1 : ∀ j u, EnvHasCell (EngineRd self1') id1 j u → ∃ p ∈ values.val, p.2 = u := by
+  have hcellsId1 : ∀ j u, EnvHasCell (EngineRd self1') id1 j u → ∃ p ∈ values.val.drop first.val, p.2 = u := by
     intro j u hc
     cases hc with
     | consZero he hf _ => rw [hnewAt] at he; cases he; exact absurd hf hstartNe
@@ -2221,13 +2223,15 @@ private theorem prune_sparse_step_rep {en0 en e2 self1' : nbe.Engine}
       change isDenseFrameWord (frameWord lnk1) = true at hd; rw [hstartNotDense] at hd; cases hd
     | frame he _ _ hj64 _ htb hfv =>
       rw [hnewAt] at he; cases he
-      obtain ⟨v0, hfv0, k, _, hkE, _, hk2⟩ := hfvSpec j hj64 htb
+      obtain ⟨v0, hfv0, k, hfk, hkE, _, hk2⟩ := hfvSpec j hj64 htb
       have hfv1 : frameValue (EngineRd e2).s ⟨mask, start, inlineVal⟩ j = some u := by
         rw [hfvFrame] at hfv
         change frameValue (EngineRd e2).s ⟨mask, frameWord lnk1, inlineVal⟩ j = some u at hfv
         rwa [hfw1] at hfv
       cases Option.some.inj (hfv0.symm.trans hfv1)
-      exact ⟨values.val[k]'(by omega), List.getElem_mem (by omega), hk2⟩
+      refine ⟨values.val[k]'(by omega), ?_, hk2⟩
+      apply List.mem_of_getElem? (i := k - first.val)
+      rw [List.getElem?_drop, Nat.add_sub_of_le hfk, List.getElem?_eq_getElem (by omega)]
     | chain he _ _ _ _ hge hcPar =>
       rw [hnewAt] at he; cases he
       have hendLt : «end».val < values.val.length := by
@@ -2242,7 +2246,10 @@ private theorem prune_sparse_step_rep {en0 en e2 self1' : nbe.Engine}
       obtain ⟨_, _, hparRep, hparMem⟩ := hparInv hendLt
       have hcPar0 : EnvHasCell (EngineRd en) parent _ u :=
         hcPar.back_of_envRep (hp1Ext.trans hx2) hparRep
-      exact hparMem _ u hcPar0
+      obtain ⟨p, hp, rfl⟩ := hparMem _ u hcPar0
+      refine ⟨p, ?_, rfl⟩
+      rw [← Nat.add_sub_of_le hfirstLtEnd.le, ← List.drop_drop] at hp
+      exact List.mem_of_mem_drop hp
   exact ⟨hrepNew, hcellsId1⟩
 
 private theorem sparse_frame_unpack {e2 self1 : nbe.Engine}
@@ -2321,8 +2328,8 @@ private theorem prune_sparse_step_frame {W G0 G Δ} {en0 en e2 self1 : nbe.Engin
     (hparInv : «end».val < values.val.length →
       base.val % 64 = 0 ∧ base.val < len.val ∧
       EnvRep (EngineRd en) parent (σ.sparseWindow (values.val.map (·.1.val)) base.val (len.val - base.val)) ∧
-      (∀ j u, EnvHasCell (EngineRd en) parent j u → ∃ p ∈ values.val, p.2 = u) ∧
-      G.handles.env parent = LocalOrigin.joinList (values.val.map (fun p => G0.handles.val p.2)))
+      (∀ j u, EnvHasCell (EngineRd en) parent j u → ∃ p ∈ values.val.drop «end».val, p.2 = u) ∧
+      G.handles.env parent = LocalOrigin.joinList ((values.val.drop «end».val).map (fun p => G0.handles.val p.2)))
     (hgeB : ∀ (k : Nat) (hk : k < values.val.length), «end».val ≤ k → base.val ≤ (values.val[k]'hk).1.val)
     (hi1Val : i1.val = «end».val - 1)
     (hi1Lt : i1.val < values.val.length)
@@ -2350,11 +2357,11 @@ private theorem prune_sparse_step_frame {W G0 G Δ} {en0 en e2 self1 : nbe.Engin
           (values.val[k]'(by omega)).2 = v0)
     (hi6Val : i6.val = len.val - (i2 &&& ~~~63#u32).val)
     (hsf : nbe.Engine.sparse_frame e2 parent i6 subst mask start inlineVal = ok (parent1, self1)) :
-    let oNew := LocalOrigin.joinList (values.val.map (fun p => G0.handles.val p.2))
+    let oNew := LocalOrigin.joinList ((values.val.drop first.val).map (fun p => G0.handles.val p.2))
     EnginePost W G Δ e2 self1 (G.withEnv parent1 oNew) ∧
     EnvRep (EngineRd self1) parent1
       (σ.sparseWindow (values.val.map (·.1.val)) (i2 &&& ~~~63#u32).val (len.val - (i2 &&& ~~~63#u32).val)) ∧
-    (∀ j u, EnvHasCell (EngineRd self1) parent1 j u → ∃ p ∈ values.val, p.2 = u) ∧
+    (∀ j u, EnvHasCell (EngineRd self1) parent1 j u → ∃ p ∈ values.val.drop first.val, p.2 = u) ∧
     (G.withEnv parent1 oNew).handles.env parent1 = oNew := by
   intro oNew
   obtain ⟨lnk1, hx2, hfvEq, hfw1, hstartNe, hstartNotDense, hnewAt⟩ :=
@@ -2367,10 +2374,10 @@ private theorem prune_sparse_step_frame {W G0 G Δ} {en0 en e2 self1 : nbe.Engin
   have horigNew : ∀ j u, EnvHasCell (EngineRd self1) parent1 j u → UsableBy oNew (G.handles.val u) := by
     intro j u hc
     obtain ⟨p, hp, rfl⟩ := hcellsId1 j u hc
-    obtain ⟨a, _, ha⟩ := (hcells p hp).reads hrep0
+    obtain ⟨a, _, ha⟩ := (hcells p (List.mem_of_mem_drop hp)).reads hrep0
     rw [hg0.valOrigin ha]
     exact origin_mem_joinList_refines (List.mem_map.mpr ⟨p, hp, rfl⟩)
-      (fun o ho => let ⟨q, hq, hqEq⟩ := List.mem_map.mp ho; hqEq ▸ hallowV q hq)
+      (fun o ho => let ⟨q, hq, hqEq⟩ := List.mem_map.mp ho; hqEq ▸ hallowV q (List.mem_of_mem_drop hq))
   have hparLen1 : i6.val ≤ 64 → ∃ pn, (EngineRd e2).envAt parent = some pn ∧ pn.len = 0#u32 := by
     intro hle64
     by_cases hendFull : «end».val = values.val.length
@@ -2402,8 +2409,8 @@ private theorem prune_sparse_loop0_spec {W G0 Δ} {en0 : nbe.Engine} {env1 : nbe
       («end».val < values.val.length →
         base.val % 64 = 0 ∧ base.val < len.val ∧
         EnvRep (EngineRd en) parent (σ.sparseWindow (values.val.map (·.1.val)) base.val (len.val - base.val)) ∧
-        (∀ j v, EnvHasCell (EngineRd en) parent j v → ∃ p ∈ values.val, p.2 = v) ∧
-        G.handles.env parent = oNew) →
+        (∀ j v, EnvHasCell (EngineRd en) parent j v → ∃ p ∈ values.val.drop «end».val, p.2 = v) ∧
+        G.handles.env parent = LocalOrigin.joinList ((values.val.drop «end».val).map (fun p => G0.handles.val p.2))) →
       (∀ (k : Nat) (hk : k < values.val.length), k < «end».val → (values.val[k]'hk).1.val < base.val) →
       (∀ (k : Nat) (hk : k < values.val.length), «end».val ≤ k → base.val ≤ (values.val[k]'hk).1.val) →
       nbe.Engine.prune_sparse_loop0 values en env1 len subst parent «end» base sStr eEnv cCtx =
@@ -2572,15 +2579,16 @@ private theorem prune_sparse_loop0_spec {W G0 Δ} {en0 : nbe.Engine} {env1 : nbe
       hlenLast hallowV hx0 hg0 hendLe hbaseLe hparRoot hparInv hgeB hi1Val hi1Lt hvEq
       hb1Mod hb1Le hb1Hi hi2LtLen hi2LtBase hfirstLtEnd hfirstLtAll hrange1
       hp1 hstartLt hmaskBit hfvSpec hi6Val hsf
+    let suffixOrigin := LocalOrigin.joinList ((values.val.drop first.val).map (fun p => G0.handles.val p.2))
     have hparInv1 : first.val < values.val.length →
         (i2 &&& ~~~63#u32).val % 64 = 0 ∧ (i2 &&& ~~~63#u32).val < len.val ∧
         EnvRep (EngineRd self1) parent1
           (σ.sparseWindow (values.val.map (·.1.val)) (i2 &&& ~~~63#u32).val (len.val - (i2 &&& ~~~63#u32).val)) ∧
-        (∀ j u, EnvHasCell (EngineRd self1) parent1 j u → ∃ p ∈ values.val, p.2 = u) ∧
-        (G.withEnv parent1 oNew).handles.env parent1 = oNew := fun _ =>
+        (∀ j u, EnvHasCell (EngineRd self1) parent1 j u → ∃ p ∈ values.val.drop first.val, p.2 = u) ∧
+        (G.withEnv parent1 suffixOrigin).handles.env parent1 = suffixOrigin := fun _ =>
       ⟨hb1Mod, by omega, hrepNew, hcellsId1, hG2id⟩
     have hp12 := hp1.trans hp2
-    obtain ⟨G', hp3, hfin⟩ := ih (G.withEnv parent1 oNew) self1 en' parent1 parent' first (i2 &&& ~~~63#u32) base'
+    obtain ⟨G', hp3, hfin⟩ := ih (G.withEnv parent1 suffixOrigin) self1 en' parent1 parent' first (i2 &&& ~~~63#u32) base'
       hp12.inv (hx0.trans hp12.ext) (hg0.trans hp12.ghost hx0) (by omega) (by omega)
       (fun heq => by omega) hparInv1 hfirstLtAll hfirstGeAll hrec
     exact ⟨G', hp12.trans hp3, fun _ => hfin (.inr (by omega))⟩
@@ -2591,6 +2599,7 @@ private theorem prune_sparse_loop0_spec {W G0 Δ} {en0 : nbe.Engine} {env1 : nbe
     refine ⟨G, EnginePost.refl hinv, fun hne => ?_⟩
     have hlt : «end».val < values.val.length := by rcases hne with h1 | h2 <;> omega
     obtain ⟨hbMod, hbLt, hrepP, hmemP, hGP⟩ := hparInv hlt
+    rw [hend0, List.drop_zero] at hmemP hGP
     refine ⟨hbMod, hbLt, fun p hp => ?_, hrepP, hmemP, hGP⟩
     obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hp
     exact hgeB k hk (by omega)

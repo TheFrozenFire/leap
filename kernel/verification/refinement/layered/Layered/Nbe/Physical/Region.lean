@@ -215,7 +215,7 @@ theorem none {R S : Rd} : CopiedSubst R S nbe.NONE nbe.NONE := by
 
 theorem reinstall {R S : Rd} {i j : U32} {old new : nbe.Subst}
     (read : R.s.substs.val[i.val]? = some old) (write : S.s.substs.val[j.val]? = some new)
-    (hi : i ≠ nbe.NONE) (hj : j ≠ nbe.NONE) (params : new.params = old.params)
+    (hi : i ≠ nbe.NONE) (hj : j ≠ nbe.NONE) (params : new.params.val = old.params.val)
     (levels : new.levels = old.levels) (lists : ∀ us, R.LvlsReads old.levels us → S.LvlsReads old.levels us) :
     CopiedSubst R S i j := by
   intro f h
@@ -264,6 +264,47 @@ theorem CopiedEnv.root {R S : Rd} {G H : Ghost} {e f : nbe.EnvId} {a b : Rd.EnvC
   | dense atNode ne _ _ _ _ _ _ _ _ | frame atNode ne _ _ _ _ _ _ _ _ _ | chain atNode ne _ _ _ _ _ _ _ _ _ _ _ =>
     cases Option.some.inj (atNode.symm.trans old)
     exact False.elim (ne cons)
+
+/-- Each packed forward entry and its scratch reverse mapping name a single
+declaration and level list. A stale reverse mapping is irrelevant outside its
+frame's substitution range. -/
+def SubstEntry (W : World) (R : Rd) (key : U64) (i : U32) : Prop :=
+  ∃ (n : U32) (ls : nbe.List) (d : DeclInfo) (sb : nbe.Subst),
+    key.val = n.val * 2 ^ 32 + ls.val ∧ i ≠ nbe.NONE ∧ W.decl n = some d ∧
+    R.s.substs.val[i.val]? = some sb ∧ sb.params.val = d.params ∧ sb.levels = ls
+
+theorem SubstEntry.mono {W : World} {R S : Rd} {key : U64} {i : U32}
+    (entry : SubstEntry W R key i) (ext : StoreExtends R S) : SubstEntry W S key i := by
+  obtain ⟨n, ls, d, sb, pack, live, decl, read, params, levels⟩ := entry
+  exact ⟨n, ls, d, sb, pack, live, decl, ext.substs _ _ read, params, levels⟩
+
+theorem CopiedSubst.mono {R S U : Rd} {i j : U32}
+    (copy : CopiedSubst R S i j) (ext : StoreExtends S U) : CopiedSubst R U i j :=
+  fun _ h => ext.substOpt (copy _ h)
+
+/-- A substitution hit under the same packed key has the same semantic substitution
+even if the original root ID has been reused. -/
+theorem CopiedSubst.of_key {W : World} {R S : Rd} {key : U64} {i j : U32}
+    (source : SubstEntry W R key i) (target : SubstEntry W S key j)
+    (lists : ∀ l us, R.LvlsReads l us → S.LvlsReads l us) : CopiedSubst R S i j := by
+  obtain ⟨n, ls, d, old, pack, live, decl, read, params, levels⟩ := source
+  obtain ⟨m, ks, d', new, pack', live', decl', write, params', levels'⟩ := target
+  obtain ⟨rfl, rfl⟩ := pack_inj (pack.symm.trans pack')
+  cases Option.some.inj (decl.symm.trans decl')
+  exact CopiedSubst.reinstall read write live live' (params'.trans params.symm)
+    (levels'.trans levels.symm) (lists _)
+
+theorem CopiedEnv.substRoot {W : World} {R S : Rd} {G H : Ghost}
+    {i j : U32} {old new : nbe.Subst} (valid : EnvsReadOK R)
+    (source : CacheOK W G R) (target : CacheOK W H S)
+    (read : R.s.substs.val[i.val]? = some old) (write : S.s.substs.val[j.val]? = some new)
+    (copy : CopiedSubst R S i j) : CopiedEnv R S G H old.root new.root := by
+  obtain ⟨a, ha, ca, la, sa⟩ := source.substRoots.2 _ _ read
+  obtain ⟨b, hb, cb, lb, sb⟩ := target.substRoots.2 _ _ write
+  apply CopiedEnv.root valid ha hb ca la cb lb
+  · rw [UScalar.eq_of_val_eq sa, UScalar.eq_of_val_eq sb]
+    exact copy
+  · rw [source.substRootsOrigin.2 _ _ read, target.substRootsOrigin.2 _ _ write]
 
 theorem CopiedEnv.cons {R S : Rd} {G H : Ghost} {e f : nbe.EnvId} {a b : Rd.EnvCore}
     (valid : EnvsReadOK R) (old : R.envAt e = some a) (new : S.envAt f = some b)
