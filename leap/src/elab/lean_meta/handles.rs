@@ -232,6 +232,19 @@ impl TermFront {
     }
 }
 
+/// Non-owning locator for a Lean `Expr` already kept alive by one of `Handles`'s conversion or alpha-sharing tables
+/// (or a persistent Lean `Expr`, whose refcount is never modified). Using a bucket index avoids taking a second
+/// reference on converted objects, so the conversion memo holds at most one reference per converted term.
+enum ConvRev {
+    Held(usize),
+    Volatile(usize),
+    Fvar(usize),
+    FvarAlt(usize),
+    Mixed(usize),
+    AlphaShared(usize),
+    Persistent(Obj<lean_rt::views::Expr>),
+}
+
 #[derive(Default)]
 pub struct Handles {
     /// Which handle table this is: the one of the thread's meta layer, recorded in each handle it makes.
@@ -270,7 +283,7 @@ pub struct Handles {
     /// by dependency class so metavariable restores and `map_fvar` switches drop only the affected entries while
     /// keeping pure and unaffected conversions intact.
     conv: FxHashMap<usize, (Expr, u8)>,
-    conv_rev: FxHashMap<Expr, Obj<lean_rt::views::Expr>>,
+    conv_rev: FxHashMap<Expr, ConvRev>,
     conv_held: Vec<Obj>,
     conv_volatile: Vec<Obj>,
     conv_fvar: Vec<Obj>,
@@ -524,6 +537,7 @@ impl Handles {
         // Drop host tables that may hold references to local handles before retiring them.
         self.release_conversions();
         crate::shared::clear_map(&mut self.conv);
+        crate::shared::clear_map(&mut self.conv_rev);
         crate::shared::clear_vec(&mut self.conv_held);
         crate::shared::clear_vec(&mut self.conv_volatile);
         crate::shared::clear_vec(&mut self.conv_fvar);
@@ -702,7 +716,15 @@ impl Handles {
         if !self.fvar_alts.is_empty() {
             return None;
         }
-        self.conv_rev.get(&e).cloned()
+        match self.conv_rev.get(&e)? {
+            ConvRev::Held(i) => self.conv_held.get(*i)?.borrow().downcast().ok().map(|r| r.to_owned()),
+            ConvRev::Volatile(i) => self.conv_volatile.get(*i)?.borrow().downcast().ok().map(|r| r.to_owned()),
+            ConvRev::Fvar(i) => self.conv_fvar.get(*i)?.borrow().downcast().ok().map(|r| r.to_owned()),
+            ConvRev::FvarAlt(i) => self.conv_fvar_alt.get(*i)?.borrow().downcast().ok().map(|r| r.to_owned()),
+            ConvRev::Mixed(i) => self.conv_mixed.get(*i)?.0.borrow().downcast().ok().map(|r| r.to_owned()),
+            ConvRev::AlphaShared(addr) => self.alpha_shared.get(addr).map(|(_, form)| form.clone()),
+            ConvRev::Persistent(form) => Some(form.clone()),
+        }
     }
 
     /// Forget conversions that depend on a free variable in `fvar_alts`, keeping pure, non-alt fvar, and mvar-only entries.
@@ -745,10 +767,11 @@ impl Handles {
     }
     /// Record `form` as the alpha-shared form of term handle `handle`.
     pub(super) fn set_alpha_shared(&mut self, handle: Obj, form: Obj<lean_rt::views::Expr>) {
+        let addr = handle.borrow().addr();
         if let Some((k, _)) = handle.borrow().external_word() && k & 0xff == K_EXPR && self.fvar_alts.is_empty() {
-            self.conv_rev.insert(Expr((k >> 32) as u32), form.clone());
+            self.conv_rev.insert(Expr((k >> 32) as u32), ConvRev::AlphaShared(addr));
         }
-        self.alpha_shared.insert(handle.borrow().addr(), (handle, form));
+        self.alpha_shared.insert(addr, (handle, form));
     }
     /// Children enter the memo before their parents. Walk backwards so releasing an unused parent also
     /// exposes children owned only by the memo, without traversing or rebuilding a live expression graph.
@@ -2673,22 +2696,34 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
     let deps = h.hs.conv_deps;
     h.hs.conv_deps = outer | deps;
     if shared {
-        if deps == 0 {
+        let rev = if deps == 0 {
             if !o.is_persistent() {
+                let idx = h.hs.conv_held.len();
                 h.hs.conv_held.push(o.to_owned());
+                Some(ConvRev::Held(idx))
+            } else {
+                o.downcast::<lean_rt::views::Expr>().ok().map(|typed| ConvRev::Persistent(typed.to_owned()))
             }
         } else if deps == CONV_MVAR {
+            let idx = h.hs.conv_volatile.len();
             h.hs.conv_volatile.push(o.to_owned());
+            Some(ConvRev::Volatile(idx))
         } else if deps == CONV_FVAR {
+            let idx = h.hs.conv_fvar.len();
             h.hs.conv_fvar.push(o.to_owned());
+            Some(ConvRev::Fvar(idx))
         } else if deps & CONV_MVAR == 0 {
+            let idx = h.hs.conv_fvar_alt.len();
             h.hs.conv_fvar_alt.push(o.to_owned());
+            Some(ConvRev::FvarAlt(idx))
         } else {
+            let idx = h.hs.conv_mixed.len();
             h.hs.conv_mixed.push((o.to_owned(), deps));
-        }
+            Some(ConvRev::Mixed(idx))
+        };
         h.hs.conv.insert(o.addr(), (e, deps));
-        if h.hs.fvar_alts.is_empty() && let Ok(typed) = o.downcast::<lean_rt::views::Expr>() {
-            h.hs.conv_rev.insert(e, typed.to_owned());
+        if h.hs.fvar_alts.is_empty() && let Some(rev) = rev && o.downcast::<lean_rt::views::Expr>().is_ok() {
+            h.hs.conv_rev.insert(e, rev);
         }
     }
     Ok(e)
