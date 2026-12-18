@@ -3898,7 +3898,7 @@ mod tests {
         let ext_list = Obj::ctor(1, [entry, Obj::scalar(0)], 0);
         let decl = Obj::ctor(
             1,
-            [ext_name.clone().erase(), Obj::array_of(std::iter::empty::<Obj>()), Obj::scalar(7), ext_list],
+            [ext_name.clone().erase(), Obj::array_of(std::iter::empty::<Obj>()).erase(), Obj::scalar(7), ext_list],
             0,
         )
         .downcast::<crate::views::IrDecl>()
