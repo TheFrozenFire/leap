@@ -775,15 +775,36 @@ pub(crate) struct ConstSectionLayout {
 }
 
 impl ConstSectionLayout {
-    /// Where in the section `bytes` its theorem-proof nodes begin, which end it.
-    pub(crate) fn proof_nodes_at(bytes: &[u8]) -> Result<usize, String> {
-        let s = Self::parse(bytes)?;
+    /// Where in a Constants section of `len` bytes, of which `bytes` is a prefix holding its tables, its theorem-proof
+    /// nodes begin, which end it.
+    pub(crate) fn proof_nodes_at(bytes: &[u8], len: usize) -> Result<usize, String> {
+        let s = Self::parse_in(bytes, len)?;
         let end = s.num_total_nodes.checked_mul(size_of::<Node>()).and_then(|n| s.off_nodes.checked_add(n)).ok_or("nodes: overflow")?;
-        if end != bytes.len() { return Err(format!("nodes end at {end}, the section at {}", bytes.len())); }
+        if end != len { return Err(format!("nodes end at {end}, the section at {len}")); }
         Ok(s.off_nodes + s.num_non_proof_nodes * size_of::<Node>())
     }
 
     pub(crate) fn parse(bytes: &[u8]) -> Result<Self, String> {
+        Self::parse_in(bytes, bytes.len())
+    }
+
+    /// The layout of a partial artifact's Constants section, of `declared_len` bytes, from its prefix `bytes`, which ends
+    /// at the section's first theorem-proof node.
+    pub(crate) fn parse_prefix(bytes: &[u8], declared_len: usize) -> Result<Self, String> {
+        let s = Self::parse_in(bytes, declared_len)?;
+        let at = |n: usize| n.checked_mul(size_of::<Node>()).and_then(|n| s.off_nodes.checked_add(n)).ok_or("nodes: overflow");
+        if at(s.num_total_nodes)? != declared_len {
+            return Err(format!("nodes end at {}, the section at {declared_len}", at(s.num_total_nodes)?));
+        }
+        if at(s.num_non_proof_nodes)? != bytes.len() {
+            return Err(format!("the prefix ends at {}, not at the first proof node {}", bytes.len(), at(s.num_non_proof_nodes)?));
+        }
+        Ok(s)
+    }
+
+    /// The layout of a Constants section of `len` bytes from its first bytes `bytes`: its tables within `bytes`, its nodes
+    /// within `len`.
+    fn parse_in(bytes: &[u8], len: usize) -> Result<Self, String> {
         if bytes.len() < HEADER_LEN || &bytes[..8] != MAGIC {
             return Err("not a random-access constants section".into());
         }
@@ -826,11 +847,12 @@ impl ConstSectionLayout {
             off_pools: w[28] as usize,
             off_nodes: w[29] as usize,
         };
-        let check = |off: usize, count: usize, elem: usize, what: &str| -> Result<(), String> {
+        let within = |limit: usize| move |off: usize, count: usize, elem: usize, what: &str| -> Result<(), String> {
             let end = count.checked_mul(elem).and_then(|n| off.checked_add(n)).ok_or_else(|| format!("{what}: overflow"))?;
-            if end > bytes.len() { return Err(format!("{what}: past end of section")); }
+            if end > limit { return Err(format!("{what}: past end of section")); }
             Ok(())
         };
+        let check = within(bytes.len());
         check(s.off_const_names, s.num_consts, 8, "const_names")?;
         check(s.off_wf_names, s.num_wf, 4, "wf_names")?;
         check(s.off_structural_names, s.num_structural, 4, "structural_names")?;
@@ -843,7 +865,7 @@ impl ConstSectionLayout {
         check(s.off_level_lists, s.num_level_lists, 8, "level_lists")?;
         check(s.off_level_list_data, s.num_level_list_data, 4, "level_list_data")?;
         check(s.off_pools, 6, 4, "pools")?;
-        check(s.off_nodes, s.num_total_nodes, size_of::<Node>(), "nodes")?;
+        within(len)(s.off_nodes, s.num_total_nodes, size_of::<Node>(), "nodes")?;
         if s.num_non_proof_nodes > s.num_total_nodes {
             return Err("non_proof_nodes exceeds total_nodes".into());
         }

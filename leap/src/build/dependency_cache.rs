@@ -392,7 +392,7 @@ fn tempdir(dir: &Path, what: &str) -> Result<PathBuf, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// A packed archive unpacks into another cache as the files it was packed from; a cache's own copy stays.
@@ -501,7 +501,7 @@ mod tests {
 
     /// An HTTP server, on its own thread, of the files under `dir`: 404 for a file it lacks. A file with a `.cut` beside it
     /// (holding a number N) is announced whole and sent only in its first N bytes, a connection that drops.
-    fn serve(dir: PathBuf) -> String {
+    pub(in crate::build) fn serve(dir: PathBuf) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         std::thread::spawn(move || {

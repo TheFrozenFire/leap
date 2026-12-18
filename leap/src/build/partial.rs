@@ -47,11 +47,18 @@ impl std::fmt::Display for CacheError {
     }
 }
 
+/// Check `bytes`, the prefix of the partial artifact `hash` its record names ([`crate::artifact::Artifact::check_prefix`]).
+pub(crate) fn check_prefix(bytes: &[u8], hash: &Hash, record: &Record) -> Result<(), String> {
+    if blake3::hash(bytes).to_hex().as_str() != record.prefix { return Err("not the prefix its record names".into()); }
+    let cut = usize::try_from(record.cut).map_err(|_| "a cut past memory")?;
+    Artifact::check_prefix(bytes, hash, cut, super::const_section::ConstSectionLayout::proof_nodes_at)
+}
+
 /// Where the artifact `a`'s deferred suffix begins: its Constants section's first theorem-proof node, which the Kernel
 /// and ColdEntries sections follow to the end of the file.
 pub(crate) fn cut(a: &Artifact) -> Result<usize, String> {
     let (at, len, _) = a.place(Section::Constants)?;
-    let proofs = super::const_section::ConstSectionLayout::proof_nodes_at(a.section_lazy(Section::Constants)?)?;
+    let proofs = super::const_section::ConstSectionLayout::proof_nodes_at(a.section_lazy(Section::Constants)?, len)?;
     assert!(proofs <= len, "proof nodes within the Constants section");
     Ok(at + proofs)
 }
@@ -137,4 +144,79 @@ pub(crate) fn complete(cache: &Path, hash: &Hash) -> Result<PathBuf, CacheError>
     std::fs::rename(&temp, &path).map_err(|e| fail(format!("{}: {e}", path.display())))?;
     std::fs::remove_file(&record_path).map_err(|e| fail(format!("{}: {e}", record_path.display())))?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Block, Const, Env, Kind, Store};
+
+    /// An artifact whose Constants section has a theorem, so proof nodes end it, with Kernel and ColdEntries sections.
+    fn artifact(store: &Path) -> Hash {
+        let mut st = Store::empty();
+        let (name, proof) = (st.names.of("thm"), st.names.of("proof"));
+        let c = Const { name, lparams: vec![], ty: st.prop(), unsafe_: false, kind: Kind::Thm { value: st.cnst(proof, &[]).into(), all: Block::Alone } };
+        let constants = super::super::const_section::write(&st, &[&c], &Env::new(vec![]));
+        let header = crate::artifact::Header { module: "P".into(), origin: crate::artifact::Origin::Built, base: [0; 32], direct: vec![] };
+        let cold = vec![4u8; 5000];
+        crate::artifact::store(store, &header, &[], &[(Section::Constants, &constants), (Section::Records, b"records"),
+            (Section::Kernel, b"kernel"), (Section::ColdEntries, &cold)]).unwrap()
+    }
+
+    /// A partial artifact's prefix checks against its hash and cut; a prefix with another cut or another byte does not;
+    /// completion joins the suffix its record names, served, and refuses a suffix that is not it.
+    #[test]
+    fn a_prefix_checks_and_completes() {
+        let root = std::env::temp_dir().join(format!("leap-partial-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cache = root.join("cache");
+        let store = cache.join("artifacts");
+        let hash = artifact(&store);
+        let path = crate::artifact::path(&store, &hash);
+        let whole = std::fs::read(&path).unwrap();
+        let at = cut(&Artifact::map(&path, &hash).unwrap()).unwrap();
+        assert!(at < whole.len());
+        let (prefix, suffix) = whole.split_at(at);
+        let proof_at = super::super::const_section::ConstSectionLayout::proof_nodes_at;
+        Artifact::check_prefix(prefix, &hash, at, proof_at).unwrap();
+        assert!(Artifact::check_prefix(&whole[..at - 20], &hash, at - 20, proof_at).is_err());
+        assert!(Artifact::check_prefix(&whole[..at + 20], &hash, at + 20, proof_at).is_err());
+        let mut other = prefix.to_vec();
+        let records_at = Artifact::map(&path, &hash).unwrap().place(Section::Records).unwrap().0;
+        other[records_at] ^= 1;
+        assert!(Artifact::check_prefix(&other, &hash, at, proof_at).is_err());
+        // The deferred pack: a frame holding another artifact's suffix, then this one's.
+        let served = root.join("served");
+        std::fs::create_dir_all(&served).unwrap();
+        let frame_bytes = [&[9u8; 100][..], suffix].concat();
+        let frame = zstd::encode_all(&frame_bytes[..], 3).unwrap();
+        std::fs::write(served.join("pack"), [&[0u8; 7][..], &frame].concat()).unwrap();
+        let url = format!("{}/pack", super::super::dependency_cache::tests::serve(served.clone()));
+        let record = |suffix_digest: String| Record {
+            cut: at as u64, prefix: blake3::hash(prefix).to_hex().to_string(), suffix: suffix_digest,
+            deferred: Deferred { url: url.clone(), frame_at: 7, frame: frame.len() as u64, offset: 100, len: suffix.len() as u64 },
+        };
+        let write_record = |r: &Record| {
+            std::fs::create_dir_all(records(&cache)).unwrap();
+            std::fs::write(records(&cache).join(format!("{}.json", crate::artifact::hex(&hash))), serde_json::to_vec(r).unwrap()).unwrap();
+        };
+        let partial = || std::fs::write(&path, prefix).unwrap();
+        // A suffix that is not the record's: the artifact stays partial.
+        partial();
+        write_record(&record(blake3::hash(b"other").to_hex().to_string()));
+        assert!(complete(&cache, &hash).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), prefix);
+        // The record's suffix: complete, the record gone.
+        write_record(&record(blake3::hash(suffix).to_hex().to_string()));
+        check_prefix(prefix, &hash, &self::record(&cache, &hash).unwrap()).unwrap();
+        assert_eq!(complete(&cache, &hash).unwrap(), path);
+        assert_eq!(std::fs::read(&path).unwrap(), whole);
+        assert!(self::record(&cache, &hash).is_none());
+        assert_eq!(complete(&cache, &hash).unwrap(), path);
+        // A record left by a completion that ended after its rename: the whole file stands, the record goes.
+        write_record(&record(blake3::hash(suffix).to_hex().to_string()));
+        assert_eq!(complete(&cache, &hash).unwrap(), path);
+        assert!(self::record(&cache, &hash).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

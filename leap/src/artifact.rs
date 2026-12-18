@@ -459,6 +459,46 @@ impl Artifact {
         Ok(Artifact { path: path.to_path_buf(), file, map, hash: *hash, header: header.clone(), directory: directory.clone() })
     }
 
+    /// Check `bytes`, the prefix up to `cut` of the artifact named `hash` (`build::partial`): its header and directory
+    /// hash to `hash`, every section that ends by the cut has its directory hash, the cut is at the Constants section's
+    /// first theorem-proof node (`proof_at`: where in a Constants section of the given length, of which the bytes are
+    /// a prefix holding the node tables, the proof nodes begin), and only the Kernel and ColdEntries sections follow.
+    pub fn check_prefix(bytes: &[u8], hash: &Hash, cut: usize, proof_at: impl Fn(&[u8], usize) -> Result<usize, String>) -> Result<(), String> {
+        if bytes.len() != cut { return Err(format!("{} bytes, not the cut {cut}", bytes.len())); }
+        let (_, _, header_len) = Self::read_head(bytes)?;
+        if header_len > cut { return Err("the cut falls in the header".into()); }
+        if blake3::hash(&bytes[..header_len]).as_bytes() != hash { return Err("the header and directory are not the artifact's".into()); }
+        // The file's length the directory declares: its last section's end, at the section count that reads back.
+        let declared = (1..=SECTIONS.len()).find_map(|n| {
+            let at = header_len.checked_sub(8 + 56 * n)?;
+            let count = u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize;
+            let last = at + 8 + 56 * (n - 1);
+            let offset = u64::from_le_bytes(bytes.get(last + 8..last + 16)?.try_into().ok()?);
+            let len = u64::from_le_bytes(bytes.get(last + 16..last + 24)?.try_into().ok()?);
+            (count == n).then(|| usize::try_from(offset.checked_add(len)?).ok()).flatten()
+        }).ok_or("no directory")?;
+        let (_, _, entries, _) = Self::read_header(bytes, bytes, 0, declared)?;
+        let mut at_proofs = false;
+        for e in &entries {
+            let end = e.offset + e.len;
+            if e.section == Section::Constants {
+                if e.offset >= cut { return Err("the cut is before the Constants section".into()); }
+                let present = &bytes[e.offset..end.min(cut)];
+                if e.offset + proof_at(present, e.len)? != cut { return Err("the cut is not at the Constants section's first proof node".into()); }
+                at_proofs = true;
+            }
+            if end <= cut {
+                if blake3::hash(&bytes[e.offset..end]).as_bytes() != &e.hash { return Err(format!("section {:?} is not its directory's", e.section)); }
+            } else if e.offset < cut && e.section != Section::Constants {
+                return Err(format!("the cut falls in section {:?}", e.section));
+            } else if e.offset >= cut && !matches!(e.section, Section::Kernel | Section::ColdEntries) {
+                return Err(format!("section {:?} after the cut", e.section));
+            }
+        }
+        if !at_proofs { return Err("no Constants section".into()); }
+        Ok(())
+    }
+
     /// The artifact's directory, for [`Artifact::remap`].
     pub fn directory(&self) -> &Directory {
         &self.directory
