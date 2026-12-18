@@ -1863,7 +1863,7 @@ private theorem checkpoint_repCaches {s s' : parse.Input} {g : RepGhost} {owner 
     entry := ⟨⟨⟨(indexMap_begin_ok hbn hT.1).mono fun _ h => NameOK.mono hxK h,
       (indexMap_begin_ok hbl hT.2.1).mono fun _ ⟨u, hcu⟩ => ⟨u, hxL _ _ hcu⟩,
       (indexMap_begin_ok hbx hT.2.2).mono fun _ ⟨raw, hraw, h0⟩ => ⟨raw, hraw.mono hxN.cells, h0⟩⟩,
-      hc.entry.1.2.1, DependencyClosed.grow hc.entry.1.2.2 hxN hDeclared rfl rfl rfl⟩,
+      hc.entry.1.2.1, DepClosed.grow hc.entry.1.2.2 hxN hDeclared rfl rfl rfl⟩,
       hc.entry.2⟩
     literals := ⟨fun hpk nm hm => hspelled nm (hc.literals.cached hpk nm hm),
       fun root nm hd hl => hspelled nm (hc.literals.memo root nm hd (by rw [← hcells]; exact hl))⟩
@@ -3338,7 +3338,7 @@ private theorem repCaches_commit_open
         indexMap_commit_ok_local him1 hT.2.1,
         indexMap_commit_ok_local him2 hT.2.2⟩,
       hc.entry.1.2.1,
-      DependencyClosed.grow hc.entry.1.2.2 hxN (fun n ⟨d, hn⟩ => by
+      DepClosed.grow hc.entry.1.2.2 hxN (fun n ⟨d, hn⟩ => by
         refine ⟨d, ?_⟩
         unfold parse.views.Input.get_dependency parse.views.Input.check_dependency_visibility at hn ⊢
         dsimp only

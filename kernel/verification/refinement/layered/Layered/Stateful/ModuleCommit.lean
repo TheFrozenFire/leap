@@ -6701,7 +6701,7 @@ private theorem repCaches_commit_open_transport
     entry := ⟨⟨⟨(indexMap_commit_ok_local him hT.1).mono fun _ h => NameOK.mono hxK h,
         indexMap_commit_ok_local him1 hT.2.1, indexMap_commit_ok_local him2 hT.2.2⟩,
       hc.entry.1.2.1,
-      DependencyClosed.grow hc.entry.1.2.2 hxN (fun n ⟨d, hn⟩ => by
+      DepClosed.grow hc.entry.1.2.2 hxN (fun n ⟨d, hn⟩ => by
         refine ⟨d, ?_⟩
         unfold parse.views.Input.get_dependency parse.views.Input.check_dependency_visibility at hn ⊢
         dsimp only [sOut]

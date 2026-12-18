@@ -2608,12 +2608,12 @@ private theorem import_replay_close_backing
       · rw [show replayed.exprs = opened.exprs from congrArg (·.2.2.2.2.2.1) data]
         exact prior.1.2.2.mono fun _ ⟨raw, h, bound⟩ => ⟨raw, h.mono growth.2.2.1.cells, bound⟩
       · let noStream := { replayed with stream_memo := opened.stream_memo }
-        have closed : DependencyClosed noStream := DependencyClosed.grow prior.2.2
+        have closed : DepClosed noStream := DepClosed.grow prior.2.2
           growth.2.2.1 declared (rollback.constant.1.trans prior.2.1.symm) rfl
           deps
         have off : noStream.recording_deps = false := rollback.constant.1
-        simp only [DependencyClosed, off, Bool.false_eq_true, ↓reduceIte] at closed
-        simp only [DependencyClosed, rollback.constant.1, Bool.false_eq_true, ↓reduceIte]
+        simp only [DepClosed, off, Bool.false_eq_true, ↓reduceIte] at closed
+        simp only [DepClosed, rollback.constant.1, Bool.false_eq_true, ↓reduceIte]
         exact closed.mono_declared fun _ h => h
     declsClosed := declsClosed
     fingerprints := by

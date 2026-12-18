@@ -2068,7 +2068,7 @@ theorem inputDefaultViews {threads : NonZeroUsize} {init : parse.Input}
 /-! ### 2. `RepPacked` at a fresh input -/
 
 theorem inputCliqueAndDeps {threads : NonZeroUsize} {init : parse.Input}
-    (hnew : parse.Input.new threads = .ok init) : init.clique = none ∧ DependencyClosed init := by
+    (hnew : parse.Input.new threads = .ok init) : init.clique = none ∧ DepClosed init := by
   unfold parse.Input.new at hnew
   iterate 10 obtain ⟨_, _, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
   obtain ⟨nm, hnm, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
@@ -2077,7 +2077,7 @@ theorem inputCliqueAndDeps {threads : NonZeroUsize} {init : parse.Input}
   refine ⟨rfl, ?_⟩
   simp only [node_memo.NodeMemo.Insts.CoreDefaultDefault.default] at hnm
   cases Result.ok_injective hnm
-  unfold DependencyClosed
+  unfold DepClosed
   simp only [Bool.false_eq_true, ↓reduceIte]
   exact ⟨fun u x hm => by simp [MarkedB, memoFlag, alloc.vec.Vec.new] at hm,
     fun u hm => by simp [MarkedB, memoFlag, alloc.vec.Vec.new] at hm, fun _ _ => rfl⟩
@@ -2111,7 +2111,7 @@ theorem inputNewEntryPhys {threads : NonZeroUsize} {inp₀ : parse.Input}
 theorem inputNewMemoTailClear {threads : NonZeroUsize} {init : parse.Input}
     (hnew : parse.Input.new threads = .ok init) : MemoTailClear init.dependencies := by
   have closed := (inputNewEntryPhys hnew).1.2.2
-  unfold DependencyClosed at closed
+  unfold DepClosed at closed
   split at closed
   · exact fun j _ => closed.2 j
   · exact closed.tail
@@ -6984,7 +6984,7 @@ theorem repM_error_rollback {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
     · refine ⟨?_, hing.2.1, hing.2.2⟩
       have hnmEq : NameOK e1 = NameOK s.env := by funext n; unfold NameOK; rw [hnd1.2.2.1]
       dsimp only [s']; rw [hnmEq]; exact hing.1
-    · unfold DependencyClosed at hdep ⊢
+    · unfold DepClosed at hdep ⊢
       dsimp only [s']
       rw [hrec] at hdep ⊢
       simp only [Bool.false_eq_true, ↓reduceIte] at hdep ⊢
@@ -7427,7 +7427,7 @@ theorem markOKM_clearMarkDeps {depth : Nat} {m : SavedMark} (h : MarkOKM depth m
   entry := by
     obtain ⟨⟨hing, hrec, _⟩, hclq⟩ := h.entry
     refine ⟨⟨hing, hrec, ?_⟩, hclq⟩
-    simp only [DependencyClosed, clearMarkDeps, hrec, Bool.false_eq_true, ↓reduceIte]
+    simp only [DepClosed, clearMarkDeps, hrec, Bool.false_eq_true, ↓reduceIte]
     exact closedB_of_all_false (memoFlag_clear_pages m.inpC.dependencies)
   literals := ⟨h.literals.cached, fun root _ hdm _ => by
     have hrec : m.inpC.recording_deps = false := h.entry.1.2.1
@@ -9362,7 +9362,7 @@ private theorem enter_caches
     · refine ⟨?_, by rw [hs'Eq, hs1Shape.1]; exact hing.2.1, by rw [hs'Eq, hs1Shape.1]; exact hing.2.2⟩
       have hnmEq : NameOK e = NameOK s.env := by funext n; unfold NameOK; rw [hnd'.2.2.1]
       rw [hs'Eq, hs1Shape.1]; dsimp only; rw [hnmEq]; exact hing.1
-    · unfold DependencyClosed
+    · unfold DepClosed
       rw [hs'Eq]; dsimp only
       simp only [Bool.false_eq_true, ↓reduceIte]
       exact closedB_of_all_false (fun j => by simpa [hs'Eq] using hdepFalse j)
@@ -16002,7 +16002,7 @@ private theorem viewNameState_repCaches {s s' : parse.Input} {g : RepGhost} {n r
       exact hent.1.1.2.1
     · rw [show s'.exprs = s.exprs from congrArg (·.exprs) shape, ht]
       exact hent.1.1.2.2
-    · exact DependencyClosed.grow hent.1.2.2 grow.2.2.1 hdeclared
+    · exact DepClosed.grow hent.1.2.2 grow.2.2.1 hdeclared
         (congrArg (·.recording_deps) shape) (congrArg (·.stream_memo) shape)
         (congrArg (·.dependencies) shape)
 
@@ -21501,8 +21501,8 @@ theorem registration_keeps_caches {s : parse.Input} {k : Model.KM} {g : RepGhost
     simp only [out, visible]
   have entry : EntryPhys out := by
     obtain ⟨⟨readers, recording, dep⟩, clique⟩ := prior.entry
-    unfold DependencyClosed at dep
-    have depOut : DependencyClosed out := by unfold DependencyClosed; rw [declared]; exact dep
+    unfold DepClosed at dep
+    have depOut : DepClosed out := by unfold DepClosed; rw [declared]; exact dep
     exact ⟨⟨readers, recording, depOut⟩, clique⟩
   have hspOK : StringPackageOK out := by
     refine ⟨fun hsp => ?_, fun e x hdep hcell => prior.stringPackageSafe.2 e x hdep hcell⟩
@@ -25005,10 +25005,10 @@ private theorem restorePackedCaches {s out : parse.Input} {k savedModel : Model.
       exact spelled nm (saved.literals.memo root nm markedAtSave (core.cells ▸ literal))
   have declared (n : U32) : Declared out n ↔ Declared m.inpC n := by
     rw [declaredVisible core.live.table, declaredVisible saved.live.table, visible]
-  have closed : DependencyClosed out := by
+  have closed : DepClosed out := by
     have old : ClosedB (Declared m.inpC) (termCell m.inpC.t.scope) m.inpC.dependencies ([] : List U32) := by
-      simpa only [DependencyClosed, saved.entry.1.2.1, Bool.false_eq_true, ↓reduceIte] using saved.entry.1.2.2
-    simp only [DependencyClosed, recording, Bool.false_eq_true, ↓reduceIte]
+      simpa only [DepClosed, saved.entry.1.2.1, Bool.false_eq_true, ↓reduceIte] using saved.entry.1.2.2
+    simp only [DepClosed, recording, Bool.false_eq_true, ↓reduceIte]
     refine ⟨?_, ?_, rollback_depsTail packed.depsTail call⟩
     · intro u x marked cell
       rw [core.cells] at cell
@@ -35983,7 +35983,7 @@ private theorem RefusedFreezeFrame.toRep {s out : parse.Input} {k : Model.KM} {g
         exact entry.1.1.2.1.mono fun _ ⟨u, h⟩ => ⟨u, hL _ _ h⟩
       · rw [show out.exprs = s.exprs from by rw [frame.shape]]
         exact entry.1.1.2.2.mono fun _ ⟨x, h, bound⟩ => ⟨x, h.mono hN.cells, bound⟩
-      · exact DependencyClosed.grow entry.1.2.2 hN preserved
+      · exact DepClosed.grow entry.1.2.2 hN preserved
           (by rw [frame.shape]) (by rw [frame.shape]) (by rw [frame.shape])
     · intro rootNode nm marked literalRead
       have same : DepMarked out rootNode ↔ DepMarked s rootNode := by
@@ -39158,7 +39158,7 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       simp only [List.mem_singleton] at mem
       subst l
       exact ⟨.Zero, levelsWF.zeroAt0⟩
-    · unfold DependencyClosed
+    · unfold DepClosed
       rw [show out.recording_deps = false from notRecording]
       exact ⟨fun u _ h _ => (plain u h).elim, fun u h => (plain u h).elim, fun _ _ => by change memoFlag init.dependencies _ = false; simp [memoFlag, noDeps]⟩
   have caches : RepCaches out ⟨rows, []⟩ := by
@@ -50822,7 +50822,7 @@ private theorem bootstrapRepAfterViews {init out : parse.Input} {threads : NonZe
       simp only [List.mem_singleton] at mem
       subst l
       exact ⟨.Zero, packed.terms.levelZero⟩
-    · unfold DependencyClosed
+    · unfold DepClosed
       rw [notRecordingOut]
       exact ⟨fun u _ h _ => (plain u h).elim, fun u h => (plain u h).elim, fun n _ => noDep n⟩
     · rw [fresh]

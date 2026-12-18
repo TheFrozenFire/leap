@@ -2426,10 +2426,10 @@ private theorem typeFormerTelescopeWithBounds {ck ck' : check.Checker}
     | inl out =>
       obtain ⟨n, e, l, ck1, params1⟩ := out
       cases Result.ok_injective hcall
-      exact ⟨total, bounds, fun _ _ _ settledDecls => by cases settledDecls; exact exitSpec⟩
+      exact ⟨total, bounds, fun _ _ _ accepted => by cases accepted; exact exitSpec⟩
     | inr out =>
       cases Result.ok_injective hcall
-      exact ⟨total, bounds, fun n e l settledDecls => False.elim (exitSpec (n, e, l) settledDecls)⟩
+      exact ⟨total, bounds, fun n e l accepted => False.elim (exitSpec (n, e, l) accepted)⟩
 
 /-- S2 former telescope (`inductive.type_former_telescope`): opens a former into parameter and
 index locals via `Checker::whnf` + `unannotated` (`FormerOpensT`), preserving
@@ -2466,8 +2466,8 @@ private theorem checkTypeFormersLoopFrame (np : Usize) (rows : U32 → Option en
   rcases Layered.Nbe.Physical.enumerate_next_cases iter with ⟨done, rfl⟩ | ⟨fit, rfl, sameSlice, nextIndex, nextCount⟩
   · cases Result.ok_injective call
     refine ⟨⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩, paramsBound, ?_⟩
-    intro result levels settledDecls
-    cases core.result.Result.Ok.inj settledDecls
+    intro result levels accepted
+    cases core.result.Result.Ok.inj accepted
     exact ⟨resBound, by omega, indexBound⟩
   · let i := it.iter.slice.val[it.iter.i]'fit
     have indBound := (formers i (List.getElem_mem fit)).1
@@ -2477,14 +2477,14 @@ private theorem checkTypeFormersLoopFrame (np : Usize) (rows : U32 → Option en
     have params1OK : ∀ p ∈ params.val, p.val < termLen ck1.en.t.scope :=
       fun p mem => Nat.lt_of_lt_of_le (paramsBound p mem) le1
     cases r0 with
-    | Err error => cases Result.ok_injective call; exact ⟨step1, params1OK, fun _ _ settledDecls => by cases settledDecls⟩
+    | Err error => cases Result.ok_injective call; exact ⟨step1, params1OK, fun _ _ accepted => by cases accepted⟩
     | Ok value =>
       obtain ⟨⟨r1, ck2, params2⟩, telescope, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
       obtain ⟨step2, params2OK, telescopeOK⟩ := typeFormerTelescopeWithBounds step1.1
         (Nat.lt_of_lt_of_le indBound le1) params1OK telescope
       have steps := step1.trans step2
       cases r1 with
-      | Err error => cases Result.ok_injective call; exact ⟨steps, params2OK, fun _ _ settledDecls => by cases settledDecls⟩
+      | Err error => cases Result.ok_injective call; exact ⟨steps, params2OK, fun _ _ accepted => by cases accepted⟩
       | Ok triple =>
         obtain ⟨count, ty, indLvl⟩ := triple
         obtain ⟨tyBound, lvlBound⟩ := telescopeOK count ty indLvl rfl
@@ -2493,12 +2493,12 @@ private theorem checkTypeFormersLoopFrame (np : Usize) (rows : U32 → Option en
         split at call
         · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
           cases Result.ok_injective call
-          exact ⟨steps, params2OK, fun _ _ settledDecls => by cases settledDecls⟩
+          exact ⟨steps, params2OK, fun _ _ accepted => by cases accepted⟩
         · simp only [lift, bind_ok] at call
           split at call
           · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
             cases Result.ok_injective call
-            exact ⟨steps, params2OK, fun _ _ settledDecls => by cases settledDecls⟩
+            exact ⟨steps, params2OK, fun _ _ accepted => by cases accepted⟩
           · obtain ⟨⟨r2, ck3⟩, ensure, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
             obtain ⟨step3, ensureBound⟩ := checkerEnsureSortFormerStep step2.1 tyBound ensure
             have step := steps.trans step3
@@ -2528,13 +2528,13 @@ private theorem checkTypeFormersLoopFrame (np : Usize) (rows : U32 → Option en
               obtain ⟨tail, ps, resultOK⟩ := ih nextIt ck3 params2 result indices' out run phys
                 nextFormers params3OK resOK indexOK
               refine ⟨step.trans tail, ps, ?_⟩
-              intro lvl levels settledDecls
-              obtain ⟨h, len, all⟩ := resultOK lvl levels settledDecls
+              intro lvl levels accepted
+              obtain ⟨h, len, all⟩ := resultOK lvl levels accepted
               rw [Layered.Check.vec_push_val push, sameSlice, nextIndex] at len
               simp only [List.length_append, List.length_cons, List.length_nil] at len
               exact ⟨h, by omega, all⟩
             cases r2 with
-            | Err error => cases Result.ok_injective call; exact ⟨step, params3OK, fun _ _ settledDecls => by cases settledDecls⟩
+            | Err error => cases Result.ok_injective call; exact ⟨step, params3OK, fun _ _ accepted => by cases accepted⟩
             | Ok level =>
               reduce_lets call
               split at call
@@ -2544,7 +2544,7 @@ private theorem checkTypeFormersLoopFrame (np : Usize) (rows : U32 → Option en
                 · exact recurse call (Nat.lt_of_lt_of_le resBound levelLe)
                 · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
                   cases Result.ok_injective call
-                  exact ⟨step, params3OK, fun _ _ settledDecls => by cases settledDecls⟩
+                  exact ⟨step, params3OK, fun _ _ accepted => by cases accepted⟩
 
 /-- S2 type formers (`inductive.check_type_formers`): infers every former type, checks shared
 parameter domains across mutual members, returns `(resultLevel, indexLevels)`, and preserves
@@ -2574,8 +2574,8 @@ theorem check_type_formers_frame {ck ck' : check.Checker}
     hcall hp hinds hps (hp.terms.terms.levels.mem.some_lt hp.terms.terms.levels.zeroAt0)
     (by simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new])
   refine ⟨step.1, step.2.1, step.2.2, paramsOK, ?_⟩
-  intro res idxs settledDecls
-  simpa [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new, alloc.vec.Vec.from_val] using lvlOK res idxs settledDecls
+  intro res idxs accepted
+  simpa [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new, alloc.vec.Vec.from_val] using lvlOK res idxs accepted
 
 /-- S4 source-level head exposure (`inductive.expose_head`): β/ζ/δ source steps only (refusing
 unsafe/partial definitions and level-count mismatches, `ExposeStepT`), preserving `EnginePhysOK`. -/
@@ -2790,19 +2790,19 @@ private theorem recursiveArgumentLoopFrame (inds : Slice inductive.Ind) (params 
         obtain ⟨mapped, mapCall, chose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok chose
         cases Result.ok_injective chose
         refine ⟨step, ?_⟩
-        intro e' ys settledDecls
+        intro e' ys accepted
         cases app with
         | none =>
           simp only [core.option.Option.map] at mapCall
           cases Result.ok_injective mapCall
-          cases settledDecls
+          cases accepted
         | some val =>
           simp only [core.option.Option.map] at mapCall
           obtain ⟨out, closureCall, mapCall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok mapCall
           cases Result.ok_injective mapCall
           erw [inductive.recursive_argument.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32PairU32VecU32.call_once.eq_def] at closureCall
           cases Result.ok_injective closureCall
-          cases settledDecls
+          cases accepted
           exact ⟨headBound, fun y mem => Nat.lt_of_lt_of_le (hxs y mem) (step.termLen_le hp)⟩
   cases branch with
   | inl out => cases Result.ok_injective call; exact frame
@@ -2958,8 +2958,8 @@ private theorem positiveLoopPhys (inds : Slice inductive.Ind) (params levels ear
               exact ⟨⟨midPhys, Layered.Check.TermsPrefix.refl _, rfl⟩, fun _ _ impossible => by cases impossible⟩
             | Ok done =>
               cases Result.ok_injective choose
-              exact ⟨⟨midPhys, Layered.Check.TermsPrefix.refl _, rfl⟩, fun _ _ settledDecls => by
-                cases settledDecls; exact ⟨emid, xsMid⟩⟩
+              exact ⟨⟨midPhys, Layered.Check.TermsPrefix.refl _, rfl⟩, fun _ _ accepted => by
+                cases accepted; exact ⟨emid, xsMid⟩⟩
           · obtain ⟨_, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
             split at choose
             · simp only [lift, bind_ok] at choose
@@ -3543,8 +3543,8 @@ private theorem check_ctor_phys_core {rows : U32 → Option env.Decl} {ck ck' : 
             Layered.Check.check_ctor_loop_ok inds _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
               exitCall total.1.terms.terms.store.terms (fun x hx => hIdxB x (hRest ▸ hx)) _ _ rfl
           refine ⟨total.1, total.2.1, total.2.2, ?_⟩
-          intro refl shapes settledDecls
-          cases settledDecls
+          intro refl shapes accepted
+          cases accepted
           refine ⟨?_, ?_⟩
           · change (capturedShapes k3).val.length = c.fields.val
             rw [← shapesEq, shapeLen]
@@ -3595,8 +3595,8 @@ private theorem checkCtorsLoopPhys (inds : Slice inductive.Ind) (params levels n
     cases Result.ok_injective call
     have hnil : sliceRest it = [] := List.head?_eq_none_iff.mp head.symm
     refine ⟨⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩, ?_⟩
-    intro refl shapes' settledDecls
-    cases core.result.Result.Ok.inj settledDecls
+    intro refl shapes' accepted
+    cases core.result.Result.Ok.inj accepted
     exact ⟨⟨[], by simp, by simp [hnil]⟩, oldShapes⟩
   | some ctor =>
     have hcons : sliceRest it = ctor :: sliceRest nextIt := by
@@ -3609,7 +3609,7 @@ private theorem checkCtorsLoopPhys (inds : Slice inductive.Ind) (params levels n
     | Err error =>
       obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
       cases Result.ok_injective call
-      exact ⟨step, fun _ _ settledDecls => by cases settledDecls⟩
+      exact ⟨step, fun _ _ accepted => by cases accepted⟩
     | Ok value =>
       obtain ⟨isRefl, ctorShape⟩ := value
       reduce_lets call
@@ -3622,7 +3622,7 @@ private theorem checkCtorsLoopPhys (inds : Slice inductive.Ind) (params levels n
         intro sh membership
         rw [hpushv, List.mem_append, List.mem_singleton] at membership
         rcases membership with old | rfl
-        · exact fun o mem e n settledDecls => Nat.lt_of_lt_of_le (oldShapes _ old o mem e n settledDecls) termLe
+        · exact fun o mem e n accepted => Nat.lt_of_lt_of_le (oldShapes _ old o mem e n accepted) termLe
         · exact hCtorShBd
       obtain ⟨step', finalBounds⟩ := ih nextIt mid reflection moreShapes out call phys
         (ckStep_envHandles hp step hh)
@@ -3631,8 +3631,8 @@ private theorem checkCtorsLoopPhys (inds : Slice inductive.Ind) (params levels n
         (fun i hm => declHandlesIn_of_prefix (hinds i hm) hp.terms.terms phys.terms.terms pre)
         (fun p hm => Nat.lt_of_lt_of_le (hps p hm) termLe)
         (fun l hm => Nat.lt_of_lt_of_le (hls l hm) levelLe) (Nat.lt_of_lt_of_le hres levelLe) moreBounds
-      refine ⟨step.trans step', fun refl shapes' settledDecls => ?_⟩
-      obtain ⟨⟨tailSh, hTailEq, hTailF2⟩, hbd⟩ := finalBounds refl shapes' settledDecls
+      refine ⟨step.trans step', fun refl shapes' accepted => ?_⟩
+      obtain ⟨⟨tailSh, hTailEq, hTailF2⟩, hbd⟩ := finalBounds refl shapes' accepted
       exact ⟨⟨ctorShape :: tailSh, by rw [hTailEq, hpushv, List.append_assoc]; rfl,
         by rw [hcons]; exact .cons hCtorShLen hTailF2⟩, hbd⟩
 
@@ -9697,8 +9697,8 @@ private theorem nestedRecNamesPhysLoop (inds : Slice inductive.Ind) (nst : induc
   rcases Layered.Nbe.Physical.enumerate_next_cases step with ⟨hdone, rfl⟩ | ⟨fit, rfl, sliceEq, hiEq, hcntEq⟩
   · cases Result.ok_injective call
     refine ⟨ArenasExtend.refl _, phys, BlockPackedFrame.refl _, ?_⟩
-    intro names' map' settledDecls
-    cases core.result.Result.Ok.inj settledDecls
+    intro names' map' accepted
+    cases core.result.Result.Ok.inj accepted
     refine ⟨known, mapped, by omega, List.prefix_refl _, fun _ _ _ _ _ a ha => by omega⟩
   · obtain ⟨⟨old, firstEnv⟩, oldCall, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
     obtain ⟨initial, seedCall, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
@@ -9723,21 +9723,21 @@ private theorem nestedRecNamesPhysLoop (inds : Slice inductive.Ind) (nst : induc
     split at call
     · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
       cases Result.ok_injective call
-      exact ⟨grow, secondPhys, frame, fun _ _ settledDecls => by cases settledDecls⟩
+      exact ⟨grow, secondPhys, frame, fun _ _ accepted => by cases accepted⟩
     · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
       obtain ⟨⟨_, _⟩, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
       simp only [Aeneas.Std.uncurry_apply_pair] at call
       split at call
       · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
         cases Result.ok_injective call
-        exact ⟨grow, secondPhys, frame, fun _ _ settledDecls => by cases settledDecls⟩
+        exact ⟨grow, secondPhys, frame, fun _ _ accepted => by cases accepted⟩
       · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
         obtain ⟨⟨_, _⟩, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
         simp only [Aeneas.Std.uncurry_apply_pair] at call
         split at call
         · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
           cases Result.ok_injective call
-          exact ⟨grow, secondPhys, frame, fun _ _ settledDecls => by cases settledDecls⟩
+          exact ⟨grow, secondPhys, frame, fun _ _ accepted => by cases accepted⟩
         · obtain ⟨names', pushNames, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
           obtain ⟨map', pushMap, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
           have namesBound : ∀ n ∈ names'.val, n.val < arenaLen nextEnv.names := by
@@ -9755,8 +9755,8 @@ private theorem nestedRecNamesPhysLoop (inds : Slice inductive.Ind) (nst : induc
           obtain ⟨remaining, finalPhys, finalFrame, bounds⟩ := ih _ _ _ _ _ call secondPhys
             (fun i mem => Nat.lt_of_lt_of_le (base i mem) le)
             (fun i mem => Nat.lt_of_lt_of_le (entries i (sliceEq ▸ mem)) le) namesBound mapBound
-          refine ⟨grow.trans remaining, finalPhys, frame.trans finalFrame, fun names'' map'' settledDecls => ?_⟩
-          obtain ⟨hnb, hmb, hlen, hpre, hden⟩ := bounds names'' map'' settledDecls
+          refine ⟨grow.trans remaining, finalPhys, frame.trans finalFrame, fun names'' map'' accepted => ?_⟩
+          obtain ⟨hnb, hmb, hlen, hpre, hden⟩ := bounds names'' map'' accepted
           have hmap'Eq : map'.val = map.val ++ [(old, new)] := Layered.Check.vec_push_val pushMap
           have hpre0 : map.val <+: map''.val :=
             (List.prefix_append map.val ([(old, new)])).trans (hmap'Eq ▸ hpre)
@@ -9904,9 +9904,9 @@ theorem nested_recursor_names_sim {nst : inductive.Nested} {s s' : parse.Input}
         (fun i mem => (hnst.inds i (List.mem_of_mem_drop (by simpa [Slice.drop, Slice.from_val, alloc.vec.Vec.val] using mem))).1.1)
         (priorEq.symm ▸ hrecn) (by simp [alloc.vec.Vec.new])
     refine ⟨grow, core, frame, pass, ?_⟩
-    intro auxrec recmap settledDecls
-    obtain ⟨auxBounds, mapBounds, -, -, -⟩ := bounds auxrec recmap settledDecls
-    obtain ⟨auxValues, absent⟩ := names auxrec recmap settledDecls
+    intro auxrec recmap accepted
+    obtain ⟨auxBounds, mapBounds, -, -, -⟩ := bounds auxrec recmap accepted
+    obtain ⟨auxValues, absent⟩ := names auxrec recmap accepted
     exact ⟨auxValues, auxBounds, fun p mem => ⟨(mapBounds p mem).1, (mapBounds p mem).2, absent p mem⟩⟩
   · simp at tailCall
 
@@ -10250,7 +10250,7 @@ private theorem restorePairStorage {entry s s' : parse.Input} {saved : env.Saved
         exact names _ _
       obtain ⟨last, bounded⟩ := RestoreStorage.node secondStep.core keptNames node
       cases Result.ok_injective run
-      exact ⟨progress.trans last, fun _ settledDecls => by cases settledDecls; exact bounded⟩
+      exact ⟨progress.trans last, fun _ accepted => by cases accepted; exact bounded⟩
 
 private theorem nestedRestoreLeafStorage {entry s s' : parse.Input} {saved : env.SavedDecls}
     {rows : U32 → Option env.Decl} {e : U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
@@ -10270,7 +10270,7 @@ private theorem nestedRestoreLeafStorage {entry s s' : parse.Input} {saved : env
   obtain ⟨post, bounded⟩ :=
     RestoreStorage.node step.core (step.core.termNames.nodes e.val node cell) build
   cases Result.ok_injective call
-  exact ⟨step.trans post, fun _ settledDecls => by cases settledDecls; exact bounded⟩
+  exact ⟨step.trans post, fun _ accepted => by cases accepted; exact bounded⟩
 
 private theorem nestedRestoreTermStorage (entry : parse.Input) (saved : env.SavedDecls)
     (rows : U32 → Option env.Decl) (recmap : Slice (U32 × U32)) :
@@ -10289,7 +10289,7 @@ private theorem nestedRestoreTermStorage (entry : parse.Input) (saved : env.Save
     cases step with
     | none =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
-      exact ⟨.refl phys, fun _ settledDecls => by cases settledDecls; exact accumulated⟩
+      exact ⟨.refl phys, fun _ accepted => by cases accepted; exact accumulated⟩
     | some e =>
       obtain ⟨⟨answer, mid⟩, restoreCall, call⟩ := bind_eq_ok call
       obtain ⟨step, bounded⟩ :=
@@ -10355,7 +10355,7 @@ private theorem nestedRestoreTermStorage (entry : parse.Input) (saved : env.Save
             obtain ⟨post, bounded⟩ :=
               RestoreStorage.apps restored.core (fIn.trans_le (restored.term_le step.core)) apps
             cases Result.ok_injective choose
-            exact .inr ⟨_, _, rfl, progress.trans post, fun _ settledDecls => by cases settledDecls; exact bounded⟩
+            exact .inr ⟨_, _, rfl, progress.trans post, fun _ accepted => by cases accepted; exact bounded⟩
         | none =>
           obtain ⟨mapIter, mapIterRun, choose⟩ := bind_eq_ok choose
           obtain ⟨⟨mapHit, _⟩, mapFind, choose⟩ := bind_eq_ok choose
@@ -10503,7 +10503,7 @@ private theorem nestedRestoreTermStorage (entry : parse.Input) (saved : env.Save
               obtain ⟨⟨result, terms⟩, node, call⟩ := bind_eq_ok call
               obtain ⟨post, bounded⟩ := RestoreStorage.node (node := .Let x y z) third.core trivial node
               cases Result.ok_injective call
-              exact ⟨progress.trans post, fun _ settledDecls => by cases settledDecls; exact bounded⟩
+              exact ⟨progress.trans post, fun _ accepted => by cases accepted; exact bounded⟩
       | Proj nm idx a =>
         have cell := view_node_spec read
         have ha := children_lt_of_storeOK step.core.terms.store cell
@@ -10519,7 +10519,7 @@ private theorem nestedRestoreTermStorage (entry : parse.Input) (saved : env.Save
           obtain ⟨built, bounded⟩ := RestoreStorage.node post.core
             (by rw [congrArg parse.Input.env post.shape]; exact nameIn) node
           cases Result.ok_injective call
-          exact ⟨(step.trans post).trans built, fun _ settledDecls => by cases settledDecls; exact bounded⟩
+          exact ⟨(step.trans post).trans built, fun _ accepted => by cases accepted; exact bounded⟩
       | _ =>
         exact nestedRestoreLeafStorage step call
     · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
@@ -10556,7 +10556,7 @@ private theorem nestedRestoreTermStorage (entry : parse.Input) (saved : env.Save
         obtain ⟨⟨value, out⟩, apps, finalize⟩ := bind_eq_ok finalize
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finalize)
         obtain ⟨post, bounded⟩ := RestoreStorage.apps step.core (bodyIn.trans_le (step.term_le phys)) apps
-        exact ⟨step.trans post, fun _ settledDecls => by cases settledDecls; exact bounded⟩
+        exact ⟨step.trans post, fun _ accepted => by cases accepted; exact bounded⟩
     | some arg =>
       obtain ⟨sc, read, choose⟩ := bind_eq_ok choose
       cases Result.ok_injective read
@@ -10641,8 +10641,8 @@ private theorem nestedRestoreAllLoopFrame {entry : parse.Input} {saved : env.Sav
       | nil => rfl
       | cons x xs => rw [h] at head; cases head
     cases Result.ok_injective call
-    refine ⟨rfl, ArenasExtend.refl _, ht, BlockPackedFrame.refl _, fun _ settledDecls => ?_⟩
-    cases settledDecls
+    refine ⟨rfl, ArenasExtend.refl _, ht, BlockPackedFrame.refl _, fun _ accepted => ?_⟩
+    cases accepted
     rw [empty, List.length_nil] at measure
     simpa [← measure] using hacc
   | some e =>
@@ -10680,8 +10680,8 @@ private theorem nestedRestoreAllLoopFrame {entry : parse.Input} {saved : env.Sav
         (fun x mem => Nat.lt_of_lt_of_le (hes x (sliceRest_tail_mem tail mem)) lens.1) accBound
       refine ⟨same'.trans (congrArg (fun s : parse.Input => {s with t := out.2.t}) same),
         Layered.Sim.ArenasExtend.trans grown grown', final, packed.trans packed', ?_⟩
-      intro out' settledDecls
-      obtain ⟨len, outBound⟩ := shape out' settledDecls
+      intro out' accepted
+      obtain ⟨len, outBound⟩ := shape out' accepted
       rw [Layered.Check.vec_push_val push, List.length_append, List.length_singleton] at len
       rw [← measure, order, List.length_cons]
       exact ⟨by omega, outBound⟩
@@ -10707,8 +10707,8 @@ theorem nested_restore_all_sim {nst : inductive.Nested} {entry s s' : parse.Inpu
   obtain ⟨same, grow, phys, packed, exit⟩ := nestedRestoreAllLoopFrame recmap nst _ s _ (r, s') hcall ht hnst hrm
     (by simpa [sliceRest] using hes) (by simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new])
   refine ⟨same, grow, phys, packed, ?_⟩
-  intro out settledDecls
-  simpa [sliceRest, alloc.vec.Vec.with_capacity, alloc.vec.Vec.new, alloc.vec.Vec.from_val] using exit out settledDecls
+  intro out accepted
+  simpa [sliceRest, alloc.vec.Vec.with_capacity, alloc.vec.Vec.new, alloc.vec.Vec.from_val] using exit out accepted
 
 private theorem nestedRestoreBindersLoop {entry : parse.Input} {saved : env.SavedDecls}
     {rows : U32 → Option env.Decl} (recmap : Slice (U32 × U32)) (nst : inductive.Nested) (lambda : Bool) :
@@ -10747,7 +10747,7 @@ private theorem nestedRestoreBindersLoop {entry : parse.Input} {saved : env.Save
       rw [← shape'] at final packed grow'
       cases Result.ok_injective call
       exact ⟨shape'.trans (congrArg (fun s : parse.Input => { s with t := finish.t }) shape),
-        grow.trans grow', final, frame.trans packed, fun _ settledDecls => by cases settledDecls; exact finalBound⟩
+        grow.trans grow', final, frame.trans packed, fun _ accepted => by cases accepted; exact finalBound⟩
   | some p =>
     obtain ⟨storage, deref, call⟩ := bind_eq_ok call
     cases Result.ok_injective deref
@@ -10986,8 +10986,8 @@ theorem nested_restore_recursor_sim {nst : inductive.Nested} {entry s s' : parse
         have shapeFinal := shape'.trans (congrArg (fun s : parse.Input => { s with t := finish.t }) shape)
         cases Result.ok_injective hcall
         refine ⟨shapeFinal,
-          grow.trans grow', final, frame.trans packed, fun d' settledDecls => ?_⟩
-        cases settledDecls
+          grow.trans grow', final, frame.trans packed, fun d' accepted => ?_⟩
+        cases accepted
         exact ⟨⟨(valueIn value rfl).trans_le finalLens.1, fun rl mem => (ruleBounds rl mem).1⟩,
           ⟨by rw [finalEnv]; exact nameIn, by rw [finalEnv]; exact hd.2.2.1,
             parentIn, fun rl mem => (ruleBounds rl mem).2⟩⟩
@@ -10995,7 +10995,7 @@ theorem nested_restore_recursor_sim {nst : inductive.Nested} {entry s s' : parse
         have shapeFinal := shape'.trans (congrArg (fun s : parse.Input => { s with t := finish.t }) shape)
         cases Result.ok_injective hcall
         exact ⟨shapeFinal,
-          grow.trans grow', final, frame.trans packed, fun d' settledDecls => (refused d' settledDecls).elim⟩
+          grow.trans grow', final, frame.trans packed, fun d' accepted => (refused d' accepted).elim⟩
     | _ =>
       rw [kind] at hcall; simp at hcall
 
@@ -11017,8 +11017,8 @@ private theorem nestedRestoreRecursorsLoop {entry : parse.Input} {saved : env.Sa
   obtain ⟨⟨step, it'⟩, iter, call⟩ := bind_eq_ok call
   rcases intoIter_next iter with ⟨rfl, empty⟩ | ⟨d, rfl, next⟩
   · cases Result.ok_injective call
-    refine ⟨rfl, ArenasExtend.refl _, phys, BlockPackedFrame.refl _, fun restored settledDecls => ?_⟩
-    cases settledDecls
+    refine ⟨rfl, ArenasExtend.refl _, phys, BlockPackedFrame.refl _, fun restored accepted => ?_⟩
+    cases accepted
     exact ⟨by simp [empty], accumulated⟩
   · obtain ⟨⟨answer, mid⟩, restore, call⟩ := bind_eq_ok call
     obtain ⟨shape, grow, core, frame, bounded⟩ :=
@@ -11046,8 +11046,8 @@ private theorem nestedRestoreRecursorsLoop {entry : parse.Input} {saved : env.Sa
         (nested.grow_bounds lens.1 lens.2 (by rw [envEq])) (by rwa [envEq])
         (fun row mem => carry (remaining row (by rw [next]; exact List.mem_cons_of_mem _ mem))) accBounds
       refine ⟨shape'.trans (congrArg (fun s : parse.Input => { s with t := out.2.t }) shape),
-        grow.trans grow', final, frame.trans packed, fun restored settledDecls => ?_⟩
-      obtain ⟨len, bounds⟩ := bound restored settledDecls
+        grow.trans grow', final, frame.trans packed, fun restored accepted => ?_⟩
+      obtain ⟨len, bounds⟩ := bound restored accepted
       rw [accEq, List.length_append, List.length_singleton] at len
       rw [next, List.length_cons]
       exact ⟨by omega, bounds⟩
@@ -15533,8 +15533,8 @@ theorem nested_recursor_names_stage_phys {s₀ s s' : parse.Input} {k : Model.K}
   have levels := arenaLen_le_of_extends hstage.phys.terms.levels.mem phys.terms.levels.mem grow.2.2.2.1
   have stage := hstage.of_input_names phys pass grow
   refine ⟨grow, stage, nstCount.grow_bounds terms levels pass.env.growth.1, by rw [shape], ?_⟩
-  intro aux recmap settledDecls
-  obtain ⟨auxValues, auxBounds, mapFacts⟩ := names aux recmap settledDecls
+  intro aux recmap accepted
+  obtain ⟨auxValues, auxBounds, mapFacts⟩ := names aux recmap accepted
   refine ⟨auxValues, auxBounds, fun p mem => ⟨(mapFacts p mem).1, (mapFacts p mem).2.1, ?_⟩⟩
   intro row member denotes
   obtain ⟨n, raw, present, rowDenotes⟩ := stage.rowsForward row member
@@ -15586,8 +15586,8 @@ theorem nested_recursor_names_stage_core {s₀ s s' : parse.Input} {g : RepGhost
   have levels := arenaLen_le_of_extends hstage.store.terms.levels.mem core.terms.levels.mem grow.2.2.2.1
   have stage := hstage.of_input_names core frame pass grow
   refine ⟨grow, stage, nstCount.grow_bounds terms levels pass.env.growth.1, by rw [shape], ?_⟩
-  intro aux recmap settledDecls
-  obtain ⟨auxValues, auxBounds, mapFacts⟩ := names aux recmap settledDecls
+  intro aux recmap accepted
+  obtain ⟨auxValues, auxBounds, mapFacts⟩ := names aux recmap accepted
   refine ⟨auxValues, auxBounds, fun p mem => ⟨(mapFacts p mem).1, (mapFacts p mem).2.1, ?_⟩⟩
   intro row member denotes
   obtain ⟨n, raw, present, rowDenotes⟩ := stage.forward row member
@@ -16104,7 +16104,7 @@ private theorem declared_formers_nonzero {s s' : parse.Input}
       (match out with | .inl _ => True | .inr p => p.1 = .Ok ()) →
       ∀ i ∈ sliceRest it.fst, i.d.name.val ≠ 0 := by
     partial_induct inductive.declare_checked_inductives_loop
-    intro loop ih it s out run count settledDecls
+    intro loop ih it s out run count accepted
     obtain ⟨⟨entry, tail⟩, next, run⟩ := bind_eq_ok run
     rcases zip_slice_next next with ⟨rfl, empty | empty⟩ | ⟨i, l, rfl, fstRest, sndRest⟩
     · simp [empty]
@@ -16116,7 +16116,7 @@ private theorem declared_formers_nonzero {s s' : parse.Input}
       · obtain ⟨_, _, choose⟩ := bind_eq_ok choose
         cases Result.ok_injective choose
         cases Result.ok_injective run
-        cases settledDecls
+        cases accepted
       · obtain ⟨d, clone, choose⟩ := bind_eq_ok choose
         iterate 6 obtain ⟨_, _, choose⟩ := bind_eq_ok choose
         obtain ⟨⟨r, mid⟩, ins, choose⟩ := bind_eq_ok choose
@@ -16124,7 +16124,7 @@ private theorem declared_formers_nonzero {s s' : parse.Input}
         | Err e =>
           cases Result.ok_injective choose
           cases Result.ok_injective run
-          cases settledDecls
+          cases accepted
         | Ok u =>
           cases u
           cases Result.ok_injective choose
@@ -16136,7 +16136,7 @@ private theorem declared_formers_nonzero {s s' : parse.Input}
           rcases List.mem_cons.mp hj with rfl | hj
           · exact hnz
           · rw [fstRest, sndRest] at count
-            exact ih _ _ _ run (Nat.succ.inj count) settledDecls j hj
+            exact ih _ _ _ run (Nat.succ.inj count) accepted j hj
   unfold inductive.declare_checked_inductives at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨opt, _, call⟩ := bind_eq_ok call
@@ -16157,8 +16157,8 @@ private theorem declared_formers_nonzero {s s' : parse.Input}
     | inl out =>
       simpa [sliceRest] using work _ _ _ step (by simpa [sliceRest] using hcount) True.intro
     | inr out =>
-      have settledDecls := congrArg Prod.fst (Result.ok_injective call)
-      simpa [sliceRest] using work _ _ _ step (by simpa [sliceRest] using hcount) settledDecls
+      have accepted := congrArg Prod.fst (Result.ok_injective call)
+      simpa [sliceRest] using work _ _ _ step (by simpa [sliceRest] using hcount) accepted
 
 private theorem checked_index_levels_length {ck ck' : check.Checker}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {np : Usize}
@@ -16171,19 +16171,19 @@ private theorem checked_index_levels_length {ck ck' : check.Checker}
       ∀ r xs, out.1 = .Ok (r, xs) →
       xs.val.length = indices.val.length + (it.iter.slice.val.length - it.iter.i) := by
     partial_induct inductive.check_type_formers_loop
-    intro loop ih it ck ps result indices out run r xs settledDecls
+    intro loop ih it ck ps result indices out run r xs accepted
     obtain ⟨⟨entry, tail⟩, next, run⟩ := bind_eq_ok run
     rcases Layered.Nbe.Physical.enumerate_next_cases next with ⟨done, rfl⟩ | ⟨fit, rfl, sameSlice, nextIndex, _⟩
     · cases Result.ok_injective run
-      cases core.result.Result.Ok.inj settledDecls
+      cases core.result.Result.Ok.inj accepted
       omega
     · obtain ⟨⟨a, ck1⟩, _, run⟩ := bind_eq_ok run
       cases a with
-      | Err e => cases Result.ok_injective run; cases settledDecls
+      | Err e => cases Result.ok_injective run; cases accepted
       | Ok _ =>
         obtain ⟨⟨a, ck2, ps2⟩, _, run⟩ := bind_eq_ok run
         cases a with
-        | Err e => cases Result.ok_injective run; cases settledDecls
+        | Err e => cases Result.ok_injective run; cases accepted
         | Ok triple =>
           obtain ⟨count, ty, lev⟩ := triple
           reduce_lets run
@@ -16191,21 +16191,21 @@ private theorem checked_index_levels_length {ck ck' : check.Checker}
           split at run
           · obtain ⟨_, _, run⟩ := bind_eq_ok run
             cases Result.ok_injective run
-            cases settledDecls
+            cases accepted
           · simp only [lift, bind_ok] at run
             split at run
             · obtain ⟨_, _, run⟩ := bind_eq_ok run
               cases Result.ok_injective run
-              cases settledDecls
+              cases accepted
             · obtain ⟨⟨a, ck3⟩, _, run⟩ := bind_eq_ok run
               have recur {lvl} (go : loop tail ck3 ps2 lvl indices' = .ok out) :
                   xs.val.length = indices.val.length + (it.iter.slice.val.length - it.iter.i) := by
-                have h := ih _ _ _ _ _ _ go r xs settledDecls
+                have h := ih _ _ _ _ _ _ go r xs accepted
                 rw [Layered.Check.vec_push_val push, sameSlice, nextIndex] at h
                 simp only [List.length_append, List.length_cons, List.length_nil] at h
                 omega
               cases a with
-              | Err e => cases Result.ok_injective run; cases settledDecls
+              | Err e => cases Result.ok_injective run; cases accepted
               | Ok lvl =>
                 reduce_lets run
                 split at run
@@ -16215,7 +16215,7 @@ private theorem checked_index_levels_length {ck ck' : check.Checker}
                   · exact recur run
                   · obtain ⟨_, _, run⟩ := bind_eq_ok run
                     cases Result.ok_injective run
-                    cases settledDecls
+                    cases accepted
   unfold inductive.check_formers_and_domains at run
   obtain ⟨⟨a, mid, ps⟩, formers, run⟩ := bind_eq_ok run
   cases a with
@@ -49011,7 +49011,7 @@ private theorem front_nested_loop (input : parse.Input) :
       inductive.reject_block_nested_names_loop it input seen todo = .ok r → r = .Ok () →
       ∀ d ∈ chainRows it, env.Environment.has_root input.env d.name (toStr "_nested") = .ok false := by
   partial_induct inductive.reject_block_nested_names_loop
-  intro loop ih it seen todo r run settledDecls d hd
+  intro loop ih it seen todo r run accepted d hd
   subst r
   obtain ⟨⟨o, it'⟩, step, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
   obtain ⟨head, tail⟩ := chain_next_rows step
@@ -49365,7 +49365,7 @@ private theorem front_literals_intern {s cur : parse.Input} {g : RepGhost} {rows
   have spelled : ∀ nm ∈ Layered.Check.strLitNames, Spelled s.env nm → Spelled cur.env nm :=
     fun nm mem h => h.intern start.store.keys.tables stage.store.keys.tables decls
       grow.2.2.2.2.1 grow.2.2.2.2.2 namesGrow (strLit_fixed _ mem)
-  have deps : DependencyClosed s := by
+  have deps : DepClosed s := by
     have old := entry.1.2.2
     apply old.grow
     · rw [shape]; exact TermArenasExtend.refl _
@@ -53582,7 +53582,7 @@ private theorem discovery_inst_loop :
         ∀ body, rawPiPeel raw args.length = some body →
         RawTermDenotes (termCell out.2.t.scope) r (body.substBlock args 0) := by
   partial_induct inductive.Nested.instantiate_params_loop
-  intro loop ih it s e out call r settledDecls store raw args den vals closed
+  intro loop ih it s e out call r accepted store raw args den vals closed
   obtain ⟨⟨step, it'⟩, iter, call⟩ := bind_eq_ok call
   obtain ⟨head, tail⟩ := slice_next_rest iter
   cases h : sliceRest it with
@@ -53591,7 +53591,7 @@ private theorem discovery_inst_loop :
     subst step
     cases vals
     cases Result.ok_injective call
-    cases settledDecls
+    cases accepted
     refine ⟨.refl store, fun _ _ _ _ => Nat.zero_le _, ?_⟩
     intro body peel
     simp only [List.length_nil, rawPiPeel, Option.some.injEq] at peel
@@ -53617,7 +53617,7 @@ private theorem discovery_inst_loop :
           rw [tail]
           exact ds.imp fun _ _ d => d.mono ext.cells
         have restClosed : ∀ y ∈ xs, y.maxBound = 0 := fun y hy => closed y (.tail _ hy)
-        obtain ⟨later, arity, applyTail⟩ := ih _ _ _ _ call r settledDecls store' _ _ value restDen restClosed
+        obtain ⟨later, arity, applyTail⟩ := ih _ _ _ _ call r accepted store' _ _ value restDen restClosed
         refine ⟨ScopeGrow.trans (b := t) ⟨store', ext, same⟩ later, ?_, ?_⟩
         · intro N L n h
           simp only [block_decode, discoveryArity, Option.map_eq_some_iff] at h
@@ -53631,7 +53631,7 @@ private theorem discovery_inst_loop :
       | _ =>
         obtain ⟨_, _, call⟩ := bind_eq_ok call
         cases Result.ok_injective call
-        cases settledDecls
+        cases accepted
 
 private theorem discovery_peel_raw {N : U32 → SessionHead} {L : U32 → ULevel}
     {r : RawTerm} {d body : DExpr SessionHead} {n : Nat}
@@ -54360,7 +54360,7 @@ private theorem discovery_ctor_loop (us params : Slice U32) (j aux : U32)
         List.Forall₂ (DiscoverySpec ps ls args.length ds) trees bodies ∧
         List.Forall₂ (DiscoveryBody base N L qs.length out.t) added bodies := by
   partial_induct inductive.Nested.add_auxiliary_loop
-  intro loop ih it self s cs res run next out result settledDecls trees inputs phys pre restore count auxIn usIn psIn paramsDen levels
+  intro loop ih it self s cs res run next out result accepted trees inputs phys pre restore count auxIn usIn psIn paramsDen levels
   subst res
   obtain ⟨⟨step, it'⟩, iter, run⟩ := bind_eq_ok run
   rcases Layered.Nbe.Physical.enumerate_next_cases iter with ⟨done, rfl⟩ | ⟨fit, rfl, slice, index, _⟩
@@ -55068,7 +55068,7 @@ private theorem discovery_siblings_induct
         b b1 i4 i5 i6 b2 b3 o us nested result atIndex = .ok out →
       ∀ r final finish, out = (.Ok r, final, finish) → P self s result atIndex.val r final finish := by
   partial_induct inductive.Nested.replace_uncached_loop
-  intro loop ih self s result atIndex out run r final finish settledDecls
+  intro loop ih self s result atIndex out run r final finish accepted
   subst out
   dsimp only at run
   obtain ⟨step₀, branch, run⟩ := bind_eq_ok run
@@ -96927,7 +96927,7 @@ private theorem valAllInv_builtins_validate {rows : U32 → Option env.Decl} {a 
   have arenas := arenasExtend_terms_of_prefix entry terms pre
   have packFrame := BlockPackedFrame.of_terms_growth entry terms pre backing packed.1 packed.2
   have termGrow : TermArenasExtend a.t.scope b.t.scope := arenas.2.2.1
-  have deps' : DependencyClosed b := inv.entry.1.2.2.grow termGrow (fun _ h => h) rfl rfl rfl
+  have deps' : DepClosed b := inv.entry.1.2.2.grow termGrow (fun _ h => h) rfl rfl rfl
   have hentry : EntryPhys b := by
     obtain ⟨⟨⟨tn, tl, te⟩, hrec, -⟩, hcl⟩ := inv.entry
     exact ⟨⟨⟨tn, tl.mono (fun _ ⟨u, hu⟩ => ⟨u, arenas.2.2.2.1 _ _ hu⟩),
@@ -97286,7 +97286,7 @@ private structure BlockS7Out
   literalsS' : Layered.Session.LiteralAdmission s'
   stringPackageS' : StringPackageOK s'
   natLitVisibleS' : NatLiteralVisibleOK s'
-  depClosedOut : DependencyClosed out
+  depClosedOut : DepClosed out
   plainS' : s'.recording_deps = false
   rootMarkedOut : ∀ n, used'.Mem n → ∀ d,
     rowsAfter g.rows (blockFinalFormerRows inds.val recursive reflexive nested result idx.val ++
@@ -97437,7 +97437,7 @@ private theorem block_stage_s7_extract {s₁ cur cur' out s' : parse.Input} {k :
         exact ⟨d', (hprovIff d.name d').mpr (.inr ⟨hd'Mem, hd'Eq⟩)⟩
   have hcur'Decl : ∀ n, Declared cur n → Declared cur' n := fun n hn =>
     declared_of_rows hstoreCur'.envRows hcur'Views hn ((hdomEq n).mp (declared_rows hcore.store.envRows hn))
-  have hcur'Dep : DependencyClosed cur' :=
+  have hcur'Dep : DepClosed cur' :=
     hentryCur.1.2.2.grow (hcur'T.symm ▸ TermArenasExtend.refl _) hcur'Decl hcur'RecEq hcur'Memo hcur'Deps
   have hentryCur' : EntryPhys cur' := by
     obtain ⟨⟨⟨tn, tl, te⟩, -, -⟩, hcl⟩ := hentryCur
@@ -97600,7 +97600,7 @@ private theorem block_stage_s7_extract {s₁ cur cur' out s' : parse.Input} {k :
     exact heachVal d.name hmemOrder d ((htableIff d.name d).mpr (.inr ⟨hd, rfl⟩))
   have hs'DeclOut : ∀ n, Declared out n → Declared s' n := fun n hn =>
     declared_of_rows hstoreS'.envRows hs'ViewsOut hn (declared_rows hinvOut.store.envRows hn)
-  have hdepS' : DependencyClosed s' :=
+  have hdepS' : DepClosed s' :=
     hinvOut.entry.1.2.2.grow (hs'T.symm ▸ TermArenasExtend.refl _) hs'DeclOut hs'RecOut hs'MemoOut hs'DepsOut
   have hvcS'Out : parse.views.Input.visible_constant s' = parse.views.Input.visible_constant out := by
     funext m; unfold parse.views.Input.visible_constant; rw [hs'ViewsOut]
@@ -99102,7 +99102,7 @@ private theorem block_finish_decls_closed
       ((alloc.vec.Vec.deref inds).val.map (·.d.«name») ++
         (alloc.vec.Vec.deref ctors).val.map (·.d.«name») ++ generated.val.map (·.«name»)))
     (hidxLen : idx.val.length = inds.val.length)
-    (hdepOut : DependencyClosed out)
+    (hdepOut : DepClosed out)
     (hlitOut : Layered.Session.LiteralAdmission out)
     (hallUsed : ∀ d ∈ FinalRows inds ctors first generated recursive reflexive nested result idx,
       used'.Mem d.«name»)
@@ -99984,11 +99984,11 @@ private theorem leafIn_iff {r : RawTerm} :
     simp [LeafIn, Layered.Nbe.RawHasLit, strGate, ConstIn, iha.1, iha.2.1, iha.2.2, eq_comm]
 
 private theorem depMarked_lit_of_denotesTerm {s : parse.Input} (hplain : s.recording_deps = false)
-    (hdep : DependencyClosed s) {e : U32} {tm : Model.Term} (hden : DenotesTerm s e tm) (hrm : RootMarked s e) :
+    (hdep : DepClosed s) {e : U32} {tm : Model.Term} (hden : DenotesTerm s e tm) (hrm : RootMarked s e) :
     (Model.TermHasNatTree tm → ∃ u n, DepMarked s u ∧ termCell s.t.scope u.val = some (.Nat n)) ∧
     (Model.TermHasStrTree tm → ∃ u x, DepMarked s u ∧ termCell s.t.scope u.val = some (.Str x)) := by
   have hcb : ClosedB (Declared s) (termCell s.t.scope) s.dependencies ([] : List _) := by
-    simpa only [DependencyClosed, hplain, Bool.false_eq_true, ↓reduceIte] using hdep
+    simpa only [DepClosed, hplain, Bool.false_eq_true, ↓reduceIte] using hdep
   have hstep : ∀ {u v : U32} {nd : expr_ast.Node},
       DepMarked s u → termCell s.t.scope u.val = some nd → v ∈ nodeChildren nd → DepMarked s v := by
     intro u v nd hu hcell hv
@@ -102586,7 +102586,7 @@ private theorem block_predecessor_support {s out : parse.Input} {k : Model.K} {g
 
 /-- Neutral public composition of the front, route and finish stages for an accepted
 inductive block (safe or unsafe) over caller rows `rows`, taking the written-out legal generation subrun. -/
-theorem check_block_split_route {reply : env.Environment → DeclMapReply} {o : Option InputId}
+theorem check_block_split_route {reply : env.Environment → DeclMapReply} {o : Option Leap.Statement.InputId}
     {s taken checked s' : parse.Input} {checks checks' : nbe.Store} {k : Model.K} {g : RepGhost}
     {rows : List Model.Row} {splitRows : U32 → Option env.Decl}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
