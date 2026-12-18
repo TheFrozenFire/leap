@@ -1043,6 +1043,53 @@ struct PendingKernelRestage {
     swap_worker: bool,
 }
 
+/// Detached workspace-prefix `StartWriteImage` handle that overlaps with single-module in-process elaboration.
+pub(super) struct DetachedWsKernelRestage(Option<PendingKernelRestage>);
+
+impl DetachedWsKernelRestage {
+    pub(super) fn finish(
+        mut self,
+        kernel: &mut Option<crate::kernel::worker::BuildKernel>,
+        artifacts: &super::artifacts::Artifacts,
+    ) {
+        let Some(pending) = self.0.take() else { return };
+        let err_path = pending.image.with_extension("err");
+        loop {
+            let alive = kernel.as_mut()
+                .is_some_and(|k| k.worker_pid() == Some(pending.worker_pid) && k.alive());
+            if pending.image.exists() || err_path.exists() || !alive {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if pending.image.exists() {
+            if let Some(KernelCacheTarget::Workspace { cache_source, cache_key, dep_end, prefix_artifacts, manifest }) = &pending.cache_target
+                && validate_ws_sections_for_capture(&pending.snapshot_sections, *dep_end, prefix_artifacts, manifest, artifacts)
+            {
+                if let Err(e) = publish_ws_kernel_image_file(cache_source, cache_key, &pending.image, &pending.snapshot_sections, manifest) {
+                    eprintln!("workspace kernel image skipped: {e}");
+                }
+            }
+            let _ = fs::remove_file(&pending.image);
+        } else if err_path.exists() {
+            let msg = fs::read_to_string(&err_path).unwrap_or_else(|_| "unknown error".into());
+            eprintln!("workspace kernel image skipped: {msg}");
+            let _ = fs::remove_file(&err_path);
+        }
+        let _ = fs::remove_file(pending.image.with_extension("tmp"));
+    }
+}
+
+impl Drop for DetachedWsKernelRestage {
+    fn drop(&mut self) {
+        if let Some(k) = self.0.take() {
+            let _ = fs::remove_file(k.image.with_extension("tmp"));
+            let _ = fs::remove_file(k.image.with_extension("err"));
+            let _ = fs::remove_file(&k.image);
+        }
+    }
+}
+
 struct PendingFileRestage {
     number: usize,
     path: std::path::PathBuf,
@@ -1205,7 +1252,6 @@ impl<'a> Zygote<'a> {
             return None;
         }
         self.flush_deferred_workspace_kernel();
-        self.finish_pending_ws_kernel_restage();
         Some(only_k)
     }
 
@@ -3393,6 +3439,19 @@ impl<'a> Zygote<'a> {
         }
         self.finish_pending_cached_kernel_restage("dependency kernel image");
         true
+    }
+
+    /// Start (if eligible) and detach an in-flight workspace-prefix `StartWriteImage` so single-module
+    /// in-process elaboration runs concurrently with the kernel worker's background write thread and publishes
+    /// the image once elaboration finishes.
+    pub(super) fn start_and_detach_ws_kernel_restage(&mut self) -> Option<DetachedWsKernelRestage> {
+        if self.pending_kernel_restage.is_none() {
+            self.try_capture_ws_kernel_image_inner(true);
+        }
+        if !self.pending_kernel_restage.as_ref().is_some_and(|p| matches!(p.cache_target, Some(KernelCacheTarget::Workspace { .. }))) {
+            return None;
+        }
+        self.pending_kernel_restage.take().map(|p| DetachedWsKernelRestage(Some(p)))
     }
 
     /// Wait for an in-flight workspace-prefix `StartWriteImage` at build shutdown (or start one if enough
