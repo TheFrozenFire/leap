@@ -1661,14 +1661,15 @@ fn prefault_artifact_headers(roots: &[String]) {
                     stack.push(imp.module.clone());
                 }
             }
+            let in_pack = |h: &[u8; 32]| STARTUP_PACK.with(|p| p.borrow().as_ref().is_some_and(|p| p.entries.contains_key(h)));
             let entries = d.directory.place(crate::artifact::Section::Entries).ok().and_then(|(o, l, h)| {
-                let hit = cached_region_header(&h).is_some_and(|c| c.parts_rel[0] != 0 && c.parts_rel[1] != 0 && c.parts_rel[2] != 0);
+                let hit = in_pack(&h) || cached_region_header(&h).is_some_and(|c| c.parts_rel[0] != 0 && c.parts_rel[1] != 0 && c.parts_rel[2] != 0);
                 (!hit).then_some((o as u64, l))
             });
             let want_ir = complete || toolchain.as_ref().is_some_and(|t| t.contains_key(&name)) || !toolchain_module(&name);
             let ir = (want_ir && d.directory.has_section(crate::artifact::Section::Ir))
                 .then(|| d.directory.place(crate::artifact::Section::Ir).ok().and_then(|(o, l, h)| {
-                    cached_region_header(&h).is_none().then_some((o as u64, l))
+                    (!in_pack(&h) && cached_region_header(&h).is_none()).then_some((o as u64, l))
                 }))
                 .flatten();
             if entries.is_some() || ir.is_some() {
@@ -1953,7 +1954,14 @@ pub(crate) fn set_allow_startup_pack_create(allow: bool) {
     ALLOW_STARTUP_PACK_CREATE.with(|c| c.set(allow));
 }
 
-fn prepare_startup_pack(roots: &[String]) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StartupPackMatch {
+    None,
+    Partial,
+    Full,
+}
+
+fn prepare_startup_pack(roots: &[String]) -> StartupPackMatch {
     if std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return false; }
     // Only write a new pack when building enough modules that lane forking amortizes pack creation,
     // or when building over a cached workspace-prefix set shared across incremental edits.
@@ -2029,13 +2037,17 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
             }
         });
     }
-    if mod_count < 32 || raw.is_empty() { return false; }
+    if mod_count < 32 || raw.is_empty() { return StartupPackMatch::None; }
     let (key, pack_path, idx_path, _) = startup_pack_location(&mut raw);
     if STARTUP_PACK.with(|cell| cell.borrow().is_some()) {
-        return STARTUP_PACK.with(|cell| cell.borrow().as_ref().is_some_and(|p| p.key == key));
+        return if STARTUP_PACK.with(|cell| cell.borrow().as_ref().is_some_and(|p| p.key == key)) {
+            StartupPackMatch::Full
+        } else {
+            StartupPackMatch::Partial
+        };
     }
-    let (key, pack_path, idx_path) = if pack_path.is_file() && idx_path.is_file() {
-        (key, pack_path, idx_path)
+    let ((key, pack_path, idx_path), full) = if pack_path.is_file() && idx_path.is_file() {
+        ((key, pack_path, idx_path), true)
     } else if (allow_create || !is_multi_module_build())
         && let Some(paths) = workspace_subpack_min(
             pack_path.parent().expect("region-packs dir"),
@@ -2045,12 +2057,12 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
             4,
         )
     {
-        paths
+        (paths, false)
     } else if allow_create {
-        let Some(paths) = write_startup_pack_if_missing(raw, 16) else { return false; };
-        paths
+        let Some(paths) = write_startup_pack_if_missing(raw, 16) else { return StartupPackMatch::None; };
+        (paths, true)
     } else {
-        return false;
+        return StartupPackMatch::None;
     };
     let try_load = || -> Option<StartupPack> {
         let idx_bytes = std::fs::read(&idx_path).ok()?;
@@ -2064,9 +2076,9 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
     };
     if let Some(pack) = try_load() {
         STARTUP_PACK.with(|cell| *cell.borrow_mut() = Some(pack));
-        return true;
+        return if full { StartupPackMatch::Full } else { StartupPackMatch::Partial };
     }
-    false
+    StartupPackMatch::None
 }
 
 /// The images of the requested modules, `LeapMeta` and their imports, found on the Lean path.
@@ -2085,7 +2097,7 @@ fn load_images(path: &str, names: Vec<String>) -> Images {
             ordered.push(n);
         }
     }
-    if !prepare_startup_pack(&ordered) {
+    if prepare_startup_pack(&ordered) != StartupPackMatch::Full {
         prefault_artifact_headers(&ordered);
     }
     let roots: Vec<_> = ordered.iter().map(|n| Obj::<lean_rt::views::Name>::of_str(n).persist()).collect();
