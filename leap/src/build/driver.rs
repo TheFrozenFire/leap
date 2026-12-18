@@ -2234,8 +2234,7 @@ fn try_cached_ws_bootstrap(
     placed: &[crate::kernel::worker::SectionAt],
     source: &Path,
 ) -> Option<DependencyImage> {
-    let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
-    let key = format!("{}-image-{abi}", crate::artifact::hex(&set.key()));
+    let key = KernelImageKeys::dependencies().key(&set.key());
     let mut lease = super::cache::Lease::try_acquire_bundled(&key)
         .or_else(|| super::cache::Lease::try_acquire_existing(source, &key))?;
     lease.published();
@@ -2258,9 +2257,8 @@ fn try_start_live_ws_replay(
     modules: &crate::modules::Modules,
     source: &Path,
 ) -> Option<DeferredDepKernelReplay> {
-    let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
-    let key = format!("{}-image-{abi}", crate::artifact::hex(&set.key()));
-    let (base_path, base_secs, base_lease) = find_base_kernel_image(set, source, &abi, placed)?;
+    let key = KernelImageKeys::dependencies().key(&set.key());
+    let (base_path, base_secs, base_lease) = find_base_kernel_image(set, source, placed)?;
     let start = base_secs.len();
     if start == 0 || start >= placed.len() {
         return None;
