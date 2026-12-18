@@ -25,17 +25,17 @@ For the full CLI reference, flags, toolchains, caches, editor setup, platform de
 
 ## Benchmarks
 
-leap 4.36-0.9 against stock Lean 4.36.0 on Mathlib, on a 14-core Intel Core Ultra 5 235:
+leap 4.36-0.9 against stock Lean 4.36.0 on Mathlib, on a 14-core Intel Core Ultra 5 235. A ratio is stock divided by leap, so above 1 means leap is faster or uses less memory:
 
-| Time | Stock Lean | leap | |
+| Time | Stock Lean | leap | Ratio |
 | --- | ---: | ---: | ---: |
-| Mathlib from source | 27m 56s | 14m 33s | 1.92× faster |
-| New project, cache download + build | 28s | 1m 05s | 2.37× slower |
+| Mathlib from source | 27m 56s | 14m 33s | 1.92× |
+| New project, cache download + build | 28s | 1m 05s | 0.43× |
 
-| Peak memory | Stock Lean | leap | |
+| Peak memory | Stock Lean | leap | Ratio |
 | --- | ---: | ---: | ---: |
-| Mathlib from source | 4.9 GiB | 2.5 GiB | 0.51× |
-| New project, cache download + build | 0.5 GiB | 1.2 GiB | 2.30× |
+| Mathlib from source | 4.9 GiB | 2.5 GiB | 1.94× |
+| New project, cache download + build | 0.5 GiB | 1.2 GiB | 0.43× |
 
 [Mathlib benchmarks](bench/mathlib.md) has the method and full figures, and the [project build comparison](bench/projects/README.md) covers other Lean projects.
 
