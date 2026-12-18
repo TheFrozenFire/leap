@@ -24,7 +24,11 @@ mkdir -p "$home/.cache/leap/toolchains" "$work/shims" "$work/ws"
 # Two installation paths with identical content. The first is disposable, including its
 # toolchain directory, while the workspace and every user cache survive the upgrade.
 old=$work/old
-cp -al "$root" "$old"
+if [ "$(stat -c %d "$root")" = "$(stat -c %d "$work")" ]; then
+  cp -al "$root" "$old"
+else
+  cp -a "$root" "$old"
+fi
 ln -s "$old/toolchain" "$home/.cache/leap/toolchains/$toolchain"
 # Ambient Rust and LLVM tools: each records its call and fails, so that the build uses the release's own or fails.
 for tool in rustc cargo rustup opt llc rust-lld ld.lld lld llvm-config; do
