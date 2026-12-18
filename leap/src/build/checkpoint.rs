@@ -1236,24 +1236,40 @@ impl<'a> Zygote<'a> {
             .count()
     }
 
-    /// Prepare to execute the sole remaining unpublished module directly in-process without forking a lane or kernel.
-    /// Returns `Some(k)` if exactly one unpublished selected module remains and all of its project imports are installed.
-    pub(super) fn prepare_single_in_process(&mut self) -> Option<usize> {
-        if self.remaining_unpublished() != 1 || self.has_pending_exact_repack() {
+    /// Return the remaining unpublished selected source modules in topological order if they form a non-empty
+    /// dependency chain (so at most one module can ever be ready at a time), none needs stock `.olean` conversion
+    /// (which relies on supervised lane crash recovery), and no exact repack is pending.
+    pub(super) fn remaining_chain(&self) -> Option<Vec<usize>> {
+        if self.has_pending_exact_repack() {
             return None;
         }
+        let chain: Vec<usize> = (self.layout.deps..self.layout.names.len())
+            .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k))
+            .collect();
+        if chain.iter().any(|&k| self.layout.oleans[k].is_some()) {
+            return None;
+        }
+        is_dependency_chain(&chain, &self.lane.imports).then_some(chain)
+    }
+
+    /// Prepare to execute the remaining unpublished chain of modules directly in-process without forking lanes
+    /// or warming multi-lane caches. Returns `Some(chain)` in topological order if the remaining unpublished
+    /// selected modules form a strict dependency chain and every project import of the chain is either already
+    /// installed or built earlier in the chain.
+    pub(super) fn prepare_chain_in_process(&mut self) -> Option<Vec<usize>> {
+        self.remaining_chain()?;
         self.emit_progress();
         self.install(&mut || false);
-        if self.remaining_unpublished() != 1 || self.has_pending_exact_repack() {
-            return None;
-        }
-        let only_k = (self.layout.deps..self.layout.names.len())
-            .find(|&k| self.lane.selected[k] && !self.lane.is_published(k))?;
-        if self.lane.imports[only_k].iter().any(|&j| j >= self.layout.deps && !self.held.present[j]) {
-            return None;
+        let chain = self.remaining_chain()?;
+        let mut available = self.held.present.clone();
+        for &k in &chain {
+            if self.lane.imports[k].iter().any(|&j| j >= self.layout.deps && !available[j]) {
+                return None;
+            }
+            available[k] = true;
         }
         self.flush_deferred_workspace_kernel();
-        Some(only_k)
+        Some(chain)
     }
 
     /// Collect the closed topological prefix of published workspace modules needed by at least one unpublished
@@ -2295,7 +2311,7 @@ impl<'a> Zygote<'a> {
         let remaining_source = (self.layout.deps..n)
             .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k) && self.layout.oleans[k].is_none())
             .count();
-        let warm_zygote = remaining_source > 1;
+        let warm_zygote = remaining_source > 1 && self.remaining_chain().is_none();
         let installed_before = self.installed_count;
         let mut installed = false;
         let mut paused = false;
@@ -4289,6 +4305,12 @@ impl Lane {
         self.owned[k] = true;
         self.local[k] = true;
         self.queue.push_back(k);
+    }
+
+    /// Whether every queued module in this lane has been popped.
+    #[inline]
+    pub(super) fn queue_is_empty(&self) -> bool {
+        self.queue.is_empty()
     }
 
     /// The next module to restore or build, waiting for other lanes' checkpoints; none once every module is published, or
@@ -6376,4 +6398,35 @@ mod stand_in_validation_tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn is_dependency_chain_recognizes_linear_chains_only() {
+        // Empty set is not a chain.
+        let imports: Vec<Vec<usize>> = vec![vec![], vec![0], vec![1]];
+        assert!(!is_dependency_chain(&[], &imports));
+        // Singleton module is always a chain.
+        assert!(is_dependency_chain(&[1], &imports));
+        // Two- and three-module strict chains (including with extra transitive edges).
+        assert!(is_dependency_chain(&[0, 1], &imports));
+        assert!(is_dependency_chain(&[0, 1, 2], &imports));
+        let with_shortcut = vec![vec![], vec![0], vec![0, 1]];
+        assert!(is_dependency_chain(&[0, 1, 2], &with_shortcut));
+        // Two independent modules (width 2): not a chain.
+        let indep = vec![vec![], vec![]];
+        assert!(!is_dependency_chain(&[0, 1], &indep));
+        // Diamond A -> {B, C} -> D: B and C can build concurrently.
+        let diamond = vec![vec![], vec![0], vec![0], vec![1, 2]];
+        assert!(!is_dependency_chain(&[0, 1, 2, 3], &diamond));
+        // Fork A -> {B, C} where A is already published, leaving {B, C}: not a chain.
+        assert!(!is_dependency_chain(&[1, 2], &diamond));
+        // If only {A, B, D} remain (C already published), A -> B -> D IS a chain.
+        assert!(is_dependency_chain(&[0, 1, 3], &diamond));
+    }
+}
+
+/// Whether `chain` (in topological order of `imports`) forms a non-empty strict dependency chain
+/// (`chain[i]` directly imports `chain[i - 1]` for every `i > 0`), so at most one module in `chain`
+/// can ever be ready at a time.
+fn is_dependency_chain(chain: &[usize], imports: &[Vec<usize>]) -> bool {
+    !chain.is_empty() && chain.windows(2).all(|w| imports[w[1]].contains(&w[0]))
 }
