@@ -4871,9 +4871,9 @@ private theorem declarationReadOffsetFits {block input group start index reader 
     start.val + index.val + decoded.length ≤ Usize.max := by
   induction read with
   | nil => simpa using entry
-  | @cons index reader middle tail row rows settledDecls _ ih =>
+  | @cons index reader middle tail row rows accepted _ ih =>
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, named, _⟩ :=
-      declaration_payload_header settledDecls
+      declaration_payload_header accepted
     have lookup := vector_index_at named
     rw [usize_wrapping_add_val start index entry] at lookup
     have room := (List.getElem?_eq_some_iff.mp lookup).1
@@ -5127,11 +5127,11 @@ private theorem insertRecheckedRows {names : alloc.vec.Vec U32} {scope : alloc.v
               exact .inr ⟨(row, value), currentMember, rfl, rfl⟩
             · exact .inl (by rwa [Function.update_of_ne same] at fromPrior)
           · exact .inr ⟨pair, fromRest mem, isRow, keyEq⟩
-        · intro settledDecls pair mem
+        · intro accepted pair mem
           rw [order] at mem
           rcases List.mem_cons.mp mem with rfl | restMem
           · exact old _ _ (Function.update_self _ _ _)
-          · exact allRows settledDecls pair restMem
+          · exact allRows accepted pair restMem
       cases result with
       | inl out => exact compose out (.Ok ()) step
       | inr stopped =>
@@ -5392,10 +5392,10 @@ private theorem BlockFinishFrame.rechecked {input checked output : parse.Input}
     · exact .inl old
     · subst d
       exact .inr ⟨columns ▸ List.mem_map_of_mem mem, keyEq⟩
-  · intro settledDecls d mem
+  · intro accepted d mem
     rw [← columns] at mem
     obtain ⟨pair, inDefs, rfl⟩ := List.mem_map.mp mem
-    exact allRows settledDecls pair inDefs
+    exact allRows accepted pair inDefs
 
 private def BlockQuotientFrame (input : parse.Input) (before : U32 → Option env.Decl)
     (declarations : List env.Decl) :
@@ -5640,7 +5640,7 @@ private theorem readBlockPackedFromFrames {br : parse.artifact.decls.BlockReader
     (by scalar_tac) hcall
   · obtain ⟨rfl, rejected⟩ := unchanged
     exact ⟨rows, ArenasExtend.refl _, hp, fun _ _ h => h, fun _ _ h => .inl h,
-      fun settledDecls => (rejected settledDecls).elim⟩
+      fun accepted => (rejected accepted).elim⟩
   · obtain ⟨decoded, after, complete, count, trace, members, finalize⟩ := terminal
     simp only [show (0#usize : Usize).val = 0 from rfl, Nat.sub_zero, alloc.vec.Vec.new,
       alloc.vec.Vec.from_val, List.nil_append] at count members
@@ -5659,7 +5659,7 @@ private theorem readBlockPackedFromFrames {br : parse.artifact.decls.BlockReader
       · obtain ⟨j, inRange, atRow⟩ := List.getElem_of_mem mem
         have hcell := List.getElem?_eq_some_iff.mpr ⟨inRange, atRow⟩
         exact .inr ⟨j, count ▸ inRange, keyEq ▸ declarationReadKeys trace j d hcell⟩
-    · intro settledDecls
+    · intro accepted
       subst res
       obtain ⟨rfl, _⟩ := block_publication_calls finalize
       obtain ⟨payloads, bytes, present, semantics⟩ :=
@@ -7070,9 +7070,9 @@ private theorem singleConstantLoopBound {T : Type} (wantedFn : core.ops.function
         unfold env.Environment.impl.decls at mapAt
         cases Result.ok_injective mapAt
         obtain ⟨candidate, lookedUp, selected⟩ := bind_eq_ok selected
-        obtain ⟨settledDecls, test, selected⟩ := bind_eq_ok selected
+        obtain ⟨accepted, test, selected⟩ := bind_eq_ok selected
         split at selected
-        · have valid : settledDecls = true := by assumption
+        · have valid : accepted = true := by assumption
           obtain ⟨_, _, selected⟩ := bind_eq_ok selected
           split at selected
           · cases Result.ok_injective selected
@@ -7752,8 +7752,8 @@ local macro "quotient_finish_build_packed " made:term : tactic => `(tactic| (
 ))
 
 private theorem quotientBindAcceptingPostFrame {α β : Type} {x : Result α} {f : α → Result β} {a : α} {b : β}
-    {P Q settledDecls : Prop} (head : x = .ok a ∧ P) (tail : P → (settledDecls → f a = .ok b) ∧ Q) :
-    (settledDecls → Aeneas.Std.bind x f = .ok b) ∧ Q := by
+    {P Q accepted : Prop} (head : x = .ok a ∧ P) (tail : P → (accepted → f a = .ok b) ∧ Q) :
+    (accepted → Aeneas.Std.bind x f = .ok b) ∧ Q := by
   rw [head.1, bind_ok]
   exact tail head.2
 
@@ -8025,26 +8025,26 @@ private theorem quotient_type_verdict_packed
       ⟨checkedPhys, names stagePhys.names⟩ (built.phys.pref.trans pref)
       finalEnv (built.phys.backing.trans layout.backing)
       (built.layout.trans layout.kept) (built.support.trans support.kept)⟩
-    intro settledDecls
+    intro accepted
     cases verdict with
     | Err _ =>
       have refused := (Prod.mk.inj (Result.ok_injective result)).1
-      rw [settledDecls] at refused
+      rw [accepted] at refused
       cases refused
     | Ok lv =>
       have falseRun := checker_infer_sort_false_poll_sim_gen tok stageWF inferLegal
         (fun _ cut => checker_infer_sort_success_false_polls stageReady.1 inferLegal infer cut) infer
       rw [falseRun.1, bind_ok]
-      rw [settledDecls]
+      rw [accepted]
       rfl
   · replace run := (body_dite_neg matching).symm.trans run
     obtain ⟨finish, _⟩ := body_lift_ok run
     obtain ⟨_, _, finish⟩ := Leap.Refinement.Fixpoint.bind_eq_ok finish
     obtain ⟨refused, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
-    refine ⟨fun settledDecls => ?_, replayCheckerPacked (ck := withTokenChecker tok ck)
+    refine ⟨fun accepted => ?_, replayCheckerPacked (ck := withTokenChecker tok ck)
       (ck' := withTokenChecker tok stage) packed startTerms startEnv built.phys.phys
       built.phys.pref built.phys.env built.phys.backing built.layout built.support⟩
-    rw [settledDecls] at refused
+    rw [accepted] at refused
     cases refused
 
 private noncomputable def quotientExpectedBranch (ck : check.Checker) (kind : Str) (isType : Bool)
@@ -8348,8 +8348,8 @@ private theorem quotientPrimitiveTailRunPacked
   obtain ⟨typeAt, growth, after, backing⟩ := quotientCheckTypeRunPacked ck₀.en.budget.cancel rep phys termsAt envAt
     (envAt.symm ▸ quotBound) (envAt.symm ▸ mkBound)
     (envAt.symm ▸ selected) wf ready legal' check
-  refine ⟨fun settledDecls => ?_, growth, after, backing, rfl⟩
-  rw [sourceEq, typeAt settledDecls, bind_ok]
+  refine ⟨fun accepted => ?_, growth, after, backing, rfl⟩
+  rw [sourceEq, typeAt accepted, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair, Kernel.check.Checker.into_parts,
     nbe.Engine.into_parts, bind_ok]
   rfl
@@ -8509,7 +8509,7 @@ private theorem quotient_eq_gate_tail_frame {owner : Option InputId}
   all_goals cases Result.ok_injective returned
   · exact ⟨rfl, (stageGrowth.trans eqLevelGrowth).trans eqGrowth, after,
       (stageBacking.trans eqLevelBacking).trans eqBacking, rfl⟩
-  · exact ⟨rfl, (fun settledDecls => nomatch settledDecls), (stageGrowth.trans eqLevelGrowth).trans eqGrowth,
+  · exact ⟨rfl, (fun accepted => nomatch accepted), (stageGrowth.trans eqLevelGrowth).trans eqGrowth,
       after, (stageBacking.trans eqLevelBacking).trans eqBacking, rfl⟩
 
 private noncomputable def refuseQuotientEq (s : parse.Input) (t : term.Terms) (msg : Str) :
@@ -8768,7 +8768,7 @@ private theorem quotient_after_eq_frame {owner : Option InputId}
     obtain ⟨refusal, output⟩ := stopped
     obtain ⟨refused, growth, packed, backing, shape⟩ := post
     cases Result.ok_injective (body_lift_ok run).1
-    exact ⟨fun settledDecls => (refused settledDecls).elim, growth, packed, backing, shape⟩
+    exact ⟨fun accepted => (refused accepted).elim, growth, packed, backing, shape⟩
   | inl selected =>
     obtain ⟨t, resolved⟩ := selected
     obtain ⟨growth, after, backing, resolvedEq⟩ := post
@@ -8781,9 +8781,9 @@ private theorem quotient_after_eq_frame {owner : Option InputId}
     exact ⟨source, growth.trans tailGrowth, final, backing.trans tailBacking, shape⟩
 
 theorem replay_source_accepting_bind {α β : Type} {x : Result α} {f : α → Result β}
-    {a : α} {out : β} {settledDecls P : Prop}
-    (head : x = .ok a) (tail : (settledDecls → f a = .ok out) ∧ P) :
-    (settledDecls → Aeneas.Std.bind x f = .ok out) ∧ P :=
+    {a : α} {out : β} {accepted P : Prop}
+    (head : x = .ok a) (tail : (accepted → f a = .ok out) ∧ P) :
+    (accepted → Aeneas.Std.bind x f = .ok out) ∧ P :=
   ⟨fun yes => Layered.Check.bind_ok_of head (tail.1 yes), tail.2⟩
 
 private noncomputable def quotientSecondLevel (terms : term.Terms) (params : alloc.vec.Vec U32)
@@ -8892,7 +8892,7 @@ theorem replayQuotientPrimitiveRunPacked
         obtain ⟨refused, state⟩ := failure _ rfl
         cases Result.ok_injective (body_lift_ok run).1
         cases state
-        exact ⟨fun settledDecls => (refused settledDecls).elim, stageGrowth, staged, stageBacking, rfl⟩
+        exact ⟨fun accepted => (refused accepted).elim, stageGrowth, staged, stageBacking, rfl⟩
       | inl proceed =>
         cases proceed
         have legal := later
@@ -8912,7 +8912,7 @@ theorem replayQuotientPrimitiveRunPacked
             obtain ⟨refused, state⟩ := failure _ rfl
             cases Result.ok_injective (body_lift_ok run).1
             cases state
-            exact ⟨fun settledDecls => (refused settledDecls).elim, stageGrowth, staged, stageBacking, rfl⟩
+            exact ⟨fun accepted => (refused accepted).elim, stageGrowth, staged, stageBacking, rfl⟩
           | inl proceed =>
             cases proceed
             have legal := later
@@ -9073,8 +9073,8 @@ private theorem replayQuotientPrimitivePacked {s s' : parse.Input} {rows : U32 �
         | inr refused =>
           cases Result.ok_injective following
           exact checked
-        | inl settledDecls =>
-          obtain ⟨terms, chosen⟩ := settledDecls
+        | inl accepted =>
+          obtain ⟨terms, chosen⟩ := accepted
           obtain ⟨grow, before, base, chosenAt⟩ := checked
           rw [chosenAt] at following
           obtain ⟨⟨_, _⟩, taken, following⟩ := bind_eq_ok following
@@ -9454,9 +9454,9 @@ private theorem readBlocksPacked {arows : parse.artifact.arena.Rows}
             · exact .inl prior
             · exact .inr ⟨j, by omega, found⟩
           · exact .inr ⟨size.val + j, by omega, by simpa only [Nat.add_assoc] using found⟩
-        · intro settledDecls
+        · intro accepted
           obtain ⟨head, headRead, containsHead, headDenotes⟩ := headSound rfl
-          obtain ⟨tail, tailRead, containsTail, tailDenotes⟩ := tailSound settledDecls
+          obtain ⟨tail, tailRead, containsTail, tailDenotes⟩ := tailSound accepted
           have headLength := readMany_length headRead
           refine ⟨head ++ tail, readMany_append_of_reads headRead tailRead, ?_, ?_⟩
           · intro j inBounds
@@ -9554,8 +9554,8 @@ private theorem readBlocksPackedAtStart {s s' : parse.Input} {rows : U32 → Opt
     rcases found key d read with earlier | ⟨j, _, named⟩
     · exact .inl earlier
     · exact .inr (List.mem_of_getElem? named)
-  · intro settledDecls
-    obtain ⟨payloads, bytes, present, semantics⟩ := complete settledDecls
+  · intro accepted
+    obtain ⟨payloads, bytes, present, semantics⟩ := complete accepted
     refine ⟨payloads, bytes, ?_, ?_⟩
     · intro key mem
       obtain ⟨i, inBounds, found⟩ := List.getElem_of_mem mem
@@ -10587,12 +10587,12 @@ private def replayExportQuotKind : Model.QuotKind → Metalean.Export.QuotKind
 
 private theorem checkedReplayQuotientTag {tag : String} {kind spelling : Str} {q : Model.QuotKind}
     (encoded : StdModel.strOfString tag = .ok kind) (parsed : quotKindOfStr? tag = some q)
-    (settledDecls : quotient.primitive_name kind = .ok (.Ok spelling)) :
+    (accepted : quotient.primitive_name kind = .ok (.Ok spelling)) :
     spelling = toStr (quotientDisplayText (replayExportQuotKind q)) ∧ (q ≠ .type → kind ≠ toStr "type") := by
   have tagOf : ∀ {txt : String}, txt.length ≤ 1000 → kind = toStr txt → tag = txt := by
     intro txt short textEq
     exact strOfString_inj (lit_fits txt short) (textEq ▸ encoded) (strOfString_toStr (lit_fits txt short))
-  rcases primitive_name_text settledDecls with ⟨onType, display⟩ | ⟨onCtor, display⟩ |
+  rcases primitive_name_text accepted with ⟨onType, display⟩ | ⟨onCtor, display⟩ |
       ⟨onLift, display⟩ | ⟨onInd, display⟩
   · have parsed' : some .type = some q := by
       rw [tagOf (by decide) onType] at parsed
@@ -10636,11 +10636,11 @@ private theorem checkedReplayQuotient {s checked : parse.Input} {rows : U32 → 
     DenotesName s display (Model.quotName q) ∧
     (q ≠ .type → ∃ key row, rows key = some row ∧ row.kind = .Quot "type" ∧
       storage.packed.OwnerMap.owner s.views.owners key = .ok s.views.current) := by
-  obtain ⟨actual, kind, spelling, quot, ev, mk, eq, tagEq, encoded, settledDecls, read,
+  obtain ⟨actual, kind, spelling, quot, ev, mk, eq, tagEq, encoded, accepted, read,
     _, atMk, _, primitive, member⟩ := quotient_replayed_calls call
   have actualTag := env.Kind.Quot.inj (tagEq.symm.trans rawKind)
   subst actual
-  obtain ⟨spelled, notType⟩ := checkedReplayQuotientTag encoded code settledDecls
+  obtain ⟨spelled, notType⟩ := checkedReplayQuotientTag encoded code accepted
   have dispCell := arenaCell_of_index read
   have idx : (UScalar.cast .Usize display).val = display.val := by scalar_tac
   rw [idx, spelled] at dispCell
@@ -11711,7 +11711,7 @@ private theorem DirectoryReadEffects.replayPacked {s out : parse.Input}
   induction effects with
   | nil => exact ⟨.refl _, packed, .refl _, journal, rfl, .refl _⟩
   | rejected edits => exact DirectoryNameEffects.packed edits packed localRoute mintedRoute journal names keys imported
-  | @settledDecls s mid out prior nextDir arows nextRows placed steps decls fields nameCol next ih =>
+  | @accepted s mid out prior nextDir arows nextRows placed steps decls fields nameCol next ih =>
     obtain ⟨grow, phys, local', minted', shape, newJournal, written, backing, bounded⟩ :=
       DirectoryPlacementSteps.replayPacked steps fields packed localRoute mintedRoute journal names keys imported
     have length := nameArena_le packed phys grow
@@ -14209,16 +14209,16 @@ private theorem replayed_member_tail_frame {owner : Option InputId}
       have returned := (body_lift_ok run).1
       have final : changed = after := by
         cases ownerVerdict <;> exact (Prod.mk.inj (Result.ok_injective returned)).2
-      exact ⟨fun settledDecls => Layered.Check.bind_ok_of textAt (Layered.Check.bind_ok_of memberAt returned),
+      exact ⟨fun accepted => Layered.Check.bind_ok_of textAt (Layered.Check.bind_ok_of memberAt returned),
         final ▸ frame⟩
     · rw [ite_eq_right rule]
       have returned := (body_lift_ok ((body_dite_neg rule).symm.trans run)).1
       have final := (Prod.mk.inj (Result.ok_injective returned)).2
-      exact ⟨fun settledDecls => returned, final ▸ frame⟩
+      exact ⟨fun accepted => returned, final ▸ frame⟩
   · rw [ite_eq_right notType]
     have returned := (body_lift_ok ((body_dite_neg notType).symm.trans run)).1
     have final := (Prod.mk.inj (Result.ok_injective returned)).2
-    exact ⟨fun settledDecls => returned, final ▸ frame⟩
+    exact ⟨fun accepted => returned, final ▸ frame⟩
 
 private abbrev ReplayedEqChoice := Option U32 ⊕ (BlockVerdict × parse.Input)
 
@@ -14361,7 +14361,7 @@ private theorem replayed_after_name_frame {owner : Option InputId}
       obtain ⟨refused, state⟩ := eqBacking
       change after = { s with env := ev } at state
       rw [state]
-      exact ⟨fun settledDecls => (refused settledDecls).elim, .afterName phys growth nameRoute⟩
+      exact ⟨fun accepted => (refused accepted).elim, .afterName phys growth nameRoute⟩
     | inl eq =>
       obtain ⟨_, kindAt, run⟩ := body_bind_lift_ok run
       refine replay_source_accepting_bind kindAt ?_
@@ -14375,8 +14375,8 @@ private theorem replayed_after_name_frame {owner : Option InputId}
       | Err _ =>
         cases Result.ok_injective (body_lift_ok run).1
         exact ⟨(fun h => nomatch h), frame⟩
-      | Ok settledDecls =>
-        cases settledDecls
+      | Ok accepted =>
+        cases accepted
         refine replay_source_accepting_bind (checked rfl) ?_
         change (status = .Ok () → replayedMemberTail kind changed family display = .ok (status, after)) ∧
           ReplayQuotientFrame s after rows
@@ -14492,7 +14492,7 @@ private theorem replay_quotient_run_frame {owner : Option InputId}
         cases member with
         | inr stopped =>
           cases Result.ok_injective (body_lift_ok run).1
-          exact ⟨fun settledDecls => (readBacking.1 settledDecls).elim, readBacking.2⟩
+          exact ⟨fun accepted => (readBacking.1 accepted).elim, readBacking.2⟩
         | inl ready =>
           obtain ⟨ev, mk⟩ := ready
           obtain ⟨phys, growth, mkBound, nameRoute⟩ := readBacking
@@ -14622,8 +14622,8 @@ private theorem replay_block_loop_run {owner : Option InputId}
             have returned := (MBody.evalWith_lift_ok partialRun).1
             cases Result.ok_injective returned
             exact ⟨rfl, fun _ returned => by cases returned; exact views.congr frame.views⟩
-          | Ok settledDecls =>
-            cases settledDecls
+          | Ok accepted =>
+            cases accepted
             obtain ⟨_, ready, _⟩ := frame.packed
             obtain ⟨_, iterator, partialRun⟩ := bind_lift_ok partialRun
             obtain ⟨_, enumerate, partialRun⟩ := bind_lift_ok partialRun
@@ -14748,7 +14748,7 @@ private theorem replay_block_loop_run {owner : Option InputId}
                     obtain ⟨_, displayAt, memberRun⟩ := bind_lift_ok memberRun
                     obtain ⟨⟨verdict, next⟩, _, quotRun, memberRun⟩ := bind_body_ok memberRun
                     have rowOK := wellFormed row (List.mem_of_getElem? (vector_index_at rowAt))
-                    obtain ⟨settledDecls, frame⟩ := replay_quotient_run_frame packed rowOK legal quotRun
+                    obtain ⟨accepted, frame⟩ := replay_quotient_run_frame packed rowOK legal quotRun
                     cases verdict with
                     | Err error =>
                       cases Result.ok_injective (MBody.evalWith_lift_ok memberRun).1
@@ -14757,7 +14757,7 @@ private theorem replay_block_loop_run {owner : Option InputId}
                       exact .inr ⟨groupSingle, (fun impossible => nomatch impossible), frame⟩
                     | Ok result =>
                       cases result
-                      have source := settledDecls rfl
+                      have source := accepted rfl
                       have nextViews : next.views = s.views := congrArg (·.views) frame.shape
                       cases Result.ok_injective (MBody.evalWith_lift_ok memberRun).1
                       cases Result.ok_injective returned
@@ -14875,8 +14875,8 @@ private theorem replay_blocks_loop_src {owner : Option InputId}
       | Err _ =>
         cases Result.ok_injective (MBody.evalWith_lift_ok run).1
         cases success
-      | Ok settledDecls =>
-        cases settledDecls
+      | Ok accepted =>
+        cases accepted
         rcases replay_block_loop_run packed views bounds
           (by simp [alloc.vec.Vec.new, alloc.vec.Vec.from_val]) legal block with
           ⟨source, preserved⟩ | ⟨_, refused, _⟩
@@ -14974,8 +14974,8 @@ private theorem replay_blocks_loop_run {owner : Option InputId}
         cases Result.ok_injective (MBody.evalWith_lift_ok run).1
         exact fun marks caches active =>
           replay_block_refusal_frame_run packed marks caches views bounds active legal block
-      | Ok settledDecls =>
-        cases settledDecls
+      | Ok accepted =>
+        cases accepted
         rcases replay_block_loop_run packed views bounds
           (by simp [alloc.vec.Vec.new, alloc.vec.Vec.from_val]) legal block with
           ⟨source, preserved⟩ | ⟨_, refused, _⟩
