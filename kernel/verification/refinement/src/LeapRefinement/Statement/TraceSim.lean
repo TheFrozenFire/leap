@@ -1450,7 +1450,6 @@ theorem consistent_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Hand
   have hacc : settledDecls (tr.take i) ms iid =
       ((k i iid).entries.take (settledCount (settledDeclsState (tr.take i) ms iid).decls)).map
         (·.decl) := hs.accepted_eq
-  dsimp only at hax ⊢
   rw [hacc] at hax ⊢
   obtain ⟨ζ, E, ρ, hwf, hreal, hcon⟩ :=
     consistent_of_whole (inv_take (inv_entries hinv) _)

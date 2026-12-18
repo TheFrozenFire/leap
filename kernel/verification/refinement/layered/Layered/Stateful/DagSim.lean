@@ -16324,7 +16324,6 @@ theorem consistentDag_of_traceSim {F : List MultiProcess.Transcript} {W : MultiP
       ((kAt k i iid).toK.entries.take
         (settledCount (MultiProcess.settledDeclsState F W ms importRen k i iid).decls)).map (·.decl) :=
     hSync.accepted_eq
-  dsimp only at hax ⊢
   rw [hacc] at hax ⊢
   obtain ⟨ζ, E, ρ, hwf, hreal, hcon⟩ :=
     Leap.Statement.consistent_of_whole (Leap.Statement.inv_take hinv _)
