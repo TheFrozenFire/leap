@@ -59,6 +59,8 @@ theorem ProtectedWhnf.mono {W G G' R R' mark key w}
   exact ⟨usable, evidence.mono_locals hg.locals⟩
 
 structure InternOK (W : World) (G : Ghost) (R : Rd) (mark : Usize) (t : nbe.region.ScratchTables) : Prop where
+  frameReady : IdIndexReady t.frame_ids
+  frameIds : ∀ f, EnvIndexHas t.frame_ids f → FrameEntry G R f
   substIds : ∀ k i, TableHas t.subst_ids k i → SubstEntry W R k i
   whnf : ∀ k v, TableHas t.whnf k v → ProtectedWhnf W G R mark k v
   redo : ∀ p ∈ t.expensive_whnf.val, (R.slotVal p.2).isSome
@@ -89,6 +91,8 @@ structure InternOK (W : World) (G : Ghost) (R : Rd) (mark : Usize) (t : nbe.regi
 theorem InternOK.mono {W G G' R R' mark t} (ok : InternOK W G R mark t)
     (hx : StoreExtends R R') (hg : GhostExtends G G' R) (env : R'.environment = R.environment) :
     InternOK W G' R' mark t where
+  frameReady := ok.frameReady
+  frameIds f mem := (ok.frameIds f mem).mono hx hg
   substIds k i mem := (ok.substIds k i mem).mono hx
   whnf k v mem := (ok.whnf k v mem).mono hx hg
   redo p mem := by

@@ -704,10 +704,10 @@ theorem u64_is_power_of_two_eq {m : U64} {b : Bool}
 
 private theorem intern_frame_one_match {envs : alloc.vec.Vec nbe.EnvNode} {subst : U32} {m : U64}
     {v : nbe.V} {f : nbe.EnvId}
-    (h : nbe.Engine.intern_frame_one.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
+    (h : nbe.Engine.intern_frame_one_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
       (envs, subst, m, v) f = ok true) :
     ∃ fnd, envs.val[f.val]? = some fnd ∧ fnd.subst = subst ∧ fnd.presence = m ∧ fnd.value = v := by
-  unfold nbe.Engine.intern_frame_one.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call at h
+  unfold nbe.Engine.intern_frame_one_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call at h
   simp only [lift, bind_ok] at h
   obtain ⟨fnd, hfnd, h⟩ := bind_eq_ok h
   have hget := vec_index_usize_eq_k hfnd
@@ -725,13 +725,13 @@ private theorem intern_frame_one_match {envs : alloc.vec.Vec nbe.EnvNode} {subst
 
 private theorem intern_frame_match {envs : alloc.vec.Vec nbe.EnvNode} {subst : U32} {m : U64}
     {fv : alloc.vec.Vec nbe.V} {captured : Slice nbe.V} {f : nbe.EnvId}
-    (h : nbe.Engine.intern_frame.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
+    (h : nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
       (envs, subst, m, fv, captured) f = ok true) :
     ∃ fnd start, envs.val[f.val]? = some fnd ∧ nbe.EnvNode.frame_start fnd = ok start ∧
       fnd.subst = subst ∧ fnd.presence = m ∧
       ∀ (k : Nat) (hk : k < captured.val.length),
         fv.val[start.val + k]? = some (captured.val[k]'hk) := by
-  unfold nbe.Engine.intern_frame.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call at h
+  unfold nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call at h
   simp only [lift, bind_ok] at h
   obtain ⟨fnd, hfnd, h⟩ := bind_eq_ok h
   have hget := vec_index_usize_eq_k hfnd
@@ -783,16 +783,167 @@ theorem frame_id_not_dense {n : Usize} {start : U32} (h : nbe.frame_id n = ok st
   refine ⟨hval, hne, ?_⟩
   simp [isDenseFrameWord, hand0]
 
+private abbrev FrameIndex := nbe.env_index.IdIndex nbe.EnvId
+private abbrev ActiveFrame := Option nbe.region.RegionFrame
+
+/-- Probing may rebuild one index. Insertion adds at most the new frame. -/
+private structure FrameChange (en : nbe.Engine) (ei : FrameIndex) (region : ActiveFrame)
+    (fresh : nbe.EnvId → Prop) : Prop where
+  ready : IdIndexReady ei
+  base : ∀ i, EnvIndexHas ei i → EnvIndexHas en.s.frame_ids i ∨ fresh i
+  edit : ScratchEdit en.region region (fun t u =>
+    ei = en.s.frame_ids ∧ u = { t with frame_ids := u.frame_ids } ∧ IdIndexReady u.frame_ids ∧
+    ∀ i, EnvIndexHas u.frame_ids i → EnvIndexHas t.frame_ids i ∨ fresh i)
+
+private theorem FrameChange.intern {W G G' en} {en' : nbe.Engine} {fresh}
+    (c : FrameChange en en'.s.frame_ids en'.region fresh)
+    (before : InternState W G en) (hx : StoreExtends (EngineRd en) (EngineRd en'))
+    (hg : GhostExtends G G' (EngineRd en)) (env : en'.env = en.env)
+    (valid : ∀ i, fresh i → FrameEntry G' (EngineRd en') i) : InternState W G' en' := by
+  apply before.update hx hg env c.edit
+  rintro t u ⟨_, shape, ready, entries⟩ mark old
+  rw [shape]
+  exact { old with frameReady := ready, frameIds := fun i hit =>
+    (entries i hit).elim (old.frameIds i) (valid i) }
+
+private def FrameVacant (ei : FrameIndex) (region : ActiveFrame) (slot : Usize) : Prop :=
+  match region with
+  | none => ei.slots.val[slot.val]? = some 0#u32
+  | some f => f.scratch.frame_ids.slots.val[slot.val]? = some 0#u32
+
+/-- A read-only base hit returns the original engine. A destructive probe
+can only rearrange the selected index, and preserves every surviving key. -/
+private theorem select_frame {W G Δ} {en : nbe.Engine} {T U A : Type}
+    (hinv : Inv W G Δ en) (hash : U32)
+    (matchesFrame : core.ops.function.Fn T nbe.EnvId Bool)
+    (hashOf : core.ops.function.Fn U nbe.EnvId U32) (key : T) (source : U)
+    (check : Usize → Result Bool) (pack : FrameIndex → ActiveFrame → table.Probe nbe.EnvId → A)
+    {action}
+    (sel : (if en.region.isSome then do
+          let (o, back) ← core.option.Option.as_mut en.region
+          let (active, put) ← core.option.Option.expect0Mut1T0 o (toStr "active region")
+          let old ← check active.vals_mark
+          let first ←
+            if old then do
+              let hit ← nbe.env_index.IdIndex.get envIdCodec.inst matchesFrame en.s.frame_ids hash key
+              match hit with
+              | none => ok (Sum.inl ())
+              | some x => ok (Sum.inr (x, { en with region := back (put active) }))
+            else ok (Sum.inl ())
+          match first with
+          | .inl _ =>
+            let (p, ei) ← nbe.env_index.IdIndex.probe envIdCodec.inst matchesFrame hashOf
+              active.scratch.frame_ids hash key source
+            let region := back (put { active with scratch := { active.scratch with frame_ids := ei } })
+            ok (Sum.inl (pack en.s.frame_ids region p))
+          | .inr hit => ok (Sum.inr hit)
+        else do
+          let (p, ei) ← nbe.env_index.IdIndex.probe envIdCodec.inst matchesFrame hashOf
+            en.s.frame_ids hash key source
+          ok (Sum.inl (pack ei en.region p))) = ok action) :
+    (∃ x, action = Sum.inr (x, en) ∧ FrameEntry G (EngineRd en) x ∧ matchesFrame.call key x = ok true) ∨
+    ∃ ei region p, action = Sum.inl (pack ei region p) ∧
+      FrameChange en ei region (fun _ => False) ∧
+      (match p with
+       | table.Probe.Found x => FrameEntry G (EngineRd en) x ∧ matchesFrame.call key x = ok true
+       | .Vacant slot => FrameVacant ei region slot) := by
+  cases mode : en.region with
+  | none =>
+    rw [mode] at sel
+    obtain ⟨⟨p, ei⟩, searched, sel⟩ := bind_eq_ok sel
+    cases Result.ok_injective sel
+    obtain ⟨ready, sub, result⟩ := id_index_probe_spec envIdCodec _ _ hinv.clearable.frame_ids searched
+    refine .inr ⟨ei, none, p, rfl, ⟨ready, fun i hit => .inl (sub i hit), by rw [mode]; rfl⟩, ?_⟩
+    cases p with
+    | Found x => exact ⟨hinv.cache.keyEnv.frameIds x (sub x result.1), result.2⟩
+    | Vacant => exact result
+  | some a =>
+    rw [mode] at sel
+    obtain ⟨_, borrow, sel⟩ := bind_eq_ok sel
+    cases Result.ok_injective borrow
+    obtain ⟨_, unwrap, sel⟩ := bind_eq_ok sel
+    cases Result.ok_injective unwrap
+    obtain ⟨_, _, sel⟩ := bind_eq_ok sel
+    obtain ⟨first, base, sel⟩ := bind_eq_ok sel
+    cases first with
+    | inr hit =>
+      split at base
+      · obtain ⟨o, read, base⟩ := bind_eq_ok base
+        cases o with
+        | none => cases Result.ok_injective base
+        | some x =>
+          cases Result.ok_injective base
+          cases Result.ok_injective sel
+          obtain ⟨mem, eq⟩ := id_index_get_spec envIdCodec _ read
+          refine .inl ⟨x, ?_, hinv.cache.keyEnv.frameIds x mem, eq⟩
+          have restore : { en with region := some a } = en := by rw [← mode]
+          exact congrArg (fun e => Sum.inr (x, e)) restore
+      · cases Result.ok_injective base
+    | inl _ =>
+      obtain ⟨⟨p, ei⟩, searched, sel⟩ := bind_eq_ok sel
+      cases Result.ok_injective sel
+      have initial := hinv.intern a mode
+      obtain ⟨ready, sub, result⟩ := id_index_probe_spec envIdCodec _ _ initial.frameReady searched
+      refine .inr ⟨_, _, p, rfl, ⟨hinv.clearable.frame_ids, fun _ mem => .inl mem, ?_⟩, ?_⟩
+      · rw [mode]
+        exact ⟨_, rfl, rfl, rfl, ready, fun i hit => .inl (sub i hit)⟩
+      · cases p with
+        | Found x => exact ⟨initial.frameIds x (sub x result.1), result.2⟩
+        | Vacant => exact result
+
+private theorem frame_insert {en : nbe.Engine} {ei : FrameIndex} {region : ActiveFrame}
+    {slot : Usize} {i : nbe.EnvId} (hash : U32) (envs : alloc.vec.Vec nbe.EnvNode)
+    (frame_values : alloc.vec.Vec nbe.V) {v out}
+    (change : FrameChange en ei region (fun _ => False))
+    (vacant : FrameVacant ei region slot) (live : i ≠ 0#u32)
+    (h : (if en.region.isSome then do
+          let (o, back) ← core.option.Option.as_mut region
+          let (active, put) ← core.option.Option.expect0Mut1T0 o (toStr "active region")
+          let added ← nbe.env_index.IdIndex.insert_at envIdCodec.inst active.scratch.frame_ids slot hash i
+          let r := back (put { active with scratch := { active.scratch with frame_ids := added } })
+          ok (i, { en with s := { en.s with envs, frame_values, frame_ids := ei }, region := r })
+        else do
+          let added ← nbe.env_index.IdIndex.insert_at envIdCodec.inst ei slot hash i
+          ok (i, { en with s := { en.s with envs, frame_values, frame_ids := added }, region })) = ok (v, out)) :
+    ∃ ei' r, v = i ∧ out = { en with s := { en.s with envs, frame_values, frame_ids := ei' }, region := r } ∧
+      FrameChange en ei' r (fun x => x = i) := by
+  obtain ⟨ready, base, edit⟩ := change
+  cases mode : en.region with
+  | none =>
+    rw [mode] at h edit
+    have eq : region = none := edit
+    subst region
+    obtain ⟨ei', added, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨valid, entries⟩ := id_index_insert_spec envIdCodec ready vacant live added
+    refine ⟨_, _, rfl, rfl, valid, ?_, by rw [mode]; rfl⟩
+    exact fun i hit => (entries i hit).imp_left fun mem => (base i mem).resolve_right id
+  | some f =>
+    rw [mode] at h edit
+    obtain ⟨t, rfl, rfl, shape, valid, entries⟩ := edit
+    simp only [Option.isSome_some, ↓reduceIte, core.option.Option.as_mut,
+      core.option.Option.expect0Mut1T0, bind_ok] at h
+    obtain ⟨_, unwrap, h⟩ := bind_eq_ok h
+    cases Result.ok_injective unwrap
+    obtain ⟨ei', added, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨valid', entries'⟩ := id_index_insert_spec envIdCodec valid vacant live added
+    refine ⟨_, _, rfl, rfl, ready, fun _ mem => .inl mem, ?_⟩
+    rw [mode]
+    refine ⟨_, rfl, rfl, by rw [shape], valid', ?_⟩
+    exact fun i hit => (entries' i hit).imp_left fun mem => (entries i mem).resolve_right id
+
 private theorem Inv.frame_ids_probe {W G Δ} {en : nbe.Engine}
     {ei : nbe.env_index.IdIndex nbe.EnvId} (hinv : Inv W G Δ en)
-    (hready1 : IdIndexReady ei)
-    (hsub1 : ∀ i, IdIndexHas envIdCodec ei i → IdIndexHas envIdCodec en.s.frame_ids i) :
-    Inv W G Δ { en with s := { en.s with frame_ids := ei } } := by
-  have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with frame_ids := ei } }) :=
+    {region : ActiveFrame} (change : FrameChange en ei region (fun _ => False)) :
+    Inv W G Δ { en with s := { en.s with frame_ids := ei }, region } := by
+  have hready1 := change.ready
+  have hsub1 := fun i hit => (change.base i hit).resolve_right id
+  have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with frame_ids := ei }, region }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
   have hcl' : StoreClearable { en.s with frame_ids := ei } := by
     exact { hinv.clearable with frame_ids := hready1 }
-  have hc' : CacheOK W G (EngineRd { en with s := { en.s with frame_ids := ei } }) :=
+  have hc' : CacheOK W G (EngineRd { en with s := { en.s with frame_ids := ei }, region }) :=
     hinv.cache.of_cache_only hx rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
       rfl rfl rfl rfl rfl (hinv.cache.constSubstLists.mono hx (fun _ _ h => h)) rfl rfl rfl rfl rfl rfl
       (hinv.cache.keyEnv.mono hx (.refl _ _) (fun _ _ h => h) hsub1 (fun _ _ h => .inl h)
@@ -803,8 +954,10 @@ private theorem Inv.frame_ids_probe {W G Δ} {en : nbe.Engine}
         ⟨e0, ex, σ0, a0, h0, he0.mono hx, ha0.mono hx, h1, h2, h3⟩)
       (fun k u hk => let ⟨s0, ex, f0, a0, h0, hs0, ha0, h1, h2, h3⟩ := hinv.cache.consts k u hk
         ⟨s0, ex, f0, a0, h0, hx.subst hs0, ha0.mono hx, h1, h2, h3⟩)
-  have hinv' : Inv W G Δ { en with s := { en.s with frame_ids := ei } } :=
-    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl rfl
+  have hinv' : Inv W G Δ { en with s := { en.s with frame_ids := ei }, region } :=
+    { intern := change.intern hinv.intern hx (.refl _ _) rfl (fun _ h => h.elim)
+      reverseKeys := hinv.reverseKeys.same hx rfl rfl change.edit.mark
+      world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
       clearable := hcl'
       localEvalClearable := hinv.localEvalClearable
@@ -833,14 +986,19 @@ private theorem Inv.append_frame {W G Δ} {en : nbe.Engine} {newNode : nbe.EnvNo
     (hroot : newNode.pruned = nbe.ROOT) (hparent : newNode.parent = nbe.ROOT)
     (hfwNe : frameWord newNode.link ≠ nbe.NONE)
     (hi2Len : i2.val = en.s.envs.val.length) (hi2Lt : i2.val < 2 ^ 30)
-    (hi2NeNone : i2 ≠ nbe.NONE) (hready2 : IdIndexReady ei1) :
-    let en1 := { en with s := { en.s with envs := envs1, frame_values := values, frame_ids := ei1 } }
+    (hi2NeNone : i2 ≠ nbe.NONE) {region : ActiveFrame}
+    (change : FrameChange en ei1 region (fun x => x = i2)) :
+    let en1 := { en with s := { en.s with envs := envs1, frame_values := values, frame_ids := ei1 }, region }
     let G' := G.withEnv i2 oNew
     StoreExtends (EngineRd en) (EngineRd en1) → GhostExtends G G' (EngineRd en) →
-    EnvRep (EngineRd en1) i2 σ → FrameIdsOK G' (EngineRd en1) →
+    EnvRep (EngineRd en1) i2 σ → FrameEntry G' (EngineRd en1) i2 →
     (∀ j v, EnvHasCell (EngineRd en1) i2 j v → UsableBy oNew (G.handles.val v)) →
     Inv W G' Δ en1 := by
   intro en1 G' hx hg hrepNew hfids hnewOrigin
+  have hready2 := change.ready
+  have valid : ∀ i, i = i2 → FrameEntry G' (EngineRd en1) i := fun _ eq => eq.symm ▸ hfids
+  have allFrames : FrameIdsOK G' (EngineRd en1) := fun i mem =>
+    (change.base i mem).elim (fun old => (hinv.cache.keyEnv.frameIds i old).mono hx hg) (valid i)
   have hprunedNew : ∀ (e0 : nbe.EnvId) (raw : nbe.EnvNode), en1.s.envs.val[e0.val]? = some raw →
       en.s.envs.val[e0.val]? = some raw ∨ raw.pruned = nbe.ROOT := by
     intro e0 raw hraw
@@ -888,7 +1046,7 @@ private theorem Inv.append_frame {W G Δ} {en : nbe.Engine} {newNode : nbe.EnvNo
       exact absurd hfs hfwNe
   have hkey1 : KeyEnvCacheOK W G' (EngineRd en1) :=
     { exactVars := hinv.cache.keyEnv.exactVars
-      frameIds := hfids
+      frameIds := allFrames
       pruned := ⟨fun e0 nd hget hne => by
         rcases hprunedNew e0 nd hget with hold | hp0
         · obtain ⟨σ0, σ0', pnd, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ :=
@@ -998,7 +1156,9 @@ private theorem Inv.append_frame {W G Δ} {en : nbe.Engine} {newNode : nbe.EnvNo
       rw [hOrigE]
       exact hinv.envOrigin e0 σOld j u hσOld hcellOld
   have hinv1 : Inv W G' Δ en1 :=
-    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl rfl
+    { intern := change.intern hinv.intern hx hg rfl valid
+      reverseKeys := hinv.reverseKeys.same hx rfl rfl change.edit.mark
+      world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
       clearable := hcl1
       localEvalClearable := hinv.localEvalClearable
@@ -1017,6 +1177,18 @@ private theorem Inv.append_frame {W G Δ} {en : nbe.Engine} {newNode : nbe.EnvNo
       extra := hinv.extra.mono hx hg }
   exact hinv1
 
+private def frameTarget (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
+    (foundId : nbe.EnvId) (o : LocalOrigin) (m : U64) (σ : CEnv) : Prop :=
+    ∃ G' σ' fnd,
+      EnginePost W G Δ en en' G' ∧
+      EnvRep (EngineRd en') foundId σ' ∧
+      en'.s.envs.val[foundId.val]? = some fnd ∧
+      frameWord fnd.link ≠ nbe.NONE ∧ isDenseFrameWord (frameWord fnd.link) = false ∧
+      fnd.len.val ≤ 64 ∧ fnd.presence = m ∧
+      σ'.substOpt = σ.substOpt ∧ σ'.Restricts σ ∧
+      (∀ i, i < 64 → m.val.testBit i = true → σ'.cell i = σ.cell i) ∧
+      UsableBy o (G'.handles.env foundId)
+
 private theorem intern_frame_one_found {W G Δ} {en : nbe.Engine} {foundId : nbe.EnvId}
     {subst : U32} {m : U64} {v : nbe.V} {idx : Nat} {σ : CEnv} {o : LocalOrigin}
     (hinv : Inv W G Δ en)
@@ -1025,12 +1197,12 @@ private theorem intern_frame_one_found {W G Δ} {en : nbe.Engine} {foundId : nbe
     (hcell : ∃ a, σ.cell idx = some a ∧ ReadsVal (EngineRd en) v a)
     (hmaskList : maskIndices 64 m.val = [idx])
     (hcapRef : (LocalOrigin.joinList ([v].map G.handles.val)).Refines o)
-    {ei : nbe.env_index.IdIndex nbe.EnvId} (hready1 : IdIndexReady ei)
-    (hsub1 : ∀ i, IdIndexHas envIdCodec ei i → IdIndexHas envIdCodec en.s.frame_ids i)
-    (hmem : IdIndexHas envIdCodec ei foundId)
-    (hmatch : nbe.Engine.intern_frame_one.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
+    {ei : FrameIndex} {region : ActiveFrame}
+    (change : FrameChange en ei region (fun _ => False))
+    (entry : FrameEntry G (EngineRd en) foundId)
+    (hmatch : nbe.Engine.intern_frame_one_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
       (en.s.envs, subst, m, v) foundId = ok true) :
-    let en' := { en with s := { en.s with frame_ids := ei } }
+    let en' := { en with s := { en.s with frame_ids := ei }, region }
     ∃ G' σ' fnd,
       EnginePost W G Δ en en' G' ∧
       EnvRep (EngineRd en') foundId σ' ∧
@@ -1043,7 +1215,7 @@ private theorem intern_frame_one_found {W G Δ} {en : nbe.Engine} {foundId : nbe
   dsimp only
   obtain ⟨fnd, hfndGet, hsubEq, hmEqF, hvEq⟩ := intern_frame_one_match hmatch
   obtain ⟨node, σf, vs, hndAt, hfRep, hfsNe, hnotDense, hlen64, hltPow, hvsLen, hfvVs, hfu⟩ :=
-    hinv.cache.keyEnv.frameIds foundId (hsub1 foundId hmem)
+    entry
   have hndEq : node = Rd.EnvCore.ofNode fnd := by
     have : (EngineRd en).envAt foundId = some (Rd.EnvCore.ofNode fnd) := by simp [Rd.envAt, hfndGet]
     rw [this] at hndAt; exact Option.some.inj hndAt.symm
@@ -1056,14 +1228,14 @@ private theorem intern_frame_one_found {W G Δ} {en : nbe.Engine} {foundId : nbe
     · rw [hvs1, show (Rd.EnvCore.ofNode fnd).value = fnd.value from rfl, hvEq]
     · exact absurd hvsLen1 hne1
   subst hvsEq
-  have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with frame_ids := ei } }) :=
+  have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with frame_ids := ei }, region }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
   have hσfWin : EnvRep (EngineRd en) foundId (σ.sparseWindow [idx] 0 fnd.len.val) := by
     have hsubF : (EngineRd en).SubstOptReads (Rd.EnvCore.ofNode fnd).subst σ.substOpt := by
       change (EngineRd en).SubstOptReads fnd.subst σ.substOpt
       rw [hsubEq]; exact hsub
     refine sparse_window_frame_vals (tail := 0) (.refl _) hndAt hfsNe hnotDense rfl
-      hsubF (by simp [Rd.EnvCore.ofNode]) ?_ ?_ (fun _ => ⟨hlen64, hltPow⟩) (fun h0 => by omega)
+      hsubF (by simp [Rd.EnvCore.ofNode]) ?_ ?_ (fun _ => ⟨hlen64, hltPow⟩) (fun h0 => False.elim (Nat.lt_irrefl 0 h0))
     · intro i hi
       change fnd.presence.val.testBit i = true ↔ 0 + i ∈ [idx]
       rw [hmEqF, hmEq, Nat.zero_add, Nat.testBit_two_pow, List.mem_singleton]
@@ -1078,10 +1250,10 @@ private theorem intern_frame_one_found {W G Δ} {en : nbe.Engine} {foundId : nbe
       simp [frameValue, Rd.EnvCore.region, Rd.EnvCore.ofNode, hmEqF, hmEq, hvEq]
   have hσfEq : σf = σ.sparseWindow [idx] 0 fnd.len.val := Reads.functional hfRep hσfWin
   subst hσfEq
-  have hinv' := hinv.frame_ids_probe hready1 hsub1
+  have hinv' := hinv.frame_ids_probe change
   refine ⟨G, σ.sparseWindow [idx] 0 fnd.len.val, fnd,
     ⟨hinv', hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
-    hfRep.mono hx, hfndGet, hfsNe, hnotDense, hlen64, hmEqF, rfl, ?_, ?_, hfu.trans hcapRef⟩
+    hfRep.mono hx, hfndGet, hfsNe, hnotDense, hlen64, hmEqF, rfl, ?_, ?_, by rw [hfu]; exact hcapRef⟩
   · refine ⟨rfl, fun i a hc => ?_⟩
     rw [CEnv.sparseWindow_cell] at hc
     split at hc
@@ -1129,26 +1301,45 @@ theorem intern_frame_one_spec_gen {W G Δ} {en en' : nbe.Engine} {f : nbe.EnvId}
     intro o ho
     simp only [List.map_cons, List.map_nil, List.mem_singleton] at ho
     subst ho; exact hvUs
-  unfold nbe.Engine.intern_frame_one at h
+  rw [Region.intern_frame_one_route] at h; unfold nbe.Engine.intern_frame_one_inner at h
   obtain ⟨hash, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨p, ei⟩, hprobe, h⟩ := bind_eq_ok h
-  obtain ⟨hready1, hsub1, hres⟩ := id_index_probe_spec envIdCodec _ _ hinv.clearable.frame_ids hprobe
+  obtain ⟨action, sel, h⟩ := bind_eq_ok h
+  let matchesFrame := nbe.Engine.intern_frame_one_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
+    (en.s.envs, subst, m, v)
+  have selected := select_frame hinv hash
+    nbe.Engine.intern_frame_one_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
+    nbe.Engine.intern_frame_one_inner.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32
+    (en.s.envs, subst, m, v) (en.s.envs, en.s.frame_values)
+    (fun mark => ok (decide (UScalar.cast .Usize v < mark)))
+    (fun ei r p => (ei, r, v, p)) (action := action)
+    (by simpa only [Aeneas.Std.bind_assoc, lift, bind_ok, decide_eq_true_eq, envIdCodec] using! sel)
+  have found :
+      ∀ (ei : FrameIndex) (region : ActiveFrame), FrameChange en ei region (fun _ => False) →
+      ∀ x, FrameEntry G (EngineRd en) x → matchesFrame x = ok true →
+        frameTarget W G Δ en { en with s := { en.s with frame_ids := ei }, region } x o m σ := by
+    intro ei region change x entry eq
+    exact intern_frame_one_found hinv hsub hmEq hcell hmaskList hcapRef change entry eq
+  rcases selected with ⟨x, rfl, entry, matched⟩ | ⟨ei, region, p, rfl, change, hres⟩
+  · cases Result.ok_injective h
+    apply found en.s.frame_ids en.region _ _ entry matched
+    refine ⟨hinv.clearable.frame_ids, fun _ mem => .inl mem, ?_⟩
+    cases mode : en.region with
+    | none => rfl
+    | some a => exact ⟨_, rfl, rfl, rfl, (hinv.intern a mode).frameReady, fun _ mem => .inl mem⟩
   cases p with
   | Found foundId =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact intern_frame_one_found hinv hsub hmEq hcell hmaskList hcapRef hready1 hsub1 hres.1 hres.2
+    exact found ei region change _ hres.1 hres.2
   | Vacant slot =>
     obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
     simp only [lift, bind_ok] at h
     let i4 := U32.wrapping_sub 64#u32 (core.num.U64.leading_zeros m)
     rw [env_pruned_val, bind_ok] at h
     obtain ⟨envs1, henvs1, h⟩ := bind_eq_ok h
-    obtain ⟨ei1, hei1, h⟩ := bind_eq_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     obtain ⟨hi2Val, hi2Lt⟩ := env_id_spec hi2
     have hi2NeNone : i2 ≠ nbe.NONE := fun heq => by
       have : nbe.NONE.val = 2 ^ 32 - 1 := by unfold nbe.NONE; decide
-      have := congrArg UScalar.val heq; omega
+      exact (Nat.ne_of_lt (Nat.lt_trans hi2Lt (by decide : 2 ^ 30 < 2 ^ 32 - 1))) ((congrArg UScalar.val heq).trans this)
     obtain ⟨hi4Le64, hmLtPow⟩ := u64_leading_zeros_bound m
     have hi4Le64' : i4.val ≤ 64 := hi4Le64
     let newNode : nbe.EnvNode :=
@@ -1163,9 +1354,11 @@ theorem intern_frame_one_spec_gen {W G Δ} {en en' : nbe.Engine} {f : nbe.EnvId}
       intro eq
       rw [eq] at hi2Val
       change 0 = en.s.envs.val.length at hi2Val
-      omega
-    obtain ⟨hready2, hentries⟩ := id_index_insert_spec envIdCodec hready1 hres live hei1
-    let en1 : nbe.Engine := { en with s := { en.s with envs := envs1, frame_ids := ei1 } }
+      exact (Nat.ne_of_lt hne) hi2Val
+    obtain ⟨ei1, region1, hf, he, inserted⟩ :=
+      frame_insert hash envs1 en.s.frame_values change hres live h
+    subst f en'
+    let en1 : nbe.Engine := { en with s := { en.s with envs := envs1, frame_ids := ei1 }, region := region1 }
     have hx : StoreExtends (EngineRd en) (EngineRd en1) :=
       { levels := fun _ _ h => h
         vals := fun _ _ h => h
@@ -1189,7 +1382,7 @@ theorem intern_frame_one_spec_gen {W G Δ} {en en' : nbe.Engine} {f : nbe.EnvId}
     have hrepNew : EnvRep (EngineRd en1) i2 (σ.sparseWindow [idx] 0 i4.val) := by
       refine sparse_window_frame_vals (tail := 0) hx hnewAt hfwNe hfwNotDense rfl
         (hx.substOpt hsub) (by change i4.val = i4.val + 0; rfl) ?_ ?_
-        (fun _ => ⟨hi4Le64, hmLtPow⟩) (fun h0 => by omega)
+        (fun _ => ⟨hi4Le64, hmLtPow⟩) (fun h0 => False.elim (Nat.lt_irrefl 0 h0))
       · intro i hi
         change m.val.testBit i = true ↔ 0 + i ∈ [idx]
         rw [hmEq, Nat.zero_add, Nat.testBit_two_pow, List.mem_singleton]
@@ -1204,32 +1397,21 @@ theorem intern_frame_one_spec_gen {W G Δ} {en en' : nbe.Engine} {f : nbe.EnvId}
         simp [frameValue, Rd.EnvCore.region, Rd.EnvCore.ofNode, newNode, hmEq]
     have hfresh : (EngineRd en).envAt i2 = none := by
       simp only [Rd.envAt, Option.map_eq_none_iff]
-      exact List.getElem?_eq_none (by omega)
+      exact List.getElem?_eq_none (Nat.le_of_eq hi2Len.symm)
     let oNew := LocalOrigin.joinList ([v].map G.handles.val)
     let G' := G.withEnv i2 oNew
     have hg : GhostExtends G G' (EngineRd en) := Ghost.withEnv_extends hfresh
     have hGi2 : G'.handles.env i2 = oNew := by simp [G', Ghost.withEnv]
-    have hfids : FrameIdsOK G' (EngineRd en1) := by
-      intro f0 hf0
-      rcases hentries f0 hf0 with hold | rfl
-      · obtain ⟨nd0, σ0, vs, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ :=
-          hinv.cache.keyEnv.frameIds f0 (hsub1 f0 hold)
-        have hmapEq : vs.map G'.handles.val = vs.map G.handles.val := rfl
-        refine ⟨nd0, σ0, vs, hx.envs _ _ h1, h2.mono hx, h3, h4, h5, h6, h7, ?_,
-          by rw [hmapEq, hg.envOrigin h2]; exact h9⟩
-        rcases h8 with ⟨h1', h2', h3'⟩ | ⟨hne1, hfv⟩
-        · exact .inl ⟨h1', h2', h3'⟩
-        · exact .inr ⟨hne1, fun k hk => hfv k hk⟩
-      · refine ⟨Rd.EnvCore.ofNode newNode, σ.sparseWindow [idx] 0 i4.val, [v],
-          hnewAt, hrepNew, hfwNe, hfwNotDense, hi4Le64, hmLtPow,
-          by change 1 = (maskIndices 64 m.val).length; rw [hmaskList]; rfl, ?_, ?_⟩
-        · refine .inl ⟨rfl, rfl, ?_⟩
-          obtain ⟨a, _, ha⟩ := hcell
-          exact ReadsVal.isSome (ha.mono hx)
-        · rw [hGi2]
-          have hmapEq : [v].map G'.handles.val = [v].map G.handles.val := rfl
-          rw [hmapEq]
-          exact .refl _
+    have hfids : FrameEntry G' (EngineRd en1) i2 := by
+      refine ⟨Rd.EnvCore.ofNode newNode, σ.sparseWindow [idx] 0 i4.val, [v],
+        hnewAt, hrepNew, hfwNe, hfwNotDense, hi4Le64, hmLtPow,
+        by change 1 = (maskIndices 64 m.val).length; rw [hmaskList]; rfl, ?_, ?_⟩
+      · refine .inl ⟨rfl, rfl, ?_⟩
+        obtain ⟨a, _, ha⟩ := hcell
+        exact ReadsVal.isSome (ha.mono hx)
+      · rw [hGi2]
+        have hmapEq : [v].map G'.handles.val = [v].map G.handles.val := rfl
+        rw [hmapEq]
     have henvOrigin1 : ∀ j u, EnvHasCell (EngineRd en1) i2 j u → UsableBy oNew (G.handles.val u) := by
       intro j u hcell0
       have huEq : u = v := by
@@ -1256,7 +1438,7 @@ theorem intern_frame_one_spec_gen {W G Δ} {en en' : nbe.Engine} {f : nbe.EnvId}
       exact origin_mem_joinList_refines (by simp) (by intro o ho; simp at ho; subst ho; exact hvAllow)
     have hinv1 : Inv W G' Δ en1 :=
       hinv.append_frame (values := en.s.frame_values) (oNew := oNew) henvs1Val rfl rfl
-        hfwNe hi2Len hi2Lt hi2NeNone hready2 hx hg hrepNew hfids henvOrigin1
+        hfwNe hi2Len hi2Lt hi2NeNone inserted hx hg hrepNew hfids henvOrigin1
     refine ⟨G', σ.sparseWindow [idx] 0 i4.val, newNode,
       ⟨hinv1, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
       hrepNew, hnewGet, hfwNe, hfwNotDense, hi4Le64, rfl, rfl, ?_, ?_, hGi2 ▸ hcapRef⟩
@@ -1325,6 +1507,42 @@ private theorem sparse_window_mask {m : U64} {width : Nat} (σ : CEnv)
     rw [CEnv.sparseWindow_cell]
     simp [hltLen, maskIndices_mem, hi, hbit]
 
+private theorem captured_window {R S : Rd} {f : nbe.EnvId} {node : nbe.EnvNode}
+    {σ : CEnv} {m : U64} {vs : List nbe.V}
+    (hx : StoreExtends R S)
+    (read : S.envAt f = some (Rd.EnvCore.ofNode node))
+    (framed : frameWord node.link ≠ nbe.NONE)
+    (sparse : isDenseFrameWord (frameWord node.link) = false)
+    (hs : R.SubstOptReads node.subst σ.substOpt)
+    (mask : node.presence = m) (width : node.len.val ≤ 64)
+    (bound : node.presence.val < 2 ^ node.len.val)
+    (many : ∀ i, m.val ≠ 2 ^ i)
+    (hlen : vs.length = (maskIndices 64 m.val).length)
+    (cells : ∀ k (hk : k < vs.length),
+      ∃ a, σ.cell ((maskIndices 64 m.val)[k]'(hlen ▸ hk)) = some a ∧ ReadsVal R (vs[k]'hk) a)
+    (values : ∀ k (hk : k < vs.length),
+      S.s.frame_values.val[(frameWord node.link).val + k]? = some (vs[k]'hk)) :
+    EnvRep S f (σ.sparseWindow (maskIndices 64 m.val) 0 node.len.val) := by
+  refine sparse_window_frame_vals (tail := 0) hx read framed sparse rfl (hx.substOpt hs) rfl
+    ?_ ?_ (fun _ => ⟨width, bound⟩) (fun h => False.elim (Nat.lt_irrefl 0 h))
+  · intro i hi
+    change node.presence.val.testBit i = true ↔ 0 + i ∈ maskIndices 64 m.val
+    rw [mask, Nat.zero_add, maskIndices_mem]
+    exact ⟨fun ht => ⟨Nat.lt_of_lt_of_le hi width, ht⟩, fun ⟨_, ht⟩ => ht⟩
+  · intro i hi hbit
+    change node.presence.val.testBit i = true at hbit
+    rw [mask] at hbit
+    have idx := maskIndices_at (Nat.lt_of_lt_of_le hi width) hbit
+    have lt : bitsBelow m.val i < vs.length := by
+      rw [hlen]; exact (List.getElem?_eq_some_iff.mp idx).1
+    rw [List.getElem?_eq_getElem (hlen ▸ lt)] at idx
+    obtain ⟨a, cell, value⟩ := cells _ lt
+    rw [Option.some.inj idx] at cell
+    refine ⟨_, a, ?_, by simpa using cell, value⟩
+    unfold frameValue
+    simp only [Rd.EnvCore.region, Rd.EnvCore.ofNode, mask, many i, ↓reduceIte]
+    exact values _ lt
+
 private theorem intern_frame_found {W G Δ} {en : nbe.Engine} {foundId : nbe.EnvId}
     {subst : U32} {m : U64} {captured : Slice nbe.V} {σ : CEnv} {o : LocalOrigin}
     (hinv : Inv W G Δ en)
@@ -1335,12 +1553,12 @@ private theorem intern_frame_found {W G Δ} {en : nbe.Engine} {foundId : nbe.Env
         ReadsVal (EngineRd en) (captured.val[k]'hk) a ∧ UsableBy o (G.handles.val (captured.val[k]'hk)))
     (hcapLenNe1 : captured.val.length ≠ 1) (hnotPow : ∀ i, m.val ≠ 2 ^ i)
     (hcapRef : (LocalOrigin.joinList (captured.val.map G.handles.val)).Refines o)
-    {ei : nbe.env_index.IdIndex nbe.EnvId} (hready1 : IdIndexReady ei)
-    (hsub1 : ∀ i, IdIndexHas envIdCodec ei i → IdIndexHas envIdCodec en.s.frame_ids i)
-    (hmem : IdIndexHas envIdCodec ei foundId)
-    (hmatch : nbe.Engine.intern_frame.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
+    {ei : FrameIndex} {region : ActiveFrame}
+    (change : FrameChange en ei region (fun _ => False))
+    (entry : FrameEntry G (EngineRd en) foundId)
+    (hmatch : nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
       (en.s.envs, subst, m, en.s.frame_values, captured) foundId = ok true) :
-    let en' := { en with s := { en.s with frame_ids := ei } }
+    let en' := { en with s := { en.s with frame_ids := ei }, region }
     ∃ G' σ' fnd,
       EnginePost W G Δ en en' G' ∧
       EnvRep (EngineRd en') foundId σ' ∧
@@ -1353,7 +1571,7 @@ private theorem intern_frame_found {W G Δ} {en : nbe.Engine} {foundId : nbe.Env
   dsimp only
   obtain ⟨fnd, start, hfndGet, hstartOk, hsubEq, hmEq, hfvMatch⟩ := intern_frame_match hmatch
   obtain ⟨node, σf, vs, hndAt, hfRep, hfsNe, hnotDense, hlen64, hltPow, hvsLen, hfvVs, hfu⟩ :=
-    hinv.cache.keyEnv.frameIds foundId (hsub1 foundId hmem)
+    entry
   have hndEq : node = Rd.EnvCore.ofNode fnd := by
     have : (EngineRd en).envAt foundId = some (Rd.EnvCore.ofNode fnd) := by simp [Rd.envAt, hfndGet]
     rw [this] at hndAt; exact Option.some.inj hndAt.symm
@@ -1379,45 +1597,19 @@ private theorem intern_frame_found {W G Δ} {en : nbe.Engine} {foundId : nbe.Env
     rw [h1] at h2
     exact Option.some.inj h2
   subst hvsEq
-  have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with frame_ids := ei } }) :=
+  have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with frame_ids := ei }, region }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  have hlen64' : fnd.len.val ≤ 64 := hlen64
-  have hσfWin : EnvRep (EngineRd en) foundId (σ.sparseWindow (maskIndices 64 m.val) 0 fnd.len.val) := by
-    have hsubF : (EngineRd en).SubstOptReads (Rd.EnvCore.ofNode fnd).subst σ.substOpt := by
-      change (EngineRd en).SubstOptReads fnd.subst σ.substOpt
-      rw [hsubEq]; exact hsub
-    refine sparse_window_frame_vals (tail := 0) (.refl _) hndAt hfsNe hnotDense rfl
-      hsubF (by simp [Rd.EnvCore.ofNode]) ?_ ?_ (fun _ => ⟨hlen64', hltPow⟩) (fun h0 => by omega)
-    · intro i hi
-      change i < fnd.len.val at hi
-      change fnd.presence.val.testBit i = true ↔ 0 + i ∈ maskIndices 64 m.val
-      rw [hmEq, Nat.zero_add, maskIndices_mem]
-      exact ⟨fun ht => ⟨by omega, ht⟩, fun ⟨_, ht⟩ => ht⟩
-    · intro i hi hbit
-      change i < fnd.len.val at hi
-      change fnd.presence.val.testBit i = true at hbit
-      rw [hmEq] at hbit
-      have hbi : bitsBelow m.val i < captured.val.length := by
-        rw [hlen]
-        exact (List.getElem?_eq_some_iff.mp (maskIndices_at (by omega : i < 64) hbit)).1
-      have hidx := maskIndices_at (by omega : i < 64) hbit
-      have hgetIdx : (maskIndices 64 m.val)[bitsBelow m.val i]'(hlen ▸ hbi) = i := by
-        have h1 := List.getElem?_eq_getElem (hlen ▸ hbi)
-        rw [h1] at hidx; exact Option.some.inj hidx
-      obtain ⟨a0, hσ0, hva0, _⟩ := hcells (bitsBelow m.val i) hbi
-      rw [hgetIdx] at hσ0
-      refine ⟨captured.val[bitsBelow m.val i]'hbi, a0, ?_, by simpa using hσ0, hva0⟩
-      unfold frameValue
-      simp only [Rd.EnvCore.region, Rd.EnvCore.ofNode, hmEq, hnotPow i, ↓reduceIte]
-      exact hfvMatch _ hbi
+  have hσfWin := captured_window (σ := σ) (vs := captured.val) (.refl _) hndAt hfsNe hnotDense
+    (by rw [hsubEq]; exact hsub) hmEq hlen64 hltPow hnotPow hlen
+    (fun k hk => let ⟨a, cell, value, _⟩ := hcells k hk; ⟨a, cell, value⟩) hfvMatch
   have hσfEq : σf = σ.sparseWindow (maskIndices 64 m.val) 0 fnd.len.val :=
     Reads.functional hfRep hσfWin
   subst hσfEq
-  have hinv' := hinv.frame_ids_probe hready1 hsub1
+  have hinv' := hinv.frame_ids_probe change
   have hmask := sparse_window_mask (m := m) (width := fnd.len.val) σ (by rw [← hmEq]; exact hltPow)
   refine ⟨G, σ.sparseWindow (maskIndices 64 m.val) 0 fnd.len.val, fnd,
     ⟨hinv', hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
-    hfRep.mono hx, hfndGet, hfsNe, hnotDense, hlen64, hmEq, rfl, hmask.1, hmask.2, hfu.trans hcapRef⟩
+    hfRep.mono hx, hfndGet, hfsNe, hnotDense, hlen64, hmEq, rfl, hmask.1, hmask.2, by rw [hfu]; exact hcapRef⟩
 
 private theorem captured_frame_cell {R : Rd} {i2 : nbe.EnvId} {newNode : nbe.EnvNode}
     {captured : Slice nbe.V} {j : Nat} {v : nbe.V}
@@ -1477,7 +1669,7 @@ private theorem intern_frame_many {W G Δ} {en en' : nbe.Engine} {f : nbe.EnvId}
       σ'.substOpt = σ.substOpt ∧ σ'.Restricts σ ∧
       (∀ i, i < 64 → m.val.testBit i = true → σ'.cell i = σ.cell i) ∧
       UsableBy o (G'.handles.env f) := by
-  unfold nbe.Engine.intern_frame at h
+  rw [Region.intern_frame_route] at h; unfold nbe.Engine.intern_frame_inner at h
   simp only [hlen1, ↓reduceIte] at h
   have hcapLenNe1 : captured.val.length ≠ 1 := by
     intro heq
@@ -1501,12 +1693,36 @@ private theorem intern_frame_many {W G Δ} {en en' : nbe.Engine} {f : nbe.EnvId}
     obtain ⟨v, hv, rfl⟩ := List.mem_map.mp ho
     exact hcapUs v hv
   obtain ⟨hash, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨p, ei⟩, hprobe, h⟩ := bind_eq_ok h
-  obtain ⟨hready1, hsub1, hres⟩ := id_index_probe_spec envIdCodec _ _ hinv.clearable.frame_ids hprobe
+  obtain ⟨action, sel, h⟩ := bind_eq_ok h
+  let matchesFrame := nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
+    (en.s.envs, subst, m, en.s.frame_values, captured)
+  have selected := select_frame hinv hash
+    nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
+    nbe.Engine.intern_frame_inner.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32
+    (en.s.envs, subst, m, en.s.frame_values, captured) (en.s.envs, en.s.frame_values)
+    (fun mark => do
+      let last ← core.slice.Slice.last captured
+      core.option.Option.is_none_or
+        nbe.Engine.intern_frame_inner.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1VBool last mark)
+    (fun ei r p => (ei, r, p)) (action := action)
+    (by simpa only [Aeneas.Std.bind_assoc, lift, bind_ok, decide_eq_true_eq, envIdCodec] using! sel)
+  have found :
+      ∀ (ei : FrameIndex) (region : ActiveFrame), FrameChange en ei region (fun _ => False) →
+      ∀ x, FrameEntry G (EngineRd en) x → matchesFrame x = ok true →
+        frameTarget W G Δ en { en with s := { en.s with frame_ids := ei }, region } x o m σ := by
+    intro ei region change x entry eq
+    exact intern_frame_found hinv hsub hlen hcells hcapLenNe1 hnotPow hcapRef change entry eq
+  rcases selected with ⟨x, rfl, entry, matched⟩ | ⟨ei, region, p, rfl, change, hres⟩
+  · cases Result.ok_injective h
+    apply found en.s.frame_ids en.region _ _ entry matched
+    refine ⟨hinv.clearable.frame_ids, fun _ mem => .inl mem, ?_⟩
+    cases mode : en.region with
+    | none => rfl
+    | some a => exact ⟨_, rfl, rfl, rfl, (hinv.intern a mode).frameReady, fun _ mem => .inl mem⟩
   cases p with
   | Found foundId =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact intern_frame_found hinv hsub hlen hcells hcapLenNe1 hnotPow hcapRef hready1 hsub1 hres.1 hres.2
+    exact found ei region change _ hres.1 hres.2
   | Vacant slot =>
     obtain ⟨start, hstart, h⟩ := bind_eq_ok h
     obtain ⟨values, hvalues, h⟩ := bind_eq_ok h
@@ -1515,8 +1731,6 @@ private theorem intern_frame_many {W G Δ} {en en' : nbe.Engine} {f : nbe.EnvId}
     let i4 := U32.wrapping_sub 64#u32 (core.num.U64.leading_zeros m)
     rw [env_pruned_val, bind_ok] at h
     obtain ⟨envs1, henvs1, h⟩ := bind_eq_ok h
-    obtain ⟨ei1, hei1, h⟩ := bind_eq_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     obtain ⟨hstartVal, hstartLt30⟩ := frame_id_spec hstart
     obtain ⟨_, hstartNe, hstartNotDense⟩ := frame_id_not_dense hstart
     have hfvVal : values.val = en.s.frame_values.val ++ captured.val :=
@@ -1524,7 +1738,7 @@ private theorem intern_frame_many {W G Δ} {en en' : nbe.Engine} {f : nbe.EnvId}
     obtain ⟨hi2Val, hi2Lt⟩ := env_id_spec hi2
     have hi2NeNone : i2 ≠ nbe.NONE := fun heq => by
       have : nbe.NONE.val = 2 ^ 32 - 1 := by unfold nbe.NONE; decide
-      have := congrArg UScalar.val heq; omega
+      exact (Nat.ne_of_lt (Nat.lt_trans hi2Lt (by decide : 2 ^ 30 < 2 ^ 32 - 1))) ((congrArg UScalar.val heq).trans this)
     obtain ⟨hi4Le64, hmLtPow⟩ := u64_leading_zeros_bound m
     have hi4Le64' : i4.val ≤ 64 := hi4Le64
     let newNode : nbe.EnvNode :=
@@ -1536,9 +1750,11 @@ private theorem intern_frame_many {W G Δ} {en en' : nbe.Engine} {f : nbe.EnvId}
       intro eq
       rw [eq] at hi2Val
       change 0 = en.s.envs.val.length at hi2Val
-      omega
-    obtain ⟨hready2, hentries⟩ := id_index_insert_spec envIdCodec hready1 hres live hei1
-    let en1 : nbe.Engine := { en with s := { en.s with envs := envs1, frame_values := values, frame_ids := ei1 } }
+      exact (Nat.ne_of_lt hne) hi2Val
+    obtain ⟨ei1, region1, hf, he, inserted⟩ :=
+      frame_insert hash envs1 values change hres live h
+    subst f en'
+    let en1 : nbe.Engine := { en with s := { en.s with envs := envs1, frame_values := values, frame_ids := ei1 }, region := region1 }
     have hx : StoreExtends (EngineRd en) (EngineRd en1) :=
       { levels := fun _ _ h => h
         vals := fun _ _ h => h
@@ -1570,65 +1786,31 @@ private theorem intern_frame_many {W G Δ} {en en' : nbe.Engine} {f : nbe.EnvId}
       change values.val[start.val + k]? = some (captured.val[k]'hk)
       rw [hfvVal, hstartLen, List.getElem?_append_right (Nat.le_add_right _ _),
         Nat.add_sub_cancel_left, List.getElem?_eq_getElem hk]
-    have hrepNew : EnvRep (EngineRd en1) i2 (σ.sparseWindow (maskIndices 64 m.val) 0 i4.val) := by
-      refine sparse_window_frame_vals (tail := 0) hx hnewAt
-        (by change frameWord newNode.link ≠ nbe.NONE; rw [hfwNew]; exact hstartNe)
-        (by change isDenseFrameWord (frameWord newNode.link) = false; rw [hfwNew]; exact hstartNotDense)
-        rfl (hx.substOpt hsub) (by change i4.val = i4.val + 0; rfl) ?_ ?_
-        (fun _ => ⟨hi4Le64, hmLtPow⟩) (fun h0 => by omega)
-      · intro i hi
-        change i < i4.val at hi
-        change m.val.testBit i = true ↔ 0 + i ∈ maskIndices 64 m.val
-        rw [Nat.zero_add, maskIndices_mem]
-        exact ⟨fun ht => ⟨by omega, ht⟩, fun ⟨_, ht⟩ => ht⟩
-      · intro i hi hbit
-        change i < i4.val at hi
-        change m.val.testBit i = true at hbit
-        have hbi : bitsBelow m.val i < captured.val.length := by
-          rw [hlen]
-          exact (List.getElem?_eq_some_iff.mp (maskIndices_at (by omega : i < 64) hbit)).1
-        have hidx := maskIndices_at (by omega : i < 64) hbit
-        have hgetIdx : (maskIndices 64 m.val)[bitsBelow m.val i]'(hlen ▸ hbi) = i := by
-          have h1 := List.getElem?_eq_getElem (hlen ▸ hbi)
-          rw [h1] at hidx; exact Option.some.inj hidx
-        obtain ⟨a0, hσ0, hva0, _⟩ := hcells (bitsBelow m.val i) hbi
-        rw [hgetIdx] at hσ0
-        refine ⟨captured.val[bitsBelow m.val i]'hbi, a0, ?_, by simpa using hσ0, hva0⟩
-        unfold frameValue
-        simp only [Rd.EnvCore.region, Rd.EnvCore.ofNode, newNode, hfwNew, hnotPow i, ↓reduceIte]
-        exact hfvAt _ hbi
+    have hrepNew := captured_window (σ := σ) (vs := captured.val) hx hnewAt
+      (by rw [hfwNew]; exact hstartNe) (by rw [hfwNew]; exact hstartNotDense)
+      hsub rfl hi4Le64 hmLtPow hnotPow hlen
+      (fun k hk => let ⟨a, cell, value, _⟩ := hcells k hk; ⟨a, cell, value⟩)
+      (by rw [hfwNew]; exact hfvAt)
     have hfresh : (EngineRd en).envAt i2 = none := by
       simp only [Rd.envAt, Option.map_eq_none_iff]
-      exact List.getElem?_eq_none (by omega)
+      exact List.getElem?_eq_none (Nat.le_of_eq hi2Len.symm)
     let oNew := LocalOrigin.joinList (captured.val.map G.handles.val)
     let G' := G.withEnv i2 oNew
     have hg : GhostExtends G G' (EngineRd en) := Ghost.withEnv_extends hfresh
     have hGi2 : G'.handles.env i2 = oNew := by simp [G', Ghost.withEnv]
-    have hfids : FrameIdsOK G' (EngineRd en1) := by
-      intro f0 hf0
-      rcases hentries f0 hf0 with hold | rfl
-      · obtain ⟨nd0, σ0, vs, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ :=
-          hinv.cache.keyEnv.frameIds f0 (hsub1 f0 hold)
-        have hmapEq : vs.map G'.handles.val = vs.map G.handles.val := rfl
-        refine ⟨nd0, σ0, vs, hx.envs _ _ h1, h2.mono hx, h3, h4, h5, h6, h7, ?_,
-          by rw [hmapEq, hg.envOrigin h2]; exact h9⟩
-        rcases h8 with ⟨h1', h2', h3'⟩ | ⟨hne1, hfv⟩
-        · exact .inl ⟨h1', h2', h3'⟩
-        · exact .inr ⟨hne1, fun k hk =>
-            let ⟨hfv', hv'⟩ := hfv k hk; ⟨hx.frame_values _ _ hfv', hv'⟩⟩
-      · refine ⟨Rd.EnvCore.ofNode newNode, σ.sparseWindow (maskIndices 64 m.val) 0 i4.val,
-          captured.val, hnewAt, hrepNew,
-          by change frameWord newNode.link ≠ nbe.NONE; rw [hfwNew]; exact hstartNe,
-          by change isDenseFrameWord (frameWord newNode.link) = false; rw [hfwNew]; exact hstartNotDense,
-          hi4Le64, hmLtPow, hlen, ?_, ?_⟩
-        · refine .inr ⟨hcapLenNe1, fun k hk => ?_⟩
-          refine ⟨by change en1.s.frame_values.val[(frameWord newNode.link).val + k]? = _; rw [hfwNew]; exact hfvAt k hk, ?_⟩
-          obtain ⟨a, _, ha, _⟩ := hcells k hk
-          exact ReadsVal.isSome (ha.mono hx)
-        · rw [hGi2]
-          have hmapEq : captured.val.map G'.handles.val = captured.val.map G.handles.val := rfl
-          rw [hmapEq]
-          exact .refl _
+    have hfids : FrameEntry G' (EngineRd en1) i2 := by
+      refine ⟨Rd.EnvCore.ofNode newNode, σ.sparseWindow (maskIndices 64 m.val) 0 i4.val,
+        captured.val, hnewAt, hrepNew,
+        by change frameWord newNode.link ≠ nbe.NONE; rw [hfwNew]; exact hstartNe,
+        by change isDenseFrameWord (frameWord newNode.link) = false; rw [hfwNew]; exact hstartNotDense,
+        hi4Le64, hmLtPow, hlen, ?_, ?_⟩
+      · refine .inr ⟨hcapLenNe1, fun k hk => ?_⟩
+        refine ⟨by change en1.s.frame_values.val[(frameWord newNode.link).val + k]? = _; rw [hfwNew]; exact hfvAt k hk, ?_⟩
+        obtain ⟨a, _, ha, _⟩ := hcells k hk
+        exact ReadsVal.isSome (ha.mono hx)
+      · rw [hGi2]
+        have hmapEq : captured.val.map G'.handles.val = captured.val.map G.handles.val := rfl
+        rw [hmapEq]
     have henvOrigin1 : ∀ j v, EnvHasCell (EngineRd en1) i2 j v → UsableBy oNew (G.handles.val v) := by
       intro j v hcell0
       have hmemV : v ∈ captured.val :=
@@ -1640,7 +1822,7 @@ private theorem intern_frame_many {W G Δ} {en en' : nbe.Engine} {f : nbe.EnvId}
         (fun o ho => let ⟨u, hu, huEq⟩ := List.mem_map.mp ho; huEq ▸ hcapAllow u hu)
     have hinv1 : Inv W G' Δ en1 :=
       hinv.append_frame (values := values) (oNew := oNew) henvs1Val rfl rfl
-        (by rw [hfwNew]; exact hstartNe) hi2Len hi2Lt hi2NeNone hready2 hx hg hrepNew hfids henvOrigin1
+        (by rw [hfwNew]; exact hstartNe) hi2Len hi2Lt hi2NeNone inserted hx hg hrepNew hfids henvOrigin1
     have hmask := sparse_window_mask (m := m) (width := i4.val) σ hmLtPow
     refine ⟨G', σ.sparseWindow (maskIndices 64 m.val) 0 i4.val, newNode,
       ⟨hinv1, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
@@ -1669,7 +1851,7 @@ theorem intern_frame_spec_gen {W G Δ} {en en' : nbe.Engine} {f : nbe.EnvId}
       (∀ i, i < 64 → m.val.testBit i = true → σ'.cell i = σ.cell i) ∧
       UsableBy o (G'.handles.env f) := by
   by_cases hlen1 : Slice.len captured = 1#usize
-  · unfold nbe.Engine.intern_frame at h
+  · rw [Region.intern_frame_route] at h; unfold nbe.Engine.intern_frame_inner at h
     simp only [hlen1, ↓reduceIte] at h
     obtain ⟨v, hv, h⟩ := bind_eq_ok h
     have hcapLen1 : captured.val.length = 1 := by
@@ -2796,7 +2978,9 @@ theorem Inv.setPruned {W G Δ} {en : nbe.Engine} {env1 f : nbe.EnvId}
         have nonempty : 0 < envs'.val.length := by simpa [henvs'Val] using (show 0 < en.s.envs.val.length by omega)
         simp [en', empty] at nonempty⟩ }
   have hinv' : Inv W G Δ en' :=
-    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl rfl
+    { intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
+      world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
       clearable := hcl'
       localEvalClearable := hinv.localEvalClearable
@@ -3047,6 +3231,20 @@ theorem prune_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {m : U64}
     · obtain ⟨enNode, henNode, h⟩ := bind_eq_ok h
       have henNodeGet := vec_index_usize_eq_k henNode
       rw [cast_u32_usize_val] at henNodeGet
+      simp only [nbe.region.Engine.in_region, bind_ok] at h
+      split at h
+      · obtain ⟨_, _, h⟩ := bind_eq_ok h
+        split at h
+        · obtain ⟨⟨en1, back⟩, hmut, h⟩ := bind_eq_ok h
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          obtain ⟨rfl, hback⟩ := vec_index_mut_usize_eq_k (by rwa [cast_u32_usize_val]) hmut
+          subst hback
+          have hpost2 := Inv.setPruned hpost1.inv henNodeGet (hrep.mono hpost1.ext) hrepF hfGet
+            hfsNe hnotDense hlen64 hsubEq hres (hmF ▸ hag) (by rw [hpost1.ghost.envOrigin hrep]; exact hu)
+            (fun _ hsl => .inr (.inl hsl))
+          exact ⟨G', hpost1.trans hpost2, σ', hrepF.mono hpost2.ext, hsubEq, hres, hag, hu⟩
+        · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨G', hpost1, σ', hrepF, hsubEq, hres, hag, hu⟩
       obtain ⟨bPr, hbPr, h⟩ := bind_eq_ok h
       cases bPr with
       | true =>

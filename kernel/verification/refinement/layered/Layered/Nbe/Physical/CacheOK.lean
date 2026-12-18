@@ -640,9 +640,8 @@ def ExactVarsEntry (W : World) (e : U32) (vars : alloc.vec.Vec U32) : Prop :=
 def ExactVarsOK (W : World) (R : Rd) : Prop :=
   ∀ e vars, (e, vars) ∈ R.s.exact_vars.contents.entries → ExactVarsEntry W e vars
 
-/-- Soundness invariant for the interned pruned-frame index `s.frame_ids`. -/
-def FrameIdsOK (G : Ghost) (R : Rd) : Prop :=
-  ∀ (f : nbe.EnvId), EnvIndexHas R.s.frame_ids f →
+/-- Physical captures and their exact origin, shared by both frame indexes. -/
+def FrameEntry (G : Ghost) (R : Rd) (f : nbe.EnvId) : Prop :=
     ∃ (node : Rd.EnvCore) (σ : CEnv) (vs : List nbe.V),
       R.envAt f = some node ∧ EnvRep R f σ ∧
       node.frame_start ≠ nbe.NONE ∧ isDenseFrameWord node.frame_start = false ∧
@@ -652,7 +651,35 @@ def FrameIdsOK (G : Ghost) (R : Rd) : Prop :=
        (vs.length ≠ 1 ∧ ∀ (k : Nat) (hk : k < vs.length),
          R.s.frame_values.val[node.frame_start.val + k]? = some (vs[k]'hk) ∧
          (R.slotVal (vs[k]'hk)).isSome)) ∧
-      UsableBy (LocalOrigin.joinList (vs.map G.handles.val)) (G.handles.env f)
+      G.handles.env f = LocalOrigin.joinList (vs.map G.handles.val)
+
+theorem FrameEntry.mono {G G' R R' f} (h : FrameEntry G R f)
+    (hx : StoreExtends R R') (hg : GhostExtends G G' R) : FrameEntry G' R' f := by
+    obtain ⟨node, σ, vs, hnd, hrep, hfs, hdense, hlen, hlt, hvslen, hfv, hu⟩ := h
+    have hmapEq : vs.map G'.handles.val = vs.map G.handles.val := by
+      apply List.map_congr_left
+      intro v hv
+      rcases hfv with ⟨_, rfl, hvalSome⟩ | ⟨_, hfv⟩
+      · simp only [List.mem_singleton] at hv; subst hv
+        obtain ⟨x, hx0⟩ := Option.isSome_iff_exists.mp hvalSome
+        exact hg.vals _ x hx0
+      · obtain ⟨k, hkLt, hkv⟩ := List.getElem_of_mem hv
+        subst hkv
+        obtain ⟨x, hx0⟩ := Option.isSome_iff_exists.mp (hfv k hkLt).2
+        exact hg.vals _ x hx0
+    refine ⟨node, σ, vs, hx.envs _ _ hnd, hrep.mono hx, hfs, hdense, hlen, hlt, hvslen, ?_, ?_⟩
+    · rcases hfv with ⟨h1, h2, hvalSome⟩ | ⟨hne1, hfv⟩
+      · obtain ⟨x, hx0⟩ := Option.isSome_iff_exists.mp hvalSome
+        exact .inl ⟨h1, h2, by simp [hx.vals _ x hx0]⟩
+      · refine .inr ⟨hne1, fun k hkLt => ?_⟩
+        obtain ⟨h1, h2⟩ := hfv k hkLt
+        obtain ⟨x, hx0⟩ := Option.isSome_iff_exists.mp h2
+        exact ⟨hx.frame_values _ _ h1, by simp [hx.vals _ x hx0]⟩
+    · rw [hmapEq, hg.envOrigin hrep]; exact hu
+
+/-- Soundness invariant for the interned pruned-frame index. -/
+def FrameIdsOK (G : Ghost) (R : Rd) : Prop :=
+  ∀ (f : nbe.EnvId), EnvIndexHas R.s.frame_ids f → FrameEntry G R f
 
 /-- Soundness invariant for the per-node 1-entry pruning cache (`nd.pruned`) and the
 direct-mapped overflow cache (`s.pruned_cache`). -/
@@ -736,29 +763,7 @@ theorem KeyEnvCacheOK.mono {W G G'} {R R' : Rd}
     (hspKeys : ∀ k e, TableHas R'.s.sparse_keys k e → TableHas R.s.sparse_keys k e) :
     KeyEnvCacheOK W G' R' where
   exactVars e vars hm := hk.exactVars e vars (hexact e vars hm)
-  frameIds f hf := by
-    obtain ⟨node, σ, vs, hnd, hrep, hfs, hdense, hlen, hlt, hvslen, hfv, hu⟩ :=
-      hk.frameIds f (hfids f hf)
-    have hmapEq : vs.map G'.handles.val = vs.map G.handles.val := by
-      apply List.map_congr_left
-      intro v hv
-      rcases hfv with ⟨_, rfl, hvalSome⟩ | ⟨_, hfv⟩
-      · simp only [List.mem_singleton] at hv; subst hv
-        obtain ⟨x, hx0⟩ := Option.isSome_iff_exists.mp hvalSome
-        exact hg.vals _ x hx0
-      · obtain ⟨k, hkLt, hkv⟩ := List.getElem_of_mem hv
-        subst hkv
-        obtain ⟨x, hx0⟩ := Option.isSome_iff_exists.mp (hfv k hkLt).2
-        exact hg.vals _ x hx0
-    refine ⟨node, σ, vs, hx.envs _ _ hnd, hrep.mono hx, hfs, hdense, hlen, hlt, hvslen, ?_, ?_⟩
-    · rcases hfv with ⟨h1, h2, hvalSome⟩ | ⟨hne1, hfv⟩
-      · obtain ⟨x, hx0⟩ := Option.isSome_iff_exists.mp hvalSome
-        exact .inl ⟨h1, h2, by simp [hx.vals _ x hx0]⟩
-      · refine .inr ⟨hne1, fun k hkLt => ?_⟩
-        obtain ⟨h1, h2⟩ := hfv k hkLt
-        obtain ⟨x, hx0⟩ := Option.isSome_iff_exists.mp h2
-        exact ⟨hx.frame_values _ _ h1, by simp [hx.vals _ x hx0]⟩
-    · rw [hmapEq, hg.envOrigin hrep]; exact hu
+  frameIds f hf := (hk.frameIds f (hfids f hf)).mono hx hg
   pruned := ⟨fun env1 nd hget hne => by
     rcases hpruned env1 nd hget with hold | ⟨hp0, _⟩
     · obtain ⟨σ, σ', pnd, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := hk.pruned.1 env1 nd hold hne
