@@ -1,29 +1,34 @@
 #!/usr/bin/env bash
-# release/cache-publish.sh OUT CACHE: the binary caches that release/cache-package.sh packed into OUT/LEAN/FORMAT/ onto
-# the server's directory CACHE/LEAN/FORMAT/, which it serves as https://leap.mitscha-baude.at/cache/. Each archive is
-# checked, its files (KEY.tar.zst and the ones the pack writes beside it) written beside their place and renamed into it,
-# its .sha256 last: a client reads an archive only with it. A key published already stays as it is.
-# CACHE/LEAN/FORMAT/index.txt lists the keys.
+# release/cache-publish.sh OUT CACHE LEAN FORMAT: the archive that release/cache-package.sh packed into OUT for a release
+# of Lean version LEAN and artifact format FORMAT (its metadata.json's artifactFormat) onto the server's directory
+# CACHE/LEAN/FORMAT/, which it serves as https://leap.mitscha-baude.at/cache/. OUT holds that one archive and nothing
+# else of the server's: OUT/LEAN/FORMAT/KEY.tar.zst, its .sha256 and the files the pack writes beside them as KEY.*. The
+# archive is checked, its files written beside their place and renamed into it, its .sha256 last: a client reads an
+# archive only with it. A key published already stays as it is. CACHE/LEAN/FORMAT/index.txt lists the keys.
 set -euo pipefail
 out=$(realpath "$1")
 cache=$(realpath "$2")
-put() { cp "$1" "$2.tmp" && chmod 644 "$2.tmp" && mv "$2.tmp" "$2"; }
-for dir in "$out"/*/*/; do
-  [ -d "$dir" ] || continue
-  format=$(realpath --relative-to="$out" "$dir")
-  mkdir -p "$cache/$format"
-  chmod a+rX "$cache/${format%/*}" "$cache/$format"
-  for sum in "$dir"*.tar.zst.sha256; do
-    [ -e "$sum" ] || continue
-    key=$(basename "$sum" .tar.zst.sha256)
-    [ ! -e "$cache/$format/$key.tar.zst.sha256" ] || continue
-    (cd "$dir" && sha256sum -c --quiet "$key.tar.zst.sha256")
-    for f in "$dir$key".*; do
-      [ "$f" = "$sum" ] || put "$f" "$cache/$format/${f##*/}"
-    done
-    put "$sum" "$cache/$format/$key.tar.zst.sha256"
-    echo "release/cache-publish.sh: $format/$key"
+lean=$3 format=$4
+[[ $lean =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]] && [[ $format =~ ^[0-9a-f]{64}$ ]] ||
+  { echo "release/cache-publish.sh: not a Lean version and artifact format: $lean $format" >&2; exit 1; }
+dir=$out/$lean/$format
+sums=$(cd "$dir" && ls -- *.tar.zst.sha256)
+[ "$(wc -l <<< "$sums")" = 1 ] || { echo "release/cache-publish.sh: $dir holds not one archive: $(echo $sums)" >&2; exit 1; }
+key=${sums%.tar.zst.sha256}
+[[ $key =~ ^[0-9a-f]{64}$ ]] || { echo "release/cache-publish.sh: not a key: $key" >&2; exit 1; }
+others=$(cd "$out" && find . -mindepth 1 ! -path "./$lean" ! -path "./$lean/$format" ! -path "./$lean/$format/$key.*" ! -name '*.log')
+[ -z "$others" ] || { echo "release/cache-publish.sh: $out holds more than the archive: $(echo $others)" >&2; exit 1; }
+(cd "$dir" && sha256sum -c --quiet "$key.tar.zst.sha256")
+mkdir -p "$cache/$lean/$format"
+chmod a+rX "$cache/$lean" "$cache/$lean/$format"
+if [ ! -e "$cache/$lean/$format/$key.tar.zst.sha256" ]; then
+  put() { cp "$1" "$2.tmp" && chmod 644 "$2.tmp" && mv "$2.tmp" "$2"; }
+  for f in "$dir/$key".*; do
+    [ -f "$f" ] && [ ! -L "$f" ] || { echo "release/cache-publish.sh: $f is not a file" >&2; exit 1; }
+    [ "$f" = "$dir/$key.tar.zst.sha256" ] || put "$f" "$cache/$lean/$format/${f##*/}"
   done
-  (cd "$cache/$format" && ls | sed -n 's/\.tar\.zst\.sha256$//p' | sort) > "$cache/$format/index.txt.tmp"
-  chmod 644 "$cache/$format/index.txt.tmp" && mv "$cache/$format/index.txt.tmp" "$cache/$format/index.txt"
-done
+  put "$dir/$key.tar.zst.sha256" "$cache/$lean/$format/$key.tar.zst.sha256"
+  echo "release/cache-publish.sh: $lean/$format/$key"
+fi
+(cd "$cache/$lean/$format" && ls | sed -n 's/\.tar\.zst\.sha256$//p' | sort) > "$cache/$lean/$format/index.txt.tmp"
+chmod 644 "$cache/$lean/$format/index.txt.tmp" && mv "$cache/$lean/$format/index.txt.tmp" "$cache/$lean/$format/index.txt"

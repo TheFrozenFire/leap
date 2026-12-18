@@ -33,7 +33,8 @@ tagged=$(git -C "$here" ls-remote origin "refs/tags/$tag^{}" "refs/tags/$tag" | 
 from=leap-${revision:0:10}-linux-x86_64 name=leap-$tag-linux-x86_64
 [ ! -e "$out" ] || { echo "release/publish.sh: $out exists" >&2; exit 1; }
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# A publication that fails leaves no OUT: run again, it starts over (a published tag's files are checked, not replaced).
+trap 'status=$?; rm -rf "$work"; [ "$status" = 0 ] || rm -rf "$out"' EXIT
 (cd "$build" && sha256sum -c --quiet SHA256SUMS)
 tar -C "$work" -xzf "$build/$from.tar.gz"
 mv "$work/$from" "$work/$name"
