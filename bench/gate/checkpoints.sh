@@ -22,7 +22,10 @@ write_failure() {
 if [ "$mode" != run ]; then
   rm -rf "$out"
   mkdir -p "$out"
-  msgs=$(mktemp)
+  if ! msgs=$(mktemp) || [ -z "$msgs" ]; then
+    write_failure "failed to create temporary file for cargo build output"
+    exit 1
+  fi
   build_ok=1
   if ! (cd "$repo/leap" && cargo test --release -q --test checkpoints --no-run --message-format=json-render-diagnostics > "$msgs" 2> "$out/build.log"); then
     build_ok=0
@@ -66,7 +69,10 @@ PY
     write_failure "failed to build checkpoints test binary (see checkpoints/build.log)"
     exit 1
   fi
-  printf '%s\n' "$bin" > "$out/checkpoints.bin"
+  if ! printf '%s\n' "$bin" > "$out/checkpoints.bin"; then
+    write_failure "failed to record checkpoints test binary path"
+    exit 1
+  fi
   [ "$mode" != build ] || exit 0
 fi
 
@@ -78,7 +84,10 @@ if [ -z "$bin" ] || [ ! -x "$bin" ]; then
   exit 1
 fi
 
-w=$(mktemp -d /tmp/gate-checkpoints.XXXXXX)
+if ! w=$(mktemp -d /tmp/gate-checkpoints.XXXXXX) || [ -z "$w" ]; then
+  write_failure "failed to create temporary directory for checkpoints run"
+  exit 1
+fi
 trap 'rm -rf "$w"' EXIT
 
 rc=0
