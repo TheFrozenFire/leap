@@ -3,7 +3,7 @@ module
 public import LeapRefinement.EndStatement.Realizes
 
 /-!
-# End Statement: `WorldFamily`, `Coherent`, `QueryPost`, `PhysicalAt`, `ExactAt`, `KernelSound`, Premises, and `KernelConsistentStmt`
+# End Statement: `WorldFamily`, `Coherent`, `QueryPost`, `PhysicalAt`, `ExactAt`, Premises, and `KernelConsistentStmt`
 
 World families, coherence, query postconditions, physical and semantic accounting, premises,
 and consistency for the M1–M3 alphabets (`Allowed 1`, `Allowed 2`, `Allowed 3`). M4 constructs
@@ -686,35 +686,7 @@ def FamilyOKCore (fullInd : Bool) {p : RustPrefix} {J : Selection p}
 def FamilyOK {p : RustPrefix} {J : Selection p} (D : WorldFamily p J) : Prop :=
   FamilyOKCore true D
 
-/-! ### Concrete M1 non-vacuity witnesses (`GoodTranscript`, `BadTranscript`, `M1Witnesses`) -/
-
-/-- Exact 7-call positive M1 transcript:
-`new(1)`, `str_name(0, "D")`, `level(Succ(0)) = one`, `node(Sort(0)) = p`, `node(Sort(one)) = t`,
-`declare(Definition ⟨D, [], t⟩ p Abbrev Safe) = Ok ()`, `flush = Ok ()`, with uncancelled host
-limits, fresh receipt at `e5`, and one-step settled cut at `e6`. -/
-def GoodTranscript (p : RustPrefix) : Prop :=
-  ∃ (e0 e1 e2 e3 e4 e5 e6 : CallEvent)
-    (threads : NonZeroUsize) (iid : InputId)
-    (dName one pNode tNode : U32),
-    p = [e0, e1, e2, e3, e4, e5, e6] ∧
-    (∀ ev ∈ p, ev.hostObs.limitsBefore.cancel = false ∧ ev.hostObs.limitsBefore.maxRecDepth = none) ∧
-    _root_.core.num.nonzero.NonZeroUsizeNonZeroUsizeInner.MIN = Result.ok threads ∧
-    e0.call = .newInput threads ∧
-    HEq e0.ret iid ∧
-    e1.call = .strName iid 0#u32 "D" ∧
-    HEq e1.ret dName ∧
-    e2.call = .level iid (.Succ 0#u32) ∧
-    HEq e2.ret one ∧
-    e3.call = .node iid (.«Sort» 0#u32) ∧
-    HEq e3.ret pNode ∧
-    e4.call = .node iid (.«Sort» one) ∧
-    HEq e4.ret tNode ∧
-    e5.call = .declare iid (.Definition ⟨dName, alloc.vec.Vec.new U32, tNode⟩ pNode .Abbrev .Safe) ∧
-    HEq e5.ret (core.result.Result.Ok () : core.result.Result Unit KernelError) ∧
-    e6.call = .flush iid ∧
-    HEq e6.ret (core.result.Result.Ok () : core.result.Result Unit KernelError) ∧
-    (∃ sub, Obs.freshReceipt 5 iid (.fresh iid) (.fresh iid) sub ∈ observations p) ∧
-    (∃ sub arenas, Obs.settledState 6 iid (.snoc (.fresh iid) sub) arenas ∈ observations p)
+/-! ### Concrete M1 non-vacuity witness (`BadTranscript`) -/
 
 /-- Exact 7-call negative M1 transcript:
 same builders, `declare(Definition ⟨D, [], p⟩ p Abbrev Safe) = Ok ()`, `flush = Err (.Invalid diag)`,
@@ -762,25 +734,6 @@ def BadTranscript (p : RustPrefix) : Prop :=
     ExprTreeEq a6 a6 rejVal pNode ∧
     ExprTreeEq a6 a6 given tNode ∧
     (∃ arenas, Obs.retainedPrefix 6 iid (.fresh iid) arenas ∈ observations p)
-
-/-- Closed non-vacuity conjunct included in every milestone. -/
-def M1Witnesses (b : BuildIdentity) : Prop :=
-  (∃ p, ExecPinned b p ∧ Live p ∧ GoodTranscript p) ∧
-  (∃ p, ExecPinned b p ∧ Live p ∧ BadTranscript p)
-
-/-! ### Headline theorem predicate (`KernelSound`) and named weaker variant (M1–M3) -/
-
-/-- Exact M1–M3 end-statement soundness proposition `KernelSound A`. -/
-def KernelSound (b : BuildIdentity) (A : Call → Prop) : Prop :=
-  M1Witnesses b ∧ ∀ p : RustPrefix, (∀ ev ∈ p, A ev.call) → ExecPinned b p → Live p →
-    (∀ o ∈ observations p, PhysicalAt p o) ∧
-    ∀ (J : Selection p), ∃ D : WorldFamily p J, FamilyOK D
-
-/-- Named weaker positional-only variant `PositionalInductiveOnlySound A`. -/
-def PositionalInductiveOnlySound (b : BuildIdentity) (A : Call → Prop) : Prop :=
-  M1Witnesses b ∧ ∀ p : RustPrefix, (∀ ev ∈ p, A ev.call) → ExecPinned b p → Live p →
-    (∀ o ∈ observations p, PhysicalAt p o) ∧
-    ∀ (J : Selection p), ∃ D : WorldFamily p J, FamilyOKCore false D
 
 /-! ### Premises: `ExtractionAndHostPremises` -/
 
@@ -988,17 +941,6 @@ inductive ModeledPrefix (S : Support) (ext : Extend S)
       (prev : ModeledPrefix (@S) (@ext) m₀ pre m)
       (hv : ∀ ls : Fin ℓ → Level 0, ∃ v, v ∈ m.atoms[![]]⟦ty{ls}⟧) :
       ModeledPrefix (@S) (@ext) m₀ pre.step (m.addAxiom hv)
-
-/-! ### Exact M1–M3 target theorem statements (types only — no proofs, no `sorry`) -/
-
-/-- Exact statement type of `kernel_entry_points_sound_interim` for an M1–M3 alphabet `A`. -/
-def KernelEntryPointsSoundInterimStmt (b : BuildIdentity) (A : Call → Prop) : Prop :=
-  (host : ExtractionAndHostPremises b) → KernelSound b A
-
-/-- Exact statement type of `kernel_entry_points_sound` over the consumer alphabet of `b`:
-every entry the two inventories name is modeled by a call, and the build is sound on them. -/
-def KernelEntryPointsSoundStmt (b : BuildIdentity) : Prop :=
-  (host : ExtractionAndHostPremises b) → InventoryModeled b ∧ KernelSound b (LeapAlphabet b)
 
 /-- Exact statement type of `kernel_consistent`:
 applies to any selected required cut `h` of `D` whose retained axioms all carry a predecessor-model
