@@ -11,6 +11,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.parse.pages.trim_decoded_pages
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.parse.views.Input.artifact_has_copy_component
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.parse.views.Input.get_dependency
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.parse.views.Input.refresh_context_loop
@@ -22,5 +23,4 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.pa
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.parse.views.prop_cheap_loop1
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.parse.views.prop_cheap_loop2
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.quotient.family
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.quotient.first_constructor
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L003_6

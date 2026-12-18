@@ -4,7 +4,6 @@ module
 public import LeapRefinement.Host.Generated.Bodies.L020_1
 public import LeapRefinement.Host.Generated.Recovers.L001_1
 public import LeapRefinement.Host.Generated.Recovers.L001_3
-public import LeapRefinement.Host.Generated.Recovers.L002_3
 public import LeapRefinement.Host.Generated.Recovers.L002_4
 public import LeapRefinement.Host.Generated.Recovers.L004_6
 public import LeapRefinement.Host.Generated.Recovers.L005_5

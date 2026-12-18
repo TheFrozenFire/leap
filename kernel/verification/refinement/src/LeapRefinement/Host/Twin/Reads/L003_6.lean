@@ -11,6 +11,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.Input.get_dependency
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.Input.refresh_context_loop
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.Input.screen_copy_name
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.ModuleViews.canonical_ranks_loop0
@@ -22,5 +23,4 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.quotient.family
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.quotient.first_constructor
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.quotient.single_inductive
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L003_6

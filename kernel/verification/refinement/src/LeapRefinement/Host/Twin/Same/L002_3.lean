@@ -20,6 +20,7 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.nbe.View.quot_fami
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.nbe.View.str_literal
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.nbe.View.view_node.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.nbe.mask_slow
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.nbe.region.Engine.reinstall_plan
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.nbe.string_schema.matches_schema.closure_2.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.nbe.string_schema.supported.closure.Insts.CoreOpsFunctionFnOnceTupleOptionU32OptionShared0ArcDecl.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.nested_key.same_levels
@@ -27,5 +28,4 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.parse.Input.check_
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.parse.Input.in_root_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.parse.Input.install.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.parse.Input.install.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
-derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.parse.Input.mutual_definitions.closure_2.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L002_3

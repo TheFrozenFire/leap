@@ -12,6 +12,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_once
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.pages.Budget.visit_input
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.Input.artifact_imports
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.Input.current_module_is
@@ -23,5 +24,4 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.pa
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.ModuleViews.visible
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32ArrayU832Bool.call_once
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnOnceTuplePairUsizeShared0PairU32ArrayU832Bool.call_once
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.has_copy_component_loop
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L001_5

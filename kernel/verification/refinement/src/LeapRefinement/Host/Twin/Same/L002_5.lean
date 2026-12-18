@@ -4,6 +4,7 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L002_5
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
+public import LeapRefinement.Host.Twin.Same.L000_1
 public import LeapRefinement.Host.Twin.Same.L000_6
 public import LeapRefinement.Host.Twin.Same.L000_7
 public import LeapRefinement.Host.Twin.Same.L001_5
@@ -14,6 +15,7 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.parse.views.Input.check_dependency_visibility
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.parse.views.Input.declared
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.parse.views.Input.spelling
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.parse.views.ModuleViews.pop_ready
@@ -25,5 +27,4 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.parse.views.bootst
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.parse.views.has_copy_component
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.scope_backend.Storage.const_universe_args_from_packed
-derive_same_for LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.scope_backend.Storage.free_bound_lookup
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L002_5

@@ -6,6 +6,7 @@ public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
 public import LeapRefinement.Host.Twin.Same.L000_0
 public import LeapRefinement.Host.Twin.Same.L000_1
+public import LeapRefinement.Host.Twin.Same.L000_10
 public import LeapRefinement.Host.Twin.Same.L000_6
 public import LeapRefinement.Host.Twin.Same.L001_1
 public import LeapRefinement.Host.Twin.Same.L001_7
@@ -21,6 +22,8 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.artifact.decls.valid_universes_loop1
+derive_same_for LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.artifact.decls.write_names_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.artifact.io.bootstrap.read_module
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.query.check_levels_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.transaction.Input.checkpoint_after_flush
@@ -31,6 +34,4 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.views.Input.
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.views.Input.register_installed_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.views.Input.register_installed_loop1
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.views.Input.reject_copy_name
-derive_same_for LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.views.Input.relocate_minted_prefix
-derive_same_for LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.views.Input.screen_copy_names_loop
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L004_6

@@ -13,6 +13,7 @@ public import LeapRefinement.Host.Generated.Reads.L001_6
 public import LeapRefinement.Host.Generated.Reads.L002_0
 public import LeapRefinement.Host.Generated.Reads.L002_4
 public import LeapRefinement.Host.Generated.Reads.L002_5
+public import LeapRefinement.Host.Generated.Reads.L002_6
 public import LeapRefinement.Host.Generated.Reads.L003_7
 public import LeapRefinement.Host.Generated.Reads.L004_6
 public import LeapRefinement.Host.Generated.Reads.L005_4
