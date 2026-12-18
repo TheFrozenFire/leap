@@ -290,7 +290,7 @@ def SuccLit (W : World) (h : CHead) (args : List CVal) (a : CVal) : Prop :=
 
 /-- Neutral application guard (`Judgments.lean:700`, updated for flat spines). -/
 def NeutralApplication (W : World) (h : CHead) (args : List CVal) (a : CVal) : Prop :=
-  (¬ SuccLit W h args a) ∧ ∀ n us k, h = .const n us .Constructor → args = [] →
+  ∀ n us k, h = .const n us .Constructor → args = [] →
     a = .nat k → W.ClassIs n .Constructor
 
 /-- Stuck projection guard (`Judgments.lean:707`, updated for flat spines and `CHead.proj`):

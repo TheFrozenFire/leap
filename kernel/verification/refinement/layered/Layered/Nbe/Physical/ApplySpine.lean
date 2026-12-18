@@ -37,8 +37,7 @@ theorem Derives.applySpine_append {W : World} {Δ : Ctx} {f mid r : CVal} {xs ys
 
 theorem NeutralApplication.of_nonempty {W : World} {ch : CHead} {args : List CVal} {a : CVal}
     (hne : args ≠ []) : NeutralApplication W ch args a :=
-  ⟨fun ⟨_, _, _, _, _, hnil, _⟩ => hne hnil,
-   fun _ _ _ _ hnil _ => absurd hnil hne⟩
+  fun _ _ _ _ hnil _ => absurd hnil hne
 
 theorem Derives.applySpine_neutral_append {W : World} {Δ : Ctx} {ch : CHead}
     {base xs : List CVal}
