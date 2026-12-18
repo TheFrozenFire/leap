@@ -1,6 +1,6 @@
 # leap-kernel
 
-A fast Lean 4 kernel in Rust. It type-checks declarations in parallel and checks all of Mathlib. It is designed around normalization by evaluation instead of the official kernel's substitution, with hash-consed values and memoized evaluation and conversion. It has no `unsafe` code.
+A fast Lean 4 kernel in safe Rust (`unsafe` code forbidden) with a [machine-checked proof of soundness and consistency](verification/README.md) for its typed checking engine: every safe declaration it accepts is derivable in Lean's typing rules as formalized in metalean, and metalean's set-theoretic model proves that any accepted dependency-closed part using only the standard axioms is consistent and cannot prove `False` (under the documented assumptions, including inaccessible cardinals). It type-checks declarations in parallel and checks all of Mathlib, using normalization by evaluation instead of the official kernel's substitution, with hash-consed values and memoized evaluation and conversion.
 
 The command-line checker reads a [lean4export](https://github.com/leanprover/lean4export) NDJSON stream on standard input and exits 0 to accept, 1 to reject, 2 to decline and 3 for startup errors or panics. Unsafe and partial definition records whose `all` list names several constants form one mutual block, declared like a typed `Declaration::MutualDefinitions`; their records follow each other among the declaration records, in `all` order. Safe definition records sharing an `all` list are separate declarations, as in Lean.
 
@@ -17,8 +17,8 @@ python3 tests/threads.py                            # same output with one check
 | path | what |
 | --- | --- |
 | [`src/`](src) | the checker: ingest (`parse.rs`, `ingest.rs`), term store (`arena.rs`, `term.rs`, `scope_*.rs`), evaluation and conversion (`nbe.rs`), inductive types and quotients (`inductive.rs`, `quotient.rs`), parallel checking (`check.rs`) |
-| [`verification/`](verification) | Lean 4.36.0 soundness proof for the Rust checking engine behind Leap's typed kernel interface, with no admitted proof steps (`metalean/`, `refinement/`, `aeneas/`) |
-| [`verification/metalean/`](verification/metalean) | [metalean](https://github.com/intgrah/metalean) (Apache-2.0), copied at `8b370d94471efbf806ea2027ccc08d4e5271d47d` and developed here: Lean's idealised type theory formalised in Lean, with definitional inversion, unique typing and subject reduction proved, extended to nested inductives; see [`verification/README.md`](verification/README.md) |
+| [`verification/`](verification) | Machine-checked Lean 4.36.0 soundness and consistency proof for the Rust checking engine behind Leap's typed kernel interface, with no admitted proof steps (`metalean/`, `refinement/`, `aeneas/`) |
+| [`verification/metalean/`](verification/metalean) | [metalean](https://github.com/intgrah/metalean) (Apache-2.0), copied at `8b370d94471efbf806ea2027ccc08d4e5271d47d` and developed here: Lean's idealised type theory formalised in Lean, with definitional inversion, unique typing, subject reduction, and set-model consistency proved, extended to nested inductives; see [`verification/README.md`](verification/README.md) |
 | [`tests/`](tests) | the regression oracle: Arena tests, con-leche fixtures and known soundness-bug witnesses, with deliberate deviations from con-leche listed in `deviations.tsv`, and the check that their verdicts and errors do not depend on the thread count |
 
 The kernel does not have to match Lean's kernel exactly: the goal is a kernel that is sound, complete and practically as powerful as Lean's. Being stricter than Lean on inputs no elaborator produces is fine; rejecting anything real code needs is not.
