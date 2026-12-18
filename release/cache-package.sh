@@ -2,10 +2,10 @@
 # release/cache-package.sh TAG NAME OUT: the binary cache of package NAME of release/cached-packages.txt for the
 # published release TAG, into OUT/LEAN/FORMAT/ (LEAN the release's Lean version, from release/tags.txt), as a user of
 # TAG gets it: TAG installed from GitHub by this checkout's install.sh into a HOME of its own, then a workspace that
-# requires the package at its tag vLEAN and imports its MODULE, built cold, its module changed and built again over the
-# dependency set (as a user's next build does, which derives the set's snapshot and startup caches), and its
-# dependencies' cache entries packed (`leap cache pack`): FORMAT/KEY.tar.zst, its .sha256 and the files beside them that
-# the pack writes. An archive holds a workspace's dependencies whole under the key of its largest package, the one
+# requires the package at its tag vLEAN and imports its MODULE, built cold, then copied to a path one character longer,
+# its module changed and built again there over the dependency set (as a user's next build does, which derives the
+# set's snapshot and startup caches), and its dependencies' cache entries packed (`leap cache pack`): FORMAT/KEY.tar.zst,
+# its .sha256 and the files beside them that the pack writes. An archive holds a workspace's dependencies whole under the key of its largest package, the one
 # `leap cache get` tries first: NAME is that package, or the archive would be another one's. When the server has the
 # archive already, nothing is built and OUT gets only the log. A workspace that does not build or pack, whose archive
 # lacks the set's snapshot and kernel image, or whose pack leaves out more than ten path-dependent modules fails with
@@ -56,6 +56,12 @@ case $served in
 esac
 start=$SECONDS
 (cd "$dir" && "$leap" build) >> "$log" 2>&1 || { echo "release/cache-package.sh: $name did not build with $tag ($log)" >&2; exit 4; }
+# The second build runs in a copy of the workspace at a path one character longer, the packages' sources without any
+# build: a module whose elaboration reads its file name has a cache entry of its first checkout's path, which a build at
+# a path of the other length parity verifies and makes portable, so that the pack takes it.
+mkdir "${dir}2"
+tar -C "$dir" --exclude=./.lake/build --exclude='./.lake/packages/*/.lake' -cf - . | tar -C "${dir}2" -xf -
+dir=${dir}2
 printf '\n' >> "$dir/Cache.lean"
 (cd "$dir" && "$leap" build) >> "$log" 2>&1 ||
   { echo "release/cache-package.sh: the workspace's module did not build again over its set ($log)" >&2; exit 4; }
