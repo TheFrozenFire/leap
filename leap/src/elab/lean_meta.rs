@@ -20,6 +20,7 @@ mod externs;
 mod fun_ind;
 mod reserved;
 mod lcnf;
+mod lcnf_const_fold;
 mod lcnf_impure;
 mod lcnf_mono;
 mod lcnf_simp;
