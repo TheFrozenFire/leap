@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/zksecurity/leap/main/install.sh | s
 leap build
 ```
 
-For Mathlib projects, run `leap cache get` to fetch Leap's prebuilt dependency cache (`leap build` also fetches it automatically when dependencies are not complete locally unless you pass `--no-cache` or `--offline`). Modules from Leap's cache are imported without re-checking locally (they rely on having been checked where the cache was built), so using the cache trusts the cache host to supply genuine, unmodified output of matching kernel runs (see [kernel assumptions](kernel/verification/ASSUMPTIONS.md#multi-process-builds)).
+For Mathlib projects, run `leap cache get` to fetch Leap's prebuilt dependency cache (`leap build` also fetches it automatically when dependencies are not complete locally unless you pass `--no-cache` or `--offline`). Modules from Leap's cache are imported without re-checking locally (they rely on checks by the producing kernels), so using the cache trusts the cache host to supply genuine, unmodified output of matching kernel runs (see [kernel assumptions](kernel/verification/ASSUMPTIONS.md#multi-process-builds)).
 
 Leap also has its own LSP that is compatible with the popular Lean4 VS code extension.
 
