@@ -3922,7 +3922,7 @@ fn requests(
                     }
                     Ok(Vec::new())
                 }),
-            Request::LoadAndReplayBootstrap(base, set) => {
+            Request::LoadAndReplayBootstrap(base, set) => (|| -> Result<Vec<u8>, String> {
                 {
                     let t = trust.lock().unwrap();
                     if t.build_started || module.0.is_some() || root.is_some() {
@@ -3936,16 +3936,12 @@ fn requests(
                     && !secs.is_empty()
                     && secs.len() < set.sections.len()
                 {
-                    match load_bootstrap_image(path, secs) {
-                        Ok((input, map)) => {
-                            let _ = crate::expr::release_mmap_pages(&map);
-                            *BASE_IMAGE.lock().unwrap() = Some(std::sync::Arc::downgrade(&map));
-                            endpoint.image = Some(map);
-                            *kernel = Kernel { input, to: super::ToKernel::new() };
-                            secs.len()
-                        }
-                        Err(e) => return Err(e),
-                    }
+                    let (input, map) = load_bootstrap_image(path, secs)?;
+                    let _ = crate::expr::release_mmap_pages(&map);
+                    *BASE_IMAGE.lock().unwrap() = Some(std::sync::Arc::downgrade(&map));
+                    endpoint.image = Some(map);
+                    *kernel = Kernel { input, to: super::ToKernel::new() };
+                    secs.len()
                 } else {
                     endpoint.image = None;
                     *kernel = Kernel::empty(bootstrap_threads());
@@ -3958,23 +3954,20 @@ fn requests(
                         set.sections.len()
                     );
                 }
-                let res = (|| -> Result<Vec<u8>, String> {
-                    for (m, _) in &set.sections[start..] {
-                        kernel.input.name_native_module(m.index, &m.name).map_err(|e| e.to_string())?;
+                for (m, _) in &set.sections[start..] {
+                    kernel.input.name_native_module(m.index, &m.name).map_err(|e| e.to_string())?;
+                }
+                replay_bootstrap_sections(kernel, &set.partial_axioms, &set.sections[start..])?;
+                {
+                    let mut t = trust.lock().unwrap();
+                    for (m, at) in &set.sections[start..] {
+                        t.mark_committed(m.index, at.hash);
                     }
-                    replay_bootstrap_sections(kernel, &set.partial_axioms, &set.sections[start..])?;
-                    {
-                        let mut t = trust.lock().unwrap();
-                        for (m, at) in &set.sections[start..] {
-                            t.mark_committed(m.index, at.hash);
-                        }
-                    }
-                    release_checking_memory(kernel)?;
-                    endpoint.replayed_count = set.sections.len() - start;
-                    Ok(Vec::new())
-                })();
-                res
-            }
+                }
+                release_checking_memory(kernel)?;
+                endpoint.replayed_count = set.sections.len() - start;
+                Ok(Vec::new())
+            })(),
             Request::LoadRootImage(path, sections) => load_root_image(&path, &sections)
                 .map(|(input, map)| {
                     imports_since_trim = 0;
