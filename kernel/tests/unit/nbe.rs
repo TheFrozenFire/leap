@@ -2683,6 +2683,83 @@ mod tests {
     }
 
     #[test]
+    fn region_converts_duplicate_heads_and_captured_environments() {
+        let mut t = Terms::new();
+        let mut env = Environment::new();
+        let n = env.str_name(0, "A");
+        let prop = t.node(Node::Sort(0));
+        let captured = t.node(Node::Bound(1));
+        env.insert(Decl {
+            name: n,
+            params: vec![],
+            ty: prop,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+        t.freeze();
+        let mut en = Engine::new(
+            t, None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+        );
+        let ls = en.list(&[]);
+        en.open_region();
+        let a = en.constant(n, ls);
+        let e = en.extend(ROOT, a);
+        let pi = en.push(Val::Pi(prop, e, captured));
+        let moved = en.checkpoint_region(&[a, pi]);
+        let current = en.constant(n, ls);
+        assert_ne!(moved[0], current);
+        assert!(en.conv_types(moved[0], current).unwrap());
+        assert!(en.conv_types(current, moved[0]).unwrap());
+        let Val::Pi(_, saved, _) = en.view().val(moved[1]) else { panic!("expected pi") };
+        let ordinary = en.extend(ROOT, current);
+        assert_ne!(saved, ordinary);
+        let pi = en.push(Val::Pi(prop, ordinary, captured));
+        assert!(!en.same_closure(moved[1], pi).unwrap());
+        assert!(en.conv_types(moved[1], pi).unwrap());
+        assert!(en.conv_types(pi, moved[1]).unwrap());
+        let copied = en.exit_whnf_region(Ok(moved[1]), &[]).unwrap();
+        let current = en.constant(n, ls);
+        let ordinary = en.extend(ROOT, current);
+        let pi = en.push(Val::Pi(prop, ordinary, captured));
+        assert!(!en.same_closure(copied, pi).unwrap());
+        assert!(en.conv_types(copied, pi).unwrap());
+    }
+
+    #[test]
+    fn region_preserves_shared_binder_type_across_roots() {
+        for protected in [false, true] {
+            let env = Environment::new();
+            let mut en = Engine::new(
+                Terms::new(), None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+            );
+            if !protected {
+                en.open_region();
+                en.nat(99u32.into());
+            }
+            let ty = en.push(Val::Sort(0));
+            let x = en.fresh(0, ty);
+            if protected {
+                en.open_region();
+            }
+            let y = en.neutral_apply_head(Head::Var(0, ty), &[]);
+            assert_ne!(x, y);
+            let pair = en.checkpoint_region(&[x, y]);
+            let (Head::Var(0, after), 0) = en.view().spine(pair[0]) else { panic!("expected variable") };
+            assert_eq!(en.view().spine(pair[1]), (Head::Var(0, after), 0));
+            assert_eq!(after == ty, protected);
+            let current = en.fresh(0, after);
+            assert_ne!(current, pair[1]);
+            assert!(en.same_head(pair[0], pair[1]));
+            assert!(en.same_head(current, pair[1]));
+            assert!(en.conv(current, pair[1]).unwrap());
+            en.exit_conv_region(Ok(true), &[], 0).unwrap();
+        }
+    }
+
+    #[test]
     fn region_keeps_unindexed_bindings_out_of_ordinary_caches() {
         for primed in [false, true] {
             let mut t = Terms::new();
