@@ -597,6 +597,9 @@ impl<C: Core> Elab<C> {
         self.simp_local_blocks.clear();
         self.omega_heads.clear();
         self.messages = Default::default();
+        // The task logs and proof trees a rolled-back command left for its end are gone with it.
+        self.task_logs.clear();
+        self.info.lazy.clear();
         self.suppress_elab_errors = false;
     }
 

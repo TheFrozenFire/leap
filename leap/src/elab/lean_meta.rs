@@ -3021,6 +3021,11 @@ impl<C: Core> Meta<C> {
         // The info trees the command recorded, the native elaborator's where it ran the code.
         let trees = info::lean_trees(trees);
         rt.elab().push_lean_info_trees(trees);
+        // The proof trees behind the holes of those trees, which the command's state kept lazily.
+        let lazy = lean_rt::calls::take_forwarded_lazy_info(rt, lean_rt::typed::Erased)
+            .and_then(|out| io_value(rt, out, "the forwarded command's proof trees")).map_err(tr)?;
+        let bodies: Vec<_> = lazy.borrow().iter().map(|p| crate::elab::info_tree::LazyBody(p.fst().to_owned(), crate::elab::info_tree::LeanTree(p.snd().to_owned()))).collect();
+        rt.elab().info.lazy.extend(bodies);
         drop(rt, env1)?;
         let completed = env::State::from(env::completed_environment(rt, env0_root.ref_handle(), env::Env::of(env1).map_err(|lean_rt::interp::Trap(t)| t)?).map_err(tr)?);
         crate::elab::hygiene::advance_next_scope(next as u64);
@@ -6309,6 +6314,7 @@ impl<C: Core> Elab<C> {
         let r = self.lean_meta_frontend_linters_with_trees(stx).map(|_| ());
         self.info.trees.clear();
         self.info.assignment.clear();
+        self.info.lazy.clear();
         if let Some(mut m) = Meta::<C>::enter_alone() {
             m.rt.host.frozen_mctxs.forget_tactics();
         }
@@ -6338,7 +6344,10 @@ impl<C: Core> Elab<C> {
         let result = (|| {
             let prof_linters = meta.rt.profile.is_some() || meta.rt.categories.is_some();
             let timing = prof_linters.then(|| (crate::instr::count(), std::time::Instant::now()));
-            let converted = info::convert(&mut meta.rt, &trees, &holes);
+            // The proof trees of the command's asynchronous theorems are holes the linters fill (`substituteLazy`)
+            // only when they wait for the command's tasks, as `elabAsync` leaves them.
+            let mut lazy: Vec<_> = std::mem::take(&mut meta.rt.elab().info.lazy).into_iter().map(|b| (b.0, b.1.0)).collect();
+            let converted = info::convert_lazy(&mut meta.rt, &trees, &holes, &mut lazy);
             let converted_timing = timing.map(|(start, started)| {
                 let (at, now) = (crate::instr::count(), std::time::Instant::now());
                 meta.rt.host.linter_instructions[0] += at - start;
@@ -6349,11 +6358,13 @@ impl<C: Core> Elab<C> {
             (el.info.trees, el.info.assignment) = (trees, holes);
             let trees = converted.map_err(|Trap(t)| format!("linter info trees: {t}"))?;
             let array = info::tree_array(&trees);
-            kept_trees = trees;
+            kept_trees = info::substitute_lazy(trees, &lazy);
+            let lazy: Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::views::InfoTree>>> =
+                Obj::array_of(lazy.into_iter().map(|(id, t)| Obj::pair(id, t)));
             let stx = syntax::to_lean_cached(&mut meta.rt.host, stx);
             let outer = meta.rt.elab().begin_lint_realized();
             let r = meta.run_lean_command_impl(crate::meta::Ctx(0), stx.clone(), |rt, spec| {
-                lean_rt::calls::run_frontend_linters(rt, spec, stx.clone(), array.clone(), lean_rt::typed::Erased)
+                lean_rt::calls::run_frontend_linters(rt, spec, stx.clone(), array.clone(), lazy.clone(), lean_rt::typed::Erased)
             });
             meta.rt.elab().end_lint_realized(outer);
             if let Some((converted_at, converted_time)) = converted_timing {
@@ -6593,6 +6604,16 @@ impl<C: Core> Elab<C> {
     pub(crate) fn lean_meta_info_trees(&mut self, ts: &[crate::elab::info_tree::Tree], holes: &crate::elab::info_tree::InfoAssignment) -> Option<Result<Vec<crate::elab::info_tree::LeanTree>, String>> {
         let mut meta = Meta::enter(self)?;
         let r = info::convert(&mut meta.rt, ts, holes).map_err(|Trap(t)| format!("info trees: {t}"));
+        drop(meta);
+        Some(r)
+    }
+
+    /// [`Self::lean_meta_info_trees`], asynchronous theorems' proof trees kept behind their holes, in `info.lazy`.
+    pub(crate) fn lean_meta_info_trees_lazy(&mut self, ts: &[crate::elab::info_tree::Tree], holes: &crate::elab::info_tree::InfoAssignment) -> Option<Result<Vec<crate::elab::info_tree::LeanTree>, String>> {
+        let mut meta = Meta::enter(self)?;
+        let mut lazy = Vec::new();
+        let r = info::convert_lazy(&mut meta.rt, ts, holes, &mut lazy).map_err(|Trap(t)| format!("info trees: {t}"));
+        meta.rt.elab().info.lazy.extend(lazy.into_iter().map(|(id, t)| crate::elab::info_tree::LazyBody(id, crate::elab::info_tree::LeanTree(t))));
         drop(meta);
         Some(r)
     }

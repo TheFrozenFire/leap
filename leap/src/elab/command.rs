@@ -437,7 +437,9 @@ impl<C: Core> Elab<C> {
             // among them (`doElab`). A nested command returns its tasks to its caller.
             if self.commands_running == 0 && !super::lean_meta::in_forwarded_command::<C>() {
                 self.finish_output(None)?;
-                self.report_task_logs(tasks)?;
+                if !self.defer_task_logs {
+                    self.report_task_logs(tasks)?;
+                }
             }
             Ok(())
         })();
