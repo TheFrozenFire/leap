@@ -3973,7 +3973,8 @@ fn render_snapshot_msgs<C: Core>(
     Ok(out)
 }
 
-/// Extract `(env, next_macro_scope, scopes_opt_is_none)` from a successful `IoResult<CommandOut>` without consuming it.
+/// Extract `(env, next_macro_scope, scopes_opt_is_none, info_trees)` from a successful `IoResult<CommandOut>` without
+/// consuming it.
 fn extract_command_out<'a>(
     r: &'a lean_rt::interp::R<Obj<lean_rt::view::IoResult<CommandOut>>>,
 ) -> Option<(Ref<'a>, usize, bool, Ref<'a>)> {
@@ -4330,9 +4331,8 @@ fn verify_command_file_name_non_interference<C: Core>(
         if let Ok(e0) = env::Env::of(env0_root.ref_handle()) {
             env::end_forwarded(rt, forwarded0, e0);
         }
-        if let Ok(true) = forget_unseen(rt, epoch0, env0_root.ref_handle()) {
-            rt.elab().m.engine().xcache_keep_stored_by(xcache_stored0);
-        }
+        let _ = forget_unseen(rt, epoch0, env0_root.ref_handle());
+        rt.elab().m.engine().xcache_keep_stored_by(xcache_stored0);
     }
 
     rt.without_ref_undo(|rt| {
@@ -4547,7 +4547,8 @@ pub fn record_file_reads<C: Core>(e: &mut Elab<C>) {
 /// lexical paths and builtin static-relative `include_str` provenance, which ends the recording. Returns `None`
 /// (declining cache publication) if the meta runtime or observation state is unavailable, or if elaboration observed
 /// `symlinkMetadata` (`lstat`), `readDir` (`listed`), or a `metadata` (`stat`) call on a non-regular file (such as a
-/// directory) or non-`NotFound` error that `UserCache` cannot content-hash.
+/// directory) or non-`NotFound` error that `UserCache` cannot content-hash. A read of the current directory or a resolved
+/// path, which are the checkout's own path, marks `fileName` observed, so it precedes [`take_file_name_observed`].
 pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Option<Vec<lean_rt::prims::io::ObservedRead>> {
     let mut meta = Meta::enter(e)?;
     let observed = meta.rt.io.take_observed()?;
