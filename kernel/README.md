@@ -25,6 +25,8 @@ The kernel does not have to match Lean's kernel exactly: the goal is a kernel th
 
 As in stock Lean, inspecting only the head of a `Nat.succ` chain whose predecessor values contain no bound variables (`Head::Var`) can require an initial pass over the whole chain. After a successful scan, Leap marks the visited successors so that peeling the chain can reuse the check, while a fresh prefix still counts the full suffix.
 
+Nat numeral checks enforce `LEAN_NAT_MAX_SIZE` (default 128 MiB), read once per process with stock Lean 4.36's base-10 `strtoull` rules (inherited by `kernel-worker`, while native schema verification stays fixed at 128 MiB). Like Lake, Leap excludes `LEAN_NAT_MAX_SIZE` from build cache keys, and raising the ceiling can let the kernel or worker run out of memory.
+
 ## Theory
 
 Mario Carneiro's [Lean4Lean](https://arxiv.org/abs/2403.14064) ([`digama0/lean4lean`](https://github.com/digama0/lean4lean)) poses three numbered conjectures for its typing judgment (unique typing, definitional inversion, and strengthening) and notes that nested inductive types and structure eta made Carneiro's 2019 soundness proof for Lean 3 no longer directly applicable. Upstream [metalean](https://github.com/intgrah/metalean) (copied at `8b370d94`) had already scaled the domain-theoretic method of *Definitional Inversion, Without Normalisation* ([arXiv:2607.13662](https://arxiv.org/abs/2607.13662)) to an idealized calculus with universe polymorphism, proof irrelevance, quotients, single-sort `LargeElim` structure eta, and non-nested mutual inductives, proving diagonal definitional inversion (injectivity of type formers), unique typing, weak-head subject reduction, and set-model consistency (assuming inaccessible cardinals) with zero `sorry`s.
