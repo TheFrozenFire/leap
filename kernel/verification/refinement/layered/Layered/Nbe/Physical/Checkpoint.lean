@@ -872,6 +872,21 @@ theorem Inv.of_scratch {W G Δ} {en : nbe.Engine} {region : Option nbe.region.Re
     spinesPos := hinv.spinesPos
     extra := hinv.extra.mono (.refl _) (.refl _ _) }
 
+/-- The guarded red write can skip an older slot. A write that goes through
+requires exactly one step, even during a scanning walk. -/
+theorem Inv.recordStep {W G Δ} {en out : nbe.Engine} {v : nbe.V} {r : U32}
+    (hinv : Inv W G Δ en)
+    (call : nbe.region.Engine.set_red en v r = ok out)
+    (hr : r ≠ nbe.NONE → r ≠ STUCK_VAL →
+      ∃ a b, ReadsVal (EngineRd en) v a ∧ ReadsVal (EngineRd en) r b ∧
+        ScopedBy a.Below b ∧ UsableBy (G.handles.val v) (G.handles.val r) ∧
+        Evidence W G.locals (G.handles.val v) (.step a b)) :
+    EnginePost W G Δ en out G := by
+  rcases Region.set_red call with rfl | ⟨_, slot, read, rfl⟩
+  · exact .refl hinv
+  · rw [cast_u32_usize_val] at read
+    exact hinv.setRed read hr
+
 /-- A protected neutral uses a side stamp. A suffix neutral can be stamped
 directly. The side table stores the same semantic judgment as a slot. -/
 theorem Inv.stamp {W G Δ} {en out : nbe.Engine} {v w : nbe.V}

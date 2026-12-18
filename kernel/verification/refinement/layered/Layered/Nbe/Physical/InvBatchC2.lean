@@ -163,7 +163,9 @@ theorem Inv.setRules {W G Δ} {en : nbe.Engine}
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
   refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
-    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
+    { intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
+      world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
       clearable := by cases hinv.clearable; constructor <;> assumption
       localEvalClearable := hinv.localEvalClearable

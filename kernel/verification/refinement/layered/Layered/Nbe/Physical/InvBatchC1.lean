@@ -1,3 +1,4 @@
+import Layered.Nbe.Physical.Checkpoint
 import Layered.Nbe.Physical.InvBatchB
 import Layered.Nbe.Physical.KeyEnvFrames
 import LeapRefinement.Host.PureRun
@@ -98,7 +99,9 @@ theorem Inv.setUnfolded {W G Δ} {en : nbe.Engine}
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
   refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
-    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
+    { intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
+      world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
       clearable := by cases hinv.clearable; constructor <;> assumption
       localEvalClearable := hinv.localEvalClearable
@@ -144,7 +147,9 @@ theorem Inv.setClosed {W G Δ} {en : nbe.Engine} {c' : alloc.vec.Vec (Option Boo
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
   refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
-    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
+    { intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
+      world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
       clearable := by cases hinv.clearable; constructor <;> assumption
       localEvalClearable := hinv.localEvalClearable
@@ -200,7 +205,9 @@ theorem Inv.setLocalValues {W G Δ} {en : nbe.Engine} {lv' : alloc.vec.Vec (Opti
     EnginePost W G Δ en { en with local_values := lv' } G := by
   refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
-    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
+    { intern := hinv.intern
+      reverseKeys := hinv.reverseKeys
+      world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
       clearable := hinv.clearable
       localEvalClearable := hinv.localEvalClearable
@@ -1191,10 +1198,14 @@ private theorem closed_loop_loop_spec {W G Δ} {en₀ : nbe.Engine}
       {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool} {k : nbe.Known}
       {o : Option Bool} {b1 : Bool} {mode : nbe.Native} {wanted : Option U32} {i1 i2 i3 : U32} {b2 : limits.Budget}
       {a : nbe.reduction.Admission} {b3 : Bool} {i4 : U32}
-      {v4 : alloc.vec.Vec nbe.reduction.Evaluation} {o1 : Option U32} {b4 : Bool}
+      {v4 : alloc.vec.Vec nbe.reduction.Evaluation} {threshold : Usize} {region : Option nbe.region.RegionFrame}
+      {fps : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global}
+      {keys : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global}
+      {closures : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
+      {o1 : Option U32} {b4 : Bool}
       {oFail : Option nbe.Failure} {root : nbe.V} {res : Bool} {s' : nbe.Store},
       nbe.Engine.closed_loop_loop self todo t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2
-        a b3 i4 v4 o1 b4 oFail root = ok (res, s') →
+        a b3 i4 v4 threshold region fps keys closures o1 b4 oFail root = ok (res, s') →
       (∃ cl0, s = { en₀.s with closed := cl0 }) →
       ClosedListOK (EngineRd en₀) s.closed.val →
       PendingOK (EngineRd en₀) s.closed.val todo.val →
@@ -1203,7 +1214,7 @@ private theorem closed_loop_loop_spec {W G Δ} {en₀ : nbe.Engine}
           (∀ (u : nbe.V), s.closed.val[u.val]? = some (some true) → cl'.val[u.val]? = some (some true)) ∧
           (∀ u d, (u, d) ∈ todo.val → cl'.val[u.val]? = some (some true)))) := by
   partial_induct nbe.Engine.closed_loop_loop
-  intro loop ih todo t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 oFail root res s'
+  intro loop ih todo t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4 v4 threshold region fps keys closures o1 b4 oFail root res s'
     h hsEq hclOK hpendOK
   obtain ⟨cl0, rfl⟩ := hsEq
   dsimp only at h
@@ -1608,7 +1619,9 @@ theorem Inv.of_string_expansion_supported {W G Δ} {en en' : nbe.Engine} {b : Bo
       hinv.world.stringSchemaSupported (hb ▸ hsup) W (.refl W)
     refine ⟨⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, hImp⟩
     exact
-      { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
+      { intern := hinv.intern
+        reverseKeys := hinv.reverseKeys
+        world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
         levels := hinv.levels
         clearable := hinv.clearable
         localEvalClearable := hinv.localEvalClearable
@@ -1780,7 +1793,9 @@ theorem Inv.of_list {W G Δ} {en en' : nbe.Engine} {levels : Slice U32} {l : nbe
     by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
     ⟨sl, hsl, hslVal ▸ hr.imp fun _ _ h0 => hx.lvl h0⟩⟩
   exact
-    { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+    { intern := hinv.intern.same hx (.refl _ _) (by rw [heq]) (by rw [heq])
+      reverseKeys := hinv.reverseKeys.same hx (by rw [heq]) (by rw [heq]) (by rw [heq]; rfl)
+      world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       levels := by rw [heq]; exact hinv.levels
       clearable := hcl'
@@ -2352,9 +2367,8 @@ theorem finish_increment_pending_loop_spec {W Δ add one vOne origRoot aOrig}
       obtain ⟨number1, hnum1, h⟩ := bind_eq_ok h
       obtain ⟨bu, hbu, h⟩ := bind_eq_ok h
       obtain ⟨⟨result, self1⟩, hnat, h⟩ := bind_eq_ok h
-      simp only [lift, bind_ok] at h
-      obtain ⟨⟨sApp, backApp⟩, hidxApp, h⟩ := bind_eq_ok h
-      obtain ⟨⟨sOp, backOp⟩, hidxOp, h⟩ := bind_eq_ok h
+      obtain ⟨en2, red, h⟩ := bind_eq_ok h
+      obtain ⟨en3, stamp, h⟩ := bind_eq_ok h
       have hnum1Val : number1.val = number.val + byN.val := by
         cases isOne with
         | true =>
@@ -2371,7 +2385,6 @@ theorem finish_increment_pending_loop_spec {W Δ add one vOne origRoot aOrig}
         simpa using (Result.ok_injective hbu).symm
       subst hbuEq
       obtain ⟨G1, hp1, hresR, hGres⟩ := Inv.of_nat hinv hnat
-      obtain ⟨hgetApp1, rfl⟩ := vec_index_mut_u32_ok hidxApp
       obtain ⟨slApp, hgetApp0, hslApp0⟩ := hAppNeu
       have hsvApp0 : (EngineRd en).slotVal application = some (.Neutral (.Const add ls .Definition) sp) := by
         simp [Rd.slotVal, hgetApp0, hslApp0]
@@ -2389,22 +2402,17 @@ theorem finish_increment_pending_loop_spec {W Δ add one vOne origRoot aOrig}
         intro Δ0 hL hO
         exact .stepNative hcls hop hauth (hCur1 Δ0 hL hO) (hOne1 Δ0 hL hO)
           (by simp [NativeResult, hnum1Val])
-      let en2 : nbe.Engine := { self1 with s := { self1.s with
-        vals := self1.s.vals.set (UScalar.cast .Usize application) { sApp with red := result } } }
-      have hp2 : EnginePost W G1 Δ self1 en2 G1 :=
-        Inv.setRed hp1.inv hgetApp1 (fun _ _ =>
+      have hp2 := hp1.inv.recordStep red (fun _ _ =>
           ⟨.neutral (.const add us .Definition) [aCur, vOne], .nat bu.val,
             hAppR.mono hp1.ext, hresR, fun _ _ => .nat,
             by rw [hGres]; exact fun _ _ => trivial, hstepApp⟩)
       have hp12 : EnginePost W G Δ en en2 G1 := hp1.trans hp2
-      obtain ⟨hgetOp2, rfl⟩ := vec_index_mut_u32_ok hidxOp
       obtain ⟨slOp, hdOp, spOp, hgetOp0, hslOp0⟩ := hOpNeu
       have hsvOp0 : (EngineRd en).slotVal operand = some (.Neutral hdOp spOp) := by
         simp [Rd.slotVal, hgetOp0, hslOp0]
-      have hslOp2 : sOp.val = .Neutral hdOp spOp := by
-        have h1 := hp12.ext.vals operand _ hsvOp0
-        simp only [Rd.slotVal, en2, hgetOp2, Option.map_some, Option.some.injEq] at h1
-        exact h1
+      have hneu := hp12.ext.vals operand _ hsvOp0
+      simp only [Rd.slotVal, Option.map_eq_some_iff] at hneu
+      obtain ⟨sOp, hgetOp2, hslOp2⟩ := hneu
       have hwhnfOp : Evidence W G1.locals (G1.handles.val operand) (.whnf aOp (.nat bu.val)) := by
         have hOp1 : Evidence W G1.locals (G1.handles.val operand)
             (.whnf aOp (.neutral (.const add us .Definition) [aCur, vOne])) := by
@@ -2417,12 +2425,8 @@ theorem finish_increment_pending_loop_spec {W Δ add one vOne origRoot aOrig}
           rw [hp1.ghost.valOrigin hAppR]
           exact huOpApp Δ0 (by rw [← hp12.ghost.valOrigin hOpR]; exact hO)
         exact hOp1.whnf_trans (fun Δ0 hL hO => .whnfStep (hStepOp Δ0 hL hO) .whnfRefl)
-      let en3 : nbe.Engine := { en2 with s := { en2.s with
-        vals := en2.s.vals.set (UScalar.cast .Usize operand) { sOp with whnf_or_domain := result } } }
-      have hp3 : EnginePost W G1 Δ en2 en3 G1 :=
-        Inv.setWhnf hp2.inv hgetOp2 hslOp2 (hOpR.mono hp12.ext) (hresR.mono hp2.ext)
-          (fun _ _ => .nat)
-          (by rw [hGres]; exact fun _ _ => trivial) hwhnfOp
+      have hp3 := hp2.inv.stamp hgetOp2 hslOp2 (hOpR.mono hp12.ext) (hresR.mono hp2.ext)
+        (fun _ _ => .nat) (by rw [hGres]; exact fun _ _ => trivial) hwhnfOp stamp
       have hp13 := hp12.trans hp3
       have hOpNat : Evidence W G1.locals (G1.handles.val operand) (.asNat aOp bu.val) :=
         fun Δ0 hL hO => .asNatLit (hwhnfOp Δ0 hL hO)
