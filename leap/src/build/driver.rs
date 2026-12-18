@@ -435,6 +435,7 @@ fn build_with(
         && lanes.is_none()
         && stripe.is_none()
         && run_main.is_none()
+        && !*startup_only
         && preselected_ws_kernel.is_none()
         && kernel_worker.is_ok();
     if early_live_ws {
@@ -2158,7 +2159,7 @@ struct DeferredDepKernelReplay {
     key: String,
     source: std::path::PathBuf,
     base_lease: Option<std::fs::File>,
-    base_image: Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>,
+    base_image: (std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
     suffix_registered: Vec<(u32, String)>,
     suffix_imported: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt)>,
     recorded_order: Vec<(u32, crate::artifact::Hash)>,
@@ -2167,6 +2168,7 @@ struct DeferredDepKernelReplay {
 
 struct DetachedDepKernelWrite {
     worker_pid: u32,
+    staging_dir: std::path::PathBuf,
     image: std::path::PathBuf,
     source: std::path::PathBuf,
     key: String,
@@ -2177,59 +2179,56 @@ struct DetachedDepKernelWrite {
 
 impl DetachedDepKernelWrite {
     fn finish(mut self, kernel: &mut Option<crate::kernel::worker::BuildKernel>) {
-        let err_path = self.image.with_extension("err");
-        loop {
-            let alive = kernel.as_mut()
-                .is_some_and(|k| k.worker_pid() == Some(self.worker_pid) && k.alive());
-            if self.image.exists() || err_path.exists() || !alive {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        if self.image.exists() {
-            let mut lease = super::cache::Lease::acquire(&self.source, &self.key);
-            let res = lease.prepare_snapshot(|staging| {
-                let dst = staging.join("kernel.image");
-                if std::fs::hard_link(&self.image, &dst).is_err() {
-                    std::fs::rename(&self.image, &dst).expect("publish dependencies' kernel image");
-                }
-                let section_bytes = encode_kernel_sections_pairs(&self.sections);
-                std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)
-                    .expect("writing the dependencies' kernel section index");
-                if let Some((dep_count, ref entries)) = self.manifest_meta
-                    && self.sections.len() >= dep_count
-                {
-                    let manifest = super::checkpoint::build_dep_kernel_manifest(
-                        dep_count,
-                        &self.sections[..dep_count],
-                        entries.iter().cloned(),
-                    );
-                    if let Ok(mb) = bincode::serialize(&manifest) {
-                        let _ = std::fs::write(staging.join(super::checkpoint::WS_MANIFEST_FILE), &mb);
+        let wait_res = match kernel.as_mut() {
+            Some(k) if k.worker_pid() == Some(self.worker_pid) && k.alive() => k.await_restage(&self.image),
+            _ if self.image.exists() => Ok(()),
+            _ => Err("kernel worker exited before finishing image restage".into()),
+        };
+        match wait_res {
+            Ok(()) if self.image.exists() => {
+                let mut lease = super::cache::Lease::acquire(&self.source, &self.key);
+                let res = lease.prepare_snapshot(|staging| {
+                    let dst = staging.join("kernel.image");
+                    if std::fs::hard_link(&self.image, &dst).is_err() {
+                        std::fs::rename(&self.image, &dst).expect("publish dependencies' kernel image");
                     }
+                    let section_bytes = encode_kernel_sections_pairs(&self.sections);
+                    std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)
+                        .expect("writing the dependencies' kernel section index");
+                    if let Some((dep_count, ref entries)) = self.manifest_meta
+                        && self.sections.len() >= dep_count
+                    {
+                        let manifest = super::checkpoint::build_dep_kernel_manifest(
+                            dep_count,
+                            &self.sections[..dep_count],
+                            entries.iter().cloned(),
+                        );
+                        if let Ok(mb) = bincode::serialize(&manifest) {
+                            let _ = std::fs::write(staging.join(super::checkpoint::WS_MANIFEST_FILE), &mb);
+                        }
+                    }
+                });
+                if let Err(e) = res {
+                    eprintln!("workspace dependency kernel image skipped: {e}");
+                } else {
+                    lease.published();
                 }
-            });
-            if let Err(e) = res {
-                eprintln!("workspace dependency kernel image skipped: {e}");
-            } else {
-                lease.published();
             }
-            let _ = std::fs::remove_file(&self.image);
-        } else if err_path.exists() {
-            let msg = std::fs::read_to_string(&err_path).unwrap_or_else(|_| "unknown error".into());
-            eprintln!("workspace dependency kernel image skipped: {msg}");
-            let _ = std::fs::remove_file(&err_path);
+            Ok(()) => {
+                eprintln!("workspace dependency kernel image skipped: staging image missing");
+            }
+            Err(msg) => {
+                eprintln!("workspace dependency kernel image skipped: {msg}");
+            }
         }
-        let _ = std::fs::remove_file(self.image.with_extension("tmp"));
+        let _ = std::fs::remove_dir_all(&self.staging_dir);
         self._base_lease.take();
     }
 }
 
 impl Drop for DetachedDepKernelWrite {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.image);
-        let _ = std::fs::remove_file(self.image.with_extension("tmp"));
-        let _ = std::fs::remove_file(self.image.with_extension("err"));
+        let _ = std::fs::remove_dir_all(&self.staging_dir);
     }
 }
 
@@ -2248,10 +2247,11 @@ fn try_cached_ws_bootstrap(
     Some(DependencyImage { lease, sections })
 }
 
-/// For single-module workspace-prefix builds without a cached dependency kernel image, replay the
-/// workspace suffix directly in the live kernel worker instead of spawning a separate worker to write
-/// and reload a ~1 GB bootstrap image before elaboration can begin. Once replay finishes, `StartWriteImage`
-/// writes the reusable `ws-snapshots/<key>-image-<abi>` concurrently with elaboration.
+/// For single-module workspace-prefix builds that have a cached base prefix image but not yet the
+/// workspace dependency kernel image, replay the workspace suffix directly in the live kernel worker
+/// instead of spawning a separate worker to write and reload a ~1 GB bootstrap image before elaboration.
+/// Once replay finishes, `StartWriteImage` writes the reusable `ws-snapshots/<key>-image-<abi>`
+/// concurrently with elaboration.
 fn try_start_live_ws_replay(
     kernel: &mut crate::kernel::worker::BuildKernel,
     set: &super::deps::DependencySet,
@@ -2263,8 +2263,11 @@ fn try_start_live_ws_replay(
 ) -> Option<DeferredDepKernelReplay> {
     let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
     let key = format!("{}-image-{abi}", crate::artifact::hex(&set.key()));
-    let base = find_base_kernel_image(set, source, &abi, placed);
-    let start = base.as_ref().map_or(0, |(_, secs, _)| secs.len());
+    let (base_path, base_secs, base_lease) = find_base_kernel_image(set, source, &abi, placed)?;
+    let start = base_secs.len();
+    if start == 0 || start >= placed.len() {
+        return None;
+    }
     let suffix_bytes: u64 = placed[start..].iter().map(|at| at.len).sum();
     if suffix_bytes > super::checkpoint::available_memory() / 4 {
         return None;
@@ -2284,9 +2287,7 @@ fn try_start_live_ws_replay(
     let sections = super::artifacts::bootstrap_sections_from(&layout.names, &layout.imports, partial_axioms, placed, modules, start);
     let mut recorded_order: Vec<(u32, crate::artifact::Hash)> =
         placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect();
-    if let Some((_, ref base_secs, _)) = base {
-        recorded_order[..base_secs.len()].copy_from_slice(base_secs);
-    }
+    recorded_order[..start].copy_from_slice(&base_secs);
     let suffix_registered: Vec<(u32, String)> = sections.sections[start..]
         .iter()
         .map(|(m, _)| (m.index, m.name.clone()))
@@ -2306,12 +2307,9 @@ fn try_start_live_ws_replay(
                 )
             })
             .collect();
-    let (base_image, base_lease) = match base {
-        Some((path, secs, lease)) => (Some((path, secs)), lease),
-        None => (None, None),
-    };
+    let base_image = (base_path, base_secs);
     kernel
-        .load_and_replay_bootstrap_async(base_image.clone(), sections, recorded_order.clone())
+        .load_and_replay_bootstrap_async(Some(base_image.clone()), sections, recorded_order.clone())
         .unwrap_or_else(|e| panic!("starting live workspace kernel replay: {e}"));
     Some(DeferredDepKernelReplay {
         key,
@@ -2330,7 +2328,7 @@ fn finish_live_ws_bootstrap(cx: &mut Cx, replay: DeferredDepKernelReplay) -> Opt
     kernel
         .await_bootstrap_image()
         .unwrap_or_else(|e| panic!("finishing live workspace kernel replay: {e}"));
-    cx.e.m.root_kernels.sources.image = replay.base_image;
+    cx.e.m.root_kernels.sources.image = Some(replay.base_image);
     cx.e.m.root_kernels.sources.registered.extend(replay.suffix_registered);
     cx.e.m.root_kernels.sources.imported.extend(replay.suffix_imported);
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
@@ -2341,10 +2339,20 @@ fn finish_live_ws_bootstrap(cx: &mut Cx, replay: DeferredDepKernelReplay) -> Opt
         return None;
     }
     let worker_pid = kernel.worker_pid()?;
-    let image = root.join(format!("dep-staging-{}.image", std::process::id()));
+    static DEP_STAGING_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = DEP_STAGING_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let staging_dir = root.join(format!("dep-staging-{}-{seq}-{nanos}.d", std::process::id()));
+    if std::fs::create_dir(&staging_dir).is_err() {
+        return None;
+    }
+    let image = staging_dir.join("kernel.image");
     match kernel.start_restage(&image) {
         Ok(snapshot_sections) => Some(DetachedDepKernelWrite {
             worker_pid,
+            staging_dir,
             image,
             source: replay.source,
             key: replay.key,
@@ -2357,6 +2365,7 @@ fn finish_live_ws_bootstrap(cx: &mut Cx, replay: DeferredDepKernelReplay) -> Opt
             _base_lease: replay.base_lease,
         }),
         Err(e) => {
+            let _ = std::fs::remove_dir_all(&staging_dir);
             eprintln!("workspace dependency kernel image restage skipped: {e}");
             None
         }

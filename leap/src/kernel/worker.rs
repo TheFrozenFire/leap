@@ -240,6 +240,8 @@ enum Request {
     /// Freeze this kernel's current input and write a dependency image asynchronously on a helper thread,
     /// renaming atomically to `path` on completion (or writing `path.with_extension("err")` on failure).
     StartWriteImage(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
+    /// Wait for a background `StartWriteImage` targeting `path` to complete and return its result.
+    AwaitWriteImage(std::path::PathBuf),
     /// Publish the base kernel's current input as `LATEST_FROZEN` so subsequent `fork_async` calls include every
     /// section replayed so far.
     PublishFrozen,
@@ -1369,6 +1371,19 @@ impl BuildKernel {
         Ok(snapshot)
     }
 
+    /// Wait for an in-flight [`Self::start_restage`] targeting `image` to finish and return its status.
+    pub fn await_restage(&mut self, image: &std::path::Path) -> Result<(), String> {
+        match self {
+            Self::Background(w) => {
+                w.finish()?;
+                w.request(&Request::AwaitWriteImage(image.to_path_buf()));
+                w.done()
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
     /// Complete an asynchronous restage once `image` has been atomically written: start a new worker mapping `image`,
     /// queue any sections installed since `snapshot` asynchronously, and retire the old worker.
     pub fn restage(
@@ -1440,7 +1455,16 @@ impl BuildKernel {
     /// A kernel process of its own that holds the dependencies' image of `sources`, the build's modules it lists, and
     /// `imported`, its imported sections with their partial axioms, installed in order.
     pub fn from_sources(sources: &KernelSources, imported: Vec<(NativeModule, SectionAt)>) -> Result<Self, String> {
-        let mut kernel = Self::start_with_trust_log(sources.trust_log.as_deref())?;
+        let trust_log = sources.trust_log.as_deref();
+        Self::from_sources_with(|| Self::start_with_trust_log(trust_log), sources, imported)
+    }
+
+    pub(crate) fn from_sources_with(
+        start: impl FnOnce() -> Result<Self, String>,
+        sources: &KernelSources,
+        imported: Vec<(NativeModule, SectionAt)>,
+    ) -> Result<Self, String> {
+        let mut kernel = start()?;
         let (path, sections) = sources.image.as_ref().ok_or("a kernel from its sources needs the dependencies' image")?;
         kernel.load_bootstrap_image(path, sections.clone())?;
         let in_image: rustc_hash::FxHashSet<u32> = sections.iter().map(|&(k, _)| k).collect();
@@ -2554,7 +2578,7 @@ fn settles(request: &Request) -> bool {
     matches!(request, Request::RegisterModule { .. } | Request::RegisterModules(..) | Request::ImportSection(..) | Request::ImportCachedSection(..)
         | Request::AllowPreexisting(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..) | Request::LoadAndReplayBootstrap(..)
         | Request::LoadRootImage(..) | Request::NewRoot | Request::EnterRoot { .. } | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Fork(..)
-        | Request::WriteImage(..) | Request::StartWriteImage(..) | Request::PublishFrozen | Request::Retire | Request::Quit)
+        | Request::WriteImage(..) | Request::StartWriteImage(..) | Request::AwaitWriteImage(..) | Request::PublishFrozen | Request::Retire | Request::Quit)
 }
 
 /// Whether the constants `cs` or the terms `terms` declare or mention a name of `names`: a constant's name, the names
@@ -3419,6 +3443,33 @@ fn listen_for_forks() -> Result<(), String> {
     }).map(drop).map_err(|e| format!("start the kernel's fork listener thread: {e}"))
 }
 
+static RESTAGE_STATUS: std::sync::LazyLock<(
+    std::sync::Mutex<rustc_hash::FxHashMap<std::path::PathBuf, Option<Result<(), String>>>>,
+    std::sync::Condvar,
+)> = std::sync::LazyLock::new(|| (std::sync::Mutex::new(rustc_hash::FxHashMap::default()), std::sync::Condvar::new()));
+
+fn await_write_image(path: &std::path::Path) -> Result<(), String> {
+    let (lock, cv) = &*RESTAGE_STATUS;
+    let mut map = lock.lock().unwrap();
+    loop {
+        match map.get(path) {
+            Some(Some(_)) => {
+                return map.remove(path).unwrap().unwrap();
+            }
+            Some(None) => {
+                map = cv.wait(map).unwrap();
+            }
+            None => {
+                return if path.exists() {
+                    Ok(())
+                } else {
+                    Err(format!("no restage in flight for {}", path.display()))
+                };
+            }
+        }
+    }
+}
+
 /// Write a bootstrap image from the current frozen base on an uncounted background thread, renaming atomically to `path`.
 fn start_write_image(
     kernel: &mut Kernel,
@@ -3441,6 +3492,11 @@ fn start_write_image(
         let mut host = HOST.lock().unwrap();
         host.live += 1;
     }
+    {
+        let mut status = RESTAGE_STATUS.0.lock().unwrap();
+        status.insert(path.clone(), None);
+    }
+    let path_for_err = path.clone();
     let started = start_uncounted("kernel-restage".into(), Box::new(move || {
         let tmp = path.with_extension("tmp");
         let input = leap_kernel::snapshot::thaw(&f, std::num::NonZeroUsize::MIN);
@@ -3476,9 +3532,14 @@ fn start_write_image(
         if let Some(map) = image {
             let _ = crate::expr::release_mmap_pages(&map);
         }
-        if let Err(e) = res {
+        if let Err(ref e) = res {
             let _ = std::fs::remove_file(&tmp);
             let _ = std::fs::write(path.with_extension("err"), e);
+        }
+        {
+            let mut status = RESTAGE_STATUS.0.lock().unwrap();
+            status.insert(path, Some(res));
+            RESTAGE_STATUS.1.notify_all();
         }
         collect_pages();
         let mut host = HOST.lock().unwrap();
@@ -3486,6 +3547,11 @@ fn start_write_image(
         ENDED.notify_all();
     }));
     if let Err(e) = started {
+        {
+            let mut status = RESTAGE_STATUS.0.lock().unwrap();
+            status.remove(&path_for_err);
+            RESTAGE_STATUS.1.notify_all();
+        }
         let mut host = HOST.lock().unwrap();
         host.live -= 1;
         ENDED.notify_all();
@@ -3706,7 +3772,7 @@ fn requests(
         // Whatever input an earlier request installed checks on the slot's own threads.
         kernel.input.bind_checkers(SLOT.get().expect("a kernel endpoint's thread").checkers.clone());
         if settles(&request) { tentative.settle(kernel)?; }
-        if !matches!(request, Request::Fork(..) | Request::StartWriteImage(..)) { endpoint.changed = true; }
+        if !matches!(request, Request::Fork(..) | Request::StartWriteImage(..) | Request::AwaitWriteImage(..)) { endpoint.changed = true; }
         let sample_cpu = matches!(
             request,
             Request::BeginModule(_)
@@ -3857,6 +3923,12 @@ fn requests(
                     Ok(Vec::new())
                 }),
             Request::LoadAndReplayBootstrap(base, set) => {
+                {
+                    let t = trust.lock().unwrap();
+                    if t.build_started || module.0.is_some() || root.is_some() {
+                        return Err("LoadAndReplayBootstrap is only allowed before elaboration starts".into());
+                    }
+                }
                 imports_since_trim = 0;
                 endpoint.imports_since_image_trim = 0;
                 endpoint.replayed_count = 0;
@@ -3891,6 +3963,12 @@ fn requests(
                         kernel.input.name_native_module(m.index, &m.name).map_err(|e| e.to_string())?;
                     }
                     replay_bootstrap_sections(kernel, &set.partial_axioms, &set.sections[start..])?;
+                    {
+                        let mut t = trust.lock().unwrap();
+                        for (m, at) in &set.sections[start..] {
+                            t.mark_committed(m.index, at.hash);
+                        }
+                    }
                     release_checking_memory(kernel)?;
                     endpoint.replayed_count = set.sections.len() - start;
                     Ok(Vec::new())
@@ -4038,6 +4116,7 @@ fn requests(
                 if module.0.is_some() { return Err("restaging a kernel worker inside a module".into()); }
                 return Ok(Stop::StartWriteImage(path, sections));
             }
+            Request::AwaitWriteImage(path) => await_write_image(&path).map(|()| Vec::new()),
             Request::PublishFrozen => {
                 if !in_session() && module.0.is_none() {
                     release_checking_memory(kernel)?;
@@ -7112,7 +7191,7 @@ mod tests {
         let b_n = st.names.of("B");
         let c_n = st.names.of("C");
         let c_a = Const { name: a_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
-        let c_b = Const { name: b_n, lparams: vec![], ty: st.cnst(a_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let c_b = Const { name: b_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
         let c_c = Const { name: c_n, lparams: vec![], ty: st.cnst(b_n, &[]), kind: Kind::Axiom, unsafe_: false };
         let env = crate::env::Env::new(Vec::new());
 
@@ -7135,40 +7214,92 @@ mod tests {
         let sec1_path = dir.join("m1.sec");
         std::fs::write(&sec0_path, &sec0).unwrap();
         std::fs::write(&sec1_path, &sec1).unwrap();
+        let at1 = SectionAt { path: sec1_path.clone(), offset: 0, len: sec1.len() as u64, hash: h1 };
         let boot = BootstrapSections {
             partial_axioms: Vec::new(),
             sections: vec![
                 (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() },
                  SectionAt { path: sec0_path, offset: 0, len: sec0.len() as u64, hash: h0 }),
                 (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() },
-                 SectionAt { path: sec1_path, offset: 0, len: sec1.len() as u64, hash: h1 }),
+                 at1.clone()),
             ],
         };
-        let order = vec![(0, h0), (1, h1)];
 
-        let mut worker = BuildKernel::start_bin(&bin).unwrap();
-        worker.load_and_replay_bootstrap_async(Some((base_img, vec![(0, h0)])), boot, order.clone()).unwrap();
-        worker.await_bootstrap_image().unwrap();
-        assert_eq!(worker.installed_sections(), order.as_slice());
+        let mut w = BuildKernel::start_bin(&bin).unwrap();
+        w.load_and_replay_bootstrap_async(
+            Some((base_img.clone(), vec![(0, h0)])),
+            boot.clone(),
+            vec![(0, h0), (1, h1)],
+        ).unwrap();
+        w.await_bootstrap_image().unwrap();
+        assert!(w.declared(&st, a_n));
+        assert!(w.declared(&st, b_n));
 
-        let out_img = dir.join("out.image");
-        let snap = worker.start_restage(&out_img).unwrap();
-        assert_eq!(snap, order);
+        let restaged = dir.join("restaged.image");
+        let snap = w.start_restage(&restaged).unwrap();
+        assert_eq!(snap, vec![(0, h0), (1, h1)]);
 
-        worker.register_modules(&[(2, "M2".into())]).unwrap();
+        // Check M2 concurrently while restage runs in the background.
+        w.register_modules(&[(2, "M2".into())]).unwrap();
         let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(1, h1)], partial_axioms: Vec::new() };
-        worker.begin_module(m2).unwrap();
-        worker.check(&st, &env, &[&c_c]).unwrap();
-        let (_h2, _sec2) = worker.commit_module(Provenance::Source).unwrap();
+        w.begin_module(m2).unwrap();
+        w.check(&st, &env, &[&c_c]).unwrap();
+        let (_h2, _sec2) = w.commit_module(Provenance::Source).unwrap();
+        assert!(w.take_refusals().is_empty(), "valid C : B must not record any kernel refusals");
+        assert!(w.declared(&st, c_n));
 
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !out_img.exists() {
-            assert!(std::time::Instant::now() < deadline, "concurrent StartWriteImage did not finish");
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        drop(worker);
+        // Explicit completion reporting for the background image writer.
+        w.await_restage(&restaged).unwrap();
+        assert!(restaged.is_file(), "restaged image must exist once await_restage returns Ok");
 
-        let (_input, _map) = load_bootstrap_image(&out_img, &order).unwrap();
+        // LoadAndReplayBootstrap must be rejected once elaboration has started.
+        w.load_and_replay_bootstrap_async(
+            Some((base_img.clone(), vec![(0, h0)])),
+            boot,
+            vec![(0, h0), (1, h1)],
+        ).unwrap();
+        let post_err = w.await_bootstrap_image().expect_err("LoadAndReplayBootstrap must fail after BeginModule");
+        assert!(post_err.contains("before elaboration starts"), "{post_err}");
+
+        // After BeginModule has marked the trust log started, both an import-root kernel and a
+        // restarted kernel built from sources must accept the replayed suffix M1 via TrustState.
+        let trust_log = w.trust_log_path().map(std::path::Path::to_path_buf);
+        let sources = KernelSources {
+            image: Some((base_img.clone(), vec![(0, h0)])),
+            image_slots: None,
+            registered: vec![(1, "M1".into())],
+            imported: vec![(m1.clone(), at1.clone())],
+            partial_axioms: Vec::new(),
+            trust_log: trust_log.clone(),
+        };
+        let mut root_k = BuildKernel::open_root_with(
+            || BuildKernel::start_bin_with_trust(&bin, None, trust_log.clone(), false, None),
+            &sources,
+            &[(m1.clone(), at1.clone())],
+            2,
+            "RootM2",
+            &[1],
+            &[],
+            0,
+        ).unwrap();
+        assert!(root_k.declared(&st, b_n));
+        drop(root_k);
+
+        let mut restarted = BuildKernel::from_sources_with(
+            || BuildKernel::start_bin_with_trust(&bin, None, trust_log.clone(), false, None),
+            &sources,
+            vec![(m1, at1)],
+        ).unwrap();
+        assert!(restarted.declared(&st, b_n));
+        drop(restarted);
+
+        // Verify the restaged image loads cleanly in a fresh worker.
+        let mut check_w = BuildKernel::start_bin(&bin).unwrap();
+        check_w.load_bootstrap_image(&restaged, vec![(0, h0), (1, h1)]).unwrap();
+        assert!(check_w.declared(&st, a_n));
+        assert!(check_w.declared(&st, b_n));
+        drop(check_w);
+        drop(w);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
