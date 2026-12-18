@@ -5328,6 +5328,31 @@ fn make_run_cache(base: &std::path::Path, workspace: &std::path::Path) -> std::i
     Ok(dir)
 }
 
+/// `snapshot` (canonical), where a build adds what it derives from it (parser plans, views): itself, or for a snapshot of
+/// a run's read-only home cache, its mirror in the run's own cache ([`link_tree`]), whose files are the home cache's and
+/// whose additions are the run's. The kernel takes a snapshot's image from the home cache itself.
+pub(crate) fn writable_snapshot(snapshot: &std::path::Path) -> std::path::PathBuf {
+    let Some(home) = cache_base_dir() else { return snapshot.to_path_buf() };
+    if !snapshot.starts_with(std::fs::canonicalize(&home).unwrap_or(home)) {
+        return snapshot.to_path_buf();
+    }
+    let key = blake3::hash(snapshot.as_os_str().as_encoded_bytes()).to_hex();
+    let mirror = cache_dir().join("snapshot-mirrors").join(&key[..32]);
+    if mirror.is_dir() {
+        return mirror;
+    }
+    // Made beside its place and renamed into it; a concurrent process of the run may have made it first.
+    let staging = mirror.with_extension(format!("tmp-{}-{}", std::process::id(), unique_suffix()));
+    let made = std::fs::create_dir_all(mirror.parent().expect("the mirrors' directory"))
+        .and_then(|()| link_tree(snapshot, &staging))
+        .and_then(|()| match std::fs::rename(&staging, &mirror) {
+            Err(_) if mirror.is_dir() => std::fs::remove_dir_all(&staging),
+            done => done,
+        });
+    made.unwrap_or_else(|e| panic!("mirroring {} in {}: {e}", snapshot.display(), mirror.display()));
+    mirror
+}
+
 /// `from` at `to`: a directory made with its entries linked in turn, a file linked, a link copied, and a lock, lease or
 /// build marker copied, since a run opens those to write. Nothing when `from` is missing.
 fn link_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {

@@ -1872,6 +1872,7 @@ fn deps_snapshot_with_hook(
         startup_phase("cache snapshot write", &mut phase);
     }).expect("prepare dependency snapshot");
     let target = std::fs::canonicalize(&lease.path).expect("dependency cache path");
+    let target = crate::elab::lean_meta::writable_snapshot(&target);
     if snap.is_symlink() && std::fs::read_link(snap).is_ok_and(|p| p == target) {
         lease.published();
         return lease;
