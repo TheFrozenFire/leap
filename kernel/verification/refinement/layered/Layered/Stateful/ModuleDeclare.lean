@@ -3708,7 +3708,7 @@ private theorem quotient_root_member_prepared {blake3 : List UInt8 → Model.Dig
     quotient_root_ok ready sigAt.2.2 schema (fun _ => ⟨familyInstalled, familyVisible⟩)
       ctorFacts ⟨eqInstalledInModel, eqVisible⟩
   have modelRoot : k.isRoot = true := rep.views.rootEq.symm.trans root
-  have eqGood : MultiProcess.IsEqName eq := by
+  have eqGood : Leap.Statement.MultiProcess.IsEqName eq := by
     obtain ⟨r, mem, _, related⟩ := hasFamily
     obtain ⟨entry, present, inEntry⟩ := Model.mem_logical_toK mem
     simpa only [modelRoot, ↓reduceIte] using quot entry present r inEntry .type fam eq related
@@ -4157,7 +4157,7 @@ private theorem quotient_type_root_inner_success {blake3 : List UInt8 → Model.
   obtain ⟨checked, eqName, eqKey, eqDisp, checkedRep, grows, viewsEq, declsEq, checkedSig,
     closed, arity, eq, eqVisible, schema, eqDisplay, eqDenoted, atEq, eqInstalled, eqSeen, installed⟩ :=
     quotient_type_checked_root rep inv root sigAt rawKind ran
-  have eqNameGood : MultiProcess.IsEqName eqName := by
+  have eqNameGood : Leap.Statement.MultiProcess.IsEqName eqName := by
     rcases visible_constant_val atEq with same | ⟨key, resolved, rfl⟩
     · exact .inl (DenotesName.functional (same ▸ eqDenoted) eqDisplay)
     · exact checkedRep.views.eqCopyIsEqName eqKey eqDisp eqName (.inr (.inr resolved)) eqDisplay eqDenoted
@@ -6758,7 +6758,7 @@ private theorem registered_eqCopyIsEqName
           (lookupModU32 out.views.copy_of c = .ok (some disp) ∨
            lookupModU32 out.views.minted c = .ok (some disp) ∨
            lookupModU32 out.views.«local» disp = .ok (some c)) →
-          DenotesName out disp `Eq → DenotesName out c cn → MultiProcess.IsEqName cn := by
+          DenotesName out disp `Eq → DenotesName out c cn → Leap.Statement.MultiProcess.IsEqName cn := by
   intro actual disp nm hrt hdn hactDn
   by_cases hsame : actual = disp
   · subst actual; exact .inl (hactDn.functional hdn)
