@@ -127,6 +127,36 @@ theorem trans (first : CopiedEnv R S G H e f) (second : CopiedEnv S U H J f k) :
 
 end CopiedEnv
 
+/-- A closure key stores the two children of the binder. Its origin depends on those
+children and the captured environment, independently of the binder's expression ID. -/
+noncomputable def binderOrigin (W : World) (ctx : Nat) (env : LocalOrigin) (d b : U32) :
+    LocalOrigin := by
+  classical exact if HasFree W d ∨ HasFree W b then .dependent ctx else env
+
+theorem evalOrigin_binder {W : World} {Δ : Ctx} {H : Handles} {e : nbe.EnvId} {i d b : U32}
+    (node : W.node i = some (.Lam d b) ∨ W.node i = some (.Pi d b)) :
+    evalOrigin W Δ H e i = binderOrigin W Δ.context (H.env e) d b := by
+  have free : HasFree W i ↔ HasFree W d ∨ HasFree W b := by
+    constructor
+    · intro h
+      rcases node with node | node <;> cases h <;> simp_all
+    · rintro (hd | hb)
+      · exact node.elim (fun h => .lamD h hd) (fun h => .piD h hd)
+      · exact node.elim (fun h => .lamB h hb) (fun h => .piB h hb)
+  by_cases present : HasFree W i
+  · rw [evalOrigin_has_free present, binderOrigin, ite_eq_left (free.mp present)]
+  · rw [evalOrigin_no_free present, binderOrigin, ite_eq_right (mt free.mpr present)]
+
+/-- A closure cache hit can coalesce two allocated slots. The common key fixes the
+origin on both sides, including the case of a binder with a free variable. -/
+theorem CopiedEnv.binderOrigin_eq {W : World} {R S : Rd} {G H : Ghost}
+    {v w : nbe.V} {e f : nbe.EnvId} {d b : U32} {ctx : Nat}
+    (copy : CopiedEnv R S G H e f)
+    (source : G.handles.val v = binderOrigin W ctx (G.handles.env e) d b)
+    (target : H.handles.val w = binderOrigin W ctx (H.handles.env f) d b) :
+    H.handles.val w = G.handles.val v := by
+  rw [source, target, copy.1]
+
 namespace CopiedVal
 
 variable {R S : Rd} {G H : Ghost} {v w : nbe.V} {e f : nbe.EnvId} {d b : U32}
@@ -151,18 +181,20 @@ theorem lamType {x y : nbe.V} (env : CopiedEnv R S G H e f) (dom : CopiedVal R S
   obtain ⟨_, a, rx, sy⟩ := dom
   exact ⟨origin, .lamType a σ b, .lamType old rx r, .lamType new sy s⟩
 
-/-- An unfolded definition is independent of the current context. Its level list stays
-in the persistent arena even when the value and substitution arenas are truncated. -/
+/-- The persistent map and the packed scratch table use the same evidence for an
+unfolded definition. The source name and level-list handle survive rollback. -/
+def UnfoldedEntry (W : World) (R : Rd) (G : Ghost) (n : U32) (l : nbe.List) (v : nbe.V) : Prop :=
+  ∃ us d val hints a σ₀, R.LvlsReads l us ∧ W.decl n = some d ∧
+    d.kind = .Definition val hints ∧ d.Safe ∧ d.params.length = us.length ∧
+    ReadsVal R v a ∧ Closed a ∧ G.handles.val v = .independent ∧
+    σ₀.IsRoot d.params us ∧ Evidence W G.locals .independent (.eval σ₀ val a)
+
 theorem unfolded {W : World} {n : U32} {l : nbe.List}
     (copy : CopiedVal R S G H v w) (locals : LocalTable.Grows G.locals H.locals)
     (lvls : ∀ us, R.LvlsReads l us → S.LvlsReads l us)
-    (cache : CacheOK W G R) (hit : ((n, l), v) ∈ R.s.unfolded.contents.entries) :
-    ∃ us d val hints a σ₀, S.LvlsReads l us ∧ W.decl n = some d ∧
-      d.kind = .Definition val hints ∧ d.Safe ∧ d.params.length = us.length ∧
-      ReadsVal S w a ∧ Closed a ∧ H.handles.val w = .independent ∧
-      σ₀.IsRoot d.params us ∧ Evidence W H.locals .independent (.eval σ₀ val a) := by
+    (entry : UnfoldedEntry W R G n l v) : UnfoldedEntry W S H n l w := by
   obtain ⟨us, decl, val, hints, a, root, levels, hd, kind, safe, arity, read, closed, origin,
-    hroot, evidence⟩ := cache.unfolded n l v hit
+    hroot, evidence⟩ := entry
   exact ⟨us, decl, val, hints, a, root, lvls us levels, hd, kind, safe, arity, copy.read read,
     closed, copy.1.trans origin, hroot, evidence.mono_locals locals⟩
 
@@ -476,5 +508,25 @@ theorem VisitedPair.checkpoint {W : World} {G H : Ghost} {R S : Rd}
   · rw [cu.1, cv.1]
     intro Δ ext
     exact derive Δ (fun i l h => ext i l (locals _ _ _ h))
+
+/-- A successful conversion can publish a visited pair after closing a frame whenever
+both halves still index the retained arena. No suffix ID can acquire its proof. -/
+theorem conversion_of_retained_pair {W : World} {G H : Ghost} {R S : Rd}
+    {key : U64} {limit : Nat}
+    (entry : ∃ (u v : nbe.V) (p q : CVal),
+      key.val = u.val * 2 ^ 32 + v.val ∧ ReadsVal R u p ∧ ReadsVal R v q ∧
+      ConversionEvidence W G.locals ((G.handles.val u).join (G.handles.val v)) p q)
+    (hi : key.val / 2 ^ 32 < limit) (lo : key.val % 2 ^ 32 < limit)
+    (kept : ∀ v : nbe.V, v.val < limit → CopiedVal R S G H v v)
+    (locals : LocalTable.Grows G.locals H.locals) :
+    ∃ (u v : nbe.V) (p q : CVal),
+      key.val = u.val * 2 ^ 32 + v.val ∧ ReadsVal S u p ∧ ReadsVal S v q ∧
+      ConversionEvidence W H.locals ((H.handles.val u).join (H.handles.val v)) p q := by
+  obtain ⟨u, v, p, q, packed, first, second, evidence⟩ := entry
+  have bound : v.val < 2 ^ 32 := v.hBounds
+  have cu := kept u (by omega)
+  have cv := kept v (by omega)
+  exact ⟨u, v, p, q, packed, cu.read first, cv.read second,
+    by rw [cu.1, cv.1]; exact evidence.mono_locals locals⟩
 
 end Layered.Nbe.Physical

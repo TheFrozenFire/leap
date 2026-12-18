@@ -213,6 +213,56 @@ theorem table_key_ne (a b : Array U32 2#usize) :
   rw [table_key_eq]
   by_cases same : a = b <;> simp [same]
 
+section
+variable {T : Type} {C : core.marker.Copy T} {D : core.default.Default T}
+
+/-- Iterating the scratch slots yields only entries justified by the same table. -/
+private theorem entries_loop_has (t : table.Table T) :
+    ∀ iter pairs out,
+      table.Table.entries_loop iter pairs = ok out →
+      iter.slice.val = t.slots.val →
+      (∀ p ∈ pairs.val, TableHas t p.1 p.2) →
+      ∀ p ∈ out.val, TableHas t p.1 p.2 := by
+  partial_induct table.Table.entries_loop
+  intro loop ih iter pairs out call slots valid
+  dsimp only at call
+  obtain ⟨⟨item, rest⟩, next, call⟩ := bind_eq_ok call
+  unfold core.slice.iter.IteratorSliceIter.next at next
+  split at next
+  · rename_i bound
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective next)
+    simp only [table_key_ne, bind_ok, decide_eq_true_eq] at call
+    change (if (iter.slice[iter.i]'bound).key ≠ table.EMPTY then _ else _) = _ at call
+    split at call
+    · rename_i occupied
+      obtain ⟨hi, high, call⟩ := bind_eq_ok call
+      obtain ⟨lo, low, call⟩ := bind_eq_ok call
+      obtain ⟨key, packed, call⟩ := bind_eq_ok call
+      obtain ⟨more, pushed, call⟩ := bind_eq_ok call
+      refine ih _ _ _ call slots ?_
+      intro p hp
+      rw [vec_push pushed] at hp
+      rcases List.mem_append.mp hp with old | new
+      · exact valid p old
+      · cases List.mem_singleton.mp new
+        exact table_slot_has (by rw [← slots]; exact List.getElem_mem _) occupied high low packed
+    · exact ih _ _ _ call slots valid
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective next)
+    cases Result.ok_injective call
+    exact valid
+
+theorem entries_has {t : table.Table T} {pairs}
+    (call : table.Table.entries C D t = ok pairs) :
+    ∀ p ∈ pairs.val, TableHas t p.1 p.2 := by
+  unfold table.Table.entries at call
+  split at call
+  · obtain ⟨_, next, call⟩ := bind_eq_ok call
+    cases Result.ok_injective next
+    exact entries_loop_has t _ _ _ call rfl (by simp)
+  · cases Result.ok_injective call
+    simp
+end
+
 theorem table_slot_clone_key {T : Type} (copy : core.marker.Copy T) {slot cloned : table.Slot T}
     (called : (table.Slot.Insts.CoreCloneClone copy.cloneInst).clone slot = ok cloned) :
     cloned.key = slot.key := by
