@@ -4236,11 +4236,8 @@ impl<'a> Engine<'a> {
 
     /// The numerals the arguments of a native operation denote (`native_arithmetic`).
     fn native_operands(&mut self, op: Op, n: Name, arg0: V, arg1: V, whnf: bool) -> Result<Option<(BigUint, BigUint)>> {
-        // A literal one needs no reduction. Only in that case can the
-        // increment shortcut inspect it before forcing the left operand.
         let left = if op == Op::Add && whnf && self.probe.is_none()
             && matches!(self.view().val(arg0), Val::Neutral(Head::Const(_, _, Class::Recursor), _))
-            && matches!(self.view().nat_value(arg1), Some(b) if b.is_one())
         {
             self.increment_operand(arg0, n, arg1)?
         } else {
@@ -4362,10 +4359,10 @@ impl<'a> Engine<'a> {
         Ok(Some(self.nat(result)))
     }
 
-    /// Force a recursor operand of an authorized addition whose right operand
-    /// has normalized to one. Each entry owes one addition step and the WHNF
-    /// stamp of the operand whose reduction exposed it.
-    fn increment_operand(&mut self, mut root: V, add: Name, one: V) -> Result<Option<BigUint>> {
+    /// Force a recursor operand of an authorized addition. Suspend nested
+    /// additions with the same right operand until the innermost left operand
+    /// is known. Each entry owes an addition step and its operand's WHNF stamp.
+    fn increment_operand(&mut self, mut root: V, add: Name, rhs: V) -> Result<Option<BigUint>> {
         let mut cur = root;
         let mut pending = Vec::new();
         let mut stamp_root = self.s.vals[root.0 as usize].whnf_or_domain == NONE;
@@ -4382,8 +4379,7 @@ impl<'a> Engine<'a> {
                 {
                     let args = self.view().args(sp);
                     let (a0, a1) = (args[0], args[1]);
-                    // The same right operand has a completed numeral reduction.
-                    if a1 == one
+                    if a1 == rhs
                         && matches!(self.view().val(a0), Val::Neutral(Head::Const(_, _, Class::Recursor), _))
                     {
                         pending.push((root, cur));
@@ -4399,17 +4395,27 @@ impl<'a> Engine<'a> {
                 }
             }
             let number = self.nat_from_whnf(cur)?;
-            if let Some(ref n) = number
-                && !pending.is_empty()
-                && numeral_bytes(&(n + pending.len() as u64)) > NUMERAL_MAX_BYTES
-            {
-                return Err(self.oversized_nat());
-            }
+            let increment = if let Some(ref n) = number && !pending.is_empty() {
+                let by = self.as_nat(rhs)?;
+                // All partial sums are bounded by the last. Check it before
+                // publishing any pending result, including the root stamp.
+                if let Some(ref b) = by
+                    && numeral_bytes(&(n + b.clone() * BigUint::from(pending.len() as u64))) > NUMERAL_MAX_BYTES
+                {
+                    return Err(self.oversized_nat());
+                }
+                by
+            } else {
+                None
+            };
             if stamp_root {
                 self.s.vals[root.0 as usize].whnf_or_domain = cur.0;
             }
-            if let Some(number) = number {
-                return Ok(Some(self.finish_increment_pending(number, &mut pending)));
+            if pending.is_empty() {
+                return Ok(number);
+            }
+            if let (Some(number), Some(by)) = (number, increment) {
+                return Ok(Some(self.finish_increment_pending(number, by, &mut pending)));
             }
             let Some((operand, application)) = pending.pop() else { return Ok(None) };
             let Val::Neutral(Head::Const(_, levels, _), sp) = self.view().val(application) else {
@@ -4426,11 +4432,15 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// Give each pending increment, innermost first, the literal one above the one before it, the first one above
-    /// `number`, and return the outermost one's.
-    fn finish_increment_pending(&mut self, mut number: BigUint, pending: &mut Vec<(V, V)>) -> BigUint {
+    /// Complete the pending additions from the inside out.
+    fn finish_increment_pending(&mut self, mut number: BigUint, by: BigUint, pending: &mut Vec<(V, V)>) -> BigUint {
+        let one = by.is_one();
         while let Some((operand, application)) = pending.pop() {
-            number += 1u32;
+            if one {
+                number += 1u32;
+            } else {
+                number = number + by.clone();
+            }
             let result = self.nat(number.clone());
             self.s.vals[application.0 as usize].red = result.0;
             self.s.vals[operand.0 as usize].whnf_or_domain = result.0;
