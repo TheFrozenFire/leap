@@ -1522,7 +1522,7 @@ def emit_boundary():
             fields, ty = ["inp", "inp'"], pair_ty
         if arm == "checkpoint":
             fields.append("rawRet")
-            ty += f" × (core.result.Result {cp_ty} KernelError)"
+            ty += f" × (core.result.Result {cp_ty} Leap.Statement.KernelError)"
         if arm in ("commitCheckpoint", "rollbackCheckpoint"):
             fields.append("cp")
             ty += f" × {cp_ty}"
@@ -1590,9 +1590,9 @@ meta import LeapRefinement.Host.Refused
 noncomputable section
 namespace Leap.EndStatement
 
-open Aeneas Aeneas.Std Leap.Host Leap.Host.Generated Leap.Host.Occurrence Leap.Statement
+open Aeneas Aeneas.Std Leap.Host Leap.Host.Generated Leap.Host.Occurrence
 
-def ArmWitness : Call → Type""")
+def ArmWitness : Leap.Statement.Call → Type""")
     print("\n".join(witnesses))
     print("\ndef RetainedFrame : (ev : CallEvent) → ArmWitness ev.call → Prop")
     print("\n".join(frames))
@@ -1614,7 +1614,7 @@ def BodyEq (ev : CallEvent) (w : ArmWitness ev.call) (received : Cursor signatur
   let arm := armEquation ev w
   arm.body.core received = Result.ok (arm.value, [])
 
-theorem stepGraph_iff_retained (st : HostState) (ev : CallEvent) :
+theorem stepGraph_iff_retained (st : Leap.Statement.HostState) (ev : CallEvent) :
     StepGraph st ev ↔ HostFrameBetween st ev.hostObs ev.pre ∧
       ∃ w : ArmWitness ev.call, RetainedFrame ev w ∧ SourceEq ev w := by
   obtain ⟨call, pre, ret, post, obs⟩ := ev
