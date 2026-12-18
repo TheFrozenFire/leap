@@ -906,3 +906,37 @@ end Leap.Statement
 ```
 
 The three trees are the ones the kernel's reserved-name check builds for these names (`kernel/src/builtins.rs`), so a declaration of one of the three names that the kernel accepted has exactly this type. The condition on the type in `StandardAxioms` then only excludes other axioms. `spelledNames` follows the kernel's tracked display-name list (`kernel/src/synthetic.rs`). A part that omits a spelled declaration is outside the clause: the entry for `Quot`, for example, needs `Eq`, which the type of `Quot` does not mention.
+
+### 1.12 The consistency theorems
+
+`Leap.Statement.kernel_consistent` (`Layered/Theorem.lean`) and `Leap.Statement.MultiProcess.kernel_consistent` (`Layered/MultiProcessTheorem.lean`) state consistency for the whole accepted list: at every prefix and on every input whose accepted safe axioms are all standard, the accepted declarations are realized by a well-formed environment in which no closed term has type `∀ P : Prop, P`.
+
+```lean
+def ConsistentTranscript (tr : Transcript) : Prop :=
+  ∃ ms, ValidHandleInterp tr ms ∧
+    ∀ (i : Nat), i ≤ tr.length → ∀ (iid : InputId),
+      StandardAxioms (settledDecls (tr.take i) ms iid) →
+      ∃ (ζ : Sigs) (E : Env ζ) (ρ : Roles E),
+        EnvWF E ∧ Realizes E ρ (settledDecls (tr.take i) ms iid) ∧ Consistent E
+
+theorem kernel_consistent (b : BuildIdentity) (host : StdLibAndImagePremises b) :
+    ∀ (tr : Transcript), Runs b tr → ConsistentTranscript tr
+```
+
+```lean
+def ConsistentFamily (F : List Transcript) (W : ArtifactProvenance F) : Prop :=
+  HasBlake3Collision F ∨
+  ∃ (ms : Nat → Nat → InputId → HandleInterp) (importRen : Model.EventPos → Model.Renaming),
+    ValidFamilyInterp F W ms ∧
+    ∀ (k : Nat) (tr : Transcript), F[k]? = some tr →
+      ∀ (i : Nat), i ≤ tr.length → ∀ (iid : InputId),
+        StandardAxioms (settledDecls F W ms importRen k i iid) →
+        ∃ (ζ : Metalean.Sigs) (E : Metalean.Env ζ) (ρ : Roles E),
+          Metalean.EnvWF E ∧ Realizes E ρ (settledDecls F W ms importRen k i iid) ∧ Consistent E
+
+theorem kernel_consistent (b : BuildIdentity) (host : StdLibAndImagePremises b) :
+    ∀ (F : List Transcript) (W : ArtifactProvenance F),
+      (∀ (k : Nat) tr, F[k]? = some tr → Runs b (UsedSnapshotWrite W k) tr) → ConsistentFamily F W
+```
+
+Clause 4 does not imply them: `Realizes` does not make the whole accepted list dependency-closed. They are proved beside the end theorems from the same simulation invariants (`consistent_of_whole` in `Statement/ConsistencyBridge.lean`, assembled as `Layered.Stateful.kernel_consistent_assembled` and `Layered.Stateful.kernel_consistent_multi_process_assembled`), and rest on the same base: `StdLibAndImagePremises`, the host and caller rules, the end walk's axioms, and extraction and compilation outside the proof. Non-vacuity stays the first conjunct of `kernel_sound`. They are distinct from the model-layer claim `Layered.Check.kernel_consistent` (`audit/ReleaseAudit/Claims.lean`).
