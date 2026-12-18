@@ -3,10 +3,10 @@
 `leap-kernel` is a fast Lean 4 kernel in safe Rust with a [machine-checked proof of soundness and consistency](verification/README.md) for its typed checking engine.
 
 - **Soundness:** Under the documented assumptions, every safe declaration the checking engine accepts is derivable in [metalean](https://github.com/intgrah/metalean)'s typing rules.
-- **Consistency:** Assuming inaccessible cardinals, every accepted dependency-closed part whose safe axioms are limited to Lean's three standard axioms is consistent and cannot prove `False`.
+- **Consistency:** Under the same documented assumptions (plus inaccessible cardinals), every accepted dependency-closed part whose safe axioms are limited to Lean's three standard axioms is consistent and cannot prove `False`.
 - **Speed:** In the [Lean Kernel Arena](https://arena.lean-lang.org/)'s published Mathlib results (2026-12-17), it runs in 81.6 s virtual CPU time (36.2 s wall time on 4 threads, 3.2 GB peak memory), 25× faster in virtual CPU time than the official Lean 4.35.0 kernel (33.5 min, 9.9 GB) and about 7× faster than any other checker with a soundness or consistency proof on that run.
 - **No speed trade-offs:** The proof verifies this same optimized production engine (NbE with hash-consed values, memoized evaluation and conversion, schema-checked native `Nat` arithmetic, and parallel checking pools) rather than a slower reference checker, and `./build.sh` builds it with profile-guided optimization.
-- **Reader scope:** As a deliberate prioritization, the standalone `lean4export` NDJSON reader is outside the proof because we verified the typed kernel interface that the Leap toolchain actually uses first.
+- **Reader scope:** As a deliberate prioritization, the standalone `lean4export` NDJSON reader and export checking path are outside the proof because we verified the typed kernel interface that the Leap toolchain actually uses first.
 
 ## Theory
 
@@ -36,7 +36,9 @@ python3 tests/regress.py                            # regression oracle
 python3 tests/threads.py                            # same output with one checking thread and several
 ```
 
-The command-line checker reads a [lean4export](https://github.com/leanprover/lean4export) NDJSON stream on standard input and exits 0 to accept, 1 to reject, 2 to decline, or 3 on startup errors or panics. Unsafe and partial definition records sharing an `all` list form one mutual block in `all` order (like `Declaration::MutualDefinitions`), while safe definitions sharing an `all` list are separate declarations as in Lean.
+The command-line checker reads a [lean4export](https://github.com/leanprover/lean4export) NDJSON stream on standard input and exits 0 to accept, 1 to reject, 2 to decline, or 3 on startup errors or panics.
+
+Unsafe and partial definition records whose `all` list names several constants form one mutual block (like `Declaration::MutualDefinitions`), with their records following each other consecutively in `all` order. Safe definition records sharing an `all` list are separate declarations, as in Lean.
 
 The tests require Python 3.10+ and the stock Lean toolchain installed by `elan toolchain install "$(cat verification/refinement/lean-toolchain)"`. The bundled `leanexport` writes declaration closures for the Lean sources under `tests/`, and Python builds malformed records and mutations.
 
