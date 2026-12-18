@@ -435,11 +435,13 @@ mod tests {
         let succ_name = input.env.name_map()["Nat.succ"];
         let zero_name = input.env.name_map()["Nat.zero"];
 
+        let mut terms = std::mem::take(&mut input.t);
+
         // Limits below 8 bytes reject any computed scalar numeral, including Nat.succ Nat.zero,
         // without stamping visited nodes so repeated attempts still fail.
         for limit in [0u64, 7] {
             let mut en = Engine::new(
-                limit, input.t.clone(), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+                limit, terms, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
             );
             let succ = en.named(succ_name, &[]);
             let zero = en.named(zero_name, &[]);
@@ -472,17 +474,19 @@ mod tests {
             en.in_whnf = true;
             for _ in 0..2 {
                 assert!(en.increment_operand(root, add, lit_zero).is_err());
+                en.failure = None;
                 assert_eq!(en.s.vals[child.0 as usize].whnf_or_domain, NONE);
                 assert_eq!(en.s.vals[application.0 as usize].red, NONE);
                 assert_eq!(en.s.vals[root.0 as usize].whnf_or_domain, NONE);
             }
+            terms = en.into_parts().0;
         }
 
         // At limit 8, u64::MAX fits (8 bytes) while 2^64 (16 bytes) overflows in eager succ,
         // wrapped successor scans, and multi-step pending additions.
         {
             let mut en = Engine::new(
-                8, input.t.clone(), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+                8, terms, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
             );
             let succ = en.named(succ_name, &[]);
             let wrapped = en.push(Val::Neutral(Head::Const(wrapper, List(0), Class::Definition), 0));
@@ -526,6 +530,7 @@ mod tests {
             en.in_whnf = true;
             for _ in 0..2 {
                 assert!(en.increment_operand(root, add, two).is_err());
+                en.failure = None;
                 for node in [child, mid, root] {
                     assert_eq!(en.s.vals[node.0 as usize].whnf_or_domain, NONE);
                 }
@@ -546,12 +551,13 @@ mod tests {
             let root_ok = en.push(recursor);
             en.s.vals[root_ok.0 as usize].red = a2.0;
             assert_eq!(en.increment_operand(root_ok, add, two).ok().flatten(), Some(BigUint::from(u64::MAX)));
+            terms = en.into_parts().0;
         }
 
         // At limit 16, check pow/shiftLeft estimate boundaries and unchecked ops at limit 0.
         {
             let mut en = Engine::new(
-                16, input.t.clone(), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+                16, terms, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
             );
             for op_name in ["Nat.pow", "Nat.shiftLeft", "Nat.add", "Nat.mul"] {
                 let op = input.env.name_map()[op_name];
@@ -567,17 +573,21 @@ mod tests {
                 en.native_arithmetic(input.env.name_map()[op], sp, true)
             };
             assert!(call(&mut en, "Nat.pow", BigUint::from(2u32), BigUint::from(2u32)).is_ok());
-            let err = call(&mut en, "Nat.pow", BigUint::from(2u32), BigUint::from(3u32)).unwrap_err();
+            assert!(call(&mut en, "Nat.pow", BigUint::from(2u32), BigUint::from(3u32)).is_err());
+            let Failure::Error(err) = en.take_failure() else { panic!("expected Error failure") };
             assert!(err.to_string().contains("Nat.pow") && err.to_string().contains("LEAN_NAT_MAX_SIZE"), "{err}");
             assert!(call(&mut en, "Nat.shiftLeft", BigUint::one(), BigUint::from(56u32)).is_ok());
             assert!(call(&mut en, "Nat.shiftLeft", BigUint::one(), BigUint::from(64u32)).is_err());
+            en.failure = None;
             let max_16 = (BigUint::one() << 128usize) - BigUint::one();
             assert!(call(&mut en, "Nat.add", max_16.clone(), BigUint::zero()).is_ok());
             assert!(call(&mut en, "Nat.add", max_16, BigUint::one()).is_err());
+            en.failure = None;
+            terms = en.into_parts().0;
         }
         {
             let mut en = Engine::new(
-                0, input.t.clone(), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+                0, terms, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
             );
             for op_name in ["Nat.pow", "Nat.shiftLeft", "Nat.div", "Nat.mod", "Nat.sub"] {
                 let op = input.env.name_map()[op_name];
@@ -597,11 +607,14 @@ mod tests {
             assert!(call(&mut en, "Nat.pow", 1, 5).is_ok());
             assert!(call(&mut en, "Nat.pow", 2, 0).is_ok());
             assert!(call(&mut en, "Nat.pow", 2, 1).is_err());
+            en.failure = None;
             assert!(call(&mut en, "Nat.shiftLeft", 0, 100).is_ok());
             assert!(call(&mut en, "Nat.shiftLeft", 1, 0).is_err());
+            en.failure = None;
             assert!(call(&mut en, "Nat.div", 10, 3).is_ok());
             assert!(call(&mut en, "Nat.mod", 10, 3).is_ok());
             assert!(call(&mut en, "Nat.sub", 1, 1).is_err());
+            en.failure = None;
         }
     }
 

@@ -925,7 +925,7 @@ mod tests {
         let cp = thawed.checkpoint().unwrap();
         let def_name = thawed.str_name(0, "TestNatLit");
         let a_thawed = thawed.node(Node::Nat((BigUint::from(1u32) << 64usize).into()));
-        let nat_thawed = thawed.node(Node::Const(thawed.env.name_map()["Nat"], vec![]));
+        let nat_thawed = thawed.t.constant(thawed.env.name_map()["Nat"], &[]);
         thawed.declare(crate::declaration::Declaration::Definition {
             signature: crate::declaration::Signature { name: def_name, params: vec![], ty: nat_thawed },
             value: a_thawed,
