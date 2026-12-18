@@ -4225,13 +4225,19 @@ fn verify_command_file_name_non_interference<C: Core>(
         // metavariables Pass 1 left in the engine do not reach the context Pass 2's Lean code sees (through the
         // level extensions and the named-level log, which restoring the base keeps), and Pass 1's numbering and
         // handles are as Pass 1 left them after.
-        let (r2, snap2_raw) = state::isolated_metavariables(rt, |rt| {
+        // Its messages are rendered inside, while the metavariable names they print are Pass 2's.
+        let (r2, read_kept_file_name, sync_msgs2, snap_msgs2) = state::isolated_metavariables(rt, |rt| {
             let r2 = run(rt, spec.clone());
             let snap2_raw = if r2.is_ok() { force_new_snapshot_tasks(rt, snap_before) } else { Ok(None) };
-            Ok((r2, snap2_raw))
+            let read_kept_file_name = rt.file_name_observed();
+            let sync_msgs2 = render_sync_msgs_since(rt, msg_count_before);
+            let snap_msgs2 = match &snap2_raw {
+                Ok(opt) => render_snapshot_msgs(rt, opt.as_ref()).ok(),
+                Err(_) => None,
+            };
+            Ok((r2, read_kept_file_name, sync_msgs2, snap_msgs2))
         })
-        .unwrap_or_else(|lean_rt::interp::Trap(t)| (Err(lean_rt::interp::Trap(t.clone())), Err(lean_rt::interp::Trap(t))));
-        let read_kept_file_name = rt.file_name_observed();
+        .unwrap_or_else(|t| (Err(t), true, Vec::new(), None));
         rt.host.lean_commands -= 1;
         rt.host.in_file_name_probe = probing;
         let scope_frame2 = std::mem::replace(&mut rt.host.scope_frame, parent2).unwrap();
@@ -4297,11 +4303,6 @@ fn verify_command_file_name_non_interference<C: Core>(
             (e.aux_name_base, e.aux_name_idx, e.aux_name_parents.clone())
         };
         let quot_next_after_2 = crate::elab::hygiene::next_scope();
-        let sync_msgs2 = render_sync_msgs_since(rt, msg_count_before);
-        let snap_msgs2 = match &snap2_raw {
-            Ok(opt) => render_snapshot_msgs(rt, opt.as_ref()).ok(),
-            Err(_) => None,
-        };
         let console_diff2 = rt.elab().module_messages.diff_since(mod_msgs_mark);
 
         let pass2_clean = !read_kept_file_name
