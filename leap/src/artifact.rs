@@ -7,12 +7,12 @@
 //! rename, so a mapped artifact never changes. A store's files are checked against their hashes where they enter it
 //! from elsewhere ([`Artifact::verify`]: a dependency set's write, a checkpoint's restore); readers of a store take
 //! its files as named, so a build maps its dependencies' sections without reading them, and the kernel checks its own
-//! section when it imports one.
+//! section when it imports one. The sections lie in one order ([`FILE_ORDER`]), whatever order their writer gives.
 use std::{io::{self, Write}, path::{Path, PathBuf}};
 
 const MAGIC: &[u8; 8] = b"leapmod\0";
 /// The layout of the container and of every section's encoding.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 /// The Lean version (`leap/lean-meta/lean-toolchain`), NUL-padded.
 const LEAN: &[u8; 32] = &{
     let (v, mut a, mut i) = (env!("LEAN_VERSION").as_bytes(), [0u8; 32], 0);
@@ -35,7 +35,7 @@ pub type Hash = [u8; 32];
 /// are the artifacts' format: a change that keeps the bytes keeps it, one that changes them makes every dependency set
 /// of the old format unreadable (`bench/artifact-format.py`).
 pub const FORMAT: [(&str, &str); 6] = [
-    ("container", "7f954a32201a06915d75145deca70bc974ed770248a1db4fa03236d1a1ee1c62"),
+    ("container", "b4999fdb050c7f1e52cb8ae6cf90d351eab50ebc538db23de77e0de914d2361d"),
     ("entries", "ce82d9d070449f5f1f1b5ec7bb71555ceb79cb3e34f0068a0de540cf5259eb56"),
     ("constants", "e7308e45322134fd0d0abaa24f05c8ce169a811ac3c9c531e708da1ec3d12542"),
     ("records", "d4377d902f193d10bcb1fb22283106832c110e1d690b5602104ce7e09019c11b"),
@@ -58,7 +58,7 @@ fn format_digest() -> blake3::Hash {
 
 /// `bench/artifact-format.py` reads this digest to compare revisions without running BLAKE3.
 /// A test checks it against [`format_digest`].
-pub const FORMAT_DIGEST: &str = "6bfc42753776dc1b7da2d8d660e8802697a7c226421ab319cbee70078d8452ea";
+pub const FORMAT_DIGEST: &str = "307a8622ee56377237d9ee7a49274612e958fff53c071d5d3b152e383c00286b";
 
 /// The toolchain identity every kernel section of the build names and every dependency set records: its format's
 /// digest.
@@ -98,6 +98,22 @@ pub enum Section {
     States = 7,
     /// The compacted region of cold compiler and LSP/documentation extension entries (`.olean` parts, page-aligned so it maps lazily).
     ColdEntries = 8,
+}
+
+/// The order of an artifact's sections in its file: what an importing build reads, then the Constants section, whose
+/// theorem-proof nodes end it, then the Kernel and ColdEntries sections. A prefix of the file ending at the first proof
+/// node thus holds everything an importing build reads but proofs, the kernel's declarations and cold entries
+/// (`build::dependency_cache`'s deferred tier).
+const FILE_ORDER: [Section; 8] = [
+    Section::Records, Section::Module, Section::Entries, Section::Ir, Section::States,
+    Section::Constants, Section::Kernel, Section::ColdEntries,
+];
+
+/// `sections` in [`FILE_ORDER`].
+fn in_file_order<'a>(sections: &[(Section, &'a [u8])]) -> Vec<(Section, &'a [u8])> {
+    let mut ordered = sections.to_vec();
+    ordered.sort_by_key(|&(section, _)| FILE_ORDER.iter().position(|&s| s == section).expect("a section in the file order"));
+    ordered
 }
 
 const SECTIONS: [Section; 8] = [
@@ -275,6 +291,7 @@ pub fn store(dir: &Path, header: &Header, manifest: &[Import], sections: &[(Sect
 
 /// Like [`store`], borrowing manifest module names instead of requiring owned `String`s.
 pub fn store_refs(dir: &Path, header: &Header, manifest: &[ImportRef<'_>], sections: &[(Section, &[u8])]) -> std::io::Result<Hash> {
+    let sections = &in_file_order(sections)[..];
     let (header, entries) = directory_refs(header, manifest, sections);
     let hash = *blake3::hash(&header).as_bytes();
     let path = path(dir, &hash);
