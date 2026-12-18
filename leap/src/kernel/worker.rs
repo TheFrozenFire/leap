@@ -3212,7 +3212,9 @@ impl TrustState {
 }
 
 #[cfg(test)]
-static LOAD_REPLAY_BEFORE_COMMIT_HOOK: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>> = std::sync::Mutex::new(None);
+thread_local! {
+    static LOAD_REPLAY_BEFORE_COMMIT_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
 
 fn process_trust() -> &'static std::sync::Mutex<TrustState> {
     static TRUST: std::sync::OnceLock<std::sync::Mutex<TrustState>> = std::sync::OnceLock::new();
@@ -4083,24 +4085,15 @@ fn requests(
                         return Err("LoadAndReplayBootstrap is only allowed before elaboration starts".into());
                     }
                 }
-                is_root = false;
-                imports_since_trim = 0;
-                endpoint.imports_since_image_trim = 0;
-                endpoint.replayed_count = 0;
-                let start = if let Some((path, secs)) = base.as_ref()
+                let (mut next_kernel, next_image, start) = if let Some((path, secs)) = base.as_ref()
                     && !secs.is_empty()
                     && secs.len() < set.sections.len()
                 {
                     let (input, map) = load_bootstrap_image(path, secs)?;
                     let _ = crate::expr::release_mmap_pages(&map);
-                    *BASE_IMAGE.lock().unwrap() = Some(std::sync::Arc::downgrade(&map));
-                    endpoint.image = Some(map);
-                    *kernel = Kernel { input, to: super::ToKernel::new() };
-                    secs.len()
+                    (Kernel { input, to: super::ToKernel::new() }, Some(map), secs.len())
                 } else {
-                    endpoint.image = None;
-                    *kernel = Kernel::empty(bootstrap_threads());
-                    0
+                    (Kernel::empty(bootstrap_threads()), None, 0)
                 };
                 if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
                     eprintln!(
@@ -4110,24 +4103,24 @@ fn requests(
                     );
                 }
                 for (m, _) in &set.sections[start..] {
-                    kernel.input.name_native_module(m.index, &m.name).map_err(|e| e.to_string())?;
+                    next_kernel.input.name_native_module(m.index, &m.name).map_err(|e| e.to_string())?;
                 }
-                replay_bootstrap_sections(kernel, &set.partial_axioms, &set.sections[start..])?;
+                replay_bootstrap_sections(&mut next_kernel, &set.partial_axioms, &set.sections[start..])?;
                 #[cfg(test)]
-                if let Some(hook) = LOAD_REPLAY_BEFORE_COMMIT_HOOK.lock().unwrap().take() {
+                if let Some(hook) = LOAD_REPLAY_BEFORE_COMMIT_HOOK.with(|h| h.borrow_mut().take()) {
                     hook();
                 }
+                release_checking_memory(&mut next_kernel)?;
                 {
                     let mut t = trust.lock().unwrap();
-                    if let Err(e) = t.commit_bootstrap_sections(&set.sections[start..]) {
-                        *BASE_IMAGE.lock().unwrap() = None;
-                        endpoint.image = None;
-                        *kernel = Kernel::empty(bootstrap_threads());
-                        endpoint.replayed_count = 0;
-                        return Err(e);
-                    }
+                    t.commit_bootstrap_sections(&set.sections[start..])?;
                 }
-                release_checking_memory(kernel)?;
+                is_root = false;
+                imports_since_trim = 0;
+                endpoint.imports_since_image_trim = 0;
+                *BASE_IMAGE.lock().unwrap() = next_image.as_ref().map(std::sync::Arc::downgrade);
+                endpoint.image = next_image;
+                *kernel = next_kernel;
                 endpoint.replayed_count = set.sections.len() - start;
                 Ok(Vec::new())
             })(),
@@ -7612,10 +7605,12 @@ mod tests {
         std::fs::write(&race_log, b"").unwrap();
         let trust_race = std::sync::Mutex::new(TrustState::with_log(&race_log).unwrap());
         let race_log_hook = race_log.clone();
-        *LOAD_REPLAY_BEFORE_COMMIT_HOOK.lock().unwrap() = Some(Box::new(move || {
-            let mut peer = TrustState::with_log(&race_log_hook).unwrap();
-            peer.mark_started().unwrap();
-        }));
+        LOAD_REPLAY_BEFORE_COMMIT_HOOK.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move || {
+                let mut peer = TrustState::with_log(&race_log_hook).unwrap();
+                peer.mark_started().unwrap();
+            }));
+        });
         let mut race_kernel = test_kernel();
         let mut race_ep = Endpoint::local();
         let mut race_frozen = None;
@@ -7645,9 +7640,44 @@ mod tests {
         let mut worker_e = BuildKernel::start_bin_with_trust(&bin, None, Some(race_log), false, None).unwrap();
         worker_e.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
         worker_e.register_modules(&[(1, "M1".into())]).unwrap();
-        let race_imp_err = worker_e.import_section(m1, at1).expect_err("raced replay must not commit M1 to trust log");
+        let race_imp_err = worker_e.import_section(m1.clone(), at1.clone()).expect_err("raced replay must not commit M1 to trust log");
         assert!(race_imp_err.contains("uncommitted"), "{race_imp_err}");
         drop(worker_e);
+
+        // 3b. Partial suffix replay failure (valid M1, missing M2): LoadAndReplayBootstrap must leave
+        //     the live kernel untouched (Declared(B) == false) and write nothing to the trust journal.
+        let partial_log = dir.join("partial-trust.log");
+        std::fs::write(&partial_log, b"").unwrap();
+        let trust_partial = std::sync::Mutex::new(TrustState::with_log(&partial_log).unwrap());
+        let mut partial_kernel = test_kernel();
+        let mut partial_ep = Endpoint::local();
+        let mut partial_frozen = None;
+        let mut partial_reqs = Vec::new();
+        let missing_at2 = SectionAt { path: dir.join("missing-m2.sec"), offset: 0, len: 16, hash: [0x22u8; 32] };
+        send(&mut partial_reqs, &Request::LoadAndReplayBootstrap(
+            Some((base_img.clone(), vec![(0, h0)])),
+            BootstrapSections {
+                partial_axioms: Vec::new(),
+                sections: vec![
+                    (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() },
+                     SectionAt { path: dir.join("m0.sec"), offset: 0, len: sec0.len() as u64, hash: h0 }),
+                    (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() },
+                     at1.clone()),
+                    (NativeModule { index: 2, name: "M2".into(), imports: vec![(0, h0), (1, h1)], partial_axioms: Vec::new() },
+                     missing_at2),
+                ],
+            },
+        )).unwrap();
+        send(&mut partial_reqs, &Request::Declared(name(&st, b_n))).unwrap();
+        send(&mut partial_reqs, &Request::Quit).unwrap();
+        let mut partial_out = Vec::new();
+        requests(&mut partial_kernel, &mut partial_reqs.as_slice(), &mut partial_out, &mut partial_ep, &mut partial_frozen, &trust_partial).unwrap();
+        let mut partial_cur = partial_out.as_slice();
+        assert!(receive::<Response>(&mut partial_cur).unwrap().result.is_err(), "missing M2 section must fail replay");
+        assert_eq!(receive::<Response>(&mut partial_cur).unwrap().result.unwrap(), [0u8], "failed partial replay must not expose M1 in live kernel");
+        assert!(!trust_partial.lock().unwrap().committed.contains(&(1, h1)), "failed partial replay must not trust M1 locally");
+        let reloaded_partial = TrustState::with_log(&partial_log).unwrap();
+        assert!(!reloaded_partial.committed.contains(&(1, h1)), "failed partial replay must not journal M1");
 
         // 4. await_restage returns Err instead of panicking if the worker dies before replying.
         let mut doomed = BuildKernel::start_bin(&bin).unwrap();
