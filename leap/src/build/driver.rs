@@ -3034,11 +3034,17 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 let workers0 = (crate::instr::background(), crate::instr::tools());
                 let i0 = crate::instr::raw();
                 e.complete_command_info(0, &top_ref);
-                let linted = match lint_command(e, &cx.unloaded, stages, &top_ref, lint_in_place, true) {
-                    Ok((linted, _)) => linted.map(|_| ()),
+                let (linted, later) = match lint_command(e, &cx.unloaded, stages, &top_ref, lint_in_place, true) {
+                    Ok(l) => (l.linted.map(|_| ()), l.later),
                     Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
                 };
-                let linted = linted.and_then(|()| if lint_in_place { e.report_task_logs(0) } else { Ok(()) });
+                let linted = linted.and_then(|()| if lint_in_place { e.report_task_logs(0) } else { Ok(()) })
+                    .and_then(|()| if later.is_empty() { Ok(()) } else {
+                        let mut consts = std::mem::take(&mut e.effects.consts);
+                        let r = e.report_kernel_refusals_in_command(later, &mut consts);
+                        e.effects.consts = consts;
+                        r
+                    });
                 if linted.is_ok() { errors = e.command_logged_errors(); }
                 stages.elaborated(i0, meta0, workers0);
                 if profiling { profile_command(m, cmd_line, k, Boundary::Last(&errors), &mut e.m); }
@@ -3295,11 +3301,11 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
 pub(super) fn lint_command(
     e: &mut crate::elab::Elab<crate::meta::Meta>, unloaded: &Option<String>, stages: &mut Stages, top_ref: &crate::syntax::Syntax,
     lint_in_place: bool, kernel_ready: bool,
-) -> Result<(crate::meta::R<Vec<crate::elab::info_tree::LeanTree>>, bool), String> {
-    // The command's declarations the linters see the kernel's results of: all of them when the linters wait for the
-    // command's tasks, else those checked in place (added without `Elab.async`).
-    let own: Vec<crate::name::Name> = e.effects.consts.iter().map(|c| c.name)
-        .filter(|&n| !lint_in_place || !e.declared_async(n)).collect();
+) -> Result<LintedCommand, String> {
+    // The command's declarations, and those the linters see the kernel's results of: all of them when the linters
+    // wait for the command's tasks, else those checked in place (added without `Elab.async`).
+    let all: Vec<crate::name::Name> = e.effects.consts.iter().map(|c| c.name).collect();
+    let own: Vec<crate::name::Name> = all.iter().copied().filter(|&n| !lint_in_place || !e.declared_async(n)).collect();
     let mut attempt = e.begin_linter_attempt();
     let mut linted = e.lean_meta_frontend_linters_with_trees(top_ref);
     let fired = match e.end_linter_attempt(&mut attempt) {
@@ -3307,16 +3313,20 @@ pub(super) fn lint_command(
         Err(x) => { linted = Err(x); false }
     };
     let waited = linted.is_ok() && fired && kernel_ready && !own.is_empty();
+    let mut later = Vec::new();
     if waited {
         submit_declarations(&mut e.m, unloaded, stages)?;
-        // The command's own refusals; the earlier commands' stay for their reports.
+        // The command's own refusals; the earlier commands' stay for their reports. Those of its declarations checked
+        // asynchronously come after its in-place linters and tasks.
         let refusals = match &mut e.m.kernel {
             Some(kernel) => {
                 kernel.finish()?;
-                kernel.take_refusals_of(&e.m.st, &own)
+                kernel.take_refusals_of(&e.m.st, &all)
             }
             None => Vec::new(),
         };
+        let (refusals, rest): (Vec<_>, Vec<_>) = refusals.into_iter().partition(|r| own.contains(&r.name(e.m.st())));
+        later = rest;
         if !refusals.is_empty() {
             // The command's constants, which a refusal's fallback replaces, are still its effects.
             let mut consts = std::mem::take(&mut e.effects.consts);
@@ -3331,7 +3341,16 @@ pub(super) fn lint_command(
         }
     }
     e.clear_linted_trees();
-    Ok((linted, waited))
+    Ok(LintedCommand { linted, waited, later })
+}
+
+/// What [`lint_command`] leaves: the linters' result with the command's info trees as Lean's, whether the kernel
+/// checked the command's declarations, and the refusals of those it checked asynchronously, which the caller reports
+/// after the command's task logs (`report_kernel_refusals_in_command`).
+pub(super) struct LintedCommand {
+    pub(super) linted: crate::meta::R<Vec<crate::elab::info_tree::LeanTree>>,
+    pub(super) waited: bool,
+    pub(super) later: Vec<crate::kernel::worker::Refusal>,
 }
 
 pub(super) fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, stages: &mut Stages) -> Result<(), String> {

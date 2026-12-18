@@ -1792,19 +1792,29 @@ impl LspSession {
                 if last_handler {
                     self.cx.e.complete_command_info(0, &top_ref);
                     let kernel_ready = !self.cx.e.m.kernel.as_ref().is_some_and(|k| k.has_pending_imports());
+                    let mut later = Vec::new();
                     match super::driver::lint_command(&mut self.cx.e, &self.cx.unloaded, &mut stages, &top_ref, lint_in_place, kernel_ready) {
-                        Ok((Ok(trees), waited)) => {
-                            cmd_info_trees = trees;
-                            lint_checked = waited;
-                        }
-                        Ok((Err(x), waited)) => {
-                            lint_checked = waited;
-                            let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
+                        Ok(l) => {
+                            lint_checked = l.waited;
+                            later = l.later;
+                            match l.linted {
+                                Ok(trees) => cmd_info_trees = trees,
+                                Err(x) => {
+                                    let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
+                                }
+                            }
                         }
                         Err(reason) => extra_diags.push(fatal_header_diagnostic(file_map, cmd_start, reason)),
                     }
                     if lint_in_place && let Err(x) = self.cx.e.report_task_logs(0) {
                         let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
+                    }
+                    if !later.is_empty() {
+                        let mut consts = std::mem::take(&mut self.cx.e.effects.consts);
+                        if let Err(x) = self.cx.e.report_kernel_refusals_in_command(later, &mut consts) {
+                            let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
+                        }
+                        self.cx.e.effects.consts = consts;
                     }
                     let (elab_msgs, _) = self.cx.e.take_command_messages();
                     cmd_msgs.extend(elab_msgs);
