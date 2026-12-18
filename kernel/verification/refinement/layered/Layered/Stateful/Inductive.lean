@@ -2426,10 +2426,10 @@ private theorem typeFormerTelescopeWithBounds {ck ck' : check.Checker}
     | inl out =>
       obtain ⟨n, e, l, ck1, params1⟩ := out
       cases Result.ok_injective hcall
-      exact ⟨total, bounds, fun _ _ _ accepted => by cases accepted; exact exitSpec⟩
+      exact ⟨total, bounds, fun _ _ _ settledDecls => by cases settledDecls; exact exitSpec⟩
     | inr out =>
       cases Result.ok_injective hcall
-      exact ⟨total, bounds, fun n e l accepted => False.elim (exitSpec (n, e, l) accepted)⟩
+      exact ⟨total, bounds, fun n e l settledDecls => False.elim (exitSpec (n, e, l) settledDecls)⟩
 
 /-- S2 former telescope (`inductive.type_former_telescope`): opens a former into parameter and
 index locals via `Checker::whnf` + `unannotated` (`FormerOpensT`), preserving
@@ -2466,8 +2466,8 @@ private theorem checkTypeFormersLoopFrame (np : Usize) (rows : U32 → Option en
   rcases Layered.Nbe.Physical.enumerate_next_cases iter with ⟨done, rfl⟩ | ⟨fit, rfl, sameSlice, nextIndex, nextCount⟩
   · cases Result.ok_injective call
     refine ⟨⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩, paramsBound, ?_⟩
-    intro result levels accepted
-    cases core.result.Result.Ok.inj accepted
+    intro result levels settledDecls
+    cases core.result.Result.Ok.inj settledDecls
     exact ⟨resBound, by omega, indexBound⟩
   · let i := it.iter.slice.val[it.iter.i]'fit
     have indBound := (formers i (List.getElem_mem fit)).1
@@ -2477,14 +2477,14 @@ private theorem checkTypeFormersLoopFrame (np : Usize) (rows : U32 → Option en
     have params1OK : ∀ p ∈ params.val, p.val < termLen ck1.en.t.scope :=
       fun p mem => Nat.lt_of_lt_of_le (paramsBound p mem) le1
     cases r0 with
-    | Err error => cases Result.ok_injective call; exact ⟨step1, params1OK, fun _ _ accepted => by cases accepted⟩
+    | Err error => cases Result.ok_injective call; exact ⟨step1, params1OK, fun _ _ settledDecls => by cases settledDecls⟩
     | Ok value =>
       obtain ⟨⟨r1, ck2, params2⟩, telescope, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
       obtain ⟨step2, params2OK, telescopeOK⟩ := typeFormerTelescopeWithBounds step1.1
         (Nat.lt_of_lt_of_le indBound le1) params1OK telescope
       have steps := step1.trans step2
       cases r1 with
-      | Err error => cases Result.ok_injective call; exact ⟨steps, params2OK, fun _ _ accepted => by cases accepted⟩
+      | Err error => cases Result.ok_injective call; exact ⟨steps, params2OK, fun _ _ settledDecls => by cases settledDecls⟩
       | Ok triple =>
         obtain ⟨count, ty, indLvl⟩ := triple
         obtain ⟨tyBound, lvlBound⟩ := telescopeOK count ty indLvl rfl
@@ -2493,12 +2493,12 @@ private theorem checkTypeFormersLoopFrame (np : Usize) (rows : U32 → Option en
         split at call
         · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
           cases Result.ok_injective call
-          exact ⟨steps, params2OK, fun _ _ accepted => by cases accepted⟩
+          exact ⟨steps, params2OK, fun _ _ settledDecls => by cases settledDecls⟩
         · simp only [lift, bind_ok] at call
           split at call
           · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
             cases Result.ok_injective call
-            exact ⟨steps, params2OK, fun _ _ accepted => by cases accepted⟩
+            exact ⟨steps, params2OK, fun _ _ settledDecls => by cases settledDecls⟩
           · obtain ⟨⟨r2, ck3⟩, ensure, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
             obtain ⟨step3, ensureBound⟩ := checkerEnsureSortFormerStep step2.1 tyBound ensure
             have step := steps.trans step3
@@ -2528,13 +2528,13 @@ private theorem checkTypeFormersLoopFrame (np : Usize) (rows : U32 → Option en
               obtain ⟨tail, ps, resultOK⟩ := ih nextIt ck3 params2 result indices' out run phys
                 nextFormers params3OK resOK indexOK
               refine ⟨step.trans tail, ps, ?_⟩
-              intro lvl levels accepted
-              obtain ⟨h, len, all⟩ := resultOK lvl levels accepted
+              intro lvl levels settledDecls
+              obtain ⟨h, len, all⟩ := resultOK lvl levels settledDecls
               rw [Layered.Check.vec_push_val push, sameSlice, nextIndex] at len
               simp only [List.length_append, List.length_cons, List.length_nil] at len
               exact ⟨h, by omega, all⟩
             cases r2 with
-            | Err error => cases Result.ok_injective call; exact ⟨step, params3OK, fun _ _ accepted => by cases accepted⟩
+            | Err error => cases Result.ok_injective call; exact ⟨step, params3OK, fun _ _ settledDecls => by cases settledDecls⟩
             | Ok level =>
               reduce_lets call
               split at call
@@ -2544,7 +2544,7 @@ private theorem checkTypeFormersLoopFrame (np : Usize) (rows : U32 → Option en
                 · exact recurse call (Nat.lt_of_lt_of_le resBound levelLe)
                 · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
                   cases Result.ok_injective call
-                  exact ⟨step, params3OK, fun _ _ accepted => by cases accepted⟩
+                  exact ⟨step, params3OK, fun _ _ settledDecls => by cases settledDecls⟩
 
 /-- S2 type formers (`inductive.check_type_formers`): infers every former type, checks shared
 parameter domains across mutual members, returns `(resultLevel, indexLevels)`, and preserves
@@ -2574,8 +2574,8 @@ theorem check_type_formers_frame {ck ck' : check.Checker}
     hcall hp hinds hps (hp.terms.terms.levels.mem.some_lt hp.terms.terms.levels.zeroAt0)
     (by simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new])
   refine ⟨step.1, step.2.1, step.2.2, paramsOK, ?_⟩
-  intro res idxs accepted
-  simpa [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new, alloc.vec.Vec.from_val] using lvlOK res idxs accepted
+  intro res idxs settledDecls
+  simpa [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new, alloc.vec.Vec.from_val] using lvlOK res idxs settledDecls
 
 /-- S4 source-level head exposure (`inductive.expose_head`): β/ζ/δ source steps only (refusing
 unsafe/partial definitions and level-count mismatches, `ExposeStepT`), preserving `EnginePhysOK`. -/
@@ -2790,19 +2790,19 @@ private theorem recursiveArgumentLoopFrame (inds : Slice inductive.Ind) (params 
         obtain ⟨mapped, mapCall, chose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok chose
         cases Result.ok_injective chose
         refine ⟨step, ?_⟩
-        intro e' ys accepted
+        intro e' ys settledDecls
         cases app with
         | none =>
           simp only [core.option.Option.map] at mapCall
           cases Result.ok_injective mapCall
-          cases accepted
+          cases settledDecls
         | some val =>
           simp only [core.option.Option.map] at mapCall
           obtain ⟨out, closureCall, mapCall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok mapCall
           cases Result.ok_injective mapCall
           erw [inductive.recursive_argument.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32PairU32VecU32.call_once.eq_def] at closureCall
           cases Result.ok_injective closureCall
-          cases accepted
+          cases settledDecls
           exact ⟨headBound, fun y mem => Nat.lt_of_lt_of_le (hxs y mem) (step.termLen_le hp)⟩
   cases branch with
   | inl out => cases Result.ok_injective call; exact frame
@@ -2958,8 +2958,8 @@ private theorem positiveLoopPhys (inds : Slice inductive.Ind) (params levels ear
               exact ⟨⟨midPhys, Layered.Check.TermsPrefix.refl _, rfl⟩, fun _ _ impossible => by cases impossible⟩
             | Ok done =>
               cases Result.ok_injective choose
-              exact ⟨⟨midPhys, Layered.Check.TermsPrefix.refl _, rfl⟩, fun _ _ accepted => by
-                cases accepted; exact ⟨emid, xsMid⟩⟩
+              exact ⟨⟨midPhys, Layered.Check.TermsPrefix.refl _, rfl⟩, fun _ _ settledDecls => by
+                cases settledDecls; exact ⟨emid, xsMid⟩⟩
           · obtain ⟨_, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
             split at choose
             · simp only [lift, bind_ok] at choose
@@ -3543,8 +3543,8 @@ private theorem check_ctor_phys_core {rows : U32 → Option env.Decl} {ck ck' : 
             Layered.Check.check_ctor_loop_ok inds _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
               exitCall total.1.terms.terms.store.terms (fun x hx => hIdxB x (hRest ▸ hx)) _ _ rfl
           refine ⟨total.1, total.2.1, total.2.2, ?_⟩
-          intro refl shapes accepted
-          cases accepted
+          intro refl shapes settledDecls
+          cases settledDecls
           refine ⟨?_, ?_⟩
           · change (capturedShapes k3).val.length = c.fields.val
             rw [← shapesEq, shapeLen]
@@ -3595,8 +3595,8 @@ private theorem checkCtorsLoopPhys (inds : Slice inductive.Ind) (params levels n
     cases Result.ok_injective call
     have hnil : sliceRest it = [] := List.head?_eq_none_iff.mp head.symm
     refine ⟨⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩, ?_⟩
-    intro refl shapes' accepted
-    cases core.result.Result.Ok.inj accepted
+    intro refl shapes' settledDecls
+    cases core.result.Result.Ok.inj settledDecls
     exact ⟨⟨[], by simp, by simp [hnil]⟩, oldShapes⟩
   | some ctor =>
     have hcons : sliceRest it = ctor :: sliceRest nextIt := by
@@ -3609,7 +3609,7 @@ private theorem checkCtorsLoopPhys (inds : Slice inductive.Ind) (params levels n
     | Err error =>
       obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
       cases Result.ok_injective call
-      exact ⟨step, fun _ _ accepted => by cases accepted⟩
+      exact ⟨step, fun _ _ settledDecls => by cases settledDecls⟩
     | Ok value =>
       obtain ⟨isRefl, ctorShape⟩ := value
       reduce_lets call
@@ -3622,7 +3622,7 @@ private theorem checkCtorsLoopPhys (inds : Slice inductive.Ind) (params levels n
         intro sh membership
         rw [hpushv, List.mem_append, List.mem_singleton] at membership
         rcases membership with old | rfl
-        · exact fun o mem e n accepted => Nat.lt_of_lt_of_le (oldShapes _ old o mem e n accepted) termLe
+        · exact fun o mem e n settledDecls => Nat.lt_of_lt_of_le (oldShapes _ old o mem e n settledDecls) termLe
         · exact hCtorShBd
       obtain ⟨step', finalBounds⟩ := ih nextIt mid reflection moreShapes out call phys
         (ckStep_envHandles hp step hh)
@@ -3631,8 +3631,8 @@ private theorem checkCtorsLoopPhys (inds : Slice inductive.Ind) (params levels n
         (fun i hm => declHandlesIn_of_prefix (hinds i hm) hp.terms.terms phys.terms.terms pre)
         (fun p hm => Nat.lt_of_lt_of_le (hps p hm) termLe)
         (fun l hm => Nat.lt_of_lt_of_le (hls l hm) levelLe) (Nat.lt_of_lt_of_le hres levelLe) moreBounds
-      refine ⟨step.trans step', fun refl shapes' accepted => ?_⟩
-      obtain ⟨⟨tailSh, hTailEq, hTailF2⟩, hbd⟩ := finalBounds refl shapes' accepted
+      refine ⟨step.trans step', fun refl shapes' settledDecls => ?_⟩
+      obtain ⟨⟨tailSh, hTailEq, hTailF2⟩, hbd⟩ := finalBounds refl shapes' settledDecls
       exact ⟨⟨ctorShape :: tailSh, by rw [hTailEq, hpushv, List.append_assoc]; rfl,
         by rw [hcons]; exact .cons hCtorShLen hTailF2⟩, hbd⟩
 
@@ -9697,8 +9697,8 @@ private theorem nestedRecNamesPhysLoop (inds : Slice inductive.Ind) (nst : induc
   rcases Layered.Nbe.Physical.enumerate_next_cases step with ⟨hdone, rfl⟩ | ⟨fit, rfl, sliceEq, hiEq, hcntEq⟩
   · cases Result.ok_injective call
     refine ⟨ArenasExtend.refl _, phys, BlockPackedFrame.refl _, ?_⟩
-    intro names' map' accepted
-    cases core.result.Result.Ok.inj accepted
+    intro names' map' settledDecls
+    cases core.result.Result.Ok.inj settledDecls
     refine ⟨known, mapped, by omega, List.prefix_refl _, fun _ _ _ _ _ a ha => by omega⟩
   · obtain ⟨⟨old, firstEnv⟩, oldCall, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
     obtain ⟨initial, seedCall, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
@@ -9723,21 +9723,21 @@ private theorem nestedRecNamesPhysLoop (inds : Slice inductive.Ind) (nst : induc
     split at call
     · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
       cases Result.ok_injective call
-      exact ⟨grow, secondPhys, frame, fun _ _ accepted => by cases accepted⟩
+      exact ⟨grow, secondPhys, frame, fun _ _ settledDecls => by cases settledDecls⟩
     · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
       obtain ⟨⟨_, _⟩, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
       simp only [Aeneas.Std.uncurry_apply_pair] at call
       split at call
       · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
         cases Result.ok_injective call
-        exact ⟨grow, secondPhys, frame, fun _ _ accepted => by cases accepted⟩
+        exact ⟨grow, secondPhys, frame, fun _ _ settledDecls => by cases settledDecls⟩
       · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
         obtain ⟨⟨_, _⟩, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
         simp only [Aeneas.Std.uncurry_apply_pair] at call
         split at call
         · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
           cases Result.ok_injective call
-          exact ⟨grow, secondPhys, frame, fun _ _ accepted => by cases accepted⟩
+          exact ⟨grow, secondPhys, frame, fun _ _ settledDecls => by cases settledDecls⟩
         · obtain ⟨names', pushNames, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
           obtain ⟨map', pushMap, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
           have namesBound : ∀ n ∈ names'.val, n.val < arenaLen nextEnv.names := by
@@ -9755,8 +9755,8 @@ private theorem nestedRecNamesPhysLoop (inds : Slice inductive.Ind) (nst : induc
           obtain ⟨remaining, finalPhys, finalFrame, bounds⟩ := ih _ _ _ _ _ call secondPhys
             (fun i mem => Nat.lt_of_lt_of_le (base i mem) le)
             (fun i mem => Nat.lt_of_lt_of_le (entries i (sliceEq ▸ mem)) le) namesBound mapBound
-          refine ⟨grow.trans remaining, finalPhys, frame.trans finalFrame, fun names'' map'' accepted => ?_⟩
-          obtain ⟨hnb, hmb, hlen, hpre, hden⟩ := bounds names'' map'' accepted
+          refine ⟨grow.trans remaining, finalPhys, frame.trans finalFrame, fun names'' map'' settledDecls => ?_⟩
+          obtain ⟨hnb, hmb, hlen, hpre, hden⟩ := bounds names'' map'' settledDecls
           have hmap'Eq : map'.val = map.val ++ [(old, new)] := Layered.Check.vec_push_val pushMap
           have hpre0 : map.val <+: map''.val :=
             (List.prefix_append map.val ([(old, new)])).trans (hmap'Eq ▸ hpre)
@@ -9904,9 +9904,9 @@ theorem nested_recursor_names_sim {nst : inductive.Nested} {s s' : parse.Input}
         (fun i mem => (hnst.inds i (List.mem_of_mem_drop (by simpa [Slice.drop, Slice.from_val, alloc.vec.Vec.val] using mem))).1.1)
         (priorEq.symm ▸ hrecn) (by simp [alloc.vec.Vec.new])
     refine ⟨grow, core, frame, pass, ?_⟩
-    intro auxrec recmap accepted
-    obtain ⟨auxBounds, mapBounds, -, -, -⟩ := bounds auxrec recmap accepted
-    obtain ⟨auxValues, absent⟩ := names auxrec recmap accepted
+    intro auxrec recmap settledDecls
+    obtain ⟨auxBounds, mapBounds, -, -, -⟩ := bounds auxrec recmap settledDecls
+    obtain ⟨auxValues, absent⟩ := names auxrec recmap settledDecls
     exact ⟨auxValues, auxBounds, fun p mem => ⟨(mapBounds p mem).1, (mapBounds p mem).2, absent p mem⟩⟩
   · simp at tailCall
 
@@ -10250,7 +10250,7 @@ private theorem restorePairStorage {entry s s' : parse.Input} {saved : env.Saved
         exact names _ _
       obtain ⟨last, bounded⟩ := RestoreStorage.node secondStep.core keptNames node
       cases Result.ok_injective run
-      exact ⟨progress.trans last, fun _ accepted => by cases accepted; exact bounded⟩
+      exact ⟨progress.trans last, fun _ settledDecls => by cases settledDecls; exact bounded⟩
 
 private theorem nestedRestoreLeafStorage {entry s s' : parse.Input} {saved : env.SavedDecls}
     {rows : U32 → Option env.Decl} {e : U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
@@ -10270,7 +10270,7 @@ private theorem nestedRestoreLeafStorage {entry s s' : parse.Input} {saved : env
   obtain ⟨post, bounded⟩ :=
     RestoreStorage.node step.core (step.core.termNames.nodes e.val node cell) build
   cases Result.ok_injective call
-  exact ⟨step.trans post, fun _ accepted => by cases accepted; exact bounded⟩
+  exact ⟨step.trans post, fun _ settledDecls => by cases settledDecls; exact bounded⟩
 
 private theorem nestedRestoreTermStorage (entry : parse.Input) (saved : env.SavedDecls)
     (rows : U32 → Option env.Decl) (recmap : Slice (U32 × U32)) :
@@ -10289,7 +10289,7 @@ private theorem nestedRestoreTermStorage (entry : parse.Input) (saved : env.Save
     cases step with
     | none =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
-      exact ⟨.refl phys, fun _ accepted => by cases accepted; exact accumulated⟩
+      exact ⟨.refl phys, fun _ settledDecls => by cases settledDecls; exact accumulated⟩
     | some e =>
       obtain ⟨⟨answer, mid⟩, restoreCall, call⟩ := bind_eq_ok call
       obtain ⟨step, bounded⟩ :=
@@ -10355,7 +10355,7 @@ private theorem nestedRestoreTermStorage (entry : parse.Input) (saved : env.Save
             obtain ⟨post, bounded⟩ :=
               RestoreStorage.apps restored.core (fIn.trans_le (restored.term_le step.core)) apps
             cases Result.ok_injective choose
-            exact .inr ⟨_, _, rfl, progress.trans post, fun _ accepted => by cases accepted; exact bounded⟩
+            exact .inr ⟨_, _, rfl, progress.trans post, fun _ settledDecls => by cases settledDecls; exact bounded⟩
         | none =>
           obtain ⟨mapIter, mapIterRun, choose⟩ := bind_eq_ok choose
           obtain ⟨⟨mapHit, _⟩, mapFind, choose⟩ := bind_eq_ok choose
@@ -10503,7 +10503,7 @@ private theorem nestedRestoreTermStorage (entry : parse.Input) (saved : env.Save
               obtain ⟨⟨result, terms⟩, node, call⟩ := bind_eq_ok call
               obtain ⟨post, bounded⟩ := RestoreStorage.node (node := .Let x y z) third.core trivial node
               cases Result.ok_injective call
-              exact ⟨progress.trans post, fun _ accepted => by cases accepted; exact bounded⟩
+              exact ⟨progress.trans post, fun _ settledDecls => by cases settledDecls; exact bounded⟩
       | Proj nm idx a =>
         have cell := view_node_spec read
         have ha := children_lt_of_storeOK step.core.terms.store cell
@@ -10519,7 +10519,7 @@ private theorem nestedRestoreTermStorage (entry : parse.Input) (saved : env.Save
           obtain ⟨built, bounded⟩ := RestoreStorage.node post.core
             (by rw [congrArg parse.Input.env post.shape]; exact nameIn) node
           cases Result.ok_injective call
-          exact ⟨(step.trans post).trans built, fun _ accepted => by cases accepted; exact bounded⟩
+          exact ⟨(step.trans post).trans built, fun _ settledDecls => by cases settledDecls; exact bounded⟩
       | _ =>
         exact nestedRestoreLeafStorage step call
     · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
@@ -10556,7 +10556,7 @@ private theorem nestedRestoreTermStorage (entry : parse.Input) (saved : env.Save
         obtain ⟨⟨value, out⟩, apps, finalize⟩ := bind_eq_ok finalize
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finalize)
         obtain ⟨post, bounded⟩ := RestoreStorage.apps step.core (bodyIn.trans_le (step.term_le phys)) apps
-        exact ⟨step.trans post, fun _ accepted => by cases accepted; exact bounded⟩
+        exact ⟨step.trans post, fun _ settledDecls => by cases settledDecls; exact bounded⟩
     | some arg =>
       obtain ⟨sc, read, choose⟩ := bind_eq_ok choose
       cases Result.ok_injective read
@@ -10641,8 +10641,8 @@ private theorem nestedRestoreAllLoopFrame {entry : parse.Input} {saved : env.Sav
       | nil => rfl
       | cons x xs => rw [h] at head; cases head
     cases Result.ok_injective call
-    refine ⟨rfl, ArenasExtend.refl _, ht, BlockPackedFrame.refl _, fun _ accepted => ?_⟩
-    cases accepted
+    refine ⟨rfl, ArenasExtend.refl _, ht, BlockPackedFrame.refl _, fun _ settledDecls => ?_⟩
+    cases settledDecls
     rw [empty, List.length_nil] at measure
     simpa [← measure] using hacc
   | some e =>
@@ -10680,8 +10680,8 @@ private theorem nestedRestoreAllLoopFrame {entry : parse.Input} {saved : env.Sav
         (fun x mem => Nat.lt_of_lt_of_le (hes x (sliceRest_tail_mem tail mem)) lens.1) accBound
       refine ⟨same'.trans (congrArg (fun s : parse.Input => {s with t := out.2.t}) same),
         Layered.Sim.ArenasExtend.trans grown grown', final, packed.trans packed', ?_⟩
-      intro out' accepted
-      obtain ⟨len, outBound⟩ := shape out' accepted
+      intro out' settledDecls
+      obtain ⟨len, outBound⟩ := shape out' settledDecls
       rw [Layered.Check.vec_push_val push, List.length_append, List.length_singleton] at len
       rw [← measure, order, List.length_cons]
       exact ⟨by omega, outBound⟩
@@ -10707,8 +10707,8 @@ theorem nested_restore_all_sim {nst : inductive.Nested} {entry s s' : parse.Inpu
   obtain ⟨same, grow, phys, packed, exit⟩ := nestedRestoreAllLoopFrame recmap nst _ s _ (r, s') hcall ht hnst hrm
     (by simpa [sliceRest] using hes) (by simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new])
   refine ⟨same, grow, phys, packed, ?_⟩
-  intro out accepted
-  simpa [sliceRest, alloc.vec.Vec.with_capacity, alloc.vec.Vec.new, alloc.vec.Vec.from_val] using exit out accepted
+  intro out settledDecls
+  simpa [sliceRest, alloc.vec.Vec.with_capacity, alloc.vec.Vec.new, alloc.vec.Vec.from_val] using exit out settledDecls
 
 private theorem nestedRestoreBindersLoop {entry : parse.Input} {saved : env.SavedDecls}
     {rows : U32 → Option env.Decl} (recmap : Slice (U32 × U32)) (nst : inductive.Nested) (lambda : Bool) :
@@ -10747,7 +10747,7 @@ private theorem nestedRestoreBindersLoop {entry : parse.Input} {saved : env.Save
       rw [← shape'] at final packed grow'
       cases Result.ok_injective call
       exact ⟨shape'.trans (congrArg (fun s : parse.Input => { s with t := finish.t }) shape),
-        grow.trans grow', final, frame.trans packed, fun _ accepted => by cases accepted; exact finalBound⟩
+        grow.trans grow', final, frame.trans packed, fun _ settledDecls => by cases settledDecls; exact finalBound⟩
   | some p =>
     obtain ⟨storage, deref, call⟩ := bind_eq_ok call
     cases Result.ok_injective deref
@@ -10986,8 +10986,8 @@ theorem nested_restore_recursor_sim {nst : inductive.Nested} {entry s s' : parse
         have shapeFinal := shape'.trans (congrArg (fun s : parse.Input => { s with t := finish.t }) shape)
         cases Result.ok_injective hcall
         refine ⟨shapeFinal,
-          grow.trans grow', final, frame.trans packed, fun d' accepted => ?_⟩
-        cases accepted
+          grow.trans grow', final, frame.trans packed, fun d' settledDecls => ?_⟩
+        cases settledDecls
         exact ⟨⟨(valueIn value rfl).trans_le finalLens.1, fun rl mem => (ruleBounds rl mem).1⟩,
           ⟨by rw [finalEnv]; exact nameIn, by rw [finalEnv]; exact hd.2.2.1,
             parentIn, fun rl mem => (ruleBounds rl mem).2⟩⟩
@@ -10995,7 +10995,7 @@ theorem nested_restore_recursor_sim {nst : inductive.Nested} {entry s s' : parse
         have shapeFinal := shape'.trans (congrArg (fun s : parse.Input => { s with t := finish.t }) shape)
         cases Result.ok_injective hcall
         exact ⟨shapeFinal,
-          grow.trans grow', final, frame.trans packed, fun d' accepted => (refused d' accepted).elim⟩
+          grow.trans grow', final, frame.trans packed, fun d' settledDecls => (refused d' settledDecls).elim⟩
     | _ =>
       rw [kind] at hcall; simp at hcall
 
@@ -11017,8 +11017,8 @@ private theorem nestedRestoreRecursorsLoop {entry : parse.Input} {saved : env.Sa
   obtain ⟨⟨step, it'⟩, iter, call⟩ := bind_eq_ok call
   rcases intoIter_next iter with ⟨rfl, empty⟩ | ⟨d, rfl, next⟩
   · cases Result.ok_injective call
-    refine ⟨rfl, ArenasExtend.refl _, phys, BlockPackedFrame.refl _, fun restored accepted => ?_⟩
-    cases accepted
+    refine ⟨rfl, ArenasExtend.refl _, phys, BlockPackedFrame.refl _, fun restored settledDecls => ?_⟩
+    cases settledDecls
     exact ⟨by simp [empty], accumulated⟩
   · obtain ⟨⟨answer, mid⟩, restore, call⟩ := bind_eq_ok call
     obtain ⟨shape, grow, core, frame, bounded⟩ :=
@@ -11046,8 +11046,8 @@ private theorem nestedRestoreRecursorsLoop {entry : parse.Input} {saved : env.Sa
         (nested.grow_bounds lens.1 lens.2 (by rw [envEq])) (by rwa [envEq])
         (fun row mem => carry (remaining row (by rw [next]; exact List.mem_cons_of_mem _ mem))) accBounds
       refine ⟨shape'.trans (congrArg (fun s : parse.Input => { s with t := out.2.t }) shape),
-        grow.trans grow', final, frame.trans packed, fun restored accepted => ?_⟩
-      obtain ⟨len, bounds⟩ := bound restored accepted
+        grow.trans grow', final, frame.trans packed, fun restored settledDecls => ?_⟩
+      obtain ⟨len, bounds⟩ := bound restored settledDecls
       rw [accEq, List.length_append, List.length_singleton] at len
       rw [next, List.length_cons]
       exact ⟨by omega, bounds⟩
@@ -15533,8 +15533,8 @@ theorem nested_recursor_names_stage_phys {s₀ s s' : parse.Input} {k : Model.K}
   have levels := arenaLen_le_of_extends hstage.phys.terms.levels.mem phys.terms.levels.mem grow.2.2.2.1
   have stage := hstage.of_input_names phys pass grow
   refine ⟨grow, stage, nstCount.grow_bounds terms levels pass.env.growth.1, by rw [shape], ?_⟩
-  intro aux recmap accepted
-  obtain ⟨auxValues, auxBounds, mapFacts⟩ := names aux recmap accepted
+  intro aux recmap settledDecls
+  obtain ⟨auxValues, auxBounds, mapFacts⟩ := names aux recmap settledDecls
   refine ⟨auxValues, auxBounds, fun p mem => ⟨(mapFacts p mem).1, (mapFacts p mem).2.1, ?_⟩⟩
   intro row member denotes
   obtain ⟨n, raw, present, rowDenotes⟩ := stage.rowsForward row member
@@ -15586,8 +15586,8 @@ theorem nested_recursor_names_stage_core {s₀ s s' : parse.Input} {g : RepGhost
   have levels := arenaLen_le_of_extends hstage.store.terms.levels.mem core.terms.levels.mem grow.2.2.2.1
   have stage := hstage.of_input_names core frame pass grow
   refine ⟨grow, stage, nstCount.grow_bounds terms levels pass.env.growth.1, by rw [shape], ?_⟩
-  intro aux recmap accepted
-  obtain ⟨auxValues, auxBounds, mapFacts⟩ := names aux recmap accepted
+  intro aux recmap settledDecls
+  obtain ⟨auxValues, auxBounds, mapFacts⟩ := names aux recmap settledDecls
   refine ⟨auxValues, auxBounds, fun p mem => ⟨(mapFacts p mem).1, (mapFacts p mem).2.1, ?_⟩⟩
   intro row member denotes
   obtain ⟨n, raw, present, rowDenotes⟩ := stage.forward row member
@@ -16104,7 +16104,7 @@ private theorem declared_formers_nonzero {s s' : parse.Input}
       (match out with | .inl _ => True | .inr p => p.1 = .Ok ()) →
       ∀ i ∈ sliceRest it.fst, i.d.name.val ≠ 0 := by
     partial_induct inductive.declare_checked_inductives_loop
-    intro loop ih it s out run count accepted
+    intro loop ih it s out run count settledDecls
     obtain ⟨⟨entry, tail⟩, next, run⟩ := bind_eq_ok run
     rcases zip_slice_next next with ⟨rfl, empty | empty⟩ | ⟨i, l, rfl, fstRest, sndRest⟩
     · simp [empty]
@@ -16116,7 +16116,7 @@ private theorem declared_formers_nonzero {s s' : parse.Input}
       · obtain ⟨_, _, choose⟩ := bind_eq_ok choose
         cases Result.ok_injective choose
         cases Result.ok_injective run
-        cases accepted
+        cases settledDecls
       · obtain ⟨d, clone, choose⟩ := bind_eq_ok choose
         iterate 6 obtain ⟨_, _, choose⟩ := bind_eq_ok choose
         obtain ⟨⟨r, mid⟩, ins, choose⟩ := bind_eq_ok choose
@@ -16124,7 +16124,7 @@ private theorem declared_formers_nonzero {s s' : parse.Input}
         | Err e =>
           cases Result.ok_injective choose
           cases Result.ok_injective run
-          cases accepted
+          cases settledDecls
         | Ok u =>
           cases u
           cases Result.ok_injective choose
@@ -16136,7 +16136,7 @@ private theorem declared_formers_nonzero {s s' : parse.Input}
           rcases List.mem_cons.mp hj with rfl | hj
           · exact hnz
           · rw [fstRest, sndRest] at count
-            exact ih _ _ _ run (Nat.succ.inj count) accepted j hj
+            exact ih _ _ _ run (Nat.succ.inj count) settledDecls j hj
   unfold inductive.declare_checked_inductives at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨opt, _, call⟩ := bind_eq_ok call
@@ -16157,8 +16157,8 @@ private theorem declared_formers_nonzero {s s' : parse.Input}
     | inl out =>
       simpa [sliceRest] using work _ _ _ step (by simpa [sliceRest] using hcount) True.intro
     | inr out =>
-      have accepted := congrArg Prod.fst (Result.ok_injective call)
-      simpa [sliceRest] using work _ _ _ step (by simpa [sliceRest] using hcount) accepted
+      have settledDecls := congrArg Prod.fst (Result.ok_injective call)
+      simpa [sliceRest] using work _ _ _ step (by simpa [sliceRest] using hcount) settledDecls
 
 private theorem checked_index_levels_length {ck ck' : check.Checker}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {np : Usize}
@@ -16171,19 +16171,19 @@ private theorem checked_index_levels_length {ck ck' : check.Checker}
       ∀ r xs, out.1 = .Ok (r, xs) →
       xs.val.length = indices.val.length + (it.iter.slice.val.length - it.iter.i) := by
     partial_induct inductive.check_type_formers_loop
-    intro loop ih it ck ps result indices out run r xs accepted
+    intro loop ih it ck ps result indices out run r xs settledDecls
     obtain ⟨⟨entry, tail⟩, next, run⟩ := bind_eq_ok run
     rcases Layered.Nbe.Physical.enumerate_next_cases next with ⟨done, rfl⟩ | ⟨fit, rfl, sameSlice, nextIndex, _⟩
     · cases Result.ok_injective run
-      cases core.result.Result.Ok.inj accepted
+      cases core.result.Result.Ok.inj settledDecls
       omega
     · obtain ⟨⟨a, ck1⟩, _, run⟩ := bind_eq_ok run
       cases a with
-      | Err e => cases Result.ok_injective run; cases accepted
+      | Err e => cases Result.ok_injective run; cases settledDecls
       | Ok _ =>
         obtain ⟨⟨a, ck2, ps2⟩, _, run⟩ := bind_eq_ok run
         cases a with
-        | Err e => cases Result.ok_injective run; cases accepted
+        | Err e => cases Result.ok_injective run; cases settledDecls
         | Ok triple =>
           obtain ⟨count, ty, lev⟩ := triple
           reduce_lets run
@@ -16191,21 +16191,21 @@ private theorem checked_index_levels_length {ck ck' : check.Checker}
           split at run
           · obtain ⟨_, _, run⟩ := bind_eq_ok run
             cases Result.ok_injective run
-            cases accepted
+            cases settledDecls
           · simp only [lift, bind_ok] at run
             split at run
             · obtain ⟨_, _, run⟩ := bind_eq_ok run
               cases Result.ok_injective run
-              cases accepted
+              cases settledDecls
             · obtain ⟨⟨a, ck3⟩, _, run⟩ := bind_eq_ok run
               have recur {lvl} (go : loop tail ck3 ps2 lvl indices' = .ok out) :
                   xs.val.length = indices.val.length + (it.iter.slice.val.length - it.iter.i) := by
-                have h := ih _ _ _ _ _ _ go r xs accepted
+                have h := ih _ _ _ _ _ _ go r xs settledDecls
                 rw [Layered.Check.vec_push_val push, sameSlice, nextIndex] at h
                 simp only [List.length_append, List.length_cons, List.length_nil] at h
                 omega
               cases a with
-              | Err e => cases Result.ok_injective run; cases accepted
+              | Err e => cases Result.ok_injective run; cases settledDecls
               | Ok lvl =>
                 reduce_lets run
                 split at run
@@ -16215,7 +16215,7 @@ private theorem checked_index_levels_length {ck ck' : check.Checker}
                   · exact recur run
                   · obtain ⟨_, _, run⟩ := bind_eq_ok run
                     cases Result.ok_injective run
-                    cases accepted
+                    cases settledDecls
   unfold inductive.check_formers_and_domains at run
   obtain ⟨⟨a, mid, ps⟩, formers, run⟩ := bind_eq_ok run
   cases a with
@@ -18272,7 +18272,7 @@ private def BlockFormerParamReadings (P : Pred) (ν : Renaming) (ps : List Model
     (hps : ps.Nodup) {k : Nat} (priv : Nat → Model.Name)
     (fe : FormerEv P.E ps.length k) (params : List (OpenBinderH GenHead)) : Prop :=
   ∃ hP : params.length = fe.np, ∀ i : Fin fe.np, ∃ D u,
-    CertReads P.E P.ρ ps hps (LocalTele.ofCtx (teleTake (closedTele fe.params) i i.isLt.le))
+    CertReads P.E P.ρ ps hps (LocalContext.ofCtx (teleTake (closedTele fe.params) i i.isLt.le))
       (localMapT ((params.take i.val).map Prod.fst) (0 + i.val))
       (GenTerm.close priv (GenTerm.rename ν (params[i.val]'(by rw [hP]; exact i.isLt)).2)) D ∧
     (P.E[teleTake (closedTele fe.params) i i.isLt.le] ⊢
@@ -18287,7 +18287,7 @@ private def BlockFormerBinderReadings (P : Pred) (ν : Renaming) (ps : List Mode
   BlockFormerParamReadings P ν ps hps priv fe params ∧
   ∀ j, ∃ hI : (indices j).length = fe.nidx j, ∀ i : Fin (fe.nidx j), ∃ D u,
     CertReads P.E P.ρ ps hps
-      (LocalTele.ofCtx (fe.params ++ teleTake (fe.indices j) i i.isLt.le))
+      (LocalContext.ofCtx (fe.params ++ teleTake (fe.indices j) i i.isLt.le))
       (localMapT (params.map Prod.fst ++ ((indices j).take i.val).map Prod.fst) (fe.np + i.val))
       (GenTerm.close priv (GenTerm.rename ν ((indices j)[i.val]'(by rw [hI]; exact i.isLt)).2)) D ∧
     (P.E[fe.params ++ teleTake (fe.indices j) i i.isLt.le] ⊢
@@ -18303,14 +18303,14 @@ private def BlockRecBinderReadings (P : Pred) (ν : Renaming) (ps recUniverses :
       (∀ a : Fin ps.length, Model.ULevel.Denotes recUniverses (.param ps[a]) (rLs a)) →
       (∀ i : Fin fe.np, ∃ D u,
         CertReads P.E P.ρ recUniverses hndRec
-          (LocalTele.ofCtx (Metalean.InstLevel.inst rLs (teleTake (closedTele fe.params) i i.isLt.le)))
+          (LocalContext.ofCtx (Metalean.InstLevel.inst rLs (teleTake (closedTele fe.params) i i.isLt.le)))
           (localMapT ((params.take i.val).map Prod.fst) (0 + i.val))
           (GenTerm.close priv (GenTerm.rename ν (params[i.val]'(by rw [hP]; exact i.isLt)).2)) D ∧
         (P.E[Metalean.InstLevel.inst rLs (teleTake (closedTele fe.params) i i.isLt.le)] ⊢
           D ≡ Metalean.InstLevel.inst rLs (teleAt (closedTele fe.params) i) : .sort u)) ∧
       ∀ j, ∀ i : Fin (fe.nidx j), ∃ D u,
         CertReads P.E P.ρ recUniverses hndRec
-          (LocalTele.ofCtx (Metalean.InstLevel.inst rLs (fe.params ++ teleTake (fe.indices j) i i.isLt.le)))
+          (LocalContext.ofCtx (Metalean.InstLevel.inst rLs (fe.params ++ teleTake (fe.indices j) i i.isLt.le)))
           (localMapT (params.map Prod.fst ++ ((indices j).take i.val).map Prod.fst) (fe.np + i.val))
           (GenTerm.close priv (GenTerm.rename ν ((indices j)[i.val]'(by rw [hI j]; exact i.isLt)).2)) D ∧
         (P.E[Metalean.InstLevel.inst rLs (fe.params ++ teleTake (fe.indices j) i i.isLt.le)] ⊢
@@ -18357,18 +18357,18 @@ private def BlockExitReads {b : BlockDecl} {reg : Registry} {host : Pred} {ps : 
     (evidence : Leap.SessionTheory.ExitEv fe Γ D u) : Prop :=
   match exit, evidence with
   | .ordinary, .ordinary O _ =>
-      CertReads fe.expEnv ρexp ps hps (LocalTele.ofCtx Γ) (localMapT xs (fe.np + g))
+      CertReads fe.expEnv ρexp ps hps (LocalContext.ofCtx Γ) (localMapT xs (fe.np + g))
         (OpenTerm.close priv (OpenTerm.rename ν (OpenTermH.bindRaw false args tail))) O
   | .recursive t idx, .recursive arity Δ t' κ _ _ =>
       args.length = arity ∧
       (match t with | .inl s => s.val | .inr a => b.types.length + a.val) = t'.val ∧
       (∀ (i : Fin arity) (hi : i.val < args.length),
         let Γi := Γ ++ teleTake Δ i.val i.isLt.le
-        CertReads fe.expEnv ρexp ps hps (LocalTele.ofCtx Γi)
+        CertReads fe.expEnv ρexp ps hps (LocalContext.ofCtx Γi)
           (localMapT (xs ++ (args.take i.val).map Prod.fst) (fe.np + g + i.val))
           (OpenTerm.close priv (OpenTerm.rename ν (args[i.val]'hi).2)) (teleAt Δ i)) ∧
       (∀ (i : Fin (fe.nidx t')) (hi : i.val < idx.length),
-        CertReads fe.expEnv ρexp ps hps (LocalTele.ofCtx (Γ ++ Δ))
+        CertReads fe.expEnv ρexp ps hps (LocalContext.ofCtx (Γ ++ Δ))
           (localMapT (xs ++ args.map Prod.fst) (fe.np + g + arity))
           (OpenTerm.close priv ((idx[i.val]'hi).rename ν)) (κ i))
   | _, _ => False
@@ -18390,10 +18390,10 @@ private def BlockExpandedReadings (P : Pred) (ν : Renaming) (ps : List Model.Na
      let gc : Fin (ctor j c).nf := ⟨g.val, by rw [dims]; exact g.isLt⟩
      let xs := params.map Prod.fst ++ ((trees.fields j c).take g.val).map Prod.fst
      let Γ := fe.paramsUp (b.types.length + reg.length) ++ teleTake (ctor j c).Φ gc gc.isLt.le
-     CertReads fe.expEnv ρexp ps hps (LocalTele.ofCtx Γ) (localMapT xs (fe.np + g.val))
+     CertReads fe.expEnv ρexp ps hps (LocalContext.ofCtx Γ) (localMapT xs (fe.np + g.val))
        (OpenTerm.close priv (OpenTerm.rename ν ((trees.fields j c)[g]).2)) ((ctor j c).Φw gc) ∧
      ∃ hu : g.val < (trees.unannotated j c).length,
-       CertReads fe.expEnv ρexp ps hps (LocalTele.ofCtx Γ) (localMapT xs (fe.np + g.val))
+       CertReads fe.expEnv ρexp ps hps (LocalContext.ofCtx Γ) (localMapT xs (fe.np + g.val))
          (OpenTerm.close priv (((trees.unannotated j c)[g.val]'hu).rename ν)) (teleAt (ctor j c).Φ gc)) ∧
   (∀ j c (g : Fin (trees.fields j c).length),
      let gc : Fin (ctor j c).nf := ⟨g.val, by rw [dims]; exact g.isLt⟩
@@ -18405,7 +18405,7 @@ private def BlockExpandedReadings (P : Pred) (ν : Renaming) (ps : List Model.Na
   ∀ j c (i : Fin (fe.nidx j)),
     ∃ hi : i.val < ((trees.ret j c).spine.2.drop b.params).length,
       let Γ := fe.paramsUp (b.types.length + reg.length) ++ (ctor j c).Φ
-      CertReads fe.expEnv ρexp ps hps (LocalTele.ofCtx Γ)
+      CertReads fe.expEnv ρexp ps hps (LocalContext.ofCtx Γ)
         (localMapT (params.map Prod.fst ++ (trees.fields j c).map Prod.fst) (fe.np + (ctor j c).nf))
         (OpenTerm.close priv (OpenTerm.rename ν (((trees.ret j c).spine.2.drop b.params)[i.val]'hi))) ((ctor j c).is i)
 
@@ -18519,7 +18519,7 @@ private def BlockPublicReadings (host : Pred) (ν : Renaming) (ps unary binary :
     ∀ x : Fin (pubCtor j c).nf, ∃ (hx : b.params + x.val < doms.length) (u : OpenTerm),
       UnannotatesT unary binary (doms[b.params + x.val]'hx) u ∧
       let Γ := fe.paramsUp b.types.length ++ teleTake (pubCtor j c).Wu x x.isLt.le
-      CertReads fe.pubEnv ρpub ps hps (LocalTele.ofCtx Γ) (fun _ => none)
+      CertReads fe.pubEnv ρpub ps hps (LocalContext.ofCtx Γ) (fun _ => none)
         ((u.rename ν).close priv) (teleAt (pubCtor j c).Wu x)
 
 private def BlockEntryReadings (host : Pred) (ν : Renaming) (ps : List Model.Name)
@@ -18538,7 +18538,7 @@ private def BlockEntryReadings (host : Pred) (ν : Renaming) (ps : List Model.Na
     (∃ h : us.length = (entry a).J.nlevels, ∀ i : Fin (entry a).J.nlevels,
       ULevel.Denotes ps (us[i.val]'(by rw [h]; exact i.isLt)) ((entry a).us i)) ∧
     ∃ h : args.length = (entry a).J.nparams, ∀ i : Fin (entry a).J.nparams,
-      CertReads fe.pubEnv ρpub ps hps (LocalTele.ofCtx (fe.paramsUp b.types.length))
+      CertReads fe.pubEnv ρpub ps hps (LocalContext.ofCtx (fe.paramsUp b.types.length))
         (fun _ => none) ((args[i.val]'(by rw [h]; exact i.isLt)).rename ν |>.close priv) ((entry a).d i)
 
 private def BlockSupportAt (host : Pred) (ν : Renaming) (ps : List Model.Name)
@@ -18572,12 +18572,12 @@ private def BlockSupportAt (host : Pred) (ν : Renaming) (ps : List Model.Name)
         let pubIds := (L x).filterMap fun i => ((pub.fields j c)[i.val]?).map Prod.fst
         (∃ id dom, (trees.fields jExp cExp)[x.val]? = some (id, dom) ∧
           let Γ := fe.paramsUp (b.types.length + reg.length) ++ Leap.SessionTheory.supportTele fe support inc x
-          CertReads fe.expEnv ρexp ps hps (LocalTele.ofCtx Γ)
+          CertReads fe.expEnv ρexp ps hps (LocalContext.ofCtx Γ)
             (localMapT (P.map Prod.fst ++ expIds) (fe.np + (L x).length))
             ((OpenTerm.rename ν dom).close priv) (support x).dom) ∧
         ∃ id dom, (pub.fields j c)[x.val]? = some (id, dom) ∧
           let Γ := fe.paramsUp b.types.length ++ Leap.SessionTheory.supportTeleW fe support inc x
-          CertReads fe.pubEnv ρpub ps hps (LocalTele.ofCtx Γ)
+          CertReads fe.pubEnv ρpub ps hps (LocalContext.ofCtx Γ)
             (localMapT (P.map Prod.fst ++ pubIds) (fe.np + (L x).length))
             ((OpenTerm.rename ν dom).close priv) (support x).domW
 
@@ -18618,7 +18618,7 @@ private def BlockCtorSupportAt {host : Pred} {ps : List Model.Name}
       (∃ exit : Leap.SessionTheory.ExitEv fe Γ (dom x) (a.u x),
         Leap.SessionTheory.ExitRenames fe thin exit (a.exit x)) ∧
       ∃ id t, fs[x.val]? = some (id, t) ∧
-        CertReads fe.expEnv ρ ps hps (LocalTele.ofCtx Γ)
+        CertReads fe.expEnv ρ ps hps (LocalContext.ofCtx Γ)
           (localMapT (P.map Prod.fst ++ xs.filterMap fun i => (fs[i.val]?).map Prod.fst) (fe.np + xs.length))
           ((OpenTerm.rename ν t).close priv) (dom x)
 
@@ -18659,7 +18659,7 @@ private def BlockPubSupportAt (host : Pred) (ν : Renaming) (ps : List Model.Nam
       (dom x).subst (Leap.SessionTheory.Ren.toSubst (supportThin xs _ (Nat.le_refl _))) = teleAt a.W x ∧
       (∃ u, fe.pubEnv[Γ] ⊢ dom x : .sort u) ∧
       ∃ id t, fs[x.val]? = some (id, t) ∧
-        CertReads fe.pubEnv ρ ps hps (LocalTele.ofCtx Γ)
+        CertReads fe.pubEnv ρ ps hps (LocalContext.ofCtx Γ)
           (localMapT (P.map Prod.fst ++ xs.filterMap fun i => (fs[i.val]?).map Prod.fst) (fe.np + xs.length))
           ((OpenTerm.rename ν t).close priv) (dom x)
 
@@ -20309,7 +20309,7 @@ private theorem former_read_mentions {s : parse.Input} {en : nbe.Engine} (ht : e
     {P : Model.Pred} {ν : Model.Renaming} {g : GenContextC} {C : List Model.Row}
     (hc : PhysWorldCoupled (engineWorld en) g (queryDecodeName s) C)
     {psH : List U32} {nd : psH.Nodup}
-    {n m : Nat} {Ξ : LocalTele P.ζ psH.length n m}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext P.ζ psH.length n m}
     {φ : U32 → Option (Var n)} {e : U32} {t : Model.Term} {x : Expr P.ζ psH.length n}
     (den : DenotesTerm s e t)
     (read : ExprDenotes P.E .all (predBindingTable P ν g (queryDecodeName s) C hc.decodeInj)
@@ -20332,7 +20332,7 @@ private theorem former_reads {s : parse.Input} {en : nbe.Engine} (ht : en.t = s.
     (hc : PhysWorldCoupled (engineWorld en) g (queryDecodeName s) C)
     {psH : List U32} {ps : List Model.Name} {nd : psH.Nodup} {hps : ps.Nodup}
     (paired : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) psH ps)
-    {n m : Nat} {Ξ : LocalTele P.ζ psH.length n m}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext P.ζ psH.length n m}
     {φ : U32 → Option (Var n)} {ψ : Nat → Option (Var n)} (agree : ∀ i, φ i = ψ i.val)
     {e : U32} {t : Model.Term} {x : Expr P.ζ psH.length n}
     (den : DenotesTerm s e t)
@@ -20786,9 +20786,9 @@ open HostBridge Metalean
 open Leap.SessionTheory (FormerEv teleTake teleAt closedTele)
 
 private theorem former_var_tele {ζ : Sigs} {ℓ : Nat} :
-    ∀ {n : Nat} (Γ : Metalean.Ctx ζ ℓ 0 n), varTele Γ = LocalTele.ofCtx Γ
+    ∀ {n : Nat} (Γ : Metalean.Ctx ζ ℓ 0 n), varTele Γ = LocalContext.ofCtx Γ
   | 0, .nil => rfl
-  | _ + 1, .snoc Γ A => by rw [varTele, LocalTele.ofCtx, former_var_tele Γ]
+  | _ + 1, .snoc Γ A => by rw [varTele, LocalContext.ofCtx, former_var_tele Γ]
 
 private theorem former_free {s : parse.Input} {y : U32} {j : Nat} (den : DenotesTerm s y (.free j)) :
     ∃ i, termCell s.t.scope y.val = some (.Free i) ∧ i.val = j := by
@@ -20833,10 +20833,10 @@ private theorem former_cast_read {P : Model.Pred} {ps : List Model.Name} {hps : 
     {A : Expr P.ζ ℓ n} {ids : List Nat} {t : Model.Term}
     {D : Expr P.ζ ℓ k} {u : Level ℓ}
     (read : CertReads P.E P.ρ ps hps
-      (eq ▸ LocalTele.ofCtx (Γ.castEnd size) : LocalTele P.ζ ps.length k k)
+      (eq ▸ LocalContext.ofCtx (Γ.castEnd size) : Leap.EndStatement.LocalContext P.ζ ps.length k k)
       (localMapT ids k) t (eq ▸ D))
     (conv : P.E[Γ.castEnd size] ⊢ D ≡ (size ▸ A) : .sort u) :
-    ∃ D' u', CertReads P.E P.ρ ps hps (eq ▸ LocalTele.ofCtx Γ : LocalTele P.ζ ps.length n n)
+    ∃ D' u', CertReads P.E P.ρ ps hps (eq ▸ LocalContext.ofCtx Γ : Leap.EndStatement.LocalContext P.ζ ps.length n n)
       (localMapT ids n) t (eq ▸ D') ∧ (P.E[Γ] ⊢ D' ≡ A : .sort u') := by
   subst k
   exact ⟨D, u, read, conv⟩
@@ -20966,8 +20966,8 @@ private theorem former_index_read {s : parse.Input} {en : nbe.Engine} (ht : en.t
     (priv : Nat → Model.Name) (i : Fin n) :
     let indices := ((xs.map (former_binder read names lvls)).drop p).map OpenBinderT.toGen
     ∃ D u, CertReads H.E H.ρ ps hps
-      (pairedH.length_eq ▸ LocalTele.ofCtx (Γ ++ teleTake Δ i i.isLt.le) :
-        LocalTele H.ζ ps.length (p+i.val) (p+i.val))
+      (pairedH.length_eq ▸ LocalContext.ofCtx (Γ ++ teleTake Δ i i.isLt.le) :
+        Leap.EndStatement.LocalContext H.ζ ps.length (p+i.val) (p+i.val))
       (localMapT ((P.map OpenBinderT.toGen).map Prod.fst ++ (indices.take i.val).map Prod.fst) (p+i.val))
       (GenTerm.close priv (GenTerm.rename ν (indices[i.val]'(by simp [indices, len])).2))
       (pairedH.length_eq ▸ D) ∧ (H.E[Γ ++ teleTake Δ i i.isLt.le] ⊢ D ≡ teleAt Δ i : .sort u) := by
@@ -21043,8 +21043,8 @@ private theorem former_par_read {s : parse.Input} {en : nbe.Engine} (ht : en.t =
     (∀ nm ∈ (OpenTerm.close priv (P[i.val]'(by simpa using i.isLt.trans_eq size.symm)).2).mentions,
       ∃ r ∈ C, r.name = nm) ∧
     ∃ D u, CertReads H.E H.ρ ps hps
-      (pairedH.length_eq ▸ LocalTele.ofCtx (teleTake (closedTele Γ) i i.isLt.le) :
-        LocalTele H.ζ ps.length (0+i.val) (0+i.val))
+      (pairedH.length_eq ▸ LocalContext.ofCtx (teleTake (closedTele Γ) i i.isLt.le) :
+        Leap.EndStatement.LocalContext H.ζ ps.length (0+i.val) (0+i.val))
       (localMapT (((P.map OpenBinderT.toGen).take i.val).map Prod.fst) (0 + i.val))
       (GenTerm.close privHost (GenTerm.rename ν ((P.map OpenBinderT.toGen)[i.val]'(by rw [size]; exact i.isLt)).2))
       (pairedH.length_eq ▸ D) ∧
@@ -21079,11 +21079,11 @@ private theorem former_pack {P : Pred} {ν : Renaming} {ps : List Model.Name}
     {ℓ : Nat} (eq : ℓ = ps.length) (fe : FormerEv P.E ℓ (memberCountT b reg))
     (np : fe.np = b.params) (arity : ∀ j, fe.nidx j = roots.arity j.val)
     (level : ULevel.Denotes ps result (eq ▸ fe.level))
-    (read : ∀ j, CertReads P.E P.ρ ps hps (eq ▸ (LocalTele.nil : LocalTele P.ζ ℓ 0 0) : LocalTele P.ζ ps.length 0 0) (fun _ => none)
+    (read : ∀ j, CertReads P.E P.ρ ps hps (eq ▸ (LocalContext.nil : Leap.EndStatement.LocalContext P.ζ ℓ 0 0) : Leap.EndStatement.LocalContext P.ζ ps.length 0 0) (fun _ => none)
       ((roots.former j).rename ν |>.close priv) (eq ▸ fe.A j))
     (hp : params.length = fe.np)
     (par : ∀ i : Fin fe.np, ∃ D u,
-      CertReads P.E P.ρ ps hps (eq ▸ LocalTele.ofCtx (teleTake (closedTele fe.params) i i.isLt.le) : LocalTele P.ζ ps.length (0+i.val) (0+i.val))
+      CertReads P.E P.ρ ps hps (eq ▸ LocalContext.ofCtx (teleTake (closedTele fe.params) i i.isLt.le) : Leap.EndStatement.LocalContext P.ζ ps.length (0+i.val) (0+i.val))
         (localMapT ((params.take i.val).map Prod.fst) (0 + i.val))
         (GenTerm.close priv (GenTerm.rename ν (params[i.val]'(by rw [hp]; exact i.isLt)).2)) (eq ▸ D) ∧
       (P.E[teleTake (closedTele fe.params) i i.isLt.le] ⊢
@@ -21091,7 +21091,7 @@ private theorem former_pack {P : Pred} {ν : Renaming} {ps : List Model.Name}
     (hi : ∀ j, (indices j).length = fe.nidx j)
     (idx : ∀ j, ∀ i : Fin (fe.nidx j), ∃ D u,
       CertReads P.E P.ρ ps hps
-        (eq ▸ LocalTele.ofCtx (fe.params ++ teleTake (fe.indices j) i i.isLt.le) : LocalTele P.ζ ps.length (fe.np+i.val) (fe.np+i.val))
+        (eq ▸ LocalContext.ofCtx (fe.params ++ teleTake (fe.indices j) i i.isLt.le) : Leap.EndStatement.LocalContext P.ζ ps.length (fe.np+i.val) (fe.np+i.val))
         (localMapT (params.map Prod.fst ++ ((indices j).take i.val).map Prod.fst) (fe.np + i.val))
         (GenTerm.close priv (GenTerm.rename ν ((indices j)[i.val]'(by rw [hi]; exact i.isLt)).2)) (eq ▸ D) ∧
       (P.E[fe.params ++ teleTake (fe.indices j) i i.isLt.le] ⊢
@@ -26223,7 +26223,7 @@ private theorem block_param_reverse {P : Model.Pred} {ν : Model.Renaming}
     (ext : BindingTableExtends (predBindingTable P ν gen decode C hc.decodeInj) B step)
     {psH : List U32} {ps : List Model.Name} {nd : psH.Nodup} {hps : ps.Nodup}
     (paired : List.Forall₂ (fun h nm => decode h = some nm) psH ps)
-    {n m : Nat} {Ξ : LocalTele P.ζ ps.length n m}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext P.ζ ps.length n m}
     {φ : U32 → Option (Var n)} {ψ : Nat → Option (Var n)}
     (agree : ∀ i, φ i = ψ i.val)
     {e : U32} {t : Model.Term} {D : Expr P.ζ ps.length n}
@@ -26233,7 +26233,7 @@ private theorem block_param_reverse {P : Model.Pred} {ν : Model.Renaming}
     (str : Model.TermHasStrTree t → StrLitInCone W gen C decode)
     (read : Model.CertReads P.E P.ρ ps hps Ξ ψ (t.rename ν) D) :
     ExprDenotes E .all B (nodesOfWorld W) (srcLevelsOfWorld W) psH nd
-      (localTeleMap step.sigs (paired.length_eq.symm ▸ Ξ : LocalTele P.ζ psH.length n m)) φ e
+      (localTeleMap step.sigs (paired.length_eq.symm ▸ Ξ : Leap.EndStatement.LocalContext P.ζ psH.length n m)) φ e
       ((paired.length_eq.symm ▸ D : Expr P.ζ psH.length n).map step.sigs) ∧
     ExprProjTeleOK E B (nodesOfWorld W) e
       ((paired.length_eq.symm ▸ D : Expr P.ζ psH.length n).map step.sigs) := by
@@ -26244,7 +26244,7 @@ private theorem block_param_reverse {P : Model.Pred} {ν : Model.Renaming}
       (fun text h => (str (termHasString_to_tree h)).toHeads text) ?_
     have cancel {F : Nat → Type} {a b : Nat} (eq : a = b) (x : F b) :
         (eq ▸ (eq.symm ▸ x : F a) : F b) = x := by cases eq; rfl
-    rw [cancel (F := fun u => LocalTele P.ζ u n m) paired.length_eq Ξ,
+    rw [cancel (F := fun u => Leap.EndStatement.LocalContext P.ζ u n m) paired.length_eq Ξ,
       cancel (F := fun u => Expr P.ζ u n) paired.length_eq D]
     exact read.1
   · apply exprProjTeleOK_map_env ext (fun _ _ h => h)
@@ -26261,7 +26261,7 @@ private theorem block_param_recast {ζ₀ ζ : Sigs} {E₀ : Env ζ₀} {E : Env
     {D A : Expr ζ₀ ℓ n} {u : Level ℓ} {pt : U32} {ids : List Nat}
     (conv : E₀[Γ] ⊢ D ≡ A : .sort u)
     (read : ExprDenotes E .all B nodes levels psH nd
-      (localTeleMap step.sigs (eq ▸ LocalTele.ofCtx Γ : LocalTele ζ₀ psH.length n n))
+      (localTeleMap step.sigs (eq ▸ LocalContext.ofCtx Γ : Leap.EndStatement.LocalContext ζ₀ psH.length n n))
       (fun x => localMapT ids n x.val) pt ((eq ▸ D : Expr ζ₀ psH.length n).map step.sigs))
     (proj : ExprProjTeleOK E B nodes pt ((eq ▸ D : Expr ζ₀ psH.length n).map step.sigs)) :
     let Γ' := ctxRecast eq size (Γ.map step.sigs)
@@ -26852,7 +26852,7 @@ private theorem block_support_clean {W : Layered.Nbe.World} {drop : U32 → Bool
     (nodes : ∀ u : U32, W.node u = L.nodes u.val)
     {N : U32 → SessionHead} {U : U32 → ULevel} {e : U32} {r : RawTerm}
     (raw : RawTermDenotes L.nodes e r) (dom : fields[g].2 = block_decode N U r)
-    {Ξ : LocalTele L.ζ L.ps.length n n} {D : Expr L.ζ L.ps.length n}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length n n} {D : Expr L.ζ L.ps.length n}
     (read : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ
       (fun x => localMapT (ids ++ (fields.take g).map Prod.fst) n x.val) e D)
     (resolve : ∀ c occ, L.B.resolve c = some occ → drop c = false)
@@ -26891,7 +26891,7 @@ private theorem block_support_replay {W : Layered.Nbe.World} {heads : List U32} 
     {xs : List (Fin g)} (covers : ∀ i ∈ directSupportT fields g, i ∈ xs.map Fin.val)
     {N : U32 → SessionHead} {U : U32 → ULevel} {r : RawTerm}
     (raw : RawTermDenotes L.nodes a r) (dom : fields[g].2 = block_decode N U r)
-    {n m : Nat} {Ξ : LocalTele L.ζ L.ps.length n n} {D : Expr L.ζ L.ps.length n}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length n n} {D : Expr L.ζ L.ps.length n}
     {ids : List Nat}
     (read : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ
       (fun x => localMapT (ids ++ (fields.take g).map Prod.fst) n x.val) a D)
@@ -28493,7 +28493,7 @@ private theorem block_proj_abstract {ζ : Sigs} {E : Env ζ} {pre : Metalean.Che
 
 private theorem block_cert_abstract {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
     {ρ : Model.Roles E pre} {priv : Nat → Model.Name} {xs : List Nat} (nd : xs.Nodup)
-    {ps : List Model.Name} {hps : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {ps : List Model.Name} {hps : ps.Nodup} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m}
     (len : xs.length = n) {t : OpenTerm} (cl : t.ClosedAt 0) {X : Expr ζ ps.length n} :
     Model.CertReads E ρ ps hps Ξ (localMapT xs n) (t.close priv) X ↔
       Model.CertReads E ρ ps hps Ξ (fun _ => none) (OpenTerm.close priv (t.abstractRev xs 0)) X :=
@@ -28505,10 +28505,10 @@ private theorem block_cert_cons {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker
     {Γ : Metalean.Ctx ζ ps.length 0 n} (len : xs.length = n)
     {a z : OpenTerm} {bs : List OpenBinderT} {A : Expr ζ ps.length n} {B : Expr ζ ps.length (n+1)}
     (cl : a.ClosedAt 0) (cb : ∀ b ∈ bs, b.2.ClosedAt 0) (cz : z.ClosedAt 0)
-    (dom : Model.CertReads E ρ ps hps (LocalTele.ofCtx Γ) (localMapT xs n) (a.close priv) A)
-    (rest : Model.CertReads E ρ ps hps (LocalTele.ofCtx (Γ.snoc A)) (localMapT (xs ++ [i]) (n+1))
+    (dom : Model.CertReads E ρ ps hps (LocalContext.ofCtx Γ) (localMapT xs n) (a.close priv) A)
+    (rest : Model.CertReads E ρ ps hps (LocalContext.ofCtx (Γ.snoc A)) (localMapT (xs ++ [i]) (n+1))
       (OpenTerm.close priv (OpenTermH.bindRaw false bs z)) B) :
-    Model.CertReads E ρ ps hps (LocalTele.ofCtx Γ) (localMapT xs n)
+    Model.CertReads E ρ ps hps (LocalContext.ofCtx Γ) (localMapT xs n)
       (OpenTerm.close priv (OpenTermH.bindRaw false ((i,a) :: bs) z)) (.forallE A B) := by
   have nx := (List.nodup_append.mp nd).1
   obtain ⟨d, dp⟩ := (block_cert_abstract nx len cl).mp dom
@@ -28529,12 +28529,12 @@ private theorem block_cert_tele {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker
     {k : Nat} (Δ : Metalean.Ctx ζ ps.length n (n+k)) {bs : List OpenBinderT} (size : bs.length = k)
     (nd : (xs ++ bs.map Prod.fst).Nodup) (cb : ∀ b ∈ bs, b.2.ClosedAt 0)
     {z : OpenTerm} (cz : z.ClosedAt 0) {Z : Expr ζ ps.length (n+k)}
-    (dom : ∀ i : Fin k, Model.CertReads E ρ ps hps (LocalTele.ofCtx (Γ ++ teleTake Δ i.val i.isLt.le))
+    (dom : ∀ i : Fin k, Model.CertReads E ρ ps hps (LocalContext.ofCtx (Γ ++ teleTake Δ i.val i.isLt.le))
       (localMapT (xs ++ (bs.take i.val).map Prod.fst) (n+i.val))
       (OpenTerm.close priv (bs[i.val]'(by omega)).2) (teleAt Δ i))
-    (rest : Model.CertReads E ρ ps hps (LocalTele.ofCtx (Γ ++ Δ)) (localMapT (xs ++ bs.map Prod.fst) (n+k))
+    (rest : Model.CertReads E ρ ps hps (LocalContext.ofCtx (Γ ++ Δ)) (localMapT (xs ++ bs.map Prod.fst) (n+k))
       (OpenTerm.close priv z) Z) :
-    Model.CertReads E ρ ps hps (LocalTele.ofCtx Γ) (localMapT xs n)
+    Model.CertReads E ρ ps hps (LocalContext.ofCtx Γ) (localMapT xs n)
       (OpenTerm.close priv (OpenTermH.bindRaw false bs z)) (Δ.pi Z) := by
   induction Δ using Tele.addInduction generalizing bs z with
   | nil =>
@@ -28573,13 +28573,13 @@ private theorem block_cert_bind {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker
     (nd : (xs ++ bs.map Prod.fst).Nodup) (cb : ∀ b ∈ bs, b.2.ClosedAt 0)
     {z : OpenTerm} (cz : z.ClosedAt 0) {Z : Expr ζ ℓ (n+k)}
     (dom : ∀ i : Fin k, Model.CertReads E ρ ps hps
-      (eq ▸ varTele (Γ ++ teleTake Δ i.val i.isLt.le) : LocalTele ζ ps.length (n+i.val) (n+i.val))
+      (eq ▸ varTele (Γ ++ teleTake Δ i.val i.isLt.le) : Leap.EndStatement.LocalContext ζ ps.length (n+i.val) (n+i.val))
       (localMapT (xs ++ (bs.take i.val).map Prod.fst) (n+i.val))
       (OpenTerm.close priv (OpenTerm.rename ν (bs[i.val]'(by omega)).2)) (eq ▸ teleAt Δ i))
     (rest : Model.CertReads E ρ ps hps
-      (eq ▸ varTele (Γ ++ Δ) : LocalTele ζ ps.length (n+k) (n+k)) (localMapT (xs ++ bs.map Prod.fst) (n+k))
+      (eq ▸ varTele (Γ ++ Δ) : Leap.EndStatement.LocalContext ζ ps.length (n+k) (n+k)) (localMapT (xs ++ bs.map Prod.fst) (n+k))
       (OpenTerm.close priv (z.rename ν)) (eq ▸ Z)) :
-    Model.CertReads E ρ ps hps (eq ▸ varTele Γ : LocalTele ζ ps.length n n) (localMapT xs n)
+    Model.CertReads E ρ ps hps (eq ▸ varTele Γ : Leap.EndStatement.LocalContext ζ ps.length n n) (localMapT xs n)
       (OpenTerm.close priv (OpenTerm.rename ν (OpenTermH.bindRaw false bs z))) (eq ▸ Δ.pi Z) := by
   subst ℓ
   simp only [former_var_tele] at dom rest ⊢
@@ -28613,20 +28613,20 @@ private theorem block_pos_cert {L : LogicalWorld} {n : Nat}
         (fun x => localMapT (ids ++ args.map (fun q => q.1.val)) (n + args.length) x.val) ef Z)
     (proj : ExprProjTeleOK L.E L.B L.nodes ef Z)
     (transport : ∀ {m e r} {x : Expr L.ζ L.ps.length m} {ψ : Nat → Option (Var m)}
-      {Ξ : LocalTele L.ζ L.ps.length m m}, RawTermDenotes L.nodes e r →
+      {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length m m}, RawTermDenotes L.nodes e r →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun i => ψ i.val) e x →
       ExprProjTeleOK L.E L.B L.nodes e x →
       Model.CertReads L.E ρ ps hps (eq ▸ Ξ) ψ (((block_decode N U r).rename ν).close privHost) (eq ▸ x)) :
     let bs := args.map (block_binder N U)
     (∀ i : Fin args.length, Model.CertReads L.E ρ ps hps
-      (eq ▸ varTele (Γ ++ teleTake Ψ i.val i.isLt.le) : LocalTele L.ζ ps.length (n+i.val) (n+i.val))
+      (eq ▸ varTele (Γ ++ teleTake Ψ i.val i.isLt.le) : Leap.EndStatement.LocalContext L.ζ ps.length (n+i.val) (n+i.val))
       (localMapT (ids ++ (bs.take i.val).map Prod.fst) (n+i.val))
       (OpenTerm.close privHost (OpenTerm.rename ν (bs[i.val]'(by simp [bs])).2)) (eq ▸ teleAt Ψ i)) ∧
     Model.CertReads L.E ρ ps hps
-      (eq ▸ varTele (Γ ++ Ψ) : LocalTele L.ζ ps.length (n+args.length) (n+args.length))
+      (eq ▸ varTele (Γ ++ Ψ) : Leap.EndStatement.LocalContext L.ζ ps.length (n+args.length) (n+args.length))
       (localMapT (ids ++ bs.map Prod.fst) (n+args.length))
       (OpenTerm.close privHost (OpenTerm.rename ν (block_decode N U z))) (eq ▸ Z) ∧
-    Model.CertReads L.E ρ ps hps (eq ▸ varTele Γ : LocalTele L.ζ ps.length n n) (localMapT ids n)
+    Model.CertReads L.E ρ ps hps (eq ▸ varTele Γ : Leap.EndStatement.LocalContext L.ζ ps.length n n) (localMapT ids n)
       (OpenTerm.close privHost (OpenTerm.rename ν (OpenTermH.bindRaw false bs (block_decode N U z)))) (eq ▸ Ψ.pi Z) := by
   intro bs
   refine (and_iff_left_of_imp ?_).mpr ?_
@@ -28868,7 +28868,7 @@ private theorem block_stage_raw_reads {s : parse.Input} {en : nbe.Engine} (ht : 
       ∀ occ, L.B.resolve n = some occ → L.B.coord occ = ρ.coord (privHost a.val))
     {ps : List Model.Name} {hps : ps.Nodup}
     (paired : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) L.ps ps)
-    {n m : Nat} {Ξ : LocalTele L.ζ L.ps.length n m}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length n m}
     {φ : U32 → Option (Var n)} {ψ : Nat → Option (Var n)} (agree : ∀ i, φ i = ψ i.val)
     {e : U32} {raw : RawTerm} {x : Expr L.ζ L.ps.length n} {U : U32 → ULevel}
     (arenas : DenotationArenasOK s) (lvl : ∀ {i u}, DenotesLevel s i u → U i = u)
@@ -29008,7 +29008,7 @@ private theorem block_result_spine {L : LogicalWorld} {n : Nat}
 private theorem block_result_head {ζ : Sigs} {ps : List Model.Name} {hps : ps.Nodup}
     {E : Env ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
     {ρ : Roles E pre} {nm : Model.Name} {η : Head ζ (.const .axiom ps.length)} {n m : Nat}
-    {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     {x : Expr ζ ps.length n}
     (coord : ρ.coord nm = some (.const .axiom ps.length η))
     (read : Model.Reads E .all ρ ps hps Ξ φ (.const nm (ps.map ULevel.param)) x) :
@@ -29087,7 +29087,7 @@ private theorem block_result_read {L : LogicalWorld} {n : Nat}
 
 private theorem block_cert_apps {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
     {ρ : Model.Roles E pre} {ps : List Model.Name} {hps : ps.Nodup} {n m : Nat}
-    {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     {ν : Model.Renaming} {priv : Nat → Model.Name} {X : Expr ζ ps.length n}
     {t : OpenTerm} {xs : List OpenTerm}
     (read : Model.CertReads E ρ ps hps Ξ φ ((OpenTerm.rename ν (t.apps xs)).close priv) X) :
@@ -29104,7 +29104,7 @@ private theorem block_cert_apps {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker
 
 private theorem block_pos_head {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
     {ρ : Model.Roles E pre} {ps : List Model.Name} {hps : ps.Nodup} {n m : Nat}
-    {Ξ : LocalTele ζ ps.length n m} {ν : Model.Renaming} {priv : Nat → Model.Name}
+    {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {ν : Model.Renaming} {priv : Nat → Model.Name}
     {X : Expr ζ ps.length n} {P : List OpenBinderT} {ids : List Nat}
     (len : (P.map Prod.fst ++ ids).length = n) (nd : (P.map Prod.fst ++ ids).Nodup)
     {z : OpenTerm} {idx : List OpenTerm} {hd : SessionHead}
@@ -29183,12 +29183,12 @@ private theorem block_pos_exit {b : BlockDecl} {reg : Registry} {host : Pred} {p
     let ρ := axRoles host.ρ fe.A (blockHostNames b reg.length ν priv) hi hf _ (Nat.le_refl _)
     let xs := P.map Prod.fst ++ earlier
     (∀ i : Fin k, CertReads fe.expEnv ρ ps hps
-      (Eq.ndrec (motive := fun m => LocalTele _ m (fe.np+g+i.val) (fe.np+g+i.val)) (varTele (Γ ++ teleTake Ψ i.val i.isLt.le)) eq)
+      (Eq.ndrec (motive := fun m => Leap.EndStatement.LocalContext _ m (fe.np+g+i.val) (fe.np+g+i.val)) (varTele (Γ ++ teleTake Ψ i.val i.isLt.le)) eq)
       (localMapT (xs ++ (args.take i.val).map Prod.fst) (fe.np + g + i.val))
       (OpenTerm.close priv (OpenTerm.rename ν (args[i.val]'(by omega)).2)) (exprRecast eq rfl (teleAt Ψ i))) →
-    CertReads fe.expEnv ρ ps hps (Eq.ndrec (motive := fun m => LocalTele _ m (fe.np+g+k) (fe.np+g+k)) (varTele (Γ ++ Ψ)) eq)
+    CertReads fe.expEnv ρ ps hps (Eq.ndrec (motive := fun m => Leap.EndStatement.LocalContext _ m (fe.np+g+k) (fe.np+g+k)) (varTele (Γ ++ Ψ)) eq)
       (localMapT (xs ++ args.map Prod.fst) (fe.np + g + k)) ((z.rename ν).close priv) (exprRecast eq rfl Z) →
-    CertReads fe.expEnv ρ ps hps (Eq.ndrec (motive := fun m => LocalTele _ m (fe.np+g) (fe.np+g)) (varTele Γ) eq) (localMapT xs (fe.np + g))
+    CertReads fe.expEnv ρ ps hps (Eq.ndrec (motive := fun m => Leap.EndStatement.LocalContext _ m (fe.np+g) (fe.np+g)) (varTele Γ) eq) (localMapT xs (fe.np + g))
       (OpenTerm.close priv (OpenTerm.rename ν (OpenTermH.bindRaw false args z))) (exprRecast eq rfl (Ψ.pi Z)) →
     ∃ ev : Leap.SessionTheory.ExitEv fe (ctxRecast eq rfl Γ) (exprRecast eq rfl D) (levelRecast eq u),
       BlockExitReads (b := b) (reg := reg) (host := host) ν priv hps fe ρ xs args z exit ev := by
@@ -29226,8 +29226,8 @@ private theorem block_cert_thin {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     (wf : E[Γ] ⊢ ok) (hs : E[Γ'] ⊢ Leap.SessionTheory.Ren.toSubst r ⊣ Γ)
     (hm : ∀ y v, localMapT xs a y = some v → localMapT ys b y = some (r v))
     (cl : t.ClosedAt 0) (ty : E[Γ] ⊢ e : T)
-    (rd : CertReads E ρ ps hps (LocalTele.ofCtx Γ) (localMapT xs a) ((t.rename ν).close priv) e) :
-    CertReads E ρ ps hps (LocalTele.ofCtx Γ') (localMapT ys b)
+    (rd : CertReads E ρ ps hps (LocalContext.ofCtx Γ) (localMapT xs a) ((t.rename ν).close priv) e) :
+    CertReads E ρ ps hps (LocalContext.ofCtx Γ') (localMapT ys b)
       ((t.rename ν).close priv) (e.subst (Leap.SessionTheory.Ren.toSubst r)) := by
   have hc : ((t.rename ν).close priv).toOpen.ClosedAt 0 := term_toOpen_closedAt (openTerm_close_closedAt priv
     ((closedAt_mapHead_iff _).mpr cl))
@@ -29251,9 +29251,9 @@ private theorem block_cert_thin_args {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     (nx : (xs ++ extra).Nodup) (ny : (ys ++ extra).Nodup)
     (hm : ∀ y v, localMapT xs a y = some v → localMapT ys b y = some (r v))
     (cl : t.ClosedAt 0) (ty : E[Γ ++ Δ] ⊢ e : T)
-    (rd : CertReads E ρ ps hps (LocalTele.ofCtx (Γ ++ Δ)) (localMapT (xs ++ extra) (a+k))
+    (rd : CertReads E ρ ps hps (LocalContext.ofCtx (Γ ++ Δ)) (localMapT (xs ++ extra) (a+k))
       ((t.rename ν).close priv) e) :
-    CertReads E ρ ps hps (LocalTele.ofCtx (Γ' ++ Metalean.Ctx.substN (Leap.SessionTheory.Ren.toSubst r) k Δ))
+    CertReads E ρ ps hps (LocalContext.ofCtx (Γ' ++ Metalean.Ctx.substN (Leap.SessionTheory.Ren.toSubst r) k Δ))
       (localMapT (ys ++ extra) (b+k)) ((t.rename ν).close priv)
       (e.subst ((Leap.SessionTheory.Ren.toSubst r).liftN k)) := by
   have sub := substWF_liftN_rb hs ((hw.substitution hs).appendCtxWF wf')
@@ -29442,7 +29442,7 @@ private theorem block_exit_of_walk {b : BlockDecl} {reg : Registry} {host : Pred
       (fun x => localMapT xs (fe.np + ls.length) x.val) d D ∧
       ExprProjTeleOK fe.expEnv B L.nodes d D) →
     (∀ {m e r} {x : Expr L.ζ params.length m} {ψ : Nat → Option (Var m)}
-      {Ξ : LocalTele L.ζ params.length m m}, RawTermDenotes L.nodes e r →
+      {Ξ : Leap.EndStatement.LocalContext L.ζ params.length m m}, RawTermDenotes L.nodes e r →
       ExprDenotes L.E .all B L.nodes L.srcLevels params hn Ξ (fun i => ψ i.val) e x →
       ExprProjTeleOK L.E B L.nodes e x →
       Model.CertReads L.E ρ ps hps (eq ▸ Ξ) ψ (((block_decode N U r).rename ν).close priv) (eq ▸ x)) →
@@ -29467,7 +29467,7 @@ private theorem block_exit_of_walk {b : BlockDecl} {reg : Registry} {host : Pred
   have cb : ∀ a ∈ args, (block_decode N U a.2).ClosedAt 0 :=
     fun a ha => closed.1 _ (List.mem_map_of_mem ha)
   have liftRead {m e r} {x : Expr L.ζ params.length m} {ψ : Nat → Option (Var m)}
-      {Ξ : LocalTele L.ζ params.length m m} (hr : RawTermDenotes M.nodes e r)
+      {Ξ : Leap.EndStatement.LocalContext L.ζ params.length m m} (hr : RawTermDenotes M.nodes e r)
       (hx : ExprDenotes L.E .all B M.nodes M.srcLevels params hn Ξ (fun i => ψ i.val) e x)
       (hp : ExprProjTeleOK L.E B M.nodes e x) :
       Model.CertReads L.E ρ ps hps (eq ▸ Ξ) ψ (((block_decode N U r).rename ν).close priv) (eq ▸ x) := by
@@ -29486,8 +29486,8 @@ private theorem block_cert_context {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     {Γ Γ' : Metalean.Ctx ζ ps.length 0 n} {φ : Nat → Option (Var n)}
     {t : OpenTerm} {priv : Nat → Model.Name} {e T : Expr ζ ps.length n}
     (eq : Leap.SessionTheory.CtxEquiv E Γ Γ') (cl : t.ClosedAt 0) (ty : E[Γ] ⊢ e : T)
-    (rd : CertReads E ρ ps hps (LocalTele.ofCtx Γ) φ (t.close priv) e) :
-    CertReads E ρ ps hps (LocalTele.ofCtx Γ') φ (t.close priv) e := by
+    (rd : CertReads E ρ ps hps (LocalContext.ofCtx Γ) φ (t.close priv) e) :
+    CertReads E ρ ps hps (LocalContext.ofCtx Γ') φ (t.close priv) e := by
   have sub := substWF_of_ctxEquiv eq (SubstWF.id (block_param_wf eq))
   have read := reads_rename_ofCtx hE Ren.id (term_toOpen_closedAt (openTerm_close_closedAt priv cl))
     (block_param_wf (Leap.SessionTheory.ctxEquiv_symm eq)) sub (fun _ _ h => h) rd.1 ty
@@ -29502,8 +29502,8 @@ private theorem block_replace_body {ζ : Sigs} {E : Env ζ}
     (read : Model.Reads E .all ρ ps hps .nil (fun _ => none)
       (OpenTerm.close priv (OpenTermH.bindRaw false bs z)) (Γ.pi X)) :
     let body := OpenTerm.close priv (z.abstractRev (bs.map Prod.fst) 0)
-    Model.Reads E .all ρ ps hps (LocalTele.ofCtx Γ) (fun _ => none) body X ∧
-    ∀ Y, Model.Reads E .all ρ ps hps (LocalTele.ofCtx Γ) (fun _ => none) body Y →
+    Model.Reads E .all ρ ps hps (LocalContext.ofCtx Γ) (fun _ => none) body X ∧
+    ∀ Y, Model.Reads E .all ρ ps hps (LocalContext.ofCtx Γ) (fun _ => none) body Y →
       Model.Reads E .all ρ ps hps .nil (fun _ => none)
         (OpenTerm.close priv (OpenTermH.bindRaw false bs z)) (Γ.pi Y) := by
   induction Γ generalizing bs z with
@@ -29536,7 +29536,7 @@ private theorem block_public_root {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     (full : Leap.SessionTheory.CtxEquiv E Γ (base ++ Φ))
     (fields : ∀ g : Fin nf, let B := base ++ teleTake Φ g.val g.isLt.le
       (E[B] ⊢ teleAt W g ≡ teleAt Φ g typ) ∧
-      CertReads E ρ ps hps (LocalTele.ofCtx B)
+      CertReads E ρ ps hps (LocalContext.ofCtx B)
         (localMapT (bs.map Prod.fst ++ (fs.take g.val).map Prod.fst) (np+g.val))
         (OpenTerm.close priv (fs[g.val]'(by omega)).2) (teleAt W g))
     (typed : E[Γ] ⊢ Z : .sort v) :
@@ -29607,12 +29607,12 @@ private theorem block_public_domains {ζ : Sigs} {E : Env ζ}
     (shape : root = OpenTermH.bindRaw false bs (OpenTermH.bindRaw false fs z))
     (cl : ∀ a ∈ fs, a.2.ClosedAt 0)
     (fields : ∀ g : Fin fs.length, ∃ t, UnannotatesT unary binary fs[g].2 t ∧
-      CertReads E ρ ps hps (LocalTele.ofCtx (base ++ teleTake Φ g.val g.isLt.le))
+      CertReads E ρ ps hps (LocalContext.ofCtx (base ++ teleTake Φ g.val g.isLt.le))
         (localMapT (bs.map Prod.fst ++ (fs.take g.val).map Prod.fst) (np+g.val))
         ((t.rename ν).close priv) (teleAt Φ g)) :
     ∃ ds, openPiDoms (np + fs.length) root = some ds ∧ ∀ g : Fin fs.length,
       ∃ (h : np + g.val < ds.length) (u : OpenTerm), UnannotatesT unary binary ds[np+g.val] u ∧
-        CertReads E ρ ps hps (LocalTele.ofCtx (base ++ teleTake Φ g.val g.isLt.le))
+        CertReads E ρ ps hps (LocalContext.ofCtx (base ++ teleTake Φ g.val g.isLt.le))
           (fun _ => none) ((u.rename ν).close priv) (teleAt Φ g) := by
   subst np
   obtain ⟨ds, op, size, point⟩ := block_open_domains (bs ++ fs) z List.nil
@@ -29675,7 +29675,7 @@ private theorem block_field_cert {L : LogicalWorld} {ρ : Model.Roles L.E L.pre}
     {ps : List Model.Name} {hps : ps.Nodup} {ν : Model.Renaming} {priv : Nat → Model.Name}
     {N : U32 → SessionHead} {U : U32 → ULevel} (eq : L.ps.length = ps.length)
     (transport : ∀ {m e r} {x : Expr L.ζ L.ps.length m} {ψ : Nat → Option (Var m)}
-      {Ξ : LocalTele L.ζ L.ps.length m m}, RawTermDenotes L.nodes e r →
+      {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length m m}, RawTermDenotes L.nodes e r →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun i => ψ i.val) e x →
       ExprProjTeleOK L.E L.B L.nodes e x →
       Model.CertReads L.E ρ ps hps (eq ▸ Ξ) ψ (((block_decode N U r).rename ν).close priv) (eq ▸ x))
@@ -29696,10 +29696,10 @@ private theorem block_field_cert {L : LogicalWorld} {ρ : Model.Roles L.E L.pre}
        ExprProjTeleOK L.E L.B L.nodes d W) ∧
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Ξ) (fun x => ψ x.val) d D ∧
       ExprProjTeleOK L.E L.B L.nodes d D) :
-    CertReads L.E ρ ps hps (eq ▸ LocalTele.ofCtx B) φ ((OpenTerm.rename ν fs[g.val].2).close priv) (eq ▸ W) ∧
-    (∃ h : g.val < un.length, CertReads L.E ρ ps hps (eq ▸ LocalTele.ofCtx B) φ
+    CertReads L.E ρ ps hps (eq ▸ LocalContext.ofCtx B) φ ((OpenTerm.rename ν fs[g.val].2).close priv) (eq ▸ W) ∧
+    (∃ h : g.val < un.length, CertReads L.E ρ ps hps (eq ▸ LocalContext.ofCtx B) φ
       ((un[g.val].rename ν).close priv) (eq ▸ A)) ∧
-    CertReads L.E ρ ps hps (eq ▸ LocalTele.ofCtx Ξ) ψ ((OpenTerm.rename ν fs[g.val].2).close priv) (eq ▸ D) := by
+    CertReads L.E ρ ps hps (eq ▸ LocalContext.ofCtx Ξ) ψ ((OpenTerm.rename ν fs[g.val].2).close priv) (eq ▸ D) := by
   obtain ⟨pt, raw, rd, pr⟩ := localRead
   obtain ⟨d, hd⟩ := cell
   obtain ⟨⟨rwri, pw⟩, rs, ps'⟩ := reads d hd
@@ -29715,7 +29715,7 @@ private theorem block_return_cert {L : LogicalWorld} {ρ : Model.Roles L.E L.pre
     {ps : List Model.Name} {hps : ps.Nodup} {ν : Model.Renaming} {priv : Nat → Model.Name}
     {N : U32 → SessionHead} {U : U32 → ULevel} (eq : L.ps.length = ps.length)
     (transport : ∀ {m e r} {x : Expr L.ζ L.ps.length m} {ψ : Nat → Option (Var m)}
-      {Ξ : LocalTele L.ζ L.ps.length m m}, RawTermDenotes L.nodes e r →
+      {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length m m}, RawTermDenotes L.nodes e r →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun i => ψ i.val) e x →
       ExprProjTeleOK L.E L.B L.nodes e x →
       Model.CertReads L.E ρ ps hps (eq ▸ Ξ) ψ (((block_decode N U r).rename ν).close priv) (eq ▸ x))
@@ -29745,7 +29745,7 @@ private theorem block_return_cert {L : LogicalWorld} {ρ : Model.Roles L.E L.pre
       (eq ▸ ret : Expr L.ζ ps.length (a + fs.length)) =
         (Expr.const η Level.param).apps (Fin.append (Leap.SessionTheory.paramVars a (Nat.le_add_right _ _)) ys) ∧
       ∀ i : Fin k, ∃ hi : i.val < (t.spine.2.drop a).length,
-        Model.CertReads L.E ρ ps hps (eq ▸ LocalTele.ofCtx Γ)
+        Model.CertReads L.E ρ ps hps (eq ▸ LocalContext.ofCtx Γ)
           (localMapT (P.map Prod.fst ++ fs.map Prod.fst) (a + fs.length))
           (OpenTerm.close priv (OpenTerm.rename ν ((t.spine.2.drop a)[i.val]'hi))) (ys i) := by
   subst t
@@ -29767,7 +29767,7 @@ private theorem block_root_recast {ζ : Sigs} {E : Env ζ}
       (ctxRecast eq.symm rfl base))
     (conv : Leap.SessionTheory.CtxEquiv E Γ (ctxRecast eq.symm rfl base ++ Φ))
     (typed : E[Γ] ⊢ ret : .sort v)
-    (read : CertReads E ρ ps hps (eq ▸ (LocalTele.nil : LocalTele ζ ℓ 0 0)) (fun _ => none) t (eq ▸ Γ.pi ret))
+    (read : CertReads E ρ ps hps (eq ▸ (LocalContext.nil : Leap.EndStatement.LocalContext ζ ℓ 0 0)) (fun _ => none) t (eq ▸ Γ.pi ret))
     (same : (eq ▸ ret : Expr ζ ps.length (a+f)) = Z) :
     let Γ' := ctxRecast eq rfl Γ
     Leap.SessionTheory.CtxEquiv E (splitTele0 Γ').1 base ∧
@@ -29789,12 +29789,12 @@ private theorem block_expanded_root {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     {v : Level ps.length} (le : np ≤ n) (eq : Leap.SessionTheory.CtxEquiv E Γ Γ')
     (cl : ∀ t ∈ args, (OpenTerm.rename ν t).ClosedAt 0)
     (indices : ∀ i : Fin k, ∃ hi : i.val < args.length,
-      CertReads E ρ ps hps (LocalTele.ofCtx Γ) φ ((args[i.val].rename ν).close priv) (ys i)) :
+      CertReads E ρ ps hps (LocalContext.ofCtx Γ) φ ((args[i.val].rename ν).close priv) (ys i)) :
     let Z := (Expr.const η Level.param).apps (Fin.append (Leap.SessionTheory.paramVars np le) ys)
     (E[Γ] ⊢ Z : .sort v) →
     (∃ u, E[.nil] ⊢ Γ.pi Z ≡ Γ'.pi Z : .sort u) ∧
     ∀ i : Fin k, ∃ hi : i.val < args.length,
-      CertReads E ρ ps hps (LocalTele.ofCtx Γ') φ ((args[i.val].rename ν).close priv) (ys i) := by
+      CertReads E ρ ps hps (LocalContext.ofCtx Γ') φ ((args[i.val].rename ν).close priv) (ys i) := by
   intro Z typed
   have wf := block_param_wf (Leap.SessionTheory.ctxEquiv_symm eq)
   refine ⟨TypeEq.sort_uniq hE .nil (ctxEquiv_pi_typeEq hE wf eq (TypeEq.ofDefEq typed)), ?_⟩
@@ -29852,11 +29852,11 @@ private def BlockReplayedFields (L : LogicalWorld) {ps : List Model.Name} (hps :
       (level = .zero ∨ u g ≤ level) ∧ (L.E[B] ⊢ teleAt W g ≡ teleAt Φ₀ g : .sort (u g)) ∧
       (L.E[B] ⊢ Leap.SessionTheory.Ren.toSubst (supportThin (ls g) _ le_rfl) ⊣ Ξ) ∧
       (L.E[Ξ] ⊢ ok) ∧ (L.E[Ξ] ⊢ dom g : .sort (u g)) ∧
-      CertReads L.E ρ ps hps (eq ▸ LocalTele.ofCtx B) φ
+      CertReads L.E ρ ps hps (eq ▸ LocalContext.ofCtx B) φ
         ((OpenTerm.rename ν fs[g.val].2).close privHost) (eq ▸ teleAt W g) ∧
-      (∃ h : g.val < un.length, CertReads L.E ρ ps hps (eq ▸ LocalTele.ofCtx B) φ
+      (∃ h : g.val < un.length, CertReads L.E ρ ps hps (eq ▸ LocalContext.ofCtx B) φ
         ((un[g.val].rename ν).close privHost) (eq ▸ teleAt Φ₀ g)) ∧
-      CertReads L.E ρ ps hps (eq ▸ LocalTele.ofCtx Ξ)
+      CertReads L.E ρ ps hps (eq ▸ LocalContext.ofCtx Ξ)
         (localMapT ys _) ((OpenTerm.rename ν fs[g.val].2).close privHost) (eq ▸ dom g) ∧
       ∃ prior raw, ∃ (as' : List (U32 × RawTerm)), ∃ z, args g = as'.map (block_binder N U) ∧ tails g = block_decode N U z ∧
         BlockFieldRun ck rows T Δ ul prior raw as' z ∧ raw.maxBound = 0 ∧
@@ -29904,7 +29904,7 @@ private theorem block_ctor_replay {s : parse.Input} {ck : check.Checker} (ht : c
     (cert : BlockCtorRun ck rows G.locals Δ ul N U np params.deref inds lvls e P fs un ret args tails)
     {ρ : Model.Roles L.E L.pre}
     (transport : ∀ {m e r} {x : Expr L.ζ L.ps.length m} {ψ : Nat → Option (Var m)}
-      {Ξ : LocalTele L.ζ L.ps.length m m}, RawTermDenotes L.nodes e r →
+      {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length m m}, RawTermDenotes L.nodes e r →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun i => ψ i.val) e x →
       ExprProjTeleOK L.E L.B L.nodes e x →
       Model.CertReads L.E ρ ps hps (paired.length_eq ▸ Ξ) ψ (((block_decode N U r).rename ν).close privHost) (paired.length_eq ▸ x))
@@ -29929,7 +29929,7 @@ private theorem block_ctor_replay {s : parse.Input} {ck : check.Checker} (ht : c
       Leap.SessionTheory.CtxEquiv L.E Γ (base ++ Φ) ∧ (L.E[Γ] ⊢ Z : .sort v) ∧
       CertReads L.E ρ ps hps .nil (fun _ => none) ((root.rename ν).close privHost) (Γ.pi Z) ∧
       (∀ i : Fin num, ∃ hi : i.val < (ret.spine.2.drop fe.np).length,
-        CertReads L.E ρ ps hps (LocalTele.ofCtx Γ)
+        CertReads L.E ρ ps hps (LocalContext.ofCtx Γ)
           (localMapT (P.map Prod.fst ++ fs.map Prod.fst) (fe.np + fs.length))
           (OpenTerm.close privHost (OpenTerm.rename ν ((ret.spine.2.drop fe.np)[i.val]'hi))) (ys i)) ∧
       BlockReplayedFields L hps ρ ν privHost P fs un args tails N U ck rows G.locals Δ ul level
@@ -29969,7 +29969,7 @@ private theorem block_ctor_replay {s : parse.Input} {ck : check.Checker} (ht : c
   obtain ⟨pp, full, ty', cert'⟩ := block_root_recast paired.length_eq pars equiv tyZ rootRead same
   refine ⟨_, _, ys, _, pp, full, ty', cert', ?_, Φ, dom, us, rfl, ?_⟩
   · have recast {ℓ : Nat} (h : ℓ = ps.length) {m : Nat} (B : Metalean.Ctx L.ζ ℓ 0 m) :
-        (h ▸ LocalTele.ofCtx B : LocalTele L.ζ ps.length m m) = LocalTele.ofCtx (ctxRecast h rfl B) := by
+        (h ▸ LocalContext.ofCtx B : Leap.EndStatement.LocalContext L.ζ ps.length m m) = LocalContext.ofCtx (ctxRecast h rfl B) := by
       subst ℓ; rfl
     rw [recast] at indices
     exact indices
@@ -30010,9 +30010,9 @@ private theorem block_field_recast {ζ : Sigs} {E : Env ζ}
     {t un : Model.Term}
     (le : level = .zero ∨ u ≤ level) (conv : E[B] ⊢ W ≡ A : .sort u)
     (ty : E[Ξ] ⊢ D : .sort u)
-    (rwri : CertReads E ρ ps hps (eq ▸ LocalTele.ofCtx B) φ t (eq ▸ W))
-    (run : CertReads E ρ ps hps (eq ▸ LocalTele.ofCtx B) φ un (eq ▸ A))
-    (rs : CertReads E ρ ps hps (eq ▸ LocalTele.ofCtx Ξ) ψ t (eq ▸ D)) :
+    (rwri : CertReads E ρ ps hps (eq ▸ LocalContext.ofCtx B) φ t (eq ▸ W))
+    (run : CertReads E ρ ps hps (eq ▸ LocalContext.ofCtx B) φ un (eq ▸ A))
+    (rs : CertReads E ρ ps hps (eq ▸ LocalContext.ofCtx Ξ) ψ t (eq ▸ D)) :
     let B' := ctxRecast eq rfl B
     let Ξ' := ctxRecast eq rfl Ξ
     let W' := exprRecast eq rfl W
@@ -30021,9 +30021,9 @@ private theorem block_field_recast {ζ : Sigs} {E : Env ζ}
     let u' := levelRecast eq u
     (levelRecast eq level = .zero ∨ u' ≤ levelRecast eq level) ∧
     (E[B'] ⊢ W' ≡ A' : .sort u') ∧ (E[Ξ'] ⊢ D' : .sort u') ∧
-    CertReads E ρ ps hps (LocalTele.ofCtx B') φ t W' ∧
-    CertReads E ρ ps hps (LocalTele.ofCtx B') φ un A' ∧
-    CertReads E ρ ps hps (LocalTele.ofCtx Ξ') ψ t D' := by
+    CertReads E ρ ps hps (LocalContext.ofCtx B') φ t W' ∧
+    CertReads E ρ ps hps (LocalContext.ofCtx B') φ un A' ∧
+    CertReads E ρ ps hps (LocalContext.ofCtx Ξ') ψ t D' := by
   subst ℓ
   exact ⟨le, conv, ty, rwri, run, rs⟩
 
@@ -30052,11 +30052,11 @@ private def BlockSupportedFields {b : BlockDecl} {reg : Registry} {host : Pred} 
       let ys := P.map Prod.fst ++ (ls g).filterMap fun j => (fs[j.val]?).map Prod.fst
       (fe.level = .zero ∨ u g ≤ fe.level) ∧
       (fe.expEnv[Γ] ⊢ D ≡ teleAt Φ g : .sort (u g)) ∧ (fe.expEnv[Ξ] ⊢ dom g : .sort (u g)) ∧
-      CertReads fe.expEnv ρ ps hps (LocalTele.ofCtx Γ) (localMapT xs _)
+      CertReads fe.expEnv ρ ps hps (LocalContext.ofCtx Γ) (localMapT xs _)
         ((OpenTerm.rename ν fs[g.val].2).close priv) D ∧
-      (∃ h : g.val < un.length, CertReads fe.expEnv ρ ps hps (LocalTele.ofCtx Γ)
+      (∃ h : g.val < un.length, CertReads fe.expEnv ρ ps hps (LocalContext.ofCtx Γ)
         (localMapT xs _) ((un[g.val].rename ν).close priv) (teleAt Φ g)) ∧
-      CertReads fe.expEnv ρ ps hps (LocalTele.ofCtx Ξ)
+      CertReads fe.expEnv ρ ps hps (LocalContext.ofCtx Ξ)
         (localMapT ys _) ((OpenTerm.rename ν fs[g.val].2).close priv) (dom g) ∧
       ∃ ev' : Leap.SessionTheory.ExitEv fe Γ D (u g),
         BlockExitReads (b := b) (reg := reg) (host := host) ν priv hps fe ρ xs (args g) (tails g) (exits g) ev' ∧
@@ -30098,7 +30098,7 @@ private theorem block_replayed_exits {b : BlockDecl} {reg : Registry} {host : Pr
     WorldAgreesC (stageWorld W C decode heads) gen (fun _ => True) L →
     (∀ c occ, B.resolve c = some occ → keepOfStage W C decode heads c = true) →
     (∀ {m e r} {x : Expr L.ζ params.length m} {ψ : Nat → Option (Var m)}
-      {Ξ : LocalTele L.ζ params.length m m}, RawTermDenotes L.nodes e r →
+      {Ξ : Leap.EndStatement.LocalContext L.ζ params.length m m}, RawTermDenotes L.nodes e r →
       ExprDenotes L.E .all B L.nodes L.srcLevels params hn Ξ (fun i => ψ i.val) e x →
       ExprProjTeleOK L.E B L.nodes e x →
       Model.CertReads L.E ρ ps hps (eq ▸ Ξ) ψ (((block_decode N U r).rename ν).close priv) (eq ▸ x)) →
@@ -30159,7 +30159,7 @@ private def BlockSupportedCtor {b : BlockDecl} {reg : Registry} {host : Pred} {p
     Leap.SessionTheory.CtxEquiv fe.expEnv Γ (base ++ Φ) ∧ (fe.expEnv[Γ] ⊢ Z : .sort v) ∧
     CertReads fe.expEnv ρ ps hps .nil (fun _ => none) (((roots.root j c).rename ν).close priv) (Γ.pi Z) ∧
     (∀ i : Fin (fe.nidx j), ∃ hi : i.val < (ret.spine.2.drop fe.np).length,
-      CertReads fe.expEnv ρ ps hps (LocalTele.ofCtx Γ)
+      CertReads fe.expEnv ρ ps hps (LocalContext.ofCtx Γ)
         (localMapT (P.map Prod.fst ++ fs.map Prod.fst) (fe.np + fs.length))
         (OpenTerm.close priv (OpenTerm.rename ν ((ret.spine.2.drop fe.np)[i.val]'hi))) (ys i)) ∧
     BlockSupportedFields (host := host) (fe := fe) (hps := hps) hi hf P fs (trees.unannotated j c)
@@ -30267,7 +30267,7 @@ private theorem block_public_written {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     (full : Leap.SessionTheory.CtxEquiv E Γ (base ++ Φ))
     (fields : ∀ g : Fin nf, let B := base ++ teleTake Φ g.val g.isLt.le
       (E[B] ⊢ teleAt W g ≡ teleAt Φ g typ) ∧
-      CertReads E ρ ps hps (LocalTele.ofCtx B)
+      CertReads E ρ ps hps (LocalContext.ofCtx B)
         (localMapT (bs.map Prod.fst ++ (fs.take g.val).map Prod.fst) (np+g.val))
         (OpenTerm.close priv (OpenTerm.rename ν (fs[g.val]'(by omega)).2)) (teleAt W g))
     (typed : E[Γ] ⊢ Z : .sort v) :
@@ -30312,7 +30312,7 @@ private theorem block_public_witness {b : BlockDecl} {host : Pred} {ps : List Mo
         ∀ g : Fin pc.nf, ∃ (h : fe.np + g.val < ds.length) (t : OpenTerm),
           UnannotatesT unary binary ds[fe.np+g.val] t ∧
           CertReads fe.pubEnv ρ ps hps
-            (LocalTele.ofCtx (fe.paramsUp b.types.length ++ teleTake pc.Wu g.val g.isLt.le))
+            (LocalContext.ofCtx (fe.paramsUp b.types.length ++ teleTake pc.Wu g.val g.isLt.le))
             (fun _ => none) ((t.rename ν).close priv) (teleAt pc.Wu g)) ∧
       ∃ d : (g : Fin pc.nf) → Expr _ ps.length (fe.np + (L g.val).length), ∀ g,
         let xs := L g.val
@@ -30321,7 +30321,7 @@ private theorem block_public_witness {b : BlockDecl} {host : Pred} {ps : List Mo
         (d g).subst (Leap.SessionTheory.Ren.toSubst (supportThin xs _ le_rfl)) = teleAt pc.W g ∧
         (∃ u, fe.pubEnv[B] ⊢ d g : .sort u) ∧
         ∃ id t, (pub.fields j c)[g.val]? = some (id, t) ∧
-          CertReads fe.pubEnv ρ ps hps (LocalTele.ofCtx B)
+          CertReads fe.pubEnv ρ ps hps (LocalContext.ofCtx B)
             (localMapT (P.map Prod.fst ++ xs.filterMap fun i => ((pub.fields j c)[i.val]?).map Prod.fst) _)
             ((OpenTerm.rename ν t).close priv) (d g) := by
   intro pub L inc data ρ
@@ -30460,7 +30460,7 @@ private theorem block_supported_ctor {s : parse.Input} {ck : check.Checker} (ht 
     WorldAgreesC (stageWorld W C (queryDecodeName s) heads) gen (fun _ => True) L →
     (∀ n occ, B.resolve n = some occ → keepOfStage W C (queryDecodeName s) heads n = true) →
     ( ∀ {m e r} {x : Expr L.ζ L.ps.length m} {ψ : Nat → Option (Var m)}
-      {Ξ : LocalTele L.ζ L.ps.length m m}, RawTermDenotes L.nodes e r →
+      {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length m m}, RawTermDenotes L.nodes e r →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun i => ψ i.val) e x →
       ExprProjTeleOK L.E L.B L.nodes e x →
       Model.CertReads L.E ρ ps hps (paired.length_eq ▸ Ξ) ψ (((block_decode N U r).rename ν).close privHost) (paired.length_eq ▸ x)) →
@@ -30637,7 +30637,7 @@ private theorem block_reserved_type {H : Pred} {p r ℓ n : Nat} (fe : FormerEv 
 private theorem block_reserved_read {H : Pred} {p r n m : Nat} (fe : FormerEv H.E 0 (p + r))
     {names : Fin (p + r) → Model.Name} (hi : Function.Injective names)
     (hf : ∀ j, H.ρ.coord (names j) = none) (j : Fin (p + r))
-    (Ξ : LocalTele (Leap.SessionTheory.famAxSigs H.ζ 0 (p + r)) 0 n m) (φ : Nat → Option (Var n)) :
+    (Ξ : Leap.EndStatement.LocalContext (Leap.SessionTheory.famAxSigs H.ζ 0 (p + r)) 0 n m) (φ : Nat → Option (Var n)) :
     CertReads fe.expEnv (axRoles H.ρ fe.A names hi hf _ (Nat.le_refl _)) List.nil (by simp) Ξ φ
       (.const (names j) List.nil) (famAxConst H.ζ 0 (p + r) j) := by
   let ρ := axRoles H.ρ fe.A names hi hf _ (Nat.le_refl _)
@@ -32746,7 +32746,7 @@ private theorem block_elim_cast {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     (typed : ∀ i : Fin nf, E[Γ ++ teleTake Φ i.val i.isLt.le] ⊢ teleAt Φ i : .sort (u i))
     (conv : E[.nil] ⊢ t ≡ (Γ ++ Φ).pi B : .sort v)
     (rd : CertReads E ρ ps hps .nil (fun _ => none) root t)
-    (rd' : CertReads E ρ ps hps (eq ▸ (LocalTele.nil : LocalTele ζ ℓ 0 0)) (fun _ => none) root (eq ▸ ty)) :
+    (rd' : CertReads E ρ ps hps (eq ▸ (LocalContext.nil : Leap.EndStatement.LocalContext ζ ℓ 0 0)) (fun _ => none) root (eq ▸ ty)) :
     let Γ' := ctxRecast eq.symm rfl Γ
     let Φ' := (eq.symm ▸ Φ : Metalean.Ctx ζ ℓ np (np+nf))
     (∀ i : Fin nf, E[Γ' ++ teleTake Φ' i.val i.isLt.le] ⊢ teleAt Φ' i : .sort (levelRecast eq.symm (u i))) ∧
@@ -38546,7 +38546,7 @@ private theorem certReads_instL_gen {ζ : Sigs} {E : Env ζ} {pre : Metalean.Che
     {ps recUs : List Model.Name} {hps : ps.Nodup} {hndRec : recUs.Nodup}
     {rLs : Metalean.Param ps.length → Metalean.Level recUs.length}
     (hrLs : ∀ a : Fin ps.length, Model.ULevel.Denotes recUs (.param ps[a]) (rLs a))
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     {t : Model.Term} {e : Expr ζ ps.length n}
     (hrd : Model.CertReads E ρ ps hps Ξ φ t e) :
     Model.CertReads E ρ recUs hndRec (Model.localTeleInstL rLs Ξ) φ t e{rLs} :=
@@ -40976,7 +40976,7 @@ private theorem block_gen_readings_slot {mode : BlockStageMode} {s cur out : par
     (hNoPrivQ : genTermNoPriv (OpenTerm.toGen (block_decode (block_head out priv reg.length) L (qs[k0.val]'k0.isLt).2))) :
     ∃ (D : Expr host.ζ recUniverses.length (n0 + k0.val)) (u : Level recUniverses.length),
       Model.CertReads host.E host.ρ recUniverses hndRec
-        (LocalTele.ofCtx (hRecpsQ.length_eq ▸ (splitTele0 (p := n0 + k0.val) (q := m - (n0 + k0.val))
+        (LocalContext.ofCtx (hRecpsQ.length_eq ▸ (splitTele0 (p := n0 + k0.val) (q := m - (n0 + k0.val))
           (Γ_tgt.castEnd (Nat.add_sub_of_le (Nat.le_of_lt hkn)).symm)).1))
         (localMapT (ids0 ++ ((qs.take k0.val).map (·.1.val))) (n0 + k0.val))
         (GenTerm.close privHost (GenTerm.rename ν (OpenTerm.toGen (block_decode (block_head out priv reg.length) L (qs[k0.val]'k0.isLt).2))))
@@ -41049,7 +41049,7 @@ private theorem block_gen_readings_slot {mode : BlockStageMode} {s cur out : par
       rintro m rfl h; exact h
     exact hCast hLenT hLocEq
   have hCertOut : Model.CertReads host.E host.ρ recUniverses hndRec
-      (hRecpsQ.length_eq ▸ LocalTele.ofCtx ΓkOut : LocalTele host.ζ recUniverses.length (n0 + k0.val) (n0 + k0.val))
+      (hRecpsQ.length_eq ▸ LocalContext.ofCtx ΓkOut : Leap.EndStatement.LocalContext host.ζ recUniverses.length (n0 + k0.val) (n0 + k0.val))
       (localMapT (ids0 ++ (qs.take k0.val).map (·.1.val)) (n0 + k0.val))
       ((eDec.close priv).rename ν)
       (hRecpsQ.length_eq ▸ D0) := by
@@ -41057,7 +41057,7 @@ private theorem block_gen_readings_slot {mode : BlockStageMode} {s cur out : par
     have hRead' : ExprDenotes host.E .all
         (predBindingTable host ν gen (queryDecodeName curCk) C hc.decodeInj)
         (nodesOfWorld U) (srcLevelsOfWorld U)
-        recps.val hRecpsNd (LocalTele.ofCtx ΓkOut) φk ty D0 := by
+        recps.val hRecpsNd (LocalContext.ofCtx ΓkOut) φk ty D0 := by
       rw [← former_var_tele]; exact hED0
     have hMent : ∀ nm ∈ (eDec.close priv).mentions, ∃ r ∈ C, r.name = nm := by
       intro nm mem
@@ -41071,7 +41071,7 @@ private theorem block_gen_readings_slot {mode : BlockStageMode} {s cur out : par
       · cases resolved
       · obtain ⟨r, hr, hDec⟩ := keepOfCone_eq_true_iff.mp hk
         exact ⟨r, hr, Option.some.inj (hDec.symm.trans (queryDecodeName_of named))⟩
-    refine ⟨exprDenotes_to_reads_open hc hRecpsQ (LocalTele.ofCtx ΓkOut) hAgreeMap hTree hRead', ?_⟩
+    refine ⟨exprDenotes_to_reads_open hc hRecpsQ (LocalContext.ofCtx ΓkOut) hAgreeMap hTree hRead', ?_⟩
     have hProj := (exprProjTeleOK_iff_projTeleOK hc hTree hMent).mp hEP0
     exact (show ∀ {a b : Nat} (eq : a = b) {y : Expr host.ζ a (n0 + k0.val)},
         Model.ProjTeleOK host.E host.ρ ((eDec.close priv).rename ν) y →
@@ -41081,7 +41081,7 @@ private theorem block_gen_readings_slot {mode : BlockStageMode} {s cur out : par
       ((eDec.close priv).rename ν) := by
     rw [genTerm_close_rename_noPriv priv privHost ν _ hNoPrivQ, genTerm_close_of_toGen]
   change ∃ D u, Model.CertReads host.E host.ρ recUniverses hndRec
-      (LocalTele.ofCtx (hRecpsQ.length_eq ▸ ΓkTgt))
+      (LocalContext.ofCtx (hRecpsQ.length_eq ▸ ΓkTgt))
       (localMapT (ids0 ++ ((qs.take k0.val).map (·.1.val))) (n0 + k0.val))
       (GenTerm.close privHost (GenTerm.rename ν (OpenTerm.toGen eDec))) D ∧
     (host.E[hRecpsQ.length_eq ▸ ΓkTgt] ⊢ D ≡ hRecpsQ.length_eq ▸ Γ_tgt.entry (Nat.zero_le (n0 + k0.val)) hkn : .sort u)
@@ -41105,7 +41105,7 @@ private theorem block_gen_readings_slot {mode : BlockStageMode} {s cur out : par
     rw [← splitTele0_append (Δ := Γ_out.castEnd hmEq)] at h1
     simpa using (Metalean.CtxWF.teleWF h1).of_append.1.appendCtxWF .nil
   have hCertTgt : Model.CertReads host.E host.ρ recUniverses hndRec
-      (LocalTele.ofCtx (hRecpsQ.length_eq ▸ ΓkTgt))
+      (LocalContext.ofCtx (hRecpsQ.length_eq ▸ ΓkTgt))
       (localMapT (ids0 ++ (qs.take k0.val).map (·.1.val)) (n0 + k0.val))
       ((eDec.close priv).rename ν)
       (hRecpsQ.length_eq ▸ D0) := by
@@ -41113,11 +41113,11 @@ private theorem block_gen_readings_slot {mode : BlockStageMode} {s cur out : par
     have hCast : ∀ {a : Nat} (eq : a = recUniverses.length) (G1 G2 : Metalean.Ctx host.ζ a 0 (n0 + k0.val))
         (d0 : Expr host.ζ a (n0 + k0.val)) (u : Level a),
         Leap.SessionTheory.CtxEquiv host.E G1 G2 → (host.E[G1] ⊢ ok) → (host.E[G1] ⊢ d0 : .sort u) →
-        Model.Reads host.E .all host.ρ recUniverses hndRec (eq ▸ LocalTele.ofCtx G1)
+        Model.Reads host.E .all host.ρ recUniverses hndRec (eq ▸ LocalContext.ofCtx G1)
           (localMapT (ids0 ++ (qs.take k0.val).map (·.1.val)) (n0 + k0.val))
           ((eDec.close priv).rename ν)
           (eq ▸ d0) →
-        Model.Reads host.E .all host.ρ recUniverses hndRec (LocalTele.ofCtx (eq ▸ G2))
+        Model.Reads host.E .all host.ρ recUniverses hndRec (LocalContext.ofCtx (eq ▸ G2))
           (localMapT (ids0 ++ (qs.take k0.val).map (·.1.val)) (n0 + k0.val))
           ((eDec.close priv).rename ν)
           (eq ▸ d0) := by
@@ -41281,7 +41281,7 @@ private theorem block_gen_readings_idx {mode : BlockStageMode} {s cur out : pars
     ∀ (j : Fin (memberCountT b reg)) (i : Fin (fe.nidx j)),
       ∃ D u,
         CertReads host.E host.ρ recUniverses hndRec
-          (LocalTele.ofCtx (Metalean.InstLevel.inst rLs (fe.params ++ teleTake (fe.indices j) i i.isLt.le)))
+          (LocalContext.ofCtx (Metalean.InstLevel.inst rLs (fe.params ++ teleTake (fe.indices j) i i.isLt.le)))
           (localMapT (genP.map Prod.fst ++ (((sorts j).indices).take i.val).map Prod.fst) (fe.np + i.val))
           (GenTerm.close privHost (GenTerm.rename ν ((sorts j).indices[i.val]'((hI_len j).symm ▸ i.isLt)).2)) D ∧
         (host.E[Metalean.InstLevel.inst rLs (fe.params ++ teleTake (fe.indices j) i i.isLt.le)] ⊢
@@ -41694,7 +41694,7 @@ private theorem block_gen_readings {mode : BlockStageMode} {s cur out : parse.In
           (fun hn => hNat ((hLiterals j).1 hn))
           (fun text hs => (hStr ((hLiterals j).2 (termHasString_to_tree hs))).toHeads text)
           (by
-            have hNil {a b : Nat} (eq : a = b) : (eq ▸ (LocalTele.nil : LocalTele host.ζ a 0 0)) = LocalTele.nil := by
+            have hNil {a b : Nat} (eq : a = b) : (eq ▸ (LocalContext.nil : Leap.EndStatement.LocalContext host.ζ a 0 0)) = LocalContext.nil := by
               cases eq; rfl
             have cancel {F : Nat → Type} {a b : Nat} (eq : a = b) (x : F b) :
                 (eq ▸ (eq.symm ▸ x : F a) : F b) = x := by cases eq; rfl
@@ -49011,7 +49011,7 @@ private theorem front_nested_loop (input : parse.Input) :
       inductive.reject_block_nested_names_loop it input seen todo = .ok r → r = .Ok () →
       ∀ d ∈ chainRows it, env.Environment.has_root input.env d.name (toStr "_nested") = .ok false := by
   partial_induct inductive.reject_block_nested_names_loop
-  intro loop ih it seen todo r run accepted d hd
+  intro loop ih it seen todo r run settledDecls d hd
   subst r
   obtain ⟨⟨o, it'⟩, step, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
   obtain ⟨head, tail⟩ := chain_next_rows step
@@ -49365,7 +49365,7 @@ private theorem front_literals_intern {s cur : parse.Input} {g : RepGhost} {rows
   have spelled : ∀ nm ∈ Layered.Check.strLitNames, Spelled s.env nm → Spelled cur.env nm :=
     fun nm mem h => h.intern start.store.keys.tables stage.store.keys.tables decls
       grow.2.2.2.2.1 grow.2.2.2.2.2 namesGrow (strLit_fixed _ mem)
-  have deps : DepClosed s := by
+  have deps : DependencyClosed s := by
     have old := entry.1.2.2
     apply old.grow
     · rw [shape]; exact TermArenasExtend.refl _
@@ -53582,7 +53582,7 @@ private theorem discovery_inst_loop :
         ∀ body, rawPiPeel raw args.length = some body →
         RawTermDenotes (termCell out.2.t.scope) r (body.substBlock args 0) := by
   partial_induct inductive.Nested.instantiate_params_loop
-  intro loop ih it s e out call r accepted store raw args den vals closed
+  intro loop ih it s e out call r settledDecls store raw args den vals closed
   obtain ⟨⟨step, it'⟩, iter, call⟩ := bind_eq_ok call
   obtain ⟨head, tail⟩ := slice_next_rest iter
   cases h : sliceRest it with
@@ -53591,7 +53591,7 @@ private theorem discovery_inst_loop :
     subst step
     cases vals
     cases Result.ok_injective call
-    cases accepted
+    cases settledDecls
     refine ⟨.refl store, fun _ _ _ _ => Nat.zero_le _, ?_⟩
     intro body peel
     simp only [List.length_nil, rawPiPeel, Option.some.injEq] at peel
@@ -53617,7 +53617,7 @@ private theorem discovery_inst_loop :
           rw [tail]
           exact ds.imp fun _ _ d => d.mono ext.cells
         have restClosed : ∀ y ∈ xs, y.maxBound = 0 := fun y hy => closed y (.tail _ hy)
-        obtain ⟨later, arity, applyTail⟩ := ih _ _ _ _ call r accepted store' _ _ value restDen restClosed
+        obtain ⟨later, arity, applyTail⟩ := ih _ _ _ _ call r settledDecls store' _ _ value restDen restClosed
         refine ⟨ScopeGrow.trans (b := t) ⟨store', ext, same⟩ later, ?_, ?_⟩
         · intro N L n h
           simp only [block_decode, discoveryArity, Option.map_eq_some_iff] at h
@@ -53631,7 +53631,7 @@ private theorem discovery_inst_loop :
       | _ =>
         obtain ⟨_, _, call⟩ := bind_eq_ok call
         cases Result.ok_injective call
-        cases accepted
+        cases settledDecls
 
 private theorem discovery_peel_raw {N : U32 → SessionHead} {L : U32 → ULevel}
     {r : RawTerm} {d body : DExpr SessionHead} {n : Nat}
@@ -54360,7 +54360,7 @@ private theorem discovery_ctor_loop (us params : Slice U32) (j aux : U32)
         List.Forall₂ (DiscoverySpec ps ls args.length ds) trees bodies ∧
         List.Forall₂ (DiscoveryBody base N L qs.length out.t) added bodies := by
   partial_induct inductive.Nested.add_auxiliary_loop
-  intro loop ih it self s cs res run next out result accepted trees inputs phys pre restore count auxIn usIn psIn paramsDen levels
+  intro loop ih it self s cs res run next out result settledDecls trees inputs phys pre restore count auxIn usIn psIn paramsDen levels
   subst res
   obtain ⟨⟨step, it'⟩, iter, run⟩ := bind_eq_ok run
   rcases Layered.Nbe.Physical.enumerate_next_cases iter with ⟨done, rfl⟩ | ⟨fit, rfl, slice, index, _⟩
@@ -55068,7 +55068,7 @@ private theorem discovery_siblings_induct
         b b1 i4 i5 i6 b2 b3 o us nested result atIndex = .ok out →
       ∀ r final finish, out = (.Ok r, final, finish) → P self s result atIndex.val r final finish := by
   partial_induct inductive.Nested.replace_uncached_loop
-  intro loop ih self s result atIndex out run r final finish accepted
+  intro loop ih self s result atIndex out run r final finish settledDecls
   subst out
   dsimp only at run
   obtain ⟨step₀, branch, run⟩ := bind_eq_ok run
@@ -64883,7 +64883,7 @@ private theorem block_public_domains_at_host {host : Pred} {ν : Renaming}
         UnannotatesT ((unary.filter keep).map ν.f) ((binary.filter keep).map ν.f)
           (doms[b.params + x.val]'hx) u ∧
         let Γ := fe.paramsUp b.types.length ++ teleTake (pubCtor j c).Wu x x.isLt.le
-        CertReads fe.pubEnv ρpub ps hps (LocalTele.ofCtx Γ) (fun _ => none)
+        CertReads fe.pubEnv ρpub ps hps (LocalContext.ofCtx Γ) (fun _ => none)
           (u.close priv) (teleAt (pubCtor j c).Wu x) := by
   intro keep ρpub j c
   obtain ⟨doms, hdoms, hreads⟩ := hread.2 j c
@@ -65144,12 +65144,12 @@ private structure BlockSupportData (host : Pred) (ps : List Model.Name) (hps : p
     let pubIds := (L g).filterMap fun i => (pf[i.val]?).map Prod.fst
     (∃ id dom, ef[g.val]? = some (id, dom) ∧
       let Γ := fe.paramsUp (p + r) ++ supportTele fe support inc g
-      CertReads fe.expEnv ρexp ps hps (LocalTele.ofCtx Γ)
+      CertReads fe.expEnv ρexp ps hps (LocalContext.ofCtx Γ)
         (localMapT (ids ++ exIds) (fe.np + (L g).length))
         (OpenTerm.close priv dom) (support g).dom) ∧
     ∃ id dom, pf[g.val]? = some (id, dom) ∧
       let Γ := fe.paramsUp p ++ supportTeleW fe support inc g
-      CertReads fe.pubEnv ρpub ps hps (LocalTele.ofCtx Γ)
+      CertReads fe.pubEnv ρpub ps hps (LocalContext.ofCtx Γ)
         (localMapT (ids ++ pubIds) (fe.np + (L g).length))
         (OpenTerm.close priv dom) (support g).domW
 
@@ -65552,10 +65552,10 @@ private theorem block_route_reads_fields
     ∀ (g : Fin fs.length) (hDim : ev.nf = fs.length),
       let gc : Fin ev.nf := ⟨g.val, by rw [hDim]; exact g.isLt⟩
       let Γ := f.paramsUp (n + m) ++ teleTake ev.Φ gc gc.isLt.le
-      CertReads f.expEnv ρ ps hps (LocalTele.ofCtx Γ) (localMapT (xs g.val) (f.np + g.val))
+      CertReads f.expEnv ρ ps hps (LocalContext.ofCtx Γ) (localMapT (xs g.val) (f.np + g.val))
         (OpenTerm.close priv (fs[g]).2) (ev.Φw gc) ∧
       ∃ hu : g.val < us.length,
-        CertReads f.expEnv ρ ps hps (LocalTele.ofCtx Γ) (localMapT (xs g.val) (f.np + g.val))
+        CertReads f.expEnv ρ ps hps (LocalContext.ofCtx Γ) (localMapT (xs g.val) (f.np + g.val))
           (OpenTerm.close priv us[g.val]) (teleAt ev.Φ gc)
   have hSrc : claim b.types.length reg.length fe j₀ (expCtor j₀ c₀) _ hExpInj hExpFree := by
     intro g hDim
@@ -65647,18 +65647,18 @@ private theorem block_route_reads_exits
       let Γ := f.paramsUp (n + m) ++ teleTake ev.Φ gc gc.isLt.le
       match shape, ev.exit gc with
       | none, .ordinary O _ => CertReads f.expEnv ρ ps hps
-          (LocalTele.ofCtx Γ) (localMapT xs (f.np + g.val))
+          (LocalContext.ofCtx Γ) (localMapT xs (f.np + g.val))
           (OpenTerm.close priv (OpenTermH.bindRaw false args tail)) O
       | some (t, idx), .recursive arity Δ t' κ _ _ =>
         args.length = arity ∧ t = t'.val ∧
         (∀ (i : Fin arity) (hi : i.val < args.length),
           let Γi := Γ ++ teleTake Δ i.val i.isLt.le
           CertReads f.expEnv ρ ps hps
-            (LocalTele.ofCtx Γi) (localMapT (xs ++ (args.take i.val).map Prod.fst) (f.np + g.val + i.val))
+            (LocalContext.ofCtx Γi) (localMapT (xs ++ (args.take i.val).map Prod.fst) (f.np + g.val + i.val))
             (OpenTerm.close priv (args[i.val]'hi).2) (teleAt Δ i)) ∧
         (∀ (i : Fin (f.nidx t')) (hi : i.val < idx.length),
           CertReads f.expEnv ρ ps hps
-            (LocalTele.ofCtx (Γ ++ Δ)) (localMapT (xs ++ args.map Prod.fst) (f.np + g.val + arity))
+            (LocalContext.ofCtx (Γ ++ Δ)) (localMapT (xs ++ args.map Prod.fst) (f.np + g.val + arity))
             (OpenTerm.close priv (idx[i.val]'hi)) (κ i))
       | _, _ => False
   have hSrc : claim b.types.length reg.length fe j₀ (expCtor j₀ c₀) _ hExpInj hExpFree := by
@@ -65801,7 +65801,7 @@ private theorem block_route_reads_ret
     let ρ := axRoles host.ρ f.A names hi hf (n + m) (Nat.le_refl _)
     ∀ i : Fin (f.nidx j), ∃ hi : i.val < args.length,
       CertReads f.expEnv ρ ps hps
-        (LocalTele.ofCtx (f.paramsUp (n + m) ++ ec.Φ))
+        (LocalContext.ofCtx (f.paramsUp (n + m) ++ ec.Φ))
         (localMapT xs (f.np + ec.nf)) (OpenTerm.close priv args[i.val]) (ec.is i)
   have hSrc : claim b.types.length reg.length fe j₀ (expCtor j₀ c₀) _ hExpInj hExpFree := by
     intro i
@@ -65846,7 +65846,7 @@ private theorem block_route_reads_pub
           UnannotatesT ((unary.filter keep).map ν.f) ((binary.filter keep).map ν.f)
             (doms[b.params + x.val]'hx) u ∧
           let Γ := fe.paramsUp b.types.length ++ teleTake (pubCtor j c).Wu x x.isLt.le
-          CertReads fe.pubEnv ρpub ps hps (LocalTele.ofCtx Γ) (fun _ => none)
+          CertReads fe.pubEnv ρpub ps hps (LocalContext.ofCtx Γ) (fun _ => none)
             (u.close priv) (teleAt (pubCtor j c).Wu x)) :
     let synHost := blockSynHost trees pub ps recUniverses unary binary onlyProp kFlag recursive reflexive
       res elimLevel indices containers seeds P genP sorts pkg keep ν
@@ -65868,7 +65868,7 @@ private theorem block_route_reads_pub
       ∀ x : Fin pc.nf, ∃ (hx : b.params + x.val < ds.length) (u : OpenTerm),
         UnannotatesT synHost.unaryGadgets synHost.binaryGadgets ds[b.params + x.val] u ∧
         CertReads f.pubEnv ρ ps hps
-          (LocalTele.ofCtx (f.paramsUp n ++ teleTake pc.Wu x x.isLt.le)) (fun _ => none)
+          (LocalContext.ofCtx (f.paramsUp n ++ teleTake pc.Wu x x.isLt.le)) (fun _ => none)
           (OpenTerm.close priv u) (teleAt pc.Wu x)
   have hSrc : claim b.types.length reg.length fe j₀ (pubCtor j₀ c₀) _ hPubInj hPubFree :=
     hReadPublicPruned j₀ c₀
@@ -65922,7 +65922,7 @@ private theorem block_route_reads_entry
     (∃ hus : us.length = ev.J.nlevels, ∀ i : Fin ev.J.nlevels,
       ULevel.Denotes ps (us[i.val]'(by rw [hus]; exact i.isLt)) (ev.us i)) ∧
     ∃ hargs : args.length = ev.J.nparams, ∀ i : Fin ev.J.nparams,
-      CertReads f.pubEnv ρ ps hps (LocalTele.ofCtx (f.paramsUp n)) (fun _ => none)
+      CertReads f.pubEnv ρ ps hps (LocalContext.ofCtx (f.paramsUp n)) (fun _ => none)
         (OpenTerm.close priv (args[i.val]'(by rw [hargs]; exact i.isLt))) (ev.d i)
   have hSrc : claim b.types.length reg.length fe a₀ (entry a₀) _ hPubInj hPubFree := by
     obtain ⟨hOcc, hUs, hArgs, hArgReads⟩ := hReadEntry a₀
@@ -66098,7 +66098,7 @@ private theorem block_route_host_ev_pack {host : Pred} {ν : Renaming}
           UnannotatesT ((unary.filter keep).map ν.f) ((binary.filter keep).map ν.f)
             (doms[b.params + x.val]'hx) u ∧
           let Γ := fe.paramsUp b.types.length ++ teleTake (pubCtor j c).Wu x x.isLt.le
-          CertReads fe.pubEnv ρpub ps hps (LocalTele.ofCtx Γ) (fun _ => none)
+          CertReads fe.pubEnv ρpub ps hps (LocalContext.ofCtx Γ) (fun _ => none)
             (u.close priv) (teleAt (pubCtor j c).Wu x))
     (hReadEntry : BlockEntryReadings host ν ps hps priv fe hPubInj hPubFree entry)
     (hElimination : BlockEliminationAt (P := host) (ps := ps) trees onlyProp fe expCtor dimExp)
@@ -68180,13 +68180,13 @@ private theorem block_public_occ_peel {ζ : Sigs} {E : Env ζ}
     {J : Metalean.IndSig} {η : Metalean.Head ζ (.inductive J)} {sort : Fin J.nsorts}
     (coord : ρ.coord (ν.f containerOcc) = some (.ind η sort))
     (hargsLen : args.length = J.nparams)
-    (read : Model.CertReads E ρ ps hps (LocalTele.ofCtx Γ) φ
+    (read : Model.CertReads E ρ ps hps (LocalContext.ofCtx Γ) φ
       ((OpenTerm.rename ν (OpenTermH.apps (.const (.name containerOcc) us) args)).close priv) X)
     (typed : E[Γ] ⊢ X : T) :
     ∃ (usEv : Fin J.nlevels → Level ps.length) (dEv : Fin J.nparams → Expr ζ ps.length n),
       (E[Γ] ⊢ (Metalean.Checker.Value.indHeadSpec E η sort usEv).term.wkClosed.apps dEv : T) ∧
       (∃ h : us.length = J.nlevels, ∀ i : Fin J.nlevels, ULevel.Denotes ps (us[i.val]'(by rw [h]; exact i.isLt)) (usEv i)) ∧
-      (∀ i : Fin J.nparams, Model.CertReads E ρ ps hps (LocalTele.ofCtx Γ) φ
+      (∀ i : Fin J.nparams, Model.CertReads E ρ ps hps (LocalContext.ofCtx Γ) φ
         ((args[i.val]'(by rw [hargsLen]; exact i.isLt)).rename ν |>.close priv) (dEv i)) := by
   obtain ⟨head, ys, hX, hhead, hys⟩ := block_cert_apps read
   have hhd := hhead.1
@@ -68300,7 +68300,7 @@ private theorem block_public_ctor_witness_restored {s : parse.Input} {ck : check
     WorldAgreesC (stageWorld W C (queryDecodeName s) heads) gen (fun _ => True) L →
     (∀ n occ, B.resolve n = some occ → keepOfStage W C (queryDecodeName s) heads n = true) →
     (∀ {m e r} {x : Expr L.ζ L.ps.length m} {ψ : Nat → Option (Var m)}
-      {Ξ : LocalTele L.ζ L.ps.length m m}, RawTermDenotes L.nodes e r →
+      {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length m m}, RawTermDenotes L.nodes e r →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun i => ψ i.val) e x →
       ExprProjTeleOK L.E L.B L.nodes e x →
       Model.CertReads L.E ρpub ps hps (paired.length_eq ▸ Ξ) ψ (((block_decode N U r).rename ν).close privHost) (paired.length_eq ▸ x)) →
@@ -68315,7 +68315,7 @@ private theorem block_public_ctor_witness_restored {s : parse.Input} {ck : check
         ∀ g : Fin pc.nf, ∃ (h : fe.np + g.val < ds.length) (t : OpenTerm),
           UnannotatesT unary binary ds[fe.np + g.val] t ∧
           CertReads fe.pubEnv ρpub ps hps
-            (LocalTele.ofCtx (fe.paramsUp b.types.length ++ teleTake pc.Wu g.val g.isLt.le))
+            (LocalContext.ofCtx (fe.paramsUp b.types.length ++ teleTake pc.Wu g.val g.isLt.le))
             (fun _ => none) ((t.rename ν).close privHost) (teleAt pc.Wu g)) ∧
       ∃ d : (g : Fin pc.nf) → Expr _ ps.length (fe.np + (ls g.val).length), ∀ g,
         let xs := ls g.val
@@ -68324,7 +68324,7 @@ private theorem block_public_ctor_witness_restored {s : parse.Input} {ck : check
         (d g).subst (Leap.SessionTheory.Ren.toSubst (supportThin xs _ le_rfl)) = teleAt pc.W g ∧
         (∃ u, fe.pubEnv[Bctx] ⊢ d g : .sort u) ∧
         ∃ id t, (pub.fields j c)[g.val]? = some (id, t) ∧
-          CertReads fe.pubEnv ρpub ps hps (LocalTele.ofCtx Bctx)
+          CertReads fe.pubEnv ρpub ps hps (LocalContext.ofCtx Bctx)
             (localMapT (P.map Prod.fst ++ xs.filterMap fun i => ((pub.fields j c)[i.val]?).map Prod.fst) _)
             ((OpenTerm.rename ν t).close privHost) (d g) := by
   intro ρpub W L agree resolve transport ls inc mono comm
@@ -68389,11 +68389,11 @@ private theorem block_public_ctor_witness_restored {s : parse.Input} {ck : check
       let ys := P.map Prod.fst ++ (ls g.val).filterMap fun i => ((pub.fields j c)[i.val]?).map Prod.fst
       (fe.pubEnv[Γg] ⊢ Dthin ≡ teleAt Φ' g : .sort (u' g)) ∧
       (fe.pubEnv[Ξg] ⊢ D g : .sort (u' g)) ∧
-      CertReads fe.pubEnv ρpub ps hps (LocalTele.ofCtx Γg) (localMapT xs _)
+      CertReads fe.pubEnv ρpub ps hps (LocalContext.ofCtx Γg) (localMapT xs _)
         ((OpenTerm.rename ν ((pub.fields j c).get g).2).close privHost) Dthin ∧
-      (∃ h : g.val < un.length, CertReads fe.pubEnv ρpub ps hps (LocalTele.ofCtx Γg) (localMapT xs _)
+      (∃ h : g.val < un.length, CertReads fe.pubEnv ρpub ps hps (LocalContext.ofCtx Γg) (localMapT xs _)
         ((un[g.val].rename ν).close privHost) (teleAt Φ' g)) ∧
-      CertReads fe.pubEnv ρpub ps hps (LocalTele.ofCtx Ξg) (localMapT ys _)
+      CertReads fe.pubEnv ρpub ps hps (LocalContext.ofCtx Ξg) (localMapT ys _)
         ((OpenTerm.rename ν ((pub.fields j c).get g).2).close privHost) (D g) := by
     obtain ⟨le, conv, _, _, tyD, _, loc, haveRaw, rs⟩ := data g
     obtain ⟨dw, du, ds⟩ := block_field_cert (L := L) (φ := localMapT
@@ -68721,7 +68721,7 @@ private theorem block_occ_recast {ζ : Sigs} {E : Env ζ}
     {φ : Nat → Option (Var n)} {t : Model.Term}
     (typed : E[ctxRecast eq.symm rfl Γ] ⊢ X : T)
     (read : CertReads E ρ ps hps (eq ▸ varTele (ctxRecast eq.symm rfl Γ)) φ t (eq ▸ X)) :
-    ∃ Y U : Expr ζ ps.length n, (E[Γ] ⊢ Y : U) ∧ CertReads E ρ ps hps (LocalTele.ofCtx Γ) φ t Y := by
+    ∃ Y U : Expr ζ ps.length n, (E[Γ] ⊢ Y : U) ∧ CertReads E ρ ps hps (LocalContext.ofCtx Γ) φ t Y := by
   subst ℓ
   exact ⟨X, T, typed, by rw [← former_var_tele]; exact read⟩
 
@@ -68837,7 +68837,7 @@ private theorem block_public_entry_host {s cur oState : parse.Input} {k : Model.
   let _ : Nonempty ULevel := ⟨result⟩
   obtain ⟨U, decodeU⟩ := former_selector (R := DenotesLevel oState) DenotesLevel.functional
   have transport : ∀ {m e r} {x : Expr L.ζ L.ps.length m} {ψ : Nat → Option (Var m)}
-      {Ξ : LocalTele L.ζ L.ps.length m m}, RawTermDenotes L.nodes e r →
+      {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length m m}, RawTermDenotes L.nodes e r →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun i => ψ i.val) e x →
       ExprProjTeleOK L.E L.B L.nodes e x →
       Model.CertReads L.E ρpub ps hps (paired.length_eq ▸ Ξ) ψ
@@ -68862,7 +68862,7 @@ private theorem block_public_entry_host {s cur oState : parse.Input} {k : Model.
         (∃ h : us.length = e.J.nlevels, ∀ i : Fin e.J.nlevels,
           ULevel.Denotes ps (us[i.val]'(by rw [h]; exact i.isLt)) (e.us i)) ∧
         ∃ h : args.length = e.J.nparams, ∀ i : Fin e.J.nparams,
-          CertReads fe.pubEnv ρpub ps hps (LocalTele.ofCtx (fe.paramsUp b.types.length))
+          CertReads fe.pubEnv ρpub ps hps (LocalContext.ofCtx (fe.paramsUp b.types.length))
             (fun _ => none) ((args[i.val]'(by rw [h]; exact i.isLt)).rename ν |>.close privHost) (e.d i) := by
     intro a
     obtain ⟨J, η, sort, hcoord, hnctors, hargsLen, hnidx, hctorsDim⟩ := hdimsH.2 a
@@ -69020,7 +69020,7 @@ private theorem block_public_entry_host {s cur oState : parse.Input} {k : Model.
       openAt_closedAt_zero_of_apps hcl0 _ (List.mem_map.mpr ⟨_, List.mem_map.mpr ⟨_, List.getElem_mem hiLt, rfl⟩, rfl⟩)
     have hlen : (P.map Prod.fst).length = fe.np := by rw [List.length_map, hparamDims.1, read.1]
     have hargAbs := (block_cert_abstract (t := OpenTerm.rename ν (t.openAt (P.map Prod.fst)))
-      (priv := privHost) (ρ := ρpub) (hps := hps) (Ξ := LocalTele.ofCtx (fe.paramsUp b.types.length))
+      (priv := privHost) (ρ := ρpub) (hps := hps) (Ξ := LocalContext.ofCtx (fe.paramsUp b.types.length))
       (X := dEv i) hparamDims.2 hlen ((closedAt_mapHead_iff _).mpr hargCl)).mp
       (by simp only [List.getElem_map] at hdi; exact hdi)
     have hopenAbs : (OpenTerm.rename ν (t.openAt (P.map Prod.fst))).abstractRev
@@ -69441,7 +69441,7 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
   have htableC : EnvRows ck2.en.env (rowsAfter g.rows (blockFormerRows first inds names true res idx)) :=
     (hck2e.trans (congrArg parse.Input.env cEq).symm) ▸ (BlockStageAt.envOK (mode := .outer) cStage).table
   have transport : ∀ {m e r} {x : Expr Lpub.ζ Lpub.ps.length m} {ψ : Nat → Option (Var m)}
-      {Ξ : LocalTele Lpub.ζ Lpub.ps.length m m}, RawTermDenotes Lpub.nodes e r →
+      {Ξ : Leap.EndStatement.LocalContext Lpub.ζ Lpub.ps.length m m}, RawTermDenotes Lpub.nodes e r →
       ExprDenotes Lpub.E .all Lpub.B Lpub.nodes Lpub.srcLevels Lpub.ps Lpub.hnodup Ξ (fun i => ψ i.val) e x →
       ExprProjTeleOK Lpub.E Lpub.B Lpub.nodes e x →
       Model.CertReads Lpub.E ρpub ps hps (paired.length_eq ▸ Ξ) ψ
@@ -69459,7 +69459,7 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
           ∀ g : Fin pc.nf, ∃ (h : b.params + g.val < ds.length) (t : OpenTerm),
             UnannotatesT unary binary ds[b.params + g.val] t ∧
             CertReads fe.pubEnv ρpub ps hps
-              (LocalTele.ofCtx (fe.paramsUp b.types.length ++ teleTake pc.Wu g.val g.isLt.le))
+              (LocalContext.ofCtx (fe.paramsUp b.types.length ++ teleTake pc.Wu g.val g.isLt.le))
               (fun _ => none) ((t.rename ν).close privHost) (teleAt pc.Wu g)) ∧
         ∃ d : (g : Fin pc.nf) → Expr _ ps.length (fe.np + (ls j c g.val).length), ∀ g,
           let xs := ls j c g.val
@@ -69468,7 +69468,7 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
           (d g).subst (Leap.SessionTheory.Ren.toSubst (supportThin xs _ le_rfl)) = teleAt pc.W g ∧
           (∃ u, fe.pubEnv[Bctx] ⊢ d g : .sort u) ∧
           ∃ id t, (pub.fields j c)[g.val]? = some (id, t) ∧
-            CertReads fe.pubEnv ρpub ps hps (LocalTele.ofCtx Bctx)
+            CertReads fe.pubEnv ρpub ps hps (LocalContext.ofCtx Bctx)
               (localMapT (P.map Prod.fst ++ xs.filterMap fun i => ((pub.fields j c)[i.val]?).map Prod.fst) _)
               ((OpenTerm.rename ν t).close privHost) (d g) := by
     intro j c
@@ -69500,12 +69500,12 @@ private theorem block_public_build_ctors {s cur fState cState : parse.Input}
       (∀ g : Fin pc.nf, ∃ (h : k + g.val < ds.length) (t : OpenTerm),
         UnannotatesT unary binary ds[k + g.val] t ∧
         CertReads fe.pubEnv ρpub ps hps
-          (LocalTele.ofCtx (fe.paramsUp b.types.length ++ teleTake pc.Wu g.val g.isLt.le))
+          (LocalContext.ofCtx (fe.paramsUp b.types.length ++ teleTake pc.Wu g.val g.isLt.le))
           (fun _ => none) ((t.rename ν).close privHost) (teleAt pc.Wu g)) →
       (∀ g : Fin pc.nf, ∃ (h : b.params + g.val < ds.length) (t : OpenTerm),
         UnannotatesT unary binary ds[b.params + g.val] t ∧
         CertReads fe.pubEnv ρpub ps hps
-          (LocalTele.ofCtx (fe.paramsUp b.types.length ++ teleTake pc.Wu g.val g.isLt.le))
+          (LocalContext.ofCtx (fe.paramsUp b.types.length ++ teleTake pc.Wu g.val g.isLt.le))
           (fun _ => none) ((t.rename ν).close privHost) (teleAt pc.Wu g)) from
       fun _ hk H => by subst hk; exact H) fe.np read.1 hdsF
   choose pc hnf hread hdoms hsuppPc using hperPub
@@ -96927,7 +96927,7 @@ private theorem valAllInv_builtins_validate {rows : U32 → Option env.Decl} {a 
   have arenas := arenasExtend_terms_of_prefix entry terms pre
   have packFrame := BlockPackedFrame.of_terms_growth entry terms pre backing packed.1 packed.2
   have termGrow : TermArenasExtend a.t.scope b.t.scope := arenas.2.2.1
-  have deps' : DepClosed b := inv.entry.1.2.2.grow termGrow (fun _ h => h) rfl rfl rfl
+  have deps' : DependencyClosed b := inv.entry.1.2.2.grow termGrow (fun _ h => h) rfl rfl rfl
   have hentry : EntryPhys b := by
     obtain ⟨⟨⟨tn, tl, te⟩, hrec, -⟩, hcl⟩ := inv.entry
     exact ⟨⟨⟨tn, tl.mono (fun _ ⟨u, hu⟩ => ⟨u, arenas.2.2.2.1 _ _ hu⟩),
@@ -97286,7 +97286,7 @@ private structure BlockS7Out
   literalsS' : Layered.Session.LiteralAdmission s'
   stringPackageS' : StringPackageOK s'
   natLitVisibleS' : NatLiteralVisibleOK s'
-  depClosedOut : DepClosed out
+  depClosedOut : DependencyClosed out
   plainS' : s'.recording_deps = false
   rootMarkedOut : ∀ n, used'.Mem n → ∀ d,
     rowsAfter g.rows (blockFinalFormerRows inds.val recursive reflexive nested result idx.val ++
@@ -97437,7 +97437,7 @@ private theorem block_stage_s7_extract {s₁ cur cur' out s' : parse.Input} {k :
         exact ⟨d', (hprovIff d.name d').mpr (.inr ⟨hd'Mem, hd'Eq⟩)⟩
   have hcur'Decl : ∀ n, Declared cur n → Declared cur' n := fun n hn =>
     declared_of_rows hstoreCur'.envRows hcur'Views hn ((hdomEq n).mp (declared_rows hcore.store.envRows hn))
-  have hcur'Dep : DepClosed cur' :=
+  have hcur'Dep : DependencyClosed cur' :=
     hentryCur.1.2.2.grow (hcur'T.symm ▸ TermArenasExtend.refl _) hcur'Decl hcur'RecEq hcur'Memo hcur'Deps
   have hentryCur' : EntryPhys cur' := by
     obtain ⟨⟨⟨tn, tl, te⟩, -, -⟩, hcl⟩ := hentryCur
@@ -97600,7 +97600,7 @@ private theorem block_stage_s7_extract {s₁ cur cur' out s' : parse.Input} {k :
     exact heachVal d.name hmemOrder d ((htableIff d.name d).mpr (.inr ⟨hd, rfl⟩))
   have hs'DeclOut : ∀ n, Declared out n → Declared s' n := fun n hn =>
     declared_of_rows hstoreS'.envRows hs'ViewsOut hn (declared_rows hinvOut.store.envRows hn)
-  have hdepS' : DepClosed s' :=
+  have hdepS' : DependencyClosed s' :=
     hinvOut.entry.1.2.2.grow (hs'T.symm ▸ TermArenasExtend.refl _) hs'DeclOut hs'RecOut hs'MemoOut hs'DepsOut
   have hvcS'Out : parse.views.Input.visible_constant s' = parse.views.Input.visible_constant out := by
     funext m; unfold parse.views.Input.visible_constant; rw [hs'ViewsOut]
@@ -99102,7 +99102,7 @@ private theorem block_finish_decls_closed
       ((alloc.vec.Vec.deref inds).val.map (·.d.«name») ++
         (alloc.vec.Vec.deref ctors).val.map (·.d.«name») ++ generated.val.map (·.«name»)))
     (hidxLen : idx.val.length = inds.val.length)
-    (hdepOut : DepClosed out)
+    (hdepOut : DependencyClosed out)
     (hlitOut : Layered.Session.LiteralAdmission out)
     (hallUsed : ∀ d ∈ FinalRows inds ctors first generated recursive reflexive nested result idx,
       used'.Mem d.«name»)
@@ -99984,11 +99984,11 @@ private theorem leafIn_iff {r : RawTerm} :
     simp [LeafIn, Layered.Nbe.RawHasLit, strGate, ConstIn, iha.1, iha.2.1, iha.2.2, eq_comm]
 
 private theorem depMarked_lit_of_denotesTerm {s : parse.Input} (hplain : s.recording_deps = false)
-    (hdep : DepClosed s) {e : U32} {tm : Model.Term} (hden : DenotesTerm s e tm) (hrm : RootMarked s e) :
+    (hdep : DependencyClosed s) {e : U32} {tm : Model.Term} (hden : DenotesTerm s e tm) (hrm : RootMarked s e) :
     (Model.TermHasNatTree tm → ∃ u n, DepMarked s u ∧ termCell s.t.scope u.val = some (.Nat n)) ∧
     (Model.TermHasStrTree tm → ∃ u x, DepMarked s u ∧ termCell s.t.scope u.val = some (.Str x)) := by
   have hcb : ClosedB (Declared s) (termCell s.t.scope) s.dependencies ([] : List _) := by
-    simpa only [DepClosed, hplain, Bool.false_eq_true, ↓reduceIte] using hdep
+    simpa only [DependencyClosed, hplain, Bool.false_eq_true, ↓reduceIte] using hdep
   have hstep : ∀ {u v : U32} {nd : expr_ast.Node},
       DepMarked s u → termCell s.t.scope u.val = some nd → v ∈ nodeChildren nd → DepMarked s v := by
     intro u v nd hu hcell hv

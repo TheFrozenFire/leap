@@ -362,7 +362,7 @@ private theorem read_directory_view_backing {r tail : parse.artifact.wire.Reader
     induction eff with
     | nil => exact prior
     | rejected rej => exact hNameEff prior rej
-    | accepted steps _ _ _ _ ih => exact ih (hSteps prior steps)
+    | settledDecls steps _ _ _ _ ih => exact ih (hSteps prior steps)
   exact hEff ⟨loc, closures⟩ (Layered.Check.ModuleCodec.read_directory_effects call)
 
 private def ReplayTransfer (owner : Option InputId) {α : Type}
@@ -500,11 +500,11 @@ theorem import_manifest_references_sim {s : parse.Input} {k₀ k : Model.KM} {g 
     {refs : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)}
     (hrep : RepM s k g ctr) (hinv : OpenImportInv k₀ k M)
     (hidx : UInt32.ofNat rawMod.index.val = M.index)
-    (htool : digestOfArray rawMod.toolchain = M.toolchain)
+    (htool : MultiProcess.digestOfArray rawMod.toolchain = M.toolchain)
     (hcall : parse.artifact.manifest.read_references rd s rawMod = .ok (.Ok refs, rd')) :
     ∃ sparse,
-      ModuleWire.readVec 36 ModuleWire.readDependency (bytesOfU8List rd.remaining.val) =
-        some (sparse, bytesOfU8List rd'.remaining.val) ∧
+      ModuleWire.readVec 36 ModuleWire.readDependency (MultiProcess.bytesOfU8List rd.remaining.val) =
+        some (sparse, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
       (sparse.map Prod.fst).Nodup ∧
       List.Forall₂
         (fun art pair =>
@@ -514,7 +514,7 @@ theorem import_manifest_references_sim {s : parse.Input} {k₀ k : Model.KM} {g 
             idx ∈ Model.closureOf' k (M.imports.map Prod.fst) ∧
             k.artifactOf idx = some mArt ∧
             strToUTF8? art.«name» = some pair.1 ∧
-            digestOfArray art.hash = pair.2 ∧
+            MultiProcess.digestOfArray art.hash = pair.2 ∧
             mArt.name = pair.1 ∧ mArt.hash = pair.2 ∧ mArt.toolchain = M.toolchain)
         refs.val sparse := by
   obtain ⟨refsL, hreads, hout, hdistinct, hrefAt⟩ := read_references_fields hcall
@@ -605,9 +605,9 @@ theorem import_manifest_references_sim {s : parse.Input} {k₀ k : Model.KM} {g 
       rcases List.mem_cons.mp hinClosure with same | rest
       · exact absurd same hnotIdx
       · exact rest
-    have heqv : digestOfArray ref.2.2.hash = ref.1.2 := by
-      have harr : (digestOfArray ref.2.2.hash).toArray = ref.1.2.toArray := hhash.symm
-      exact (Vector.toArray_inj (xs := digestOfArray ref.2.2.hash) (ys := ref.1.2)).mp harr
+    have heqv : MultiProcess.digestOfArray ref.2.2.hash = ref.1.2 := by
+      have harr : (MultiProcess.digestOfArray ref.2.2.hash).toArray = ref.1.2.toArray := hhash.symm
+      exact (Vector.toArray_inj (xs := MultiProcess.digestOfArray ref.2.2.hash) (ys := ref.1.2)).mp harr
     refine ⟨ref.2.1, UInt32.ofNat ref.2.1.val, mArt, rfl, hart, ?_, hmArt, ?_, heqv, hnameEq,
       hiamHash.symm.trans heqv, ?_⟩
     · rw [hclosK]
@@ -1989,7 +1989,7 @@ theorem import_read_tables_sim {s s' : parse.Input} {rows : U32 → Option env.D
     (hp : RepPacked s rows)
     (hempty : arows.names.val = [] ∧ arows.levels.val = [] ∧ arows.level_parameters.val = [])
     (hwire : (do
-      let (ns, rest₁) ← ModuleWire.readVec 1 ModuleWire.readName (bytesOfU8List rd.remaining.val)
+      let (ns, rest₁) ← ModuleWire.readVec 1 ModuleWire.readName (MultiProcess.bytesOfU8List rd.remaining.val)
       let (ls, rest₂) ← ModuleWire.readVec 1 ModuleWire.readLevel rest₁
       pure ((ns, ls), rest₂)) = some ((nRecs, lRecs), rest))
     (hdecN : Model.decodeNameTable nRecs = some decNames)
@@ -1999,7 +1999,7 @@ theorem import_read_tables_sim {s s' : parse.Input} {rows : U32 → Option env.D
     (∀ k : Model.KM, RepViews s k rows → RepViews s' k rows) ∧
     s'.views = s.views ∧
     arows'.declarations = arows.declarations ∧ arows'.terms = arows.terms ∧
-    bytesOfU8List rd'.remaining.val = rest ∧
+    MultiProcess.bytesOfU8List rd'.remaining.val = rest ∧
     List.Forall₂ (DenotesName s') arows'.names.val decNames.toList ∧
     List.Forall₂ (DenotesLevel s') arows'.levels.val decLevels.toList ∧
     (∀ h ∈ arows'.names.val, h.val < arenaLen s'.env.names) ∧
@@ -2011,7 +2011,7 @@ theorem import_read_tables_sim {s s' : parse.Input} {rows : U32 → Option env.D
   obtain ⟨ls, levelWire, _⟩ := levelRead.decoded
   have nCount := reader_count_fields (by decide : 0 < (1#usize).val) countN
   have lCount := reader_count_fields (by decide : 0 < (1#usize).val) countL
-  change ModuleWire.readCount 1 (bytesOfU8List rd.remaining.val) =
+  change ModuleWire.readCount 1 (MultiProcess.bytesOfU8List rd.remaining.val) =
     some (nc.val, remainingBytes nameStart) at nCount
   change ModuleWire.readCount 1 (remainingBytes middle) =
     some (lc.val, remainingBytes levelStart) at lCount
@@ -2072,7 +2072,7 @@ def directoryGroup : ModuleWire.BlockGroup → parse.artifact.decls.Group
 def BlockAddressesAt (addresses : List (Array Std.U8 32#usize × U32)) (off : Nat)
     (blk : ModuleWire.DirBlock) : Prop :=
   ∀ j < blk.members.length, ∃ hash i, addresses[off + j]? = some (hash, i) ∧
-    digestOfArray hash = blk.digest ∧ i.val = j
+    MultiProcess.digestOfArray hash = blk.digest ∧ i.val = j
 
 /-- The entries appended by one successful directory read. Display rows use the same local
 name table and imported tables as the physical reader. -/
@@ -3129,7 +3129,7 @@ private theorem directoryBlockAt_of_columns {blocks : List DirectoryBlockRead}
     · rw [digests]
       exact directoryColumnAt (fun _ x => (x.digest, x.member)) bAt mAt
     · apply Vector.toArray_inj.mp
-      simpa only [digestOfArray, DirectoryBlockRead.record, Array.toArray_toList] using
+      simpa only [MultiProcess.digestOfArray, DirectoryBlockRead.record, Array.toArray_toList] using
         congrArg List.toArray ((aligned blk inBlocks).2.2.1 item (List.mem_of_getElem? mAt))
     · rw [List.getElem?_map, mAt, Option.map_some, List.getElem?_range'] at idx
       · simpa using idx
@@ -3167,8 +3167,8 @@ private theorem readDirectoryWithNames {s s' : parse.Input} {rows : U32 → Opti
     arows'.level_parameters = arows.level_parameters ∧ arows'.terms = arows.terms ∧
     ∃ dirBlocks : List ModuleWire.DirBlock,
       ModuleWire.readVec 37 (ModuleWire.readDirBlock (wireProvenanceOfRaw prov))
-        (bytesOfU8List rd.remaining.val) =
-        some (dirBlocks, bytesOfU8List rd'.remaining.val) ∧
+        (MultiProcess.bytesOfU8List rd.remaining.val) =
+        some (dirBlocks, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
       (∀ b blk, dirBlocks[b]? = some blk →
         DirectoryBlockAt dir b ((dirBlocks.take b).map (·.members.length)).sum (b + 1)
           arows imported blk) ∧
@@ -3230,9 +3230,9 @@ private theorem readDirectoryWithNames {s s' : parse.Input} {rows : U32 → Opti
   simp only [hempty, List.nil_append, List.length_nil, Nat.zero_add, ← decls', ← displays'] at place
   let records := blocks.map DirectoryBlockRead.record
   have read : ModuleWire.readVec 37 (ModuleWire.readDirBlock (wireProvenanceOfRaw prov))
-      (bytesOfU8List rd.remaining.val) = some (records, bytesOfU8List rd'.remaining.val) := by
+      (MultiProcess.bytesOfU8List rd.remaining.val) = some (records, MultiProcess.bytesOfU8List rd'.remaining.val) := by
     have same : provenanceView prov = wireProvenanceOfRaw prov := by cases prov <;> rfl
-    simpa only [ModuleWire.reads, same, remainingBytes, bytesOfU8List, records] using parsed
+    simpa only [ModuleWire.reads, same, remainingBytes, MultiProcess.bytesOfU8List, records] using parsed
   have blockAt {b : Nat} {bl : ModuleWire.DirBlock} (hit : records[b]? = some bl) :
       ∃ raw, blocks[b]? = some raw ∧ raw.record = bl := by
     simp only [records, List.getElem?_map] at hit
@@ -4342,7 +4342,7 @@ theorem import_read_terms_sim {s s' : parse.Input} {rows : U32 → Option env.De
       imported.val[slot]? = some ir →
       storage.packed.MappedArtifactRows.declaration ir i = .ok (some h) →
       DenotesName s h (deps slot i.val))
-    (hwire : ModuleWire.readVec 1 ModuleWire.readTerm (bytesOfU8List rd.remaining.val) =
+    (hwire : ModuleWire.readVec 1 ModuleWire.readTerm (MultiProcess.bytesOfU8List rd.remaining.val) =
       some (tRecs, rest))
     (hdecT : Model.decodeTermTable decLevels tRecs = some decTerms)
     (hcall : parse.artifact.arena.read_terms s rd imported arows declBlocks declArities =
@@ -4350,13 +4350,13 @@ theorem import_read_terms_sim {s s' : parse.Input} {rows : U32 → Option env.De
     ArenasExtend s s' ∧ RepPacked s' rows ∧
     arows'.names = arows.names ∧ arows'.levels = arows.levels ∧
     arows'.level_parameters = arows.level_parameters ∧ arows'.declarations = arows.declarations ∧
-    bytesOfU8List rd'.remaining.val = rest ∧
+    MultiProcess.bytesOfU8List rd'.remaining.val = rest ∧
     List.Forall₂ (fun h st => DenotesTerm s' h (st.inst ν deps))
       arows'.terms.val decTerms.toList ∧
     ∀ h ∈ arows'.terms.val, h.val < termLen s'.t.scope := by
   obtain ⟨records, _, _, readWire, _, trace⟩ := read_terms_decoded hcall
-  change ModuleWire.readVec 1 ModuleWire.readTerm (bytesOfU8List rd.remaining.val) =
-    some (records.map Prod.fst, bytesOfU8List rd'.remaining.val) at readWire
+  change ModuleWire.readVec 1 ModuleWire.readTerm (MultiProcess.bytesOfU8List rd.remaining.val) =
+    some (records.map Prod.fst, MultiProcess.bytesOfU8List rd'.remaining.val) at readWire
   obtain ⟨wire, remaining⟩ := Prod.mk.inj (Option.some.inj (readWire.symm.trans hwire))
   have decode : decodeTermsFrom decLevels #[] (records.map Prod.fst) = some decTerms := by
     rwa [decodeTermsFrom_empty, wire]
@@ -4871,9 +4871,9 @@ private theorem declarationReadOffsetFits {block input group start index reader 
     start.val + index.val + decoded.length ≤ Usize.max := by
   induction read with
   | nil => simpa using entry
-  | @cons index reader middle tail row rows accepted _ ih =>
+  | @cons index reader middle tail row rows settledDecls _ ih =>
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, named, _⟩ :=
-      declaration_payload_header accepted
+      declaration_payload_header settledDecls
     have lookup := vector_index_at named
     rw [usize_wrapping_add_val start index entry] at lookup
     have room := (List.getElem?_eq_some_iff.mp lookup).1
@@ -5127,11 +5127,11 @@ private theorem insertRecheckedRows {names : alloc.vec.Vec U32} {scope : alloc.v
               exact .inr ⟨(row, value), currentMember, rfl, rfl⟩
             · exact .inl (by rwa [Function.update_of_ne same] at fromPrior)
           · exact .inr ⟨pair, fromRest mem, isRow, keyEq⟩
-        · intro accepted pair mem
+        · intro settledDecls pair mem
           rw [order] at mem
           rcases List.mem_cons.mp mem with rfl | restMem
           · exact old _ _ (Function.update_self _ _ _)
-          · exact allRows accepted pair restMem
+          · exact allRows settledDecls pair restMem
       cases result with
       | inl out => exact compose out (.Ok ()) step
       | inr stopped =>
@@ -5392,10 +5392,10 @@ private theorem BlockFinishFrame.rechecked {input checked output : parse.Input}
     · exact .inl old
     · subst d
       exact .inr ⟨columns ▸ List.mem_map_of_mem mem, keyEq⟩
-  · intro accepted d mem
+  · intro settledDecls d mem
     rw [← columns] at mem
     obtain ⟨pair, inDefs, rfl⟩ := List.mem_map.mp mem
-    exact allRows accepted pair inDefs
+    exact allRows settledDecls pair inDefs
 
 private def BlockQuotientFrame (input : parse.Input) (before : U32 → Option env.Decl)
     (declarations : List env.Decl) :
@@ -5550,8 +5550,8 @@ private theorem blockReadPayloadFacts {br : parse.artifact.decls.BlockReader}
     (grows : ArenasExtend s s')
     (installed : ∀ d ∈ decoded, rows' d.name = some d) :
     ∃ pls,
-      ModuleWire.readMany size.val ModuleWire.readPayload (bytesOfU8List rd.remaining.val) =
-        some (pls, bytesOfU8List rd'.remaining.val) ∧
+      ModuleWire.readMany size.val ModuleWire.readPayload (MultiProcess.bytesOfU8List rd.remaining.val) =
+        some (pls, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
       (∀ j < size.val, ∃ h d, br.rows.declarations.val[start.val + j]? = some h ∧ rows' h = some d) ∧
       (∀ (decNames : Array Model.Name) (decLevels : Array Model.ULevel) (decTerms : Array Model.STerm)
           (ν : Nat → Model.Name) (deps : Nat → Nat → Model.Name),
@@ -5617,8 +5617,8 @@ private theorem readBlockPackedFromFrames {br : parse.artifact.decls.BlockReader
         rows h = some raw ∨ ∃ j < size.val, br.rows.declarations.val[start.val + j]? = some h) ∧
       (res = .Ok () →
         ∃ pls,
-          ModuleWire.readMany size.val ModuleWire.readPayload (bytesOfU8List rd.remaining.val) =
-            some (pls, bytesOfU8List rd'.remaining.val) ∧
+          ModuleWire.readMany size.val ModuleWire.readPayload (MultiProcess.bytesOfU8List rd.remaining.val) =
+            some (pls, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
           (∀ j < size.val, ∃ h d,
             br.rows.declarations.val[start.val + j]? = some h ∧ rows' h = some d) ∧
           (∀ (decNames : Array Model.Name) (decLevels : Array Model.ULevel) (decTerms : Array Model.STerm)
@@ -5640,7 +5640,7 @@ private theorem readBlockPackedFromFrames {br : parse.artifact.decls.BlockReader
     (by scalar_tac) hcall
   · obtain ⟨rfl, rejected⟩ := unchanged
     exact ⟨rows, ArenasExtend.refl _, hp, fun _ _ h => h, fun _ _ h => .inl h,
-      fun accepted => (rejected accepted).elim⟩
+      fun settledDecls => (rejected settledDecls).elim⟩
   · obtain ⟨decoded, after, complete, count, trace, members, finalize⟩ := terminal
     simp only [show (0#usize : Usize).val = 0 from rfl, Nat.sub_zero, alloc.vec.Vec.new,
       alloc.vec.Vec.from_val, List.nil_append] at count members
@@ -5659,7 +5659,7 @@ private theorem readBlockPackedFromFrames {br : parse.artifact.decls.BlockReader
       · obtain ⟨j, inRange, atRow⟩ := List.getElem_of_mem mem
         have hcell := List.getElem?_eq_some_iff.mpr ⟨inRange, atRow⟩
         exact .inr ⟨j, count ▸ inRange, keyEq ▸ declarationReadKeys trace j d hcell⟩
-    · intro accepted
+    · intro settledDecls
       subst res
       obtain ⟨rfl, _⟩ := block_publication_calls finalize
       obtain ⟨payloads, bytes, present, semantics⟩ :=
@@ -7070,9 +7070,9 @@ private theorem singleConstantLoopBound {T : Type} (wantedFn : core.ops.function
         unfold env.Environment.impl.decls at mapAt
         cases Result.ok_injective mapAt
         obtain ⟨candidate, lookedUp, selected⟩ := bind_eq_ok selected
-        obtain ⟨accepted, test, selected⟩ := bind_eq_ok selected
+        obtain ⟨settledDecls, test, selected⟩ := bind_eq_ok selected
         split at selected
-        · have valid : accepted = true := by assumption
+        · have valid : settledDecls = true := by assumption
           obtain ⟨_, _, selected⟩ := bind_eq_ok selected
           split at selected
           · cases Result.ok_injective selected
@@ -7752,8 +7752,8 @@ local macro "quotient_finish_build_packed " made:term : tactic => `(tactic| (
 ))
 
 private theorem quotientBindAcceptingPostFrame {α β : Type} {x : Result α} {f : α → Result β} {a : α} {b : β}
-    {P Q accepted : Prop} (head : x = .ok a ∧ P) (tail : P → (accepted → f a = .ok b) ∧ Q) :
-    (accepted → Aeneas.Std.bind x f = .ok b) ∧ Q := by
+    {P Q settledDecls : Prop} (head : x = .ok a ∧ P) (tail : P → (settledDecls → f a = .ok b) ∧ Q) :
+    (settledDecls → Aeneas.Std.bind x f = .ok b) ∧ Q := by
   rw [head.1, bind_ok]
   exact tail head.2
 
@@ -8025,26 +8025,26 @@ private theorem quotient_type_verdict_packed
       ⟨checkedPhys, names stagePhys.names⟩ (built.phys.pref.trans pref)
       finalEnv (built.phys.backing.trans layout.backing)
       (built.layout.trans layout.kept) (built.support.trans support.kept)⟩
-    intro accepted
+    intro settledDecls
     cases verdict with
     | Err _ =>
       have refused := (Prod.mk.inj (Result.ok_injective result)).1
-      rw [accepted] at refused
+      rw [settledDecls] at refused
       cases refused
     | Ok lv =>
       have falseRun := checker_infer_sort_false_poll_sim_gen tok stageWF inferLegal
         (fun _ cut => checker_infer_sort_success_false_polls stageReady.1 inferLegal infer cut) infer
       rw [falseRun.1, bind_ok]
-      rw [accepted]
+      rw [settledDecls]
       rfl
   · replace run := (body_dite_neg matching).symm.trans run
     obtain ⟨finish, _⟩ := body_lift_ok run
     obtain ⟨_, _, finish⟩ := Leap.Refinement.Fixpoint.bind_eq_ok finish
     obtain ⟨refused, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
-    refine ⟨fun accepted => ?_, replayCheckerPacked (ck := withTokenChecker tok ck)
+    refine ⟨fun settledDecls => ?_, replayCheckerPacked (ck := withTokenChecker tok ck)
       (ck' := withTokenChecker tok stage) packed startTerms startEnv built.phys.phys
       built.phys.pref built.phys.env built.phys.backing built.layout built.support⟩
-    rw [accepted] at refused
+    rw [settledDecls] at refused
     cases refused
 
 private noncomputable def quotientExpectedBranch (ck : check.Checker) (kind : Str) (isType : Bool)
@@ -8348,8 +8348,8 @@ private theorem quotientPrimitiveTailRunPacked
   obtain ⟨typeAt, growth, after, backing⟩ := quotientCheckTypeRunPacked ck₀.en.budget.cancel rep phys termsAt envAt
     (envAt.symm ▸ quotBound) (envAt.symm ▸ mkBound)
     (envAt.symm ▸ selected) wf ready legal' check
-  refine ⟨fun accepted => ?_, growth, after, backing, rfl⟩
-  rw [sourceEq, typeAt accepted, bind_ok]
+  refine ⟨fun settledDecls => ?_, growth, after, backing, rfl⟩
+  rw [sourceEq, typeAt settledDecls, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair, Kernel.check.Checker.into_parts,
     nbe.Engine.into_parts, bind_ok]
   rfl
@@ -8509,7 +8509,7 @@ private theorem quotient_eq_gate_tail_frame {owner : Option InputId}
   all_goals cases Result.ok_injective returned
   · exact ⟨rfl, (stageGrowth.trans eqLevelGrowth).trans eqGrowth, after,
       (stageBacking.trans eqLevelBacking).trans eqBacking, rfl⟩
-  · exact ⟨rfl, (fun accepted => nomatch accepted), (stageGrowth.trans eqLevelGrowth).trans eqGrowth,
+  · exact ⟨rfl, (fun settledDecls => nomatch settledDecls), (stageGrowth.trans eqLevelGrowth).trans eqGrowth,
       after, (stageBacking.trans eqLevelBacking).trans eqBacking, rfl⟩
 
 private noncomputable def refuseQuotientEq (s : parse.Input) (t : term.Terms) (msg : Str) :
@@ -8768,7 +8768,7 @@ private theorem quotient_after_eq_frame {owner : Option InputId}
     obtain ⟨refusal, output⟩ := stopped
     obtain ⟨refused, growth, packed, backing, shape⟩ := post
     cases Result.ok_injective (body_lift_ok run).1
-    exact ⟨fun accepted => (refused accepted).elim, growth, packed, backing, shape⟩
+    exact ⟨fun settledDecls => (refused settledDecls).elim, growth, packed, backing, shape⟩
   | inl selected =>
     obtain ⟨t, resolved⟩ := selected
     obtain ⟨growth, after, backing, resolvedEq⟩ := post
@@ -8781,9 +8781,9 @@ private theorem quotient_after_eq_frame {owner : Option InputId}
     exact ⟨source, growth.trans tailGrowth, final, backing.trans tailBacking, shape⟩
 
 theorem replay_source_accepting_bind {α β : Type} {x : Result α} {f : α → Result β}
-    {a : α} {out : β} {accepted P : Prop}
-    (head : x = .ok a) (tail : (accepted → f a = .ok out) ∧ P) :
-    (accepted → Aeneas.Std.bind x f = .ok out) ∧ P :=
+    {a : α} {out : β} {settledDecls P : Prop}
+    (head : x = .ok a) (tail : (settledDecls → f a = .ok out) ∧ P) :
+    (settledDecls → Aeneas.Std.bind x f = .ok out) ∧ P :=
   ⟨fun yes => Layered.Check.bind_ok_of head (tail.1 yes), tail.2⟩
 
 private noncomputable def quotientSecondLevel (terms : term.Terms) (params : alloc.vec.Vec U32)
@@ -8892,7 +8892,7 @@ theorem replayQuotientPrimitiveRunPacked
         obtain ⟨refused, state⟩ := failure _ rfl
         cases Result.ok_injective (body_lift_ok run).1
         cases state
-        exact ⟨fun accepted => (refused accepted).elim, stageGrowth, staged, stageBacking, rfl⟩
+        exact ⟨fun settledDecls => (refused settledDecls).elim, stageGrowth, staged, stageBacking, rfl⟩
       | inl proceed =>
         cases proceed
         have legal := later
@@ -8912,7 +8912,7 @@ theorem replayQuotientPrimitiveRunPacked
             obtain ⟨refused, state⟩ := failure _ rfl
             cases Result.ok_injective (body_lift_ok run).1
             cases state
-            exact ⟨fun accepted => (refused accepted).elim, stageGrowth, staged, stageBacking, rfl⟩
+            exact ⟨fun settledDecls => (refused settledDecls).elim, stageGrowth, staged, stageBacking, rfl⟩
           | inl proceed =>
             cases proceed
             have legal := later
@@ -9073,8 +9073,8 @@ private theorem replayQuotientPrimitivePacked {s s' : parse.Input} {rows : U32 �
         | inr refused =>
           cases Result.ok_injective following
           exact checked
-        | inl accepted =>
-          obtain ⟨terms, chosen⟩ := accepted
+        | inl settledDecls =>
+          obtain ⟨terms, chosen⟩ := settledDecls
           obtain ⟨grow, before, base, chosenAt⟩ := checked
           rw [chosenAt] at following
           obtain ⟨⟨_, _⟩, taken, following⟩ := bind_eq_ok following
@@ -9297,8 +9297,8 @@ theorem import_read_block_sim {br : parse.artifact.decls.BlockReader}
         rows h = some raw ∨ ∃ j < size.val, br.rows.declarations.val[start.val + j]? = some h) ∧
       (res = .Ok () →
         ∃ pls,
-          ModuleWire.readMany size.val ModuleWire.readPayload (bytesOfU8List rd.remaining.val) =
-            some (pls, bytesOfU8List rd'.remaining.val) ∧
+          ModuleWire.readMany size.val ModuleWire.readPayload (MultiProcess.bytesOfU8List rd.remaining.val) =
+            some (pls, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
           (∀ j < size.val, ∃ h d,
             br.rows.declarations.val[start.val + j]? = some h ∧ rows' h = some d) ∧
           (∀ (decNames : Array Model.Name) (decLevels : Array Model.ULevel) (decTerms : Array Model.STerm)
@@ -9386,8 +9386,8 @@ private theorem readBlocksPacked {arows : parse.artifact.arena.Rows}
         (res = .Ok () →
           ∃ payloads,
             ModuleWire.readMany ((dir.sizes.val.drop ordinal.val).map (·.val)).sum
-              ModuleWire.readPayload (bytesOfU8List rd.remaining.val) =
-              some (payloads, bytesOfU8List rd'.remaining.val) ∧
+              ModuleWire.readPayload (MultiProcess.bytesOfU8List rd.remaining.val) =
+              some (payloads, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
             (∀ j < ((dir.sizes.val.drop ordinal.val).map (·.val)).sum, ∃ key d,
               arows.declarations.val[index.val + j]? = some key ∧ post key = some d) ∧
             ∀ (names : Array Model.Name) (levels : Array Model.ULevel) (terms : Array Model.STerm)
@@ -9454,9 +9454,9 @@ private theorem readBlocksPacked {arows : parse.artifact.arena.Rows}
             · exact .inl prior
             · exact .inr ⟨j, by omega, found⟩
           · exact .inr ⟨size.val + j, by omega, by simpa only [Nat.add_assoc] using found⟩
-        · intro accepted
+        · intro settledDecls
           obtain ⟨head, headRead, containsHead, headDenotes⟩ := headSound rfl
-          obtain ⟨tail, tailRead, containsTail, tailDenotes⟩ := tailSound accepted
+          obtain ⟨tail, tailRead, containsTail, tailDenotes⟩ := tailSound settledDecls
           have headLength := readMany_length headRead
           refine ⟨head ++ tail, readMany_append_of_reads headRead tailRead, ?_, ?_⟩
           · intro j inBounds
@@ -9526,8 +9526,8 @@ private theorem readBlocksPackedAtStart {s s' : parse.Input} {rows : U32 → Opt
       (res = .Ok () →
         ∃ pls,
           ModuleWire.readMany ((dir.sizes.val.map (·.val)).sum) ModuleWire.readPayload
-            (bytesOfU8List rd.remaining.val) =
-            some (pls, bytesOfU8List rd'.remaining.val) ∧
+            (MultiProcess.bytesOfU8List rd.remaining.val) =
+            some (pls, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
           (∀ h ∈ arows.declarations.val, (rows' h).isSome) ∧
           (∀ (decNames : Array Model.Name) (decLevels : Array Model.ULevel) (decTerms : Array Model.STerm)
               (ν : Nat → Model.Name) (deps : Nat → Nat → Model.Name),
@@ -9554,8 +9554,8 @@ private theorem readBlocksPackedAtStart {s s' : parse.Input} {rows : U32 → Opt
     rcases found key d read with earlier | ⟨j, _, named⟩
     · exact .inl earlier
     · exact .inr (List.mem_of_getElem? named)
-  · intro accepted
-    obtain ⟨payloads, bytes, present, semantics⟩ := complete accepted
+  · intro settledDecls
+    obtain ⟨payloads, bytes, present, semantics⟩ := complete settledDecls
     refine ⟨payloads, bytes, ?_, ?_⟩
     · intro key mem
       obtain ⟨i, inBounds, found⟩ := List.getElem_of_mem mem
@@ -9605,8 +9605,8 @@ theorem import_read_blocks_sim {s s' : parse.Input} {rows : U32 → Option env.D
       (res = .Ok () →
         ∃ pls,
           ModuleWire.readMany ((dir.sizes.val.map (·.val)).sum) ModuleWire.readPayload
-            (bytesOfU8List rd.remaining.val) =
-            some (pls, bytesOfU8List rd'.remaining.val) ∧
+            (MultiProcess.bytesOfU8List rd.remaining.val) =
+            some (pls, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
           (∀ h ∈ arows.declarations.val, (rows' h).isSome) ∧
           (∀ (decNames : Array Model.Name) (decLevels : Array Model.ULevel) (decTerms : Array Model.STerm)
               (ν : Nat → Model.Name) (deps : Nat → Nat → Model.Name),
@@ -9757,7 +9757,7 @@ private theorem replayImportsAt {opened replayed : parse.Input}
       (fun raw wire => ∃ (i : U32) (id : Model.ModIdx) (art : Model.Installed),
         UInt32.ofNat i.val = id ∧ lookupArtifactMap opened.views.artifacts i = .ok (some raw) ∧
         id ∈ Model.closureOf' k (M.imports.map Prod.fst) ∧ k.artifactOf id = some art ∧
-        strToUTF8? raw.«name» = some wire.1 ∧ digestOfArray raw.hash = wire.2 ∧
+        strToUTF8? raw.«name» = some wire.1 ∧ MultiProcess.digestOfArray raw.hash = wire.2 ∧
         art.name = wire.1 ∧ art.hash = wire.2 ∧ art.toolchain = M.toolchain)
       call.refs.val σ.referenced) :
     ∀ (slot : Nat) ir, call.imported.val[slot]? = some ir →
@@ -9836,7 +9836,7 @@ private theorem replayDependencyTables {s s' : parse.Input}
       (fun raw wire => ∃ (i : U32) (id : Model.ModIdx) (art : Model.Installed),
         UInt32.ofNat i.val = id ∧ lookupArtifactMap s.views.artifacts i = .ok (some raw) ∧
         id ∈ Model.closureOf' k (M.imports.map Prod.fst) ∧ k.artifactOf id = some art ∧
-        strToUTF8? raw.«name» = some wire.1 ∧ digestOfArray raw.hash = wire.2 ∧
+        strToUTF8? raw.«name» = some wire.1 ∧ MultiProcess.digestOfArray raw.hash = wire.2 ∧
         art.name = wire.1 ∧ art.hash = wire.2 ∧ art.toolchain = M.toolchain)
       call.refs.val σ.referenced) :
     (∀ (slot : Nat) ir i h, call.imported.val[slot]? = some ir →
@@ -9901,7 +9901,7 @@ private theorem replayDeclRefBounds {s s' : parse.Input}
       (fun raw wire => ∃ (i : U32) (id : Model.ModIdx) (art : Model.Installed),
         UInt32.ofNat i.val = id ∧ lookupArtifactMap s.views.artifacts i = .ok (some raw) ∧
         id ∈ Model.closureOf' k (M.imports.map Prod.fst) ∧ k.artifactOf id = some art ∧
-        strToUTF8? raw.«name» = some wire.1 ∧ digestOfArray raw.hash = wire.2 ∧
+        strToUTF8? raw.«name» = some wire.1 ∧ MultiProcess.digestOfArray raw.hash = wire.2 ∧
         art.name = wire.1 ∧ art.hash = wire.2 ∧ art.toolchain = M.toolchain)
       call.refs.val σ.referenced)
     (len : rows.declarations.val.length = σ.rowCount)
@@ -10299,7 +10299,7 @@ private theorem replayPayloadFields {imports : Slice parse.artifact.InstalledRow
     (len : decoded.length = directory.groups.val.length - block.val) :
     ∃ payload,
       ModuleWire.readMany ((directory.sizes.val.drop block.val).map (·.val)).sum ModuleWire.readPayload
-        (bytesOfU8List reader.remaining.val) = some (payload, bytesOfU8List tail.remaining.val) ∧
+        (MultiProcess.bytesOfU8List reader.remaining.val) = some (payload, MultiProcess.bytesOfU8List tail.remaining.val) ∧
       List.Forall₂ (PayloadFieldsRead rows imports) payload decoded.flatten := by
   induction trace with
   | @nil index block input reader =>
@@ -10587,12 +10587,12 @@ private def replayExportQuotKind : Model.QuotKind → Metalean.Export.QuotKind
 
 private theorem checkedReplayQuotientTag {tag : String} {kind spelling : Str} {q : Model.QuotKind}
     (encoded : StdModel.strOfString tag = .ok kind) (parsed : quotKindOfStr? tag = some q)
-    (accepted : quotient.primitive_name kind = .ok (.Ok spelling)) :
+    (settledDecls : quotient.primitive_name kind = .ok (.Ok spelling)) :
     spelling = toStr (quotientDisplayText (replayExportQuotKind q)) ∧ (q ≠ .type → kind ≠ toStr "type") := by
   have tagOf : ∀ {txt : String}, txt.length ≤ 1000 → kind = toStr txt → tag = txt := by
     intro txt short textEq
     exact strOfString_inj (lit_fits txt short) (textEq ▸ encoded) (strOfString_toStr (lit_fits txt short))
-  rcases primitive_name_text accepted with ⟨onType, display⟩ | ⟨onCtor, display⟩ |
+  rcases primitive_name_text settledDecls with ⟨onType, display⟩ | ⟨onCtor, display⟩ |
       ⟨onLift, display⟩ | ⟨onInd, display⟩
   · have parsed' : some .type = some q := by
       rw [tagOf (by decide) onType] at parsed
@@ -10636,11 +10636,11 @@ private theorem checkedReplayQuotient {s checked : parse.Input} {rows : U32 → 
     DenotesName s display (Model.quotName q) ∧
     (q ≠ .type → ∃ key row, rows key = some row ∧ row.kind = .Quot "type" ∧
       storage.packed.OwnerMap.owner s.views.owners key = .ok s.views.current) := by
-  obtain ⟨actual, kind, spelling, quot, ev, mk, eq, tagEq, encoded, accepted, read,
+  obtain ⟨actual, kind, spelling, quot, ev, mk, eq, tagEq, encoded, settledDecls, read,
     _, atMk, _, primitive, member⟩ := quotient_replayed_calls call
   have actualTag := env.Kind.Quot.inj (tagEq.symm.trans rawKind)
   subst actual
-  obtain ⟨spelled, notType⟩ := checkedReplayQuotientTag encoded code accepted
+  obtain ⟨spelled, notType⟩ := checkedReplayQuotientTag encoded code settledDecls
   have dispCell := arenaCell_of_index read
   have idx : (UScalar.cast .Usize display).val = display.val := by scalar_tac
   rw [idx, spelled] at dispCell
@@ -11025,11 +11025,11 @@ theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {
     {σ : Model.ASection} {manifestPrefix : List UInt8}
     (hrep : RepM s k g ctr) (hinv : OpenImportInv k₀ k M)
     (hidx : UInt32.ofNat rawMod.index.val = M.index)
-    (htool : digestOfArray rawMod.toolchain = M.toolchain)
-    (henc : Model.Encodes σ (manifestPrefix ++ bytesOfU8List rd.remaining.val))
+    (htool : MultiProcess.digestOfArray rawMod.toolchain = M.toolchain)
+    (henc : Model.Encodes σ (manifestPrefix ++ MultiProcess.bytesOfU8List rd.remaining.val))
     (hpre : ∃ hd,
-      ModuleWire.readManifestPrefix (manifestPrefix ++ bytesOfU8List rd.remaining.val) =
-        some (hd, bytesOfU8List rd.remaining.val) ∧
+      ModuleWire.readManifestPrefix (manifestPrefix ++ MultiProcess.bytesOfU8List rd.remaining.val) =
+        some (hd, MultiProcess.bytesOfU8List rd.remaining.val) ∧
       hd.name = M.name ∧ hd.toolchain = M.toolchain ∧
       List.Forall₂
         (fun imp pair =>
@@ -11037,7 +11037,7 @@ theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {
             art.name = pair.1 ∧ art.hash = pair.2 ∧ art.hash = imp.2 ∧
             art.toolchain = M.toolchain)
         M.imports hd.direct)
-    (hprov : provenanceOfRaw prov = σ.provenance)
+    (hprov : MultiProcess.provenanceOfRaw prov = σ.provenance)
     (hcall : parse.artifact.replay s rd rawMod prov = .ok (.Ok (arows, addrs), s')) :
     ArenasExtend s s' ∧
     ∃ (ν : Nat → Model.Name) (new : List Model.MEntry) (rows' : U32 → Option env.Decl),
@@ -11049,7 +11049,7 @@ theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {
       (∀ e ∈ new, ∀ r ∈ e.rows,
         ∃ h d, DenotesName s' h r.name ∧ rows' h = some d ∧ DenotesRow s' d r) ∧
       arows.declarations.val.length = (new.flatMap (·.wireRows)).length ∧
-      (∃ recs, ModuleWire.decodeSection (manifestPrefix ++ bytesOfU8List rd.remaining.val) = some recs ∧
+      (∃ recs, ModuleWire.decodeSection (manifestPrefix ++ MultiProcess.bytesOfU8List rd.remaining.val) = some recs ∧
         ∀ b blk, recs.directory[b]? = some blk →
           BlockAddressesAt addrs.val ((recs.directory.take b).map (·.members.length)).sum blk) ∧
       addrs.val.length = arows.declarations.val.length ∧
@@ -11103,12 +11103,12 @@ theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {
       intro a b eq
       cases a <;> cases b <;> simp [Model.decodeProvenance] at eq ⊢
     apply injective
-    have physicalTag : Model.decodeProvenance (wireProvenanceOfRaw prov) = provenanceOfRaw prov := by
+    have physicalTag : Model.decodeProvenance (wireProvenanceOfRaw prov) = MultiProcess.provenanceOfRaw prov := by
       cases prov <;> rfl
     rw [physicalTag, hprov, readTag, manifestFields]
   have ⟨emptyNames, emptyLevels, emptyParams, emptyTerms, emptyDecls⟩ := replayDefaultRows call.init
   have tablesWire : (do
-      let (ns, rest₁) ← ModuleWire.readVec 1 ModuleWire.readName (bytesOfU8List call.refsTail.remaining.val)
+      let (ns, rest₁) ← ModuleWire.readVec 1 ModuleWire.readName (MultiProcess.bytesOfU8List call.refsTail.remaining.val)
       let (ls, rest₂) ← ModuleWire.readVec 1 ModuleWire.readLevel rest₁
       pure ((ns, ls), rest₂)) = some ((records.names, records.levels), levelsBytes) := by
     rw [refsSuffix]
@@ -11146,7 +11146,7 @@ theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {
     fun slot ir i h found read => (deps slot ir i h
       (by simpa only [vec_deref_val] using found) read).1.mono priorGrowth
   have termWire : ModuleWire.readVec 1 ModuleWire.readTerm
-      (bytesOfU8List call.dirTail.remaining.val) = some (records.terms, termsBytes) := by
+      (MultiProcess.bytesOfU8List call.dirTail.remaining.val) = some (records.terms, termsBytes) := by
     rwa [dirTail]
   have noTerms : call.dirRows.terms.val = [] := by rwa [termsDir, termsKept]
   obtain ⟨growTerms, hpTerms, namesTerms, levelsTerms, flagsTerms, declsTerms, termTail,
@@ -11216,8 +11216,8 @@ theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {
     intro a same wire key h
     exact replayDeclRefBounds call hrep.views hinv matched (by rw [same, rowsLength]) h
   obtain ⟨termRecords, _, _, readTerms, _, termTrace⟩ := read_terms_decoded call.readTerms
-  change ModuleWire.readVec 1 ModuleWire.readTerm (bytesOfU8List call.dirTail.remaining.val) =
-    some (termRecords.map Prod.fst, bytesOfU8List call.termsTail.remaining.val) at readTerms
+  change ModuleWire.readVec 1 ModuleWire.readTerm (MultiProcess.bytesOfU8List call.dirTail.remaining.val) =
+    some (termRecords.map Prod.fst, MultiProcess.bytesOfU8List call.termsTail.remaining.val) at readTerms
   have recEq := (Prod.mk.inj (Option.some.inj (readTerms.symm.trans termWire))).1
   have termDecode : decodeTermsFrom lvs #[] (termRecords.map Prod.fst) = some tms := by
     rwa [decodeTermsFrom_empty, recEq]
@@ -11711,7 +11711,7 @@ private theorem DirectoryReadEffects.replayPacked {s out : parse.Input}
   induction effects with
   | nil => exact ⟨.refl _, packed, .refl _, journal, rfl, .refl _⟩
   | rejected edits => exact DirectoryNameEffects.packed edits packed localRoute mintedRoute journal names keys imported
-  | @accepted s mid out prior nextDir arows nextRows placed steps decls fields nameCol next ih =>
+  | @settledDecls s mid out prior nextDir arows nextRows placed steps decls fields nameCol next ih =>
     obtain ⟨grow, phys, local', minted', shape, newJournal, written, backing, bounded⟩ :=
       DirectoryPlacementSteps.replayPacked steps fields packed localRoute mintedRoute journal names keys imported
     have length := nameArena_le packed phys grow
@@ -14209,16 +14209,16 @@ private theorem replayed_member_tail_frame {owner : Option InputId}
       have returned := (body_lift_ok run).1
       have final : changed = after := by
         cases ownerVerdict <;> exact (Prod.mk.inj (Result.ok_injective returned)).2
-      exact ⟨fun accepted => Layered.Check.bind_ok_of textAt (Layered.Check.bind_ok_of memberAt returned),
+      exact ⟨fun settledDecls => Layered.Check.bind_ok_of textAt (Layered.Check.bind_ok_of memberAt returned),
         final ▸ frame⟩
     · rw [ite_eq_right rule]
       have returned := (body_lift_ok ((body_dite_neg rule).symm.trans run)).1
       have final := (Prod.mk.inj (Result.ok_injective returned)).2
-      exact ⟨fun accepted => returned, final ▸ frame⟩
+      exact ⟨fun settledDecls => returned, final ▸ frame⟩
   · rw [ite_eq_right notType]
     have returned := (body_lift_ok ((body_dite_neg notType).symm.trans run)).1
     have final := (Prod.mk.inj (Result.ok_injective returned)).2
-    exact ⟨fun accepted => returned, final ▸ frame⟩
+    exact ⟨fun settledDecls => returned, final ▸ frame⟩
 
 private abbrev ReplayedEqChoice := Option U32 ⊕ (BlockVerdict × parse.Input)
 
@@ -14361,7 +14361,7 @@ private theorem replayed_after_name_frame {owner : Option InputId}
       obtain ⟨refused, state⟩ := eqBacking
       change after = { s with env := ev } at state
       rw [state]
-      exact ⟨fun accepted => (refused accepted).elim, .afterName phys growth nameRoute⟩
+      exact ⟨fun settledDecls => (refused settledDecls).elim, .afterName phys growth nameRoute⟩
     | inl eq =>
       obtain ⟨_, kindAt, run⟩ := body_bind_lift_ok run
       refine replay_source_accepting_bind kindAt ?_
@@ -14375,8 +14375,8 @@ private theorem replayed_after_name_frame {owner : Option InputId}
       | Err _ =>
         cases Result.ok_injective (body_lift_ok run).1
         exact ⟨(fun h => nomatch h), frame⟩
-      | Ok accepted =>
-        cases accepted
+      | Ok settledDecls =>
+        cases settledDecls
         refine replay_source_accepting_bind (checked rfl) ?_
         change (status = .Ok () → replayedMemberTail kind changed family display = .ok (status, after)) ∧
           ReplayQuotientFrame s after rows
@@ -14492,7 +14492,7 @@ private theorem replay_quotient_run_frame {owner : Option InputId}
         cases member with
         | inr stopped =>
           cases Result.ok_injective (body_lift_ok run).1
-          exact ⟨fun accepted => (readBacking.1 accepted).elim, readBacking.2⟩
+          exact ⟨fun settledDecls => (readBacking.1 settledDecls).elim, readBacking.2⟩
         | inl ready =>
           obtain ⟨ev, mk⟩ := ready
           obtain ⟨phys, growth, mkBound, nameRoute⟩ := readBacking
@@ -14622,8 +14622,8 @@ private theorem replay_block_loop_run {owner : Option InputId}
             have returned := (MBody.evalWith_lift_ok partialRun).1
             cases Result.ok_injective returned
             exact ⟨rfl, fun _ returned => by cases returned; exact views.congr frame.views⟩
-          | Ok accepted =>
-            cases accepted
+          | Ok settledDecls =>
+            cases settledDecls
             obtain ⟨_, ready, _⟩ := frame.packed
             obtain ⟨_, iterator, partialRun⟩ := bind_lift_ok partialRun
             obtain ⟨_, enumerate, partialRun⟩ := bind_lift_ok partialRun
@@ -14748,7 +14748,7 @@ private theorem replay_block_loop_run {owner : Option InputId}
                     obtain ⟨_, displayAt, memberRun⟩ := bind_lift_ok memberRun
                     obtain ⟨⟨verdict, next⟩, _, quotRun, memberRun⟩ := bind_body_ok memberRun
                     have rowOK := wellFormed row (List.mem_of_getElem? (vector_index_at rowAt))
-                    obtain ⟨accepted, frame⟩ := replay_quotient_run_frame packed rowOK legal quotRun
+                    obtain ⟨settledDecls, frame⟩ := replay_quotient_run_frame packed rowOK legal quotRun
                     cases verdict with
                     | Err error =>
                       cases Result.ok_injective (MBody.evalWith_lift_ok memberRun).1
@@ -14757,7 +14757,7 @@ private theorem replay_block_loop_run {owner : Option InputId}
                       exact .inr ⟨groupSingle, (fun impossible => nomatch impossible), frame⟩
                     | Ok result =>
                       cases result
-                      have source := accepted rfl
+                      have source := settledDecls rfl
                       have nextViews : next.views = s.views := congrArg (·.views) frame.shape
                       cases Result.ok_injective (MBody.evalWith_lift_ok memberRun).1
                       cases Result.ok_injective returned
@@ -14875,8 +14875,8 @@ private theorem replay_blocks_loop_src {owner : Option InputId}
       | Err _ =>
         cases Result.ok_injective (MBody.evalWith_lift_ok run).1
         cases success
-      | Ok accepted =>
-        cases accepted
+      | Ok settledDecls =>
+        cases settledDecls
         rcases replay_block_loop_run packed views bounds
           (by simp [alloc.vec.Vec.new, alloc.vec.Vec.from_val]) legal block with
           ⟨source, preserved⟩ | ⟨_, refused, _⟩
@@ -14974,8 +14974,8 @@ private theorem replay_blocks_loop_run {owner : Option InputId}
         cases Result.ok_injective (MBody.evalWith_lift_ok run).1
         exact fun marks caches active =>
           replay_block_refusal_frame_run packed marks caches views bounds active legal block
-      | Ok accepted =>
-        cases accepted
+      | Ok settledDecls =>
+        cases settledDecls
         rcases replay_block_loop_run packed views bounds
           (by simp [alloc.vec.Vec.new, alloc.vec.Vec.from_val]) legal block with
           ⟨source, preserved⟩ | ⟨_, refused, _⟩

@@ -913,7 +913,7 @@ private theorem trimEntry {s out : parse.Input} {rows : U32 → Option env.Decl}
     exact h.1.1.2.1.mono fun _ ⟨u, h⟩ => ⟨u, grow.2.2.2.1 _ _ h⟩
   · rw [show out.exprs = s.exprs from by rw [frame.shape]]
     exact h.1.1.2.2.mono fun _ ⟨x, h, bound⟩ => ⟨x, h.mono grow.2.2.1.cells, bound⟩
-  · exact DepClosed.grow h.1.2.2 grow.2.2.1 (trimDeclared frame p.envRows p'.envRows)
+  · exact DependencyClosed.grow h.1.2.2 grow.2.2.1 (trimDeclared frame p.envRows p'.envRows)
       (by rw [frame.shape]) (by rw [frame.shape]) (by rw [frame.shape])
 
 private theorem trimLiterals {s out : parse.Input} {rows : U32 → Option env.Decl}

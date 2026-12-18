@@ -53,7 +53,7 @@ def Live (D : HandleDiscipline A) (log : List (Label A p)) (h : A.Drop) : Prop :
 - at most one open call per caller lane, counting calls that use no handle;
 - every handle an entering call uses is live, and if an open call also uses it, both uses are `shared`;
 - a caller drop finds its handle live and used by no open call. -/
-def Borrowing (D : HandleDiscipline A) (log : List (Label A p)) : Prop :=
+def CallerBorrowing (D : HandleDiscipline A) (log : List (Label A p)) : Prop :=
   (∀ pre l, pre ++ [l] <+: log → ∀ c args, l.observation = .enterABI c args →
     (∀ act c', (act, c') ∈ OpenCalls pre → act.lane ≠ l.activation.lane) ∧
     ∀ h u, (h, u) ∈ D.uses c → Live D pre h ∧
@@ -63,7 +63,7 @@ def Borrowing (D : HandleDiscipline A) (log : List (Label A p)) : Prop :=
 
 /-- Each return closes an open call of its own activation, entered with the same call and operands, with no public
 entry or return of that activation in between; and each invocation ticket stays on one lane. -/
-def ReturnPairing (log : List (Label A p)) : Prop :=
+def CallReturnPairing (log : List (Label A p)) : Prop :=
   (∀ pre l, pre ++ [l] <+: log → ∀ c args ret out, l.observation = .leaveABI c args ret out →
     (l.activation, c) ∈ OpenCalls pre ∧
     ∃ prior inner, pre = prior ++ ⟨l.activation, .enterABI c args⟩ :: inner ∧
@@ -95,6 +95,6 @@ on one lane (whether returning normally or leaving unwound), and never passes a 
 the log; it then keeps what it uses, so a call that never leaves holds its `exclusive` and `moved` handles for
 good. -/
 def WellBehavedCaller (D : HandleDiscipline A) (log : List (Label A p)) : Prop :=
-  Borrowing D log ∧ ReturnPairing log ∧ NoReuseAfterUnwind D log
+  CallerBorrowing D log ∧ CallReturnPairing log ∧ NoReuseAfterUnwind D log
 
 end Leap.Statement
