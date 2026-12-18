@@ -115,9 +115,9 @@ MULTI_PROCESS_KERNEL_SOUND = """theorem kernel_sound (b : BuildIdentity) (host :
     KernelSoundConclusion b :=
   Layered.Stateful.kernel_sound_multi_process_assembled b host"""
 
-KERNEL_CONSISTENT = """theorem kernel_consistent (b : BuildIdentity) (host : StdLibAndImagePremises b) :
+KERNEL_CONSISTENT = """theorem kernel_consistent (b : BuildIdentity) :
     ∀ (tr : Transcript), Runs b tr → ConsistentTranscript tr :=
-  Layered.Stateful.kernel_consistent_assembled b host"""
+  Layered.Stateful.kernel_consistent_assembled b"""
 
 MULTI_PROCESS_KERNEL_CONSISTENT = """theorem kernel_consistent (b : BuildIdentity) (host : StdLibAndImagePremises b) :
     ∀ (F : List Transcript) (W : ArtifactProvenance F),

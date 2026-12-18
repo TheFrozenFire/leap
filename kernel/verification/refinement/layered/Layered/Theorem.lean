@@ -30,10 +30,9 @@ theorem kernel_sound (b : BuildIdentity) (host : StdLibAndImagePremises b) :
     AdmitsAcceptingAndRejectingRuns (Runs b) ∧ ∀ (tr : Transcript), Runs b tr → SoundTranscript tr :=
   Layered.Stateful.kernel_sound_assembled b host
 
-/-- Consistency theorem: under `StdLibAndImagePremises b`, every transcript in `Runs b` is consistent
-(`ConsistentTranscript`). -/
-theorem kernel_consistent (b : BuildIdentity) (host : StdLibAndImagePremises b) :
+/-- Consistency theorem: every transcript in `Runs b` is consistent (`ConsistentTranscript`). -/
+theorem kernel_consistent (b : BuildIdentity) :
     ∀ (tr : Transcript), Runs b tr → ConsistentTranscript tr :=
-  Layered.Stateful.kernel_consistent_assembled b host
+  Layered.Stateful.kernel_consistent_assembled b
 
 end Leap.Statement

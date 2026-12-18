@@ -14,11 +14,11 @@ open Leap.Statement
       AdmitsAcceptingAndRejectingRuns (Runs b) ∧ ∀ (tr : Transcript), Runs b tr → SoundTranscript tr
 
 #audit_export Leap.Statement.kernel_consistent :
-    ∀ (b : BuildIdentity), auditArg% host (StdLibAndImagePremises b) →
-      ∀ (tr : Transcript), Runs b tr → ConsistentTranscript tr
+    ∀ (b : BuildIdentity), ∀ (tr : Transcript), Runs b tr → ConsistentTranscript tr
 
 #audit_statement_files "audit/contracts/statement-declarations.tsv"
-  Leap.Statement.kernel_sound := Layered.Stateful.kernel_sound_assembled
+  Leap.Statement.kernel_sound := Layered.Stateful.kernel_sound_assembled,
+  Leap.Statement.kernel_consistent := Layered.Stateful.kernel_consistent_assembled
   Layered.Theorem LeapRefinement.Statement.KernelAPI LeapRefinement.Statement.BuildPremises
   LeapRefinement.Statement.Reads LeapRefinement.Statement.Realizes LeapRefinement.Statement.Reading
   LeapRefinement.Statement.AnswerHolds LeapRefinement.Statement.Soundness
