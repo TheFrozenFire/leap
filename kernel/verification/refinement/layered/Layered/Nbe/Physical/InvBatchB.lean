@@ -192,21 +192,21 @@ theorem hashmap_insert_mem_u32_u32 {V : Type}
     ∀ k' v', (k', v') ∈ m'.contents.entries → (k' = k ∧ v' = v) ∨ (k', v') ∈ m.contents.entries :=
   hashmap_insert_entries_mem eq_spec_pair_u32_u32 h
 
-theorem Inv.setDomain {W G Δ} {en : nbe.Engine}
-    {v d : nbe.V} {slot : nbe.Slot} {a D : CVal}
+theorem Inv.setNonNeutral {W G Δ} {en : nbe.Engine}
+    {v d : nbe.V} {slot : nbe.Slot}
     (hinv : Inv W G Δ en)
     (guard : ∀ f, en.region = some f → ¬ UScalar.cast .Usize v < f.vals_mark)
     (hget : en.s.vals.val[v.val]? = some slot)
-    (hdomSlot : slot.val.usesDomainMemo = true)
-    (ha : ReadsVal (EngineRd en) v a)
-    (hD : ReadsVal (EngineRd en) d D)
-    (hsc : ScopedBy a.Below D)
-    (hu : UsableBy (G.handles.val v) (G.handles.val d))
-    (hev : Evidence W G.locals (G.handles.val v) (.dom a D)) :
+    (other : ∀ h sp, slot.val ≠ .Neutral h sp)
+    (domain : slot.val.usesDomainMemo = true →
+      ∃ a D, ReadsVal (EngineRd en) v a ∧ ReadsVal (EngineRd en) d D ∧ ScopedBy a.Below D ∧
+        UsableBy (G.handles.val v) (G.handles.val d) ∧
+        Evidence W G.locals (G.handles.val v) (.dom a D)) :
     let i := UScalar.cast .Usize v
     EnginePost W G Δ en
       { en with s := { en.s with vals := en.s.vals.set i { slot with whnf_or_domain := d } } } G := by
   intro i
+  obtain ⟨a, ha⟩ := hinv.valsRead v slot hget
   have hiVal : i.val = v.val := cast_u32_usize_val v
   have hgetI : en.s.vals.val[i.val]? = some slot := hiVal ▸ hget
   have hx := StoreExtends.set_whnf (env := en.env) (w := d) hgetI
@@ -228,7 +228,7 @@ theorem Inv.setDomain {W G Δ} {en : nbe.Engine}
       levels := hinv.levels
       clearable := hinv.clearable.set_val
       localEvalClearable := hinv.localEvalClearable
-      cache := hinv.cache.setDomain hget hdomSlot ha hD hsc hu hev
+      cache := hinv.cache.setNonNeutral hget other domain
       valsRead := fun u sl hgetU => by
         rw [alloc.vec.Vec.set_val_eq] at hgetU
         by_cases heq : u.val = i.val
@@ -249,6 +249,24 @@ theorem Inv.setDomain {W G Δ} {en : nbe.Engine}
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
       spinesPos := hinv.spinesPos
       extra := hinv.extra.mono hx (.refl _ _) (hvalsStr := .inr (fun u e hsv => hinv.extra.valsStr u e (hslotEq u ▸ hsv))) }
+
+theorem Inv.setDomain {W G Δ} {en : nbe.Engine}
+    {v d : nbe.V} {slot : nbe.Slot} {a D : CVal}
+    (hinv : Inv W G Δ en)
+    (guard : ∀ f, en.region = some f → ¬ UScalar.cast .Usize v < f.vals_mark)
+    (hget : en.s.vals.val[v.val]? = some slot)
+    (hdomSlot : slot.val.usesDomainMemo = true)
+    (ha : ReadsVal (EngineRd en) v a)
+    (hD : ReadsVal (EngineRd en) d D)
+    (hsc : ScopedBy a.Below D)
+    (hu : UsableBy (G.handles.val v) (G.handles.val d))
+    (hev : Evidence W G.locals (G.handles.val v) (.dom a D)) :
+    let i := UScalar.cast .Usize v
+    EnginePost W G Δ en
+      { en with s := { en.s with vals := en.s.vals.set i { slot with whnf_or_domain := d } } } G := by
+  exact hinv.setNonNeutral guard hget
+    (by intro h sp eq; rw [eq] at hdomSlot; cases hdomSlot)
+    (fun _ => ⟨a, D, ha, hD, hsc, hu, hev⟩)
 
 theorem Inv.setInsts {W G Δ} {en : nbe.Engine}
     {l' : table.Lossy 16#u32} {k : U64} {p a v : nbe.V} {vp va vr : CVal}

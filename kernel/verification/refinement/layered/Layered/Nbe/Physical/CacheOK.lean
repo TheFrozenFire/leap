@@ -1709,17 +1709,16 @@ theorem CacheOK.setConstSubstLists {W G} {s : nbe.Store} {env : env.Environment}
     (fun k' u hk' => let ⟨sub0, e0, f0, a0, h0, hsub0, ha0, h1, h2, h3⟩ := hc.consts k' u hk'
       ⟨sub0, e0, f0, a0, h0, hx.subst hsub0, ha0.mono hx, h1, h2, h3⟩)
 
-/-- Stamping `whnf_or_domain := D` on a `Lam` or `Pi` slot `v` preserves `CacheOK`. -/
-theorem CacheOK.setDomain {W G} {s : nbe.Store} {env : env.Environment}
-    {v d : nbe.V} {slot : nbe.Slot} {a D : CVal}
+/-- A shared word on a non-neutral slot needs domain evidence exactly for binders. -/
+theorem CacheOK.setNonNeutral {W G} {s : nbe.Store} {env : env.Environment}
+    {v d : nbe.V} {slot : nbe.Slot}
     (hc : CacheOK W G ⟨s, env⟩)
     (hget : s.vals.val[v.val]? = some slot)
-    (hdomSlot : slot.val.usesDomainMemo = true)
-    (ha : ReadsVal ⟨s, env⟩ v a)
-    (hD : ReadsVal ⟨s, env⟩ d D)
-    (hsc : ScopedBy a.Below D)
-    (hu : UsableBy (G.handles.val v) (G.handles.val d))
-    (hev : Evidence W G.locals (G.handles.val v) (.dom a D)) :
+    (other : ∀ h sp, slot.val ≠ .Neutral h sp)
+    (domain : slot.val.usesDomainMemo = true →
+      ∃ a D, ReadsVal ⟨s, env⟩ v a ∧ ReadsVal ⟨s, env⟩ d D ∧ ScopedBy a.Below D ∧
+        UsableBy (G.handles.val v) (G.handles.val d) ∧
+        Evidence W G.locals (G.handles.val v) (.dom a D)) :
     let i := UScalar.cast .Usize v
     CacheOK W G ⟨{ s with vals := s.vals.set i { slot with whnf_or_domain := d } }, env⟩ := by
   intro i
@@ -1748,7 +1747,9 @@ theorem CacheOK.setDomain {W G} {s : nbe.Store} {env : env.Environment}
     by_cases heq : u.val = i.val
     · rw [heq, List.getElem?_set_self hlt] at hgetU; cases hgetU
       have hm : ({ slot with whnf_or_domain := d } : nbe.Slot).whnfMemo = nbe.NONE := by
-        cases hv : slot.val <;> simp [nbe.Slot.whnfMemo, nbe.Val.usesDomainMemo, hv] at hdomSlot ⊢
+        cases hv : slot.val
+        · exact False.elim (other _ _ hv)
+        all_goals simp [nbe.Slot.whnfMemo]
       exact absurd hm hne
     · rw [List.getElem?_set_ne (Ne.symm heq)] at hgetU
       obtain ⟨a0, b0, ha0, hb0, h1, h2, h3⟩ := hc.whnf u sl hgetU hne
@@ -1759,6 +1760,10 @@ theorem CacheOK.setDomain {W G} {s : nbe.Store} {env : env.Environment}
     · have huv : u = v := UScalar.eq_of_val_eq (heq.trans hiVal)
       subst huv
       rw [heq, List.getElem?_set_self hlt] at hgetU; cases hgetU
+      have hdomSlot : slot.val.usesDomainMemo = true := by
+        by_contra h
+        exact hne (by simp [nbe.Slot.domainMemo, h])
+      obtain ⟨a, D, ha, hD, hsc, hu, hev⟩ := domain hdomSlot
       have hm : ({ slot with whnf_or_domain := d } : nbe.Slot).domainMemo = d := by
         simp [nbe.Slot.domainMemo, hdomSlot]
       rw [hm]
