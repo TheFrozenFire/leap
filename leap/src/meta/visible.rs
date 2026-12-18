@@ -137,6 +137,15 @@ impl Meta {
         self.modules.as_ref().expect("modules").axiom_form(i, c).expect("an axiom export's constant")
     }
 
+    /// Mark the installation of the asynchronous theorem `n` as one whose `commitConst` was never reached.
+    pub(crate) fn abandon_commit(&mut self, n: crate::name::Name) {
+        let i = self.env.index_of(n).expect("the abandoned theorem's installation");
+        self.env.mark_commit_abandoned(i);
+    }
+    /// Whether installation `i` is an asynchronous theorem whose `commitConst` was never reached.
+    pub(crate) fn is_commit_abandoned(&self, i: usize) -> bool {
+        self.env.is_commit_abandoned(i)
+    }
     /// The declaring module adds only `Declaration.getNames` to its elaboration environment. After import, its
     /// private module data brings the other kernel constants into the elaboration environment as well.
     pub(crate) fn is_kernel_only(&self, i: usize) -> bool {
@@ -223,7 +232,10 @@ impl Meta {
             }
         }
         self.select_kernel_branch();
-        let kernel = self.kernel.as_mut().ok_or("no kernel")?;
+        let Some(kernel) = self.kernel.as_mut() else {
+            self.kernel_missed = true;
+            return Err("no kernel".into());
+        };
         let before: Vec<Const> = self.kernel_pending.iter().filter_map(|&n| self.env.get(&self.st, n).cloned()).collect();
         kernel.check(&self.st, &self.env, &before.iter().collect::<Vec<_>>())?;
         // Raw inductive blocks take addDecl’s synchronous path and retain their kernel form in the export.
