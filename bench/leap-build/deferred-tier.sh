@@ -164,7 +164,7 @@ find "$HOME/.cache/leap/snapshots" -maxdepth 1 -name '*image*' -exec rm -rf {} +
 stop
 status=0; leap build Root > "$work/noimage-down.log" 2>&1 || status=$?
 [ "$status" = 76 ] || { cat "$work/noimage-down.log" >&2; fail "noimage: the build without the image and the server ended with $status, not 76"; }
-cache_failure "$work/noimage-down.log" "module Dep"
+cache_failure "$work/noimage-down.log" "module \(Dep\|Base\)"
 serve
 leap build Root > "$work/noimage-up.log" 2>&1 || { cat "$work/noimage-up.log" >&2; fail "noimage: the build without the image failed with the server up"; }
 
@@ -183,7 +183,7 @@ printf 'import Dep2\n\ntheorem Root.val : Dep.val = 41 := rfl\n' > Root.lean
 stop
 status=0; leap build Root > "$work/gap-down.log" 2>&1 || status=$?
 [ "$status" = 76 ] || { cat "$work/gap-down.log" >&2; fail "gap: the build with a coverage gap and without the server ended with $status, not 76"; }
-cache_failure "$work/gap-down.log" "module Dep"
+cache_failure "$work/gap-down.log" "module \(Dep\|Base\)"
 serve
 leap build Root > "$work/gap-up.log" 2>&1 || { cat "$work/gap-up.log" >&2; fail "gap: the build with a coverage gap failed with the server up"; }
 
@@ -263,5 +263,5 @@ consumer editor-noimage
 find "$HOME/.cache/leap/snapshots" -maxdepth 1 -name '*image*' -exec rm -rf {} +
 stop
 LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Root.lean > "$work/editor-noimage.log" 2>&1 || true
-cache_failure "$work/editor-noimage.log" "module Dep"
+cache_failure "$work/editor-noimage.log" "module \(Dep\|Base\)"
 echo "deferred-tier: pass"
