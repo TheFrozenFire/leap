@@ -1399,24 +1399,24 @@ EXPECTED_CROSS_WATCHED_LABELS: tuple[str, ...] = (
 
 # Manually reconciled unmatched worker leaf pinned to the exact release capture & cross/
 # digests and all six node identity fields:
-# leap-elab 509926 <-> leap-kernel (item 3882, storage.rs:200, leaf comparing Chunk.start and i,
-# modulo term.rs:22 re-export of level_ast::Univ). Any other capture, cross/ file digest, or mutated
+# leap-elab 510060 <-> leap-kernel 9828 (item 3882, storage.rs:200, leaf comparing Chunk.start and i,
+# modulo term.rs:20 re-export of level_ast::Univ). Any other capture, cross/ file digest, or mutated
 # node field stays unreviewed/unexplained. Does NOT certify the normalizer or full reach.
 REVIEWED_CROSS_DISPOSITION_PIN: dict = {
     "kernelTree": AUDITED_KERNEL_TREE,
-    "kernel_worker_json_sha256": "656d1780fc5c8dcaa6190d779bf33ac4add34b7baebe342d68e7ac0dc1c74b48",
-    "summary_json_sha256": "71807fd1231fbea30bc0a90a7d45c790cf3980116e1c3c61388e3e3db77b2f6e",
-    "worker_jsonl_sha256": "a4934913408004c02945a7246e4791842a4258950a2958dcdb6586a194a86f40",
-    "worker_nodes_tsv_sha256": "534479bc7a61513813f6281e077ad7911946530b777ae93dbf175af4cd3383f6",
+    "kernel_worker_json_sha256": "ddde9f1baece5eff7b4636f9bf06e79c08b0f304ebf54cd3b69274626bcc80d6",
+    "summary_json_sha256": "3f70a92f131bc6fcf2aa145754c6360d18a9bf4e44e742467b29223d4b621a7c",
+    "worker_jsonl_sha256": "37bf2b7adbce609290cfb59a8eaa756dd27f63e199c85d6e7a150a13eabf00dd",
+    "worker_nodes_tsv_sha256": "2bac4562ef7a7a9a42d63fb990fcd61e00c8c55cb2b8238dff0fd6c7b2007b9e",
     "reconciled_nodes": [
         {
             "crate": "leap-elab",
-            "index": 509926,
-            "symbol": "leap_kernel[639e]::storage::{impl#1}::get_packed::{closure#0}",
+            "index": 510060,
+            "symbol": "leap_kernel[2d10]::storage::{impl#1}::get_packed::{closure#0}",
             "path": "leap_kernel::storage::Base::<T>::get_packed::{closure#0}",
-            "span_sha256": "35dd47fa5ad45465d9e87b17db0ccd8228046d269598fd9a7a0965e50621503f",
+            "span_sha256": "3095e23c6126ce95558546f5ce84064c3af23bbc54dee320fb7c4f00d0ea18be",
             "instance": (
-                "Fn(Instance { def: Item(DefId(62:3882 ~ leap_kernel[639e]::storage::{impl#1}::get_packed::{closure#0})), "
+                "Fn(Instance { def: Item(DefId(62:3882 ~ leap_kernel[2d10]::storage::{impl#1}::get_packed::{closure#0})), "
                 "args: [leap_kernel::term::Univ, i16, Binder { value: extern \"RustCall\" fn((&'^0 leap_kernel::storage::Chunk<leap_kernel::term::Univ>,)) -> bool, "
                 "bound_vars: [Region(BrAnon)] }, (&'{erased} usize,)] })"
             ),
@@ -1736,23 +1736,36 @@ def analyze_worker_and_client_processes(
     else:
         nd, nfull, fwd, _, inds = mono_graphs["leap-elab"]
         # Individual per-symbol positive identification of EVERY watched function across
-        # leap-elab/mono.tsv (prevents vacuous 0-hit checks from misnamed substrings or grouped counts).
-        WATCHED_FUNCS: dict[str, tuple[str, ...]] = {
-            "route_a.n_apply": ("::native::abi::n_apply",),
-            "route_a.call_native": ("::native::abi::{impl#8}::call_native", "::call_native"),
-            "route_a.load_native": ("::load_native",),
-            "route_b.call_foreign": ("::call_foreign",),
-            "route_b.capi_call_c": ("::capi::call_c",),
-            "route_b.dynlib_load": ("::capi::{impl#2}::load", "Dynlib::load"),
-            "route_b.symbol_address": ("::symbol_address",),
-            "interp.rt_call": ("lean_rt::interp::Rt::<H>::call", "Rt::call"),
+        # leap-elab/mono.tsv by exact typed path (prevents vacuous 0-hit checks and prevents
+        # substring/prefix matches such as call_foreign, load_natives, or closures from satisfying
+        # positive identification if the intended entry point disappears).
+        WATCHED_EXACT_PATHS: dict[str, str] = {
+            "route_a.n_apply": "lean_rt::native::abi::n_apply",
+            "route_a.call_native": "lean_rt::native::abi::<impl lean_rt::interp::Rt<H>>::call_native",
+            "route_a.load_native": "lean_rt::native::<impl lean_rt::interp::Rt<H>>::load_native",
+            "route_b.call_foreign": "lean_rt::interp::Rt::<H>::call_foreign",
+            "route_b.capi_call_c": "lean_rt::capi::call_c",
+            "route_b.dynlib_load": "lean_rt::capi::Dynlib::load",
+            "route_b.symbol_address": "lean_rt::capi::symbol_address",
+            "interp.rt_call": "lean_rt::interp::Rt::<H>::call",
         }
-        watched_ids: dict[str, set[str]] = {k: set() for k in WATCHED_FUNCS}
+        # Conservative substring/prefix matchers retained for worker traversal reachability.
+        WATCHED_TRAVERSAL_FRAGS: dict[str, tuple[str, ...]] = {
+            "route_a": ("::native::abi::n_apply", "::call_native", "::load_native"),
+            "route_b": ("::call_foreign", "::capi::call_c", "::capi::{impl#2}::load", "Dynlib::load", "::symbol_address"),
+        }
+        watched_ids: dict[str, set[str]] = {k: set() for k in WATCHED_EXACT_PATHS}
+        ra_all: set[str] = set()
+        rb_all: set[str] = set()
         for nid, p in nd.items():
             path = nfull.get(nid, ("", "", ""))[1]
-            for wk, frags in WATCHED_FUNCS.items():
-                if any(f in p or f in path for f in frags):
+            for wk, exact_path in WATCHED_EXACT_PATHS.items():
+                if path == exact_path:
                     watched_ids[wk].add(nid)
+            if any(f in p or f in path for f in WATCHED_TRAVERSAL_FRAGS["route_a"]):
+                ra_all.add(nid)
+            if any(f in p or f in path for f in WATCHED_TRAVERSAL_FRAGS["route_b"]):
+                rb_all.add(nid)
         summary["binary_watched_identifications"] = {k: len(v) for k, v in watched_ids.items()}
         missing_watched = sorted(k for k, v in watched_ids.items() if len(v) == 0)
         if missing_watched:
@@ -1777,8 +1790,8 @@ def analyze_worker_and_client_processes(
             cli_ops = set(cli_manifest.get("operationsWithReferences", {}).keys())
             cli_covered = cli_ops | (set(cli_manifest.get("otherCompiledOperations", [])) if "processHandoffModes" in cli_manifest else set())
 
-            ra_all = watched_ids["route_a.n_apply"] | watched_ids["route_a.call_native"] | watched_ids["route_a.load_native"]
-            rb_all = (
+            ra_all |= watched_ids["route_a.n_apply"] | watched_ids["route_a.call_native"] | watched_ids["route_a.load_native"]
+            rb_all |= (
                 watched_ids["route_b.call_foreign"] | watched_ids["route_b.capi_call_c"]
                 | watched_ids["route_b.dynlib_load"] | watched_ids["route_b.symbol_address"]
             )
@@ -1973,7 +1986,7 @@ def analyze_worker_and_client_processes(
             "worker_obligation_3_ipc_and_provenance",
             "Worker Obligation 3 (IPC, decoding & artifact provenance): unverified — IPC channels, arbitrary-byte decoding, "
             "per-request reply meaning (Check refusals/replacement/tentative checks, StartWriteImage vs completed write+rename), "
-            "AllowPreexisting, ImportSection (marks before replay) vs ImportCachedSection (marks after replay) at worker.rs:2993-3064, "
+            "AllowPreexisting, ImportSection (marks before replay) vs ImportCachedSection (marks after replay) at worker.rs:3721-3789, "
             "WriteBootstrapImage mapped prefix + partial axioms, trust log/inheritance across workers, LoadBootstrapImage/LoadRootImage, and mapped/reused bytes",
             {},
         ),
@@ -2610,7 +2623,7 @@ def evaluate_capture(
         "scope_note": (
             "InventoryModeledM6 (DagSim.lean) is an applicability check beside kernel_sound_dag; "
             "it is not consumed by the theorem. Process boundary: production starts a separate "
-            "/proc/self/exe kernel-worker process (worker.rs:376-432, main.rs:64; Local is test-only); "
+            "/proc/self/exe kernel-worker process (worker.rs:443-504, main.rs:64; Local is test-only); "
             "inventory roots != OS processes, and IPC, caller discipline, and worker reach must be "
             "assessed separately. ELF review (elf-review/) establishes binary/library identities only."
         ),
@@ -3084,6 +3097,59 @@ def run_self_test(repo: Path) -> int:
         assert len(prep["worker_obligations"]) == 5, f"7c failed: {prep}"
         assert any("REJECTED summarize.py:230-245" in x for x in b), f"7d failed: {b}"
         assert any("positive identification failed" in x for x in b), f"7e failed: {b}"
+
+        # 7f. Exact positive-identification control: prefix/closure decoys (call_foreign, call_ir,
+        #     load_natives, n_apply::{closure#0}, call_native::{closure#0}) MUST NOT satisfy
+        #     positive identification when the exact watched entry points are absent.
+        decoy_mono = {
+            "leap-elab": (
+                {
+                    "0": "leap_elab[83cf]::main",
+                    "1": "leap_elab[83cf]::kernel::worker::serve",
+                    "10": "lean_rt[1683]::interp::{impl#25}::call_foreign",
+                    "11": "lean_rt[1683]::interp::{impl#25}::call_ir",
+                    "12": "leap_elab[83cf]::elab::lean_meta::precompiled::load_natives",
+                    "13": "lean_rt[1683]::native::abi::n_apply::{closure#0}",
+                    "14": "lean_rt[1683]::native::abi::{impl#7}::call_native::{closure#0}",
+                    "15": "lean_rt[1683]::capi::call_c",
+                    "16": "lean_rt[1683]::capi::{impl#2}::load",
+                    "17": "lean_rt[1683]::capi::symbol_address",
+                },
+                {
+                    "10": ("", "lean_rt::interp::Rt::<H>::call_foreign", ""),
+                    "11": ("", "lean_rt::interp::Rt::<H>::call_ir", ""),
+                    "12": ("", "elab::lean_meta::precompiled::load_natives", ""),
+                    "13": ("", "lean_rt::native::abi::n_apply::{closure#0}", ""),
+                    "14": ("", "lean_rt::native::abi::<impl lean_rt::interp::Rt<H>>::call_native::{closure#0}", ""),
+                    "15": ("", "lean_rt::capi::call_c", ""),
+                    "16": ("", "lean_rt::capi::Dynlib::load", ""),
+                    "17": ("", "lean_rt::capi::symbol_address", ""),
+                },
+                {"0": [("1", "call", "src/main.rs:64")]},
+                {},
+                [],
+            )
+        }
+        c_decoy, b_decoy = [], []
+        prep_decoy = analyze_worker_and_client_processes({}, {}, decoy_mono, c_decoy, b_decoy)
+        assert prep_decoy["binary_watched_identifications"] == {
+            "route_a.n_apply": 0,
+            "route_a.call_native": 0,
+            "route_a.load_native": 0,
+            "route_b.call_foreign": 1,
+            "route_b.capi_call_c": 1,
+            "route_b.dynlib_load": 1,
+            "route_b.symbol_address": 1,
+            "interp.rt_call": 0,
+        }, f"7f.1 decoy identification failed: {prep_decoy['binary_watched_identifications']}"
+        assert any(
+            "positive identification failed" in x
+            and "interp.rt_call" in x
+            and "route_a.load_native" in x
+            and "route_a.n_apply" in x
+            and "route_a.call_native" in x
+            for x in b_decoy
+        ), f"7f.2 decoy rejection failed: {b_decoy}"
 
         # 8. Positive --emit-lean MUST be refused (and emit NO file) when capture has ANY blocker
         #    even if modes themselves pass!
