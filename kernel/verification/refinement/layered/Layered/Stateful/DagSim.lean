@@ -16315,7 +16315,9 @@ theorem consistentDag_of_traceSim {F : List MultiProcess.Transcript} {W : MultiP
       let ds := MultiProcess.settledDecls F W ms importRen k i iid
       StandardAxioms ds →
       ∃ e : InterpretedEnv, Metalean.EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env := by
-  intro i hi iid hax
+  intro i hi iid
+  dsimp only
+  intro hax
   obtain ⟨hI, -, -, hSync, -, -⟩ := hsim.2.2 i iid hi
   have hinv : Model.Inv ⟨(kAt k i iid).toK.entries, List.nil, false⟩ :=
     ⟨hI.base.rows, hI.base.checks, hI.base.spelled, hI.base.refsInCone,

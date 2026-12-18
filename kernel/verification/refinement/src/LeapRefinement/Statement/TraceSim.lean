@@ -1445,7 +1445,9 @@ theorem consistent_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Hand
       StandardAxioms ds →
       ∃ e : InterpretedEnv, EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env := by
   obtain ⟨chain, hTI, -⟩ := trace_sim_core tr ms k tids hinit hstep
-  intro i hi iid hax
+  intro i hi iid
+  dsimp only
+  intro hax
   obtain ⟨hinv, -, -, hs⟩ := hTI i hi iid
   have hacc : settledDecls (tr.take i) ms iid =
       ((k i iid).entries.take (settledCount (settledDeclsState (tr.take i) ms iid).decls)).map
