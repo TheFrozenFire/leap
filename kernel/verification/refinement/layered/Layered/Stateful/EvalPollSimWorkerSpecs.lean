@@ -6076,14 +6076,14 @@ private theorem Worker.Engine.probe_spines_loop (own : Option InputId) (t : term
     cases Result.ok_injective (MBody.evalWith_lift_ok run).1
     exact worker_probe_stop x first _ _ kept
 
-private theorem Worker.Engine.eval_app_loop0 (own : Option InputId) (t : term.Terms) (ev : env.Environment)
-    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.eval_app_loop0.index) :
-    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.eval_app_loop0.index x)
-      (members Engine.eval_app_loop0.index x) := by
-  apply worker_step (ArbL014.Teuc.Engine.eval_app_loop0 own t ev c hst x)
+private theorem Worker.Engine.eval_app_loop1 (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.eval_app_loop1.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.eval_app_loop1.index x)
+      (members Engine.eval_app_loop1.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.eval_app_loop1 own t ev c hst x)
   intro calls ih q out rest run legal ready
-  rw [show members Engine.eval_app_loop0.index = Engine.eval_app_loop0.member from member_eq% Engine.eval_app_loop0.index] at run
-  unfold Engine.eval_app_loop0.member at run
+  rw [show members Engine.eval_app_loop1.index = Engine.eval_app_loop1.member from member_eq% Engine.eval_app_loop1.index] at run
+  unfold Engine.eval_app_loop1.member at run
   by_cases more : x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 > 0#usize
   · as_aux_lemma =>
       replace run := (evalWith_dite_pos more).symm.trans run
@@ -6097,14 +6097,14 @@ private theorem Worker.Engine.eval_app_loop0 (own : Option InputId) (t : term.Te
       fun c ht hk h _ _ _ _ _ _ _ _ _ hn => ⟨trivial, (nbe.Engine.neutral_apply_head.names_kept c _ _ _ _ head ht hk h hn).2⟩,
       fun k h _ _ _ _ _ _ => ⟨trivial, (nbe.Engine.neutral_apply_head.key_kept k _ _ _ _ head h).2⟩⟩
 
-private theorem Worker.Engine.eval_app_loop1 (own : Option InputId) (t : term.Terms) (ev : env.Environment)
-    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.eval_app_loop1.index) :
-    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.eval_app_loop1.index x)
-      (members Engine.eval_app_loop1.index x) := by
-  apply worker_step (ArbL014.Teuc.Engine.eval_app_loop1 own t ev c hst x)
+private theorem Worker.Engine.eval_app_loop0 (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+    (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.eval_app_loop0.index) :
+    MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.eval_app_loop0.index x)
+      (members Engine.eval_app_loop0.index x) := by
+  apply worker_step (ArbL014.Teuc.Engine.eval_app_loop0 own t ev c hst x)
   intro calls ih q out rest run legal ready
-  rw [show members Engine.eval_app_loop1.index = Engine.eval_app_loop1.member from member_eq% Engine.eval_app_loop1.index] at run
-  unfold Engine.eval_app_loop1.member at run
+  rw [show members Engine.eval_app_loop0.index = Engine.eval_app_loop0.member from member_eq% Engine.eval_app_loop0.index] at run
+  unfold Engine.eval_app_loop0.member at run
   by_cases more : x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 > 0#usize
   · as_aux_lemma =>
       replace run := (evalWith_dite_pos more).symm.trans run
