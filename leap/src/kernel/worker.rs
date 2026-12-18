@@ -2958,9 +2958,12 @@ impl TrustLog {
             .map_err(|e| format!("stat kernel trust log: {e}"))?
             .len();
         if let Err(e) = self.file.write_all(record) {
-            let _ = self.file.set_len(prev_len);
+            if let Err(se) = self.file.set_len(prev_len) {
+                return Err(format!("write kernel trust log: {e} (rollback set_len failed: {se})"));
+            }
             return Err(format!("write kernel trust log: {e}"));
         }
+        self.read_offset = prev_len + record.len() as u64;
         Ok(())
     }
 
@@ -3090,8 +3093,16 @@ impl TrustState {
 
     fn mark_started(&mut self) -> Result<(), String> {
         if !self.build_started {
-            if let Some(log) = &mut self.log {
-                log.try_with_exclusive_lock(|log| log.try_append_atomic(&[TRUST_TAG_STARTED]))?;
+            if let Some(mut log) = self.log.take() {
+                let res = log.try_with_exclusive_lock(|log| {
+                    log.try_sync(&mut self.build_started, &mut self.begun, &mut self.committed)?;
+                    if !self.build_started {
+                        log.try_append_atomic(&[TRUST_TAG_STARTED])?;
+                    }
+                    Ok(())
+                });
+                self.log = Some(log);
+                res?;
             }
             self.build_started = true;
         }
@@ -3140,27 +3151,46 @@ impl TrustState {
     }
 
     fn mark_begun(&mut self, idx: u32) -> Result<(), String> {
-        self.mark_started()?;
-        if !self.begun.contains(&idx) {
-            if let Some(log) = &mut self.log {
-                let mut rec = [0u8; 5];
-                rec[0] = TRUST_TAG_BEGUN;
-                rec[1..5].copy_from_slice(&idx.to_le_bytes());
-                log.try_with_exclusive_lock(|log| log.try_append_atomic(&rec))?;
-            }
-            self.begun.insert(idx);
+        if let Some(mut log) = self.log.take() {
+            let res = log.try_with_exclusive_lock(|log| {
+                log.try_sync(&mut self.build_started, &mut self.begun, &mut self.committed)?;
+                let mut rec = Vec::with_capacity(6);
+                if !self.build_started {
+                    rec.push(TRUST_TAG_STARTED);
+                }
+                if !self.begun.contains(&idx) {
+                    rec.push(TRUST_TAG_BEGUN);
+                    rec.extend_from_slice(&idx.to_le_bytes());
+                }
+                if !rec.is_empty() {
+                    log.try_append_atomic(&rec)?;
+                }
+                Ok(())
+            });
+            self.log = Some(log);
+            res?;
         }
+        self.build_started = true;
+        self.begun.insert(idx);
         Ok(())
     }
 
     fn mark_committed(&mut self, idx: u32, hash: crate::artifact::Hash) -> Result<(), String> {
         if !self.committed.contains(&(idx, hash)) {
-            if let Some(log) = &mut self.log {
-                let mut rec = [0u8; 37];
-                rec[0] = TRUST_TAG_COMMITTED;
-                rec[1..5].copy_from_slice(&idx.to_le_bytes());
-                rec[5..37].copy_from_slice(&hash);
-                log.try_with_exclusive_lock(|log| log.try_append_atomic(&rec))?;
+            if let Some(mut log) = self.log.take() {
+                let res = log.try_with_exclusive_lock(|log| {
+                    log.try_sync(&mut self.build_started, &mut self.begun, &mut self.committed)?;
+                    if !self.committed.contains(&(idx, hash)) {
+                        let mut rec = [0u8; 37];
+                        rec[0] = TRUST_TAG_COMMITTED;
+                        rec[1..5].copy_from_slice(&idx.to_le_bytes());
+                        rec[5..37].copy_from_slice(&hash);
+                        log.try_append_atomic(&rec)?;
+                    }
+                    Ok(())
+                });
+                self.log = Some(log);
+                res?;
             }
             self.committed.insert((idx, hash));
         }
@@ -3180,6 +3210,9 @@ impl TrustState {
         canon.starts_with(&base)
     }
 }
+
+#[cfg(test)]
+static LOAD_REPLAY_BEFORE_COMMIT_HOOK: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>> = std::sync::Mutex::new(None);
 
 fn process_trust() -> &'static std::sync::Mutex<TrustState> {
     static TRUST: std::sync::OnceLock<std::sync::Mutex<TrustState>> = std::sync::OnceLock::new();
@@ -3982,33 +4015,42 @@ fn requests(
                         })
                     }
                 };
-                allowed.and_then(|()| import_section(kernel, &m, &at)).and_then(|()| {
-                    let succ = {
-                        let mut t = trust.lock().unwrap();
-                        t.mark_committed(m.index, at.hash)?;
-                        t.successor
-                    };
-                    if let Some((succ_pid, token)) = succ {
-                        forward_commit_to_successor(succ_pid, token, m.index, at.hash)?;
-                    }
-                    imports_since_trim += 1;
-                    if !in_session() && !is_root && module.0.is_none() {
-                        endpoint.replayed_count += 1;
-                        endpoint.imports_since_image_trim += 1;
-                        if endpoint.imports_since_image_trim >= IMAGE_TRIM_IMPORTS {
-                            endpoint.imports_since_image_trim = 0;
-                            if let Some(map) = endpoint.image.as_deref() {
-                                let _ = crate::expr::release_mmap_pages(map);
+                match allowed.and_then(|()| import_section(kernel, &m, &at)) {
+                    Err(e) => Err(e),
+                    Ok(()) => {
+                        let succ = {
+                            let mut t = trust.lock().unwrap();
+                            if let Err(e) = t.mark_committed(m.index, at.hash) {
+                                return Err(format!("post-import trust log failure: {e}"));
+                            }
+                            t.successor
+                        };
+                        if let Some((succ_pid, token)) = succ
+                            && let Err(e) = forward_commit_to_successor(succ_pid, token, m.index, at.hash)
+                        {
+                            return Err(format!("post-import trust handoff failure: {e}"));
+                        }
+                        imports_since_trim += 1;
+                        let mut post = Ok(Vec::new());
+                        if !in_session() && !is_root && module.0.is_none() {
+                            endpoint.replayed_count += 1;
+                            endpoint.imports_since_image_trim += 1;
+                            if endpoint.imports_since_image_trim >= IMAGE_TRIM_IMPORTS {
+                                endpoint.imports_since_image_trim = 0;
+                                if let Some(map) = endpoint.image.as_deref() {
+                                    let _ = crate::expr::release_mmap_pages(map);
+                                }
+                            }
+                            if imports_since_trim >= 32 {
+                                imports_since_trim = 0;
+                                post = release_checking_memory(kernel)
+                                    .and_then(|()| publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count))
+                                    .map(|()| Vec::new());
                             }
                         }
-                        if imports_since_trim >= 32 {
-                            imports_since_trim = 0;
-                            release_checking_memory(kernel)?;
-                            publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
-                        }
+                        post
                     }
-                    Ok(Vec::new())
-                })
+                }
             }
             Request::WriteBootstrapImage(path, set, base) => {
                 let base = base.as_ref().map(|(p, secs)| (p.as_path(), secs.as_slice()));
@@ -4071,6 +4113,10 @@ fn requests(
                     kernel.input.name_native_module(m.index, &m.name).map_err(|e| e.to_string())?;
                 }
                 replay_bootstrap_sections(kernel, &set.partial_axioms, &set.sections[start..])?;
+                #[cfg(test)]
+                if let Some(hook) = LOAD_REPLAY_BEFORE_COMMIT_HOOK.lock().unwrap().take() {
+                    hook();
+                }
                 {
                     let mut t = trust.lock().unwrap();
                     if let Err(e) = t.commit_bootstrap_sections(&set.sections[start..]) {
@@ -4122,29 +4168,39 @@ fn requests(
             }
             Request::CommitModule(provenance) => {
                 let mod_idx = module.active_index();
-                module.commit(kernel, provenance).and_then(|(hash, mut bytes)| {
-                    if let Some(idx) = mod_idx {
-                        let succ = {
-                            let mut t = trust.lock().unwrap();
-                            t.mark_committed(idx, hash)?;
-                            t.successor
-                        };
-                        if let Some((succ_pid, token)) = succ {
-                            forward_commit_to_successor(succ_pid, token, idx, hash)?;
+                match module.commit(kernel, provenance) {
+                    Err(e) => Err(e),
+                    Ok((hash, mut bytes)) => {
+                        if let Some(idx) = mod_idx {
+                            let succ = {
+                                let mut t = trust.lock().unwrap();
+                                if let Err(e) = t.mark_committed(idx, hash) {
+                                    return Err(format!("post-commit trust log failure: {e}"));
+                                }
+                                t.successor
+                            };
+                            if let Some((succ_pid, token)) = succ
+                                && let Err(e) = forward_commit_to_successor(succ_pid, token, idx, hash)
+                            {
+                                return Err(format!("post-commit trust handoff failure: {e}"));
+                            }
                         }
-                    }
-                    if !in_session() && !is_root && module.0.is_none() {
-                        endpoint.replayed_count += 1;
-                        imports_since_trim += 1;
-                        if imports_since_trim >= 32 {
-                            imports_since_trim = 0;
-                            release_checking_memory(kernel)?;
-                            publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
+                        let mut post = Ok(());
+                        if !in_session() && !is_root && module.0.is_none() {
+                            endpoint.replayed_count += 1;
+                            imports_since_trim += 1;
+                            if imports_since_trim >= 32 {
+                                imports_since_trim = 0;
+                                post = release_checking_memory(kernel)
+                                    .and_then(|()| publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count));
+                            }
                         }
+                        post.map(|()| {
+                            bytes.splice(0..0, hash);
+                            bytes
+                        })
                     }
-                    bytes.splice(0..0, hash);
-                    Ok(bytes)
-                })
+                }
             }
             Request::RollbackModule => module.rollback(kernel).map(|()| Vec::new()),
             Request::Check(bytes, budgets) => {
@@ -7547,17 +7603,24 @@ mod tests {
         drop(worker_b);
         drop(worker_a);
 
-        // 3. Cross-process interleaving: another process starts elaboration while worker_d is
-        //    mid-replay (after the pre-replay check passes and before locked trust publication).
-        //    Holding the exclusive flock on the trust log forces worker_d to block at publication,
-        //    then appending TRUST_TAG_STARTED and releasing the lock proves worker_d sees the race,
-        //    resets its kernel, and writes zero commit records to the shared log.
-        let race_owner = BuildKernel::start_bin(&bin).unwrap();
-        let race_log = race_owner.trust_log_path().map(std::path::Path::to_path_buf).expect("trust log");
-        let mut worker_d = BuildKernel::start_bin_with_trust(&bin, None, Some(race_log.clone()), false, None).unwrap();
-        let lock_file = std::fs::OpenOptions::new().read(true).append(true).open(&race_log).unwrap();
-        lock_file.lock().unwrap();
-        worker_d.load_and_replay_bootstrap_async(
+        // 3. Mid-replay publication race: synchronize deterministically AFTER the initial pre-replay
+        //    check and replay_bootstrap_sections(), right before commit_bootstrap_sections(). A peer
+        //    appends STARTED to the shared trust log, and LoadAndReplayBootstrap MUST fail specifically
+        //    at publication time ("raced with elaboration start"), reset its kernel, and leave M1
+        //    uncommitted in the shared journal.
+        let race_log = dir.join("race-trust.log");
+        std::fs::write(&race_log, b"").unwrap();
+        let trust_race = std::sync::Mutex::new(TrustState::with_log(&race_log).unwrap());
+        let race_log_hook = race_log.clone();
+        *LOAD_REPLAY_BEFORE_COMMIT_HOOK.lock().unwrap() = Some(Box::new(move || {
+            let mut peer = TrustState::with_log(&race_log_hook).unwrap();
+            peer.mark_started().unwrap();
+        }));
+        let mut race_kernel = test_kernel();
+        let mut race_ep = Endpoint::local();
+        let mut race_frozen = None;
+        let mut race_reqs = Vec::new();
+        send(&mut race_reqs, &Request::LoadAndReplayBootstrap(
             Some((base_img.clone(), vec![(0, h0)])),
             BootstrapSections {
                 partial_axioms: Vec::new(),
@@ -7568,27 +7631,23 @@ mod tests {
                      at1.clone()),
                 ],
             },
-            vec![(0, h0), (1, h1)],
-        ).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        use std::io::Write as _;
-        (&lock_file).write_all(&[TRUST_TAG_STARTED]).unwrap();
-        lock_file.unlock().unwrap();
-        drop(lock_file);
-        let race_err = worker_d.await_bootstrap_image().expect_err("mid-replay STARTED must abort trust publication");
-        assert!(
-            race_err.contains("raced with elaboration start") || race_err.contains("before elaboration starts"),
-            "{race_err}"
-        );
-        assert!(worker_d.alive(), "race abort must leave worker alive");
+        )).unwrap();
+        send(&mut race_reqs, &Request::Declared(name(&st, b_n))).unwrap();
+        send(&mut race_reqs, &Request::Quit).unwrap();
+        let mut race_out = Vec::new();
+        requests(&mut race_kernel, &mut race_reqs.as_slice(), &mut race_out, &mut race_ep, &mut race_frozen, &trust_race).unwrap();
+        let mut race_cur = race_out.as_slice();
+        let race_err = receive::<Response>(&mut race_cur).unwrap().result.unwrap_err();
+        assert!(race_err.contains("raced with elaboration start"), "must fail at publication check, got: {race_err}");
+        assert_eq!(receive::<Response>(&mut race_cur).unwrap().result.unwrap(), [0u8], "raced replay must reset kernel");
+        assert!(!trust_race.lock().unwrap().committed.contains(&(1, h1)), "raced replay must not trust M1 locally");
+
         let mut worker_e = BuildKernel::start_bin_with_trust(&bin, None, Some(race_log), false, None).unwrap();
         worker_e.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
         worker_e.register_modules(&[(1, "M1".into())]).unwrap();
         let race_imp_err = worker_e.import_section(m1, at1).expect_err("raced replay must not commit M1 to trust log");
         assert!(race_imp_err.contains("uncommitted"), "{race_imp_err}");
         drop(worker_e);
-        drop(worker_d);
-        drop(race_owner);
 
         // 4. await_restage returns Err instead of panicking if the worker dies before replying.
         let mut doomed = BuildKernel::start_bin(&bin).unwrap();
@@ -7681,12 +7740,54 @@ mod tests {
             assert!(full_log.try_append_atomic(&[TRUST_TAG_STARTED]).is_err());
         }
 
-        // 3. A torn record hiding a later STARTED marker fails closed on try_sync_from_log.
-        let torn_path = dir.join("torn.log");
-        let mut torn_bytes = vec![TRUST_TAG_COMMITTED; 10];
-        torn_bytes.push(TRUST_TAG_STARTED);
-        std::fs::write(&torn_path, &torn_bytes).unwrap();
-        assert!(TrustState::with_log(&torn_path).is_err(), "torn trust log record must fail closed");
+        // 3. A 36-byte torn COMMITTED record (missing 1 byte) must NOT swallow a peer's 1-byte
+        //    STARTED marker into a valid-looking 37-byte record; mark_started must validate the
+        //    tail under the exclusive lock and fail closed without appending.
+        let torn36_path = dir.join("torn36.log");
+        std::fs::write(&torn36_path, b"").unwrap();
+        let mut running_peer = TrustState::with_log(&torn36_path).unwrap();
+        let mut torn36 = vec![0x22u8; 36];
+        torn36[0] = TRUST_TAG_COMMITTED;
+        std::fs::write(&torn36_path, &torn36).unwrap();
+        let err36 = running_peer.mark_started().expect_err("mark_started must reject a 36-byte torn COMMITTED tail");
+        assert!(err36.contains("truncated COMMITTED"), "{err36}");
+        assert!(!running_peer.build_started);
+        assert_eq!(std::fs::metadata(&torn36_path).unwrap().len(), 36, "STARTED byte must not be appended to torn record");
+        assert!(TrustState::with_log(&torn36_path).is_err(), "torn 36-byte trust log must fail closed on reload");
+
+        // 3b. Post-install trust journal failures in ImportCachedSection and CommitModule must exit
+        //     `requests()` (making the mutated kernel irreversible) rather than returning an ordinary
+        //     recoverable RPC error that lets callers reuse a kernel containing the failed module.
+        let ro_log_cached = dir.join("ro-cached.log");
+        std::fs::write(&ro_log_cached, b"").unwrap();
+        let mut ts_cached = TrustState::new();
+        ts_cached.log = Some(TrustLog { file: std::fs::File::open(&ro_log_cached).unwrap(), read_offset: 0 });
+        let trust_cached = std::sync::Mutex::new(ts_cached);
+        let mut cached_reqs = Vec::new();
+        send(&mut cached_reqs, &Request::RegisterModule { index: 0, name: "M0".into() }).unwrap();
+        send(&mut cached_reqs, &Request::ImportCachedSection(m0.clone(), at0.clone())).unwrap();
+        send(&mut cached_reqs, &Request::Quit).unwrap();
+        let mut cached_out = Vec::new();
+        let cached_res = requests(&mut test_kernel(), &mut cached_reqs.as_slice(), &mut cached_out, &mut Endpoint::local(), &mut None, &trust_cached);
+        let cached_err = cached_res.expect_err("post-import trust failure must terminate requests()");
+        assert!(cached_err.contains("post-import trust log failure"), "{cached_err}");
+
+        let ro_log_commit = dir.join("ro-commit.log");
+        std::fs::write(&ro_log_commit, b"").unwrap();
+        let mut ts_commit = TrustState::new();
+        ts_commit.build_started = true;
+        ts_commit.begun.insert(0);
+        ts_commit.log = Some(TrustLog { file: std::fs::File::open(&ro_log_commit).unwrap(), read_offset: 0 });
+        let trust_commit = std::sync::Mutex::new(ts_commit);
+        let mut commit_reqs = Vec::new();
+        send(&mut commit_reqs, &Request::RegisterModule { index: 0, name: "M0".into() }).unwrap();
+        send(&mut commit_reqs, &Request::BeginModule(m0.clone())).unwrap();
+        send(&mut commit_reqs, &Request::CommitModule(Provenance::Source)).unwrap();
+        send(&mut commit_reqs, &Request::Quit).unwrap();
+        let mut commit_out = Vec::new();
+        let commit_res = requests(&mut test_kernel(), &mut commit_reqs.as_slice(), &mut commit_out, &mut Endpoint::local(), &mut None, &trust_commit);
+        let commit_err = commit_res.expect_err("post-commit trust failure must terminate requests()");
+        assert!(commit_err.contains("post-commit trust log failure"), "{commit_err}");
 
         // 4. start_restage failure consumes its own reply and does not poison pending_imports / register_modules.
         let mut w = BuildKernel::start_bin(&bin).unwrap();
