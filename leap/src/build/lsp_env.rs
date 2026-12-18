@@ -1789,11 +1789,13 @@ impl LspSession {
                 }
                 if last_handler {
                     self.cx.e.complete_command_info(0, &top_ref);
-                    match self.cx.e.lean_meta_frontend_linters_with_trees(&top_ref) {
-                        Ok(trees) => cmd_info_trees = trees,
-                        Err(x) => {
+                    let kernel_ready = !self.cx.e.m.kernel.as_ref().is_some_and(|k| k.has_pending_imports());
+                    match super::driver::lint_command(&mut self.cx.e, &self.cx.unloaded, &mut stages, &top_ref, lint_in_place, kernel_ready) {
+                        Ok(Ok(trees)) => cmd_info_trees = trees,
+                        Ok(Err(x)) => {
                             let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
                         }
+                        Err(reason) => extra_diags.push(fatal_header_diagnostic(file_map, cmd_start, reason)),
                     }
                     if lint_in_place && let Err(x) = self.cx.e.report_task_logs(0) {
                         let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));

@@ -70,3 +70,13 @@ theorem asyncAbandonedLinted (h : True) : True := by
   exact asyncAbandonedLevels
 
 #check Nat
+
+-- Without `Elab.async`, linters run in place, before the proof's kernel check: they report its unused variable.
+set_option Elab.async false
+
+set_option Elab.async true in
+theorem asyncAbandonedLintedInPlace (h : True) : True := by
+  run_tac Lean.logWarning "in-place proof warning"
+  exact asyncAbandonedLevels
+
+def asyncAbandonedDefInPlace : asyncAbandonedType = asyncAbandonedType := rfl

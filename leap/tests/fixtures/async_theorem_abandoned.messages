@@ -34,3 +34,12 @@ Note: This linter can be disabled with `set_option linter.defProp false`
 69:2-69:41: warning: proof warning
 68:8-68:28: error: (kernel) unknown constant 'asyncAbandonedLevels'
 72:0-72:6: info: Nat : Type
+78:37-78:38: warning: Variable name `h` is not explicitly referenced.
+
+Hint: The binding can be removed (if unused) or named `_` (if used implicitly). Alternatively, prefix the name with `_` to silence this warning:
+  [apply] _h
+
+Note: This linter can be disabled with `set_option linter.unusedVariables false`
+79:2-79:50: warning: in-place proof warning
+78:8-78:35: error: (kernel) unknown constant 'asyncAbandonedLevels'
+82:4-82:28: error: (kernel) unknown constant 'asyncAbandonedType'
