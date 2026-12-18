@@ -2579,6 +2579,10 @@ fn indexed_constant_info<C: Core, const KERNEL: bool>(h: &mut H<C>, n: Name) -> 
     h.elab_held();
     let aux = match resolve(&h.elab_ref().m, n)? {
         Resolved::Indexed { i, axiom } => {
+            // The kernel never received an asynchronous theorem whose `commitConst` was never reached.
+            if KERNEL && h.elab_ref().m.is_commit_abandoned(i) {
+                return None;
+            }
             if let Some((c, _)) = h.exts.preliminary_consts.get(&i) {
                 return Some(c.clone());
             }
@@ -4249,6 +4253,15 @@ fn find_form_miss<C: Core>(
     }
     read_grind_constant(rt, name, value.as_ref().map(State::ref_handle));
     let Some(constant) = value.map(Constant::from) else { return Ok(Obj::scalar(0)) };
+    // An asynchronous theorem whose `commitConst` was never reached: its signature stays, its full information is
+    // `mkFallbackConstInfo`'s. The exported view (an axiom at the signature) and the signature need no full view.
+    if !matches!(form, Form::Val) && !public && commit_abandoned(&rt.host, n) {
+        let fallback = Constant::from(fallback_theorem_info(&mut rt.host, n));
+        return Ok(match form {
+            Form::Info => make_form(rt, fallback, Form::Info),
+            _ => some_obj(abandoned_async_constant_info(rt.tasks.owner_id(), &constant, &fallback)),
+        });
+    }
     let o = make_form(rt, constant, form);
     if let Some(i) = slot {
         rt.host.exts.find_memo.entries[i].forms[form as usize] = Some(State::from(o.clone()));
@@ -5041,6 +5054,75 @@ pub(super) fn induct_num_params_in_env<C: Core>(
     }
 }
 
+/// Number of constructors of inductive `name` in `env`.
+/// `Some(None)` if not an inductive; `None` for non-engine environments.
+pub(super) fn induct_num_ctors_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+) -> R<Option<Option<usize>>> {
+    let checked_env = match rt.host.exts.checked_env.as_ref().and_then(|c| Env::of_checked(env, c)) {
+        Some(checked) if !has_lean_async(checked) => checked,
+        _ => {
+            let checked = Env::of(env)?;
+            if !checked.engine() || has_lean_async(checked) {
+                return Ok(None);
+            }
+            checked
+        }
+    };
+    let name_any = name.erase();
+    if checked_env.engine() && checked_env.full() && !name_any.is_scalar() {
+        let id = checked_env.scope();
+        let consts = checked_env.constants();
+        if (id == 0 || rt.host.exts.realizations.active() == id) && constants_ref(consts).extra.is_none() {
+            let public = checked_env.exporting();
+            let generation = memo_generation(&mut rt.host);
+            let bindings = &constants_ref(consts).bindings;
+            if let Some(i) = rt.host.exts.find_memo.get(name_any, bindings, public, generation) {
+                let entry = &rt.host.exts.find_memo.entries[i];
+                let v = entry.value.ref_handle();
+                if v.is_scalar() {
+                    return Ok(Some(None));
+                }
+                if let Ok(ci) = v.downcast::<lean_rt::views::ConstantInfo>() {
+                    return match ci.view() {
+                        lean_rt::views::ConstantInfoView::InductInfo(ind) => {
+                            let mut n = 0usize;
+                            let mut cs = ind.val().ctors();
+                            while let Some((_, tail)) = cs.uncons() {
+                                n += 1;
+                                cs = tail;
+                            }
+                            Ok(Some(Some(n)))
+                        }
+                        _ => Ok(Some(None)),
+                    };
+                }
+            }
+        }
+    }
+    let res = find_constant(rt, checked_env, name_any)?;
+    let Ok(opt) = res.borrow().downcast::<lean_rt::view::Opt<lean_rt::views::ConstantInfo>>() else {
+        return Ok(None);
+    };
+    match opt.get() {
+        Some(ci) => match ci.view() {
+            lean_rt::views::ConstantInfoView::InductInfo(ind) => {
+                let mut n = 0usize;
+                let mut cs = ind.val().ctors();
+                while let Some((_, tail)) = cs.uncons() {
+                    n += 1;
+                    cs = tail;
+                }
+                Ok(Some(Some(n)))
+            }
+            _ => Ok(Some(None)),
+        },
+        None => Ok(Some(None)),
+    }
+}
+
 /// The constant `name` of `env` (both borrowed), an `Option ConstantInfo`.
 fn find_constant<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) -> R<Obj> {
     find_form(rt, env, name, Form::Info)
@@ -5075,6 +5157,8 @@ lean_rt::prim! {
             None
         } else {
             with_kernel_environment(rt, checked_env, |rt| {
+                // The kernel never received an asynchronous theorem whose `commitConst` was never reached.
+                if commit_abandoned(&rt.host, n) { return Ok(Some(Obj::scalar(0))); }
                 if hidden(rt, checked_env, n) || rt.elab().m.find_kernel(n).is_none() { return Ok(None); }
                 let replacement = rt.elab().m.checked_kernel_replacement(n).map_err(|e| lean_rt::interp::Trap(format!("{e:?}")))?;
                 if let Some(c) = replacement {
@@ -5114,8 +5198,8 @@ lean_rt::prim! {
         if !checked_env.engine() || has_lean_async(checked_env) {
             return rt.fallback_fn((env, name, skip_realize));
         }
-        let _meter = super::meters::enter(super::meters::Kind::Environment);
-        let r = find_constant(rt, checked_env, name.borrow())?;
+        // `Task (Option AsyncConstantInfo)`.
+        let r = find_form(rt, checked_env, name.borrow(), Form::Async)?;
         Ok(Obj::completed_task(r, rt.tasks.owner_id()))
     }
 }
@@ -5137,6 +5221,41 @@ fn async_constant_info(owner: usize, constant: &Constant) -> Obj {
     let mut o = Obj::ctor(0, [cv.field(0).to_owned(), sig, ci], 1);
     o.set_scalar_field::<u8>(3, 0, info_kind(c) as u8);
     o
+}
+
+/// The `AsyncConstantInfo` of an asynchronous theorem whose `commitConst` was never reached: its committed signature
+/// (`constant`'s), and `fallback` (`mkFallbackConstInfo`) as its full information.
+fn abandoned_async_constant_info(owner: usize, constant: &Constant, fallback: &Constant) -> Obj {
+    let cv = constant_val(constant.ref_handle());
+    let (sig, ci) = (Obj::completed_task(cv.to_owned(), owner), Obj::completed_task(fallback.ref_handle().to_owned(), owner));
+    let mut o = Obj::ctor(0, [cv.field(0).to_owned(), sig, ci], 1);
+    o.set_scalar_field::<u8>(3, 0, info_kind(fallback.ref_handle()) as u8);
+    o
+}
+
+/// Whether the constant `n` the elaborator sees is an asynchronous theorem whose `commitConst` was never reached.
+fn commit_abandoned<C: Core>(h: &H<C>, n: Name) -> bool {
+    let m = &h.elab_ref().m;
+    matches!(C::resolve(m, n), Some(Resolved::Indexed { i, .. }) if m.is_commit_abandoned(i))
+}
+
+/// Lean's `mkFallbackConstInfo n .thm`: a theorem without universe parameters of type `sorryAx Prop true`, proved
+/// by `sorryAx (sorryAx Prop true) true`.
+fn fallback_theorem_info<C: Core>(h: &mut H<C>, n: Name) -> State {
+    let c = {
+        let st = h.elab_held().m.st();
+        let sorry = st.names.of("sorryAx");
+        let tt = st.names.of("Bool.true");
+        let tt = st.cnst(tt, &[]);
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let f = st.cnst(sorry, &[one]);
+        let prop = st.prop();
+        let ty = st.apps(f, &[prop, tt]);
+        let f = st.cnst(sorry, &[crate::level::LevelStore::ZERO]);
+        let value = st.apps(f, &[ty, tt]);
+        Const { name: n, lparams: Vec::new(), ty, kind: Kind::Thm { value: value.into(), all: crate::env::Block::Alone }, unsafe_: false }
+    };
+    State::from(encode_constant_info(h, &c))
 }
 
 /// Lean's `ConstantKind` of a `ConstantInfo` constructor.
@@ -12269,9 +12388,9 @@ fn run_init_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, decl: Ref<'_, lean::Nam
 
 /// `addDecl` of an `inductDecl lparams nparams types isUnsafe` (`a` as `add_decl` takes them) from a command
 /// elaborator: the kernel declares the block, whose types, constructors and recursors are the module's constants.
-/// An `inductDecl` (borrowed): its universe parameters, parameter count, types with their constructors, and whether
-/// it is unsafe; `None` when the parameter count is outside the kernel index range.
-type InductDecl = (Vec<Name>, u32, Vec<(Name, crate::expr::Expr, Vec<(Name, crate::expr::Expr)>)>, bool);
+/// An `inductDecl` (borrowed): its universe parameters, parameter count (`None` when it is outside the kernel index
+/// range), types with their constructors, and whether it is unsafe.
+type InductDecl = (Vec<Name>, Option<u32>, Vec<(Name, crate::expr::Expr, Vec<(Name, crate::expr::Expr)>)>, bool);
 
 /// The elements of the `List` `l`.
 fn list_elems(mut l: Ref<'_>) -> Vec<Ref<'_>> {
@@ -12283,11 +12402,9 @@ fn list_elems(mut l: Ref<'_>) -> Vec<Ref<'_>> {
     v
 }
 
-fn decode_inductive<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Option<InductDecl>> {
+fn decode_inductive<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<InductDecl> {
     let lparams: Vec<Name> = list_elems(d.field(0)).into_iter().map(|n| super::syntax::native_name_ref(&mut rt.host, n)).collect();
-    let Some(nparams) = d.field(1).downcast::<lean_rt::view::Nat>().ok().and_then(|n| n.to_machine()) else {
-        return Ok(None);
-    };
+    let nparams = d.field(1).downcast::<lean_rt::view::Nat>().map_err(lean_rt::interp::Trap)?.to_machine();
     let unsafe_ = d.scalar_field::<u8>(3, 0) != 0;
     let mut types = Vec::new();
     for t in list_elems(d.field(2)) {
@@ -12300,7 +12417,7 @@ fn decode_inductive<C: Core>(rt: &mut Rt<H<C>>, d: Ref<'_>) -> R<Option<InductDe
         }
         types.push((name, ty, ctors));
     }
-    Ok(Some((lparams, nparams, types, unsafe_)))
+    Ok((lparams, nparams, types, unsafe_))
 }
 
 /// `IO.CancelToken` is an optional token whose `setRef` Lean's `checkInterrupted` reads.
@@ -12355,90 +12472,130 @@ fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bool
 }
 
 fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bool, limits: &crate::kernel::worker::Limits) -> R<Obj> {
-    let added: crate::meta::R<Vec<Name>> = match if d.is_scalar() { 4 } else { d.obj_tag() } {
-        0..=3 | 5 => {
-            let aux = decode_decls(rt, d)?;
-            let mutual = d.obj_tag() == 5;
-            if mutual && let Some(report) = mutual_header_error(rt.elab(), &aux) {
-                let ex = super::kernel_exception::exception_object(rt, Some(&report), "")?;
-                return Ok(Obj::ctor(0, [ex], 0));
-            }
-            // The kernel's check of the declarations' terms.
-            if let Some((name, kind, e)) = aux.iter().find_map(|x| rt.elab().lean_const_term_fault(x).map(|(k, e)| (x.name, k, e))) {
-                let ex = super::kernel_exception::decl_term_exception(rt, kind, name, e)?;
-                return Ok(Obj::ctor(0, [ex], 0));
-            }
-            // A kernel environment (`Kernel.Environment`, six fields) has no exported view.
-            let exporting = env.exporting();
-            let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
-            let elab = rt.elab();
-            (|| {
-                let export = super::LeanExport { exporting, force: false, private_in_public: false };
-                let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, export)).collect::<crate::meta::R<Vec<_>>>()?;
-                if check {
-                    elab.m.check_declaration_batch(&decls.iter().map(|(c, _)| c).collect::<Vec<_>>(), mutual, limits)?;
-                }
-                for (c, export) in decls {
-                    if let Err(e) = elab.publish_lean_const(c, export, limits.check_limit()) {
-                        elab.m.retract_declarations(&names)?;
-                        return Err(e);
-                    }
-                }
-                Ok(names)
-            })()
-        }
-        // `quotDecl`, as `environment::add_quot` adds it: nothing when the environment has the primitives.
-        4 => {
-            let elab = rt.elab();
-            (|| {
-                let cs = elab.quotient_primitives()?;
-                let names: Vec<Name> = cs.iter().map(|c| c.name).collect();
-                if check {
-                    elab.m.check_declaration_batch(&cs.iter().collect::<Vec<_>>(), false, limits)?;
-                }
-                for c in cs {
-                    if let Err(e) = elab.publish_lean_const(c, crate::modules::Exported::AsIs, limits.check_limit()) {
-                        elab.m.retract_declarations(&names)?;
-                        return Err(e);
-                    }
-                }
-                Ok(names)
-            })()
-        }
-        6 => match decode_inductive(rt, d)? {
-            Some((lparams, nparams, types, unsafe_)) => rt.elab().add_lean_inductive(lparams, nparams, types, unsafe_),
-            None => Err(crate::meta::Ex::error("invalid inductive datatype, number of parameters is too big")),
-        },
-        _ => Err(crate::meta::Ex::error("addDecl: an unknown kind of declaration")),
+    let outer = if env.engine() {
+        let view = hidden_constants(rt, env.epoch());
+        Some(rt.elab().m.replace_branch_view(view))
+    } else {
+        None
     };
-    match added {
-        Ok(names) => {
-            let module = rt.elab().module;
-            rt.elab().m.limit_pending_declarations(&names, limits.heartbeats, limits.max_rec_depth);
-            let installations = installed(rt, names.iter().copied());
-            let epoch = rt.host.exts.enter_constants_epoch(module, env.epoch(), &installations);
-            let mut out = with_epoch(rt, env, epoch);
-            // Lean's `addDeclCheck` changes the kernel environment alone: `Environment.addDeclCore` adds the constants to
-            // the collections of `asyncConstsMap` the environment had.
-            if env.full() {
-                out.set(3, env.get().field(3).to_owned());
+    let result = (|| -> R<Obj> {
+        let added: crate::meta::R<Vec<Name>> = match if d.is_scalar() { 4 } else { d.obj_tag() } {
+            0..=3 | 5 => {
+                let aux = decode_decls(rt, d)?;
+                let mutual = d.obj_tag() == 5;
+                if mutual && let Some(report) = mutual_header_error(rt.elab(), &aux) {
+                    let ex = super::kernel_exception::exception_object(rt, Some(&report), "")?;
+                    return Ok(Obj::ctor(0, [ex], 0));
+                }
+                // The kernel's check of the declarations' terms.
+                if let Some((name, kind, e)) = aux.iter().find_map(|x| rt.elab().lean_const_term_fault(x).map(|(k, e)| (x.name, k, e))) {
+                    let ex = super::kernel_exception::decl_term_exception(rt, kind, name, e)?;
+                    return Ok(Obj::ctor(0, [ex], 0));
+                }
+                // A kernel environment (`Kernel.Environment`, six fields) has no exported view.
+                let exporting = env.exporting();
+                let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
+                super::supersede_hidden(rt, &names).map_err(lean_rt::interp::Trap)?;
+                let elab = rt.elab();
+                (|| {
+                    let export = super::LeanExport { exporting, force: false, private_in_public: false };
+                    let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, export)).collect::<crate::meta::R<Vec<_>>>()?;
+                    if check {
+                        elab.m.check_declaration_batch(&decls.iter().map(|(c, _)| c).collect::<Vec<_>>(), mutual, limits)?;
+                    }
+                    for (c, export) in decls {
+                        if let Err(e) = elab.publish_lean_const(c, export, limits.check_limit()) {
+                            elab.m.retract_declarations(&names)?;
+                            return Err(e);
+                        }
+                    }
+                    Ok(names)
+                })()
             }
-            Ok(Obj::ctor(1, [out], 0))
+            // `quotDecl`, as `environment::add_quot` adds it: nothing when the environment has the primitives.
+            4 => {
+                let cs = match rt.elab().quotient_primitives() {
+                    Ok(cs) => cs,
+                    Err(e) => {
+                        let text = super::messages::ex_text(rt, &e);
+                        let report = rt.elab().m.take_kernel_report();
+                        let ex = super::kernel_exception::exception_object(rt, report.as_ref(), &text)?;
+                        return Ok(Obj::ctor(0, [ex], 0));
+                    }
+                };
+                let names: Vec<Name> = cs.iter().map(|c| c.name).collect();
+                super::supersede_hidden(rt, &names).map_err(lean_rt::interp::Trap)?;
+                let elab = rt.elab();
+                (|| {
+                    if check {
+                        elab.m.check_declaration_batch(&cs.iter().collect::<Vec<_>>(), false, limits)?;
+                    }
+                    for c in cs {
+                        if let Err(e) = elab.publish_lean_const(c, crate::modules::Exported::AsIs, limits.check_limit()) {
+                            elab.m.retract_declarations(&names)?;
+                            return Err(e);
+                        }
+                    }
+                    Ok(names)
+                })()
+            }
+            6 => {
+                let (lparams, nparams, types, unsafe_) = decode_inductive(rt, d)?;
+                if let Some(refusal) = rt.elab().inductive_term_refusal(&types) {
+                    let ex = match refusal {
+                        super::InductRefusal::Term(kind, name, e) => super::kernel_exception::decl_term_exception(rt, kind, name, e)?,
+                        super::InductRefusal::Other(text) => super::kernel_exception::exception_object(rt, None, &text)?,
+                    };
+                    return Ok(Obj::ctor(0, [ex], 0));
+                }
+                match nparams {
+                    Some(nparams) => rt.elab().add_lean_inductive(lparams, nparams, types, unsafe_),
+                    None => Err(crate::meta::Ex::error("invalid inductive datatype, number of parameters is too big")),
+                }
+            }
+            _ => Err(crate::meta::Ex::error("addDecl: an unknown kind of declaration")),
+        };
+        match added {
+            Ok(names) => {
+                let module = rt.elab().module;
+                rt.elab().m.limit_pending_declarations(&names, limits.heartbeats, limits.max_rec_depth);
+                let installations = installed(rt, names.iter().copied());
+                let epoch = rt.host.exts.enter_constants_epoch(module, env.epoch(), &installations);
+                let mut out = with_epoch(rt, env, epoch);
+                // Lean's `addDeclCheck` changes the kernel environment alone: `Environment.addDeclCore` adds the constants to
+                // the collections of `asyncConstsMap` the environment had.
+                if env.full() {
+                    out.set(3, env.get().field(3).to_owned());
+                }
+                Ok(Obj::ctor(1, [out], 0))
+            }
+            Err(e) => {
+                let text = super::messages::ex_text(rt, &e);
+                let report = rt.elab().m.take_kernel_report();
+                let ex = super::kernel_exception::exception_object(rt, report.as_ref(), &text)?;
+                Ok(Obj::ctor(0, [ex], 0))
+            }
         }
-        Err(e) => {
-            let text = super::messages::ex_text(rt, &e);
-            let report = rt.elab().m.take_kernel_report();
-            let ex = super::kernel_exception::exception_object(rt, report.as_ref(), &text)?;
-            Ok(Obj::ctor(0, [ex], 0))
-        }
+    })();
+    if let Some(outer) = outer {
+        super::leave_caller(rt, outer);
     }
+    result
 }
 
 fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, nested_frontend: bool) -> R<Obj> {
     if !(rt.host.command && rt.host.realizing.is_empty() || nested_frontend) {
         return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type outside a command elaborator");
     }
-    let Some((lparams, nparams, types, unsafe_)) = decode_inductive(rt, call.decl)? else {
+    let (lparams, nparams, types, unsafe_) = decode_inductive(rt, call.decl)?;
+    if let Some(refusal) = rt.elab().inductive_term_refusal(&types) {
+        let opts = lean_rt::calls::core_options(rt, call.ctx)?;
+        return match refusal {
+            super::InductRefusal::Term(kind, name, e) => super::kernel_exception::decl_term_error(rt, kind, name, e, opts.borrow()),
+            super::InductRefusal::Other(text) => super::kernel_exception::kernel_error(rt, None, &text, opts.borrow()),
+        };
+    }
+    let Some(nparams) = nparams else {
         return super::boundary::meta_error(rt, "invalid inductive datatype, number of parameters is too big");
     };
     if let Err(e) = super::boundary::commit_command_aux(rt, call.ctx, call.state)? {

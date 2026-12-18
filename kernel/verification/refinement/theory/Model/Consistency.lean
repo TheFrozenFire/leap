@@ -861,7 +861,7 @@ private theorem quotSoundReadExpr_conv {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
 
 private theorem read_bound_c {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
     {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup} {n m : Nat}
-    {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)} {i : Nat} {v : Var n}
+    {Ξ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)} {i : Nat} {v : Var n}
     (hlt : i < n) (hv : v.val = n - 1 - i) :
     Reads E R ρ ps hnd Ξ φ (.bound i) (.var v) := by
   have : v = ⟨n - 1 - i, by omega⟩ := Fin.ext hv
@@ -870,7 +870,7 @@ private theorem read_bound_c {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ} {pre 
 
 private theorem reads_const_coord {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     {c : Name} {us : List ULevel} {e : Expr ζ ps.length n}
     (h : Reads E R ρ ps hnd Ξ φ (.const c us) e) :
     ∃ rc, ρ.coord c = some rc := by
@@ -1161,15 +1161,24 @@ private theorem stepOK_of_standardAxioms (P : Pred) (hax : StandardAxioms P) :
         exact .quotSound ηeq₀ ηquot₀ hblkEq₀ (quotSoundReadExpr_conv hE₀ hblkEq₀)
 
 /-- If every safe axiom row of the checked prefix is one of the three standard axioms at its
-canonical statement, no closed term of the environment has type `∀ P : Prop, P` (which implies
-`P.E.Con`). -/
-theorem K_consistent {k : K} (_h : Inv k) (P : Pred)
+canonical statement, the environment `P.E` has a Metalean set-theoretic model (`Env.Model.{0} P.E`). -/
+theorem K_model {k : K} (_h : Inv k) (P : Pred)
     (_hP : P.rows = logical (checkedPrefix k.entries))
     (hax : StandardAxioms P) :
-    ¬ ∃ e : Expr P.ζ 0 0, P.E[.nil] ⊢ e : .falseTy := by
+    Nonempty (Env.Model.{0} P.E) := by
   have hStepOK : Env.Prefix.ForallEnv (StepOK Entry.SetSupported) P.pre :=
     stepOK_of_standardAxioms P hax P.pre .refl P.supported P.wf
   obtain ⟨⟨m, _⟩⟩ := classical_model_exists_setSupported punitModel P.pre P.wf hStepOK
+  exact ⟨m⟩
+
+/-- If every safe axiom row of the checked prefix is one of the three standard axioms at its
+canonical statement, no closed term of the environment has type `∀ P : Prop, P` (which implies
+`P.E.Con`). -/
+theorem K_consistent {k : K} (h : Inv k) (P : Pred)
+    (hP : P.rows = logical (checkedPrefix k.entries))
+    (hax : StandardAxioms P) :
+    ¬ ∃ e : Expr P.ζ 0 0, P.E[.nil] ⊢ e : .falseTy := by
+  obtain ⟨m⟩ := K_model h P hP hax
   exact (model_sound P.wf m).2.1
 
 end Model

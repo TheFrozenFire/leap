@@ -469,3 +469,22 @@ fn nested_realization_keeps_its_export_form() {
 fn unexposed_module_definitions_fun_induction() {
     check_project(&[("CompPoly", include_str!("../fixtures/funind_unexposed_module.lean"))]);
 }
+
+/// A congruence theorem two proofs of a module realize is one of its constants, with one `exportedAxiomsExt` entry, as
+/// stock exports it.
+#[test]
+fn a_constant_realized_twice_has_one_exported_axioms_entry() {
+    let project = check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/exported_axioms_twice_a.lean")),
+        ("CompPoly", include_str!("../fixtures/exported_axioms_twice_root.lean")),
+    ]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(messages.contains("names 1, constants 1, axiom entries 1"), "{messages}");
+}
+
+/// The splitter an attribute realizes after its definition compiles (`@[grind]`'s equations of an overlapping match)
+/// compiles, as within stock's realization, and code that uses it compiles.
+#[test]
+fn attribute_realized_splitter_compiles() {
+    check_project(&[("CompPoly", include_str!("../fixtures/attr_realized_splitter.lean"))]);
+}

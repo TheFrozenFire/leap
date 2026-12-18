@@ -31,7 +31,7 @@ set -uo pipefail
 out=$(realpath -m "$1")
 repo=$(pwd)
 source "$repo/bench/lean-version.sh"
-S=$HOME/code/leap-scratch
+S=${SCRATCH:-$HOME/code/leap-scratch}
 BIN=$repo/leap/target/release/leap-elab
 TC=$HOME/.elan/toolchains/$LEAN_ELAN/bin
 set=$S/deps/leap/$(python3 -B bench/leapmeta-key.py dir HEAD)
@@ -4008,34 +4008,40 @@ for mod in plan_data.get("modules", []):
         mod["olean"] = str(ws / ".lake/build/lib/lean/TightHb/OkAfter.olean")
 u_plan = tmp / "unsupervised-plan.json"
 u_plan.write_text(json.dumps(plan_data))
-unsupervised_out = tmp / "unsupervised-out"
-unsupervised_out.mkdir(parents=True, exist_ok=True)
 u_env = base_env.copy()
 u_env["LEAP_TOOLCHAIN"] = str(TC_SET)
 u_env["LEAP_TEST_OLEAN_FAULT"] = "post-commit-store:DefaultLim.Heavy"
 u_env.pop("LEAP_BUILD_RECOVERY", None)
 u_env.pop("LEAP_BUILD_STRIPE", None)
 u_env.pop("LEAP_BUILD_CHECKPOINTS", None)
-u_proc = sp.run(
-    [
-        str(BIN), "build-worker",
-        "--plan", str(u_plan),
-        str(TC_SET),
-        str(unsupervised_out),
-        "DefaultLim.Heavy",
-        "TightHb.OkAfter",
-    ],
-    cwd=ws, env=u_env, text=True, stdout=sp.PIPE, stderr=sp.STDOUT,
-)
-assert u_proc.returncode == 0, f"build-worker crashed:\n{u_proc.stdout}"
-u_rows = read_rows(unsupervised_out / "status.jsonl")
-ur = u_rows.get("DefaultLim.Heavy")
-assert ur is not None and ur["status"] == "failed" and ur["stage"] == "olean", (ur, u_proc.stdout)
-assert "injected post-commit-store failure" in ur["reason"], ur
-ur2 = u_rows.get("TightHb.OkAfter")
-assert ur2 is not None and ur2["status"] == "failed" and "kernel tainted" in ur2["reason"], (ur2, u_proc.stdout)
+
+def direct_build(case, *targets):
+    out = tmp / case
+    p = sp.run(
+        [str(BIN), "build-worker", "--plan", str(u_plan), str(TC_SET), str(out), *targets],
+        cwd=ws, env=u_env, text=True, stdout=sp.PIPE, stderr=sp.STDOUT,
+    )
+    assert p.returncode == 0, f"build-worker crashed:\n{p.stdout}"
+    return read_rows(out / "status.jsonl")
+
+def check_retirement(case):
+    rows = direct_build(case, "DefaultLim.Heavy", "TightHb.OkAfter")
+    failed = rows["DefaultLim.Heavy"]
+    assert failed["status"] == "failed" and failed["stage"] == "olean", failed
+    assert "injected post-commit-store failure" in failed["reason"], failed
+    sibling = rows["TightHb.OkAfter"]
+    assert sibling["status"] == "failed" and "kernel tainted" in sibling["reason"], sibling
+    assert not sibling.get("cached"), sibling
+
+check_retirement("unsupervised-out")
 assert not (home / ".cache/leap/modules").exists() or not any((home / ".cache/leap/modules").rglob("*")), "unsupervised post-commit failure wrote user cache"
 assert not (home / ".cache/leap/index").exists() or not any((home / ".cache/leap/index").rglob("*")), "unsupervised post-commit failure wrote user index"
+
+# 6d. Even a warm sibling needs a live kernel to restore its cached section.
+direct_build("prime", "TightHb.OkAfter")
+hit = direct_build("warm", "TightHb.OkAfter")["TightHb.OkAfter"]
+assert hit["status"] == "built" and hit.get("cached"), hit
+check_retirement("unsupervised-warm")
 
 print("ok (0/0+default convert, timeout+maxRecDepth typed refusal & source retry, zero option leakage, post-commit supervised recovery & unsupervised fail-closed)")
 PY
@@ -5345,9 +5351,14 @@ rm -rf "$adn_dir" "$adn_home"
 
 # Two concurrent `lake-options` processes on a fresh `frontend-options.json` must both succeed via unique temp files.
 foc_dir=$(mktemp -d "${TMPDIR:-/tmp}/leap-foc-XXXXXX")
+foc_home=$w/home-foc
+mkdir -p "$foc_home/.cache/leap/toolchains"
+ln -sfn "$set" "$foc_home/.cache/leap/toolchains/$LEAN_ELAN"
 foc_detail=$(
   set -euo pipefail
+  export HOME="$foc_home"
   mkdir -p "$foc_dir/ws" "$foc_dir/out"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$foc_dir/ws/lean-toolchain"
   cat > "$foc_dir/ws/lakefile.lean" <<'LEAN'
 import Lake
 open Lake DSL
@@ -5357,14 +5368,14 @@ lean_lib Foc where
 LEAN
   printf 'def x := 1\n' > "$foc_dir/ws/Foc.lean"
   # Warm the resolver set once, then remove frontend-options.json and race two concurrent lake-options writers.
-  "$LEAP_ELAB" lake-options "$foc_dir/ws" Foc > "$foc_dir/out/warm.json"
+  "$BIN" lake-options "$foc_dir/ws" Foc > "$foc_dir/out/warm.json"
   for rdir in "$HOME/.cache/leap/resolver"/*; do
     rm -f "$rdir/frontend-options.json" "$rdir"/frontend-options.json.tmp*
   done
   rm -rf "$HOME/.cache/leap/options"
-  "$LEAP_ELAB" lake-options "$foc_dir/ws" Foc > "$foc_dir/out/p1.json" 2> "$foc_dir/out/p1.err" &
+  "$BIN" lake-options "$foc_dir/ws" Foc > "$foc_dir/out/p1.json" 2> "$foc_dir/out/p1.err" &
   pid1=$!
-  "$LEAP_ELAB" lake-options "$foc_dir/ws" Foc > "$foc_dir/out/p2.json" 2> "$foc_dir/out/p2.err" &
+  "$BIN" lake-options "$foc_dir/ws" Foc > "$foc_dir/out/p2.json" 2> "$foc_dir/out/p2.err" &
   pid2=$!
   rc1=0; rc2=0
   wait "$pid1" || rc1=$?
@@ -5388,4 +5399,4 @@ LEAN
 ) 2>&1
 foc_rc=$?
 row frontend-options-concurrent-write $(( foc_rc == 0 )) "$foc_detail"
-rm -rf "$foc_dir"
+rm -rf "$foc_dir" "$foc_home"

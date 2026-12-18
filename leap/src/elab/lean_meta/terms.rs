@@ -1902,6 +1902,91 @@ fn spine_args<'a, C: Core>(rt: &mut Rt<H<C>>, mut h: E<'a>) -> R<smallvec::Small
     Ok(args)
 }
 
+/// The Lean term of the engine's term `e`: each largest subterm the engine has a Lean object converted to is that
+/// object, as Lean's own operations return the very objects they were given (an assignment's value, a subterm of the
+/// body `mkLambdaFVars` closes); the nodes above them are Lean's, and every other subterm is a handle.
+pub(super) fn lean_term<C: Core>(rt: &mut Rt<H<C>>, e: crate::expr::Expr) -> R<Obj<lean::Expr>> {
+    let mut memo = FxHashMap::default();
+    Ok(match lean_term_go(rt, e, &mut memo)? {
+        Some(o) => o,
+        None => expr(&mut rt.host, e),
+    })
+}
+
+/// `lean_term` of `e` when it differs from `e`'s handle.
+fn lean_term_go<C: Core>(
+    rt: &mut Rt<H<C>>, e: crate::expr::Expr, memo: &mut FxHashMap<crate::expr::Expr, Option<Obj<lean::Expr>>>,
+) -> R<Option<Obj<lean::Expr>>> {
+    use crate::expr::E;
+    if let Some(r) = memo.get(&e) {
+        return Ok(r.clone());
+    }
+    if let Some(o) = rt.host.hs.conv_rev_expr(e) {
+        memo.insert(e, Some(o.clone()));
+        return Ok(Some(o));
+    }
+    let node = rt.elab().m.st_ref().get(e);
+    macro_rules! sub {
+        ($x:expr, $r:expr) => {
+            match $r { Some(o) => o, None => expr(&mut rt.host, $x) }
+        };
+    }
+    let r = match node {
+        E::App(f, a) => {
+            let (rf, ra) = (lean_term_go(rt, f, memo)?, lean_term_go(rt, a, memo)?);
+            if rf.is_none() && ra.is_none() { None } else { { let (f, a) = (sub!(f, rf), sub!(a, ra)); Some(mk_app(rt, f, a)?) } }
+        }
+        E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+            let (rt_, rb) = (lean_term_go(rt, t, memo)?, lean_term_go(rt, b, memo)?);
+            if rt_.is_none() && rb.is_none() {
+                None
+            } else {
+                let h = expr(&mut rt.host, e);
+                let (kind, name, bi) = match h.borrow().view(rt)? {
+                    ExprView::Lam(v) => (LAM, v.binder_name(rt)?.to_owned(), v.binder_info(rt)?),
+                    ExprView::ForallE(v) => (FORALL, v.binder_name(rt)?.to_owned(), v.binder_info(rt)?),
+                    _ => unreachable!("the handle of a binder"),
+                };
+                let (t, b) = (sub!(t, rt_), sub!(b, rb));
+                Some(mk_binding(rt, kind, name, t, b, bi)?)
+            }
+        }
+        E::Let(_, t, v, b, _) => {
+            let (rt_, rv, rb) = (lean_term_go(rt, t, memo)?, lean_term_go(rt, v, memo)?, lean_term_go(rt, b, memo)?);
+            if rt_.is_none() && rv.is_none() && rb.is_none() {
+                None
+            } else {
+                let h = expr(&mut rt.host, e);
+                let ExprView::LetE(view) = h.borrow().view(rt)? else { unreachable!("the handle of a let") };
+                let (name, nondep) = (view.decl_name(rt)?.to_owned(), view.nondep(rt)?);
+                let (t, v, b) = (sub!(t, rt_), sub!(v, rv), sub!(b, rb));
+                Some(mk_let(rt, name, t, v, b, nondep)?)
+            }
+        }
+        E::MData(_, y) => match lean_term_go(rt, y, memo)? {
+            None => None,
+            Some(ry) => {
+                let h = expr(&mut rt.host, e);
+                let ExprView::Mdata(view) = h.borrow().view(rt)? else { unreachable!("the handle of an mdata") };
+                let data = view.data(rt)?.to_owned();
+                Some(mk_mdata(rt, data, ry)?)
+            }
+        },
+        E::Proj(_, _, y) => match lean_term_go(rt, y, memo)? {
+            None => None,
+            Some(ry) => {
+                let h = expr(&mut rt.host, e);
+                let ExprView::Proj(view) = h.borrow().view(rt)? else { unreachable!("the handle of a projection") };
+                let (type_name, idx) = (view.type_name(rt)?.to_owned(), view.idx(rt)?.to_owned());
+                Some(mk_proj(rt, type_name, idx, ry)?)
+            }
+        },
+        _ => None,
+    };
+    memo.insert(e, r.clone());
+    Ok(r)
+}
+
 /// `instantiateMVars e`: each largest subterm with metavariables that the engine knows instantiated by the engine.
 pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>> {
     if (expr_flags(rt, e)? >> 41) & 3 == 0 {
@@ -1909,7 +1994,10 @@ pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>>
     }
     if let Some(x) = known_expr(&mut rt.host, e)? {
         let r = rt.elab().m.instantiate_mvars(x);
-        return Ok(expr(&mut rt.host, r));
+        if r == x {
+            return Ok(e.to_owned());
+        }
+        return lean_term(rt, r);
     }
     replace_at_any_depth(rt, e, &mut |rt, m, _| {
         if (expr_flags(rt, m)? >> 41) & 3 == 0 {
@@ -1917,7 +2005,10 @@ pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>>
         }
         if let Some(x) = known_expr(&mut rt.host, m)? {
             let r = rt.elab().m.instantiate_mvars(x);
-            return Ok(Step::Replace(expr(&mut rt.host, r)));
+            if r == x {
+                return keep(m);
+            }
+            return Ok(Step::Replace(lean_term(rt, r)?));
         }
         // An application of a metavariable the engine assigned, over terms of Lean code's own: the value applied to
         // the instantiated arguments, beta-reduced (`instantiateMVars`' `betaRev`).
@@ -2255,157 +2346,6 @@ pub fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarC
 /// a later engine operation has translated some of the same names into native metavariables.
 pub(super) fn instantiate_frozen_mvars<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
     instantiate_assignments::<C, true>(rt, mctx, e)
-}
-
-/// Substitute only direct metavariable assignments whose values Lean code itself supplied as plain Lean objects
-/// (`rt.host.hs.lean_assigned_names`, `!v.is_external()`), preserving their exact object identity for pointer-keyed
-/// tables (e.g. `grind`) while leaving engine `K_EXPR` assignments and delayed assignments to the native engine.
-pub(super) fn instantiate_lean_assigned<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
-    if rt.host.hs.lean_assigned_names.is_empty() {
-        return Ok(e.to_owned());
-    }
-    if expr_flags(rt, e)? & (1 << 41) == 0 {
-        return Ok(e.to_owned());
-    }
-    let mut done: FxHashMap<usize, (Obj<lean::Expr>, Option<Obj<lean::Expr>>)> = FxHashMap::default();
-    Ok(inst_lean_assigned_go(rt, mctx, e, &mut done, false, true)?.unwrap_or_else(|| e.to_owned()))
-}
-
-fn try_subst_lean_assigned_head<C: Core>(
-    rt: &mut Rt<H<C>>,
-    mctx: Ref<lean::MetavarContext>,
-    m: E,
-    done: &mut FxHashMap<usize, (Obj<lean::Expr>, Option<Obj<lean::Expr>>)>,
-) -> R<Option<Obj<lean::Expr>>> {
-    let Some(h) = head_mvar(rt, m)? else { return Ok(None) };
-    let ExprView::Mvar(v) = h.view(rt)? else { unreachable!("head_mvar returns Mvar") };
-    let name = v.mvar_id(rt)?;
-    if !rt.host.hs.lean_assigned_names.contains(&lean_rt::name::NameRef(name)) {
-        return Ok(None);
-    }
-    let Some(value) = super::phm::id_value(mctx.e_assignment(), name) else {
-        return Ok(None);
-    };
-    if value.erase().is_external() {
-        return Ok(None);
-    }
-    let value = inst_lean_assigned_go(rt, mctx, value, done, false, false)?.unwrap_or_else(|| value.to_owned());
-    if h.same(m) {
-        return Ok(Some(value));
-    }
-    let args = spine_args(rt, m)?;
-    let args = args.iter()
-        .map(|&a| Ok(inst_lean_assigned_go(rt, mctx, a, done, false, false)?.unwrap_or_else(|| a.to_owned())))
-        .collect::<R<smallvec::SmallVec<[Obj<lean::Expr>; 8]>>>()?;
-    let args: smallvec::SmallVec<[E; 8]> = args.iter().map(Obj::borrow).collect();
-    beta(rt, value.borrow(), &args).map(Some)
-}
-
-fn inst_lean_assigned_go<C: Core>(
-    rt: &mut Rt<H<C>>,
-    mctx: Ref<lean::MetavarContext>,
-    m: E,
-    done: &mut FxHashMap<usize, (Obj<lean::Expr>, Option<Obj<lean::Expr>>)>,
-    in_app_head: bool,
-    root: bool,
-) -> R<Option<Obj<lean::Expr>>> {
-    let er = m.erase();
-    let flags = if !er.is_external() {
-        er.scalar_field::<u64>(er.num_objs(), 0)
-    } else {
-        expr_flags(rt, m)?
-    };
-    if flags & (1 << 41) == 0 {
-        return Ok(None);
-    }
-    let cacheable = !root && m.is_shared();
-    if cacheable && !done.is_empty() && let Some((_, r)) = done.get(&m.addr()) {
-        return Ok(r.clone());
-    }
-    let r = match m.view(rt)? {
-        ExprView::Mvar(_) => try_subst_lean_assigned_head(rt, mctx, m, done)?,
-        ExprView::App(v) => {
-            if !in_app_head
-                && let Some(sub) = try_subst_lean_assigned_head(rt, mctx, m, done)?
-            {
-                Some(sub)
-            } else {
-                let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
-                let a = inst_lean_assigned_go(rt, mctx, x, done, true, false)?;
-                let b = inst_lean_assigned_go(rt, mctx, y, done, false, false)?;
-                match (a, b) {
-                    (None, None) => None,
-                    (a, b) => Some(mk_app(rt, a.unwrap_or_else(|| x.to_owned()), b.unwrap_or_else(|| y.to_owned()))?),
-                }
-            }
-        }
-        ExprView::Lam(v) => {
-            let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-            let ty = inst_lean_assigned_go(rt, mctx, x, done, false, false)?;
-            let b = inst_lean_assigned_go(rt, mctx, y, done, false, false)?;
-            match (ty, b) {
-                (None, None) => None,
-                (ty, b) => {
-                    let n = v.binder_name(rt)?.to_owned();
-                    let bi = v.binder_info(rt)?;
-                    Some(mk_binding(rt, LAM, n, ty.unwrap_or_else(|| x.to_owned()), b.unwrap_or_else(|| y.to_owned()), bi)?)
-                }
-            }
-        }
-        ExprView::ForallE(v) => {
-            let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-            let ty = inst_lean_assigned_go(rt, mctx, x, done, false, false)?;
-            let b = inst_lean_assigned_go(rt, mctx, y, done, false, false)?;
-            match (ty, b) {
-                (None, None) => None,
-                (ty, b) => {
-                    let n = v.binder_name(rt)?.to_owned();
-                    let bi = v.binder_info(rt)?;
-                    Some(mk_binding(rt, FORALL, n, ty.unwrap_or_else(|| x.to_owned()), b.unwrap_or_else(|| y.to_owned()), bi)?)
-                }
-            }
-        }
-        ExprView::LetE(v) => {
-            let (x, y, z) = (v.type_(rt)?, v.value(rt)?, v.body(rt)?);
-            let ty = inst_lean_assigned_go(rt, mctx, x, done, false, false)?;
-            let val = inst_lean_assigned_go(rt, mctx, y, done, false, false)?;
-            let b = inst_lean_assigned_go(rt, mctx, z, done, false, false)?;
-            match (ty, val, b) {
-                (None, None, None) => None,
-                (ty, val, b) => {
-                    let n = v.decl_name(rt)?.to_owned();
-                    let nd = v.nondep(rt)?;
-                    Some(mk_let(rt, n, ty.unwrap_or_else(|| x.to_owned()), val.unwrap_or_else(|| y.to_owned()), b.unwrap_or_else(|| z.to_owned()), nd)?)
-                }
-            }
-        }
-        ExprView::Mdata(v) => {
-            let old = v.expr(rt)?;
-            match inst_lean_assigned_go(rt, mctx, old, done, false, false)? {
-                None => None,
-                Some(x) => {
-                    let d = v.data(rt)?.to_owned();
-                    Some(mk_mdata(rt, d, x)?)
-                }
-            }
-        }
-        ExprView::Proj(v) => {
-            let old = v.struct_(rt)?;
-            match inst_lean_assigned_go(rt, mctx, old, done, false, false)? {
-                None => None,
-                Some(x) => {
-                    let s = v.type_name(rt)?.to_owned();
-                    let i = v.idx(rt)?.to_owned();
-                    Some(mk_proj(rt, s, i, x)?)
-                }
-            }
-        }
-        _ => None,
-    };
-    if cacheable {
-        done.insert(m.addr(), (m.to_owned(), r.clone()));
-    }
-    Ok(r)
 }
 
 pub(super) use levels::instantiate_frozen_level;

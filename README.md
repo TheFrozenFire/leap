@@ -1,52 +1,71 @@
-# leap
+# leap <img src="assets/leap-frog.gif" width="48" align="absmiddle" alt="">
 
-Leap is a Lean 4 toolchain written from scratch in Rust, with its own independent type-checking kernel ([`leap-kernel`](kernel/)). It runs directly on existing Lean 4 projects without changing `lean-toolchain` or replacing your Lean installation.
+Leap is a **fast, experimental Lean 4 toolchain** written from scratch in Rust. It runs on existing Lean 4 projects as a drop-in `lake` replacement.
+
+Leap's own Lean kernel has a [machine-checked proof of soundness and consistency](kernel/verification/README.md) and is >50x faster than the official kernel on the [Lean Kernel Arena](https://arena.lean-lang.org/). At the time of writing it's by far the fastest formally verified checker.
+
+Leap currently supports Lean **4.35** and **4.36**, with 4.37 coming soon. It successfully builds most major Lean projects, targeting full compatibility. 
+
+Leap caches builds in its custom format, `.oleap`. Existing `.olean` caches are kernel-checked and converted to `.oleap`.
+
+> 🤖 100% of Leap is written by LLMs
 
 ## Usage
 
-Install Leap:
+> For detailed usage, see our [`SKILL.md`](.agents/skills/leap/SKILL.md).
+
+Install Leap, and use it with the same commands as `lake` in any Lean project:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/zksecurity/leap/main/install.sh | sh
 ```
 
-Then run `leap` with the same commands as `lake` in any Lean project (for example `leap build`) and expect it to just work. For Mathlib projects, run `leap cache get` to fetch Leap's prebuilt dependency cache (`lake exe cache get` fetches stock `.olean` files).
+```sh
+leap build
+```
 
-For the full CLI reference, flags, toolchains, caches, editor setup, platform details, and troubleshooting, see [`.agents/skills/leap/SKILL.md`](.agents/skills/leap/SKILL.md).
+Run `leap cache get` to fetch your dependencies prebuilt from Leap's binary cache. It holds the packages in [`release/cached-packages.txt`](release/cached-packages.txt), Mathlib among them; to get another package cached, see [binary cache](release/README.md#binary-cache).
 
-## Goals
-
-1. **Fast building and checking.** Individual users and agents build Lean and verify Lean proofs much faster than currently possible, especially during ongoing development.
-2. **Zero-knowledge proofs in Lean.** Prove properties of closed-source software to the outside world: the statement is Lean, the proof is hidden and replaced by a zk proof that anyone can check cheaply.
-3. **Scaling Lean for end-to-end software verification.** Toward verification at the assembly level and formally verified compilers.
-4. **Developer tooling and agent skills.** "Bun, but for Lean": a formatter, fast package and build tooling, skills that make agents better at Lean.
-5. **The formal theory of Lean itself.** Beyond formalized kernels: an end-to-end formalized Lean compiler.
-6. **Formal verification beyond Lean.** Bring formal verification to a wider set of languages and ecosystems.
+Leap has its own LSP that is compatible with the popular Lean4 VS code extension, see [editor setup](https://github.com/zksecurity/leap/blob/main/.agents/skills/leap/SKILL.md#language-server-and-editor-setup).
 
 ## Benchmarks
 
-Full Mathlib from-source build (Lean 4.36.0, Mathlib v4.36.0, 8 cores on an AMD EPYC family 26 model 68 / 96 MiB L3 Linux VM, kernel 7.0.0-44):
+leap 4.36-0.9 against stock Lean 4.36.0 on Mathlib, on a 14-core Intel Core Ultra 5 235. Ratio above 1 means leap is better.
 
-| Workload | Metric | Stock Lean | Leap | Speedup / ratio |
-| --- | --- | ---: | ---: | ---: |
-| Mathlib from source (root workspace) | Wall time | 50m 52s | 20m 39s | 2.46× faster |
-| Mathlib from source (root workspace) | Peak memory (anon / PSS) | 3.55 / 5.20 GiB | 3.31 / 4.51 GiB | 0.93× / 0.87× |
-| Mathlib from source (project dependency) | Wall time | 46m 55s | 20m 20s | 2.31× faster |
-| Mathlib from source (project dependency) | Peak memory (anon / PSS) | 3.26 / 7.35 GiB | 3.28 / 4.57 GiB | 1.01× / 0.62× |
+| Time | Stock Lean | leap | Ratio |
+| --- | ---: | ---: | ---: |
+| Mathlib from source | 27m 56s | 14m 33s | 1.92× |
+| New project importing Mathlib, cache download + build | 28s | 1m 05s | 0.43× |
 
-See the [project build comparison](bench/projects/README.md) for pinned revisions, diagnostic compatibility, build times and peak memory across Lean projects.
+| Peak memory | Stock Lean | leap | Ratio |
+| --- | ---: | ---: | ---: |
+| Mathlib from source | 4.9 GiB | 2.5 GiB | 1.94× |
+| New project importing Mathlib, cache download + build | 0.5 GiB | 1.2 GiB | 0.43× |
+
+[Mathlib benchmarks](bench/mathlib.md) has the method and full figures, and the [project matrix](bench/projects/README.md) covers other Lean projects.
+
+## High-Level Goals
+
+Our goal for Leap is to be a space for experiments and innovations around Lean that moves at the speed of coding agents.
+
+1. **Fast building and checking.** Individual users and agents build Lean and verify Lean proofs much faster than currently possible, especially during ongoing development.
+1. **Scaling Lean for end-to-end software verification.** Toward verification at the assembly level and formally verified compilers.
+1. **Formal verification beyond Lean.** Bring formal verification to a wider set of languages and ecosystems.
+1. **Developer tooling and agent skills.** "Bun, but for Lean": a formatter, fast package and build tooling, skills that make agents better at Lean.
+1. **Zero-knowledge proofs in Lean.** Prove properties of closed-source software to the outside world: the statement is Lean, the proof is hidden and replaced by a zk proof that anyone can check cheaply.
+1. **The formal theory of Lean itself.** Beyond formalized kernels: an end-to-end formalized Lean compiler.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
 | [`leap/`](leap/) | Rust Lean 4 parser, elaborator, metaprogramming runtime, CLI, and language server |
-| [`kernel/`](kernel/) | `leap-kernel`, the independent Rust Lean 4 kernel, and its Lean soundness verification |
+| [`kernel/`](kernel/) | `leap-kernel`, the independent safe-Rust Lean 4 kernel, and the machine-checked soundness and consistency proof for its typed checking engine |
 | [`release/`](release/) | Release packaging and publishing scripts |
 | [`bench/`](bench/) | CI gates, validation lanes, benchmarks, and regressions |
-| [`lab/`](lab/) | Design notes, literature references, discussions, prototypes, and exploratory write-ups |
+| [`lab/`](lab/) | Design notes, literature references, discussions, prototypes, explorations |
 
-[Changelog](CHANGELOG.md) · [Published Lean versions](release/versions.txt) · [Release list](https://github.com/zksecurity/leap/releases) · [Contributing](CONTRIBUTING.md)
+[Changelog](CHANGELOG.md) · [Published Lean versions](release/versions.txt) · [Release list](https://github.com/zksecurity/leap/releases) · [Contributing](CONTRIBUTING.md) · [Policies](POLICIES.md)
 
 ## License
 

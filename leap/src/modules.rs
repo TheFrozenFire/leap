@@ -101,6 +101,27 @@ mod tests {
     }
 
     #[test]
+    fn from_import_graph_matches_add_module_visibility() {
+        let edges = vec![
+            vec![],
+            vec![(0, true, false, false)],
+            vec![(1, false, true, false)],
+            vec![(1, true, false, false), (2, true, false, false)],
+        ];
+        let is_mod = vec![true, true, true, false];
+        let graph = Modules::from_import_graph(&edges, &is_mod);
+        let mut st = Store::empty();
+        let mut manual = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
+        for (k, (imps, &m)) in edges.iter().zip(&is_mod).enumerate() {
+            manual.add_module(st.names.of(&format!("M{k}")), imps, m);
+        }
+        for m in 0..edges.len() as u32 {
+            assert_eq!(graph.visible(m), manual.visible(m), "module {m}");
+        }
+    }
+
+    #[test]
     fn imported_realization_scope_matches_its_module_instance_view() {
         use crate::{info::Info, meta::Meta};
         let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
@@ -1541,6 +1562,33 @@ impl Modules {
         }
     }
 
+    /// Build a minimal module graph (imports and `is_module` flags only) for visibility queries
+    /// before the full dependency snapshot is loaded.
+    pub fn from_import_graph(imports: &[Vec<(u32, bool, bool, bool)>], is_module: &[bool]) -> Self {
+        assert_eq!(imports.len(), is_module.len(), "module import graph and flags length mismatch");
+        let mut modules = Self {
+            current: None,
+            closures: Default::default(),
+            headers: Default::default(),
+            server: Default::default(),
+            by_module: Default::default(),
+            names: Vec::with_capacity(imports.len()).into(),
+            by_name: FxHashMap::with_capacity_and_hasher(imports.len(), Default::default()).into(),
+            imports: Vec::with_capacity(imports.len()).into(),
+            is_module: Vec::with_capacity(imports.len()).into(),
+            of_const: Vec::new().into(),
+            form: Vec::new().into(),
+            axioms: FxHashMap::default().into(),
+            adopted: FxHashMap::default().into(),
+            adopted_bits: Vec::new().into(),
+            state_gen: next_module_id(),
+        };
+        for (k, (imps, &is_mod)) in imports.iter().zip(is_module).enumerate() {
+            modules.add_module(Name(k as u32 + 1), imps, is_mod);
+        }
+        modules
+    }
+
     pub fn add_module(&mut self, name: Name, imports: &[(u32, bool, bool, bool)], is_module: bool) -> u32 {
         std::rc::Rc::make_mut(&mut self.closures);
         self.headers = Default::default();
@@ -1767,7 +1815,9 @@ impl Modules {
         let private_level = !self.is_module[m as usize];
         let above_exported = private_level || self.server.contains(&m);
         let mut out: Vec<EffectiveImport> = Vec::new();
-        let mut at: FxHashMap<u32, usize> = FxHashMap::default();
+        // Imports use dense module numbers. Index directly as edges revisit the
+        // same imports and upgrade their flags in the original traversal order.
+        let mut at = vec![u32::MAX; self.imports.len()];
         self.import_go(m, true, !private_level, true, false, private_level, above_exported, &mut out, &mut at);
         out
     }
@@ -1775,7 +1825,7 @@ impl Modules {
     /// (`above_exported`).
     #[allow(clippy::too_many_arguments)]
     fn import_go(&self, from: u32, import_all: bool, is_exported: bool, needs_data: bool, needs_ir_trans: bool,
-        private_level: bool, above_exported: bool, out: &mut Vec<EffectiveImport>, at: &mut FxHashMap<u32, usize>) {
+        private_level: bool, above_exported: bool, out: &mut Vec<EffectiveImport>, at: &mut [u32]) {
         for &i in &self.imports[from as usize] {
             let needs_data = needs_data && (i.public || import_all);
             let import_all = private_level || import_all && i.all;
@@ -1792,7 +1842,9 @@ impl Modules {
             } else {
                 IrPhases::Runtime
             };
-            if let Some(&k) = at.get(&i.module) {
+            let k = at[i.module as usize];
+            if k != u32::MAX {
+                let k = k as usize;
                 // Already imported: bump its flags, and its closure's when they change.
                 let e = out[k];
                 let bumped = EffectiveImport {
@@ -1815,7 +1867,7 @@ impl Modules {
             let e = EffectiveImport { module: i.module, import_all, is_exported, is_meta: i.meta, ir_phases, has_data: needs_data, needs_ir_trans };
             // Its imports come first; Lean numbers a module after them.
             self.import_go(i.module, import_all, is_exported, needs_data, needs_ir_trans, private_level, above_exported, out, at);
-            at.insert(i.module, out.len());
+            at[i.module as usize] = out.len() as u32;
             out.push(e);
         }
     }

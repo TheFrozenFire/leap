@@ -52,8 +52,7 @@ exact same directory. -/
 theorem loadDirectory_formatOfWith (boot : Bool) (source : U64 × U64) (fp : U64) (b : ByteArray) :
     loadDirectory (formatOfWith boot source fp) b = loadDirectory (formatOf source fp) b := rfl
 
-/-- Acceptance by `loadDirectory` directly establishes `DirChecks` (discharging the `WIDE_MASKS`
-`< 2 ^ 31 - 1` check without assuming it as an input invariant). -/
+/-- Acceptance by `loadDirectory` directly establishes `DirChecks`. -/
 theorem dirChecks_of_loadDirectory {f : ImageFormat} {b : ByteArray} {d : Directory}
     (h : loadDirectory f b = .ok d) : DirChecks d b := by
   unfold loadDirectory at h
@@ -799,8 +798,8 @@ structure HintChainsOK (s : scope_backend.Storage) : Prop where
 
 /-- Flat-aware invariants of the writer's input stores (`RepM` + `Layered.Terms.TermStoreOK` at the
 caller), allowing both in-memory (`base.flat = none`) and flat-backed (`base.flat = some _`) tables.
-Keeps only genuine input invariants (`wide_masks < 2 ^ 31`, not the loader's `< 2 ^ 31 - 1` check,
-per C1) and reuses `Layered.Terms.CellMetaOK` directly for packed-node metadata. -/
+Keeps only genuine input invariants (`wide_masks < 2 ^ 31`) and reuses `Layered.Terms.CellMetaOK`
+directly for packed-node metadata. -/
 structure WriterStoreOK (input : parse.Input) : Prop where
   packedBound : arenaLen input.t.scope.packed ≤ U32.max
   termStoreWF : Leap.Refinement.Terms.TermStoreWF input.t.scope
@@ -940,7 +939,7 @@ under `BootstrapViewsOK`, a returning call encodes a byte buffer that `decodeReg
 `R` satisfying `BootstrapRegistryOf`, and for any `ImageProjection` `V` matching `input`'s levels
 and ascending declaration table, `RegistryOwnership V R` and `RegistryLevelsClosed V R` hold. -/
 def EncodeBootstrapRegistrySpec : Prop :=
-  SortUnstableByKeyLaw →
+  Leap.Statement.SortUnstableByKeyLaw →
   ∀ (input : parse.Input) (sections : Slice (U32 × Array U8 32#usize))
     (toolchain : Array U8 32#usize) (reg : alloc.vec.Vec U8),
     BootstrapViewsOK input sections →
@@ -1196,7 +1195,7 @@ structure WriterSectionsAgree (input : parse.Input) (b : ByteArray) (dir : Direc
 /-- Branch-level specification of `encodeBody` for `base_img = none` (fresh branch) over any
 `bootstrap` slice and expected `reg : Option RegistryProjection`. -/
 def FreshWriterDecodes : Prop :=
-  SortUnstableByKeyLaw →
+  Leap.Statement.SortUnstableByKeyLaw →
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (input : parse.Input) (bootstrap : Slice U8) (source : U64 × U64)
     (w0 w : W) (val : flat.writer.Writer W) {fp : U64} (boot : Bool)
@@ -1231,7 +1230,7 @@ def FreshWriterDecodes : Prop :=
 /-- Branch-level specification of `encodeBody` for `base_img = some baseImg` (extending branch) over
 any `bootstrap` slice and expected `reg : Option RegistryProjection`. -/
 def ExtendingWriterDecodes : Prop :=
-  SortUnstableByKeyLaw → SortUnstableByLaw →
+  Leap.Statement.SortUnstableByKeyLaw → Leap.Statement.SortUnstableByLaw →
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (input : parse.Input) (baseImg : alloc.sync.Arc flat.Image) (bootstrap : Slice U8)
     (source : U64 × U64) (w0 w : W) (val : flat.writer.Writer W) {fp : U64} (boot : Bool)
@@ -1268,7 +1267,7 @@ def ExtendingWriterDecodes : Prop :=
 `encodeReply r` at `snapshot.BOOTSTRAP_SOURCE`), covering BOTH fresh and extending branches,
 universally quantified over all `PtrEqReplies`, carrying `EncoderTablesOK` inductively. -/
 def WriteBootstrapDecodes : Prop :=
-  SortUnstableByKeyLaw → SortUnstableByLaw →
+  Leap.Statement.SortUnstableByKeyLaw → Leap.Statement.SortUnstableByLaw →
   ∀ {W : Type} (r : PtrEqReplies) (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
     (abs : W → FileSink) (input : parse.Input)
     (sections : Slice (U32 × Array U8 32#usize)) (toolchain : Array U8 32#usize)

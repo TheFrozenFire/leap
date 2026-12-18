@@ -126,7 +126,7 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     WhnfWalkLoop0Spec W (Proof.Core.whnf_walk_loop0 (Proof.Core.body fs)) := by
   rw [Proof.Core.whnf_walk_loop0.eq_body]
-  intro G Δ en v0 cur trail e1 c1 slot hd sp aCur out hinv hget hneu hread hbel hallow htrail h
+  intro G Δ en v0 cur tortoise scanning power steps trail e1 c1 slot hd sp aCur out hinv hget hneu hread hbel hallow htrail h
   core_opaque dsimp only [Proof.Core.whnf_walk_loop0.body] at h
   simp only [lift, bind_ok] at h
   obtain ⟨s, hs, h1⟩ := bind_eq_ok h
@@ -147,7 +147,7 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
     subst s2
     have hs1Eq : s1 = .inl (en, s.whnf_or_domain, trail, nbe.NONE) := (Result.ok_injective hs1).symm
     subst hs1Eq
-    have houtEq : out = .inl (en, s.whnf_or_domain, trail, nbe.NONE) := (Result.ok_injective h2).symm
+    have houtEq : out = .inl (en, s.whnf_or_domain, tortoise, power, steps, trail, nbe.NONE) := (Result.ok_injective h2).symm
     subst houtEq
     have hneNone : s.whnf_or_domain ≠ nbe.NONE := by
       simpa [bne_iff_ne] using hhit
@@ -159,12 +159,72 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
     subst haEq
     constructor
     · intro res en' hc'; cases hc'
-    · intro en' res trail' u hc'
+    · intro en' res tort' pow' stp' trail' u hc'
       cases hc'
       exact ⟨G, b0, EnginePost.refl hinv, hb0, hsc0, hu0, hev0,
         trailOK_step htrail (EnginePost.refl hinv) hsc0 hu0 hev0⟩
-  · -- Cache miss: call `Proof.Core.step fs en cur true`
+  · -- Cache miss: a successor scan stops at a successor, otherwise call `Proof.Core.step fs en cur true`
     simp only [hhit, Bool.false_eq_true, ↓reduceIte] at hs1
+    obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+    have hgate : s2 = .inl en.known ∨
+        (∃ en1, s2 = .inr (.inl (en1, cur, trail, nbe.NONE)) ∧ EnginePost W G Δ en en1 G) ∨
+        (∃ e2 en1, s2 = .inr (.inr (.Err e2, en1)) ∧ EnginePost W G Δ en en1 G ∧
+          FailureIn W G Δ en1 e2) := by
+      cases scanning with
+      | false => exact .inl (Result.ok_injective hs2).symm
+      | true =>
+        simp only [↓reduceIte] at hs2
+        obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨v3, -, hs2⟩ := bind_eq_ok hs2
+        cases v3 <;> try exact .inl (Result.ok_injective hs2).symm
+        rename_i hd3 sp3
+        cases hd3 <;> try exact .inl (Result.ok_injective hs2).symm
+        rename_i n3 l3 c3
+        cases c3 <;> try exact .inl (Result.ok_injective hs2).symm
+        obtain ⟨b, -, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
+        cases b with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hs3
+          cases Result.ok_injective hs3
+          exact .inl (Result.ok_injective hs2).symm
+        | true =>
+          simp only [↓reduceIte] at hs3
+          obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+          obtain ⟨len, -, hs3⟩ := bind_eq_ok hs3
+          split at hs3
+          · obtain ⟨s4, -, hs3⟩ := bind_eq_ok hs3
+            split at hs3
+            · obtain ⟨⟨rp, en1⟩, hprobe, hs3⟩ := bind_eq_ok hs3
+              have hpp := Inv.of_charge_probe hinv hprobe
+              cases rp with
+              | Ok _ =>
+                cases Result.ok_injective hs3
+                exact .inr (.inl ⟨en1, (Result.ok_injective hs2).symm, hpp⟩)
+              | Err e2 =>
+                cases Result.ok_injective hs3
+                exact .inr (.inr ⟨e2, en1, (Result.ok_injective hs2).symm, hpp,
+                  FailureIn.of_plain (charge_probe_err hprobe)⟩)
+            · cases Result.ok_injective hs3
+              exact .inr (.inl ⟨en, (Result.ok_injective hs2).symm, EnginePost.refl hinv⟩)
+          · cases Result.ok_injective hs3
+            exact .inl (Result.ok_injective hs2).symm
+    rcases hgate with rfl | ⟨en1, rfl, hpp⟩ | ⟨e2, en1, rfl, hpp, hf⟩
+    rotate_left
+    · cases Result.ok_injective hs1
+      cases Result.ok_injective h2
+      constructor
+      · intro _ _ hc'; cases hc'
+      · intro en' res tort' pow' stp' trail' u hc'
+        cases hc'
+        exact ⟨G, aCur, hpp, hread.mono hpp.ext, fun _ hk => hk, LocalOrigin.Refines.refl _,
+          fun _ _ _ => .whnfRefl,
+          trailOK_step htrail hpp (fun _ hk => hk) (LocalOrigin.Refines.refl _) (fun _ _ _ => .whnfRefl)⟩
+    · cases Result.ok_injective hs1
+      cases Result.ok_injective h2
+      constructor
+      · intro res en' hc'; cases hc'; exact ⟨G, e2, rfl, hpp, hf⟩
+      · intro _ _ _ _ _ _ _ hc'; cases hc'
     obtain ⟨⟨r0, self1⟩, hstep, hs1⟩ := bind_eq_ok hs1
     obtain ⟨G1, hp1, hstepOut⟩ := hc.step hinv hread hbel hallow hstep
     cases r0 with
@@ -175,7 +235,7 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
       subst houtEq
       constructor
       · intro res en' hc'; cases hc'; exact ⟨G1, e2, rfl, hp1, by receipt⟩
-      · intro _ _ _ _ hc'; cases hc'
+      · intro _ _ _ _ _ _ _ hc'; cases hc'
     | Ok val =>
       obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
       have hcurSlot1 : ∃ sl1, self1.s.vals.val[cur.val]? = some sl1 ∧ sl1.val = .Neutral hd sp := by
@@ -194,7 +254,7 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
         subst hs2Eq
         have hs1Eq : s1 = .inl (self1, cur, trail1, nbe.NONE) := (Result.ok_injective hs1).symm
         subst hs1Eq
-        have houtEq : out = .inl (self1, cur, trail1, nbe.NONE) := (Result.ok_injective h2).symm
+        have houtEq : out = .inl (self1, cur, tortoise, power, steps, trail1, nbe.NONE) := (Result.ok_injective h2).symm
         subst houtEq
         have htrVal := smallvec_push_val hpush
         have htrail1 : TrailOK W G1 self1 cur aCur trail1.data.val := by
@@ -209,7 +269,7 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
               LocalOrigin.Refines.refl _, fun _ _ _ => .whnfRefl⟩
         constructor
         · intro _ _ hc'; cases hc'
-        · intro en' res trail' u hc'
+        · intro en' res tort' pow' stp' trail' u hc'
           cases hc'
           exact ⟨G1, aCur, hp1, hread.mono hp1.ext, fun _ hk => hk,
             by rw [hcurOrig1]; exact LocalOrigin.Refines.refl _,
@@ -224,35 +284,95 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨b, hb, hs2⟩ := bind_eq_ok hs2
         cases v3 with
         | Neutral hdR1 spR1 =>
-          -- `r1` is neutral: push `cur` onto `trail` and recurse via `whnf_walk_loop0`
+          -- `r1` is neutral: Brent cycle check, then push `cur` onto `trail` and recurse
           cases Result.ok_injective hb
-          obtain ⟨trail1, hpush, hs2⟩ := bind_eq_ok hs2
-          have hs2Eq : s2 = .inr (self1, v0, r1, trail1, e1, c1) := (Result.ok_injective hs2).symm
-          subst hs2Eq
-          have hs1Eq : s1 = .inr (.inl (self1, v0, r1, trail1, e1, c1)) := (Result.ok_injective hs1).symm
-          subst hs1Eq
-          have htrVal := smallvec_push_val hpush
-          have htrail1 : TrailOK W G1 self1 r1 b1 trail1.data.val := by
-            intro node hmem
-            rw [htrVal] at hmem
-            rcases List.mem_append.mp hmem with hmem | hmem
-            · exact trailOK_step htrail hp1 hsc1 hu1 hwhnf1 node hmem
-            · simp at hmem; subst hmem
-              exact ⟨sl1, hd, sp, aCur, hget1, hneu1, hread.mono hp1.ext, hsc1,
-                hcurOrig1.symm ▸ hu1, hcurOrig1.symm ▸ hwhnf1⟩
-          obtain ⟨hrecErr, hrecOk⟩ := hc.whnf_walk_loop0
-            hp1.inv hgetR1 hslR1Val hb1R (hp1.sameD.symm ▸ hsc1 _ hbel) (hu1 Δ hallow) htrail1 h2
-          constructor
-          · intro res en' hout
-            obtain ⟨G2, err, rfl, hp2, hf2⟩ := hrecErr res en' hout
-            exact ⟨G2, err, rfl, hp1.trans hp2, hf2⟩
-          · intro en' res trail' u hout
-            obtain ⟨G2, b2, hp2, hresR, hsc2, hu2, hwhnf2, htrail2⟩ := hrecOk en' res trail' u hout
-            refine ⟨G2, b2, hp1.trans hp2, hresR, fun k hk => hsc2 k (hsc1 k hk),
-              hu2.trans hu1, fun Δ' hcur hΔ' => ?_, htrail2⟩
-            have h1 := Evidence.mono_locals hp2.ghost.locals hwhnf1 Δ' hcur hΔ'
-            have h2' := hwhnf2 Δ' hcur (hu1 Δ' hΔ')
-            exact whnf_trans h1 h2'
+          obtain ⟨b1Eq, -, hs2⟩ := bind_eq_ok hs2
+          cases b1Eq with
+          | true =>
+            simp only [↓reduceIte] at hs2
+            have hfailBranch : ∃ f selfF, s2 = .inr (.inr (.Err f, selfF)) ∧
+                EnginePost W G1 Δ self1 selfF G1 ∧ FailureIn W G1 Δ selfF f := by
+              split at hs2
+              · obtain ⟨d, -, hs2⟩ := bind_eq_ok hs2
+                obtain ⟨⟨f, selfF⟩, hfl, hs2⟩ := bind_eq_ok hs2
+                have hpAb : EnginePost W G1 Δ self1 { self1 with aborted := true } G1 :=
+                  hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
+                exact ⟨f, selfF, (Result.ok_injective hs2).symm,
+                  hpAb.trans (EnginePost.of_fail hpAb.inv hfl),
+                  FailureIn.of_plain (fail_from_diag_plain hfl)⟩
+              · obtain ⟨b3, -, hs2⟩ := bind_eq_ok hs2
+                cases b3 with
+                | true =>
+                  simp only [↓reduceIte] at hs2
+                  obtain ⟨b4, -, hs2⟩ := bind_eq_ok hs2
+                  have hpStop : EnginePost W G1 Δ self1 { self1 with budget := b4 } G1 :=
+                    hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
+                  obtain ⟨⟨r2, selfH⟩, hhb, hs2⟩ := bind_eq_ok hs2
+                  have hpH := hpStop.trans (Inv.of_heartbeat hpStop.inv hhb)
+                  cases r2 with
+                  | Ok _ =>
+                    obtain ⟨d, -, hs2⟩ := bind_eq_ok hs2
+                    obtain ⟨⟨f, selfF⟩, hfl, hs2⟩ := bind_eq_ok hs2
+                    exact ⟨f, selfF, (Result.ok_injective hs2).symm,
+                      hpH.trans (EnginePost.of_fail hpH.inv hfl),
+                      FailureIn.of_plain (fail_from_diag_plain hfl)⟩
+                  | Err e2 =>
+                    exact ⟨e2, selfH, (Result.ok_injective hs2).symm, hpH,
+                      FailureIn.of_plain (heartbeat_err hhb)⟩
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+                  obtain ⟨d, -, hs2⟩ := bind_eq_ok hs2
+                  obtain ⟨⟨f, selfF⟩, hfl, hs2⟩ := bind_eq_ok hs2
+                  exact ⟨f, selfF, (Result.ok_injective hs2).symm,
+                    EnginePost.of_fail hp1.inv hfl,
+                    FailureIn.of_plain (fail_from_diag_plain hfl)⟩
+            obtain ⟨f, selfF, hs2Eq, hpF, hfF⟩ := hfailBranch
+            subst hs2Eq
+            have hs1Eq : s1 = .inr (.inr (.Err f, selfF)) := (Result.ok_injective hs1).symm
+            subst hs1Eq
+            have houtEq : out = .inr (.Err f, selfF) := (Result.ok_injective h2).symm
+            subst houtEq
+            constructor
+            · intro res en' hc'; cases hc'; exact ⟨G1, f, rfl, hp1.trans hpF, hfF⟩
+            · intro _ _ _ _ _ _ _ hc'; cases hc'
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+            obtain ⟨trail1, hpush, hs2⟩ := bind_eq_ok hs2
+            have htrVal := smallvec_push_val hpush
+            have htrail1 : TrailOK W G1 self1 r1 b1 trail1.data.val := by
+              intro node hmem
+              rw [htrVal] at hmem
+              rcases List.mem_append.mp hmem with hmem | hmem
+              · exact trailOK_step htrail hp1 hsc1 hu1 hwhnf1 node hmem
+              · simp at hmem; subst hmem
+                exact ⟨sl1, hd, sp, aCur, hget1, hneu1, hread.mono hp1.ext, hsc1,
+                  hcurOrig1.symm ▸ hu1, hcurOrig1.symm ▸ hwhnf1⟩
+            have hrecArg : ∃ tort1 pow1 stp1,
+                s2 = .inr (.inl (self1, v0, scanning, r1, tort1, pow1, stp1, trail1, e1, c1)) := by
+              by_cases hpow : core.num.Usize.saturating_add steps 1#usize = power
+              · simp only [hpow, ↓reduceIte] at hs2
+                obtain ⟨power1, -, hs2⟩ := bind_eq_ok hs2
+                exact ⟨r1, power1, 0#usize, (Result.ok_injective hs2).symm⟩
+              · simp only [hpow, ↓reduceIte] at hs2
+                exact ⟨tortoise, power, core.num.Usize.saturating_add steps 1#usize, (Result.ok_injective hs2).symm⟩
+            obtain ⟨tort1, pow1, stp1, hs2Eq⟩ := hrecArg
+            subst hs2Eq
+            have hs1Eq : s1 = .inr (.inl (self1, v0, scanning, r1, tort1, pow1, stp1, trail1, e1, c1)) :=
+              (Result.ok_injective hs1).symm
+            subst hs1Eq
+            obtain ⟨hrecErr, hrecOk⟩ := hc.whnf_walk_loop0
+              hp1.inv hgetR1 hslR1Val hb1R (hp1.sameD.symm ▸ hsc1 _ hbel) (hu1 Δ hallow) htrail1 h2
+            constructor
+            · intro res en' hout
+              obtain ⟨G2, err, rfl, hp2, hf2⟩ := hrecErr res en' hout
+              exact ⟨G2, err, rfl, hp1.trans hp2, hf2⟩
+            · intro en' res tort' pow' stp' trail' u hout
+              obtain ⟨G2, b2, hp2, hresR, hsc2, hu2, hwhnf2, htrail2⟩ := hrecOk en' res tort' pow' stp' trail' u hout
+              refine ⟨G2, b2, hp1.trans hp2, hresR, fun k hk => hsc2 k (hsc1 k hk),
+                hu2.trans hu1, fun Δ' hcur hΔ' => ?_, htrail2⟩
+              have h1 := Evidence.mono_locals hp2.ghost.locals hwhnf1 Δ' hcur hΔ'
+              have h2' := hwhnf2 Δ' hcur (hu1 Δ' hΔ')
+              exact whnf_trans h1 h2'
         | «Sort» _ | Nat _ | Str _ | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | Unused =>
           -- `r1` is non-neutral: push `cur` onto `trail` and stop!
           cases Result.ok_injective hb
@@ -261,7 +381,7 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
           subst hs2Eq
           have hs1Eq : s1 = .inl (self1, r1, trail1, nbe.NONE) := (Result.ok_injective hs1).symm
           subst hs1Eq
-          have houtEq : out = .inl (self1, r1, trail1, nbe.NONE) := (Result.ok_injective h2).symm
+          have houtEq : out = .inl (self1, r1, tortoise, power, steps, trail1, nbe.NONE) := (Result.ok_injective h2).symm
           subst houtEq
           have htrVal := smallvec_push_val hpush
           have htrail1 : TrailOK W G1 self1 r1 b1 trail1.data.val := by
@@ -274,16 +394,16 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
                 hcurOrig1.symm ▸ hu1, hcurOrig1.symm ▸ hwhnf1⟩
           constructor
           · intro _ _ hc'; cases hc'
-          · intro en' res trail' u hc'
+          · intro en' res tort' pow' stp' trail' u hc'
             cases hc'
             exact ⟨G1, b1, hp1, hb1R, hsc1, hu1, hwhnf1, htrail1⟩
 
 /-- Physical-gate step theorem for `nbe.Engine.whnf_walk` on `Proof.Core`. -/
 theorem whnf_walk_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
-    NeutralWhnfSpec W (Proof.Core.whnf_walk (Proof.Core.body fs)) := by
+    WhnfWalkSpec W (Proof.Core.whnf_walk (Proof.Core.body fs)) := by
   rw [Proof.Core.whnf_walk.eq_body]
-  intro G Δ en en' v slot hd sp a r hinv hget hneu hread hbel hallow h
+  intro G Δ en en' v scanning slot hd sp a r hinv hget hneu hread hbel hallow h
   core_opaque dsimp only [Proof.Core.whnf_walk.body] at h
   obtain ⟨trail, hnew, h1⟩ := bind_eq_ok h
   have htrEmpty : trail.data.val = [] := by
@@ -300,8 +420,14 @@ theorem whnf_walk_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨G1, err, rfl, hp1, hf1⟩ := hErr res e1 rfl
     exact ⟨G1, hp1, hf1⟩
   | inl t =>
-    obtain ⟨e, cur, trail1, u⟩ := t
-    obtain ⟨G1, b, hp1, hcurR, hsc1, hu1, hwhnf1, htrail1⟩ := hOk e cur trail1 u rfl
+    obtain ⟨e, cur, tort, pow, stp, trail1, u⟩ := t
+    obtain ⟨G1, b, hp1, hcurR, hsc1, hu1, hwhnf1, htrail1⟩ := hOk e cur tort pow stp trail1 u rfl
+    cases scanning with
+    | true =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
+      exact ⟨G1, hp1, b, hcurR, hsc1, hu1, hwhnf1⟩
+    | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h2
     obtain ⟨iter, hiter, h3⟩ := bind_eq_ok h2
     obtain ⟨⟨e1, cur1⟩, hloop1, h4⟩ := bind_eq_ok h3
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h4)
@@ -526,7 +652,7 @@ theorem whnf_step {W : World} {fs : Proof.Core.Functions}
           (hinv.of_control (en' := { en with in_whnf := true })
             rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals).inv
         have hwalkTail : ∀ (hcall : (do
-            let (result, self1) ← Proof.Core.whnf_walk fs { en with in_whnf := true } v
+            let (result, self1) ← Proof.Core.whnf_walk fs { en with in_whnf := true } v false
             ok (result, { self1 with in_whnf := false })) = ok (r, en')),
             WhnfResult W G Δ en en' v a r := by
           intro hcall
@@ -580,12 +706,14 @@ theorem whnf_walk_loop0_stepP {W : World} {cl : PureClosures} {own : Option Inpu
     (hStep : ∀ q, AllReplies (LegalReply cl own) q →
       StepSpec W (fun x1 x2 x3 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.step.index) q (x1, x2, x3)))
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      WhnfWalkLoop0Spec W (fun x1 x2 x3 x4 x5 x6 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk_loop0.index) q (x1, x2, x3, x4, x5, x6))) :
+      WhnfWalkLoop0Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk_loop0.index) q
+          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10))) :
     ∀ q, AllReplies (LegalReply cl own) q →
-      WhnfWalkLoop0Spec W (fun en v0 cur trail e1 c1 =>
-        atCursor (fun x => (whnfWalkLoop0Member x).evalWith cc (whnfWalkLoop0Member x).entry) q (en, v0, cur, trail, e1, c1)) := by
-  intro q hleg G Δ en v0 cur trail e1 c1 slot hd sp aCur out hinv hget hneu hread hbel hallow htrail h0
+      WhnfWalkLoop0Spec W (fun en v0 scanning cur tortoise power steps trail e1 c1 =>
+        atCursor (fun x => (whnfWalkLoop0Member x).evalWith cc (whnfWalkLoop0Member x).entry) q
+          (en, v0, scanning, cur, tortoise, power, steps, trail, e1, c1)) := by
+  intro q hleg G Δ en v0 cur tortoise scanning power steps trail e1 c1 slot hd sp aCur out hinv hget hneu hread hbel hallow htrail h0
   obtain ⟨rest, h⟩ := of_atCursor h0
   dsimp only [whnfWalkLoop0Member] at h
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk_loop0.member.eq_body] at h
@@ -613,7 +741,7 @@ theorem whnf_walk_loop0_stepP {W : World} {cl : PureClosures} {own : Option Inpu
     subst hs1Eq
     dsimp only at h2
     obtain ⟨h2, -⟩ := MBody.evalWith_lift_ok h2
-    have houtEq : out = .inl (en, s.whnf_or_domain, trail, nbe.NONE) := (Result.ok_injective h2).symm
+    have houtEq : out = .inl (en, s.whnf_or_domain, tortoise, power, steps, trail, nbe.NONE) := (Result.ok_injective h2).symm
     subst houtEq
     have hneNone : s.whnf_or_domain ≠ nbe.NONE := by simpa [bne_iff_ne] using hhit
     have hmemoEq : s.whnfMemo = s.whnf_or_domain := by simp [nbe.Slot.whnfMemo, hneu]
@@ -623,19 +751,103 @@ theorem whnf_walk_loop0_stepP {W : World} {cl : PureClosures} {own : Option Inpu
     subst haEq
     constructor
     · intro res en' hc'; cases hc'
-    · intro en' res trail' u hc'
+    · intro en' res tort' pow' stp' trail' u hc'
       cases hc'
       exact ⟨G, b0, EnginePost.refl hinv, hb0, hsc0, hu0, hev0,
         trailOK_step htrail (EnginePost.refl hinv) hsc0 hu0 hev0⟩
   · replace hs1 := (evalWith_dite_neg hhit).symm.trans hs1
-    obtain ⟨⟨r0, self1⟩, qStep, hstepT, hs1⟩ := bind_call_ok hs1
+    obtain ⟨s2, qg, hg, hk⟩ := MBody.evalWith_bind_ok hs1
+    clear hs1
+    have hgate : (s2 = .inl en.known ∧ qg = q) ∨
+        (∃ en1, s2 = .inr (.inl (en1, cur, trail, nbe.NONE)) ∧ EnginePost W G Δ en en1 G) ∨
+        (∃ e2 en1, s2 = .inr (.inr (.Err e2, en1)) ∧ EnginePost W G Δ en en1 G ∧
+          FailureIn W G Δ en1 e2) := by
+      cases scanning with
+      | false =>
+        rw [evalWith_dite_neg (p := (false = true)) (by decide)] at hg
+        obtain ⟨hgv, hgq⟩ := MBody.evalWith_lift_ok hg
+        exact .inl ⟨(Result.ok_injective hgv).symm, hgq⟩
+      | true =>
+        rw [evalWith_dite_pos (p := (true = true)) rfl] at hg
+        obtain ⟨_, -, hg⟩ := bind_lift_ok hg
+        obtain ⟨v3, -, hg⟩ := bind_lift_ok hg
+        cases v3 <;> try (obtain ⟨hgv, hgq⟩ := MBody.evalWith_lift_ok hg
+                          exact .inl ⟨(Result.ok_injective hgv).symm, hgq⟩)
+        rename_i hd3 sp3
+        cases hd3 <;> try (obtain ⟨hgv, hgq⟩ := MBody.evalWith_lift_ok hg
+                           exact .inl ⟨(Result.ok_injective hgv).symm, hgq⟩)
+        rename_i n3 l3 c3
+        cases c3 <;> try (obtain ⟨hgv, hgq⟩ := MBody.evalWith_lift_ok hg
+                          exact .inl ⟨(Result.ok_injective hgv).symm, hgq⟩)
+        obtain ⟨b, -, hg⟩ := bind_lift_ok hg
+        obtain ⟨s3, q3, h3a, h3b⟩ := MBody.evalWith_bind_ok hg
+        obtain ⟨h3bv, h3bq⟩ := MBody.evalWith_lift_ok h3b
+        cases b with
+        | false =>
+          rw [evalWith_dite_neg (p := (false = true)) (by decide)] at h3a
+          obtain ⟨h3av, h3aq⟩ := MBody.evalWith_lift_ok h3a
+          cases Result.ok_injective h3av
+          exact .inl ⟨(Result.ok_injective h3bv).symm, h3bq.trans h3aq⟩
+        | true =>
+          rw [evalWith_dite_pos (p := (true = true)) rfl] at h3a
+          obtain ⟨_, -, h3a⟩ := bind_lift_ok h3a
+          obtain ⟨len, -, h3a⟩ := bind_lift_ok h3a
+          by_cases hlen : len = 1#u32
+          · rw [evalWith_dite_pos (p := (len = 1#u32)) hlen] at h3a
+            obtain ⟨_, -, h3a⟩ := bind_lift_ok h3a
+            obtain ⟨s4, -, h3a⟩ := bind_lift_ok h3a
+            by_cases hred : s4.red = nbe.NONE
+            · rw [evalWith_dite_pos (p := (s4.red = nbe.NONE)) hred] at h3a
+              obtain ⟨⟨rp, en1⟩, qp, hcp, h3a⟩ := bind_body_ok h3a
+              have hpp := charge_probe_specP hinv (bodyAt_of hcp)
+              obtain ⟨h3a, -⟩ := MBody.evalWith_lift_ok h3a
+              cases rp with
+              | Ok _ =>
+                cases Result.ok_injective h3a
+                exact .inr (.inl ⟨en1, (Result.ok_injective h3bv).symm, hpp⟩)
+              | Err e2 =>
+                cases Result.ok_injective h3a
+                exact .inr (.inr ⟨e2, en1, (Result.ok_injective h3bv).symm, hpp,
+                  FailureIn.of_plain (charge_probe_errP (bodyAt_of hcp))⟩)
+            · rw [evalWith_dite_neg (p := (s4.red = nbe.NONE)) hred] at h3a
+              obtain ⟨h3a, -⟩ := MBody.evalWith_lift_ok h3a
+              cases Result.ok_injective h3a
+              exact .inr (.inl ⟨en, (Result.ok_injective h3bv).symm, EnginePost.refl hinv⟩)
+          · rw [evalWith_dite_neg (p := (len = 1#u32)) hlen] at h3a
+            obtain ⟨h3av, h3aq⟩ := MBody.evalWith_lift_ok h3a
+            cases Result.ok_injective h3av
+            exact .inl ⟨(Result.ok_injective h3bv).symm, h3bq.trans h3aq⟩
+    rcases hgate with ⟨rfl, hqg⟩ | ⟨en1, rfl, hpp⟩ | ⟨e2, en1, rfl, hpp, hf⟩
+    rotate_left
+    · obtain ⟨hs1, -⟩ := MBody.evalWith_lift_ok hk
+      cases Result.ok_injective hs1
+      dsimp only at h2
+      obtain ⟨h2, -⟩ := MBody.evalWith_lift_ok h2
+      cases Result.ok_injective h2
+      constructor
+      · intro _ _ hc'; cases hc'
+      · intro en' res tort' pow' stp' trail' u hc'
+        cases hc'
+        exact ⟨G, aCur, hpp, hread.mono hpp.ext, fun _ hk => hk, LocalOrigin.Refines.refl _,
+          fun _ _ _ => .whnfRefl,
+          trailOK_step htrail hpp (fun _ hk => hk) (LocalOrigin.Refines.refl _) (fun _ _ _ => .whnfRefl)⟩
+    · obtain ⟨hs1, -⟩ := MBody.evalWith_lift_ok hk
+      cases Result.ok_injective hs1
+      dsimp only at h2
+      obtain ⟨h2, -⟩ := MBody.evalWith_lift_ok h2
+      cases Result.ok_injective h2
+      constructor
+      · intro res en' hc'; cases hc'; exact ⟨G, e2, rfl, hpp, hf⟩
+      · intro _ _ _ _ _ _ _ hc'; cases hc'
+    rw [hqg] at hk
+    obtain ⟨⟨r0, self1⟩, qStep, hstepT, hs1⟩ := bind_call_ok hk
     have hlegStep : AllReplies (LegalReply cl own) qStep := by
       obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hstepT; exact allReplies_suffix hleg
     obtain ⟨G1, hp1, hstepOut⟩ := hStep q hleg hinv hread hbel hallow (atCursor_of hstepT)
-    obtain ⟨hs1', hq1Eq⟩ := MBody.evalWith_lift_ok hs1
-    subst hq1Eq
     cases r0 with
     | Err e2 =>
+      obtain ⟨hs1', hq1Eq⟩ := MBody.evalWith_lift_ok hs1
+      subst hq1Eq
       have hs1Eq : s1 = .inr (.inr (.Err e2, self1)) := (Result.ok_injective hs1').symm
       subst hs1Eq
       dsimp only at h2
@@ -644,9 +856,11 @@ theorem whnf_walk_loop0_stepP {W : World} {cl : PureClosures} {own : Option Inpu
       subst houtEq
       constructor
       · intro res en' hc'; cases hc'; exact ⟨G1, e2, rfl, hp1, by receipt⟩
-      · intro _ _ _ _ hc'; cases hc'
+      · intro _ _ _ _ _ _ _ hc'; cases hc'
     | Ok val =>
-      obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1'
+      obtain ⟨s2, q2, hs2, hs1⟩ := MBody.evalWith_bind_ok hs1
+      obtain ⟨hs1', hq1Eq⟩ := MBody.evalWith_lift_ok hs1
+      subst hq1Eq
       have hcurSlot1 : ∃ sl1, self1.s.vals.val[cur.val]? = some sl1 ∧ sl1.val = .Neutral hd sp := by
         have hsv1 := hp1.ext.vals cur (.Neutral hd sp) (by simp [Rd.slotVal, hget, hneu])
         unfold Rd.slotVal at hsv1
@@ -657,14 +871,15 @@ theorem whnf_walk_loop0_stepP {W : World} {cl : PureClosures} {own : Option Inpu
       have hcurOrig1 : G1.handles.val cur = G.handles.val cur := hp1.ghost.valOrigin hread
       cases val with
       | none =>
-        obtain ⟨trail1, hpush, hs2⟩ := bind_eq_ok hs2
-        have hs2Eq : s2 = Sum.inl (self1, cur, trail1) := (Result.ok_injective hs2).symm
+        obtain ⟨hs2', -⟩ := MBody.evalWith_lift_ok hs2
+        obtain ⟨trail1, hpush, hs2'⟩ := bind_eq_ok hs2'
+        have hs2Eq : s2 = Sum.inl (self1, cur, trail1) := (Result.ok_injective hs2').symm
         subst hs2Eq
-        have hs1Eq : s1 = .inl (self1, cur, trail1, nbe.NONE) := (Result.ok_injective hs1).symm
+        have hs1Eq : s1 = .inl (self1, cur, trail1, nbe.NONE) := (Result.ok_injective hs1').symm
         subst hs1Eq
         dsimp only at h2
         obtain ⟨h2, -⟩ := MBody.evalWith_lift_ok h2
-        have houtEq : out = .inl (self1, cur, trail1, nbe.NONE) := (Result.ok_injective h2).symm
+        have houtEq : out = .inl (self1, cur, tortoise, power, steps, trail1, nbe.NONE) := (Result.ok_injective h2).symm
         subst houtEq
         have htrVal := smallvec_push_val hpush
         have htrail1 : TrailOK W G1 self1 cur aCur trail1.data.val := by
@@ -679,7 +894,7 @@ theorem whnf_walk_loop0_stepP {W : World} {cl : PureClosures} {own : Option Inpu
               LocalOrigin.Refines.refl _, fun _ _ _ => .whnfRefl⟩
         constructor
         · intro _ _ hc'; cases hc'
-        · intro en' res trail' u hc'
+        · intro en' res tort' pow' stp' trail' u hc'
           cases hc'
           exact ⟨G1, aCur, hp1, hread.mono hp1.ext, fun _ hk => hk,
             by rw [hcurOrig1]; exact LocalOrigin.Refines.refl _,
@@ -688,54 +903,123 @@ theorem whnf_walk_loop0_stepP {W : World} {cl : PureClosures} {own : Option Inpu
         obtain ⟨b1, hb1R, hsc1, hu1, hstepEv⟩ := hstepOut
         have hwhnf1 : Evidence W G1.locals (G.handles.val cur) (.whnf aCur b1) :=
           fun Δ' hcur hΔ' => .whnfStep (hstepEv Δ' hcur hΔ') .whnfRefl
-        obtain ⟨v2, hv2, hs2⟩ := bind_eq_ok hs2
-        obtain ⟨v3, hv3, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨v2, hv2, hs2⟩ := bind_lift_ok hs2
+        obtain ⟨v3, hv3, hs2⟩ := bind_lift_ok hs2
         obtain ⟨slR1, hgetR1, hslR1Val, hsvR1⟩ := view_val_spec hv2 hv3
-        obtain ⟨b, hb, hs2⟩ := bind_eq_ok hs2
-        cases v3 with
-        | Neutral hdR1 spR1 =>
-          cases Result.ok_injective hb
-          simp only [↓reduceIte] at hs2
-          obtain ⟨trail1, hpush, hs2⟩ := bind_eq_ok hs2
-          have hs2Eq : s2 = .inr (self1, v0, r1, trail1, e1, c1) := (Result.ok_injective hs2).symm
+        obtain ⟨b, hb, hs2⟩ := bind_lift_ok hs2
+        by_cases hbT : b = true
+        · have hs2a := (evalWith_dite_pos hbT).symm.trans hs2
+          subst hbT
+          have ⟨hdR1, spR1, hv3Eq⟩ : ∃ hdR1 spR1, v3 = .Neutral hdR1 spR1 := by
+            cases v3 with
+            | Neutral hdR1 spR1 => exact ⟨hdR1, spR1, rfl⟩
+            | _ => cases Result.ok_injective hb
+          subst hv3Eq
+          obtain ⟨b1Eq, -, hs2⟩ := bind_lift_ok hs2a
+          by_cases hcyc : b1Eq = true
+          · replace hs2 := (evalWith_dite_pos hcyc).symm.trans hs2
+            have hfailBranch : ∃ f selfF, s2 = .inr (.inr (.Err f, selfF)) ∧
+                EnginePost W G1 Δ self1 selfF G1 ∧ FailureIn W G1 Δ selfF f := by
+              by_cases hprobe : core.option.Option.is_some self1.probe = true
+              · replace hs2 := (evalWith_dite_pos hprobe).symm.trans hs2
+                obtain ⟨hs2', -⟩ := MBody.evalWith_lift_ok hs2
+                obtain ⟨d, -, hs2'⟩ := bind_eq_ok hs2'
+                obtain ⟨⟨f, selfF⟩, hfl, hs2'⟩ := bind_eq_ok hs2'
+                have hpAb : EnginePost W G1 Δ self1 { self1 with aborted := true } G1 :=
+                  hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
+                exact ⟨f, selfF, (Result.ok_injective hs2').symm,
+                  hpAb.trans (EnginePost.of_fail hpAb.inv hfl),
+                  FailureIn.of_plain (fail_from_diag_plain hfl)⟩
+              · replace hs2 := (evalWith_dite_neg hprobe).symm.trans hs2
+                obtain ⟨b3, -, hs2⟩ := bind_lift_ok hs2
+                by_cases hlim : b3 = true
+                · replace hs2 := (evalWith_dite_pos hlim).symm.trans hs2
+                  obtain ⟨b4, -, hs2⟩ := bind_lift_ok hs2
+                  have hpStop : EnginePost W G1 Δ self1 { self1 with budget := b4 } G1 :=
+                    hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
+                  obtain ⟨⟨r2, selfH⟩, qH, hhb, hs2⟩ := bind_body_ok hs2
+                  have hpH := hpStop.trans (Inv.of_heartbeatP hpStop.inv (bodyAt_of hhb))
+                  obtain ⟨hs2', -⟩ := MBody.evalWith_lift_ok hs2
+                  cases r2 with
+                  | Ok _ =>
+                    obtain ⟨d, -, hs2'⟩ := bind_eq_ok hs2'
+                    obtain ⟨⟨f, selfF⟩, hfl, hs2'⟩ := bind_eq_ok hs2'
+                    exact ⟨f, selfF, (Result.ok_injective hs2').symm,
+                      hpH.trans (EnginePost.of_fail hpH.inv hfl),
+                      FailureIn.of_plain (fail_from_diag_plain hfl)⟩
+                  | Err e2 =>
+                    exact ⟨e2, selfH, (Result.ok_injective hs2').symm, hpH,
+                      FailureIn.of_plain (heartbeat_errP (bodyAt_of hhb))⟩
+                · replace hs2 := (evalWith_dite_neg hlim).symm.trans hs2
+                  obtain ⟨hs2', -⟩ := MBody.evalWith_lift_ok hs2
+                  obtain ⟨d, -, hs2'⟩ := bind_eq_ok hs2'
+                  obtain ⟨⟨f, selfF⟩, hfl, hs2'⟩ := bind_eq_ok hs2'
+                  exact ⟨f, selfF, (Result.ok_injective hs2').symm,
+                    EnginePost.of_fail hp1.inv hfl,
+                    FailureIn.of_plain (fail_from_diag_plain hfl)⟩
+            obtain ⟨f, selfF, hs2Eq, hpF, hfF⟩ := hfailBranch
+            subst hs2Eq
+            have hs1Eq : s1 = .inr (.inr (.Err f, selfF)) := (Result.ok_injective hs1').symm
+            subst hs1Eq
+            dsimp only at h2
+            obtain ⟨h2, -⟩ := MBody.evalWith_lift_ok h2
+            have houtEq : out = .inr (.Err f, selfF) := (Result.ok_injective h2).symm
+            subst houtEq
+            constructor
+            · intro res en' hc'; cases hc'; exact ⟨G1, f, rfl, hp1.trans hpF, hfF⟩
+            · intro _ _ _ _ _ _ _ hc'; cases hc'
+          · replace hs2 := (evalWith_dite_neg hcyc).symm.trans hs2
+            obtain ⟨hs2', hq2Eq⟩ := MBody.evalWith_lift_ok hs2
+            subst hq2Eq
+            obtain ⟨trail1, hpush, hs2'⟩ := bind_eq_ok hs2'
+            obtain ⟨steps1, -, hs2'⟩ := bind_eq_ok hs2'
+            have htrVal := smallvec_push_val hpush
+            have htrail1 : TrailOK W G1 self1 r1 b1 trail1.data.val := by
+              intro node hmem
+              rw [htrVal] at hmem
+              rcases List.mem_append.mp hmem with hmem | hmem
+              · exact trailOK_step htrail hp1 hsc1 hu1 hwhnf1 node hmem
+              · simp at hmem; subst hmem
+                exact ⟨sl1, hd, sp, aCur, hget1, hneu1, hread.mono hp1.ext, hsc1,
+                  hcurOrig1.symm ▸ hu1, hcurOrig1.symm ▸ hwhnf1⟩
+            have hrecArg : ∃ tort1 pow1 stp1,
+                s2 = .inr (.inl (self1, v0, scanning, r1, tort1, pow1, stp1, trail1, e1, c1)) := by
+              by_cases hpow : steps1 = power
+              · simp only [hpow, ↓reduceIte] at hs2'
+                obtain ⟨power1, -, hs2'⟩ := bind_eq_ok hs2'
+                exact ⟨r1, power1, 0#usize, (Result.ok_injective hs2').symm⟩
+              · simp only [hpow, ↓reduceIte] at hs2'
+                exact ⟨tortoise, power, steps1, (Result.ok_injective hs2').symm⟩
+            obtain ⟨tort1, pow1, stp1, hs2Eq⟩ := hrecArg
+            subst hs2Eq
+            have hs1Eq : s1 = .inr (.inl (self1, v0, scanning, r1, tort1, pow1, stp1, trail1, e1, c1)) :=
+              (Result.ok_injective hs1').symm
+            subst hs1Eq
+            dsimp only at h2
+            obtain ⟨hrecErr, hrecOk⟩ := hLoop q1 hlegStep
+              hp1.inv hgetR1 hslR1Val hb1R (hp1.sameD.symm ▸ hsc1 _ hbel) (hu1 Δ hallow) htrail1
+              (atCursor_of (MBody.evalWith_call_ok h2))
+            constructor
+            · intro res en' hout
+              obtain ⟨G2, err, rfl, hp2, hf2⟩ := hrecErr res en' hout
+              exact ⟨G2, err, rfl, hp1.trans hp2, hf2⟩
+            · intro en' res tort' pow' stp' trail' u hout
+              obtain ⟨G2, b2, hp2, hresR, hsc2, hu2, hwhnf2, htrail2⟩ := hrecOk en' res tort' pow' stp' trail' u hout
+              refine ⟨G2, b2, hp1.trans hp2, hresR, fun k hk => hsc2 k (hsc1 k hk),
+                hu2.trans hu1, fun Δ' hcur hΔ' => ?_, htrail2⟩
+              have h1 := Evidence.mono_locals hp2.ghost.locals hwhnf1 Δ' hcur hΔ'
+              have h2' := hwhnf2 Δ' hcur (hu1 Δ' hΔ')
+              exact whnf_trans h1 h2'
+        · replace hs2 := (evalWith_dite_neg hbT).symm.trans hs2
+          obtain ⟨hs2', -⟩ := MBody.evalWith_lift_ok hs2
+          obtain ⟨trail1, hpush, hs2'⟩ := bind_eq_ok hs2'
+          have hs2Eq : s2 = .inl (self1, r1, trail1) := (Result.ok_injective hs2').symm
           subst hs2Eq
-          have hs1Eq : s1 = .inr (.inl (self1, v0, r1, trail1, e1, c1)) := (Result.ok_injective hs1).symm
-          subst hs1Eq
-          dsimp only at h2
-          have htrVal := smallvec_push_val hpush
-          have htrail1 : TrailOK W G1 self1 r1 b1 trail1.data.val := by
-            intro node hmem
-            rw [htrVal] at hmem
-            rcases List.mem_append.mp hmem with hmem | hmem
-            · exact trailOK_step htrail hp1 hsc1 hu1 hwhnf1 node hmem
-            · simp at hmem; subst hmem
-              exact ⟨sl1, hd, sp, aCur, hget1, hneu1, hread.mono hp1.ext, hsc1,
-                hcurOrig1.symm ▸ hu1, hcurOrig1.symm ▸ hwhnf1⟩
-          obtain ⟨hrecErr, hrecOk⟩ := hLoop q1 hlegStep
-            hp1.inv hgetR1 hslR1Val hb1R (hp1.sameD.symm ▸ hsc1 _ hbel) (hu1 Δ hallow) htrail1
-            (atCursor_of (MBody.evalWith_call_ok h2))
-          constructor
-          · intro res en' hout
-            obtain ⟨G2, err, rfl, hp2, hf2⟩ := hrecErr res en' hout
-            exact ⟨G2, err, rfl, hp1.trans hp2, hf2⟩
-          · intro en' res trail' u hout
-            obtain ⟨G2, b2, hp2, hresR, hsc2, hu2, hwhnf2, htrail2⟩ := hrecOk en' res trail' u hout
-            refine ⟨G2, b2, hp1.trans hp2, hresR, fun k hk => hsc2 k (hsc1 k hk),
-              hu2.trans hu1, fun Δ' hcur hΔ' => ?_, htrail2⟩
-            have h1 := Evidence.mono_locals hp2.ghost.locals hwhnf1 Δ' hcur hΔ'
-            have h2' := hwhnf2 Δ' hcur (hu1 Δ' hΔ')
-            exact whnf_trans h1 h2'
-        | «Sort» _ | Nat _ | Str _ | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | Unused =>
-          cases Result.ok_injective hb
-          simp only [Bool.false_eq_true, ↓reduceIte] at hs2
-          obtain ⟨trail1, hpush, hs2⟩ := bind_eq_ok hs2
-          have hs2Eq : s2 = .inl (self1, r1, trail1) := (Result.ok_injective hs2).symm
-          subst hs2Eq
-          have hs1Eq : s1 = .inl (self1, r1, trail1, nbe.NONE) := (Result.ok_injective hs1).symm
+          have hs1Eq : s1 = .inl (self1, r1, trail1, nbe.NONE) := (Result.ok_injective hs1').symm
           subst hs1Eq
           dsimp only at h2
           obtain ⟨h2, -⟩ := MBody.evalWith_lift_ok h2
-          have houtEq : out = .inl (self1, r1, trail1, nbe.NONE) := (Result.ok_injective h2).symm
+          have houtEq : out = .inl (self1, r1, tortoise, power, steps, trail1, nbe.NONE) := (Result.ok_injective h2).symm
           subst houtEq
           have htrVal := smallvec_push_val hpush
           have htrail1 : TrailOK W G1 self1 r1 b1 trail1.data.val := by
@@ -748,7 +1032,7 @@ theorem whnf_walk_loop0_stepP {W : World} {cl : PureClosures} {own : Option Inpu
                 hcurOrig1.symm ▸ hu1, hcurOrig1.symm ▸ hwhnf1⟩
           constructor
           · intro _ _ hc'; cases hc'
-          · intro en' res trail' u hc'
+          · intro en' res tort' pow' stp' trail' u hc'
             cases hc'
             exact ⟨G1, b1, hp1, hb1R, hsc1, hu1, hwhnf1, htrail1⟩
 
@@ -756,12 +1040,13 @@ theorem whnf_walk_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      WhnfWalkLoop0Spec W (fun x1 x2 x3 x4 x5 x6 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk_loop0.index) q (x1, x2, x3, x4, x5, x6))) :
+      WhnfWalkLoop0Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk_loop0.index) q
+          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10))) :
     ∀ q, AllReplies (LegalReply cl own) q →
-      NeutralWhnfSpec W (fun en v =>
-        atCursor (fun x => (whnfWalkMember x).evalWith cc (whnfWalkMember x).entry) q (en, v)) := by
-  intro q hleg G Δ en en' v slot hd sp a r hinv hget hneu hread hbel hallow h0
+      WhnfWalkSpec W (fun en v b =>
+        atCursor (fun x => (whnfWalkMember x).evalWith cc (whnfWalkMember x).entry) q (en, v, b)) := by
+  intro q hleg G Δ en en' v scanning slot hd sp a r hinv hget hneu hread hbel hallow h0
   obtain ⟨rest, h⟩ := of_atCursor h0
   dsimp only [whnfWalkMember] at h
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk.member.eq_body] at h
@@ -781,8 +1066,14 @@ theorem whnf_walk_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     obtain ⟨G1, err, rfl, hp1, hf1⟩ := hErr res e1 rfl
     exact ⟨G1, hp1, hf1⟩
   | inl t =>
-    obtain ⟨e, cur, trail1, u⟩ := t
-    obtain ⟨G1, b, hp1, hcurR, hsc1, hu1, hwhnf1, htrail1⟩ := hOk e cur trail1 u rfl
+    obtain ⟨e, cur, tort, pow, stp, trail1, u⟩ := t
+    obtain ⟨G1, b, hp1, hcurR, hsc1, hu1, hwhnf1, htrail1⟩ := hOk e cur tort pow stp trail1 u rfl
+    cases scanning with
+    | true =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
+      exact ⟨G1, hp1, b, hcurR, hsc1, hu1, hwhnf1⟩
+    | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h2
     obtain ⟨iter, hiter, h3⟩ := bind_eq_ok h2
     obtain ⟨⟨e1, cur1⟩, hloop1, h4⟩ := bind_eq_ok h3
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h4)
@@ -798,7 +1089,7 @@ theorem scoped_whnf_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
     (hWalk : ∀ q, AllReplies (LegalReply cl own) q →
-      NeutralWhnfSpec W (fun x1 x2 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk.index) q (x1, x2))) :
+      WhnfWalkSpec W (fun x1 x2 x3 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk.index) q (x1, x2, x3))) :
     ∀ q, AllReplies (LegalReply cl own) q →
       NeutralWhnfSpec W (fun en v =>
         atCursor (fun x => (scopedWhnfMember x).evalWith cc (scopedWhnfMember x).entry) q (en, v)) := by
@@ -907,7 +1198,7 @@ theorem observe_whnf_stepP {W : World} {cl : PureClosures} {own : Option InputId
     (hScoped : ∀ q, AllReplies (LegalReply cl own) q →
       NeutralWhnfSpec W (fun x1 x2 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.index) q (x1, x2)))
     (hWalk : ∀ q, AllReplies (LegalReply cl own) q →
-      NeutralWhnfSpec W (fun x1 x2 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk.index) q (x1, x2))) :
+      WhnfWalkSpec W (fun x1 x2 x3 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk.index) q (x1, x2, x3))) :
     ∀ q, AllReplies (LegalReply cl own) q →
       ObserveWhnfSpec W (fun en v nm start =>
         atCursor (fun x => (observeWhnfMember x).evalWith cc (observeWhnfMember x).entry) q (en, v, nm, start)) := by
@@ -1029,7 +1320,7 @@ theorem whnf_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
     (hWalk : ∀ q, AllReplies (LegalReply cl own) q →
-      NeutralWhnfSpec W (fun x1 x2 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk.index) q (x1, x2)))
+      WhnfWalkSpec W (fun x1 x2 x3 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk.index) q (x1, x2, x3)))
     (hObs : ∀ q, AllReplies (LegalReply cl own) q →
       ObserveWhnfSpec W (fun x1 x2 x3 x4 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.observe_whnf.index) q (x1, x2, x3, x4))) :
     ∀ q, AllReplies (LegalReply cl own) q →
@@ -1086,7 +1377,7 @@ theorem whnf_stepP {W : World} {cl : PureClosures} {own : Option InputId}
             Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
             Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out _ :=
           (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk.index
-            ({ en with in_whnf := true }, v)).bind fun p =>
+            ({ en with in_whnf := true }, v, false)).bind fun p =>
             MBody.lift (ok (p.1, { p.2 with in_whnf := false }))
         have hwalkTail : ∀ (hcall : walkBody.evalWith cc walkBody.entry q = ok ((r, en'), rest)),
             WhnfResult W G Δ en en' v a r := by
