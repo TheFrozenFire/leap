@@ -3872,11 +3872,7 @@ fn requests(
                             *kernel = Kernel { input, to: super::ToKernel::new() };
                             secs.len()
                         }
-                        Err(_) => {
-                            endpoint.image = None;
-                            *kernel = Kernel::empty(bootstrap_threads());
-                            0
-                        }
+                        Err(e) => return Err(e),
                     }
                 } else {
                     endpoint.image = None;

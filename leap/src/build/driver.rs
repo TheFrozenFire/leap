@@ -426,16 +426,86 @@ fn build_with(
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
     startup_phase("input plan", &mut phase);
     let snap = deps.join("snap");
+    let mut bootstrap_lease_early: Option<DependencyImage> = None;
+    let mut deferred_dep_replay: Option<DeferredDepKernelReplay> = None;
+    let mut early_kernel_hashes: Option<Vec<(u32, crate::artifact::Hash)>> = None;
+    let mut early_image_slots: Option<(Vec<u32>, u32)> = None;
+    let mut pending_live_ws_placed: Option<Vec<crate::kernel::worker::SectionAt>> = None;
+    let early_live_ws = is_ws_set
+        && lanes.is_none()
+        && stripe.is_none()
+        && run_main.is_none()
+        && preselected_ws_kernel.is_none()
+        && kernel_worker.is_ok();
+    if early_live_ws {
+        if set.layers.is_some()
+            && let Some((dep_img, sections, slots)) = packed_kernel_image_plan(&set, &layout, cache_source, true)
+        {
+            let path = dep_img.lease.path.join("kernel.image");
+            if let Ok(kernel) = kernel_worker.as_mut() {
+                kernel.load_bootstrap_image_async(&path, dep_img.sections.clone())
+                    .unwrap_or_else(|e| panic!("starting dependencies' kernel image load: {e}"));
+            }
+            bootstrap_lease_early = Some(dep_img);
+            early_kernel_hashes = Some(sections);
+            early_image_slots = Some(slots);
+        } else {
+            let placed = place_kernel_sections(&set);
+            if let Some(dep_img) = try_cached_ws_bootstrap(&set, &placed, cache_source) {
+                let path = dep_img.lease.path.join("kernel.image");
+                if let Ok(kernel) = kernel_worker.as_mut() {
+                    kernel.load_bootstrap_image_async(&path, dep_img.sections.clone())
+                        .unwrap_or_else(|e| panic!("starting dependencies' kernel image load: {e}"));
+                }
+                early_kernel_hashes = Some(placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
+                bootstrap_lease_early = Some(dep_img);
+            } else {
+                pending_live_ws_placed = Some(placed);
+            }
+        }
+    }
     // Held to the end of the build, so that no other process prunes the snapshot meanwhile.
-    let _cache_lease = deps_snapshot(&set, &snap, cache_source);
+    // On a cold single-module workspace-prefix set, kick off live kernel replay inside `deps_snapshot`
+    // as soon as `partial_axioms` and `is_module` are decoded, overlapping replay with snapshot indexing.
+    let _cache_lease = deps_snapshot_with_hook(&set, &snap, cache_source, &mut |_| {}, &mut |partial_axioms, is_module| {
+        if let Some(placed) = pending_live_ws_placed.as_ref()
+            && deferred_dep_replay.is_none()
+            && let Ok(kernel) = kernel_worker.as_mut()
+        {
+            let graph = crate::modules::Modules::from_import_graph(&set.import_edges(), is_module);
+            if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, placed, partial_axioms, &graph, cache_source) {
+                early_kernel_hashes = Some(placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
+                deferred_dep_replay = Some(replay);
+                pending_live_ws_placed = None;
+            }
+        }
+    });
     startup_phase("dependency snapshot", &mut phase);
     let partial_axioms = bincode::deserialize(&std::fs::read(snap.join(SET_PARTIAL_AXIOMS)).expect("the set's partial axiom exports"))
         .expect("the set's partial axiom exports");
     let mut artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), &set, &layout, partial_axioms);
+    if let Some(hashes) = early_kernel_hashes.take() {
+        for (k, hash) in hashes {
+            artifacts.set_kernel(k as usize, hash);
+        }
+    }
     startup_phase("artifact store", &mut phase);
     let set_data: Vec<super::deps::SetModuleData> = crate::json::from_slice_deep(&std::fs::read(snap.join(SET_DATA)).expect("the set's module data"))
         .expect("the set's module data");
     assert_eq!(set_data.len(), set.modules.len(), "the dependency snapshot's module data is the set's");
+    if let Some(placed) = pending_live_ws_placed.take()
+        && deferred_dep_replay.is_none()
+        && let Ok(kernel) = kernel_worker.as_mut()
+    {
+        let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
+        let graph = crate::modules::Modules::from_import_graph(&set.import_edges(), &is_module);
+        if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, &placed, artifacts.partial_axioms(), &graph, cache_source) {
+            for (k, at) in placed.iter().enumerate() {
+                artifacts.set_kernel(k, at.hash);
+            }
+            deferred_dep_replay = Some(replay);
+        }
+    }
     startup_phase("dependency module data", &mut phase);
     // The meta layer's images of the set's modules are made from their artifacts: the stack's builds, and the stand-ins
     // converted from stock's `.olean` files, whose entries and IR their artifacts hold.
@@ -461,12 +531,20 @@ fn build_with(
         ));
     }
     let bundled = matches!(started_list, super::startup_files::Started::Bundled);
-    crate::elab::lean_meta::set_multi_module_build(selected_build_count >= 16 && !bundled);
+    let uncached_build_count = precomputed_user_cache.as_ref().map_or(selected_build_count, |pre| {
+        (full_deps..layout.names.len())
+            .filter(|&k| selected[k] && !matches!(pre.hits[k], Some(Some(_))))
+            .count()
+    });
+    crate::elab::lean_meta::set_multi_module_build(uncached_build_count >= 16 && !bundled);
     crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
     phase = i0;
     let mut m = crate::load_with_artifacts(snap.to_str().expect("a path in UTF-8"), &set.dir.join("artifacts"));
+    if let Some(slots) = early_image_slots.take() {
+        m.root_kernels.sources.image_slots = Some(slots);
+    }
     startup_phase("native environment", &mut phase);
     // The set's modules' renames, agreed across them once ([`visible_renames`]): every module of the build sees its set.
     let set_renames: FxHashMap<u32, Vec<(Name, Name)>> = super::deps::renames(&set_data, &mut m.st.names).into_iter().enumerate()
@@ -479,57 +557,29 @@ fn build_with(
     let set_renamed = visible_renames(&set_renames, |_| true);
     let set_renamed_stock = renamed_stock(&set_renames);
     let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
-    let mut bootstrap_lease_early: Option<DependencyImage> = None;
-    let mut deferred_dep_replay: Option<DeferredDepKernelReplay> = None;
-    let kernel_prep = if kernel_worker.is_ok() {
+    let kernel_prep = if bootstrap_lease_early.is_some() || deferred_dep_replay.is_some() {
+        None
+    } else if kernel_worker.is_ok() {
         let can_project = set.layers.is_some() && stripe.is_none() && run_main.is_none();
-        let projected = if is_ws_set && can_project {
+        let prep = if is_ws_set && can_project {
             packed_kernel_image(&set, &layout, cache_source, true, &mut m.root_kernels.sources, &mut artifacts)
-        } else { None };
-        let live_ws = if projected.is_none() && is_ws_set && lanes.is_none() && stripe.is_none() && run_main.is_none() {
-            try_start_live_ws_bootstrap(
-                kernel_worker.as_mut().expect("live kernel worker"),
-                &mut artifacts,
-                &modules,
-                &set,
-                cache_source,
-            )
+                .unwrap_or_else(|| start_prepare_dependencies(&mut artifacts, &modules, &set, &layout, cache_source, false, &mut m.root_kernels.sources))
         } else {
-            None
+            start_prepare_dependencies(&mut artifacts, &modules, &set, &layout, cache_source, can_project, &mut m.root_kernels.sources)
         };
-        if let Some(live) = live_ws {
-            match live {
-                LiveWsBootstrap::Cached(dep_img) => {
-                    let path = dep_img.lease.path.join("kernel.image");
-                    if let Ok(kernel) = kernel_worker.as_mut() {
-                        kernel.load_bootstrap_image_async(&path, dep_img.sections.clone())
-                            .unwrap_or_else(|e| panic!("starting dependencies' kernel image load: {e}"));
-                    }
-                    bootstrap_lease_early = Some(dep_img);
-                }
-                LiveWsBootstrap::Replaying(replay) => {
-                    deferred_dep_replay = Some(replay);
-                }
+        let start_early = (lanes.is_none() && prep.is_cached())
+            || (preselected_ws_kernel.is_none() && matches!(prep, KernelImagePrep::Projected(_)));
+        if start_early {
+            let dep_img = prep.finish();
+            let path = dep_img.lease.path.join("kernel.image");
+            if let Ok(kernel) = kernel_worker.as_mut() {
+                kernel.load_bootstrap_image_async(&path, dep_img.sections.clone())
+                    .unwrap_or_else(|e| panic!("starting dependencies' kernel image load: {e}"));
             }
+            bootstrap_lease_early = Some(dep_img);
             None
         } else {
-            let prep = projected.unwrap_or_else(|| {
-                start_prepare_dependencies(&mut artifacts, &modules, &set, &layout, cache_source, !is_ws_set && can_project, &mut m.root_kernels.sources)
-            });
-            let start_early = (lanes.is_none() && prep.is_cached())
-                || (preselected_ws_kernel.is_none() && matches!(prep, KernelImagePrep::Projected(_)));
-            if start_early {
-                let dep_img = prep.finish();
-                let path = dep_img.lease.path.join("kernel.image");
-                if let Ok(kernel) = kernel_worker.as_mut() {
-                    kernel.load_bootstrap_image_async(&path, dep_img.sections.clone())
-                        .unwrap_or_else(|e| panic!("starting dependencies' kernel image load: {e}"));
-                }
-                bootstrap_lease_early = Some(dep_img);
-                None
-            } else {
-                Some(prep)
-            }
+            Some(prep)
         }
     } else {
         None
@@ -1678,6 +1728,16 @@ pub(crate) fn deps_snapshot_with_progress(
     source: &Path,
     on_phase: &mut dyn FnMut(&str),
 ) -> super::cache::Lease {
+    deps_snapshot_with_hook(set, snap, source, on_phase, &mut |_, _| {})
+}
+
+fn deps_snapshot_with_hook(
+    set: &super::deps::DependencySet,
+    snap: &Path,
+    source: &Path,
+    on_phase: &mut dyn FnMut(&str),
+    on_module_data: &mut dyn FnMut(&[(u32, crate::kernel::worker::WireName)], &[bool]),
+) -> super::cache::Lease {
     let mut phase = crate::instr::raw();
     let key = super::cache::dependency_set(&set.key());
     let mut lease = super::cache::Lease::try_acquire_bundled(&key)
@@ -1700,6 +1760,8 @@ pub(crate) fn deps_snapshot_with_progress(
                 }
             }
         }
+        let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
+        on_module_data(&partial_axioms, &is_module);
         std::fs::write(temp.join(SET_PARTIAL_AXIOMS), bincode::serialize(&partial_axioms).expect("the set's partial axiom exports"))
             .expect("write the set's partial axiom exports");
         drop(partial_axioms);
@@ -2019,14 +2081,12 @@ pub(super) fn try_read_dep_kernel_sections(
 /// Project a cached superset kernel image (`ws-kernels/` for a workspace-prefix set, or `snapshots/*-image-<abi>`
 /// for a dependency set such as a project importing a subset of Mathlib) onto `set`'s compact elaborator layout,
 /// translating module indices only at kernel entry via `sources.image_slots`.
-fn packed_kernel_image(
+fn packed_kernel_image_plan(
     set: &super::deps::DependencySet,
     layout: &Layout,
     cache_source: &Path,
     is_ws_set: bool,
-    sources: &mut crate::kernel::worker::KernelSources,
-    artifacts: &mut super::artifacts::Artifacts,
-) -> Option<KernelImagePrep> {
+) -> Option<(DependencyImage, Vec<(u32, crate::artifact::Hash)>, (Vec<u32>, u32))> {
     let layers = set.layers?;
     let base = if is_ws_set { layers.base } else { layers.toolchain };
     let suffix = set.modules.get(base..)?;
@@ -2061,18 +2121,38 @@ fn packed_kernel_image(
             pre.cache_key,
         );
     }
-    for (k, hash) in sections { artifacts.set_kernel(k as usize, hash); }
-    sources.image_slots = Some((slots, pre.sections.len() as u32));
     super::cache::touch_lease(&touch_root, &pre.cache_key);
     let lease = super::cache::Lease::reader(pre.dir, pre.lease_file);
+    let end = pre.sections.len() as u32;
     let image = DependencyImage { lease, sections: pre.sections };
+    Some((image, sections, (slots, end)))
+}
+
+fn packed_kernel_image(
+    set: &super::deps::DependencySet,
+    layout: &Layout,
+    cache_source: &Path,
+    is_ws_set: bool,
+    sources: &mut crate::kernel::worker::KernelSources,
+    artifacts: &mut super::artifacts::Artifacts,
+) -> Option<KernelImagePrep> {
+    let (image, sections, slots) = packed_kernel_image_plan(set, layout, cache_source, is_ws_set)?;
+    for (k, hash) in sections { artifacts.set_kernel(k as usize, hash); }
+    sources.image_slots = Some(slots);
     Some(KernelImagePrep::Projected(image))
 }
 
-enum LiveWsBootstrap {
-    Cached(DependencyImage),
-    Replaying(DeferredDepKernelReplay),
+fn place_kernel_sections(set: &super::deps::DependencySet) -> Vec<crate::kernel::worker::SectionAt> {
+    use crate::artifact::Section;
+    let mut placed = Vec::with_capacity(set.modules.len());
+    for module in &set.modules {
+        let (offset, len, hash) = module.directory.place(Section::Kernel).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
+        placed.push(crate::kernel::worker::SectionAt { path: module.path.clone(), offset: offset as u64, len: len as u64, hash });
+    }
+    placed
 }
+
+type DepManifestMeta = (usize, Vec<(u32, String, crate::artifact::Hash, crate::artifact::Hash)>);
 
 struct DeferredDepKernelReplay {
     key: String,
@@ -2082,6 +2162,7 @@ struct DeferredDepKernelReplay {
     suffix_registered: Vec<(u32, String)>,
     suffix_imported: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt)>,
     recorded_order: Vec<(u32, crate::artifact::Hash)>,
+    manifest_meta: Option<DepManifestMeta>,
 }
 
 struct DetachedDepKernelWrite {
@@ -2090,6 +2171,7 @@ struct DetachedDepKernelWrite {
     source: std::path::PathBuf,
     key: String,
     sections: Vec<(u32, crate::artifact::Hash)>,
+    manifest_meta: Option<DepManifestMeta>,
     _base_lease: Option<std::fs::File>,
 }
 
@@ -2114,6 +2196,18 @@ impl DetachedDepKernelWrite {
                 let section_bytes = encode_kernel_sections_pairs(&self.sections);
                 std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)
                     .expect("writing the dependencies' kernel section index");
+                if let Some((dep_count, ref entries)) = self.manifest_meta
+                    && self.sections.len() >= dep_count
+                {
+                    let manifest = super::checkpoint::build_dep_kernel_manifest(
+                        dep_count,
+                        &self.sections[..dep_count],
+                        entries.iter().cloned(),
+                    );
+                    if let Ok(mb) = bincode::serialize(&manifest) {
+                        let _ = std::fs::write(staging.join(super::checkpoint::WS_MANIFEST_FILE), &mb);
+                    }
+                }
             });
             if let Err(e) = res {
                 eprintln!("workspace dependency kernel image skipped: {e}");
@@ -2133,46 +2227,61 @@ impl DetachedDepKernelWrite {
 
 impl Drop for DetachedDepKernelWrite {
     fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.image);
         let _ = std::fs::remove_file(self.image.with_extension("tmp"));
         let _ = std::fs::remove_file(self.image.with_extension("err"));
-        let _ = std::fs::remove_file(&self.image);
     }
 }
 
-/// For a single-module edit over a newly created `ws-set`, either hit the cached kernel image or replay the
-/// workspace suffix directly in `kernel_worker` concurrently with parser/runtime loading (leaving the
-/// `kernel.image` write to run concurrently with single-module elaboration via `StartWriteImage`).
-fn try_start_live_ws_bootstrap(
-    kernel: &mut crate::kernel::worker::BuildKernel,
-    artifacts: &mut super::artifacts::Artifacts,
-    modules: &crate::modules::Modules,
+fn try_cached_ws_bootstrap(
     set: &super::deps::DependencySet,
+    placed: &[crate::kernel::worker::SectionAt],
     source: &Path,
-) -> Option<LiveWsBootstrap> {
-    use crate::artifact::Section;
+) -> Option<DependencyImage> {
     let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
-    let mut placed = Vec::with_capacity(set.modules.len());
-    for (k, module) in set.modules.iter().enumerate() {
-        let (offset, len, hash) = module.directory.place(Section::Kernel).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
-        artifacts.set_kernel(k, hash);
-        placed.push(crate::kernel::worker::SectionAt { path: module.path.clone(), offset: offset as u64, len: len as u64, hash });
-    }
     let key = format!("{}-image-{abi}", crate::artifact::hex(&set.key()));
-    if let Some(mut lease) = super::cache::Lease::try_acquire_bundled(&key)
-        .or_else(|| super::cache::Lease::try_acquire_existing(source, &key))
-    {
-        lease.published();
-        let sections = read_kernel_sections(&lease.path, &placed, placed.len())
-            .unwrap_or_else(|| placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
-        return Some(LiveWsBootstrap::Cached(DependencyImage { lease, sections }));
-    }
-    let base = find_base_kernel_image(set, source, &abi, &placed);
+    let mut lease = super::cache::Lease::try_acquire_bundled(&key)
+        .or_else(|| super::cache::Lease::try_acquire_existing(source, &key))?;
+    lease.published();
+    let sections = read_kernel_sections(&lease.path, placed, placed.len())
+        .unwrap_or_else(|| placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
+    Some(DependencyImage { lease, sections })
+}
+
+/// For single-module workspace-prefix builds without a cached dependency kernel image, replay the
+/// workspace suffix directly in the live kernel worker instead of spawning a separate worker to write
+/// and reload a ~1 GB bootstrap image before elaboration can begin. Once replay finishes, `StartWriteImage`
+/// writes the reusable `ws-snapshots/<key>-image-<abi>` concurrently with elaboration.
+fn try_start_live_ws_replay(
+    kernel: &mut crate::kernel::worker::BuildKernel,
+    set: &super::deps::DependencySet,
+    layout: &Layout,
+    placed: &[crate::kernel::worker::SectionAt],
+    partial_axioms: &[(u32, crate::kernel::worker::WireName)],
+    modules: &crate::modules::Modules,
+    source: &Path,
+) -> Option<DeferredDepKernelReplay> {
+    let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
+    let key = format!("{}-image-{abi}", crate::artifact::hex(&set.key()));
+    let base = find_base_kernel_image(set, source, &abi, placed);
     let start = base.as_ref().map_or(0, |(_, secs, _)| secs.len());
     let suffix_bytes: u64 = placed[start..].iter().map(|at| at.len).sum();
     if suffix_bytes > super::checkpoint::available_memory() / 4 {
         return None;
     }
-    let sections = artifacts.bootstrap_sections(&placed, modules);
+    let manifest_meta: Option<DepManifestMeta> =
+        set.layers.filter(|l| l.toolchain > 0 && l.toolchain < set.modules.len()).map(|l| {
+            let entries = set.modules[l.toolchain..]
+                .iter()
+                .enumerate()
+                .map(|(i, m)| {
+                    let k = l.toolchain + i;
+                    (k as u32, m.header.module.clone(), m.hash, placed[k].hash)
+                })
+                .collect();
+            (l.toolchain, entries)
+        });
+    let sections = super::artifacts::bootstrap_sections_from(&layout.names, &layout.imports, partial_axioms, placed, modules);
     let mut recorded_order: Vec<(u32, crate::artifact::Hash)> =
         placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect();
     if let Some((_, ref base_secs, _)) = base {
@@ -2191,7 +2300,7 @@ fn try_start_live_ws_bootstrap(
                         index: m.index,
                         name: m.name.clone(),
                         imports: m.imports.clone(),
-                        partial_axioms: Vec::new(),
+                        partial_axioms: m.partial_axioms.iter().map(|&idx| sections.partial_axioms[idx as usize].clone()).collect(),
                     },
                     at.clone(),
                 )
@@ -2204,7 +2313,7 @@ fn try_start_live_ws_bootstrap(
     kernel
         .load_and_replay_bootstrap_async(base_image.clone(), sections, recorded_order.clone())
         .unwrap_or_else(|e| panic!("starting live workspace kernel replay: {e}"));
-    Some(LiveWsBootstrap::Replaying(DeferredDepKernelReplay {
+    Some(DeferredDepKernelReplay {
         key,
         source: source.to_path_buf(),
         base_lease,
@@ -2212,7 +2321,8 @@ fn try_start_live_ws_bootstrap(
         suffix_registered,
         suffix_imported,
         recorded_order,
-    }))
+        manifest_meta,
+    })
 }
 
 fn finish_live_ws_bootstrap(cx: &mut Cx, replay: DeferredDepKernelReplay) -> Option<DetachedDepKernelWrite> {
@@ -2243,6 +2353,7 @@ fn finish_live_ws_bootstrap(cx: &mut Cx, replay: DeferredDepKernelReplay) -> Opt
             } else {
                 replay.recorded_order
             },
+            manifest_meta: replay.manifest_meta,
             _base_lease: replay.base_lease,
         }),
         Err(e) => {
@@ -2251,7 +2362,6 @@ fn finish_live_ws_bootstrap(cx: &mut Cx, replay: DeferredDepKernelReplay) -> Opt
         }
     }
 }
-
 fn start_prepare_dependencies(
     artifacts: &mut super::artifacts::Artifacts,
     modules: &crate::modules::Modules,

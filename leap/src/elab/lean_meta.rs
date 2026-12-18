@@ -5162,6 +5162,35 @@ mod startup_cache_tests {
     use std::time::{Duration, SystemTime};
 
     #[test]
+    fn workspace_subpack_min_respects_threshold_ratio() {
+        let dir = std::env::temp_dir().join(format!("leap-subpack-ratio-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let h1 = [1u8; 32];
+        let h2 = [2u8; 32];
+        let h3 = [3u8; 32];
+        let h4 = [4u8; 32];
+        // Pack covers 2 of 4 sections (50% count, 50% bytes): passes 1/4, fails 3/4.
+        let entries = vec![
+            (h1, PackedSection { offset: 0, size: 100 }),
+            (h2, PackedSection { offset: 100, size: 100 }),
+        ];
+        let key = startup_pack_key(entries.iter().map(|(h, e)| (h, e.size)));
+        let idx_path = dir.join("half.idx");
+        let pack_path = dir.join("half.pack");
+        std::fs::write(&pack_path, vec![0u8; 200]).unwrap();
+        std::fs::write(&idx_path, bincode::serialize(&(key, 200usize, entries)).unwrap()).unwrap();
+
+        let wanted: rustc_hash::FxHashSet<[u8; 32]> = [h1, h2, h3, h4].into_iter().collect();
+        assert!(workspace_subpack(&dir, &wanted, 400).is_none());
+        let hit = workspace_subpack_min(&dir, &wanted, 400, 1, 4).expect("1/4 threshold should accept 50% subpack");
+        assert_eq!(hit.0, key);
+        assert_eq!(hit.1, pack_path);
+        assert_eq!(hit.2, idx_path);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn workspace_subpack_requires_compatible_sections_and_version() {
         use super::{PackedSection, startup_pack_key, workspace_subpack};
         let root = std::env::temp_dir().join(format!("leap-subpack-{}", std::process::id()));
