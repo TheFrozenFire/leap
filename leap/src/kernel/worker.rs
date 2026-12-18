@@ -1377,7 +1377,7 @@ impl BuildKernel {
             Self::Background(w) => {
                 w.finish()?;
                 w.request(&Request::AwaitWriteImage(image.to_path_buf()));
-                w.done()
+                w.done().map(|_| ())
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),

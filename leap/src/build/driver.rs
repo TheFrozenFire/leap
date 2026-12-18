@@ -2179,10 +2179,15 @@ struct DetachedDepKernelWrite {
 
 impl DetachedDepKernelWrite {
     fn finish(mut self, kernel: &mut Option<crate::kernel::worker::BuildKernel>) {
-        let wait_res = match kernel.as_mut() {
-            Some(k) if k.worker_pid() == Some(self.worker_pid) && k.alive() => k.await_restage(&self.image),
-            _ if self.image.exists() => Ok(()),
-            _ => Err("kernel worker exited before finishing image restage".into()),
+        let wait_res = if let Some(k) = kernel.as_mut()
+            && k.worker_pid() == Some(self.worker_pid)
+            && k.alive()
+        {
+            k.await_restage(&self.image)
+        } else if self.image.exists() {
+            Ok(())
+        } else {
+            Err("kernel worker exited before finishing image restage".into())
         };
         match wait_res {
             Ok(()) if self.image.exists() => {
