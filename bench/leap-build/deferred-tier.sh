@@ -69,7 +69,8 @@ printf 'import Lake\nopen Lake DSL\n\npackage dep\n\nrequire base from git "%s" 
 printf 'import Base\n\ndef Dep.val : Nat := 40 + Base.one\n\ntheorem Dep.val_pos : 0 < Dep.val := by decide\n' > "$work/dep/Dep/Basic.lean"
 printf 'import Dep.Basic\n\ntheorem Dep.thm : Dep.val + 1 = 42 := by decide\n' > "$work/dep/Dep.lean"
 cp "$repo/bench/leap-build/root/lean-toolchain" "$work/dep/"
-(cd "$work/dep" && exec -a lake "$leap" update) > "$work/dep-update.log" 2>&1 || { cat "$work/dep-update.log" >&2; fail "lake update of dep failed"; }
+(export HOME=$work/dep-home; home "$HOME"; cd "$work/dep" && exec -a lake "$leap" update) > "$work/dep-update.log" 2>&1 ||
+  { cat "$work/dep-update.log" >&2; fail "lake update of dep failed"; }
 rm -rf "$work/dep/.lake"
 git -C "$work/dep" init -q -b main
 git -C "$work/dep" add -A
