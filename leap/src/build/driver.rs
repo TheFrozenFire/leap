@@ -1736,6 +1736,7 @@ struct BasePrefixMeta {
     base_set_key: crate::artifact::Hash,
     base_stamp: u64,
     base_env_names: u32,
+    base_names_fp: [u8; 32],
     layers_base: u32,
 }
 
@@ -1763,16 +1764,33 @@ struct LoadedBaseSnapshot {
     visibility_lines: Vec<String>,
     partial_axioms: Vec<(u32, crate::kernel::worker::WireName)>,
     names: crate::name::Names,
+    base_names_fp: [u8; 32],
     info: crate::info::Info,
 }
 
-fn try_load_base_snapshot(base_dir: &Path, prefix: &[super::deps::Module]) -> Option<LoadedBaseSnapshot> {
-    let raw = crate::env::try_read_lazy_deps_raw(base_dir)?;
-    if raw.modules.len() != prefix.len()
-        || !raw.modules.iter().zip(prefix).all(|((h, _, _), m)| *h == m.hash)
-    {
-        return None;
+fn validate_visibility_line(line: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum VisComp {
+        Str(String),
+        Num(u64),
     }
+    #[derive(serde::Deserialize)]
+    struct VisLine {
+        module: bool,
+        #[serde(default)]
+        absent: Option<Vec<Vec<VisComp>>>,
+        #[serde(default)]
+        axioms: Option<Vec<Vec<VisComp>>>,
+    }
+    let Ok(parsed) = serde_json::from_str::<VisLine>(line) else { return false };
+    let _ = (parsed.module, parsed.absent, parsed.axioms);
+    true
+}
+
+fn try_load_base_snapshot(base_dir: &Path, prefix: &[super::deps::Module]) -> Option<LoadedBaseSnapshot> {
+    let prefix_hashes: Vec<crate::artifact::Hash> = prefix.iter().map(|m| m.hash).collect();
+    let raw = crate::env::try_read_lazy_deps_raw(base_dir, &prefix_hashes)?;
     let set_data: Vec<super::deps::SetModuleData> =
         serde_json::from_slice(&std::fs::read(base_dir.join(SET_DATA)).ok()?).ok()?;
     if set_data.len() != prefix.len() {
@@ -1783,14 +1801,24 @@ fn try_load_base_snapshot(base_dir: &Path, prefix: &[super::deps::Module]) -> Op
     if visibility_lines.len() != prefix.len() {
         return None;
     }
+    let vis_ok = super::par::map(&visibility_lines, |l| validate_visibility_line(l))
+        .into_iter()
+        .all(|ok| ok);
+    if !vis_ok {
+        return None;
+    }
     let partial_axioms: Vec<(u32, crate::kernel::worker::WireName)> =
         bincode::deserialize(&std::fs::read(base_dir.join(SET_PARTIAL_AXIOMS)).ok()?).ok()?;
+    if partial_axioms.iter().any(|&(owner, _)| (owner as usize) >= prefix.len()) {
+        return None;
+    }
     let names = crate::name::Names::try_open_base(base_dir)?;
     if names.len() != raw.env_names as usize {
         return None;
     }
+    let base_names_fp = names.prefix_fingerprint(raw.env_names as usize)?;
     let info = crate::info::Info::try_read(base_dir, raw.stamp)?;
-    Some(LoadedBaseSnapshot { raw, set_data, visibility_lines, partial_axioms, names, info })
+    Some(LoadedBaseSnapshot { raw, set_data, visibility_lines, partial_axioms, names, base_names_fp, info })
 }
 
 fn try_extend_parser_export(
@@ -1828,11 +1856,10 @@ fn try_extend_parser_export(
     let base_plan = bincode::serialize(&("plan-v1", meta.base_set_key)).ok()?;
     let base_export_key = super::cache::parser_plan(parse, &base_plan);
     let base_plan_cache = base_dir.join(format!("parser-plan-{base_export_key}.bin"));
-    let mid_delta = crate::parse::cache::read_pre_names(&base_plan_cache, env_names as usize)?;
     let export = crate::parse::cache::extend_export_from_base(
         &base_plan_cache,
         env_names as usize,
-        mid_delta,
+        meta.base_names_fp,
         names,
         |names| set.parser_modules_from(layers_base, names),
     )?;
@@ -1907,6 +1934,7 @@ fn deps_snapshot_with_hook(
                         base_set_key,
                         base_stamp: loaded.raw.stamp,
                         base_env_names: loaded.raw.env_names,
+                        base_names_fp: loaded.base_names_fp,
                         layers_base: n as u32,
                     });
                     base_lease_guard = Some(b_lease);
@@ -5315,13 +5343,36 @@ mod tests {
 
         // Cache roots: cache_ext has base snapshot pre-populated; cache_full is fresh.
         let cache_ext = root.join("cache-ext");
-        let cache_full = root.join("cache-full");
         std::fs::create_dir_all(&cache_ext).unwrap();
-        std::fs::create_dir_all(&cache_full).unwrap();
 
+        // 1. Build the full (non-extended) snapshot FIRST before any base snapshot exists in the cache,
+        // copy it to an isolated directory, and remove the cached copy so even with `LEAP_BUILD_CACHE` set
+        // the subsequent extended build cannot reuse the full snapshot.
+        let snap_full_link = root.join("snap-full-link");
+        let snap_full = root.join("snap-full");
+        std::fs::create_dir_all(&snap_full).unwrap();
+        {
+            let lease_full = super::deps_snapshot(&full_set, &snap_full_link, &cache_ext);
+            assert!(
+                !lease_full.path.join(super::BASE_PREFIX_META).is_file(),
+                "full snapshot built without base must not record base-prefix.bin"
+            );
+            for entry in std::fs::read_dir(&lease_full.path).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_file() {
+                    std::fs::copy(entry.path(), snap_full.join(entry.file_name())).unwrap();
+                }
+            }
+            let cached_full_dir = lease_full.path.clone();
+            drop(lease_full);
+            let _ = std::fs::remove_dir_all(&cached_full_dir);
+            let _ = std::fs::remove_file(cached_full_dir.with_extension("lease"));
+            let _ = std::fs::remove_file(cached_full_dir.with_extension("build"));
+        }
+
+        // 2. Publish base snapshot and populate its parser-plan-*.bin (just like build_with).
         let snap_base = root.join("snap-base");
-        let _lease_base = super::deps_snapshot(&base_set, &snap_base, &cache_ext);
-        // Populate module-visibility.bin + parser-plan-*.bin on base snapshot (just like build_with).
+        let lease_base = super::deps_snapshot(&base_set, &snap_base, &cache_ext);
         {
             let mut bm = crate::load_with_artifacts(snap_base.to_str().unwrap(), &base_set.dir.join("artifacts"));
             let _mods = crate::modules::Modules::load_cached(&snap_base, &mut bm.st.names, &bm.env);
@@ -5336,16 +5387,14 @@ mod tests {
             let _ = crate::parse::cache::save_export(&snap_base.join(format!("parser-plan-{base_ek}.bin")), &bm.st.names, first, ex);
         }
 
-        // Build extended snapshot (must hit base-prefix extension) vs full snapshot.
+        // 3. Build extended snapshot (must hit base-prefix extension) and verify distinct physical dirs.
         let snap_ext = root.join("snap-ext");
-        let snap_full = root.join("snap-full");
-        let _lease_ext = super::deps_snapshot(&ext_set, &snap_ext, &cache_ext);
-        let _lease_full = super::deps_snapshot(&full_set, &snap_full, &cache_full);
-
+        let lease_ext = super::deps_snapshot(&ext_set, &snap_ext, &cache_ext);
+        assert_ne!(std::fs::canonicalize(&snap_ext).unwrap(), std::fs::canonicalize(&snap_full).unwrap());
         assert!(snap_ext.join(super::BASE_PREFIX_META).is_file(), "layered snapshot must record base-prefix.bin");
-        assert!(!snap_full.join(super::BASE_PREFIX_META).is_file(), "unlayered snapshot must not record base-prefix.bin");
+        assert!(!snap_full.join(super::BASE_PREFIX_META).is_file(), "full snapshot copy must not have base-prefix.bin");
 
-        // Compare loaded environments and infos.
+        // 4. Compare loaded environments and infos.
         let mut me = crate::load_with_artifacts(snap_ext.to_str().unwrap(), &ext_set.dir.join("artifacts"));
         let mut mf = crate::load_with_artifacts(snap_full.to_str().unwrap(), &full_set.dir.join("artifacts"));
         assert_eq!(me.env.len(), mf.env.len());
@@ -5355,6 +5404,9 @@ mod tests {
         let fb = mf.st.names.of("M1.B");
         let ed = me.st.names.of("Shared.Dup");
         let fd = mf.st.names.of("Shared.Dup");
+        assert_eq!(ea, fa);
+        assert_eq!(eb, fb);
+        assert_eq!(ed, fd);
         assert_eq!(me.env.index_of(ea), mf.env.index_of(fa));
         assert_eq!(me.env.index_of(eb), mf.env.index_of(fb));
         assert_eq!(me.env.index_of(ed), mf.env.index_of(fd));
@@ -5375,22 +5427,110 @@ mod tests {
             std::fs::read(snap_full.join("visibility.jsonl")).unwrap(),
         );
 
-        // Compare base-extended parser export vs full parser export.
+        // 5. Compare complete parser exports: builtin, imports+flags, and every entry resolved to display strings.
         let _mods_e = crate::modules::Modules::load_cached(&snap_ext, &mut me.st.names, &me.env);
         let _mods_f = crate::modules::Modules::load_cached(&snap_full, &mut mf.st.names, &mf.env);
         let ext_parse = ext_set.dir.join(BUILTIN_PARSER);
         let empty_renames = rustc_hash::FxHashMap::default();
-        let p_ext = super::try_extend_parser_export(&snap_ext, &cache_ext, &ext_parse, &ext_set, &empty_renames, &mut me.st.names)
+        let first_e = me.st.names.len();
+        let first_f = mf.st.names.len();
+        let p_ext_mem = super::try_extend_parser_export(&snap_ext, &cache_ext, &ext_parse, &ext_set, &empty_renames, &mut me.st.names)
             .expect("parser-plan base extension must hit");
-        let mut p_full = crate::parse::state::Export::load(ext_parse.to_str().unwrap(), &mut mf.st.names);
+        let mut p_full_mem = crate::parse::state::Export::load(ext_parse.to_str().unwrap(), &mut mf.st.names);
         for (name, module) in full_set.parser_modules(&mut mf.st.names) {
-            p_full.add(name, module);
+            p_full_mem.add(name, module);
         }
-        assert_eq!(*p_ext.builtin(), *p_full.builtin());
-        assert_eq!(p_ext.module_entries("M0").len(), p_full.module_entries("M0").len());
-        assert_eq!(p_ext.module_entries("M1").len(), p_full.module_entries("M1").len());
+        let plan_bytes = bincode::serialize(&("plan-v1", ext_set.key())).unwrap();
+        let export_key = crate::build::cache::parser_plan(&ext_parse, &plan_bytes);
+        let p_ext = crate::parse::cache::save_export(&snap_ext.join(format!("parser-plan-{export_key}.bin")), &me.st.names, first_e, p_ext_mem);
+        let p_full = crate::parse::cache::save_export(&snap_full.join(format!("parser-plan-{export_key}.bin")), &mf.st.names, first_f, p_full_mem);
 
-        // Suffix with non-empty renames must skip base-prefix extension cleanly.
+        let normalize_mod = |ex: &crate::parse::state::Export, names: &crate::name::Names, mod_name: &str| {
+            let m = ex.materialize_module(mod_name).expect("module in parser export");
+            let imps: Vec<(String, bool, bool)> = m.imports.iter().map(|i| (i.module.clone(), i.exported, i.all)).collect();
+            let ents: Vec<(Option<String>, String)> = m.entries.iter().map(|(ns, e)| {
+                let ns_s = ns.map(|n| names.display(n));
+                let e_s = match e {
+                    crate::parse::state::Entry::Token(t) => format!("tok:{t}"),
+                    crate::parse::state::Entry::Kind(k) => format!("kind:{}", names.display(*k)),
+                    crate::parse::state::Entry::Category { cat, decl, behavior } => {
+                        format!("cat:{}:{}:{behavior:?}", names.display(*cat), names.display(*decl))
+                    }
+                    crate::parse::state::Entry::Parser { cat, decl, prio } => {
+                        format!("parser:{}:{}:{prio}", names.display(*cat), names.display(*decl))
+                    }
+                };
+                (ns_s, e_s)
+            }).collect();
+            (imps, ents)
+        };
+        assert_eq!(*p_ext.builtin(), *p_full.builtin());
+        for mod_name in ["M0", "M1"] {
+            assert_eq!(normalize_mod(&p_ext, &me.st.names, mod_name), normalize_mod(&p_full, &mf.st.names, mod_name));
+        }
+
+        // 6. Exercise CLI <-> LSP `parsers-base` cache reuse in both directions using the shared key.
+        {
+            // CLI builds & saves `parsers-base`, LSP reloads it via `load_export` + same `parsers` key.
+            let first_cli = me.st.names.len();
+            let cli_key = crate::build::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[p_ext.names_fingerprint()]);
+            let cli_path = snap_ext.join(format!("parsers-base-{cli_key}.bin"));
+            let mut ps_cli = crate::parse::parsers::Parsers::empty(&mut me.st.names);
+            ps_cli.dependencies(&p_ext);
+            let _ = crate::parse::cache::save(&cli_path, &me.st, first_cli, ps_cli);
+
+            let mut m_lsp = crate::load_with_artifacts(snap_ext.to_str().unwrap(), &ext_set.dir.join("artifacts"));
+            let _mods_lsp = crate::modules::Modules::load_cached(&snap_ext, &mut m_lsp.st.names, &m_lsp.env);
+            let p_lsp = crate::parse::cache::load_export(&snap_ext.join(format!("parser-plan-{export_key}.bin")), &mut m_lsp.st.names)
+                .expect("LSP loads CLI parser-plan");
+            let lsp_key = crate::build::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[p_lsp.names_fingerprint()]);
+            assert_eq!(cli_key, lsp_key, "CLI and LSP parsers-base keys must match");
+            let loaded_by_lsp = crate::parse::cache::load(&snap_ext.join(format!("parsers-base-{lsp_key}.bin")), &mut m_lsp.st);
+            assert!(loaded_by_lsp.is_some(), "LSP must hit CLI-saved parsers-base");
+
+            // Reverse direction: LSP saves `parsers-base` on snap_full, CLI loads it.
+            let first_lsp2 = mf.st.names.len();
+            let lsp2_key = crate::build::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[p_full.names_fingerprint()]);
+            let lsp2_path = snap_full.join(format!("parsers-base-{lsp2_key}.bin"));
+            let mut ps_lsp2 = crate::parse::parsers::Parsers::empty(&mut mf.st.names);
+            ps_lsp2.dependencies(&p_full);
+            let _ = crate::parse::cache::save(&lsp2_path, &mf.st, first_lsp2, ps_lsp2);
+
+            let mut m_cli2 = crate::load_with_artifacts(snap_full.to_str().unwrap(), &full_set.dir.join("artifacts"));
+            let _mods_cli2 = crate::modules::Modules::load_cached(&snap_full, &mut m_cli2.st.names, &m_cli2.env);
+            let p_cli2 = crate::parse::cache::load_export(&snap_full.join(format!("parser-plan-{export_key}.bin")), &mut m_cli2.st.names)
+                .expect("CLI loads LSP parser-plan");
+            let cli2_key = crate::build::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[p_cli2.names_fingerprint()]);
+            assert_eq!(lsp2_key, cli2_key);
+            assert!(crate::parse::cache::load(&snap_full.join(format!("parsers-base-{cli2_key}.bin")), &mut m_cli2.st).is_some(),
+                "CLI must hit LSP-saved parsers-base");
+        }
+
+        // 7. Corrupt visibility.jsonl or out-of-range partial-axioms owner in base snapshot must be rejected cleanly.
+        {
+            let bad_base = root.join("bad-base");
+            std::fs::create_dir_all(&bad_base).unwrap();
+            for entry in std::fs::read_dir(&lease_base.path).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_file() {
+                    std::fs::copy(entry.path(), bad_base.join(entry.file_name())).unwrap();
+                }
+            }
+            assert!(super::try_load_base_snapshot(&bad_base, &base_set.modules).is_some());
+            let orig_vis = std::fs::read(bad_base.join("visibility.jsonl")).unwrap();
+            std::fs::write(bad_base.join("visibility.jsonl"), b"{not valid json\n").unwrap();
+            assert!(super::try_load_base_snapshot(&bad_base, &base_set.modules).is_none());
+            std::fs::write(bad_base.join("visibility.jsonl"), &orig_vis).unwrap();
+
+            let orig_pa = std::fs::read(bad_base.join(super::SET_PARTIAL_AXIOMS)).unwrap();
+            let bad_pa: Vec<(u32, crate::kernel::worker::WireName)> = vec![(999, vec![])];
+            std::fs::write(bad_base.join(super::SET_PARTIAL_AXIOMS), bincode::serialize(&bad_pa).unwrap()).unwrap();
+            assert!(super::try_load_base_snapshot(&bad_base, &base_set.modules).is_none());
+            std::fs::write(bad_base.join(super::SET_PARTIAL_AXIOMS), &orig_pa).unwrap();
+        }
+        drop((lease_ext, lease_base));
+
+        // 8. Suffix with non-empty renames must skip base-prefix extension cleanly.
         let snap_ren = root.join("snap-ren");
         let _lease_ren = super::deps_snapshot(&ren_set, &snap_ren, &cache_ext);
         assert!(!snap_ren.join(super::BASE_PREFIX_META).is_file(), "suffix renames must fall back to full snapshot");

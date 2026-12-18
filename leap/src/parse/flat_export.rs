@@ -12,8 +12,8 @@ use super::state::{Entry, Import, Module};
 use crate::name::{Name, NameDelta, Names};
 
 const MAGIC: [u8; 8] = *b"LEAPEXP1";
-const VERSION: u32 = 1;
-const NUM_SECTIONS: usize = 8;
+const VERSION: u32 = 2;
+const NUM_SECTIONS: usize = 9;
 
 const SEC_NAMES: usize = 0;
 const SEC_BUILTIN: usize = 1;
@@ -23,6 +23,7 @@ const SEC_MOD_TABLE: usize = 4;
 const SEC_IMPORTS: usize = 5;
 const SEC_GCATS: usize = 6;
 const SEC_ENTRIES: usize = 7;
+const SEC_PRE_NAMES: usize = 8;
 
 const MOD_FLAG_DEFINED: u32 = 1 << 0;
 const IMP_FLAG_EXPORTED: u8 = 1 << 0;
@@ -313,7 +314,14 @@ impl FlatExport {
     }
 
     pub(super) fn names_fingerprint(&self) -> [u8; 32] {
-        *blake3::hash(self.bytes(SEC_NAMES)).as_bytes()
+        let mut h = blake3::Hasher::new();
+        let pre = self.bytes(SEC_PRE_NAMES);
+        h.update(&(pre.len() as u64).to_le_bytes());
+        h.update(pre);
+        let names = self.bytes(SEC_NAMES);
+        h.update(&(names.len() as u64).to_le_bytes());
+        h.update(names);
+        *h.finalize().as_bytes()
     }
 
     pub(super) fn open(path: &Path, names: &mut Names) -> Option<Self> {
@@ -336,13 +344,25 @@ impl FlatExport {
     pub(super) fn try_materialize_remapped(
         path: &Path,
         base_env_names: usize,
-        mid_delta: NameDelta,
+        expected_base_fp: [u8; 32],
         names: &mut Names,
     ) -> Option<(serde_json::Value, FxHashMap<String, Module>)> {
         let file = File::open(path).ok()?;
         let mmap = Arc::new(crate::artifact::map_immutable(&file).ok()?);
         let inner = Self::validate(mmap).ok()?;
         let flat = Self { inner: Arc::new(inner) };
+        let pre_raw = flat.bytes(SEC_PRE_NAMES);
+        if pre_raw.is_empty() {
+            return None;
+        }
+        let (stored_fp, stored_base_len, mid_delta): ([u8; 32], u32, NameDelta) =
+            bincode::deserialize(pre_raw).ok()?;
+        if stored_base_len as usize != base_env_names
+            || stored_fp != expected_base_fp
+            || names.prefix_fingerprint(base_env_names) != Some(expected_base_fp)
+        {
+            return None;
+        }
         let export_delta: NameDelta = bincode::deserialize(flat.bytes(SEC_NAMES)).ok()?;
         let orig_first = base_env_names.checked_add(mid_delta.len())?;
         let orig_total = orig_first.checked_add(export_delta.len())?;
@@ -484,6 +504,7 @@ impl FlatExport {
             check_section::<FlatImport>(mmap.len(), hdr.sections[SEC_IMPORTS])?,
             check_section::<u32>(mmap.len(), hdr.sections[SEC_GCATS])?,
             check_section::<FlatEntry>(mmap.len(), hdr.sections[SEC_ENTRIES])?,
+            check_section::<u8>(mmap.len(), hdr.sections[SEC_PRE_NAMES])?,
         ];
         let mod_count = sections[SEC_MODS][1] / std::mem::size_of::<FlatMod>();
         let table_len = sections[SEC_MOD_TABLE][1] / std::mem::size_of::<u32>();
@@ -659,6 +680,14 @@ fn write_export_with(
     };
 
     let delta_bytes = bincode::serialize(&NameDelta::capture(names, first_name)).expect("serialize export NameDelta");
+    let base_len = names.base_len();
+    let pre_names_bytes = if first_name >= base_len && first_name <= names.len() {
+        let base_fp = names.prefix_fingerprint(base_len).expect("base prefix fingerprint");
+        let pre = NameDelta::capture_range(names, base_len, first_name);
+        bincode::serialize(&(base_fp, base_len as u32, pre)).expect("serialize pre-names")
+    } else {
+        Vec::new()
+    };
     let builtin_bytes = serde_json::to_vec(builtin).expect("serialize builtin json");
 
     let hdr_sz = std::mem::size_of::<Header>();
@@ -672,6 +701,7 @@ fn write_export_with(
     sections[SEC_IMPORTS] = push_section(&mut out, bytemuck::cast_slice(&flat_imports));
     sections[SEC_GCATS] = push_section(&mut out, bytemuck::cast_slice(&flat_gcats));
     sections[SEC_ENTRIES] = push_section(&mut out, bytemuck::cast_slice(&flat_entries));
+    sections[SEC_PRE_NAMES] = push_section(&mut out, &pre_names_bytes);
 
     let hdr = Header { magic: MAGIC, version: VERSION, mod_table_mask, sections };
     out[..hdr_sz].copy_from_slice(bytemuck::bytes_of(&hdr));
@@ -749,13 +779,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("base.bin");
 
-        let mut base_names = Names::new();
-        let base_cat = base_names.of("Base.Cat");
-        let base_env_names = base_names.len();
-        base_names.save(&dir).unwrap();
+        let mut base_names_init = Names::new();
+        let base_cat = base_names_init.of("Base.Cat");
+        let base_env_names = base_names_init.len();
+        base_names_init.save(&dir).unwrap();
+        let mut base_names = Names::try_open_base(&dir).unwrap();
+        let base_fp = base_names.prefix_fingerprint(base_env_names).unwrap();
 
         let mid_ns = base_names.of("Mid.Ns");
-        let mid_delta = NameDelta::capture(&base_names, base_env_names);
         let first_export = base_names.len();
         let exp_decl = base_names.str(mid_ns, "MyParser");
         let exp_kind = base_names.of("Export.Kind");
@@ -780,7 +811,7 @@ mod tests {
         let mut ext_names = Names::try_open_base(&dir).unwrap();
         let _ws = ext_names.of("Workspace.InsertedBefore");
         let (got_builtin, got_mods) =
-            FlatExport::try_materialize_remapped(&path, base_env_names, mid_delta, &mut ext_names)
+            FlatExport::try_materialize_remapped(&path, base_env_names, base_fp, &mut ext_names)
                 .expect("remap flat export");
         assert_eq!(got_builtin, builtin);
         let bm = &got_mods["BaseMod"];
@@ -799,12 +830,19 @@ mod tests {
         assert_eq!(ext_names.display(*decl), "Mid.Ns.MyParser");
         assert_eq!(*prio, 42);
 
-        // Wrong base_env_names (too small) fails validation without mutating names.
+        // Wrong base_env_names or mismatched base fingerprint (same length, different components)
+        // must fail cleanly without mutating names.
         let mut clean_names = Names::try_open_base(&dir).unwrap();
         let len_before = clean_names.len();
-        let empty_mid = NameDelta::capture(&clean_names, len_before);
-        assert!(FlatExport::try_materialize_remapped(&path, 1, empty_mid, &mut clean_names).is_none());
+        assert!(FlatExport::try_materialize_remapped(&path, 1, base_fp, &mut clean_names).is_none());
+        assert!(FlatExport::try_materialize_remapped(&path, base_env_names, [0x99u8; 32], &mut clean_names).is_none());
         assert_eq!(clean_names.len(), len_before, "failed validation must not mutate names");
+
+        let mut alt_names = Names::new();
+        let _ = alt_names.of("Other.Cat");
+        assert_eq!(alt_names.len(), base_env_names);
+        assert!(FlatExport::try_materialize_remapped(&path, base_env_names, base_fp, &mut alt_names).is_none());
+        assert_eq!(alt_names.len(), base_env_names, "mismatched target base names must not mutate names");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

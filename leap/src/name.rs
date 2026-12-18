@@ -668,7 +668,8 @@ impl Names {
         }
     }
     /// Like [`Self::map_base`], but owns its hash-table mappings so dropping the returned [`Names`]
-    /// unmaps every file cleanly. Returns `None` if any required file is missing or malformed.
+    /// unmaps every file cleanly. Validates node/depth/symbol/hash-table invariants and returns `None`
+    /// if any required file is missing or malformed.
     pub fn try_open_base(dir: &Path) -> Option<Names> {
         let map_table = |path: std::path::PathBuf| -> Option<TableSlice> {
             let f = std::fs::File::open(&path).ok()?;
@@ -680,40 +681,119 @@ impl Names {
                 return None;
             }
             let m = crate::artifact::map_immutable(&f).ok()?;
+            if m.len() as u64 != len {
+                return None;
+            }
             let _ = m.advise(memmap2::Advice::Random);
             Some(TableSlice::Mapped(m))
         };
-        let nodes_path = dir.join("name_nodes.bin");
-        let depth_path = dir.join("name_depth.bin");
-        let sym_bytes_path = dir.join("sym_bytes.bin");
-        let sym_end_path = dir.join("sym_end.bin");
-        let nodes_len = std::fs::metadata(&nodes_path).ok()?.len();
-        let depth_len = std::fs::metadata(&depth_path).ok()?.len();
-        let sym_end_len = std::fs::metadata(&sym_end_path).ok()?.len();
-        if nodes_len == 0
-            || nodes_len % (std::mem::size_of::<BNode>() as u64) != 0
-            || depth_len % 4 != 0
-            || nodes_len / (std::mem::size_of::<BNode>() as u64) != depth_len / 4
-            || sym_end_len % 4 != 0
-            || !sym_bytes_path.is_file()
-        {
+        let nodes = MapVec::<BNode>::try_of_file(&dir.join("name_nodes.bin"))?;
+        let depth = MapVec::<u32>::try_of_file(&dir.join("name_depth.bin"))?;
+        let syms = StrTable::try_of_files(&dir.join("sym_bytes.bin"), &dir.join("sym_end.bin"))?;
+        if nodes.is_empty() || nodes.len() != depth.len() {
             return None;
+        }
+        let nodes_s = nodes.as_slice();
+        let depth_s = depth.as_slice();
+        if nodes_s[0].pre != 0 || nodes_s[0].num != 1 || nodes_s[0].val != 0 || depth_s[0] != 0 {
+            return None;
+        }
+        let n_syms = syms.len();
+        for i in 1..nodes_s.len() {
+            let node = nodes_s[i];
+            let pre = node.pre as usize;
+            if pre >= i {
+                return None;
+            }
+            if node.num == 0 {
+                if node.val > u32::MAX as u64 || (node.val as usize) >= n_syms {
+                    return None;
+                }
+            }
+            if depth_s[pre].checked_add(1) != Some(depth_s[i]) {
+                return None;
+            }
         }
         let name_table = map_table(dir.join("name_table.bin"))?;
         let sym_table = map_table(dir.join("sym_table.bin"))?;
-        let nodes = MapVec::of_file(&nodes_path);
-        let depth = MapVec::of_file(&depth_path);
-        let syms = StrTable::of_files(&sym_bytes_path, &sym_end_path);
-        if name_table.as_slice().is_empty() && nodes.len() > 1 {
+        // Validate open-addressing tables: non-empty when populated, at least one empty (0) slot so
+        // linear probing always terminates, and every occupied slot in bounds.
+        let nt = name_table.as_slice();
+        if nodes_s.len() > 1 {
+            if nt.is_empty() {
+                return None;
+            }
+            let mut has_empty = false;
+            for &entry in nt {
+                if entry == 0 {
+                    has_empty = true;
+                } else {
+                    let id = (entry - 1) as usize;
+                    if id == 0 || id >= nodes_s.len() {
+                        return None;
+                    }
+                }
+            }
+            if !has_empty {
+                return None;
+            }
+        } else if nt.iter().any(|&e| e != 0) {
+            return None;
+        }
+        let st = sym_table.as_slice();
+        if n_syms > 0 {
+            if st.is_empty() {
+                return None;
+            }
+            let mut has_empty = false;
+            for &entry in st {
+                if entry == 0 {
+                    has_empty = true;
+                } else if (entry - 1) as usize >= n_syms {
+                    return None;
+                }
+            }
+            if !has_empty {
+                return None;
+            }
+        } else if st.iter().any(|&e| e != 0) {
             return None;
         }
         let base = Base {
             name_table,
             sym_table,
-            names: nodes.len(),
-            symbols: syms.len(),
+            names: nodes_s.len(),
+            symbols: n_syms,
         };
         Some(Names { base, nodes, depth, syms, ..Default::default() })
+    }
+
+    /// Content fingerprint of the first `count` interned names (`0..count`), independent of any
+    /// additional symbols/names interned afterwards.
+    pub(crate) fn prefix_fingerprint(&self, count: usize) -> Option<[u8; 32]> {
+        if count > self.len() {
+            return None;
+        }
+        let nodes = self.nodes.as_slice();
+        let mut h = blake3::Hasher::new();
+        h.update(b"LEAP-NAMES-PREFIX-V1");
+        h.update(&(count as u64).to_le_bytes());
+        for i in 0..count {
+            let node = nodes[i];
+            h.update(&node.pre.to_le_bytes());
+            if node.num == 0 {
+                h.update(&[0u8]);
+                if i > 0 {
+                    let s = self.syms.get(node.val as u32).as_bytes();
+                    h.update(&(s.len() as u64).to_le_bytes());
+                    h.update(s);
+                }
+            } else {
+                h.update(&[1u8]);
+                h.update(&node.val.to_le_bytes());
+            }
+        }
+        Some(*h.finalize().as_bytes())
     }
 }
 
@@ -914,6 +994,38 @@ mod tests {
         let bad = NameDelta(vec![(Name(99999), Component::Str("x".into()))]);
         assert!(!bad.prefixes_valid(base_env_names));
         assert!(bad.remap_from(base_env_names, base_env_names, &[], &mut ext_reloaded).is_none());
+
+        // Prefix fingerprint of base matches prefix of extended table, and differs when components differ.
+        assert_eq!(base_loaded.prefix_fingerprint(base_env_names), ext_reloaded.prefix_fingerprint(base_env_names));
+        let mut alt = Names::new();
+        let _ = alt.of("Base.Different");
+        let _ = alt.num(Name(1), 7);
+        let _ = alt.of("Base.Beta.Gamma");
+        assert_eq!(alt.len(), base_env_names);
+        assert_ne!(alt.prefix_fingerprint(base_env_names), base_loaded.prefix_fingerprint(base_env_names));
+
+        // Malformed files in try_open_base must return None instead of panicking.
+        let bad_utf8 = dir.join("bad-utf8");
+        std::fs::create_dir_all(&bad_utf8).unwrap();
+        base.save(&bad_utf8).unwrap();
+        std::fs::write(bad_utf8.join("sym_bytes.bin"), vec![0xffu8; std::fs::metadata(bad_utf8.join("sym_bytes.bin")).unwrap().len() as usize]).unwrap();
+        assert!(Names::try_open_base(&bad_utf8).is_none());
+
+        let bad_full_ht = dir.join("bad-full-ht");
+        std::fs::create_dir_all(&bad_full_ht).unwrap();
+        base.save(&bad_full_ht).unwrap();
+        let nt_len = std::fs::metadata(bad_full_ht.join("name_table.bin")).unwrap().len() as usize / 4;
+        let full_nt = vec![2u32; nt_len];
+        std::fs::write(bad_full_ht.join("name_table.bin"), bytemuck::cast_slice(&full_nt)).unwrap();
+        assert!(Names::try_open_base(&bad_full_ht).is_none());
+
+        let bad_oob_ht = dir.join("bad-oob-ht");
+        std::fs::create_dir_all(&bad_oob_ht).unwrap();
+        base.save(&bad_oob_ht).unwrap();
+        let mut st_bad = vec![0u32; std::fs::metadata(bad_oob_ht.join("sym_table.bin")).unwrap().len() as usize / 4];
+        st_bad[0] = 999_999;
+        std::fs::write(bad_oob_ht.join("sym_table.bin"), bytemuck::cast_slice(&st_bad)).unwrap();
+        assert!(Names::try_open_base(&bad_oob_ht).is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

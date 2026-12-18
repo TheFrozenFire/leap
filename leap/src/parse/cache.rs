@@ -38,41 +38,13 @@ struct SavedClosures {
     thunks: Vec<Suspended>,
 }
 
-fn pre_names_path(plan_path: &Path) -> std::path::PathBuf {
-    plan_path.with_extension("pre-names")
-}
-
-fn write_pre_names(plan_path: &Path, names: &Names, first_name: usize) {
-    let base_len = names.base_len();
-    if first_name < base_len || first_name > names.len() {
-        return;
-    }
-    let delta = crate::name::NameDelta::capture_range(names, base_len, first_name);
-    if let Ok(bytes) = bincode::serialize(&(base_len as u32, delta)) {
-        let _ = crate::env::replace(&pre_names_path(plan_path), &bytes);
-    }
-}
-
-pub(crate) fn read_pre_names(plan_path: &Path, expected_base_env_names: usize) -> Option<crate::name::NameDelta> {
-    let bytes = std::fs::read(pre_names_path(plan_path)).ok()?;
-    let (base_len, delta): (u32, crate::name::NameDelta) = bincode::deserialize(&bytes).ok()?;
-    (base_len as usize == expected_base_env_names).then_some(delta)
-}
-
 /// Restore the parser export's interned names and memory-map its tables.
 pub fn load_export(path: &Path, names: &mut Names) -> Option<super::state::Export> {
-    let first_name = names.len();
-    let export = super::state::Export::open_flat(path, names)?;
-    if !pre_names_path(path).is_file() {
-        write_pre_names(path, names, first_name);
-    }
-    Some(export)
+    super::state::Export::open_flat(path, names)
 }
 
 pub fn save_export(path: &Path, names: &Names, first_name: usize, export: super::state::Export) -> super::state::Export {
-    let saved = export.save_flat(path, names, first_name);
-    write_pre_names(path, names, first_name);
-    saved
+    export.save_flat(path, names, first_name)
 }
 
 /// Materialize a base snapshot's parser export with remapped names, extend it with `extra` modules,
@@ -80,11 +52,11 @@ pub fn save_export(path: &Path, names: &Names, first_name: usize, export: super:
 pub(crate) fn extend_export_from_base(
     base_path: &Path,
     base_env_names: usize,
-    mid_delta: crate::name::NameDelta,
+    expected_base_fp: [u8; 32],
     names: &mut Names,
     extra: impl FnOnce(&mut Names) -> Vec<(String, super::state::Module)>,
 ) -> Option<super::state::Export> {
-    super::state::Export::extend_from_flat_base(base_path, base_env_names, mid_delta, names, extra)
+    super::state::Export::extend_from_flat_base(base_path, base_env_names, expected_base_fp, names, extra)
 }
 
 struct Encoder<'a> {

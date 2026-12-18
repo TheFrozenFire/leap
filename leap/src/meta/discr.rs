@@ -916,6 +916,57 @@ impl Trie {
 
 const INST_TRIE_MAGIC: &[u8; 8] = b"LEAPINST";
 
+pub(crate) fn validate_flat_trie(nodes: &[FlatNode], vals: &[u32], kids: &[Kid], table: &[u32]) -> Result<(), String> {
+    for (i, n) in nodes.iter().enumerate() {
+        let v_end = (n.vals_start as usize).checked_add(n.vals_len as usize)
+            .ok_or_else(|| format!("node {i} vals overflow"))?;
+        if v_end > vals.len() {
+            return Err(format!("node {i} vals out of bounds"));
+        }
+        if n.star != u32::MAX && (n.star as usize) >= nodes.len() {
+            return Err(format!("node {i} star out of bounds"));
+        }
+        let k_start = n.kids_start as usize;
+        let k_end = k_start.checked_add(n.kids_len as usize)
+            .ok_or_else(|| format!("node {i} kids overflow"))?;
+        if k_end > kids.len() {
+            return Err(format!("node {i} kids out of bounds"));
+        }
+        for k in &kids[k_start..k_end] {
+            if k.key.tag > 8 || (k.node as usize) >= nodes.len() {
+                return Err(format!("node {i} invalid kid"));
+            }
+        }
+        if n.table_len > 0 {
+            let t_len = n.table_len as usize;
+            if !t_len.is_power_of_two() {
+                return Err(format!("node {i} table_len not power of two"));
+            }
+            let t_start = n.table_start as usize;
+            let t_end = t_start.checked_add(t_len)
+                .ok_or_else(|| format!("node {i} table overflow"))?;
+            if t_end > table.len() {
+                return Err(format!("node {i} table out of bounds"));
+            }
+            let mut has_empty = false;
+            for &entry in &table[t_start..t_end] {
+                if entry == 0 {
+                    has_empty = true;
+                } else {
+                    let kid_idx = (entry - 1) as usize;
+                    if kid_idx < k_start || kid_idx >= k_end {
+                        return Err(format!("node {i} table entry out of bounds"));
+                    }
+                }
+            }
+            if !has_empty {
+                return Err(format!("node {i} table has no empty slot"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A file-backed flat discrimination tree mapped read-only from disk.
 #[derive(Clone)]
 struct MappedFlatTrie {
@@ -966,31 +1017,52 @@ impl MappedFlatTrie {
         })
     }
 
-    fn map(path: &std::path::Path, stamp: u64, schema: u64) -> Self {
-        let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let mmap = crate::artifact::map_immutable(&file).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        mmap.advise(memmap2::Advice::Random).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    fn try_map(path: &std::path::Path, stamp: u64, schema: u64) -> Result<Self, String> {
+        let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mmap = crate::artifact::map_immutable(&file).map_err(|e| format!("{}: {e}", path.display()))?;
+        mmap.advise(memmap2::Advice::Random).map_err(|e| format!("{}: {e}", path.display()))?;
         let mmap = std::sync::Arc::new(mmap);
         let data: &[u8] = &mmap;
-        assert!(data.len() >= 56 && &data[..8] == INST_TRIE_MAGIC, "{}: invalid inst trie file", path.display());
+        if data.len() < 56 || &data[..8] != INST_TRIE_MAGIC {
+            return Err(format!("{}: invalid inst trie file", path.display()));
+        }
         let saved_stamp = u64::from_le_bytes(data[8..16].try_into().unwrap());
         let saved_schema = u64::from_le_bytes(data[16..24].try_into().unwrap());
-        assert_eq!(saved_stamp, stamp, "{} was built against another name table; rebuild the snapshot with build-env", path.display());
-        assert_eq!(saved_schema, schema, "{} was written by an elaborator with other data types; rebuild it with build-meta", path.display());
-        let array = |i: usize| -> std::ops::Range<usize> {
+        if saved_stamp != stamp {
+            return Err(format!("{} was built against another name table; rebuild the snapshot with build-env", path.display()));
+        }
+        if saved_schema != schema {
+            return Err(format!("{} was written by an elaborator with other data types; rebuild it with build-meta", path.display()));
+        }
+        let array = |i: usize| -> Result<std::ops::Range<usize>, String> {
             let off = u32::from_le_bytes(data[24 + 8 * i..28 + 8 * i].try_into().unwrap()) as usize;
             let len = u32::from_le_bytes(data[28 + 8 * i..32 + 8 * i].try_into().unwrap()) as usize;
-            off..off + len
+            let end = off.checked_add(len).ok_or_else(|| format!("{}: section {i} overflow", path.display()))?;
+            if end > data.len() {
+                return Err(format!("{}: section {i} out of bounds", path.display()));
+            }
+            Ok(off..end)
         };
-        let nodes = array(0);
-        let vals = array(1);
-        let kids = array(2);
-        let table = array(3);
-        let node_count = bytemuck::cast_slice::<u8, FlatNode>(&data[nodes.clone()]).len();
-        let _: &[u32] = bytemuck::cast_slice(&data[vals.clone()]);
-        let _: &[Kid] = bytemuck::cast_slice(&data[kids.clone()]);
-        let _: &[u32] = bytemuck::cast_slice(&data[table.clone()]);
-        Self { nodes, vals, kids, table, node_count, backing: mmap }
+        let nodes = array(0)?;
+        let vals = array(1)?;
+        let kids = array(2)?;
+        let table = array(3)?;
+        let nodes_s = bytemuck::try_cast_slice::<u8, FlatNode>(&data[nodes.clone()])
+            .map_err(|e| format!("{}: bad nodes alignment/size: {e}", path.display()))?;
+        let vals_s = bytemuck::try_cast_slice::<u8, u32>(&data[vals.clone()])
+            .map_err(|e| format!("{}: bad vals alignment/size: {e}", path.display()))?;
+        let kids_s = bytemuck::try_cast_slice::<u8, Kid>(&data[kids.clone()])
+            .map_err(|e| format!("{}: bad kids alignment/size: {e}", path.display()))?;
+        let table_s = bytemuck::try_cast_slice::<u8, u32>(&data[table.clone()])
+            .map_err(|e| format!("{}: bad table alignment/size: {e}", path.display()))?;
+        validate_flat_trie(nodes_s, vals_s, kids_s, table_s)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let node_count = nodes_s.len();
+        Ok(Self { nodes, vals, kids, table, node_count, backing: mmap })
+    }
+
+    fn map(path: &std::path::Path, stamp: u64, schema: u64) -> Self {
+        Self::try_map(path, stamp, schema).unwrap_or_else(|e| panic!("{e}"))
     }
 }
 
@@ -1076,13 +1148,24 @@ impl InstTrie {
         MappedFlatTrie::save(self.base.as_ref().map(MappedFlatTrie::flat), &self.added, path, stamp, schema)
     }
 
-    /// Map a flat instance trie previously written by [`InstTrie::save`].
-    pub fn map(path: &std::path::Path, stamp: u64, schema: u64) -> Self {
-        Self {
-            base: Some(MappedFlatTrie::map(path, stamp, schema)),
+    /// Validate that every node, child, key tag, value range, and open-addressing table in a [`FlatTrie`]
+    /// is within bounds and terminates probing.
+    pub(crate) fn validate_flat(nodes: &[FlatNode], vals: &[u32], kids: &[Kid], table: &[u32]) -> Result<(), String> {
+        validate_flat_trie(nodes, vals, kids, table)
+    }
+
+    /// Fallibly map a flat instance trie previously written by [`InstTrie::save`].
+    pub fn try_map(path: &std::path::Path, stamp: u64, schema: u64) -> Result<Self, String> {
+        Ok(Self {
+            base: Some(MappedFlatTrie::try_map(path, stamp, schema)?),
             added: Trie::new(),
             overridden: Default::default(),
-        }
+        })
+    }
+
+    /// Map a flat instance trie previously written by [`InstTrie::save`].
+    pub fn map(path: &std::path::Path, stamp: u64, schema: u64) -> Self {
+        Self::try_map(path, stamp, schema).unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// Flush `base` merged with `added` into a flat file at `path`, map it as `base`, and clear `added`.

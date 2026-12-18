@@ -173,11 +173,11 @@ impl Export {
     pub(super) fn extend_from_flat_base(
         base_path: &Path,
         base_env_names: usize,
-        mid_delta: crate::name::NameDelta,
+        expected_base_fp: [u8; 32],
         names: &mut Names,
         extra: impl FnOnce(&mut Names) -> Vec<(String, Module)>,
     ) -> Option<Self> {
-        let (builtin, mut modules) = FlatExport::try_materialize_remapped(base_path, base_env_names, mid_delta, names)?;
+        let (builtin, mut modules) = FlatExport::try_materialize_remapped(base_path, base_env_names, expected_base_fp, names)?;
         for (name, module) in extra(names) {
             modules.insert(name, module);
         }

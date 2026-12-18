@@ -2877,49 +2877,71 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
 }
 
 pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
+    try_read_elab(dir, stamp, schema).unwrap_or_else(|e| panic!("{e}"))
+}
+
+pub(super) fn try_read_elab(dir: &Path, stamp: u64, schema: u64) -> Result<Info, String> {
     let path = dir.join("elab.bin");
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let mmap = crate::artifact::map_immutable(&file).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    mmap.advise(memmap2::Advice::Random).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let file = std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mmap = crate::artifact::map_immutable(&file).map_err(|e| format!("{}: {e}", path.display()))?;
+    mmap.advise(memmap2::Advice::Random).map_err(|e| format!("{}: {e}", path.display()))?;
     let mmap = Arc::new(mmap);
     let data: &[u8] = &mmap;
-    assert!(data.len() >= 24 + 8 * NUM_SECTIONS, "{}: truncated elab.bin header", path.display());
+    if data.len() < 24 + 8 * NUM_SECTIONS {
+        return Err(format!("{}: truncated elab.bin header", path.display()));
+    }
     let saved = u64::from_le_bytes(data[0..8].try_into().unwrap());
-    assert_eq!(saved, stamp, "{} was built against another name table; rebuild the snapshot with build-env", path.display());
+    if saved != stamp {
+        return Err(format!("{} was built against another name table; rebuild the snapshot with build-env", path.display()));
+    }
     let saved_schema = u64::from_le_bytes(data[8..16].try_into().unwrap());
-    assert_eq!(saved_schema, schema, "{} was written by an elaborator with other data types; rebuild it with build-meta", path.display());
+    if saved_schema != schema {
+        return Err(format!("{} was written by an elaborator with other data types; rebuild it with build-meta", path.display()));
+    }
     let num_sec = u32::from_le_bytes(data[16..20].try_into().unwrap()) as usize;
-    assert_eq!(num_sec, NUM_SECTIONS, "{}: unexpected elab.bin section count {num_sec}", path.display());
+    if num_sec != NUM_SECTIONS {
+        return Err(format!("{}: unexpected elab.bin section count {num_sec}", path.display()));
+    }
 
     let mut ranges = [(0usize, 0usize); NUM_SECTIONS];
     for (i, r) in ranges.iter_mut().enumerate() {
         let off = u32::from_le_bytes(data[24 + 8 * i..28 + 8 * i].try_into().unwrap()) as usize;
         let len = u32::from_le_bytes(data[28 + 8 * i..32 + 8 * i].try_into().unwrap()) as usize;
-        let end = off.checked_add(len).expect("elab.bin section overflow");
-        let _ = &data[off..end];
+        let end = off.checked_add(len).ok_or_else(|| format!("{}: elab.bin section {i} overflow", path.display()))?;
+        if end > data.len() {
+            return Err(format!("{}: elab.bin section {i} out of bounds", path.display()));
+        }
         *r = (off, len);
     }
 
     let (aux_off, aux_len) = ranges[SEC_AUX_INDEXES];
     let aux_data = &data[aux_off..aux_off + aux_len];
-    assert!(aux_data.len() >= 8 * AUX_SUB_SECTIONS, "{}: truncated aux index header", path.display());
+    if aux_data.len() < 8 * AUX_SUB_SECTIONS {
+        return Err(format!("{}: truncated aux index header", path.display()));
+    }
     let mut aux_ranges = [(0usize, 0usize); AUX_SUB_SECTIONS];
     for (i, r) in aux_ranges.iter_mut().enumerate() {
         let rel = u32::from_le_bytes(aux_data[8 * i..8 * i + 4].try_into().unwrap()) as usize;
         let len = u32::from_le_bytes(aux_data[8 * i + 4..8 * i + 8].try_into().unwrap()) as usize;
-        let end = rel.checked_add(len).expect("elab.bin aux section overflow");
-        let _ = &aux_data[rel..end];
+        let end = rel.checked_add(len).ok_or_else(|| format!("{}: elab.bin aux section {i} overflow", path.display()))?;
+        if end > aux_data.len() {
+            return Err(format!("{}: elab.bin aux section {i} out of bounds", path.display()));
+        }
         *r = (aux_off + rel, len);
     }
 
-    // Validate all typed slice alignments and lengths up front and pre-resolve set/map byte ranges.
     let sec_slice = |sec: usize| &data[ranges[sec].0..ranges[sec].0 + ranges[sec].1];
     let aux_slice = |sub: usize| &data[aux_ranges[sub].0..aux_ranges[sub].0 + aux_ranges[sub].1];
 
-    let set_descs: &[SetDesc] = bytemuck::cast_slice(sec_slice(SEC_SET_DESCS));
-    assert_eq!(set_descs.len(), NUM_SETS);
-    let set_bits_all: &[u64] = bytemuck::cast_slice(sec_slice(SEC_SET_BITS));
-    let set_sorted_all: &[Name] = bytemuck::cast_slice(sec_slice(SEC_SET_SORTED));
+    let set_descs: &[SetDesc] = bytemuck::try_cast_slice(sec_slice(SEC_SET_DESCS))
+        .map_err(|e| format!("{}: set_descs: {e}", path.display()))?;
+    if set_descs.len() != NUM_SETS {
+        return Err(format!("{}: set_descs len mismatch", path.display()));
+    }
+    let set_bits_all: &[u64] = bytemuck::try_cast_slice(sec_slice(SEC_SET_BITS))
+        .map_err(|e| format!("{}: set_bits: {e}", path.display()))?;
+    let set_sorted_all: &[Name] = bytemuck::try_cast_slice(sec_slice(SEC_SET_SORTED))
+        .map_err(|e| format!("{}: set_sorted: {e}", path.display()))?;
     let mut sets = [FlatSet { kind: SET_BITS as u8, len: 0, off: 0, byte_len: 0 }; NUM_SETS];
     for (i, &d) in set_descs.iter().enumerate() {
         sets[i] = match d.kind {
@@ -2927,8 +2949,10 @@ pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
             SET_BITS => {
                 let start = d.start as usize;
                 let count = d.count as usize;
-                let end = start.checked_add(count).expect("set_bits range overflow");
-                assert!(end <= set_bits_all.len(), "{}: set {i} bits out of bounds", path.display());
+                let end = start.checked_add(count).ok_or_else(|| format!("{}: set_bits range overflow", path.display()))?;
+                if end > set_bits_all.len() {
+                    return Err(format!("{}: set {i} bits out of bounds", path.display()));
+                }
                 FlatSet {
                     kind: SET_BITS as u8,
                     len: d.len,
@@ -2939,8 +2963,10 @@ pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
             SET_SORTED => {
                 let start = d.start as usize;
                 let count = d.count as usize;
-                let end = start.checked_add(count).expect("set_sorted range overflow");
-                assert!(end <= set_sorted_all.len(), "{}: set {i} sorted out of bounds", path.display());
+                let end = start.checked_add(count).ok_or_else(|| format!("{}: set_sorted range overflow", path.display()))?;
+                if end > set_sorted_all.len() {
+                    return Err(format!("{}: set {i} sorted out of bounds", path.display()));
+                }
                 FlatSet {
                     kind: SET_SORTED as u8,
                     len: d.len,
@@ -2948,48 +2974,73 @@ pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
                     byte_len: count * 4,
                 }
             }
-            other => panic!("{}: invalid set kind {other}", path.display()),
+            other => return Err(format!("{}: invalid set kind {other}", path.display())),
         };
     }
 
-    let map_descs: &[MapDesc] = bytemuck::cast_slice(sec_slice(SEC_MAP_DESCS));
-    assert_eq!(map_descs.len(), NUM_MAPS);
-    let map_tables_all: &[u32] = bytemuck::cast_slice(sec_slice(SEC_MAP_TABLES));
-    let map_bits_all: &[u64] = bytemuck::cast_slice(sec_slice(SEC_MAP_BITS));
-    let _ = bytemuck::cast_slice::<u8, u32>(sec_slice(SEC_U32_POOL));
-    let _ = bytemuck::cast_slice::<u8, Name>(sec_slice(SEC_NAME_POOL));
+    let map_descs: &[MapDesc] = bytemuck::try_cast_slice(sec_slice(SEC_MAP_DESCS))
+        .map_err(|e| format!("{}: map_descs: {e}", path.display()))?;
+    if map_descs.len() != NUM_MAPS {
+        return Err(format!("{}: map_descs len mismatch", path.display()));
+    }
+    let map_tables_all: &[u32] = bytemuck::try_cast_slice(sec_slice(SEC_MAP_TABLES))
+        .map_err(|e| format!("{}: map_tables: {e}", path.display()))?;
+    let map_bits_all: &[u64] = bytemuck::try_cast_slice(sec_slice(SEC_MAP_BITS))
+        .map_err(|e| format!("{}: map_bits: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, u32>(sec_slice(SEC_U32_POOL)).map_err(|e| format!("{}: u32_pool: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, Name>(sec_slice(SEC_NAME_POOL)).map_err(|e| format!("{}: name_pool: {e}", path.display()))?;
     let map_rec_lens = [
-        bytemuck::cast_slice::<u8, ClassRec>(sec_slice(SEC_CLASSES)).len(),
-        bytemuck::cast_slice::<u8, ProjRec>(sec_slice(SEC_PROJECTIONS)).len(),
-        bytemuck::cast_slice::<u8, MatcherRec>(sec_slice(SEC_MATCHERS)).len(),
-        bytemuck::cast_slice::<u8, StructRec>(sec_slice(SEC_STRUCTURES)).len(),
-        bytemuck::cast_slice::<u8, SparseCasesRec>(sec_slice(SEC_SPARSE_CASES)).len(),
-        bytemuck::cast_slice::<u8, CongrKindsRec>(sec_slice(SEC_CONGR_KINDS)).len(),
-        bytemuck::cast_slice::<u8, U32MapRec>(sec_slice(SEC_STRUCTURAL_REC)).len(),
-        bytemuck::cast_slice::<u8, AuxParentRec>(sec_slice(SEC_AUX_PARENT_PROJ)).len(),
-        bytemuck::cast_slice::<u8, NoIndexRec>(sec_slice(SEC_NO_INDEX)).len(),
+        bytemuck::try_cast_slice::<u8, ClassRec>(sec_slice(SEC_CLASSES)).map_err(|e| format!("{}: classes: {e}", path.display()))?.len(),
+        bytemuck::try_cast_slice::<u8, ProjRec>(sec_slice(SEC_PROJECTIONS)).map_err(|e| format!("{}: projections: {e}", path.display()))?.len(),
+        bytemuck::try_cast_slice::<u8, MatcherRec>(sec_slice(SEC_MATCHERS)).map_err(|e| format!("{}: matchers: {e}", path.display()))?.len(),
+        bytemuck::try_cast_slice::<u8, StructRec>(sec_slice(SEC_STRUCTURES)).map_err(|e| format!("{}: structures: {e}", path.display()))?.len(),
+        bytemuck::try_cast_slice::<u8, SparseCasesRec>(sec_slice(SEC_SPARSE_CASES)).map_err(|e| format!("{}: sparse_cases: {e}", path.display()))?.len(),
+        bytemuck::try_cast_slice::<u8, CongrKindsRec>(sec_slice(SEC_CONGR_KINDS)).map_err(|e| format!("{}: congr_kinds: {e}", path.display()))?.len(),
+        bytemuck::try_cast_slice::<u8, U32MapRec>(sec_slice(SEC_STRUCTURAL_REC)).map_err(|e| format!("{}: structural_rec: {e}", path.display()))?.len(),
+        bytemuck::try_cast_slice::<u8, AuxParentRec>(sec_slice(SEC_AUX_PARENT_PROJ)).map_err(|e| format!("{}: aux_parent_proj: {e}", path.display()))?.len(),
+        bytemuck::try_cast_slice::<u8, NoIndexRec>(sec_slice(SEC_NO_INDEX)).map_err(|e| format!("{}: no_index: {e}", path.display()))?.len(),
     ];
-    let _ = bytemuck::cast_slice::<u8, AltInfoRec>(sec_slice(SEC_ALT_INFOS));
-    let _ = bytemuck::cast_slice::<u8, OverlapRec>(sec_slice(SEC_OVERLAPS));
-    let _ = bytemuck::cast_slice::<u8, FieldRec>(sec_slice(SEC_FIELDS));
-    let _ = bytemuck::cast_slice::<u8, ParentRec>(sec_slice(SEC_PARENTS));
-    let _ = bytemuck::cast_slice::<u8, RangeRec>(sec_slice(SEC_NO_INDEX_LISTS));
-    let _ = bytemuck::cast_slice::<u8, KeyRec>(sec_slice(SEC_NO_INDEX_KEYS));
-    let _ = bytemuck::cast_slice::<u8, InstRec>(sec_slice(SEC_INSTANCES));
-    let _ = bytemuck::cast_slice::<u8, u32>(sec_slice(SEC_SOURCE_ORDER));
-    let _ = bytemuck::cast_slice::<u8, AddedRec>(sec_slice(SEC_ADDED_RECS));
+    let _ = bytemuck::try_cast_slice::<u8, AltInfoRec>(sec_slice(SEC_ALT_INFOS)).map_err(|e| format!("{}: alt_infos: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, OverlapRec>(sec_slice(SEC_OVERLAPS)).map_err(|e| format!("{}: overlaps: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, FieldRec>(sec_slice(SEC_FIELDS)).map_err(|e| format!("{}: fields: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, ParentRec>(sec_slice(SEC_PARENTS)).map_err(|e| format!("{}: parents: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, RangeRec>(sec_slice(SEC_NO_INDEX_LISTS)).map_err(|e| format!("{}: no_index_lists: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, KeyRec>(sec_slice(SEC_NO_INDEX_KEYS)).map_err(|e| format!("{}: no_index_keys: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, InstRec>(sec_slice(SEC_INSTANCES)).map_err(|e| format!("{}: instances: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, u32>(sec_slice(SEC_SOURCE_ORDER)).map_err(|e| format!("{}: source_order: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, AddedRec>(sec_slice(SEC_ADDED_RECS)).map_err(|e| format!("{}: added_recs: {e}", path.display()))?;
     let mut maps = [FlatMap { recs_len: 0, bits_off: 0, bits_byte_len: 0, table_off: 0, table_byte_len: 0 }; NUM_MAPS];
     for (i, &d) in map_descs.iter().enumerate() {
         let recs_len = d.recs_len as usize;
-        assert_eq!(recs_len, map_rec_lens[i], "{}: map {i} record count mismatch", path.display());
+        if recs_len != map_rec_lens[i] {
+            return Err(format!("{}: map {i} record count mismatch", path.display()));
+        }
         let b_start = d.bits_start as usize;
         let b_len = d.bits_len as usize;
-        assert!(b_start.checked_add(b_len).is_some_and(|e| e <= map_bits_all.len()), "{}: map {i} bits out of bounds", path.display());
+        if b_start.checked_add(b_len).is_none_or(|e| e > map_bits_all.len()) {
+            return Err(format!("{}: map {i} bits out of bounds", path.display()));
+        }
         let t_start = d.table_start as usize;
         let t_len = d.table_len as usize;
-        assert!(t_start.checked_add(t_len).is_some_and(|e| e <= map_tables_all.len()), "{}: map {i} table out of bounds", path.display());
+        if t_start.checked_add(t_len).is_none_or(|e| e > map_tables_all.len()) {
+            return Err(format!("{}: map {i} table out of bounds", path.display()));
+        }
         if recs_len > 0 {
-            assert!(t_len.is_power_of_two(), "{}: map {i} table len {t_len} not power of two", path.display());
+            if !t_len.is_power_of_two() {
+                return Err(format!("{}: map {i} table len {t_len} not power of two", path.display()));
+            }
+            let table = &map_tables_all[t_start..t_start + t_len];
+            let mut has_empty = false;
+            for &entry in table {
+                if entry == 0 {
+                    has_empty = true;
+                } else if (entry - 1) as usize >= recs_len {
+                    return Err(format!("{}: map {i} table entry out of bounds", path.display()));
+                }
+            }
+            if !has_empty {
+                return Err(format!("{}: map {i} table has no empty slot", path.display()));
+            }
         }
         maps[i] = FlatMap {
             recs_len,
@@ -3000,22 +3051,54 @@ pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
         };
     }
 
-    let red_table = bytemuck::cast_slice::<u8, u32>(aux_slice(AUX_RED_TABLE));
-    assert!(red_table.is_empty() || red_table.len().is_power_of_two());
-    let _ = bytemuck::cast_slice::<u8, RedHeadRec>(aux_slice(AUX_RED_HEADS));
-    let _ = bytemuck::cast_slice::<u8, RedLinkRec>(aux_slice(AUX_RED_LINKS));
-    let _ = bytemuck::cast_slice::<u8, DepSourceRec>(aux_slice(AUX_DEP_SOURCES));
-    let _ = bytemuck::cast_slice::<u8, RunRec>(aux_slice(AUX_DEP_RUNS));
-    let ns_table = bytemuck::cast_slice::<u8, u32>(aux_slice(AUX_NS_TABLE));
-    assert!(ns_table.is_empty() || ns_table.len().is_power_of_two());
-    let _ = bytemuck::cast_slice::<u8, NsHeadRec>(aux_slice(AUX_NS_HEADS));
-    let _ = bytemuck::cast_slice::<u8, NsLinkRec>(aux_slice(AUX_NS_LINKS));
-    let _ = bytemuck::cast_slice::<u8, u64>(aux_slice(AUX_RED_BITS));
+    let check_aux_ht = |table: &[u32], limit: usize, label: &str| -> Result<(), String> {
+        if table.is_empty() {
+            return Ok(());
+        }
+        if !table.len().is_power_of_two() {
+            return Err(format!("{}: {label} table not power of two", path.display()));
+        }
+        let mut has_empty = false;
+        for &entry in table {
+            if entry == 0 {
+                has_empty = true;
+            } else if (entry - 1) as usize >= limit {
+                return Err(format!("{}: {label} table entry out of bounds", path.display()));
+            }
+        }
+        if !has_empty {
+            return Err(format!("{}: {label} table has no empty slot", path.display()));
+        }
+        Ok(())
+    };
+    let red_table = bytemuck::try_cast_slice::<u8, u32>(aux_slice(AUX_RED_TABLE))
+        .map_err(|e| format!("{}: red_table: {e}", path.display()))?;
+    let red_heads = bytemuck::try_cast_slice::<u8, RedHeadRec>(aux_slice(AUX_RED_HEADS))
+        .map_err(|e| format!("{}: red_heads: {e}", path.display()))?;
+    check_aux_ht(red_table, red_heads.len(), "red")?;
+    let _ = bytemuck::try_cast_slice::<u8, RedLinkRec>(aux_slice(AUX_RED_LINKS))
+        .map_err(|e| format!("{}: red_links: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, DepSourceRec>(aux_slice(AUX_DEP_SOURCES))
+        .map_err(|e| format!("{}: dep_sources: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, RunRec>(aux_slice(AUX_DEP_RUNS))
+        .map_err(|e| format!("{}: dep_runs: {e}", path.display()))?;
+    let ns_table = bytemuck::try_cast_slice::<u8, u32>(aux_slice(AUX_NS_TABLE))
+        .map_err(|e| format!("{}: ns_table: {e}", path.display()))?;
+    let ns_heads = bytemuck::try_cast_slice::<u8, NsHeadRec>(aux_slice(AUX_NS_HEADS))
+        .map_err(|e| format!("{}: ns_heads: {e}", path.display()))?;
+    check_aux_ht(ns_table, ns_heads.len(), "ns")?;
+    let _ = bytemuck::try_cast_slice::<u8, NsLinkRec>(aux_slice(AUX_NS_LINKS))
+        .map_err(|e| format!("{}: ns_links: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, u64>(aux_slice(AUX_RED_BITS))
+        .map_err(|e| format!("{}: red_bits: {e}", path.display()))?;
     let red_bits = aux_ranges[AUX_RED_BITS];
 
     let flat = FlatInfo(Arc::new(FlatInfoInner { backing: mmap, ranges, aux_ranges, sets, maps, red_bits }));
 
-    let tail: InfoTail = bincode::deserialize(flat.aux_raw(AUX_TAIL)).expect("elab.bin tail");
+    let tail: InfoTail = bincode::deserialize(flat.aux_raw(AUX_TAIL))
+        .map_err(|e| format!("{}: elab.bin tail: {e}", path.display()))?;
+    let simp_sets = super::SimpSets::try_map(&dir.join("simp.bin"), stamp)?;
+    let inst_trie = crate::meta::discr::InstTrie::try_map(&dir.join("inst.bin"), stamp, schema)?;
 
     let source_order_vec = flat.source_order().to_vec();
     let num_sources = source_order_vec.len();
@@ -3027,10 +3110,10 @@ pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
     let red = Reducibility::from_flat(tail.red_entries, RedIndex::from_flat(flat.clone()), all_sources, tail.red_extra);
 
     let inst_indexed = flat.inst_len().min(tail.instance_records);
-    let info = Info {
+    Ok(Info {
         view: None,
         big_lits: tail.big_lits,
-        simp_sets: super::SimpSets::map(&dir.join("simp.bin"), stamp).into(),
+        simp_sets: simp_sets.into(),
         simp_data: Default::default(),
         saved_simp: Default::default(),
         simp_entries: Default::default(),
@@ -3048,7 +3131,7 @@ pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
         namespace_links: Default::default(),
         namespace_indexed: flat.added_len(),
         source_order: source_order_vec.into(),
-        inst_trie: crate::meta::discr::InstTrie::map(&dir.join("inst.bin"), stamp, schema),
+        inst_trie,
         inst_view: Default::default(),
         inst_private: Default::default(),
         scoped_instances: tail.scoped_instances,
@@ -3088,8 +3171,7 @@ pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
         partial_fixpoint: InfoNameSet::from_mapped(flat.clone(), SET_PARTIAL_FIXPOINT),
         views: super::Views::from_flat(flat, inst_indexed).into(),
         in_lane: false,
-    };
-    info
+    })
 }
 
 #[cfg(test)]
@@ -3593,6 +3675,33 @@ mod tests {
         assert_eq!(e.simp_sets.get(&n_simp).unwrap().len(), f.simp_sets.get(&n_simp).unwrap().len());
         // Check stamp mismatch returns None from try_read.
         assert!(Info::try_read(&base_dir, 999).is_none());
+
+        // Malformed elab.bin / simp.bin / inst.bin with valid stamp+schema headers must return None instead of panicking.
+        let copy_base = |sub: &str| {
+            let d = dir.join(sub);
+            std::fs::create_dir_all(&d).unwrap();
+            for f in ["elab.bin", "simp.bin", "inst.bin"] {
+                std::fs::copy(base_dir.join(f), d.join(f)).unwrap();
+            }
+            d
+        };
+        let bad_elab = copy_base("bad-elab-off");
+        let mut eb = std::fs::read(bad_elab.join("elab.bin")).unwrap();
+        eb[24..28].copy_from_slice(&0xffff_ff00u32.to_le_bytes());
+        std::fs::write(bad_elab.join("elab.bin"), &eb).unwrap();
+        assert!(Info::try_read(&bad_elab, 42).is_none());
+
+        let bad_inst = copy_base("bad-inst-magic");
+        let mut ib = std::fs::read(bad_inst.join("inst.bin")).unwrap();
+        ib[0..8].copy_from_slice(b"BADMAGIC");
+        std::fs::write(bad_inst.join("inst.bin"), &ib).unwrap();
+        assert!(Info::try_read(&bad_inst, 42).is_none());
+
+        let bad_simp = copy_base("bad-simp-off");
+        let mut sb = std::fs::read(bad_simp.join("simp.bin")).unwrap();
+        sb[16..20].copy_from_slice(&0xffff_ff00u32.to_le_bytes());
+        std::fs::write(bad_simp.join("simp.bin"), &sb).unwrap();
+        assert!(Info::try_read(&bad_simp, 42).is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
