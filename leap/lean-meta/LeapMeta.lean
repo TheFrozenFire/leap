@@ -2282,6 +2282,13 @@ unsafe def sameScopesUnsafe (a b : List Command.Scope) : Bool := ptrAddrUnsafe a
 info trees it recorded (holes filled in), or `none` when it rejects the syntax (`unsupportedSyntax`, whose state `elabCommandUsing` discards). A command that
 throws leaves the state it threw in, its exception logged, as Lean's command loop runs it (`withLogging`); its
 message log is returned to the caller. -/
+private initialize forwardedLazyInfo : IO.Ref (Array (MVarId × InfoTree)) ← IO.mkRef #[]
+
+/-- The proof trees of asynchronous theorems behind holes of the trees `runCommand` returned last (its state's
+`lazyAssignment`), which its caller keeps. -/
+def takeForwardedLazyInfo : IO (Array (MVarId × InfoTree)) :=
+  forwardedLazyInfo.modifyGet ((·, #[]))
+
 def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
     IO (Option (Environment × Nat × Array Elab.InfoTree × Option (List Command.Scope))) := do
   let (ctx, st) ← s.command
@@ -2313,6 +2320,7 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
     frontendLinterStates.set st.prevLinterStates
     -- The scopes the command leaves, when it changed them (`modifyScope`, scope commands it ran).
     let scopes := if sameScopes st.scopes scopes0 then none else some st.scopes
+    forwardedLazyInfo.set <| st.infoState.lazyAssignment.toList.toArray.map fun (m, t) => (m, t.get)
     return some (st.env, st.nextMacroScope, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment), scopes)
   | .error _ => unreachable!
 

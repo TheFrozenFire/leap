@@ -3070,6 +3070,11 @@ impl<C: Core> Meta<C> {
         // The info trees the command recorded, the native elaborator's where it ran the code.
         let trees = info::lean_trees(trees);
         rt.elab().push_lean_info_trees(trees);
+        // The proof trees behind the holes of those trees, which the command's state kept lazily.
+        let lazy = lean_rt::calls::take_forwarded_lazy_info(rt, lean_rt::typed::Erased)
+            .and_then(|out| io_value(rt, out, "the forwarded command's proof trees")).map_err(tr)?;
+        let bodies: Vec<_> = lazy.borrow().iter().map(|p| crate::elab::info_tree::LazyBody(p.fst().to_owned(), crate::elab::info_tree::LeanTree(p.snd().to_owned()))).collect();
+        rt.elab().info.lazy.extend(bodies);
         drop(rt, env1)?;
         let completed = env::State::from(env::completed_environment(rt, env0_root.ref_handle(), env::Env::of(env1).map_err(|lean_rt::interp::Trap(t)| t)?).map_err(tr)?);
         crate::elab::hygiene::advance_next_scope(next as u64);

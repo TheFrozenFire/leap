@@ -83,6 +83,8 @@ pub struct Conv {
     /// When the conversion keeps asynchronous theorems' proof trees as Lean's `elabAsync` does, as holes its
     /// `lazyAssignment` fills: each hole's name and tree.
     lazy_bodies: Option<Vec<(Obj<lean::Name>, Obj<lean::InfoTree>)>>,
+    /// The prefix of the conversion's hole names for them, its epoch's (`mkFreshMVarId`'s uniqueness).
+    lazy_prefix: Obj<lean::Name>,
     insts: FxHashMap<u32, Obj<Array<lean::LocalInstance>>>,
     env: Obj,
     /// The conversion's metavariable context, made empty and given its declarations once the trees are made; for a
@@ -304,7 +306,7 @@ impl Conv {
             tactic_roots: None,
             stxs: Default::default(), elaborators: Default::default(), lean_levels: Default::default(), lean_exprs: Default::default(), lean_mctxs: Default::default(), lean_lctxs: Default::default(),
             mvars: Vec::new(), mvars_seen: Default::default(), lmvars: Vec::new(), lmvars_seen: Default::default(),
-            holes: Vec::new(), lazy_bodies: None, insts: Default::default(),
+            holes: Vec::new(), lazy_bodies: None, lazy_prefix: Obj::<lean::Name>::of_str("_leap_async_body"), insts: Default::default(),
         }
     }
 
@@ -1647,7 +1649,7 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<Obj<lean::InfoTree>> {
             let full = tree_now(rt, t)?;
             with_conv(rt, |cv, _| {
                 let bodies = cv.lazy_bodies.as_mut().expect("collecting asynchronous proof trees");
-                let id = lean_rt::name::mk_num(Obj::<lean::Name>::of_str("_leap_async_body"), bodies.len() as u64);
+                let id = lean_rt::name::mk_num(cv.lazy_prefix.clone(), bodies.len() as u64);
                 bodies.push((id.clone(), full));
                 Ok(Obj::<lean::InfoTree>::hole(id))
             })
@@ -1763,6 +1765,7 @@ fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment,
     let mut conv = Box::new(Conv::new([uniq.clone(), uniq.clone(), uniq, ngen], [base(0), base(1), base(2)], env, Some(mctx), mctx_shell, live, false));
     if lazy.is_some() {
         conv.lazy_bodies = Some(Vec::new());
+        conv.lazy_prefix = lean_rt::name::mk_num(Obj::<lean::Name>::of_str("_leap_async_body"), epoch as u64);
     }
     // A live conversion continues the declaration's last tactic context and projection history: it names the
     // variables by their handles, so each context shares the unchanged entries of the one before, as Lean's tactic
