@@ -4091,6 +4091,12 @@ fn normalize_and_promote_reads(
 /// replays the command under a disjoint, opposite-parity synthetic prefix redirected to `target.pkg_root`, verifying
 /// identical environment updates, messages, console output, snapshot-task messages, pre-existing `ST.Ref` final
 /// values, and package-relative IO reads. Fails closed (`false`) on any discrepancy or non-undoable effect.
+///
+/// The info trees the command returns are not compared. The module's later linters read them, so a command that puts
+/// data derived from the path in an info tree, read later by a linter that does not itself inspect `fileName`, is
+/// published as portable. Comparing them needs a comparison up to a renaming of the metavariables and free variables
+/// each pass makes: the engine numbers its own monotonically, so Pass 2's names and the `MetavarContext` maps keyed
+/// by them differ from Pass 1's.
 #[allow(clippy::too_many_arguments)]
 fn verify_command_file_name_non_interference<C: Core>(
     rt: &mut Rt<MetaHost<C>>,
@@ -4215,8 +4221,16 @@ fn verify_command_file_name_non_interference<C: Core>(
         let parent2 = rt.host.scope_frame.replace(scopes::CommandFrame::default());
         let probing = std::mem::replace(&mut rt.host.in_file_name_probe, true);
         rt.host.lean_commands += 1;
-        let r2 = run(rt, spec.clone());
-        let snap2_raw = if r2.is_ok() { force_new_snapshot_tasks(rt, snap_before) } else { Ok(None) };
+        // Pass 2 runs with a metavariable state of its own (`state::isolated_metavariables`): the universe
+        // metavariables Pass 1 left in the engine do not reach the context Pass 2's Lean code sees (through the
+        // level extensions and the named-level log, which restoring the base keeps), and Pass 1's numbering and
+        // handles are as Pass 1 left them after.
+        let (r2, snap2_raw) = state::isolated_metavariables(rt, |rt| {
+            let r2 = run(rt, spec.clone());
+            let snap2_raw = if r2.is_ok() { force_new_snapshot_tasks(rt, snap_before) } else { Ok(None) };
+            Ok((r2, snap2_raw))
+        })
+        .unwrap_or_else(|lean_rt::interp::Trap(t)| (Err(lean_rt::interp::Trap(t.clone())), Err(lean_rt::interp::Trap(t))));
         let read_kept_file_name = rt.file_name_observed();
         rt.host.lean_commands -= 1;
         rt.host.in_file_name_probe = probing;
