@@ -3381,6 +3381,14 @@ pub fn release_ir_pages<C: Core>(e: &mut Elab<C>) {
     image_index::release_regions(meta.rt.host.exts.mapped_build_regions());
 }
 
+/// Drop code and directory pages touched by initializers before forking the build's workers.
+pub(crate) fn release_startup_pages<C: Core>(e: &mut Elab<C>) {
+    if let Some(meta) = Meta::enter(e) {
+        meta.rt.release_native_code_pages();
+        meta.rt.release_directory_pages();
+    }
+}
+
 /// Release clean `Section::Ir`, `Section::Entries`, and built-module image pages from the
 /// zygote's page tables (`MADV_DONTNEED`) so unused pages are not kept resident or inherited by lanes.
 pub fn release_image_pages<C: Core>(e: &mut Elab<C>) {
@@ -5413,7 +5421,8 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
     let empty = Obj::array(std::iter::empty()).persist();
     let wrap_entries = |reg: lean_rt::region::Region, entries: Ref<'static>| {
         // `ModuleData`: imports, constNames, constants, extraConstNames, entries; isModule.
-        let mut data = Obj::ctor(0, [imports.to_owned(), empty.to_owned(), empty.to_owned(), empty.to_owned(), entries.to_owned()], 1);
+        let entries = Persistent::of(entries).expect("a mapped image's entries");
+        let mut data = Obj::ctor(0, [imports.to_owned(), empty.to_owned(), empty.to_owned(), empty.to_owned(), entries.to_obj()], 1);
         data.set_scalar_field::<u8>(5, 0, d.is_module as u8);
         reg.with_root(data.persist())
     };
@@ -7902,6 +7911,13 @@ impl<C: Core> Elab<C> {
     /// The entry added to the module's `extraModUses` (Lean's `modifyEnv`).
     fn add_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
         if !self.realizing.is_empty() { return; }
+        // An asynchronous proof's entry stays in its branch's local state; the main branch's is everyone's.
+        if self.async_proof {
+            let branches = self.proof_mod_uses.entry((module, exported, meta)).or_default();
+            if !branches.contains(&self.decl_name) { branches.push(self.decl_name); }
+        } else {
+            self.proof_mod_uses.remove(&(module, exported, meta));
+        }
         let rec = crate::record::Record::ExtraModUse { module, exported, meta };
         if file_build() {
             self.m.log_entry(&rec);
@@ -7912,7 +7928,14 @@ impl<C: Core> Elab<C> {
         self.effects.entries.push(rec);
     }
 
+    /// Whether the module's `extraModUses` has the entry in the local state of the current branch
+    /// (`getState (asyncMode := .local)`): not when only other branches' asynchronous proofs recorded it.
     fn has_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, is_meta: bool) -> R<bool> {
+        if let Some(branches) = self.proof_mod_uses.get(&(module, exported, is_meta))
+            && !(self.async_proof && branches.contains(&self.decl_name))
+        {
+            return Ok(false);
+        }
         // Corpus builds keep their native records in Info without journaling them into Lean extension states.
         if !file_build() {
             return Ok(self.m.has_extra_mod_use(module, exported, is_meta));

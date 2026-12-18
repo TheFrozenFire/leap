@@ -758,6 +758,10 @@ pub struct Elab<C: Core> {
     pub async_branch: bool,
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
     pub async_proof: bool,
+    /// The `extraModUses` entries only asynchronous proofs recorded, with the declarations whose proofs did: the
+    /// extension's local state of the main branch, and of every other proof branch, does not have them, though the
+    /// module exports them (`asyncMode := .sync`).
+    pub(in crate::elab) proof_mod_uses: rustc_hash::FxHashMap<(Name, bool, bool), smallvec::SmallVec<[Name; 1]>>,
     /// The command's heartbeat budget's start while an asynchronous proof runs on a budget of its own, which the command
     /// does not count, as the proof's task counts its heartbeats on its own thread (`wrapAsyncAsSnapshot`).
     pub(crate) command_heartbeats: Option<u64>,
@@ -1068,6 +1072,7 @@ impl<C: Core> Elab<C> {
             replayed: Vec::new(),
             async_branch: false,
             async_proof: false,
+            proof_mod_uses: Default::default(),
             command_heartbeats: None,
             arith_atom_zeta: None,
             in_example: false,
