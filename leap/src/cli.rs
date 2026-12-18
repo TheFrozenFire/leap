@@ -117,7 +117,13 @@ Subcommands:
   status              Show ~/.cache/leap disk usage by category
   clean               Clear cached build data under ~/.cache/leap (keeps toolchains)
   key                 Print the dependency cache archive keys for this workspace
-  pack DIR            Pack cached dependency modules into DIR"
+  pack DIR            Pack cached dependency modules into DIR
+
+When ~/.cache/leap cannot be written (a sandbox whose image warmed it read-only), a command that opens a workspace
+first removes its .lake/leap, whose contents the project could have written, and caches in .lake/leap/run-cache. It
+takes cached modules, snapshots and precompiled module libraries from ~/.cache/leap alone, never from anything the run
+or the project wrote, and downloads no dependencies. One such command at a time runs in a workspace, and it builds in
+no other; `lean --run` scripts run over the toolchain alone."
     );
 }
 
@@ -1191,8 +1197,8 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             }
             let (workspace, _) = opts.workspace_dir();
             match &args[i..] {
-                [sub] if sub == "status" => cache_status(&crate::elab::lean_meta::cache_dir()),
-                [sub] if sub == "clean" => cache_clean(&crate::elab::lean_meta::cache_dir()),
+                [sub] if sub == "status" => cache_status(&crate::elab::lean_meta::home_cache_dir()),
+                [sub] if sub == "clean" => cache_clean(&crate::elab::lean_meta::home_cache_dir()),
                 [sub] if sub == "key" => {
                     let cfg = BuildCfg::new(LogStream::Other, &opts);
                     let ws = workspace_at(&workspace);
@@ -1265,6 +1271,8 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             if opts.verbosity == Verbosity::Verbose {
                 VERBOSE.store(true, std::sync::atomic::Ordering::Relaxed);
             }
+            // Its workspace's, while the server starts no thread: the documents it opens are in this workspace.
+            crate::elab::lean_meta::claim_workspace(&workspace).unwrap_or_else(|e| fail(&e));
             let _ = std::env::set_current_dir(&workspace);
             crate::lsp::serve(&after_dd, true)
         }
@@ -1324,9 +1332,13 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                 path_entries.extend(std::env::split_paths(&existing));
             }
             let joined_path = std::env::join_paths(path_entries).unwrap_or_default();
-            let status = std::process::Command::new(prog)
-                .args(prog_args)
-                .env("PATH", joined_path)
+            let mut command = std::process::Command::new(prog);
+            command.args(prog_args).env("PATH", joined_path);
+            // Lake's `lake env` names the toolchain as `lean --print-prefix` does; a verifier's runner puts its `bin` on PATH.
+            if let Some(root) = exe_root() {
+                command.env("LEAN_SYSROOT", root);
+            }
+            let status = command
                 .status()
                 .unwrap_or_else(|e| fail(&format!("{prog}: {e}")));
             status.code().unwrap_or(1)
@@ -1721,7 +1733,7 @@ fn remove_links_into(toolchain_links: &Path, removed: &[PathBuf]) -> Result<(), 
 /// version was in it but current's, with the toolchain links in `~/.cache/leap/toolchains` that pointed into them.
 /// Returns `(count_removed, bytes_freed)`.
 fn prune_old_releases(home: &Path) -> Result<(usize, u64), String> {
-    prune_old_releases_in(home, &crate::elab::lean_meta::cache_dir().join("toolchains"))
+    prune_old_releases_in(home, &crate::elab::lean_meta::home_cache_dir().join("toolchains"))
 }
 
 fn prune_old_releases_in(home: &Path, toolchain_links: &Path) -> Result<(usize, u64), String> {
@@ -1875,7 +1887,7 @@ fn run_toolchain(args: &[String], leading: &CliOptions) -> i32 {
         }
         [sub, arg] if sub == "remove" => {
             let lean = version(arg);
-            let links = crate::elab::lean_meta::cache_dir().join("toolchains");
+            let links = crate::elab::lean_meta::home_cache_dir().join("toolchains");
             let freed = remove_toolchain_in(&home, &lean, &links).unwrap_or_else(|e| fail(&e));
             println!("Removed the leap toolchain for Lean {lean} ({}).", format_bytes(freed));
             0
@@ -2712,6 +2724,7 @@ fn run_leap_lean(
     }
 
     // Outside a Lake workspace: check standalone file directly over the base toolchain set.
+    crate::elab::lean_meta::prepare_script_cache().unwrap_or_else(|e| fail(&e));
     let source = std::fs::read_to_string(&file_lex).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
     let (is_module, imports) = match crate::build::plan::parse_imports(&source) {
         Ok(parsed) => parsed,
@@ -2916,6 +2929,7 @@ impl Drop for JoinOnDrop {
 
 impl Workspace {
     fn new(dir: PathBuf) -> Workspace {
+        crate::elab::lean_meta::claim_workspace(&dir).unwrap_or_else(|e| fail(&e));
         let prefix = toolchain_prefix();
         let base = toolchain_set();
         use_toolchain(&base);
@@ -2945,7 +2959,7 @@ impl Workspace {
     }
 
     fn start_pack_prewarm(&self) {
-        if self.pack_prewarm.borrow().0.is_some() || std::env::var_os("LEAP_NO_REGION_PACK").is_some() {
+        if self.pack_prewarm.borrow().0.is_some() || crate::elab::lean_meta::region_packs_off() {
             return;
         }
         // Only prewarm the 1.4 GiB toolchain region pack on cold runs for multi-package workspaces.
@@ -5517,7 +5531,8 @@ impl Workspace {
         let cache = crate::build::user_cache::UserCache::open();
         let entries = cached_entries(&cache, &load_set(&self.base), &dependencies, &plan.settings(), &native_keys, &self.dir, true, true)
             .unwrap_or_else(|| fail("the user's cache lacks a dependency module: build the workspace (`leap build`) first"));
-        let root = crate::elab::lean_meta::cache_dir();
+        // The cache the entries are read from: the home cache, also when this run caches apart from it.
+        let root = crate::elab::lean_meta::cache_base_dir().unwrap_or_else(crate::elab::lean_meta::cache_dir);
         let kept = portable_pack_indices(&dependencies, &entries);
         let mut files = Vec::with_capacity(2 * kept.len());
         for &i in &kept {
@@ -5580,6 +5595,12 @@ impl Workspace {
 /// came, `Had` when the user's cache had one, `Missing` when the server has none or cannot be reached.
 fn fetch_dependencies(keys: Vec<(String, crate::artifact::Hash)>, cfg: BuildCfg) -> crate::build::dependency_cache::Got {
     use crate::build::dependency_cache::Got;
+    // A run that caches apart from the read-only home cache takes cached modules from the home cache alone: an archive
+    // unpacked into its own cache would never be read.
+    if let Some(home) = crate::elab::lean_meta::cache_base_dir() {
+        let had = keys.iter().any(|(_, key)| crate::build::dependency_cache::had(key, &home));
+        return if had { Got::Had } else { Got::Missing };
+    }
     for (package, key) in keys {
         let downloading = || log_line(cfg, &format!("Downloading {package} from the leap cache..."));
         match crate::build::dependency_cache::get(&key, &crate::elab::lean_meta::cache_dir(), downloading) {
@@ -7232,6 +7253,9 @@ pub(crate) fn lsp_workspace_modules(file: &Path, workspace_dir: &Path, lake_mode
     let dir = clean_lexical_path(&dir);
     let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
     let Ok(prefix) = try_toolchain_prefix() else { return Vec::new() };
+    if crate::elab::lean_meta::in_run(&dir).is_err() {
+        return Vec::new();
+    }
     let state = dir.join(".lake/leap");
     let ws = Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(), inline_natives: Default::default(), inline_stock: Default::default(), plan_store: Default::default(), pack_prewarm: Default::default(), _query_scope: plan_cache::QueryScope::enter() };
     try_workspace_plan_with_progress(&ws, &[], &mut |_| {}).map_or_else(|_| Vec::new(), |plan| workspace_module_infos(&plan))
@@ -8288,6 +8312,10 @@ fn cxx_runtime(objects: &[PathBuf]) -> Vec<&'static str> {
 /// - `lean --run FILE [ARG…]`: builds and runs FILE over the base set (for Lake target helpers)
 /// - `lean FILE`: elaborates FILE via leap
 fn run_lean_script(workspace_set: Option<&Path>, file: &str, rest: &[String]) -> i32 {
+    crate::elab::lean_meta::prepare_script_cache().unwrap_or_else(|e| fail(&e));
+    // With a read-only home cache, a workspace's set is what the project could have written: the script runs over the
+    // toolchain alone.
+    let workspace_set = workspace_set.filter(|_| crate::elab::lean_meta::cache_base_dir().is_none());
     let source = std::fs::read_to_string(file).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
     let module = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or_else(|| fail(&format!("{file}: not a Lean file"))).to_string();
     let toolchain = toolchain_set();
@@ -9087,7 +9115,9 @@ pub(crate) fn resolve_lsp_document_with_progress(
         }
     };
     let state = ws_dir.join(".lake/leap");
-    if let Err(e) = std::fs::create_dir_all(&state) {
+    let ready = crate::elab::lean_meta::in_run(&ws_dir)
+        .and_then(|()| std::fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display())));
+    if let Err(e) = ready {
         return LspWorkspaceSetup {
             toolchain_dir: base_toolchain.clone(),
             set_dir: base_toolchain,
@@ -9099,7 +9129,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
             src_search_path: plan_src_search_path(None),
             import_closure: Vec::new(),
             workspace_modules: Vec::new(),
-            startup_error: Some(format!("{}: {e}", state.display())),
+            startup_error: Some(e),
         };
     }
     let ws = Workspace {
