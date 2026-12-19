@@ -24,9 +24,13 @@ run_meta do
   let some ci := (← getEnv).find? ``Nat.add | throwError "no Nat.add"
   unless kernelInsertContains env `kernelConstantsSMapCopy ci do throwError "insert: copy missing"
 
-/-- `SMap.contains` partially applied: its `._boxed` variant. -/
+/-- `SMap.contains` partially applied, a closure over its `._boxed` variant. -/
+@[noinline] def kernelContainsFn (env : Kernel.Environment) : Name → Bool :=
+  env.constants.contains
+
 def kernelContainsAll (env : Kernel.Environment) (ns : List Name) : Bool :=
-  ns.all env.constants.contains
+  let f := kernelContainsFn env
+  ns.all f
 
 run_meta do
   let env := (← getEnv).toKernelEnv
