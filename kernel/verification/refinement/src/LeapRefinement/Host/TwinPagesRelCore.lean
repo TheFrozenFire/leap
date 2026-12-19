@@ -7,7 +7,7 @@ meta import LeapRefinement.Host.DerivePagesRel
 # Core `Body.RelOK` proofs for the Twin evaluator and worker closures
 
 Derives `Body.RelOK (A_coarse P) (R_coarse P) _` for the shared Twin evaluator mutual group
-(`Engine.scoped_whnf.members` and all 147 member arms), `recheck_run`, `workerRunCursor`,
+(`Engine.scoped_whnf.members` and every member arm), `recheck_run`, `workerRunCursor`,
 `workerRunShared`, and `Work.run`, all within the 20,000-heartbeat budget.
 -/
 
@@ -808,24 +808,25 @@ derive_pages_rel_body Leap.Host.Twin.Body.Kernel.verified_arena.Arena.get.i13701
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1832015985.LeapRefinement.Host.Twin.Bodies.L000_6
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.check_one
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.recheck_run_loop
-derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.recheck_run
+derive_pages_rel Leap.Host.Twin.Body.Kernel.parse.recheck_run
 
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.check_positions_loop
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.check_positions
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.worker_loop_loop.i4026835481.LeapRefinement.Host.Twin.Bodies.Sites
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.worker_loop.i2696441044.LeapRefinement.Host.Twin.Bodies.Sites
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.worker_run.i463125415.LeapRefinement.Host.Twin.Bodies.Sites
-derive_pages_rel_body Leap.Host.Twin.Body.PureSource.workerRunCursor
+derive_pages_rel Leap.Host.Twin.Body.PureSource.workerRunCursor
 
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.Shared.Insts.Leap_kernelParseRanges.next_range
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.worker_loop_loop.i666036354.LeapRefinement.Host.Twin.Bodies.Sites
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.worker_loop.i1799553023.LeapRefinement.Host.Twin.Bodies.Sites
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.worker_run.i2259731548.LeapRefinement.Host.Twin.Bodies.Sites
-derive_pages_rel_body Leap.Host.Twin.Body.PureSource.workerRunShared
+derive_pages_rel Leap.Host.Twin.Body.PureSource.workerRunShared
 
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.worker_entry.i463611463.LeapRefinement.Host.Twin.Bodies.L037_0
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.worker_entry.i443521468.LeapRefinement.Host.Twin.Bodies.L037_0
-derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.Work.run
+derive_pages_rel Leap.Host.Twin.Body.Kernel.parse.Work.run
+check_pages_rel_roots Leap.Host.Twin.Body.Kernel.parse.recheck_run Leap.Host.Twin.Body.PureSource.workerRunCursor Leap.Host.Twin.Body.PureSource.workerRunShared Leap.Host.Twin.Body.Kernel.parse.Work.run
 
 -- END GENERATED PAGES REL COMMANDS
 

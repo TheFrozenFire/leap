@@ -145,6 +145,8 @@ python3 -I kernel/verification/audit/check-image.py HEAD
 (cd kernel/verification/refinement && lake build)
 ```
 
+The extraction script also refreshes the generated host graph and regenerates `TwinPagesRelCore.lean` and `TwinPagesRel.lean` at the 20,000-heartbeat budget; the audit checks that the committed command lists match a fresh generator run byte-for-byte.
+
 See [REPRODUCE.md](aeneas/REPRODUCE.md) for the full extraction instructions and micro-pass audit.
 
 ## Checking the proof and audit

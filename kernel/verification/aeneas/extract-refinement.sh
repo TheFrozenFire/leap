@@ -52,6 +52,21 @@ python3 "$refinement/scripts/check_external_templates.py"
   echo "lean $(cat "$refinement/lean-toolchain")"
 } > "$gen_dir/Generated.stamp"
 
+# Refresh the host-graph outputs after replacing the raw kernel image, then rebuild their
+# olean closure and regenerate the derived page-relation command lists.
+python3 "$here/gen-host-graph.py" bodies
+python3 "$here/gen-host-graph.py" pure
+(
+  cd "$refinement"
+  lake build LeapRefinement.Host.DerivePagesRel
+  lake env lean \
+    -DmaxHeartbeats=20000 -DautoImplicit=false \
+    -Dlinter.extra.unreachableTactic=true \
+    -Dweak.linter.style.show=true -Dweak.linter.style.setOption=true \
+    -Dweak.linter.style.openClassical=true \
+    scripts/gen_pages_rel.lean
+)
+
 echo "Extraction complete:"
 cat "$gen_dir/Generated.stamp"
 python3 "$refinement/scripts/check_external_values.py" "$refinement/.lake/build/external-values"

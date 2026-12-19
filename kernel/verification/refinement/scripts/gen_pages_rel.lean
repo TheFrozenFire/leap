@@ -96,11 +96,18 @@ private def genModule (path : String) (roots : Array Name) (derived : NameSet) :
       body := body.push (taskCommand t)
       for n in taskDeclNames t do
         derived := derived.insert n
-    body := body.push (taskCommand last)
+    body := body.push s!"derive_pages_rel {root}"
     derived := derived.insert (bodyRelName root)
     body := body.push ""
   if body.back? == some "" then
     body := body.pop
+  for root in roots do
+    unless derived.contains (bodyRelName root) || env.contains (bodyRelName root) do
+      throwError "gen_pages_rel: root {bodyRelName root} was not emitted"
+  let mut checkLine := "check_pages_rel_roots"
+  for root in roots do
+    checkLine := checkLine ++ " " ++ root.toString
+  body := body.push checkLine
   let pre := lines.take (beginIdx + 1)
   let post := lines.drop endIdx
   let outLines := pre ++ body.toList ++ [""] ++ post

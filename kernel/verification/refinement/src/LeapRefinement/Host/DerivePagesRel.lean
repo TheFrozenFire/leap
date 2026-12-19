@@ -2102,14 +2102,6 @@ def ensureMembersStep (pr : Provers) (memNm : Name) : MetaM (Name × Name × Nam
 
 /-! ### 6. Tie the recursion knot and bottom-up dependency batching -/
 
-partial def mkProvers (_ : Unit) : Provers :=
-  { proveVal := fun ctx e q => proveValStep (mkProvers ()) ctx e q
-    proveBody := fun ctx b q => proveBodyStep (mkProvers ()) ctx b q
-    proveMBody := fun ctx m q => proveMBodyStep (mkProvers ()) ctx m q
-    ensureBody := fun fn => ensureBodyStep (mkProvers ()) fn
-    ensurePure := fun fn => ensurePureStep (mkProvers ()) fn
-    ensureMembers := fun fn => ensureMembersStep (mkProvers ()) fn }
-
 inductive RelTask where
   | body (fn : Name)
   | memberFam (memNm : Name)
@@ -2235,6 +2227,8 @@ elab "derive_pages_rel_member_arm " memNm:ident idx:num : command => liftTermEla
   unless env.contains (memberInOKName mem) && env.contains (memberOutOKName mem) do
     throwError "derive_pages_rel_member_arm: missing family setup declarations for {mem}"
   let arms ← extractMemberArms mem
+  unless k < arms.size do
+    throwError "derive_pages_rel_member_arm: arm index {k} out of range for {mem} ({arms.size} arms)"
   let _ ← ensureMemberArm (mkStrictProvers ()) mem arms k
   logInfo m!"derived {armNm}"
 
@@ -2274,6 +2268,14 @@ elab "derive_pages_rel " fn:ident : command => liftTermElabM do
     throwError "derive_pages_rel {fnNm}: expected only the root task, found {tasks.size} pending tasks"
   let _ ← ensureBodyStep (mkStrictProvers ()) fnNm
   logInfo m!"derived {thmNm}"
+
+elab "check_pages_rel_roots " roots:(ppSpace ident)* : command => liftTermElabM do
+  for r in roots do
+    let nm ← resolveGlobalConstNoOverload r
+    let thmNm := bodyRelName nm
+    unless (← getEnv).contains thmNm do
+      throwError "check_pages_rel_roots: missing derived root theorem {thmNm}"
+  logInfo m!"checked {roots.size} PagesRel roots"
 
 /-- Unfold `Leap.Host.Generated.Body.*` on the LHS of an equality so `Body.bind`/`Body.mutual`
 align at the head before checking definitional equality. -/
