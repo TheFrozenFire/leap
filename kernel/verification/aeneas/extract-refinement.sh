@@ -52,9 +52,30 @@ python3 "$refinement/scripts/check_external_templates.py"
   echo "lean $(cat "$refinement/lean-toolchain")"
 } > "$gen_dir/Generated.stamp"
 
-# Refresh the host-graph outputs after replacing the raw kernel image, then rebuild their
-# olean closure and regenerate the derived page-relation command lists.
+# Refresh the elaborated closure inventory for the new kernel image before the host-graph
+# generator validates Generated.stamp and the generated file digests.
+(
+  cd "$refinement"
+  lake build Kernel ReleaseAudit.Dependencies LeapRefinement.Fixpoint
+  lake env lean -DmaxHeartbeats=20000 scripts/dump_m1_deps.lean > "$work/m1-deps.txt"
+)
+python3 "$refinement/scripts/generate_inventory.py" "$work/m1-deps.txt" > "$work/generate-inventory.out"
+
+# Refresh the host-graph outputs in dependency order, replacing stdout outputs only after the
+# generator succeeds. Then rebuild their olean closure and regenerate the derived page-relation
+# command lists.
+regen_host() {
+  mode=$1
+  dest=$2
+  tmp="$work/host-$mode.lean"
+  python3 "$here/gen-host-graph.py" "$mode" > "$tmp"
+  mv "$tmp" "$dest"
+}
+regen_host pagekinds "$refinement/src/LeapRefinement/Host/PageRecordKind.lean"
+regen_host instructions "$refinement/src/LeapRefinement/Host/Instructions.lean"
+regen_host rules "$refinement/src/LeapRefinement/Host/Generated/Rules.lean"
 python3 "$here/gen-host-graph.py" bodies
+regen_host boundary "$refinement/src/LeapRefinement/Host/Boundary.lean"
 python3 "$here/gen-host-graph.py" pure
 (
   cd "$refinement"
