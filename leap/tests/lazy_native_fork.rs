@@ -205,7 +205,7 @@ fn fork_child_lazy_table_init_and_parent_slot_absorption() {
         let f_pred = rt_save.fun_id_of(Obj::<Name>::of_str("WarmReal.pred").borrow());
         let five = Obj::<Nat>::small(5).erase();
         let four = rt_save.call_values(f_pred, vec![lean_rt::typed::Value::Obj(five)]).unwrap();
-        assert_eq!(four.borrow().raw(), Obj::<Nat>::small(4).borrow().raw());
+        assert_eq!(four.borrow().downcast::<Nat>().unwrap().to_u64_wrapping(), 4);
         assert_eq!(rt_save.initialized_native_tables(), 1);
         rt_save.save_resolved_slots();
 
@@ -216,7 +216,7 @@ fn fork_child_lazy_table_init_and_parent_slot_absorption() {
         let f_pred2 = rt_warm.fun_id_of(Obj::<Name>::of_str("WarmReal.pred").borrow());
         let six = Obj::<Nat>::small(6).erase();
         let five_res = rt_warm.call_values(f_pred2, vec![lean_rt::typed::Value::Obj(six)]).unwrap();
-        assert_eq!(five_res.borrow().raw(), Obj::<Nat>::small(5).borrow().raw());
+        assert_eq!(five_res.borrow().downcast::<Nat>().unwrap().to_u64_wrapping(), 5);
         assert_eq!(rt_warm.initialized_native_tables(), 1, "WarmUnused stays uninitialized");
         let _ = std::fs::remove_dir_all(&dir);
     } else {
