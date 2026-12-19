@@ -4132,48 +4132,61 @@ impl Workspace {
         if plan.dependencies().len() < 32 || !crate::build::deps::DependencySet::is_complete(dep_dir) {
             return;
         }
-        let dep_set = load_set(dep_dir);
-        if dep_set.layers.is_none() {
-            return;
-        }
-        let snap_key = crate::build::cache::dependency_set(&dep_set.key());
-        let snap_dir = crate::build::cache::cache_root(&crate::elab::lean_meta::cache_dir()).join(&snap_key);
-        if crate::build::cache::snapshot_complete(&snap_dir, &snap_key) {
-            return;
-        }
-        let dep_names: rustc_hash::FxHashSet<&str> =
-            dep_set.modules.iter().map(|m| m.header.module.as_str()).collect();
-        if dep_names.contains("Leap.StartupSeed") {
-            return;
-        }
-        let mut needed_deps: rustc_hash::FxHashSet<&str> = Default::default();
-        for m in &plan.modules {
-            if dep_names.contains(m.name.as_str()) {
-                continue;
+        let _dep_lease = crate::build::deps::acquire_reader_lease(dep_dir);
+        let (dep_roots, dep_natives) = {
+            let dep_set = load_set(dep_dir);
+            if dep_set.layers.is_none() {
+                drop(dep_set);
+                release_loaded_sets();
+                return;
             }
-            for imp in &m.imports {
-                if dep_names.contains(imp.module.as_str()) {
-                    needed_deps.insert(imp.module.as_str());
+            let snap_key = crate::build::cache::dependency_set(&dep_set.key());
+            let snap_dir = crate::build::cache::cache_root(&crate::elab::lean_meta::cache_dir()).join(&snap_key);
+            if crate::build::cache::snapshot_complete(&snap_dir, &snap_key) {
+                drop(dep_set);
+                release_loaded_sets();
+                return;
+            }
+            let dep_names: rustc_hash::FxHashSet<&str> =
+                dep_set.modules.iter().map(|m| m.header.module.as_str()).collect();
+            if dep_names.contains("Leap.StartupSeed") {
+                drop(dep_set);
+                release_loaded_sets();
+                return;
+            }
+            let mut needed_deps: rustc_hash::FxHashSet<&str> = Default::default();
+            for m in &plan.modules {
+                if dep_names.contains(m.name.as_str()) {
+                    continue;
+                }
+                for imp in &m.imports {
+                    if dep_names.contains(imp.module.as_str()) {
+                        needed_deps.insert(imp.module.as_str());
+                    }
                 }
             }
-        }
-        let dep_roots: Vec<&str> = dep_set
-            .modules
-            .iter()
-            .map(|m| m.header.module.as_str())
-            .filter(|name| needed_deps.contains(name))
-            .collect();
+            let dep_roots: Vec<String> = dep_set
+                .modules
+                .iter()
+                .map(|m| m.header.module.as_str())
+                .filter(|name| needed_deps.contains(name))
+                .map(str::to_owned)
+                .collect();
+            let dep_natives: Vec<crate::build::plan::Natives> = plan
+                .natives
+                .iter()
+                .filter(|n| {
+                    verified_natives.contains(&(n.package.clone(), n.library.clone()))
+                        && n.modules.iter().any(|m| dep_names.contains(m.as_str()))
+                })
+                .cloned()
+                .collect();
+            (dep_roots, dep_natives)
+        };
+        release_loaded_sets();
         if dep_roots.is_empty() {
             return;
         }
-        let dep_natives: Vec<&crate::build::plan::Natives> = plan
-            .natives
-            .iter()
-            .filter(|n| {
-                verified_natives.contains(&(n.package.clone(), n.library.clone()))
-                    && n.modules.iter().any(|m| dep_names.contains(m.as_str()))
-            })
-            .collect();
         let work = self.state.join(format!("warm-{}", unique_suffix()));
         let _work_guard = TempPath::new(work.clone());
         if std::fs::create_dir_all(&work).is_err() {
@@ -4206,6 +4219,7 @@ impl Workspace {
         if std::fs::write(&plan_path, warm_plan.to_string()).is_err() {
             return;
         }
+        drop((dep_roots, dep_natives, imports, warm_plan));
         let build_out = work.join("build");
         let log_path = work.join("warm.log");
         let Ok(log_file) = std::fs::File::create(&log_path) else { return };
@@ -4224,6 +4238,7 @@ impl Workspace {
             .stdin(Stdio::null())
             .stdout(log_file)
             .stderr(err_file);
+        crate::elab::return_freed_memory();
         let _ = build.status();
     }
 

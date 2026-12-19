@@ -2500,9 +2500,13 @@ fn packed_kernel_image_plan(
     }
     super::cache::touch_lease(&touch_root, &pre.cache_key);
     let lease = super::cache::Lease::reader(pre.dir, pre.lease_file);
-    let end = pre.sections.len() as u32;
+    let end = next_image_slot(&pre.sections);
     let image = DependencyImage { lease, sections: pre.sections };
     Some((image, sections, (slots, end)))
+}
+
+fn next_image_slot(sections: &[(u32, crate::artifact::Hash)]) -> u32 {
+    sections.iter().map(|&(idx, _)| idx + 1).max().unwrap_or(0)
 }
 
 fn packed_kernel_image(
@@ -2767,6 +2771,9 @@ fn finish_live_ws_bootstrap(
     let kernel = cx.e.m.kernel.as_mut().expect("the build's kernel");
     cx.e.m.root_kernels.sources.image = Some(replay.base_image);
     cx.e.m.root_kernels.sources.registered.extend(replay.suffix_registered);
+    cx.e.m.kernel_replayed.extend(
+        replay.suffix_imported.iter().map(|(m, at)| (m.index, at.clone(), true)),
+    );
     cx.e.m.root_kernels.sources.imported.extend(replay.suffix_imported);
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
     cx.e.m.root_kernels.sources.trust_log = kernel.trust_log_path().map(std::path::Path::to_path_buf);
@@ -5804,5 +5811,14 @@ mod tests {
         remove_cached(ext_cached_dir);
         remove_cached(base_cached_dir);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn next_image_slot_handles_sparse_indices() {
+        let h = [0u8; 32];
+        assert_eq!(super::next_image_slot(&[]), 0);
+        assert_eq!(super::next_image_slot(&[(0, h), (1, h), (2, h)]), 3);
+        assert_eq!(super::next_image_slot(&[(0, h), (1, h), (3, h)]), 4);
+        assert_eq!(super::next_image_slot(&[(5, h), (2, h)]), 6);
     }
 }
