@@ -9334,7 +9334,7 @@ pub fn lean_main(args: &[String]) -> i32 {
         return 0;
     }
     if args.iter().any(|a| a == "--version" || a == "-v") {
-        println!("Lean (version {LEAN_VERSION_TAG}, x86_64-unknown-linux-gnu, commit {LEAP_COMMIT}, leap)");
+        println!("Lean (version {LEAN_VERSION_TAG}, {}, commit {LEAP_COMMIT}, leap)", lean_rt::arch::TARGET.triple);
         return 0;
     }
     if args.iter().any(|a| a == "--print-prefix") {
