@@ -2112,24 +2112,44 @@ fn direct_mvar_val<C: Core>(
     Ok(None)
 }
 
-/// Check whether `name` is delayed-assigned (in the engine or in `mctx.d_assignment`), pre-normalizing
-/// its native pending goal with Pass-1 write-back if present.
+/// Check whether `name` is delayed-assigned (in the engine or in `mctx.d_assignment`) with an assigned
+/// pending goal, pre-normalizing its native pending goal with Pass-1 write-back if present.
 fn check_delayed_mvar_pass1<C: Core>(
     rt: &mut Rt<H<C>>,
     ctx: &Pass1Ctx<'_>,
     name: Ref<'_, lean::Name>,
 ) -> bool {
     let mut has_del = false;
-    if let Some(&mid) = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name))
-        && rt.elab().m.prenorm_delayed_pending(mid)
-    {
-        has_del = true;
+    if let Some(&mid) = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name)) {
+        if rt.elab().m.prenorm_delayed_pending(mid) {
+            has_del = true;
+        } else if !ctx.e_assign_empty
+            && let Some(mctx) = ctx.mctx
+            && let Some(pending) = rt.elab().m.delayed(mid).map(|d| d.pending)
+        {
+            let pname = super::handles::mvar_name(&mut rt.host, pending);
+            if super::phm::id_value(mctx.e_assignment(), pname.borrow()).is_some() {
+                has_del = true;
+            }
+        }
     }
-    if !ctx.d_assign_empty
+    if !has_del
+        && !ctx.d_assign_empty
         && let Some(mctx) = ctx.mctx
-        && super::phm::id_value(mctx.d_assignment(), name).is_some()
+        && let Some(a) = super::phm::id_value(mctx.d_assignment(), name)
     {
-        has_del = true;
+        let pname = a.mvar_id_pending();
+        let pmid = rt
+            .host
+            .hs
+            .mvar_bindings()
+            .get(&lean_rt::name::NameRef(pname))
+            .copied();
+        let pending_assigned = pmid.is_some_and(|pmid| rt.elab().m.assignment(pmid).is_some())
+            || (!ctx.e_assign_empty && super::phm::id_value(mctx.e_assignment(), pname).is_some());
+        if pending_assigned {
+            has_del = true;
+        }
     }
     has_del
 }
@@ -2180,23 +2200,20 @@ fn pass1_direct<C: Core>(
     if !expr_mvars && !level_mvars {
         return Ok((m.to_owned(), false));
     }
-    let cacheable = (root || m.is_shared()) && !in_app_head;
+    let cacheable = root || m.is_shared();
     if cacheable && !ctx.cache.is_empty() && let Some((_, r, has_del)) = ctx.cache.get(&m.addr()) {
         return Ok((r.clone(), *has_del));
     }
-    if er.is_external()
-        && !ctx.lean_first
-        && ctx.e_assign_empty
-        && ctx.d_assign_empty
-        && ctx.l_assign_empty
-        && let Some(x) = known_expr(&mut rt.host, m)?
-    {
+    if er.is_external() && !ctx.lean_first && let Some(x) = known_expr(&mut rt.host, m)? {
         let (r, has_del) = rt.elab().m.instantiate_direct_pass1(x);
-        let out = if r == x { m.to_owned() } else { lean_term(rt, r)? };
-        if cacheable {
-            ctx.cache.insert(m.addr(), (m.to_owned(), out.clone(), has_del));
+        let mctx_empty = ctx.e_assign_empty && ctx.d_assign_empty && ctx.l_assign_empty;
+        if mctx_empty || !rt.elab().m.st_ref().ex.has_any_mvar(r) {
+            let out = if r == x { m.to_owned() } else { lean_term(rt, r)? };
+            if cacheable {
+                ctx.cache.insert(m.addr(), (m.to_owned(), out.clone(), has_del));
+            }
+            return Ok((out, has_del));
         }
-        return Ok((out, has_del));
     }
     let (r, has_del) = match m.view(rt)? {
         ExprView::Sort(v) if level_mvars => {
@@ -2381,7 +2398,9 @@ struct LeanDelayedPass2<'a, 'b> {
     /// `0` = in-progress (cycle guard), `1` = resolvable, `2` = not resolvable.
     resolvable_pending: FxHashMap<MVarKey, u8>,
     resolvable_expr: FxHashMap<usize, (Obj<lean::Expr>, bool)>,
-    outer_cache: FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>)>,
+    outer_cache: FxHashMap<(usize, bool), (Obj<lean::Expr>, Obj<lean::Expr>)>,
+    /// Per-`visit_delayed` scope DAG cache keyed by `(addr, in_app_head, depth)`.
+    inner_cache: FxHashMap<(usize, bool, u32), (Obj<lean::Expr>, Obj<lean::Expr>)>,
     already_normalized: rustc_hash::FxHashSet<MVarKey>,
     depth: u32,
     force_inner: bool,
@@ -2395,6 +2414,7 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
             resolvable_pending: FxHashMap::default(),
             resolvable_expr: FxHashMap::default(),
             outer_cache: FxHashMap::default(),
+            inner_cache: FxHashMap::default(),
             already_normalized: Default::default(),
             depth: 0,
             force_inner: false,
@@ -2457,7 +2477,14 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
         if let MVarKey::Native(p_mid) = pending_key
             && let Some(v_nat) = rt.elab().m.assignment(p_mid)
         {
-            return lean_term(rt, v_nat).map(Some);
+            let v_obj = lean_term(rt, v_nat)?;
+            if (!self.p1.e_assign_empty || !self.p1.l_assign_empty)
+                && rt.elab().m.st_ref().ex.has_any_mvar(v_nat)
+            {
+                let (v_p1, _) = pass1_direct(rt, v_obj.borrow(), self.p1, false, false)?;
+                return Ok(Some(v_p1));
+            }
+            return Ok(Some(v_obj));
         }
         if !self.p1.e_assign_empty
             && let Some(mctx) = self.p1.mctx
@@ -2597,6 +2624,7 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
         let fvar_count = entry.fvars.len();
         let saved_force_inner = self.force_inner;
         self.force_inner = true;
+        let saved_inner_cache = std::mem::take(&mut self.inner_cache);
         let mut saved_entries = smallvec::SmallVec::<[(FVarKey, Option<(u32, Obj<lean::Expr>)>); 8]>::with_capacity(fvar_count);
         for (i, &key) in entry.fvars.iter().enumerate() {
             let old = self.fvar_subst.insert(key, (self.depth, visited_args[i].clone()));
@@ -2608,6 +2636,7 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
             .expect("resolvable pending mvar must be assigned");
         let val_new = self.visit(rt, pending_val.borrow(), false);
         self.force_inner = saved_force_inner;
+        self.inner_cache = saved_inner_cache;
         for (key, old) in saved_entries.into_iter().rev() {
             match old {
                 Some(prev) => { self.fvar_subst.insert(key, prev); }
@@ -2635,8 +2664,12 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
         if !expr_mvars && (self.fvar_subst.is_empty() || !has_fvars) {
             return Ok(e.to_owned());
         }
-        let outer = self.in_outer_mode() && !in_app_head;
-        if outer && let Some((_, r)) = self.outer_cache.get(&e.addr()) {
+        let outer = self.in_outer_mode();
+        if outer {
+            if let Some((_, r)) = self.outer_cache.get(&(e.addr(), in_app_head)) {
+                return Ok(r.clone());
+            }
+        } else if let Some((_, r)) = self.inner_cache.get(&(e.addr(), in_app_head, self.depth)) {
             return Ok(r.clone());
         }
         let r = match e.view(rt)? {
@@ -2665,7 +2698,9 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
                             if self.is_resolvable_pending(rt, entry.pending_key, pname)? {
                                 let res = self.visit_delayed(rt, &entry, &args)?;
                                 if outer {
-                                    self.outer_cache.insert(e.addr(), (e.to_owned(), res.clone()));
+                                    self.outer_cache.insert((e.addr(), in_app_head), (e.to_owned(), res.clone()));
+                                } else {
+                                    self.inner_cache.insert((e.addr(), in_app_head, self.depth), (e.to_owned(), res.clone()));
                                 }
                                 return Ok(res);
                             }
@@ -2758,7 +2793,9 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
             _ => e.to_owned(),
         };
         if outer {
-            self.outer_cache.insert(e.addr(), (e.to_owned(), r.clone()));
+            self.outer_cache.insert((e.addr(), in_app_head), (e.to_owned(), r.clone()));
+        } else {
+            self.inner_cache.insert((e.addr(), in_app_head, self.depth), (e.to_owned(), r.clone()));
         }
         Ok(r)
     }
