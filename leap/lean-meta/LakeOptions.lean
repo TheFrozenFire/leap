@@ -692,8 +692,8 @@ unsafe def stock (ws : Workspace) (modules out : System.FilePath) (githash : Str
     return Job.collectArray jobs "stock"
   IO.FS.writeFile out (Json.mkObj (rows.toList.filterMap id |>.map fun (m, f) => (m, toJson f))).compress
 
-/-- The jobs registered in `jobs` (those registered while they run included) that would build something or failed,
-each with its log. -/
+/-- The jobs registered in `jobs` (those registered while they run included) that would build something or, being
+required, failed, each with its log. -/
 def wouldBuild (jobs : JobQueue) : BaseIO (Array String) := do
   let mut found := #[]
   let mut i := 0
@@ -703,8 +703,10 @@ def wouldBuild (jobs : JobQueue) : BaseIO (Array String) := do
     let j := registered[i]!
     i := i + 1
     let r := j.task.get
-    let failed := match r with | .error .. => !j.optional | .ok .. => false
-    if r.state.wantsRebuild || failed then
+    -- A failure as Lake's monitor counts one: an error, or an error-level entry in the job's log.
+    let errored := match r with | .error .. => true | .ok .. => false
+    let logFailed := r.state.log.hasEntries && r.state.log.maxLv ≥ .error
+    if r.state.wantsRebuild || (!j.optional && (errored || logFailed)) then
       found := found.push s!"{j.caption}: {r.state.log.toString}"
   return found
 

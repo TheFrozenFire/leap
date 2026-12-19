@@ -17,7 +17,8 @@
 # script, the toolchain, and the module's row of stock-native's output (OUT/NAME/lake-native.json keeps it without the
 # setup files, which list every import's artifacts): Lake's invocations and its `depHash`, the hash of the module's
 # source, its imports' artifacts, the libraries it loads and its options. A library's link is kept while its row and
-# its modules' keys hold; one measured again needs its modules' objects, so those modules are measured again too.
+# its modules' keys hold; one measured again links only objects this run compiled (in its own work directory), so its
+# modules are measured again too, and a module that fails stops it.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 project=$(cd "$1" && pwd)
@@ -37,7 +38,7 @@ resolver=$here/../../leap/lean-meta/.lake/build/bin/leap-lake-options
 (cd "$project" && LAKE_NO_CACHE=1 LEAN_GITHASH=leap-$(sha256sum "$resolver" | cut -c1-16) "$resolver" stock-native "$out/modules.txt" \
   "$work/lake-native.json" "$("$lean" --print-prefix)" "$("$lean" --githash)")
 jq -c 'del(.modules[].setup)' "$work/lake-native.json" > "$out/lake-native.json"
-mkdir -p "$out/stat/objects"
+mkdir -p "$out/stat" "$work/objects"
 python3 - "$work/lake-native.json" "$work/keys.json" "$(sha256sum "$0" | cut -d' ' -f1)" "$("$lean" --githash)" <<'PY'
 import hashlib, json, sys
 native, keys, script, githash = sys.argv[1:]
@@ -98,13 +99,13 @@ measure() {
   counted=$(counts "$out/stat/$m.txt")
   if $ok && [ "$(jq '.object != null' <<< "$row")" = true ]; then
     mapfile -d "" -t args < <(jq -j '.object[] | ., "\u0000"' <<< "$row")
-    perf_stat "$out/stat/$m.object.txt" "$cc" -c -o "$out/stat/objects/$m.o" "$tmp/o.c" "${args[@]}" >> "$out/stat/$m.log" 2>&1 || ok=false
+    perf_stat "$out/stat/$m.object.txt" "$cc" -c -o "$work/objects/$m.o" "$tmp/o.c" "${args[@]}" >> "$out/stat/$m.log" 2>&1 || ok=false
     steps+=", \"object\": $(counts "$out/stat/$m.object.txt")"
   fi
   if $ok && [ "$(jq '.dynlib != null' <<< "$row")" = true ]; then
     mapfile -d "" -t args < <(jq -j '.dynlib.link[] | ., "\u0000"' <<< "$row")
     file=$tmp/$(jq -r .dynlib.file <<< "$row")
-    rsp "$file.rsp" "$out/stat/objects/$m.o" "${args[@]}"
+    rsp "$file.rsp" "$work/objects/$m.o" "${args[@]}"
     perf_stat "$out/stat/$m.dynlib.txt" "$cc" -shared -o "$file" "@$file.rsp" >> "$out/stat/$m.log" 2>&1 || ok=false
     steps+=", \"dynlib\": $(counts "$out/stat/$m.dynlib.txt")"
   fi
@@ -119,8 +120,13 @@ jq -r '.libraries | keys[]' "$out/lake-native.json" | while read -r lib; do
   [ -s "$out/stat/library.$lib.json" ] && continue
   tmp=$(mktemp -d)
   key=$(jq -r --arg l "$lib" '.libraries[$l]' "$work/keys.json")
+  jq -r --arg l "$lib" '.libraries[$l].objects[]' "$out/lake-native.json" | while read -r m; do
+    [ -f "$work/objects/$m.o" ] && jq -e --arg k "$(jq -r --arg m "$m" '.modules[$m]' "$work/keys.json")" '.ok and .key == $k and has("object")' \
+      "$out/stat/$m.json" > /dev/null 2>&1 ||
+      { echo "The link of library $lib takes $m's object, which this run did not compile: $out/stat/$m.log" >&2; exit 1; }
+  done
   file=$tmp/$(jq -r --arg l "$lib" '.libraries[$l].file' "$out/lake-native.json")
-  mapfile -d "" -t args < <(jq -j --arg l "$lib" --arg o "$out/stat/objects/" \
+  mapfile -d "" -t args < <(jq -j --arg l "$lib" --arg o "$work/objects/" \
     '.libraries[$l] | (.objects[] | $o + . + ".o"), .link[] | ., "\u0000"' "$out/lake-native.json")
   rsp "$file.rsp" "${args[@]}"
   perf_stat "$out/stat/library.$lib.txt" "$(jq -r .cc "$out/lake-native.json")" -shared -o "$file" "@$file.rsp" > "$out/stat/library.$lib.log" 2>&1 < /dev/null ||
@@ -129,7 +135,6 @@ jq -r '.libraries | keys[]' "$out/lake-native.json" | while read -r lib; do
   jq -c --arg k "$key" '{key: $k} + .' <<< "$counted" > "$out/stat/library.$lib.json"
   rm -r "$tmp"
 done
-rm -r "$out/stat/objects"
 
 python3 - "$out" <<'PY'
 import json, sys
