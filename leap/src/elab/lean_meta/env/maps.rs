@@ -142,7 +142,12 @@ lean_rt::prim! {
     }
 }
 
+// Lean shares a specialization among all `Name`-keyed maps: `find` and `contains` also get the engine's constant map
+// (`Kernel.Environment.constants`), which the constant map's own lookups serve.
 fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if constants_arg_index(rt, a).is_some() {
+        return smap_find(rt, a);
+    }
     let n = a.len();
     let Some([map, key]) = rt.object_args(a, [n - 2, n - 1]) else {
         return rt.fallback(a);
@@ -152,14 +157,17 @@ fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 fn contains<C: Core, const BOXED: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let n = a.len();
-    let Some([map, key]) = rt.object_args(a, [n - 2, n - 1]) else {
-        return rt.fallback(a);
+    let found = if constants_arg_index(rt, a).is_some() {
+        smap_contains(rt, a)? != 0
+    } else {
+        let n = a.len();
+        let Some([map, key]) = rt.object_args(a, [n - 2, n - 1]) else {
+            return rt.fallback(a);
+        };
+        let map = map.downcast::<lean::SMap<lean::Name, Any>>().map_err(Trap)?;
+        let hash = name_hash_any(key);
+        imported(map.field1(), key, hash).is_some() || (!map.field0() && local(map.field2(), key, hash).is_some())
     };
-    let map = map.downcast::<lean::SMap<lean::Name, Any>>().map_err(Trap)?;
-    let hash = name_hash_any(key);
-    let found = imported(map.field1(), key, hash).is_some()
-        || (!map.field0() && local(map.field2(), key, hash).is_some());
     Ok(if BOXED { Obj::scalar(found as usize).into_raw() as u64 } else { found as u64 })
 }
 
