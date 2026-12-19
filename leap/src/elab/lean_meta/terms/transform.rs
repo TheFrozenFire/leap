@@ -612,28 +612,41 @@ mod tests {
                     fun(rt, "Lean.Meta.Sym.isUnfoldReducibleTarget._redArg"),
                     fun(rt, VISIT),
                 ];
-                let visits_before = UNFOLD_NATIVE_VISITS.load(std::sync::atomic::Ordering::Relaxed);
-                for term in [c_nat.clone(), app1.clone(), app2.clone(), lam.clone(), shared_under_binder.clone()] {
+                for (idx, term) in [c_nat.clone(), app1.clone(), app2.clone(), lam.clone(), shared_under_binder.clone()].into_iter().enumerate() {
+                    let ref_before = UNFOLD_NATIVE_VISITS.load(std::sync::atomic::Ordering::Relaxed);
                     let args = (term.clone(), mctx.borrow(), ms.borrow(), ctx.borrow(), cs.borrow(), Erased);
                     let expected = lean(rt, unfold_fn, &disabled, args).unwrap();
+                    assert_eq!(
+                        UNFOLD_NATIVE_VISITS.load(std::sync::atomic::Ordering::Relaxed),
+                        ref_before,
+                        "reference run must not execute native UnfoldReducible"
+                    );
                     let args2 = (term.clone(), mctx.borrow(), ms.borrow(), ctx.borrow(), cs.borrow(), Erased);
                     let actual = rt.call_fn(unfold_fn, args2).unwrap();
+                    if idx > 0 {
+                        assert!(
+                            UNFOLD_NATIVE_VISITS.load(std::sync::atomic::Ordering::Relaxed) > ref_before,
+                            "specialized UnfoldReducible path must execute for reducible term #{idx}"
+                        );
+                    }
                     let e_ok = expected.borrow().ok().expect("lean unfold ok");
                     let a_ok = actual.borrow().ok().expect("native unfold ok");
                     assert!(super::queries::expr_eq(rt, e_ok, a_ok, true).unwrap(), "unfoldReducible mismatch");
                 }
-                assert!(
-                    UNFOLD_NATIVE_VISITS.load(std::sync::atomic::Ordering::Relaxed) > visits_before,
-                    "specialized UnfoldReducible path must execute"
-                );
                 assert!(rt.host.unfold_reducible_caches.is_empty(), "active unfold cache stack must drain");
 
                 // Tight maxRecDepth parity: Lean and native must agree on ok/error across every small depth
                 // (specifically where `app2` is cached shallowly and reused under nested binders).
                 for max_d in 1usize..=8 {
                     let tight = core_context(rt, max_d);
+                    let ref_before = UNFOLD_NATIVE_VISITS.load(std::sync::atomic::Ordering::Relaxed);
                     let args = (shared_under_binder.clone(), mctx.borrow(), ms.borrow(), tight.borrow(), cs.borrow(), Erased);
                     let expected = lean(rt, unfold_fn, &disabled, args).unwrap();
+                    assert_eq!(
+                        UNFOLD_NATIVE_VISITS.load(std::sync::atomic::Ordering::Relaxed),
+                        ref_before,
+                        "tight depth {max_d} reference run must not execute native UnfoldReducible"
+                    );
                     let args2 = (shared_under_binder.clone(), mctx.borrow(), ms.borrow(), tight.borrow(), cs.borrow(), Erased);
                     let actual = rt.call_fn(unfold_fn, args2).unwrap();
                     match (expected.borrow().ok(), actual.borrow().ok()) {
