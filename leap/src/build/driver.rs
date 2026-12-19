@@ -410,23 +410,44 @@ fn build_with(
         |stripe| { let (order, lane) = stripe.plan(&layout, &selected, &held.present); (order, Some(lane)) },
     );
     if stripe.is_some() && order.is_empty() { return None; }
-    let static_roots: Vec<String> = if program_extra.is_empty() {
-        layout.roots(&order).into_iter().map(str::to_owned).collect()
-    } else {
-        let mut imported = vec![false; full_deps];
-        for &k in &order {
-            for &(j, _) in &layout.imports[k] {
-                if j < full_deps { imported[j] = true; }
-            }
-        }
-        (0..full_deps).filter(|&j| imported[j]).map(|j| layout.names[j].clone()).collect()
-    };
     // A running program may import any module of its set at run time (`Lean.importModules`): its run maps them all, and
     // runs at start the initializers of its static imports alone.
+    let direct_roots = || -> Vec<String> {
+        if program_extra.is_empty() {
+            layout.roots(&order).into_iter().map(str::to_owned).collect()
+        } else {
+            let mut imported = vec![false; full_deps];
+            for &k in &order {
+                for &(j, _) in &layout.imports[k] {
+                    if j < full_deps { imported[j] = true; }
+                }
+            }
+            (0..full_deps).filter(|&j| imported[j]).map(|j| layout.names[j].clone()).collect()
+        }
+    };
     let (roots, startup_roots) = if run_main.is_some() {
         crate::elab::lean_meta::set_running_program();
-        (layout.names[..full_deps].to_vec(), static_roots)
-    } else { (static_roots, crate::elab::lean_meta::STOCK_STARTUP_ROOTS.map(String::from).to_vec()) };
+        (layout.names[..full_deps].to_vec(), direct_roots())
+    } else {
+        let roots = if program_extra.is_empty()
+            && !toolchain
+            && let Some(layers) = set.layers
+        {
+            let dep_layer_end = if is_ws_set || layers.base > layers.toolchain {
+                layers.base
+            } else {
+                full_deps
+            };
+            layout
+                .canonical_roots(&order, layers.toolchain, dep_layer_end)
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        } else {
+            direct_roots()
+        };
+        (roots, crate::elab::lean_meta::STOCK_STARTUP_ROOTS.map(String::from).to_vec())
+    };
     std::fs::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>()).expect("write roots.txt");
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
     startup_phase("input plan", &mut phase);

@@ -4211,11 +4211,11 @@ impl Workspace {
         let _dep_lease = crate::build::deps::acquire_reader_lease(dep_dir);
         let (dep_roots, dep_natives) = {
             let dep_set = load_set(dep_dir);
-            if dep_set.layers.is_none() {
+            let Some(layers) = dep_set.layers else {
                 drop(dep_set);
                 release_loaded_sets();
                 return;
-            }
+            };
             let snap_key = crate::build::cache::dependency_set(&dep_set.key());
             let snap_dir = crate::build::cache::cache_root(&crate::elab::lean_meta::cache_dir()).join(&snap_key);
             if crate::build::cache::snapshot_complete(&snap_dir, &snap_key) {
@@ -4230,24 +4230,25 @@ impl Workspace {
                 release_loaded_sets();
                 return;
             }
-            let mut needed_deps: rustc_hash::FxHashSet<&str> = Default::default();
-            for m in &plan.modules {
-                if dep_names.contains(m.name.as_str()) {
-                    continue;
-                }
-                for imp in &m.imports {
-                    if dep_names.contains(imp.module.as_str()) {
-                        needed_deps.insert(imp.module.as_str());
-                    }
-                }
-            }
-            let dep_roots: Vec<String> = dep_set
-                .modules
-                .iter()
-                .map(|m| m.header.module.as_str())
-                .filter(|name| needed_deps.contains(name))
-                .map(str::to_owned)
-                .collect();
+            let ext_end = dep_set.modules.len();
+            let ext_names: rustc_hash::FxHashSet<&str> = if ext_end > layers.toolchain {
+                dep_set.modules[layers.toolchain..ext_end]
+                    .iter()
+                    .map(|m| m.header.module.as_str())
+                    .collect()
+            } else {
+                Default::default()
+            };
+            let has_ws_ext_importer = !ext_names.is_empty()
+                && plan.modules.iter().any(|m| {
+                    !dep_names.contains(m.name.as_str())
+                        && m.imports.iter().any(|imp| ext_names.contains(imp.module.as_str()))
+                });
+            let dep_roots: Vec<String> = if has_ws_ext_importer {
+                dep_set.external_leaf_roots(layers.toolchain, ext_end)
+            } else {
+                Vec::new()
+            };
             let dep_natives: Vec<crate::build::plan::Natives> = plan
                 .natives
                 .iter()
