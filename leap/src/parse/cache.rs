@@ -460,7 +460,7 @@ mod tests {
         fresh2.names.of("Snap.base");
         let mut restored2 = load(&path2, &mut fresh2).unwrap();
         assert!(!restored2.g.has_unsupported_decl_hole(decl_unsup));
-        assert!(matches!(restored2.g.node_view(p_lean), PView::Lean(h, _, _) if h == super::engine::UNBOUND_LEAN_HANDLE));
+        assert!(matches!(restored2.g.node_view(p_lean), PView::Lean(h, _, _) if h == super::super::engine::UNBOUND_LEAN_HANDLE));
         // Test lane-mode isolation on top of flat backing.
         restored2.layer_for_lane();
         let lane_sym = restored2.g.add(P::SymbolNoAntiquot("laneTok".into()));
