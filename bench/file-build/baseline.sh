@@ -90,7 +90,7 @@ measure() {
   jq -e --arg k "$key" '.ok and .key == $k' "$out/stat/$m.json" > /dev/null 2>&1 && return 0
   row=$(jq -ce --arg m "$m" '.modules[$m]' "$work/lake-native.json")
   cc=$(jq -r .cc "$out/lake-native.json")
-  tmp=$(mktemp -d)
+  tmp=$(mktemp -d "$work/link.XXXXXX")
   trap 'rm -r "$tmp"' EXIT
   jq .setup <<< "$row" > "$tmp/setup.json"
   mapfile -d "" -t args < <(jq -j '.leanArgs[] | ., "\u0000"' <<< "$row")
@@ -118,7 +118,7 @@ xargs -P4 -I{} bash -c 'set -euo pipefail; measure "$1"' _ {} < "$out/files.txt"
 # The links of the project's libraries, of their modules' objects.
 jq -r '.libraries | keys[]' "$out/lake-native.json" | while read -r lib; do
   [ -s "$out/stat/library.$lib.json" ] && continue
-  tmp=$(mktemp -d)
+  tmp=$(mktemp -d "$work/link.XXXXXX")
   key=$(jq -r --arg l "$lib" '.libraries[$l]' "$work/keys.json")
   jq -r --arg l "$lib" '.libraries[$l].objects[]' "$out/lake-native.json" | while read -r m; do
     [ -f "$work/objects/$m.o" ] && jq -e --arg k "$(jq -r --arg m "$m" '.modules[$m]' "$work/keys.json")" '.ok and .key == $k and has("object")' \
