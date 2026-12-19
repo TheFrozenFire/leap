@@ -127,18 +127,18 @@ impl FunctionIndex {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct Location {
-    pub(super) region: u32,
+pub(crate) struct Location {
+    pub(crate) region: u32,
     offset: u64,
 }
 
-pub(super) struct Regions {
+pub(crate) struct Regions {
     ordered: Vec<Region>,
     by_address: Vec<usize>,
 }
 
 impl Regions {
-    pub(super) fn new(images: &Images) -> Self {
+    pub(crate) fn new(images: &Images) -> Self {
         let ordered: Vec<_> = images.modules().iter().flat_map(|m| [m.ir_sig.unwrap_or(m.ir), m.ir]).collect();
         let mut by_address: Vec<_> = (0..ordered.len()).collect();
         by_address.sort_unstable_by_key(|&i| ordered[i].begin);
@@ -146,7 +146,7 @@ impl Regions {
     }
 
     /// The location of the object at `address`, or of the scalar it is.
-    pub(super) fn locate(&self, address: usize) -> Option<Location> {
+    pub(crate) fn locate(&self, address: usize) -> Option<Location> {
         if address & 1 == 1 { return Some(Location { region: u32::MAX, offset: address as u64 }); }
         let end = self.by_address.partition_point(|&i| self.ordered[i].begin <= address);
         let region = *self.by_address.get(end.checked_sub(1)?)?;
