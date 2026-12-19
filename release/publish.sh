@@ -79,8 +79,9 @@ cp "$work/tags.txt" "$work/versions.txt" "$here/"
 if ! git -C "$here" diff --quiet -- tags.txt versions.txt; then
   branch=release-lists-$tag
   git -C "$here" commit -q -m "release: $tag in the lists of releases" -- tags.txt versions.txt
+  # The branch of a run before keeps its commits as parents, not its lists: these, made from the current main, replace them.
   if git -C "$here" fetch -q origin "refs/heads/$branch" 2> /dev/null; then
-    git -C "$here" merge -q --no-edit FETCH_HEAD
+    git -C "$here" merge -q -s ours --no-edit FETCH_HEAD
   fi
   git -C "$here" push -q origin "HEAD:refs/heads/$branch"
   number=$(gh pr list -R zksecurity/leap --head "$branch" --base main --state open --json number -q '.[0].number')
