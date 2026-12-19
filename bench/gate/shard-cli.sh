@@ -7,7 +7,11 @@ tmp=$(mktemp -d)
 base=$(git rev-parse HEAD^1)
 git worktree add --quiet --detach "$tmp/base" "$base"
 # Compared by their names (leapmeta-key.py dir): the job's data holds the merge's set, not the base's.
-[ "$(python3 -B bench/leapmeta-key.py dir HEAD)" = "$(cd "$tmp/base" && python3 -B bench/leapmeta-key.py dir HEAD)" ] || {
+merge_key=$(python3 -B bench/leapmeta-key.py dir HEAD) || exit 1
+base_key=$(cd "$tmp/base" && python3 -B bench/leapmeta-key.py dir HEAD) || exit 1
+[[ $merge_key =~ ^[0-9a-f]{64}$ && $base_key =~ ^[0-9a-f]{64}$ ]] ||
+  { echo "shard-cli: no toolchain set names ($merge_key, $base_key)" >&2; exit 1; }
+[ "$merge_key" = "$base_key" ] || {
   echo "The two revisions require different toolchain data" >&2
   exit 2
 }
