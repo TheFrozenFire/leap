@@ -5772,7 +5772,7 @@ end SharedMeta
 LEAN
   cat > "$cdsr_dir/dep/Dep/CollideB.lean" <<'LEAN'
 import Lean
-open Lean Elab Term in
+open Lean Elab Term
 namespace SharedMeta
 def answer : Nat := 2
 elab "cdsr_collide_answer" : term => return mkNatLit answer
