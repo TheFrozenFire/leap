@@ -2127,10 +2127,12 @@ pub(super) fn import_obj(module: Obj, all: bool, exported: bool, meta: bool) -> 
     o
 }
 
-/// The image index of each dependency module, by name (excluding modules being built from source).
+/// The image index of each dependency module, by name (excluding modules being built from source
+/// and images outside the target's active scope).
 fn module_indices<C: Core>(rt: &mut Rt<H<C>>) -> &FxHashMap<String, usize> {
     if rt.host.exts.module_indices.is_empty() {
         rt.host.exts.module_indices = rt.host.im.modules().iter().enumerate()
+            .filter(|&(i, _)| rt.host.active_image_scope.as_ref().is_none_or(|s| s.get(i).copied().unwrap_or(false)))
             .map(|(i, m)| (lean_rt::name::to_string(m.name), i))
             .filter(|(n, _)| !super::is_build_module(n))
             .collect();

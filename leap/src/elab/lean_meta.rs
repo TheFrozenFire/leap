@@ -353,6 +353,9 @@ pub struct MetaHost<C: Core> {
     imported_fns_len: usize,
     /// How many initializers waited for an import when the runtime started.
     pending_at_start: usize,
+    /// When canonical external roots loaded extra images beyond the target's actual import closure,
+    /// the per-image eligibility mask (`None` for `--run-main` and unexpanded builds).
+    active_image_scope: Option<Vec<bool>>,
     /// Trace-free `FrameOptions` by scope options. The cache retains keys and values.
     frame_options: Vec<(Obj<lean_rt::views::Options>, Obj)>,
     /// `Leap.keptKeyedConfig` by configuration key, owned.
@@ -2258,6 +2261,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         imported_regular_inits_ready: false,
         imported_fns_len: 0,
         pending_at_start: 0,
+        active_image_scope: None,
         frame_options: Vec::new(),
         keyed_configs: FxHashMap::default(),
         empty_lctx: None,
@@ -2393,6 +2397,7 @@ impl<C: Core> Meta<C> {
             }
             if in_scope.iter().any(|&ok| !ok) {
                 rt.restrict_imported_modules(&im, &in_scope);
+                rt.host.active_image_scope = Some(in_scope.clone());
                 active_scope = Some(in_scope);
             }
         }

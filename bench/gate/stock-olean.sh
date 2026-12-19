@@ -5798,6 +5798,14 @@ namespace DepLone
 def loneImpl (_ : Unit) : Nat := 123
 end DepLone
 LEAN
+  cat > "$cdsr_dir/dep/Dep/Hidden.lean" <<'LEAN'
+namespace DepHidden
+initialize hiddenRan : Unit ← do
+  if let some p ← IO.getEnv "CDSR_HIDDEN_MARKER" then
+    IO.FS.writeFile p "ran\n"
+def hiddenVal : Nat := 55
+end DepHidden
+LEAN
   cat > "$cdsr_dir/dep/PreDep.lean" <<'LEAN'
 namespace PreDep
 @[extern "cdsr_predep_val"]
@@ -5858,6 +5866,10 @@ LEAN
   cat > "$cdsr_dir/app/App/UseLoneExport.lean" <<'LEAN'
 import Dep.LoneExport
 def useLoneExport : Nat := DepLone.loneImpl ()
+LEAN
+  cat > "$cdsr_dir/app/App/UseHidden.lean" <<'LEAN'
+import Dep.Hidden
+def useHidden : Nat := DepHidden.hiddenVal
 LEAN
   cat > "$cdsr_dir/app/App/WsShadow.lean" <<'LEAN'
 import Dep.Plain
@@ -5976,6 +5988,34 @@ LEAN
     exit 1
   fi
   rm -f "$cdsr_dir/app/App/WsLoneUse.lean"
+
+  # 3e. Dynamic Lean.importModules on an unrelated dependency (Dep.Hidden) with an observable initialize action
+  # must fail with "not loaded in this process" and must NOT run or silently skip Dep.Hidden's initializer.
+  hidden_marker="$cdsr_dir/hidden.marker"
+  rm -f "$hidden_marker"
+  cat > "$cdsr_dir/app/App/DynImportHidden.lean" <<'LEAN'
+import Dep.Plain
+import Lean
+open Lean Elab Command in
+run_cmd do
+  let _ ← liftIO <| Lean.importModules #[{ module := `Dep.Hidden }] {} (loadExts := true)
+LEAN
+  if (cd "$cdsr_dir/app" && CDSR_HIDDEN_MARKER="$hidden_marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.DynImportHidden) > "$cdsr_dir/leap-dynhidden.log" 2>&1; then
+    echo "App.DynImportHidden unexpectedly succeeded importing masked Dep.Hidden:"
+    cat "$cdsr_dir/leap-dynhidden.log"
+    exit 1
+  fi
+  if ! grep -q 'Dep\.Hidden is not loaded in this process' "$cdsr_dir/leap-dynhidden.log"; then
+    echo "App.DynImportHidden failed for unexpected reason:"
+    cat "$cdsr_dir/leap-dynhidden.log"
+    exit 1
+  fi
+  if [ -e "$hidden_marker" ]; then
+    echo "App.DynImportHidden unexpectedly ran Dep.Hidden initializer"
+    exit 1
+  fi
+  rm -f "$cdsr_dir/app/App/DynImportHidden.lean"
 
   # 4b. Positive check: editing App.UsesPre (which DOES import PreDep) loads PreDep's native library.
   printf '\n-- edit usespre\n' >> "$cdsr_dir/app/App/UsesPre.lean"
