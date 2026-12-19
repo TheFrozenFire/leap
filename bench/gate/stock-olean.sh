@@ -4768,7 +4768,116 @@ LEAN
   printf '%s\n' "$out9_edit" | grep -qF "SUM9=145"
   check_state_clean "$nat9_ws/.lake/leap"
 
-  echo "ok (sibling catalog hit, lexical symlink + external ws_link, primed-vs-reconfigure parity on .. / . / // / stray symlink / facets, per-library natives-check + 9-lib retention + inline build_natives seeding + partial native rebuild)"
+  # Step 9: Workspace with a pre-existing `lake-manifest.json` (like real git-checked-out repos):
+  # cold `leap build` completes in a single `LakeOptions meta` pass with inline natives + inline
+  # `natives-check` seeding, and the immediate next cached-plan edit and subset switch must hit the
+  # unified `natives-check` table without spawning `Building native libraries...`. Changing `CC` or
+  # editing a C source must still invalidate cleanly.
+  nat_in_ws="$scp_dir/nat-inline-ws"
+  mkdir -p "$nat_in_ws/c" "$nat_in_ws/NatA" "$nat_in_ws/NatB" "$nat_in_ws/App"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$nat_in_ws/lean-toolchain"
+  cat > "$nat_in_ws/lake-manifest.json" <<'JSON'
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages": [],
+ "name": "scpinline",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}
+JSON
+  cat > "$nat_in_ws/c/a.c" <<'C'
+#include <stdint.h>
+uint32_t scp_in_a(uint32_t x) { return x + 10; }
+C
+  cat > "$nat_in_ws/c/b.c" <<'C'
+#include <stdint.h>
+uint32_t scp_in_b(uint32_t x) { return x + 20; }
+C
+  cat > "$nat_in_ws/lakefile.lean" <<'LEAN'
+import Lake
+open Lake DSL
+
+package scpinline
+
+target a.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "a.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "a.c"
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] (← getLeanCc).toString
+
+target b.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "b.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "b.c"
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] (← getLeanCc).toString
+
+lean_lib NatA where
+  precompileModules := true
+  moreLinkObjs := #[a.o]
+
+lean_lib NatB where
+  precompileModules := true
+  moreLinkObjs := #[b.o]
+
+@[default_target]
+lean_lib App
+LEAN
+  cat > "$nat_in_ws/NatA/Core.lean" <<'LEAN'
+namespace NatA
+@[extern "scp_in_a"]
+opaque f (x : UInt32) : UInt32
+end NatA
+LEAN
+  cat > "$nat_in_ws/NatB/Core.lean" <<'LEAN'
+namespace NatB
+@[extern "scp_in_b"]
+opaque g (x : UInt32) : UInt32
+end NatB
+LEAN
+  cat > "$nat_in_ws/App/Both.lean" <<'LEAN'
+import NatA.Core
+import NatB.Core
+#eval s!"IN_BOTH={NatA.f 1},{NatB.g 2}"
+LEAN
+  cat > "$nat_in_ws/App/OnlyA.lean" <<'LEAN'
+import NatA.Core
+#eval s!"IN_A={NatA.f 3}"
+LEAN
+
+  out_in_cold=$(run_scp_in "$nat_in_ws" "$LEAP" build --no-olean App/Both.lean)
+  printf '%s\n' "$out_in_cold" | grep -qF "IN_BOTH=11,22"
+  ! printf '%s\n' "$out_in_cold" | grep -qF "Building native libraries..." || { echo "cold pre-manifest build fell back to standalone natives: $out_in_cold"; exit 1; }
+  in_nc_count=$(find "$nat_in_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
+  [ "$in_nc_count" -eq 1 ] || { echo "expected 1 unified natives-check dir after inline cold build, got $in_nc_count"; exit 1; }
+  in_nc_rows=$(python3 -c 'import glob, json, sys; t = glob.glob(sys.argv[1] + "/*/table.json"); assert len(t) == 1; print(len(json.load(open(t[0]))["rows"]))' "$nat_in_ws/.lake/leap/natives-check")
+  [ "$in_nc_rows" -eq 2 ] || { echo "expected 2 inline natives-check rows, got $in_nc_rows"; exit 1; }
+
+  # First cached-plan edit immediately after cold build must hit unified natives-check with zero rebuilds.
+  printf '\n-- first edit after cold inline build\n' >> "$nat_in_ws/App/Both.lean"
+  out_in_edit=$(run_scp_in "$nat_in_ws" "$LEAP" build --no-olean App/Both.lean)
+  printf '%s\n' "$out_in_edit" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_in_edit" | grep -qF "IN_BOTH=11,22"
+  ! printf '%s\n' "$out_in_edit" | grep -qF "Building native libraries..." || { echo "first edit after inline cold build missed natives-check: $out_in_edit"; exit 1; }
+
+  # Immediate subset sibling switch also hits unified natives-check with 1 table dir.
+  out_in_sub=$(run_scp_in "$nat_in_ws" "$LEAP" build --no-olean App/OnlyA.lean)
+  printf '%s\n' "$out_in_sub" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_in_sub" | grep -qF "IN_A=13"
+  ! printf '%s\n' "$out_in_sub" | grep -qF "Building native libraries..." || { echo "subset switch after inline cold build missed natives-check: $out_in_sub"; exit 1; }
+  in_nc_count2=$(find "$nat_in_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
+  [ "$in_nc_count2" -eq 1 ] || { echo "expected still 1 unified natives-check dir, got $in_nc_count2"; exit 1; }
+
+  # Changing LEAN_CC invalidates the per-library natives-check row cleanly (withNativesSysroot observes LEAN_CC).
+  cat > "$nat_in_ws/my-cc.sh" <<SH
+#!/bin/sh
+touch "$nat_in_ws/cc.ran"
+exec cc "\$@"
+SH
+  chmod +x "$nat_in_ws/my-cc.sh"
+  out_in_cc=$(LEAN_CC="$nat_in_ws/my-cc.sh" run_scp_in "$nat_in_ws" "$LEAP" build --no-olean App/OnlyA.lean)
+  printf '%s\n' "$out_in_cc" | grep -qF "Building native libraries..."
+  printf '%s\n' "$out_in_cc" | grep -qF "IN_A=13"
+  [ -f "$nat_in_ws/cc.ran" ] || { echo "changing LEAN_CC did not rerun native compiler"; exit 1; }
+  check_state_clean "$nat_in_ws/.lake/leap"
+
+  echo "ok (sibling catalog hit, lexical symlink + external ws_link, primed-vs-reconfigure parity on .. / . / // / stray symlink / facets, per-library natives-check + 9-lib retention + inline build_natives seeding + pre-manifest inline natives-check hit + partial native rebuild)"
 ) 2>&1
 scp_rc=$?
 row sibling-catalog-parity $(( scp_rc == 0 )) "$scp_detail"
