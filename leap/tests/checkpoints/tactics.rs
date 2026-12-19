@@ -702,3 +702,9 @@ fn postponed_tactic_info_survives_context_restoration() {
 fn simp_callbacks_unfold_the_runs_let_variables() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_callback_zeta_delta.lean"))]);
 }
+
+/// `exact_mod_cast` handles `BigNat` numerals above `u64::MAX` in both `numeralToCoe` and `splittingProcedure`.
+#[test]
+fn norm_cast_handles_bignat_numerals() {
+    check_project(&[("CompPoly", include_str!("../fixtures/norm_cast_bignat_numeral.lean"))]);
+}
