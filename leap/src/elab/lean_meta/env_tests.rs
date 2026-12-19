@@ -824,3 +824,92 @@ fn constants_extra_overlay_is_persistent_and_retires_on_drop() {
     drop(base);
     drop(exts);
 }
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn contains_imported_fast_path_respects_exporting_extra_and_async_realized() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        let nat_id = elab.m.st().names.of("Nat");
+        let u1 = elab.m.st().lv.succ(crate::level::Level(0));
+        let nat_ty = elab.m.st().sort(u1);
+        elab.m.env.push(crate::env::Const {
+            name: nat_id,
+            lparams: Vec::new(),
+            ty: nat_ty,
+            kind: crate::env::Kind::Axiom,
+            unsafe_: false,
+        });
+        let dir = std::env::temp_dir().join(format!("leap-contains-fast-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("modules.txt"), "ImportedMod\nCurrentMod\n").unwrap();
+        std::fs::write(dir.join("imports.txt"), "\n0pa\n").unwrap();
+        let records = [1u32, 1u32].map(|n| crate::env::ModuleRec { hash: 0, bounds: [0, 0, 0, 0, 0, 0, 0, n] });
+        std::fs::write(dir.join("modules.bin"), bytemuck::cast_slice(&records)).unwrap();
+        std::fs::write(dir.join("dups.bin"), []).unwrap();
+        std::fs::write(dir.join("visibility.jsonl"), "{\"module\":true}\n{\"module\":true}\n").unwrap();
+        elab.m.modules = Some(crate::modules::Modules::load(&dir, &mut elab.m.st.names, &elab.m.env));
+        elab.m.modules.as_mut().unwrap().reserve_constants(elab.m.env.len());
+        elab.module = elab.m.n("CurrentMod");
+        elab.module_file = true;
+        elab.m.enter_module(elab.module);
+        let local_id = elab.m.st().names.of("ContainsTest.localOnly");
+        elab.m.add_const(crate::env::Const {
+            name: local_id,
+            lparams: Vec::new(),
+            ty: nat_ty,
+            kind: crate::env::Kind::Axiom,
+            unsafe_: false,
+        }, crate::modules::Exported::AsIs);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        layer.rt.with_test_elab(&mut elab, |rt| {
+            let module = rt.elab().module;
+            let env_root = environment(rt, module).unwrap();
+            let env_priv = env_root.ref_handle().to_owned();
+            let mut env_pub = env_priv.borrow().copy_ctor();
+            env_pub.set_scalar_field::<u8>(13, 0, 1);
+
+            let contains_fn: lean_rt::typed::Fun<(Obj, Obj, u8), u8> =
+                rt.typed_fn(super::super::fun(rt, "Lean.Environment.contains"));
+            let call_contains = |rt: &mut Rt<H<Native>>, env_obj: &Obj, nm: &Obj, skip: u8| -> u8 {
+                rt.call_fn(contains_fn, (env_obj.clone(), nm.clone(), skip)).unwrap()
+            };
+
+            let nat_name = Obj::<lean::Name>::of_str("Nat").erase();
+            let local_name = Obj::<lean::Name>::of_str("ContainsTest.localOnly").erase();
+            let missing_name = Obj::<lean::Name>::of_str("ContainsTest.missing").erase();
+
+            // Populate `found_imported` (non-exporting) and `found_imported_public` (exporting).
+            assert_eq!(call_contains(rt, &env_priv, &nat_name, 1), 1);
+            assert!(rt.host.exts.found_imported.contains(nat_name.borrow()));
+            assert_eq!(call_contains(rt, &env_pub, &nat_name, 1), 1);
+            assert!(rt.host.exts.found_imported_public.contains(nat_name.borrow()));
+            assert_eq!(call_contains(rt, &env_priv, &missing_name, 1), 0);
+
+            // Imported constants stay fast hits even when `async_realized` is non-empty and `skipRealize = true`.
+            rt.elab().async_realized.insert(local_id);
+            assert_eq!(call_contains(rt, &env_priv, &nat_name, 1), 1);
+            assert_eq!(call_contains(rt, &env_pub, &nat_name, 1), 1);
+            // Non-imported constant in `async_realized` (not in `branch_realized`) must return 0 when `skipRealize = true`.
+            assert_eq!(call_contains(rt, &env_priv, &local_name, 1), 0);
+            assert_eq!(call_contains(rt, &env_priv, &local_name, 0), 1);
+
+            // An environment with `extra` erasing `Nat` must bypass `found_imported` / `found_imported_public`.
+            let mut extra = ExtraConsts::default();
+            extra.insert(nat_id.0, std::rc::Rc::new(ExtraConst(None, rt.host.exts.retired_objects.clone())));
+            let erased_consts = constants_object_with_extra(&rt.host.exts, 0, &rt.host.exts.added_at, Some(extra));
+            let env_erased_priv = with_env_constants(&mut rt.host.exts, rt.tasks.owner_id(), env_priv.borrow(), erased_consts);
+            let mut env_erased_pub = env_erased_priv.borrow().copy_ctor();
+            env_erased_pub.set_scalar_field::<u8>(13, 0, 1);
+            assert_eq!(call_contains(rt, &env_erased_priv, &nat_name, 1), 0);
+            assert_eq!(call_contains(rt, &env_erased_pub, &nat_name, 1), 0);
+            // Original environments still hit cleanly.
+            assert_eq!(call_contains(rt, &env_priv, &nat_name, 1), 1);
+            assert_eq!(call_contains(rt, &env_pub, &nat_name, 1), 1);
+        });
+    }).unwrap().join().unwrap();
+}

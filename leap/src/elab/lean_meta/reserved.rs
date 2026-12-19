@@ -377,38 +377,22 @@ fn could_match_builtin_reserved_name(lname: Ref<'_, lean_rt::views::Name>) -> bo
 /// (from `CongrTheorems`, `CtorIdxHInj`, `Injective`, `Eqns`, `FunInd`, `MatchEqs`,
 /// `SparseCasesOnEq`, `MethodSpecs`, `BVDecide.Normalize.Enums`, and `PartialFixpoint.Induction`).
 fn is_builtin_reserved_pred_fn(fn_name: &str) -> bool {
-    const MODULES: &[&str] = &[
-        "Lean.Meta.CongrTheorems",
-        "Lean.Meta.CtorIdxHInj",
-        "Lean.Meta.Injective",
-        "Lean.Meta.Eqns",
-        "Lean.Meta.Tactic.FunInd",
-        "Lean.Meta.Match.MatchEqs",
-        "Lean.Meta.Constructions.SparseCasesOnEq",
-        "Lean.Meta.MethodSpecs",
-        "Lean.Meta.Tactic.BVDecide.Normalize.Enums",
-        "Lean.Elab.PreDefinition.PartialFixpoint.Induction",
+    const PRIVATE_PREFIXES: &[&str] = &[
+        "_private.Lean.Meta.CongrTheorems.0.",
+        "_private.Lean.Meta.CtorIdxHInj.0.",
+        "_private.Lean.Meta.Injective.0.",
+        "_private.Lean.Meta.Eqns.0.",
+        "_private.Lean.Meta.Tactic.FunInd.0.",
+        "_private.Lean.Meta.Match.MatchEqs.0.",
+        "_private.Lean.Meta.Constructions.SparseCasesOnEq.0.",
+        "_private.Lean.Meta.MethodSpecs.0.",
+        "_private.Lean.Meta.Tactic.BVDecide.Normalize.Enums.0.",
+        "_private.Lean.Elab.PreDefinition.PartialFixpoint.Induction.0.",
     ];
-    if matches!(
+    matches!(
         fn_name,
-        "Lean.Meta.SparseCasesOnEq.isName"
-            | "Lean.Meta.SparseCasesOnEq.isName._boxed"
-            | "Lean.Tactic.FunInd.isFunInductName"
-            | "Lean.Tactic.FunInd.isFunInductName._boxed"
-            | "Lean.Tactic.FunInd.isFunCasesName"
-            | "Lean.Tactic.FunInd.isFunCasesName._boxed"
-            | "Lean.Elab.PartialFixpoint.isInductName"
-            | "Lean.Elab.PartialFixpoint.isInductName._boxed"
-            | "Lean.Elab.PartialFixpoint.isPartialCorrectnessName"
-            | "Lean.Elab.PartialFixpoint.isPartialCorrectnessName._boxed"
-    ) {
-        return true;
-    }
-    MODULES.iter().any(|m| {
-        fn_name.starts_with(&format!("_private.{m}.0."))
-            || fn_name.contains(&format!("_{}_", m.replace('.', "_")))
-            || fn_name.ends_with(&format!("_{}", m.replace('.', "_")))
-    })
+        "Lean.Tactic.FunInd.isFunInductName" | "Lean.Tactic.FunInd.isFunInductName._boxed"
+    ) || PRIVATE_PREFIXES.iter().any(|p| fn_name.starts_with(p))
 }
 
 fn verify_builtin_pred_array<C: Core>(rt: &Rt<MetaHost<C>>, arr: Ref<'_, lean_rt::view::Array<Any>>) -> bool {
@@ -562,7 +546,6 @@ mod tests {
                 for (idx, elem) in arr_view.iter().enumerate() {
                     let c = elem.closure().unwrap_or_else(|| panic!("pred {idx} not a closure"));
                     let name = rt.name_of(c.fun_id());
-                    eprintln!("builtin reserved pred #{idx}: {name}");
                     assert!(is_builtin_reserved_pred_fn(&name), "unrecognized builtin reserved-name predicate #{idx}: {name}");
                 }
                 assert!(only_builtin_reserved_predicates(rt, env.ref_handle()).unwrap(),
