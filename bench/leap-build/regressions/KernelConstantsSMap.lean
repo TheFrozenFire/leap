@@ -23,3 +23,12 @@ run_meta do
   if kernelFind env `noSuchConstant do throwError "find?: noSuchConstant present"
   let some ci := (← getEnv).find? ``Nat.add | throwError "no Nat.add"
   unless kernelInsertContains env `kernelConstantsSMapCopy ci do throwError "insert: copy missing"
+
+/-- `SMap.contains` partially applied: its `._boxed` variant. -/
+def kernelContainsAll (env : Kernel.Environment) (ns : List Name) : Bool :=
+  ns.all env.constants.contains
+
+run_meta do
+  let env := (← getEnv).toKernelEnv
+  unless kernelContainsAll env [``Nat.add, ``Nat.mul] do throwError "contains (boxed): Nat.add or Nat.mul missing"
+  if kernelContainsAll env [``Nat.add, `noSuchConstant] do throwError "contains (boxed): noSuchConstant present"

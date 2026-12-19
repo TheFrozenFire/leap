@@ -157,17 +157,17 @@ fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 fn contains<C: Core, const BOXED: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let found = if constants_arg_index(rt, a).is_some() {
-        smap_contains(rt, a)? != 0
-    } else {
-        let n = a.len();
-        let Some([map, key]) = rt.object_args(a, [n - 2, n - 1]) else {
-            return rt.fallback(a);
-        };
-        let map = map.downcast::<lean::SMap<lean::Name, Any>>().map_err(Trap)?;
-        let hash = name_hash_any(key);
-        imported(map.field1(), key, hash).is_some() || (!map.field0() && local(map.field2(), key, hash).is_some())
+    if constants_arg_index(rt, a).is_some() {
+        return smap_contains(rt, a);
+    }
+    let n = a.len();
+    let Some([map, key]) = rt.object_args(a, [n - 2, n - 1]) else {
+        return rt.fallback(a);
     };
+    let map = map.downcast::<lean::SMap<lean::Name, Any>>().map_err(Trap)?;
+    let hash = name_hash_any(key);
+    let found = imported(map.field1(), key, hash).is_some()
+        || (!map.field0() && local(map.field2(), key, hash).is_some());
     Ok(if BOXED { Obj::scalar(found as usize).into_raw() as u64 } else { found as u64 })
 }
 
@@ -318,12 +318,33 @@ fn smap_insert_name(
     map.into_obj()
 }
 
+/// A typed `SMap.insert` specialization for `Name`-keyed maps.
+trait NameInsert<C: Core>: lean_rt::typed::Signature {
+    fn typed() -> lean_rt::typed::Typed<H<C>>;
+}
+
+/// The specialization `S`: Lean shares it among `Name`-keyed maps, so it also gets the engine's constant map, which
+/// [`smap_insert`] serves.
+fn name_insert<C: Core, S: NameInsert<C>>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if constants_arg_index(rt, a).is_some() {
+        return smap_insert(rt, a);
+    }
+    (S::typed().imp)(rt, a)
+}
+
+fn over_name_insert<C: Core, S: NameInsert<C>>(rt: &mut Rt<H<C>>) {
+    rt.over_typed(S::NAME, lean_rt::typed::Typed { imp: name_insert::<C, S>, sig: S::SIG });
+}
+
 macro_rules! smap_insert_prims {
     ($($fn_name:ident => $sig:ident;)*) => {$(
         lean_rt::prim! {
             fn $fn_name[C: Core](_rt: H<C>) for lean_rt::overrides::$sig => (map, key, val) -> Obj<SMap<lean::Name, Any>> {
                 Ok(smap_insert_name(map, key, val))
             }
+        }
+        impl<C: Core> NameInsert<C> for lean_rt::overrides::$sig {
+            fn typed() -> lean_rt::typed::Typed<H<C>> { $fn_name::<C>().typed() }
         }
     )*};
 }
@@ -354,13 +375,13 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
         for name in FIND { rt.over(&format!("{name}{suffix}._boxed"), find, Own::Borrow); }
         rt.over(&format!("{CONTAINS}{suffix}._boxed"), contains::<C, true>, Own::Borrow);
     }
-    rt.over_sig(smap_insert_class_state::<C>());
-    rt.over_sig(smap_insert_match_state::<C>());
-    rt.over_sig(smap_insert_scoped_entries::<C>());
-    rt.over_sig(smap_insert_keyed_decls::<C>());
-    rt.over_sig(smap_insert_simp_congr::<C>());
-    rt.over_sig(smap_insert_alias::<C>());
-    rt.over_sig(smap_insert_constant_fold::<C>());
+    over_name_insert::<C, lean_rt::overrides::SMapInsertClassStateRedArg>(rt);
+    over_name_insert::<C, lean_rt::overrides::SMapInsertMatchStateRedArg>(rt);
+    over_name_insert::<C, lean_rt::overrides::SMapInsertScopedEntriesRedArg>(rt);
+    over_name_insert::<C, lean_rt::overrides::SMapInsertKeyedDeclsRedArg>(rt);
+    over_name_insert::<C, lean_rt::overrides::SMapInsertSimpCongrRedArg>(rt);
+    over_name_insert::<C, lean_rt::overrides::SMapInsertAliasRedArg>(rt);
+    over_name_insert::<C, lean_rt::overrides::SMapInsertConstantFoldRedArg>(rt);
 }
 
 #[cfg(test)]
