@@ -9,7 +9,61 @@ pub(crate) use directory::{FunctionIndex, MappedRows};
 use crate::obj::*;
 use crate::region;
 use crate::views as lean;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// Module index in `im` owning IR declaration address `addr`, building `Regions` lazily on first query.
+fn module_of(regions: &mut Option<directory::Regions>, im: &Images, addr: usize) -> Option<u32> {
+    let r = regions.get_or_insert_with(|| directory::Regions::new(im));
+    r.locate(addr)
+        .filter(|loc| loc.region != u32::MAX)
+        .map(|loc| loc.region / 2)
+}
+
+/// Whether module `from` transitively imports module `target` within `im`.
+fn imports_module(
+    im: &Images,
+    graph: &mut Option<Vec<Vec<u32>>>,
+    from: u32,
+    target: u32,
+) -> bool {
+    if from == target {
+        return true;
+    }
+    let graph = graph.get_or_insert_with(|| {
+        let index: FxHashMap<String, u32> = im
+            .modules()
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (name_to_string(m.name), i as u32))
+            .collect();
+        im.modules()
+            .iter()
+            .map(|m| {
+                let imps = m.ir.root().field(region::module_data::IMPORTS);
+                (0..imps.array_size())
+                    .filter_map(|k| {
+                        let name = imps.array_get(k).field(0).downcast::<lean::Name>().ok()?;
+                        index.get(&name_to_string(name)).copied()
+                    })
+                    .collect()
+            })
+            .collect()
+    });
+    let mut seen = vec![false; graph.len()];
+    let mut stack = vec![from];
+    while let Some(u) = stack.pop() {
+        for &v in &graph[u as usize] {
+            if v == target {
+                return true;
+            }
+            if !seen[v as usize] {
+                seen[v as usize] = true;
+                stack.push(v);
+            }
+        }
+    }
+    false
+}
 
 /// The `ParametricAttribute` entries `(declName, value)` of extension `ext` in modules `range` of `im`.
 fn parametric_range(im: &Images, ext: &str, range: std::ops::Range<usize>) -> Result<Vec<(usize, Ref<'static, lean::Name>, Ref<'static>)>, region::Error> {
@@ -78,13 +132,25 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
             }
         }
     }
+    let mut collisions: FxHashSet<(u32, u32)> = prefix
+        .as_ref()
+        .map(|p| p.ir_collisions.iter().copied().collect())
+        .unwrap_or_default();
+    let mut regions: Option<directory::Regions> = None;
+    let mut import_graph: Option<Vec<Vec<u32>>> = None;
     let marked = |i: usize| first.get(i).copied().unwrap_or(false);
     for pass in [true, false] {
         for (i, m) in im.modules().iter().enumerate().skip(start_mod) {
             if marked(i) != pass { continue; }
             if let Some(ds) = Images::ir_decls(m) {
                 for d in ds.iter() {
-                    rt.add_ir_decl(d);
+                    if let Some(existing_id) = rt.add_ir_decl_checked(d)
+                        && let Some(addr) = rt.fns[existing_id as usize].head.as_ref().map(|h| h.source_addr())
+                        && let Some(first_mod) = module_of(&mut regions, &im, addr)
+                        && !imports_module(&im, &mut import_graph, i as u32, first_mod)
+                    {
+                        collisions.insert((first_mod, i as u32));
+                    }
                 }
             }
         }
@@ -98,10 +164,21 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
         }
     }
     let mut new_exports: FxHashMap<String, u32> = FxHashMap::default();
-    for (_, decl, sym) in parametric_range(&im, "Lean.exportAttr", start_mod..im.modules().len())? {
+    for (mod_i, decl, sym) in parametric_range(&im, "Lean.exportAttr", start_mod..im.modules().len())? {
         if let Some(id) = rt.find_name(decl) {
             let sym = name_to_string(sym.downcast::<lean::Name>().map_err(region::Error::Format)?);
-            exports.insert(sym.clone(), id);
+            if let Some(prev_id) = exports.insert(sym.clone(), id)
+                && prev_id != id
+                && let Some(prev_addr) = rt.fns[prev_id as usize].head.as_ref().map(|h| h.source_addr())
+                && let Some(first_mod) = module_of(&mut regions, &im, prev_addr)
+            {
+                if !imports_module(&im, &mut import_graph, mod_i as u32, first_mod) {
+                    collisions.insert((first_mod, mod_i as u32));
+                }
+                if !imports_module(&im, &mut import_graph, first_mod, mod_i as u32) {
+                    collisions.insert((mod_i as u32, first_mod));
+                }
+            }
             new_exports.insert(sym, id);
         }
     }
@@ -113,6 +190,16 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
         };
         for s in syms {
             if let Some(&imp) = exports.get(&s) {
+                if let (Some(f_addr), Some(imp_addr)) = (
+                    rt.fns[f].head.as_ref().map(|h| h.source_addr()),
+                    rt.fns[imp as usize].head.as_ref().map(|h| h.source_addr()),
+                ) && let (Some(consumer_mod), Some(provider_mod)) = (
+                    module_of(&mut regions, &im, f_addr),
+                    module_of(&mut regions, &im, imp_addr),
+                ) && !imports_module(&im, &mut import_graph, consumer_mod, provider_mod)
+                {
+                    collisions.insert((provider_mod, consumer_mod));
+                }
                 rt.export(f as u32, imp);
             }
         }
@@ -126,11 +213,24 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
             };
             for s in syms {
                 if let Some(&imp) = new_exports.get(&s) {
+                    if let (Some(f_addr), Some(imp_addr)) = (
+                        rt.fns[f].head.as_ref().map(|h| h.source_addr()),
+                        rt.fns[imp as usize].head.as_ref().map(|h| h.source_addr()),
+                    ) && let (Some(consumer_mod), Some(provider_mod)) = (
+                        module_of(&mut regions, &im, f_addr),
+                        module_of(&mut regions, &im, imp_addr),
+                    ) && !imports_module(&im, &mut import_graph, consumer_mod, provider_mod)
+                    {
+                        collisions.insert((provider_mod, consumer_mod));
+                    }
                     rt.export(f as u32, imp);
                 }
             }
         }
     }
+    let mut ir_collisions: Vec<(u32, u32)> = collisions.into_iter().collect();
+    ir_collisions.sort_unstable();
+    rt.ir_collisions = ir_collisions;
     // An initializer's declaration, and its initializing function, have IR in the image that declares them: one
     // without is a broken image, on which stock's import fails too.
     let missing = |what: &str, ext: &str, d: Ref<'_, lean::Name>| region::Error::Format(format!("{ext}: {what} {} has no IR declaration", name_to_string(d)));

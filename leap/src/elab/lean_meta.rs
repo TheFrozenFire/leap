@@ -926,6 +926,9 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
 thread_local! {
     /// The modules a file build's meta layer imports (its dependencies' roots), given before the meta layer loads.
     static IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+    /// When `IMPORTS` was expanded to canonical external-layer roots, the target's actual direct dependency roots
+    /// so startup can fall back if an unrelated external module collides in IR or `@[export]` resolution.
+    static DIRECT_IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
     /// The modules whose import closure's images run their initializers when a file build's runtime starts, with the
     /// meta layer's own (`LeapMeta`'s import closure): stock `lean`'s ([`STOCK_STARTUP_ROOTS`]), with `LeapServer` in
     /// the language server, or a running program's static imports. The other images' regular initializers wait for an
@@ -2127,6 +2130,11 @@ fn load_images(path: &str, names: Vec<String>) -> Images {
     let roots: Vec<_> = ordered.iter().map(|n| Obj::<lean_rt::views::Name>::of_str(n).persist()).collect();
     let images = image_index::imported(path.split(':').map(Into::into).collect(), &roots, &mut artifact_image);
     save_region_headers();
+    images
+}
+
+/// Drop dependency-image metadata once `load_rt` succeeds (and no IR-collision fallback reload will run).
+fn release_dependency_images() {
     if file_build() {
         DEPENDENCY_IMAGES.with(|deps| {
             for d in deps.borrow_mut().values_mut() {
@@ -2140,7 +2148,6 @@ fn load_images(path: &str, names: Vec<String>) -> Images {
         });
         crate::elab::return_freed_memory();
     }
-    images
 }
 
 /// Load the runtime's code and register its host functions before running Lean's initializers.
@@ -2360,6 +2367,26 @@ impl<C: Core> Meta<C> {
             }
         };
         log_meta("load_rt");
+        if run_initializers
+            && !rt.ir_collisions.is_empty()
+            && let Some(direct_names) = DIRECT_IMPORTS.with(|d| d.borrow().clone())
+        {
+            let mut scope = STARTUP_ROOTS
+                .with(|r| r.borrow().clone())
+                .unwrap_or_else(|| STOCK_STARTUP_ROOTS.iter().map(|s| (*s).to_string()).collect());
+            scope.extend(direct_names.iter().cloned());
+            let in_direct = initialized_at_start(&im, Some(&scope));
+            if rt.ir_collisions.iter().any(|&(other, affected)| {
+                !in_direct.get(other as usize).copied().unwrap_or(false)
+                    && in_direct.get(affected as usize).copied().unwrap_or(false)
+            }) {
+                drop((rt, im));
+                DIRECT_IMPORTS.with(|d| *d.borrow_mut() = None);
+                let fallback_images = load_images(path, direct_names);
+                return Self::from_images_with_initialization(path, fallback_images, RuntimeInitialization::Run);
+            }
+        }
+        release_dependency_images();
         crate::build::startup_files::snapshot_before_release();
         image_index::release_ir_pages(&im);
         alias_stock_names(&mut rt, path);
@@ -2405,6 +2432,7 @@ impl<C: Core> Meta<C> {
             for i in 0..im.modules().len() {
                 let mod_name = im.module_name(i);
                 let module = lean_rt::name::to_string(mod_name);
+                if !precompiled::in_startup_scope(&module) { continue; }
                 if !precompiled::is_precompiled(&module) && !precompiled::stock_precompiled(&im.modules()[i].path, &module) { continue; }
                 let ir_root = im.modules()[i].ir.root();
                 if let (Some(decls), Some(image)) = (lean_rt::images::Images::entries(ir_root, "Lean.IR.declMapExt"), images.get(&NameRef(mod_name))) {
@@ -2617,6 +2645,9 @@ impl<C: Core> Meta<C> {
         let active: Vec<String> = e.scope.active.iter().map(|n| e.m.st_ref().names.display(*n)).collect();
         let visible = &self.rt.host.exts.visible;
         let build_entries = fs.len();
+        let mut imported: smallvec::SmallVec<[(u32, usize); 8]> = smallvec::SmallVec::new();
+        let mut first_mod: Option<usize> = None;
+        let mut multi_mod = false;
         for (f, ns, module, exported) in es.iter().rev() {
             if ns.as_ref().is_some_and(|ns| !active.contains(ns)) {
                 continue;
@@ -2630,8 +2661,19 @@ impl<C: Core> Meta<C> {
             } else if visible.as_ref().is_some_and(|v| !v.get(module).is_some_and(|&public| public || *exported)) {
                 continue;
             }
-            fs.push(*f);
+            if *module != usize::MAX {
+                match first_mod {
+                    None => first_mod = Some(*module),
+                    Some(m) if m != *module => multi_mod = true,
+                    _ => {}
+                }
+            }
+            imported.push((*f, *module));
         }
+        if multi_mod && let Some(ranks) = env::visible_image_ranks(&mut self.rt) {
+            order_applicable_entries(&mut imported, ranks);
+        }
+        fs.extend(imported.into_iter().map(|(f, _)| f));
         fs
     }
 
@@ -5788,9 +5830,16 @@ fn initialized_at_start(im: &lean_rt::images::Images, roots: Option<&[String]>) 
 
 pub fn set_build_imports(names: &[String], startup: Vec<String>, build_modules: &[String], dependencies: Vec<(String, DependencyImage)>) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
+    DIRECT_IMPORTS.with(|d| *d.borrow_mut() = None);
     STARTUP_ROOTS.with(|r| *r.borrow_mut() = Some(startup));
     BUILD_MODULES.with(|b| *b.borrow_mut() = build_modules.iter().cloned().collect());
     DEPENDENCY_IMAGES.with(|d| *d.borrow_mut() = dependencies.into_iter().collect());
+}
+
+/// Record the target's actual direct dependency roots when `set_build_imports` used a larger canonical
+/// root set, enabling fallback if an unrelated external image collides in IR or `@[export]` resolution.
+pub fn set_direct_imports(names: Option<Vec<String>>) {
+    DIRECT_IMPORTS.with(|d| *d.borrow_mut() = names);
 }
 
 /// The image of `module`, a module the build's dependency set built, made from its artifact: each `.olean` part a
@@ -9622,9 +9671,40 @@ pub(super) struct LeanExport {
     pub private_in_public: bool,
 }
 
+/// Order visible imported handler entries newest-first in the current module's effective import order
+/// (`ranks`), preserving within-module reverse declaration order and placing builtins (`usize::MAX`) last.
+fn order_applicable_entries(imported: &mut [(u32, usize)], ranks: &FxHashMap<usize, usize>) {
+    imported.sort_by_key(|&(_, m)| {
+        if m == usize::MAX {
+            std::cmp::Reverse(0usize)
+        } else {
+            std::cmp::Reverse(ranks.get(&m).map_or(1, |&pos| pos + 2))
+        }
+    });
+}
+
 #[cfg(test)]
 mod region_header_cache_tests {
     use super::*;
+
+    #[test]
+    fn order_applicable_entries_respects_effective_import_order() {
+        // Canonical leaf traversal loaded Common(0), B(1), A(2), Z(3), so `es.iter().rev()` visits
+        // A's handlers before B's and the builtin last. A target importing A then B has effective
+        // import order Common(pos 0), A(pos 1), B(pos 2), so B's handlers must precede A's while
+        // preserving within-module reverse declaration order and keeping builtins last.
+        let ranks: FxHashMap<usize, usize> = [(0, 0), (2, 1), (1, 2)].into_iter().collect();
+        let mut entries = vec![
+            (102, 2),          // A decl 2 (later in A)
+            (101, 2),          // A decl 1 (earlier in A)
+            (202, 1),          // B decl 2 (later in B)
+            (201, 1),          // B decl 1 (earlier in B)
+            (999, usize::MAX), // builtin
+        ];
+        order_applicable_entries(&mut entries, &ranks);
+        let ordered: Vec<u32> = entries.into_iter().map(|(f, _)| f).collect();
+        assert_eq!(ordered, vec![202, 201, 102, 101, 999]);
+    }
 
     #[test]
     fn region_header_cache_roundtrip_and_integrity() {

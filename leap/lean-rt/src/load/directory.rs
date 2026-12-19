@@ -127,18 +127,18 @@ impl FunctionIndex {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Location {
-    region: u32,
+pub(super) struct Location {
+    pub(super) region: u32,
     offset: u64,
 }
 
-struct Regions {
+pub(super) struct Regions {
     ordered: Vec<Region>,
     by_address: Vec<usize>,
 }
 
 impl Regions {
-    fn new(images: &Images) -> Self {
+    pub(super) fn new(images: &Images) -> Self {
         let ordered: Vec<_> = images.modules().iter().flat_map(|m| [m.ir_sig.unwrap_or(m.ir), m.ir]).collect();
         let mut by_address: Vec<_> = (0..ordered.len()).collect();
         by_address.sort_unstable_by_key(|&i| ordered[i].begin);
@@ -146,7 +146,7 @@ impl Regions {
     }
 
     /// The location of the object at `address`, or of the scalar it is.
-    fn locate(&self, address: usize) -> Option<Location> {
+    pub(super) fn locate(&self, address: usize) -> Option<Location> {
         if address & 1 == 1 { return Some(Location { region: u32::MAX, offset: address as u64 }); }
         let end = self.by_address.partition_point(|&i| self.ordered[i].begin <= address);
         let region = *self.by_address.get(end.checked_sub(1)?)?;
@@ -165,7 +165,7 @@ impl Regions {
 }
 
 const FLAT_ROW_BYTES: usize = 32;
-const DIRECTORY_FORMAT_VERSION: u32 = 3;
+const DIRECTORY_FORMAT_VERSION: u32 = 4;
 
 const BINDING_SHIFT: u32 = 29;
 const BINDING_PAYLOAD_MASK: u32 = (1u32 << BINDING_SHIFT) - 1;
@@ -327,6 +327,8 @@ struct Directory {
     /// Function IDs whose binding is `BINDING_REGISTERED` (host overrides and runtime primitives), resolved eagerly
     /// while all other rows decode lazily from the `mmap`ped `ir-rows` sidecar.
     registered_ids: Vec<u32>,
+    /// Directed `(other_mod, affected_mod)` cross-module IR/export collisions in `0..modules.len()`.
+    ir_collisions: Vec<(u32, u32)>,
 }
 
 pub(super) struct PrefixRestore {
@@ -334,6 +336,7 @@ pub(super) struct PrefixRestore {
     pub(super) fns: usize,
     pub(super) name_hashes: Vec<u64>,
     pub(super) exports: Vec<(String, u32)>,
+    pub(super) ir_collisions: Vec<(u32, u32)>,
     pub(super) signatures: &'static [u8],
     pub(super) row_sig_offsets: Vec<u32>,
 }
@@ -493,6 +496,7 @@ impl Cache {
             || dir.inits.iter().chain(&dir.reduced).chain(&dir.exported).any(|(a, b)| !valid(a) || !valid(b))
             || dir.exports.iter().any(|(_, id)| !valid(id))
             || dir.registered_ids.iter().any(|id| !valid(id))
+            || dir.ir_collisions.iter().any(|&(a, b)| (a as usize) >= dir.modules.len() || (b as usize) >= dir.modules.len())
         {
             return Ok(None);
         }
@@ -569,11 +573,13 @@ impl Cache {
         rt.reduced_original = dir.reduced;
         rt.exported_original = dir.exported;
         rt.export_symbols = std::sync::Arc::new(dir.exports.iter().cloned().collect());
+        rt.ir_collisions = dir.ir_collisions.clone();
         Ok(Some(PrefixRestore {
             modules: dir.modules.len(),
             fns: n,
             name_hashes,
             exports: if need_prefix { dir.exports } else { Vec::new() },
+            ir_collisions: if need_prefix { dir.ir_collisions } else { Vec::new() },
             signatures,
             row_sig_offsets,
         }))
@@ -664,6 +670,7 @@ impl Cache {
             exported: rt.exported_original.clone(),
             exports,
             registered_ids,
+            ir_collisions: rt.ir_collisions.clone(),
         };
         let payload = bincode::serialize(&dir).expect("serialize imported IR directory");
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

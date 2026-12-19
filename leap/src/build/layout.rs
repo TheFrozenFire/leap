@@ -343,6 +343,28 @@ impl Layout {
         (0..self.deps).filter(|&j| is_root[j]).map(|j| self.names[j].as_str()).collect()
     }
 
+    /// Every module in `0..self.names.len()` reachable from `order` (including `order` itself and its
+    /// transitive imports across both workspace modules and dependency sets).
+    pub fn reachable(&self, order: &[usize]) -> Vec<bool> {
+        let mut seen = vec![false; self.names.len()];
+        let mut stack = Vec::with_capacity(order.len());
+        for &k in order {
+            if k < seen.len() && !seen[k] {
+                seen[k] = true;
+                stack.push(k);
+            }
+        }
+        while let Some(k) = stack.pop() {
+            for &(j, _) in &self.imports[k] {
+                if j < seen.len() && !seen[j] {
+                    seen[j] = true;
+                    stack.push(j);
+                }
+            }
+        }
+        seen
+    }
+
     /// Dependency roots for the meta layer, canonicalizing the external dependency layer
     /// (`toolchain_len..dep_layer_end`) to its own leaf modules whenever `order` reaches that layer.
     /// Every target build over the same external dependency set (or a workspace-prefix set layered
@@ -583,5 +605,7 @@ mod tests {
         assert_eq!(layout.canonical_roots(&[6], 1, 4), vec!["WsPure"]);
         // A ws-set over a pure toolchain (`dep_layer_end == toolchain_len`) keeps direct roots.
         assert_eq!(layout.canonical_roots(&[7], 1, 1), vec!["WsMath"]);
+        // Reachable closure of TargetPure excludes external deps and unrelated ws modules.
+        assert_eq!(layout.reachable(&[6]), vec![true, false, false, false, true, false, true, false]);
     }
 }
