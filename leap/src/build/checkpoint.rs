@@ -3241,9 +3241,11 @@ impl<'a> Zygote<'a> {
         let mut planned_repack: Vec<bool> = (0..n).map(|j| self.is_kernel_settled(j)).collect();
         // When capturing a cached workspace prefix, hold off installing non-target modules (e.g. newly built
         // edited modules) until the cached prefix settles and triggers `StartWriteImage`, so the captured image
-        // never embeds an edited module that would block reuse on the next edit.
+        // never embeds an edited module that would block reuse on the next edit. Never hold non-targets behind
+        // an in-flight background dependency kernel image write.
         let hold_non_targets = should_hold_non_targets_for_ws_capture(
             &mut self.ws_kernel_capture,
+            self.pending_dep_write.is_some(),
             |k| self.lane.is_published(k),
             |k| needed_elab[k] || needed_repack[k],
             |k| may_be_needed[k],
@@ -4091,6 +4093,13 @@ impl<'a> Zygote<'a> {
         if self.cx.e.m.kernel.as_mut().is_some_and(|k| k.has_retired_alive()) {
             return;
         }
+        if self.pending_dep_write.as_ref().is_some_and(|w| w.is_done(&mut self.cx.e.m.kernel)) {
+            let dep_write = self.pending_dep_write.take().unwrap();
+            dep_write.finish(&mut self.cx.e.m.kernel);
+        }
+        if defer_ws_capture_for_pending_dep_write(self.pending_dep_write.is_some(), &mut self.ws_kernel_capture) {
+            return;
+        }
         let Some(capture) = self.ws_kernel_capture.as_ref() else { return };
         if capture.started {
             return;
@@ -4188,9 +4197,6 @@ impl<'a> Zygote<'a> {
         if let Err(e) = fs::create_dir_all(&ws_root) {
             eprintln!("workspace kernel image dir skipped: {e}");
             return;
-        }
-        if let Some(dep_write) = self.pending_dep_write.take() {
-            dep_write.finish(&mut self.cx.e.m.kernel);
         }
         let Some(worker_pid) = self.cx.e.m.kernel.as_ref().and_then(|k| k.worker_pid()) else {
             return;
@@ -7689,6 +7695,7 @@ mod stand_in_validation_tests {
         // do not hold non-targets yet and keep `defer_non_targets` armed for when they become needed.
         assert!(!should_hold_non_targets_for_ws_capture(
             &mut cap,
+            false,
             |k| matches!(k, 2 | 3),
             |_| false,
             |k| matches!(k, 2 | 3),
@@ -7699,6 +7706,7 @@ mod stand_in_validation_tests {
         // Once targets become needed and at least one is unsettled, hold non-targets.
         assert!(should_hold_non_targets_for_ws_capture(
             &mut cap,
+            false,
             |k| matches!(k, 2 | 3),
             |k| matches!(k, 2 | 3),
             |k| matches!(k, 2 | 3),
@@ -7709,6 +7717,7 @@ mod stand_in_validation_tests {
         // Once all needed targets are kernel-settled, stop holding non-targets.
         assert!(!should_hold_non_targets_for_ws_capture(
             &mut cap,
+            false,
             |k| matches!(k, 2 | 3),
             |k| matches!(k, 2 | 3),
             |k| matches!(k, 2 | 3),
@@ -7720,6 +7729,7 @@ mod stand_in_validation_tests {
         // dropping below `min_targets` disables deferral without dropping capture.
         assert!(!should_hold_non_targets_for_ws_capture(
             &mut cap,
+            false,
             |k| matches!(k, 2 | 3),
             |k| k == 2,
             |k| k == 2,
@@ -7737,6 +7747,7 @@ mod stand_in_validation_tests {
         ));
         assert!(!should_hold_non_targets_for_ws_capture(
             &mut cap2,
+            false,
             |k| k == 2,
             |_| true,
             |_| true,
@@ -7744,6 +7755,33 @@ mod stand_in_validation_tests {
             2,
         ));
         assert!(cap2.is_none());
+    }
+
+    #[test]
+    fn ws_capture_defers_without_holding_non_targets_while_dep_write_is_pending() {
+        let mut cap = Some(WsKernelCapture::new(
+            PathBuf::from("/tmp/cache"),
+            vec![2, 3],
+            Vec::new(),
+            false,
+            true,
+        ));
+        // While a background dependency kernel write is still running, never hold non-target installs.
+        assert!(!should_hold_non_targets_for_ws_capture(
+            &mut cap,
+            true,
+            |k| matches!(k, 2 | 3),
+            |k| matches!(k, 2 | 3),
+            |k| matches!(k, 2 | 3),
+            |k| k == 2,
+            2,
+        ));
+        // A competing workspace capture attempt defers (returns true) without marking `started = true`
+        // and clears `defer_non_targets` so lane dispatch is never stalled behind the dep write.
+        assert!(defer_ws_capture_for_pending_dep_write(true, &mut cap));
+        assert!(cap.as_ref().is_some_and(|c| !c.started && !c.defer_non_targets));
+        // Once the dep write finishes, workspace capture is no longer deferred.
+        assert!(!defer_ws_capture_for_pending_dep_write(false, &mut cap));
     }
 
     #[test]
@@ -7767,12 +7805,30 @@ fn should_swap_worker_on_ws_capture(preinstalled_empty: bool, remaining_unpublis
     preinstalled_empty && restage_threshold(remaining_unpublished).is_some_and(|t| replayed_bytes >= t)
 }
 
+/// While a background dependency kernel image write is still running, skip starting a competing
+/// workspace-prefix kernel capture (leaving `pending_dep_write` intact for polling and bounded shutdown
+/// and `started = false` so capture can still run once the dep write finishes) and clear `defer_non_targets`
+/// so non-target installs are never held behind the dep write.
+fn defer_ws_capture_for_pending_dep_write(
+    dep_write_pending: bool,
+    cap: &mut Option<WsKernelCapture>,
+) -> bool {
+    if !dep_write_pending {
+        return false;
+    }
+    if let Some(c) = cap.as_mut() {
+        c.defer_non_targets = false;
+    }
+    true
+}
+
 /// Whether `Zygote::install` should temporarily hold non-target modules until a cached-prefix
 /// `WsKernelCapture` settles, canceling capture if a target withdraws, pruning targets that are no longer
 /// needed or reachable from any unpublished module, and keeping deferral armed while targets are still
 /// reachable from an unpublished downstream module whose own cache lookup is pending.
 fn should_hold_non_targets_for_ws_capture(
     cap: &mut Option<WsKernelCapture>,
+    dep_write_pending: bool,
     is_published: impl Fn(usize) -> bool,
     is_needed: impl Fn(usize) -> bool,
     may_be_needed: impl Fn(usize) -> bool,
@@ -7780,7 +7836,7 @@ fn should_hold_non_targets_for_ws_capture(
     min_targets: usize,
 ) -> bool {
     let Some(c) = cap.as_ref() else { return false };
-    if c.started || !c.defer_non_targets {
+    if c.started || !c.defer_non_targets || dep_write_pending {
         return false;
     }
     if c.target_indices.iter().any(|&k| !is_published(k)) {
