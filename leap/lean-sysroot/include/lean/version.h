@@ -11,6 +11,8 @@
 
 #if defined(__x86_64__)
 #define LEAN_PLATFORM_TARGET "x86_64-unknown-linux-gnu"
+#elif defined(__aarch64__)
+#define LEAN_PLATFORM_TARGET "aarch64-unknown-linux-gnu"
 #else
 #error "leap has no platform target for this architecture"
 #endif

@@ -49,30 +49,9 @@ impl Drop for Stack {
 /// A suspended fiber's stack pointer.
 pub type Sp = *mut u8;
 
-/// Suspend the running fiber, saving its stack pointer at `save`, and resume the one suspended at `to`.
-///
-/// # Safety
-/// `to` is a stack pointer [`switch`] saved or [`prepare`] made, of a fiber not running.
-#[unsafe(naked)]
-pub unsafe extern "C" fn switch(save: *mut Sp, to: Sp) {
-    crate::arch::fiber_switch_asm!()
-}
-
-/// A new fiber's first code. Its entry and argument are where this architecture's trampoline reads them. The entry
-/// never returns.
-#[unsafe(naked)]
-unsafe extern "C" fn trampoline() {
-    crate::arch::fiber_trampoline_asm!()
-}
+pub use crate::arch::switch;
 
 /// The stack pointer of a fiber on `stack` that, switched to, runs `entry(arg)`.
 pub fn prepare(stack: &Stack, entry: extern "C" fn(usize) -> !, arg: usize) -> Sp {
-    let sp = crate::arch::fiber_sp(stack.top()) as *mut u64;
-    let slots = crate::arch::fiber_slots(entry as usize as u64, arg as u64, trampoline as *const () as usize as u64);
-    unsafe {
-        for (i, word) in slots.into_iter().enumerate() {
-            *sp.add(i) = word;
-        }
-    }
-    sp as Sp
+    crate::arch::prepare(stack.top(), entry, arg)
 }
