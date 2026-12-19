@@ -294,13 +294,14 @@ pub(super) struct ReservedInFormat {
     envs: rustc_hash::FxHashMap<usize, Obj>,
 }
 
-/// What of the elaboration state an `isReservedName` answer reads besides its environment and name, as sizes that change
-/// with it: the realizations running and the constants and realizations made so far.
-type ReservedState = [usize; 6];
+/// What of the elaboration state an `isReservedName` answer reads besides its environment and name: the running
+/// realization's owner (1 + its name, 0 for none) and visibility cutoff, and sizes that change with the rest: the
+/// realizations running and the constants and realizations made so far.
+type ReservedState = [usize; 7];
 
 fn state_of<C: Core>(e: &crate::elab::Elab<C>) -> ReservedState {
-    [e.realizing.len(), e.realizing_env_len.last().copied().unwrap_or(0), e.m.env().len(), e.realized_consts.len(),
-        e.branch_realized.len(), e.async_realized.len()]
+    [e.realizing.last().map_or(0, |n| n.0 as usize + 1), e.realizing_env_len.last().copied().unwrap_or(0), e.realizing.len(),
+        e.m.env().len(), e.realized_consts.len(), e.branch_realized.len(), e.async_realized.len()]
 }
 
 /// `isReservedName env name`: a name the native elaborator reserves, or one Lean's registered predicates reserve.
