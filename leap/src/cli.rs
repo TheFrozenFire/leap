@@ -2563,20 +2563,46 @@ fn run_leap_lean(
 
     let raw_header = if mode == LeanInvocationMode::RawLean {
         let bytes = std::fs::read(&file_in_ws).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
-        let source = crate::lsp::file_map::crlf_to_lf(&String::from_utf8_lossy(&bytes));
+        let decoded = crate::build::driver::decode_lossy_utf8(&bytes);
+        let stripped = match crate::parse::module::strip_hash_lang(&decoded) {
+            Ok(s) => s,
+            Err(msg) => {
+                eprintln!("{msg}");
+                return 1;
+            }
+        };
+        let source = crate::lsp::file_map::crlf_to_lf(stripped);
         match crate::parse::module::parse_raw_header(&source) {
             Ok(parsed) => Some(parsed),
             Err(errors) => {
                 let include_end_pos = matches!(cfg.output, OutputMode::RawLean { include_end_pos: true });
+                let mut max_errors: usize = 100;
+                for (k, v) in defines {
+                    if k == "maxErrors"
+                        && let Ok(n) = v.parse::<usize>()
+                    {
+                        max_errors = n;
+                    }
+                }
+                let fmap = crate::parse::module::LeanFileMap::new(&source);
+                let mut num_errors = 0usize;
                 for (pos, end_pos, msg) in errors {
-                    let (line, col) = byte_pos_to_line_col(&source, pos);
+                    num_errors += 1;
+                    let max_reached = max_errors != 0 && num_errors > max_errors;
+                    let (line, col) = fmap.to_position(pos);
                     let end = match (include_end_pos, end_pos) {
                         (true, Some(ep)) => {
-                            let (el, ec) = byte_pos_to_line_col(&source, ep);
+                            let (el, ec) = fmap.to_position(ep);
                             format!("-{el}:{ec}")
                         }
                         _ => String::new(),
                     };
+                    if max_reached {
+                        println!(
+                            "{file}:{line}:{col}{end}: error: maximum number of errors ({max_errors}; from option `maxErrors`) reached, exiting"
+                        );
+                        break;
+                    }
                     println!("{file}:{line}:{col}{end}: error: {msg}");
                 }
                 return 1;
