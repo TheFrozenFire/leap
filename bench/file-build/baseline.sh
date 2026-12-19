@@ -90,7 +90,7 @@ measure() {
   jq -e --arg k "$key" '.ok and .key == $k' "$out/stat/$m.json" > /dev/null 2>&1 && return 0
   row=$(jq -ce --arg m "$m" '.modules[$m]' "$work/lake-native.json")
   cc=$(jq -r .cc "$out/lake-native.json")
-  tmp=$(mktemp -d "$work/link.XXXXXX")
+  tmp=$(mktemp -d "$work/module.XXXXXX")
   trap 'rm -r "$tmp"' EXIT
   jq .setup <<< "$row" > "$tmp/setup.json"
   mapfile -d "" -t args < <(jq -j '.leanArgs[] | ., "\u0000"' <<< "$row")
