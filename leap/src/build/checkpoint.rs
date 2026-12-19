@@ -6330,6 +6330,7 @@ mod tests {
                 DirectImport { module: "C".into(), public: true, all: false, meta: false },
             ],
             vec![
+                Import { module: "A".into(), hash: a0, stand_in: false },
                 Import { module: "B".into(), hash: b_art, stand_in: false },
                 Import { module: "C".into(), hash: c0, stand_in: false },
             ],
@@ -6358,7 +6359,12 @@ mod tests {
                 iface_key: None,
                 digests: super::super::interface::ModuleDigests {
                     self_d,
-                    trans_d: super::super::interface::TransDigests::default(),
+                    trans_d: super::super::interface::TransDigests {
+                        pub_hash: [0; 32],
+                        meta_hash: [0; 32],
+                        all_hash: [0; 32],
+                        legacy_hash: [0; 32],
+                    },
                 },
             }))
         };
