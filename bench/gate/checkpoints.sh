@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # bench/gate/checkpoints.sh [--build-only|--no-build] OUT: run the elaborator's checkpoints test binary
-# (leap/tests/checkpoints.rs) to completion so the CI catches crashes (SIGSEGV/SIGABRT/OOM) before landing. Writes
-# OUT/result.json ({completed, exit, passed, failed, detail}) and OUT/checkpoints.log, which verdict.py checks.
+# (leap/tests/checkpoints.rs) to completion so the CI catches crashes (SIGSEGV/SIGABRT/OOM) and failing tests before
+# landing. Writes OUT/result.json ({completed, exit, passed, failed, failedTests: the failing tests' names, detail}) and
+# OUT/checkpoints.log, which verdict.py checks.
 # With --build-only, builds the checkpoints test binary (recording its path in OUT/checkpoints.bin) and the toolchain
 # native library without running the tests. With --no-build, runs the recorded OUT/checkpoints.bin directly without
 # invoking cargo (used by shard-checks.sh so cargo cannot relink leap-elab while stock-olean.sh is running it).
@@ -102,6 +103,8 @@ m = re.search(r'^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed;', log,
 crashed = re.search(r"process didn't exit successfully:.*signal:", log)
 passed = int(m.group(1)) if m else 0
 failed = int(m.group(2)) if m else 0
+# libtest's list of the failing tests: the names indented under the last `failures:` line, before the result line.
+names = re.findall(r'^    (\S+)$', log.rsplit('\nfailures:\n', 1)[1].split('\ntest result:', 1)[0], re.M) if failed and '\nfailures:\n' in log else []
 completed = m is not None and crashed is None and passed > 0 and rc in (0, 101)
 if completed:
     detail = f"exit {rc}, {passed} passed, {failed} failed"
@@ -113,6 +116,6 @@ else:
     else:
         sig = 'no test result line'
     detail = f"checkpoints binary did not run to completion (exit {rc}; {sig})"
-print(json.dumps({"completed": completed, "exit": rc, "passed": passed, "failed": failed, "detail": detail}))
+print(json.dumps({"completed": completed, "exit": rc, "passed": passed, "failed": failed, "failedTests": names, "detail": detail}))
 sys.exit(0 if completed else 1)
 PY
