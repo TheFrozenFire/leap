@@ -401,7 +401,7 @@ impl Meta {
                 t = m.st.instantiate1(b, x);
             }
             let class = crate::or_none!(m.is_class(t)?);
-            Ok(Some((m.dt_path(t)?, class)))
+            Ok(Some((m.dt_path(t, false)?, class)))
         });
         // An instance whose keys fail is one Lean's `addInstance` refused when the attribute ran: it is in no scope.
         let r = r.ok().flatten();

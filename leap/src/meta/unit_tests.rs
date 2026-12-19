@@ -208,9 +208,22 @@ fn discrimination_tree_keys_count_the_nodes_an_insertion_reads() {
         let x = m.st.nat_lit(1);
         let e = spine(&mut m, n, x);
         let before = by_path();
-        m.dt_path(e).unwrap();
+        m.dt_path(e, false).unwrap();
         assert!(since(before, Path::Discr) >= n as u64, "{n}: {}", since(before, Path::Discr));
     }
+}
+
+#[test]
+fn local_simp_paths_visit_only_the_head_of_an_application() {
+    use super::discr::Key;
+    let mut m = meta();
+    let x = m.st.nat_lit(1);
+    let e = spine(&mut m, 40, x);
+    let f = m.n("f");
+    let before = by_path();
+    assert_eq!(m.dt_path(e, true).unwrap(), [Key::Const(f, 2), Key::Star, Key::Star]);
+    assert_eq!(since(before, Path::Discr), 1);
+    assert!(m.dt_path(e, false).unwrap().len() > 40);
 }
 
 /// A match counts the discrimination-tree keys and reductions it executes on visible subtrees (G4).
@@ -221,7 +234,7 @@ fn discrimination_tree_match_counts_the_keys_it_computes() {
         let x = m.st.nat_lit(1);
         let e = spine(&mut m, n, x);
         let mut trie = super::discr::Trie::new();
-        let path = m.dt_path(e).unwrap();
+        let path = m.dt_path(e, false).unwrap();
         trie.insert(&path, 0);
         trie.prepare_reads();
         m.caches.dt_key.clear();
@@ -240,7 +253,7 @@ fn a_discrimination_tree_match_ignores_invisible_entries_of_other_modules() {
     let e = spine(&mut m, 30, x);
     let f_name = m.n("f");
     let vis_path = vec![super::discr::Key::Const(f_name, 2), super::discr::Key::Star, super::discr::Key::Star];
-    let inv_path = m.dt_path(e).unwrap();
+    let inv_path = m.dt_path(e, false).unwrap();
     let class = m.n("C");
     let vis_inst = m.n("vis_inst");
     let inv_inst = m.n("inv_inst");
@@ -603,7 +616,7 @@ fn r1_cases() {
         let x = m.st.nat_lit(1);
         let e = spine(&mut m, n, x);
         Box::new(move || {
-            m.dt_path(e).unwrap();
+            m.dt_path(e, false).unwrap();
         })
     });
     // State: undoing assignments.

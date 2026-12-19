@@ -317,7 +317,7 @@ impl<C: Core> Elab<C> {
         };
         for proof in proofs {
             let pv = self.m.st().cnst(proof, &us);
-            let Some((keys, perm)) = self.thm_keys(pv, super::simp::SimpCfg::global_index(), Default::default())? else { return err("Unexpected kind of simp theorem") };
+            let Some((keys, perm)) = self.thm_keys(pv, super::simp::SimpCfg::global_index(), Default::default(), false)? else { return err("Unexpected kind of simp theorem") };
             self.warn_simp_head(keys.first().copied())?;
             let keys = keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()?;
             let rfl = self.m.info().defeq.contains(&proof);

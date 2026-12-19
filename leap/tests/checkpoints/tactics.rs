@@ -711,3 +711,9 @@ fn simp_set_with_custom_attribute_syntax() {
         ("CompPoly", include_str!("../fixtures/simp_set_custom_use.lean")),
     ]);
 }
+
+/// The let-bound record updates share subterms that local simp indexing must leave untouched.
+#[test]
+fn simp_local_proof_arguments_are_wildcards() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_local_proof_args.lean"))]);
+}

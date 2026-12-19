@@ -690,7 +690,7 @@ impl<C: Core> Elab<C> {
         let saved_level_depth = self.m.enter_depth();
         let r = (|| {
             let (_, _, t) = self.m.meta_telescope_reducing(ty)?;
-            let keys = self.m.with_transparency(crate::meta::Transparency::Reducible, |m| m.dt_path(t))?;
+            let keys = self.m.with_transparency(crate::meta::Transparency::Reducible, |m| m.dt_path(t, false))?;
             let class = match keys.first() { Some(crate::meta::discr::Key::Const(n, _)) => Some(*n), _ => None };
             let keys = keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()?;
             Ok((keys, class))
