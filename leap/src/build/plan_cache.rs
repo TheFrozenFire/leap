@@ -285,7 +285,11 @@ impl Snapshot {
     /// Whether each read file's stamp, the files there were, is evidence of its contents: modified before [`RACY`] of
     /// the snapshot.
     fn settled(&self) -> bool {
-        self.stamps.iter().flatten().all(|s| s.settled(self.taken))
+        self.stamps.iter().zip(&self.read).all(|(s, c)| match (s, c) {
+            (Some(s), _) => s.settled(self.taken),
+            (None, Content::Hash(_) | Content::Header(_)) => false,
+            (None, Content::Kind(_)) => true,
+        })
     }
 
     /// Whether the observations give the same in both.

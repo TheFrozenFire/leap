@@ -1662,6 +1662,13 @@ pub fn store_lean_pkg_configs(toolchain_key: &str, configs: &[ExtractedPkgConfig
                 continue;
             }
             let rel_str = rel.to_string_lossy().into_owned();
+            // Check `lstat` independently before `read`: `lookup_lean_pkg_config` follows symlinks (`stat`/`read`),
+            // so any non-directory `lstat` observation (whether absent, regular, or symlink) cannot be validated
+            // faithfully through `extra_files` (e.g. replacing a regular file with a symlink to identical bytes).
+            if obs.lstat.contains(extra_path) && obs.captured.lstat.get(extra_path).copied() != Some(2) {
+                read_ok = false;
+                break;
+            }
             if obs.read.contains(extra_path) {
                 match obs.captured.read.get(extra_path) {
                     Some((_, lean_rt::prims::io::CapturedReadContent::Hash(h))) => {
@@ -1678,15 +1685,7 @@ pub fn store_lean_pkg_configs(toolchain_key: &str, configs: &[ExtractedPkgConfig
                         break;
                     }
                 }
-            } else if obs.lstat.contains(extra_path) {
-                // `lookup_lean_pkg_config` validates extra files by following symlinks (`stat`), so a non-directory
-                // `lstat` observation (such as an absent path that could be replaced by a dangling symlink) cannot
-                // be validated faithfully through `extra_files`; decline caching except for directory `lstat`s.
-                if obs.captured.lstat.get(extra_path).copied() != Some(2) {
-                    read_ok = false;
-                    break;
-                }
-            } else {
+            } else if obs.stat.contains(extra_path) {
                 // Path was only checked via `stat` (following symlinks, e.g. `pathExists` on an absent optional file).
                 match obs.captured.stat.get(extra_path).copied() {
                     Some(0) => extra_files.push((rel_str, None)),
@@ -2824,9 +2823,20 @@ root = "MyLib.Main"
         let _ = std::fs::remove_file(&opt_cfg);
         let lstat_opt = std::fs::canonicalize(&root).unwrap().join("maybe-link.cfg");
         obs.lstat.insert(lstat_opt.clone());
-        obs.captured.lstat.insert(lstat_opt, 0);
+        obs.captured.lstat.insert(lstat_opt.clone(), 0);
         store_lean_pkg_configs(&tc_key, std::slice::from_ref(&cfg), &obs);
         assert!(!orig_cached.exists(), "absent lstat observation must decline package-config caching");
+
+        // Even when a path is ALSO in `obs.read`, a non-directory `lstat` must still decline caching
+        // (replacing a regular file with a symlink to identical bytes would otherwise fool lookup).
+        obs.read.insert(lstat_opt.clone());
+        obs.captured.read.insert(
+            lstat_opt.clone(),
+            (None, lean_rt::prims::io::CapturedReadContent::Hash(blake3::hash(b"x").to_hex().to_string())),
+        );
+        obs.captured.lstat.insert(lstat_opt, 1);
+        store_lean_pkg_configs(&tc_key, std::slice::from_ref(&cfg), &obs);
+        assert!(!orig_cached.exists(), "read + non-dir lstat observation must decline package-config caching");
 
         let _ = std::fs::remove_dir_all(&root);
     }

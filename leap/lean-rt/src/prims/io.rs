@@ -37,6 +37,8 @@ struct MemBuf {
 struct ObservedReadBuf {
     abs: std::path::PathBuf,
     buf: Option<MemBuf>,
+    /// Error from a failed post-lock refresh; cleared only if a subsequent `rewind` succeeds.
+    failed: Option<i32>,
 }
 
 /// Captures a child process's stdout digest and exit status while value-capturing observation is enabled.
@@ -988,6 +990,7 @@ crate::prim! {
                         state: std::sync::Mutex::new(ObservedReadBuf {
                             abs,
                             buf: None,
+                            failed: None,
                         }),
                     }
                 } else {
@@ -1102,6 +1105,9 @@ fn ensure_observed_read<H: Host>(
     fp: &Arc<Stream>,
     st: &mut ObservedReadBuf,
 ) -> Result<(), i32> {
+    if let Some(e) = st.failed {
+        return Err(e);
+    }
     if st.buf.is_some() {
         return Ok(());
     }
@@ -1222,14 +1228,22 @@ crate::prim! {
     pub(crate) fn rewind(rt, h: Ref<HandleObj>, _w: Erased) -> Obj {
         if let Handle::ObservedRead { stream: fp, state } = handle(h) {
             let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(m) = &mut st.buf {
+            if st.failed.is_none()
+                && let Some(m) = &mut st.buf
+            {
                 m.pos = 0;
                 return unit();
             }
             let fp = Arc::clone(fp);
             drop(st);
             let (result, error) = on_stream(rt, &Arc::clone(&fp), move || fp.rewind())?;
-            return if result == 0 { unit() } else { fail(io_error(error, None)) };
+            if result == 0 {
+                let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                st.buf = None;
+                st.failed = None;
+                return unit();
+            }
+            return fail(io_error(error, None));
         }
         let fp = stream!(h);
         let (result, error) = on_stream(rt, &Arc::clone(&fp), move || fp.rewind())?;
@@ -1257,14 +1271,23 @@ fn flock<H: Host>(rt: &mut Rt<H>, h: Ref<HandleObj>, op: i32) -> Result<(i32, i3
 fn on_lock_acquired<H: Host>(rt: &mut Rt<H>, h: Ref<HandleObj>) {
     if let Handle::ObservedRead { stream, state } = handle(h) {
         let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(old) = st.buf.as_ref() {
+        if let Some(old) = st.buf.take() {
             let old_pos = old.pos;
             let fp = Arc::clone(stream);
-            if fp.rewind().0 == 0
-                && let Ok(bytes) = read_all_observed(rt, &fp, &st.abs)
-            {
-                st.buf = Some(MemBuf { bytes, pos: old_pos });
+            let (rew, rew_err) = fp.rewind();
+            if rew == 0 {
+                match read_all_observed(rt, &fp, &st.abs) {
+                    Ok(bytes) => {
+                        st.buf = Some(MemBuf { bytes, pos: old_pos });
+                        st.failed = None;
+                    }
+                    Err(e) => {
+                        st.failed = Some(if e != 0 { e } else { libc::EIO });
+                        observe(rt, |o| o.captured.incomplete = true);
+                    }
+                }
             } else {
+                st.failed = Some(if rew_err != 0 { rew_err } else { libc::EIO });
                 observe(rt, |o| o.captured.incomplete = true);
             }
         }
