@@ -103,9 +103,26 @@ impl<C: Core> Elab<C> {
         self.scope_option("Elab.async").as_deref() == Some("false")
     }
 
-    /// Whether the current command has queued snapshot task logs (`in_task_log`).
+    /// Whether the current command has queued snapshot task logs (native `in_task_log` or Lean `logSnapshotTask`).
     pub(crate) fn has_task_logs(&self) -> bool {
         !self.task_logs.is_empty()
+            || self.messages.snapshot_tasks.as_ref().is_some_and(|t| !t.is_empty())
+    }
+
+    /// Move any pending Lean `snapshot_tasks` committed to `self.messages` into `self.task_logs`
+    /// so subsequent declarations' kernel checks and later tasks stay in exact snapshot preorder.
+    pub(crate) fn flush_lean_snapshot_tasks_to_log(&mut self) {
+        if self.commands_running == 0
+            || !self.messages.snapshot_tasks.as_ref().is_some_and(|t| !t.is_empty())
+            || self.in_lean_message_scope()
+        {
+            return;
+        }
+        if let Some(tasks) = self.messages.snapshot_tasks.take() {
+            let mut log = super::log::MessageLog::default();
+            log.snapshot_tasks = Some(tasks);
+            self.task_logs.push(log);
+        }
     }
 
     /// The logs of the snapshot tasks the command started since `start` of `task_logs`, after the command's own
@@ -128,6 +145,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn report_task_logs_inner(&mut self, start: usize, mut refusals: Vec<crate::kernel::worker::Refusal>, mut consts: Option<&mut Vec<crate::env::Const>>) -> R<()> {
+        self.flush_lean_snapshot_tasks_to_log();
         let mut sync_refusals: Vec<(usize, u64, crate::kernel::worker::Refusal)> = Vec::new();
         let mut placed: Vec<(usize, u64, crate::kernel::worker::Refusal)> = Vec::new();
         for r in std::mem::take(&mut refusals) {

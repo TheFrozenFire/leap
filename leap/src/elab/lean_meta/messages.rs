@@ -407,6 +407,10 @@ pub(in crate::elab) struct LeanMessageLog(Obj<lean::MessageLog>);
 #[derive(Clone)]
 pub(in crate::elab) struct LeanSnapshotTasks(pub(super) Obj<Tasks>);
 
+impl LeanSnapshotTasks {
+    pub(in crate::elab) fn is_empty(&self) -> bool { self.0.borrow().len() == 0 }
+}
+
 /// The suspended Lean caller owns the state reference for the duration of the native call.
 #[derive(Clone)]
 pub(super) enum Caller {
@@ -606,6 +610,12 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Whether native code is currently re-entered inside a Lean caller's message scope (`#guard_msgs`, etc.).
+    pub(in crate::elab) fn in_lean_message_scope(&mut self) -> bool {
+        Meta::<C>::loaded()
+            && Meta::enter(self).is_some_and(|meta| meta.reentered() && meta.rt.host.message_scope.is_some())
+    }
+
     /// Isolate the log of a snapshot task, as `wrapAsyncAsSnapshot` starts one: from the log so far with its messages
     /// reported, whose errors count for `has_errors` and which the task doesn't report again. Returns whether the
     /// task has a Lean caller.
@@ -681,7 +691,8 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Splice logged message fragments into `self.messages` at their recorded indices (sorted non-decreasing).
+    /// Splice logged message fragments into `self.messages` at their recorded indices (sorted non-decreasing),
+    /// preserving Lean's `reported` prefix, `loggedKinds`, and native reported flags.
     pub(in crate::elab) fn splice_message_logs(&mut self, splices: Vec<(usize, MessageLog)>) -> R<()> {
         if splices.iter().all(|(_, l)| l.len() == 0) {
             return Ok(());
@@ -690,11 +701,17 @@ impl<C: Core> Elab<C> {
             let mut meta = Meta::enter(self).expect("a Lean message log belongs to a live runtime");
             let rt = &mut meta.rt;
             let spliced = (|| {
-                let mut merged = lean_rt::calls::message_log_empty(rt)?;
+                let empty = lean_rt::calls::message_log_empty(rt)?;
+                let rep_len = sequence::reported_len(orig_lean.0.borrow())?;
                 let orig_len = sequence::len(orig_lean.0.borrow())?;
-                let mut cursor = 0usize;
+                let mut merged = Obj::<lean::MessageLog>::new(
+                    orig_lean.0.borrow().reported().to_owned(),
+                    empty.borrow().unreported().to_owned(),
+                    orig_lean.0.borrow().logged_kinds().to_owned(),
+                );
+                let mut cursor = rep_len;
                 for (pos, log) in splices {
-                    let target = pos.min(orig_len);
+                    let target = pos.clamp(rep_len, orig_len);
                     while cursor < target {
                         let m = sequence::message_of(orig_lean.0.borrow(), cursor)?.to_owned();
                         merged = lean_rt::calls::message_log_add(rt, m, merged)?;
@@ -719,12 +736,13 @@ impl<C: Core> Elab<C> {
         }
         let orig = std::mem::take(&mut self.messages);
         let orig_items: Vec<_> = orig.iter().cloned().collect();
+        let rep_count = orig_items.iter().take_while(|m| m.reported).count();
         self.messages.snapshot_tasks = orig.snapshot_tasks;
         self.messages.reported_errors = orig.reported_errors;
         self.messages.suppressed_kernel_refusals = orig.suppressed_kernel_refusals;
         let mut cursor = 0usize;
         for (pos, log) in splices {
-            let target = pos.min(orig_items.len());
+            let target = pos.clamp(rep_count, orig_items.len());
             while cursor < target {
                 self.messages.push_shared(orig_items[cursor].clone());
                 cursor += 1;

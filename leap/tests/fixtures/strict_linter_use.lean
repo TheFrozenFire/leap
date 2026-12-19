@@ -55,8 +55,10 @@ macro "mixedAsync" : command => `(
 mixedAsync
 
 -- Under outer `Elab.async true`, a synchronous refusal (`Elab.async false in`) precedes all
--- async proof task logs/refusals, and precedes any later synchronous command message (`#check`).
+-- async proof task logs/refusals, precedes later synchronous command messages (`#check`), and
+-- preserves `messages.loggedKinds` across message splicing.
 macro "syncBeforeAsyncAndMsg" : command => `(
+  seedLoggedKind
   set_option Elab.async true in
   theorem asyncBad3 : True := levelsBad
   set_option Elab.async true in
@@ -67,6 +69,14 @@ macro "syncBeforeAsyncAndMsg" : command => `(
 )
 
 syncBeforeAsyncAndMsg
+
+-- Direct Lean `logSnapshotTask` before a kernel-refused async def under outer `Elab.async true`.
+macro "leanTaskBeforeRefusal" : command => `(
+  childInfo
+  def failingAfterChild : badType = badType := rfl
+)
+
+leanTaskBeforeRefusal
 
 -- Same macro under outer `Elab.async false`: linters run in place before async proof tasks/refusals.
 set_option Elab.async false
@@ -82,6 +92,15 @@ macro "asyncOnlyUnderFalse" : command => `(
 )
 
 asyncOnlyUnderFalse
+
+-- Async def followed by direct Lean `logSnapshotTask` under outer `Elab.async false`.
+macro "refusalBeforeLeanTask" : command => `(
+  set_option Elab.async true in
+  def failingBeforeChild : badType = badType := rfl
+  childInfo
+)
+
+refusalBeforeLeanTask
 
 def syncRefused : badType = badType := rfl
 

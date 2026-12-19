@@ -1679,16 +1679,14 @@ impl LspSession {
                     {
                         fatal_err = Some(format!("kernel import flush: {err}"));
                     }
-                    let depth_before = self.cx.e.m.kernel.as_ref().map_or(0, |k| k.tentative_depth());
-                    let mut submitted = false;
                     if fatal_err.is_none() && !self.cx.e.m.kernel_pending.is_empty() {
                         if let Err(reason) = submit_declarations(&mut self.cx.e.m, &self.cx.unloaded, &mut stages) {
                             fatal_err = Some(reason);
-                        } else {
-                            submitted = true;
                         }
                     }
-                    let expected_depth = depth_before + usize::from(submitted);
+                    let expected_depth = self.cx.e.m.kernel.as_ref().map_or(0, |k| {
+                        k.tentative_depth() + usize::from(k.has_pending_batch())
+                    });
                     let mut finish_ok = false;
                     if fatal_err.is_none() {
                         if let Some(kernel) = &mut self.cx.e.m.kernel {
@@ -1855,17 +1853,16 @@ impl LspSession {
                 if !self.cx.e.m.kernel_pending.is_empty() {
                     drain_pending_kernel!();
                     let t_k0 = log_startup.then(std::time::Instant::now);
-                    let depth_before = self.cx.e.m.kernel.as_ref().map_or(0, |k| k.tentative_depth());
                     let extra_names: Vec<crate::name::Name> = self.cx.e.m.kernel_pending.iter().copied().collect();
                     if let Err(reason) = submit_declarations(&mut self.cx.e.m, &self.cx.unloaded, &mut stages) {
                         extra_diags.push(fatal_header_diagnostic(file_map, cmd_start, reason));
-                    } else if self.cx.e.m.kernel.is_some() {
+                    } else if let Some(kernel) = self.cx.e.m.kernel.as_ref() {
                         let last_snap = self.snapshots.len().saturating_sub(1);
                         pending_kernel = Some(PendingKernel {
                             snap_idx: last_snap,
                             cmd_start,
                             env_len: self.cx.e.m.env.len(),
-                            expected_depth: depth_before + 1,
+                            expected_depth: kernel.tentative_depth() + usize::from(kernel.has_pending_batch()),
                             extra_names,
                             lint: None,
                         });
@@ -2166,14 +2163,15 @@ impl LspSession {
                     }
                 }
                 if has_pending_decls {
-                    let depth_before = self.cx.e.m.kernel.as_ref().map_or(0, |k| k.tentative_depth());
                     if let Err(reason) = submit_declarations(&mut self.cx.e.m, &self.cx.unloaded, &mut stages) {
                         extra_diags.push(fatal_header_diagnostic(file_map, cmd_start, reason));
-                    } else if self.cx.e.m.kernel.is_some() {
-                        submitted_expected_depth = Some(depth_before + 1);
+                    } else if let Some(kernel) = self.cx.e.m.kernel.as_ref() {
+                        submitted_expected_depth = Some(kernel.tentative_depth() + usize::from(kernel.has_pending_batch()));
                     }
-                } else if (captured_lint.is_some() || !extra_names.is_empty()) && self.cx.e.m.kernel.is_some() {
-                    submitted_expected_depth = Some(self.cx.e.m.kernel.as_ref().map_or(0, |k| k.tentative_depth()));
+                } else if (captured_lint.is_some() || !extra_names.is_empty())
+                    && let Some(kernel) = self.cx.e.m.kernel.as_ref()
+                {
+                    submitted_expected_depth = Some(kernel.tentative_depth() + usize::from(kernel.has_pending_batch()));
                 }
             }
 

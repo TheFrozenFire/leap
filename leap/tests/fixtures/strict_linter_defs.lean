@@ -33,7 +33,23 @@ initialize histLinter : StatefulLinter (Array Bool) Unit ←
         logInfoAt stx m!"HIST={next}"
       return next)
 
+/-- Forwarded command logging a direct Lean snapshot task (`logSnapshotTask`). -/
+elab "childInfo" : command => do
+  let act ← Lean.Elab.Command.wrapAsyncAsSnapshot (fun (_ : Unit) => logInfo "CHILD_SNAP_TASK") none
+  Lean.Elab.Command.logSnapshotTask (.finished none (← act ()))
+
+/-- Forwarded command seeding `messages.loggedKinds` with `` `probeKind ``. -/
+elab "seedLoggedKind" : command =>
+  modify fun s => { s with messages := { s.messages with loggedKinds := s.messages.loggedKinds.insert `probeKind } }
+
+/-- Linter verifying `loggedKinds` survived message splicing. -/
+def loggedKindLinter : Linter where
+  run stx := do
+    if (← get).messages.loggedKinds.contains `probeKind then
+      logInfoAt stx "LOGGED_KIND_PRESERVED"
+
 initialize
   addLinter errOnlyLinter
   addLinter silentRefLinter
   addLinter envLeakLinter
+  addLinter loggedKindLinter

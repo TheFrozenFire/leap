@@ -788,6 +788,7 @@ impl<C: Core> Elab<C> {
 
     /// Record `n`'s kernel-check position (`Elab.async`, task logs so far, command messages so far, and sequence order).
     pub(super) fn note_decl_kernel(&mut self, n: crate::name::Name) {
+        self.flush_lean_snapshot_tasks_to_log();
         let seq = self.decl_kernel_seq;
         self.decl_kernel_seq += 1;
         self.decl_kernel.insert(n, (self.m.opts().elab_async, self.task_logs.len(), self.messages.len(), seq));
