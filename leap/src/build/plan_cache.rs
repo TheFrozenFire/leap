@@ -150,7 +150,7 @@ pub(crate) fn now() -> i64 {
 
 /// What each observation of a resolver's run gives, in the order of its [`Observed`], with the read files' stamps
 /// when it was taken (`taken`), which the comparison of two snapshots ([`Snapshot::same`]) leaves out.
-const CACHE_BIN_MAGIC: &[u8; 8] = b"LPCB0003";
+const CACHE_BIN_MAGIC: &[u8; 8] = b"LPCB0004";
 const CACHE_BIN_FILE: &str = "cache.bin";
 const CACHE_BIN_MIN_MODULES: usize = 32;
 
@@ -647,6 +647,7 @@ struct SpawnKey {
     cwd: PathBuf,
     env: Vec<(String, Option<String>)>,
     inherit_env: bool,
+    capture_stdout: bool,
 }
 
 impl SpawnKey {
@@ -657,6 +658,7 @@ impl SpawnKey {
             cwd: s.cwd.clone(),
             env: s.env.clone(),
             inherit_env: s.inherit_env,
+            capture_stdout: s.capture_stdout,
         }
     }
 }
@@ -748,9 +750,17 @@ fn run_query(s: &Spawn, cache: Option<&Mutex<QueryCacheState>>) -> (Option<i32>,
             None => c.env_remove(name),
         };
     }
-    let res = match c.output() {
-        Ok(out) => (out.status.code(), blake3::hash(&out.stdout).to_hex().to_string()),
-        Err(_) => (None, String::new()),
+    let res = if s.capture_stdout {
+        match c.output() {
+            Ok(out) => (out.status.code(), blake3::hash(&out.stdout).to_hex().to_string()),
+            Err(_) => (None, String::new()),
+        }
+    } else {
+        c.stdout(std::process::Stdio::null());
+        match c.status() {
+            Ok(st) => (st.code(), String::new()),
+            Err(_) => (None, String::new()),
+        }
     };
     if let (Some(cache), Some((key, epoch))) = (cache, cached_key) {
         let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -1865,7 +1875,7 @@ mod tests {
         o.lstat.insert(d.join("link"));
         o.real.insert(d.join("C.lean"));
         o.spawned.push(Spawn { cmd: "git".into(), args: vec!["rev-parse".into(), "--is-inside-work-tree".into()], cwd: d.to_owned(),
-            env: Vec::new(), inherit_env: true });
+            env: Vec::new(), inherit_env: true, capture_stdout: true });
         let p = plan(d);
         let base = snapshot(&o, &p, None, &[]).unwrap();
         let same = |what: &str| assert!(snapshot(&o, &p, Some(&base), &[]).unwrap().same(&base), "{what}");
@@ -1896,7 +1906,7 @@ mod tests {
             undo();
             same(what);
         }
-        o.spawned.push(Spawn { cmd: "git".into(), args: vec!["fetch".into()], cwd: d.to_owned(), env: Vec::new(), inherit_env: true });
+        o.spawned.push(Spawn { cmd: "git".into(), args: vec!["fetch".into()], cwd: d.to_owned(), env: Vec::new(), inherit_env: true, capture_stdout: true });
         assert!(snapshot(&o, &p, None, &[]).is_none(), "a run that starts a process other than a query");
     }
 
@@ -1904,7 +1914,7 @@ mod tests {
     #[test]
     fn lakes_git_queries() {
         let git = |args: &[&str]| Spawn { cmd: "git".into(), args: args.iter().map(|a| a.to_string()).collect(), cwd: "/".into(),
-            env: Vec::new(), inherit_env: true };
+            env: Vec::new(), inherit_env: true, capture_stdout: true };
         for args in [&["rev-parse", "--verify", "--end-of-options", "HEAD"][..], &["remote", "get-url", "origin"], &["diff", "--exit-code", "HEAD"]] {
             assert!(is_query(&git(args)), "{args:?}");
         }
@@ -2560,6 +2570,7 @@ mod tests {
             cwd: d.to_path_buf(),
             env: Vec::new(),
             inherit_env: true,
+            capture_stdout: true,
         };
         obs.spawned.push(sp);
         obs.captured.spawned.push(None);
@@ -2572,6 +2583,37 @@ mod tests {
         let entry_sp = d.join("meta").join("e2");
         assert!(store_value_snapshot(&entry_sp, b"ok", &stored_sp, &snap_sp));
         assert!(lookup_value(&entry_sp, &[]).is_none(), "stale captured git query must invalidate against live state");
+
+        // Exit-code-only (`capture_stdout: false`, e.g. Lake's `git diff --exit-code HEAD` with stdout=.null)
+        // must hit when clean and invalidate when dirty (even with non-empty diff output).
+        assert!(std::process::Command::new("git").args(["init", "-q"]).arg(d).status().unwrap().success());
+        assert!(std::process::Command::new("git").args(["-C"]).arg(d).args(["config", "user.email", "t@e"]).status().unwrap().success());
+        assert!(std::process::Command::new("git").args(["-C"]).arg(d).args(["config", "user.name", "t"]).status().unwrap().success());
+        std::fs::write(d.join("tracked.txt"), "v1\n").unwrap();
+        assert!(std::process::Command::new("git").args(["-C"]).arg(d).args(["add", "tracked.txt"]).status().unwrap().success());
+        assert!(std::process::Command::new("git").args(["-C"]).arg(d).args(["commit", "-q", "-m", "init"]).status().unwrap().success());
+
+        let mut obs_null = Observed::default();
+        obs_null.captured.taken = now();
+        obs_null.spawned.push(Spawn {
+            cmd: String::from("git"),
+            args: vec![String::from("diff"), String::from("--exit-code"), String::from("HEAD")],
+            cwd: d.to_path_buf(),
+            env: Vec::new(),
+            inherit_env: true,
+            capture_stdout: false,
+        });
+        obs_null.captured.spawned.push(Some((Some(0), String::new())));
+        let snap_null = snapshot_from_observed(&obs_null, &[]).expect("null-stdout git diff must build snapshot");
+        let mut stored_null = obs_null.clone();
+        stored_null.clear_captured();
+        let entry_null = d.join("meta").join("e3");
+        assert!(store_value_snapshot(&entry_null, b"ok", &stored_null, &snap_null));
+        assert!(lookup_value(&entry_null, &[]).is_some(), "clean repo must hit null-stdout git diff");
+        std::fs::write(d.join("tracked.txt"), "v2\n").unwrap();
+        assert!(lookup_value(&entry_null, &[]).is_none(), "dirty repo must invalidate null-stdout git diff");
+        std::fs::write(d.join("tracked.txt"), "v1\n").unwrap();
+        assert!(lookup_value(&entry_null, &[]).is_some(), "restored repo must hit null-stdout git diff again");
     }
 
     #[test]
@@ -2586,6 +2628,7 @@ mod tests {
             cwd: d.to_owned(),
             env: Vec::new(),
             inherit_env: true,
+            capture_stdout: true,
         });
         let p = plan(d);
 

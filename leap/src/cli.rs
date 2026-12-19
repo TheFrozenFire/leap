@@ -8813,9 +8813,13 @@ fn try_workspace_plan_with_progress(
     let (plan, mut scanned) = crate::build::plan::resolve_from_meta(meta, &ws.kept(), &ws.dir)?;
     let json = serde_json::to_vec(&plan).expect("serialize build plan");
     if let Some(ref mut obs) = observed {
+        let meta_tmp = PathBuf::from(format!("{}.tmp", meta_out.display()));
         let fe_cache = frontend_options_cache_path(&resolver);
         let fe_tmp = PathBuf::from(format!("{}.tmp", fe_cache.display()));
-        Workspace::strip_observed_paths(obs, &[fe_cache.as_path(), fe_tmp.as_path()]);
+        Workspace::strip_observed_paths(
+            obs,
+            &[meta_out.as_path(), meta_tmp.as_path(), fe_cache.as_path(), fe_tmp.as_path()],
+        );
         Workspace::strip_observed_prefix(obs, &ws.lake_config_dir());
         obs.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
         obs.captured.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
