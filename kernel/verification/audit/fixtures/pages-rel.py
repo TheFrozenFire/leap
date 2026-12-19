@@ -52,8 +52,5 @@ try:
             "page-relation generator output differs from the committed files: " + ", ".join(changed))
 finally:
     for path, data in originals.items():
-        try:
-            if path.read_bytes() != data:
-                path.write_bytes(data)
-        except OSError:
-            pass
+        if path.read_bytes() != data:
+            path.write_bytes(data)
