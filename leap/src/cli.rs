@@ -3055,15 +3055,41 @@ impl Workspace {
         }
     }
 
-    /// Strip all paths under `prefix` (such as Leap's own `.lake/leap/config` lakefile.olean cache directory)
-    /// from an [`Observed`] set and its transient captured values.
+    /// Strip all paths strictly contained under `prefix` (such as Leap's own `.lake/leap/config` lakefile.olean
+    /// cache directory) from an [`Observed`] set and its transient captured values. Rejects `..` components and
+    /// symlinks resolving outside `prefix` so external files accessed through `prefix` are never stripped.
     fn strip_observed_prefix(obs: &mut lean_rt::prims::io::Observed, prefix: &Path) {
         let abs = std::path::absolute(prefix).unwrap_or_else(|_| prefix.to_path_buf());
         let canon = std::fs::canonicalize(prefix).ok();
         let matches = |p: &Path| {
-            p.starts_with(prefix)
+            if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+                return false;
+            }
+            let in_prefix = p.starts_with(prefix)
                 || p.starts_with(&abs)
-                || canon.as_deref().is_some_and(|c| p.starts_with(c))
+                || canon.as_deref().is_some_and(|c| p.starts_with(c));
+            if !in_prefix {
+                return false;
+            }
+            let Some(ref canon_prefix) = canon else {
+                return !std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
+            };
+            let mut cur = p;
+            loop {
+                if std::fs::symlink_metadata(cur).is_ok_and(|m| m.file_type().is_symlink()) {
+                    return false;
+                }
+                if let Ok(c) = std::fs::canonicalize(cur) {
+                    return c.starts_with(canon_prefix);
+                }
+                let Some(parent) = cur.parent() else {
+                    return false;
+                };
+                if !(parent.starts_with(prefix) || parent.starts_with(&abs) || parent.starts_with(canon_prefix)) {
+                    return true;
+                }
+                cur = parent;
+            }
         };
         obs.read.retain(|p| !matches(p));
         obs.listed.retain(|p| !matches(p));

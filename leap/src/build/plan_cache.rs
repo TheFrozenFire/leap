@@ -2614,6 +2614,43 @@ mod tests {
         assert!(lookup_value(&entry_null, &[]).is_none(), "dirty repo must invalidate null-stdout git diff");
         std::fs::write(d.join("tracked.txt"), "v1\n").unwrap();
         assert!(lookup_value(&entry_null, &[]).is_some(), "restored repo must hit null-stdout git diff again");
+
+        // Mixed piped (`capture_stdout: true`) and all-null (`capture_stdout: false`) spawns must round-trip
+        // through `CacheBin` (`bincode`) as well as JSON.
+        let mut obs_mix = Observed::default();
+        obs_mix.spawned.push(Spawn {
+            cmd: String::from("git"),
+            args: vec![String::from("rev-parse"), String::from("--is-inside-work-tree")],
+            cwd: d.to_path_buf(),
+            env: Vec::new(),
+            inherit_env: true,
+            capture_stdout: true,
+        });
+        obs_mix.spawned.push(Spawn {
+            cmd: String::from("git"),
+            args: vec![String::from("diff"), String::from("--exit-code"), String::from("HEAD")],
+            cwd: d.to_path_buf(),
+            env: Vec::new(),
+            inherit_env: true,
+            capture_stdout: false,
+        });
+        std::fs::write(d.join("A.lean"), "def a := 1\n").unwrap();
+        let p = plan(d);
+        let p_bytes = serde_json::to_vec(&p).unwrap();
+        let p_hash = *blake3::hash(&p_bytes).as_bytes();
+        let snap_mix = snapshot(&obs_mix, &p, None, &[]).expect("mixed spawn snapshot");
+        let entry_bin = d.join("plans").join("mixed-bin");
+        assert!(store_snapshot_in_context(&entry_bin, None, &p_bytes, &obs_mix, &snap_mix));
+        write_cache_bin(&entry_bin, &obs_mix, &snap_mix, &p, p_hash);
+        let (rt_obs, rt_snap, _, rt_hash, _) = read_cache_bin(&entry_bin).expect("CacheBin must round-trip mixed spawns");
+        assert_eq!(rt_hash, p_hash);
+        assert_eq!(rt_obs.spawned.len(), 2);
+        assert!(rt_obs.spawned[0].capture_stdout);
+        assert!(!rt_obs.spawned[1].capture_stdout);
+        assert!(rt_snap.same(&snap_mix));
+        assert!(lookup(&entry_bin, &[]).is_some(), "CacheBin lookup must hit for clean repo");
+        std::fs::write(d.join("tracked.txt"), "v2\n").unwrap();
+        assert!(lookup(&entry_bin, &[]).is_none(), "CacheBin lookup must miss when null-stdout git diff turns dirty");
     }
 
     #[test]
