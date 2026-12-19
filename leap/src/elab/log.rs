@@ -636,12 +636,13 @@ impl<C: Core> Elab<C> {
             let before_errors = self.messages.own_errors();
             if !self.suppressed_decls.contains(&name) {
                 let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
-                let logged = match &r.report {
-                    Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep),
-                    None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into()),
-                };
-                if logged.is_err() {
-                    self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into())?;
+                match &r.report {
+                    Some(rep) => match super::lean_meta::log_kernel_refusal(self, &reference, rep) {
+                        Ok(()) => {}
+                        Err(ex) if ex.is_runtime() => return Err(ex),
+                        Err(_) => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into())?,
+                    },
+                    None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into())?,
                 }
             }
             if self.messages.own_errors() == before_errors {
