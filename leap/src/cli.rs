@@ -3056,40 +3056,46 @@ impl Workspace {
     }
 
     /// Strip all paths strictly contained under `prefix` (such as Leap's own `.lake/leap/config` lakefile.olean
-    /// cache directory) from an [`Observed`] set and its transient captured values. Rejects `..` components and
-    /// symlinks resolving outside `prefix` so external files accessed through `prefix` are never stripped.
+    /// cache directory) from an [`Observed`] set and its transient captured values. Rejects a symlinked `prefix`,
+    /// `..` components, and any symlink component beneath `prefix` so external files are never stripped.
     fn strip_observed_prefix(obs: &mut lean_rt::prims::io::Observed, prefix: &Path) {
+        if std::fs::symlink_metadata(prefix).is_ok_and(|m| m.file_type().is_symlink()) {
+            return;
+        }
         let abs = std::path::absolute(prefix).unwrap_or_else(|_| prefix.to_path_buf());
+        if std::fs::symlink_metadata(&abs).is_ok_and(|m| m.file_type().is_symlink()) {
+            return;
+        }
         let canon = std::fs::canonicalize(prefix).ok();
         let matches = |p: &Path| {
             if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
                 return false;
             }
-            let in_prefix = p.starts_with(prefix)
-                || p.starts_with(&abs)
-                || canon.as_deref().is_some_and(|c| p.starts_with(c));
-            if !in_prefix {
-                return false;
-            }
-            let Some(ref canon_prefix) = canon else {
-                return !std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
+            let matched_root = if let Ok(rel) = p.strip_prefix(prefix) {
+                Some((prefix, rel))
+            } else if let Ok(rel) = p.strip_prefix(&abs) {
+                Some((abs.as_path(), rel))
+            } else if let Some(ref c) = canon
+                && let Ok(rel) = p.strip_prefix(c)
+            {
+                Some((c.as_path(), rel))
+            } else {
+                None
             };
-            let mut cur = p;
-            loop {
-                if std::fs::symlink_metadata(cur).is_ok_and(|m| m.file_type().is_symlink()) {
-                    return false;
-                }
-                if let Ok(c) = std::fs::canonicalize(cur) {
-                    return c.starts_with(canon_prefix);
-                }
-                let Some(parent) = cur.parent() else {
+            let Some((root, rel)) = matched_root else {
+                return false;
+            };
+            let mut cur = root.to_path_buf();
+            for comp in rel.components() {
+                let std::path::Component::Normal(part) = comp else {
                     return false;
                 };
-                if !(parent.starts_with(prefix) || parent.starts_with(&abs) || parent.starts_with(canon_prefix)) {
-                    return true;
+                cur.push(part);
+                if std::fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
+                    return false;
                 }
-                cur = parent;
             }
+            true
         };
         obs.read.retain(|p| !matches(p));
         obs.listed.retain(|p| !matches(p));
@@ -11834,6 +11840,52 @@ package dep
         let loaded_names: Vec<&str> = loaded.names().collect();
         assert_eq!(loaded_names, vec!["Mathlib.A", "Mathlib.B", "Mathlib.C"]);
         assert!(loaded.layers.is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn strip_observed_prefix_rejects_escapes_and_symlinked_root() {
+        let dir = std::env::temp_dir().join(format!("leap-strip-prefix-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ws = dir.join("ws");
+        let cfg = ws.join(".lake/leap/config");
+        std::fs::create_dir_all(cfg.join("0")).unwrap();
+        let lakefile = ws.join("lakefile.lean");
+        let trace = cfg.join("0/lakefile.olean.trace");
+        std::fs::write(&lakefile, "package t\n").unwrap();
+        std::fs::write(&trace, "ok\n").unwrap();
+        std::os::unix::fs::symlink(&lakefile, cfg.join("link-file")).unwrap();
+        std::os::unix::fs::symlink(&ws, cfg.join("link-ws")).unwrap();
+
+        let escape_dotdot = cfg.join("../../../ws/lakefile.lean");
+        let link_file = cfg.join("link-file");
+        let link_desc = cfg.join("link-ws/lakefile.lean");
+
+        let mut obs = lean_rt::prims::io::Observed::default();
+        for p in [&trace, &lakefile, &escape_dotdot, &link_file, &link_desc] {
+            obs.read.insert(p.clone());
+            obs.captured.changed_paths.insert(p.clone());
+        }
+        super::Workspace::strip_observed_prefix(&mut obs, &cfg);
+        assert!(!obs.read.contains(&trace));
+        assert!(!obs.captured.changed_paths.contains(&trace));
+        for kept in [&lakefile, &escape_dotdot, &link_file, &link_desc] {
+            assert!(obs.read.contains(kept), "must not strip {}", kept.display());
+            assert!(obs.captured.changed_paths.contains(kept), "must not strip changed {}", kept.display());
+        }
+
+        // If the config directory itself is a symlink to the workspace root, nothing may be stripped.
+        let sym_cfg = ws.join(".lake/leap/sym-config");
+        std::os::unix::fs::symlink(&ws, &sym_cfg).unwrap();
+        let mut obs_sym = lean_rt::prims::io::Observed::default();
+        obs_sym.read.insert(lakefile.clone());
+        obs_sym.read.insert(sym_cfg.join("lakefile.lean"));
+        obs_sym.captured.changed_paths.insert(sym_cfg.join("lakefile.lean"));
+        super::Workspace::strip_observed_prefix(&mut obs_sym, &sym_cfg);
+        assert!(obs_sym.read.contains(&lakefile));
+        assert!(obs_sym.read.contains(&sym_cfg.join("lakefile.lean")));
+        assert!(obs_sym.captured.changed_paths.contains(&sym_cfg.join("lakefile.lean")));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

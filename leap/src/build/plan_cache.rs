@@ -2635,7 +2635,13 @@ mod tests {
             capture_stdout: false,
         });
         std::fs::write(d.join("A.lean"), "def a := 1\n").unwrap();
-        let p = plan(d);
+        let mut p = plan(d);
+        let template = p.modules[0].clone();
+        while p.modules.len() < CACHE_BIN_MIN_MODULES {
+            let mut m = template.clone();
+            m.name = format!("M{}", p.modules.len());
+            p.modules.push(m);
+        }
         let p_bytes = serde_json::to_vec(&p).unwrap();
         let p_hash = *blake3::hash(&p_bytes).as_bytes();
         let snap_mix = snapshot(&obs_mix, &p, None, &[]).expect("mixed spawn snapshot");

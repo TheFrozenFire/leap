@@ -695,34 +695,36 @@ impl Io {
         self.path_redirect.as_ref().is_some_and(|(_, to)| resolved == to)
     }
     /// Whether `resolved` is strictly contained within the active `path_redirect` target directory without
-    /// traversing `..` or any symlink pointing outside that directory.
+    /// `..` traversal, a symlinked redirect root, or any symlink component beneath it.
     fn is_contained_in_redirect_target(&self, resolved: &std::path::Path) -> bool {
         let Some((_, to)) = &self.path_redirect else {
             return false;
         };
-        let lex = lexical_abs(resolved);
-        if !lex.starts_with(to) {
+        if resolved.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
             return false;
         }
-        let Ok(canon_to) = std::fs::canonicalize(to) else {
+        let lex = lexical_abs(resolved);
+        let Ok(rel) = lex.strip_prefix(to) else {
             return false;
         };
-        let mut cur = lex.as_path();
-        loop {
-            if std::fs::symlink_metadata(cur).is_ok_and(|m| m.file_type().is_symlink()) {
-                return false;
-            }
-            if let Ok(c) = std::fs::canonicalize(cur) {
-                return c.starts_with(&canon_to);
-            }
-            let Some(parent) = cur.parent() else {
+        // Require the redirect root itself to be a real directory (never a symlink).
+        let Ok(root_meta) = std::fs::symlink_metadata(to) else {
+            return false;
+        };
+        if !root_meta.is_dir() {
+            return false;
+        }
+        let mut cur = to.clone();
+        for comp in rel.components() {
+            let std::path::Component::Normal(part) = comp else {
                 return false;
             };
-            if !parent.starts_with(to) {
+            cur.push(part);
+            if std::fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
                 return false;
             }
-            cur = parent;
         }
+        true
     }
     /// The current standard streams, which revert to the process's.
     pub fn take_streams(&mut self) -> [Option<Obj>; 3] {
@@ -2336,10 +2338,18 @@ mod tests {
         assert!(io.is_contained_in_redirect_target(&to.join("0/lakefile.olean.trace")));
         assert!(io.is_contained_in_redirect_target(&to.join("0/future.trace")));
         assert!(!io.is_contained_in_redirect_target(&to.join("../../../outside/secret")));
+        assert!(!io.is_contained_in_redirect_target(&to.join("link-dir/../0/lakefile.olean.trace")));
         assert!(!io.is_contained_in_redirect_target(&to.join("link-file")));
         assert!(!io.is_contained_in_redirect_target(&to.join("link-dir/secret")));
         assert!(!io.is_contained_in_redirect_target(&to.join("dangling-dir/sub/file")));
         assert!(!io.is_contained_in_redirect_target(&outside.join("secret")));
+
+        // A symlinked redirect target root must never be treated as contained.
+        let sym_to = base.join("ws/.lake/leap/sym-config");
+        std::os::unix::fs::symlink(&outside, &sym_to).unwrap();
+        let mut io_sym = Io::default();
+        io_sym.set_path_redirect(vec![base.join("ws/.lake/config")], sym_to.clone());
+        assert!(!io_sym.is_contained_in_redirect_target(&sym_to.join("secret")));
 
         let _ = std::fs::remove_dir_all(&base);
     }
