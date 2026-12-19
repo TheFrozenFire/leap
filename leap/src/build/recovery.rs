@@ -1265,18 +1265,15 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             }
             held_back = held_by_memory || held_by_slot;
         }
-        let sample_timeout_ms = recorder.as_ref().map(|_| {
-            next_sample.saturating_duration_since(std::time::Instant::now()).as_millis() as libc::c_int
-        });
-        let timeout = match decide_loop_wait(
+        let wait_action = decide_loop_wait(
             install_paused,
             !idle.is_empty(),
             held_back,
             !running.is_empty(),
             !leaving.is_empty(),
             zygote.has_in_flight_repacks(),
-            sample_timeout_ms,
-        ) {
+        );
+        match wait_action {
             LoopWaitAction::Finish => {
                 // Every lane between processes with none ready, or ended for good: what is left unpublished, no lane can build.
                 // The processes that said they are done are reaped first.
@@ -1288,8 +1285,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 return Fork::Parent(codes.into_iter().flatten().find(|&c| c != 0).unwrap_or(0));
             }
             LoopWaitAction::ContinueImmediately => continue,
-            LoopWaitAction::Poll(timeout) => timeout,
-        };
+            LoopWaitAction::PollNow | LoopWaitAction::PollWait => {}
+        }
         let now = std::time::Instant::now();
         if let Some(recorder) = &mut recorder && now >= next_sample {
             next_sample = now + super::memory::SAMPLE_INTERVAL;
@@ -1304,6 +1301,15 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             .chain(zygote.restage_pidfds().into_iter().flatten())
             .chain(zygote.repack_fds())
             .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
+        let timeout = match wait_action {
+            LoopWaitAction::PollNow => 0,
+            LoopWaitAction::PollWait => match (recorder.is_some(), held_back) {
+                (true, _) => next_sample.saturating_duration_since(std::time::Instant::now()).as_millis() as libc::c_int,
+                (false, true) => super::memory::SAMPLE_INTERVAL.as_millis() as libc::c_int,
+                (false, false) => -1,
+            },
+            LoopWaitAction::Finish | LoopWaitAction::ContinueImmediately => unreachable!(),
+        };
         if let Err(err) = leap_sys::process::poll_fds(&mut fds, timeout) {
             assert_eq!(err.kind(), std::io::ErrorKind::Interrupted, "wait for the lanes: {err}");
         }
@@ -1770,8 +1776,10 @@ enum LoopWaitAction {
     Finish,
     /// More installs are ready and no running/leaving lanes need non-blocking done-pipe or pid reaping.
     ContinueImmediately,
-    /// Poll lane/watch fds with the given timeout (`0` for non-blocking drain when `install_paused` with active lanes).
-    Poll(libc::c_int),
+    /// Non-blocking `poll_fds(..., 0)` so finished lanes have their `done` pipe drained and pids reaped before the next install pass.
+    PollNow,
+    /// Normal blocking/timed `poll_fds` waiting for lane/watch/restage/repack activity or the next memory sample.
+    PollWait,
 }
 
 fn decide_loop_wait(
@@ -1781,7 +1789,6 @@ fn decide_loop_wait(
     has_running: bool,
     has_leaving: bool,
     has_in_flight_repacks: bool,
-    sample_timeout_ms: Option<libc::c_int>,
 ) -> LoopWaitAction {
     let continue_without_wait = install_paused && has_idle && !held_back;
     if !continue_without_wait && !has_running && !has_leaving && !has_in_flight_repacks {
@@ -1794,15 +1801,10 @@ fn decide_loop_wait(
         return if !has_running && !has_leaving {
             LoopWaitAction::ContinueImmediately
         } else {
-            LoopWaitAction::Poll(0)
+            LoopWaitAction::PollNow
         };
     }
-    let timeout = match (sample_timeout_ms, held_back) {
-        (Some(ms), _) => ms,
-        (None, true) => super::memory::SAMPLE_INTERVAL.as_millis() as libc::c_int,
-        (None, false) => -1,
-    };
-    LoopWaitAction::Poll(timeout)
+    LoopWaitAction::PollWait
 }
 
 #[cfg(test)]
@@ -2458,22 +2460,20 @@ mod tests {
 
     #[test]
     fn decide_loop_wait_drains_finished_lanes_nonblockingly_when_install_paused() {
-        let sample_ms = super::memory::SAMPLE_INTERVAL.as_millis() as libc::c_int;
         // When `install()` paused because a running lane finished, poll with timeout 0 instead of skipping `poll_fds`
         // so the lane's `done` pipe is drained and `lane_modules` cleared before the next install pass.
-        assert_eq!(decide_loop_wait(true, true, false, true, false, false, None), LoopWaitAction::Poll(0));
-        assert_eq!(decide_loop_wait(true, true, false, false, true, false, None), LoopWaitAction::Poll(0));
+        assert_eq!(decide_loop_wait(true, true, false, true, false, false), LoopWaitAction::PollNow);
+        assert_eq!(decide_loop_wait(true, true, false, false, true, false), LoopWaitAction::PollNow);
         // With no running/leaving lanes (e.g. deferred cached modules or repacks), continue immediately.
-        assert_eq!(decide_loop_wait(true, true, false, false, false, false, None), LoopWaitAction::ContinueImmediately);
-        assert_eq!(decide_loop_wait(true, true, false, false, false, true, None), LoopWaitAction::ContinueImmediately);
+        assert_eq!(decide_loop_wait(true, true, false, false, false, false), LoopWaitAction::ContinueImmediately);
+        assert_eq!(decide_loop_wait(true, true, false, false, false, true), LoopWaitAction::ContinueImmediately);
         // Normal exit when nothing is paused, running, leaving, or repacking.
-        assert_eq!(decide_loop_wait(false, true, false, false, false, false, None), LoopWaitAction::Finish);
+        assert_eq!(decide_loop_wait(false, true, false, false, false, false), LoopWaitAction::Finish);
         // Blocking/timed poll when not continuing immediately.
-        assert_eq!(decide_loop_wait(false, true, false, true, false, false, None), LoopWaitAction::Poll(-1));
-        assert_eq!(decide_loop_wait(false, true, true, true, false, false, None), LoopWaitAction::Poll(sample_ms));
-        assert_eq!(decide_loop_wait(false, true, false, true, false, false, Some(42)), LoopWaitAction::Poll(42));
+        assert_eq!(decide_loop_wait(false, true, false, true, false, false), LoopWaitAction::PollWait);
+        assert_eq!(decide_loop_wait(false, true, true, true, false, false), LoopWaitAction::PollWait);
         // Held-back or no idle lanes still poll instead of spinning.
-        assert_eq!(decide_loop_wait(true, true, true, true, false, false, None), LoopWaitAction::Poll(sample_ms));
-        assert_eq!(decide_loop_wait(true, false, false, true, false, false, None), LoopWaitAction::Poll(-1));
+        assert_eq!(decide_loop_wait(true, true, true, true, false, false), LoopWaitAction::PollWait);
+        assert_eq!(decide_loop_wait(true, false, false, true, false, false), LoopWaitAction::PollWait);
     }
 }
