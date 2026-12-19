@@ -143,6 +143,9 @@ pub struct Parsers {
     lane_decls: FxHashMap<Name, Option<(bool, Pid)>>,
     lane_modules: FxHashMap<String, Rc<Vec<(Option<Name>, Scoped)>>>,
     lane_aliases: FxHashMap<Name, V>,
+    /// Placeholders upgraded via [`Parsers::read_in_lean`] to concrete token-indexed `First` sets,
+    /// applied to subsequent scopes built from cached bases/modules/flat archives in this process.
+    upgraded_first: Vec<(Pid, super::engine::First)>,
 }
 
 /// What parsers are read from and run in: an environment's names, expressions and constants, the namespace scope
@@ -407,6 +410,7 @@ impl Parsers {
             lane_decls: FxHashMap::default(),
             lane_modules: FxHashMap::default(),
             lane_aliases: FxHashMap::default(),
+            upgraded_first: Vec::new(),
         }
     }
 
@@ -451,6 +455,7 @@ impl Parsers {
             lane_decls: FxHashMap::default(),
             lane_modules: FxHashMap::default(),
             lane_aliases: FxHashMap::default(),
+            upgraded_first: Vec::new(),
         }
     }
 
@@ -1015,6 +1020,14 @@ impl Parsers {
         }
     }
 
+    fn apply_upgraded_first(&self, scope: &mut Scope) {
+        for (hole, first) in &self.upgraded_first {
+            if scope.needs_reindex(*hole, first) {
+                scope.reindex_parser(*hole, first);
+            }
+        }
+    }
+
     /// The scope a file importing `imports` starts from: the builtin state and the global entries of the
     /// modules it sees, in import order, with their scoped entries ready to activate.
     pub fn scope(&mut self, src: &mut Src, export: &Export, imports: &[Import], is_module: bool) -> Scope {
@@ -1035,11 +1048,14 @@ impl Parsers {
             for m in &order[from..] {
                 self.apply_module(src, export, &mut scope, m, Failures::Keep);
             }
+            self.apply_upgraded_first(&mut scope);
             return scope;
         }
         let layer = self.base(src, export, &prefix);
         let layer = self.extend_scope(src, export, layer, &order[split..]);
-        self.checkpoint(layer).clone()
+        let mut scope = self.checkpoint(layer).clone();
+        self.apply_upgraded_first(&mut scope);
+        scope
     }
     /// Build one module's starting scope directly without retaining intermediate prefix layers,
     /// cached scopes, or per-module entry vectors.
@@ -1053,6 +1069,7 @@ impl Parsers {
         for (ns, list) in deferred {
             scope.deferred_scoped.insert(ns, Rc::new(list));
         }
+        self.apply_upgraded_first(&mut scope);
         scope
     }
     /// Discard parser-prefix caches and eval memos unused once a single-module build's starting
@@ -1321,18 +1338,55 @@ impl Parsers {
         let mut cats: FxHashSet<Name> = self.builtin.cats.keys().copied().collect();
         export.public_global_categories(m, &mut cats);
         let failures = self.failures.len();
+        let pid_start = self.g.next_pid();
         let entries = export.module_entries(m);
         let mut out = Vec::with_capacity(entries.len());
-        let complete = entries.into_iter().all(|(ns, e)| match self.read_view(src, &cats, e) {
-            Ok(x) => {
-                if let Scoped::Category(c, _) = &x { cats.insert(*c); }
-                out.push((ns, x));
-                true
+        let mut added_decls = Vec::new();
+        let complete = entries.into_iter().all(|(ns, e)| {
+            let decl_to_track = match e {
+                super::flat_export::EntryView::Parser { decl, .. } if self.decl_get(&decl).is_none() => Some(decl),
+                _ => None,
+            };
+            let f_before = self.failures.len();
+            match self.read_view(src, &cats, e) {
+                Ok(x) => {
+                    if let Some(d) = decl_to_track {
+                        added_decls.push(d);
+                    }
+                    if self.failures.len() != f_before {
+                        return false;
+                    }
+                    if let Scoped::Category(c, _) = &x { cats.insert(*c); }
+                    out.push((ns, x));
+                    true
+                }
+                Err(_) => false,
             }
-            Err(_) => false,
         });
+        if !complete {
+            // Do not cache an incomplete module or leave `P::Unsupported` decl/memo/decl_nodes entries behind so
+            // importers with all required IR loaded compile the module cleanly with its real `First` tokens.
+            let failed_decls: Vec<Name> = self.failures[failures..]
+                .iter()
+                .map(|&(d, _)| d)
+                .filter(|&d| d != Name::ANON)
+                .collect();
+            let rolled_back = self.g.remove_decl_nodes_from(pid_start);
+            for d in failed_decls.into_iter().chain(rolled_back) {
+                if self.decl_get(&d).is_some_and(|(_, p)| p >= pid_start) {
+                    self.forget_decl(d);
+                }
+                self.memo.remove_const(d);
+            }
+            for d in added_decls {
+                self.forget_decl(d);
+                self.memo.remove_const(d);
+            }
+            self.failures.truncate(failures);
+            return;
+        }
         self.failures.truncate(failures);
-        if complete { self.modules.insert(m.to_string(), Rc::new(out)); }
+        self.modules.insert(m.to_string(), Rc::new(out));
     }
 
     /// Read the parser entries of every module of `export` ([`Parsers::compile_module`]), a lanes build's zygote's
@@ -1352,11 +1406,29 @@ impl Parsers {
         }
         let mut complete = true;
         let mut out = Vec::new();
+        let failures_start = self.failures.len();
+        let pid_start = self.g.next_pid();
+        let mut added_decls = Vec::new();
         // The categories syntax may refer to: those in scope, and those the module declares before.
         let mut cats: FxHashSet<Name> = scope.cats.keys().copied().collect();
         for (ns, e) in export.module_entries(m) {
+            let decl_to_track = if failures == Failures::Retry {
+                match e {
+                    super::flat_export::EntryView::Parser { decl, .. } if self.decl_get(&decl).is_none() => Some(decl),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let f_before = self.failures.len();
             match self.read_view(src, &cats, e) {
                 Ok(x) => {
+                    if let Some(d) = decl_to_track {
+                        added_decls.push(d);
+                    }
+                    if failures == Failures::Retry && self.failures.len() != f_before {
+                        complete = false;
+                    }
                     if let Scoped::Category(c, _) = &x {
                         cats.insert(*c);
                     }
@@ -1367,6 +1439,25 @@ impl Parsers {
                     if failures == Failures::Keep { self.failures.push((Name::ANON, format!("{m}: {err}"))); }
                 }
             }
+        }
+        if !complete && failures == Failures::Retry {
+            let failed_decls: Vec<Name> = self.failures[failures_start..]
+                .iter()
+                .map(|&(d, _)| d)
+                .filter(|&d| d != Name::ANON)
+                .collect();
+            let rolled_back = self.g.remove_decl_nodes_from(pid_start);
+            for d in failed_decls.into_iter().chain(rolled_back) {
+                if self.decl_get(&d).is_some_and(|(_, p)| p >= pid_start) {
+                    self.forget_decl(d);
+                }
+                self.memo.remove_const(d);
+            }
+            for d in added_decls {
+                self.forget_decl(d);
+                self.memo.remove_const(d);
+            }
+            self.failures.truncate(failures_start);
         }
         let out = Rc::new(out);
         if complete || failures == Failures::Keep { self.module_insert(m.to_string(), out.clone()); }
@@ -1458,15 +1549,21 @@ impl Parsers {
         }
     }
 
-    pub fn read_in_lean(&mut self, src: &mut Src, d: Name) -> R<()> {
+    pub fn read_in_lean(&mut self, src: &mut Src, d: Name) -> R<Vec<(Pid, super::engine::First)>> {
         let holes = self.g.unsupported_decl_holes(d);
         let r = self.eval(src, |e| e.lean_parser(d, Vec::new()));
         match r {
             Ok(p) => {
+                let first = self.g.info(p).first.clone();
+                let mut upgraded = Vec::with_capacity(holes.len());
                 for hole in holes {
                     self.g.set(hole, P::Alias(p));
+                    if matches!(first, super::engine::First::Tokens(_) | super::engine::First::Opt(_)) {
+                        self.upgraded_first.push((hole, first.clone()));
+                    }
+                    upgraded.push((hole, first.clone()));
                 }
-                Ok(())
+                Ok(upgraded)
             }
             Err(e) => {
                 self.g.mark_lean_unreadable(d);
@@ -1633,6 +1730,145 @@ mod tests {
         parsers.builtin.kinds.insert(kind);
         parsers.release_single_module_scratch();
         assert!(parsers.builtin.kinds.contains(&kind));
+    }
+
+    #[test]
+    fn scope_reindex_parser_moves_upgraded_parser_from_unindexed_to_token_table() {
+        use super::super::engine::First;
+        let mut names = Names::new();
+        let cat = names.of("term");
+        let ns = names.of("ScopedNs");
+        let decl_lead = names.of("Mathlib.Tactic.superscriptTerm");
+        let decl_trail = names.of("Custom.trailing");
+        let decl_scoped = names.of("ScopedNs.custom");
+        let mut ps = Parsers::empty(&mut names);
+        ps.builtin.apply(&Scoped::Category(cat, Category {
+            decl: cat, behavior: Behavior::Both, antiquot: 0, decls: Default::default(), tables: Tables::default(),
+        }.into()));
+        let p_lead: Pid = 10;
+        let p_trail: Pid = 11;
+        let p_scoped: Pid = 12;
+
+        // Register all three initially as unindexed (`First::Unknown`), matching a `P::Unsupported` placeholder.
+        ps.builtin.apply(&Scoped::Parser {
+            cat, decl: decl_lead, leading: true, p: p_lead, prio: 1024, first: First::Unknown,
+        });
+        ps.builtin.apply(&Scoped::Parser {
+            cat, decl: decl_trail, leading: false, p: p_trail, prio: 50, first: First::Unknown,
+        });
+        ps.builtin.scoped.entry(ns).or_default().push_back(Scoped::Parser {
+            cat, decl: decl_scoped, leading: true, p: p_scoped, prio: 100, first: First::Unknown,
+        });
+        assert_eq!(ps.builtin.cats[&cat].tables.leading_parsers, vec![(p_lead, 1024)]);
+        assert_eq!(ps.builtin.cats[&cat].tables.trailing_parsers, vec![(p_trail, 50)]);
+        assert!(!ps.builtin.cats[&cat].tables.leading_table.contains_key("⁻"));
+
+        // Upgrading with `First::Unknown` is a no-op (`needs_reindex == false`).
+        assert!(!ps.builtin.needs_reindex(p_lead, &First::Unknown));
+
+        // Upgrading `p_lead` with `First::Tokens(["⁻", "$"])` moves it out of `leading_parsers` and into
+        // `leading_table["⁻"]` and `leading_table["$"]` so unrelated tokens like `"⁻¹'"` never dispatch to it.
+        let lead_first = First::Tokens(vec!["⁻".into(), "$".into()]);
+        assert!(ps.builtin.needs_reindex(p_lead, &lead_first));
+        ps.builtin.reindex_parser(p_lead, &lead_first);
+        assert!(ps.builtin.cats[&cat].tables.leading_parsers.is_empty());
+        assert_eq!(&*ps.builtin.cats[&cat].tables.leading_table["⁻"], &[(p_lead, 1024)]);
+        assert_eq!(&*ps.builtin.cats[&cat].tables.leading_table["$"], &[(p_lead, 1024)]);
+        assert!(!ps.builtin.cats[&cat].tables.leading_table.contains_key("⁻¹'"));
+        assert!(!ps.builtin.needs_reindex(p_lead, &lead_first));
+
+        // Same for trailing parsers.
+        let trail_first = First::Tokens(vec!["@".into()]);
+        assert!(ps.builtin.needs_reindex(p_trail, &trail_first));
+        ps.builtin.reindex_parser(p_trail, &trail_first);
+        assert!(ps.builtin.cats[&cat].tables.trailing_parsers.is_empty());
+        assert_eq!(&*ps.builtin.cats[&cat].tables.trailing_table["@"], &[(p_trail, 50)]);
+
+        // Inactive scoped entries also get updated so activating the namespace indexes under the real tokens.
+        let scoped_first = First::Tokens(vec!["kw".into()]);
+        assert!(ps.builtin.needs_reindex(p_scoped, &scoped_first));
+        ps.builtin.reindex_parser(p_scoped, &scoped_first);
+        ps.builtin.activate(ns);
+        assert!(ps.builtin.cats[&cat].tables.leading_parsers.is_empty());
+        assert_eq!(&*ps.builtin.cats[&cat].tables.leading_table["kw"], &[(p_scoped, 100)]);
+    }
+
+    #[test]
+    fn compile_module_skips_caching_module_whose_parser_records_unsupported_failure() {
+        let mut st = crate::env::Store::empty();
+        let cat = st.names.of("term");
+        let parser_ty_name = st.names.of("Lean.Parser.Parser");
+        let decl = st.names.of("Mathlib.Tactic.superscriptTerm");
+        let helper = st.names.of("Mathlib.Tactic.superscriptHelper");
+        let bad_fn = st.names.of("Mathlib.Util.Superscript.scriptFnNoAntiquot");
+        let mut parsers = Parsers::empty(&mut st.names);
+        parsers.builtin.apply(&Scoped::Category(cat, Category {
+            decl: cat, behavior: Behavior::Both, antiquot: 0, decls: Default::default(), tables: Tables::default(),
+        }.into()));
+
+        // Define `decl : Lean.Parser.Parser := helper`, `helper : Lean.Parser.Parser := bad_fn` where `bad_fn`
+        // is unknown so `eval.parser_const` records a failure on `helper` and produces `P::Unsupported` while
+        // still returning `Ok(V::P(hole))`.
+        let ty_expr = st.ex.intern_persisted(
+            &st.lv,
+            crate::expr::Node::of(crate::expr::E::Const(parser_ty_name, crate::level::Levels(0))),
+        ).unwrap();
+        let helper_expr = st.ex.intern_persisted(
+            &st.lv,
+            crate::expr::Node::of(crate::expr::E::Const(helper, crate::level::Levels(0))),
+        ).unwrap();
+        let val_expr = st.ex.intern_persisted(
+            &st.lv,
+            crate::expr::Node::of(crate::expr::E::Const(bad_fn, crate::level::Levels(0))),
+        ).unwrap();
+        let env = Env::new(vec![
+            crate::env::Const {
+                name: helper,
+                lparams: Vec::new(),
+                ty: ty_expr,
+                kind: crate::env::Kind::Def {
+                    value: val_expr,
+                    hints: crate::env::Hints::Opaque,
+                    all: crate::env::Block::Alone,
+                    partial: false,
+                },
+                unsafe_: false,
+            },
+            crate::env::Const {
+                name: decl,
+                lparams: Vec::new(),
+                ty: ty_expr,
+                kind: crate::env::Kind::Def {
+                    value: helper_expr,
+                    hints: crate::env::Hints::Opaque,
+                    all: crate::env::Block::Alone,
+                    partial: false,
+                },
+                unsafe_: false,
+            },
+        ]);
+        let mut export = Export::default();
+        export.add("Mathlib.Util.Superscript".into(), Module {
+            entries: vec![(None, Entry::Parser { cat, decl, prio: 1024 })],
+            ..Module::default()
+        });
+
+        let mut tables = Plain { names: &mut st.names, ex: &st.ex, env: &env, ns: &TopScope };
+        let mut src = Src::new(&mut tables, None);
+        parsers.compile_module(&mut src, &export, "Mathlib.Util.Superscript");
+
+        assert!(
+            !parsers.has_compiled_module("Mathlib.Util.Superscript"),
+            "compile_module must not cache a module whose parser recorded an Unsupported failure"
+        );
+        assert!(
+            parsers.decl_get(&decl).is_none(),
+            "failed compile_module must not leave a stale entry in decls"
+        );
+        assert!(
+            !parsers.unreadable_without_lean(decl) && !parsers.unreadable_without_lean(helper),
+            "failed compile_module must not leave orphan unsupported decl_nodes"
+        );
     }
 }
 

@@ -391,6 +391,9 @@ impl Memo {
     pub(super) fn layer_for_lane(&mut self) {
         self.consts.layer_for_lane();
     }
+    pub(super) fn remove_const(&mut self, n: Name) {
+        self.consts.remove_own(&n);
+    }
 }
 
 impl<'a, 'b> Eval<'a, 'b> {

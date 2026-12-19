@@ -255,8 +255,17 @@ impl Frontend {
             let cats = self.scope().cats.keys().copied().collect();
             for d in std::mem::take(&mut self.file.needed) {
                 if ps.unreadable_without_lean(d) {
-                    if let Err(e) = ps.read_in_lean(src, d) {
-                        ps.failures.push((d, e));
+                    match ps.read_in_lean(src, d) {
+                        Ok(upgraded) => {
+                            for (hole, first) in upgraded {
+                                for scope in &mut self.scopes {
+                                    if scope.needs_reindex(hole, &first) {
+                                        Rc::make_mut(scope).reindex_parser(hole, &first);
+                                    }
+                                }
+                            }
+                        }
+                        Err(e) => ps.failures.push((d, e)),
                     }
                 } else if let Err(e) = ps.parser_of_decl(src, &cats, d) {
                     ps.failures.push((d, e));

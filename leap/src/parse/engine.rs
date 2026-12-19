@@ -653,6 +653,26 @@ impl Graph {
         }
     }
 
+    pub(super) fn next_pid(&self) -> Pid {
+        (self.base_node_len() + self.nodes.len() + self.lane_nodes.len()) as Pid
+    }
+
+    /// Drop `decl_nodes` entries created at or after `from_pid` when rolling back an incomplete module read,
+    /// returning the declaration names whose placeholder/parser nodes were added since `from_pid`.
+    pub(super) fn remove_decl_nodes_from(&mut self, from_pid: Pid) -> Vec<Name> {
+        let mut removed = Vec::new();
+        let map = if self.lane_mode { &mut self.lane_decl_nodes } else { &mut self.decl_nodes };
+        map.retain(|&p, &mut n| {
+            if p >= from_pid {
+                removed.push(n);
+                false
+            } else {
+                true
+            }
+        });
+        removed
+    }
+
     pub fn unsupported_decl_holes(&self, d: Name) -> Vec<Pid> {
         let mut out = Vec::new();
         if let Some(flat) = &self.flat {
@@ -1212,6 +1232,61 @@ impl Scope {
             }
         }
     }
+
+    /// Whether upgrading `p` from an unindexed `P::Unsupported` placeholder (`First::Unknown`) to `first`
+    /// requires moving `p` out of `leading_parsers`/`trailing_parsers` into token-indexed tables or updating
+    /// inactive scoped entries.
+    pub fn needs_reindex(&self, p: Pid, first: &First) -> bool {
+        if !matches!(first, First::Tokens(_) | First::Opt(_)) {
+            return false;
+        }
+        self.cats.values().any(|ct| {
+            ct.tables.leading_parsers.iter().any(|&(q, _)| q == p)
+                || ct.tables.trailing_parsers.iter().any(|&(q, _)| q == p)
+        }) || self.scoped.values().any(|entries| {
+            entries.iter().any(|e| {
+                matches!(e, Scoped::Parser { p: sp, first: sf, .. } if *sp == p && !matches!(sf, First::Tokens(_) | First::Opt(_)))
+            })
+        })
+    }
+
+    /// Re-index `p` in every category and inactive scoped entry after `read_in_lean` replaces an
+    /// `Unsupported` placeholder with a concrete Lean parser whose `first` tokens are now known.
+    pub fn reindex_parser(&mut self, p: Pid, first: &First) {
+        let (First::Tokens(tks) | First::Opt(tks)) = first else { return };
+        let cat_keys: Vec<Name> = self.cats.iter()
+            .filter(|(_, ct)| {
+                ct.tables.leading_parsers.iter().any(|&(q, _)| q == p)
+                    || ct.tables.trailing_parsers.iter().any(|&(q, _)| q == p)
+            })
+            .map(|(&k, _)| k)
+            .collect();
+        for cat in cat_keys {
+            if let Some(ct) = self.cats.get_mut(&cat) {
+                ct.reindex_unindexed(p, tks);
+            }
+        }
+        let ns_keys: Vec<Name> = self.scoped.iter()
+            .filter(|(_, entries)| {
+                entries.iter().any(|e| {
+                    matches!(e, Scoped::Parser { p: sp, first: sf, .. } if *sp == p && !matches!(sf, First::Tokens(_) | First::Opt(_)))
+                })
+            })
+            .map(|(&k, _)| k)
+            .collect();
+        for ns in ns_keys {
+            if let Some(entries) = self.scoped.get_mut(&ns) {
+                for entry in entries.iter_mut() {
+                    if let Scoped::Parser { p: sp, first: sf, .. } = entry
+                        && *sp == p
+                        && !matches!(sf, First::Tokens(_) | First::Opt(_))
+                    {
+                        *sf = first.clone();
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl Category {
@@ -1223,6 +1298,38 @@ impl Category {
                 self.add_flat_tokens(decl, leading, p, prio, tks.iter().map(|t| t.as_str()));
             }
             _ => self.add_unindexed(decl, leading, p, prio),
+        }
+    }
+
+    pub(super) fn reindex_unindexed(&mut self, p: Pid, tks: &[TokenStr]) {
+        for (leading, list) in [(true, &mut self.tables.leading_parsers), (false, &mut self.tables.trailing_parsers)] {
+            let mut moved: smallvec::SmallVec<[u32; 2]> = smallvec::SmallVec::new();
+            list.retain(|&(q, prio)| {
+                if q == p {
+                    moved.push(prio);
+                    false
+                } else {
+                    true
+                }
+            });
+            if moved.is_empty() {
+                continue;
+            }
+            let table = if leading { &mut self.tables.leading_table } else { &mut self.tables.trailing_table };
+            for prio in moved.into_iter().rev() {
+                let mut seen: smallvec::SmallVec<[&str; 4]> = smallvec::SmallVec::new();
+                for tk in tks {
+                    let tk = tk.as_str();
+                    if !seen.contains(&tk) {
+                        seen.push(tk);
+                        let previous = table.get(tk).map_or(&[][..], Rc::as_ref);
+                        if !previous.iter().any(|&(q, pr)| q == p && pr == prio) {
+                            let candidates = std::iter::once((p, prio)).chain(previous.iter().copied()).collect();
+                            table.insert(TokenStr::new(tk), candidates);
+                        }
+                    }
+                }
+            }
         }
     }
 
