@@ -3545,7 +3545,8 @@ mod tests {
             const N: usize = 600_000;
             let (c, x, chain) = {
                 let st = elab.m.st();
-                let c = st.cnst(st.names.of("DataTest.f"), &[]);
+                let f = st.names.of("DataTest.f");
+                let c = st.cnst(f, &[]);
                 let x = st.bvar(0);
                 let mut chain = Vec::with_capacity(N);
                 let mut e = x;
