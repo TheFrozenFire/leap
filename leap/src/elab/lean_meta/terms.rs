@@ -2131,7 +2131,8 @@ fn instantiate_native_cached<C: Core>(
                 if l2 == lu {
                     m.to_owned()
                 } else {
-                    constructors::mk_sort(rt, super::handles::level(&mut rt.host, l2))?
+                    let lvl = super::handles::level(&mut rt.host, l2);
+                    constructors::mk_sort(rt, lvl)?
                 }
             } else {
                 m.to_owned()
@@ -3307,7 +3308,8 @@ mod tests {
                 let one_lv = rt.elab().m.st().lv.one();
                 rt.elab().m.lassign_set(lmid, one_lv);
                 let r4b = instantiate_live_mvars(rt, mctx.borrow(), sort_lm.borrow()).unwrap();
-                let sort_one = constructors::mk_sort(rt, constructors::mk_level_succ(rt, prop_l).unwrap()).unwrap();
+                let lv_one = constructors::mk_level_succ(rt, prop_l).unwrap();
+                let sort_one = constructors::mk_sort(rt, lv_one).unwrap();
                 assert!(eq(rt, r4b.borrow(), sort_one.borrow(), false).unwrap(), "level mvar should instantiate to 1");
             });
         }).unwrap().join().unwrap();
