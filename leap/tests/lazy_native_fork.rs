@@ -191,6 +191,8 @@ fn fork_child_lazy_table_init_and_parent_slot_absorption() {
             ("WarmReal", "leap_desc_warm_real", decl_real.borrow()),
             ("WarmUnused", "leap_desc_warm_unused", decl_real_unused.borrow()),
         ]);
+        let startup_cache = dir.join("startup").join("ir-functions.bin");
+        std::fs::create_dir_all(startup_cache.parent().unwrap()).unwrap();
         let load_real_rt = || {
             let root = Obj::<Name>::of_str("Init.Prelude").persist();
             let mut im = lean_rt::images::Images::imported(vec![libdir.clone()], &[root], &mut |_| None).unwrap();
@@ -198,7 +200,7 @@ fn fork_child_lazy_table_init_and_parent_slot_absorption() {
             for m in im.modules() {
                 h.update(&m.ir.fingerprint);
             }
-            im.registration_cache = Some((dir.join("startup").join("ir-functions.bin"), h.finalize()));
+            im.registration_cache = Some((startup_cache.clone(), h.finalize()));
             let (mut rt_real, im) = lean_rt::load::load(TestHost, im, &[], |_| {}).unwrap();
             rt_real.add_ir_decl(decl_real.borrow());
             rt_real.add_ir_decl(decl_real_unused.borrow());
@@ -206,6 +208,7 @@ fn fork_child_lazy_table_init_and_parent_slot_absorption() {
             (rt_real, im)
         };
         let (mut rt_save, _im_save) = load_real_rt();
+        assert!(startup_cache.exists(), "first load must publish ir-functions.bin so second load restores MappedRows");
         assert_eq!(rt_save.initialized_native_tables(), 0);
         let f_pred = rt_save.fun_id_of(Obj::<Name>::of_str("WarmReal.pred").borrow());
         let five = Obj::<Nat>::small(5).erase();
