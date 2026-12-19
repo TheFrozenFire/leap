@@ -178,9 +178,13 @@ impl UnfoldReducible<'_> {
             head = a.fn_(rt)?;
         }
         let mut cur_owned: Option<Obj<lean::Expr>> = None;
-        if let ExprView::Const(c) = head.view(rt)?
-            && super::queries::is_unfold_reducible_candidate(rt, self.env.borrow(), c.decl_name(rt)?)?
-        {
+        let is_candidate = if let ExprView::Const(c) = head.view(rt)? {
+            let cname = c.decl_name(rt)?;
+            super::queries::is_unfold_reducible_candidate(rt, self.env.borrow(), cname)?
+        } else {
+            false
+        };
+        if is_candidate {
             let next = self.next_cctx(depth + 1);
             let io = rt.call_fn(
                 self.unfold_step,
