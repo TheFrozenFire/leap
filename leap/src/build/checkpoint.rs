@@ -1262,6 +1262,15 @@ impl<'a> Zygote<'a> {
             .count()
     }
 
+    /// Whether the remaining unpublished selected modules form a non-empty dependency chain
+    /// (so at most one module can ever be ready at a time).
+    pub(super) fn is_remaining_chain(&self) -> bool {
+        let chain: Vec<usize> = (self.layout.deps..self.layout.names.len())
+            .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k))
+            .collect();
+        is_dependency_chain(&chain, &self.lane.imports)
+    }
+
     /// Prepare to execute the sole remaining unpublished module directly in-process without forking a lane or kernel.
     /// Returns `Some(k)` if exactly one unpublished selected module remains and all of its project imports are installed.
     pub(super) fn prepare_single_in_process(&mut self) -> Option<usize> {
@@ -1636,10 +1645,9 @@ impl<'a> Zygote<'a> {
         self.restage_inst_sync();
     }
 
-    /// Build shared image entry tables before forking multiple lanes, then release clean dependency
-    /// `Section::Ir`, `Section::Entries`, and `Section::Constants` pages so only pages lanes actually touch stay mapped.
-    pub(super) fn build_image_caches(&mut self) {
-        crate::elab::lean_meta::build_image_caches(&mut self.cx.e);
+    /// Verify fork invariants, freeze import layers, and release clean startup/image pages
+    /// before forking lanes.
+    pub(super) fn finish_before_fork(&mut self) {
         crate::elab::lean_meta::assert_initializers_pending(&mut self.cx.e);
         // Resolving primitives reads their names from the IR images. Do it before the
         // snapshot and release so those pages need not be inherited by every lane.
@@ -1648,6 +1656,13 @@ impl<'a> Zygote<'a> {
         crate::elab::lean_meta::release_startup_pages(&mut self.cx.e);
         crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
         self.cx.e.m.env.release_mapped_pages();
+    }
+
+    /// Build shared image entry tables before forking multiple lanes, then release clean dependency
+    /// `Section::Ir`, `Section::Entries`, and `Section::Constants` pages so only pages lanes actually touch stay mapped.
+    pub(super) fn build_image_caches(&mut self) {
+        crate::elab::lean_meta::build_image_caches(&mut self.cx.e);
+        self.finish_before_fork();
     }
 
     /// Append any newly published module status rows to `out/progress.jsonl` so `leap build` streams progress live.
@@ -2321,7 +2336,7 @@ impl<'a> Zygote<'a> {
         let remaining_source = (self.layout.deps..n)
             .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k) && self.layout.oleans[k].is_none())
             .count();
-        let warm_zygote = remaining_source > 1;
+        let warm_zygote = remaining_source > 1 && !self.is_remaining_chain();
         let installed_before = self.installed_count;
         let mut installed = false;
         let mut paused = false;
@@ -6481,4 +6496,35 @@ mod stand_in_validation_tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn is_dependency_chain_recognizes_linear_chains_only() {
+        // Empty set is not a chain.
+        let imports: Vec<Vec<usize>> = vec![vec![], vec![0], vec![1]];
+        assert!(!is_dependency_chain(&[], &imports));
+        // Singleton module is always a chain.
+        assert!(is_dependency_chain(&[1], &imports));
+        // Two- and three-module strict chains (including with extra transitive edges).
+        assert!(is_dependency_chain(&[0, 1], &imports));
+        assert!(is_dependency_chain(&[0, 1, 2], &imports));
+        let with_shortcut = vec![vec![], vec![0], vec![0, 1]];
+        assert!(is_dependency_chain(&[0, 1, 2], &with_shortcut));
+        // Two independent modules (width 2): not a chain.
+        let indep = vec![vec![], vec![]];
+        assert!(!is_dependency_chain(&[0, 1], &indep));
+        // Diamond A -> {B, C} -> D: B and C can build concurrently.
+        let diamond = vec![vec![], vec![0], vec![0], vec![1, 2]];
+        assert!(!is_dependency_chain(&[0, 1, 2, 3], &diamond));
+        // Fork A -> {B, C} where A is already published, leaving {B, C}: not a chain.
+        assert!(!is_dependency_chain(&[1, 2], &diamond));
+        // If only {A, B, D} remain (C already published), A -> B -> D IS a chain.
+        assert!(is_dependency_chain(&[0, 1, 3], &diamond));
+    }
+}
+
+/// Whether `chain` (in topological order of `imports`) forms a non-empty strict dependency chain
+/// (`chain[i]` directly imports `chain[i - 1]` for every `i > 0`), so at most one module in `chain`
+/// can ever be ready at a time.
+fn is_dependency_chain(chain: &[usize], imports: &[Vec<usize>]) -> bool {
+    !chain.is_empty() && chain.windows(2).all(|w| imports[w[1]].contains(&w[0]))
 }
