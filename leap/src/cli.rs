@@ -8028,7 +8028,7 @@ fn quiet_build_with_poll(
 /// (`build::partial::EVICT_VAR`), until it ends other than on such a failure: after each, the artifacts are evicted from
 /// the user's store, so that their modules build from source, as they would without the cache, and the command runs
 /// again. Each run evicts at least one artifact, else the failure stands and ends the command, with its message. The
-/// run shares this process's terminal and process group; its exit status is the command's.
+/// run shares this process's terminal and process group, and ends with it; its exit status is the command's.
 fn rerun_past_cache_misses() -> i32 {
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     let evict = std::env::temp_dir().join(format!("leap-cache-evict-{}", std::process::id()));
@@ -8037,8 +8037,11 @@ fn rerun_past_cache_misses() -> i32 {
     let rest: Vec<std::ffi::OsString> = argv.collect();
     let exe = std::env::current_exe().unwrap_or_else(|e| fail(&format!("this program's path: {e}")));
     let code = loop {
-        let status = Command::new(&exe).arg0(&arg0).args(&rest).env(crate::build::partial::EVICT_VAR, &evict).status()
-            .unwrap_or_else(|e| fail(&format!("{}: {e}", exe.display())));
+        let mut run = Command::new(&exe);
+        run.arg0(&arg0).args(&rest).env(crate::build::partial::EVICT_VAR, &evict);
+        // A signal that ends this process alone (a `kill` of its pid) ends the run too.
+        leap_sys::process::die_with_parent_cmd(&mut run);
+        let status = run.status().unwrap_or_else(|e| fail(&format!("{}: {e}", exe.display())));
         let code = status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
         if code != crate::build::partial::EXIT { break code; }
         match crate::build::partial::evict_failed(&evict, |line| eprintln!("{line}")) {
