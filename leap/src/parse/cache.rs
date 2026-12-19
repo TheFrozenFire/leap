@@ -454,12 +454,13 @@ mod tests {
         assert!(!restored.g.has_unsupported_decl_hole(decl_unsup));
         assert_eq!(restored.g.info(p_unsup).tokens, vec![TokenStr::new("foo")]);
 
-        let _resaved = save(&path2, &fresh, first_name, restored);
+        let resaved = save(&path2, &fresh, first_name, restored);
+        assert!(matches!(resaved.g.node_view(p_lean), PView::Lean(99, _, _)));
         let mut fresh2 = Store::empty();
         fresh2.names.of("Snap.base");
         let mut restored2 = load(&path2, &mut fresh2).unwrap();
         assert!(!restored2.g.has_unsupported_decl_hole(decl_unsup));
-        assert!(matches!(restored2.g.node_view(p_lean), PView::Lean(99, _, _)));
+        assert!(matches!(restored2.g.node_view(p_lean), PView::Lean(h, _, _) if h == super::engine::UNBOUND_LEAN_HANDLE));
         // Test lane-mode isolation on top of flat backing.
         restored2.layer_for_lane();
         let lane_sym = restored2.g.add(P::SymbolNoAntiquot("laneTok".into()));
@@ -579,8 +580,10 @@ mod tests {
 
     #[test]
     fn bind_skips_unloaded_lean_parsers_and_binds_lazily_without_aliasing() {
-        use super::super::engine::{Ctx, Engine, Interp, LeanParser, P, PInfo, PView, Pid, St, UNBOUND_LEAN_HANDLE};
-        use super::super::parsers::{Host, NsScope, Src};
+        use super::super::engine::{Ctx, Engine, First, Interp, LeanParser, P, PInfo, Pid, St, UNBOUND_LEAN_HANDLE};
+        use super::super::eval::NsScope;
+        use super::super::flat_parsers::PView;
+        use super::super::parsers::{Host, Src};
 
         struct StubHost<'a> {
             st: &'a mut Store,
@@ -611,13 +614,17 @@ mod tests {
                 Ok(())
             }
         }
-        struct RecordingInterp {
-            names: Names,
+        struct RecordingInterp<'a> {
+            names: &'a mut Names,
             ran_handles: Vec<u32>,
         }
-        impl Interp for RecordingInterp {
-            fn names(&self) -> &Names { &self.names }
+        impl Interp for RecordingInterp<'_> {
+            fn names(&self) -> &Names { self.names }
+            fn names_mut(&mut self) -> &mut Names { self.names }
             fn pred(&mut self, _: &V, _: super::super::engine::Arg) -> Result<bool, String> { Ok(false) }
+            fn is_parser_decl(&mut self, _: Name) -> bool { false }
+            fn resolve_parser(&mut self, _: Name, _: &[Name]) -> Vec<Name> { Vec::new() }
+            fn resolve_namespace(&mut self, _: Name, _: &[Name]) -> Vec<Name> { Vec::new() }
             fn lean_run(&mut self, h: u32, _: &str, _: &Ctx, _: &mut St, _: &mut dyn FnMut(&mut dyn Interp, Pid, &str, &Ctx, &mut St)) -> Result<(), String> {
                 self.ran_handles.push(h);
                 Ok(())
@@ -668,7 +675,7 @@ mod tests {
         assert!(matches!(restored.g.node_view(p_unloaded), PView::Lean(h, _, _) if h == UNBOUND_LEAN_HANDLE));
         assert!(matches!(restored.g.node_view(p_missing), PView::Lean(h, _, _) if h == UNBOUND_LEAN_HANDLE));
 
-        let run_pid = |ps: &Parsers, names: Names, p: Pid| {
+        let run_pid = |ps: &Parsers, names: &mut Names, p: Pid| {
             let mut interp = RecordingInterp { names, ran_handles: Vec::new() };
             let mut eng = Engine::new(&ps.g, &mut interp, &ps.k, "", &[0], ps.antiquot_expr);
             let ctx = Ctx {
@@ -688,12 +695,12 @@ mod tests {
         };
 
         // Already-bound parser runs directly with its new handle.
-        let (has_err, needed, lean_err, handles) = run_pid(&restored, fresh.names.clone(), p_loaded);
+        let (has_err, needed, lean_err, handles) = run_pid(&restored, &mut fresh.names, p_loaded);
         assert!(!has_err && needed.is_empty() && lean_err.is_none() && handles == vec![41]);
 
         // Unbound parser requests lazy binding in lane mode without mutating stale handles.
         restored.layer_for_lane();
-        let (has_err, needed, lean_err, handles) = run_pid(&restored, fresh.names.clone(), p_unloaded);
+        let (has_err, needed, lean_err, handles) = run_pid(&restored, &mut fresh.names, p_unloaded);
         assert!(has_err && needed == vec![p_unloaded] && lean_err.is_none() && handles.is_empty());
 
         // Once IR becomes available, `bind_lean_pid` binds it in lane mode and retry runs the new handle.
@@ -704,11 +711,11 @@ mod tests {
             let mut src = Src::new(&mut host, None);
             restored.bind_lean_pid(&mut src, p_unloaded).expect("lazy bind succeeds");
         }
-        let (has_err, needed, lean_err, handles) = run_pid(&restored, fresh.names.clone(), p_unloaded);
+        let (has_err, needed, lean_err, handles) = run_pid(&restored, &mut fresh.names, p_unloaded);
         assert!(!has_err && needed.is_empty() && lean_err.is_none() && handles == vec![77]);
 
         // Truly missing IR fails cleanly on lazy bind and terminates retry with a clean parse error.
-        let (has_err, needed, lean_err, _) = run_pid(&restored, fresh.names.clone(), p_missing);
+        let (has_err, needed, lean_err, _) = run_pid(&restored, &mut fresh.names, p_missing);
         assert!(has_err && needed == vec![p_missing] && lean_err.is_none());
         {
             let mut host = StubHost { st: &mut fresh, env: Env::new(Vec::new()), available: FxHashMap::default() };
@@ -717,7 +724,7 @@ mod tests {
             assert_eq!(err.0, f_missing);
             assert!(err.1.contains("no IR for parser"));
         }
-        let (has_err, needed, lean_err, handles) = run_pid(&restored, fresh.names.clone(), p_missing);
+        let (has_err, needed, lean_err, handles) = run_pid(&restored, &mut fresh.names, p_missing);
         assert!(has_err && needed.is_empty() && handles.is_empty());
         assert!(lean_err.is_some_and(|(d, m)| d == f_missing && m.contains("no IR for parser")));
 

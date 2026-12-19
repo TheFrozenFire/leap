@@ -3,9 +3,9 @@
 //! parser aliases those register; and the scope a file starts from, adding the parser-extension entries of the
 //! modules it sees. `ParserDescr`s are compiled as `compileParserDescr` does, through the combinators'
 //! definitions.
-use super::engine::{Behavior, Category, Ctx, Graph, Kinds, LeanParser, P, PInfo, PView, Pid, Scope, Scoped, St, Tables};
+use super::engine::{Behavior, Category, Ctx, Graph, Kinds, LeanParser, P, PInfo, Pid, Scope, Scoped, St, Tables};
 use super::eval::{Eval, Head, Memo, NsScope, V};
-use super::flat_parsers::FlatParsers;
+use super::flat_parsers::{FlatParsers, PView};
 use super::state::{Entry, Export, Import, name_in};
 use super::tokens::TokenTable;
 use crate::env::Env;

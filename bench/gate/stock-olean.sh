@@ -5437,10 +5437,16 @@ namespace DepPlain
 def plainVal : Nat := 7
 end DepPlain
 LEAN
-  cat > "$slp_dir/dep/Dep.lean" <<'LEAN'
-import Dep.Parser
-import Dep.Plain
-LEAN
+  # Include >= 32 reachable dependency modules so `warm_dependency_set` runs `--startup-only`
+  # and compiles `DepParser.customParser` into the shared `parsers-base-*.bin` archive.
+  {
+    echo "import Dep.Parser"
+    echo "import Dep.Plain"
+    for i in $(seq -w 1 32); do
+      printf 'namespace DepPad%s\ndef padVal : Nat := %d\nend DepPad%s\n' "$i" "$((10#$i))" "$i" > "$slp_dir/dep/Dep/Pad${i}.lean"
+      echo "import Dep.Pad${i}"
+    done
+  } > "$slp_dir/dep/Dep.lean"
 
   printf '%s\n' "$LEAN_TOOLCHAIN" > "$slp_dir/app/lean-toolchain"
   cat > "$slp_dir/app/lakefile.toml" <<TOML
@@ -5455,7 +5461,7 @@ path = "../dep"
 name = "App"
 TOML
   cat > "$slp_dir/app/App/UseParser.lean" <<'LEAN'
-import Dep.Parser
+import Dep
 def usedVal : Nat := my_custom_kw 42
 LEAN
   cat > "$slp_dir/app/App/PlainOnly.lean" <<'LEAN'
@@ -5469,15 +5475,26 @@ LEAN
 
   # Build stock .oleans for the dependency package via Lake.
   (cd "$slp_dir/app" && PATH="$TC:$PATH" "$TC/lake" build Dep) > "$slp_dir/lake.log" 2>&1
-  # Full leap build: converts Dep from stock .oleans, warms parsers-base-*.bin with DepParser.customParser, builds App.
+  # Full leap build: converts Dep (35 modules) from stock .oleans, warms parsers-base-*.bin with
+  # DepParser.customParser via `--startup-only`, and builds App.
   (cd "$slp_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
     bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$slp_dir/leap-full.log" 2>&1
-  # Edit App/PlainOnly.lean (which does not import Dep.Parser) and rebuild only App.PlainOnly.
-  printf '\n-- comment edit\n' >> "$slp_dir/app/App/PlainOnly.lean"
+  parsers_base=$(find "$HOME/.cache/leap/snapshots" -maxdepth 2 -name 'parsers-base-*.bin' | head -n 1)
+  [ -n "$parsers_base" ] || { echo "expected warmed parsers-base-*.bin after full build"; exit 1; }
+  grep -qa 'customParser' "$parsers_base" || { echo "expected warmed parsers-base archive to contain DepParser.customParser"; exit 1; }
+  parsers_ino=$(stat -c '%i:%s:%Y' "$parsers_base")
+  # 1. Edit App/PlainOnly.lean (does not import Dep.Parser) and run full default `leap build` (1 uncached module).
+  printf '\n-- comment edit 1\n' >> "$slp_dir/app/App/PlainOnly.lean"
+  (cd "$slp_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$slp_dir/leap-default-edit.log" 2>&1
+  [ "$(stat -c '%i:%s:%Y' "$parsers_base")" = "$parsers_ino" ] || { echo "parsers-base archive changed during default-target edit build"; exit 1; }
+  # 2. Edit App/PlainOnly.lean again and rebuild explicit subset target `App.PlainOnly`.
+  printf '\n-- comment edit 2\n' >> "$slp_dir/app/App/PlainOnly.lean"
   (cd "$slp_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
     bash -c 'exec -a leap "$0" "$@"' "$BIN" build App.PlainOnly) > "$slp_dir/leap-plain.log" 2>&1
-  # Also edit App/UseParser.lean (which DOES use DepParser.customParser) and rebuild it.
-  printf '\n-- comment edit\n' >> "$slp_dir/app/App/UseParser.lean"
+  [ "$(stat -c '%i:%s:%Y' "$parsers_base")" = "$parsers_ino" ] || { echo "parsers-base archive changed during subset build"; exit 1; }
+  # 3. Also edit App/UseParser.lean (which DOES use DepParser.customParser) and rebuild it.
+  printf '\n-- comment edit 3\n' >> "$slp_dir/app/App/UseParser.lean"
   (cd "$slp_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
     bash -c 'exec -a leap "$0" "$@"' "$BIN" build App.UseParser) > "$slp_dir/leap-use.log" 2>&1
   echo "ok"
