@@ -727,6 +727,9 @@ unsafe def stockNative (ws : Workspace) (modules out : System.FilePath) (githash
         throw <| IO.userError s!"module {mod.name}: precompiled with its library's own `nativeFacets`"
       if mod.pkg.bootstrap then
         throw <| IO.userError s!"module {mod.name}: precompiled in a bootstrap package"
+      -- Its C file is the one its `lean -c` writes: with `compiler.postponeCompile`, `leanir` writes it instead.
+      if mod.postponeCompile then
+        throw <| IO.userError s!"module {mod.name}: precompiled with `compiler.postponeCompile`"
       pure <| Json.mkObj [
         ("cc", toJson lean.cc.toString),
         ("compile", toJson (#["-I", lean.includeDir.toString] ++ lean.ccFlags ++ mod.weakLeancArgs ++ mod.leancArgs ++
