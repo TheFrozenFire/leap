@@ -554,7 +554,8 @@ fn write_hints_extending<W: Write + Seek>(
     let old_dir = img.u32s(HINT_TABLE);
     let old_hints = img.u32s(HINTS);
     let mut new_entries: Vec<(u32, u64, u32)> = Vec::new();
-    for (_, head) in input.t.hints.heads.entries() {
+    let mut heads = input.t.hints.heads.local_entries();
+    while let Some((_, head)) = heads.next() {
         let mut next = Some(head);
         while let Some(id) = next {
             let node = input.t.unpack_uncached(id);
@@ -669,7 +670,8 @@ fn write_hints_fresh<W: Write + Seek>(
     total_keys: u32,
 ) -> io::Result<()> {
     let mut ids: Vec<u32> = input.t.hints.packed.as_ref().map_or_else(Vec::new, |packed| packed.ids().collect());
-    for (_, head) in input.t.hints.heads.entries() {
+    let mut heads = input.t.hints.heads.local_entries();
+    while let Some((_, head)) = heads.next() {
         let mut next = Some(head);
         while let Some(id) = next {
             ids.push(id);
