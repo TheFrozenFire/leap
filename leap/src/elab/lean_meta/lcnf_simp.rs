@@ -5539,7 +5539,10 @@ impl<'a> SimpRunner<'a> {
                 let Some(info) = info_map.get(j.fvar_id()) else {
                     return Ok(code.to_owned());
                 };
-                let LcnfArgView::Fvar(arg_fv) = j.args().get(info.param_idx).unwrap().view() else {
+                let Some(arg) = j.args().get(info.param_idx) else {
+                    return Err(SimpErr::BailToLean);
+                };
+                let LcnfArgView::Fvar(arg_fv) = arg.view() else {
                     return Ok(code.to_owned());
                 };
                 let Some(ctor_info) = self.jp_find_ctor(rt, discr_map, arg_fv.fvar_id())? else {
