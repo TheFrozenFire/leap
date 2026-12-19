@@ -2061,40 +2061,39 @@ fn expr_data_native_rec<C: Core>(h: &mut MetaHost<C>, e: Expr, depth: u32) -> R<
 
 #[cold]
 #[inline(never)]
+/// [`expr_data_native_rec`] past its recursion depth: a walk that carries the data of each node's children on a stack
+/// of its own, since the memo it fills may forget every entry before the node's turn (`IdMemo`'s entry limit).
 fn expr_data_native_iter<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u64>> {
     use lean_rt::name::mix_hash;
-    let mut stack: smallvec::SmallVec<[(Expr, bool); 32]> = smallvec::smallvec![(root, false)];
-    while let Some((e, ready)) = stack.pop() {
-        if h.hs.expr_data_cache.get(e.0 as u64).is_some() {
-            continue;
-        }
+    let mut todo: smallvec::SmallVec<[(Expr, bool); 32]> = smallvec::smallvec![(root, false)];
+    let mut data: smallvec::SmallVec<[u64; 32]> = smallvec::SmallVec::new();
+    while let Some((e, ready)) = todo.pop() {
         let node = h.elab_held().m.st_ref().get(e);
         if !ready {
-            match node {
+            if let Some(v) = h.hs.expr_data_cache.get(e.0 as u64) {
+                data.push(v);
+                continue;
+            }
+            let v = match node {
                 E::BVar(idx) => {
                     if idx >= (1 << 20) - 1 { return Ok(None); }
-                    let hash = mix_hash(7, idx as u64) as u32 as u64;
-                    h.hs.expr_data_cache.put(e.0 as u64, hash | (((idx as u64) + 1) << 44));
-                    continue;
+                    (mix_hash(7, idx as u64) as u32 as u64) | (((idx as u64) + 1) << 44)
                 }
                 E::FVar(i) => {
                     let nh = fvar_name_hash(h, i);
-                    h.hs.expr_data_cache.put(e.0 as u64, (mix_hash(13, mix_hash(0, nh)) as u32 as u64) | (1 << 40));
-                    continue;
+                    (mix_hash(13, mix_hash(0, nh)) as u32 as u64) | (1 << 40)
                 }
                 E::MVar(i) => {
                     let nh = mvar_name_hash(h, i);
-                    h.hs.expr_data_cache.put(e.0 as u64, (mix_hash(17, mix_hash(0, nh)) as u32 as u64) | (1 << 41));
-                    continue;
+                    (mix_hash(17, mix_hash(0, nh)) as u32 as u64) | (1 << 41)
                 }
                 E::Sort(u) => {
                     let ud = level_data_native(h, u)?;
-                    h.hs.expr_data_cache.put(e.0 as u64, (mix_hash(11, ud as u32 as u64) as u32 as u64) | ((ud & (3 << 32)) << 10));
-                    continue;
+                    (mix_hash(11, ud as u32 as u64) as u32 as u64) | ((ud & (3 << 32)) << 10)
                 }
                 E::Const(n, ls) => {
                     let nh = native_name_hash(h, n);
-                    let v = if ls == Levels(0) {
+                    if ls == Levels(0) {
                         mix_hash(5, mix_hash(nh, 7)) as u32 as u64
                     } else {
                         let lvs: smallvec::SmallVec<[Level; 4]> = h.elab_held().m.st_ref().lv.list_get(ls).iter().copied().collect();
@@ -2106,69 +2105,62 @@ fn expr_data_native_iter<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u
                             flags |= ud;
                         }
                         (mix_hash(5, mix_hash(nh, hash)) as u32 as u64) | ((flags & (3 << 32)) << 10)
-                    };
-                    h.hs.expr_data_cache.put(e.0 as u64, v);
-                    continue;
+                    }
                 }
-                E::Nat(k) => { h.hs.expr_data_cache.put(e.0 as u64, mix_hash(3, k) as u32 as u64); continue; }
+                E::Nat(k) => mix_hash(3, k) as u32 as u64,
                 E::Str(i) => {
                     let sh = lean_rt::name::string_hash(h.elab_held().m.st_ref().ex.strs[i as usize].as_bytes());
-                    h.hs.expr_data_cache.put(e.0 as u64, mix_hash(3, sh) as u32 as u64);
-                    continue;
+                    mix_hash(3, sh) as u32 as u64
                 }
                 E::BigNat(i) => {
                     let k = h.elab_held().m.st_ref().ex.bignats[i as usize].iter_u64_digits().next().unwrap_or(0);
-                    h.hs.expr_data_cache.put(e.0 as u64, mix_hash(3, k) as u32 as u64);
-                    continue;
+                    mix_hash(3, k) as u32 as u64
                 }
+                // The children's data, first child first, then the node's.
                 E::App(f, a) => {
-                    match (h.hs.expr_data_cache.get(f.0 as u64), h.hs.expr_data_cache.get(a.0 as u64)) {
-                        (Some(fd), Some(ad)) => h.hs.expr_data_cache.put(e.0 as u64, lean_rt::prog::expr_app_data(fd, ad)),
-                        (fd, ad) => {
-                            stack.push((e, true));
-                            if ad.is_none() { stack.push((a, false)); }
-                            if fd.is_none() { stack.push((f, false)); }
-                        }
-                    }
+                    todo.extend([(e, true), (a, false), (f, false)]);
                     continue;
                 }
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
-                    match (h.hs.expr_data_cache.get(t.0 as u64), h.hs.expr_data_cache.get(b.0 as u64)) {
-                        (Some(td), Some(bd)) => h.hs.expr_data_cache.put(e.0 as u64, binding_data_words(td, None, bd)),
-                        (td, bd) => {
-                            stack.push((e, true));
-                            if bd.is_none() { stack.push((b, false)); }
-                            if td.is_none() { stack.push((t, false)); }
-                        }
-                    }
+                    todo.extend([(e, true), (b, false), (t, false)]);
                     continue;
                 }
                 E::Let(_, t, v, b, _) => {
-                    stack.push((e, true));
-                    if h.hs.expr_data_cache.get(b.0 as u64).is_none() { stack.push((b, false)); }
-                    if h.hs.expr_data_cache.get(v.0 as u64).is_none() { stack.push((v, false)); }
-                    if h.hs.expr_data_cache.get(t.0 as u64).is_none() { stack.push((t, false)); }
+                    todo.extend([(e, true), (b, false), (v, false), (t, false)]);
                     continue;
                 }
                 E::MData(_, y) | E::Proj(_, _, y) => {
-                    stack.push((e, true));
-                    if h.hs.expr_data_cache.get(y.0 as u64).is_none() { stack.push((y, false)); }
+                    todo.extend([(e, true), (y, false)]);
                     continue;
                 }
-            }
+            };
+            h.hs.expr_data_cache.put(e.0 as u64, v);
+            data.push(v);
+            continue;
         }
+        let mut pop = || data.pop().expect("a child's data");
         let v = match node {
-            E::App(f, a) => lean_rt::prog::expr_app_data(h.hs.expr_data_cache.get(f.0 as u64).unwrap(), h.hs.expr_data_cache.get(a.0 as u64).unwrap()),
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => binding_data_words(h.hs.expr_data_cache.get(t.0 as u64).unwrap(), None, h.hs.expr_data_cache.get(b.0 as u64).unwrap()),
-            E::Let(_, t, v, b, _) => binding_data_words(h.hs.expr_data_cache.get(t.0 as u64).unwrap(), Some(h.hs.expr_data_cache.get(v.0 as u64).unwrap()), h.hs.expr_data_cache.get(b.0 as u64).unwrap()),
-            E::MData(_, y) => {
-                let ed = h.hs.expr_data_cache.get(y.0 as u64).unwrap();
+            E::App(..) => {
+                let ad = pop();
+                lean_rt::prog::expr_app_data(pop(), ad)
+            }
+            E::Lam(..) | E::Pi(..) => {
+                let bd = pop();
+                binding_data_words(pop(), None, bd)
+            }
+            E::Let(..) => {
+                let bd = pop();
+                let vd = pop();
+                binding_data_words(pop(), Some(vd), bd)
+            }
+            E::MData(..) => {
+                let ed = pop();
                 let d = ((ed >> 32) & 255) + 1;
                 let hash = mix_hash(d, ed as u32 as u64) as u32 as u64;
                 hash | (d.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff))
             }
-            E::Proj(s, j, y) => {
-                let ed = h.hs.expr_data_cache.get(y.0 as u64).unwrap();
+            E::Proj(s, j, _) => {
+                let ed = pop();
                 let d = ((ed >> 32) & 255) + 1;
                 let sh = native_name_hash(h, s);
                 let idx = match j {
@@ -2178,11 +2170,12 @@ fn expr_data_native_iter<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u
                 let hash = mix_hash(d, mix_hash(sh, mix_hash(idx, ed as u32 as u64))) as u32 as u64;
                 hash | (d.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff))
             }
-            _ => unreachable!("expr leaf already resolved"),
+            _ => unreachable!("a leaf's data is pushed when it is visited"),
         };
         h.hs.expr_data_cache.put(e.0 as u64, v);
+        data.push(v);
     }
-    Ok(h.hs.expr_data_cache.get(root.0 as u64))
+    Ok(data.pop())
 }
 
 #[inline(never)]
@@ -3537,6 +3530,41 @@ mod tests {
         } else { o.to_owned() };
         memo.insert(o.addr(), value.clone());
         Ok(value)
+    }
+
+    /// A term deeper than the recursion and larger than the data memo holds: the walk past the recursion fills the memo
+    /// until it forgets every entry, the data of nodes it has yet to finish included.
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn expr_data_of_a_term_larger_than_its_memo() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            const N: usize = 600_000;
+            let (c, x, chain) = {
+                let st = elab.m.st();
+                let c = st.cnst(st.names.of("DataTest.f"), &[]);
+                let x = st.bvar(0);
+                let mut chain = Vec::with_capacity(N);
+                let mut e = x;
+                for _ in 0..N {
+                    e = st.app(c, e);
+                    chain.push(e);
+                }
+                (c, x, chain)
+            };
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let cd = expr_data_native(&mut rt.host, c).unwrap().unwrap();
+                let mut expected = expr_data_native(&mut rt.host, x).unwrap().unwrap();
+                for _ in 0..N {
+                    expected = lean_rt::prog::expr_app_data(cd, expected);
+                }
+                rt.host.hs.expr_data_cache.clear();
+                assert_eq!(expr_data_native(&mut rt.host, chain[N - 1]).unwrap(), Some(expected));
+            });
+        }).unwrap().join().unwrap();
     }
 
     #[test]
