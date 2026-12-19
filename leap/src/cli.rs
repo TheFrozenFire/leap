@@ -1065,11 +1065,13 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                 print_build_help();
                 return 0;
             }
-            // Disable transparent huge pages before planning faults in the CLI's buffers.
-            // Sparse allocations survive while the child builds and can pin whole huge pages.
-            leap_sys::allocator::configure_build_allocator();
             targets.extend(extra);
             let ws = workspace_at(&opts.workspace_dir().0);
+            // Use small pages for the first plan, before sparse allocations can pin huge
+            // pages throughout a dependency build. Keep huge pages for fast warm builds.
+            if !ws.state.join("plans").is_dir() {
+                leap_sys::allocator::configure_build_allocator();
+            }
             let cfg = BuildCfg::new(LogStream::Build, &opts);
             let mut plan = ws.plan(&targets, cfg);
             let modules = plan_modules(&plan);
