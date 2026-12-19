@@ -696,6 +696,21 @@ mod tests {
     }
 
     #[test]
+    fn macro_scopes_are_only_at_a_names_end() {
+        let mut names = Names::new();
+        let scopes = names.of("pos.Ok.some._@.M._hyg");
+        let scoped = names.num(scopes, 85);
+        let tag = names.str(scoped, "isFalse");
+        let nested = names.of("x._@.M._hygCtx._hyg._@.N._hyg");
+        let nested = names.num(nested, 3);
+        assert!(names.has_macro_scopes(scoped));
+        assert_eq!(names.erase_macro_scopes(scoped), names.of("pos.Ok.some"));
+        assert!(!names.has_macro_scopes(tag));
+        assert_eq!(names.erase_macro_scopes(tag), tag);
+        assert_eq!(names.erase_macro_scopes(nested), names.of("x._@.M._hygCtx._hyg"));
+    }
+
+    #[test]
     fn mapped_names_and_prefixes_intern_identically_with_appended_components() {
         let dir = std::env::temp_dir().join(format!("leap-names-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
