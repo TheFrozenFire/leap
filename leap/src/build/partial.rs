@@ -796,6 +796,41 @@ pub(super) mod tests {
         assert!(line.contains("theorem thm") && line.contains("no partial artifact's prefix"), "{line}");
     }
 
+    /// A failure's artifact is evicted once: the store drops the prefix, the record stays, and the evictions' count
+    /// grows; the same failure again names nothing to evict, and its message stands, so a rerun never loops. A source
+    /// build that makes the artifact again puts it whole at its place, which a set's link of the prefix then becomes,
+    /// with nothing fetched.
+    #[test]
+    fn eviction_progresses_once_and_a_rebuild_makes_links_whole() {
+        in_home("build::partial::tests::eviction_progresses_once_and_a_rebuild_makes_links_whole", 0, &[], || {
+            let (cache, hash) = user_cache_with_artifact();
+            let (path, bytes, _) = install(&cache, &hash, "http://127.0.0.1:1/deferred", false);
+            let set = cache.join("set");
+            std::fs::create_dir_all(&set).unwrap();
+            let link = crate::artifact::path(&set, &hash);
+            std::fs::hard_link(&path, &link).unwrap();
+            let failures = cache.join("evict");
+            let failed = Failed { artifact: crate::artifact::hex(&hash), module: Some("P".into()), cause: "offline".into(), message: "error: the leap cache: P".into() };
+            record_failure(&failures, &failed).unwrap();
+            record_failure(&failures, &failed).unwrap();
+            let mut told = Vec::new();
+            evict_failed(&failures, |l| told.push(l.to_string())).unwrap();
+            assert_eq!(told.len(), 1, "one line per artifact: {told:?}");
+            assert!(told[0].contains("P (artifact") && told[0].contains("(offline): building it from source"), "{told:?}");
+            assert!(!path.exists() && record(&cache, &hash).unwrap().is_some());
+            assert!(evictions(&cache) > 0);
+            assert!(take_failures(&failures).unwrap().is_empty(), "taken");
+            record_failure(&failures, &failed).unwrap();
+            assert_eq!(evict_failed(&failures, |_| panic!("nothing to evict")), Err(Some(failed.message.clone())));
+            assert_eq!(evict_failed(&failures, |_| panic!("nothing to evict")), Err(None));
+            // The rebuild's artifact at its place: the set's link becomes it, from the store, with nothing fetched.
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(!evict(&cache, &hash).unwrap(), "a whole artifact stays");
+            assert_eq!(whole(&link, &hash).unwrap(), link);
+            assert_eq!(std::fs::read(&link).unwrap(), bytes);
+        });
+    }
+
     /// A prefix enters the user's store with its record, unless the store has the artifact: a whole one stays whole.
     #[test]
     fn admission_never_replaces_a_whole_artifact() {
