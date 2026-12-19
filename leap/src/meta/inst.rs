@@ -842,8 +842,8 @@ impl Meta {
             let mut fv = to_revert.clone();
             fv.extend(nested);
             self.assign_delayed(n_id, fv, pending);
-            mvar_reverted.insert(orig_e, (nm, applied_fvars.clone()));
         }
+        mvar_reverted.insert(orig_e, (nm, applied_fvars.clone()));
         Ok(Some((nm, applied_fvars)))
     }
 
@@ -916,6 +916,14 @@ impl Meta {
         elim_cache: &mut Option<FxHashMap<Expr, Expr>>,
         mvar_reverted: &mut FxHashMap<Expr, (Expr, smallvec::SmallVec<[u32; 4]>)>,
     ) -> R<Expr> {
+        if !followed_assign && let Some((nm, applied_fvars)) = mvar_reverted.get(&orig_e).cloned() {
+            let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
+            for &a in args {
+                args2.push(self.elim_only(xs, a, lower_bound, elim_cache, mvar_reverted)?);
+            }
+            let head = self.apply_reverted_fvars(nm, &applied_fvars, xs, lower_bound);
+            return Ok(self.st.apps(head, &args2));
+        }
         let E::MVar(m) = self.st.get(f) else {
             let f2 = self.elim_only(xs, f, lower_bound, elim_cache, mvar_reverted)?;
             let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
@@ -966,6 +974,14 @@ impl Meta {
         elim_cache: &mut Option<FxHashMap<Expr, Expr>>,
         mvar_reverted: &mut FxHashMap<Expr, (Expr, smallvec::SmallVec<[u32; 4]>)>,
     ) -> R<Expr> {
+        if !followed_assign && let Some((nm, applied_fvars)) = mvar_reverted.get(&orig_e).cloned() {
+            let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
+            for &a in args {
+                args2.push(self.elim_abs_go(xs, a, off, lower_bound, cache, abs_cache, elim_cache, mvar_reverted)?);
+            }
+            let head = self.apply_reverted_abs(nm, &applied_fvars, xs, off);
+            return Ok(self.st.apps(head, &args2));
+        }
         let E::MVar(m) = self.st.get(f) else {
             let f2 = self.elim_abs_go(xs, f, off, lower_bound, cache, abs_cache, elim_cache, mvar_reverted)?;
             let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
@@ -1398,6 +1414,52 @@ mod tests {
         let E::App(ref_inner_hd, _) = m.st.get(ref_inner_app) else { unreachable!() };
         let E::App(ref_inner_nm, _) = m.st.get(ref_inner_hd) else { unreachable!() };
         assert_ne!(ref_outer_nm, ref_inner_nm);
+
+        // 5a. Natural mvar cache sharing across `elim_only` (`?id (?f a)`) and binder depths (`fun y => ?f a`)
+        // after nested `?f (?f a)` overwrites `?f`'s assignment with the outer auxiliary.
+        let mv_f2 = m.new_mvar(fn_ty, MKind::Natural);
+        let mv_f2_ref = m.new_mvar(fn_ty, MKind::Natural);
+        let f2_a = m.st.app(mv_f2, c_prop);
+        let f2_f2_a = m.st.app(mv_f2, f2_a);
+        let id_f2_a = m.st.app(mv_id, f2_a);
+        let lam_f2_a = m.st.lam(y_n, BI::Default, prop, f2_a);
+        let term_f2 = m.st.apps(c_prop, &[f2_f2_a, id_f2_a, lam_f2_a]);
+        let r_f2 = m.elim_and_abstract(&[x_id], term_f2).unwrap();
+        let E::App(f2_pref, f2_lam_part) = m.st.get(r_f2) else { unreachable!() };
+        let E::App(f2_hd, f2_id_part) = m.st.get(f2_pref) else { unreachable!() };
+        let E::App(_, f2_nested_part) = m.st.get(f2_hd) else { unreachable!() };
+        let E::App(f2_outer_hd, f2_inner_app) = m.st.get(f2_nested_part) else { unreachable!() };
+        let E::App(f2_outer_nm, _) = m.st.get(f2_outer_hd) else { unreachable!() };
+        let E::App(f2_inner_hd, _) = m.st.get(f2_inner_app) else { unreachable!() };
+        let E::App(f2_inner_nm, _) = m.st.get(f2_inner_hd) else { unreachable!() };
+        assert_ne!(f2_outer_nm, f2_inner_nm);
+        assert_eq!(f2_id_part, f2_inner_app, "?id (?f a) must reuse inner auxiliary from ?f (?f a)");
+        let E::Lam(_, _, _, f2_lam_body) = m.st.get(f2_lam_part) else { unreachable!() };
+        let E::App(f2_lam_hd, f2_lam_arg) = m.st.get(f2_lam_body) else { unreachable!() };
+        let E::App(f2_lam_nm, f2_lam_b1) = m.st.get(f2_lam_hd) else { unreachable!() };
+        assert_eq!(f2_lam_nm, f2_inner_nm, "fun y => ?f a must reuse inner auxiliary from ?f (?f a)");
+        assert_eq!(f2_lam_b1, m.st.bvar(1));
+        assert_eq!(f2_lam_arg, c_prop);
+        // Verify reference `elim` + `abstract_fvars_newer` exhibits the exact same sharing.
+        let f2_a_ref = m.st.app(mv_f2_ref, c_prop);
+        let f2_f2_a_ref = m.st.app(mv_f2_ref, f2_a_ref);
+        let id_f2_a_ref = m.st.app(mv_id, f2_a_ref);
+        let lam_f2_a_ref = m.st.lam(y_n, BI::Default, prop, f2_a_ref);
+        let term_f2_ref = m.st.apps(c_prop, &[f2_f2_a_ref, id_f2_a_ref, lam_f2_a_ref]);
+        let mut ref_cache2 = FxHashMap::default();
+        let r_f2_ref_elim = m.elim(&[x_id], term_f2_ref, &mut ref_cache2).unwrap();
+        let r_f2_ref = m.abstract_fvars_newer(r_f2_ref_elim, &[x_id]);
+        let E::App(rf2_pref, rf2_lam_part) = m.st.get(r_f2_ref) else { unreachable!() };
+        let E::App(rf2_hd, rf2_id_part) = m.st.get(rf2_pref) else { unreachable!() };
+        let E::App(_, rf2_nested_part) = m.st.get(rf2_hd) else { unreachable!() };
+        let E::App(_, rf2_inner_app) = m.st.get(rf2_nested_part) else { unreachable!() };
+        let E::App(rf2_inner_hd, _) = m.st.get(rf2_inner_app) else { unreachable!() };
+        let E::App(rf2_inner_nm, _) = m.st.get(rf2_inner_hd) else { unreachable!() };
+        assert_eq!(rf2_id_part, rf2_inner_app);
+        let E::Lam(_, _, _, rf2_lam_body) = m.st.get(rf2_lam_part) else { unreachable!() };
+        let E::App(rf2_lam_hd, _) = m.st.get(rf2_lam_body) else { unreachable!() };
+        let E::App(rf2_lam_nm, _) = m.st.get(rf2_lam_hd) else { unreachable!() };
+        assert_eq!(rf2_lam_nm, rf2_inner_nm);
 
         // 5b. Assigned non-lambda chain `?m := ?n` where `?n` needs no reversion returns `?n`, not `?m`.
         let mv_n = {
