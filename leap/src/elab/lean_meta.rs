@@ -55,7 +55,7 @@ pub(crate) use messages::StructuredMessage;
 mod registry;
 pub(crate) use registry::LeanRegistration;
 pub(super) use messages::Captures;
-pub(super) use messages::{LeanMessage, LeanMessageLog, LeanSnapshotTasks, has_errors};
+pub(super) use messages::{LeanMessage, LeanMessageLog, LeanSnapshotTasks, MatchedMarkersRef, SnapshotTaskObj, has_errors};
 mod options;
 mod term_reader;
 pub(super) use term_reader::TermReader;
@@ -306,6 +306,9 @@ pub struct MetaHost<C: Core> {
     fresh_marks: Vec<(u64, Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>, messages::SavedScope, crate::core::RecursionDepth)>,
     message_scope: Option<messages::Caller>,
     formatting_message: bool,
+    /// While a message is being formatted (`formatting_message`): `isReservedName`'s answers
+    /// ([`reserved::ReservedInFormat`]).
+    reserved_in_format: reserved::ReservedInFormat,
     /// Synchronous `addDecl` kernel refusals returned to Lean code during the current command:
     /// each entry keeps the thrown `Exception.error`'s `MessageData` object and its failure text.
     sync_kernel_refusals: Vec<(Obj, String)>,
@@ -455,6 +458,8 @@ struct TaskCalls<C: Core> {
     fresh_marks: Vec<(u64, Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>, messages::SavedScope, crate::core::RecursionDepth)>,
     message_scope: Option<messages::Caller>,
     forward_depth: usize,
+    formatting_message: bool,
+    reserved_in_format: reserved::ReservedInFormat,
 }
 
 impl<C: Core> TaskContext<C> {
@@ -500,6 +505,8 @@ impl<C: Core> TaskContext<C> {
                 fresh_marks: Vec::new(),
                 message_scope: None,
                 forward_depth: 0,
+                formatting_message: false,
+                reserved_in_format: Default::default(),
             },
         }
     }
@@ -551,7 +558,7 @@ impl<C: Core> TaskContext<C> {
         let c = &mut self.calls;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut h.$f, &mut c.$f);)* } }
         fields!(tasks, const_inits, core_depth, simp_runs, parsing, info_conv, realizing, command, command_aux, adds_native, eval_envs,
-            eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth);
+            eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth, formatting_message, reserved_in_format);
         // Native code holds the cell; the task's Lean caller is its value.
         c.core_state = h.replace_core_state(c.core_state.take());
         // The engine's view of the module's constants is the running native call's.
@@ -666,7 +673,13 @@ impl<C: Core> Host for MetaHost<C> {
         if let Some(hb) = hb { e.m.leave_task_heartbeats(hb); }
         // A realization is the module's whichever branch made it (`dropped_constants`).
         let realized = std::mem::take(&mut e.realized_consts);
-        e.aux_decls.extract_from(decls, |d| !lean.contains(&d.name) && !realized.contains(&d.name)).for_each(drop);
+        let dropped: Vec<crate::name::Name> = e.aux_decls
+            .extract_from(decls, |d| !lean.contains(&d.name) && !realized.contains(&d.name))
+            .map(|d| d.name)
+            .collect();
+        if !dropped.is_empty() {
+            e.m.retract_pending_decide(&dropped);
+        }
         e.realized_consts = realized;
         e.module_aux_lemmas.extract_from(lemmas, |l| !lean.contains(&l.name)).for_each(drop);
         e.module_matchers.extract_from(matchers, |m| !lean.contains(&m.name)).for_each(drop);
@@ -852,7 +865,7 @@ pub(in crate::elab) fn environment_checkpoint<C: Core>() -> EnvironmentCheckpoin
 /// nothing happens when the records, the extension view and Lean's environment are still the saved ones, and the
 /// view keeps its derived lookups.
 /// Drop cached declaration-time realization contexts for declarations no longer present (e.g. after LSP rollback).
-pub(in crate::elab) fn retain_declared_realizations<C: Core>(enabled: &rustc_hash::FxHashMap<crate::name::Name, usize>) {
+pub(in crate::elab) fn retain_declared_realizations<C: Core>(enabled: &super::PersistentMap<crate::name::Name, usize>) {
     if !Meta::<C>::loaded() { return; }
     if let Some(mut m) = Meta::<C>::enter_alone() {
         m.rt.host.exts.retain_declared_realizations(|n| enabled.contains_key(&crate::name::Name(n)));
@@ -1360,7 +1373,7 @@ enum Table {
 /// An attribute the dependencies register.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttrKind {
-    /// A simp set's (`register_simp_attr`).
+    /// Lean's `mkSimpAttr` for the corresponding simp set.
     Simp,
     Other,
 }
@@ -1933,7 +1946,7 @@ fn toolchain_sections(set: &crate::build::deps::DependencySet) -> Vec<([u8; 32],
 /// A toolchain pack takes the place of the individual artifact mappings. Don't read the
 /// latter into the page cache when the build is about to map the pack instead.
 pub(crate) fn has_startup_pack(set: &crate::build::deps::DependencySet) -> bool {
-    if std::env::var_os("LEAP_NO_REGION_PACK").is_some() || !cache_dir().join("region-packs").is_dir() {
+    if region_packs_off() || !cache_dir().join("region-packs").is_dir() {
         return false;
     }
     let (_, pack, index, _) = startup_pack_location(&mut toolchain_sections(set));
@@ -1942,7 +1955,7 @@ pub(crate) fn has_startup_pack(set: &crate::build::deps::DependencySet) -> bool 
 
 /// Pre-build the startup region pack on disk for a toolchain dependency set while the resolver runs.
 pub fn prewarm_startup_pack_from_set(set: &crate::build::deps::DependencySet) {
-    if std::env::var_os("LEAP_NO_REGION_PACK").is_some() || set.modules.len() < 32 {
+    if region_packs_off() || set.modules.len() < 32 {
         return;
     }
     let raw = toolchain_sections(set);
@@ -1967,7 +1980,7 @@ enum StartupPackMatch {
 }
 
 fn prepare_startup_pack(roots: &[String]) -> StartupPackMatch {
-    if std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return StartupPackMatch::None; }
+    if region_packs_off() { return StartupPackMatch::None; }
     // Only write a new pack when building enough modules that lane forking amortizes pack creation,
     // or when building over a cached workspace-prefix set shared across incremental edits.
     let allow_create = is_multi_module_build() || ALLOW_STARTUP_PACK_CREATE.with(std::cell::Cell::get);
@@ -2211,6 +2224,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         fresh_marks: Vec::new(),
         message_scope: None,
         formatting_message: false,
+        reserved_in_format: Default::default(),
         sync_kernel_refusals: Vec::new(),
         log_at_kernel_refusal: None,
         has_tag_depth: 0,
@@ -3679,6 +3693,7 @@ pub(super) fn forget_unseen_constants<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0:
 /// Constants `dropped`, whose bindings left, leave the engine with their auxiliary declarations.
 fn forget_dropped<C: Core>(rt: &mut Rt<MetaHost<C>>, dropped: Vec<Name>) -> Result<(), String> {
     rt.elab().m.forget_consts(&dropped)?;
+    rt.elab().m.retract_pending_decide(&dropped);
     for n in dropped {
         let e = rt.elab();
         e.effects.consts.retain(|c| c.name != n);
@@ -3767,6 +3782,7 @@ fn set_source_file<C: Core>(rt: &mut Rt<MetaHost<C>>, file: &str, source: Obj<le
 
 /// Checkpoint of `LeapMeta`'s cross-command frontend linter `IO.Ref`s
 /// (`frontendLintCommands`, `frontendLinterStates`, `frontendCodeQualityEntryTasks`).
+#[derive(Clone)]
 pub(crate) struct FrontendLinterCheckpoint {
     refs: Vec<(Obj<lean_rt::view::StRef<Any>>, env::State)>,
 }
@@ -4057,6 +4073,7 @@ fn note_file_name_observation<C: Core>(
     if !rt.host.file_name_log.full
         && !rt.elab().end_of_input
         && let Some(index) = rt.elab().top_level_commands.checked_sub(1)
+        && rt.host.file_name_log.last.is_none_or(|last| last <= index)
         && let Some((digest, changed)) = diagnostic_command_digest(rt, c, r, snap_raw, cmd_obs, mod_msgs_mark)
     {
         let log = &mut rt.host.file_name_log;
@@ -4306,6 +4323,9 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
         return Ok(());
     }
     let rt = &mut meta.rt;
+    rt.host.runs = 0;
+    rt.host.run_lmvar_counts.clear();
+    rt.host.info_epoch = 0;
     rt.host.frozen_mctxs.clear();
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
@@ -4359,6 +4379,9 @@ pub fn begin_stand_in_module<C: Core>(
         return Ok(());
     };
     let rt = &mut meta.rt;
+    rt.host.runs = 0;
+    rt.host.run_lmvar_counts.clear();
+    rt.host.info_epoch = 0;
     rt.host.frozen_mctxs.clear();
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
@@ -5021,7 +5044,325 @@ pub(crate) fn toolchain_module(name: &str) -> bool {
 /// This machine's cache of what leap prepares from content: native libraries (`native/`), the interpreter's
 /// prepared code (`prepared/`) and image hashes.
 pub(crate) fn cache_dir() -> std::path::PathBuf {
+    if let Some(dir) = std::env::var_os(RUN_CACHE_DIR) {
+        return std::path::PathBuf::from(dir);
+    }
+    home_cache_dir()
+}
+
+/// The read-only home cache of a run that caches apart from it ([`claim_workspace`]): the one cache whose module
+/// artifacts, index entries, snapshots and native libraries such a run takes without building or checking them again.
+/// What the run's own cache holds, the project could have written, so it is never a reason to skip a check.
+pub(crate) fn cache_base_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os(RUN_CACHE_DIR).map(|_| home_cache_dir())
+}
+
+/// `$HOME/.cache/leap`, whatever cache a run uses: what `leap cache` maintains.
+pub(crate) fn home_cache_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("HOME").expect("HOME")).join(".cache/leap")
+}
+
+/// Names a run's cache ([`claim_workspace`], [`prepare_script_cache`]) for the processes the run starts. Not a setting: a run
+/// sets it, and one that finds it set uses that cache.
+const RUN_CACHE_DIR: &str = "LEAP_RUN_CACHE_DIR";
+
+/// The home cache's entries a run's cache links in: what resolving the workspace and starting a process read, the image
+/// hashes, and the libraries linked from a workspace's own native code (keyed by their inputs' content), but nothing that
+/// lets a module skip its build or its check. Those (artifacts, index entries, snapshots, precompiled module libraries)
+/// the run reads from the home cache itself ([`cache_base_dir`]); region packs and file stamps it does without.
+const RUN_CACHE_LINKED: &[&str] = &[
+    "resolver", "startup", "startup-files", "package-configs", "lake-config", "options", "image-hashes", "toolchains",
+    "native/libraries",
+];
+
+/// When `$HOME/.cache/leap` cannot be written (a verifier's sandbox, whose image warmed it read-only), a command runs in
+/// one workspace over a state of its own. The first workspace a command opens makes its run: [`make_run_cache`] clears
+/// the workspace's `.lake/leap` and caches in `.lake/leap/run-cache`, which the processes the command starts inherit.
+/// The run builds in no other workspace, whose state it has not cleared. The first call comes before the command
+/// starts a thread or a process.
+pub(crate) fn claim_workspace(workspace: &std::path::Path) -> Result<(), String> {
+    let workspace = std::fs::canonicalize(workspace).map_err(|e| format!("{}: {e}", workspace.display()))?;
+    if let Some(run) = std::env::var_os(RUN_CACHE_DIR) {
+        let own = workspace.join(".lake/leap/run-cache");
+        return if std::path::Path::new(&run) == own {
+            Ok(())
+        } else {
+            Err(format!("{} is read-only, and this command caches in {}: it builds in no other workspace, such as {}",
+                home_cache_dir().display(), std::path::Path::new(&run).display(), workspace.display()))
+        };
+    }
+    let Some(home) = read_only_home()? else { return Ok(()) };
+    let dir = make_run_cache(&home, &workspace)
+        .map_err(|e| format!("{} is read-only and no cache could be made in {}/.lake/leap: {e}", home.display(), workspace.display()))?;
+    leap_sys::process::set_env_var(RUN_CACHE_DIR, &dir);
+    Ok(())
+}
+
+/// Whether a command that has started threads (a language server's worker) may build in `workspace`: always while
+/// `$HOME/.cache/leap` can be written, and otherwise only in the workspace its run was made in ([`claim_workspace`]),
+/// which the command must have claimed before it started a thread.
+pub(crate) fn in_run(workspace: &std::path::Path) -> Result<(), String> {
+    if std::env::var_os(RUN_CACHE_DIR).is_some() {
+        return claim_workspace(workspace);
+    }
+    match read_only_home()? {
+        None => Ok(()),
+        Some(home) => Err(format!("{} is read-only: start the language server with `leap serve` in {}, which clears its \
+            .lake/leap and caches there", home.display(), workspace.display())),
+    }
+}
+
+/// A cache of its own in the temporary directory, removed when the process exits, for a command that runs a script and
+/// builds in no workspace (`lean --run`) while `$HOME/.cache/leap` cannot be written. Called before the command starts
+/// a thread or a process.
+pub(crate) fn prepare_script_cache() -> Result<(), String> {
+    if std::env::var_os(RUN_CACHE_DIR).is_some() {
+        return Ok(());
+    }
+    let Some(home) = read_only_home()? else { return Ok(()) };
+    let dir = std::env::temp_dir().join(format!("leap-run-{}-{}", std::process::id(), unique_suffix()));
+    let made = std::fs::create_dir(&dir).and_then(|()| {
+        leap_sys::process::remove_dir_at_exit(dir.clone());
+        RUN_CACHE_LINKED.iter().try_for_each(|sub| link_tree(&home.join(sub), &dir.join(sub)))
+    });
+    made.map_err(|e| format!("{} is read-only and no cache could be made in {}: {e}", home.display(), dir.display()))?;
+    leap_sys::process::set_env_var(RUN_CACHE_DIR, &dir);
+    Ok(())
+}
+
+/// The home cache when it cannot be written, probed once per process.
+pub(crate) fn read_only_home() -> Result<Option<std::path::PathBuf>, String> {
+    static PROBED: std::sync::OnceLock<Result<Option<std::path::PathBuf>, String>> = std::sync::OnceLock::new();
+    PROBED.get_or_init(|| {
+        if std::env::var_os("HOME").is_none() {
+            return Ok(None);
+        }
+        let home = home_cache_dir();
+        match writable(&home) {
+            Ok(writable) => Ok((!writable).then_some(home)),
+            Err(e) => Err(format!("cannot tell whether {} is writable: {e}", home.display())),
+        }
+    }).clone()
+}
+
+/// Whether `dir` can be written, made if missing: `Ok(false)` only for a refusal (read-only filesystem, no permission),
+/// any other failure (a full disk) an error rather than a reason to cache elsewhere. The probe is an unnamed file
+/// (`O_TMPFILE`), so processes sharing the directory cannot collide on it.
+fn writable(dir: &std::path::Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let refused = |e: &std::io::Error| {
+        matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem)
+            || e.raw_os_error() == Some(libc::EPERM)
+    };
+    match std::fs::create_dir_all(dir) {
+        Ok(()) => {}
+        Err(e) if refused(&e) => return Ok(false),
+        Err(e) => return Err(e),
+    }
+    match std::fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_TMPFILE).open(dir) {
+        Ok(_) => Ok(true),
+        Err(e) if refused(&e) => Ok(false),
+        Err(e) if e.raw_os_error() == Some(libc::EOPNOTSUPP) || e.raw_os_error() == Some(libc::EISDIR) => {
+            // A filesystem without O_TMPFILE: a named probe no other process picks.
+            let probe = dir.join(format!(".write-probe-{}-{}", std::process::id(), unique_suffix()));
+            match std::fs::File::create_new(&probe) {
+                Ok(_) => std::fs::remove_file(&probe).map(|()| true),
+                Err(e) if refused(&e) => Ok(false),
+                Err(e) => Err(e),
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn unique_suffix() -> String {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    format!("{nanos:x}")
+}
+
+/// The cache of a run in `workspace` (canonical): `.lake/leap/run-cache`, with [`RUN_CACHE_LINKED`] linked from
+/// `base` ([`link_tree`]). The run holds `.lake/leap/run.lock` until it exits, waiting for another run in the workspace
+/// to end, and first removes everything else in `.lake/leap`. The project can write `.lake`, so nothing found there
+/// before the run is read: not a cache, a dependency set or its memo, a plan, or a module's checkpoint from an earlier
+/// build. A `.lake` that is a link is refused, so the removal stays in the workspace.
+fn make_run_cache(base: &std::path::Path, workspace: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let lake = workspace.join(".lake");
+    match std::fs::create_dir(&lake) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e),
+    }
+    if !std::fs::symlink_metadata(&lake)?.is_dir() {
+        return Err(std::io::Error::other(format!("{} is not a directory", lake.display())));
+    }
+    // A link in place of `leap` or the lock is replaced, and what it points to is left alone.
+    let replace_unless = |path: &std::path::Path, keep: fn(&std::fs::FileType) -> bool| -> std::io::Result<()> {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if keep(&meta.file_type()) => Ok(()),
+            Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
+            Ok(_) => std::fs::remove_file(path),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        }
+    };
+    let state = lake.join("leap");
+    replace_unless(&state, std::fs::FileType::is_dir)?;
+    std::fs::create_dir_all(&state)?;
+    let lock_path = state.join("run.lock");
+    replace_unless(&lock_path, std::fs::FileType::is_file)?;
+    let lock = std::fs::OpenOptions::new().create(true).write(true).custom_flags(libc::O_NOFOLLOW).open(&lock_path)?;
+    if lock.try_lock().is_err() {
+        eprintln!("waiting for another leap run in {} to end", workspace.display());
+        lock.lock()?;
+    }
+    // Held until the process exits.
+    std::mem::forget(lock);
+    for entry in std::fs::read_dir(&state)? {
+        let entry = entry?;
+        if entry.file_name() == "run.lock" {
+            continue;
+        }
+        if entry.file_type()?.is_dir() { std::fs::remove_dir_all(entry.path())? } else { std::fs::remove_file(entry.path())? }
+    }
+    let dir = state.join("run-cache");
+    std::fs::create_dir(&dir)?;
+    for sub in RUN_CACHE_LINKED {
+        link_tree(&base.join(sub), &dir.join(sub))?;
+    }
+    Ok(dir)
+}
+
+/// `snapshot` (canonical), where a build adds what it derives from it (parser plans, views): itself, or in a run that
+/// caches apart from its read-only home cache, for a snapshot outside the run's own cache (the home cache's, or one
+/// bundled with the installation), its mirror in the run's own cache ([`link_tree`]), whose files are the snapshot's
+/// and whose additions are the run's. The kernel image and the snapshot's own data are read from the snapshot itself.
+pub(crate) fn writable_snapshot(snapshot: &std::path::Path) -> std::path::PathBuf {
+    if cache_base_dir().is_none() {
+        return snapshot.to_path_buf();
+    }
+    let own = cache_dir();
+    if snapshot.starts_with(std::fs::canonicalize(&own).unwrap_or(own)) {
+        return snapshot.to_path_buf();
+    }
+    let key = blake3::hash(snapshot.as_os_str().as_encoded_bytes()).to_hex();
+    let mirror = cache_dir().join("snapshot-mirrors").join(&key[..32]);
+    if mirror.is_dir() {
+        return mirror;
+    }
+    // Made beside its place and renamed into it; a concurrent process of the run may have made it first.
+    let staging = mirror.with_extension(format!("tmp-{}-{}", std::process::id(), unique_suffix()));
+    let made = std::fs::create_dir_all(mirror.parent().expect("the mirrors' directory"))
+        .and_then(|()| link_tree(snapshot, &staging))
+        .and_then(|()| match std::fs::rename(&staging, &mirror) {
+            Err(_) if mirror.is_dir() => std::fs::remove_dir_all(&staging),
+            done => done,
+        });
+    made.unwrap_or_else(|e| panic!("mirroring {} in {}: {e}", snapshot.display(), mirror.display()));
+    mirror
+}
+
+/// `from` at `to`: a directory made with its entries linked in turn, a file linked, a link copied, and a lock, lease or
+/// build marker copied, since a run opens those to write. Nothing when `from` is missing.
+fn link_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    let kind = match std::fs::symlink_metadata(from) {
+        Ok(meta) => meta.file_type(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if kind.is_dir() {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            link_tree(&entry.path(), &to.join(entry.file_name()))?;
+        }
+    } else if kind.is_symlink() {
+        std::os::unix::fs::symlink(std::fs::read_link(from)?, to)?;
+    } else if from.extension().is_some_and(|x| x == "lock" || x == "lease" || x == "build") {
+        // Written beside its place and renamed into it, so an interrupted copy is never taken for the file.
+        let staging = to.with_extension(format!("tmp-{}", std::process::id()));
+        std::fs::copy(from, &staging)?;
+        let mut perms = std::fs::metadata(&staging)?.permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o644);
+        std::fs::set_permissions(&staging, perms)?;
+        std::fs::rename(&staging, to)?;
+    } else {
+        std::os::unix::fs::symlink(from, to)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod run_cache_tests {
+    use super::{make_run_cache, writable};
+
+    /// A run's cache is made new, and the workspace's leap state goes with it: a cache, a dependency set's memo or a
+    /// checkpoint the project planted or an interrupted run left is removed rather than read, and the home cache's
+    /// entries that could make a module skip its build or check are not linked in at all.
+    #[test]
+    fn a_run_starts_from_no_state_and_links_no_trusted_directory() {
+        let root = std::env::temp_dir().join(format!("leap-run-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, ws) = (root.join("home"), root.join("ws"));
+        for dir in ["resolver/abc", "startup/k", "artifacts/00", "index", "snapshots/s", "native/precompiled", "native/libraries"] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+        }
+        std::fs::write(home.join("resolver/abc/plan.json"), "{}").unwrap();
+        std::fs::write(home.join("startup/k/image"), "image").unwrap();
+        std::fs::write(home.join("startup/k.lease"), "").unwrap();
+        std::fs::write(home.join("image-hashes"), "").unwrap();
+        std::fs::write(home.join("native/libraries/ab.so"), "").unwrap();
+        std::fs::write(home.join("index/aa"), "{}").unwrap();
+        let state = ws.join(".lake/leap");
+        // What a checkout can bring along: a pre-filled cache (an interrupted run's, truncated), a dependency set's memo
+        // naming a set of its own, a set and a published checkpoint.
+        std::fs::create_dir_all(state.join("run-cache/index")).unwrap();
+        std::fs::write(state.join("run-cache/index/aa"), "{\"artifact\": \"tru").unwrap();
+        std::fs::create_dir_all(state.join("dep-memos")).unwrap();
+        std::fs::write(state.join("dependency-set.json"), "{\"set\": \"/elsewhere\"}").unwrap();
+        std::fs::create_dir_all(state.join("set/artifacts")).unwrap();
+        std::fs::create_dir_all(state.join("build/checkpoints")).unwrap();
+        let dir = make_run_cache(&home, &ws).unwrap();
+        assert_eq!(dir, state.join("run-cache"));
+        let mut left: Vec<_> = std::fs::read_dir(&state).unwrap().map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["run-cache", "run.lock"], "the workspace's state before the run");
+        assert!(!dir.join("index").exists(), "a planted cache");
+        assert_eq!(std::fs::read_link(dir.join("resolver/abc/plan.json")).unwrap(), home.join("resolver/abc/plan.json"));
+        assert_eq!(std::fs::read_link(dir.join("image-hashes")).unwrap(), home.join("image-hashes"));
+        assert_eq!(std::fs::read_link(dir.join("native/libraries/ab.so")).unwrap(), home.join("native/libraries/ab.so"));
+        let lease = std::fs::symlink_metadata(dir.join("startup/k.lease")).unwrap();
+        assert!(lease.is_file() && !lease.permissions().readonly(), "a lease is the run's own file");
+        for trusted in ["artifacts", "index", "snapshots", "native/precompiled"] {
+            assert!(!dir.join(trusted).exists(), "{trusted} linked into a run's cache");
+        }
+        // The run holds the workspace until it ends.
+        let lock = std::fs::File::open(state.join("run.lock")).unwrap();
+        assert!(lock.try_lock().is_err(), "another run in the workspace");
+        // A project that makes `.lake/leap` a link elsewhere: the link is replaced, its target untouched.
+        let elsewhere = root.join("elsewhere");
+        std::fs::create_dir_all(elsewhere.join("leap/planted")).unwrap();
+        let ws2 = root.join("ws2");
+        std::fs::create_dir_all(ws2.join(".lake")).unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("leap"), ws2.join(".lake/leap")).unwrap();
+        make_run_cache(&home, &ws2).unwrap();
+        assert!(!std::fs::symlink_metadata(ws2.join(".lake/leap")).unwrap().file_type().is_symlink());
+        assert!(elsewhere.join("leap/planted").is_dir());
+        // One that makes `.lake` a link: refused, its target untouched.
+        let ws3 = root.join("ws3");
+        std::fs::create_dir_all(&ws3).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, ws3.join(".lake")).unwrap();
+        assert!(make_run_cache(&home, &ws3).is_err());
+        assert!(elsewhere.join("leap/planted").is_dir());
+        assert_eq!(writable(&root).ok(), Some(true));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+/// Whether region packs are off: by `LEAP_NO_REGION_PACK`, or in a run that caches in its workspace, whose packs the
+/// project could have written ([`cache_base_dir`]).
+pub(crate) fn region_packs_off() -> bool {
+    std::env::var_os("LEAP_NO_REGION_PACK").is_some() || cache_base_dir().is_some()
 }
 
 /// The startup cache directory of `key` (`startup/` in [`cache_dir`], named by the key's first 16 bytes), created and
@@ -5311,7 +5652,7 @@ pub(crate) fn run_main<C: Core>(e: &mut Elab<C>, args: &[String], app_path: &str
     let after_rename = std::env::var_os("LEAP_OBSERVED_AFTER_RENAME").map(std::path::PathBuf::from);
     let after_sep = std::env::var_os("LEAP_OBSERVED_AFTER_SEP").map(std::path::PathBuf::from);
     let after_out = std::env::var_os("LEAP_OBSERVED_AFTER_OUT").map(std::path::PathBuf::from);
-    meta.rt.io.start_observing_with_after(until, after_rename, after_sep);
+    meta.rt.io.start_observing_with_values(until, after_rename, after_sep);
     let result = env::run_module_main(&mut meta.rt, args, app_path).map_err(|lean_rt::interp::Trap(msg)| msg);
     meta.rt.io.clear_path_redirect();
     let record = meta.rt.io.take_observed().expect("the program's observations");
@@ -5809,11 +6150,29 @@ pub fn run_instructions<C: Core>() -> [u64; 2] {
     [native, ir]
 }
 
-/// Forget the declaration's terms, metavariables and contexts: the store discards them.
 /// Print what `LEAP_PROFILE_META`'s profile sampled since the last report, and restart it.
 pub fn report_profile<C: Core>() {
     if let Some(mut m) = Meta::<C>::enter_alone() {
         report_profile_of(&mut m);
+    }
+}
+
+/// The zygote, before forking a lane: print what `LEAP_PROFILE_META`'s profile and `LEAP_PROFILE_BUILD`'s categories
+/// sampled in the zygote since its last report, so that the lane, which inherits them, starts with empty ones.
+pub fn report_zygote_profile<C: Core>() {
+    if !Meta::<C>::loaded() { return; }
+    if let Some(mut m) = Meta::<C>::enter_alone() && (m.rt.profile.is_some() || m.rt.categories.is_some()) {
+        eprintln!("meta layer profile of the zygote since its previous fork:");
+        report_profile_of(&mut m);
+    }
+}
+
+/// A lane the zygote forked: `LEAP_PROFILE_META`'s profile samples the lane's own instruction counter, which starts
+/// again at the fork ([`crate::instr::after_fork`]).
+pub fn restart_profile_in_lane<C: Core>() {
+    if !Meta::<C>::loaded() { return; }
+    if let Some(mut m) = Meta::<C>::enter_alone() && let Some((every, clock)) = m.rt.profile.as_ref().map(|p| (p.every, p.clock)) {
+        m.rt.profile = Some(lean_rt::interp::Profile::new(every, clock));
     }
 }
 
@@ -6059,6 +6418,73 @@ impl<C: Core> Meta<C> {
         // Lean's `elabCommand`: elaborators that all decline, or none at all.
         if es.is_empty() { err(format!("elaboration function for '{kind}' has not been implemented")) } else { err(format!("unexpected syntax {kind}")) }
     }
+}
+
+/// Frozen per-command linter inputs captured while the command's declarations check asynchronously in the
+/// background kernel worker, flushed once that kernel batch drains.
+pub(crate) struct PendingCommandLint {
+    frozen_env: Obj,
+    stx: Obj<lean_rt::views::Syntax>,
+    trees: Obj<lean_rt::view::Array<lean_rt::views::InfoTree>>,
+    lazy: Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::views::InfoTree>>>,
+    pub(crate) top_ref: crate::syntax::Syntax,
+    command_pos: u32,
+    command_scope: u64,
+    quot: super::hygiene::SavedQuotScope,
+    saved_options: options::SavedOptions,
+    scope: super::Scope,
+    scopes: Vec<super::command::OuterScope>,
+    scope_generation: u64,
+    file_namespaces: super::PersistentSet<Name>,
+    suppress_elab_errors: bool,
+    messages: super::log::MessageLog,
+    task_logs: Vec<super::TaskLog>,
+    decl_kernel: rustc_hash::FxHashMap<Name, super::DeclKernelPos>,
+    output: Option<super::log::CommandOutput>,
+    refused_exponents: Vec<num_bigint::BigUint>,
+    linter_realized: rustc_hash::FxHashSet<Name>,
+    async_realized: super::PersistentSet<Name>,
+    branch_realized: rustc_hash::FxHashSet<Name>,
+    dropped_realized: super::PersistentSet<Name>,
+    branch_only_realized: super::PersistentSet<Name>,
+    private_realizations: super::PersistentSet<Name>,
+    realized_consts: super::PersistentSet<Name>,
+    realized_by: super::PersistentMap<Name, super::Realization>,
+    realization_env_len: super::PersistentMap<Name, usize>,
+    realization_owners_generation: u64,
+    proof_branches: super::PersistentMap<Name, std::rc::Rc<[Name]>>,
+    eqn_thm_owner: im::HashMap<Name, Name>,
+    declaration_options: super::PersistentMap<Name, (crate::meta::Opts, options::ScopeOptions)>,
+    marked_meta: super::MarkedMeta,
+    extern_decls: super::PersistentSet<Name>,
+    top_level_commands: usize,
+    command_aux_name_idx: usize,
+    pub(crate) all: Vec<Name>,
+    decl_refs: rustc_hash::FxHashMap<Name, crate::syntax::Syntax>,
+    suppressed_decls: rustc_hash::FxHashSet<Name>,
+    parser_view: Option<super::syntax_cmds::elab_host::ParserView>,
+}
+
+fn syntax_has_kind(stx: &crate::syntax::Syntax, kind: Name) -> bool {
+    match &*stx.0 {
+        crate::syntax::Node::Node(k, args) => *k == kind || args.iter().any(|a| syntax_has_kind(a, kind)),
+        _ => false,
+    }
+}
+
+fn has_stateful_linters<C: Core>(rt: &mut Rt<MetaHost<C>>) -> bool {
+    let Some(f) = rt.find_str("Lean.Elab.Command.statefulLintersRef") else { return false };
+    let Ok(r) = rt.call_objs(f, Vec::new()) else { return false };
+    let Some(cell) = r.borrow().as_any_ref() else { return false };
+    let arr = cell.get_owned();
+    arr.borrow().as_array().is_some_and(|a| a.len() > 0)
+}
+
+struct PreparedFrontendLinters {
+    stx: Obj<lean_rt::views::Syntax>,
+    trees: Obj<lean_rt::view::Array<lean_rt::views::InfoTree>>,
+    lazy: Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::views::InfoTree>>>,
+    kept_trees: Vec<crate::elab::info_tree::LeanTree>,
 }
 
 impl<C: Core> Elab<C> {
@@ -6313,13 +6739,18 @@ impl<C: Core> Elab<C> {
     /// Run stock's command linters on the info trees collected by the file frontend.
     pub(crate) fn lean_meta_frontend_linters(&mut self, stx: &crate::syntax::Syntax) -> R<()> {
         let r = self.lean_meta_frontend_linters_with_trees(stx).map(|_| ());
+        self.clear_linted_trees();
+        r
+    }
+
+    /// The command's info trees, done with once its linters ran.
+    pub(crate) fn clear_linted_trees(&mut self) {
         self.info.trees.clear();
         self.info.assignment.clear();
         self.info.lazy.clear();
         if let Some(mut m) = Meta::<C>::enter_alone() {
             m.rt.host.frozen_mctxs.forget_tactics();
         }
-        r
     }
 
     /// Run stock's command linters and also return the converted frozen Lean `InfoTree`s for the LSP
@@ -6331,58 +6762,292 @@ impl<C: Core> Elab<C> {
         self.with_command_aux_names(|me| me.lean_meta_frontend_linters_with_trees_inner(stx))
     }
 
-    fn lean_meta_frontend_linters_with_trees_inner(
+    fn prepare_frontend_linters(
         &mut self,
         stx: &crate::syntax::Syntax,
-    ) -> R<Vec<crate::elab::info_tree::LeanTree>> {
+    ) -> R<Option<PreparedFrontendLinters>> {
         // The frontend's trees stay the elaborator's; the conversion reads them while the elaborator is the runtime's.
         let (trees, holes) = (std::mem::take(&mut self.info.trees), std::mem::take(&mut self.info.assignment));
         let Some(mut meta) = Meta::enter(self) else {
             (self.info.trees, self.info.assignment) = (trees, holes);
-            return Ok(Vec::new());
+            return Ok(None);
         };
-        let mut kept_trees: Vec<crate::elab::info_tree::LeanTree> = Vec::new();
-        let result = (|| {
+        let prepared: Result<PreparedFrontendLinters, String> = (|| {
             let prof_linters = meta.rt.profile.is_some() || meta.rt.categories.is_some();
             let timing = prof_linters.then(|| (crate::instr::count(), std::time::Instant::now()));
             // The proof trees of the command's asynchronous theorems are holes the linters fill (`substituteLazy`)
             // only when they wait for the command's tasks, as `elabAsync` leaves them.
-            let mut lazy: Vec<_> = std::mem::take(&mut meta.rt.elab().info.lazy).into_iter().map(|b| (b.0, b.1.0)).collect();
+            let mut lazy: Vec<_> = meta.rt.elab().info.lazy.iter().map(|b| (b.0.clone(), b.1.0.clone())).collect();
             let converted = info::convert_lazy(&mut meta.rt, &trees, &holes, &mut lazy);
-            let converted_timing = timing.map(|(start, started)| {
-                let (at, now) = (crate::instr::count(), std::time::Instant::now());
-                meta.rt.host.linter_instructions[0] += at - start;
-                meta.rt.host.linter_time[0] += now - started;
-                (at, now)
-            });
+            if let Some((start, started)) = timing {
+                meta.rt.host.linter_instructions[0] += crate::instr::count() - start;
+                meta.rt.host.linter_time[0] += started.elapsed();
+            }
             let el = meta.rt.elab();
             (el.info.trees, el.info.assignment) = (trees, holes);
             let trees = converted.map_err(|Trap(t)| format!("linter info trees: {t}"))?;
             let array = info::tree_array(&trees);
-            kept_trees = info::substitute_lazy(trees, &lazy);
+            let kept_trees = info::substitute_lazy(trees, &lazy);
             let lazy: Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::views::InfoTree>>> =
                 Obj::array_of(lazy.into_iter().map(|(id, t)| Obj::pair(id, t)));
             let stx = syntax::to_lean_cached(&mut meta.rt.host, stx);
-            let outer = meta.rt.elab().begin_lint_realized();
+            Ok(PreparedFrontendLinters { stx, trees: array, lazy, kept_trees })
+        })();
+        drop(meta);
+        match prepared {
+            Ok(p) => Ok(Some(p)),
+            Err(message) => err(message),
+        }
+    }
+
+    fn run_prepared_frontend_linters(
+        &mut self,
+        stx: Obj<lean_rt::views::Syntax>,
+        array: Obj<lean_rt::view::Array<lean_rt::views::InfoTree>>,
+        lazy: Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::views::InfoTree>>>,
+        use_existing_lint_realized: bool,
+        take_records: bool,
+    ) -> R<()> {
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let result = (|| {
+            let prof_linters = meta.rt.profile.is_some() || meta.rt.categories.is_some();
+            let timing = prof_linters.then(|| (crate::instr::count(), std::time::Instant::now()));
+            let outer = (!use_existing_lint_realized).then(|| meta.rt.elab().begin_lint_realized());
             let r = meta.run_lean_command_impl(crate::meta::Ctx(0), stx.clone(), |rt, spec| {
                 lean_rt::calls::run_frontend_linters(rt, spec, stx.clone(), array.clone(), lazy.clone(), lean_rt::typed::Erased)
             });
-            meta.rt.elab().end_lint_realized(outer);
-            if let Some((converted_at, converted_time)) = converted_timing {
-                meta.rt.host.linter_instructions[1] += crate::instr::count() - converted_at;
-                meta.rt.host.linter_time[1] += converted_time.elapsed();
+            if let Some(outer) = outer {
+                meta.rt.elab().end_lint_realized(outer);
+            }
+            if let Some((start, started)) = timing {
+                meta.rt.host.linter_instructions[1] += crate::instr::count() - start;
+                meta.rt.host.linter_time[1] += started.elapsed();
             }
             r
         })();
         drop(meta);
         match result {
             Ok(Some(records)) => {
-                self.take_records(records)?;
-                Ok(kept_trees)
+                if take_records {
+                    self.take_records(records)?;
+                }
+                Ok(())
             }
             Ok(None) => err("unsupported frontend linter command"),
             Err(message) => err(message),
         }
+    }
+
+    fn lean_meta_frontend_linters_with_trees_inner(
+        &mut self,
+        stx: &crate::syntax::Syntax,
+    ) -> R<Vec<crate::elab::info_tree::LeanTree>> {
+        let Some(prepared) = self.prepare_frontend_linters(stx)? else {
+            return Ok(Vec::new());
+        };
+        self.run_prepared_frontend_linters(prepared.stx, prepared.trees, prepared.lazy, false, true)?;
+        Ok(prepared.kept_trees)
+    }
+
+    /// Capture the current command's frozen environment, info trees, messages and scope so its linters
+    /// can run after its background kernel batch finishes. Returns `None` when the meta layer is off.
+    pub(crate) fn capture_pending_lint(
+        &mut self,
+        top_ref: &crate::syntax::Syntax,
+        all: Vec<Name>,
+    ) -> R<Option<(PendingCommandLint, Vec<crate::elab::info_tree::LeanTree>)>> {
+        let Some(prepared) = self.prepare_frontend_linters(top_ref)? else {
+            return Ok(None);
+        };
+        self.clear_linted_trees();
+        self.freeze_diagnostics();
+        let guard_kind = self.m.n("Lean.guardMsgsCmd");
+        let is_guard = syntax_has_kind(top_ref, guard_kind);
+        let module = self.module;
+        let (frozen_env, has_stateful) = {
+            let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
+            let has_stateful = !is_guard && has_stateful_linters(&mut meta.rt);
+            let frozen = env::freeze_current(&mut meta.rt, module);
+            drop(meta);
+            let frozen = frozen.map_err(|Trap(t)| crate::meta::Ex::error(format!("freeze lint context: {t}")))?;
+            (frozen, has_stateful)
+        };
+        // Stock `runLintersAsync` (skipped on partial syntax under `suppressElabErrors`) and
+        // `runStatefulLintersAsync` each advance the parent command's `auxDeclNGen` via `wrapAsync`
+        // when spawning their linter task (both skipped for `#guard_msgs`).
+        let command_aux_name_idx = self.with_command_aux_names(|me| {
+            let idx = me.aux_name_idx;
+            if !is_guard {
+                me.aux_name_idx += usize::from(!me.suppress_elab_errors) + usize::from(has_stateful);
+            }
+            idx
+        });
+        let mut decl_refs = rustc_hash::FxHashMap::default();
+        let mut suppressed_decls = rustc_hash::FxHashSet::default();
+        for &n in &all {
+            if let Some(r) = self.decl_refs.get(&n) {
+                decl_refs.insert(n, r.clone());
+            }
+            if self.suppressed_decls.contains(&n) {
+                suppressed_decls.insert(n);
+            }
+        }
+        let pending = PendingCommandLint {
+            frozen_env,
+            stx: prepared.stx,
+            trees: prepared.trees,
+            lazy: prepared.lazy,
+            top_ref: top_ref.clone(),
+            command_pos: self.command_pos,
+            command_scope: self.command_scope,
+            quot: super::hygiene::save_quot_scope(),
+            saved_options: options::SavedOptions::capture(),
+            scope: self.scope.clone(),
+            scopes: self.scopes.clone(),
+            scope_generation: self.scope_generation,
+            file_namespaces: self.file_namespaces.clone(),
+            suppress_elab_errors: self.suppress_elab_errors,
+            messages: std::mem::take(&mut self.messages),
+            task_logs: std::mem::take(&mut self.task_logs),
+            decl_kernel: {
+                self.sorry_marker_decls.clear();
+                self.task_had_err_or_sorry = false;
+                std::mem::take(&mut self.decl_kernel)
+            },
+            output: self.take_command_output(),
+            refused_exponents: self.m.take_refused_exponents(),
+            linter_realized: self.take_lint_realized(),
+            async_realized: self.async_realized.clone(),
+            branch_realized: self.branch_realized.clone(),
+            dropped_realized: self.dropped_realized.clone(),
+            branch_only_realized: self.branch_only_realized.clone(),
+            private_realizations: self.private_realizations.clone(),
+            realized_consts: self.realized_consts.clone(),
+            realized_by: self.realized_by.clone(),
+            realization_env_len: self.realization_env_len.clone(),
+            realization_owners_generation: self.realization_owners_generation,
+            proof_branches: self.proof_branches.clone(),
+            eqn_thm_owner: self.eqn_thm_owner.clone(),
+            declaration_options: self.declaration_options.clone(),
+            marked_meta: self.marked_meta.clone(),
+            extern_decls: self.extern_decls.clone(),
+            top_level_commands: self.top_level_commands,
+            command_aux_name_idx,
+            all,
+            decl_refs,
+            suppressed_decls,
+            parser_view: self.parser_view.clone(),
+        };
+        Ok(Some((pending, prepared.kept_trees)))
+    }
+
+    /// Run a deferred command's kernel refusal logging and frontend linters inside its frozen context,
+    /// returning its finished command message log and any extra errors.
+    pub(crate) fn run_deferred_lint(
+        &mut self,
+        pending: PendingCommandLint,
+        refusals: Vec<crate::kernel::worker::Refusal>,
+        log_lint_error: bool,
+    ) -> R<(super::log::MessageLog, Vec<String>)> {
+        let PendingCommandLint {
+            frozen_env, stx, trees, lazy, top_ref, command_pos, command_scope, quot, saved_options,
+            scope, scopes, scope_generation, file_namespaces, suppress_elab_errors, messages, task_logs,
+            decl_kernel, output, refused_exponents,
+            linter_realized, async_realized, branch_realized, dropped_realized, branch_only_realized,
+            private_realizations, realized_consts, realized_by, realization_env_len,
+            realization_owners_generation, proof_branches, eqn_thm_owner, declaration_options,
+            marked_meta, extern_decls,
+            top_level_commands, command_aux_name_idx, all: _, decl_refs, suppressed_decls, parser_view,
+        } = pending;
+        let hb = self.m.enter_realization_heartbeats();
+        let res = (|| -> R<(super::log::MessageLog, Vec<String>)> {
+            let Some(mut meta) = Meta::enter(self) else {
+                return Ok((messages, Vec::new()));
+            };
+            let rt = &mut meta.rt;
+            let setup_ref = top_ref.clone();
+            let inner = env::with_lint_scope(
+                rt,
+                frozen_env.borrow(),
+                move |elab, outer| {
+                    elab.in_file = outer.in_file;
+                    elab.file_text = outer.file_text.clone();
+                    std::mem::swap(&mut elab.file_lines, &mut outer.file_lines);
+                    std::mem::swap(&mut elab.project_options, &mut outer.project_options);
+                    std::mem::swap(&mut elab.builtin_simprocs, &mut outer.builtin_simprocs);
+                    std::mem::swap(&mut elab.extra_mod_uses_of, &mut outer.extra_mod_uses_of);
+                    elab.scope = scope;
+                    elab.scopes = scopes;
+                    elab.scope_generation = scope_generation;
+                    elab.file_namespaces = file_namespaces;
+                    elab.command_pos = command_pos;
+                    elab.command_scope = command_scope;
+                    elab.suppress_elab_errors = suppress_elab_errors;
+                    elab.messages = messages;
+                    elab.task_logs = task_logs;
+                    elab.decl_kernel = decl_kernel;
+                    elab.set_command_output(output);
+                    elab.linter_realized = linter_realized;
+                    elab.async_realized = async_realized;
+                    elab.branch_realized = branch_realized;
+                    elab.dropped_realized = dropped_realized;
+                    elab.branch_only_realized = branch_only_realized;
+                    elab.private_realizations = private_realizations;
+                    elab.realized_consts = realized_consts;
+                    elab.realized_by = realized_by;
+                    elab.realization_env_len = realization_env_len;
+                    elab.realization_owners_generation = realization_owners_generation;
+                    elab.proof_branches = proof_branches;
+                    elab.eqn_thm_owner = eqn_thm_owner;
+                    elab.declaration_options = declaration_options;
+                    elab.marked_meta = marked_meta;
+                    elab.extern_decls = extern_decls;
+                    elab.top_level_commands = top_level_commands;
+                    elab.command_aux_name_idx = command_aux_name_idx;
+                    elab.decl_refs = decl_refs;
+                    elab.suppressed_decls = suppressed_decls;
+                    elab.parser_view = parser_view;
+                    elab.replace_ref(setup_ref);
+                },
+                move |elab| {
+                    super::hygiene::with_quot_scope(quot, || {
+                        saved_options.with(|| -> R<(super::log::MessageLog, Vec<String>)> {
+                            elab.prepare_async_linter_tasks(refusals)?;
+                            let lint_res = elab.with_command_aux_names(|me| {
+                                me.run_prepared_frontend_linters(stx, trees, lazy, true, false)
+                            });
+                            if let Err(x) = lint_res {
+                                if log_lint_error {
+                                    let _ = elab.with_ref(&top_ref, |e| e.log_command_exception(x));
+                                } else {
+                                    return Err(x);
+                                }
+                            }
+                            let exp_res = elab.log_refused_exponents_list(refused_exponents);
+                            let (msgs, mut extra_errors) = elab.finish_command_log();
+                            if let Err(e) = exp_res {
+                                extra_errors.push(format!("exponent warnings: {e:?}"));
+                            }
+                            Ok((msgs, extra_errors))
+                        })
+                    })
+                },
+                |elab, outer| {
+                    std::mem::swap(&mut elab.file_lines, &mut outer.file_lines);
+                    std::mem::swap(&mut elab.project_options, &mut outer.project_options);
+                    std::mem::swap(&mut elab.builtin_simprocs, &mut outer.builtin_simprocs);
+                    std::mem::swap(&mut elab.extra_mod_uses_of, &mut outer.extra_mod_uses_of);
+                },
+            );
+            drop(meta);
+            match inner {
+                Ok(r) => r,
+                Err(Trap(t)) => err(format!("deferred lint: {t}")),
+            }
+        })();
+        drop(frozen_env);
+        self.m.leave_realization_heartbeats(hb);
+        res
     }
 
     pub(crate) fn lean_meta_lsp_env_snapshot(&mut self) -> Result<lean_rt::obj::Obj, String> {
@@ -7110,6 +7775,10 @@ impl<C: Core> Elab<C> {
     /// reference, each kind once in the command's message log.
     pub(crate) fn log_refused_exponents(&mut self) -> R<()> {
         let refused = self.m.take_refused_exponents();
+        self.log_refused_exponents_list(refused)
+    }
+
+    pub(in crate::elab) fn log_refused_exponents_list(&mut self, refused: Vec<num_bigint::BigUint>) -> R<()> {
         if refused.is_empty() { return Ok(()); }
         let reference = self.get_ref().clone();
         let lctx = self.m.lctx();
@@ -7808,6 +8477,30 @@ impl<C: Core> Elab<C> {
         Ok(Some((text, info)))
     }
 
+    /// Reject a declaration carrying metavariables or free variables before sending it to the kernel,
+    /// matching stock Lean's `declHasMVars` / `declHasFVars` kernel exceptions.
+    pub(super) fn native_decl_open_refusal(&mut self, c: &crate::env::Const) -> R<Option<crate::meta::Ex>> {
+        let st = self.m.st_ref();
+        let found = std::iter::once(c.ty).chain(c.value_if_ready()).find_map(|e| {
+            if st.ex.has_any_mvar(e) {
+                Some((3usize, e, "declaration has metavariables"))
+            } else if st.ex.has_fvar(e) {
+                Some((4usize, e, "declaration has free variables"))
+            } else {
+                None
+            }
+        });
+        let Some((kind, term, fallback)) = found else { return Ok(None) };
+        if let Some(mut meta) = Meta::enter(self) {
+            let rt = &mut meta.rt;
+            let opts = options::caller(rt).map_err(crate::meta::Ex::trap)?;
+            let text = kernel_exception::decl_term_text(rt, kind, c.name, term, opts.borrow()).map_err(crate::meta::Ex::trap)?;
+            return Ok(Some(crate::meta::Ex::error(format!("(kernel) {text}"))));
+        }
+        let name = self.m.st_ref().names.display(c.name);
+        Ok(Some(crate::meta::Ex::error(format!("(kernel) {fallback} '{name}'"))))
+    }
+
     pub(super) fn preliminary_decl_info(&mut self, c: &crate::env::Const) -> R<env::State> {
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("kernel refusal without the meta layer"))?;
         env::preliminary_constant(&mut meta.rt, c).map_err(crate::meta::Ex::trap)
@@ -7844,13 +8537,30 @@ impl<C: Core> Elab<C> {
     pub(super) fn publish_lean_const(
         &mut self, c: crate::env::Const, export: crate::modules::Exported, limit: crate::kernel::worker::CheckLimit,
     ) -> R<()> {
+        self.publish_lean_const_inner(c, export, limit, None)
+    }
+
+    pub(super) fn publish_lean_const_held(
+        &mut self, c: crate::env::Const, export: crate::modules::Exported,
+        limit: crate::kernel::worker::CheckLimit, replacement: crate::env::Const,
+    ) -> R<()> {
+        self.publish_lean_const_inner(c, export, limit, Some(replacement))
+    }
+
+    fn publish_lean_const_inner(
+        &mut self, c: crate::env::Const, export: crate::modules::Exported,
+        limit: crate::kernel::worker::CheckLimit, replacement: Option<crate::env::Const>,
+    ) -> R<()> {
         let name = c.name;
         // The kernel's `alreadyDeclared`: a constant of the name this module sees, as the caller's environment has
         // the module's constants.
         if self.m.sees_name_in_view(name) {
             return err(format!("(kernel) constant has already been declared '{}'", self.m.st_ref().names.display(name)));
         }
-        self.install_const_with_limit(c, export, limit)?;
+        match replacement {
+            Some(axiom) => self.install_const_held_with_limit(c, export, limit, axiom)?,
+            None => self.install_const_with_limit(c, export, limit)?,
+        }
         self.register_name_prefixes(name)?;
         // The environment's copy, whose terms outlive this command's.
         let added = self.m.env_get(name).cloned().expect("a constant add_const added");
@@ -8499,24 +9209,34 @@ impl<C: Core> Elab<C> {
         r.unwrap_or_else(|Trap(t)| panic!("meta layer: isBuiltinSimproc: {t}")).borrow().unbox() != 0
     }
 
-    /// Whether the dependencies' Lean environment registers attribute `n` (Lean's `isAttribute`), and whether it is a
-    /// simp set's (`getSimpExtension?`); `None` when it does not, or the meta layer is not loaded.
+    /// A simp set can share its name with an attribute with its own syntax and semantics.
+    /// Only run native `mkSimpAttr` for its actual handler, applied to this name and extension.
     pub fn dependency_attribute(&mut self, n: crate::name::Name) -> Option<AttrKind> {
         let mut meta = Meta::enter(self)?;
         let rt = &mut meta.rt;
         let module = rt.elab().module;
         let r = env::environment(rt, module).and_then(|env| {
             let ln = syntax::lean_name_owned(&mut rt.host, n);
-            let out = lean_rt::calls::attribute_kind(rt, env.into_obj(), ln.borrow(), lean_rt::typed::Erased)?;
-            Ok(io_value(rt, out, "an attribute's kind")?.borrow().small().unwrap_or(0))
+            let out = lean_rt::calls::attribute_handlers(rt, env.into_obj(), ln.clone(), lean_rt::typed::Erased)?;
+            let handlers = io_value(rt, out, "the attribute handlers")?;
+            let Some(registered) = handlers.borrow().get() else { return Ok(None); };
+            let Some(set) = registered.get() else { return Ok(Some(AttrKind::Other)); };
+            let (add, simp) = (set.snd().fst(), set.snd().snd());
+            // `mkSimpAttr` captures the attribute name, a fixed argument and the target extension.
+            if let Some(handler) = simp.closure_info()
+                && add.closure_info() == Some(handler)
+                && let [name, fixed, ext] = add.children_slice()
+                && let [_, simp_fixed, _] = simp.children_slice()
+                && fixed.same(*simp_fixed) && ext.same(set.fst())
+                && let Ok(name) = name.check_shape::<lean_rt::views::Name>()
+                && name.eq(ln.borrow())
+            {
+                return Ok(Some(AttrKind::Simp));
+            }
+            Ok(Some(AttrKind::Other))
         });
         drop(meta);
-        let k = r.unwrap_or_else(|Trap(t)| panic!("meta layer: attributeKind: {t}"));
-        match k {
-            1 => Some(AttrKind::Simp),
-            2 => Some(AttrKind::Other),
-            _ => None,
-        }
+        r.unwrap_or_else(|Trap(t)| panic!("meta layer: attributeHandlers: {t}"))
     }
 
     /// Query the error explanation extension, preserving an explanation with no removal version.
