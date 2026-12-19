@@ -3561,6 +3561,7 @@ impl Workspace {
         let githash = resolver_githash(&resolver);
         self.seed_lake_configs(&githash);
         self.start_pack_prewarm();
+        let mut announced_natives = false;
         for again in [false, true] {
             let _ = std::fs::remove_file(&meta_out);
             let _ = std::fs::remove_file(format!("{}.tmp", meta_out.display()));
@@ -3573,6 +3574,10 @@ impl Workspace {
             if let Some(ref check_out) = natives_check_out_opt {
                 let _ = std::fs::remove_file(check_out);
                 let _ = std::fs::remove_file(format!("{}.tmp", check_out.display()));
+            }
+            if let Some(ref check_sep) = natives_check_sep_opt {
+                let _ = std::fs::remove_file(check_sep);
+                let _ = std::fs::remove_file(format!("{}.tmp", check_sep.display()));
             }
             if let Some(ref after_obs) = natives_after_obs_opt {
                 let _ = std::fs::remove_file(after_obs);
@@ -3613,7 +3618,7 @@ impl Workspace {
                             let _ = write_atomic(&diag_plan_path, json);
                         }
                         if let Some(mut pipe) = stdin.take() {
-                            let (avail_natives, verified_natives) = if !cfg.olean_only && !plan.natives.is_empty() && !again {
+                            let (avail_natives, verified_natives) = if !cfg.olean_only && !plan.natives.is_empty() {
                                 if cfg.reconfigure {
                                     (Vec::new(), rustc_hash::FxHashSet::default())
                                 } else {
@@ -3622,14 +3627,17 @@ impl Workspace {
                             } else {
                                 (Vec::new(), rustc_hash::FxHashSet::default())
                             };
-                            if !cfg.olean_only && !plan.natives.is_empty() && !again {
+                            if !cfg.olean_only && !plan.natives.is_empty() {
                                 let unverified: Vec<&crate::build::plan::Natives> = plan
                                     .natives
                                     .iter()
                                     .filter(|n| !verified_natives.contains(&(n.package.clone(), n.library.clone())))
                                     .collect();
                                 if !unverified.is_empty() {
-                                    log_progress(cfg, "Building native libraries...");
+                                    if !announced_natives {
+                                        log_progress(cfg, "Building native libraries...");
+                                        announced_natives = true;
+                                    }
                                     let lines: String = unverified
                                         .iter()
                                         .map(|n| format!("{} {}\n", n.package, n.library))
@@ -3748,6 +3756,8 @@ impl Workspace {
             if let Some(ref natives_out) = natives_out_opt {
                 ephemeral_strip.push(natives_out.clone());
                 ephemeral_strip.push(PathBuf::from(format!("{}.tmp", natives_out.display())));
+                ephemeral_strip.push(PathBuf::from(format!("{}.env-start", natives_out.display())));
+                ephemeral_strip.push(PathBuf::from(format!("{}.env-start.tmp", natives_out.display())));
             }
             if let Some(ref check_out) = natives_check_out_opt {
                 ephemeral_strip.push(check_out.clone());
