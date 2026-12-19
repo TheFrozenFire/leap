@@ -1439,16 +1439,32 @@ mod tests {
             kind: Kind::Axiom,
             unsafe_: false,
         });
+        let box_n = el.m.n("TestBox");
+        let one = el.m.st().lv.one();
+        let type0 = el.m.st().sort(one);
+        let box_ty = el.m.st().pi(Name::ANON, BI::Default, type0, type0);
+        el.m.env.push(Const {
+            name: box_n,
+            lparams: vec![],
+            ty: box_ty,
+            kind: Kind::Axiom,
+            unsafe_: false,
+        });
         el.m.info.classes.insert(nonempty_n, crate::info::ClassInfo::default());
         let nat_n = el.m.k().nat;
         let nat_e = el.m.st().cnst(nat_n, &[]);
-        let one = el.m.st().lv.one();
-        let nonempty_nat = el.mk_const_app("Nonempty", &[one], &[nat_e]);
-        // Cyclic local instance `[Nonempty Nat] → Nonempty Nat` exhausts `synth_max_heartbeats = 1`.
-        let loop_ty = el.m.st().pi(Name::ANON, BI::Inst, nonempty_nat, nonempty_nat);
-        let loop_n = el.m.n("instLoop");
-        let _ = el.m.push_local(loop_n, loop_ty, None, BI::Inst, false);
+        let b0 = el.m.st().bvar(0);
+        let box_b0 = el.mk_const_app("TestBox", &[], &[b0]);
+        let nonempty_box_b0 = el.mk_const_app("Nonempty", &[one], &[box_b0]);
+        let nonempty_b1 = el.mk_const_app("Nonempty", &[one], &[el.m.st().bvar(1)]);
+        // Growing local instance `∀ (α : Type), [Nonempty (TestBox α)] → Nonempty α` exhausts `synth_max_heartbeats = 1`.
+        let step_body = el.m.st().pi(Name::ANON, BI::Inst, nonempty_box_b0, nonempty_b1);
+        let step_ty = el.m.st().pi(Name::ANON, BI::Default, type0, step_body);
+        let step_n = el.m.n("instGrow");
+        let _ = el.m.push_local(step_n, step_ty, None, BI::Inst, false);
+        el.m.opts.max_heartbeats = 0;
         el.m.opts.synth_max_heartbeats = 1;
+        el.m.begin_heartbeats();
         let lam_nat_p = el.m.st().lam(Name::ANON, BI::Default, nat_e, p);
         let ex_nat_p = el.mk_const_app("Exists", &[one], &[nat_e, lam_nat_p]);
         let Err(err) = el.grind_simp_exists(ex_nat_p) else {
