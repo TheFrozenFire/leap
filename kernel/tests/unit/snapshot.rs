@@ -433,12 +433,19 @@ mod tests {
                 input.t.node(a.clone());
             }
             let mut input = from_image(encoded(&input), NonZeroUsize::MIN).unwrap();
+            let base_count = input.t.node_len();
             let older = input.t.node(a.clone());
+            assert_eq!((older as usize) < base_count, split);
             input.t.node(c.clone());
             let newer = input.t.node(b.clone());
             assert!(older < newer);
+            let name = input.env.name("HintBucket");
+            let constant = input.t.constant(name, &[]);
             input.t.node(Node::Lam(newer, older));
-            // Many applications share one key, alongside a singleton and empty buckets.
+            input.t.node(Node::Pi(older, newer));
+            input.t.node(Node::Let(constant, older, newer));
+            input.t.node(Node::Proj(name, 0, constant));
+            // Many applications share one key, alongside singleton and empty buckets.
             for i in 0..4096 {
                 let x = input.t.node(Node::Bound(i));
                 input.t.node(Node::App(f, x));
