@@ -8888,11 +8888,14 @@ impl<C: Core> Elab<C> {
             let Some(registered) = handlers.borrow().get() else { return Ok(None); };
             let Some(set) = registered.get() else { return Ok(Some(AttrKind::Other)); };
             let (add, simp) = (set.snd().fst(), set.snd().snd());
+            // `mkSimpAttr` captures the attribute name, a fixed argument and the target extension.
             if let Some(handler) = simp.closure_info()
                 && add.closure_info() == Some(handler)
-                && let [name, _, ext] = add.children_slice()
-                && ext.same(set.fst())
-                && name.downcast::<lean_rt::views::Name>().map_err(Trap)?.eq(ln.borrow())
+                && let [name, fixed, ext] = add.children_slice()
+                && let [_, simp_fixed, _] = simp.children_slice()
+                && fixed.same(*simp_fixed) && ext.same(set.fst())
+                && let Ok(name) = name.check_shape::<lean_rt::views::Name>()
+                && name.eq(ln.borrow())
             {
                 return Ok(Some(AttrKind::Simp));
             }

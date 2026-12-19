@@ -226,6 +226,39 @@ fn local_simp_paths_visit_only_the_head_of_an_application() {
     assert!(m.dt_path(e, false).unwrap().len() > 40);
 }
 
+#[test]
+fn local_simp_paths_index_domains_and_nonclass_receivers_after_wildcards() {
+    use super::discr::Key;
+    let mut m = meta();
+    let nat = m.st.cnst(m.k.nat, &[]);
+    let one = m.st.lv.one();
+    let sort = m.st.sort(one);
+    let family = m.st.pi(Name::ANON, BI::Default, nat, sort);
+    let f = m.push_local_raw(Name::ANON, family, None, BI::Default);
+    let E::FVar(id) = m.st.get(f) else { unreachable!() };
+    let zero = m.st.nat_lit(0);
+    let domain = m.st.app(f, zero);
+    let arrow = m.st.pi(Name::ANON, BI::Default, domain, nat);
+    assert_eq!(m.dt_path(arrow, true).unwrap(), [Key::Arrow, Key::FVar(m.st.fvar_root(id), 1), Key::Star]);
+
+    let s = m.n("S");
+    let mk = m.n("S.mk");
+    let kind = Kind::Induct { nparams: 0, nindices: 0, all: vec![s], ctors: vec![mk], is_rec: false, reflexive: false, nnested: 0 };
+    m.env.push(Const { name: s, lparams: vec![], ty: sort, kind, unsafe_: false });
+    let st = m.st.cnst(s, &[]);
+    let function = m.st.pi(Name::ANON, BI::Default, nat, nat);
+    let ty = m.st.pi(Name::ANON, BI::Default, function, st);
+    let kind = Kind::Ctor { induct: s, cidx: 0, nparams: 0, nfields: 1 };
+    m.env.push(Const { name: mk, lparams: vec![], ty, kind, unsafe_: false });
+    let x = m.push_local_raw(Name::ANON, st, None, BI::Default);
+    let E::FVar(id) = m.st.get(x) else { unreachable!() };
+    let proj = m.st.proj(s, 0, x);
+    let app = m.st.app(proj, zero);
+    assert_eq!(m.dt_path(app, true).unwrap(), [Key::Proj(s, 0, 1), Key::Star, Key::FVar(m.st.fvar_root(id), 0)]);
+    m.info.classes.insert(s, crate::info::ClassInfo::default());
+    assert_eq!(m.dt_path(app, true).unwrap(), [Key::Proj(s, 0, 1), Key::Star, Key::Star]);
+}
+
 /// A match counts the discrimination-tree keys and reductions it executes on visible subtrees (G4).
 #[test]
 fn discrimination_tree_match_counts_the_keys_it_computes() {

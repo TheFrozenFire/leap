@@ -2194,6 +2194,7 @@ impl Meta {
                     continue;
                 }
                 let r = m.dt_reduce(e, was_root)?;
+                // Lean's `pushArgs` infers the function type even when it will mask the arguments.
                 let infos = m.fun_info(m.st.app_fn(r), nargs as usize)?;
                 if no_index_at_args {
                     // `pushArgs` puts these stars ahead of the projection receiver on the work list.

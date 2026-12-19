@@ -446,3 +446,17 @@ impl<C: Core> Elab<C> {
         })
     }
 }
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn registered_simp_handlers_use_their_own_extensions() {
+    use super::lean_meta::{AttrKind, set_imports};
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        set_imports(&["Lean".into()]);
+        let mut e = Elab::new(crate::meta::Meta::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+        for (attr, expected) in [("simp", Some(AttrKind::Simp)), ("seval", Some(AttrKind::Simp)), ("inline", Some(AttrKind::Other)), ("missing_attr", None)] {
+            let name = e.m.n(attr);
+            assert_eq!(e.dependency_attribute(name), expected, "{attr}");
+        }
+    }).unwrap().join().unwrap();
+}
