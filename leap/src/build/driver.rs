@@ -973,6 +973,9 @@ fn build_with(
         if zygote.remaining_unpublished() > 1 {
             if zygote.is_remaining_chain() {
                 zygote.finish_before_fork();
+            } else if zygote.should_defer_multi_lane_warm() {
+                zygote.arm_deferred_multi_lane_warm(defer_dep_parsers);
+                zygote.finish_before_fork();
             } else {
                 if defer_dep_parsers {
                     zygote.compile_dependency_parsers();
@@ -1048,8 +1051,10 @@ fn build_with(
                     zygote.save_dependency_kernel_image(&set_hashes, dep_toolchain_len, cache_source, layout.dep_end);
                 }
                 if code == 0 {
-                    zygote.finish_pending_dep_write();
-                    zygote.finish_pending_ws_kernel_restage();
+                    deferred_dep_write = zygote.finish_pending_dep_write();
+                    if deferred_dep_write.is_none() {
+                        zygote.finish_pending_ws_kernel_restage();
+                    }
                 } else {
                     deferred_dep_write = zygote.take_pending_dep_write();
                     if deferred_dep_write.is_none() {
@@ -1680,19 +1685,22 @@ fn build_with(
     if let Some(restage) = deferred_ws_restage.take() {
         restage.finish(&mut cx.e.m.kernel, &cx.artifacts);
     }
-    if let Some(dep_write) = deferred_dep_write.take() {
-        dep_write.finish(&mut cx.e.m.kernel);
-    }
+    let unsettled_dep_write = deferred_dep_write
+        .take()
+        .and_then(|dep_write| dep_write.finish_bounded(&mut cx.e.m.kernel));
     if recovery::in_lane() {
         // `_exit` closes the lane's kernel session socket and the zygote cancels it immediately: skip the synchronous `Quit` RPC.
         std::mem::forget(cx);
     } else if !profiling {
         // The process ends here and the OS reclaims its memory: only shut its kernel worker down rather than walk
-        // and free the loaded environment.
+        // and free the loaded environment. Shut the worker down before dropping any still-staging dep write so no
+        // background thread races with staging directory removal.
         drop(cx.e.m.kernel.take());
+        drop(unsettled_dep_write);
         std::mem::forget(cx);
     } else {
         drop(cx);
+        drop(unsettled_dep_write);
     }
     drop(memory);
     if recovery::in_lane() {
@@ -2691,11 +2699,29 @@ pub(super) struct DetachedDepKernelWrite {
     manifest_meta: Option<DepManifestMeta>,
 }
 
+const DETACHED_DEP_WRITE_EXIT_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
+
 impl DetachedDepKernelWrite {
     pub(super) fn is_done(&self, kernel: &mut Option<crate::kernel::worker::BuildKernel>) -> bool {
         let alive = kernel.as_mut()
             .is_some_and(|k| k.worker_pid() == Some(self.worker_pid) && k.alive());
         self.image.exists() || self.image.with_extension("err").exists() || !alive
+    }
+
+    /// Wait briefly for an in-flight background workspace-prefix kernel image write to complete and publish
+    /// it if ready. Returns `Some(self)` without publishing if the write is still running after
+    /// [`DETACHED_DEP_WRITE_EXIT_GRACE`], so the caller shuts down the kernel worker before dropping the
+    /// staging directory rather than blocking build exit for tens of seconds on an optional cache write.
+    pub(super) fn finish_bounded(self, kernel: &mut Option<crate::kernel::worker::BuildKernel>) -> Option<Self> {
+        let deadline = std::time::Instant::now() + DETACHED_DEP_WRITE_EXIT_GRACE;
+        while !self.is_done(kernel) {
+            if std::time::Instant::now() >= deadline {
+                return Some(self);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        self.finish(kernel);
+        None
     }
 
     pub(super) fn finish(self, kernel: &mut Option<crate::kernel::worker::BuildKernel>) {
@@ -2878,9 +2904,19 @@ pub(crate) fn seed_live_replayed_suffix(
 }
 
 /// Persist a ~0.5–1 GiB workspace-prefix kernel image only when the replayed workspace suffix is
-/// large enough that replaying it on every subsequent edit would visibly add to startup latency.
+/// large enough (or actually stalled startup long enough) that amortizing the multi-second image
+/// serialization + fsync pays off on subsequent edits.
 const LIVE_WS_RESTAGE_MIN_SUFFIX: usize = 256;
-const LIVE_WS_RESTAGE_MIN_AWAIT: std::time::Duration = std::time::Duration::from_millis(300);
+const LIVE_WS_RESTAGE_MIN_AWAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn should_start_live_ws_restage(
+    allow_restage: bool,
+    suffix_len: usize,
+    await_elapsed: std::time::Duration,
+) -> bool {
+    allow_restage
+        && (suffix_len >= LIVE_WS_RESTAGE_MIN_SUFFIX || await_elapsed >= LIVE_WS_RESTAGE_MIN_AWAIT)
+}
 
 fn finish_live_ws_bootstrap(
     cx: &mut Cx,
@@ -2919,9 +2955,7 @@ fn finish_live_ws_bootstrap(
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
     cx.e.m.root_kernels.sources.trust_log = kernel.trust_log_path().map(std::path::Path::to_path_buf);
 
-    let worth_restaging = suffix_len >= LIVE_WS_RESTAGE_MIN_SUFFIX
-        || await_elapsed >= LIVE_WS_RESTAGE_MIN_AWAIT;
-    if !allow_restage || !worth_restaging {
+    if !should_start_live_ws_restage(allow_restage, suffix_len, await_elapsed) {
         return None;
     }
 
@@ -6174,5 +6208,18 @@ mod tests {
             super::merge_base_dep_order(&placed, None),
             vec![(0, [1; 32]), (1, [2; 32]), (2, [3; 32]), (3, [4; 32])]
         );
+    }
+
+    #[test]
+    fn live_ws_restage_threshold_ignores_short_page_cache_hiccups() {
+        let ms = std::time::Duration::from_millis;
+        // Small workspace suffix with a brief ~370ms cold-page-cache await does not trigger a 600MB write.
+        assert!(!super::should_start_live_ws_restage(true, 92, ms(370)));
+        assert!(!super::should_start_live_ws_restage(true, 255, ms(1999)));
+        // Large suffix or multi-second replay stall triggers background restaging when allowed.
+        assert!(super::should_start_live_ws_restage(true, 256, ms(10)));
+        assert!(super::should_start_live_ws_restage(true, 92, ms(2000)));
+        // Startup-only / disallowed builds never restage.
+        assert!(!super::should_start_live_ws_restage(false, 512, ms(5000)));
     }
 }

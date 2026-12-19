@@ -1258,6 +1258,10 @@ pub(super) struct Zygote<'a> {
     last_frozen_replayed: usize,
     /// Cumulative parallel repack stats: `(count, sum_ms, max_ms, dispatch_ms)`.
     repack_stats: (usize, u64, u64, u64),
+    /// Multi-lane zygote warm-up deferred (`Some(defer_dep_parsers)`) while at most one unpublished module is
+    /// ready to elaborate (avoiding upfront parser/extension/image-cache warming when early-cutoff eliminates
+    /// downstream work).
+    deferred_multi_lane_warm: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -1636,7 +1640,8 @@ impl<'a> Zygote<'a> {
             module_digests, iface_hit: vec![false; n], iface_keys: vec![None; n],
             exact_all, exact_required,
             baseline_overrides, baseline_consistent,
-            in_flight_repacks: Default::default(), active_lanes: 0, last_frozen_replayed, repack_stats: (0, 0, 0, 0) }
+            in_flight_repacks: Default::default(), active_lanes: 0, last_frozen_replayed, repack_stats: (0, 0, 0, 0),
+            deferred_multi_lane_warm: None }
     }
 
     /// Close this zygote's file descriptors in a forked lane and leak its inherited heap collections so dropping
@@ -1663,6 +1668,7 @@ impl<'a> Zygote<'a> {
         if let Some(d) = self.pending_dep_write.take() {
             std::mem::forget(d);
         }
+        self.deferred_multi_lane_warm = None;
         let mut this = std::mem::ManuallyDrop::new(self);
         // Replace `progress` with `/dev/null`? Even simpler: leave `progress` closed via fd? No, ManuallyDrop leaks the
         // struct cleanly; `progress` is append-only and never written by lanes.
@@ -1674,6 +1680,69 @@ impl<'a> Zygote<'a> {
         (self.layout.deps..self.layout.names.len())
             .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k))
             .count()
+    }
+
+    /// How many selected unpublished, unclaimed modules currently have all of their imports published.
+    pub(super) fn ready_unpublished_count(&self) -> usize {
+        count_ready_unpublished(
+            self.layout.deps,
+            self.layout.names.len(),
+            &self.lane.selected,
+            &self.lane.local,
+            &self.lane.published,
+            &self.lane.claimed,
+            &self.lane.unpublished_imports,
+        )
+    }
+
+    /// How many selected unpublished, unclaimed modules currently have all of their imports published and
+    /// settled in the zygote (ready to be forked for elaboration right now).
+    pub(super) fn ready_settled_unpublished_count(&self) -> usize {
+        count_ready_settled_unpublished(
+            self.layout.deps,
+            self.layout.names.len(),
+            &self.lane.selected,
+            &self.lane.local,
+            &self.lane.published,
+            &self.lane.claimed,
+            &self.lane.imports,
+            &self.settled,
+        )
+    }
+
+    /// Whether multi-lane zygote warm-up should be deferred until more than one unpublished module is
+    /// actually ready to elaborate. On cached builds with a single-module bottleneck (such as a proof edit
+    /// to a widely-imported module whose downstream importers may all cut off on interface match), warming
+    /// parser decodes, scoped extensions, and image caches upfront wastes time and memory if the downstream
+    /// DAG never elaborates.
+    pub(super) fn should_defer_multi_lane_warm(&self) -> bool {
+        self.cache.is_some() && self.ready_unpublished_count() <= 1
+    }
+
+    /// Record multi-lane warm-up parameters to run lazily if the build fans out to >1 ready modules.
+    pub(super) fn arm_deferred_multi_lane_warm(&mut self, defer_dep_parsers: bool) {
+        self.deferred_multi_lane_warm = Some(defer_dep_parsers);
+    }
+
+    /// Run deferred multi-lane warm-up once more than one unpublished module has all of its imports
+    /// published and settled and no exact repack is in flight.
+    pub(super) fn maybe_run_deferred_multi_lane_warm(&mut self) -> bool {
+        if self.deferred_multi_lane_warm.is_none()
+            || self.has_pending_exact_repack()
+            || self.ready_settled_unpublished_count() <= 1
+        {
+            return false;
+        }
+        let defer_dep_parsers = self.deferred_multi_lane_warm.take().expect("checked above");
+        let Some(settings) = self.cache.as_ref().map(|c| c.settings) else {
+            return false;
+        };
+        if defer_dep_parsers {
+            self.compile_dependency_parsers();
+        }
+        self.warm_for_multi_lane(settings);
+        self.build_image_caches();
+        true
     }
 
     /// Whether the remaining unpublished selected modules form a non-empty dependency chain
@@ -1745,11 +1814,13 @@ impl<'a> Zygote<'a> {
         self.pending_dep_write.take()
     }
 
-    /// Wait for and publish any still-pending background dependency kernel image write at successful shutdown.
-    pub(super) fn finish_pending_dep_write(&mut self) {
-        if let Some(dep_write) = self.pending_dep_write.take() {
-            dep_write.finish(&mut self.cx.e.m.kernel);
-        }
+    /// Wait briefly for and publish any still-pending background dependency kernel image write at successful
+    /// shutdown. Returns `Some(write)` if the write did not finish within the exit grace window so the caller
+    /// shuts down the kernel worker before dropping the staging directory.
+    pub(super) fn finish_pending_dep_write(&mut self) -> Option<super::driver::DetachedDepKernelWrite> {
+        self.pending_dep_write
+            .take()
+            .and_then(|dep_write| dep_write.finish_bounded(&mut self.cx.e.m.kernel))
     }
 
     /// Transfer any on-demand fallback dependency image lease out of `Zygote` so the caller keeps it alive
@@ -2146,7 +2217,9 @@ impl<'a> Zygote<'a> {
             crate::elab::lean_meta::on_zygote_restore(&self.cx.e, "", true);
             self.cx.e.m.root_kernels.close();
         }
-        self.restage_inst_sync();
+        if self.pending_inst_restage.is_none() {
+            self.restage_inst_sync();
+        }
     }
 
     /// Verify fork invariants, freeze import layers, and release clean startup/image pages
@@ -7549,6 +7622,61 @@ mod stand_in_validation_tests {
     }
 
     #[test]
+    fn deferred_multi_lane_warm_tracks_ready_and_settled_counts() {
+        // Graph: 0 (dep), 1 (edited low module), 2 and 3 import 1 (downstream fan-out).
+        let deps = 1;
+        let n = 4;
+        let selected = vec![true; n];
+        let local = vec![false; n];
+        let mut published = vec![true, false, false, false];
+        let claimed = vec![false; n];
+        let mut unpublished_imports = vec![0u32, 0, 1, 1];
+        let imports = vec![vec![], vec![], vec![1], vec![1]];
+        let mut settled = vec![true, false, false, false];
+
+        // At startup (low-proof / low-iface bottleneck): only module 1 is ready -> defer warm-up.
+        assert_eq!(
+            count_ready_unpublished(deps, n, &selected, &local, &published, &claimed, &unpublished_imports),
+            1
+        );
+        // Before module 1 settles, neither 2 nor 3 is settled-ready.
+        assert_eq!(
+            count_ready_settled_unpublished(deps, n, &selected, &local, &published, &claimed, &imports, &settled),
+            1
+        );
+
+        // Module 1 publishes, unlocking 2 and 3 in `round == 0` BEFORE `install()` settles module 1:
+        // settled-ready count must still be 0 so we don't warm before `publish_cached()` checks early-cutoff.
+        published[1] = true;
+        unpublished_imports[2] = 0;
+        unpublished_imports[3] = 0;
+        assert_eq!(
+            count_ready_unpublished(deps, n, &selected, &local, &published, &claimed, &unpublished_imports),
+            2
+        );
+        assert_eq!(
+            count_ready_settled_unpublished(deps, n, &selected, &local, &published, &claimed, &imports, &settled),
+            0
+        );
+
+        // After `install()` settles module 1 and `publish_cached()` misses on 2 and 3 (low-iface):
+        // settled-ready count is 2 -> triggers deferred multi-lane warm-up before forking wave 2.
+        settled[1] = true;
+        assert_eq!(
+            count_ready_settled_unpublished(deps, n, &selected, &local, &published, &claimed, &imports, &settled),
+            2
+        );
+
+        // If early-cutoff published 2 and 3 (low-proof), settled-ready count drops to 0.
+        published[2] = true;
+        published[3] = true;
+        assert_eq!(
+            count_ready_settled_unpublished(deps, n, &selected, &local, &published, &claimed, &imports, &settled),
+            0
+        );
+    }
+
+    #[test]
     fn ws_capture_defers_non_targets_until_prefix_settles_and_cancels_on_withdrawal() {
         let mut cap = Some(WsKernelCapture::new(
             PathBuf::from("/tmp/cache"),
@@ -7673,4 +7801,40 @@ fn should_hold_non_targets_for_ws_capture(
 /// can ever be ready at a time.
 fn is_dependency_chain(chain: &[usize], imports: &[Vec<usize>]) -> bool {
     !chain.is_empty() && chain.windows(2).all(|w| imports[w[1]].contains(&w[0]))
+}
+
+fn count_ready_unpublished(
+    deps: usize,
+    n: usize,
+    selected: &[bool],
+    local: &[bool],
+    published: &[bool],
+    claimed: &[bool],
+    unpublished_imports: &[u32],
+) -> usize {
+    (deps..n)
+        .filter(|&k| selected[k] && !local[k] && !published[k] && !claimed[k] && unpublished_imports[k] == 0)
+        .count()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn count_ready_settled_unpublished(
+    deps: usize,
+    n: usize,
+    selected: &[bool],
+    local: &[bool],
+    published: &[bool],
+    claimed: &[bool],
+    imports: &[Vec<usize>],
+    settled: &[bool],
+) -> usize {
+    (deps..n)
+        .filter(|&k| {
+            selected[k]
+                && !local[k]
+                && !published[k]
+                && !claimed[k]
+                && imports[k].iter().all(|&j| published[j] && settled[j])
+        })
+        .count()
 }
