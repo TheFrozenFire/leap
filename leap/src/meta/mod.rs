@@ -4995,8 +4995,8 @@ impl Meta {
         let synth = std::mem::take(&mut self.synth.cache);
         ZetaTrackSaved { outer, entry_trail, entry_undo, caches, transient, memo, infer_memo, synth }
     }
-    /// The let variables `whnf` unfolded since `enter_zeta_tracking`. An enclosing tracking's set is as it was
-    /// (`withResetZetaDeltaFVarIds`), reconciled with the surviving trail if the inner scope rewound below entry.
+    /// The let variables `whnf` unfolded since `enter_zeta_tracking`. An enclosing tracking's set is restored
+    /// unconditionally (`withResetZetaDeltaFVarIds`), reconciling the trail if the inner scope rewound below entry.
     pub fn exit_zeta_tracking(&mut self, saved: ZetaTrackSaved) -> FxHashSet<u32> {
         let tracking = std::mem::replace(&mut self.zeta_tracked, saved.outer);
         let ticks = self.caches.ticks;
@@ -5012,13 +5012,32 @@ impl Meta {
             && let Some(outer) = &mut self.zeta_tracked
         {
             let id = outer.id;
-            let surviving: FxHashSet<u32> = self.trail.iter().filter_map(|u| match *u {
-                Undo::Zeta(uid, x) if uid == id => Some(x),
-                _ => None,
-            }).collect();
-            if surviving != outer.fvars {
-                outer.fvars = surviving;
-                self.clear_zeta_caches();
+            let mut present = FxHashSet::default();
+            let mut neutralized = false;
+            for u in &mut self.trail {
+                if let Undo::Zeta(uid, x) = u && *uid == id {
+                    if outer.fvars.contains(x) {
+                        present.insert(*x);
+                    } else {
+                        // A sibling branch recorded `x` for `outer`, but `withResetZetaDeltaFVarIds`
+                        // restores `outer`'s saved set without `x`. Keep the trail slot while retiring
+                        // its tracker ID (`0` is never assigned by `next_zeta_tracking_id`).
+                        *uid = 0;
+                        neutralized = true;
+                    }
+                }
+            }
+            if neutralized {
+                self.snap_path.1.clear();
+            }
+            let mut missing: Vec<u32> = outer.fvars.iter().copied()
+                .filter(|x| !present.contains(x))
+                .collect();
+            if !missing.is_empty() {
+                missing.sort_unstable();
+                for x in missing {
+                    self.push_trail(Undo::Zeta(id, x), false);
+                }
             }
         }
         tracking.map(|t| t.fvars).unwrap_or_default()
@@ -5542,9 +5561,9 @@ mod depth_scope_tests {
         assert!(m.exit_zeta_tracking(tracking).is_empty());
     }
 
-    /// Rewinding past an outer tracker's zeta note while a nested tracker is active reconciles
-    /// the outer tracker's set with the surviving trail on exit, while preserving notes that
-    /// survived a round-trip replay so later restores can still undo them.
+    /// `exit_zeta_tracking` unconditionally restores the enclosing tracker's saved set
+    /// (`withResetZetaDeltaFVarIds`), repairing missing undo records after an inner rewind and
+    /// retiring stale notes from another branch without dropping or resurrecting outer notes.
     #[test]
     fn nested_zeta_tracking_reconciles_outer_set_after_inner_rewind() {
         let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
@@ -5552,26 +5571,54 @@ mod depth_scope_tests {
         let saved = m.save();
         let base = m.point();
         m.note_zeta(10);
-        let here = m.point();
 
-        // Case 1: inner tracker rewinds to `saved` and exits without returning.
+        // Case 1: inner tracker rewinds past `10` to `saved` and exits. `10` stays tracked
+        // immediately after exit (Lean's `withResetZetaDeltaFVarIds`), and restoring `saved`
+        // again removes it via the restored undo entry.
         let inner = m.enter_zeta_tracking();
         m.restore(saved.clone());
         assert!(m.exit_zeta_tracking(inner).is_empty());
+        assert!(m.zeta_tracked_contains(10));
+        m.restore(saved.clone());
         assert!(!m.zeta_tracked_contains(10));
 
-        // Re-note `10`, then do a round-trip replay inside an inner tracker: `10` stays noted
-        // AND remains undoable by a subsequent `restore(saved)`.
+        // Case 2: round-trip replay inside an inner tracker keeps `10` tracked and undoable.
         m.note_zeta(10);
-        let here2 = m.point();
+        let here = m.point();
         let inner2 = m.enter_zeta_tracking();
         m.goto_point(&base);
-        m.goto_point(&here2);
+        m.goto_point(&here);
         assert!(m.exit_zeta_tracking(inner2).is_empty());
         assert!(m.zeta_tracked_contains(10));
-        m.restore(saved);
+        m.restore(saved.clone());
         assert!(!m.zeta_tracked_contains(10));
-        drop(here);
+
+        // Case 3: inner tracker switches to a sibling branch that recorded a different outer note
+        // (`20`) after a shared note (`0`). Exiting keeps `{0, 10}` without `20`, a subsequent
+        // point round-trip does not resurrect `20`, `restore(s_with_0)` drops `10` while keeping
+        // `0`, and `restore(saved)` drops `0`.
+        m.note_zeta(0);
+        let s_with_0 = m.save();
+        m.note_zeta(20);
+        let branch_20 = m.point();
+        m.restore(s_with_0.clone());
+        m.note_zeta(10);
+        let inner3 = m.enter_zeta_tracking();
+        m.goto_point(&branch_20);
+        assert!(m.exit_zeta_tracking(inner3).is_empty());
+        assert!(m.zeta_tracked_contains(0));
+        assert!(m.zeta_tracked_contains(10));
+        assert!(!m.zeta_tracked_contains(20));
+        let after_branch = m.point();
+        m.goto_point(&base);
+        m.goto_point(&after_branch);
+        assert!(m.zeta_tracked_contains(0));
+        assert!(m.zeta_tracked_contains(10));
+        assert!(!m.zeta_tracked_contains(20));
+        m.restore(s_with_0);
+        assert!(m.zeta_tracked_contains(0));
+        assert!(!m.zeta_tracked_contains(10));
+        m.restore(saved);
         assert!(m.exit_zeta_tracking(outer).is_empty());
     }
 }
