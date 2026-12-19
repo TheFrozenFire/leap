@@ -196,6 +196,11 @@ enum Request {
     /// Take the dependencies' kernel image at the path, of their bootstrap sections `(index, hash)` in replay order, as
     /// the kernel: before any other module.
     LoadBootstrapImage(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
+    /// Load an optional prefix bootstrap image and replay the remaining sections directly in this worker.
+    LoadAndReplayBootstrap(
+        Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>,
+        BootstrapSections,
+    ),
     /// Take the dependencies' kernel image at the path, as `LoadBootstrapImage` does, as an import root's kernel
     /// (`snapshot::load_bootstrap_mapped_root`), which publishes nothing.
     LoadRootImage(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
@@ -234,6 +239,8 @@ enum Request {
     /// Freeze this kernel's current input and write a dependency image asynchronously on a helper thread,
     /// renaming atomically to `path` on completion (or writing `path.with_extension("err")` on failure).
     StartWriteImage(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
+    /// Wait for a background `StartWriteImage` targeting `path` to complete and return its result.
+    AwaitWriteImage(std::path::PathBuf),
     /// Publish the base kernel's current input as `LATEST_FROZEN` so subsequent `fork_async` calls include every
     /// section replayed so far.
     PublishFrozen,
@@ -800,36 +807,131 @@ impl BuildKernel {
         }
     }
 
+    /// Persist closed expressions of `c` into the lasting segment (matching `Meta::add_const`) so
+    /// checked identity survives ephemeral `Store` rewinds. Returns `None` if any term is open or
+    /// the persistent segment is full, in which case publication conservatively retracts and re-checks.
+    fn persist_const(st: &mut Store, c: &Const) -> Option<Const> {
+        let persist_expr = |st: &mut Store, e: Expr| -> Option<Expr> {
+            if st.ex.has_fvar(e) || st.ex.has_any_mvar(e) {
+                return None;
+            }
+            st.persist(e)
+        };
+        let ty = persist_expr(st, c.ty)?;
+        let kind = match c.kind.clone() {
+            Kind::Def { value, hints, all, partial } => {
+                Kind::Def { value: persist_expr(st, value)?, hints, all, partial }
+            }
+            Kind::Thm { value, all } => {
+                let value = match value.get_ready() {
+                    Some(e) => crate::env::LazyExpr::from(persist_expr(st, e)?),
+                    None => value,
+                };
+                Kind::Thm { value, all }
+            }
+            Kind::Opaque { value, all } => {
+                Kind::Opaque { value: persist_expr(st, value)?, all }
+            }
+            Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k } => {
+                let mut persisted_rules = Vec::with_capacity(rules.len());
+                for r in rules {
+                    persisted_rules.push(crate::env::RecRule {
+                        rhs: persist_expr(st, r.rhs)?,
+                        ..r
+                    });
+                }
+                Kind::Rec { all, nparams, nindices, nmotives, nminors, rules: persisted_rules, k }
+            }
+            other => other,
+        };
+        Some(Const { ty, kind, ..c.clone() })
+    }
+
     /// Lean's synchronous `addDecl` check of a batch before the elaborator publishes it: the kernel checks it once,
     /// with the pending declarations it depends on, and keeps it installed as a layer, which `retract` takes back
     /// until the module ends, for an environment restored to before the batch (Lean code may retry with other
     /// declarations of the same names). A refused batch leaves nothing installed.
-    pub fn check_tentative(&mut self, st: &Store, env: &Env, pending: &[&Const], candidates: &[&Const], mutual: bool, limits: &Limits) -> Result<(), String> {
+    pub fn check_tentative(&mut self, st: &mut Store, env: &Env, pending: &[&Const], candidates: &[&Const], mutual: bool, limits: &Limits) -> Result<(), String> {
+        self.check_tentative_with(st, env, pending, candidates, mutual, limits, false)
+    }
+
+    /// Check a closed, safe, standalone `decide +kernel` auxiliary theorem and keep it in an owned pending
+    /// tentative layer until identical publication consumes it or an intervening operation/scope exit retracts it.
+    pub fn check_pending_decide(&mut self, st: &mut Store, env: &Env, pending: &[&Const], candidate: &Const, limits: &Limits) -> Result<(), String> {
+        self.check_tentative_with(st, env, pending, &[candidate], false, limits, true)
+    }
+
+    fn check_tentative_with(
+        &mut self, st: &mut Store, env: &Env, pending: &[&Const], candidates: &[&Const],
+        mutual: bool, limits: &Limits, pending_decide: bool,
+    ) -> Result<(), String> {
         let mutual = mutual.then_some(candidates.len());
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                w.settle_absent(st, env, &[pending, candidates].concat(), &[]);
                 if (limits.cancelled)() {
                     w.report = Some(super::report::Report::without_terms(super::report::Exception::Interrupted));
                     return Err("interrupted".into());
                 }
-                let branch = w.branch.clone();
-                let env = Declarations::branch(env, branch.as_ref(), w.own_from);
-                w.kept.resolve(env);
-                let pending = w.kept.with_parked(st, env, pending);
-                let forms = w.kernel_forms(st, env, &pending);
-                let pending: Vec<&Const> = pending.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
-                let mut batch = w.kept.unchecked(st, &pending, env);
-                batch.extend_from_slice(candidates);
-                if batch.is_empty() {
-                    return Ok(());
+                if pending_decide {
+                    // Retract any earlier pending decide entry of the same name before retrying it.
+                    let clash: Vec<Name> = candidates.iter().map(|c| c.name)
+                        .filter(|n| w.kept.unresolved.iter().any(|u| u.pending_decide && u.name == *n))
+                        .collect();
+                    if !clash.is_empty() {
+                        let retracted = w.retract(env, &clash);
+                        w.kept.parked.extend(retracted);
+                    }
+                } else {
+                    // A non-decide tentative batch may reference or alias an unpublished decide lemma.
+                    w.retract_pending_decide(env);
                 }
-                let (packet, budget) = w.budgeted_packet(st, env, &batch, &[], candidates, limits);
-                w.request(&Request::Tentative(packet, mutual, budget));
-                w.done_unless(limits.cancelled)?;
-                w.kept.remove_replayed(env, &pending);
-                w.kept.add_layer(st, env, &batch);
+                let prev_unresolved = {
+                    let branch = w.branch.clone();
+                    let env_view = Declarations::branch(env, branch.as_ref(), w.own_from);
+                    w.resolve(st, env_view);
+                    if !w.absent.is_empty() {
+                        let with_parked = w.kept.with_parked(st, env_view, pending);
+                        let all: Vec<&Const> = with_parked.iter().copied().chain(candidates.iter().copied()).collect();
+                        w.settle_absent(st, env, &all, &[]);
+                    }
+                    let pending = w.kept.with_parked(st, env_view, pending);
+                    let forms = w.kernel_forms(st, env_view, &pending);
+                    let pending: Vec<&Const> = pending.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
+                    let prefix = w.kept.unchecked(st, &pending, env_view);
+                    let prev_unresolved = w.kept.unresolved.len();
+                    if pending_decide {
+                        // Install any unchecked live prefix in its own ordinary tentative layer first, so
+                        // the pending `decide +kernel` lemma sits in a single-declaration layer above it.
+                        // Retracting the pending lemma then pops only that layer without parking the prefix.
+                        if !prefix.is_empty() {
+                            let (packet, budget) = w.budgeted_packet(st, env_view, &prefix, &[], &[], limits);
+                            w.request(&Request::Tentative(packet, None, budget));
+                            w.done_unless(limits.cancelled)?;
+                            w.kept.remove_replayed(env_view, &pending);
+                            w.kept.add_layer(st, env_view, &prefix);
+                        }
+                        let (packet, budget) = w.budgeted_packet(st, env_view, candidates, &[], candidates, limits);
+                        w.request(&Request::Tentative(packet, None, budget));
+                        w.done_unless(limits.cancelled)?;
+                        w.kept.add_layer_marked(st, env_view, candidates, 0);
+                    } else {
+                        let mut batch = prefix;
+                        batch.extend_from_slice(candidates);
+                        if batch.is_empty() {
+                            return Ok(());
+                        }
+                        let (packet, budget) = w.budgeted_packet(st, env_view, &batch, &[], candidates, limits);
+                        w.request(&Request::Tentative(packet, mutual, budget));
+                        w.done_unless(limits.cancelled)?;
+                        w.kept.remove_replayed(env_view, &pending);
+                        w.kept.add_layer_marked(st, env_view, &batch, batch.len());
+                    }
+                    prev_unresolved
+                };
+                for u in &mut w.kept.unresolved[prev_unresolved..] {
+                    u.constant = u.constant.as_ref().and_then(|c| Self::persist_const(st, c));
+                }
                 Ok(())
             }
             #[cfg(test)]
@@ -851,12 +953,15 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
+                // Retract any unconsumed pending decide layer so a dependent staged prefix never submits a duplicate name.
+                w.retract_pending_decide(env);
                 if !w.absent.is_empty() {
                     let all = pending.iter().copied().chain(staged.iter().map(|(c, _)| c)).chain(candidates.iter().copied());
                     w.settle_absent(st, env, &all.collect::<Vec<_>>(), &[]);
                 }
-                let env = Declarations::branch(env, w.branch.as_ref(), w.own_from);
-                w.kept.resolve(env);
+                let branch = w.branch.clone();
+                let env = Declarations::branch(env, branch.as_ref(), w.own_from);
+                w.resolve(st, env);
                 let pending = w.kept.with_parked(st, env, pending);
                 let forms = w.kernel_forms(st, env, &pending);
                 let pending: Vec<_> = pending.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
@@ -899,15 +1004,67 @@ impl BuildKernel {
         }
     }
 
-    /// Bind a checked declaration to the installation its publisher just added.
-    pub(crate) fn published(&mut self, env: &Env, index: usize) {
+    /// Bind a checked declaration to the installation its publisher just added, only when the published
+    /// constant matches the checked constant. On mismatch, retract the stale tentative layer so the published
+    /// constant is checked normally.
+    pub(crate) fn published(&mut self, st: &Store, env: &Env, index: usize) {
         if let Self::Background(w) = self {
             let name = env.name_at(index);
-            if let Some(candidate) = w.kept.unresolved.iter().position(|&(n, _)| n == name) {
-                w.kept.unresolved.swap_remove(candidate);
-                w.kept.confirm_in_layer(name, Confirmed::At(index));
-                w.revision = Some(env.revision());
+            if let Some(candidate) = w.kept.unresolved.iter().position(|u| u.name == name) {
+                if w.kept.unresolved[candidate].constant.as_ref().is_some_and(|checked| same(st, env.at(st, index), checked)) {
+                    w.kept.unresolved.swap_remove(candidate);
+                    w.kept.confirm_in_layer(name, Confirmed::At(index));
+                    w.revision = Some(env.revision());
+                } else {
+                    let retracted = w.retract(env, &[name]);
+                    w.kept.parked.extend(retracted);
+                }
             }
+        }
+    }
+
+    /// Bind a checked recovery axiom to a refused preliminary installation that the publisher just added:
+    /// records `replacement` as the kernel's held form for `index` and confirms `Confirmed::Held(index)`
+    /// when the unchecked tentative layer matches `replacement` (or retracts it on mismatch).
+    pub(crate) fn published_held(&mut self, st: &Store, env: &Env, index: usize, replacement: Const) {
+        if let Self::Background(w) = self {
+            let name = env.name_at(index);
+            w.kept.held.insert(index, replacement);
+            if let Some(candidate) = w.kept.unresolved.iter().position(|u| u.name == name) {
+                let held = &w.kept.held[&index];
+                if w.kept.unresolved[candidate].constant.as_ref().is_some_and(|checked| same(st, held, checked)) {
+                    w.kept.unresolved.swap_remove(candidate);
+                    w.kept.confirm_in_layer(name, Confirmed::Held(index));
+                    w.revision = Some(env.revision());
+                } else {
+                    let retracted = w.retract(env, &[name]);
+                    w.kept.parked.extend(retracted);
+                }
+            }
+        }
+    }
+
+    /// Retract owned pending `decide +kernel` layers whose names are in `names`, without aliasing parent layers.
+    /// Note: retracting a layer also retracts every layer stacked after it and parks their confirmed installations;
+    /// pending `decide +kernel` lemmas live in their own layer above any checked prefix, and every kernel operation
+    /// (`submit`, `query`, `inductive`, `probe_declarations`, `check_tentative`) replays parked installations.
+    pub(crate) fn retract_pending_decide(&mut self, env: &Env, names: &[Name]) {
+        if let Self::Background(w) = self {
+            let owned: Vec<Name> = w.kept.unresolved.iter()
+                .filter(|u| u.pending_decide && names.contains(&u.name))
+                .map(|u| u.name)
+                .collect();
+            if !owned.is_empty() {
+                let retracted = w.retract(env, &owned);
+                w.kept.parked.extend(retracted);
+            }
+        }
+    }
+
+    /// Retract all unconsumed owned pending `decide +kernel` layers.
+    pub(crate) fn retract_all_pending_decide(&mut self, env: &Env) {
+        if let Self::Background(w) = self {
+            w.retract_pending_decide(env);
         }
     }
 
@@ -951,6 +1108,15 @@ impl BuildKernel {
             }
             #[cfg(test)]
             Self::Local(_) => {}
+        }
+    }
+
+    /// Whether a submitted batch still awaits the kernel's reply.
+    pub fn has_pending_batch(&self) -> bool {
+        match self {
+            Self::Background(w) => w.pending.is_some(),
+            #[cfg(test)]
+            Self::Local(_) => false,
         }
     }
 
@@ -1030,8 +1196,9 @@ impl BuildKernel {
     pub fn checked_replacement(&mut self, st: &mut Store, env: &Env, n: Name) -> Result<Option<Option<Const>>, String> {
         let Self::Background(w) = self else { return Ok(None) };
         w.finish()?;
-        let env = Declarations::branch(env, w.branch.as_ref(), w.own_from);
-        w.kept.resolve(env);
+        let branch = w.branch.clone();
+        let env = Declarations::branch(env, branch.as_ref(), w.own_from);
+        w.resolve(st, env);
         let Some(i) = env.index_of(n) else { return Ok(None) };
         Ok(w.kept.checked_replacement(st, env.env, i))
     }
@@ -1045,8 +1212,9 @@ impl BuildKernel {
             Self::Local(_) => return Vec::new(),
         };
         if w.kept.held.is_empty() && w.kept.fallbacks.is_empty() { return Vec::new(); }
-        let view = Declarations::branch(env, w.branch.as_ref(), w.own_from);
-        w.kept.resolve(view);
+        let branch = w.branch.clone();
+        let view = Declarations::branch(env, branch.as_ref(), w.own_from);
+        w.resolve(st, view);
         let held = w.kept.held.keys().filter(|&i| !w.kept.fallbacks.contains_key(i));
         held.chain(w.kept.fallbacks.keys()).copied()
             .filter(|&i| view.index_of(env.name_at(i)) == Some(i))
@@ -1060,6 +1228,7 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
+                w.clear_pending_decide_and_replay(st, env)?;
                 w.settle_absent(st, env, &aux.iter().collect::<Vec<_>>(), queries);
                 // The packet keeps one constant per name: each query has a name of its own, which no constant has.
                 let prefix = st.names.of("_leap_kernel_query");
@@ -1312,6 +1481,26 @@ impl BuildKernel {
         }
     }
 
+    /// Load an optional prefix bootstrap image and replay the remaining dependency sections asynchronously
+    /// directly inside this worker (avoiding a blocking multi-batch bootstrap image write before elaboration).
+    pub fn load_and_replay_bootstrap_async(
+        &mut self,
+        base: Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>,
+        sections: BootstrapSections,
+        order: Vec<(u32, crate::artifact::Hash)>,
+    ) -> Result<(), String> {
+        match self {
+            Self::Background(w) => {
+                w.finish_pending()?;
+                w.request(&Request::LoadAndReplayBootstrap(base, sections));
+                w.pending_bootstrap = Some(order);
+                Ok(())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
     /// Whether a [`Self::load_bootstrap_image_async`] request is currently in flight.
     pub fn has_pending_bootstrap(&self) -> bool {
         match self {
@@ -1346,10 +1535,32 @@ impl BuildKernel {
         old.drain_ready()?;
         assert!(old.pending.is_none() && old.deferred_failure.is_none() && old.refused.is_empty() && old.refused_before.is_empty()
             && old.branch.is_none() && old.revision.is_none(), "restaging a kernel worker that checks declarations");
+        old.finish_bootstrap()?;
+        old.drain_imports()?;
         let snapshot = old.installed.clone();
         old.request(&Request::StartWriteImage(image.to_path_buf(), snapshot.clone()));
-        old.pending_imports += 1;
+        old.answer()??;
         Ok(snapshot)
+    }
+
+    /// Wait for an in-flight [`Self::start_restage`] targeting `image` to finish and return its status.
+    pub fn await_restage(&mut self, image: &std::path::Path) -> Result<(), String> {
+        match self {
+            Self::Background(w) => {
+                w.finish_bootstrap()?;
+                w.drain_imports()?;
+                if let Some(e) = &w.lost {
+                    return Err(format!("{LOST_IDLE}: {e}"));
+                }
+                if w.pending.is_some() {
+                    return Err("kernel worker has an unfinished batch".into());
+                }
+                w.request(&Request::AwaitWriteImage(image.to_path_buf()));
+                w.answer()?.map(|_| ())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
     }
 
     /// Complete an asynchronous restage once `image` has been atomically written: start a new worker mapping `image`,
@@ -1423,7 +1634,16 @@ impl BuildKernel {
     /// A kernel process of its own that holds the dependencies' image of `sources`, the build's modules it lists, and
     /// `imported`, its imported sections with their partial axioms, installed in order.
     pub fn from_sources(sources: &KernelSources, imported: Vec<(NativeModule, SectionAt)>) -> Result<Self, String> {
-        let mut kernel = Self::start_with_trust_log(sources.trust_log.as_deref())?;
+        let trust_log = sources.trust_log.as_deref();
+        Self::from_sources_with(|| Self::start_with_trust_log(trust_log), sources, imported)
+    }
+
+    pub(crate) fn from_sources_with(
+        start: impl FnOnce() -> Result<Self, String>,
+        sources: &KernelSources,
+        imported: Vec<(NativeModule, SectionAt)>,
+    ) -> Result<Self, String> {
+        let mut kernel = start()?;
         let (path, sections) = sources.image.as_ref().ok_or("a kernel from its sources needs the dependencies' image")?;
         kernel.load_bootstrap_image(path, sections.clone())?;
         let in_image: rustc_hash::FxHashSet<u32> = sections.iter().map(|&(k, _)| k).collect();
@@ -1567,6 +1787,10 @@ impl BuildKernel {
                 if !w.absent.is_empty() {
                     return Err(RequestError::Refused(format!("{} declarations the module's environment does not have are still in the kernel", w.absent.len())));
                 }
+                let pending_decide = w.kept.unresolved.iter().filter(|u| u.pending_decide).count();
+                if pending_decide > 0 {
+                    return Err(RequestError::Refused(format!("{pending_decide} pending decide +kernel declarations were never published to the module's environment")));
+                }
                 if matches!(provenance, Provenance::StandIn)
                     && (!w.refused.is_empty()
                         || !w.refused_before.is_empty()
@@ -1642,6 +1866,9 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
+                if w.kept.unresolved.iter().any(|u| u.pending_decide) {
+                    return Err("cannot checkpoint command with unconsumed pending decide +kernel layer".into());
+                }
                 let depth = w.kept.tentative.len();
                 let prefix_hash = w.kept.tentative.last().map_or(0, |l| l.prefix_hash);
                 Ok(KernelCommandCheckpoint {
@@ -1728,6 +1955,7 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
+                w.clear_pending_decide_and_replay(st, env)?;
                 w.settle_absent(st, env, &block.iter().collect::<Vec<_>>(), &[]);
                 w.request(&Request::Inductive(Writer::transport(st, &block.iter().collect::<Vec<_>>())));
                 let bytes = w.done()?;
@@ -1743,8 +1971,14 @@ impl BuildKernel {
                     }
                 }
                 // A layer, confirmed by position once the caller has added them.
+                let persisted: Vec<(Name, Option<Const>)> = out.iter().map(|c| (c.name, Self::persist_const(st, c))).collect();
                 w.kept.push_layer(out.iter().map(|c| c.name).collect(), Vec::new());
-                w.kept.unresolved.extend(out.iter().map(|c| (c.name, None)));
+                w.kept.unresolved.extend(persisted.into_iter().map(|(name, constant)| Unresolved {
+                    name,
+                    checked_at: None,
+                    constant,
+                    pending_decide: false,
+                }));
                 Ok(out)
             }
             #[cfg(test)]
@@ -1889,10 +2123,48 @@ enum Confirmed {
     Named(Name),
 }
 
-/// Whether `a` and `b` are one constant: the same name, universe parameters, kind, type and value.
-fn same(a: &Const, b: &Const) -> bool {
-    a.name == b.name && a.lparams == b.lparams && a.ty == b.ty && a.value_identity() == b.value_identity() && a.unsafe_ == b.unsafe_
-        && std::mem::discriminant(&a.kind) == std::mem::discriminant(&b.kind)
+/// Whether `a` and `b` are one constant: the same name, universe parameters, kind, type and value,
+/// independent of ephemeral-vs-persisted expression storage. For recursors, binder names and annotations
+/// are ignored because `declare_inductive` restores user-facing binder names after `kernel.inductive`.
+fn same(st: &Store, a: &Const, b: &Const) -> bool {
+    let binders = !matches!(a.kind, Kind::Rec { .. });
+    if a.name != b.name || a.lparams != b.lparams || a.unsafe_ != b.unsafe_ || !st.expr_equal(a.ty, b.ty, binders) {
+        return false;
+    }
+    match (&a.kind, &b.kind) {
+        (Kind::Axiom, Kind::Axiom) => true,
+        (Kind::Def { value: va, hints: ha, all: aa, partial: pa }, Kind::Def { value: vb, hints: hb, all: ab, partial: pb }) => {
+            ha == hb && aa == ab && pa == pb && st.expr_equal(*va, *vb, true)
+        }
+        (Kind::Thm { value: va, all: aa }, Kind::Thm { value: vb, all: ab }) => {
+            aa == ab && (
+                va.identity() == vb.identity()
+                || (va.source().is_some() && va.source() == vb.source())
+                || matches!((va.get_ready(), vb.get_ready()), (Some(ea), Some(eb)) if st.expr_equal(ea, eb, true))
+            )
+        }
+        (Kind::Opaque { value: va, all: aa }, Kind::Opaque { value: vb, all: ab }) => {
+            aa == ab && st.expr_equal(*va, *vb, true)
+        }
+        (Kind::Quot(qa), Kind::Quot(qb)) => qa == qb,
+        (
+            Kind::Induct { nparams: pa, nindices: ia, all: aa, ctors: ca, is_rec: ra, reflexive: xa, nnested: na },
+            Kind::Induct { nparams: pb, nindices: ib, all: ab, ctors: cb, is_rec: rb, reflexive: xb, nnested: nb },
+        ) => pa == pb && ia == ib && aa == ab && ca == cb && ra == rb && xa == xb && na == nb,
+        (
+            Kind::Ctor { induct: ia, cidx: ca, nparams: pa, nfields: fa },
+            Kind::Ctor { induct: ib, cidx: cb, nparams: pb, nfields: fb },
+        ) => ia == ib && ca == cb && pa == pb && fa == fb,
+        (
+            Kind::Rec { all: aa, nparams: pa, nindices: ia, nmotives: ma, nminors: na, rules: ra, k: ka },
+            Kind::Rec { all: ab, nparams: pb, nindices: ib, nmotives: mb, nminors: nb, rules: rb, k: kb },
+        ) => {
+            aa == ab && pa == pb && ia == ib && ma == mb && na == nb && ka == kb
+                && ra.len() == rb.len()
+                && ra.iter().zip(rb).all(|(x, y)| x.ctor == y.ctor && x.nfields == y.nfields && st.expr_equal(x.rhs, y.rhs, false))
+        }
+        _ => false,
+    }
 }
 
 /// The constant index as the caller's Lean environment sees it, from the kernel's first own position on
@@ -1984,6 +2256,9 @@ impl Worker {
         if same_overlay && self.revision == Some(env.revision()) {
             return;
         }
+        if !same_overlay {
+            self.retract_pending_decide(env);
+        }
         let mut changed = self.revision.map_or_else(Vec::new, |revision| env.unselected_since(revision));
         if !same_overlay {
             let previous = self.branch.as_ref();
@@ -2041,26 +2316,64 @@ impl Worker {
         (packet, Budget { prefix, candidates: limits.check_limit() })
     }
 
+    fn resolve(&mut self, st: &Store, env: Declarations<'_>) {
+        let mismatched = self.kept.resolve(st, env);
+        if !mismatched.is_empty() {
+            let retracted = self.retract(env.env, &mismatched);
+            self.kept.parked.extend(retracted);
+        }
+    }
+
+    /// Retract every unconsumed owned `pending_decide` layer and every layer stacked after it, parking any
+    /// confirmed installations from retracted layers so the next prefix flush replays them.
+    fn retract_pending_decide(&mut self, env: &Env) {
+        let names: Vec<Name> = self.kept.unresolved.iter()
+            .filter(|u| u.pending_decide)
+            .map(|u| u.name)
+            .collect();
+        if !names.is_empty() {
+            let retracted = self.retract(env, &names);
+            self.kept.parked.extend(retracted);
+        }
+    }
+
+    /// Resolve newly published entries, retract unconsumed owned `pending_decide` layers (plus any layers
+    /// stacked above them), and replay any parked live installations before a direct kernel operation
+    /// (`query` or `inductive`).
+    fn clear_pending_decide_and_replay(&mut self, st: &Store, env: &Env) -> Result<(), String> {
+        let branch = self.branch.clone();
+        let env_view = Declarations::branch(env, branch.as_ref(), self.own_from);
+        self.resolve(st, env_view);
+        self.retract_pending_decide(env);
+        if !self.kept.parked.is_empty() {
+            self.submit(st, env, &[])?;
+            self.finish()?;
+        }
+        Ok(())
+    }
+
     fn submit(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
         self.finish()?;
+        let branch = self.branch.clone();
+        let env_view = Declarations::branch(env, branch.as_ref(), self.own_from);
+        self.resolve(st, env_view);
+        self.retract_pending_decide(env);
         self.settle_absent(st, env, cs, &[]);
-        let env = Declarations::branch(env, self.branch.as_ref(), self.own_from);
-        self.kept.resolve(env);
-        if let Some(branch) = env.branch {
+        if let Some(branch) = env_view.branch {
             self.kept.parked.extend(cs.iter().filter(|c| branch.contains_key(&c.name)).filter_map(|&c| {
-                let (index, installed) = env.env.get_indexed(st, c.name)?;
+                let (index, installed) = env_view.env.get_indexed(st, c.name)?;
                 std::ptr::eq(c, installed).then_some(Installation { name: c.name, index })
             }));
         }
-        let cs = self.kept.with_parked(st, env, cs);
-        self.kept.remove_replayed(env, &cs);
-        let mut forms = self.kernel_forms(st, env, &cs);
+        let cs = self.kept.with_parked(st, env_view, cs);
+        self.kept.remove_replayed(env_view, &cs);
+        let mut forms = self.kernel_forms(st, env_view, &cs);
         let mut preliminary = Vec::new();
         for (&c, form) in cs.iter().zip(&mut forms) {
             if let Some((message, fallback, replacement)) = self.refused_before.remove(&c.name) {
                 preliminary.push(Refusal { name: name(st, c.name), message, report: None, fallback });
                 if let Some(replacement) = replacement {
-                    if let Some(i) = env.index_of(c.name) {
+                    if let Some(i) = env_view.index_of(c.name) {
                         self.kept.held.insert(i, replacement.clone());
                     }
                     *form = Some(replacement);
@@ -2068,14 +2381,14 @@ impl Worker {
             }
         }
         let cs: Vec<&Const> = cs.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
-        let cs = self.kept.unchecked(st, &cs, env);
+        let cs = self.kept.unchecked(st, &cs, env_view);
         if cs.is_empty() {
             self.refused.extend(preliminary);
             return Ok(())
         }
-        let (packet, written) = Writer::transport_ordered_in(st, env.env, &cs);
-        let batch = written.iter().map(|c| (c.name, self.kept.key(st, env, c), name(st, c.name))).collect();
-        let budgets = self.check_limits(st, env, &written);
+        let (packet, written) = Writer::transport_ordered_in(st, env_view.env, &cs);
+        let batch = written.iter().map(|c| (c.name, self.kept.key(st, env_view, c), name(st, c.name))).collect();
+        let budgets = self.check_limits(st, env_view, &written);
         self.request(&Request::Check(packet, budgets));
         self.pending = Some(PendingBatch { names: batch, preliminary });
         Ok(())
@@ -2306,13 +2619,21 @@ impl Worker {
     }
 }
 
+#[derive(Clone)]
+struct Unresolved {
+    name: Name,
+    checked_at: Option<usize>,
+    constant: Option<Const>,
+    pending_decide: bool,
+}
+
 /// O(1) checkpoint of the open module's kernel tentative stack and client-side bookkeeping at a command boundary.
 #[derive(Clone)]
 pub struct KernelCommandCheckpoint {
     depth: usize,
     prefix_hash: u64,
     env_len: usize,
-    unresolved: Vec<(Name, Option<usize>)>,
+    unresolved: Vec<Unresolved>,
     held: rustc_hash::FxHashMap<usize, Const>,
     fallbacks: FxHashMap<usize, Fallback>,
     preliminary_only: FxHashSet<usize>,
@@ -2351,8 +2672,9 @@ fn mix_layer_hash(prev: u64, id: u64) -> u64 {
 struct Kept {
     confirmed: FxHashSet<Confirmed>,
     /// Constants the kernel has that the elaborator's environment does not have yet: an inductive block's, a
-    /// tentative batch's candidates until they are published, with the position the name had when they were checked.
-    unresolved: Vec<(Name, Option<usize>)>,
+    /// tentative batch's candidates until they are published, with the position the name had when they were checked
+    /// and the exact checked constant.
+    unresolved: Vec<Unresolved>,
     /// The axioms the kernel holds for installations of the module's environment, by their positions
     /// (`BuildKernel::hold`).
     held: rustc_hash::FxHashMap<usize, Const>,
@@ -2399,9 +2721,9 @@ impl Kept {
     /// has.
     fn key<'a>(&self, st: &'a Store, env: impl Into<Declarations<'a>>, c: &Const) -> Option<Confirmed> {
         let Some((i, indexed)) = env.into().get_indexed(st, c.name) else { return Some(Confirmed::Named(c.name)) };
-        if same(indexed, c) {
+        if same(st, indexed, c) {
             Some(Confirmed::At(i))
-        } else if self.held.get(&i).is_some_and(|h| same(h, c)) {
+        } else if self.held.get(&i).is_some_and(|h| same(st, h, c)) {
             Some(Confirmed::Held(i))
         } else {
             None
@@ -2438,19 +2760,28 @@ impl Kept {
             self.recompute_prefix_hashes(idx);
         }
     }
-    /// Confirm by position what the kernel has that the environment has added since it was checked: the published
-    /// constant, or the held axiom when the kernel holds one for that position.
-    fn resolve<'a>(&mut self, env: impl Into<Declarations<'a>>) {
+    /// Confirm by position what the kernel has that the environment has added since it was checked, only when the
+    /// published constant (or held axiom) matches the checked constant. Returns any names whose published constant
+    /// differs from the checked one so the caller retracts their stale tentative layers.
+    fn resolve<'a>(&mut self, st: &'a Store, env: impl Into<Declarations<'a>>) -> Vec<Name> {
         let env = env.into();
-        for (n, checked_at) in std::mem::take(&mut self.unresolved) {
-            match env.index_of(n) {
-                Some(i) if Some(i) != checked_at => {
-                    let k = if self.held.contains_key(&i) { Confirmed::Held(i) } else { Confirmed::At(i) };
-                    self.confirm_in_layer(n, k);
+        let mut mismatched = Vec::new();
+        for u in std::mem::take(&mut self.unresolved) {
+            match env.get_indexed(st, u.name) {
+                Some((i, indexed)) if Some(i) != u.checked_at => {
+                    if let Some(checked) = &u.constant && self.held.get(&i).is_some_and(|h| same(st, h, checked)) {
+                        self.confirm_in_layer(u.name, Confirmed::Held(i));
+                    } else if u.constant.as_ref().is_some_and(|checked| same(st, indexed, checked)) {
+                        self.confirm_in_layer(u.name, Confirmed::At(i));
+                    } else {
+                        mismatched.push(u.name);
+                        self.unresolved.push(u);
+                    }
                 }
-                _ => self.unresolved.push((n, checked_at)),
+                _ => self.unresolved.push(u),
             }
         }
+        mismatched
     }
     fn unchecked<'a, 'e>(&self, st: &'e Store, cs: &[&'a Const], env: impl Into<Declarations<'e>>) -> Vec<&'a Const> {
         let env = env.into();
@@ -2523,11 +2854,19 @@ impl Kept {
     /// A batch the worker installed as a tentative layer: what the environment has is confirmed by position, the
     /// rest once it is published.
     fn add_layer<'a>(&mut self, st: &'a Store, env: impl Into<Declarations<'a>>, batch: &[&Const]) {
+        self.add_layer_marked(st, env, batch, batch.len());
+    }
+    fn add_layer_marked<'a>(&mut self, st: &'a Store, env: impl Into<Declarations<'a>>, batch: &[&Const], pending_decide_from: usize) {
         let env = env.into();
         self.push_layer(batch.iter().map(|c| c.name).collect(), Vec::new());
-        for &c in batch {
+        for (idx, &c) in batch.iter().enumerate() {
             match self.key(st, env, c) {
-                Some(Confirmed::Named(_)) | None => self.unresolved.push((c.name, env.index_of(c.name))),
+                Some(Confirmed::Named(_)) | None => self.unresolved.push(Unresolved {
+                    name: c.name,
+                    checked_at: env.index_of(c.name),
+                    constant: Some(c.clone()),
+                    pending_decide: idx >= pending_decide_from,
+                }),
                 Some(k) => self.confirm_in_layer(c.name, k),
             }
         }
@@ -2546,7 +2885,7 @@ impl Kept {
             names.extend(layer.names);
             keys.extend(layer.keys);
         }
-        self.unresolved.retain(|(n, _)| !names.contains(n));
+        self.unresolved.retain(|u| !names.contains(&u.name));
         for key in &keys {
             self.confirmed.remove(key);
             if let Confirmed::At(index) | Confirmed::Held(index) = *key {
@@ -2568,7 +2907,7 @@ impl Kept {
             names.extend(layer.names);
             keys.extend(layer.keys);
         }
-        self.unresolved.retain(|(n, _)| !names.contains(n));
+        self.unresolved.retain(|u| !names.contains(&u.name));
         for key in &keys {
             self.confirmed.remove(key);
             if let Confirmed::At(index) | Confirmed::Held(index) = *key {
@@ -2586,9 +2925,9 @@ impl Kept {
 /// Whether the worker makes its open layers part of the module before `request`: at the module's boundaries.
 fn settles(request: &Request) -> bool {
     matches!(request, Request::RegisterModule { .. } | Request::RegisterModules(..) | Request::ImportSection(..) | Request::ImportCachedSection(..)
-        | Request::AllowPreexisting(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..)
+        | Request::AllowPreexisting(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..) | Request::LoadAndReplayBootstrap(..)
         | Request::LoadRootImage(..) | Request::NewRoot | Request::EnterRoot { .. } | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Fork(..)
-        | Request::WriteImage(..) | Request::StartWriteImage(..) | Request::PublishFrozen | Request::Retire | Request::Quit)
+        | Request::WriteImage(..) | Request::StartWriteImage(..) | Request::AwaitWriteImage(..) | Request::PublishFrozen | Request::Retire | Request::Quit)
 }
 
 /// Whether the constants `cs` or the terms `terms` declare or mention a name of `names`: a constant's name, the names
@@ -2927,16 +3266,54 @@ impl TrustLog {
         Ok(Self { file, read_offset: 0 })
     }
 
-    fn append(&mut self, record: &[u8]) {
-        let _ = self.file.write_all(record);
+    fn try_with_exclusive_lock<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
+        loop {
+            match self.file.lock() {
+                Ok(()) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(format!("lock kernel trust log: {e}")),
+            }
+        }
+        let res = f(self);
+        let _ = self.file.unlock();
+        res
     }
 
-    fn sync(
+    fn try_with_shared_lock<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
+        loop {
+            match self.file.lock_shared() {
+                Ok(()) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(format!("lock kernel trust log: {e}")),
+            }
+        }
+        let res = f(self);
+        let _ = self.file.unlock();
+        res
+    }
+
+    /// Append `record` atomically while holding the exclusive lock, rolling back any short write
+    /// with `set_len` so a failed write cannot leave a torn record hiding later markers.
+    fn try_append_atomic(&mut self, record: &[u8]) -> Result<(), String> {
+        let prev_len = self.file.metadata()
+            .map_err(|e| format!("stat kernel trust log: {e}"))?
+            .len();
+        if let Err(e) = self.file.write_all(record) {
+            if let Err(se) = self.file.set_len(prev_len) {
+                return Err(format!("write kernel trust log: {e} (rollback set_len failed: {se})"));
+            }
+            return Err(format!("write kernel trust log: {e}"));
+        }
+        self.read_offset = prev_len + record.len() as u64;
+        Ok(())
+    }
+
+    fn try_sync(
         &mut self,
         build_started: &mut bool,
         begun: &mut rustc_hash::FxHashSet<u32>,
         committed: &mut rustc_hash::FxHashSet<(u32, crate::artifact::Hash)>,
-    ) {
+    ) -> Result<(), String> {
         use std::os::unix::fs::FileExt;
         let mut data = Vec::new();
         let mut buf = [0u8; 4096];
@@ -2949,33 +3326,44 @@ impl TrustLog {
                     pos += n as u64;
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
+                Err(e) => return Err(format!("read kernel trust log: {e}")),
             }
         }
         let mut i = 0usize;
+        let mut next_started = *build_started;
+        let mut new_begun = Vec::new();
+        let mut new_committed = Vec::new();
         while i < data.len() {
             match data[i] {
                 TRUST_TAG_STARTED => {
-                    *build_started = true;
+                    next_started = true;
                     i += 1;
                 }
                 TRUST_TAG_BEGUN => {
-                    if i + 5 > data.len() { break; }
+                    if i + 5 > data.len() {
+                        return Err("truncated BEGUN record in kernel trust log".into());
+                    }
                     let idx = u32::from_le_bytes(data[i + 1..i + 5].try_into().unwrap());
-                    begun.insert(idx);
+                    new_begun.push(idx);
                     i += 5;
                 }
                 TRUST_TAG_COMMITTED => {
-                    if i + 37 > data.len() { break; }
+                    if i + 37 > data.len() {
+                        return Err("truncated COMMITTED record in kernel trust log".into());
+                    }
                     let idx = u32::from_le_bytes(data[i + 1..i + 5].try_into().unwrap());
                     let hash: crate::artifact::Hash = data[i + 5..i + 37].try_into().unwrap();
-                    committed.insert((idx, hash));
+                    new_committed.push((idx, hash));
                     i += 37;
                 }
-                _ => break,
+                tag => return Err(format!("corrupt tag {tag:#x} in kernel trust log")),
             }
         }
+        *build_started = next_started;
+        begun.extend(new_begun);
+        committed.extend(new_committed);
         self.read_offset += i as u64;
+        Ok(())
     }
 }
 
@@ -2985,6 +3373,8 @@ struct TrustState {
     build_started: bool,
     begun: rustc_hash::FxHashSet<u32>,
     committed: rustc_hash::FxHashSet<(u32, crate::artifact::Hash)>,
+    /// The user cache's artifacts, whose sections a build imports without checking them again: a run's read-only home
+    /// cache (`lean_meta::cache_base_dir`) when it has one, never the run's own cache, which the project can write.
     cache_artifacts_dir: std::path::PathBuf,
     /// Prebuilt workspace artifact store trusted by an `lsp-template` kernel worker across forked file sessions.
     trusted_store: Option<std::path::PathBuf>,
@@ -2998,7 +3388,8 @@ struct TrustState {
 
 impl TrustState {
     fn new() -> Self {
-        let dir = crate::elab::lean_meta::cache_dir().join("artifacts");
+        let root = crate::elab::lean_meta::cache_base_dir().unwrap_or_else(crate::elab::lean_meta::cache_dir);
+        let dir = root.join("artifacts");
         let cache_artifacts_dir = std::fs::canonicalize(&dir).unwrap_or(dir);
         Self {
             build_started: false,
@@ -3015,7 +3406,7 @@ impl TrustState {
     fn with_log(path: &std::path::Path) -> Result<Self, String> {
         let mut state = Self::new();
         state.log = Some(TrustLog::open(path)?);
-        state.sync_from_log();
+        state.try_sync_from_log()?;
         Ok(state)
     }
 
@@ -3032,43 +3423,122 @@ impl TrustState {
         state
     }
 
-    fn sync_from_log(&mut self) {
-        if let Some(log) = &mut self.log {
-            log.sync(&mut self.build_started, &mut self.begun, &mut self.committed);
+    fn try_sync_from_log(&mut self) -> Result<(), String> {
+        if let Some(mut log) = self.log.take() {
+            let res = log.try_with_shared_lock(|log| {
+                log.try_sync(&mut self.build_started, &mut self.begun, &mut self.committed)
+            });
+            self.log = Some(log);
+            res
+        } else {
+            Ok(())
         }
     }
 
-    fn mark_started(&mut self) {
+    fn mark_started(&mut self) -> Result<(), String> {
         if !self.build_started {
+            if let Some(mut log) = self.log.take() {
+                let res = log.try_with_exclusive_lock(|log| {
+                    log.try_sync(&mut self.build_started, &mut self.begun, &mut self.committed)?;
+                    if !self.build_started {
+                        log.try_append_atomic(&[TRUST_TAG_STARTED])?;
+                    }
+                    Ok(())
+                });
+                self.log = Some(log);
+                res?;
+            }
             self.build_started = true;
-            if let Some(log) = &mut self.log {
-                log.append(&[TRUST_TAG_STARTED]);
+        }
+        Ok(())
+    }
+
+    /// Atomically verify across processes that elaboration has not started and publish all
+    /// bootstrap-replayed sections to the shared trust log under its exclusive file lock.
+    /// Local `committed` state is updated only after the journal append succeeds.
+    fn commit_bootstrap_sections<P>(&mut self, sections: &[(NativeModule<P>, SectionAt)]) -> Result<(), String> {
+        let mut pending: Vec<(u32, crate::artifact::Hash)> = Vec::new();
+        if let Some(mut log) = self.log.take() {
+            let res = log.try_with_exclusive_lock(|log| {
+                log.try_sync(&mut self.build_started, &mut self.begun, &mut self.committed)?;
+                if self.build_started {
+                    return Err("LoadAndReplayBootstrap raced with elaboration start".into());
+                }
+                let mut seen = rustc_hash::FxHashSet::default();
+                let mut batch = Vec::with_capacity(sections.len() * 37);
+                for (m, at) in sections {
+                    let entry = (m.index, at.hash);
+                    if !self.committed.contains(&entry) && seen.insert(entry) {
+                        pending.push(entry);
+                        batch.push(TRUST_TAG_COMMITTED);
+                        batch.extend_from_slice(&m.index.to_le_bytes());
+                        batch.extend_from_slice(&at.hash);
+                    }
+                }
+                if !batch.is_empty() {
+                    log.try_append_atomic(&batch)?;
+                }
+                Ok(())
+            });
+            self.log = Some(log);
+            res?;
+        } else {
+            if self.build_started {
+                return Err("LoadAndReplayBootstrap raced with elaboration start".into());
+            }
+            for (m, at) in sections {
+                pending.push((m.index, at.hash));
             }
         }
+        self.committed.extend(pending);
+        Ok(())
     }
 
-    fn mark_begun(&mut self, idx: u32) {
-        self.mark_started();
-        if self.begun.insert(idx)
-            && let Some(log) = &mut self.log
-        {
-            let mut rec = [0u8; 5];
-            rec[0] = TRUST_TAG_BEGUN;
-            rec[1..5].copy_from_slice(&idx.to_le_bytes());
-            log.append(&rec);
+    fn mark_begun(&mut self, idx: u32) -> Result<(), String> {
+        if let Some(mut log) = self.log.take() {
+            let res = log.try_with_exclusive_lock(|log| {
+                log.try_sync(&mut self.build_started, &mut self.begun, &mut self.committed)?;
+                let mut rec = Vec::with_capacity(6);
+                if !self.build_started {
+                    rec.push(TRUST_TAG_STARTED);
+                }
+                if !self.begun.contains(&idx) {
+                    rec.push(TRUST_TAG_BEGUN);
+                    rec.extend_from_slice(&idx.to_le_bytes());
+                }
+                if !rec.is_empty() {
+                    log.try_append_atomic(&rec)?;
+                }
+                Ok(())
+            });
+            self.log = Some(log);
+            res?;
         }
+        self.build_started = true;
+        self.begun.insert(idx);
+        Ok(())
     }
 
-    fn mark_committed(&mut self, idx: u32, hash: crate::artifact::Hash) {
-        if self.committed.insert((idx, hash))
-            && let Some(log) = &mut self.log
-        {
-            let mut rec = [0u8; 37];
-            rec[0] = TRUST_TAG_COMMITTED;
-            rec[1..5].copy_from_slice(&idx.to_le_bytes());
-            rec[5..37].copy_from_slice(&hash);
-            log.append(&rec);
+    fn mark_committed(&mut self, idx: u32, hash: crate::artifact::Hash) -> Result<(), String> {
+        if !self.committed.contains(&(idx, hash)) {
+            if let Some(mut log) = self.log.take() {
+                let res = log.try_with_exclusive_lock(|log| {
+                    log.try_sync(&mut self.build_started, &mut self.begun, &mut self.committed)?;
+                    if !self.committed.contains(&(idx, hash)) {
+                        let mut rec = [0u8; 37];
+                        rec[0] = TRUST_TAG_COMMITTED;
+                        rec[1..5].copy_from_slice(&idx.to_le_bytes());
+                        rec[5..37].copy_from_slice(&hash);
+                        log.try_append_atomic(&rec)?;
+                    }
+                    Ok(())
+                });
+                self.log = Some(log);
+                res?;
+            }
+            self.committed.insert((idx, hash));
         }
+        Ok(())
     }
 
     fn is_in_user_cache(&self, path: &std::path::Path) -> bool {
@@ -3083,6 +3553,11 @@ impl TrustState {
         let base = std::fs::canonicalize(store).unwrap_or_else(|_| store.clone());
         canon.starts_with(&base)
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static LOAD_REPLAY_BEFORE_COMMIT_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
 }
 
 fn process_trust() -> &'static std::sync::Mutex<TrustState> {
@@ -3145,13 +3620,13 @@ fn inherit_trust_from(old_pid: u32) -> Result<(), String> {
     }
     let mut t = process_trust().lock().unwrap();
     if started[0] != 0 {
-        t.mark_started();
+        t.mark_started()?;
     }
     for b in begun {
-        t.mark_begun(b);
+        t.mark_begun(b)?;
     }
     for (idx, hash) in committed {
-        t.mark_committed(idx, hash);
+        t.mark_committed(idx, hash)?;
     }
     Ok(())
 }
@@ -3365,7 +3840,7 @@ fn listen_for_forks() -> Result<(), String> {
                         .and_then(|sock_name| {
                             let snap = LATEST_FROZEN.lock().unwrap().clone()
                                 .ok_or_else(|| "kernel worker has no frozen snapshot".to_string())?;
-                            process_trust().lock().unwrap().mark_started();
+                            process_trust().lock().unwrap().mark_started()?;
                             let id = open_session_from_frozen(snap.0, &sock_name, threads)?;
                             Ok((id, snap.1))
                         });
@@ -3438,8 +3913,7 @@ fn listen_for_forks() -> Result<(), String> {
                     let ok = {
                         let mut t = process_trust().lock().unwrap();
                         if t.inherit_token == Some(token) {
-                            t.mark_committed(idx, hash);
-                            true
+                            t.mark_committed(idx, hash).is_ok()
                         } else {
                             false
                         }
@@ -3451,6 +3925,33 @@ fn listen_for_forks() -> Result<(), String> {
             let _ = stream.flush();
         }
     }).map(drop).map_err(|e| format!("start the kernel's fork listener thread: {e}"))
+}
+
+static RESTAGE_STATUS: std::sync::LazyLock<(
+    std::sync::Mutex<rustc_hash::FxHashMap<std::path::PathBuf, Option<Result<(), String>>>>,
+    std::sync::Condvar,
+)> = std::sync::LazyLock::new(|| (std::sync::Mutex::new(rustc_hash::FxHashMap::default()), std::sync::Condvar::new()));
+
+fn await_write_image(path: &std::path::Path) -> Result<(), String> {
+    let (lock, cv) = &*RESTAGE_STATUS;
+    let mut map = lock.lock().unwrap();
+    loop {
+        match map.get(path) {
+            Some(Some(_)) => {
+                return map.remove(path).unwrap().unwrap();
+            }
+            Some(None) => {
+                map = cv.wait(map).unwrap();
+            }
+            None => {
+                return if path.exists() {
+                    Ok(())
+                } else {
+                    Err(format!("no restage in flight for {}", path.display()))
+                };
+            }
+        }
+    }
 }
 
 /// Write a bootstrap image from the current frozen base on an uncounted background thread, renaming atomically to `path`.
@@ -3475,6 +3976,11 @@ fn start_write_image(
         let mut host = HOST.lock().unwrap();
         host.live += 1;
     }
+    {
+        let mut status = RESTAGE_STATUS.0.lock().unwrap();
+        status.insert(path.clone(), None);
+    }
+    let path_for_err = path.clone();
     let started = start_uncounted("kernel-restage".into(), Box::new(move || {
         let tmp = path.with_extension("tmp");
         let input = leap_kernel::snapshot::thaw(&f, std::num::NonZeroUsize::MIN);
@@ -3510,9 +4016,14 @@ fn start_write_image(
         if let Some(map) = image {
             let _ = crate::expr::release_mmap_pages(&map);
         }
-        if let Err(e) = res {
+        if let Err(ref e) = res {
             let _ = std::fs::remove_file(&tmp);
             let _ = std::fs::write(path.with_extension("err"), e);
+        }
+        {
+            let mut status = RESTAGE_STATUS.0.lock().unwrap();
+            status.insert(path, Some(res));
+            RESTAGE_STATUS.1.notify_all();
         }
         collect_pages();
         let mut host = HOST.lock().unwrap();
@@ -3520,6 +4031,11 @@ fn start_write_image(
         ENDED.notify_all();
     }));
     if let Err(e) = started {
+        {
+            let mut status = RESTAGE_STATUS.0.lock().unwrap();
+            status.remove(&path_for_err);
+            RESTAGE_STATUS.1.notify_all();
+        }
         let mut host = HOST.lock().unwrap();
         host.live -= 1;
         ENDED.notify_all();
@@ -3728,6 +4244,7 @@ fn requests(
     let mut tentative = Tentative(Vec::new());
     let mut retiring = false;
     let mut imports_since_trim: u32 = 0;
+    let mut is_root = false;
     // An import root's view, once entered: the checkpoint it lasts in, never committed.
     let mut root: Option<leap_kernel::parse::Checkpoint> = None;
     loop {
@@ -3739,13 +4256,14 @@ fn requests(
         // Whatever input an earlier request installed checks on the slot's own threads.
         kernel.input.bind_checkers(SLOT.get().expect("a kernel endpoint's thread").checkers.clone());
         if settles(&request) { tentative.settle(kernel)?; }
-        if !matches!(request, Request::Fork(..) | Request::StartWriteImage(..)) { endpoint.changed = true; }
+        if !matches!(request, Request::Fork(..) | Request::StartWriteImage(..) | Request::AwaitWriteImage(..)) { endpoint.changed = true; }
         let sample_cpu = matches!(
             request,
             Request::BeginModule(_)
                 | Request::CommitModule(_)
                 | Request::RollbackModule
                 | Request::LoadBootstrapImage(..)
+                | Request::LoadAndReplayBootstrap(..)
                 | Request::LoadRootImage(..)
                 | Request::WriteBootstrapImage(..)
                 | Request::WriteImage(..)
@@ -3756,7 +4274,7 @@ fn requests(
         let mut installed = None;
         let result = match request {
             Request::RegisterModule { index, name } => kernel.input.name_native_module(index, &name).map_err(|e| e.to_string()).and_then(|()| {
-                if !in_session() && module.0.is_none() {
+                if !in_session() && !is_root && module.0.is_none() {
                     publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
                 }
                 Ok(Vec::new())
@@ -3769,40 +4287,39 @@ fn requests(
                         break;
                     }
                 }
-                if res.is_ok() && !in_session() && module.0.is_none() {
+                if res.is_ok() && !in_session() && !is_root && module.0.is_none() {
                     publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
                 }
                 res
             }
-            Request::AllowPreexisting(pairs) => {
+            Request::AllowPreexisting(pairs) => (|| -> Result<Vec<u8>, String> {
                 let mut t = trust.lock().unwrap();
-                t.sync_from_log();
+                t.try_sync_from_log()?;
                 if t.build_started {
-                    Err("cannot register preexisting kernel sections after build started".into())
-                } else {
-                    for (idx, hash) in pairs {
-                        t.mark_committed(idx, hash);
-                    }
-                    Ok(Vec::new())
+                    return Err("cannot register preexisting kernel sections after build started".into());
                 }
-            }
+                for (idx, hash) in pairs {
+                    t.mark_committed(idx, hash)?;
+                }
+                Ok(Vec::new())
+            })(),
             Request::ImportSection(m, at) => {
                 let allowed = {
                     let mut t = trust.lock().unwrap();
                     if t.committed.contains(&(m.index, at.hash)) {
                         Ok(())
                     } else {
-                        t.sync_from_log();
-                        if t.committed.contains(&(m.index, at.hash)) {
-                            Ok(())
-                        } else if !t.build_started {
-                            t.mark_committed(m.index, at.hash);
-                            Ok(())
-                        } else if module.0.is_none() && t.is_in_trusted_store(&at.path) {
-                            Ok(())
-                        } else {
-                            Err(format!("refusing to import uncommitted kernel section for module {} ({})", m.name, crate::artifact::hex(&at.hash)))
-                        }
+                        t.try_sync_from_log().and_then(|()| {
+                            if t.committed.contains(&(m.index, at.hash)) {
+                                Ok(())
+                            } else if !t.build_started {
+                                t.mark_committed(m.index, at.hash)
+                            } else if module.0.is_none() && t.is_in_trusted_store(&at.path) {
+                                Ok(())
+                            } else {
+                                Err(format!("refusing to import uncommitted kernel section for module {} ({})", m.name, crate::artifact::hex(&at.hash)))
+                            }
+                        })
                     }
                 };
                 allowed.and_then(|()| import_section(kernel, &m, &at)).map(|()| {
@@ -3816,16 +4333,17 @@ fn requests(
                     if t.committed.contains(&(m.index, at.hash)) {
                         Ok(())
                     } else {
-                        t.sync_from_log();
-                        if t.committed.contains(&(m.index, at.hash)) {
-                            Ok(())
-                        } else if t.begun.contains(&m.index) {
-                            Err(format!("refusing to import cached kernel section for module {} already begun in this build", m.name))
-                        } else if t.is_in_user_cache(&at.path) || !t.build_started || (module.0.is_none() && t.is_in_trusted_store(&at.path)) {
-                            Ok(())
-                        } else {
-                            Err(format!("refusing to import cached kernel section outside user cache: {}", at.path.display()))
-                        }
+                        t.try_sync_from_log().and_then(|()| {
+                            if t.committed.contains(&(m.index, at.hash)) {
+                                Ok(())
+                            } else if t.begun.contains(&m.index) {
+                                Err(format!("refusing to import cached kernel section for module {} already begun in this build", m.name))
+                            } else if t.is_in_user_cache(&at.path) || !t.build_started || (module.0.is_none() && t.is_in_trusted_store(&at.path)) {
+                                Ok(())
+                            } else {
+                                Err(format!("refusing to import cached kernel section outside user cache: {}", at.path.display()))
+                            }
+                        })
                     }
                 };
                 allowed.and_then(|()| import_section(kernel, &m, &at)).map(|()| {
@@ -3840,6 +4358,7 @@ fn requests(
             }
             Request::LoadBootstrapImage(path, sections) => load_bootstrap_image(&path, &sections)
                 .and_then(|(input, map)| {
+                    is_root = false;
                     imports_since_trim = 0;
                     endpoint.imports_since_image_trim = 0;
                     endpoint.replayed_count = 0;
@@ -3855,8 +4374,56 @@ fn requests(
                     }
                     Ok(Vec::new())
                 }),
+            Request::LoadAndReplayBootstrap(base, set) => (|| -> Result<Vec<u8>, String> {
+                {
+                    let mut t = trust.lock().unwrap();
+                    t.try_sync_from_log()?;
+                    if t.build_started || module.0.is_some() || root.is_some() {
+                        return Err("LoadAndReplayBootstrap is only allowed before elaboration starts".into());
+                    }
+                }
+                let (mut next_kernel, next_image, start) = if let Some((path, secs)) = base.as_ref()
+                    && !secs.is_empty()
+                    && secs.len() < set.sections.len()
+                {
+                    let (input, map) = load_bootstrap_image(path, secs)?;
+                    let _ = crate::expr::release_mmap_pages(&map);
+                    (Kernel { input, to: super::ToKernel::new() }, Some(map), secs.len())
+                } else {
+                    (Kernel::empty(bootstrap_threads()), None, 0)
+                };
+                if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
+                    eprintln!(
+                        "  kernel.image: live-replaying {}/{} modules (prefix {start})",
+                        set.sections.len() - start,
+                        set.sections.len()
+                    );
+                }
+                for (m, _) in &set.sections[start..] {
+                    next_kernel.input.name_native_module(m.index, &m.name).map_err(|e| e.to_string())?;
+                }
+                replay_bootstrap_sections(&mut next_kernel, &set.partial_axioms, &set.sections[start..])?;
+                #[cfg(test)]
+                if let Some(hook) = LOAD_REPLAY_BEFORE_COMMIT_HOOK.with(|h| h.borrow_mut().take()) {
+                    hook();
+                }
+                release_checking_memory(&mut next_kernel)?;
+                {
+                    let mut t = trust.lock().unwrap();
+                    t.commit_bootstrap_sections(&set.sections[start..])?;
+                }
+                is_root = false;
+                imports_since_trim = 0;
+                endpoint.imports_since_image_trim = 0;
+                *BASE_IMAGE.lock().unwrap() = next_image.as_ref().map(std::sync::Arc::downgrade);
+                endpoint.image = next_image;
+                *kernel = next_kernel;
+                endpoint.replayed_count = set.sections.len() - start;
+                Ok(Vec::new())
+            })(),
             Request::LoadRootImage(path, sections) => load_root_image(&path, &sections)
                 .map(|(input, map)| {
+                    is_root = true;
                     imports_since_trim = 0;
                     endpoint.imports_since_image_trim = 0;
                     let _ = crate::expr::release_mmap_pages(&map);
@@ -3865,6 +4432,7 @@ fn requests(
                     Vec::new()
                 }),
             Request::NewRoot => {
+                is_root = true;
                 imports_since_trim = 0;
                 endpoint.imports_since_image_trim = 0;
                 endpoint.image = None;
@@ -3880,9 +4448,12 @@ fn requests(
             // A module the kernel cannot enter (an import clash) leaves no transaction behind.
             Request::BeginModule(m) => {
                 let idx = m.index;
-                module.begin(kernel, m).map(|()| {
-                    trust.lock().unwrap().mark_begun(idx);
-                    Vec::new()
+                module.begin(kernel, m).and_then(|()| {
+                    if let Err(e) = trust.lock().unwrap().mark_begun(idx) {
+                        let _ = module.rollback(kernel);
+                        return Err(e);
+                    }
+                    Ok(Vec::new())
                 })
             }
             Request::CommitModule(provenance) => {
@@ -3954,13 +4525,16 @@ fn requests(
             }
             Request::Fork(name, threads) => {
                 if module.0.is_some() { return Err("opening a kernel session inside a module".into()); }
-                trust.lock().unwrap().mark_started();
-                if imports_since_trim > 0 {
-                    // Trim decoded snapshot pages if over budget without forcing a global mimalloc purge on every fork;
-                    // `ImportSection` runs the full `release_checking_memory` (including `mi_collect(true)`) every 32 imports.
-                    kernel.input.release_checking_memory().map_err(|e| e.to_string())?;
+                if let Err(e) = trust.lock().unwrap().mark_started() {
+                    Err(e)
+                } else {
+                    if imports_since_trim > 0 {
+                        // Trim decoded snapshot pages if over budget without forcing a global mimalloc purge on every fork;
+                        // `ImportSection` runs the full `release_checking_memory` (including `mi_collect(true)`) every 32 imports.
+                        kernel.input.release_checking_memory().map_err(|e| e.to_string())?;
+                    }
+                    return Ok(Stop::Fork(name, threads));
                 }
-                return Ok(Stop::Fork(name, threads));
             }
             Request::WriteImage(path, sections) => if module.0.is_some() {
                 Err("restaging a kernel worker inside a module".into())
@@ -3974,11 +4548,15 @@ fn requests(
                 res
             },
             Request::StartWriteImage(path, sections) => {
-                if module.0.is_some() { return Err("restaging a kernel worker inside a module".into()); }
-                return Ok(Stop::StartWriteImage(path, sections));
+                if module.0.is_some() {
+                    Err("restaging a kernel worker inside a module".into())
+                } else {
+                    return Ok(Stop::StartWriteImage(path, sections));
+                }
             }
+            Request::AwaitWriteImage(path) => await_write_image(&path).map(|()| Vec::new()),
             Request::PublishFrozen => {
-                if !in_session() && module.0.is_none() {
+                if !in_session() && !is_root && module.0.is_none() {
                     release_checking_memory(kernel)?;
                     publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
                 }
@@ -4031,7 +4609,7 @@ impl Installed {
         if let Self::Commit(index, hash) | Self::Cached(index, hash) = self {
             let successor = {
                 let mut t = trust.lock().unwrap();
-                t.mark_committed(index, hash);
+                t.mark_committed(index, hash)?;
                 t.successor
             };
             if let Some((pid, token)) = successor {
@@ -5018,7 +5596,7 @@ mod tests {
         // A candidate the environment does not have yet is confirmed by position once published, in its layer.
         kept.add_layer(&st, &env, &[&c]);
         let published = Env::new(vec![a.clone(), b.clone(), c.clone()]);
-        kept.resolve(&published);
+        assert!(kept.resolve(&st, &published).is_empty());
         assert!(kept.unchecked(&st, &[&c], &published).is_empty());
         kept.retract(&published, 0);
         assert_eq!(names(kept.unchecked(&st, &[&a, &c], &published)), [c.name]);
@@ -5044,7 +5622,7 @@ mod tests {
         let mut kept = Kept::default();
         kept.begin_module();
         kept.add_layer(&st, &env, &[&second]);
-        kept.resolve(&env);
+        assert!(kept.resolve(&st, &env).is_empty());
         assert_eq!(names(kept.unchecked(&st, &[&first], &env)), [n]);
         kept.retract(&env, 0);
         // `first` is refused and the kernel holds `second` for it.
@@ -5085,7 +5663,7 @@ mod tests {
         kept.add_layer(&st, Declarations::branch(&env, None, own_from), &[&q]);
         assert!(kept.confirmed.is_empty());
         let i = env.push_repeated(q.clone());
-        kept.resolve(Declarations::branch(&env, None, own_from));
+        assert!(kept.resolve(&st, Declarations::branch(&env, None, own_from)).is_empty());
         assert!(kept.confirmed.contains(&Confirmed::At(i)) && !kept.confirmed.contains(&Confirmed::At(0)));
         let parked = kept.retract(&env, 0);
         assert!(parked == [Installation { name: q.name, index: i }]);
@@ -5895,7 +6473,7 @@ mod tests {
         // Simulate an LSP template worker whose `build_started` is already set by an earlier `Request::Fork`.
         let mut ts = TrustState::new();
         ts.trusted_store = Some(std::fs::canonicalize(&store).unwrap());
-        ts.mark_started();
+        ts.mark_started().unwrap();
         let trust = std::sync::Mutex::new(ts);
 
         let mut reqs = Vec::new();
@@ -6410,8 +6988,8 @@ mod tests {
         // Phase 2: simulate a round-0 fork setting `build_started = true` and a lane committing non-prefix module 2.
         {
             let mut t = trust.lock().unwrap();
-            t.mark_started();
-            t.mark_committed(2, at_non.hash);
+            t.mark_started().unwrap();
+            t.mark_committed(2, at_non.hash).unwrap();
         }
 
         // Phase 3: stale prefix member triggers fallback AFTER build_started:
@@ -6504,10 +7082,10 @@ mod tests {
         // and MUST NOT let pre-`begin_module` `published` skip strict checking of a same-named bad decl.
         bk.begin_module(native(0)).unwrap();
         bk.check(&st, &env, &[&c_nat, &c_zero]).unwrap();
-        // `c_good_target` is not in `env`, so `check_tentative` records `(target_n, None)` in `unresolved`.
-        bk.check_tentative(&st, &env, &[], &[&c_good_target], false, &Limits::NONE).unwrap();
+        // `c_good_target` is not in `env`, so `check_tentative` records `target_n` in `unresolved`.
+        bk.check_tentative(&mut st, &env, &[], &[&c_good_target], false, &Limits::NONE).unwrap();
         if let BuildKernel::Background(w) = &bk {
-            assert!(w.kept.unresolved.iter().any(|&(n, _)| n == target_n));
+            assert!(w.kept.unresolved.iter().any(|u| u.name == target_n));
         }
         bk.commit_module(Provenance::Source).unwrap();
         if let BuildKernel::Background(w) = &bk {
@@ -6517,7 +7095,7 @@ mod tests {
 
         // Simulate `install_stand_in` publishing a same-named ill-typed decl BEFORE `begin_module`.
         let bad_idx = env.push(c_bad_target.clone());
-        bk.published(&env, bad_idx);
+        bk.published(&st, &env, bad_idx);
         bk.begin_module(native(1)).unwrap();
         let err = bk.check_stand_in(&st, &env, &[&c_nat, &c_zero, &c_bad_target], &Limits::NONE).unwrap_err();
         assert_eq!(err.kind, "kernel", "expected kernel rejection of ill-typed target, got {err:?}");
@@ -6553,7 +7131,7 @@ mod tests {
         bk.rollback_module().unwrap();
 
         bk.begin_module(native(2)).unwrap();
-        bk.check_tentative(&st, &env, &[], &[&c_nat, &c_zero, &c_good_target], false, &Limits::NONE).unwrap();
+        bk.check_tentative(&mut st, &env, &[], &[&c_nat, &c_zero, &c_good_target], false, &Limits::NONE).unwrap();
         assert!(bk.check_stand_in(&st, &env, &[&c_valid], &Limits::NONE).is_err());
         assert!(bk.commit_module(Provenance::StandIn).is_err());
         bk.rollback_module().unwrap();
@@ -6579,15 +7157,450 @@ mod tests {
             assert!(!w.kept.in_module());
         }
         let mut root_env = Env::new(vec![]);
-        bk_root.check_tentative(&st, &root_env, &[], &[&c_valid], false, &Limits::NONE).unwrap();
+        bk_root.check_tentative(&mut st, &root_env, &[], &[&c_valid], false, &Limits::NONE).unwrap();
         let root_idx = root_env.push(c_valid.clone());
-        bk_root.published(&root_env, root_idx);
+        bk_root.published(&st, &root_env, root_idx);
         if let BuildKernel::Background(w) = &bk_root {
             assert!(w.kept.unresolved.is_empty(), "non-module published must resolve unresolved entries");
             assert!(w.kept.confirmed.contains(&Confirmed::At(root_idx)));
         }
         drop(bk_root);
         root_thread.join().unwrap();
+    }
+
+    #[test]
+    fn pending_decide_identity_confirm_mismatch_probe_and_commit_guard() {
+        use std::os::fd::AsRawFd;
+        let start_pair = || {
+            let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+            let client_rw = client.try_clone().unwrap();
+            let client_r = client;
+            let client_fd = client_r.as_raw_fd();
+            let server_rw = server.try_clone().unwrap();
+            let server_r = server;
+            let server_thread = std::thread::Builder::new()
+                .stack_size(crate::stack::STACK_BYTES)
+                .spawn(move || {
+                    let mut ep = Endpoint::local();
+                    let mut out = BufWriter::new(server_rw);
+                    let mut inp = BufReader::new(server_r);
+                    send(&mut out, &ep.response(Ok(ep.id.bytes().to_vec()), None, false)).unwrap();
+                    let trust = std::sync::Mutex::new(TrustState::new());
+                    let _ = requests(&mut test_kernel(), &mut inp, &mut out, &mut ep, &mut None, &trust);
+                })
+                .unwrap();
+            let bk = Worker::ready(None, Box::new(client_rw), Box::new(client_r), client_fd).unwrap();
+            (bk, server_thread)
+        };
+
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let p_n = st.names.of("P");
+        let p_e = st.cnst(p_n, &[]);
+        let hp_n = st.names.of("hp");
+        let hp_e = st.cnst(hp_n, &[]);
+        let lem_n = st.names.of("decide_proof_1");
+        let lem_e = st.cnst(lem_n, &[]);
+        let dep_n = st.names.of("uses_decide_proof");
+        let c_p = BuildKernel::persist_const(&mut st, &Const { name: p_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false }).unwrap();
+        let c_hp = BuildKernel::persist_const(&mut st, &Const { name: hp_n, lparams: vec![], ty: p_e, kind: Kind::Axiom, unsafe_: false }).unwrap();
+        // Build `c_lem_ephemeral` BEFORE persisting so its `Expr`s are genuinely ephemeral, then persist a
+        // separate copy so persistence + rewind survival is exercised.
+        let lem_ty_ephem = st.pi(Name::ANON, crate::expr::BI::Default, p_e, p_e);
+        let b0 = st.bvar(0);
+        let lem_val_ephem = st.lam(Name::ANON, crate::expr::BI::Default, p_e, b0);
+        assert!(!st.ex.is_lasting(lem_ty_ephem) && !st.ex.is_lasting(lem_val_ephem));
+        let c_lem_ephemeral = Const {
+            name: lem_n,
+            lparams: vec![],
+            ty: lem_ty_ephem,
+            kind: Kind::Thm { value: crate::env::LazyExpr::from(lem_val_ephem), all: Block::Alone },
+            unsafe_: false,
+        };
+        let c_lem_persisted = BuildKernel::persist_const(&mut st, &c_lem_ephemeral).unwrap();
+        assert!(st.ex.is_lasting(c_lem_persisted.ty));
+        assert_ne!(c_lem_ephemeral.ty, c_lem_persisted.ty, "ephemeral and persisted Expr IDs must differ");
+        // Same name and SAME statement (`P -> P`), but DIFFERENT (ill-typed) proof body `hp : P`,
+        // exercising proof-body equality rather than only type equality.
+        let c_lem_bad = BuildKernel::persist_const(&mut st, &Const {
+            name: lem_n,
+            lparams: vec![],
+            ty: lem_ty_ephem,
+            kind: Kind::Thm { value: crate::env::LazyExpr::from(hp_e), all: Block::Alone },
+            unsafe_: false,
+        }).unwrap();
+        let c_dep = BuildKernel::persist_const(&mut st, &Const {
+            name: dep_n,
+            lparams: vec![],
+            ty: lem_ty_ephem,
+            kind: Kind::Thm { value: crate::env::LazyExpr::from(lem_e), all: Block::Alone },
+            unsafe_: false,
+        }).unwrap();
+        let native = |index: u32| NativeModule {
+            index,
+            name: format!("PD{index}"),
+            imports: Vec::new(),
+            partial_axioms: Vec::new(),
+        };
+
+        // 1. Identical publication confirms `pending_decide` across an ephemeral `Store` rewind and skips re-checking;
+        // unconsumed `pending_decide` blocks both `command_checkpoint` and `commit_module(Provenance::Source)`.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(0, "PD0").unwrap();
+            let mut env = Env::new(vec![c_p.clone(), c_hp.clone()]);
+            bk.begin_module(native(0)).unwrap();
+            bk.check(&st, &env, &[&c_p, &c_hp]).unwrap();
+            bk.check_pending_decide(&mut st, &env, &[], &c_lem_ephemeral, &Limits::NONE).unwrap();
+            // Simulate declaration-end ephemeral rewind between check and publication.
+            st.ex.rewind();
+            st.lv.rewind();
+            assert!(bk.command_checkpoint(env.len()).is_err(), "unconsumed pending decide must block checkpoint");
+            assert!(bk.commit_module(Provenance::Source).is_err(), "unconsumed pending decide must refuse commit");
+            let idx = env.push(c_lem_persisted.clone());
+            bk.published(&st, &env, idx);
+            if let BuildKernel::Background(w) = &bk {
+                assert!(w.kept.unresolved.is_empty(), "identical publication must consume pending decide");
+                assert!(w.kept.confirmed.contains(&Confirmed::At(idx)));
+                assert!(w.kept.unchecked(&st, &[&c_lem_persisted], &env).is_empty(), "confirmed lemma must not re-check");
+            }
+            bk.check(&st, &env, &[&c_lem_persisted]).unwrap();
+            assert!(bk.take_refusals().is_empty());
+            bk.commit_module(Provenance::Source).unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
+
+        // 2. Same-name DIFFERENT constant published via `published`: must NOT confirm, must retract and refuse on check.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(1, "PD1").unwrap();
+            let mut env1 = Env::new(vec![c_p.clone(), c_hp.clone()]);
+            bk.begin_module(native(1)).unwrap();
+            bk.check(&st, &env1, &[&c_p, &c_hp]).unwrap();
+            bk.check_pending_decide(&mut st, &env1, &[], &c_lem_persisted, &Limits::NONE).unwrap();
+            let bad_idx = env1.push(c_lem_bad.clone());
+            bk.published(&st, &env1, bad_idx);
+            if let BuildKernel::Background(w) = &bk {
+                assert!(w.kept.unresolved.is_empty(), "mismatched publication must clear stale unresolved");
+                assert!(!w.kept.confirmed.contains(&Confirmed::At(bad_idx)), "mismatched constant must not confirm");
+                assert_eq!(w.kept.unchecked(&st, &[&c_lem_bad], &env1).len(), 1, "mismatched constant must still check");
+            }
+            assert!(!bk.declared(&st, lem_n), "mismatched publication must retract old tentative layer");
+            bk.check(&st, &env1, &[&c_lem_bad]).unwrap();
+            let refusals = bk.take_refusals();
+            assert_eq!(refusals.len(), 1, "kernel must refuse the mismatched ill-typed constant, got {refusals:?}");
+            bk.rollback_module().unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
+
+        // 3. Same-name DIFFERENT constant arriving via `Kept::resolve` (without `published`): must NOT confirm and must refuse.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(2, "PD2").unwrap();
+            let mut env2 = Env::new(vec![c_p.clone(), c_hp.clone()]);
+            bk.begin_module(native(2)).unwrap();
+            bk.check(&st, &env2, &[&c_p, &c_hp]).unwrap();
+            bk.check_pending_decide(&mut st, &env2, &[], &c_lem_persisted, &Limits::NONE).unwrap();
+            let bad_idx2 = env2.push(c_lem_bad.clone());
+            // Exercise `Worker::resolve` directly (without `published`): must retract stale layer and not confirm `bad_idx2`.
+            if let BuildKernel::Background(w) = &mut bk {
+                let env_view = Declarations::branch(&env2, None, w.own_from);
+                w.resolve(&st, env_view);
+                assert!(w.kept.unresolved.is_empty(), "resolve must clear mismatched unresolved entry");
+                assert!(!w.kept.confirmed.contains(&Confirmed::At(bad_idx2)), "resolve must not confirm mismatched constant");
+                assert_eq!(w.kept.unchecked(&st, &[&c_lem_bad], env_view).len(), 1);
+            }
+            assert!(!bk.declared(&st, lem_n), "resolve must retract stale pending decide layer on mismatch");
+            bk.check(&st, &env2, &[&c_lem_bad]).unwrap();
+            let refusals2 = bk.take_refusals();
+            assert_eq!(refusals2.len(), 1, "resolve must reject mismatched constant and re-check it, got {refusals2:?}");
+            if let BuildKernel::Background(w) = &bk {
+                assert!(w.kept.fallbacks.contains_key(&bad_idx2), "refused mismatched constant must record a kernel fallback");
+            }
+            bk.rollback_module().unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
+
+        // 4. Intervening `probe_declarations` with dependent staged prefix referencing `lem_n` must retract
+        // the pending decide layer cleanly and succeed with zero duplicate-declaration refusal.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(3, "PD3").unwrap();
+            let env3 = Env::new(vec![c_p.clone(), c_hp.clone()]);
+            bk.begin_module(native(3)).unwrap();
+            bk.check(&st, &env3, &[&c_p, &c_hp]).unwrap();
+            bk.check_pending_decide(&mut st, &env3, &[], &c_lem_persisted, &Limits::NONE).unwrap();
+            let probe_refusals = bk.probe_declarations(
+                &mut st,
+                &env3,
+                &[],
+                &[(c_lem_persisted.clone(), CheckLimit::default())],
+                &[&c_dep],
+                false,
+                &Limits::NONE,
+            ).unwrap();
+            assert!(probe_refusals.is_empty(), "dependent staged probe must succeed without duplicate error: {probe_refusals:?}");
+            assert!(!bk.declared(&st, lem_n), "probe must leave pending decide retracted");
+            bk.commit_module(Provenance::Source).unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
+
+        // 5. Scoped `retract_pending_decide` retracts only the owned pending decide name, leaving parent layers intact.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(4, "PD4").unwrap();
+            let env4 = Env::new(vec![c_p.clone(), c_hp.clone()]);
+            bk.begin_module(native(4)).unwrap();
+            bk.check(&st, &env4, &[&c_p, &c_hp]).unwrap();
+            bk.check_pending_decide(&mut st, &env4, &[], &c_lem_persisted, &Limits::NONE).unwrap();
+            bk.retract_pending_decide(&env4, &[p_n]);
+            assert!(bk.declared(&st, p_n) && bk.declared(&st, lem_n), "retract_pending_decide must ignore non-owned names");
+            bk.retract_pending_decide(&env4, &[lem_n]);
+            assert!(bk.declared(&st, p_n) && !bk.declared(&st, lem_n), "retract_pending_decide must retract owned decide layer");
+            bk.commit_module(Provenance::Source).unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn pending_decide_retract_replays_shared_layer_prefix_for_query_inductive_and_submit() {
+        use std::os::fd::AsRawFd;
+        let start_pair = || {
+            let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+            let client_rw = client.try_clone().unwrap();
+            let client_r = client;
+            let client_fd = client_r.as_raw_fd();
+            let server_rw = server.try_clone().unwrap();
+            let server_r = server;
+            let server_thread = std::thread::Builder::new()
+                .stack_size(crate::stack::STACK_BYTES)
+                .spawn(move || {
+                    let mut ep = Endpoint::local();
+                    let mut out = BufWriter::new(server_rw);
+                    let mut inp = BufReader::new(server_r);
+                    send(&mut out, &ep.response(Ok(ep.id.bytes().to_vec()), None, false)).unwrap();
+                    let trust = std::sync::Mutex::new(TrustState::new());
+                    let _ = requests(&mut test_kernel(), &mut inp, &mut out, &mut ep, &mut None, &trust);
+                })
+                .unwrap();
+            let bk = Worker::ready(None, Box::new(client_rw), Box::new(client_r), client_fd).unwrap();
+            (bk, server_thread)
+        };
+
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let p_n = st.names.of("SharedP");
+        let p_e = st.cnst(p_n, &[]);
+        let hp_n = st.names.of("shared_hp");
+        let hp_e = st.cnst(hp_n, &[]);
+        let lem_n = st.names.of("shared_decide_proof");
+        let lem_e = st.cnst(lem_n, &[]);
+        let uses_p_n = st.names.of("uses_shared_p");
+        let uses_d_n = st.names.of("uses_unconsumed_d");
+        let ind_n = st.names.of("WrapSharedP");
+        let ind_e = st.cnst(ind_n, &[]);
+        let ctor_n = st.names.of("WrapSharedP.mk");
+        let ctor_ty = st.pi(Name::ANON, crate::expr::BI::Default, p_e, ind_e);
+
+        let c_p = BuildKernel::persist_const(&mut st, &Const { name: p_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false }).unwrap();
+        let c_hp = BuildKernel::persist_const(&mut st, &Const { name: hp_n, lparams: vec![], ty: p_e, kind: Kind::Axiom, unsafe_: false }).unwrap();
+        let c_lem = BuildKernel::persist_const(&mut st, &Const {
+            name: lem_n,
+            lparams: vec![],
+            ty: p_e,
+            kind: Kind::Thm { value: crate::env::LazyExpr::from(hp_e), all: Block::Alone },
+            unsafe_: false,
+        }).unwrap();
+        let c_uses_p = BuildKernel::persist_const(&mut st, &Const {
+            name: uses_p_n,
+            lparams: vec![],
+            ty: p_e,
+            kind: Kind::Thm { value: crate::env::LazyExpr::from(hp_e), all: Block::Alone },
+            unsafe_: false,
+        }).unwrap();
+        let c_uses_d = BuildKernel::persist_const(&mut st, &Const {
+            name: uses_d_n,
+            lparams: vec![],
+            ty: p_e,
+            kind: Kind::Thm { value: crate::env::LazyExpr::from(lem_e), all: Block::Alone },
+            unsafe_: false,
+        }).unwrap();
+        let c_ind = BuildKernel::persist_const(&mut st, &Const {
+            name: ind_n,
+            lparams: vec![],
+            ty: prop,
+            kind: Kind::Induct { nparams: 0, nindices: 0, all: vec![ind_n], ctors: vec![ctor_n], is_rec: false, reflexive: false, nnested: 0 },
+            unsafe_: false,
+        }).unwrap();
+        let c_ctor = BuildKernel::persist_const(&mut st, &Const {
+            name: ctor_n,
+            lparams: vec![],
+            ty: ctor_ty,
+            kind: Kind::Ctor { induct: ind_n, cidx: 0, nparams: 0, nfields: 1 },
+            unsafe_: false,
+        }).unwrap();
+        let native = |index: u32| NativeModule {
+            index,
+            name: format!("SharedPD{index}"),
+            imports: Vec::new(),
+            partial_axioms: Vec::new(),
+        };
+
+        // 1. Live prefix `P`/`hp` first installed via the same `check_pending_decide` call as `D`
+        // (installed in its own layer below `D`), followed directly by a kernel query referencing `hp`:
+        // retracting `D` leaves `P`/`hp` installed and removes `D`.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(0, "SharedPD0").unwrap();
+            let env = Env::new(vec![c_p.clone(), c_hp.clone()]);
+            bk.begin_module(native(0)).unwrap();
+            bk.check_pending_decide(&mut st, &env, &[&c_p, &c_hp], &c_lem, &Limits::NONE).unwrap();
+            if let BuildKernel::Background(w) = &bk {
+                assert_eq!(w.kept.tentative.len(), 2, "prefix and pending decide must occupy separate layers");
+            }
+            assert!(bk.declared(&st, p_n) && bk.declared(&st, hp_n) && bk.declared(&st, lem_n));
+            // Query directly (as when `kernel_pending` is empty) referencing `hp`.
+            let ans = bk.query(&mut st, &env, &[], &[], &[hp_e], 0, crate::kernel::Op::Check).unwrap();
+            assert!(matches!(ans, crate::kernel::Answer::Checked));
+            assert!(bk.declared(&st, p_n) && bk.declared(&st, hp_n), "prefix layer must stay installed");
+            assert!(!bk.declared(&st, lem_n), "intervening query must retract unconsumed pending decide");
+            assert!(bk.query(&mut st, &env, &[], &[], &[lem_e], 0, crate::kernel::Op::Check).is_err(), "retracted decide must not be visible");
+            bk.commit_module(Provenance::Source).unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
+
+        // 2. Stacked layer after `D`: `D1` pending, then a second pending decide `D2` is stacked above `D1`
+        // and published/confirmed before an intervening query referencing `D2`: retracting `D1` also retracts
+        // `D2`'s layer and parks `D2`, and `query` replays `D2` before running so both `P` and `D2` stay available.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(1, "SharedPD1").unwrap();
+            let lem2_n = st.names.of("stacked_decide_proof_2");
+            let lem2_e = st.cnst(lem2_n, &[]);
+            let c_lem2 = BuildKernel::persist_const(&mut st, &Const {
+                name: lem2_n,
+                lparams: vec![],
+                ty: p_e,
+                kind: Kind::Thm { value: crate::env::LazyExpr::from(hp_e), all: Block::Alone },
+                unsafe_: false,
+            }).unwrap();
+            let mut env = Env::new(vec![c_p.clone(), c_hp.clone()]);
+            bk.begin_module(native(1)).unwrap();
+            bk.check_pending_decide(&mut st, &env, &[&c_p, &c_hp], &c_lem, &Limits::NONE).unwrap();
+            bk.check_pending_decide(&mut st, &env, &[], &c_lem2, &Limits::NONE).unwrap();
+            let lem2_idx = env.push(c_lem2.clone());
+            bk.published(&st, &env, lem2_idx);
+            let ans = bk.query(&mut st, &env, &[], &[], &[lem2_e], 0, crate::kernel::Op::Check).unwrap();
+            assert!(matches!(ans, crate::kernel::Answer::Checked), "stacked confirmed layer must be replayed after retracting earlier pending decide");
+            assert!(bk.declared(&st, p_n) && bk.declared(&st, lem2_n));
+            assert!(!bk.declared(&st, lem_n), "unconsumed D1 must be gone");
+            bk.commit_module(Provenance::Source).unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
+
+        // 3. Prefix `[P, hp]` + `[D]` followed directly by `inductive` referencing `P`: `P` stays installed and `D` is gone.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(2, "SharedPD2").unwrap();
+            let env = Env::new(vec![c_p.clone(), c_hp.clone()]);
+            bk.begin_module(native(2)).unwrap();
+            bk.check_pending_decide(&mut st, &env, &[&c_p, &c_hp], &c_lem, &Limits::NONE).unwrap();
+            let out = bk.inductive(&mut st, &env, &[c_ind.clone(), c_ctor.clone()]).unwrap();
+            assert!(out.iter().any(|c| c.name == ind_n), "inductive referencing P must succeed");
+            assert!(bk.declared(&st, p_n) && bk.declared(&st, hp_n), "prefix must stay installed");
+            assert!(!bk.declared(&st, lem_n), "intervening inductive must retract unconsumed pending decide");
+            bk.rollback_module().unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
+
+        // 4. Prefix `[P, hp]` + `[D]` followed by `submit`/`check` of unrelated `uses_p` and `uses_d`:
+        // `submit` must retract unconsumed `D`, keep `P`/`hp`, accept `uses_p`, and refuse `uses_d`.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(3, "SharedPD3").unwrap();
+            let mut env = Env::new(vec![c_p.clone(), c_hp.clone()]);
+            bk.begin_module(native(3)).unwrap();
+            bk.check_pending_decide(&mut st, &env, &[&c_p, &c_hp], &c_lem, &Limits::NONE).unwrap();
+            let _ = env.push(c_uses_p.clone());
+            let _ = env.push(c_uses_d.clone());
+            bk.check(&st, &env, &[&c_uses_p, &c_uses_d]).unwrap();
+            let refusals = bk.take_refusals();
+            assert_eq!(refusals.len(), 1, "only uses_unconsumed_d must be refused, got {refusals:?}");
+            assert_eq!(refusals[0].name, name(&st, uses_d_n));
+            assert!(bk.declared(&st, p_n) && bk.declared(&st, uses_p_n));
+            assert!(!bk.declared(&st, lem_n), "submit must not keep unconsumed pending decide");
+            bk.rollback_module().unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
+
+        // 5. Error recovery (`publish_refused`): check a replacement axiom via `check_tentative`, then publish
+        // the refused preliminary theorem via `published_held` with its `CheckLimit`. Must confirm `Confirmed::Held`
+        // without retracting the recovery layer, accept a dependent theorem, and preserve the held axiom + limit on replay.
+        {
+            let (mut bk, server_thread) = start_pair();
+            bk.register_module(4, "SharedPD4").unwrap();
+            let rec_n = st.names.of("refused_thm");
+            let rec_e = st.cnst(rec_n, &[]);
+            let dep_rec_n = st.names.of("uses_refused_thm");
+            let c_rec_axiom = BuildKernel::persist_const(&mut st, &Const {
+                name: rec_n,
+                lparams: vec![],
+                ty: p_e,
+                kind: Kind::Axiom,
+                unsafe_: false,
+            }).unwrap();
+            // Preliminary ill-typed theorem retained for elaboration while the kernel holds `c_rec_axiom`.
+            let c_rec_prelim = BuildKernel::persist_const(&mut st, &Const {
+                name: rec_n,
+                lparams: vec![],
+                ty: p_e,
+                kind: Kind::Thm { value: crate::env::LazyExpr::from(p_e), all: Block::Alone },
+                unsafe_: false,
+            }).unwrap();
+            let c_dep_rec = BuildKernel::persist_const(&mut st, &Const {
+                name: dep_rec_n,
+                lparams: vec![],
+                ty: p_e,
+                kind: Kind::Thm { value: crate::env::LazyExpr::from(rec_e), all: Block::Alone },
+                unsafe_: false,
+            }).unwrap();
+            let mut env = Env::new(vec![c_p.clone()]);
+            bk.begin_module(native(4)).unwrap();
+            bk.check(&st, &env, &[&c_p]).unwrap();
+            bk.check_tentative(&mut st, &env, &[], &[&c_rec_axiom], false, &Limits::NONE).unwrap();
+            let rec_idx = env.push(c_rec_prelim.clone());
+            bk.published_held(&st, &env, rec_idx, c_rec_axiom.clone());
+            bk.limit_pending(rec_idx, 123_456, 789);
+            if let BuildKernel::Background(w) = &bk {
+                assert!(w.kept.unresolved.is_empty(), "published_held must confirm recovery axiom without retracting");
+                assert!(w.kept.confirmed.contains(&Confirmed::Held(rec_idx)));
+                assert!(!w.kept.confirmed.contains(&Confirmed::At(rec_idx)), "refused preliminary theorem must not be confirmed as At");
+                assert_eq!(w.limits.get(&rec_idx), Some(&CheckLimit { heartbeats: 123_456, max_rec_depth: 789 }));
+            }
+            assert!(bk.declared(&st, rec_n), "recovery axiom layer must stay installed");
+            let dep_idx = env.push(c_dep_rec.clone());
+            bk.check(&st, &env, &[&c_dep_rec]).unwrap();
+            assert!(bk.take_refusals().is_empty(), "dependent theorem must check cleanly against held recovery axiom");
+            assert!(bk.declared(&st, dep_rec_n));
+            // Retracting and replaying must replay `c_rec_axiom` (NOT `c_rec_prelim`) with its recorded limit.
+            let retracted = bk.retract(&env, &[rec_n]);
+            bk.park(retracted);
+            let _ = dep_idx;
+            bk.check(&st, &env, &[&c_dep_rec]).unwrap();
+            assert!(bk.take_refusals().is_empty(), "replay must use held recovery axiom, not refused preliminary theorem");
+            bk.commit_module(Provenance::Source).unwrap();
+            drop(bk);
+            server_thread.join().unwrap();
+        }
     }
 
     #[test]
@@ -6700,7 +7713,7 @@ mod tests {
         assert!(bk.declared(&st, d_pre.name));
         assert!(bk.declared(&st, d_after.name));
         let (m_p3, at_p3) = make_section(3, "StillPending", &d_pend1, "pend1.sec");
-        trust.lock().unwrap().mark_committed(3, at_p3.hash);
+        trust.lock().unwrap().mark_committed(3, at_p3.hash).unwrap();
         bk.import_section_async(
             NativeModule { index: m_p3.index, name: m_p3.name.clone(), imports: Vec::new(), partial_axioms: Vec::new() },
             at_p3.clone(),
@@ -7260,6 +8273,474 @@ mod tests {
             SectionAt { path: build_m1, offset: 0, len: sec1.len() as u64, hash: h1 },
         ).unwrap();
         assert!(base.declared(&st, b_n));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_and_replay_bootstrap_with_concurrent_start_restage_and_check() {
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.ancestors().map(|d| d.join("leap-elab")).find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("no leap-elab binary above {}", exe.display()));
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("leap-live-bootstrap-{pid}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let a_n = st.names.of("A");
+        let b_n = st.names.of("B");
+        let c_n = st.names.of("C");
+        let c_a = Const { name: a_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let c_b = Const { name: b_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let c_c = Const { name: c_n, lparams: vec![], ty: st.cnst(b_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let env = crate::env::Env::new(Vec::new());
+
+        let mut prod = BuildKernel::start_bin(&bin).unwrap();
+        prod.register_modules(&[(0, "M0".into()), (1, "M1".into())]).unwrap();
+        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() };
+        prod.begin_module(m0.clone()).unwrap();
+        prod.check(&st, &env, &[&c_a]).unwrap();
+        let (h0, sec0) = prod.commit_module(Provenance::Source).unwrap();
+        let base_img = dir.join("base.image");
+        prod.write_image(&base_img).unwrap();
+
+        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() };
+        prod.begin_module(m1.clone()).unwrap();
+        prod.check(&st, &env, &[&c_b]).unwrap();
+        let (h1, sec1) = prod.commit_module(Provenance::Source).unwrap();
+        drop(prod);
+
+        let sec0_path = dir.join("m0.sec");
+        let sec1_path = dir.join("m1.sec");
+        std::fs::write(&sec0_path, &sec0).unwrap();
+        std::fs::write(&sec1_path, &sec1).unwrap();
+        let at1 = SectionAt { path: sec1_path.clone(), offset: 0, len: sec1.len() as u64, hash: h1 };
+        let boot = BootstrapSections {
+            partial_axioms: Vec::new(),
+            sections: vec![
+                (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() },
+                 SectionAt { path: sec0_path, offset: 0, len: sec0.len() as u64, hash: h0 }),
+                (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() },
+                 at1.clone()),
+            ],
+        };
+
+        let mut w = BuildKernel::start_bin(&bin).unwrap();
+        w.load_and_replay_bootstrap_async(
+            Some((base_img.clone(), vec![(0, h0)])),
+            boot.clone(),
+            vec![(0, h0), (1, h1)],
+        ).unwrap();
+        w.await_bootstrap_image().unwrap();
+        assert!(w.declared(&st, a_n));
+        assert!(w.declared(&st, b_n));
+
+        let restaged = dir.join("restaged.image");
+        let snap = w.start_restage(&restaged).unwrap();
+        assert_eq!(snap, vec![(0, h0), (1, h1)]);
+
+        // Check M2 concurrently while restage runs in the background.
+        w.register_modules(&[(2, "M2".into())]).unwrap();
+        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(1, h1)], partial_axioms: Vec::new() };
+        w.begin_module(m2).unwrap();
+        w.check(&st, &env, &[&c_c]).unwrap();
+        let (_h2, _sec2) = w.commit_module(Provenance::Source).unwrap();
+        assert!(w.take_refusals().is_empty(), "valid C : B must not record any kernel refusals");
+        assert!(w.declared(&st, c_n));
+
+        // Explicit completion reporting for the background image writer.
+        w.await_restage(&restaged).unwrap();
+        assert!(restaged.is_file(), "restaged image must exist once await_restage returns Ok");
+
+        // LoadAndReplayBootstrap must be rejected once elaboration has started.
+        w.load_and_replay_bootstrap_async(
+            Some((base_img.clone(), vec![(0, h0)])),
+            boot,
+            vec![(0, h0), (1, h1)],
+        ).unwrap();
+        let post_err = w.await_bootstrap_image().expect_err("LoadAndReplayBootstrap must fail after BeginModule");
+        assert!(post_err.contains("before elaboration starts"), "{post_err}");
+
+        // After BeginModule has marked the trust log started, both an import-root kernel and a
+        // restarted kernel built from sources must accept the replayed suffix M1 via TrustState.
+        let trust_log = w.trust_log_path().map(std::path::Path::to_path_buf);
+        let sources = KernelSources {
+            image: Some((base_img.clone(), vec![(0, h0)])),
+            image_slots: None,
+            registered: vec![(1, "M1".into())],
+            imported: vec![(m1.clone(), at1.clone())],
+            partial_axioms: Vec::new(),
+            trust_log: trust_log.clone(),
+        };
+        let mut root_k = BuildKernel::open_root_with(
+            || BuildKernel::start_bin_with_trust(&bin, None, trust_log.clone(), false, None),
+            &sources,
+            &[(m1.clone(), at1.clone())],
+            2,
+            "RootM2",
+            &[1],
+            &[],
+            0,
+        ).unwrap();
+        assert!(root_k.declared(&st, b_n));
+        drop(root_k);
+
+        let mut restarted = BuildKernel::from_sources_with(
+            || BuildKernel::start_bin_with_trust(&bin, None, trust_log.clone(), false, None),
+            &sources,
+            vec![(m1, at1)],
+        ).unwrap();
+        assert!(restarted.declared(&st, b_n));
+        drop(restarted);
+
+        // Verify the restaged image loads cleanly in a fresh worker.
+        let mut check_w = BuildKernel::start_bin(&bin).unwrap();
+        check_w.load_bootstrap_image(&restaged, vec![(0, h0), (1, h1)]).unwrap();
+        assert!(check_w.declared(&st, a_n));
+        assert!(check_w.declared(&st, b_n));
+        drop(check_w);
+        drop(w);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_and_replay_bootstrap_rejects_second_worker_after_start_and_recovers_corrupt_base() {
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.ancestors().map(|d| d.join("leap-elab")).find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("no leap-elab binary above {}", exe.display()));
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("leap-live-bootstrap-two-workers-{pid}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let a_n = st.names.of("A");
+        let b_n = st.names.of("B");
+        let c_a = Const { name: a_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let c_b = Const { name: b_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let env = crate::env::Env::new(Vec::new());
+
+        let mut prod = BuildKernel::start_bin(&bin).unwrap();
+        prod.register_modules(&[(0, "M0".into()), (1, "M1".into())]).unwrap();
+        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() };
+        prod.begin_module(m0.clone()).unwrap();
+        prod.check(&st, &env, &[&c_a]).unwrap();
+        let (h0, sec0) = prod.commit_module(Provenance::Source).unwrap();
+        let base_img = dir.join("base.image");
+        prod.write_image(&base_img).unwrap();
+
+        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() };
+        prod.begin_module(m1.clone()).unwrap();
+        prod.check(&st, &env, &[&c_b]).unwrap();
+        let (h1, sec1) = prod.commit_module(Provenance::Source).unwrap();
+        drop(prod);
+
+        let sec0_path = dir.join("m0.sec");
+        let sec1_path = dir.join("m1.sec");
+        std::fs::write(&sec0_path, &sec0).unwrap();
+        std::fs::write(&sec1_path, &sec1).unwrap();
+        let at1 = SectionAt { path: sec1_path.clone(), offset: 0, len: sec1.len() as u64, hash: h1 };
+        let boot = BootstrapSections {
+            partial_axioms: Vec::new(),
+            sections: vec![
+                (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() },
+                 SectionAt { path: sec0_path, offset: 0, len: sec0.len() as u64, hash: h0 }),
+                (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() },
+                 at1.clone()),
+            ],
+        };
+
+        // 1. Corrupt prefix image returns Err and leaves the worker usable for fallback load_bootstrap_image.
+        let corrupt_img = dir.join("corrupt.image");
+        std::fs::write(&corrupt_img, b"not a valid kernel snapshot").unwrap();
+        let mut recover = BuildKernel::start_bin(&bin).unwrap();
+        recover.load_and_replay_bootstrap_async(
+            Some((corrupt_img, vec![(0, h0)])),
+            boot.clone(),
+            vec![(0, h0), (1, h1)],
+        ).unwrap();
+        assert!(recover.await_bootstrap_image().is_err(), "corrupt prefix image must fail LoadAndReplayBootstrap");
+        assert!(recover.alive(), "failed prefix load must leave worker alive for fallback");
+        recover.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
+        assert!(recover.declared(&st, a_n));
+        drop(recover);
+
+        // 2. Two already-running workers sharing one trust journal: once A begins a module,
+        //    B must see build_started via sync_from_log() and refuse LoadAndReplayBootstrap
+        //    without appending M1 to the journal.
+        let mut worker_a = BuildKernel::start_bin(&bin).unwrap();
+        let trust_log = worker_a.trust_log_path().map(std::path::Path::to_path_buf);
+        let mut worker_b = BuildKernel::start_bin_with_trust(&bin, None, trust_log.clone(), false, None).unwrap();
+        worker_a.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
+        worker_b.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
+
+        worker_a.register_modules(&[(2, "M2".into())]).unwrap();
+        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() };
+        worker_a.begin_module(m2).unwrap();
+
+        worker_b.load_and_replay_bootstrap_async(
+            Some((base_img.clone(), vec![(0, h0)])),
+            boot,
+            vec![(0, h0), (1, h1)],
+        ).unwrap();
+        let err = worker_b.await_bootstrap_image().expect_err("already-running worker B must reject replay after A began a module");
+        assert!(err.contains("before elaboration starts"), "{err}");
+
+        // Confirm M1 was NOT appended to the shared trust journal.
+        let mut worker_c = BuildKernel::start_bin_with_trust(&bin, None, trust_log, false, None).unwrap();
+        worker_c.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
+        worker_c.register_modules(&[(1, "M1".into())]).unwrap();
+        let imp_err = worker_c.import_section(m1.clone(), at1.clone()).expect_err("M1 must remain uncommitted in the shared trust journal");
+        assert!(imp_err.contains("uncommitted"), "{imp_err}");
+
+        drop(worker_c);
+        drop(worker_b);
+        drop(worker_a);
+
+        // 3. Mid-replay publication race: synchronize deterministically AFTER the initial pre-replay
+        //    check and replay_bootstrap_sections(), right before commit_bootstrap_sections(). A peer
+        //    appends STARTED to the shared trust log, and LoadAndReplayBootstrap MUST fail specifically
+        //    at publication time ("raced with elaboration start"), reset its kernel, and leave M1
+        //    uncommitted in the shared journal.
+        let race_log = dir.join("race-trust.log");
+        std::fs::write(&race_log, b"").unwrap();
+        let trust_race = std::sync::Mutex::new(TrustState::with_log(&race_log).unwrap());
+        let race_log_hook = race_log.clone();
+        LOAD_REPLAY_BEFORE_COMMIT_HOOK.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move || {
+                let mut peer = TrustState::with_log(&race_log_hook).unwrap();
+                peer.mark_started().unwrap();
+            }));
+        });
+        let mut race_kernel = test_kernel();
+        let mut race_ep = Endpoint::local();
+        let mut race_frozen = None;
+        let mut race_reqs = Vec::new();
+        send(&mut race_reqs, &Request::LoadAndReplayBootstrap(
+            Some((base_img.clone(), vec![(0, h0)])),
+            BootstrapSections {
+                partial_axioms: Vec::new(),
+                sections: vec![
+                    (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() },
+                     SectionAt { path: dir.join("m0.sec"), offset: 0, len: sec0.len() as u64, hash: h0 }),
+                    (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() },
+                     at1.clone()),
+                ],
+            },
+        )).unwrap();
+        send(&mut race_reqs, &Request::Declared(name(&st, b_n))).unwrap();
+        send(&mut race_reqs, &Request::Quit).unwrap();
+        let mut race_out = Vec::new();
+        requests(&mut race_kernel, &mut race_reqs.as_slice(), &mut race_out, &mut race_ep, &mut race_frozen, &trust_race).unwrap();
+        let mut race_cur = race_out.as_slice();
+        let RequestError::Refused(race_err) = receive::<Response>(&mut race_cur).unwrap().result.unwrap_err() else { panic!("expected refusal") };
+        assert!(race_err.contains("raced with elaboration start"), "must fail at publication check, got: {race_err}");
+        assert_eq!(receive::<Response>(&mut race_cur).unwrap().result.unwrap(), [0u8], "raced replay must reset kernel");
+        assert!(!trust_race.lock().unwrap().committed.contains(&(1, h1)), "raced replay must not trust M1 locally");
+
+        let mut worker_e = BuildKernel::start_bin_with_trust(&bin, None, Some(race_log), false, None).unwrap();
+        worker_e.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
+        worker_e.register_modules(&[(1, "M1".into())]).unwrap();
+        let race_imp_err = worker_e.import_section(m1.clone(), at1.clone()).expect_err("raced replay must not commit M1 to trust log");
+        assert!(race_imp_err.contains("uncommitted"), "{race_imp_err}");
+        drop(worker_e);
+
+        // 3b. Partial suffix replay failure (valid M1, missing M2): LoadAndReplayBootstrap must leave
+        //     the live kernel untouched (Declared(B) == false) and write nothing to the trust journal.
+        let partial_log = dir.join("partial-trust.log");
+        std::fs::write(&partial_log, b"").unwrap();
+        let trust_partial = std::sync::Mutex::new(TrustState::with_log(&partial_log).unwrap());
+        let mut partial_kernel = test_kernel();
+        let mut partial_ep = Endpoint::local();
+        let mut partial_frozen = None;
+        let mut partial_reqs = Vec::new();
+        let missing_at2 = SectionAt { path: dir.join("missing-m2.sec"), offset: 0, len: 16, hash: [0x22u8; 32] };
+        send(&mut partial_reqs, &Request::LoadAndReplayBootstrap(
+            Some((base_img.clone(), vec![(0, h0)])),
+            BootstrapSections {
+                partial_axioms: Vec::new(),
+                sections: vec![
+                    (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() },
+                     SectionAt { path: dir.join("m0.sec"), offset: 0, len: sec0.len() as u64, hash: h0 }),
+                    (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() },
+                     at1.clone()),
+                    (NativeModule { index: 2, name: "M2".into(), imports: vec![(0, h0), (1, h1)], partial_axioms: Vec::new() },
+                     missing_at2),
+                ],
+            },
+        )).unwrap();
+        send(&mut partial_reqs, &Request::Declared(name(&st, b_n))).unwrap();
+        send(&mut partial_reqs, &Request::Quit).unwrap();
+        let mut partial_out = Vec::new();
+        requests(&mut partial_kernel, &mut partial_reqs.as_slice(), &mut partial_out, &mut partial_ep, &mut partial_frozen, &trust_partial).unwrap();
+        let mut partial_cur = partial_out.as_slice();
+        assert!(receive::<Response>(&mut partial_cur).unwrap().result.is_err(), "missing M2 section must fail replay");
+        assert_eq!(receive::<Response>(&mut partial_cur).unwrap().result.unwrap(), [0u8], "failed partial replay must not expose M1 in live kernel");
+        assert!(!trust_partial.lock().unwrap().committed.contains(&(1, h1)), "failed partial replay must not trust M1 locally");
+        let reloaded_partial = TrustState::with_log(&partial_log).unwrap();
+        assert!(!reloaded_partial.committed.contains(&(1, h1)), "failed partial replay must not journal M1");
+
+        // 4. await_restage returns Err instead of panicking if the worker dies before replying.
+        let mut doomed = BuildKernel::start_bin(&bin).unwrap();
+        let pid_to_kill = doomed.worker_pid().unwrap();
+        leap_sys::process::kill(pid_to_kill as i32, false).unwrap();
+        let res = doomed.await_restage(&dir.join("missing.image"));
+        assert!(res.is_err(), "dead worker await_restage must return Err, not panic");
+        drop(doomed);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trust_log_fails_closed_on_io_error_and_torn_record() {
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("leap-trust-io-fail-{pid}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Build a real kernel section for M1 so we can exercise LoadAndReplayBootstrap + ImportSection end-to-end.
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.ancestors().map(|d| d.join("leap-elab")).find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("no leap-elab binary above {}", exe.display()));
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let a_n = st.names.of("A");
+        let c_a = Const { name: a_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let env = crate::env::Env::new(Vec::new());
+        let mut prod = BuildKernel::start_bin(&bin).unwrap();
+        prod.register_modules(&[(0, "M0".into())]).unwrap();
+        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() };
+        prod.begin_module(m0.clone()).unwrap();
+        prod.check(&st, &env, &[&c_a]).unwrap();
+        let (h0, sec0) = prod.commit_module(Provenance::Source).unwrap();
+        drop(prod);
+        let sec0_path = dir.join("m0.sec");
+        std::fs::write(&sec0_path, &sec0).unwrap();
+        let at0 = SectionAt { path: sec0_path, offset: 0, len: sec0.len() as u64, hash: h0 };
+
+        let log_path = dir.join("trust.log");
+        std::fs::write(&log_path, b"").unwrap();
+
+        // 1. Injected write failure (read-only fd): LoadAndReplayBootstrap fails in commit_bootstrap_sections,
+        //    does NOT grant local trust in `committed`, resets kernel, and leaves the journal clean.
+        let mut ts = TrustState::new();
+        ts.log = Some(TrustLog { file: std::fs::File::open(&log_path).unwrap(), read_offset: 0 });
+        assert!(ts.mark_started().is_err(), "failed STARTED write must return Err");
+        assert!(!ts.build_started, "failed STARTED write must not set build_started locally");
+        let trust = std::sync::Mutex::new(ts);
+
+        let mut kernel = test_kernel();
+        let mut ep = Endpoint::local();
+        let mut frozen = None;
+        let mut reqs1 = Vec::new();
+        send(&mut reqs1, &Request::LoadAndReplayBootstrap(
+            None,
+            BootstrapSections {
+                partial_axioms: Vec::new(),
+                sections: vec![(
+                    NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() },
+                    at0.clone(),
+                )],
+            },
+        )).unwrap();
+        send(&mut reqs1, &Request::Quit).unwrap();
+        let mut out1 = Vec::new();
+        requests(&mut kernel, &mut reqs1.as_slice(), &mut out1, &mut ep, &mut frozen, &trust).unwrap();
+        let mut cur1 = out1.as_slice();
+        let RequestError::Refused(pub_err) = receive::<Response>(&mut cur1).unwrap().result.unwrap_err() else { panic!("expected refusal") };
+        assert!(pub_err.contains("write kernel trust log"), "unexpected error: {pub_err}");
+        assert!(!trust.lock().unwrap().committed.contains(&(0, h0)), "failed journal write must not trust digest locally");
+
+        // Peer appends STARTED afterwards; the same worker syncs it and refuses ImportSection for M0.
+        let mut peer = TrustState::with_log(&log_path).unwrap();
+        peer.mark_started().unwrap();
+        let mut reqs2 = Vec::new();
+        send(&mut reqs2, &Request::RegisterModule { index: 0, name: "M0".into() }).unwrap();
+        send(&mut reqs2, &Request::ImportSection(m0.clone(), at0.clone())).unwrap();
+        send(&mut reqs2, &Request::Quit).unwrap();
+        let mut out2 = Vec::new();
+        requests(&mut kernel, &mut reqs2.as_slice(), &mut out2, &mut ep, &mut frozen, &trust).unwrap();
+        let mut cur2 = out2.as_slice();
+        assert!(receive::<Response>(&mut cur2).unwrap().result.is_ok());
+        let RequestError::Refused(imp_err) = receive::<Response>(&mut cur2).unwrap().result.unwrap_err() else { panic!("expected refusal") };
+        assert!(imp_err.contains("uncommitted kernel section"), "same worker must refuse M0 after failed publication: {imp_err}");
+
+        // 2. Real ENOSPC via /dev/full on try_append_atomic fails closed.
+        if let Ok(full_file) = std::fs::OpenOptions::new().read(true).write(true).open("/dev/full") {
+            let mut full_log = TrustLog { file: full_file, read_offset: 0 };
+            assert!(full_log.try_append_atomic(&[TRUST_TAG_STARTED]).is_err());
+        }
+
+        // 3. A 36-byte torn COMMITTED record (missing 1 byte) must NOT swallow a peer's 1-byte
+        //    STARTED marker into a valid-looking 37-byte record; mark_started must validate the
+        //    tail under the exclusive lock and fail closed without appending.
+        let torn36_path = dir.join("torn36.log");
+        std::fs::write(&torn36_path, b"").unwrap();
+        let mut running_peer = TrustState::with_log(&torn36_path).unwrap();
+        let mut torn36 = vec![0x22u8; 36];
+        torn36[0] = TRUST_TAG_COMMITTED;
+        std::fs::write(&torn36_path, &torn36).unwrap();
+        let err36 = running_peer.mark_started().expect_err("mark_started must reject a 36-byte torn COMMITTED tail");
+        assert!(err36.contains("truncated COMMITTED"), "{err36}");
+        assert!(!running_peer.build_started);
+        assert_eq!(std::fs::metadata(&torn36_path).unwrap().len(), 36, "STARTED byte must not be appended to torn record");
+        assert!(TrustState::with_log(&torn36_path).is_err(), "torn 36-byte trust log must fail closed on reload");
+
+        // 3b. Post-install trust journal failures in ImportCachedSection and CommitModule must exit
+        //     `requests()` (making the mutated kernel irreversible) rather than returning an ordinary
+        //     recoverable RPC error that lets callers reuse a kernel containing the failed module.
+        let ro_log_cached = dir.join("ro-cached.log");
+        std::fs::write(&ro_log_cached, b"").unwrap();
+        let mut ts_cached = TrustState::new();
+        ts_cached.log = Some(TrustLog { file: std::fs::File::open(&ro_log_cached).unwrap(), read_offset: 0 });
+        let trust_cached = std::sync::Mutex::new(ts_cached);
+        let mut cached_reqs = Vec::new();
+        send(&mut cached_reqs, &Request::RegisterModule { index: 0, name: "M0".into() }).unwrap();
+        send(&mut cached_reqs, &Request::ImportCachedSection(m0.clone(), at0.clone())).unwrap();
+        send(&mut cached_reqs, &Request::Quit).unwrap();
+        let mut cached_out = Vec::new();
+        let cached_res = requests(&mut test_kernel(), &mut cached_reqs.as_slice(), &mut cached_out, &mut Endpoint::local(), &mut None, &trust_cached);
+        assert!(matches!(cached_res, Ok(Stop::Closed)), "post-import trust failure must close endpoint: {cached_res:?}");
+        let mut cached_cur = cached_out.as_slice();
+        assert!(receive::<Response>(&mut cached_cur).unwrap().result.is_ok());
+        let RequestError::Irreversible(cached_err) = receive::<Response>(&mut cached_cur).unwrap().result.unwrap_err() else { panic!("expected irreversible error") };
+        assert!(cached_err.contains("write kernel trust log"), "{cached_err}");
+        assert!(cached_cur.is_empty(), "endpoint must close before serving queued requests");
+
+        let ro_log_commit = dir.join("ro-commit.log");
+        std::fs::write(&ro_log_commit, b"").unwrap();
+        let mut ts_commit = TrustState::new();
+        ts_commit.build_started = true;
+        ts_commit.begun.insert(0);
+        ts_commit.log = Some(TrustLog { file: std::fs::File::open(&ro_log_commit).unwrap(), read_offset: 0 });
+        let trust_commit = std::sync::Mutex::new(ts_commit);
+        let mut commit_reqs = Vec::new();
+        send(&mut commit_reqs, &Request::RegisterModule { index: 0, name: "M0".into() }).unwrap();
+        send(&mut commit_reqs, &Request::BeginModule(m0.clone())).unwrap();
+        send(&mut commit_reqs, &Request::CommitModule(Provenance::Source)).unwrap();
+        send(&mut commit_reqs, &Request::Quit).unwrap();
+        let mut commit_out = Vec::new();
+        let commit_res = requests(&mut test_kernel(), &mut commit_reqs.as_slice(), &mut commit_out, &mut Endpoint::local(), &mut None, &trust_commit);
+        assert!(matches!(commit_res, Ok(Stop::Closed)), "post-commit trust failure must close endpoint: {commit_res:?}");
+        let mut commit_cur = commit_out.as_slice();
+        assert!(receive::<Response>(&mut commit_cur).unwrap().result.is_ok());
+        assert!(receive::<Response>(&mut commit_cur).unwrap().result.is_ok());
+        let RequestError::Irreversible(commit_err) = receive::<Response>(&mut commit_cur).unwrap().result.unwrap_err() else { panic!("expected irreversible error") };
+        assert!(commit_err.contains("write kernel trust log"), "{commit_err}");
+        assert!(commit_cur.is_empty(), "endpoint must close before serving queued requests");
+
+        // 4. start_restage failure consumes its own reply and does not poison pending_imports / register_modules.
+        let mut w = BuildKernel::start_bin(&bin).unwrap();
+        w.register_modules(&[(0, "M0".into())]).unwrap();
+        w.begin_module(m0).unwrap();
+        let restage_err = w.start_restage(&dir.join("in-module.image")).expect_err("start_restage inside module must fail");
+        assert!(restage_err.contains("inside a module"), "{restage_err}");
+        w.rollback_module().unwrap();
+        w.register_modules(&[(1, "M1".into())]).unwrap();
+        drop(w);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

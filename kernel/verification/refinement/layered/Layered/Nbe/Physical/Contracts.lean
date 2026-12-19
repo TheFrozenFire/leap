@@ -747,23 +747,27 @@ def TrailOK (W : World) (G : Ghost) (en : nbe.Engine) (cur : nbe.V) (aCur : CVal
       Evidence W G.locals (G.handles.val node) (.whnf a0 aCur)
 
 def WhnfWalkLoop0Spec (W : World)
-    (fn : nbe.Engine → nbe.V → Bool → nbe.V → smallvec.SmallVec (Array nbe.V 8#usize) nbe.V →
+    (fn : nbe.Engine → nbe.V → Bool → nbe.V → nbe.V → Usize → Usize →
+      smallvec.SmallVec (Array nbe.V 8#usize) nbe.V →
       env.Environment → synthetic.Context →
-      Result (_root_.Sum (nbe.Engine × nbe.V × smallvec.SmallVec (Array nbe.V 8#usize) nbe.V × U32)
+      Result (_root_.Sum (nbe.Engine × nbe.V × nbe.V × Usize × Usize ×
+        smallvec.SmallVec (Array nbe.V 8#usize) nbe.V × U32)
         ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))) : Prop :=
-  ∀ {G Δ} {en : nbe.Engine} {v0 cur : nbe.V} {scanning : Bool}
+  ∀ {G Δ} {en : nbe.Engine} {v0 cur tortoise : nbe.V} {scanning : Bool}
+    {power steps : Usize}
     {trail : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V}
     {e1 : env.Environment} {c1 : synthetic.Context}
     {slot : nbe.Slot} {hd : nbe.Head} {sp : U32} {aCur : CVal}
-    {out : _root_.Sum (nbe.Engine × nbe.V × smallvec.SmallVec (Array nbe.V 8#usize) nbe.V × U32)
+    {out : _root_.Sum (nbe.Engine × nbe.V × nbe.V × Usize × Usize ×
+      smallvec.SmallVec (Array nbe.V 8#usize) nbe.V × U32)
       ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)},
     Inv W G Δ en → en.s.vals.val[cur.val]? = some slot → slot.val = .Neutral hd sp →
     ReadsVal (EngineRd en) cur aCur → aCur.Below en.d.val → (G.handles.val cur).Allows Δ →
     TrailOK W G en cur aCur trail.data.val →
-    fn en v0 scanning cur trail e1 c1 = ok out →
+    fn en v0 scanning cur tortoise power steps trail e1 c1 = ok out →
     (∀ res en', out = _root_.Sum.inr (res, en') →
       ∃ G' err, res = core.result.Result.Err err ∧ EnginePost W G Δ en en' G' ∧ FailureIn W G' Δ en' err) ∧
-    (∀ en' res trail' u, out = _root_.Sum.inl (en', res, trail', u) →
+    (∀ en' res tort' pow' stp' trail' u, out = _root_.Sum.inl (en', res, tort', pow', stp', trail', u) →
       ∃ G' b, EnginePost W G Δ en en' G' ∧
         ReadsVal (EngineRd en') res b ∧ ScopedBy aCur.Below b ∧
         UsableBy (G.handles.val cur) (G'.handles.val res) ∧
@@ -988,7 +992,7 @@ def EvalAppLoop0Spec (W : World)
     (fn : nbe.Engine → nbe.EnvId → U32 → U32 → scope_backend.PackedNode → U32 → U32 → U32 →
       scope_backend.PackedNode → Slice U32 → U32 → nbe.List → nbe.Class → U32 → nbe.Class →
       Usize → nbe.V → nbe.V → nbe.Class →
-      scope_backend.PackedKind → scope_backend.PackedKind → U32 → U64 →
+      scope_backend.PackedKind → scope_backend.PackedKind → U32 →
       env.Environment → synthetic.Context →
       Slice scope_backend.PackedNode → Slice (Array U32 2#usize) → Slice env.DeclMeta →
       env.Environment → synthetic.Context →
@@ -998,7 +1002,7 @@ def EvalAppLoop0Spec (W : World)
   ∀ {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e first_f first_a : U32}
     {fp : scope_backend.PackedNode} {f2 a2 head : U32} {hp : scope_backend.PackedNode}
     {args : Slice U32} {n : U32} {l : nbe.List} {cls : nbe.Class} {n1 : U32} {cls1 : nbe.Class}
-    {i : Usize} {a0 f : nbe.V} {c0 : nbe.Class} {pk pk1 : scope_backend.PackedKind} {i1 : U32} {i2 : U64}
+    {i : Usize} {a0 f : nbe.V} {c0 : nbe.Class} {pk pk1 : scope_backend.PackedKind} {i1 : U32}
     {e1 : env.Environment} {c1 : synthetic.Context}
     {s0 : Slice scope_backend.PackedNode} {s1 : Slice (Array U32 2#usize)} {s2 : Slice env.DeclMeta}
     {e2 : env.Environment} {c2 : synthetic.Context}
@@ -1011,7 +1015,7 @@ def EvalAppLoop0Spec (W : World)
     (∀ a ∈ args.val.take i.val, HasFree W a → HasFree W e) →
     ReadsVal (EngineRd en) f vf → ScopedBy σ.Below vf →
     UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val f) →
-    fn en env1 first_f first_a fp f2 a2 head hp args n l cls n1 cls1 i a0 f c0 pk pk1 i1 i2
+    fn en env1 first_f first_a fp f2 a2 head hp args n l cls n1 cls1 i a0 f c0 pk pk1 i1
       e1 c1 s0 s1 s2 e2 c2 s3 s4 s5 e3 c3 = ok (r, en') →
     ∃ G', EvalAppResOk W G G' Δ en en' env1 e args i σ vf r
 
@@ -3014,16 +3018,16 @@ abbrev ProbeSpinesErrRet :=
   (Slice (Array U32 2#usize)) × (Slice env.DeclMeta) × env.Environment × synthetic.Context × nbe.Store ×
   (alloc.vec.Vec U32) × (alloc.vec.Vec (U32 × (Option U32))) ×
   (alloc.vec.Vec (U32 × U32)) × (table.Table nbe.V) × (table.Table nbe.V) ×
-  (alloc.vec.Vec (Option nbe.V)) × U32 × Bool × nbe.Known × (Option Bool) × Bool ×
+  (alloc.vec.Vec (Option nbe.V)) × U32 × Bool × nbe.Known × limits.Config × (Option Bool) × Bool ×
   nbe.Native × Option U32 × U32 × U32 × U32 × limits.Budget × nbe.reduction.Admission × Bool × U32 ×
   (alloc.vec.Vec nbe.reduction.Evaluation) × Bool × (Option nbe.Failure) ×
   (core.ops.range.Range Usize) × (core.ops.range.Range Usize → core.ops.range.Range Usize)
 
 def probeSpinesErrEngine (t : ProbeSpinesErrRet) : nbe.Engine :=
-  let (_, t1, s4, s5, s5b, e, c, s6, v3, v4, v5, t2, t3, v6, i2, b1, k, o, b2, mode, wanted, i3, i4, i5, b3, a, b4, i6, v7, b5, fail0, _, _) := t
+  let (_, t1, s4, s5, s5b, e, c, s6, v3, v4, v5, t2, t3, v6, i2, b1, k, cf, o, b2, mode, wanted, i3, i4, i5, b3, a, b4, i6, v7, b5, fail0, _, _) := t
   { t := t1, packed := s4, extra := s5, decl_meta := s5b, env := e, context := c, s := s6,
     params := v3, locals := v4, local_binders := v5, local_infer := t2, local_eval := t3,
-    local_values := v6, scope := i2, unsafe_ := b1, known := k,
+    local_values := v6, scope := i2, unsafe_ := b1, known := k, config := cf,
     string_expansion_supported := o, eager := b2, native := mode, wanted := wanted, d := i3, depth := i4, depth_limit := i5,
     budget := b3, admission := a, in_whnf := b4, first_trial_env := i6, trial_evals := v7,
     probe := none, aborted := b5, failure := fail0 }

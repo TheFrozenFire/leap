@@ -47,7 +47,7 @@ def Post.Engine_whnf_walk (W : World) (x : In Engine.whnf_walk.index) (w : Out E
 
 /-- `whnf_walk_loop0` satisfies `WhnfWalkLoop0Spec` at one call. -/
 def Post.Engine_whnf_walk_loop0 (W : World) (x : In Engine.whnf_walk_loop0.index) (w : Out Engine.whnf_walk_loop0.index) : Prop :=
-  WhnfWalkLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 => point x w (show In Engine.whnf_walk_loop0.index from (a1, a2, a3, a4, a5, a6, a7)))
+  WhnfWalkLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 => point x w (show In Engine.whnf_walk_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)))
 
 /-- `step` satisfies `StepSpec` at one call. -/
 def Post.Engine_step (W : World) (x : In Engine.step.index) (w : Out Engine.step.index) : Prop :=
@@ -487,7 +487,7 @@ def Post.Engine_eval_app_loop2 (W : World) (x : In Engine.eval_app_loop2.index) 
 
 /-- `eval_app_loop0` satisfies `EvalAppLoop0Spec` at one call. -/
 def Post.Engine_eval_app_loop0 (W : World) (x : In Engine.eval_app_loop0.index) (w : Out Engine.eval_app_loop0.index) : Prop :=
-  EvalAppLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 => point x w (show In Engine.eval_app_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31, a32, a33, a34, a35)))
+  EvalAppLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 => point x w (show In Engine.eval_app_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31, a32, a33, a34)))
 
 /-- `eval_app_loop1` satisfies `EvalAppLoop1Spec` at one call. -/
 def Post.Engine_eval_app_loop1 (W : World) (x : In Engine.eval_app_loop1.index) (w : Out Engine.eval_app_loop1.index) : Prop :=
@@ -707,7 +707,7 @@ theorem of_post.Engine_whnf_walk {W : World} {F : In Engine.whnf_walk.index → 
 
 theorem post_of.Engine_whnf_walk_loop0 {W : World} {F : In Engine.whnf_walk_loop0.index → Core pureSignature (Out Engine.whnf_walk_loop0.index)}
     {q mid : Cursor pureSignature} {x : In Engine.whnf_walk_loop0.index} {w : Out Engine.whnf_walk_loop0.index}
-    (hS : WhnfWalkLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 => atCursor F q (show In Engine.whnf_walk_loop0.index from (a1, a2, a3, a4, a5, a6, a7)))) (hF : F x q = ok (w, mid)) : Post.Engine_whnf_walk_loop0 W x w := by
+    (hS : WhnfWalkLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 => atCursor F q (show In Engine.whnf_walk_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)))) (hF : F x q = ok (w, mid)) : Post.Engine_whnf_walk_loop0 W x w := by
   unfold Post.Engine_whnf_walk_loop0 WhnfWalkLoop0Spec at *
   intros
   rename_i hp
@@ -718,7 +718,7 @@ theorem post_of.Engine_whnf_walk_loop0 {W : World} {F : In Engine.whnf_walk_loop
 
 theorem of_post.Engine_whnf_walk_loop0 {W : World} {F : In Engine.whnf_walk_loop0.index → Core pureSignature (Out Engine.whnf_walk_loop0.index)}
     {q : Cursor pureSignature}
-    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W Engine.whnf_walk_loop0.index x w) : WhnfWalkLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 => atCursor F q (show In Engine.whnf_walk_loop0.index from (a1, a2, a3, a4, a5, a6, a7))) := by
+    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W Engine.whnf_walk_loop0.index x w) : WhnfWalkLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 => atCursor F q (show In Engine.whnf_walk_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10))) := by
   unfold WhnfWalkLoop0Spec
   intros
   rename_i hfn
@@ -3237,7 +3237,7 @@ theorem of_post.Engine_eval_app_loop2 {W : World} {F : In Engine.eval_app_loop2.
 
 theorem post_of.Engine_eval_app_loop0 {W : World} {F : In Engine.eval_app_loop0.index → Core pureSignature (Out Engine.eval_app_loop0.index)}
     {q mid : Cursor pureSignature} {x : In Engine.eval_app_loop0.index} {w : Out Engine.eval_app_loop0.index}
-    (hS : EvalAppLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 => atCursor F q (show In Engine.eval_app_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31, a32, a33, a34, a35)))) (hF : F x q = ok (w, mid)) : Post.Engine_eval_app_loop0 W x w := by
+    (hS : EvalAppLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 => atCursor F q (show In Engine.eval_app_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31, a32, a33, a34)))) (hF : F x q = ok (w, mid)) : Post.Engine_eval_app_loop0 W x w := by
   unfold Post.Engine_eval_app_loop0 EvalAppLoop0Spec at *
   intros
   rename_i hp
@@ -3248,7 +3248,7 @@ theorem post_of.Engine_eval_app_loop0 {W : World} {F : In Engine.eval_app_loop0.
 
 theorem of_post.Engine_eval_app_loop0 {W : World} {F : In Engine.eval_app_loop0.index → Core pureSignature (Out Engine.eval_app_loop0.index)}
     {q : Cursor pureSignature}
-    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W Engine.eval_app_loop0.index x w) : EvalAppLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 => atCursor F q (show In Engine.eval_app_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31, a32, a33, a34, a35))) := by
+    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W Engine.eval_app_loop0.index x w) : EvalAppLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 => atCursor F q (show In Engine.eval_app_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31, a32, a33, a34))) := by
   unfold EvalAppLoop0Spec
   intros
   rename_i hfn
