@@ -357,6 +357,29 @@ impl Meta {
     /// Separates duplicate realization identity (`Def`/`Opaque`/`Thm`), stock `subsumesInfo` (`(Axiom, Thm)` and
     /// `isPropCheap`-guarded `(Axiom, Axiom)`), and private/public view safety so an unchecked incoming proof/body is
     /// never serialized or installed and a private body is never exposed through a weaker export.
+    /// Whether `a` (from `a_owner`) and `b` (from `b_owner`) agree by Lean's `Expr` equality (`subsumesInfo`:
+    /// counting metadata and `let`'s `nonDep`, ignoring binder names and infos), falling back to `alpha_eq`
+    /// (modulo metadata and `nonDep`) only when either side comes from a lossy binary reference export
+    /// (`LeapExport/Basic.lean`'s `removeMData`).
+    fn const_expr_eq(
+        &self,
+        a: Expr,
+        a_owner: Option<u32>,
+        b: Expr,
+        b_owner: Option<u32>,
+        lossy_extra: bool,
+    ) -> bool {
+        let lossy = lossy_extra
+            || self.modules.as_ref().is_some_and(|ms| {
+                a_owner.is_some_and(|m| ms.is_lossy(m)) || b_owner.is_some_and(|m| ms.is_lossy(m))
+            });
+        if lossy {
+            alpha_eq(&self.st, a, b, &mut Default::default())
+        } else {
+            self.st.expr_eqv(a, b)
+        }
+    }
+
     pub(crate) fn check_stand_in_adoption(
         &self,
         m: u32,
@@ -365,6 +388,7 @@ impl Meta {
         c: &Const,
         export: Exported,
         replay: bool,
+        lossy_incoming: bool,
     ) -> Result<Option<StandInAdoption>, String> {
         let Some(i) = self.loaded_copy_in(m, loaded, visible, c.name) else {
             return Ok(None);
@@ -376,8 +400,7 @@ impl Meta {
             return Err(format!("stand-in declares duplicate constant '{name}'"));
         }
         let k = self.env.at(&self.st, i);
-        let mut seen = rustc_hash::FxHashSet::default();
-        if c.name != k.name || c.lparams != k.lparams || !alpha_eq(&self.st, c.ty, k.ty, &mut seen) {
+        if c.name != k.name || c.lparams != k.lparams || !self.const_expr_eq(c.ty, Some(m), k.ty, Some(owner), lossy_incoming) {
             return Err(format!("stand-in adoption mismatch for '{name}': signature differs from imported declaration"));
         }
         let is_module = modules.is_module(m);
@@ -387,13 +410,13 @@ impl Meta {
                 Kind::Def { value: a, hints: h, all: x, partial: p },
                 Kind::Def { value: b, hints: g, all: y, partial: q },
             ) => {
-                if c.unsafe_ != k.unsafe_ || h != g || x != y || p != q || !alpha_eq(&self.st, *a, *b, &mut seen) {
+                if c.unsafe_ != k.unsafe_ || h != g || x != y || p != q || !self.const_expr_eq(*a, Some(m), *b, Some(owner), lossy_incoming) {
                     return Err(format!("stand-in adoption mismatch for '{name}': definition differs from imported declaration"));
                 }
                 export
             }
             (Kind::Opaque { value: a, all: x }, Kind::Opaque { value: b, all: y }) => {
-                if c.unsafe_ != k.unsafe_ || x != y || !alpha_eq(&self.st, *a, *b, &mut seen) {
+                if c.unsafe_ != k.unsafe_ || x != y || !self.const_expr_eq(*a, Some(m), *b, Some(owner), lossy_incoming) {
                     return Err(format!("stand-in adoption mismatch for '{name}': opaque definition differs from imported declaration"));
                 }
                 export
@@ -407,7 +430,7 @@ impl Meta {
                 if needs_same_proof {
                     let c_val = self.env.thm_value(&self.st, a);
                     let k_val = self.env.thm_value(&self.st, b);
-                    if !alpha_eq(&self.st, c_val, k_val, &mut seen) {
+                    if !self.const_expr_eq(c_val, Some(m), k_val, Some(owner), lossy_incoming) {
                         return Err(format!(
                             "stand-in adoption mismatch for '{name}': cannot {} unverified theorem proof",
                             if replay { "replay" } else { "expose" }
@@ -455,7 +478,7 @@ impl Meta {
         let m = modules.current.expect("adopt_stand_in_const outside a module");
         let loaded = self.loaded.clone().unwrap_or_else(|| modules.loaded(m));
         let visible = self.visible.clone().unwrap_or_else(|| modules.visible(m));
-        let Some(adoption) = self.check_stand_in_adoption(m, &loaded, &visible, c, export, replay)? else {
+        let Some(adoption) = self.check_stand_in_adoption(m, &loaded, &visible, c, export, replay, false)? else {
             return Ok(None);
         };
         let modules = self.modules.as_mut().expect("modules");
@@ -478,9 +501,11 @@ impl Meta {
             (Kind::Opaque { value: a, all: x }, Kind::Opaque { value: b, all: y }) => x == y && persist(*a) == *b,
             _ => false,
         };
-        // `subsumesInfo`: the types `==`, which is alpha equivalence (binder names aside).
+        // `subsumesInfo`: types compare by Lean's `Expr` equality when both sides are lossless.
         let ty = persist(c.ty);
-        same_value && c.lparams == k.lparams && c.unsafe_ == k.unsafe_ && alpha_eq(&self.st, ty, k.ty, &mut rustc_hash::FxHashSet::default())
+        let owner = self.modules.as_ref().map(|ms| ms.of_const(i));
+        let cur = self.modules.as_ref().and_then(|ms| ms.current);
+        same_value && c.lparams == k.lparams && c.unsafe_ == k.unsafe_ && self.const_expr_eq(ty, cur, k.ty, owner, false)
     }
     /// Take up `c`, a constant the current module realizes, as the environment's constant of its name when a module
     /// its environment has added an identical one (Lean merges such realizations on import), exported as `export`:
@@ -506,12 +531,13 @@ impl Meta {
         let Some(i) = self.loaded_copy(c.name) else { return false };
         let k = self.env.at(&self.st, i).clone();
         let Some(modules) = &self.modules else { return false };
-        if !modules.is_stand_in(modules.of_const(i)) || c.lparams != k.lparams || c.unsafe_ != k.unsafe_ {
+        let owner = modules.of_const(i);
+        let cur = modules.current;
+        if !modules.is_stand_in(owner) || c.lparams != k.lparams || c.unsafe_ != k.unsafe_ {
             return false;
         }
-        let mut seen = rustc_hash::FxHashSet::default();
         let ty = self.st.persist(c.ty).expect("the persistent segment is full");
-        if !alpha_eq(&self.st, ty, k.ty, &mut seen) {
+        if !self.const_expr_eq(ty, cur, k.ty, Some(owner), false) {
             return false;
         }
         let same = match (&c.kind, &k.kind) {
@@ -519,7 +545,7 @@ impl Meta {
             (Kind::Axiom, Kind::Axiom) => true,
             (Kind::Def { value: a, hints: h, all: x, partial: p }, Kind::Def { value: b, hints: g, all: y, partial: q }) => {
                 let a = self.st.persist(*a).expect("the persistent segment is full");
-                h == g && x == y && p == q && alpha_eq(&self.st, a, *b, &mut seen)
+                h == g && x == y && p == q && self.const_expr_eq(a, cur, *b, Some(owner), false)
             }
             _ => false,
         };
@@ -948,10 +974,12 @@ impl Meta {
                 if later.1 == earlier.1 { std::mem::swap(later, earlier); true } else { false }
             });
             let Some(&(_, first, mut kept)) = copies.first() else { continue };
+            let mut kept_owner = first;
             for &(r, owner, c) in &copies[1..] {
-                if self.subsumes(c, kept) {
+                if self.subsumes(c, Some(owner), kept, Some(kept_owner)) {
                     kept = c;
-                } else if !self.subsumes(kept, c) {
+                    kept_owner = owner;
+                } else if !self.subsumes(kept, Some(kept_owner), c, Some(owner)) {
                     conflicts.push((r, owner, name, first));
                     break;
                 }
@@ -964,10 +992,11 @@ impl Meta {
             names.display(modules.name(owner)), names.display(name), names.display(modules.name(first))))
     }
 
-    /// Lean's `subsumesInfo`: whether importing `a` over `b`, of one name, keeps `a` without a conflict. The types compare
-    /// by Lean's `Expr` equality, which counts metadata and `let`'s `nonDep` and ignores binder names and infos.
-    fn subsumes(&self, a: &Const, b: &Const) -> bool {
-        a.name == b.name && a.lparams == b.lparams && self.st.expr_eqv(a.ty, b.ty) && match (&a.kind, &b.kind) {
+    /// Lean's `subsumesInfo`: whether importing `a` over `b`, of one name, keeps `a` without a conflict. The types
+    /// compare by Lean's `Expr` equality when both sides are lossless (counting metadata and `let`'s `nonDep`, ignoring
+    /// binder names and infos), and modulo metadata and `nonDep` when either side came from a lossy binary reference.
+    fn subsumes(&self, a: &Const, a_owner: Option<u32>, b: &Const, b_owner: Option<u32>) -> bool {
+        a.name == b.name && a.lparams == b.lparams && self.const_expr_eq(a.ty, a_owner, b.ty, b_owner, false) && match (&a.kind, &b.kind) {
             (Kind::Thm { .. }, Kind::Thm { .. }) => a.all() == b.all(),
             (Kind::Thm { .. }, Kind::Axiom) => a.all() == [b.name] && !b.unsafe_,
             (Kind::Axiom, Kind::Axiom) => a.unsafe_ == b.unsafe_ && self.is_prop_cheap(a.ty),
@@ -1257,5 +1286,75 @@ mod tests {
         assert!(meta.find(priv_def_n).is_none(), "PublicUser must not see rejected private def");
         let seen_ax_def = meta.find(ax_def_n).expect("PublicUser sees ax_def as Axiom");
         assert!(matches!(seen_ax_def.kind, Kind::Axiom), "PublicUser must not see private def body, got {:?}", seen_ax_def.kind);
+    }
+
+    #[test]
+    fn expr_eqv_distinguishes_non_dep_and_mdata_for_lossless_but_allows_lossy_reference() {
+        let mut meta = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let prop = meta.st.prop();
+        let x = meta.st.names.of("x");
+        let y = meta.st.names.of("y");
+        let bvar0 = meta.st.bvar(0);
+        let let_ty = meta.st.mk(crate::expr::E::Let(x, prop, prop, bvar0, false));
+        let have_ty = meta.st.mk(crate::expr::E::Let(y, prop, prop, bvar0, true));
+        let tag = meta.st.names.of("tag");
+        let kv = meta.st.kv(&[(tag, crate::expr::KVal::Bool(true))]);
+        let mdata_ty = meta.st.mdata(kv, let_ty);
+        let pf = prop;
+        let t_name = meta.st.names.of("T");
+        let m_name = meta.st.names.of("M");
+        let a_mod = meta.st.names.of("ModA");
+        let b_mod = meta.st.names.of("ModB");
+        let imp_mod = meta.st.names.of("ModImp");
+
+        let mut modules = crate::modules::Modules::empty();
+        let a_id = modules.add_module(a_mod, &[], true);
+        let b_id = modules.add_module(b_mod, &[(a_id, false, false, false)], true);
+        let imp_id = modules.add_module(imp_mod, &[(a_id, true, true, false), (b_id, true, true, false)], true);
+        meta.modules = Some(modules);
+
+        let mk_thm = |name, ty| Const {
+            name,
+            lparams: vec![],
+            ty,
+            kind: Kind::Thm { value: pf.into(), all: crate::env::Block::Alone },
+            unsafe_: false,
+        };
+        let thm_have = mk_thm(t_name, have_ty);
+        let thm_let = mk_thm(t_name, let_ty);
+        let thm_mdata = mk_thm(m_name, mdata_ty);
+        let thm_bare = mk_thm(m_name, let_ty);
+
+        meta.enter_module(a_id);
+        meta.add_const(thm_have.clone(), Exported::Absent);
+        meta.add_const(thm_mdata.clone(), Exported::Absent);
+        let idx_t = meta.env.index_of(t_name).unwrap();
+        let idx_m = meta.env.index_of(m_name).unwrap();
+
+        // Both modules lossless: `can_adopt_const_at`, `check_stand_in_adoption`, and `subsumes` all reject
+        // `nonDep` and metadata mismatches.
+        meta.enter_module(b_id);
+        assert!(!meta.can_adopt_const_at(idx_t, &thm_let));
+        assert!(!meta.can_adopt_const_at(idx_m, &thm_bare));
+        assert!(meta.adopt_stand_in_const(&thm_let, Exported::AsIs, false).is_err());
+        assert!(meta.adopt_stand_in_const(&thm_bare, Exported::AsIs, false).is_err());
+        assert!(!meta.subsumes(&thm_let, Some(b_id), &thm_have, Some(a_id)));
+        assert!(!meta.subsumes(&thm_bare, Some(b_id), &thm_mdata, Some(a_id)));
+
+        // Install `B`'s own copies and verify `import_conflict` reports the conflict when both are lossless.
+        meta.add_const(thm_let.clone(), Exported::AsIs);
+        meta.add_const(thm_bare.clone(), Exported::AsIs);
+        meta.enter_module(imp_id);
+        let conflict = meta.import_conflict().expect("lossless nonDep/mdata mismatch must conflict");
+        assert!(conflict.contains("import ModB failed, environment already contains"), "{conflict}");
+
+        // Marking either side as coming from a lossy binary reference allows `subsumes` and adoption modulo
+        // `nonDep` and metadata.
+        meta.modules.as_mut().unwrap().mark_lossy(a_id);
+        assert!(meta.import_conflict().is_none(), "lossy reference copy must not conflict on nonDep/mdata");
+        meta.enter_module(b_id);
+        assert!(meta.can_adopt_const_at(idx_t, &thm_let));
+        assert!(meta.can_adopt_const_at(idx_m, &thm_bare));
+        assert!(meta.adopt_stand_in_const(&thm_let, Exported::AsIs, false).unwrap().is_some());
     }
 }

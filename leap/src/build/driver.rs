@@ -3887,6 +3887,7 @@ fn enter_stand_in(cx: &mut Cx, m: &str, start: usize) -> u32 {
 /// (`parse`) and the persistent extension entries of stock's `.olean` of it ([`install_stand_in`]).
 fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, start: usize, parse: crate::parse::state::Module, stages: &mut Stages) -> Result<(), String> {
     let stand_in_mod = enter_stand_in(cx, m, start);
+    cx.e.m.modules.as_mut().expect("the build's modules").mark_lossy(stand_in_mod);
     let meta = &mut cx.e.m;
     let name = crate::meta::discr::parse_name(&mut meta.st.names, m);
     let modules = meta.modules.as_ref().expect("the build's modules");
