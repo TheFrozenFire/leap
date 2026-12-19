@@ -551,7 +551,7 @@ impl UserCache {
         let artifact = crate::artifact::of_hex(entry["artifact"].as_str().expect("an index entry's artifact"))
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let stored = crate::artifact::path(&self.read_store, &artifact);
-        if !stored.is_file() {
+        if !stored.is_file() || crate::build::partial::evicted(&artifact, &stored) {
             return None;
         }
         let reads_json = entry["reads"].as_array().expect("an index entry's reads").clone();
@@ -643,7 +643,7 @@ impl UserCache {
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         // An artifact the store no longer has (pruned) leaves the module to build.
         let stored = crate::artifact::path(&self.read_store, &artifact);
-        if !stored.is_file() { return None; }
+        if !stored.is_file() || crate::build::partial::evicted(&artifact, &stored) { return None; }
         let (reads, missing_reads, has_external_abs) = self.validate_reads(
             entry["reads"].as_array().expect("an index entry's reads"),
             source,
@@ -1332,7 +1332,12 @@ fn relative(dir: &Path, path: &Path) -> PathBuf {
 /// `to` as a hard link to `from`, or a copy across filesystems or where the link is refused (`fs.protected_hardlinks`,
 /// when another user owns `from`), unless it exists; a copy is written beside its place and renamed into it.
 fn link(from: &Path, to: &Path) {
-    if to.exists() { return; }
+    if let Ok(had) = std::fs::metadata(to) {
+        // A partial artifact's prefix there (`build::partial`) yields to the whole artifact, renamed over it, so that what
+        // a reader mapped of the prefix stays as it was; else the file there stays.
+        if std::fs::metadata(from).is_ok_and(|m| m.len() > had.len()) { replace(from, to); }
+        return;
+    }
     let dir = to.parent().expect("a store's directory");
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     match std::fs::hard_link(from, to) {
@@ -1345,6 +1350,19 @@ fn link(from: &Path, to: &Path) {
         }
         Err(e) => panic!("{}: {e}", to.display()),
     }
+}
+
+/// `to`, an artifact's file, replaced by `from`, the same artifact's: a link of it (a copy across filesystems), renamed
+/// over `to`.
+fn replace(from: &Path, to: &Path) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let staging = to.with_extension(format!("{}-{n}.whole", std::process::id()));
+    let made = std::fs::hard_link(from, &staging).or_else(|e| match e.kind() {
+        std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied => std::fs::copy(from, &staging).map(|_| ()),
+        _ => Err(e),
+    });
+    made.and_then(|()| std::fs::rename(&staging, to)).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
 }
 
 #[cfg(test)]

@@ -872,6 +872,10 @@ fn cleanup_temp_dirs() {
     for dir in dirs {
         let _ = std::fs::remove_dir_all(&dir);
     }
+    let paths = std::mem::take(&mut *TEMP_PATHS.lock().unwrap_or_else(|e| e.into_inner()));
+    for p in paths {
+        remove_temp_path(&p);
+    }
 }
 
 fn exit_clean(code: i32) -> ! {
@@ -1317,6 +1321,11 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                         "--version" | "-v" | "--help" | "-h" | "--print-prefix" | "--print-libdir" | "--server" | "--worker" | "--run"
                     )
                 });
+                // A file or script, which may read a dependency's deferred part, runs past the cache's failures.
+                let runs_file = !is_shim_flag && !prog_args.is_empty() || prog_args.first().is_some_and(|a| a == "--run");
+                if runs_file && std::env::var_os(crate::build::partial::EVICT_VAR).is_none() {
+                    return rerun_past_cache_misses();
+                }
                 if let [run, file, rest @ ..] = prog_args
                     && run == "--run"
                 {
@@ -2798,24 +2807,39 @@ fn unique_suffix() -> String {
     format!("{}-{}", std::process::id(), CLI_TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
 
-/// Remove a per-invocation temporary file or directory when dropped unless disarmed.
+/// The paths of the live [`TempPath`]s, which [`exit_clean`] removes too.
+static TEMP_PATHS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Remove a per-invocation temporary file or directory when dropped unless disarmed, or when the process ends by
+/// [`exit_clean`].
 struct TempPath(Option<PathBuf>);
 
 impl TempPath {
-    fn new(path: PathBuf) -> Self { Self(Some(path)) }
+    fn new(path: PathBuf) -> Self {
+        TEMP_PATHS.lock().unwrap_or_else(|e| e.into_inner()).push(path.clone());
+        Self(Some(path))
+    }
     fn path(&self) -> &Path { self.0.as_deref().expect("active TempPath") }
-    fn disarm(&mut self) { self.0 = None; }
+    fn disarm(&mut self) {
+        if let Some(p) = self.0.take() { TEMP_PATHS.lock().unwrap_or_else(|e| e.into_inner()).retain(|q| q != &p); }
+    }
 }
 
 impl Drop for TempPath {
     fn drop(&mut self) {
         if let Some(p) = self.0.take() {
-            if p.is_dir() {
-                let _ = std::fs::remove_dir_all(&p);
-            } else {
-                let _ = std::fs::remove_file(&p);
-            }
+            TEMP_PATHS.lock().unwrap_or_else(|e| e.into_inner()).retain(|q| q != &p);
+            remove_temp_path(&p);
         }
+    }
+}
+
+/// A temporary file or directory removed.
+fn remove_temp_path(p: &Path) {
+    if p.is_dir() {
+        let _ = std::fs::remove_dir_all(p);
+    } else {
+        let _ = std::fs::remove_file(p);
     }
 }
 
@@ -8027,24 +8051,33 @@ fn quiet_build_with_poll(
 /// Run this command again in a process of its own, which records the artifacts it could not complete
 /// (`build::partial::EVICT_VAR`), until it ends other than on such a failure: after each, the artifacts are evicted from
 /// the user's store, so that their modules build from source, as they would without the cache, and the command runs
-/// again. Each run evicts at least one artifact, else the failure stands and ends the command, with its message. The
-/// run shares this process's terminal and process group, and ends with it; its exit status is the command's.
+/// again. Each artifact counts once, and a run that evicts none ends the command with the failure's message, so the
+/// command ends. The run shares this process's terminal and process group, which a terminal's signal reaches whole: this
+/// process waits for the run to end on it; a signal to this process alone ends the run after a grace period, and this
+/// process's end, the run. Its exit status is the command's.
 fn rerun_past_cache_misses() -> i32 {
     use std::os::unix::process::{CommandExt, ExitStatusExt};
-    let evict = std::env::temp_dir().join(format!("leap-cache-evict-{}", std::process::id()));
+    let evict = std::env::temp_dir().join(format!("leap-cache-evict-{}-{}", std::process::id(), unique_suffix()));
+    let _ = std::fs::remove_file(&evict);
     let mut argv = std::env::args_os();
     let arg0 = argv.next().expect("the command's name");
     let rest: Vec<std::ffi::OsString> = argv.collect();
     let exe = std::env::current_exe().unwrap_or_else(|e| fail(&format!("this program's path: {e}")));
+    leap_sys::process::install_managed_child_signals();
+    let mut retried = std::collections::BTreeSet::new();
     let code = loop {
         let mut run = Command::new(&exe);
         run.arg0(&arg0).args(&rest).env(crate::build::partial::EVICT_VAR, &evict);
-        // A signal that ends this process alone (a `kill` of its pid) ends the run too.
         leap_sys::process::die_with_parent_cmd(&mut run);
-        let status = run.status().unwrap_or_else(|e| fail(&format!("{}: {e}", exe.display())));
+        let mut child = run.spawn().unwrap_or_else(|e| fail(&format!("{}: {e}", exe.display())));
+        // The run's pid leads no process group, so that the signal handler's kill of its group reaches nothing and the
+        // handler leaves this process to wait for the run.
+        leap_sys::process::set_active_child_pgid(child.id() as i32);
+        let status = wait_through_signals(&mut child);
+        leap_sys::process::set_active_child_pgid(0);
         let code = status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
-        if code != crate::build::partial::EXIT { break code; }
-        match crate::build::partial::evict_failed(&evict, |line| eprintln!("{line}")) {
+        if code != crate::build::partial::EXIT || leap_sys::process::received_signal() != 0 { break code; }
+        match crate::build::partial::evict_failed(&evict, &mut retried, |line| eprintln!("{line}")) {
             Ok(()) => continue,
             Err(message) => {
                 if let Some(message) = message { eprintln!("{message}"); }
@@ -8054,6 +8087,21 @@ fn rerun_past_cache_misses() -> i32 {
     };
     let _ = std::fs::remove_file(&evict);
     code
+}
+
+/// The exit status of `child`, a run of this command ([`rerun_past_cache_misses`]), once it ends: on its own, or, a
+/// signal to this process having gone unanswered for a grace period, killed.
+fn wait_through_signals(child: &mut std::process::Child) -> std::process::ExitStatus {
+    const GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+    let mut signalled: Option<std::time::Instant> = None;
+    loop {
+        if let Some(status) = child.try_wait().unwrap_or_else(|e| fail(&format!("wait for the build: {e}"))) { return status; }
+        if leap_sys::process::received_signal() != 0 && signalled.get_or_insert_with(std::time::Instant::now).elapsed() > GRACE {
+            let _ = child.kill();
+            return child.wait().unwrap_or_else(|e| fail(&format!("wait for the build: {e}")));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }
 
 /// End this process as the build of log `log` that ended with `status` did, when it ended on a cache failure
@@ -8206,10 +8254,13 @@ fn run_program_core(
         // Structurally isolate Leap's internal LakeOptions resolver from stock Lake's `.lake/config`: every internal
         // resolver invocation uses Leap's own `LEAN_GITHASH` and redirects `<ws>/.lake/config` into
         // `<ws>/.lake/leap/config`. User programs (`lean --run`, `launch.rs`) pass `isolate_lake_config = false`.
+        // The resolver runs over the toolchain's set, which holds no partial artifact; the commands Lake's scripts and
+        // targets start build past the cache's failures themselves (`rerun_past_cache_misses`).
         build
             .env("LEAN_GITHASH", resolver_githash(set))
             .env("LEAP_LAKE_CONFIG_FROM", cwd.join(".lake/config"))
-            .env("LEAP_LAKE_CONFIG_TO", cwd.join(".lake/leap/config"));
+            .env("LEAP_LAKE_CONFIG_TO", cwd.join(".lake/leap/config"))
+            .env_remove(crate::build::partial::EVICT_VAR);
     }
     let follow = live.then(|| Follow { path: out.join("Leap.RunMain.run"), offset: 0 });
     let stdin = if pipe_stdin { Stdio::piped() } else if live { Stdio::inherit() } else { Stdio::null() };
@@ -8448,14 +8499,17 @@ pub fn lean_main(args: &[String]) -> i32 {
         rest.extend_from_slice(&args[pos + 1..]);
         return crate::lsp::serve(&rest, false);
     }
-    if std::env::var_os(crate::build::partial::EVICT_VAR).is_none() {
-        return rerun_past_cache_misses();
-    }
     if let Some(pos) = args.iter().position(|a| a == "--worker") {
         let mut rest = Vec::with_capacity(args.len() - 1);
         rest.extend_from_slice(&args[..pos]);
         rest.extend_from_slice(&args[pos + 1..]);
         return crate::lsp::worker(&rest);
+    }
+    // A file or script, which may read a dependency's deferred part, runs past the cache's failures; a query does not.
+    let runs = matches!(args, [run, ..] if run == "--run");
+    let query = args.is_empty() || args.iter().any(|a| matches!(a.as_str(), "--help" | "-h" | "--version" | "-v" | "--print-prefix" | "--print-libdir"));
+    if (runs || !query) && std::env::var_os(crate::build::partial::EVICT_VAR).is_none() {
+        return rerun_past_cache_misses();
     }
     if let [run, file, rest @ ..] = args
         && run == "--run"

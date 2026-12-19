@@ -169,6 +169,12 @@ struct Watchdog {
     lake_mode: bool,
     /// Whether the whole workspace's modules are being, or were, resolved for the reference index.
     workspace_modules_requested: bool,
+    /// By open document, the artifacts of cache failures its workers ended on that the watchdog evicted, each once
+    /// (`build::partial::evict_failed`), so that its restarts end.
+    cache_retried: FxHashMap<String, std::collections::BTreeSet<String>>,
+    /// By template socket, whether evicting the artifacts of the cache failure the template ended on let the files that
+    /// waited for it start again.
+    template_evictions: FxHashMap<String, bool>,
 }
 
 impl Watchdog {
@@ -184,6 +190,8 @@ impl Watchdog {
         dependency_build_mode: DependencyBuildMode,
         preserve_waiters: bool,
     ) -> io::Result<()> {
+        // The mode the client asked for when it opened the document, which a restart of its worker keeps.
+        let requested_build_mode = self.workers.get(&uri).map_or(dependency_build_mode, |old| old.requested_build_mode);
         if let Some(old) = self.workers.remove(&uri) {
             if !preserve_waiters {
                 self.fail_pending_for_uri(
@@ -267,7 +275,7 @@ impl Watchdog {
             pending_handoff: None,
             latest_version: version,
             dependency_build_mode: updated_build_mode,
-            requested_build_mode: dependency_build_mode,
+            requested_build_mode,
             doc,
             crashed: false,
         };
@@ -445,6 +453,7 @@ impl Watchdog {
             "textDocument/didClose" => {
                 if let Ok(close) = serde_json::from_value::<DidCloseTextDocumentParams>(params) {
                     let uri = close.text_document.uri;
+                    self.cache_retried.remove(&uri);
                     self.import_data.erase(&uri);
                     self.refs.remove_worker(&uri);
                     let removed = self.workers.remove(&uri);
@@ -853,6 +862,8 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
         workspace_dir,
         lake_mode,
         workspace_modules_requested: false,
+        cache_retried: FxHashMap::default(),
+        template_evictions: FxHashMap::default(),
     };
 
     let mut shutdown_requested = false;
@@ -1097,9 +1108,20 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
             Event::TemplateFailed { uri, generation, reader_id, module_name, version, message, socket } => {
                 // A cache failure of the template's: its artifact evicted, the file's worker starts again and builds
                 // the module from source.
-                if wd.workers.get(&uri).is_some_and(|w| w.generation == generation && w.reader_id == reader_id)
-                    && crate::build::partial::evict_failed(&super::template::evict_file(&socket), |line| eprintln!("leap-lsp: {line}")).is_ok()
-                {
+                // The files that waited for the same template all start again, or report its failure, as the first's eviction
+                // decided.
+                let current = wd.workers.get(&uri).is_some_and(|w| w.generation == generation && w.reader_id == reader_id);
+                let file = super::template::evict_file(&socket);
+                let evicted = match wd.template_evictions.get(&socket) {
+                    Some(&evicted) if !std::fs::metadata(&file).is_ok_and(|m| m.len() > 0) => evicted,
+                    _ => {
+                        let retried = wd.cache_retried.entry(uri.clone()).or_default();
+                        let evicted = crate::build::partial::evict_failed(&file, retried, |line| eprintln!("leap-lsp: {line}")).is_ok();
+                        wd.template_evictions.insert(socket.clone(), evicted);
+                        evicted
+                    }
+                };
+                if current && evicted {
                     wd.restart_after_eviction(&uri);
                     continue;
                 }
@@ -1149,7 +1171,7 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                     // A cache failure whose artifact the watchdog evicts is no failure of the file: its worker starts
                     // again, and builds the module from source.
                     if exit.is_none_or(|code| code == crate::build::partial::EXIT)
-                        && crate::build::partial::evict_failed(&cache_evict_file(&uri, generation, reader_id), |line| eprintln!("leap-lsp: {line}")).is_ok()
+                        && crate::build::partial::evict_failed(&cache_evict_file(&uri, generation, reader_id), wd.cache_retried.entry(uri.clone()).or_default(), |line| eprintln!("leap-lsp: {line}")).is_ok()
                     {
                         let _ = std::fs::remove_file(cache_failure_file(&uri, generation, reader_id));
                         wd.restart_after_eviction(&uri);

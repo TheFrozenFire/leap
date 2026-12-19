@@ -95,6 +95,7 @@ pub(crate) fn ensure(
     let mut cmd = std::process::Command::new(exe);
     // The template's cache failure is its own, not the failure file of the worker that starts it.
     let _ = std::fs::remove_file(failure_file(&name));
+    let _ = std::fs::remove_file(evict_file(&name));
     cmd.arg("lsp-template")
         .env(crate::build::partial::FAILURE_VAR, failure_file(&name))
         .env(crate::build::partial::EVICT_VAR, evict_file(&name))
@@ -127,6 +128,10 @@ pub(crate) fn ensure(
                 return Ok(name);
             }
             if status.code() == Some(crate::build::partial::EXIT) {
+                // Its artifacts, this worker's own: the watchdog evicts them and starts the file's worker again.
+                if crate::build::partial::forward_failures(&evict_file(&name)) {
+                    leap_sys::process::exit_now(crate::build::partial::EXIT);
+                }
                 return Err(cache_failure(&name).unwrap_or_else(|| "the leap cache: the language server's template ended on a cache failure".into()));
             }
             return Err(format!("the language server's template ended ({status}) before it listened"));

@@ -150,7 +150,7 @@ same_messages() {
 # reproduced: how many evicted artifacts a source build made again, whole at their place.
 reproduced() {
   python3 - "$HOME/.cache/leap" <<'PY'
-import json, os, sys
+import os, sys
 cache = sys.argv[1]
 log = os.path.join(cache, 'partial', 'evictions')
 hashes = set(open(log).read().split()) if os.path.exists(log) else set()
@@ -259,15 +259,16 @@ leap build Compiled > "$work/compiled-down.log" 2>&1 || { cat "$work/compiled-do
 rebuilt "$work/compiled-down.log" "Dep"
 same_messages "$work/compiled-down.log" "$work/compiled-up.log" Compiled.lean
 
-# 6. The language server: the proof with the server down, beside a file that needs no deferred part, then up: the
-# same messages, no cache failure.
+# 6. The language server: the proof with the server up, then down, beside a file that needs no deferred part: the
+# same messages, no cache failure, and none of the other file.
 consumer editor
 serve
-LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Proof.lean > "$work/editor-up.log" 2>&1 || true
+LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Proof.lean > "$work/editor-up.log" 2>&1 || { cat "$work/editor-up.log" >&2; fail "editor: the language server failed with the server up"; }
 consumer editor-down
 stop
-LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Proof.lean Root.lean > "$work/editor-down.log" 2>&1 || true
+LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Proof.lean Root.lean > "$work/editor-down.log" 2>&1 || { cat "$work/editor-down.log" >&2; fail "editor: the language server failed with the server down"; }
 rebuilt "$work/editor-down.log" "Dep"
+! grep -q "^Root.lean: " "$work/editor-down.log" || { cat "$work/editor-down.log" >&2; fail "editor: messages of Root.lean"; }
 grep "^Proof.lean: " "$work/editor-up.log" > "$work/editor-up-proof.log" || true
 grep "^Proof.lean: " "$work/editor-down.log" > "$work/editor-down-proof.log" || true
 [ -s "$work/editor-up-proof.log" ] || { cat "$work/editor-up.log" >&2; fail "editor: no message of Proof.lean online"; }
@@ -278,6 +279,7 @@ diff "$work/editor-down-proof.log" "$work/editor-up-proof.log" >&2 || fail "edit
 consumer editor-noimage
 find "$HOME/.cache/leap/snapshots" -maxdepth 1 -name '*image*' -exec rm -rf {} +
 stop
-LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Root.lean > "$work/editor-noimage.log" 2>&1 || true
-no_cache_failure "$work/editor-noimage.log"
+LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Root.lean > "$work/editor-noimage.log" 2>&1 || { cat "$work/editor-noimage.log" >&2; fail "editor-noimage: the language server failed"; }
+rebuilt "$work/editor-noimage.log" "Dep"
+! grep -q "^Root.lean: " "$work/editor-noimage.log" || { cat "$work/editor-noimage.log" >&2; fail "editor-noimage: messages of Root.lean"; }
 echo "deferred-tier: pass"

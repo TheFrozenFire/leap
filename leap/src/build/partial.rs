@@ -41,7 +41,7 @@ pub(crate) struct Record {
 
 /// Why an artifact could not be completed: no verdict on the Lean input, a cache failure the build reports as such. It
 /// names the artifact's module, when its header was read, and the theorem whose proof was to be read, when known.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct CacheError {
     pub artifact: Hash,
     pub module: Option<String>,
@@ -89,17 +89,24 @@ pub(crate) fn report_failures_to(file: PathBuf, evict: PathBuf) {
 /// exits at once, without unwinding: no Lean code catches a cache failure, and no stand-in or cache entry is made of the
 /// module.
 pub(crate) fn fatal(e: &CacheError) -> ! {
+    fatal_all(std::slice::from_ref(e))
+}
+
+/// [`fatal`] on the first of the cache failures `errors`, recording the artifact of each for the command that evicts
+/// them ([`EVICT_VAR`]): failures a batch of completions met together, so that one run again builds all their modules.
+pub(crate) fn fatal_all(errors: &[CacheError]) -> ! {
     use std::io::Write;
+    let e = errors.first().expect("a cache failure");
     let message = format!("error: {e}");
     let own = FAILURE_FILE_OF.lock().ok().and_then(|f| f.clone());
     let file = own.as_ref().map(|(f, _)| f.clone()).or_else(|| std::env::var_os(FAILURE_VAR).map(PathBuf::from));
     if let Some(file) = file {
         let _ = std::fs::write(&file, &message);
     }
-    // The command that set it evicts the artifact and runs again, and tells of it, or of the failure when it stands; a
-    // failure to record it leaves the failure to this process's message.
+    // The command that set it evicts the artifacts and runs again, and tells of them, or of the failure when it stands; a
+    // failure to record them leaves the failure to this process's message.
     let recorded = own.map(|(_, e)| e.into_os_string()).or_else(|| std::env::var_os(EVICT_VAR)).is_some_and(|file| {
-        record_failure(Path::new(&file), &Failed { artifact: crate::artifact::hex(&e.artifact), module: e.module.clone(), cause: e.cause.clone(), message: message.clone() }).is_ok()
+        errors.iter().all(|e| record_failure(Path::new(&file), &Failed { artifact: crate::artifact::hex(&e.artifact), module: e.module.clone(), cause: e.cause.clone(), message: format!("error: {e}") }).is_ok())
     });
     let _ = std::io::stdout().flush();
     if !recorded { let _ = writeln!(std::io::stderr(), "{message}"); }
@@ -141,27 +148,61 @@ pub(crate) fn take_failures(file: &Path) -> Result<Vec<Failed>, String> {
     text.lines().map(|l| serde_json::from_str(l).map_err(|e| format!("{}: {e}", file.display()))).collect()
 }
 
-/// Evict the partial artifact `hash` from the user's store of `cache`, keeping its record: the module whose artifact it
-/// is misses in the user's cache and builds from source, and a build that makes the artifact again puts it whole in
-/// its place, which the record's other links then become ([`whole`]). Whether a partial file was there to evict: none
-/// when the store has the artifact whole, has none, or does not let it go (a read-only cache).
-pub(crate) fn evict(cache: &Path, hash: &Hash) -> Result<bool, String> {
+/// What evicting a partial artifact found ([`evict`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Eviction {
+    /// The artifact is marked evicted, by this eviction or another's: its module builds from source.
+    Marked,
+    /// The artifact is whole in the store, or gone from it: another process completed, rebuilt or removed it.
+    Settled,
+    /// Its mark cannot be written (a read-only cache): the artifact stays as it is.
+    Stuck,
+}
+
+/// The failures recorded in `file` ([`take_failures`]) recorded as this process's own ([`EVICT_VAR`]'s file, or
+/// [`report_failures_to`]'s): whether there were any, which the command that set it evicts.
+pub(crate) fn forward_failures(file: &Path) -> bool {
+    let own = FAILURE_FILE_OF.lock().ok().and_then(|f| f.clone()).map(|(_, e)| e.into_os_string()).or_else(|| std::env::var_os(EVICT_VAR));
+    let (Some(own), Ok(failures)) = (own, take_failures(file)) else { return false };
+    !failures.is_empty() && failures.iter().all(|f| record_failure(Path::new(&own), f).is_ok())
+}
+
+/// Evict the partial artifact `hash` of the user's cache `cache`: marked evicted beside its record
+/// (`partial/HASH.evicted`), its prefix and record kept. While it stays partial, a lookup of the module whose artifact it
+/// is misses ([`evicted`]), and the module builds from source; a build that makes the artifact again puts it whole at its
+/// place in the user's store (`user_cache::link`), which the record's other links then become ([`whole`]).
+pub(crate) fn evict(cache: &Path, hash: &Hash) -> Result<Eviction, String> {
     let _lock = lock(cache, hash)?;
-    let Some(record) = record(cache, hash)? else { return Ok(false) };
+    let Some(record) = record(cache, hash)? else { return Ok(Eviction::Settled) };
     let path = crate::artifact::path(&cache.join("artifacts"), hash);
     match std::fs::metadata(&path) {
         Ok(m) if m.len() == record.cut => {}
-        Ok(_) => return Ok(false),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Ok(_) => return Ok(Eviction::Settled),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Eviction::Settled),
         Err(e) => return Err(format!("{}: {e}", path.display())),
     }
-    if std::fs::remove_file(&path).is_err() { return Ok(false); }
-    // What a build chose from the cache before (a dependency set it remembers) holds the evicted prefix: the evictions'
-    // count makes it choose again ([`evictions`]).
+    let mark = evicted_mark(cache, hash);
+    if mark.exists() { return Ok(Eviction::Marked); }
+    if std::fs::write(&mark, b"").is_err() { return Ok(Eviction::Stuck); }
+    // What a build chose from the cache before (a dependency set it remembers) may hold the evicted prefix: the
+    // evictions' count makes it choose again ([`evictions`]).
     let log = records(cache).join(EVICTIONS);
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&log).map_err(|e| format!("{}: {e}", log.display()))?;
     std::io::Write::write_all(&mut f, format!("{}\n", crate::artifact::hex(hash)).as_bytes()).map_err(|e| format!("{}: {e}", log.display()))?;
-    Ok(true)
+    Ok(Eviction::Marked)
+}
+
+/// The mark of the evicted partial artifact `hash` of the user's cache `cache` ([`evict`]).
+fn evicted_mark(cache: &Path, hash: &Hash) -> PathBuf {
+    records(cache).join(format!("{}.evicted", crate::artifact::hex(hash)))
+}
+
+/// Whether the artifact `hash` at `stored` in the user's store is a partial artifact that was evicted ([`evict`]): a lookup
+/// of its module misses.
+pub(crate) fn evicted(hash: &Hash, stored: &Path) -> bool {
+    let cache = crate::artifact::user_cache();
+    if !evicted_mark(&cache, hash).exists() { return false; }
+    record(&cache, hash).ok().flatten().is_some_and(|r| std::fs::metadata(stored).is_ok_and(|m| m.len() == r.cut))
 }
 
 /// The log of the evictions from the user's store ([`evict`]), in its records' directory.
@@ -173,23 +214,29 @@ pub(crate) fn evictions(cache: &Path) -> u64 {
     std::fs::metadata(records(cache).join(EVICTIONS)).map_or(0, |m| m.len())
 }
 
-/// Evict the artifacts of the failures recorded in `file` ([`take_failures`], [`evict`]), telling each with `tell`:
-/// whether any was, so that running again makes progress, and else the message of the last failure, which stands.
-pub(crate) fn evict_failed(file: &Path, mut tell: impl FnMut(&str)) -> Result<(), Option<String>> {
+/// Evict the artifacts of the failures recorded in `file` ([`take_failures`], [`evict`]) that `retried` does not hold yet,
+/// telling of each marked one with `tell`: whether any was evicted or settled, which `retried` then holds, so that
+/// running again makes progress; else the message of the last failure, which stands. Each artifact counts once, so that
+/// running again ends.
+pub(crate) fn evict_failed(file: &Path, retried: &mut std::collections::BTreeSet<String>, mut tell: impl FnMut(&str)) -> Result<(), Option<String>> {
     let failures = take_failures(file).map_err(|e| Some(format!("error: the leap cache: {e}")))?;
     let cache = crate::artifact::user_cache();
-    let mut evicted = false;
-    let mut seen = std::collections::BTreeSet::new();
+    let mut progress = false;
     for f in &failures {
-        if !seen.insert(&f.artifact) { continue; }
+        if retried.contains(&f.artifact) { continue; }
         let Ok(hash) = crate::artifact::of_hex(&f.artifact) else { continue };
-        if evict(&cache, &hash).unwrap_or(false) {
-            evicted = true;
-            let module = f.module.as_deref().map_or_else(String::new, |m| format!("{m} "));
-            tell(&format!("the leap cache: {module}(artifact {}) could not be completed ({}): building it from source", f.artifact, f.cause));
+        match evict(&cache, &hash) {
+            Ok(Eviction::Marked) => {
+                let module = f.module.as_deref().map_or_else(String::new, |m| format!("{m} "));
+                tell(&format!("the leap cache: {module}(artifact {}) could not be completed ({}): building it from source", f.artifact, f.cause));
+            }
+            Ok(Eviction::Settled) => {}
+            Ok(Eviction::Stuck) | Err(_) => continue,
         }
+        retried.insert(f.artifact.clone());
+        progress = true;
     }
-    if evicted { Ok(()) } else { Err(failures.last().map(|f| f.message.clone())) }
+    if progress { Ok(()) } else { Err(failures.last().map(|f| f.message.clone())) }
 }
 
 /// The cache failure's message a process left in its error output `text` ([`fatal`]).
@@ -285,6 +332,18 @@ fn fetch_allowed() -> Result<(), String> {
     }
 }
 
+/// Why a fetch of this process failed, after which none is tried again ([`fetch_frame`]).
+static FETCH_FAILED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The decompressed frame of the deferred pack that `d` names, fetched by range: refused when this process may not
+/// download ([`fetch_allowed`]) or a fetch of it failed before, so that completions that cannot be fetched fail at once.
+fn fetch_frame(d: &Deferred) -> Result<Vec<u8>, String> {
+    fetch_allowed()?;
+    if let Some(cause) = FETCH_FAILED.get() { return Err(cause.clone()); }
+    let compressed = fetch_range(&d.url, d.frame_at, d.frame).inspect_err(|cause| { let _ = FETCH_FAILED.set(cause.clone()); })?;
+    decode_frame(&d.url, &compressed)
+}
+
 /// The bytes `at..at + len` of `url`, by an HTTP range request.
 fn fetch_range(url: &str, at: u64, len: u64) -> Result<Vec<u8>, String> {
     let mut curl = std::process::Command::new("curl");
@@ -317,10 +376,7 @@ fn decode_frame(url: &str, compressed: &[u8]) -> Result<Vec<u8>, String> {
 /// the store has none. Its path.
 pub(crate) fn complete(cache: &Path, hash: &Hash, prefix_from: &Path) -> Result<PathBuf, CacheError> {
     let _lock = lock(cache, hash).map_err(|cause| CacheError { artifact: *hash, module: None, theorem: None, cause })?;
-    complete_locked(cache, hash, prefix_from, |d| {
-        fetch_allowed()?;
-        decode_frame(&d.url, &fetch_range(&d.url, d.frame_at, d.frame)?)
-    })
+    complete_locked(cache, hash, prefix_from, fetch_frame)
 }
 
 /// [`complete`] under the artifact's lock ([`lock`]), `frame` giving the decompressed frame of the deferred pack a
@@ -450,10 +506,7 @@ pub(crate) fn whole(path: &Path, hash: &Hash) -> Result<PathBuf, CacheError> {
     let _lock = lock(&cache, hash).map_err(&fail)?;
     // Another completion may have linked the whole here meanwhile.
     if !partial(path)? { return Ok(path.to_path_buf()); }
-    let completed = complete_locked(&cache, hash, path, |d| {
-        fetch_allowed()?;
-        decode_frame(&d.url, &fetch_range(&d.url, d.frame_at, d.frame)?)
-    })?;
+    let completed = complete_locked(&cache, hash, path, fetch_frame)?;
     if completed != path {
         let dir = path.parent().expect("an artifact's store");
         let temp = temp(dir, "whole", hash);
@@ -499,22 +552,32 @@ pub(crate) fn verify_with_buf(a: &Artifact, buf: &mut [u8]) -> Result<(), String
 /// it is when it has them, else, a partial artifact's prefix, completed in its place first ([`whole`]). A failure to
 /// complete it, or a file that still lacks them, ends the process ([`fatal`]).
 pub(crate) fn with_section(path: &Path, offset: u64, len: u64) -> PathBuf {
+    try_with_section(path, offset, len).unwrap_or_else(|e| fatal(&e))
+}
+
+/// [`with_section`], its cache failure returned.
+fn try_with_section(path: &Path, offset: u64, len: u64) -> Result<PathBuf, CacheError> {
     let readable = |path: &Path| std::fs::metadata(path).is_ok_and(|m| offset.checked_add(len).is_some_and(|end| end <= m.len()));
-    if readable(path) { return path.to_path_buf(); }
+    if readable(path) { return Ok(path.to_path_buf()); }
     let hash = path.file_stem().and_then(|s| s.to_str()).and_then(|s| crate::artifact::of_hex(s).ok())
         .unwrap_or_else(|| panic!("{}: a section past its file's end, not of an artifact named by its hash", path.display()));
-    let whole = whole_or_exit(path, &hash);
+    let whole = whole(path, &hash)?;
     if !readable(&whole) {
-        fatal(&CacheError { artifact: hash, module: None, theorem: None,
+        return Err(CacheError { artifact: hash, module: None, theorem: None,
             cause: format!("{}: the bytes {offset}..+{len} lie past its end, and no record admits it as a prefix", whole.display()) });
     }
-    whole
+    Ok(whole)
 }
 
 /// The kernel section `at` with its bytes in its file ([`with_section`]): a partial artifact lacks its Kernel section,
 /// which a kernel process reads by its path.
 pub(crate) fn kernel_section(at: &crate::kernel::worker::SectionAt) -> crate::kernel::worker::SectionAt {
-    crate::kernel::worker::SectionAt { path: with_section(&at.path, at.offset, at.len), ..at.clone() }
+    try_kernel_section(at).unwrap_or_else(|e| fatal(&e))
+}
+
+/// [`kernel_section`], its cache failure returned.
+pub(crate) fn try_kernel_section(at: &crate::kernel::worker::SectionAt) -> Result<crate::kernel::worker::SectionAt, CacheError> {
+    Ok(crate::kernel::worker::SectionAt { path: try_with_section(&at.path, at.offset, at.len)?, ..at.clone() })
 }
 
 #[cfg(test)]
@@ -617,7 +680,7 @@ pub(super) mod tests {
         std::fs::create_dir_all(&home).unwrap();
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args([name, "--exact", "--nocapture", "--test-threads=1"])
-            .env("HOME", &home).env("LEAP_TEST_IN_HOME", "1").env_remove(FAILURE_VAR).env_remove(NO_FETCH_VAR).envs(envs.iter().copied())
+            .env("HOME", &home).env("LEAP_TEST_IN_HOME", "1").env_remove(FAILURE_VAR).env_remove(NO_FETCH_VAR).env_remove(EVICT_VAR).envs(envs.iter().copied())
             .output().unwrap();
         let _ = std::fs::remove_dir_all(&home);
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -798,10 +861,11 @@ pub(super) mod tests {
         assert!(line.contains("theorem thm") && line.contains("no partial artifact's prefix"), "{line}");
     }
 
-    /// A failure's artifact is evicted once: the store drops the prefix, the record stays, and the evictions' count
-    /// grows; the same failure again names nothing to evict, and its message stands, so a rerun never loops. A source
-    /// build that makes the artifact again puts it whole at its place, which a set's link of the prefix then becomes,
-    /// with nothing fetched.
+    /// A failure's artifact is evicted once a run: marked, its prefix and record kept, so that its module's lookup misses
+    /// and the evictions' count grows; the same failure again in that run names nothing to evict, and its message stands,
+    /// so a rerun never loops, while another run (a concurrent build's) finds it marked and runs again once. A source
+    /// build that makes the artifact again puts it whole at its place, which is then no longer evicted and which a set's
+    /// link of the prefix becomes, with nothing fetched.
     #[test]
     fn eviction_progresses_once_and_a_rebuild_makes_links_whole() {
         in_home("build::partial::tests::eviction_progresses_once_and_a_rebuild_makes_links_whole", 0, &[], || {
@@ -815,19 +879,25 @@ pub(super) mod tests {
             let failed = Failed { artifact: crate::artifact::hex(&hash), module: Some("P".into()), cause: "offline".into(), message: "error: the leap cache: P".into() };
             record_failure(&failures, &failed).unwrap();
             record_failure(&failures, &failed).unwrap();
-            let mut told = Vec::new();
-            evict_failed(&failures, |l| told.push(l.to_string())).unwrap();
+            let (mut told, mut retried) = (Vec::new(), std::collections::BTreeSet::new());
+            evict_failed(&failures, &mut retried, |l| told.push(l.to_string())).unwrap();
             assert_eq!(told.len(), 1, "one line per artifact: {told:?}");
             assert!(told[0].contains("P (artifact") && told[0].contains("(offline): building it from source"), "{told:?}");
-            assert!(!path.exists() && record(&cache, &hash).unwrap().is_some());
+            assert!(path.exists() && evicted(&hash, &path) && record(&cache, &hash).unwrap().is_some());
             assert!(evictions(&cache) > 0);
             assert!(take_failures(&failures).unwrap().is_empty(), "taken");
             record_failure(&failures, &failed).unwrap();
-            assert_eq!(evict_failed(&failures, |_| panic!("nothing to evict")), Err(Some(failed.message.clone())));
-            assert_eq!(evict_failed(&failures, |_| panic!("nothing to evict")), Err(None));
-            // The rebuild's artifact at its place: the set's link becomes it, from the store, with nothing fetched.
-            std::fs::write(&path, &bytes).unwrap();
-            assert!(!evict(&cache, &hash).unwrap(), "a whole artifact stays");
+            assert_eq!(evict_failed(&failures, &mut retried, |_| panic!("nothing to evict")), Err(Some(failed.message.clone())));
+            assert_eq!(evict_failed(&failures, &mut retried, |_| panic!("nothing to evict")), Err(None));
+            record_failure(&failures, &failed).unwrap();
+            assert_eq!(evict_failed(&failures, &mut std::collections::BTreeSet::new(), |_| {}), Ok(()), "another run's");
+            // The rebuild's artifact at its place, by rename: no longer evicted, and the set's link becomes it, from the
+            // store, with nothing fetched.
+            let rebuilt = cache.join("rebuilt");
+            std::fs::write(&rebuilt, &bytes).unwrap();
+            std::fs::rename(&rebuilt, &path).unwrap();
+            assert!(!evicted(&hash, &path));
+            assert_eq!(evict(&cache, &hash).unwrap(), Eviction::Settled, "a whole artifact stays");
             assert_eq!(whole(&link, &hash).unwrap(), link);
             assert_eq!(std::fs::read(&link).unwrap(), bytes);
         });
