@@ -601,6 +601,8 @@ struct ZetaTracking {
 /// The tracking and caches `exit_zeta_tracking` restores.
 pub struct ZetaTrackSaved {
     outer: Option<ZetaTracking>,
+    entry_trail: usize,
+    entry_undo: u64,
     caches: Box<inst::Caches>,
     transient: FxHashMap<defeq::DefEqKey, bool>,
     memo: WhnfMemo,
@@ -1354,6 +1356,8 @@ pub struct Saved {
 /// keeps it, and once the trail leaves it, the entries since the state it extends (`Meta::goto_point`).
 pub struct Point {
     saved: Saved,
+    undone: (UndoneSpan, UndoneSpan),
+    undone_mark: ((u64, u64), (u64, u64)),
     branch: std::cell::OnceCell<Branch>,
 }
 
@@ -3749,7 +3753,9 @@ impl Meta {
     }
     fn point_for(&mut self, saved: Saved) -> Rc<Point> {
         let trail = saved.trail;
-        let p = Rc::new(Point { saved, branch: std::cell::OnceCell::new() });
+        let undone = (self.undone.0.span(0, saved.mvars), self.undone.1.span(0, saved.lmvars));
+        let undone_mark = self.undone_marks();
+        let p = Rc::new(Point { saved, undone, undone_mark, branch: std::cell::OnceCell::new() });
         if self.points.len() == self.points.capacity() {
             self.points.retain(|(_, w)| w.strong_count() > 0);
         }
@@ -3762,6 +3768,33 @@ impl Meta {
             self.points.pop();
         }
     }
+    fn undone_matches_point(&self, p: &Point) -> bool {
+        let ((h0, e0), (h1, e1)) = p.undone_mark;
+        let m_ok = (self.undone.0.history() == h0
+            && (self.undone.0.epoch() == e0
+                || self.undone.0.low_since(e0).is_none_or(|low| low >= p.saved.mvars)))
+            || self.undone.0.span(0, p.saved.mvars) == p.undone.0;
+        let l_ok = (self.undone.1.history() == h1
+            && (self.undone.1.epoch() == e1
+                || self.undone.1.low_since(e1).is_none_or(|low| low >= p.saved.lmvars)))
+            || self.undone.1.span(0, p.saved.lmvars) == p.undone.1;
+        m_ok && l_ok
+    }
+    fn restore_undone_for_point(&mut self, p: &Point) {
+        let ((h0, e0), (h1, e1)) = p.undone_mark;
+        if !(self.undone.0.history() == h0
+            && (self.undone.0.epoch() == e0
+                || self.undone.0.low_since(e0).is_none_or(|low| low >= p.saved.mvars)))
+        {
+            self.undone.0.set_span(&p.undone.0);
+        }
+        if !(self.undone.1.history() == h1
+            && (self.undone.1.epoch() == e1
+                || self.undone.1.low_since(e1).is_none_or(|low| low >= p.saved.lmvars)))
+        {
+            self.undone.1.set_span(&p.undone.1);
+        }
+    }
     /// Whether the current metavariable state is still at `p` (`goto_point(p)` would be a no-op).
     pub fn at_point(&self, p: &Point) -> bool {
         let s = &p.saved;
@@ -3770,6 +3803,7 @@ impl Meta {
             && self.floor_since(s) == s.trail
             && self.mvars.len() == s.mvars as usize
             && self.lmvars.len() == s.lmvars as usize
+            && self.undone_matches_point(p)
             && self.user_names.ptr_eq(&s.user_names)
             && (self.postponed.ptr_eq(&s.postponed)
                 || (self.postponed.len() == s.postponed.len()
@@ -3787,6 +3821,7 @@ impl Meta {
             kept = &b.base;
         }
         self.go_to_trail(Saved { exponents: p.saved.exponents, ..kept.saved.clone() });
+        self.restore_undone_for_point(p);
         if chain.is_empty() { return false; }
         for b in chain.into_iter().rev() {
             for e in b.entries.iter() {
@@ -3808,7 +3843,9 @@ impl Meta {
             _ => None,
         };
         let below = kept.unwrap_or_else(|| {
-            let q = Rc::new(Point { saved: s.clone(), branch: std::cell::OnceCell::new() });
+            let undone = (self.undone.0.span(0, s.mvars), self.undone.1.span(0, s.lmvars));
+            let undone_mark = self.undone_marks();
+            let q = Rc::new(Point { saved: s.clone(), undone, undone_mark, branch: std::cell::OnceCell::new() });
             self.points.push((s.trail, Rc::downgrade(&q)));
             q
         });
@@ -3840,6 +3877,7 @@ impl Meta {
     }
     /// Undo what happened since `p` was created, the metavariables made since included (`undone`).
     pub(crate) fn restore_point(&mut self, p: Rc<Point>) {
+        self.goto_point(&p);
         let ml = self.mvars.len() as u32;
         if p.saved.mvars < ml {
             self.undone.0.undo(p.saved.mvars, ml);
@@ -3848,7 +3886,6 @@ impl Meta {
         if p.saved.lmvars < ll {
             self.undone.1.undo(p.saved.lmvars, ll);
         }
-        self.goto_point(&p);
         self.drop_point(p);
     }
     pub(crate) fn restore_point_preserving_zeta(&mut self, p: Rc<Point>) {
@@ -3959,15 +3996,23 @@ impl Meta {
             rollback.finish(&mut self.diagnostic_versions, self.trail.len());
         }
         if zeta_undone {
-            self.view_epoch += 1;
-            self.caches.whnf.clear();
-            self.caches.diagnostic_whnf.clear();
-            self.caches.unfold.clear();
-            self.caches.matcher.clear();
-            self.caches.clear_defeq_per_call();
-            self.caches.binding.clear();
-            self.whnf_memo.clear();
+            self.clear_zeta_caches();
         }
+    }
+    /// Drop caches that may have observed a let-variable unfolding whose zeta-delta note was rolled back.
+    fn clear_zeta_caches(&mut self) {
+        self.view_epoch += 1;
+        self.caches.whnf.clear();
+        self.caches.diagnostic_whnf.clear();
+        self.caches.unfold.clear();
+        self.caches.matcher.clear();
+        self.caches.clear_defeq_per_call();
+        self.dq.transient.clear();
+        self.caches.binding.clear();
+        self.caches.infer_fvar.clear();
+        self.whnf_memo.clear();
+        self.infer_memo.clear();
+        self.clear_config_stash();
     }
     fn restore_trail(&mut self, s: Saved) {
         if self.trail.len() == s.trail {
@@ -4057,16 +4102,7 @@ impl Meta {
         // Lean's whnf caches no terms with free variables: a reduction that unfolded a let variable no longer
         // recorded is computed again, and records it again.
         if zeta_undone {
-            self.view_epoch += 1;
-            self.caches.whnf.clear();
-            self.caches.diagnostic_whnf.clear();
-            self.caches.unfold.clear();
-            self.caches.matcher.clear();
-            self.caches.clear_defeq_per_call();
-            self.caches.binding.clear();
-            self.caches.infer_fvar.clear();
-            self.whnf_memo.clear();
-            self.clear_config_stash();
+            self.clear_zeta_caches();
         }
         self.user_names = s.user_names;
         if let Some(n) = s.exponents { self.refused_exponents.truncate(n); }
@@ -4950,15 +4986,17 @@ impl Meta {
     }
     /// Track the let variables `whnf` unfolds until `exit_zeta_tracking`, on fresh caches.
     pub fn enter_zeta_tracking(&mut self) -> ZetaTrackSaved {
+        let entry_trail = self.trail.len();
+        let entry_undo = self.undo_epoch;
         let (caches, memo, infer_memo) = self.reset_reduction_caches();
         self.next_zeta_tracking_id += 1;
         let outer = self.zeta_tracked.replace(ZetaTracking { id: self.next_zeta_tracking_id, fvars: FxHashSet::default() });
         let transient = std::mem::take(&mut self.dq.transient);
         let synth = std::mem::take(&mut self.synth.cache);
-        ZetaTrackSaved { outer, caches, transient, memo, infer_memo, synth }
+        ZetaTrackSaved { outer, entry_trail, entry_undo, caches, transient, memo, infer_memo, synth }
     }
     /// The let variables `whnf` unfolded since `enter_zeta_tracking`. An enclosing tracking's set is as it was
-    /// (`withResetZetaDeltaFVarIds`).
+    /// (`withResetZetaDeltaFVarIds`), reconciled with the surviving trail if the inner scope rewound below entry.
     pub fn exit_zeta_tracking(&mut self, saved: ZetaTrackSaved) -> FxHashSet<u32> {
         let tracking = std::mem::replace(&mut self.zeta_tracked, saved.outer);
         let ticks = self.caches.ticks;
@@ -4970,6 +5008,19 @@ impl Meta {
         self.return_infer_memo(old_i);
         self.dq.transient = saved.transient;
         self.synth.cache = saved.synth;
+        if self.unchanged_trail_prefix(saved.entry_undo, saved.entry_trail) < saved.entry_trail
+            && let Some(outer) = &mut self.zeta_tracked
+        {
+            let id = outer.id;
+            let surviving: FxHashSet<u32> = self.trail.iter().filter_map(|u| match *u {
+                Undo::Zeta(uid, x) if uid == id => Some(x),
+                _ => None,
+            }).collect();
+            if surviving != outer.fvars {
+                outer.fvars = surviving;
+                self.clear_zeta_caches();
+            }
+        }
         tracking.map(|t| t.fvars).unwrap_or_default()
     }
     /// Run `f` with the current local context restored afterwards.
@@ -5409,6 +5460,119 @@ mod depth_scope_tests {
         m.exit_depth_scope(scope);
         assert_eq!(m.refused_exponents.len(), 1);
         assert_eq!(m.assignment(outer_id), Some(prop));
+    }
+
+    /// Rewinding inside a depth scope or `restore_point` to a checkpoint before outer metavariables
+    /// were created must restore both their assignments and their live (non-undone) status on exit.
+    #[test]
+    fn depth_scope_and_restore_point_recover_outer_mvar_undone_status() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let one = m.st.lv.one();
+        let ty = m.st.sort(one);
+        let prop = m.st.prop();
+
+        let before = m.save();
+        let outer = m.new_mvar(ty, MKind::Natural);
+        let E::MVar(outer_id) = m.st.get(outer) else { unreachable!() };
+        let outer_lv = m.new_lmvar();
+        let LNode::MVar(outer_lv_id) = m.st.lv.get(outer_lv) else { unreachable!() };
+        // Also test the unassigned-outer case where `restore(before)` leaves `trail.len()` unchanged.
+        let p_unassigned = m.point();
+        let scope_unassigned = m.enter_depth_scope();
+        m.restore(before.clone());
+        assert!(m.undone.0.contains(outer_id) && m.undone.1.contains(outer_lv_id));
+        assert!(!m.at_point(&p_unassigned));
+        m.exit_depth_scope(scope_unassigned);
+        assert!(!m.undone.0.contains(outer_id) && !m.undone.1.contains(outer_lv_id));
+        assert!(m.at_point(&p_unassigned));
+
+        // Now assign both outer mvars, rewind past their creation inside a depth scope, and exit.
+        m.assign(outer_id, prop);
+        m.lassign_set(outer_lv_id, one);
+        let scope = m.enter_depth_scope();
+        let inner = m.new_mvar(ty, MKind::Natural);
+        let E::MVar(inner_id) = m.st.get(inner) else { unreachable!() };
+        m.restore(before.clone());
+        assert!(m.undone.0.contains(outer_id) && m.undone.1.contains(outer_lv_id));
+        m.exit_depth_scope(scope);
+        assert_eq!(m.assignment(outer_id), Some(prop));
+        assert_eq!(m.lassignment(outer_lv_id), Some(one));
+        assert!(!m.undone.0.contains(outer_id) && !m.undone.1.contains(outer_lv_id));
+        assert!(m.undone.0.contains(inner_id));
+
+        // `restore_point` similarly recovers outer live status while undoing metavariables made since `p`.
+        let p = m.point();
+        let tmp = m.new_mvar(ty, MKind::Natural);
+        let E::MVar(tmp_id) = m.st.get(tmp) else { unreachable!() };
+        m.restore(before);
+        assert!(m.undone.0.contains(outer_id) && m.undone.1.contains(outer_lv_id));
+        m.restore_point(p);
+        assert_eq!(m.assignment(outer_id), Some(prop));
+        assert_eq!(m.lassignment(outer_lv_id), Some(one));
+        assert!(!m.undone.0.contains(outer_id) && !m.undone.1.contains(outer_lv_id));
+        assert!(m.undone.0.contains(tmp_id));
+    }
+
+    /// Rolling back a zeta note clears both `infer_memo` and `infer_fvar` on both `restore`
+    /// (`restore_trail`) and `goto` (`restore_trail_only`).
+    #[test]
+    fn zeta_rollback_clears_infer_caches_on_both_rollback_paths() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let prop = m.st.prop();
+        let tracking = m.enter_zeta_tracking();
+        let base = m.save();
+        let base_snap = m.snapshot(&base);
+
+        // Path 1: `restore` (`restore_trail`).
+        m.note_zeta(7);
+        m.infer_memo.put(prop.0 as u64, (prop.0, m.state_id()));
+        m.caches.infer_fvar.insert((prop, m.lctx, false), (prop, m.st.fvar_alias_ver));
+        m.restore(base.clone());
+        assert!(m.infer_memo.get(prop.0 as u64).is_none());
+        assert!(m.caches.infer_fvar.is_empty());
+
+        // Path 2: `goto` (`restore_trail_only`, when no held points sit above `base`).
+        m.note_zeta(7);
+        m.infer_memo.put(prop.0 as u64, (prop.0, m.state_id()));
+        m.caches.infer_fvar.insert((prop, m.lctx, false), (prop, m.st.fvar_alias_ver));
+        m.goto(&base, &base_snap);
+        assert!(m.infer_memo.get(prop.0 as u64).is_none());
+        assert!(m.caches.infer_fvar.is_empty());
+
+        assert!(m.exit_zeta_tracking(tracking).is_empty());
+    }
+
+    /// Rewinding past an outer tracker's zeta note while a nested tracker is active reconciles
+    /// the outer tracker's set with the surviving trail on exit, while preserving notes that
+    /// survived a round-trip replay so later restores can still undo them.
+    #[test]
+    fn nested_zeta_tracking_reconciles_outer_set_after_inner_rewind() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let outer = m.enter_zeta_tracking();
+        let saved = m.save();
+        let base = m.point();
+        m.note_zeta(10);
+        let here = m.point();
+
+        // Case 1: inner tracker rewinds to `saved` and exits without returning.
+        let inner = m.enter_zeta_tracking();
+        m.restore(saved.clone());
+        assert!(m.exit_zeta_tracking(inner).is_empty());
+        assert!(!m.zeta_tracked_contains(10));
+
+        // Re-note `10`, then do a round-trip replay inside an inner tracker: `10` stays noted
+        // AND remains undoable by a subsequent `restore(saved)`.
+        m.note_zeta(10);
+        let here2 = m.point();
+        let inner2 = m.enter_zeta_tracking();
+        m.goto_point(&base);
+        m.goto_point(&here2);
+        assert!(m.exit_zeta_tracking(inner2).is_empty());
+        assert!(m.zeta_tracked_contains(10));
+        m.restore(saved);
+        assert!(!m.zeta_tracked_contains(10));
+        drop(here);
+        assert!(m.exit_zeta_tracking(outer).is_empty());
     }
 }
 
