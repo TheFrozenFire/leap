@@ -624,7 +624,14 @@ impl UserCache {
             Err(e) => panic!("{}: {e}", path.display()),
         };
         let name = crate::artifact::hex(key);
-        let (path, text) = read(self.read_index.join(&name)).or_else(|| read(self.staged.as_ref()?.join(&name)))?;
+        let local = self.read_index.join(&name);
+        // An archive's staged entry is read where the cache has none, and over a path-dependent marker, which admitting
+        // the archive replaces with it ([`yields_to`]).
+        let path = match self.staged.as_ref().map(|dir| dir.join(&name)).filter(|staged| staged.exists()) {
+            Some(staged) if !local.exists() || yields_to(&local, &staged) => staged,
+            _ => local,
+        };
+        let (path, text) = read(path)?;
         let entry: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         Some((path, entry))
     }
