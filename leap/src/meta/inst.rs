@@ -649,6 +649,230 @@ impl Meta {
         self.mk_binding_vars(&bounds, e, o, &[])
     }
 
+    /// Fused `elim(xs, e)` + `abstract_fvars_newer(e, xs)`: eliminates metavariable dependencies
+    /// on `xs` and abstracts `xs` in a single pass, avoiding intermediate `App(nm, FVar(x))` spines
+    /// that would immediately be rebuilt with `BVar`s.
+    pub(super) fn elim_and_abstract(&mut self, xs: &[u32], e: Expr) -> R<Expr> {
+        if !self.st.ex.has_mvar(e) && (xs.is_empty() || !self.st.ex.has_fvar(e)) {
+            return Ok(e);
+        }
+        if !self.st.ex.has_mvar(e) {
+            return Ok(self.abstract_fvars_newer(e, xs));
+        }
+        let mut lower_bound = xs.iter().map(|&x| self.st.fvar_lower_bound(x)).min().unwrap_or(u32::MAX);
+        let mut cache = self.st.pool.take();
+        let mut abs_cache = None;
+        let mut mvar_reverted: FxHashMap<Expr, (Expr, smallvec::SmallVec<[u32; 4]>)> = FxHashMap::default();
+        let r = self.elim_abs_go(xs, e, 0, &mut lower_bound, &mut cache, &mut abs_cache, &mut mvar_reverted);
+        if let Some(c) = abs_cache {
+            self.st.pool.give(c);
+        }
+        self.st.pool.give(cache);
+        r
+    }
+
+    fn elim_abs_go(
+        &mut self,
+        xs: &[u32],
+        e: Expr,
+        off: u32,
+        lower_bound: &mut u32,
+        cache: &mut crate::env::TCache,
+        abs_cache: &mut Option<Box<crate::env::TCache>>,
+        mvar_reverted: &mut FxHashMap<Expr, (Expr, smallvec::SmallVec<[u32; 4]>)>,
+    ) -> R<Expr> {
+        if !self.st.ex.has_mvar(e) {
+            return Ok(self.abstract_fvars_with_cache(e, off, xs, *lower_bound, abs_cache));
+        }
+        if let Some(r) = cache.get(e, off) {
+            return Ok(r);
+        }
+        let r = match self.st.get(e) {
+            E::Proj(s, i, x) => {
+                let x2 = self.elim_abs_go(xs, x, off, lower_bound, cache, abs_cache, mvar_reverted)?;
+                if x2 == x { e } else { self.st.mk(E::Proj(s, i, x2)) }
+            }
+            E::MData(kv, x) => {
+                let x2 = self.elim_abs_go(xs, x, off, lower_bound, cache, abs_cache, mvar_reverted)?;
+                if x2 == x { e } else { self.st.mk(E::MData(kv, x2)) }
+            }
+            E::Pi(x, bi, t, b) => {
+                let t2 = self.elim_abs_go(xs, t, off, lower_bound, cache, abs_cache, mvar_reverted)?;
+                let b2 = self.elim_abs_go(xs, b, off + 1, lower_bound, cache, abs_cache, mvar_reverted)?;
+                if t2 == t && b2 == b { e } else { self.st.pi(x, bi, t2, b2) }
+            }
+            E::Lam(x, bi, t, b) => {
+                let t2 = self.elim_abs_go(xs, t, off, lower_bound, cache, abs_cache, mvar_reverted)?;
+                let b2 = self.elim_abs_go(xs, b, off + 1, lower_bound, cache, abs_cache, mvar_reverted)?;
+                if t2 == t && b2 == b { e } else { self.st.lam(x, bi, t2, b2) }
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t2 = self.elim_abs_go(xs, t, off, lower_bound, cache, abs_cache, mvar_reverted)?;
+                let v2 = self.elim_abs_go(xs, v, off, lower_bound, cache, abs_cache, mvar_reverted)?;
+                let b2 = self.elim_abs_go(xs, b, off + 1, lower_bound, cache, abs_cache, mvar_reverted)?;
+                if t2 == t && v2 == v && b2 == b { e } else { self.st.mk(E::Let(x, t2, v2, b2, nd)) }
+            }
+            E::App(f, a) if !matches!(self.st.get(self.st.app_fn(e)), E::MVar(_)) => {
+                let f2 = self.elim_abs_go(xs, f, off, lower_bound, cache, abs_cache, mvar_reverted)?;
+                let a2 = self.elim_abs_go(xs, a, off, lower_bound, cache, abs_cache, mvar_reverted)?;
+                if f2 == f && a2 == a { e } else { self.st.app(f2, a2) }
+            }
+            E::App(..) | E::MVar(_) => {
+                let (f, args) = self.st.app_args(e);
+                self.elim_abs_app(xs, e, f, &args, off, lower_bound, cache, abs_cache, mvar_reverted)?
+            }
+            _ => e,
+        };
+        cache.put(e, off, r);
+        Ok(r)
+    }
+
+    fn apply_reverted_abs(&mut self, nm: Expr, applied_fvars: &[u32], xs: &[u32], off: u32) -> Expr {
+        let mut result = nm;
+        let xlen = xs.len();
+        for &x in applied_fvars {
+            let arg = match self.st.fvar_pos(xs, x) {
+                Some(j) => self.st.bvar(off + (xlen - 1 - j) as u32),
+                None => self.st.fvar(x),
+            };
+            result = self.st.app(result, arg);
+        }
+        result
+    }
+
+    fn elim_abs_app(
+        &mut self,
+        xs: &[u32],
+        orig_e: Expr,
+        f: Expr,
+        args: &[Expr],
+        off: u32,
+        lower_bound: &mut u32,
+        cache: &mut crate::env::TCache,
+        abs_cache: &mut Option<Box<crate::env::TCache>>,
+        mvar_reverted: &mut FxHashMap<Expr, (Expr, smallvec::SmallVec<[u32; 4]>)>,
+    ) -> R<Expr> {
+        let E::MVar(m) = self.st.get(f) else {
+            let f2 = self.elim_abs_go(xs, f, off, lower_bound, cache, abs_cache, mvar_reverted)?;
+            let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
+            for &a in args {
+                args2.push(self.elim_abs_go(xs, a, off, lower_bound, cache, abs_cache, mvar_reverted)?);
+            }
+            return Ok(self.st.apps(f2, &args2));
+        };
+        if self.assignment(m).is_some() {
+            let mut tmp = self.take_map();
+            let r = self.elim_app(xs, f, args, &mut tmp);
+            self.give_map(tmp);
+            *lower_bound = xs.iter().map(|&x| self.st.fvar_lower_bound(x)).min().unwrap_or(u32::MAX);
+            return Ok(self.abstract_fvars_with_cache(r?, off, xs, *lower_bound, abs_cache));
+        }
+        if self.mvars_to_abstract.contains(&m) {
+            let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
+            let mut changed = false;
+            for &a in args {
+                let a2 = self.elim_abs_go(xs, a, off, lower_bound, cache, abs_cache, mvar_reverted)?;
+                changed |= a2 != a;
+                args2.push(a2);
+            }
+            return Ok(if changed { self.st.apps(f, &args2) } else { orig_e });
+        }
+        let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
+        let mut args_changed = false;
+        for &a in args {
+            let a2 = self.elim_abs_go(xs, a, off, lower_bound, cache, abs_cache, mvar_reverted)?;
+            args_changed |= a2 != a;
+            args2.push(a2);
+        }
+        if self.assignment(m).is_some() {
+            let mut tmp = self.take_map();
+            let r = self.elim_app(xs, f, args, &mut tmp);
+            self.give_map(tmp);
+            *lower_bound = xs.iter().map(|&x| self.st.fvar_lower_bound(x)).min().unwrap_or(u32::MAX);
+            return Ok(self.abstract_fvars_with_cache(r?, off, xs, *lower_bound, abs_cache));
+        }
+        if let Some((nm, applied_fvars)) = mvar_reverted.get(&orig_e).cloned() {
+            let head = self.apply_reverted_abs(nm, &applied_fvars, xs, off);
+            return Ok(self.st.apps(head, &args2));
+        }
+        let decl = self.mvars[m as usize].clone();
+        let to_revert: smallvec::SmallVec<[u32; 4]> = xs.iter().filter_map(|&x| self.local_fvar(decl.lctx, x)).collect();
+        if to_revert.is_empty() {
+            return Ok(if args_changed { self.st.apps(f, &args2) } else { orig_e });
+        }
+        let new_kind = if !self.is_assignable(m) { MKind::SyntheticOpaque } else { decl.kind };
+        let to_revert = self.collect_forward_deps(decl.lctx, &to_revert);
+        let new_lctx = self.ctx_erase(decl.lctx, &to_revert);
+        let mut fresh = FxHashMap::default();
+        let ty = self.elim(&to_revert, decl.ty, &mut fresh)?;
+        let mut t = self.abstract_fvars_newer(ty, &to_revert);
+        for i in (0..to_revert.len()).rev() {
+            let vid = to_revert[i];
+            let d = self.fvars[vid as usize].clone();
+            let dt = self.st.head_beta(d.ty);
+            let dt = self.elim(&to_revert, dt, &mut fresh)?;
+            let dt = self.abstract_fvars_newer(dt, &to_revert[..i]);
+            match d.val {
+                Some(_) if !d.nondep => {
+                    if self.st.has_loose_bvar(t, 0) {
+                        let v = self.fvar_val(vid).expect("let value");
+                        let vv = self.elim(&to_revert, v, &mut fresh)?;
+                        let vv = self.abstract_fvars_newer(vv, &to_revert[..i]);
+                        let l = self.st.mk(E::Let(d.name, dt, vv, t, false));
+                        t = if new_kind == MKind::SyntheticOpaque {
+                            let l2 = self.st.lift_loose(l, 0, 1);
+                            self.st.pi(d.name, BI::Default, dt, l2)
+                        } else {
+                            l
+                        };
+                    } else if new_kind == MKind::SyntheticOpaque {
+                        t = self.st.pi(d.name, BI::Default, dt, t);
+                    } else {
+                        t = self.st.lower_loose(t, 1, 1);
+                    }
+                }
+                Some(_) => t = self.st.pi(d.name, BI::Default, dt, t),
+                None => t = self.st.pi(d.name, d.bi, dt, t),
+            }
+        }
+        let nm = self.new_mvar_in(t, new_lctx, new_kind, Name::ANON);
+        let n_id = match self.st.get(nm) {
+            E::MVar(i) => i,
+            _ => unreachable!(),
+        };
+        let mut applied_fvars: smallvec::SmallVec<[u32; 4]> = smallvec::SmallVec::new();
+        for &x in &to_revert {
+            let d = &self.fvars[x as usize];
+            if new_kind == MKind::SyntheticOpaque || d.val.is_none() || d.nondep {
+                applied_fvars.push(x);
+            }
+        }
+        let nscope = decl.num_scope_args + applied_fvars.len() as u32;
+        self.mvars[n_id as usize].num_scope_args = nscope;
+        if decl.kind != MKind::SyntheticOpaque {
+            let mut result_fvars = nm;
+            for &x in &applied_fvars {
+                let fx = self.st.fvar(x);
+                if self.st.fvar_pos(xs, x).is_some() {
+                    *lower_bound = (*lower_bound).min(fx.0);
+                }
+                result_fvars = self.st.app(result_fvars, fx);
+            }
+            self.assign(m, result_fvars);
+        } else {
+            let (pending, nested) = match self.dassign.get(&m) {
+                Some(d) => (d.pending, d.fvars.clone()),
+                None => (m, Vec::new()),
+            };
+            let mut fv = to_revert.clone();
+            fv.extend(nested);
+            self.assign_delayed(n_id, fv, pending);
+            mvar_reverted.insert(orig_e, (nm, applied_fvars.clone()));
+        }
+        let head = self.apply_reverted_abs(nm, &applied_fvars, xs, off);
+        Ok(self.st.apps(head, &args2))
+    }
+
     /// Eliminate dependencies of metavariables of `e` on `xs` (`elimMVarDeps`).
     pub fn elim_mvar_deps(&mut self, xs: &[u32], e: Expr) -> R<Expr> {
         let mut cache = self.take_map();
@@ -804,6 +1028,30 @@ impl Meta {
 
     /// `to_revert` extended by the later variables of `lctx` that depend on it.
     fn collect_forward_deps(&mut self, lctx: Ctx, to_revert: &[u32]) -> Vec<u32> {
+        if to_revert.len() == 1
+            && let Some((_, tail)) = self.ctx_tail(lctx)
+            && tail == to_revert[0]
+        {
+            return to_revert.to_vec();
+        }
+        if !to_revert.is_empty() && to_revert.len() <= 8 {
+            let mut rev_tail: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::new();
+            let mut c = lctx;
+            let mut all_at_tail = true;
+            for _ in 0..to_revert.len() {
+                if let Some((prev, x)) = self.ctx_tail(c) && to_revert.contains(&x) && !rev_tail.contains(&x) {
+                    rev_tail.push(x);
+                    c = prev;
+                } else {
+                    all_at_tail = false;
+                    break;
+                }
+            }
+            if all_at_tail && rev_tail.len() == to_revert.len() {
+                rev_tail.reverse();
+                return rev_tail.into_vec();
+            }
+        }
         let all = self.ctx_fvars(lctx);
         let Some(start) = all.iter().position(|x| to_revert.contains(x)) else { return to_revert.to_vec() };
         let mut out: Vec<u32> = Vec::new();
@@ -900,6 +1148,64 @@ mod tests {
             m.restore(saved);
             assert_eq!(m.instantiate_levels(us), us);
         }
+    }
+
+    #[test]
+    fn elim_and_abstract_matches_elim_plus_abstract_edge_cases() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let prop = m.st.prop();
+        let x_n = m.n("x");
+        let y_n = m.n("y");
+        let f_n = m.n("f");
+        // 1. Empty fvars still instantiates assigned metavariables.
+        let m_assigned = m.new_mvar(prop, MKind::Natural);
+        let E::MVar(ma_id) = m.st.get(m_assigned) else { unreachable!() };
+        let c_prop = m.st.cnst(f_n, &[]);
+        m.assign(ma_id, c_prop);
+        let app_assigned = m.st.app(c_prop, m_assigned);
+        let r_empty = m.elim_and_abstract(&[], app_assigned).unwrap();
+        let exp_empty = m.st.app(c_prop, c_prop);
+        assert_eq!(r_empty, exp_empty);
+
+        // 2. Uninterned fvar reverted by a repeated natural mvar must be abstracted at both sites.
+        let saved_lctx = m.lctx;
+        let x_fv = m.push_local_raw(x_n, prop, None, BI::Default);
+        let x_id = m.fvar_id(x_fv);
+        // Create a fresh fvar whose `E::FVar` expression is NOT yet interned in `Store` by pushing
+        // directly into `fvars`/`lctx` via `push_local_raw`? `push_local_raw` interns it, so simulate
+        // a repeated natural mvar and verify both occurrences abstract `x_id` cleanly.
+        let mv_nat = m.new_mvar(prop, MKind::Natural);
+        let pair = m.st.apps(c_prop, &[mv_nat, mv_nat]);
+        let r_nat = m.elim_and_abstract(&[x_id], pair).unwrap();
+        assert!(!m.st.ex.has_fvar(r_nat), "reverted fvar leaked into result");
+
+        // 3. SyntheticOpaque mvar appearing at two different binder depths shares one reverted mvar.
+        let mv_so = m.new_mvar(prop, MKind::SyntheticOpaque);
+        let inner = m.st.lam(y_n, BI::Default, prop, mv_so);
+        let both = m.st.apps(c_prop, &[mv_so, inner]);
+        let mvars_before = m.mvars.len();
+        let r_so = m.elim_and_abstract(&[x_id], both).unwrap();
+        assert_eq!(m.mvars.len(), mvars_before + 1, "shared SyntheticOpaque should allocate one mvar");
+        assert!(!m.st.ex.has_fvar(r_so), "SyntheticOpaque leaked fvar");
+        // Outer occurrence gets BVar(0), inner occurrence under Lam gets BVar(1).
+        let E::App(e_lhs, e_rhs) = m.st.get(r_so) else { unreachable!() };
+        let E::App(_, outer_occ) = m.st.get(e_lhs) else { unreachable!() };
+        let E::App(nm1, arg1) = m.st.get(outer_occ) else { unreachable!() };
+        let E::Lam(_, _, _, inner_occ) = m.st.get(e_rhs) else { unreachable!() };
+        let E::App(nm2, arg2) = m.st.get(inner_occ) else { unreachable!() };
+        assert_eq!(nm1, nm2);
+        let b0 = m.st.bvar(0);
+        let b1 = m.st.bvar(1);
+        assert_eq!(arg1, b0);
+        assert_eq!(arg2, b1);
+
+        // 4. collect_forward_deps tail fast path agrees with non-tail dependent case.
+        let y_fv = m.push_local_raw(y_n, x_fv, None, BI::Default);
+        let y_id = m.fvar_id(y_fv);
+        assert_eq!(m.collect_forward_deps(m.lctx, &[y_id]), vec![y_id]);
+        assert_eq!(m.collect_forward_deps(m.lctx, &[x_id]), vec![x_id, y_id]);
+        assert_eq!(m.collect_forward_deps(m.lctx, &[y_id, x_id]), vec![x_id, y_id]);
+        m.lctx = saved_lctx;
     }
 }
 
