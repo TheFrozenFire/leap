@@ -355,17 +355,20 @@ impl<C: Core> Elab<C> {
 
 /// Lean's `Name.append`: `a ++ b` in the name before the macro scopes of the one that has some.
 pub fn name_append(names: &mut Names, a: Name, b: Name) -> Name {
-    if names.has_macro_scopes(a) {
-        let v = extract_macro_scopes(names, a);
-        let n = names.append(v.name, b);
-        return review(names, n, v.imported, v.ctx, &v.scopes);
+    match (names.has_macro_scopes(a), names.has_macro_scopes(b)) {
+        (true, true) => Name::ANON,
+        (true, false) => {
+            let v = extract_macro_scopes(names, a);
+            let n = names.append(v.name, b);
+            review(names, n, v.imported, v.ctx, &v.scopes)
+        }
+        (false, true) => {
+            let v = extract_macro_scopes(names, b);
+            let n = names.append(a, v.name);
+            review(names, n, v.imported, v.ctx, &v.scopes)
+        }
+        (false, false) => names.append(a, b),
     }
-    if names.has_macro_scopes(b) {
-        let v = extract_macro_scopes(names, b);
-        let n = names.append(a, v.name);
-        return review(names, n, v.imported, v.ctx, &v.scopes);
-    }
-    names.append(a, b)
 }
 
 /// Lean's `appendTag`: `suffix` without its macro scopes appended to `tag`'s base name (`Name.modifyBase`).
