@@ -2754,8 +2754,13 @@ impl<'a> Zygote<'a> {
                     self.published_rows[k] = Some(item.row);
                     return false;
                 }
+                let Some(hash) = item.hash else {
+                    // Failed module (no artifact): settle as Install::Left without withdrawing, matching BatchMode::Full.
+                    self.settled[k] = true;
+                    return false;
+                };
                 let defer_kernel = self.defer_workspace_kernel() && k >= self.layout.dep_end;
-                let (Some(hash), Some(pf)) = (item.hash, prefetched) else {
+                let Some(pf) = prefetched else {
                     self.withdraw_stale_install(k);
                     return false;
                 };
