@@ -3,7 +3,8 @@
 # Lake's build of the project's modules (`lake build +M…`), each step run as Lake runs it.
 # A module with a built .olean is built again with its `lean` invocation as Lake's build makes it (leap-lake-options
 # stock-native): Lake's arguments and LEAN_PATH, its setup file (options, import artifacts, the shared libraries Lake
-# loads), `-c` for its C file and `--json`, with Lean's default threads (Lake sets none); and the native work Lake's
+# loads), `-c` for its C file and `--json`, with Lean's default threads (Lake sets none), while Lake's build of it would
+# build nothing (stock-native refuses a graph with a job out of date); and the native work Lake's
 # build runs for the module, from the jobs Lake's build graph has: the compile of its C file to its object and the
 # link of its own shared library where Lake builds them, and the link of a library of the project's (precompiled or
 # `precompileLibrary`) charged to the one module stock-native names for it, the importer of the library with the fewest
@@ -12,9 +13,11 @@
 # OUT/NAME/baseline.jsonl (with its kernel instructions and CPU time, diagnostics for models of the speed number), all
 # threads and steps counted, and in `native` the part of them its native work is, with its steps; refusing counts perf
 # time-shared; and measures peak memory of a project build (stock-memory.sh).
-# A measurement is kept (OUT/NAME/stat) and the next run skips it only while its key holds: this script and Lake's
-# invocations (stock-native's output, which OUT/NAME/lake-native.json keeps without the setup files, which hold every
-# import's artifacts).
+# A module's successful measurement is kept (OUT/NAME/stat) and the next run skips it only while its key holds: this
+# script, the toolchain, and the module's row of stock-native's output (OUT/NAME/lake-native.json keeps it without the
+# setup files, which list every import's artifacts): Lake's invocations and its `depHash`, the hash of the module's
+# source, its imports' artifacts, the libraries it loads and its options. A library's link is kept while its row and
+# its modules' keys hold; one measured again needs its modules' objects, so those modules are measured again too.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 project=$(cd "$1" && pwd)
@@ -34,10 +37,23 @@ resolver=$here/../../leap/lean-meta/.lake/build/bin/leap-lake-options
 (cd "$project" && LAKE_NO_CACHE=1 LEAN_GITHASH=leap-$(sha256sum "$resolver" | cut -c1-16) "$resolver" stock-native "$out/modules.txt" \
   "$work/lake-native.json" "$("$lean" --print-prefix)" "$("$lean" --githash)")
 jq -c 'del(.modules[].setup)' "$work/lake-native.json" > "$out/lake-native.json"
-key=$(cat "$0" "$work/lake-native.json" | sha256sum | cut -d' ' -f1)
-[ "$(cat "$out/stat/key" 2> /dev/null)" = "$key" ] || rm -rf "$out/stat"
 mkdir -p "$out/stat/objects"
-echo "$key" > "$out/stat/key"
+python3 - "$work/lake-native.json" "$work/keys.json" "$(sha256sum "$0" | cut -d' ' -f1)" "$("$lean" --githash)" <<'PY'
+import hashlib, json, sys
+native, keys, script, githash = sys.argv[1:]
+native = json.load(open(native))
+def key(*parts):
+    return hashlib.sha256(json.dumps([script, githash, native['cc'], native['leanPath'], *parts], sort_keys=True).encode()).hexdigest()
+k = {'modules': {m: key(row) for m, row in native['modules'].items()}}
+k['libraries'] = {l: key(row, [k['modules'][m] for m in row['objects']]) for l, row in native['libraries'].items()}
+json.dump(k, open(keys, 'w'))
+PY
+# A library linked again links objects of this run.
+jq -r '.libraries | keys[]' "$out/lake-native.json" | while read -r lib; do
+  jq -e --arg k "$(jq -r --arg l "$lib" '.libraries[$l]' "$work/keys.json")" '.key == $k' "$out/stat/library.$lib.json" > /dev/null 2>&1 && continue
+  rm -f "$out/stat/library.$lib.json"
+  jq -r --arg l "$lib" '.libraries[$l].objects[]' "$out/lake-native.json" | while read -r m; do rm -f "$out/stat/$m.json"; done
+done
 
 # perf_stat FILE CMD...: CMD under perf stat's counters, written to FILE.
 perf_stat() { perf stat -e instructions:u,instructions:k,cycles:u,cycles:k,task-clock -x, -o "$@"; }
@@ -67,18 +83,18 @@ rsp() {
 # measure FILE: the module in FILE's `lean`, the compile of its object and the link of its shared library, into
 # OUT/NAME/stat/MODULE.json: their counts and whether each succeeded.
 measure() {
-  local f=$1 m row ok=true args c=() counted steps= file cc
+  local f=$1 m key row ok=true args counted steps= file cc
   m=${f%.lean}; m=${m//\//.}
-  [ -s "$out/stat/$m.json" ] && return 0
+  key=$(jq -r --arg m "$m" '.modules[$m]' "$work/keys.json")
+  jq -e --arg k "$key" '.ok and .key == $k' "$out/stat/$m.json" > /dev/null 2>&1 && return 0
   row=$(jq -ce --arg m "$m" '.modules[$m]' "$work/lake-native.json")
   cc=$(jq -r .cc "$out/lake-native.json")
   tmp=$(mktemp -d)
   trap 'rm -r "$tmp"' EXIT
   jq .setup <<< "$row" > "$tmp/setup.json"
   mapfile -d "" -t args < <(jq -j '.leanArgs[] | ., "\u0000"' <<< "$row")
-  [ "$(jq .c <<< "$row")" = false ] || c=(-c "$tmp/o.c")
   (cd "$project" && LEAN_PATH=$(jq -r .leanPath "$out/lake-native.json") perf_stat "$out/stat/$m.txt" \
-    "$lean" "${args[@]}" "$f" -o "$tmp/o.olean" -i "$tmp/o.ilean" "${c[@]}" --setup "$tmp/setup.json" --json > "$out/stat/$m.log" 2>&1) || ok=false
+    "$lean" "${args[@]}" "$f" -o "$tmp/o.olean" -i "$tmp/o.ilean" -c "$tmp/o.c" --setup "$tmp/setup.json" --json > "$out/stat/$m.log" 2>&1) || ok=false
   counted=$(counts "$out/stat/$m.txt")
   if $ok && [ "$(jq '.object != null' <<< "$row")" = true ]; then
     mapfile -d "" -t args < <(jq -j '.object[] | ., "\u0000"' <<< "$row")
@@ -92,7 +108,7 @@ measure() {
     perf_stat "$out/stat/$m.dynlib.txt" "$cc" -shared -o "$file" "@$file.rsp" >> "$out/stat/$m.log" 2>&1 || ok=false
     steps+=", \"dynlib\": $(counts "$out/stat/$m.dynlib.txt")"
   fi
-  printf '{"ok": %s, "lean": %s%s}\n' "$ok" "$counted" "$steps" > "$out/stat/$m.json.tmp"
+  printf '{"key": "%s", "ok": %s, "lean": %s%s}\n' "$key" "$ok" "$counted" "$steps" > "$out/stat/$m.json.tmp"
   mv "$out/stat/$m.json.tmp" "$out/stat/$m.json"
 }
 export -f perf_stat counts rsp measure
@@ -102,13 +118,15 @@ xargs -P4 -I{} bash -c 'set -euo pipefail; measure "$1"' _ {} < "$out/files.txt"
 jq -r '.libraries | keys[]' "$out/lake-native.json" | while read -r lib; do
   [ -s "$out/stat/library.$lib.json" ] && continue
   tmp=$(mktemp -d)
+  key=$(jq -r --arg l "$lib" '.libraries[$l]' "$work/keys.json")
   file=$tmp/$(jq -r --arg l "$lib" '.libraries[$l].file' "$out/lake-native.json")
   mapfile -d "" -t args < <(jq -j --arg l "$lib" --arg o "$out/stat/objects/" \
     '.libraries[$l] | (.objects[] | $o + . + ".o"), .link[] | ., "\u0000"' "$out/lake-native.json")
   rsp "$file.rsp" "${args[@]}"
   perf_stat "$out/stat/library.$lib.txt" "$(jq -r .cc "$out/lake-native.json")" -shared -o "$file" "@$file.rsp" > "$out/stat/library.$lib.log" 2>&1 < /dev/null ||
     { echo "The link of library $lib failed: $out/stat/library.$lib.log" >&2; exit 1; }
-  counts "$out/stat/library.$lib.txt" > "$out/stat/library.$lib.json"
+  counted=$(counts "$out/stat/library.$lib.txt")
+  jq -c --arg k "$key" '{key: $k} + .' <<< "$counted" > "$out/stat/library.$lib.json"
   rm -r "$tmp"
 done
 rm -r "$out/stat/objects"

@@ -692,13 +692,21 @@ unsafe def stock (ws : Workspace) (modules out : System.FilePath) (githash : Str
     return Job.collectArray jobs "stock"
   IO.FS.writeFile out (Json.mkObj (rows.toList.filterMap id |>.map fun (m, f) => (m, toJson f))).compress
 
-/-- The jobs registered in `jobs` that failed, with their logs (the first 20). -/
-def failures (jobs : JobQueue) : BaseIO String := do
-  let mut lines := #[]
-  for j in ← jobs.get do
-    if let .error _ s := j.task.get then
-      lines := lines.push s!"{j.caption}: {s.log.toString}"
-  return "\n".intercalate (lines.toList.take 20)
+/-- The jobs registered in `jobs` (those registered while they run included) that would build something or failed,
+each with its log. -/
+def wouldBuild (jobs : JobQueue) : BaseIO (Array String) := do
+  let mut found := #[]
+  let mut i := 0
+  repeat
+    let registered ← jobs.get
+    if i >= registered.size then break
+    let j := registered[i]!
+    i := i + 1
+    let r := j.task.get
+    let failed := match r with | .error .. => !j.optional | .ok .. => false
+    if r.state.wantsRebuild || failed then
+      found := found.push s!"{j.caption}: {r.state.log.toString}"
+  return found
 
 /-- How Lake's build of the modules the file `modules` lists (`lake --old --no-cache build +M…`, as stock's measured
 builds run it, each module's default facet) runs, for
@@ -706,9 +714,12 @@ stock Lean of `githash` (as `stock`), from Lake's own build graph, checked witho
 a JSON object with the toolchain's C compiler `cc`, Lake's `LEAN_PATH` (`leanPath`), by module (`modules`) and by
 library (`libraries`).
 
-A module's `lean`: `lean ARGS FILE -o OLEAN -i ILEAN [-c C] --setup SETUP --json`, ARGS its `leanArgs`, SETUP the
-JSON `setup` (Lake's `setup` facet: its options, import artifacts and the libraries loaded into it), `-c` when `c`
-(Lake writes the C file unless the module postpones its compilation).
+A module's `lean`: `lean ARGS FILE -o OLEAN -i ILEAN -c C --setup SETUP --json`, ARGS its `leanArgs`, SETUP the
+JSON `setup` (Lake's `setup` facet: its options, import artifacts and the libraries loaded into it); `depHash`, the
+hash of Lake's inputs of the module's build (its source, its imports' artifacts, the libraries it loads, its options and
+the toolchain). A module that postpones its compilation (`compiler.postponeCompile`), whose C file Lake's `leanir`
+writes in a run of its own, is refused. Every job of Lake's graph this reads must be up to date: Lake's build would
+build nothing.
 
 Its native work, from the jobs Lake's build registers: `object`, when Lake compiles its C file (`M:c.o`): the
 arguments ARGS of `cc -c -o OBJECT C ARGS`; `dynlib`, when Lake links its shared library (`M:dynlib`): the library's
@@ -732,17 +743,23 @@ unsafe def stockNative (ws : Workspace) (modules out : System.FilePath) (githash
   -- modification-time check.
   let bctx ← mkNoBuildContext ws jobs
   let bctx := { bctx with toBuildConfig := { bctx.toBuildConfig with oldMode := true } }
-  let fetch : FetchM (Job (Array (ModuleSetup × Array Lake.Module × Nat))) := do
+  let fetch : FetchM (Job (Array ((ModuleSetup × String) × Array Lake.Module × Nat))) := do
     let js ← mods.mapM fun mod => withCurrPackage mod.pkg do
-      discard <| mod.irArts.fetch
+      let build ← mod.irArts.fetch
+      let presetup ← mod.presetup.fetch
       let imports ← (← mod.imports.fetch).await
       let closure ← (← mod.transImports.fetch).await
-      return (← mod.setup.fetch).map (sync := true) fun setup => (setup, imports, closure.size)
+      let setup := ((← mod.setup.fetch).zipWith (fun setup pre => (setup, toString pre.trace.hash)) presetup).add build
+      return setup.map (sync := true) fun setup => (setup, imports, closure.size)
     return Job.collectArray js "stock-native"
+  let refuseStale : IO Unit := do
+    let stale ← wouldBuild jobs
+    unless stale.isEmpty do
+      throw <| IO.userError s!"stock-native: Lake's build would build {stale.size} jobs:\n{"\n".intercalate (stale.toList.take 20)}"
   let setups ← match ← (fetch.run.run'.run bctx).run Log.empty with
     | .ok job _ => match job.task.get with
       | .ok setups _ => pure setups
-      | .error _ s => throw <| IO.userError s!"stock-native: Lake's setups failed:\n{s.log.toString}\n{← failures jobs}"
+      | .error _ s => do refuseStale; throw <| IO.userError s!"stock-native: Lake's setups failed:\n{s.log.toString}"
     | .error _ log => throw <| IO.userError s!"stock-native: Lake's build graph failed:\n{log.toString}"
   let mut objects : NameSet := {}
   let mut dynlibs : NameSet := {}
@@ -787,8 +804,10 @@ unsafe def stockNative (ws : Workspace) (modules out : System.FilePath) (githash
       ("file", toJson lib.sharedLibFileName.toString),
       ("objects", toJson (libMods.map (·.name.toString))),
       ("link", toJson (lib.weakLinkArgs ++ lib.linkArgs ++ linkFlags))])
-  let rows ← (mods.zip setups).mapM fun (mod, setup, _, _) => do
-    let c := !(setup.isModule && Lean.Compiler.compiler.postponeCompile.get setup.options.toOptions)
+  refuseStale
+  let rows ← (mods.zip setups).mapM fun (mod, (setup, depHash), _, _) => do
+    if setup.isModule && Lean.Compiler.compiler.postponeCompile.get setup.options.toOptions then
+      throw <| IO.userError s!"module {mod.name}: its C file is written by `leanir` (`compiler.postponeCompile`)"
     let native := objects.contains mod.name || dynlibs.contains mod.name
     if native then
       -- Lake's object of a module on Linux: `Module.coExport` (the default `nativeFacets`, the C backend), compiled
@@ -799,8 +818,6 @@ unsafe def stockNative (ws : Workspace) (modules out : System.FilePath) (githash
         throw <| IO.userError s!"module {mod.name}: compiled with its library's own `nativeFacets`"
       if mod.pkg.bootstrap then
         throw <| IO.userError s!"module {mod.name}: compiled in a bootstrap package"
-      unless c do
-        throw <| IO.userError s!"module {mod.name}: compiled from the C file `leanir` writes (`compiler.postponeCompile`)"
     if dynlibs.contains mod.name then refuseLinked mod.lib
     let object := if objects.contains mod.name then
       toJson (#["-I", lean.includeDir.toString] ++ lean.ccFlags ++ mod.weakLeancArgs ++ mod.leancArgs ++ #["-DLEAN_EXPORTING"])
@@ -809,7 +826,7 @@ unsafe def stockNative (ws : Workspace) (modules out : System.FilePath) (githash
       Json.mkObj [("file", toJson s!"{mod.dynlibName}.{sharedLibExt}"), ("link", toJson (mod.weakLinkArgs ++ mod.linkArgs ++ linkFlags))]
     else Json.null
     return (mod.name.toString, Json.mkObj [
-      ("setup", toJson setup), ("leanArgs", toJson (mod.weakLeanArgs ++ mod.leanArgs)), ("c", toJson c),
+      ("setup", toJson setup), ("depHash", toJson depHash), ("leanArgs", toJson (mod.weakLeanArgs ++ mod.leanArgs)),
       ("object", object), ("dynlib", dynlib), ("libraries", toJson (charged.getD mod.name #[]))])
   IO.FS.writeFile out (Json.mkObj [
     ("cc", toJson lean.cc.toString), ("leanPath", toJson ws.leanPath.toString),
