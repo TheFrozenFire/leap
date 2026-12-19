@@ -2578,6 +2578,7 @@ mod tests {
     fn query_scope_is_isolated_per_thread() {
         let dir = Dir::new("query-scope-iso");
         let d = dir.path();
+        std::fs::write(d.join("A.lean"), "def a := 1\n").unwrap();
         let mut o = Observed::default();
         o.spawned.push(Spawn {
             cmd: "git".into(),
