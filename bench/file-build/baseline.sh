@@ -13,7 +13,8 @@
 # threads and steps counted, and in `native` the part of them its native work is, with its steps; refusing counts perf
 # time-shared; and measures peak memory of a project build (stock-memory.sh).
 # A measurement is kept (OUT/NAME/stat) and the next run skips it only while its key holds: this script and Lake's
-# invocations (lake-native.json).
+# invocations (stock-native's output, which OUT/NAME/lake-native.json keeps without the setup files, which hold every
+# import's artifacts).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 project=$(cd "$1" && pwd)
@@ -21,7 +22,9 @@ name=$2
 mkdir -p "$3/$name"
 out=$(cd "$3/$name" && pwd)
 lean=$(cd "$project" && elan which lean)
-export project out lean
+work=$(mktemp -d)
+trap 'rm -r "$work"' EXIT
+export project out lean work
 (cd "$project" && git ls-files '*.lean' | grep -v -E '^(\.lake|lakefile)' | while read -r f; do
   m=${f%.lean}; if [ -f ".lake/build/lib/lean/$m.olean" ]; then echo "$f"; fi; done) > "$out/files.txt"
 sed -e 's/\.lean$//' -e 's#/#.#g' "$out/files.txt" > "$out/modules.txt"
@@ -29,8 +32,9 @@ resolver=$here/../../leap/lean-meta/.lake/build/bin/leap-lake-options
 # The resolver runs with a Leap githash (LakeOptions refuses any other): its own, from its binary, so that the Lake
 # configuration caches it writes are its own too; it checks stock's build under stock's githash.
 (cd "$project" && LAKE_NO_CACHE=1 LEAN_GITHASH=leap-$(sha256sum "$resolver" | cut -c1-16) "$resolver" stock-native "$out/modules.txt" \
-  "$out/lake-native.json" "$("$lean" --print-prefix)" "$("$lean" --githash)")
-key=$(cat "$0" "$out/lake-native.json" | sha256sum | cut -d' ' -f1)
+  "$work/lake-native.json" "$("$lean" --print-prefix)" "$("$lean" --githash)")
+jq -c 'del(.modules[].setup)' "$work/lake-native.json" > "$out/lake-native.json"
+key=$(cat "$0" "$work/lake-native.json" | sha256sum | cut -d' ' -f1)
 [ "$(cat "$out/stat/key" 2> /dev/null)" = "$key" ] || rm -rf "$out/stat"
 mkdir -p "$out/stat/objects"
 echo "$key" > "$out/stat/key"
@@ -66,7 +70,7 @@ measure() {
   local f=$1 m row ok=true args c=() counted steps= file cc
   m=${f%.lean}; m=${m//\//.}
   [ -s "$out/stat/$m.json" ] && return 0
-  row=$(jq -ce --arg m "$m" '.modules[$m]' "$out/lake-native.json")
+  row=$(jq -ce --arg m "$m" '.modules[$m]' "$work/lake-native.json")
   cc=$(jq -r .cc "$out/lake-native.json")
   tmp=$(mktemp -d)
   trap 'rm -r "$tmp"' EXIT
