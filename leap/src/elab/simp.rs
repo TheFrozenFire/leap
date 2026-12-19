@@ -1177,7 +1177,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `simpMatchDiscrs?`: the matcher application with each discriminant simplified, or `dsimp`ed when later
     /// arguments depend on it; none when no discriminant changes.
-    fn simp_match_discrs(&mut self, ctx: &mut SimpCtx, mi: &crate::info::MatcherInfo, e: Expr) -> R<Option<SRes>> {
+    pub(super) fn simp_match_discrs(&mut self, ctx: &mut SimpCtx, mi: &crate::info::MatcherInfo, e: Expr) -> R<Option<SRes>> {
         let (head, args) = self.m.st_ref().app_args(e);
         let args = args.to_vec();
         let prefix = mi.num_params as usize + 1;
