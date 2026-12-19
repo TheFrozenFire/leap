@@ -1169,6 +1169,8 @@ mod tests {
             kind: Kind::Axiom,
             unsafe_: false,
         };
+        let bool_n = st.names.of("Bool");
+        let bool_e = st.cnst(bool_n, &[]);
         let mut decls = vec![
             ax(&mut st, "True", vec![], prop),
             ax(&mut st, "False", vec![], prop),
@@ -1176,8 +1178,8 @@ mod tests {
             ax(&mut st, "And", vec![], prop_bin),
             ax(&mut st, "Or", vec![], prop_bin),
             ax(&mut st, "Bool", vec![], type0),
-            ax(&mut st, "Bool.true", vec![], { let b = st.names.of("Bool"); st.cnst(b, &[]) }),
-            ax(&mut st, "Bool.false", vec![], { let b = st.names.of("Bool"); st.cnst(b, &[]) }),
+            ax(&mut st, "Bool.true", vec![], bool_e),
+            ax(&mut st, "Bool.false", vec![], bool_e),
             ax(&mut st, "Nat", vec![], type0),
             ax(&mut st, "Int", vec![], type0),
             ax(&mut st, "Eq", vec![u_name], eq_ty),
@@ -1188,7 +1190,8 @@ mod tests {
         let nat_e = st.cnst(nat_n, &[]);
         let my_id_n = st.names.of("myId");
         let my_id_ty = arrow(&mut st, nat_e, nat_e);
-        let my_id_val = st.lam(st.names.of("x"), BI::Default, nat_e, b0);
+        let x_n = st.names.of("x");
+        let my_id_val = st.lam(x_n, BI::Default, nat_e, b0);
         decls.push(Const {
             name: my_id_n,
             lparams: vec![],
