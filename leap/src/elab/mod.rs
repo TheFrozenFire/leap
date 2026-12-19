@@ -448,6 +448,13 @@ impl MarkedMeta {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct TaskLog {
+    /// Top-level `messages.snapshot_tasks.len()` when this native snapshot task started.
+    pub(crate) lean_before: usize,
+    pub(crate) log: log::MessageLog,
+}
+
 pub struct Elab<C: Core> {
     /// The lifetime of native term and local-context indices, advanced by `reset`.
     reset_generation: u64,
@@ -455,9 +462,12 @@ pub struct Elab<C: Core> {
     reference: Syntax,
     messages: log::MessageLog,
     /// The message logs of the command's snapshot tasks (`Core.logSnapshotTask`), in the order it started them.
-    task_logs: Vec<log::MessageLog>,
-    /// Live Lean `Core.State.snapshotTasks.len()` while inside `Lean.addDeclCore`, where `message_scope` is unset.
-    pub(in crate::elab) live_lean_tasks: Option<usize>,
+    task_logs: Vec<TaskLog>,
+    /// Nesting depth of active native `in_task_log_of` scopes (`lean_caller == false`).
+    task_log_depth: u32,
+    /// Core's resolved `Elab.async` flag and live `Core.State.snapshotTasks.len()` while inside `Lean.addDeclCore`,
+    /// where `message_scope` is unset.
+    pub(in crate::elab) live_add_decl: Option<(bool, usize)>,
     /// The `elab_command`s running, which report the task logs started inside them.
     commands_running: usize,
     /// Whether the file command leaves its task logs for the frontend to report after its linters, which may run
@@ -989,7 +999,8 @@ impl<C: Core> Elab<C> {
             messages: Default::default(),
             defer_task_logs: false,
             task_logs: Vec::new(),
-            live_lean_tasks: None,
+            task_log_depth: 0,
+            live_add_decl: None,
             commands_running: 0,
             pending_diagnostics: Default::default(),
             traces: Default::default(),

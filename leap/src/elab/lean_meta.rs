@@ -55,7 +55,7 @@ pub(crate) use messages::StructuredMessage;
 mod registry;
 pub(crate) use registry::LeanRegistration;
 pub(super) use messages::Captures;
-pub(super) use messages::{LeanMessage, LeanMessageLog, LeanSnapshotTasks, has_errors};
+pub(super) use messages::{LeanMessage, LeanMessageLog, LeanSnapshotTasks, SnapshotTaskObj, has_errors};
 mod options;
 mod term_reader;
 pub(super) use term_reader::TermReader;
@@ -6416,7 +6416,7 @@ pub(crate) struct PendingCommandLint {
     file_namespaces: super::PersistentSet<Name>,
     suppress_elab_errors: bool,
     messages: super::log::MessageLog,
-    task_logs: Vec<super::log::MessageLog>,
+    task_logs: Vec<super::TaskLog>,
     decl_kernel: rustc_hash::FxHashMap<Name, (bool, usize, usize, usize, u64)>,
     output: Option<super::log::CommandOutput>,
     refused_exponents: Vec<num_bigint::BigUint>,
@@ -6986,7 +6986,7 @@ impl<C: Core> Elab<C> {
                 move |elab| {
                     super::hygiene::with_quot_scope(quot, || {
                         saved_options.with(|| -> R<(super::log::MessageLog, Vec<String>)> {
-                            elab.report_task_logs_logging(0, refusals)?;
+                            elab.prepare_async_linter_tasks(refusals)?;
                             let lint_res = elab.with_command_aux_names(|me| {
                                 me.run_prepared_frontend_linters(stx, trees, lazy, true, false)
                             });

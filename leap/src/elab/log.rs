@@ -249,6 +249,15 @@ impl MessageLog {
         self.iter().skip(from)
             .filter(|m| m.severity == Severity::Error).map(|m| m.text().to_owned()).collect()
     }
+
+    /// Unreported error texts from `from` onwards, matching Lean's `SnapshotTree.runAndReport` /
+    /// `Frontend.lean` build-failure check (already-reported messages still count for `has_errors`
+    /// in linters, but do not fail the CLI build).
+    pub fn unreported_errors_since(&self, from: usize) -> Vec<String> {
+        if !self.has_errors() { return Vec::new(); }
+        self.iter().skip(from)
+            .filter(|m| !m.reported && m.severity == Severity::Error).map(|m| m.text().to_owned()).collect()
+    }
 }
 
 impl<C: Core> Elab<C> {
@@ -544,7 +553,7 @@ impl<C: Core> Elab<C> {
     /// command's snapshot tree in that order), all of them the module's; its errors.
     pub(crate) fn command_logged_errors(&mut self) -> Vec<String> {
         let (messages, extra_errors) = self.finish_command_log();
-        let mut errors = messages.errors_since(0);
+        let mut errors = messages.unreported_errors_since(0);
         errors.extend(extra_errors);
         if errors.is_empty() {
             errors.extend(messages.suppressed_kernel_refusals.iter().cloned());
@@ -562,7 +571,7 @@ impl<C: Core> Elab<C> {
         messages: MessageLog,
         extra_errors: Vec<String>,
     ) -> Vec<String> {
-        let mut errors = messages.errors_since(0);
+        let mut errors = messages.unreported_errors_since(0);
         errors.extend(extra_errors);
         if errors.is_empty() {
             errors.extend(messages.suppressed_kernel_refusals.iter().cloned());
@@ -789,10 +798,23 @@ impl<C: Core> Elab<C> {
     /// Record `n`'s kernel-check position (`Elab.async`, native task logs, live Lean snapshot tasks,
     /// command messages so far, and sequence order) without consuming `self.messages.snapshot_tasks`.
     pub(super) fn note_decl_kernel(&mut self, n: crate::name::Name) {
-        let lean_tasks = self.live_snapshot_task_count();
+        let (async_check, lean_tasks) = match self.live_add_decl {
+            Some((a, k)) => (
+                a,
+                if self.task_log_depth > 0 { self.task_logs.last().map_or(0, |t| t.lean_before) } else { k },
+            ),
+            None => (
+                self.m.opts().elab_async,
+                if self.task_log_depth > 0 {
+                    self.task_logs.last().map_or(0, |t| t.lean_before)
+                } else {
+                    self.live_snapshot_task_count()
+                },
+            ),
+        };
         let seq = self.decl_kernel_seq;
         self.decl_kernel_seq += 1;
-        self.decl_kernel.insert(n, (self.m.opts().elab_async, self.task_logs.len(), lean_tasks, self.messages.len(), seq));
+        self.decl_kernel.insert(n, (async_check, self.task_logs.len(), lean_tasks, self.messages.len(), seq));
     }
 
     /// Where `addDecl` added the declaration `n`: the current reference.

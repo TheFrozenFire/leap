@@ -3297,10 +3297,10 @@ pub fn string_to_name<H: Host>(rt: &mut Rt<H>, s: Obj<Str>) -> R<Obj<Name>> {
     rt.call_stub(547, (s, ))
 }
 
-/// `Leap.snapshotMessageLog : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → BaseIO Lean.MessageLog`
+/// `Leap.makeNativeSnapshotTask : Lean.MessageLog → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → BaseIO (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)`
 #[inline(always)]
-pub fn snapshot_message_log<H: Host>(rt: &mut Rt<H>, tasks: Obj<Array<Any>>, field1: Erased) -> R<Obj<MessageLog>> {
-    rt.call_stub(548, (tasks, field1, ))
+pub fn make_native_snapshot_task<H: Host>(rt: &mut Rt<H>, messages: Obj<MessageLog>, children: Obj<Array<Any>>, field2: Erased) -> R<Obj<Any>> {
+    rt.call_stub(548, (messages, children, field2, ))
 }
 
 /// Each function's name and signature, by its index.
@@ -3853,5 +3853,5 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.Compiler.LCNF.checkWithPtrEqType", Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Lean.Language.Lean.setOption", Sig { params: &[<Obj<Options> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Str> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Options>> as Param>::PASS }),
     ("String.toName", Sig { params: &[<Obj<Str> as Param>::PASS], result: <Obj<Name> as Param>::PASS }),
-    ("Leap.snapshotMessageLog", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<MessageLog> as Param>::PASS }),
+    ("Leap.makeNativeSnapshotTask", Sig { params: &[<Obj<MessageLog> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
 ];

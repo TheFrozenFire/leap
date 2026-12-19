@@ -12,6 +12,8 @@ use lean_rt::typed::Erased;
 
 /// A Lean `Message`.
 type LeanMsg = lean::BaseMessage<lean::MessageData>;
+/// A Lean `SnapshotTask SnapshotTree` object.
+pub(in crate::elab) type SnapshotTaskObj = Obj<Any>;
 /// Lean's snapshot tasks (`Array (SnapshotTask SnapshotTree)`).
 type Tasks = Array<Any>;
 /// The file a diagnostic is formatted for: its name and `FileMap`.
@@ -410,9 +412,16 @@ pub(in crate::elab) struct LeanSnapshotTasks(pub(super) Obj<Tasks>);
 impl LeanSnapshotTasks {
     pub(in crate::elab) fn len(&self) -> usize { self.0.borrow().len() }
     pub(in crate::elab) fn is_empty(&self) -> bool { self.len() == 0 }
-    pub(in crate::elab) fn singleton(&self, i: usize) -> Self {
-        let item = self.0.borrow().get(i).expect("snapshot task index").to_owned();
-        Self(Obj::array_of(std::iter::once(item)))
+    pub(in crate::elab) fn get_owned(&self, i: usize) -> SnapshotTaskObj {
+        self.0.borrow().get(i).expect("snapshot task index").to_owned()
+    }
+    pub(in crate::elab) fn from_vec(items: Vec<SnapshotTaskObj>) -> Self {
+        Self(Obj::array_of(items.into_iter()))
+    }
+    pub(in crate::elab) fn slice(&self, start: usize, end: usize) -> Self {
+        let b = self.0.borrow();
+        let items: Vec<_> = (start..end).map(|i| b.get(i).expect("snapshot task index").to_owned()).collect();
+        Self(Obj::array_of(items.into_iter()))
     }
 }
 
@@ -575,8 +584,8 @@ pub(super) fn run_frame<C: Core, T>(
 }
 
 impl<C: Core> Elab<C> {
-    /// Lean's snapshot tasks `tasks` reported, each run to its end in the order logged: their trees' messages added
-    /// to the log (`SnapshotTree.runAndReport`).
+    /// Lean's snapshot tasks `tasks` reported, each run to its end in the order logged: their trees' unreported
+    /// messages added to the log (`SnapshotTree.runAndReport`).
     pub(in crate::elab) fn report_snapshot_tasks(&mut self, tasks: LeanSnapshotTasks) -> Result<(), String> {
         if tasks.is_empty() {
             return Ok(());
@@ -584,20 +593,54 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
         let rt = &mut meta.rt;
         let reported = (|| {
-            // SnapshotTree.runAndReport returns messages. The Core environments used to produce them
+            // SnapshotTree.runAndReport returns unreported messages. The Core environments used to produce them
             // belong to the tasks, including when a native callback runs while forcing a snapshot.
             let module = rt.elab().module;
             let caller = env::environment(rt, module)?;
             let before = rt.host.exts.newest_epoch();
-            let task_log = lean_rt::calls::snapshot_message_log(rt, tasks.0, Erased);
+            let messages = lean_rt::calls::snapshot_messages(rt, tasks.0, Erased);
             forget_unseen(rt, before, caller.ref_handle()).map_err(Trap)?;
-            let task_log = task_log?;
-            let original = current(rt)?;
-            let merged = lean_rt::calls::message_log_append(rt, original, task_log)?;
-            install(rt, merged.borrow())
+            let messages = messages?;
+            if messages.borrow().len() == 0 { return Ok(()); }
+            let mut log = current(rt)?;
+            for message in messages.borrow().iter() {
+                log = lean_rt::calls::message_log_add(rt, message.to_owned(), log)?;
+            }
+            install(rt, log.borrow())
         })();
         drop(meta);
         reported.map_err(|Trap(t)| t)
+    }
+
+    /// Whether the Lean meta runtime is loaded in this process.
+    pub(in crate::elab) fn meta_loaded(&self) -> bool {
+        Meta::<C>::loaded()
+    }
+
+    /// Wrap a native task's `MessageLog` (and optional child snapshot tasks) as a Lean `SnapshotTask`,
+    /// preserving `reported`, `unreported`, and `loggedKinds` for async linters and snapshot reporting.
+    pub(in crate::elab) fn make_native_snapshot_task(&mut self, task: MessageLog) -> R<Option<SnapshotTaskObj>> {
+        if task.lean.is_none()
+            && task.len() == 0
+            && task.snapshot_tasks.as_ref().is_none_or(|t| t.is_empty())
+        {
+            return Ok(None);
+        }
+        let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
+        let rt = &mut meta.rt;
+        let built = (|| {
+            let log = match task.lean {
+                Some(l) => l.0,
+                None => lean_rt::calls::message_log_empty(rt)?,
+            };
+            let children = match task.snapshot_tasks {
+                Some(t) => t.0,
+                None => Obj::array_of(std::iter::empty()),
+            };
+            lean_rt::calls::make_native_snapshot_task(rt, log, children, Erased)
+        })();
+        drop(meta);
+        built.map(Some).map_err(|Trap(t)| crate::meta::Ex::error(t))
     }
 
     /// Start the empty log of a speculative computation, including inside a Lean callback.
@@ -618,7 +661,7 @@ impl<C: Core> Elab<C> {
     /// Number of Lean `snapshotTasks` currently registered in the active command/core state
     /// (reading the live suspended Lean caller's array when re-entered, without mutating it).
     pub(in crate::elab) fn live_snapshot_task_count(&mut self) -> usize {
-        if let Some(n) = self.live_lean_tasks {
+        if let Some((_, n)) = self.live_add_decl {
             return n;
         }
         if Meta::<C>::loaded()

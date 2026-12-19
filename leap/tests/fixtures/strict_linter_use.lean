@@ -89,6 +89,9 @@ macro "childKindThenDef" : command => `(
 
 childKindThenDef
 
+-- Command logging A, snapshot task C (inheriting A), then warning B: async linters must see [A, B, A, C].
+cmdOrderProbe
+
 -- Same macro under outer `Elab.async false`: linters run in place before async proof tasks/refusals.
 set_option Elab.async false
 
@@ -113,13 +116,26 @@ macro "refusalBeforeLeanTask" : command => `(
 
 refusalBeforeLeanTask
 
--- Under outer `Elab.async false`, in-place linters still see pending `snapshotTasks` from `childInfo`.
+-- Under outer `Elab.async false`, in-place linters still see `childInfo`'s snapshot task across
+-- both a sync def and an async theorem proof task.
 macro "childBeforeSyncDef" : command => `(
   childInfo
   def syncAfterChild : Nat := 1
 )
 
 childBeforeSyncDef
+
+macro "childBeforeAsyncThm" : command => `(
+  childInfo
+  set_option Elab.async true in
+  theorem thAfterChild : True := trivial
+)
+
+childBeforeAsyncThm
+
+-- Under outer `Elab.async false`, a Core-local `Elab.async true` override on `addDecl` keeps its
+-- refusal asynchronous (invisible to in-place `errOnlyLinter`, reported after `childInfo`).
+childThenAsyncBadAx
 
 def syncRefused : badType = badType := rfl
 

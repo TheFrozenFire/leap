@@ -3833,7 +3833,7 @@ pub(super) fn lint_command_sync(
         }
     }
     let pre_lint = if !lint_in_place {
-        e.report_task_logs_logging(0, own_refusals)
+        e.prepare_async_linter_tasks(own_refusals)
     } else if !own_refusals.is_empty() {
         let mut positioned: Vec<_> = own_refusals.into_iter().map(|r| {
             let name = r.name(&mut e.m.st);

@@ -61,21 +61,27 @@ impl<C: Core> Elab<C> {
             return f(self);
         }
         self.retain_meta_traces()?;
-        let mut outer = self.messages.clone();
+        let outer = self.messages.clone();
         let lean_caller = self.isolate_task_messages()?;
-        if !lean_caller && let Some(tasks) = outer.snapshot_tasks.take() {
-            let mut log = super::log::MessageLog::default();
-            log.snapshot_tasks = Some(tasks);
-            self.task_logs.push(log);
-        }
         let outer_traces = std::mem::take(&mut self.traces);
         let slot = (!lean_caller).then(|| {
+            let lean_before = if self.task_log_depth == 0 {
+                outer.snapshot_tasks.as_ref().map_or(0, |t| t.len())
+            } else {
+                self.task_logs.last().map_or(0, |t| t.lean_before)
+            };
             let slot = self.task_logs.len();
-            self.task_logs.push(super::log::MessageLog::default());
+            self.task_logs.push(super::TaskLog { lean_before, log: super::log::MessageLog::default() });
             slot
         });
         let output = self.start_output(self.get_ref().head_pos().unwrap_or(0));
+        if !lean_caller {
+            self.task_log_depth += 1;
+        }
         let r = f(self);
+        if !lean_caller {
+            self.task_log_depth -= 1;
+        }
         let flushed = self.retain_meta_traces().and_then(|()| {
             let reference = self.get_ref().clone();
             let traces = std::mem::take(&mut self.traces);
@@ -88,7 +94,7 @@ impl<C: Core> Elab<C> {
         if lean_caller {
             self.append_native_snapshot_task(task)?;
         } else {
-            self.task_logs[slot.expect("reserved task log slot")] = task;
+            self.task_logs[slot.expect("reserved task log slot")].log = task;
             if let Some(decl) = decl {
                 self.note_decl_kernel(decl);
             }
@@ -109,17 +115,103 @@ impl<C: Core> Elab<C> {
             || self.messages.snapshot_tasks.as_ref().is_some_and(|t| !t.is_empty())
     }
 
+    /// Prepare the command's messages and `snapshot_tasks` for asynchronous frontend linters
+    /// (`Command.runLintersAsync` / `Command.runStatefulLintersAsync`):
+    /// - synchronous kernel refusals (`!declared_async`) are spliced into `self.messages` at their
+    ///   exact command positions;
+    /// - native `task_logs`, Lean `snapshot_tasks`, and asynchronous kernel refusals are packed in
+    ///   exact snapshot preorder into `self.messages.snapshot_tasks`, leaving `self.messages` with
+    ///   only the command's own messages so `runLintersAsync` marks command and task logs reported
+    ///   separately (`Command.lean:509,569-574`) and preserves task `loggedKinds`/reported errors
+    ///   without leaking reported-only entries into CLI output or reinstalling O(N²) prefixes.
+    pub(crate) fn prepare_async_linter_tasks(&mut self, mut refusals: Vec<crate::kernel::worker::Refusal>) -> R<()> {
+        let mut sync_refusals: Vec<(usize, u64, crate::kernel::worker::Refusal)> = Vec::new();
+        let mut placed: Vec<(usize, usize, u64, crate::kernel::worker::Refusal)> = Vec::new();
+        for r in std::mem::take(&mut refusals) {
+            let name = r.name(self.m.st());
+            if !self.declared_async(name) {
+                let (msg_pos, seq) = self.declared_sync_pos(name);
+                sync_refusals.push((msg_pos, seq, r));
+                continue;
+            }
+            match self.declared_after_tasks(name) {
+                Some((at, lean_at, seq)) => placed.push((at, lean_at, seq, r)),
+                None => refusals.push(r),
+            }
+        }
+        if !sync_refusals.is_empty() {
+            sync_refusals.sort_by_key(|&(pos, seq, _)| (pos, seq));
+            self.log_sync_kernel_refusals_at_positions(&sync_refusals)?;
+        }
+        if !self.meta_loaded() {
+            let mut async_refusals: Vec<_> = placed.into_iter().map(|(_, _, _, r)| r).collect();
+            async_refusals.extend(refusals);
+            return self.report_task_logs_inner(0, async_refusals, None);
+        }
+        if self.task_logs.is_empty() && placed.is_empty() && refusals.is_empty() {
+            return Ok(());
+        }
+        placed.sort_by_key(|&(at, lean_at, seq, _)| (at, lean_at, seq));
+        let mut placed = placed.into_iter().peekable();
+        let logs = std::mem::take(&mut self.task_logs);
+        let lean_tasks = self.messages.snapshot_tasks.take();
+        let lean_len = lean_tasks.as_ref().map_or(0, |t| t.len());
+        let mut out: Vec<super::lean_meta::SnapshotTaskObj> = Vec::with_capacity(logs.len() + lean_len + placed.len() + 1);
+
+        let log_refusals_as_task = |me: &mut Self,
+                                    out: &mut Vec<super::lean_meta::SnapshotTaskObj>,
+                                    due: Vec<crate::kernel::worker::Refusal>| -> R<()> {
+            if due.is_empty() {
+                return Ok(());
+            }
+            let saved = std::mem::take(&mut me.messages);
+            let logged = me.log_kernel_refusals_in_command(&due);
+            let mut refusal_log = std::mem::replace(&mut me.messages, saved);
+            me.messages.suppressed_kernel_refusals.append(std::mem::take(&mut refusal_log.suppressed_kernel_refusals));
+            logged?;
+            if refusal_log.len() > 0
+                && let Some(task) = me.make_native_snapshot_task(refusal_log)?
+            {
+                out.push(task);
+            }
+            Ok(())
+        };
+
+        let mut i = 0usize;
+        let mut j = 0usize;
+        loop {
+            let mut due = Vec::new();
+            while placed.peek().is_some_and(|&(at, lean_at, _, _)| at < i || (at == i && lean_at <= j)) {
+                due.push(placed.next().unwrap().3);
+            }
+            log_refusals_as_task(self, &mut out, due)?;
+            if i < logs.len() && logs[i].lean_before <= j {
+                let mut log = logs[i].log.clone();
+                self.messages.suppressed_kernel_refusals.append(std::mem::take(&mut log.suppressed_kernel_refusals));
+                if let Some(task) = self.make_native_snapshot_task(log)? {
+                    out.push(task);
+                }
+                i += 1;
+            } else if j < lean_len {
+                out.push(lean_tasks.as_ref().unwrap().get_owned(j));
+                j += 1;
+            } else {
+                break;
+            }
+        }
+        refusals.splice(0..0, placed.map(|(_, _, _, r)| r));
+        log_refusals_as_task(self, &mut out, refusals)?;
+        if !out.is_empty() {
+            self.messages.snapshot_tasks = Some(super::lean_meta::LeanSnapshotTasks::from_vec(out));
+        }
+        Ok(())
+    }
+
     /// The logs of the snapshot tasks the command started since `start` of `task_logs`, after the command's own
     /// messages (`#guard_msgs`'s and the frontend's reporting order): each one's messages, then the snapshot tasks Lean
     /// code started in it.
     pub(crate) fn report_task_logs(&mut self, start: usize) -> R<()> {
         self.report_task_logs_with(start, Vec::new(), &mut Vec::new())
-    }
-
-    /// [`Self::report_task_logs`] with the kernel's refusals of the command's declarations, each placed at its
-    /// `addDecl` task's position in snapshot preorder (`decl_kernel`), logging refusals without applying fallbacks.
-    pub(crate) fn report_task_logs_logging(&mut self, start: usize, refusals: Vec<crate::kernel::worker::Refusal>) -> R<()> {
-        self.report_task_logs_inner(start, refusals, None)
     }
 
     /// [`Self::report_task_logs`] with the kernel's refusals of the command's asynchronous declarations, each placed
@@ -173,25 +265,37 @@ impl<C: Core> Elab<C> {
             Ok(())
         };
         let logs = self.task_logs.split_off(start);
-        let num_logs = logs.len();
-        for (i, mut log) in logs.into_iter().enumerate() {
-            flush_due(self, &mut placed, &mut consts, i, 0)?;
-            let tasks = log.snapshot_tasks.take();
-            self.append_task_messages(log)?;
-            if let Some(tasks) = tasks {
-                for j in 0..tasks.len() {
-                    flush_due(self, &mut placed, &mut consts, i, j)?;
-                    self.report_snapshot_tasks(tasks.singleton(j)).map_err(crate::meta::Ex::error)?;
+        let lean_tasks = if start == 0 { self.messages.snapshot_tasks.take() } else { None };
+        let lean_len = lean_tasks.as_ref().map_or(0, |t| t.len());
+        let mut i = 0usize;
+        let mut j = 0usize;
+        loop {
+            flush_due(self, &mut placed, &mut consts, i, j)?;
+            if i < logs.len() && (start > 0 || logs[i].lean_before <= j) {
+                let mut log = logs[i].log.clone();
+                let child_tasks = log.snapshot_tasks.take();
+                self.append_task_messages(log)?;
+                if let Some(tasks) = child_tasks {
+                    self.report_snapshot_tasks(tasks).map_err(crate::meta::Ex::error)?;
                 }
-            }
-            flush_due(self, &mut placed, &mut consts, i, usize::MAX)?;
-        }
-        if start == 0
-            && let Some(tasks) = self.messages.snapshot_tasks.take()
-        {
-            for j in 0..tasks.len() {
-                flush_due(self, &mut placed, &mut consts, num_logs, j)?;
-                self.report_snapshot_tasks(tasks.singleton(j)).map_err(crate::meta::Ex::error)?;
+                i += 1;
+            } else if j < lean_len {
+                // Batch consecutive Lean snapshot tasks up to the next native task or refusal boundary.
+                let mut j_end = lean_len;
+                if i < logs.len() {
+                    j_end = j_end.min(logs[i].lean_before);
+                }
+                if let Some(&(at, lean_at, _, _)) = placed.peek()
+                    && at == i
+                {
+                    j_end = j_end.min(lean_at);
+                }
+                debug_assert!(j_end > j);
+                self.report_snapshot_tasks(lean_tasks.as_ref().unwrap().slice(j, j_end))
+                    .map_err(crate::meta::Ex::error)?;
+                j = j_end;
+            } else {
+                break;
             }
         }
         refusals.splice(0..0, placed.map(|(_, _, _, r)| r));

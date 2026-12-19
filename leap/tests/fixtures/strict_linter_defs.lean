@@ -47,6 +47,29 @@ elab "childThenBadAx" : command => do
     type := mkApp (mkConst ``Fin) (mkConst `badType), isUnsafe := false
   })
 
+/-- Forwarded command logging a snapshot task then calling `addDecl` under a Core-local `Elab.async true`. -/
+elab "childThenAsyncBadAx" : command => do
+  let act ← Lean.Elab.Command.wrapAsyncAsSnapshot (fun (_ : Unit) => logInfo "CHILD_BEFORE_ASYNC_AX") none
+  Lean.Elab.Command.logSnapshotTask (.finished none (← act ()))
+  liftCoreM <| withOptions (Elab.async.set · true) <| addDecl (.axiomDecl {
+    name := `badAxCoreAsync, levelParams := [],
+    type := mkApp (mkConst ``Fin) (mkConst `badType), isUnsafe := false
+  })
+
+/-- Forwarded command whose snapshot task logs an error and marks it reported (linters see `hasErrors`, CLI succeeds). -/
+elab "childReportedErr" : command => do
+  let act ← Lean.Elab.Command.wrapAsyncAsSnapshot (fun (_ : Unit) => do
+    logError "HIDDEN_REPORTED_ERR"
+    modify fun s => { s with messages := s.messages.markAllReported }) none
+  Lean.Elab.Command.logSnapshotTask (.finished none (← act ()))
+
+/-- Forwarded command logging info A, registering snapshot task C (inheriting A), then logging warning B. -/
+elab "cmdOrderProbe" : command => do
+  logInfo "ORDER_A"
+  let act ← Lean.Elab.Command.wrapAsyncAsSnapshot (fun (_ : Unit) => logInfo "ORDER_C") none
+  Lean.Elab.Command.logSnapshotTask (.finished none (← act ()))
+  logWarning "ORDER_B"
+
 /-- Forwarded command whose snapshot task inserts `` `probeKind `` into its own `messages.loggedKinds`. -/
 elab "childWithKind" : command => do
   let act ← Lean.Elab.Command.wrapAsyncAsSnapshot (fun (_ : Unit) =>
@@ -63,11 +86,31 @@ def loggedKindLinter : Linter where
     if (← get).messages.loggedKinds.contains `probeKind then
       logInfoAt stx "LOGGED_KIND_PRESERVED"
 
-/-- Linter verifying in-place linters under `Elab.async false` still see pending `snapshotTasks`. -/
+/-- Linter verifying in-place linters under `Elab.async false` still see `childInfo`'s pending snapshot task. -/
 def snapTasksLinter : Linter where
   run stx := do
-    if stx.prettyPrint.pretty == "childBeforeSyncDef" then
-      logInfoAt stx m!"INPLACE_SNAP_TASKS={(← get).snapshotTasks.size}"
+    let s := stx.prettyPrint.pretty
+    if s == "childBeforeSyncDef" || s == "childBeforeAsyncThm" then
+      let msgs ← (← get).snapshotTasks.foldlM (init := #[]) fun acc t => do
+        let tree := t.task.get
+        let mut out := acc
+        for snap in tree.getAll do
+          for m in snap.diagnostics.msgLog.unreported do
+            out := out.push (← m.data.toString)
+        return out
+      logInfoAt stx m!"INPLACE_SNAP_HAS_CHILD={msgs.contains "CHILD_SNAP_TASK"}"
+
+/-- Linter verifying async linters see command messages marked reported before task logs (`[A, B, A, C]`). -/
+def reportedOrderLinter : Linter where
+  run stx := do
+    if stx.prettyPrint.pretty == "cmdOrderProbe" then
+      let reps ← (← get).messages.reported.toArray.mapM fun m => do
+        let sev := match m.severity with
+          | .information => "info"
+          | .warning => "warn"
+          | .error => "err"
+        return s!"{sev}:{← m.data.toString}"
+      logInfoAt stx m!"REPORTED_ORDER={reps}"
 
 initialize
   addLinter errOnlyLinter
@@ -75,3 +118,4 @@ initialize
   addLinter envLeakLinter
   addLinter loggedKindLinter
   addLinter snapTasksLinter
+  addLinter reportedOrderLinter

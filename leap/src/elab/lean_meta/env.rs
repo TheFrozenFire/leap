@@ -13074,10 +13074,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             let name = d.name;
             let lean_tasks = state.get_owned().borrow().snapshot_tasks().len();
             let elab = rt.elab();
-            let prev_lean_tasks = elab.live_lean_tasks.replace(lean_tasks);
+            let prev_add_decl = elab.live_add_decl.replace((async_check, lean_tasks));
             let (c, export, fallback, replacement) = elab.provisional_lean_const(d, export, mutual);
             let pub_res = elab.publish_lean_const(c, export, limits.check_limit());
-            elab.live_lean_tasks = prev_lean_tasks;
+            elab.live_add_decl = prev_add_decl;
             if let Err(e) = pub_res {
                 return super::boundary::meta_error(rt, &format!("{e:?}"));
             }
@@ -13087,7 +13087,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
         }
         let lean_tasks = state.get_owned().borrow().snapshot_tasks().len();
         let elab = rt.elab();
-        let prev_lean_tasks = elab.live_lean_tasks.replace(lean_tasks);
+        let prev_add_decl = elab.live_add_decl.replace((async_check, lean_tasks));
         // The kernel's refusal, which Lean code receives as `throwKernelException`'s error.
         let mut refused = None;
         let result = (|| {
@@ -13113,7 +13113,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             }
             Ok(())
         })();
-        elab.live_lean_tasks = prev_lean_tasks;
+        elab.live_add_decl = prev_add_decl;
         if let Err(e) = result {
             let msg = super::messages::ex_text(rt, &e);
             if let Some((report, recovered)) = refused {
@@ -13165,9 +13165,9 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             let lean_tasks = call.state.get_owned().borrow().snapshot_tasks().len();
             supersede_staged(rt, name)?;
             let elab = rt.elab();
-            let prev_lean_tasks = elab.live_lean_tasks.replace(lean_tasks);
+            let prev_add_decl = elab.live_add_decl.replace((async_check, lean_tasks));
             elab.queue_aux_decl(x);
-            elab.live_lean_tasks = prev_lean_tasks;
+            elab.live_add_decl = prev_add_decl;
             if !staged_sync {
                 rt.elab().fork_on_add(kind, true);
             }
