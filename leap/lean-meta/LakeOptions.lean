@@ -708,8 +708,14 @@ unsafe def stockNative (ws : Workspace) (modules out : System.FilePath) (githash
       throw <| IO.userError s!"module {name} has no Lake target in {ws.dir}"
     return mod
   let setups ← ws.runBuild (cfg := { noBuild := true, verbosity := .quiet }) do
-    let jobs ← mods.mapM fun mod => return (← mod.presetup.fetch).map (sync := true) fun setup =>
-      (setup.dynlibs.map (·.path.toString), setup.plugins.map (·.path.toString))
+    let jobs ← mods.mapM fun mod => do
+      -- Lake's setup of a module with no precompiled import and no `dynlibs` or `plugins` of its library loads no
+      -- library: such a module skips the setup, whose no-build check also covers its imports' artifacts.
+      let loads := mod.shouldPrecompileImports || !mod.dynlibs.isEmpty || !mod.plugins.isEmpty ||
+        !(← (← mod.precompileImports.fetch).await).isEmpty
+      if !loads then return Job.pure (#[], #[])
+      return (← mod.presetup.fetch).map (sync := true) fun setup =>
+        (setup.dynlibs.map (·.path.toString), setup.plugins.map (·.path.toString))
     return Job.collectArray jobs "stock-native"
   let rows ← (mods.zip setups).mapM fun (mod, dynlibs, plugins) => do
     let native ← if !mod.shouldPrecompile then pure Json.null else do
