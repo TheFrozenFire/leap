@@ -5725,6 +5725,11 @@ impl Workspace {
 
     /// The partial artifacts of the workspace's dependencies completed, and no completion pending then: the exit status.
     fn complete_dependencies(&self, cfg: BuildCfg) -> i32 {
+        // A run apart from a read-only home cache (`lean_meta::cache_base_dir`) can complete none of its artifacts.
+        if crate::elab::lean_meta::cache_base_dir().is_some() {
+            log_warn(cfg, "error: ~/.cache/leap cannot be written here, so none of its partial artifacts can be completed: run `leap cache get --full` where it can");
+            return 1;
+        }
         // The deferred parts of the partial artifacts of the workspace's dependency modules the user's cache has, and of
         // those the workspace's archives brought (of a dependency the cache does not have whole), each deferred pack
         // downloaded whole. No set is made of them first: its links would stay the prefixes.
