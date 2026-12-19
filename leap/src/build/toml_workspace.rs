@@ -1635,11 +1635,18 @@ pub fn store_lean_pkg_configs(toolchain_key: &str, configs: &[ExtractedPkgConfig
 
         let mut extra_files: Vec<(String, Option<String>)> = Vec::new();
         let mut read_ok = true;
-        for read_path in &obs.read {
-            let Ok(rel) = read_path.strip_prefix(pkg_dir) else { continue };
+        let extra_paths: std::collections::BTreeSet<&Path> = obs
+            .read
+            .iter()
+            .chain(obs.stat.iter())
+            .chain(obs.lstat.iter())
+            .map(PathBuf::as_path)
+            .collect();
+        for extra_path in extra_paths {
+            let Ok(rel) = extra_path.strip_prefix(pkg_dir) else { continue };
             // Ignore files belonging to nested workspace packages (monorepo path deps).
             if all_pkg_dirs.iter().enumerate().any(|(j, other)| {
-                j != idx && other.starts_with(pkg_dir) && read_path.starts_with(other)
+                j != idx && other.starts_with(pkg_dir) && extra_path.starts_with(other)
             }) {
                 continue;
             }
@@ -1655,19 +1662,40 @@ pub fn store_lean_pkg_configs(toolchain_key: &str, configs: &[ExtractedPkgConfig
                 continue;
             }
             let rel_str = rel.to_string_lossy().into_owned();
-            match obs.captured.read.get(read_path) {
-                Some((_, lean_rt::prims::io::CapturedReadContent::Hash(h))) => {
-                    extra_files.push((rel_str, Some(h.clone())));
+            if obs.read.contains(extra_path) {
+                match obs.captured.read.get(extra_path) {
+                    Some((_, lean_rt::prims::io::CapturedReadContent::Hash(h))) => {
+                        extra_files.push((rel_str, Some(h.clone())));
+                    }
+                    Some((_, lean_rt::prims::io::CapturedReadContent::Kind(0))) => {
+                        extra_files.push((rel_str, None));
+                    }
+                    Some((_, lean_rt::prims::io::CapturedReadContent::Kind(2))) => {
+                        // Directory open; skip as before.
+                    }
+                    _ => {
+                        read_ok = false;
+                        break;
+                    }
                 }
-                Some((_, lean_rt::prims::io::CapturedReadContent::Kind(0))) => {
-                    extra_files.push((rel_str, None));
-                }
-                Some((_, lean_rt::prims::io::CapturedReadContent::Kind(2))) => {
-                    // Directory open; skip as before.
-                }
-                _ => {
-                    read_ok = false;
-                    break;
+            } else {
+                // Path was only checked via `stat`/`lstat` (e.g. `pathExists` on an absent optional config file).
+                let st_kind = obs.captured.stat.get(extra_path).copied();
+                let lst_kind = obs.captured.lstat.get(extra_path).copied();
+                let kind = match (st_kind, lst_kind) {
+                    (Some(a), Some(b)) if a == b => Some(a),
+                    (Some(a), None) => Some(a),
+                    (None, Some(b)) => Some(b),
+                    _ => None,
+                };
+                match kind {
+                    Some(0) => extra_files.push((rel_str, None)),
+                    Some(2) => {} // Directory stat (e.g. srcDir); skip.
+                    _ => {
+                        // Existing non-directory extra file statted without reading cannot be content-verified.
+                        read_ok = false;
+                        break;
+                    }
                 }
             }
         }
@@ -2758,14 +2786,38 @@ root = "MyLib.Main"
         obs.captured
             .read
             .insert(lf_abs, (None, lean_rt::prims::io::CapturedReadContent::Hash(orig_hash)));
-        store_lean_pkg_configs(&tc_key, &[cfg], &obs);
+        store_lean_pkg_configs(&tc_key, std::slice::from_ref(&cfg), &obs);
 
-        let key = package_config_key(&tc_key, edited, &[]);
-        let cached = crate::elab::lean_meta::cache_dir()
-            .join("package-configs")
-            .join(&key[..2])
-            .join(format!("{key}.json"));
-        assert!(!cached.exists(), "must not cache old pkg config under edited lakefile.lean key");
+        let cache_dir = crate::elab::lean_meta::cache_dir().join("package-configs");
+        let edited_key = package_config_key(&tc_key, edited, &[]);
+        let orig_key = package_config_key(&tc_key, orig, &[]);
+        let edited_cached = cache_dir.join(format!("{edited_key}.json"));
+        let orig_cached = cache_dir.join(format!("{orig_key}.json"));
+        assert!(!edited_cached.exists(), "must not cache old pkg config under edited lakefile.lean key");
+        assert!(!orig_cached.exists(), "must not cache when on-disk lakefile.lean disagrees with captured hash");
+
+        // Positive control + absent stat-only optional file: restore `orig`, record an absent `extra.cfg`
+        // via `stat` only, verify cache entry is written and invalidated once `extra.cfg` is created.
+        std::fs::write(&lf, orig).unwrap();
+        let opt_cfg = std::fs::canonicalize(&root).unwrap().join("extra.cfg");
+        obs.stat.insert(opt_cfg.clone());
+        obs.captured.stat.insert(opt_cfg.clone(), 0);
+        store_lean_pkg_configs(&tc_key, std::slice::from_ref(&cfg), &obs);
+        assert!(orig_cached.exists(), "matching lakefile.lean must write package-configs/<key>.json");
+
+        let mut rec1 = crate::build::plan_cache::ObservedRecorder::new();
+        assert!(
+            lookup_lean_pkg_config(&mut rec1, &tc_key, root.clone(), orig, &[], 0, None).is_some(),
+            "package config must hit while stat-only optional file remains absent"
+        );
+        std::fs::write(&opt_cfg, b"enabled = true\n").unwrap();
+        let mut rec2 = crate::build::plan_cache::ObservedRecorder::new();
+        assert!(
+            lookup_lean_pkg_config(&mut rec2, &tc_key, root.clone(), orig, &[], 0, None).is_none(),
+            "creating stat-only optional file must invalidate cached package config"
+        );
+
+        let _ = std::fs::remove_file(&orig_cached);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

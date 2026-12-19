@@ -363,7 +363,13 @@ pub(crate) fn snapshot_from_observed(o: &Observed, given: &[(&str, String)]) -> 
         }
         env.push(v.clone());
     }
-    let spawned = super::par::map(&o.spawned, run_query);
+    if cap.spawned.len() != o.spawned.len() {
+        return None;
+    }
+    let mut spawned = Vec::with_capacity(o.spawned.len());
+    for entry in &cap.spawned {
+        spawned.push(entry.clone()?);
+    }
     let taken = if cap.taken != 0 { cap.taken } else { now() };
     Some(Snapshot { taken, stamps, read, listed, stat, lstat, real, env, spawned })
 }
@@ -2523,5 +2529,27 @@ mod tests {
         // Inconsistent mid-run change must refuse to build a snapshot.
         obs.captured.changed_paths.insert(toml.clone());
         assert!(snapshot_from_observed(&obs, &[]).is_none());
+        obs.captured.changed_paths.clear();
+
+        // Spawned queries must come purely from captured results (never rerun live git):
+        // incomplete (None) capture declines caching, and a captured result differing from live git invalidates.
+        let sp = Spawn {
+            cmd: String::from("git"),
+            args: vec![String::from("rev-parse"), String::from("HEAD")],
+            cwd: d.to_path_buf(),
+            env: Vec::new(),
+            inherit_env: true,
+        };
+        obs.spawned.push(sp);
+        obs.captured.spawned.push(None);
+        assert!(snapshot_from_observed(&obs, &[]).is_none(), "uncaptured spawn must decline caching");
+
+        obs.captured.spawned[0] = Some((Some(0), blake3::hash(b"old-rev\n").to_hex().to_string()));
+        let snap_sp = snapshot_from_observed(&obs, &[]).expect("captured spawn must build snapshot");
+        let mut stored_sp = obs.clone();
+        stored_sp.clear_captured();
+        let entry_sp = d.join("meta").join("e2");
+        assert!(store_value_snapshot(&entry_sp, b"ok", &stored_sp, &snap_sp));
+        assert!(lookup_value(&entry_sp, &[]).is_none(), "stale captured git query must invalidate against live state");
     }
 }
