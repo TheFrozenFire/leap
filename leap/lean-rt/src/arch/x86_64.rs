@@ -7,6 +7,11 @@ pub const TARGET: Target = Target {
     rustlib: "x86_64-unknown-linux-gnu",
 };
 
+/// The faulting instruction pointer in a `SIGSEGV` context.
+pub fn fault_pc(context: *mut std::ffi::c_void) -> usize {
+    unsafe { (*(context as *const libc::ucontext_t)).uc_mcontext.gregs[libc::REG_RIP as usize] as usize }
+}
+
 /// Suspend the running fiber, saving its stack pointer at `save`, and resume the one suspended at `to`.
 ///
 /// # Safety
