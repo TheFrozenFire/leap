@@ -1535,7 +1535,14 @@ enum Scanned {
 /// Resolve a full [`Plan`] from `LakeOptions meta` output by scanning all reachable `.lean` headers in parallel,
 /// matching `LakeOptions`'s DFS import order, cycle detection, `requiresModuleSystem` warnings, `kept` root-import
 /// retention, and `natives` library grouping. Returns the plan and every source file path read (for `plan_cache`).
-pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> Result<(Plan, Vec<PathBuf>), String> {
+/// Source files and exact observations captured while resolving a [`Plan`] from workspace metadata.
+pub struct ScannedHeaders {
+    pub(crate) taken: i64,
+    pub(crate) files: Vec<PathBuf>,
+    pub(crate) captured: rustc_hash::FxHashMap<PathBuf, super::plan_cache::CapturedRead>,
+}
+
+pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> Result<(Plan, ScannedHeaders), String> {
     use rustc_hash::{FxHashMap, FxHashSet};
 
     let seed_idx: FxHashMap<&str, usize> = meta.seed_modules.iter().enumerate()
@@ -1563,12 +1570,28 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
         }
     };
 
-    let kept_names: Vec<String> = if kept_path.is_file() {
-        std::fs::read_to_string(kept_path)
-            .map(|text| text.lines().map(str::to_owned).collect())
-            .unwrap_or_default()
-    } else {
-        Vec::new()
+    let scan_started = super::plan_cache::now();
+    let mut captured: FxHashMap<PathBuf, super::plan_cache::CapturedRead> = FxHashMap::default();
+    let kept_abs = std::path::absolute(kept_path).unwrap_or_else(|_| kept_path.to_path_buf());
+    let kept_names: Vec<String> = {
+        let s1 = super::plan_cache::stamp(kept_path);
+        let bytes_res = std::fs::read(kept_path);
+        let s2 = super::plan_cache::stamp(kept_path);
+        let cap_stamp = if s1 == s2 { s1 } else { None };
+        let (names, content) = match bytes_res {
+            Ok(bytes) => {
+                let hash = blake3::hash(&bytes).to_hex().to_string();
+                let names = std::str::from_utf8(&bytes)
+                    .map(|text| text.lines().map(str::to_owned).collect())
+                    .unwrap_or_default();
+                (names, super::plan_cache::Content::Hash(hash))
+            }
+            Err(_) => (Vec::new(), super::plan_cache::Content::Kind(super::plan_cache::path_kind(kept_path))),
+        };
+        let cap = super::plan_cache::CapturedRead { stamp: cap_stamp, content };
+        captured.insert(kept_abs, cap.clone());
+        captured.insert(kept_path.to_path_buf(), cap);
+        names
     };
 
     // Wave-parallel BFS over target modules (and root modules when `kept` is non-empty) to read and parse
@@ -1610,21 +1633,36 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
         for (_, file) in &batch {
             read_files.push(clean_lexical_path(cwd, file));
         }
-        let results: Vec<(String, Scanned)> = super::par::map(&batch, |(name, file)| {
+        let results: Vec<(String, PathBuf, super::plan_cache::CapturedRead, Scanned)> = super::par::map(&batch, |(name, file)| {
             let abs = clean_lexical_path(cwd, file);
-            let res = match std::fs::read_to_string(&abs) {
-                Err(e) => Scanned::Err(format!("{}: {e}", file.display())),
-                Ok(text) => match parse_imports(&text) {
-                    Err((pos, msg)) => {
-                        let (line, col) = line_col(&text, pos);
-                        Scanned::Err(format!("{}:{line}:{col}: {msg}", file.display()))
-                    }
-                    Ok((is_module, imports)) => Scanned::Ok { file: abs, is_module, imports },
-                },
+            let s1 = super::plan_cache::stamp(&abs);
+            let bytes_res = std::fs::read(&abs);
+            let s2 = super::plan_cache::stamp(&abs);
+            let cap_stamp = if s1 == s2 { s1 } else { None };
+            let (content, res) = match bytes_res {
+                Err(e) => (
+                    super::plan_cache::Content::Kind(super::plan_cache::path_kind(&abs)),
+                    Scanned::Err(format!("{}: {e}", file.display())),
+                ),
+                Ok(bytes) => {
+                    let parsed = std::str::from_utf8(&bytes).map(parse_imports);
+                    let content = super::plan_cache::Content::Header(format!("{parsed:?}"));
+                    let scanned = match parsed {
+                        Err(e) => Scanned::Err(format!("{}: {e}", file.display())),
+                        Ok(Err((pos, msg))) => {
+                            let text = std::str::from_utf8(&bytes).expect("valid utf8");
+                            let (line, col) = line_col(text, pos);
+                            Scanned::Err(format!("{}:{line}:{col}: {msg}", file.display()))
+                        }
+                        Ok(Ok((is_module, imports))) => Scanned::Ok { file: abs.clone(), is_module, imports },
+                    };
+                    (content, scanned)
+                }
             };
-            (name.clone(), res)
+            (name.clone(), abs, super::plan_cache::CapturedRead { stamp: cap_stamp, content }, res)
         });
-        for (name, res) in results {
+        for (name, abs, cap, res) in results {
+            captured.insert(abs, cap);
             if let Scanned::Ok { ref imports, .. } = res {
                 for imp in imports {
                     if !discovered.contains(&imp.module)
@@ -1883,7 +1921,7 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
         more_global_server_args: meta.more_global_server_args,
         root_server_options: meta.root_server_options.filter(|so| so.get() != "[]"),
     };
-    Ok((plan, read_files))
+    Ok((plan, ScannedHeaders { taken: scan_started, files: read_files, captured }))
 }
 
 /// Outcome of resolving CLI targets directly from a cached [`WorkspaceCatalog`].
@@ -1891,7 +1929,7 @@ pub enum CatalogResolve {
     Resolved {
         plan: Plan,
         plan_bytes: Vec<u8>,
-        scanned_files: Vec<PathBuf>,
+        scanned: ScannedHeaders,
         listed_dirs: Vec<PathBuf>,
         checked_paths: Vec<PathBuf>,
         real_paths: Vec<PathBuf>,
@@ -2371,9 +2409,9 @@ pub fn resolve_targets_from_catalog(
         pkg_configs: Vec::new(),
     };
     match resolve_from_meta(meta, kept_path, cwd) {
-        Ok((plan, scanned_files)) => {
+        Ok((plan, scanned)) => {
             let plan_bytes = serde_json::to_vec(&plan).expect("serialize build plan");
-            CatalogResolve::Resolved { plan, plan_bytes, scanned_files, listed_dirs, checked_paths, real_paths }
+            CatalogResolve::Resolved { plan, plan_bytes, scanned, listed_dirs, checked_paths, real_paths }
         }
         Err(msg) => CatalogResolve::Failed(msg),
     }
@@ -2508,7 +2546,8 @@ mod tests {
             "customTargets": []
         });
         let meta: WorkspaceMeta = serde_json::from_value(meta_json).unwrap();
-        let (plan, read_files) = resolve_from_meta(meta, &root.join("missing.txt"), &root).unwrap();
+        let (plan, scanned) = resolve_from_meta(meta, &root.join("missing.txt"), &root).unwrap();
+        let read_files = scanned.files;
         let names: Vec<&str> = plan.modules.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(names, vec!["Dep.Base", "App.Main"]);
         assert!(plan.modules[0].precompile);
@@ -2609,7 +2648,8 @@ mod tests {
             "customTargets": []
         })).unwrap();
 
-        let (plan, read_files) = resolve_from_meta(meta, &ws.join("missing.txt"), &ws).unwrap();
+        let (plan, scanned) = resolve_from_meta(meta, &ws.join("missing.txt"), &ws).unwrap();
+        let read_files = scanned.files;
         let by_name: std::collections::HashMap<&str, &std::path::Path> =
             plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
         assert_eq!(by_name["Pkg.Main"], ws.join("Pkg/Main.lean"));

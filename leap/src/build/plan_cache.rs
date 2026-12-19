@@ -294,19 +294,31 @@ impl Snapshot {
 
 /// What a read file holds: its bytes' hash, the header of a workspace module's source, or no file's contents.
 #[derive(Serialize, Deserialize, PartialEq, Debug, Clone)]
-enum Content {
+pub(crate) enum Content {
     Hash(String),
     Header(String),
     Kind(Kind),
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Debug, Clone, Copy)]
-enum Kind {
+pub(crate) enum Kind {
     Missing,
     File,
     Dir,
     Symlink,
     Other,
+}
+
+/// A file observation captured at the moment a [`Plan`] was resolved from it, so the plan cache records the exact
+/// content that produced the plan instead of re-reading a file that may have changed concurrently.
+#[derive(Debug, Clone)]
+pub(crate) struct CapturedRead {
+    pub(crate) stamp: Option<Stamp>,
+    pub(crate) content: Content,
+}
+
+pub(crate) fn path_kind(path: &Path) -> Kind {
+    kind(std::fs::metadata(path))
 }
 
 fn kind(m: std::io::Result<std::fs::Metadata>) -> Kind {
@@ -489,21 +501,57 @@ pub fn snapshot(o: &Observed, plan: &Plan, recorded: Option<&Snapshot>, given: &
     snapshot_with(o, &plan.modules.iter().map(|m| m.file.as_path()).collect(), recorded, given)
 }
 
+/// What the observations `o` give now, using pre-captured reads `captured` (taken starting at `captured_taken`)
+/// when available and reading the rest from disk, with the files of `sources` recorded by their headers; none when
+/// the run started a process other than a query.
+pub(crate) fn snapshot_captured(
+    o: &Observed,
+    sources: &HashSet<&Path>,
+    captured_taken: Option<i64>,
+    captured: &rustc_hash::FxHashMap<PathBuf, CapturedRead>,
+    given: &[(&str, String)],
+) -> Option<Snapshot> {
+    snapshot_with_captured(o, sources, None, captured_taken, Some(captured), given)
+}
+
+/// What the observations `o` of a cached value give now, with no source-header files; none when the run started a
+/// process other than a query.
+pub(crate) fn snapshot_value(o: &Observed, given: &[(&str, String)]) -> Option<Snapshot> {
+    snapshot_with(o, &HashSet::new(), None, given)
+}
+
 /// What the observations `o` give now, the files of `sources` by their headers; none when the run started a process
 /// other than a query. A read file whose stamp is the one `recorded` holds, from before [`RACY`] of it, holds what
 /// `recorded` says.
 fn snapshot_with(o: &Observed, sources: &HashSet<&Path>, recorded: Option<&Snapshot>, given: &[(&str, String)]) -> Option<Snapshot> {
+    snapshot_with_captured(o, sources, recorded, None, None, given)
+}
+
+fn snapshot_with_captured(
+    o: &Observed,
+    sources: &HashSet<&Path>,
+    recorded: Option<&Snapshot>,
+    captured_taken: Option<i64>,
+    captured: Option<&rustc_hash::FxHashMap<PathBuf, CapturedRead>>,
+    given: &[(&str, String)],
+) -> Option<Snapshot> {
     if !o.spawned.iter().all(is_query) {
         return None;
     }
-    let taken = now();
+    let taken = captured_taken.map_or_else(now, |t| t.min(now()));
     let reads: Vec<(usize, &PathBuf)> = o.read.iter().enumerate().collect();
     let (stamps, read): (Vec<_>, Vec<_>) = super::par::map(&reads, |&(i, path)| {
-        let stamp = stamp(path);
-        let kept = recorded.zip(stamp).and_then(|(r, s)| {
+        if let Some(cap) = captured.and_then(|m| m.get(path)) {
+            return (cap.stamp, cap.content.clone());
+        }
+        let s1 = stamp(path);
+        let kept = recorded.zip(s1).and_then(|(r, s)| {
             (r.stamps.get(i) == Some(&Some(s)) && s.settled(r.taken)).then(|| r.read[i].clone())
         });
-        let content = kept.unwrap_or_else(|| match std::fs::read(path) {
+        if let Some(content) = kept {
+            return (s1, content);
+        }
+        let content = match std::fs::read(path) {
             Ok(bytes)
                 if recorded.is_some_and(|r| matches!(r.read.get(i), Some(Content::Header(_))))
                     || sources.contains(path.as_path())
@@ -511,8 +559,9 @@ fn snapshot_with(o: &Observed, sources: &HashSet<&Path>, recorded: Option<&Snaps
                 Content::Header(format!("{:?}", std::str::from_utf8(&bytes).map(super::plan::parse_imports))),
             Ok(bytes) => Content::Hash(blake3::hash(&bytes).to_hex().to_string()),
             Err(_) => Content::Kind(kind(std::fs::metadata(path))),
-        });
-        (stamp, content)
+        };
+        let s2 = stamp(path);
+        (if s1 == s2 { s1 } else { None }, content)
     }).into_iter().unzip();
     let dirs: Vec<&PathBuf> = o.listed.iter().collect();
     let listed = super::par::map(&dirs, |dir| {
@@ -707,12 +756,25 @@ pub fn store_bytes_in_context(
 ) -> bool {
     let source_set: HashSet<&Path> = sources.iter().map(PathBuf::as_path).collect();
     let Some(snapshot) = snapshot_with(observed, &source_set, None, given) else { return false };
+    store_snapshot_in_context(entry, context, plan_bytes, observed, &snapshot)
+}
+
+/// Persist `plan_bytes` alongside `observed` and a pre-captured [`Snapshot`] at `entry`, evicting entries beyond
+/// [`KEEP`]. Separating snapshot capture from persistence allows callers to freeze observations before starting a
+/// build while writing cache files on a background thread.
+pub(crate) fn store_snapshot_in_context(
+    entry: &Path,
+    context: Option<&str>,
+    plan_bytes: &[u8],
+    observed: &Observed,
+    snapshot: &Snapshot,
+) -> bool {
     let plans = entry.parent().expect("the plans' directory");
     if std::fs::create_dir_all(plans).is_err() {
         return false;
     }
     let observed_bytes = serde_json::to_vec(observed).expect("observations as JSON");
-    let snapshot_bytes = serde_json::to_vec(&snapshot).expect("a snapshot as JSON");
+    let snapshot_bytes = serde_json::to_vec(snapshot).expect("a snapshot as JSON");
     // Written beside its place in a process+thread-unique staging directory and published under `plans/.lock`
     // so concurrent same-key stores, lookups, refreshes, and eviction never collide or panic.
     let work = entry.with_extension(format!("tmp-{}", unique_suffix()));
@@ -735,7 +797,7 @@ pub fn store_bytes_in_context(
     if plan_bytes.len() >= 64 * 1024
         && let Ok(parsed_plan) = serde_json::from_slice::<Plan>(plan_bytes)
     {
-        write_cache_bin(&work, observed, &snapshot, &parsed_plan);
+        write_cache_bin(&work, observed, snapshot, &parsed_plan);
     }
     let Ok(_guard) = lock_dir(plans, true) else {
         let _ = std::fs::remove_dir_all(&work);
@@ -772,9 +834,13 @@ pub fn store_plan(entry: &Path, plan: &Plan, observed: &Observed, given: &[(&str
     store_bytes(entry, &plan_bytes, &sources, observed, given)
 }
 
-/// Take what the observations of entry `entry` give now as what its plan was made from: after a file its run read
-/// changed in a way that leaves its plan the same.
-pub fn refresh(entry: &Path, given: &[(&str, String)]) {
+/// Update only the recorded observations of `path` in entry `entry`'s snapshot, after `path` changed in a way that
+/// leaves the entry's plan the same (such as updating `.lake/leap/dependencies.txt`).
+///
+/// Every other observation in the recorded snapshot (source headers, directory listings, other files, stats,
+/// environment variables, and query outputs) is preserved verbatim, and `taken` is left unchanged so no other
+/// file's racy-mtime window can be shortened.
+pub fn refresh_file(entry: &Path, path: &Path) {
     let Some(plans) = entry.parent() else { return };
     if !plans.is_dir() {
         return;
@@ -783,27 +849,87 @@ pub fn refresh(entry: &Path, given: &[(&str, String)]) {
         let Ok(_guard) = lock_dir(plans, false) else { return };
         let Ok(observed_bytes) = std::fs::read(entry.join("observed.json")) else { return };
         let Ok(plan_bytes) = std::fs::read(entry.join("plan.json")) else { return };
-        let prev_snap_bytes = std::fs::read(entry.join("snapshot.json")).ok();
+        let Ok(prev_snap_bytes) = std::fs::read(entry.join("snapshot.json")) else { return };
         (observed_bytes, plan_bytes, prev_snap_bytes)
     };
     let Ok(observed) = serde_json::from_slice::<Observed>(&observed_bytes) else { return };
     let Ok(plan) = serde_json::from_slice::<Plan>(&plan_bytes) else { return };
-    let mut sources: HashSet<&Path> = plan.modules.iter().map(|m| m.file.as_path()).collect();
-    if let Some(prev) = prev_snap_bytes
-        .as_deref()
-        .and_then(|b| serde_json::from_slice::<Snapshot>(b).ok())
+    let Ok(mut snapshot) = serde_json::from_slice::<Snapshot>(&prev_snap_bytes) else { return };
+    if snapshot.stamps.len() != observed.read.len()
+        || snapshot.read.len() != observed.read.len()
+        || snapshot.stat.len() != observed.stat.len()
+        || snapshot.lstat.len() != observed.lstat.len()
+        || snapshot.real.len() != observed.real.len()
     {
-        for (path, content) in observed.read.iter().zip(&prev.read) {
-            if matches!(content, Content::Header(_)) {
-                sources.insert(path.as_path());
-            }
+        return;
+    }
+
+    let abs_target = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let canon_target = std::fs::canonicalize(path).ok();
+    let target_name = path.file_name();
+    let canon_parent_target = path
+        .parent()
+        .and_then(|d| std::fs::canonicalize(d).ok())
+        .zip(target_name)
+        .map(|(d, n)| d.join(n));
+    let matches_target = |p: &Path| {
+        p == path
+            || p == abs_target
+            || canon_target.as_deref() == Some(p)
+            || canon_parent_target.as_deref() == Some(p)
+            || (target_name.is_some()
+                && p.file_name() == target_name
+                && (canon_target.is_some() && std::fs::canonicalize(p).ok() == canon_target
+                    || canon_parent_target.is_some()
+                        && p.parent()
+                            .and_then(|d| std::fs::canonicalize(d).ok())
+                            .zip(p.file_name())
+                            .map(|(d, n)| d.join(n))
+                            == canon_parent_target))
+    };
+
+    let mut changed = false;
+    for (i, p) in observed.read.iter().enumerate() {
+        if !matches_target(p) || matches!(snapshot.read[i], Content::Header(_)) {
+            continue;
+        }
+        let s1 = stamp(p);
+        let bytes = std::fs::read(p);
+        let s2 = stamp(p);
+        snapshot.stamps[i] = if s1 == s2 { s1 } else { None };
+        snapshot.read[i] = match bytes {
+            Ok(b) => Content::Hash(blake3::hash(&b).to_hex().to_string()),
+            Err(_) => Content::Kind(kind(std::fs::metadata(p))),
+        };
+        changed = true;
+    }
+    for (i, p) in observed.stat.iter().enumerate() {
+        if matches_target(p) {
+            snapshot.stat[i] = kind(std::fs::metadata(p));
+            changed = true;
         }
     }
-    let Some(snapshot) = snapshot_with(&observed, &sources, None, given) else { return };
+    for (i, p) in observed.lstat.iter().enumerate() {
+        if matches_target(p) {
+            snapshot.lstat[i] = kind(std::fs::symlink_metadata(p));
+            changed = true;
+        }
+    }
+    for (i, p) in observed.real.iter().enumerate() {
+        if matches_target(p) {
+            snapshot.real[i] = std::fs::canonicalize(p).ok();
+            changed = true;
+        }
+    }
+    if !changed {
+        return;
+    }
+
     let Ok(snap_bytes) = serde_json::to_vec(&snapshot) else { return };
     if let Ok(_guard) = lock_dir(plans, true)
         && std::fs::read(entry.join("observed.json")).ok().as_deref() == Some(observed_bytes.as_slice())
         && std::fs::read(entry.join("plan.json")).ok().as_deref() == Some(plan_bytes.as_slice())
+        && std::fs::read(entry.join("snapshot.json")).ok().as_deref() == Some(prev_snap_bytes.as_slice())
     {
         let staging = entry.join(format!("snapshot.json.tmp-{}", unique_suffix()));
         if std::fs::write(&staging, &snap_bytes).is_ok() {
@@ -943,12 +1069,17 @@ fn evict_entry_dirs(dir: &Path, keep_entry: &Path) {
 /// Store cached JSON `value_bytes` alongside `observed` at `entry`, evicting entries beyond [`KEEP`].
 pub fn store_value(entry: &Path, value_bytes: &[u8], observed: &Observed, given: &[(&str, String)]) -> bool {
     let Some(snapshot) = snapshot_with(observed, &HashSet::new(), None, given) else { return false };
+    store_value_snapshot(entry, value_bytes, observed, &snapshot)
+}
+
+/// Persist cached JSON `value_bytes` alongside `observed` and a pre-captured [`Snapshot`] at `entry`.
+pub(crate) fn store_value_snapshot(entry: &Path, value_bytes: &[u8], observed: &Observed, snapshot: &Snapshot) -> bool {
     let Some(dir) = entry.parent() else { return false };
     if std::fs::create_dir_all(dir).is_err() {
         return false;
     }
     let observed_bytes = serde_json::to_vec(observed).expect("observations as JSON");
-    let snapshot_bytes = serde_json::to_vec(&snapshot).expect("a snapshot as JSON");
+    let snapshot_bytes = serde_json::to_vec(snapshot).expect("a snapshot as JSON");
     let work = entry.with_extension(format!("tmp-{}", unique_suffix()));
     let _ = std::fs::remove_dir_all(&work);
     if std::fs::create_dir_all(&work).is_err()
@@ -1352,6 +1483,8 @@ mod tests {
         }
 
         // Phase 1: 8 threads hammering the SAME key with store_bytes, lookup (unsettled!), and refresh.
+        let lakefile = d.join("lakefile.lean");
+        let lakefile_ref = lakefile.as_path();
         let (same_name, same_entry, same_bytes, same_sources, same_obs) = &target_plans[0];
         std::thread::scope(|s| {
             for t in 0..8usize {
@@ -1366,7 +1499,7 @@ mod tests {
                                     assert_eq!(p.targets[0].target, *same_name);
                                 }
                             }
-                            _ => refresh(same_entry, &[]),
+                            _ => refresh_file(same_entry, lakefile_ref),
                         }
                     }
                 });
@@ -1388,7 +1521,7 @@ mod tests {
                             assert_eq!(p.targets[0].target, *name);
                         }
                         if iter % 2 == 0 {
-                            refresh(entry, &[]);
+                            refresh_file(entry, lakefile_ref);
                         }
                     }
                 });
@@ -1616,14 +1749,111 @@ mod tests {
         std::fs::write(&sibling, "import Init\ndef b := 2\n-- body edit\n").unwrap();
         assert!(lookup(&entry, &[]).is_some(), "sibling body edit must not invalidate cached plan");
 
-        // Refreshing the snapshot preserves header-only tracking for scanned sibling files.
-        refresh(&entry, &[]);
+        // Refreshing a non-source file preserves header-only tracking for scanned sibling files.
+        let deps = d.join("dependencies.txt");
+        o.read.insert(deps.clone());
+        o.stat.insert(deps.clone());
+        assert!(store_bytes(&entry, &plan_bytes, &sources, &o, &[]));
+        std::fs::write(&deps, "DepA\n").unwrap();
+        refresh_file(&entry, &deps);
         std::fs::write(&sibling, "import Init\ndef b := 3\n").unwrap();
-        assert!(lookup(&entry, &[]).is_some(), "refresh must preserve sibling header-only tracking");
+        assert!(lookup(&entry, &[]).is_some(), "refresh_file must preserve sibling header-only tracking");
 
         // Editing sibling's import header invalidates the cached plan.
         std::fs::write(&sibling, "import Init\nimport Std\ndef b := 3\n").unwrap();
         assert!(lookup(&entry, &[]).is_none(), "sibling header edit must invalidate cached plan");
+    }
+
+    #[test]
+    fn refresh_file_preserves_other_observations_and_detects_concurrent_import_edit() {
+        let dir = Dir::new("refresh-file-isolation");
+        let d = dir.path();
+        let src_dir = d.join("Probe");
+        let state_dir = d.join(".lake").join("leap");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&state_dir).unwrap();
+        let src = d.join("A.lean");
+        let deps = state_dir.join("dependencies.txt");
+        let cfg = d.join("lakefile.toml");
+        std::fs::write(&src, "import PlanSeed\ndef a := 1\n").unwrap();
+        std::fs::write(&cfg, "name = \"Probe\"\n").unwrap();
+
+        let p = plan(d);
+        let plan_bytes = serde_json::to_vec(&p).unwrap();
+        let mut o = Observed::default();
+        o.read.insert(src.clone());
+        o.read.insert(deps.clone());
+        o.read.insert(cfg.clone());
+        o.stat.insert(deps.clone());
+        o.listed.insert(src_dir.clone());
+        let entry = d.join("plans").join(key(d, d, d, d, &[String::from("A")]));
+        assert!(store_bytes(&entry, &plan_bytes, std::slice::from_ref(&src), &o, &[]));
+        let snap_before: Snapshot =
+            serde_json::from_slice(&std::fs::read(entry.join("snapshot.json")).unwrap()).unwrap();
+
+        // Simulate issue #67: during a cold build, A.lean's imports change before Workspace::keep writes
+        // dependencies.txt and calls refresh_file.
+        std::fs::write(&src, "import PlanSeed\nimport PlanSeed.Extra\ndef a := 1\n").unwrap();
+        std::fs::write(&deps, "PlanSeed\n").unwrap();
+        refresh_file(&entry, &deps);
+
+        let snap_after: Snapshot =
+            serde_json::from_slice(&std::fs::read(entry.join("snapshot.json")).unwrap()).unwrap();
+        assert_eq!(snap_after.taken, snap_before.taken, "refresh_file must not advance snapshot.taken");
+        assert!(lookup(&entry, &[]).is_none(), "refresh_file must not absorb concurrent import edit");
+
+        // Reverting A.lean restores the match: dependencies.txt itself was refreshed cleanly.
+        std::fs::write(&src, "import PlanSeed\ndef a := 1\n").unwrap();
+        assert!(lookup(&entry, &[]).is_some(), "refreshed dependencies.txt must validate once A.lean matches");
+
+        // Concurrent edits to another observed file (lakefile.toml) or a listed directory must not be absorbed.
+        std::fs::write(&cfg, "name = \"Probe2\"\n").unwrap();
+        std::fs::write(&deps, "PlanSeed\nPlanSeed.Extra\n").unwrap();
+        refresh_file(&entry, &deps);
+        assert!(lookup(&entry, &[]).is_none(), "refresh_file must not absorb concurrent config edit");
+        std::fs::write(&cfg, "name = \"Probe\"\n").unwrap();
+        assert!(lookup(&entry, &[]).is_some());
+
+        std::fs::write(src_dir.join("New.lean"), "def n := 1\n").unwrap();
+        std::fs::write(&deps, "PlanSeed\nPlanSeed.Extra\nMore\n").unwrap();
+        refresh_file(&entry, &deps);
+        assert!(lookup(&entry, &[]).is_none(), "refresh_file must not absorb concurrent directory listing change");
+    }
+
+    #[test]
+    fn snapshot_captured_ignores_subsequent_source_edit_before_store() {
+        let dir = Dir::new("captured-header-race");
+        let d = dir.path();
+        let src = d.join("A.lean");
+        std::fs::write(&src, "import PlanSeed\ndef a := 1\n").unwrap();
+
+        let p = plan(d);
+        let plan_bytes = serde_json::to_vec(&p).unwrap();
+        let mut o = Observed::default();
+        o.read.insert(src.clone());
+        let taken = now();
+        let s1 = stamp(&src);
+        let bytes = std::fs::read(&src).unwrap();
+        let s2 = stamp(&src);
+        let parsed = std::str::from_utf8(&bytes).map(super::super::plan::parse_imports);
+        let mut captured = rustc_hash::FxHashMap::default();
+        captured.insert(
+            src.clone(),
+            CapturedRead {
+                stamp: if s1 == s2 { s1 } else { None },
+                content: Content::Header(format!("{parsed:?}")),
+            },
+        );
+
+        // Edit A.lean's imports before snapshot_captured and store_snapshot_in_context run.
+        std::fs::write(&src, "import PlanSeed\nimport PlanSeed.Extra\ndef a := 1\n").unwrap();
+        let sources: HashSet<&Path> = [src.as_path()].into_iter().collect();
+        let snap = snapshot_captured(&o, &sources, Some(taken), &captured, &[]).unwrap();
+        let entry = d.join("plans").join(key(d, d, d, d, &[String::from("A")]));
+        assert!(store_snapshot_in_context(&entry, None, &plan_bytes, &o, &snap));
+
+        // Lookup must miss because on-disk imports differ from the captured header.
+        assert!(lookup(&entry, &[]).is_none(), "captured header must invalidate after concurrent import edit");
     }
 
     #[test]

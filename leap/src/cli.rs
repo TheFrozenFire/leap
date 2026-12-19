@@ -3110,7 +3110,7 @@ impl Workspace {
             crate::build::plan::CatalogResolve::Resolved {
                 plan,
                 plan_bytes,
-                scanned_files,
+                scanned,
                 listed_dirs,
                 checked_paths,
                 real_paths,
@@ -3122,7 +3122,7 @@ impl Workspace {
                 let kept_abs = std::path::absolute(&kept).unwrap_or(kept);
                 plan_obs.read.insert(kept_abs.clone());
                 plan_obs.stat.insert(kept_abs);
-                for file in &scanned_files {
+                for file in &scanned.files {
                     plan_obs.read.insert(file.clone());
                     plan_obs.real.insert(file.clone());
                 }
@@ -3138,18 +3138,21 @@ impl Workspace {
                 }
                 self.cached_plan.set(true);
                 *self.inline_natives.borrow_mut() = None;
+                let source_set: std::collections::HashSet<&Path> = plan
+                    .modules
+                    .iter()
+                    .map(|m| m.file.as_path())
+                    .chain(scanned.files.iter().map(PathBuf::as_path))
+                    .collect();
                 if plan_cache::can_cache(&plan_obs)
+                    && let Some(plan_snap) = plan_cache::snapshot_captured(&plan_obs, &source_set, Some(scanned.taken), &scanned.captured, given)
                     && std::fs::create_dir_all(entry.parent().expect("the plans' directory")).is_ok()
                 {
                     self.flush_plan_store();
                     let entry_bg = entry.to_path_buf();
                     let ctx_bg = plan_cache::context_key(resolver, leap, &self.dir, &self.prefix);
-                    let mut sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
-                    sources.extend(scanned_files);
-                    let given_bg: Vec<(String, String)> = given.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect();
                     self.plan_store.borrow_mut().0 = Some(std::thread::spawn(move || {
-                        let given_ref: Vec<(&str, String)> = given_bg.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-                        let _ = plan_cache::store_bytes_in_context(&entry_bg, Some(&ctx_bg), &plan_bytes, &sources, &plan_obs, &given_ref);
+                        let _ = plan_cache::store_snapshot_in_context(&entry_bg, Some(&ctx_bg), &plan_bytes, &plan_obs, &plan_snap);
                     }));
                     *self.plan_entry.borrow_mut() = Some(entry.to_path_buf());
                 }
@@ -3192,7 +3195,7 @@ impl Workspace {
             crate::build::plan::CatalogResolve::Resolved {
                 plan,
                 plan_bytes,
-                scanned_files,
+                scanned,
                 listed_dirs,
                 checked_paths,
                 real_paths,
@@ -3208,7 +3211,7 @@ impl Workspace {
                 let kept_abs = std::path::absolute(&kept).unwrap_or(kept);
                 plan_obs.read.insert(kept_abs.clone());
                 plan_obs.stat.insert(kept_abs);
-                for file in &scanned_files {
+                for file in &scanned.files {
                     plan_obs.read.insert(file.clone());
                     plan_obs.real.insert(file.clone());
                 }
@@ -3225,25 +3228,32 @@ impl Workspace {
                 self.cached_plan.set(false);
                 *self.inline_natives.borrow_mut() = None;
                 *self.inline_stock.borrow_mut() = None;
+                let source_set: std::collections::HashSet<&Path> = plan
+                    .modules
+                    .iter()
+                    .map(|m| m.file.as_path())
+                    .chain(scanned.files.iter().map(PathBuf::as_path))
+                    .collect();
                 if !mutated
                     && plan_cache::can_cache(&plan_obs)
+                    && let Some(plan_snap) = plan_cache::snapshot_captured(&plan_obs, &source_set, Some(scanned.taken), &scanned.captured, given)
                     && std::fs::create_dir_all(entry.parent().expect("the plans' directory")).is_ok()
                 {
                     self.flush_plan_store();
                     let entry_bg = entry.to_path_buf();
                     let ctx_bg = plan_cache::context_key(resolver, leap, &self.dir, &self.prefix);
                     let catalog_entry_bg = self.workspace_catalog_entry(resolver, leap);
-                    let catalog_bytes = serde_json::to_vec(&catalog).ok();
-                    let mut sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
-                    sources.extend(scanned_files);
-                    let given_bg: Vec<(String, String)> = given.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect();
+                    let catalog_payload = if plan_cache::can_cache(&catalog_obs) {
+                        serde_json::to_vec(&catalog)
+                            .ok()
+                            .zip(plan_cache::snapshot_value(&catalog_obs, given))
+                    } else {
+                        None
+                    };
                     self.plan_store.borrow_mut().0 = Some(std::thread::spawn(move || {
-                        let given_ref: Vec<(&str, String)> = given_bg.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-                        let _ = plan_cache::store_bytes_in_context(&entry_bg, Some(&ctx_bg), &plan_bytes, &sources, &plan_obs, &given_ref);
-                        if let Some(cat_bytes) = catalog_bytes
-                            && plan_cache::can_cache(&catalog_obs)
-                        {
-                            let _ = plan_cache::store_value(&catalog_entry_bg, &cat_bytes, &catalog_obs, &given_ref);
+                        let _ = plan_cache::store_snapshot_in_context(&entry_bg, Some(&ctx_bg), &plan_bytes, &plan_obs, &plan_snap);
+                        if let Some((cat_bytes, cat_snap)) = catalog_payload {
+                            let _ = plan_cache::store_value_snapshot(&catalog_entry_bg, &cat_bytes, &catalog_obs, &cat_snap);
                         }
                     }));
                     *self.plan_entry.borrow_mut() = Some(entry.to_path_buf());
@@ -3425,7 +3435,7 @@ impl Workspace {
                 let _ = std::fs::remove_file(after_obs);
             }
             let mut meta_handled = false;
-            let mut resolved: Option<Result<(Plan, Vec<u8>, Vec<PathBuf>, crate::build::plan::WorkspaceCatalog, Vec<crate::build::toml_workspace::ExtractedPkgConfig>), String>> = None;
+            let mut resolved: Option<Result<(Plan, Vec<u8>, crate::build::plan::ScannedHeaders, crate::build::plan::WorkspaceCatalog, Vec<crate::build::toml_workspace::ExtractedPkgConfig>), String>> = None;
             let mut inline_natives_sent = false;
             let mut inline_stock_sent = false;
             let (code, observed, output) = run_resolver_interactive(
@@ -3565,7 +3575,7 @@ impl Workspace {
                     LogStream::Other => std::io::Write::write_all(&mut std::io::stderr(), &output).expect("print the resolver's output"),
                 }
             }
-            let (plan, plan_bytes, scanned_files, catalog, pkg_configs) = match resolved {
+            let (plan, plan_bytes, scanned, catalog, pkg_configs) = match resolved {
                 Some(Ok(r)) => r,
                 Some(Err(msg)) => return Err(PlanError::Failed(format!("{msg}\n").into_bytes())),
                 None => return Err(PlanError::Failed(b"resolver produced no workspace metadata\n".to_vec())),
@@ -3617,7 +3627,7 @@ impl Workspace {
             let ephemeral_refs: Vec<&Path> = ephemeral_strip.iter().map(PathBuf::as_path).collect();
             Self::strip_observed_paths(&mut meta_observed, &ephemeral_refs);
             let mut plan_observed = meta_observed.clone();
-            for file in &scanned_files {
+            for file in &scanned.files {
                 plan_observed.read.insert(file.clone());
                 plan_observed.real.insert(file.clone());
             }
@@ -3674,7 +3684,16 @@ impl Workspace {
                 None
             };
             std::fs::create_dir_all(entry.parent().expect("the plans' directory")).expect("create the plans' directory");
-            if plan_cache::can_cache(&plan_observed) {
+            let inner_given = resolver_given(&resolver);
+            let source_set: std::collections::HashSet<&Path> = plan
+                .modules
+                .iter()
+                .map(|m| m.file.as_path())
+                .chain(scanned.files.iter().map(PathBuf::as_path))
+                .collect();
+            if plan_cache::can_cache(&plan_observed)
+                && let Some(plan_snap) = plan_cache::snapshot_captured(&plan_observed, &source_set, Some(scanned.taken), &scanned.captured, &inner_given)
+            {
                 self.flush_plan_store();
                 let entry_bg = entry.clone();
                 let ctx_bg = plan_cache::context_key(&resolver, &leap, &self.dir, &self.prefix);
@@ -3687,20 +3706,17 @@ impl Workspace {
                     crate::build::toml_workspace::store_lean_pkg_configs(&tc_key, &pkg_configs, &catalog_obs);
                 }
                 let catalog_entry_bg = self.workspace_catalog_entry(&resolver, &leap);
-                let catalog_bytes = serde_json::to_vec(&catalog).ok();
-                let mut sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
-                sources.extend(scanned_files);
-                let given_bg: Vec<(String, String)> = resolver_given(&resolver)
-                    .into_iter()
-                    .map(|(k, v)| (k.to_owned(), v))
-                    .collect();
+                let catalog_payload = if plan_cache::can_cache(&catalog_obs) {
+                    serde_json::to_vec(&catalog)
+                        .ok()
+                        .zip(plan_cache::snapshot_value(&catalog_obs, &inner_given))
+                } else {
+                    None
+                };
                 self.plan_store.borrow_mut().0 = Some(std::thread::spawn(move || {
-                    let given_ref: Vec<(&str, String)> = given_bg.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-                    let _ = plan_cache::store_bytes_in_context(&entry_bg, Some(&ctx_bg), &plan_bytes, &sources, &plan_observed, &given_ref);
-                    if let Some(cat_bytes) = catalog_bytes
-                        && plan_cache::can_cache(&catalog_obs)
-                    {
-                        let _ = plan_cache::store_value(&catalog_entry_bg, &cat_bytes, &catalog_obs, &given_ref);
+                    let _ = plan_cache::store_snapshot_in_context(&entry_bg, Some(&ctx_bg), &plan_bytes, &plan_observed, &plan_snap);
+                    if let Some((cat_bytes, cat_snap)) = catalog_payload {
+                        let _ = plan_cache::store_value_snapshot(&catalog_entry_bg, &cat_bytes, &catalog_obs, &cat_snap);
                     }
                     if let Some((state_bg, res_bg, leap_bg, dir_bg, prefix_bg, base_obs, ok_pairs, nc_given)) = natives_check_payload {
                         let nc_given_ref: Vec<(&str, String)> = nc_given.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
@@ -5061,11 +5077,13 @@ impl Workspace {
     /// [`Workspace::kept`] as the plan's dependency modules `dependencies`; written only when that changes it, as the
     /// plan cache observes the file.
     fn keep(&self, dependencies: &[&crate::build::plan::Module]) {
-        if write_kept_dependencies(&self.kept(), dependencies) {
+        let kept = self.kept();
+        if write_kept_dependencies(&kept, dependencies) {
             // The plan's resolver run read the list before it: the plan of the new list is the same plan, whose
-            // dependency modules the list now names.
+            // dependency modules the list now names. Refresh only `kept` so concurrent edits to source imports or
+            // workspace configuration during the build still invalidate the cached plan.
             self.flush_plan_store();
-            if let Some(entry) = self.plan_entry.borrow().as_ref() { plan_cache::refresh(entry, &resolver_given(&self.resolver_path())); }
+            if let Some(entry) = self.plan_entry.borrow().as_ref() { plan_cache::refresh_file(entry, &kept); }
         }
     }
 
@@ -8596,7 +8614,7 @@ fn try_workspace_plan_with_progress(
         && let crate::build::plan::CatalogResolve::Resolved {
             plan,
             plan_bytes,
-            scanned_files,
+            scanned,
             listed_dirs,
             checked_paths,
             real_paths,
@@ -8608,7 +8626,7 @@ fn try_workspace_plan_with_progress(
             let kept_abs = std::path::absolute(&kept).unwrap_or(kept);
             obs.read.insert(kept_abs.clone());
             obs.stat.insert(kept_abs);
-            for file in &scanned_files {
+            for file in &scanned.files {
                 obs.read.insert(file.clone());
                 obs.real.insert(file.clone());
             }
@@ -8622,12 +8640,18 @@ fn try_workspace_plan_with_progress(
             for path in real_paths {
                 obs.real.insert(path);
             }
-            if plan_cache::can_cache(&obs) {
-                let mut sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
-                sources.extend(scanned_files);
+            let source_set: std::collections::HashSet<&Path> = plan
+                .modules
+                .iter()
+                .map(|m| m.file.as_path())
+                .chain(scanned.files.iter().map(PathBuf::as_path))
+                .collect();
+            if plan_cache::can_cache(&obs)
+                && let Some(snap) = plan_cache::snapshot_captured(&obs, &source_set, Some(scanned.taken), &scanned.captured, &given)
+            {
                 let ctx = plan_cache::context_key(&resolver_path, &leap, &ws.dir, &ws.prefix);
                 let _ = std::fs::create_dir_all(entry.parent().expect("plans dir"));
-                plan_cache::store_bytes_in_context(&entry, Some(&ctx), &plan_bytes, &sources, &obs, &given);
+                plan_cache::store_snapshot_in_context(&entry, Some(&ctx), &plan_bytes, &obs, &snap);
             }
         }
         return Ok(plan);
@@ -8671,20 +8695,27 @@ fn try_workspace_plan_with_progress(
     let mut meta: crate::build::plan::WorkspaceMeta = serde_json::from_slice(&meta_bytes)
         .map_err(|e| format!("{}: {e}", meta_out.display()))?;
     let pkg_configs = std::mem::take(&mut meta.pkg_configs);
-    let (plan, scanned_files) = crate::build::plan::resolve_from_meta(meta, &ws.kept(), &ws.dir)?;
+    let (plan, scanned) = crate::build::plan::resolve_from_meta(meta, &ws.kept(), &ws.dir)?;
     let json = serde_json::to_vec(&plan).expect("serialize build plan");
     if let Some(ref mut obs) = observed {
         if output.is_empty() && !ws.lake_config_dir().join("has-messages").exists() {
             crate::build::toml_workspace::store_lean_pkg_configs(&tc_key, &pkg_configs, obs);
         }
-        for file in scanned_files {
+        for file in &scanned.files {
             obs.read.insert(file.clone());
-            obs.real.insert(file);
+            obs.real.insert(file.clone());
         }
-        let sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
-        let ctx = plan_cache::context_key(&resolver, &leap, &ws.dir, &ws.prefix);
-        let _ = std::fs::create_dir_all(entry.parent().expect("plans dir"));
-        plan_cache::store_bytes_in_context(&entry, Some(&ctx), &json, &sources, obs, &given);
+        let source_set: std::collections::HashSet<&Path> = plan
+            .modules
+            .iter()
+            .map(|m| m.file.as_path())
+            .chain(scanned.files.iter().map(PathBuf::as_path))
+            .collect();
+        if let Some(snap) = plan_cache::snapshot_captured(obs, &source_set, Some(scanned.taken), &scanned.captured, &given) {
+            let ctx = plan_cache::context_key(&resolver, &leap, &ws.dir, &ws.prefix);
+            let _ = std::fs::create_dir_all(entry.parent().expect("plans dir"));
+            plan_cache::store_snapshot_in_context(&entry, Some(&ctx), &json, obs, &snap);
+        }
     }
     Ok(plan)
 }
