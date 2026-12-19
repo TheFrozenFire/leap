@@ -16,7 +16,7 @@ use smallvec::SmallVec;
 
 /// Which `Lean.Meta.Grind` builtin simproc a `LeanSimproc` entry corresponds to, when handled natively
 /// in exact discrimination-tree order instead of crossing the Lean callback boundary.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum GrindSimproc {
     UnfoldReducible,
     ReducePreMatchCond,
@@ -34,7 +34,7 @@ pub enum GrindSimproc {
 }
 
 /// Which arithmetic instance normalizer in `Lean.Meta.Grind.Arith`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum GrindArithInst {
     NatAdd,
     NatMul,

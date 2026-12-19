@@ -1987,13 +1987,22 @@ fn lean_term_go<C: Core>(
     Ok(r)
 }
 
+/// Per-call state for `instantiate_native_cached`: reusable term memoization plus the pending goals
+/// already determined non-resolvable in the current instantiation pass.
+struct NativeInstState<'a> {
+    cache: &'a mut FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>)>,
+    unresolvable: &'a mut rustc_hash::FxHashSet<u32>,
+}
+
 /// `instantiateMVars e`: each largest subterm with metavariables that the engine knows instantiated by the engine.
 pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>> {
     if (expr_flags(rt, e)? >> 41) & 3 == 0 {
         return Ok(e.to_owned());
     }
     let mut cache = FxHashMap::default();
-    instantiate_native_cached(rt, e, &mut cache, false, true)
+    let mut unresolvable = rustc_hash::FxHashSet::default();
+    let mut state = NativeInstState { cache: &mut cache, unresolvable: &mut unresolvable };
+    instantiate_native_cached(rt, e, &mut state, false, true)
 }
 
 /// `f args` with leading lambdas (and intervening metadata / zeta-reduced lets) applied (`Expr.betaRev (useZeta := true)`).
@@ -2024,7 +2033,7 @@ fn beta_zeta_lean<C: Core>(rt: &mut Rt<H<C>>, f: E, args: &[E]) -> R<Obj<lean::E
 fn try_subst_native_mvar_head<C: Core>(
     rt: &mut Rt<H<C>>,
     m: E,
-    native_cache: &mut FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>)>,
+    state: &mut NativeInstState<'_>,
 ) -> R<Option<Obj<lean::Expr>>> {
     let Some(h) = head_mvar(rt, m)? else { return Ok(None) };
     let ExprView::Mvar(v) = h.view(rt)? else { unreachable!("head_mvar returns Mvar") };
@@ -2034,7 +2043,7 @@ fn try_subst_native_mvar_head<C: Core>(
     };
     if rt.elab().m.assignment(mid).is_some() {
         let mvar_expr = rt.elab().m.st().mvar(mid);
-        let val_native = rt.elab().m.instantiate_mvars(mvar_expr);
+        let val_native = rt.elab().m.instantiate_mvars_with_unresolvable(mvar_expr, state.unresolvable);
         let head = lean_term(rt, val_native)?;
         if h.same(m) {
             return Ok(Some(head));
@@ -2042,35 +2051,29 @@ fn try_subst_native_mvar_head<C: Core>(
         let args = spine_args(rt, m)?;
         let inst_args = args
             .iter()
-            .map(|&a| instantiate_native_cached(rt, a, native_cache, false, false))
+            .map(|&a| instantiate_native_cached(rt, a, state, false, false))
             .collect::<R<smallvec::SmallVec<[Obj<lean::Expr>; 8]>>>()?;
         let inst_refs: smallvec::SmallVec<[E; 8]> = inst_args.iter().map(Obj::borrow).collect();
         let res = beta_zeta_lean(rt, head.borrow(), &inst_refs)?;
         drop(inst_refs);
         drop(inst_args);
         if !res.borrow().same(m) && (expr_flags(rt, res.borrow())? >> 41) & 3 != 0 {
-            return instantiate_native_cached(rt, res.borrow(), native_cache, false, false).map(Some);
+            return instantiate_native_cached(rt, res.borrow(), state, false, false).map(Some);
         }
         return Ok(Some(res));
     }
-    let Some(delayed) = rt.elab().m.delayed(mid).cloned() else {
+    if rt.elab().m.delayed(mid).is_none() {
+        return Ok(None);
+    }
+    let is_app = !h.same(m);
+    let args = if is_app { spine_args(rt, m)? } else { smallvec::SmallVec::new() };
+    let Some((n, body_native)) = rt.elab().m.resolve_delayed_mvar(mid, args.len(), is_app, state.unresolvable) else {
         return Ok(None);
     };
-    let n = delayed.fvars.len();
-    let args = if h.same(m) { smallvec::SmallVec::new() } else { spine_args(rt, m)? };
-    if args.len() < n {
-        return Ok(None);
-    }
-    let pending_expr = rt.elab().m.st().mvar(delayed.pending);
-    let val_native = rt.elab().m.instantiate_mvars(pending_expr);
-    if rt.elab().m.st_ref().ex.has_mvar(val_native) {
-        return Ok(None);
-    }
-    let body_native = rt.elab().m.st().abstract_fvars(val_native, &delayed.fvars);
     let body = lean_term(rt, body_native)?;
     let inst_args = args
         .iter()
-        .map(|&a| instantiate_native_cached(rt, a, native_cache, false, false))
+        .map(|&a| instantiate_native_cached(rt, a, state, false, false))
         .collect::<R<smallvec::SmallVec<[Obj<lean::Expr>; 8]>>>()?;
     let inst_refs: smallvec::SmallVec<[E; 8]> = inst_args.iter().map(Obj::borrow).collect();
     let r = if n == 0 { body } else { instantiate(rt, body.borrow(), 0, &inst_refs[..n], true)? };
@@ -2079,18 +2082,13 @@ fn try_subst_native_mvar_head<C: Core>(
     } else {
         r
     };
-    drop(inst_refs);
-    drop(inst_args);
-    if !res.borrow().same(m) && (expr_flags(rt, res.borrow())? >> 41) & 3 != 0 {
-        return instantiate_native_cached(rt, res.borrow(), native_cache, false, false).map(Some);
-    }
     Ok(Some(res))
 }
 
 fn instantiate_native_cached<C: Core>(
     rt: &mut Rt<H<C>>,
     m: E,
-    native_cache: &mut FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>)>,
+    state: &mut NativeInstState<'_>,
     in_app_head: bool,
     root: bool,
 ) -> R<Obj<lean::Expr>> {
@@ -2106,14 +2104,14 @@ fn instantiate_native_cached<C: Core>(
         return Ok(m.to_owned());
     }
     let cacheable = root || m.is_shared();
-    if cacheable && !native_cache.is_empty() && let Some((_, r)) = native_cache.get(&m.addr()) {
+    if cacheable && !state.cache.is_empty() && let Some((_, r)) = state.cache.get(&m.addr()) {
         return Ok(r.clone());
     }
     if er.is_external() && let Some(x) = known_expr(&mut rt.host, m)? {
-        let r = rt.elab().m.instantiate_mvars(x);
+        let r = rt.elab().m.instantiate_mvars_with_unresolvable(x, state.unresolvable);
         let out = if r == x { m.to_owned() } else { lean_term(rt, r)? };
         if cacheable {
-            native_cache.insert(m.addr(), (m.to_owned(), out.clone()));
+            state.cache.insert(m.addr(), (m.to_owned(), out.clone()));
         }
         return Ok(out);
     }
@@ -2160,8 +2158,8 @@ fn instantiate_native_cached<C: Core>(
                 m.to_owned()
             }
         }
-        ExprView::Mvar(_) if expr_mvars => {
-            if let Some(sub) = try_subst_native_mvar_head(rt, m, native_cache)? {
+        ExprView::Mvar(_) if expr_mvars && !in_app_head => {
+            if let Some(sub) = try_subst_native_mvar_head(rt, m, state)? {
                 sub
             } else {
                 m.to_owned()
@@ -2178,12 +2176,12 @@ fn instantiate_native_cached<C: Core>(
             if expr_mvars
                 && !in_app_head
                 && fn_has_emvar
-                && let Some(sub) = try_subst_native_mvar_head(rt, m, native_cache)?
+                && let Some(sub) = try_subst_native_mvar_head(rt, m, state)?
             {
                 sub
             } else {
-                let a = instantiate_native_cached(rt, x, native_cache, true, false)?;
-                let b = instantiate_native_cached(rt, y, native_cache, false, false)?;
+                let a = instantiate_native_cached(rt, x, state, true, false)?;
+                let b = instantiate_native_cached(rt, y, state, false, false)?;
                 if a.borrow().same(x) && b.borrow().same(y) {
                     drop((a, b));
                     m.to_owned()
@@ -2194,8 +2192,8 @@ fn instantiate_native_cached<C: Core>(
         }
         ExprView::Lam(v) => {
             let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-            let ty = instantiate_native_cached(rt, x, native_cache, false, false)?;
-            let b = instantiate_native_cached(rt, y, native_cache, false, false)?;
+            let ty = instantiate_native_cached(rt, x, state, false, false)?;
+            let b = instantiate_native_cached(rt, y, state, false, false)?;
             if ty.borrow().same(x) && b.borrow().same(y) {
                 drop((ty, b));
                 m.to_owned()
@@ -2207,8 +2205,8 @@ fn instantiate_native_cached<C: Core>(
         }
         ExprView::ForallE(v) => {
             let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-            let ty = instantiate_native_cached(rt, x, native_cache, false, false)?;
-            let b = instantiate_native_cached(rt, y, native_cache, false, false)?;
+            let ty = instantiate_native_cached(rt, x, state, false, false)?;
+            let b = instantiate_native_cached(rt, y, state, false, false)?;
             if ty.borrow().same(x) && b.borrow().same(y) {
                 drop((ty, b));
                 m.to_owned()
@@ -2220,9 +2218,9 @@ fn instantiate_native_cached<C: Core>(
         }
         ExprView::LetE(v) => {
             let (x, y, z) = (v.type_(rt)?, v.value(rt)?, v.body(rt)?);
-            let ty = instantiate_native_cached(rt, x, native_cache, false, false)?;
-            let val = instantiate_native_cached(rt, y, native_cache, false, false)?;
-            let b = instantiate_native_cached(rt, z, native_cache, false, false)?;
+            let ty = instantiate_native_cached(rt, x, state, false, false)?;
+            let val = instantiate_native_cached(rt, y, state, false, false)?;
+            let b = instantiate_native_cached(rt, z, state, false, false)?;
             if ty.borrow().same(x) && val.borrow().same(y) && b.borrow().same(z) {
                 drop((ty, val, b));
                 m.to_owned()
@@ -2234,7 +2232,7 @@ fn instantiate_native_cached<C: Core>(
         }
         ExprView::Mdata(v) => {
             let old = v.expr(rt)?;
-            let x = instantiate_native_cached(rt, old, native_cache, false, false)?;
+            let x = instantiate_native_cached(rt, old, state, false, false)?;
             if x.borrow().same(old) {
                 drop(x);
                 m.to_owned()
@@ -2245,7 +2243,7 @@ fn instantiate_native_cached<C: Core>(
         }
         ExprView::Proj(v) => {
             let old = v.struct_(rt)?;
-            let x = instantiate_native_cached(rt, old, native_cache, false, false)?;
+            let x = instantiate_native_cached(rt, old, state, false, false)?;
             if x.borrow().same(old) {
                 drop(x);
                 m.to_owned()
@@ -2258,7 +2256,7 @@ fn instantiate_native_cached<C: Core>(
         _ => m.to_owned(),
     };
     if cacheable {
-        native_cache.insert(m.addr(), (m.to_owned(), r.clone()));
+        state.cache.insert(m.addr(), (m.to_owned(), r.clone()));
     }
     Ok(r)
 }
@@ -2782,7 +2780,12 @@ fn instantiate_live_mvars_with<C: Core>(
     let out = if (expr_flags(rt, lean.borrow())? >> 41) & 3 == 0 {
         lean
     } else {
-        let e2 = instantiate_native_cached(rt, lean.borrow(), &mut cache.native_terms, false, true)?;
+        let mut unresolvable = rustc_hash::FxHashSet::default();
+        let mut native_state = NativeInstState {
+            cache: &mut cache.native_terms,
+            unresolvable: &mut unresolvable,
+        };
+        let e2 = instantiate_native_cached(rt, lean.borrow(), &mut native_state, false, true)?;
         if expr_flags(rt, e2.borrow())? & (1 << 41) != 0
             && !(cache.e_assign_empty && cache.d_assign_empty)
             && !(lean_pass_ran && e2.borrow().same(lean.borrow()))
@@ -2792,7 +2795,7 @@ fn instantiate_live_mvars_with<C: Core>(
                 mctx,
                 e2.borrow(),
                 &mut cache.full,
-                Some(&mut cache.native_terms),
+                Some(&mut native_state),
                 false,
                 true,
             )?
@@ -2811,12 +2814,17 @@ fn instantiate_assignments<C: Core, const FROZEN: bool>(rt: &mut Rt<H<C>>, mctx:
     }
     if !FROZEN {
         let mut native_cache = FxHashMap::default();
-        let e2 = instantiate_native_cached(rt, e, &mut native_cache, false, true)?;
+        let mut unresolvable = rustc_hash::FxHashSet::default();
+        let mut native_state = NativeInstState {
+            cache: &mut native_cache,
+            unresolvable: &mut unresolvable,
+        };
+        let e2 = instantiate_native_cached(rt, e, &mut native_state, false, true)?;
         if expr_flags(rt, e2.borrow())? & (1 << 41) == 0 {
             return Ok(e2);
         }
         let mut done = Instantiated::default();
-        return inst_assign_go::<C, false>(rt, mctx, e2.borrow(), &mut done, Some(&mut native_cache), false, true);
+        return inst_assign_go::<C, false>(rt, mctx, e2.borrow(), &mut done, Some(&mut native_state), false, true);
     }
     if let Some(mut done) = rt.host.frozen_mctxs.take_inst_cache(mctx) {
         if let Some((_, r)) = done.terms.get(&e.addr()) {
@@ -2837,7 +2845,7 @@ fn instantiate_assignments_in<C: Core, const FROZEN: bool>(
     mctx: Ref<lean::MetavarContext>,
     e: E,
     done: &mut Instantiated,
-    mut native_cache: Option<&mut FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>)>>,
+    mut native_state: Option<&mut NativeInstState<'_>>,
 ) -> R<Obj<lean::Expr>> {
     if let Some((_, r)) = done.terms.get(&e.addr()) {
         return Ok(r.clone());
@@ -2845,8 +2853,8 @@ fn instantiate_assignments_in<C: Core, const FROZEN: bool>(
     let instantiated;
     let given = e;
     let e = if FROZEN { e } else {
-        instantiated = match native_cache.as_deref_mut() {
-            Some(nc) => instantiate_native_cached(rt, e, nc, false, true)?,
+        instantiated = match native_state.as_deref_mut() {
+            Some(ns) => instantiate_native_cached(rt, e, ns, false, true)?,
             None => instantiate_mvars(rt, e)?,
         };
         instantiated.borrow()
@@ -2857,7 +2865,7 @@ fn instantiate_assignments_in<C: Core, const FROZEN: bool>(
         done.terms.insert(given.addr(), (given.to_owned(), out.clone()));
         return Ok(out);
     }
-    let r = inst_assign_go::<C, FROZEN>(rt, mctx, e, done, native_cache, false, false)?;
+    let r = inst_assign_go::<C, FROZEN>(rt, mctx, e, done, native_state, false, false)?;
     done.terms.insert(given.addr(), (given.to_owned(), r.clone()));
     Ok(r)
 }
@@ -2869,20 +2877,20 @@ fn try_subst_mvar_head<C: Core, const FROZEN: bool>(
     mctx: Ref<lean::MetavarContext>,
     m: E,
     done: &mut Instantiated,
-    mut native_cache: Option<&mut FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>)>>,
+    mut native_state: Option<&mut NativeInstState<'_>>,
 ) -> R<Option<Obj<lean::Expr>>> {
     let Some(h) = head_mvar(rt, m)? else { return Ok(None) };
     let ExprView::Mvar(v) = h.view(rt)? else { unreachable!("head_mvar returns Mvar") };
     let name = v.mvar_id(rt)?;
     if let Some(value) = super::phm::id_value(mctx.e_assignment(), name) {
-        let value = instantiate_assignments_in::<C, FROZEN>(rt, mctx, value, done, native_cache.as_deref_mut())?;
+        let value = instantiate_assignments_in::<C, FROZEN>(rt, mctx, value, done, native_state.as_deref_mut())?;
         if h.same(m) {
             return Ok(Some(value));
         }
         let args = spine_args(rt, m)?;
         let args = args
             .iter()
-            .map(|&a| instantiate_assignments_in::<C, FROZEN>(rt, mctx, a, done, native_cache.as_deref_mut()))
+            .map(|&a| instantiate_assignments_in::<C, FROZEN>(rt, mctx, a, done, native_state.as_deref_mut()))
             .collect::<R<smallvec::SmallVec<[Obj<lean::Expr>; 8]>>>()?;
         let args: smallvec::SmallVec<[E; 8]> = args.iter().map(Obj::borrow).collect();
         return beta(rt, value.borrow(), &args).map(Some);
@@ -2898,7 +2906,7 @@ fn try_subst_mvar_head<C: Core, const FROZEN: bool>(
         Some((_, value, body)) => (value.clone(), body.clone()),
         None => {
             let pending = mk_mvar(pending.to_owned());
-            let value = instantiate_assignments_in::<C, FROZEN>(rt, mctx, pending.borrow(), done, native_cache.as_deref_mut());
+            let value = instantiate_assignments_in::<C, FROZEN>(rt, mctx, pending.borrow(), done, native_state.as_deref_mut());
             drop(pending);
             let value = value?;
             done.pending.insert(a.addr(), (a.to_owned(), value.clone(), None));
@@ -2924,7 +2932,7 @@ fn try_subst_mvar_head<C: Core, const FROZEN: bool>(
     drop(value);
     let args = args
         .iter()
-        .map(|&a| instantiate_assignments_in::<C, FROZEN>(rt, mctx, a, done, native_cache.as_deref_mut()))
+        .map(|&a| instantiate_assignments_in::<C, FROZEN>(rt, mctx, a, done, native_state.as_deref_mut()))
         .collect::<R<smallvec::SmallVec<[Obj<lean::Expr>; 8]>>>()?;
     let args: smallvec::SmallVec<[E; 8]> = args.iter().map(Obj::borrow).collect();
     let r = instantiate(rt, body.borrow(), 0, &args[..n], true)?;
@@ -2936,7 +2944,7 @@ fn inst_assign_go<C: Core, const FROZEN: bool>(
     mctx: Ref<lean::MetavarContext>,
     m: E,
     done: &mut Instantiated,
-    mut native_cache: Option<&mut FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>)>>,
+    mut native_state: Option<&mut NativeInstState<'_>>,
     in_app_head: bool,
     root: bool,
 ) -> R<Obj<lean::Expr>> {
@@ -2976,25 +2984,25 @@ fn inst_assign_go<C: Core, const FROZEN: bool>(
                 } else { m.to_owned() }
             }
             ExprView::Mvar(_) if expr_mvars => {
-                if let Some(sub) = try_subst_mvar_head::<C, FROZEN>(rt, mctx, m, done, native_cache.as_deref_mut())? { sub } else { m.to_owned() }
+                if let Some(sub) = try_subst_mvar_head::<C, FROZEN>(rt, mctx, m, done, native_state.as_deref_mut())? { sub } else { m.to_owned() }
             }
             ExprView::App(v) => {
                 if expr_mvars && !in_app_head
-                    && let Some(sub) = try_subst_mvar_head::<C, FROZEN>(rt, mctx, m, done, native_cache.as_deref_mut())?
+                    && let Some(sub) = try_subst_mvar_head::<C, FROZEN>(rt, mctx, m, done, native_state.as_deref_mut())?
                 {
                     sub
                 } else {
                     let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
-                    let a = inst_assign_go::<C, FROZEN>(rt, mctx, x, done, native_cache.as_deref_mut(), true, false)?;
-                    let b = inst_assign_go::<C, FROZEN>(rt, mctx, y, done, native_cache.as_deref_mut(), false, false)?;
+                    let a = inst_assign_go::<C, FROZEN>(rt, mctx, x, done, native_state.as_deref_mut(), true, false)?;
+                    let b = inst_assign_go::<C, FROZEN>(rt, mctx, y, done, native_state.as_deref_mut(), false, false)?;
                     if a.borrow().same(x) && b.borrow().same(y) { drop((a, b)); m.to_owned() }
                     else { mk_app(rt, a, b)? }
                 }
             }
             ExprView::Lam(v) => {
                 let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-                let ty = inst_assign_go::<C, FROZEN>(rt, mctx, x, done, native_cache.as_deref_mut(), false, false)?;
-                let b = inst_assign_go::<C, FROZEN>(rt, mctx, y, done, native_cache.as_deref_mut(), false, false)?;
+                let ty = inst_assign_go::<C, FROZEN>(rt, mctx, x, done, native_state.as_deref_mut(), false, false)?;
+                let b = inst_assign_go::<C, FROZEN>(rt, mctx, y, done, native_state.as_deref_mut(), false, false)?;
                 if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); m.to_owned() }
                 else {
                     let n = v.binder_name(rt)?.to_owned();
@@ -3004,8 +3012,8 @@ fn inst_assign_go<C: Core, const FROZEN: bool>(
             }
             ExprView::ForallE(v) => {
                 let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
-                let ty = inst_assign_go::<C, FROZEN>(rt, mctx, x, done, native_cache.as_deref_mut(), false, false)?;
-                let b = inst_assign_go::<C, FROZEN>(rt, mctx, y, done, native_cache.as_deref_mut(), false, false)?;
+                let ty = inst_assign_go::<C, FROZEN>(rt, mctx, x, done, native_state.as_deref_mut(), false, false)?;
+                let b = inst_assign_go::<C, FROZEN>(rt, mctx, y, done, native_state.as_deref_mut(), false, false)?;
                 if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); m.to_owned() }
                 else {
                     let n = v.binder_name(rt)?.to_owned();
@@ -3015,9 +3023,9 @@ fn inst_assign_go<C: Core, const FROZEN: bool>(
             }
             ExprView::LetE(v) => {
                 let (x, y, z) = (v.type_(rt)?, v.value(rt)?, v.body(rt)?);
-                let ty = inst_assign_go::<C, FROZEN>(rt, mctx, x, done, native_cache.as_deref_mut(), false, false)?;
-                let val = inst_assign_go::<C, FROZEN>(rt, mctx, y, done, native_cache.as_deref_mut(), false, false)?;
-                let b = inst_assign_go::<C, FROZEN>(rt, mctx, z, done, native_cache.as_deref_mut(), false, false)?;
+                let ty = inst_assign_go::<C, FROZEN>(rt, mctx, x, done, native_state.as_deref_mut(), false, false)?;
+                let val = inst_assign_go::<C, FROZEN>(rt, mctx, y, done, native_state.as_deref_mut(), false, false)?;
+                let b = inst_assign_go::<C, FROZEN>(rt, mctx, z, done, native_state.as_deref_mut(), false, false)?;
                 if ty.borrow().same(x) && val.borrow().same(y) && b.borrow().same(z) { drop((ty, val, b)); m.to_owned() }
                 else {
                     let n = v.decl_name(rt)?.to_owned();
@@ -3027,13 +3035,13 @@ fn inst_assign_go<C: Core, const FROZEN: bool>(
             }
             ExprView::Mdata(v) => {
                 let old = v.expr(rt)?;
-                let x = inst_assign_go::<C, FROZEN>(rt, mctx, old, done, native_cache.as_deref_mut(), false, false)?;
+                let x = inst_assign_go::<C, FROZEN>(rt, mctx, old, done, native_state.as_deref_mut(), false, false)?;
                 if x.borrow().same(old) { drop(x); m.to_owned() }
                 else { let d = v.data(rt)?.to_owned(); mk_mdata(rt, d, x)? }
             }
             ExprView::Proj(v) => {
                 let old = v.struct_(rt)?;
-                let x = inst_assign_go::<C, FROZEN>(rt, mctx, old, done, native_cache.as_deref_mut(), false, false)?;
+                let x = inst_assign_go::<C, FROZEN>(rt, mctx, old, done, native_state.as_deref_mut(), false, false)?;
                 if x.borrow().same(old) { drop(x); m.to_owned() }
                 else { let s = v.type_name(rt)?.to_owned(); let i = v.idx(rt)?.to_owned(); mk_proj(rt, s, i, x)? }
             }
@@ -3353,6 +3361,111 @@ mod tests {
                 // Bare unassigned mvar exercises the exact `lean_pass_ran && e2.same(lean)` path.
                 let r5c = instantiate_live_mvars(rt, mctx_assigned.borrow(), unass_mvar.borrow()).unwrap();
                 assert!(r5c.borrow().same(unass_mvar.borrow()));
+
+                // 5. Nested delayed assignments: compare both resulting expression and pending-goal write-back
+                // against `Meta::instantiate_mvars` (unresolvable outer writes back; resolvable outer does not).
+                let un_ty = rt.elab().m.st().pi(crate::name::Name::ANON, crate::expr::BI::Default, prop_nat, prop_nat);
+                let bin_ty = rt.elab().m.st().pi(crate::name::Name::ANON, crate::expr::BI::Default, prop_nat, un_ty);
+                let pair_n = rt.elab().m.n("pair");
+                let pair_fv = rt.elab().m.push_local(pair_n, bin_ty, None, crate::expr::BI::Default, false);
+                let g_n = rt.elab().m.n("g");
+                let g_fv = rt.elab().m.push_local(g_n, un_ty, None, crate::expr::BI::Default, false);
+                let a_n = rt.elab().m.n("a");
+                let a_fv = rt.elab().m.push_local(a_n, prop_nat, None, crate::expr::BI::Default, false);
+                let b_n = rt.elab().m.n("b");
+                let b_fv = rt.elab().m.push_local(b_n, prop_nat, None, crate::expr::BI::Default, false);
+                let y_n = rt.elab().m.n("y");
+                let y_fv = rt.elab().m.push_local(y_n, prop_nat, None, crate::expr::BI::Default, false);
+                let y_id = rt.elab().m.fvar_id(y_fv);
+
+                // 5a. Non-resolvable outer: `?outer #[x] := ?p`, `?p := ?inner ?u`, `?inner #[y] := ?q`, `?q := Prop`,
+                // `?u` unassigned. First call keeps `?outer a` (and `?outer b` in a pair) AND writes back `?p := Prop`.
+                let u_mvar = rt.elab().m.new_mvar(prop_nat, crate::meta::MKind::Natural);
+                let inner_e = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                let crate::expr::E::MVar(inner_id) = rt.elab().m.st_ref().get(inner_e) else { unreachable!() };
+                let q_e = rt.elab().m.new_mvar(prop_nat, crate::meta::MKind::SyntheticOpaque);
+                let crate::expr::E::MVar(q_id) = rt.elab().m.st_ref().get(q_e) else { unreachable!() };
+                rt.elab().m.assign_delayed(inner_id, vec![y_id], q_id);
+                rt.elab().m.assign(q_id, prop_nat);
+
+                let outer_e = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                let crate::expr::E::MVar(outer_id) = rt.elab().m.st_ref().get(outer_e) else { unreachable!() };
+                let p_e = rt.elab().m.new_mvar(prop_nat, crate::meta::MKind::SyntheticOpaque);
+                let crate::expr::E::MVar(p_id) = rt.elab().m.st_ref().get(p_e) else { unreachable!() };
+                rt.elab().m.assign_delayed(outer_id, vec![fx_id], p_id);
+                let inner_u = rt.elab().m.st().app(inner_e, u_mvar);
+                rt.elab().m.assign(p_id, inner_u);
+
+                let outer_a_nat = rt.elab().m.st().app(outer_e, a_fv);
+                let outer_b_nat = rt.elab().m.st().app(outer_e, b_fv);
+                let pair_outer_nat = rt.elab().m.st().apps(pair_fv, &[outer_a_nat, outer_b_nat]);
+
+                // Reference run on native `Meta::instantiate_mvars`.
+                let saved = rt.elab().m.save();
+                let ref_first = rt.elab().m.instantiate_mvars(pair_outer_nat);
+                let ref_p_after_first = rt.elab().m.assignment(p_id);
+                let ref_second = rt.elab().m.instantiate_mvars(pair_outer_nat);
+                rt.elab().m.restore(saved);
+                assert_eq!(ref_first, pair_outer_nat);
+                assert_eq!(ref_p_after_first, Some(prop_nat));
+                assert_eq!(ref_second, rt.elab().m.st().apps(pair_fv, &[prop_nat, prop_nat]));
+
+                // Live Lean run (fresh non-external App nodes matching `pair (?outer a) (?outer b)`).
+                let outer_obj = mk_mvar(super::super::handles::mvar_name(&mut rt.host, outer_id));
+                let pair_obj = constructors::mk_fvar(super::super::handles::fvar_name(&mut rt.host, rt.elab().m.fvar_id(pair_fv)));
+                let a_obj = constructors::mk_fvar(super::super::handles::fvar_name(&mut rt.host, rt.elab().m.fvar_id(a_fv)));
+                let b_obj = constructors::mk_fvar(super::super::handles::fvar_name(&mut rt.host, rt.elab().m.fvar_id(b_fv)));
+                let outer_a_obj = mk_app(rt, outer_obj.clone(), a_obj.clone()).unwrap();
+                let outer_b_obj = mk_app(rt, outer_obj, b_obj).unwrap();
+                let pair_outer_obj = mk_app(rt, mk_app(rt, pair_obj.clone(), outer_a_obj).unwrap(), outer_b_obj).unwrap();
+
+                let live_first = instantiate_live_mvars(rt, mctx.borrow(), pair_outer_obj.borrow()).unwrap();
+                assert!(eq(rt, live_first.borrow(), pair_outer_obj.borrow(), false).unwrap(),
+                    "first live call must keep unresolvable nested outer delayed applications");
+                assert_eq!(rt.elab().m.assignment(p_id), ref_p_after_first,
+                    "first live call must write back normalized pending assignment matching native engine");
+
+                let live_second = instantiate_live_mvars(rt, mctx.borrow(), pair_outer_obj.borrow()).unwrap();
+                let exp_second = lean_term(rt, ref_second).unwrap();
+                assert!(eq(rt, live_second.borrow(), exp_second.borrow(), false).unwrap(),
+                    "second live call must invalidate cache after write-back and match native engine");
+
+                // 5b. Resolvable outer: `?res #[x] := ?p_res`, `?p_res := pair (?inner2 x) x`,
+                // `?inner2 #[y] := ?q2`, `?q2 := g y`. Must resolve AND suppress write-back on `?p_res` and `?q2`.
+                let inner2_e = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                let crate::expr::E::MVar(inner2_id) = rt.elab().m.st_ref().get(inner2_e) else { unreachable!() };
+                let q2_e = rt.elab().m.new_mvar(prop_nat, crate::meta::MKind::SyntheticOpaque);
+                let crate::expr::E::MVar(q2_id) = rt.elab().m.st_ref().get(q2_e) else { unreachable!() };
+                rt.elab().m.assign_delayed(inner2_id, vec![y_id], q2_id);
+                let gy = rt.elab().m.st().app(g_fv, y_fv);
+                rt.elab().m.assign(q2_id, gy);
+
+                let res_e = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                let crate::expr::E::MVar(res_id) = rt.elab().m.st_ref().get(res_e) else { unreachable!() };
+                let p_res_e = rt.elab().m.new_mvar(prop_nat, crate::meta::MKind::SyntheticOpaque);
+                let crate::expr::E::MVar(p_res_id) = rt.elab().m.st_ref().get(p_res_e) else { unreachable!() };
+                rt.elab().m.assign_delayed(res_id, vec![fx_id], p_res_id);
+                let inner2_x = rt.elab().m.st().app(inner2_e, fx);
+                let p_res_orig = rt.elab().m.st().apps(pair_fv, &[inner2_x, fx]);
+                rt.elab().m.assign(p_res_id, p_res_orig);
+
+                let res_a_nat = rt.elab().m.st().app(res_e, a_fv);
+                let saved2 = rt.elab().m.save();
+                let ref_res = rt.elab().m.instantiate_mvars(res_a_nat);
+                let ref_p_res = rt.elab().m.assignment(p_res_id);
+                let ref_q2 = rt.elab().m.assignment(q2_id);
+                rt.elab().m.restore(saved2);
+
+                let res_obj = mk_mvar(super::super::handles::mvar_name(&mut rt.host, res_id));
+                let res_a_obj = mk_app(rt, res_obj, a_obj).unwrap();
+                let live_res = instantiate_live_mvars(rt, mctx.borrow(), res_a_obj.borrow()).unwrap();
+                let exp_res = lean_term(rt, ref_res).unwrap();
+                assert!(eq(rt, live_res.borrow(), exp_res.borrow(), false).unwrap(),
+                    "resolvable nested delayed assignment must match native engine");
+                assert_eq!(rt.elab().m.assignment(p_res_id), ref_p_res,
+                    "resolvable nested delayed assignment must not write back into outer pending goal");
+                assert_eq!(rt.elab().m.assignment(q2_id), ref_q2,
+                    "resolvable nested delayed assignment must not write back into inner pending goal");
             });
         }).unwrap().join().unwrap();
     }
