@@ -9,6 +9,10 @@
 
 #define LEAN_VERSION_STRING "4.36.0"
 
+#if defined(__x86_64__)
 #define LEAN_PLATFORM_TARGET "x86_64-unknown-linux-gnu"
+#else
+#error "leap has no platform target for this architecture"
+#endif
 
 #define LEAN_MANUAL_ROOT "https://lean-lang.org/doc/reference/4.36.0/"

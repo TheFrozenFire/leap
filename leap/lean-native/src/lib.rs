@@ -227,15 +227,31 @@ pub fn compiler_id() -> [u8; 32] {
     h.update(include_bytes!("../../lean-rt/src/prog.rs"));
     h.update(&lean_rt::native::VERSION.to_le_bytes());
     h.update(&[lean_rt::native::CHECKED as u8, lean_rt::native::HEAP_CHECK as u8]);
-    h.update(OPT.join(" ").as_bytes());
+    h.update(opt_args().join(" ").as_bytes());
     *h.finalize().as_bytes()
 }
 
-const OPT: &[&str] = &["-O3", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3"];
-const LLC: &[&str] = &["-O3", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3", "-relocation-model=pic", "-filetype=obj"];
+/// `opt` flags for this build's architecture. `compiler_id` hashes them, so a different triple or CPU is a different library.
+fn opt_args() -> Vec<String> {
+    vec![
+        "-O3".to_string(),
+        format!("-mtriple={}", lean_rt::arch::TARGET.triple),
+        format!("-mcpu={}", lean_rt::arch::TARGET.cpu),
+    ]
+}
+
+fn llc_args() -> Vec<String> {
+    let mut args = opt_args();
+    args.extend(["-relocation-model=pic".to_string(), "-filetype=obj".to_string()]);
+    args
+}
+
+fn rustlib_bin() -> PathBuf {
+    PathBuf::from(format!("lib/rustlib/{}/bin", lean_rt::arch::TARGET.rustlib))
+}
 
 /// Where the toolchain's LLVM tools are, found once per process.
-/// A packaged release bundles `opt`, `llc` and `rust-lld` under `<release>/sysroot/lib/rustlib/x86_64-unknown-linux-gnu/bin`
+/// A packaged release bundles `opt`, `llc` and `rust-lld` under `<release>/sysroot/lib/rustlib/<target>/bin`
 /// beside `bin/leap-elab`; development builds outside a release fall back to `rustc --print sysroot`.
 pub fn tools() -> PathBuf {
     static TOOLS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -243,14 +259,14 @@ pub fn tools() -> PathBuf {
         if let Ok(exe) = std::env::current_exe()
             && let Some(root) = exe.parent().and_then(|p| p.parent())
         {
-            let bundled = root.join("sysroot/lib/rustlib/x86_64-unknown-linux-gnu/bin");
+            let bundled = root.join("sysroot").join(rustlib_bin());
             if bundled.join("opt").is_file() {
                 return bundled;
             }
         }
         let out = Command::new("rustc").args(["--print", "sysroot"]).output().expect("rustc");
         let sysroot = String::from_utf8(out.stdout).unwrap();
-        PathBuf::from(sysroot.trim()).join("lib/rustlib/x86_64-unknown-linux-gnu/bin")
+        Path::new(sysroot.trim()).join(rustlib_bin())
     }).clone()
 }
 
@@ -267,8 +283,8 @@ pub fn run(cmd: &mut Command) -> Result<(), String> {
 pub fn compile(bin: &Path, ll: &Path, obj: &Path, frame_pointers: bool) -> Result<(), String> {
     let bc = ll.with_extension("bc");
     let tmp = obj.with_extension(format!("o.tmp{}", std::process::id()));
-    run(Command::new(bin.join("opt")).args(OPT).arg(ll).arg("-o").arg(&bc))?;
-    run(Command::new(bin.join("llc")).args(LLC).args(frame_pointers.then_some("-frame-pointer=all")).arg(&bc).arg("-o").arg(&tmp))?;
+    run(Command::new(bin.join("opt")).args(opt_args()).arg(ll).arg("-o").arg(&bc))?;
+    run(Command::new(bin.join("llc")).args(llc_args()).args(frame_pointers.then_some("-frame-pointer=all")).arg(&bc).arg("-o").arg(&tmp))?;
     std::fs::rename(&tmp, obj).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&bc);
     let _ = std::fs::remove_file(ll);
