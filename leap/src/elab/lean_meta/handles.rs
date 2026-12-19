@@ -3532,38 +3532,36 @@ mod tests {
         Ok(value)
     }
 
-    /// A term deeper than the recursion and larger than the data memo holds: the walk past the recursion fills the memo
-    /// until it forgets every entry, the data of nodes it has yet to finish included.
+    /// The iterative walk with the data memo one entry below its limit: putting one child's data forgets the other's,
+    /// whether that one was memoized before the walk or put by it.
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
-    fn expr_data_of_a_term_larger_than_its_memo() {
+    fn iterative_expr_data_survives_memo_rollover() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            const N: usize = 600_000;
-            let (c, x, chain) = {
-                let st = elab.m.st();
-                let f = st.names.of("DataTest.f");
-                let c = st.cnst(f, &[]);
-                let x = st.bvar(0);
-                let mut chain = Vec::with_capacity(N);
-                let mut e = x;
-                for _ in 0..N {
-                    e = st.app(c, e);
-                    chain.push(e);
-                }
-                (c, x, chain)
-            };
+            let st = elab.m.st();
+            let name = st.names.of("Nat.succ");
+            let f = st.cnst(name, &[]);
+            let a = st.nat_lit(42);
+            let root = st.app(f, a);
             layer.rt.with_test_elab(&mut elab, |rt| {
-                let cd = expr_data_native(&mut rt.host, c).unwrap().unwrap();
-                let mut expected = expr_data_native(&mut rt.host, x).unwrap().unwrap();
-                for _ in 0..N {
-                    expected = lean_rt::prog::expr_app_data(cd, expected);
+                let h = &mut rt.host;
+                let expected = expr_data_native(h, root).unwrap().unwrap();
+                let ad = h.hs.expr_data_cache.get(a.0 as u64).unwrap();
+                for cached_arg in [true, false] {
+                    // Keys outside the term ids, one below the memo's limit.
+                    let cache = &mut h.hs.expr_data_cache;
+                    cache.clear();
+                    for i in 0..((1u64 << 19) - 1) {
+                        cache.put((1u64 << 32) + i, 0);
+                    }
+                    if cached_arg { cache.put(a.0 as u64, ad); }
+                    assert_eq!(expr_data_native_iter(h, root).unwrap(), Some(expected));
+                    assert!(h.hs.expr_data_cache.len() <= 3, "the memo forgot its entries");
                 }
-                rt.host.hs.expr_data_cache.clear();
-                assert_eq!(expr_data_native(&mut rt.host, chain[N - 1]).unwrap(), Some(expected));
             });
         }).unwrap().join().unwrap();
     }
