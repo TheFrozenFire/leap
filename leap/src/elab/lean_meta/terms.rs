@@ -2075,7 +2075,7 @@ fn direct_mvar_val<C: Core>(
         && let Some(mctx) = ctx.mctx
         && let Some(val) = super::phm::id_value(mctx.e_assignment(), name)
     {
-        let key = super::native_name_ref(&mut rt.host, name);
+        let key = super::syntax::native_name_ref(&mut rt.host, name);
         if ctx.visiting_lean.insert(key) {
             let res = pass1_direct(rt, val, ctx, false, false);
             ctx.visiting_lean.remove(&key);
@@ -2102,7 +2102,7 @@ fn direct_mvar_val<C: Core>(
         && let Some(mctx) = ctx.mctx
         && let Some(val) = super::phm::id_value(mctx.e_assignment(), name)
     {
-        let key = super::native_name_ref(&mut rt.host, name);
+        let key = super::syntax::native_name_ref(&mut rt.host, name);
         if ctx.visiting_lean.insert(key) {
             let res = pass1_direct(rt, val, ctx, false, false);
             ctx.visiting_lean.remove(&key);
@@ -2357,10 +2357,10 @@ fn pass1_direct<C: Core>(
 }
 
 fn fvar_key_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>) -> FVarKey {
-    if let Some(&fid) = rt.host.hs.fvar_bindings().get(&lean_rt::name::NameRef(name)) {
+    if let Some(&fid) = rt.host.hs.fvar_of.get(&lean_rt::name::NameRef(name)) {
         FVarKey::Native(rt.elab().m.st_ref().fvar_root(fid))
     } else {
-        FVarKey::Name(super::native_name_ref(&mut rt.host, name))
+        FVarKey::Name(super::syntax::native_name_ref(&mut rt.host, name))
     }
 }
 
@@ -2368,7 +2368,7 @@ fn mvar_key_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>) -> MVarKey
     if let Some(&mid) = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name)) {
         MVarKey::Native(mid)
     } else {
-        MVarKey::Name(super::native_name_ref(&mut rt.host, name))
+        MVarKey::Name(super::syntax::native_name_ref(&mut rt.host, name))
     }
 }
 
@@ -2434,7 +2434,8 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
             let mut fvars = smallvec::SmallVec::with_capacity(a.fvars().len());
             for fv_e in a.fvars().iter() {
                 let ExprView::Fvar(fv) = fv_e.view(rt)? else { return Ok(None) };
-                fvars.push(fvar_key_of(rt, fv.fvar_id(rt)?));
+                let fv_name = fv.fvar_id(rt)?;
+                fvars.push(fvar_key_of(rt, fv_name));
             }
             let pname = a.mvar_id_pending();
             let pending_key = mvar_key_of(rt, pname);
@@ -2548,8 +2549,14 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
                     && self.is_resolvable_expr(rt, val)?
                     && self.is_resolvable_expr(rt, b)?)
             }
-            ExprView::Mdata(v) => self.is_resolvable_expr(rt, v.expr(rt)?),
-            ExprView::Proj(v) => self.is_resolvable_expr(rt, v.struct_(rt)?),
+            ExprView::Mdata(v) => {
+                let inner = v.expr(rt)?;
+                self.is_resolvable_expr(rt, inner)
+            }
+            ExprView::Proj(v) => {
+                let inner = v.struct_(rt)?;
+                self.is_resolvable_expr(rt, inner)
+            }
             _ => Ok(true),
         }
     }
@@ -2634,7 +2641,8 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
         }
         let r = match e.view(rt)? {
             ExprView::Fvar(v) => {
-                let key = fvar_key_of(rt, v.fvar_id(rt)?);
+                let fv_name = v.fvar_id(rt)?;
+                let key = fvar_key_of(rt, fv_name);
                 if let Some(&(entry_depth, ref val)) = self.fvar_subst.get(&key) {
                     let d = self.depth - entry_depth;
                     if d == 0 {
