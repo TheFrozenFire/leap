@@ -8,6 +8,11 @@ pub const TARGET: Target = Target {
     rustlib: "aarch64-unknown-linux-gnu",
 };
 
+/// The faulting instruction pointer in a `SIGSEGV` context (`mcontext_t.pc`).
+pub fn fault_pc(context: *mut std::ffi::c_void) -> usize {
+    unsafe { (*(context as *const libc::ucontext_t)).uc_mcontext.pc as usize }
+}
+
 /// Suspend the running fiber, saving its stack pointer at `save`, and resume the one suspended at `to`.
 ///
 /// Callee-saved registers are `x19`–`x30` and the low 64 bits of `v8`–`v15` (`d8`–`d15`). `fpcr` and `fpsr` are
