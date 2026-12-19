@@ -902,11 +902,15 @@ fn build_with(
             None
         };
         if zygote.remaining_unpublished() > 1 {
-            if defer_dep_parsers {
-                zygote.compile_dependency_parsers();
+            if zygote.is_remaining_chain() {
+                zygote.finish_before_fork();
+            } else {
+                if defer_dep_parsers {
+                    zygote.compile_dependency_parsers();
+                }
+                zygote.warm_for_multi_lane(&settings);
+                zygote.build_image_caches();
             }
-            zygote.warm_for_multi_lane(&settings);
-            zygote.build_image_caches();
         }
         crate::elab::return_freed_memory();
         super::startup_files::record(inputs, &started_list);
@@ -947,7 +951,6 @@ fn build_with(
                 let unit = serde_json::json!({"unit": "startup", "module": null, "stage": "startup", "instructions": shared.0,
                     "cycles": shared.1, "after": [], "resource": null});
                 std::fs::write(lanes.root.join("startup.jsonl"), format!("{unit}\n")).expect("write the lanes' startup unit");
-                let _ = std::fs::write(lanes.root.join("zygote.jsonl"), "");
             }
             cx.ps.layer_for_lane();
             startup = crate::instr::count_with_workers();

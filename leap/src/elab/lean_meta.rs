@@ -4315,6 +4315,9 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
         return Ok(());
     }
     let rt = &mut meta.rt;
+    rt.host.runs = 0;
+    rt.host.run_lmvar_counts.clear();
+    rt.host.info_epoch = 0;
     rt.host.frozen_mctxs.clear();
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
@@ -4368,6 +4371,9 @@ pub fn begin_stand_in_module<C: Core>(
         return Ok(());
     };
     let rt = &mut meta.rt;
+    rt.host.runs = 0;
+    rt.host.run_lmvar_counts.clear();
+    rt.host.info_epoch = 0;
     rt.host.frozen_mctxs.clear();
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
