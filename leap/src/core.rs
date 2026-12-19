@@ -649,18 +649,9 @@ pub trait Core: 'static {
     fn is_class(&mut self, ty: Expr) -> R<Option<Name>>;
     fn fun_info(&mut self, f: Expr, nargs: usize) -> R<FunInfo>;
     fn instantiate_mvars(&mut self, e: Expr) -> Expr;
-    fn instantiate_mvars_with_unresolvable(
-        &mut self,
-        e: Expr,
-        unresolvable: &mut rustc_hash::FxHashSet<u32>,
-    ) -> Expr;
-    fn resolve_delayed_mvar(
-        &mut self,
-        mid: u32,
-        nargs: usize,
-        is_app: bool,
-        unresolvable: &mut rustc_hash::FxHashSet<u32>,
-    ) -> Option<(usize, Expr)>;
+    fn instantiate_direct_pass1(&mut self, e: Expr) -> (Expr, bool);
+    fn prenorm_delayed_pending(&mut self, mid: u32) -> bool;
+    fn normalize_pending_assignment(&mut self, mid: u32, new_val: Expr);
     fn instantiate_level(&mut self, l: Level) -> Level;
     fn normalize_level(&mut self, l: Level) -> Level;
     /// `Level.normLt u v` on the levels as they are, assigned metavariables included.
@@ -2130,21 +2121,14 @@ impl Core for Meta {
     fn instantiate_mvars(&mut self, e: Expr) -> Expr {
         Meta::instantiate_mvars(self, e)
     }
-    fn instantiate_mvars_with_unresolvable(
-        &mut self,
-        e: Expr,
-        unresolvable: &mut rustc_hash::FxHashSet<u32>,
-    ) -> Expr {
-        Meta::instantiate_mvars_with_unresolvable(self, e, unresolvable)
+    fn instantiate_direct_pass1(&mut self, e: Expr) -> (Expr, bool) {
+        Meta::instantiate_direct_pass1(self, e)
     }
-    fn resolve_delayed_mvar(
-        &mut self,
-        mid: u32,
-        nargs: usize,
-        is_app: bool,
-        unresolvable: &mut rustc_hash::FxHashSet<u32>,
-    ) -> Option<(usize, Expr)> {
-        Meta::resolve_delayed_mvar(self, mid, nargs, is_app, unresolvable)
+    fn prenorm_delayed_pending(&mut self, mid: u32) -> bool {
+        Meta::prenorm_delayed_pending(self, mid)
+    }
+    fn normalize_pending_assignment(&mut self, mid: u32, new_val: Expr) {
+        Meta::normalize_pending_assignment(self, mid, new_val)
     }
     fn instantiate_level(&mut self, l: Level) -> Level {
         Meta::instantiate_level(self, l)

@@ -529,108 +529,52 @@ impl Meta {
         r
     }
 
-    /// `instantiate_mvars` sharing a caller-scoped set of pending goals already found non-resolvable
-    /// in the same instantiation pass, so repeated occurrences in one live Lean traversal match a
-    /// single `DelayedPass2` pass even when outer-mode write-back normalizes a pending goal.
-    pub fn instantiate_mvars_with_unresolvable(
-        &mut self,
-        e: Expr,
-        unresolvable: &mut FxHashSet<u32>,
-    ) -> Expr {
-        if self.dassign.is_empty() && unresolvable.is_empty() {
-            return self.instantiate_mvars(e);
-        }
+    /// Pass 1 only (`instantiate_direct_fn`): expand direct and universe-level assignments with
+    /// write-back, leaving delayed-assigned metavariables unexpanded while pre-normalizing their
+    /// pending goals. Returns `(result, has_updateable_delayed)`.
+    pub fn instantiate_direct_pass1(&mut self, e: Expr) -> (Expr, bool) {
         if !self.st.ex.has_any_mvar(e) {
-            return e;
+            return (e, false);
         }
-        if unresolvable.is_empty()
-            && let Some((v, ep, uep, _)) = self.imv_memo.get(e.0)
-            && ((uep == self.undo_epoch && (ep == self.assign_epoch || !self.st.ex.has_any_mvar(Expr(v))))
-                || (ep >= self.last_lassign_change && !self.st.ex.has_mvar(e)))
-        {
-            let value = Expr(v);
-            return if value == e { value } else { self.fvars_in_context(self.lctx, value) };
+        if self.dassign.is_empty() && self.imv_memo.len() < 262_144 {
+            let v = self.imv_direct_uncached_in::<false>(e);
+            let value = if v == e { v } else { self.fvars_in_context(self.lctx, v) };
+            return (value, false);
         }
         let mut cache = self.st.pool.take();
         let mut already_norm: FxHashMap<u32, (Expr, bool)> = FxHashMap::default();
-        let (e1, has_updateable_delayed) = self.imv_pass1_uncached_in::<false>(e, &mut cache, &mut already_norm);
+        let (e1, has_del) = self.imv_pass1(e, &mut cache, &mut already_norm);
         self.st.pool.give(cache);
-        let value = if !has_updateable_delayed {
-            e1
-        } else {
-            let mut buf = std::mem::take(&mut self.caches.pass2);
-            for &p in unresolvable.iter() {
-                buf.resolvable_pending.insert(p, 2);
-            }
-            let e2 = {
-                let mut p2 = DelayedPass2::new(self, &mut buf);
-                p2.visit(e1)
-            };
-            for (&p, &st) in &buf.resolvable_pending {
-                if st == 2 {
-                    unresolvable.insert(p);
-                }
-            }
-            buf.clear();
-            self.caches.pass2 = buf;
-            if unresolvable.is_empty() {
-                self.imv_memo.put(e.0, e2.0, self.assign_epoch, self.undo_epoch, true);
-            }
-            e2
-        };
-        if value == e { value } else { self.fvars_in_context(self.lctx, value) }
+        let value = if e1 == e { e1 } else { self.fvars_in_context(self.lctx, e1) };
+        (value, has_del)
     }
 
-    /// Resolve a delayed-assigned metavariable `mid` applied to `nargs` arguments using the exact
-    /// two-pass resolvability and write-back rules of `instantiate_mvars`:
-    /// - Pass 1 normalizes `pending`'s direct and level assignments with write-back.
-    /// - If `is_app && nargs >= fvars.len()` and `is_resolvable_pending(pending)` holds, resolves
-    ///   `pending`'s value in inner mode (no write-back to `pending` or nested pending goals),
-    ///   abstracts `fvars`, and returns `Some((fvars.len(), body))`.
-    /// - Otherwise, when `is_app && nargs >= fvars.len()`, normalizes `pending` in outer mode with
-    ///   write-back and records non-resolvable pending goals in `unresolvable`, returning `None`.
-    pub fn resolve_delayed_mvar(
-        &mut self,
-        mid: u32,
-        nargs: usize,
-        is_app: bool,
-        unresolvable: &mut FxHashSet<u32>,
-    ) -> Option<(usize, Expr)> {
-        let d = self.dassign.get(&mid)?.clone();
-        let pv = self.assignment(d.pending)?;
+    /// Pre-normalize `mid`'s delayed pending goal with pass-1 direct/level write-back (matching
+    /// `imv_pass1_uncached_in`), returning whether `mid` has a delayed assignment whose pending
+    /// goal is currently assigned.
+    pub fn prenorm_delayed_pending(&mut self, mid: u32) -> bool {
+        let Some(pending) = self.dassign.get(&mid).map(|d| d.pending) else {
+            return false;
+        };
+        let Some(pv) = self.assignment(pending) else {
+            return false;
+        };
         let mut cache = self.st.pool.take();
         let mut already_norm: FxHashMap<u32, (Expr, bool)> = FxHashMap::default();
-        let _ = self.get_assignment_pass1(d.pending, pv, &mut cache, &mut already_norm);
+        let _ = self.get_assignment_pass1(pending, pv, &mut cache, &mut already_norm);
         self.st.pool.give(cache);
-        if !is_app || nargs < d.fvars.len() {
-            return None;
+        true
+    }
+
+    /// Outer-mode write-back of a normalized pending goal's assignment in its declaration's local
+    /// context (matching `DelayedPass2::get_assignment`).
+    pub fn normalize_pending_assignment(&mut self, mid: u32, new_val: Expr) {
+        if let Some(old) = self.assignment(mid)
+            && old != new_val
+        {
+            let v = self.fvars_in_context(self.mdecl(mid).lctx, new_val);
+            self.reassign_pub(mid, v);
         }
-        let mut buf = std::mem::take(&mut self.caches.pass2);
-        for &p in unresolvable.iter() {
-            buf.resolvable_pending.insert(p, 2);
-        }
-        let resolved = {
-            let mut p2 = DelayedPass2::new(self, &mut buf);
-            if p2.is_resolvable_pending(d.pending) {
-                let pending_val = p2.m.assignment(d.pending).expect("resolvable pending mvar must be assigned");
-                p2.force_inner = true;
-                Some(p2.visit(pending_val))
-            } else {
-                let _ = p2.get_assignment(d.pending);
-                None
-            }
-        };
-        for (&p, &st) in &buf.resolvable_pending {
-            if st == 2 {
-                unresolvable.insert(p);
-            }
-        }
-        buf.clear();
-        self.caches.pass2 = buf;
-        let val_new = resolved?;
-        let body = self.st.abstract_fvars(val_new, &d.fvars);
-        let body = self.fvars_in_context(self.lctx, body);
-        Some((d.fvars.len(), body))
     }
 
     /// Whether `e` mentions an unassigned (and not delayed-instantiable) metavariable.
@@ -2033,9 +1977,6 @@ struct DelayedPass2<'a> {
     min_fvar_bound: u32,
     depth: u32,
     result_scope: u32,
-    /// Suppresses outer-mode write-back even when `fvar_subst` is empty (used when `resolve_delayed_mvar`
-    /// resolves a resolvable pending goal before abstracting its `fvars` for Lean-side substitution).
-    force_inner: bool,
 }
 
 impl<'a> DelayedPass2<'a> {
@@ -2047,12 +1988,11 @@ impl<'a> DelayedPass2<'a> {
             min_fvar_bound: u32::MAX,
             depth: 0,
             result_scope: 0,
-            force_inner: false,
         }
     }
     #[inline]
     fn in_outer_mode(&self) -> bool {
-        !self.force_inner && self.buf.fvar_subst.is_empty()
+        self.buf.fvar_subst.is_empty()
     }
     #[inline]
     fn fvar_key(&self, x: u32) -> u32 {
