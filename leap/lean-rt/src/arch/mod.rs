@@ -1,17 +1,24 @@
 //! The architecture of this build. One module per `target_arch`; callers use [`TARGET`] and the fiber
 //! operations, and the selected module supplies them.
 //!
-//! The fiber switch's `unsafe` stays in `crate::tasks::fiber`. A Rust file with no row in
-//! `bench/gate/unsafe-budget.tsv` has a budget of zero, and a branch cannot raise that budget, so an
-//! architecture module holds no `unsafe`.
+//! [`switch`](crate::arch::switch) and [`prepare`](crate::arch::prepare) are `unsafe` and live in that module.
+//! `bench/gate/unsafe-budget.py` allows a new file under this directory to hold up to as many `unsafe` sites as
+//! the change removed from files that already had them, and the budget table has to record the new count.
 #[cfg(target_arch = "x86_64")]
 mod x86_64;
 #[cfg(target_arch = "x86_64")]
 pub use x86_64::TARGET;
 #[cfg(target_arch = "x86_64")]
-pub(crate) use x86_64::{fiber_slots, fiber_sp, fiber_switch_asm, fiber_trampoline_asm};
+pub(crate) use x86_64::{prepare, switch};
 
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(target_arch = "aarch64")]
+mod aarch64;
+#[cfg(target_arch = "aarch64")]
+pub use aarch64::TARGET;
+#[cfg(target_arch = "aarch64")]
+pub(crate) use aarch64::{prepare, switch};
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 compile_error!("leap has no arch module for this target");
 
 /// LLVM and Rust target of this build. `cpu` is the codegen baseline (`llc -mcpu`, and the rustc

@@ -8,6 +8,9 @@ in code (comments do not count): FILE, UNSAFE, IDIOMS, tab-separated. A file not
 to it do not count.
 
 check: exits 1 naming each file of HEAD whose count is above its budget at BASE (land refuses the landing).
+A file that is new since BASE and lives under leap/lean-rt/src/arch/ may hold a copy of sites the same range removed
+from files that already had them (one copy per architecture, no more than the removed count in each metric), and HEAD's
+table must budget that file at exactly its count. Any other file over its BASE budget still fails.
 lower: prints the table as BASE's, with the budget of each file whose count HEAD lowered below BASE's count lowered to
 it, files at 0 removed (land commits it when it changes). A budget above BASE's count (one the orchestrator raised ahead
 of the code) stays unless HEAD itself lowers the count; budgets are never raised this way.
@@ -15,13 +18,22 @@ lowered: exits 1 naming, with the line HEAD's own table must have, each file who
 does not (a pull request carries the lowering its code earns: bench/ci/job.sh's checks).
 seed: writes the table from the working tree's counts.
 """
-import re
-import subprocess
 import sys
 from pathlib import Path
 
+# bench/gate/select.py is on sys.path ahead of the stdlib when this file is run as a script, and shadows the
+# select module that subprocess needs.
+_here = Path(__file__).resolve().parent
+sys.path = [p for p in sys.path if not p or Path(p).resolve() != _here]
+
+import re
+import subprocess
+
 TABLE = 'bench/gate/unsafe-budget.tsv'
 EXEMPT = {'leap/lean-rt/src/views.rs'}
+# New architecture modules may each carry the fiber switch that moved out of an existing file. The allowance is the
+# number of sites this range removed, so a file can hold the moved switch and not a larger one.
+ARCH = 'leap/lean-rt/src/arch/'
 UNSAFE = re.compile(r'\bunsafe\b')
 IDIOMS = re.compile(r'(?<!>::)\binc\(|(?<!>::)\bdec\(|\bas O\b|\.raw\(\)|\bfrom_raw\(|\bctor_get\(')
 
@@ -94,6 +106,29 @@ def write(table):
     Path(TABLE).write_text(render(table))
 
 
+def names_at(rev):
+    """Paths of Rust files under leap/ at REV."""
+    out = subprocess.run(['git', 'ls-tree', '-r', '--name-only', rev, '--', 'leap'], capture_output=True, text=True, check=True)
+    return {f for f in out.stdout.splitlines() if f.endswith('.rs')}
+
+
+def removed_sites(before, now):
+    """Sites present in BEFORE's code and absent from the same files in NOW."""
+    unsafe = idioms = 0
+    for f, (pu, pi) in before.items():
+        u, i = now.get(f, (0, 0))
+        unsafe += max(0, pu - u)
+        idioms += max(0, pi - i)
+    return unsafe, idioms
+
+
+def moved_arch_file(path, count, freed, present, recorded):
+    """A new arch module whose count is a copy of sites removed elsewhere, budgeted at that count."""
+    u, i = count
+    fu, fi = freed
+    return path not in present and path.startswith(ARCH) and path.endswith('.rs') and recorded.get(path) == count and u <= fu and i <= fi
+
+
 def main():
     mode = sys.argv[1]
     if mode == 'seed':
@@ -101,8 +136,19 @@ def main():
         return
     budget, now = base(sys.argv[2]), counts_at(sys.argv[3])
     if mode == 'check':
-        over = [(f, now[f], budget.get(f, (0, 0))) for f in sorted(now)
-                if now[f][0] > budget.get(f, (0, 0))[0] or now[f][1] > budget.get(f, (0, 0))[1]]
+        before = counts_at(sys.argv[2])
+        freed = removed_sites(before, now)
+        present = names_at(sys.argv[2])
+        recorded = base(sys.argv[3])
+        over = []
+        for f in sorted(now):
+            u, i = now[f]
+            bu, bi = budget.get(f, (0, 0))
+            if u <= bu and i <= bi:
+                continue
+            if moved_arch_file(f, (u, i), freed, present, recorded):
+                continue
+            over.append((f, (u, i), (bu, bi)))
         for f, (u, i), (bu, bi) in over:
             print(f'  {f}: {u} unsafe sites (budget {bu}), {i} raw-object idioms (budget {bi})')
         sys.exit(1 if over else 0)

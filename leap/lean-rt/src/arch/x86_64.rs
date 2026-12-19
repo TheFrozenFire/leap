@@ -7,53 +7,68 @@ pub const TARGET: Target = Target {
     rustlib: "x86_64-unknown-linux-gnu",
 };
 
-/// The body of `tasks::fiber::switch`: callee-saved registers and the x87/MXCSR control words.
-macro_rules! fiber_switch_asm {
-    () => {
-        ::std::arch::naked_asm!(
-            "push rbp",
-            "push rbx",
-            "push r12",
-            "push r13",
-            "push r14",
-            "push r15",
-            "sub rsp, 8",
-            "stmxcsr [rsp]",
-            "fnstcw [rsp + 4]",
-            "mov [rdi], rsp",
-            "mov rsp, rsi",
-            "ldmxcsr [rsp]",
-            "fldcw [rsp + 4]",
-            "add rsp, 8",
-            "pop r15",
-            "pop r14",
-            "pop r13",
-            "pop r12",
-            "pop rbx",
-            "pop rbp",
-            "ret",
-        )
-    };
+/// Suspend the running fiber, saving its stack pointer at `save`, and resume the one suspended at `to`.
+///
+/// # Safety
+/// `to` is a stack pointer [`switch`](switch) saved or [`prepare`] made, of a fiber not running.
+#[unsafe(naked)]
+pub unsafe extern "C" fn switch(save: *mut *mut u8, to: *mut u8) {
+    std::arch::naked_asm!(
+        "push rbp",
+        "push rbx",
+        "push r12",
+        "push r13",
+        "push r14",
+        "push r15",
+        "sub rsp, 8",
+        "stmxcsr [rsp]",
+        "fnstcw [rsp + 4]",
+        "mov [rdi], rsp",
+        "mov rsp, rsi",
+        "ldmxcsr [rsp]",
+        "fldcw [rsp + 4]",
+        "add rsp, 8",
+        "pop r15",
+        "pop r14",
+        "pop r13",
+        "pop r12",
+        "pop rbx",
+        "pop rbp",
+        "ret",
+    )
 }
-pub(crate) use fiber_switch_asm;
 
-/// The body of `tasks::fiber::trampoline`: entry in `r13`, argument in `r12`. The entry never returns.
-macro_rules! fiber_trampoline_asm {
-    () => {
-        ::std::arch::naked_asm!("mov rdi, r12", "call r13", "ud2")
-    };
+/// A new fiber's first code: its entry (`r13`) with its argument (`r12`). The entry never returns.
+#[unsafe(naked)]
+unsafe extern "C" fn trampoline() {
+    std::arch::naked_asm!("mov rdi, r12", "call r13", "ud2")
 }
-pub(crate) use fiber_trampoline_asm;
 
 /// Stack pointer of a new fiber whose top address is `top`: 16-byte aligned, then one saved frame.
 pub fn fiber_sp(top: usize) -> usize {
     (top & !15) - 64
 }
 
-/// The eight words `fiber_switch_asm` restores, low address first: MXCSR and the x87 control word, `r15`, `r14`,
-/// `r13` (entry), `r12` (argument), `rbx`, `rbp`, and the return address (`trampoline`).
+/// The eight words [`switch`] restores, low address first: MXCSR and the x87 control word, `r15`, `r14`,
+/// `r13` (entry), `r12` (argument), `rbx`, `rbp`, and the return address ([`trampoline`]).
 pub fn fiber_slots(entry: u64, arg: u64, trampoline: u64) -> [u64; 8] {
     [0x1f80 | (0x037f << 32), 0, 0, entry, arg, 0, 0, trampoline]
+}
+
+/// The stack pointer of a fiber that, switched to, runs `entry(arg)`. `top` is the stack's highest address.
+pub fn prepare(top: usize, entry: extern "C" fn(usize) -> !, arg: usize) -> *mut u8 {
+    let sp = fiber_sp(top) as *mut u64;
+    let slots = fiber_slots(
+        entry as usize as u64,
+        arg as u64,
+        trampoline as *const () as usize as u64,
+    );
+    unsafe {
+        for (i, word) in slots.into_iter().enumerate() {
+            *sp.add(i) = word;
+        }
+    }
+    sp as *mut u8
 }
 
 #[cfg(test)]
