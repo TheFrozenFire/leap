@@ -1943,11 +1943,15 @@ impl<C: Core> Elab<C> {
             return Ok(self.param_deps_core(f, n)?.into());
         }
         let constant = matches!(self.m.st_ref().get(f), E::Const(..));
-        if !constant && !self.m.config_stashable() {
-            return Ok(self.param_deps_core(f, n)?.into());
-        }
+        let zeta_delta = if constant {
+            true
+        } else {
+            let Some(z) = self.m.zeta_delta_cache_key() else {
+                return Ok(self.param_deps_core(f, n)?.into());
+            };
+            z
+        };
         let transparency = if constant { T::Default } else { self.m.transparency().max(T::Default) };
-        let zeta_delta = constant || self.m.zeta_delta;
         let key = (f, n, transparency, zeta_delta);
         self.sync_simp_reducibility();
         if let Some(r) = self.simp_param_deps.get(&key) {
