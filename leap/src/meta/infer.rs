@@ -597,7 +597,6 @@ impl Meta {
             }
             let ty = if !xs.is_empty() && matches!(self.st.get(body), E::App(..)) {
                 self.with_inc_rec_depth(|me| {
-                    crate::units::unit(crate::units::Path::Infer);
                     me.sync_reducibility();
                     me.with_infer_type_config(|m| m.infer_app_inst(body, &xs))
                 })?

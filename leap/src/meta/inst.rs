@@ -662,10 +662,14 @@ impl Meta {
         let mut lower_bound = xs.iter().map(|&x| self.st.fvar_lower_bound(x)).min().unwrap_or(u32::MAX);
         let mut cache = self.st.pool.take();
         let mut abs_cache = None;
+        let mut elim_cache = None;
         let mut mvar_reverted: FxHashMap<Expr, (Expr, smallvec::SmallVec<[u32; 4]>)> = FxHashMap::default();
-        let r = self.elim_abs_go(xs, e, 0, &mut lower_bound, &mut cache, &mut abs_cache, &mut mvar_reverted);
+        let r = self.elim_abs_go(xs, e, 0, &mut lower_bound, &mut cache, &mut abs_cache, &mut elim_cache, &mut mvar_reverted);
         if let Some(c) = abs_cache {
             self.st.pool.give(c);
+        }
+        if let Some(c) = elim_cache {
+            self.give_map(c);
         }
         self.st.pool.give(cache);
         r
@@ -679,6 +683,7 @@ impl Meta {
         lower_bound: &mut u32,
         cache: &mut crate::env::TCache,
         abs_cache: &mut Option<Box<crate::env::TCache>>,
+        elim_cache: &mut Option<FxHashMap<Expr, Expr>>,
         mvar_reverted: &mut FxHashMap<Expr, (Expr, smallvec::SmallVec<[u32; 4]>)>,
     ) -> R<Expr> {
         if !self.st.ex.has_mvar(e) {
@@ -689,37 +694,37 @@ impl Meta {
         }
         let r = match self.st.get(e) {
             E::Proj(s, i, x) => {
-                let x2 = self.elim_abs_go(xs, x, off, lower_bound, cache, abs_cache, mvar_reverted)?;
+                let x2 = self.elim_abs_go(xs, x, off, lower_bound, cache, abs_cache, elim_cache, mvar_reverted)?;
                 if x2 == x { e } else { self.st.mk(E::Proj(s, i, x2)) }
             }
             E::MData(kv, x) => {
-                let x2 = self.elim_abs_go(xs, x, off, lower_bound, cache, abs_cache, mvar_reverted)?;
+                let x2 = self.elim_abs_go(xs, x, off, lower_bound, cache, abs_cache, elim_cache, mvar_reverted)?;
                 if x2 == x { e } else { self.st.mk(E::MData(kv, x2)) }
             }
             E::Pi(x, bi, t, b) => {
-                let t2 = self.elim_abs_go(xs, t, off, lower_bound, cache, abs_cache, mvar_reverted)?;
-                let b2 = self.elim_abs_go(xs, b, off + 1, lower_bound, cache, abs_cache, mvar_reverted)?;
+                let t2 = self.elim_abs_go(xs, t, off, lower_bound, cache, abs_cache, elim_cache, mvar_reverted)?;
+                let b2 = self.elim_abs_go(xs, b, off + 1, lower_bound, cache, abs_cache, elim_cache, mvar_reverted)?;
                 if t2 == t && b2 == b { e } else { self.st.pi(x, bi, t2, b2) }
             }
             E::Lam(x, bi, t, b) => {
-                let t2 = self.elim_abs_go(xs, t, off, lower_bound, cache, abs_cache, mvar_reverted)?;
-                let b2 = self.elim_abs_go(xs, b, off + 1, lower_bound, cache, abs_cache, mvar_reverted)?;
+                let t2 = self.elim_abs_go(xs, t, off, lower_bound, cache, abs_cache, elim_cache, mvar_reverted)?;
+                let b2 = self.elim_abs_go(xs, b, off + 1, lower_bound, cache, abs_cache, elim_cache, mvar_reverted)?;
                 if t2 == t && b2 == b { e } else { self.st.lam(x, bi, t2, b2) }
             }
             E::Let(x, t, v, b, nd) => {
-                let t2 = self.elim_abs_go(xs, t, off, lower_bound, cache, abs_cache, mvar_reverted)?;
-                let v2 = self.elim_abs_go(xs, v, off, lower_bound, cache, abs_cache, mvar_reverted)?;
-                let b2 = self.elim_abs_go(xs, b, off + 1, lower_bound, cache, abs_cache, mvar_reverted)?;
+                let t2 = self.elim_abs_go(xs, t, off, lower_bound, cache, abs_cache, elim_cache, mvar_reverted)?;
+                let v2 = self.elim_abs_go(xs, v, off, lower_bound, cache, abs_cache, elim_cache, mvar_reverted)?;
+                let b2 = self.elim_abs_go(xs, b, off + 1, lower_bound, cache, abs_cache, elim_cache, mvar_reverted)?;
                 if t2 == t && v2 == v && b2 == b { e } else { self.st.mk(E::Let(x, t2, v2, b2, nd)) }
             }
             E::App(f, a) if !matches!(self.st.get(self.st.app_fn(e)), E::MVar(_)) => {
-                let f2 = self.elim_abs_go(xs, f, off, lower_bound, cache, abs_cache, mvar_reverted)?;
-                let a2 = self.elim_abs_go(xs, a, off, lower_bound, cache, abs_cache, mvar_reverted)?;
+                let f2 = self.elim_abs_go(xs, f, off, lower_bound, cache, abs_cache, elim_cache, mvar_reverted)?;
+                let a2 = self.elim_abs_go(xs, a, off, lower_bound, cache, abs_cache, elim_cache, mvar_reverted)?;
                 if f2 == f && a2 == a { e } else { self.st.app(f2, a2) }
             }
             E::App(..) | E::MVar(_) => {
                 let (f, args) = self.st.app_args(e);
-                self.elim_abs_app(xs, e, f, &args, off, lower_bound, cache, abs_cache, mvar_reverted)?
+                self.elim_abs_app(xs, e, f, &args, off, false, lower_bound, cache, abs_cache, elim_cache, mvar_reverted)?
             }
             _ => e,
         };
@@ -740,77 +745,36 @@ impl Meta {
         result
     }
 
-    fn elim_abs_app(
+    fn apply_reverted_fvars(&mut self, nm: Expr, applied_fvars: &[u32], xs: &[u32], lower_bound: &mut u32) -> Expr {
+        let mut result = nm;
+        for &x in applied_fvars {
+            let fx = self.st.fvar(x);
+            if self.st.fvar_pos(xs, x).is_some() {
+                *lower_bound = (*lower_bound).min(fx.0);
+            }
+            result = self.st.app(result, fx);
+        }
+        result
+    }
+
+    /// Revert `m` with respect to `xs` (reusing `mvar_reverted[orig_e]` for shared `SyntheticOpaque`
+    /// occurrences across depths and assigned/unassigned paths). Returns `None` when `m` does not
+    /// depend on any variable in `xs`.
+    fn revert_mvar(
         &mut self,
         xs: &[u32],
         orig_e: Expr,
-        f: Expr,
-        args: &[Expr],
-        off: u32,
+        m: u32,
         lower_bound: &mut u32,
-        cache: &mut crate::env::TCache,
-        abs_cache: &mut Option<Box<crate::env::TCache>>,
         mvar_reverted: &mut FxHashMap<Expr, (Expr, smallvec::SmallVec<[u32; 4]>)>,
-    ) -> R<Expr> {
-        let E::MVar(m) = self.st.get(f) else {
-            let f2 = self.elim_abs_go(xs, f, off, lower_bound, cache, abs_cache, mvar_reverted)?;
-            let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
-            for &a in args {
-                args2.push(self.elim_abs_go(xs, a, off, lower_bound, cache, abs_cache, mvar_reverted)?);
-            }
-            return Ok(self.st.apps(f2, &args2));
-        };
-        if let Some(v) = self.assignment(m) {
-            if matches!(self.st.get(v), E::Lam(..)) {
-                if off > 0 && self.st.ex.closed(orig_e) {
-                    let r0 = if let Some(r0) = cache.get(orig_e, 0) {
-                        r0
-                    } else {
-                        let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
-                        for &a in args {
-                            args2.push(self.elim_abs_go(xs, a, 0, lower_bound, cache, abs_cache, mvar_reverted)?);
-                        }
-                        let b = self.st.beta(v, &args2);
-                        let r0 = self.elim_abs_go(xs, b, 0, lower_bound, cache, abs_cache, mvar_reverted)?;
-                        cache.put(orig_e, 0, r0);
-                        r0
-                    };
-                    return Ok(self.st.lift_loose(r0, 0, off));
-                }
-                let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
-                for &a in args {
-                    args2.push(self.elim_abs_go(xs, a, off, lower_bound, cache, abs_cache, mvar_reverted)?);
-                }
-                let b = self.st.beta(v, &args2);
-                return self.elim_abs_go(xs, b, off, lower_bound, cache, abs_cache, mvar_reverted);
-            }
-            return self.elim_abs_app(xs, orig_e, v, args, off, lower_bound, cache, abs_cache, mvar_reverted);
-        }
-        if self.mvars_to_abstract.contains(&m) {
-            let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
-            let mut changed = false;
-            for &a in args {
-                let a2 = self.elim_abs_go(xs, a, off, lower_bound, cache, abs_cache, mvar_reverted)?;
-                changed |= a2 != a;
-                args2.push(a2);
-            }
-            return Ok(if changed { self.st.apps(f, &args2) } else { orig_e });
-        }
-        let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
-        let mut args_changed = false;
-        for &a in args {
-            let a2 = self.elim_abs_go(xs, a, off, lower_bound, cache, abs_cache, mvar_reverted)?;
-            args_changed |= a2 != a;
-            args2.push(a2);
-        }
-        if let Some((nm, applied_fvars)) = mvar_reverted.get(&orig_e).cloned() {
-            let head = self.apply_reverted_abs(nm, &applied_fvars, xs, off);
-            return Ok(self.st.apps(head, &args2));
+    ) -> R<Option<(Expr, smallvec::SmallVec<[u32; 4]>)>> {
+        if let Some(reverted) = mvar_reverted.get(&orig_e).cloned() {
+            return Ok(Some(reverted));
         }
         let decl = self.mvars[m as usize].clone();
         let to_revert: smallvec::SmallVec<[u32; 4]> = xs.iter().filter_map(|&x| self.local_fvar(decl.lctx, x)).collect();
         if to_revert.is_empty() {
-            return Ok(if args_changed { self.st.apps(f, &args2) } else { orig_e });
+            return Ok(None);
         }
         let new_kind = if !self.is_assignable(m) { MKind::SyntheticOpaque } else { decl.kind };
         let to_revert = self.collect_forward_deps(decl.lctx, &to_revert);
@@ -868,15 +832,8 @@ impl Meta {
         let nscope = decl.num_scope_args + applied_fvars.len() as u32;
         self.mvars[n_id as usize].num_scope_args = nscope;
         if decl.kind != MKind::SyntheticOpaque {
-            let mut result_fvars = nm;
-            for &x in &applied_fvars {
-                let fx = self.st.fvar(x);
-                if self.st.fvar_pos(xs, x).is_some() {
-                    *lower_bound = (*lower_bound).min(fx.0);
-                }
-                result_fvars = self.st.app(result_fvars, fx);
-            }
-            self.assign(m, result_fvars);
+            let result_fvars = self.apply_reverted_fvars(nm, &applied_fvars, xs, lower_bound);
+            self.set_assignment(m, result_fvars);
         } else {
             let (pending, nested) = match self.dassign.get(&m) {
                 Some(d) => (d.pending, d.fvars.clone()),
@@ -887,6 +844,167 @@ impl Meta {
             self.assign_delayed(n_id, fv, pending);
             mvar_reverted.insert(orig_e, (nm, applied_fvars.clone()));
         }
+        Ok(Some((nm, applied_fvars)))
+    }
+
+    /// Elimination without abstraction, sharing `mvar_reverted` with `elim_abs_go`, used when
+    /// beta-reducing an assigned lambda metavariable so its arguments keep their original `FVar`s
+    /// and match the elimination cache keys of un-abstracted occurrences.
+    fn elim_only(
+        &mut self,
+        xs: &[u32],
+        e: Expr,
+        lower_bound: &mut u32,
+        elim_cache: &mut Option<FxHashMap<Expr, Expr>>,
+        mvar_reverted: &mut FxHashMap<Expr, (Expr, smallvec::SmallVec<[u32; 4]>)>,
+    ) -> R<Expr> {
+        if !self.st.ex.has_mvar(e) {
+            return Ok(e);
+        }
+        if let Some(c) = elim_cache.as_ref() && let Some(&r) = c.get(&e) {
+            return Ok(r);
+        }
+        let r = match self.st.get(e) {
+            E::Proj(s, i, x) => {
+                let x2 = self.elim_only(xs, x, lower_bound, elim_cache, mvar_reverted)?;
+                if x2 == x { e } else { self.st.mk(E::Proj(s, i, x2)) }
+            }
+            E::MData(kv, x) => {
+                let x2 = self.elim_only(xs, x, lower_bound, elim_cache, mvar_reverted)?;
+                if x2 == x { e } else { self.st.mk(E::MData(kv, x2)) }
+            }
+            E::Pi(x, bi, t, b) => {
+                let t2 = self.elim_only(xs, t, lower_bound, elim_cache, mvar_reverted)?;
+                let b2 = self.elim_only(xs, b, lower_bound, elim_cache, mvar_reverted)?;
+                if t2 == t && b2 == b { e } else { self.st.pi(x, bi, t2, b2) }
+            }
+            E::Lam(x, bi, t, b) => {
+                let t2 = self.elim_only(xs, t, lower_bound, elim_cache, mvar_reverted)?;
+                let b2 = self.elim_only(xs, b, lower_bound, elim_cache, mvar_reverted)?;
+                if t2 == t && b2 == b { e } else { self.st.lam(x, bi, t2, b2) }
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t2 = self.elim_only(xs, t, lower_bound, elim_cache, mvar_reverted)?;
+                let v2 = self.elim_only(xs, v, lower_bound, elim_cache, mvar_reverted)?;
+                let b2 = self.elim_only(xs, b, lower_bound, elim_cache, mvar_reverted)?;
+                if t2 == t && v2 == v && b2 == b { e } else { self.st.mk(E::Let(x, t2, v2, b2, nd)) }
+            }
+            E::App(f, a) if !matches!(self.st.get(self.st.app_fn(e)), E::MVar(_)) => {
+                let f2 = self.elim_only(xs, f, lower_bound, elim_cache, mvar_reverted)?;
+                let a2 = self.elim_only(xs, a, lower_bound, elim_cache, mvar_reverted)?;
+                if f2 == f && a2 == a { e } else { self.st.app(f2, a2) }
+            }
+            E::App(..) | E::MVar(_) => {
+                let (f, args) = self.st.app_args(e);
+                self.elim_only_app(xs, e, f, &args, false, lower_bound, elim_cache, mvar_reverted)?
+            }
+            _ => e,
+        };
+        let c = elim_cache.get_or_insert_with(|| self.take_map());
+        c.insert(e, r);
+        Ok(r)
+    }
+
+    fn elim_only_app(
+        &mut self,
+        xs: &[u32],
+        orig_e: Expr,
+        f: Expr,
+        args: &[Expr],
+        followed_assign: bool,
+        lower_bound: &mut u32,
+        elim_cache: &mut Option<FxHashMap<Expr, Expr>>,
+        mvar_reverted: &mut FxHashMap<Expr, (Expr, smallvec::SmallVec<[u32; 4]>)>,
+    ) -> R<Expr> {
+        let E::MVar(m) = self.st.get(f) else {
+            let f2 = self.elim_only(xs, f, lower_bound, elim_cache, mvar_reverted)?;
+            let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
+            for &a in args {
+                args2.push(self.elim_only(xs, a, lower_bound, elim_cache, mvar_reverted)?);
+            }
+            return Ok(self.st.apps(f2, &args2));
+        };
+        if let Some(v) = self.assignment(m) {
+            if matches!(self.st.get(v), E::Lam(..)) {
+                let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
+                for &a in args {
+                    args2.push(self.elim_only(xs, a, lower_bound, elim_cache, mvar_reverted)?);
+                }
+                let b = self.st.beta(v, &args2);
+                return self.elim_only(xs, b, lower_bound, elim_cache, mvar_reverted);
+            }
+            return self.elim_only_app(xs, orig_e, v, args, true, lower_bound, elim_cache, mvar_reverted);
+        }
+        let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
+        let mut args_changed = false;
+        for &a in args {
+            let a2 = self.elim_only(xs, a, lower_bound, elim_cache, mvar_reverted)?;
+            args_changed |= a2 != a;
+            args2.push(a2);
+        }
+        if self.mvars_to_abstract.contains(&m) {
+            return Ok(if !followed_assign && !args_changed { orig_e } else { self.st.apps(f, &args2) });
+        }
+        let Some((nm, applied_fvars)) = self.revert_mvar(xs, orig_e, m, lower_bound, mvar_reverted)? else {
+            return Ok(if !followed_assign && !args_changed { orig_e } else { self.st.apps(f, &args2) });
+        };
+        let head = self.apply_reverted_fvars(nm, &applied_fvars, xs, lower_bound);
+        Ok(self.st.apps(head, &args2))
+    }
+
+    fn elim_abs_app(
+        &mut self,
+        xs: &[u32],
+        orig_e: Expr,
+        f: Expr,
+        args: &[Expr],
+        off: u32,
+        followed_assign: bool,
+        lower_bound: &mut u32,
+        cache: &mut crate::env::TCache,
+        abs_cache: &mut Option<Box<crate::env::TCache>>,
+        elim_cache: &mut Option<FxHashMap<Expr, Expr>>,
+        mvar_reverted: &mut FxHashMap<Expr, (Expr, smallvec::SmallVec<[u32; 4]>)>,
+    ) -> R<Expr> {
+        let E::MVar(m) = self.st.get(f) else {
+            let f2 = self.elim_abs_go(xs, f, off, lower_bound, cache, abs_cache, elim_cache, mvar_reverted)?;
+            let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
+            for &a in args {
+                args2.push(self.elim_abs_go(xs, a, off, lower_bound, cache, abs_cache, elim_cache, mvar_reverted)?);
+            }
+            return Ok(self.st.apps(f2, &args2));
+        };
+        if let Some(v) = self.assignment(m) {
+            if matches!(self.st.get(v), E::Lam(..)) {
+                let mut args_elim: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
+                for &a in args {
+                    args_elim.push(self.elim_only(xs, a, lower_bound, elim_cache, mvar_reverted)?);
+                }
+                let b = self.st.beta(v, &args_elim);
+                return self.elim_abs_go(xs, b, off, lower_bound, cache, abs_cache, elim_cache, mvar_reverted);
+            }
+            return self.elim_abs_app(xs, orig_e, v, args, off, true, lower_bound, cache, abs_cache, elim_cache, mvar_reverted);
+        }
+        if self.mvars_to_abstract.contains(&m) {
+            let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
+            let mut changed = false;
+            for &a in args {
+                let a2 = self.elim_abs_go(xs, a, off, lower_bound, cache, abs_cache, elim_cache, mvar_reverted)?;
+                changed |= a2 != a;
+                args2.push(a2);
+            }
+            return Ok(if !followed_assign && !changed { orig_e } else { self.st.apps(f, &args2) });
+        }
+        let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
+        let mut args_changed = false;
+        for &a in args {
+            let a2 = self.elim_abs_go(xs, a, off, lower_bound, cache, abs_cache, elim_cache, mvar_reverted)?;
+            args_changed |= a2 != a;
+            args2.push(a2);
+        }
+        let Some((nm, applied_fvars)) = self.revert_mvar(xs, orig_e, m, lower_bound, mvar_reverted)? else {
+            return Ok(if !followed_assign && !args_changed { orig_e } else { self.st.apps(f, &args2) });
+        };
         let head = self.apply_reverted_abs(nm, &applied_fvars, xs, off);
         Ok(self.st.apps(head, &args2))
     }
@@ -1031,7 +1149,7 @@ impl Meta {
         let nscope = decl.num_scope_args + self.st.app_nargs(result) as u32;
         self.mvars[n_id as usize].num_scope_args = nscope;
         if decl.kind != MKind::SyntheticOpaque {
-            self.assign(m, result);
+            self.set_assignment(m, result);
         } else {
             let (pending, nested) = match self.dassign.get(&m) {
                 Some(d) => (d.pending, d.fvars.clone()),
@@ -1280,6 +1398,52 @@ mod tests {
         let E::App(ref_inner_hd, _) = m.st.get(ref_inner_app) else { unreachable!() };
         let E::App(ref_inner_nm, _) = m.st.get(ref_inner_hd) else { unreachable!() };
         assert_ne!(ref_outer_nm, ref_inner_nm);
+
+        // 5b. Assigned non-lambda chain `?m := ?n` where `?n` needs no reversion returns `?n`, not `?m`.
+        let mv_n = {
+            let cur = m.lctx;
+            m.lctx = saved_lctx;
+            let n = m.new_mvar(prop, MKind::Natural);
+            m.lctx = cur;
+            n
+        };
+        let mv_m = m.new_mvar(prop, MKind::Natural);
+        let E::MVar(mv_m_id) = m.st.get(mv_m) else { unreachable!() };
+        m.assign(mv_m_id, mv_n);
+        let r_chain = m.elim_and_abstract(&[x_id], mv_m).unwrap();
+        assert_eq!(r_chain, mv_n, "following ?m := ?n must return ?n when ?n needs no reversion");
+
+        // 5c. Assigned lambda head with FVar arg `Nat.add (?s x) (?g x)` (`?g := fun a => c (?s a)`) shares one auxiliary.
+        let mv_s3 = m.new_mvar(fn_ty, MKind::SyntheticOpaque);
+        let s3_b0 = m.st.app(mv_s3, b0);
+        let g_body = m.st.app(c_prop, s3_b0);
+        let g_fn = m.st.lam(y_n, BI::Default, prop, g_body);
+        let mv_g = m.new_mvar(fn_ty, MKind::Natural);
+        let E::MVar(mv_g_id) = m.st.get(mv_g) else { unreachable!() };
+        m.assign(mv_g_id, g_fn);
+        let sx = m.st.app(mv_s3, x_fv);
+        let gx = m.st.app(mv_g, x_fv);
+        let gx_lam = m.st.lam(y_n, BI::Default, prop, gx);
+        let term_s3 = m.st.apps(c_prop, &[sx, gx, gx_lam]);
+        let mvars_before_s3 = m.mvars.len();
+        let r_s3 = m.elim_and_abstract(&[x_id], term_s3).unwrap();
+        assert_eq!(m.mvars.len(), mvars_before_s3 + 1, "Nat.add (?s x) (?g x) must share one reverted mvar");
+        assert!(!m.st.ex.has_fvar(r_s3));
+        let E::App(s3_pref, s3_lam) = m.st.get(r_s3) else { unreachable!() };
+        let E::App(s3_hd, s3_gx) = m.st.get(s3_pref) else { unreachable!() };
+        let E::App(_, s3_sx) = m.st.get(s3_hd) else { unreachable!() };
+        let E::App(_, s3_gx_inner) = m.st.get(s3_gx) else { unreachable!() };
+        assert_eq!(s3_sx, s3_gx_inner);
+        let E::Lam(_, _, _, s3_lam_body) = m.st.get(s3_lam) else { unreachable!() };
+        let E::App(_, s3_lam_inner) = m.st.get(s3_lam_body) else { unreachable!() };
+        let E::App(s3_sx_hd, s3_sx_arg) = m.st.get(s3_sx) else { unreachable!() };
+        let E::App(s3_nm1, _) = m.st.get(s3_sx_hd) else { unreachable!() };
+        let E::App(s3_lam_hd, s3_lam_arg) = m.st.get(s3_lam_inner) else { unreachable!() };
+        let E::App(s3_nm2, s3_lam_b1) = m.st.get(s3_lam_hd) else { unreachable!() };
+        assert_eq!(s3_nm1, s3_nm2);
+        assert_eq!(s3_sx_arg, m.st.bvar(0));
+        assert_eq!(s3_lam_arg, m.st.bvar(1));
+        assert_eq!(s3_lam_b1, m.st.bvar(1));
 
         // 6. collect_forward_deps tail fast path agrees with non-tail dependent case.
         let y_fv = m.push_local_raw(y_n, x_fv, None, BI::Default);
