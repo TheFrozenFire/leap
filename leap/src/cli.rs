@@ -2533,11 +2533,31 @@ fn run_leap_lean(
     defines: &[(String, String)],
     mode: LeanInvocationMode,
 ) -> i32 {
+    let mut raw_max_errors: usize = 100;
     if mode == LeanInvocationMode::RawLean {
         let mut include_end_pos = false;
         for (k, v) in defines {
-            if k == "printMessageEndPos" {
-                include_end_pos = v == "true";
+            match k.as_str() {
+                "printMessageEndPos" => match v.as_str() {
+                    "true" => include_end_pos = true,
+                    "false" => include_end_pos = false,
+                    _ => {
+                        eprintln!(
+                            "error: invalid -D parameter, invalid configuration option '{v}' value, it must be true/false"
+                        );
+                        return 1;
+                    }
+                },
+                "maxErrors" => {
+                    if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+                        eprintln!(
+                            "error: invalid -D parameter, invalid configuration option '{v}' value, it must be a natural number"
+                        );
+                        return 1;
+                    }
+                    raw_max_errors = v.parse::<usize>().unwrap_or(usize::MAX);
+                }
+                _ => {}
             }
         }
         cfg.replay_deps = false;
@@ -2572,23 +2592,40 @@ fn run_leap_lean(
             }
         };
         let source = crate::lsp::file_map::crlf_to_lf(stripped);
-        match crate::parse::module::parse_raw_header(&source) {
+        let parsed = crate::parse::module::parse_raw_header_or_builtin(&source, |src_text| {
+            let base = try_toolchain_set().ok()?;
+            if !crate::build::deps::DependencySet::is_complete(&base) {
+                return None;
+            }
+            let set = crate::build::deps::DependencySet::load(&base);
+            let temp = TempDir::new("leap-raw-header");
+            let snap = temp.path().join("snap");
+            let _lease = crate::build::driver::deps_snapshot(&set, &snap, &base);
+            let mut m = crate::load_with_artifacts(snap.to_str()?, &set.dir.join("artifacts"));
+            let pexport = crate::parse::state::Export::load(
+                set.dir.join(crate::build::deps::BUILTIN_PARSER).to_str()?,
+                &mut m.st.names,
+            );
+            let mut tables = crate::parse::parsers::PlainStore {
+                st: &mut m.st,
+                env: &m.env,
+                ns: &crate::parse::parsers::TopScope,
+            };
+            let mut src_env = crate::parse::parsers::Src::new(&mut tables, None);
+            let ps = crate::parse::parsers::Parsers::new(&mut src_env, &pexport);
+            let mut preds = crate::parse::eval::Preds::new(Default::default());
+            let mut rt = crate::parse::eval::Rt::new(&mut src_env, &ps.k, src_text.into(), &mut preds);
+            Some(crate::parse::module::parse_raw_header_with_parsers(src_text, &ps, &mut rt))
+        });
+        match parsed {
             Ok(parsed) => Some(parsed),
             Err(errors) => {
                 let include_end_pos = matches!(cfg.output, OutputMode::RawLean { include_end_pos: true });
-                let mut max_errors: usize = 100;
-                for (k, v) in defines {
-                    if k == "maxErrors"
-                        && let Ok(n) = v.parse::<usize>()
-                    {
-                        max_errors = n;
-                    }
-                }
                 let fmap = crate::parse::module::LeanFileMap::new(&source);
                 let mut num_errors = 0usize;
                 for (pos, end_pos, msg) in errors {
                     num_errors += 1;
-                    let max_reached = max_errors != 0 && num_errors > max_errors;
+                    let max_reached = raw_max_errors != 0 && num_errors > raw_max_errors;
                     let (line, col) = fmap.to_position(pos);
                     let end = match (include_end_pos, end_pos) {
                         (true, Some(ep)) => {
@@ -2599,7 +2636,7 @@ fn run_leap_lean(
                     };
                     if max_reached {
                         println!(
-                            "{file}:{line}:{col}{end}: error: maximum number of errors ({max_errors}; from option `maxErrors`) reached, exiting"
+                            "{file}:{line}:{col}{end}: error: maximum number of errors ({raw_max_errors}; from option `maxErrors`) reached, exiting"
                         );
                         break;
                     }

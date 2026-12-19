@@ -411,9 +411,11 @@ impl Frontend {
 
 /// Exact port of `Lean.FileMap` (`Lean/Data/Position.lean:58–100`) for O(N) build + O(log L)
 /// byte-offset to 1-based `(line, column)` conversion, including past-EOF offsets `(last_line, pos - eof)`.
+/// Caches the last `(line_idx, byte_pos, col)` cursor so forward lookups on the same line stay O(1) amortized.
 pub struct LeanFileMap<'a> {
     source: &'a str,
     positions: Vec<usize>,
+    cursor: std::cell::Cell<(usize, usize, usize)>,
 }
 
 impl<'a> LeanFileMap<'a> {
@@ -425,7 +427,7 @@ impl<'a> LeanFileMap<'a> {
             }
         }
         positions.push(source.len());
-        Self { source, positions }
+        Self { source, positions, cursor: std::cell::Cell::new((0, 0, 0)) }
     }
 
     fn last_line(&self) -> usize {
@@ -453,15 +455,20 @@ impl<'a> LeanFileMap<'a> {
                 }
             }
             let pos_b = self.positions[b];
-            let mut cur = pos_b;
-            let mut col = 0usize;
-            for ch in self.source[pos_b..].chars() {
+            let (cur_line, cur_byte, cur_col) = self.cursor.get();
+            let (mut cur, mut col) = if cur_line == b && cur_byte >= pos_b && cur_byte <= pos {
+                (cur_byte, cur_col)
+            } else {
+                (pos_b, 0)
+            };
+            for ch in self.source[cur..].chars() {
                 if cur >= pos {
                     break;
                 }
                 cur += ch.len_utf8();
                 col += 1;
             }
+            self.cursor.set((b, cur, col));
             (self.get_line(b), col)
         } else {
             (self.last_line(), pos.saturating_sub(eof))
@@ -471,16 +478,55 @@ impl<'a> LeanFileMap<'a> {
 
 /// Exact port of `Lean.Shell`'s `#lang` prefix handling (`Lean/Shell.lean:517–528`):
 /// strips `#lang lean4` up to (retaining) `\n`, or returns `Err("unknown language '...'\\n")`.
+/// Uses Lean's `Char.isWhitespace` (`' ' | '\t' | '\r' | '\n'`, `Init/Data/Char/Basic.lean:97`),
+/// not Rust's `trim_ascii()` (which also strips form feed `\x0c`).
 pub fn strip_hash_lang(source: &str) -> Result<&str, String> {
     if let Some(rest) = source.strip_prefix("#lang") {
         let end_line = rest.find('\n').unwrap_or(rest.len());
-        let lang_id = rest[..end_line].trim_ascii();
+        let lang_id = rest[..end_line].trim_matches(|c| matches!(c, ' ' | '\t' | '\r' | '\n'));
         if lang_id != "lean4" {
             return Err(format!("unknown language '{lang_id}'\n"));
         }
         return Ok(&rest[end_line..]);
     }
     Ok(source)
+}
+
+/// Iterative round-trippable module name spelling for `plan::Import.module`: escapes every
+/// non-identifier component with `«...»` (including pseudo-syntax like `#A.B`) so `«#A.B»` and
+/// `«#A».B` stay distinct without quadratic prefix copying.
+fn format_plan_module_name(names: &Names, n: Name) -> String {
+    let parts = names.parts(n);
+    if parts.is_empty() {
+        return "[anonymous]".into();
+    }
+    use super::chars::{is_id_first, is_id_rest};
+    use std::fmt::Write;
+    let mut out = String::new();
+    for (i, part) in parts.into_iter().enumerate() {
+        if i > 0 {
+            out.push('.');
+        }
+        match part {
+            crate::name::Part::Str(sym) => {
+                let s = names.sym_str(sym);
+                let mut cs = s.chars();
+                if cs.next().is_some_and(is_id_first) && cs.all(is_id_rest) {
+                    out.push_str(s);
+                } else if s.contains('»') {
+                    out.push_str(s);
+                } else {
+                    out.push('«');
+                    out.push_str(s);
+                    out.push('»');
+                }
+            }
+            crate::name::Part::Num(k) => {
+                let _ = write!(out, "{k}");
+            }
+        }
+    }
+    out
 }
 
 /// Semantic import-modifier validation from `Lean.Parser.parseHeader` (`Lean/Parser/Module.lean:87–108`).
@@ -625,10 +671,6 @@ struct RawHeaderGrammar {
     header: Pid,
     antiquot_expr: Pid,
     names: Names,
-    k_import: Name,
-    k_public: Name,
-    k_meta: Name,
-    k_all: Name,
 }
 
 impl RawHeaderGrammar {
@@ -661,7 +703,9 @@ impl RawHeaderGrammar {
         let term_arg = g.add(P::Category(k_term, 1024));
         let paren_term = {
             let p1 = seq(&mut g, lparen, term_cat);
-            seq(&mut g, p1, rparen)
+            let p2 = seq(&mut g, p1, rparen);
+            let k_paren = names.of("Lean.Parser.Term.paren");
+            g.add(P::Node(k_paren, p2))
         };
         let app_tail = {
             let lhs = g.add(P::CheckLhsPrec(1024));
@@ -847,7 +891,7 @@ impl RawHeaderGrammar {
             active: Default::default(),
             kinds: Default::default(),
         });
-        Self { g, k, scope, header, antiquot_expr, names, k_import, k_public, k_meta, k_all }
+        Self { g, k, scope, header, antiquot_expr, names }
     }
 }
 
@@ -856,16 +900,114 @@ thread_local! {
         std::cell::RefCell::new(RawHeaderGrammar::new());
 }
 
-/// Parse a Lean file header with Lean's full `Parser.parseHeader` grammar and error reporting
-/// (`Lean/Parser/Module.lean:67–115`), returning `(is_module, imports)` on success or all
-/// `(start_byte, end_byte_opt, message)` diagnostics on error. Expects LF-normalized input
-/// (`crlf_to_lf`).
-pub fn parse_raw_header(
-    source: &str,
+/// Extract `(is_module, imports)` or diagnostics from a parsed `Lean.Parser.Module.header` tree
+/// (`Lean/Parser/Module.lean:67–115`, `Lean/Elab/Import.lean:29–42,162`).
+fn finish_raw_header(
+    names: &mut Names,
+    stx: &Stx,
+    mut errors: Vec<(u32, Option<u32>, String)>,
 ) -> Result<(bool, Vec<crate::build::plan::Import>), Vec<(usize, Option<usize>, String)>> {
-    RAW_HEADER_GRAMMAR.with(|cell| {
-        let RawHeaderGrammar { g, k, scope, header, antiquot_expr, names, k_import, k_public, k_meta, k_all } =
-            &mut *cell.borrow_mut();
+    collect_header_modifier_errors(names, stx, &mut errors);
+    if !errors.is_empty() {
+        return Err(errors.into_iter().map(|(p, end, m)| (p as usize, end.map(|x| x as usize), m)).collect());
+    }
+    let k_import = names.of("Lean.Parser.Module.import");
+    let k_public = names.of("Lean.Parser.Module.public");
+    let k_meta = names.of("Lean.Parser.Module.meta");
+    let k_all = names.of("Lean.Parser.Module.all");
+    let header_start = stx.head_info().and_then(Info::pos).unwrap_or(0) as usize;
+    let is_module = header_is_module(stx);
+    let a = stx.args();
+    let prelude = a.get(1).is_some_and(|p| !p.args().is_empty());
+    let mut imports = Vec::new();
+    if !prelude {
+        for is_meta in [false, true] {
+            imports.push(crate::build::plan::Import {
+                module: "Init".into(),
+                import_all: false,
+                is_exported: true,
+                is_meta,
+            });
+        }
+    }
+    let opt_kind_present = |node: Option<&Stx>, expected: Name| -> Result<bool, ()> {
+        let Some(n) = node else { return Err(()) };
+        let args = n.args();
+        if args.is_empty() {
+            Ok(false)
+        } else if args.len() == 1 && args[0].node_kind() == Some(expected) {
+            Ok(true)
+        } else {
+            Err(())
+        }
+    };
+    let anon_err = || vec![(header_start, None, "import failed, trying to import module with anonymous name".into())];
+    for imp in a.get(2).map(Stx::args).unwrap_or_default() {
+        if imp.node_kind() != Some(k_import) {
+            return Err(anon_err());
+        }
+        let ia = imp.args();
+        let (Ok(has_pub), Ok(has_meta), Ok(has_all)) = (
+            opt_kind_present(ia.first(), k_public),
+            opt_kind_present(ia.get(1), k_meta),
+            opt_kind_present(ia.get(3), k_all),
+        ) else {
+            return Err(anon_err());
+        };
+        let Some(Stx::Ident(_, _, m, _)) = ia.get(4) else {
+            return Err(anon_err());
+        };
+        if m.is_anon() {
+            return Err(anon_err());
+        }
+        imports.push(crate::build::plan::Import {
+            module: format_plan_module_name(names, *m),
+            import_all: has_all,
+            is_exported: !is_module || has_pub,
+            is_meta: has_meta,
+        });
+    }
+    Ok((is_module, imports))
+}
+
+/// Parse a raw Lean file header using the full export-backed builtin `Parsers` graph (`ps.header`,
+/// `ps.header_tokens`, `ps.builtin`, `ps.antiquot_expr`), giving exact `termParser` semantics for
+/// nested antiquotations `$(...)` (`Lean/Parser/Basic.lean:1813`).
+pub fn parse_raw_header_with_parsers(
+    source: &str,
+    ps: &Parsers,
+    rt: &mut dyn Interp,
+) -> Result<(bool, Vec<crate::build::plan::Import>), Vec<(usize, Option<usize>, String)>> {
+    let src_rc: Rc<str> = source.into();
+    let lines = line_starts(source);
+    let scope = Rc::new(Scope { tokens: ps.header_tokens.clone(), ..ps.builtin.clone() });
+    let c = Parsers::ctx(scope);
+    let mut e = Engine::new(&ps.g, rt, &ps.k, &src_rc, &lines, ps.antiquot_expr);
+    let mut s = St::new(source.len(), 0);
+    let mut errors = Vec::new();
+    e.whitespace(&c, &mut s);
+    if !s.has_error() {
+        e.run(ps.header, &c, &mut s);
+    }
+    for (pos, trailing, err) in s.recovered.drain(..) {
+        errors.push(err.report(pos, trailing));
+    }
+    if let Some(err) = s.err.as_ref() {
+        errors.push(err.report(s.pos, s.last_trailing()));
+    }
+    let stx = if s.size() == 0 { Stx::Missing } else { s.back() };
+    finish_raw_header(rt.names_mut(), &stx, errors)
+}
+
+/// Parse a Lean file header using the standalone fast grammar, delegating to `parse_with_builtin`
+/// only when a nested antiquotation `$(` appears in the header region so arbitrary builtin terms
+/// inside `$(...)` run against the real builtin `termParser` graph.
+pub fn parse_raw_header_or_builtin(
+    source: &str,
+    parse_with_builtin: impl FnOnce(&str) -> Option<Result<(bool, Vec<crate::build::plan::Import>), Vec<(usize, Option<usize>, String)>>>,
+) -> Result<(bool, Vec<crate::build::plan::Import>), Vec<(usize, Option<usize>, String)>> {
+    let (res, stop_pos) = RAW_HEADER_GRAMMAR.with(|cell| {
+        let RawHeaderGrammar { g, k, scope, header, antiquot_expr, names, .. } = &mut *cell.borrow_mut();
         let src_rc: Rc<str> = source.into();
         let lines = line_starts(source);
         let c = Parsers::ctx(scope.clone());
@@ -877,6 +1019,7 @@ pub fn parse_raw_header(
         if !s.has_error() {
             e.run(*header, &c, &mut s);
         }
+        let stop = s.pos as usize;
         for (pos, trailing, err) in s.recovered.drain(..) {
             errors.push(err.report(pos, trailing));
         }
@@ -884,64 +1027,25 @@ pub fn parse_raw_header(
             errors.push(err.report(s.pos, s.last_trailing()));
         }
         let stx = if s.size() == 0 { Stx::Missing } else { s.back() };
-        collect_header_modifier_errors(rt.names, &stx, &mut errors);
-        if !errors.is_empty() {
-            return Err(errors.into_iter().map(|(p, end, m)| (p as usize, end.map(|x| x as usize), m)).collect());
-        }
-        let header_start = stx.head_info().and_then(Info::pos).unwrap_or(0) as usize;
-        let is_module = header_is_module(&stx);
-        let a = stx.args();
-        let prelude = a.get(1).is_some_and(|p| !p.args().is_empty());
-        let mut imports = Vec::new();
-        if !prelude {
-            for is_meta in [false, true] {
-                imports.push(crate::build::plan::Import {
-                    module: "Init".into(),
-                    import_all: false,
-                    is_exported: true,
-                    is_meta,
-                });
-            }
-        }
-        let opt_kind_present = |node: Option<&Stx>, expected: Name| -> Result<bool, ()> {
-            let Some(n) = node else { return Err(()) };
-            let args = n.args();
-            if args.is_empty() {
-                Ok(false)
-            } else if args.len() == 1 && args[0].node_kind() == Some(expected) {
-                Ok(true)
-            } else {
-                Err(())
-            }
-        };
-        let anon_err = || vec![(header_start, None, "import failed, trying to import module with anonymous name".into())];
-        for imp in a.get(2).map(Stx::args).unwrap_or_default() {
-            if imp.node_kind() != Some(*k_import) {
-                return Err(anon_err());
-            }
-            let ia = imp.args();
-            let (Ok(has_pub), Ok(has_meta), Ok(has_all)) = (
-                opt_kind_present(ia.first(), *k_public),
-                opt_kind_present(ia.get(1), *k_meta),
-                opt_kind_present(ia.get(3), *k_all),
-            ) else {
-                return Err(anon_err());
-            };
-            let Some(Stx::Ident(_, _, m, _)) = ia.get(4) else {
-                return Err(anon_err());
-            };
-            if m.is_anon() {
-                return Err(anon_err());
-            }
-            imports.push(crate::build::plan::Import {
-                module: crate::pretty::names::to_string(rt.names, *m),
-                import_all: has_all,
-                is_exported: !is_module || has_pub,
-                is_meta: has_meta,
-            });
-        }
-        Ok((is_module, imports))
-    })
+        (finish_raw_header(rt.names, &stx, errors), stop)
+    });
+    let scan_end = source.len().min(stop_pos.saturating_add(2));
+    if source.as_bytes()[..scan_end].windows(2).any(|w| w == b"$(")
+        && let Some(builtin_res) = parse_with_builtin(source)
+    {
+        return builtin_res;
+    }
+    res
+}
+
+/// Parse a Lean file header with Lean's full `Parser.parseHeader` grammar and error reporting
+/// (`Lean/Parser/Module.lean:67–115`), returning `(is_module, imports)` on success or all
+/// `(start_byte, end_byte_opt, message)` diagnostics on error. Expects LF-normalized input
+/// (`crlf_to_lf`).
+pub fn parse_raw_header(
+    source: &str,
+) -> Result<(bool, Vec<crate::build::plan::Import>), Vec<(usize, Option<usize>, String)>> {
+    parse_raw_header_or_builtin(source, |_| None)
 }
 
 #[cfg(test)]
@@ -1052,6 +1156,7 @@ mod raw_header_tests {
         assert_eq!(fmt("import $(x)\n", false).unwrap_err(), ["1:0: error: import failed, trying to import module with anonymous name"]);
         assert_eq!(fmt("import $(1)\n", false).unwrap_err(), ["1:0: error: import failed, trying to import module with anonymous name"]);
         assert_eq!(fmt("import $(f x)\n", false).unwrap_err(), ["1:0: error: import failed, trying to import module with anonymous name"]);
+        assert_eq!(fmt("import $((x))\n", false).unwrap_err(), ["1:0: error: import failed, trying to import module with anonymous name"]);
         assert_eq!(fmt("import $(1 + 2)\n", false).unwrap_err(), ["1:6: error: unexpected token '$'; expected ')' or identifier"]);
         assert_eq!(fmt("import $(\n", false).unwrap_err(), ["1:6: error: unexpected token '$'; expected identifier"]);
         assert_eq!(fmt("import $(+\n", false).unwrap_err(), ["1:6: error: unexpected token '$'; expected identifier or term"]);
@@ -1061,11 +1166,13 @@ mod raw_header_tests {
         assert_eq!(fmt("import $[all]? 1\n", false).unwrap_err(), ["1:14: error: unexpected token; expected identifier"]);
         assert_eq!(fmt("import $\n", false).unwrap_err(), ["1:6: error: unexpected token '$'; expected identifier or no space before spliced term"]);
         assert_eq!(fmt("import $x:term\n", false).unwrap_err(), ["1:6: error: unexpected token '$'; expected 'ident' or identifier"]);
-        // `#lang` prefix handling.
+        // `#lang` prefix handling (form feed `\x0c` is NOT Lean whitespace).
         assert_eq!(strip_hash_lang("#lang lean4\nimport 1\n").unwrap(), "\nimport 1\n");
         assert_eq!(fmt(strip_hash_lang("#lang lean4\nimport 1\n").unwrap(), true).unwrap_err(), ["2:6-2:8: error: unexpected token; expected identifier"]);
         assert_eq!(strip_hash_lang("#lang foo\nimport 1\n").unwrap_err(), "unknown language 'foo'\n");
-        // Valid headers and all four `plan::Import` fields (including implicit non-meta + meta Init).
+        assert_eq!(strip_hash_lang("#lang lean4\x0c\nimport 1\n").unwrap_err(), "unknown language 'lean4\x0c'\n");
+        // Valid headers and all four `plan::Import` fields (including implicit non-meta + meta Init,
+        // and distinct round-trippable spellings for `«#A.B»` vs `«#A».B`).
         let init_pair = vec![imp("Init", false, true, false), imp("Init", false, true, true)];
         assert_eq!(fmt("public def x := 1\n", false).unwrap(), (false, init_pair.clone()));
         assert_eq!(fmt("meta def x := 1\n", false).unwrap(), (false, init_pair.clone()));
@@ -1076,6 +1183,10 @@ mod raw_header_tests {
         assert_eq!(
             fmt("import «def»\n", false).unwrap(),
             (false, vec![imp("Init", false, true, false), imp("Init", false, true, true), imp("def", false, true, false)])
+        );
+        assert_eq!(
+            fmt("prelude\nimport «#A.B»\nimport «#A».B\n", false).unwrap(),
+            (false, vec![imp("«#A.B»", false, true, false), imp("«#A».B", false, true, false)])
         );
         assert_eq!(
             fmt("module\nprelude\npublic meta import Foo.«a.b»\nimport all Bar\n", false).unwrap(),
@@ -1101,8 +1212,7 @@ mod raw_header_tests {
         let set = crate::build::deps::DependencySet::load(&core_dir);
         let snap = std::env::temp_dir().join(format!("leap-header-tokens-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&snap);
-        let cache = snap.join("cache");
-        let _lease = crate::build::driver::deps_snapshot(&set, &snap, &cache);
+        let _lease = crate::build::driver::deps_snapshot(&set, &snap, &core_dir);
         let mut m = crate::load_with_artifacts(snap.to_str().unwrap(), &set.dir.join("artifacts"));
         let pexport = crate::parse::state::Export::load(
             set.dir.join(crate::build::deps::BUILTIN_PARSER).to_str().unwrap(),
@@ -1119,7 +1229,6 @@ mod raw_header_tests {
         ps.header_tokens.for_each(|tk| {
             actual.insert(tk.to_owned());
         });
-        let _ = std::fs::remove_dir_all(&snap);
         let expected_owned: BTreeSet<String> = expected.into_iter().map(str::to_owned).collect();
         let missing: Vec<_> = actual.difference(&expected_owned).cloned().collect();
         let extra: Vec<_> = expected_owned.difference(&actual).cloned().collect();
@@ -1127,5 +1236,27 @@ mod raw_header_tests {
             missing.is_empty() && extra.is_empty(),
             "HEADER_BUILTIN_TOKENS drifted from ps.header_tokens: missing={missing:?}, extra={extra:?}"
         );
+        // Verify real builtin `termParser` nested antiquotations via `parse_raw_header_with_parsers`.
+        let mut preds = crate::parse::eval::Preds::new(Default::default());
+        let mut check_builtin = |input: &str, want: &[&str]| {
+            let fmap = LeanFileMap::new(input);
+            let mut rt = crate::parse::eval::Rt::new(&mut src, &ps.k, input.into(), &mut preds);
+            let errs: Vec<String> = super::parse_raw_header_with_parsers(input, &ps, &mut rt)
+                .unwrap_err()
+                .into_iter()
+                .map(|(p, _, msg)| {
+                    let (l, c) = fmap.to_position(p);
+                    format!("{l}:{c}: error: {msg}")
+                })
+                .collect();
+            assert_eq!(errs, want, "input: {input:?}");
+        };
+        check_builtin("import $(Prop)\n", &["1:0: error: import failed, trying to import module with anonymous name"]);
+        check_builtin("import $(Type)\n", &["1:0: error: import failed, trying to import module with anonymous name"]);
+        check_builtin("import $(1.5)\n", &["1:0: error: import failed, trying to import module with anonymous name"]);
+        check_builtin("import $(fun x => x)\n", &["1:0: error: import failed, trying to import module with anonymous name"]);
+        check_builtin("import $((x))\n", &["1:0: error: import failed, trying to import module with anonymous name"]);
+        check_builtin("public import $(Prop)\n", &["1:0: error: cannot use `public import` without `module`"]);
+        let _ = std::fs::remove_dir_all(&snap);
     }
 }
