@@ -179,11 +179,12 @@ impl<C: Core> Elab<C> {
             me.with_core_messages(|me| {
                 me.in_example = true;
                 let r = f(me).and_then(|()| me.after_compilation());
-                // Check an elaborated example before discarding its environment, even if its body
-                // logged a non-fatal error (Lean still runs `addDecl` on the elaborated example).
+                // Check an elaborated example before discarding its environment. An example with its
+                // own elaboration errors already has its diagnostic (and avoids surfacing unrelated
+                // kernel refusals on error-recovered bodies, e.g. indexed projections in `invalidProjection`).
                 let check = me.scope_option("debug.skipKernelTC").as_deref() != Some("true");
                 r.and_then(|()| {
-                    if !check {
+                    if !check || me.has_errors()? {
                         Ok(())
                     } else {
                         me.report_command_kernel_refusals(0)
