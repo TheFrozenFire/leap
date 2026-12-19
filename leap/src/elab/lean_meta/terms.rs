@@ -4173,11 +4173,15 @@ mod tests {
                 let _ = rt.elab().m.instantiate_mvars(outer_e_b_nat);
                 assert_eq!(rt.elab().m.assignment(p_e_id), Some(id_lam_nat),
                     "native engine writes back ?p_e := fun z => z");
+                assert!(rt.elab().m.is_delayed_written_back(p_e_id),
+                    "native engine write-back marks ?p_e");
                 let ref_5e = rt.elab().m.instantiate_mvars(m_dir_p_e_nat);
                 let exp_5e_nat = rt.elab().m.st().app(id_lam_nat, a_fv);
                 assert_eq!(ref_5e, exp_5e_nat,
                     "native engine retains (fun z => z) a for ?m ?p after write-back");
                 rt.elab().m.restore(snap_5e);
+                assert!(!rt.elab().m.is_delayed_written_back(p_e_id),
+                    "restore must clear ?p_e delayed write-back marker");
 
                 let outer_e_name = super::super::handles::mvar_name(&mut rt.host, outer_e_id);
                 let inner_e_name = super::super::handles::mvar_name(&mut rt.host, inner_e_id);
@@ -4188,7 +4192,7 @@ mod tests {
                     add_e(
                         add_e(
                             add_d(
-                                add_d(mctx_assigned, inner_e_name, vec![y_obj], q_e_name.clone()),
+                                add_d(mctx_assigned.clone(), inner_e_name, vec![y_obj], q_e_name.clone()),
                                 outer_e_name.clone(),
                                 vec![fx_obj],
                                 p_e_name.clone(),
@@ -4202,23 +4206,83 @@ mod tests {
                     m_dir_name.clone(),
                     app_f_a_lam_obj,
                 );
-                let p_e_obj = mk_mvar(p_e_name);
+                let p_e_obj = mk_mvar(p_e_name.clone());
                 let outer_e_b_obj = mk_app(rt, mk_mvar(outer_e_name), b_obj).unwrap();
                 let m_dir_p_e_obj = mk_app(rt, mk_mvar(m_dir_name), p_e_obj.clone()).unwrap();
                 let exp_5e_obj = mk_app(rt, id_lam_obj, a_obj).unwrap();
 
                 for (label, mc) in [("empty mctx", mctx.borrow()), ("populated mctx", mctx_5e.borrow())] {
                     let snap = rt.elab().m.save();
+                    assert!(!rt.elab().m.is_delayed_written_back(p_e_id));
                     // Pre-warm Pass-1 cache with `?p_e` before `?outer_e b` writes it back.
                     let _ = instantiate_live_mvars(rt, mc, p_e_obj.borrow()).unwrap();
                     let _ = instantiate_live_mvars(rt, mc, outer_e_b_obj.borrow()).unwrap();
                     assert_eq!(rt.elab().m.assignment(p_e_id), Some(id_lam_nat),
                         "5e ({label}): ?outer_e b must write back ?p_e := fun z => z");
+                    assert!(rt.elab().m.is_delayed_written_back(p_e_id),
+                        "5e ({label}): live write-back must mark ?p_e");
                     let live_5e = instantiate_live_mvars(rt, mc, m_dir_p_e_obj.borrow()).unwrap();
                     assert!(eq(rt, live_5e.borrow(), exp_5e_obj.borrow(), false).unwrap(),
                         "5e ({label}): ?m ?p after pending write-back must retain (fun z => z) a");
                     rt.elab().m.restore(snap);
+                    assert!(!rt.elab().m.is_delayed_written_back(p_e_id),
+                        "5e ({label}): restore must clear ?p_e write-back marker");
                 }
+
+                // 5f. Write-back marker rollback, snapshot replay, and `set_assignment` clearing
+                // must preserve exact Lean pointer identity on restored or newly assigned values.
+                let bvar0 = mk_bvar(rt, 0).unwrap();
+                let fresh_lean_same = mk_binding(
+                    rt, LAM, Obj::<lean::Name>::of_str("z"), prop.clone(), bvar0, 0,
+                ).unwrap();
+                let fresh_lean_new = constructors::mk_fvar(Obj::<lean::Name>::of_str("live.reassigned.ptr"));
+                let mctx_5f_same = add_e(mctx_assigned.clone(), p_e_name.clone(), fresh_lean_same.clone());
+                let mctx_5f_new = add_e(mctx_assigned, p_e_name, fresh_lean_new.clone());
+
+                let snap_5f = rt.elab().m.save();
+                let pt_before = rt.elab().m.point();
+                let _ = instantiate_live_mvars(rt, mctx_5e.borrow(), outer_e_b_obj.borrow()).unwrap();
+                assert!(rt.elab().m.is_delayed_written_back(p_e_id));
+                let pt_after_wb = rt.elab().m.point();
+
+                // Branch switch back to `pt_before`: marker cleared, Lean value retains exact pointer.
+                rt.elab().m.goto_point(&pt_before);
+                assert!(!rt.elab().m.is_delayed_written_back(p_e_id),
+                    "5f: goto_point before write-back must clear marker");
+                let r_before = instantiate_live_mvars(rt, mctx_5f_same.borrow(), p_e_obj.borrow()).unwrap();
+                assert!(r_before.borrow().same(fresh_lean_same.borrow()),
+                    "5f: restored state must retain exact Lean pointer");
+
+                // Branch switch forward to `pt_after_wb`: marker replayed, `?m ?p` retains `(fun z => z) a`.
+                rt.elab().m.goto_point(&pt_after_wb);
+                assert!(rt.elab().m.is_delayed_written_back(p_e_id),
+                    "5f: goto_point replay must restore write-back marker");
+                let r_replayed = instantiate_live_mvars(rt, mctx_5e.borrow(), m_dir_p_e_obj.borrow()).unwrap();
+                assert!(eq(rt, r_replayed.borrow(), exp_5e_obj.borrow(), false).unwrap(),
+                    "5f: replayed write-back must still retain (fun z => z) a");
+
+                // Reassignment with same native value clears marker and preserves exact Lean pointer;
+                // rolling back restores the write-back marker.
+                let snap_same = rt.elab().m.save();
+                rt.elab().m.set_assignment(p_e_id, id_lam_nat);
+                assert!(!rt.elab().m.is_delayed_written_back(p_e_id),
+                    "5f: set_assignment(same) must clear write-back marker");
+                let r_same = instantiate_live_mvars(rt, mctx_5f_same.borrow(), p_e_obj.borrow()).unwrap();
+                assert!(r_same.borrow().same(fresh_lean_same.borrow()),
+                    "5f: set_assignment(same) must preserve exact Lean pointer");
+                rt.elab().m.restore(snap_same);
+                assert!(rt.elab().m.is_delayed_written_back(p_e_id),
+                    "5f: restoring set_assignment(same) must restore write-back marker");
+
+                // Reassignment with distinct native value clears marker and preserves exact Lean pointer.
+                rt.elab().m.set_assignment(p_e_id, b_fv);
+                assert!(!rt.elab().m.is_delayed_written_back(p_e_id),
+                    "5f: set_assignment(new) must clear write-back marker");
+                let r_new = instantiate_live_mvars(rt, mctx_5f_new.borrow(), p_e_obj.borrow()).unwrap();
+                assert!(r_new.borrow().same(fresh_lean_new.borrow()),
+                    "5f: set_assignment(new) must preserve exact Lean pointer");
+                rt.elab().m.restore(snap_5f);
+                assert!(!rt.elab().m.is_delayed_written_back(p_e_id));
             });
         }).unwrap().join().unwrap();
     }

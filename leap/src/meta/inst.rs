@@ -574,9 +574,7 @@ impl Meta {
         {
             let v = self.fvars_in_context(self.mdecl(mid).lctx, new_val);
             if v != old {
-                self.reassign_pub(mid, v);
-                self.delayed_wb_epoch += 1;
-                self.delayed_wb_mvars.insert(mid);
+                self.reassign_delayed_wb(mid, v);
                 return true;
             }
         }
@@ -2087,9 +2085,7 @@ impl<'a> DelayedPass2<'a> {
             if a_new != a {
                 let a_new = self.m.fvars_in_context(self.m.mdecl(mid).lctx, a_new);
                 if a_new != a {
-                    self.m.reassign_pub(mid, a_new);
-                    self.m.delayed_wb_epoch += 1;
-                    self.m.delayed_wb_mvars.insert(mid);
+                    self.m.reassign_delayed_wb(mid, a_new);
                 }
                 return Some(a_new);
             }
