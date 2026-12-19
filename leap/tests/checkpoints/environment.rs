@@ -2089,6 +2089,14 @@ fn abandoned_async_theorem_keeps_its_signature() {
     assert_eq!(messages, include_str!("../fixtures/async_theorem_abandoned.messages"));
 }
 
+#[test]
+fn instance_priorities_preserve_natural_number_order_across_imports() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/instance_priority_producer.lean")),
+        ("CompPoly", include_str!("../fixtures/instance_priority_consumer.lean")),
+    ]);
+}
+
 /// Two modules that declare a theorem of one name whose types differ only in a `let`'s `nonDep` (`have` against `let`):
 /// Lean's import compares the types by `Expr` equality, so a module importing both is refused, naming the module that
 /// declared the name first.
