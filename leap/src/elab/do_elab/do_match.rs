@@ -421,15 +421,10 @@ impl<C: Core> Elab<C> {
             }
             let ps = self.with_ref(&alt.lhs, |me| me.with_synthesize(|me| me.elab_do_patterns(&patterns, discrs.len(), mt)))?;
             if self.m.opts().trace_elab_do_match {
-                use crate::elab::lean_meta::traces::Part;
-                let mut parts = Vec::with_capacity(ps.len() * 2 + 2);
-                parts.push(Part::Text("patterns: ["));
-                for (i, &p) in ps.iter().enumerate() {
-                    if i > 0 { parts.push(Part::Text(", ")); }
-                    parts.push(Part::Expr(p));
-                }
-                parts.push(Part::Text("]"));
-                self.capture_trace("Elab.do.match", &parts)?;
+                self.capture_trace("Elab.do.match", &[
+                    crate::elab::lean_meta::traces::Part::Text("patterns: "),
+                    crate::elab::lean_meta::traces::Part::Exprs(&ps),
+                ])?;
             }
             let (decls, pats, _) = self.to_dep_elim_patterns(&explicit, &ps, mt)?;
             let eqs = self.alt_eqs(discrs, &pats)?;
