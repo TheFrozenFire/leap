@@ -6038,7 +6038,8 @@ fn download_archives(keys: Vec<(String, crate::artifact::Hash, bool)>, cfg: Buil
                 return (package, if crate::build::dependency_cache::had(&key, &home) { Fetched::Had } else { Fetched::Missing });
             }
             let downloading = || log_line(cfg, &format!("Downloading {package} from the leap cache..."));
-            let fetched = crate::build::dependency_cache::download(&key, &crate::elab::lean_meta::cache_dir(), top, downloading)
+            // The top package's archive, the largest, shows its progress.
+            let fetched = crate::build::dependency_cache::download(&key, &crate::elab::lean_meta::cache_dir(), top, top, downloading)
                 .unwrap_or_else(|e| { log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")); Fetched::Missing });
             (package, fetched)
         })
