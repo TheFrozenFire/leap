@@ -36,9 +36,7 @@ struct MemBuf {
 /// semantics while recording the exact bytes Lean consumed.
 struct ObservedReadBuf {
     abs: std::path::PathBuf,
-    resolved: std::path::PathBuf,
     buf: Option<MemBuf>,
-    locked: bool,
 }
 
 /// Captures a child process's stdout digest and exit status while value-capturing observation is enabled.
@@ -362,17 +360,6 @@ fn now_ns() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos() as i64)
-}
-
-fn captured_stamp(path: &std::path::Path) -> Option<CapturedStamp> {
-    use std::os::unix::fs::MetadataExt;
-    let m = std::fs::metadata(path).ok()?;
-    Some(CapturedStamp {
-        len: m.len(),
-        modified: m.mtime() * 1_000_000_000 + m.mtime_nsec(),
-        dev: m.dev(),
-        ino: m.ino(),
-    })
 }
 
 fn kind_tag_of_meta(m: Result<&std::fs::Metadata, std::io::ErrorKind>) -> u8 {
@@ -1000,9 +987,7 @@ crate::prim! {
                         stream: Arc::new(stream),
                         state: std::sync::Mutex::new(ObservedReadBuf {
                             abs,
-                            resolved,
                             buf: None,
-                            locked: false,
                         }),
                     }
                 } else {
@@ -1079,17 +1064,14 @@ crate::prim! {
         }
     }
 }
-/// Populate `state.buf` lazily from `fp` on first read (after any `flock`) and record its exact BLAKE3 digest.
-fn ensure_observed_read<H: Host>(
+/// Read all bytes from `fp` (from its current position to EOF) and record their BLAKE3 digest with `stamp = None`
+/// (omitting pathname stamps so a replaced pathname can never attach its stamp to an already-open descriptor's bytes).
+fn read_all_observed<H: Host>(
     rt: &mut Rt<H>,
     fp: &Arc<Stream>,
-    st: &mut ObservedReadBuf,
-) -> Result<(), i32> {
-    if st.buf.is_some() {
-        return Ok(());
-    }
+    abs: &std::path::Path,
+) -> Result<Vec<u8>, i32> {
     const MAX_CAPTURE_BYTES: usize = 64 * 1024 * 1024;
-    let s1 = (!st.locked).then(|| captured_stamp(&st.resolved)).flatten();
     let mut bytes = Vec::new();
     let mut chunk = Vec::new();
     loop {
@@ -1108,15 +1090,22 @@ fn ensure_observed_read<H: Host>(
         observe(rt, |o| o.captured.incomplete = true);
         return Err(e);
     }
-    let s2 = (!st.locked).then(|| captured_stamp(&st.resolved)).flatten();
-    let stamp = if !st.locked && s1.is_some() && s1 == s2 && s1.is_some_and(|s| s.len == bytes.len() as u64) {
-        s1
-    } else {
-        None
-    };
     let hash = blake3::hash(&bytes).to_hex().to_string();
-    let abs = st.abs.clone();
-    observe(rt, |o| o.captured.record_read(abs, stamp, CapturedReadContent::Hash(hash)));
+    let abs_owned = abs.to_path_buf();
+    observe(rt, |o| o.captured.record_read(abs_owned, None, CapturedReadContent::Hash(hash)));
+    Ok(bytes)
+}
+
+/// Populate `state.buf` lazily from `fp` on first read (after any `flock`) and record its exact BLAKE3 digest.
+fn ensure_observed_read<H: Host>(
+    rt: &mut Rt<H>,
+    fp: &Arc<Stream>,
+    st: &mut ObservedReadBuf,
+) -> Result<(), i32> {
+    if st.buf.is_some() {
+        return Ok(());
+    }
+    let bytes = read_all_observed(rt, fp, &st.abs)?;
     st.buf = Some(MemBuf { bytes, pos: 0 });
     Ok(())
 }
@@ -1134,6 +1123,9 @@ crate::prim! {
                 return fail(io_error(e, None));
             }
             let m = st.buf.as_mut().expect("populated by ensure_observed_read");
+            if m.pos >= m.bytes.len() {
+                return ok(byte_array(&[]));
+            }
             let end = m.pos.saturating_add(n).min(m.bytes.len());
             let out = byte_array(&m.bytes[m.pos..end]);
             m.pos = end;
@@ -1261,12 +1253,20 @@ fn flock<H: Host>(rt: &mut Rt<H>, h: Ref<HandleObj>, op: i32) -> Result<(i32, i3
     }
     crate::tasks::blocking(rt, apply).map_err(Err)
 }
-fn on_lock_acquired(h: Ref<HandleObj>) {
+/// Refresh any pre-lock buffer after acquiring `flock` while preserving the logical read offset `pos`.
+fn on_lock_acquired<H: Host>(rt: &mut Rt<H>, h: Ref<HandleObj>) {
     if let Handle::ObservedRead { stream, state } = handle(h) {
         let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
-        st.locked = true;
-        if st.buf.take().is_some() {
-            let _ = stream.rewind();
+        if let Some(old) = st.buf.as_ref() {
+            let old_pos = old.pos;
+            let fp = Arc::clone(stream);
+            if fp.rewind().0 == 0
+                && let Ok(bytes) = read_all_observed(rt, &fp, &st.abs)
+            {
+                st.buf = Some(MemBuf { bytes, pos: old_pos });
+            } else {
+                observe(rt, |o| o.captured.incomplete = true);
+            }
         }
     }
 }
@@ -1276,7 +1276,7 @@ crate::prim! {
     pub(crate) fn handle_lock(rt, h: Ref<HandleObj>, exclusive: u8, _w: Erased) -> Obj {
         match flock(rt, h, if exclusive != 0 { libc::LOCK_EX } else { libc::LOCK_SH }) {
             Ok((0, _)) => {
-                on_lock_acquired(h);
+                on_lock_acquired(rt, h);
                 unit()
             }
             Ok((_, e)) => fail(io_error(e, None)),
@@ -1289,7 +1289,7 @@ crate::prim! {
     pub(crate) fn handle_try_lock(rt, h: Ref<HandleObj>, exclusive: u8, _w: Erased) -> Obj {
         match flock(rt, h, (if exclusive != 0 { libc::LOCK_EX } else { libc::LOCK_SH }) | libc::LOCK_NB) {
             Ok((0, _)) => {
-                on_lock_acquired(h);
+                on_lock_acquired(rt, h);
                 ok(Obj::scalar(1))
             }
             Ok((_, e)) if e == libc::EWOULDBLOCK => ok(Obj::scalar(0)),

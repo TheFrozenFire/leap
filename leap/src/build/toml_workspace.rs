@@ -1678,17 +1678,17 @@ pub fn store_lean_pkg_configs(toolchain_key: &str, configs: &[ExtractedPkgConfig
                         break;
                     }
                 }
+            } else if obs.lstat.contains(extra_path) {
+                // `lookup_lean_pkg_config` validates extra files by following symlinks (`stat`), so a non-directory
+                // `lstat` observation (such as an absent path that could be replaced by a dangling symlink) cannot
+                // be validated faithfully through `extra_files`; decline caching except for directory `lstat`s.
+                if obs.captured.lstat.get(extra_path).copied() != Some(2) {
+                    read_ok = false;
+                    break;
+                }
             } else {
-                // Path was only checked via `stat`/`lstat` (e.g. `pathExists` on an absent optional config file).
-                let st_kind = obs.captured.stat.get(extra_path).copied();
-                let lst_kind = obs.captured.lstat.get(extra_path).copied();
-                let kind = match (st_kind, lst_kind) {
-                    (Some(a), Some(b)) if a == b => Some(a),
-                    (Some(a), None) => Some(a),
-                    (None, Some(b)) => Some(b),
-                    _ => None,
-                };
-                match kind {
+                // Path was only checked via `stat` (following symlinks, e.g. `pathExists` on an absent optional file).
+                match obs.captured.stat.get(extra_path).copied() {
                     Some(0) => extra_files.push((rel_str, None)),
                     Some(2) => {} // Directory stat (e.g. srcDir); skip.
                     _ => {
@@ -2818,6 +2818,16 @@ root = "MyLib.Main"
         );
 
         let _ = std::fs::remove_file(&orig_cached);
+
+        // An absent `lstat` observation must decline package-config caching (since lookup follows symlinks
+        // and would fail to detect a dangling symlink replacing the absent path).
+        let _ = std::fs::remove_file(&opt_cfg);
+        let lstat_opt = std::fs::canonicalize(&root).unwrap().join("maybe-link.cfg");
+        obs.lstat.insert(lstat_opt.clone());
+        obs.captured.lstat.insert(lstat_opt, 0);
+        store_lean_pkg_configs(&tc_key, std::slice::from_ref(&cfg), &obs);
+        assert!(!orig_cached.exists(), "absent lstat observation must decline package-config caching");
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }
