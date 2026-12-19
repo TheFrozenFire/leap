@@ -2777,7 +2777,8 @@ fn instantiate_live_mvars_with<C: Core>(
         return Ok(r.clone());
     }
     let mctx_empty = cache.e_assign_empty && cache.d_assign_empty && cache.l_assign_empty;
-    let lean = if rt.host.hs.lean_assigned_values && !mctx_empty {
+    let lean_pass_ran = rt.host.hs.lean_assigned_values && !mctx_empty;
+    let lean = if lean_pass_ran {
         inst_assign_go::<C, true>(rt, mctx, e, &mut cache.lean_only, None, false, true)?
     } else {
         e.to_owned()
@@ -2786,7 +2787,10 @@ fn instantiate_live_mvars_with<C: Core>(
         lean
     } else {
         let e2 = instantiate_native_cached(rt, lean.borrow(), &mut cache.native_terms, false, true)?;
-        if expr_flags(rt, e2.borrow())? & (1 << 41) != 0 && !(cache.e_assign_empty && cache.d_assign_empty) {
+        if expr_flags(rt, e2.borrow())? & (1 << 41) != 0
+            && !(cache.e_assign_empty && cache.d_assign_empty)
+            && !(lean_pass_ran && e2.borrow().same(lean.borrow()))
+        {
             inst_assign_go::<C, false>(
                 rt,
                 mctx,
