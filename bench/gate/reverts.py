@@ -8,7 +8,15 @@ pass, while a rename that also reverts content to an earlier version is still ca
 commits it reverts, and exits 1, unless a commit of CANDIDATE's own (not on MAIN) names every one of them in a
 `Reverts: COMMIT` trailer (an intended revert): the main commit, or for a landing's merge one of the branch commits it
 brought in that changed the file."""
-import re, subprocess, sys
+import sys
+from pathlib import Path
+
+# bench/gate/select.py is on sys.path ahead of the stdlib when this file is run as a script, and shadows the
+# select module that subprocess needs.
+_here = Path(__file__).resolve().parent
+sys.path = [p for p in sys.path if not p or Path(p).resolve() != _here]
+
+import re, subprocess
 
 WINDOW_DAYS = 14
 
