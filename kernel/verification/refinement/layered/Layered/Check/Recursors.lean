@@ -1462,19 +1462,18 @@ theorem rec_field_tele_loop_ok (opened : alloc.vec.Vec U32) :
   induction k with
   | zero =>
     intro self next values body out h hnext vs rest ck' hout G Δ hinv ho rb hrb oqs hos m hm hvals hk
-    have hlen : values.val.length = m := by rw [hvals]; simp; omega
-    have hmo : ¬ m < opened.val.length := by omega
-    have hmeq : m = opened.val.length := by omega
+    have hlen : values.val.length = m := by rw [hvals, List.length_take_of_le hm]
+    have hmo := Nat.sub_eq_zero_iff_le.mp hk
     have hvq : List.Forall₂ (VarOK self.en.t.scope self.en.locals) values.val (oqs.take m) := by
       rw [hvals]; exact forall₂_take' m hos
     obtain ⟨G', ws, qs', rbF, hqR, hgR, hstabR, hvsR, hrunR, hfreshR, hpeelR, hnpR, hrR, hrepR⟩ :=
       rec_tail_loop_ok opened self next values body out h hnext
-        vs rest ck' hout G Δ hinv ho rb hrb _ hvq (by omega)
-    exact ⟨G', m, ws, qs', rb, rbF, hqR, hgR, hstabR, le_refl _, hm, fun h => absurd h hmo, by rw [hvsR, hvals],
-      hrunR, hfreshR, by simpa using PeelRaw.zero, hpeelR, hnpR, hrR, hrepR⟩
+        vs rest ck' hout G Δ hinv ho rb hrb _ hvq (hmo.trans hlen.ge)
+    exact ⟨G', m, ws, qs', rb, rbF, hqR, hgR, hstabR, le_refl _, hm, fun h => absurd h (Nat.not_lt.mpr hmo),
+      by rw [hvsR, hvals], hrunR, hfreshR, by rw [Nat.sub_self]; exact .zero, hpeelR, hnpR, hrR, hrepR⟩
   | succ k ih =>
     intro self next values body out h hnext vs rest ck' hout G Δ hinv ho rb hrb oqs hos m hm hvals hk
-    have hlen : values.val.length = m := by rw [hvals]; simp; omega
+    have hlen : values.val.length = m := by rw [hvals, List.length_take_of_le hm]
     have hmo : m < opened.val.length := by omega
     unfold check.Checker.telescope_loop at h
     subst next hout
@@ -1530,11 +1529,13 @@ theorem rec_field_tele_loop_ok (opened : alloc.vec.Vec U32) :
       obtain ⟨G', n', ws, qs', rbM, rbF, hqR, hgR, hstabR, hle, hn', hws, hvs, hrunR, hfreshR, hpeel, hfp, hnp,
           hrR, hrepR⟩ :=
         ih _ _ _ _ _ h rfl vs rest ck' rfl G Δ hqS.inv hqS.outer rb1
-          (hrb1.mono hqS.xN.cells) oqs (hos.imp fun _ _ hv => hv.grow hqS.xN hqS.locals) (m + 1) (by omega)
+          (hrb1.mono hqS.xN.cells) oqs (hos.imp fun _ _ hv => hv.grow hqS.xN hqS.locals) (m + 1) hmo
           (by rw [hv1v, hvals, List.take_add_one, List.getElem?_eq_getElem hlt, hpv]; rfl) (by omega)
       have hlS : self.en.locals.val.length ≤ ({ self.en with t := t } : nbe.Engine).locals.val.length :=
         le_refl _
-      refine ⟨G', n', ws, qs', rbM, rbF, hqS.trans hqR, fun hgI => hgR (hgI.mono hqS.xN hqS.xL), GadgetsStep.trans (.inl (rfl : ({ self with en := { self.en with t := t } } : check.Checker).gadgets = self.gadgets)) hstabR hqR.xN hqR.xL hqR.env hqR.context, by omega, hn', hws, hvs, hrunR,
+      refine ⟨G', n', ws, qs', rbM, rbF, hqS.trans hqR, fun hgI => hgR (hgI.mono hqS.xN hqS.xL),
+        GadgetsStep.trans (.inl (rfl : ({ self with en := { self.en with t := t } } : check.Checker).gadgets = self.gadgets))
+          hstabR hqR.xN hqR.xL hqR.env hqR.context, Nat.le_of_succ_le hle, hn', hws, hvs, hrunR,
         fun q hq => le_trans hlS (hfreshR q hq), ?_, hfp, hnp, hrR, hrepR⟩
       have hsub : n' - m = (n' - (m + 1)) + 1 := by omega
       rw [hsub]
@@ -1554,8 +1555,9 @@ theorem rec_field_tele_loop_ok (opened : alloc.vec.Vec U32) :
           rw [hcell] at hc
           obtain rfl := Option.some.inj hc
           simp only [reduceCtorEq, and_false, false_and, exists_false] at hnv
-      exact ⟨G, m, [], [], rb, rb, hqS, fun hgI => hgI.mono hqS.xN hqS.xL, .inl rfl, le_refl _, hm, fun _ => rfl, by simp [hvals], ⟨.nil, .nil⟩,
-        fun _ hq => (by cases hq), by simpa using PeelRaw.zero, .nil, hnpB, by simpa using hrS, .of_same_locals rfl⟩
+      exact ⟨G, m, [], [], rb, rb, hqS, fun hgI => hgI.mono hqS.xN hqS.xL, .inl rfl, le_refl _, hm, fun _ => rfl,
+        by rw [hvals, List.append_nil], ⟨.nil, .nil⟩, fun _ hq => (by cases hq),
+        by rw [Nat.sub_self]; exact .zero, .nil, hnpB, by rw [List.append_nil]; exact hrS, .of_same_locals rfl⟩
 
 /-- `inductive.rs:ctor_fields`: the constructor type peels one Π binder per block parameter,
 instantiated at the parameters; the remaining Π binders open fresh checked field locals, and the
