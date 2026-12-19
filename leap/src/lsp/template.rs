@@ -46,6 +46,12 @@ pub(crate) fn failure_file(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("{name}.cache-failure"))
 }
 
+/// Where the template at socket `name` records the artifact of the cache failure it ended on, which the watchdog
+/// evicts before it starts the file's worker again (`build::partial::EVICT_VAR`).
+pub(crate) fn evict_file(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("{name}.cache-evict"))
+}
+
 /// The message of the cache failure the template at socket `name` ended on, if it did ([`failure_file`]).
 pub(crate) fn cache_failure(name: &str) -> Option<String> {
     let message = std::fs::read_to_string(failure_file(name)).ok()?;
@@ -91,6 +97,7 @@ pub(crate) fn ensure(
     let _ = std::fs::remove_file(failure_file(&name));
     cmd.arg("lsp-template")
         .env(crate::build::partial::FAILURE_VAR, failure_file(&name))
+        .env(crate::build::partial::EVICT_VAR, evict_file(&name))
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::inherit());

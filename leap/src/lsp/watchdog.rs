@@ -30,7 +30,7 @@ enum Event {
     WorkerMsg { uri: String, generation: u64, reader_id: u64, msg: Message },
     WorkerEof { uri: String, generation: u64, reader_id: u64 },
     WorkerStream { uri: String, generation: u64, reader_id: u64, stream: UnixStream },
-    TemplateFailed { uri: String, generation: u64, reader_id: u64, module_name: String, version: i64, message: String },
+    TemplateFailed { uri: String, generation: u64, reader_id: u64, module_name: String, version: i64, message: String, socket: String },
     /// The whole workspace's modules, resolved in the background after the first worker's setup.
     WorkspaceModules(Vec<crate::lsp::refs::WorkspaceModuleInfo>),
 }
@@ -51,6 +51,9 @@ struct WorkerHandle {
     pending_handoff: Option<super::worker::HandoffReady>,
     latest_version: i64,
     dependency_build_mode: DependencyBuildMode,
+    /// The mode the client asked for, with which the worker starts again after a cache failure whose artifact the
+    /// watchdog evicted: the module then builds from source.
+    requested_build_mode: DependencyBuildMode,
     /// The document as the client last sent it, from which a crashed worker restarts.
     doc: FileMap,
     /// The process exited without being asked (`WorkerState.crashed`): only the next `didChange` restarts it.
@@ -75,6 +78,7 @@ impl WorkerHandle {
         self.sink = WorkerSink::Closed;
         for reader_id in 0..=self.reader_id {
             let _ = std::fs::remove_file(cache_failure_file(&self.uri, self.generation, reader_id));
+            let _ = std::fs::remove_file(cache_evict_file(&self.uri, self.generation, reader_id));
         }
         if let Some(mut child) = self.child.take() {
             for _ in 0..20 {
@@ -218,6 +222,7 @@ impl Watchdog {
         cmd.arg("lsp-worker")
             .env(super::template::WATCHDOG, std::process::id().to_string())
             .env(crate::build::partial::FAILURE_VAR, cache_failure_file(&uri, generation, 0))
+            .env(crate::build::partial::EVICT_VAR, cache_evict_file(&uri, generation, 0))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
@@ -262,6 +267,7 @@ impl Watchdog {
             pending_handoff: None,
             latest_version: version,
             dependency_build_mode: updated_build_mode,
+            requested_build_mode: dependency_build_mode,
             doc,
             crashed: false,
         };
@@ -349,6 +355,16 @@ impl Watchdog {
         }
         self.pending_wait_for_ileans = keep;
         Ok(())
+    }
+
+    /// Start the worker of document `uri` again, on the document as it is now and in the mode the client asked for,
+    /// after the watchdog evicted the artifact of the cache failure the worker ended on.
+    fn restart_after_eviction(&mut self, uri: &str) {
+        let Some(w) = self.workers.get(uri) else { return };
+        let (version, text, mode) = (w.latest_version, w.doc.text().to_owned(), w.requested_build_mode);
+        if let Err(e) = self.spawn_worker(uri.to_string(), version, text, mode, true) {
+            eprintln!("leap-lsp: failed to restart the worker for {uri}: {e}");
+        }
     }
 
     fn close_all_workers(&mut self) {
@@ -928,6 +944,7 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                         let version = ready.init.version;
                         let handoff = super::worker::Handoff {
                             cache_failure: cache_failure_file(&uri, generation, new_reader_id),
+                            cache_evict: cache_evict_file(&uri, generation, new_reader_id),
                             init: ready.init,
                             config: ready.config,
                             module_name: ready.module_name,
@@ -944,6 +961,7 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                                     module_name: module_name.clone(),
                                     version,
                                     message,
+                                    socket: socket.clone(),
                                 });
                             };
                             let mut stream = match UnixStream::connect_addr(&super::template::address(&socket)) {
@@ -1076,7 +1094,15 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                     let _ = jsonrpc::write_message(&mut stream, &Message::notification("exit", Value::Null));
                 }
             }
-            Event::TemplateFailed { uri, generation, reader_id, module_name, version, message } => {
+            Event::TemplateFailed { uri, generation, reader_id, module_name, version, message, socket } => {
+                // A cache failure of the template's: its artifact evicted, the file's worker starts again and builds
+                // the module from source.
+                if wd.workers.get(&uri).is_some_and(|w| w.generation == generation && w.reader_id == reader_id)
+                    && crate::build::partial::evict_failed(&super::template::evict_file(&socket), |line| eprintln!("leap-lsp: {line}")).is_ok()
+                {
+                    wd.restart_after_eviction(&uri);
+                    continue;
+                }
                 if let Some(w) = wd.workers.get_mut(&uri).filter(|w| w.generation == generation && w.reader_id == reader_id) {
                     w.sink = WorkerSink::Closed;
                     w.crashed = true;
@@ -1120,6 +1146,15 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                     // Stock's `WorkerEvent.crashed`: the pending requests fail, the file reports a fatal error from its
                     // start, and the worker restarts on the next edit.
                     let exit = w.child.as_mut().and_then(|c| c.wait().ok()).and_then(|s| s.code());
+                    // A cache failure whose artifact the watchdog evicts is no failure of the file: its worker starts
+                    // again, and builds the module from source.
+                    if exit.is_none_or(|code| code == crate::build::partial::EXIT)
+                        && crate::build::partial::evict_failed(&cache_evict_file(&uri, generation, reader_id), |line| eprintln!("leap-lsp: {line}")).is_ok()
+                    {
+                        let _ = std::fs::remove_file(cache_failure_file(&uri, generation, reader_id));
+                        wd.restart_after_eviction(&uri);
+                        continue;
+                    }
                     w.crashed = true;
                     let progress = LeanFileProgressParams {
                         text_document: VersionedTextDocumentIdentifier { uri: uri.clone(), version: Some(w.latest_version) },
@@ -1196,6 +1231,13 @@ fn run_post_shutdown(stdin: &mut BufReader<io::Stdin>, stdout: &mut BufWriter<Fi
             Err(_) => return 1,
         }
     }
+}
+
+/// Where the worker of document `uri` of generation `generation`, started (`reader_id` 0) or forked, records the
+/// artifact of the cache failure it ended on, which the watchdog evicts before it starts the worker again
+/// (`build::partial::EVICT_VAR`).
+fn cache_evict_file(uri: &str, generation: u64, reader_id: u64) -> std::path::PathBuf {
+    cache_failure_file(uri, generation, reader_id).with_extension("cache-evict")
 }
 
 /// Why the template at socket `socket` failed a worker: its cache failure, when it ended on one, else `other`.

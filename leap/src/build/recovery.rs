@@ -354,7 +354,9 @@ fn abandon_lane(
         Some((k, unbuilt_row(module, format!("lane {i} ended for good in this module, {summary}"))))
     });
     eprintln!("lane {i} ended for good {summary}: the other lanes take its modules");
-    stripe.abandon(failed);
+    // A cache failure ends the build without a verdict on the module, which builds again or reports the failure as
+    // the build's (`super::partial::EVICT_VAR`): no failed row for it.
+    stripe.abandon(if code == super::partial::EXIT { None } else { failed });
 }
 
 /// Finalize a lane's terminal nonzero exit on claimed module `module`:

@@ -1045,6 +1045,11 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
         eprintln!("error: unknown command '{cmd}'");
         return 1;
     }
+    if matches!(cmd, "build" | "exe" | "exec" | "test" | "lint" | "lean") && !opts.wants_help
+        && std::env::var_os(crate::build::partial::EVICT_VAR).is_none()
+    {
+        return rerun_past_cache_misses();
+    }
 
     match cmd {
         "help" => {
@@ -5135,6 +5140,8 @@ impl Workspace {
             for i in &m.imports { inputs.update(i.module.as_bytes()).update(i.flags().as_bytes()).update(b"\0"); }
             inputs.update(&[u8::from(m.module)]);
         }
+        // An eviction from the user's store (`build::partial::evict`) takes back a module the set may hold.
+        inputs.update(&crate::build::partial::evictions(&crate::elab::lean_meta::cache_dir()).to_le_bytes());
         let inputs = inputs.finalize().to_hex().to_string();
         #[derive(Clone, serde::Serialize, serde::Deserialize)]
         struct Memo {
@@ -8017,10 +8024,41 @@ fn quiet_build_with_poll(
     }
 }
 
+/// Run this command again in a process of its own, which records the artifacts it could not complete
+/// (`build::partial::EVICT_VAR`), until it ends other than on such a failure: after each, the artifacts are evicted from
+/// the user's store, so that their modules build from source, as they would without the cache, and the command runs
+/// again. Each run evicts at least one artifact, else the failure stands and ends the command, with its message. The
+/// run shares this process's terminal and process group; its exit status is the command's.
+fn rerun_past_cache_misses() -> i32 {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    let evict = std::env::temp_dir().join(format!("leap-cache-evict-{}", std::process::id()));
+    let mut argv = std::env::args_os();
+    let arg0 = argv.next().expect("the command's name");
+    let rest: Vec<std::ffi::OsString> = argv.collect();
+    let exe = std::env::current_exe().unwrap_or_else(|e| fail(&format!("this program's path: {e}")));
+    let code = loop {
+        let status = Command::new(&exe).arg0(&arg0).args(&rest).env(crate::build::partial::EVICT_VAR, &evict).status()
+            .unwrap_or_else(|e| fail(&format!("{}: {e}", exe.display())));
+        let code = status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
+        if code != crate::build::partial::EXIT { break code; }
+        match crate::build::partial::evict_failed(&evict, |line| eprintln!("{line}")) {
+            Ok(()) => continue,
+            Err(message) => {
+                if let Some(message) = message { eprintln!("{message}"); }
+                break code;
+            }
+        }
+    };
+    let _ = std::fs::remove_file(&evict);
+    code
+}
+
 /// End this process as the build of log `log` that ended with `status` did, when it ended on a cache failure
-/// (`build::partial::fatal`): with its message and exit status.
+/// (`build::partial::fatal`): with its exit status, and its message unless the command that runs this one evicts the
+/// failure's artifact and says why ([`rerun_past_cache_misses`]).
 fn exit_on_cache_failure(status: std::process::ExitStatus, log: &Path) {
     if status.code() != Some(crate::build::partial::EXIT) { return; }
+    if std::env::var_os(crate::build::partial::EVICT_VAR).is_some() { exit_clean(crate::build::partial::EXIT); }
     let log = std::fs::read_to_string(log).unwrap_or_default();
     let message = crate::build::partial::failure_in(&log).unwrap_or("error: the leap cache: an artifact could not be completed");
     clear_any_transient();
@@ -8406,6 +8444,9 @@ pub fn lean_main(args: &[String]) -> i32 {
         rest.extend_from_slice(&args[..pos]);
         rest.extend_from_slice(&args[pos + 1..]);
         return crate::lsp::serve(&rest, false);
+    }
+    if std::env::var_os(crate::build::partial::EVICT_VAR).is_none() {
+        return rerun_past_cache_misses();
     }
     if let Some(pos) = args.iter().position(|a| a == "--worker") {
         let mut rest = Vec::with_capacity(args.len() - 1);
@@ -9358,7 +9399,9 @@ pub(crate) fn resolve_lsp_document_with_progress(
                 if run_olean_only {
                     cmd.arg("--olean-only");
                 }
+                // The build is a command of its own, which builds past the cache's failures (`rerun_past_cache_misses`).
                 cmd.args(&needed_ws_imports)
+                    .env_remove(crate::build::partial::EVICT_VAR)
                     .env("LEAP_TOOLCHAIN", &ws.base)
                     .env("LEAP_EXACT_SET", "1")
                     .env_remove("LEAP_LEAN_PATH")

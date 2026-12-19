@@ -73,13 +73,14 @@ pub(crate) const FAILURE_FILE: &str = "cache-failure.txt";
 /// build's supervisor ([`FAILURE_FILE`] in its recovery directory), the language server's watchdog.
 pub(crate) const FAILURE_VAR: &str = "LEAP_CACHE_FAILURE";
 
-/// The file where [`fatal`] leaves its message, when this process's is not the one [`FAILURE_VAR`] names: a language
-/// server's worker forked from its template, which another worker started.
-static FAILURE_FILE_OF: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+/// The files where [`fatal`] leaves its message and records its artifact, when this process's are not the ones
+/// [`FAILURE_VAR`] and [`EVICT_VAR`] name: a language server's worker forked from its template, which another worker
+/// started.
+static FAILURE_FILE_OF: std::sync::Mutex<Option<(PathBuf, PathBuf)>> = std::sync::Mutex::new(None);
 
-/// Leave the message of a cache failure this process ends on in `file` ([`fatal`]).
-pub(crate) fn report_failures_to(file: PathBuf) {
-    *FAILURE_FILE_OF.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
+/// Leave the message of a cache failure this process ends on in `file`, and its artifact in `evict` ([`fatal`]).
+pub(crate) fn report_failures_to(file: PathBuf, evict: PathBuf) {
+    *FAILURE_FILE_OF.lock().unwrap_or_else(|e| e.into_inner()) = Some((file, evict));
 }
 
 /// End the process on the cache failure `e`: its message on standard error, beginning with [`MESSAGE`], and in this
@@ -89,13 +90,104 @@ pub(crate) fn report_failures_to(file: PathBuf) {
 pub(crate) fn fatal(e: &CacheError) -> ! {
     use std::io::Write;
     let message = format!("error: {e}");
-    let file = FAILURE_FILE_OF.lock().ok().and_then(|f| f.clone()).or_else(|| std::env::var_os(FAILURE_VAR).map(PathBuf::from));
+    let own = FAILURE_FILE_OF.lock().ok().and_then(|f| f.clone());
+    let file = own.as_ref().map(|(f, _)| f.clone()).or_else(|| std::env::var_os(FAILURE_VAR).map(PathBuf::from));
     if let Some(file) = file {
         let _ = std::fs::write(&file, &message);
+    }
+    if let Some(file) = own.map(|(_, e)| e.into_os_string()).or_else(|| std::env::var_os(EVICT_VAR)) {
+        // The command that set it evicts the artifact and runs again; a failure to say so leaves the failure as it is.
+        let _ = record_failure(Path::new(&file), &Failed { artifact: crate::artifact::hex(&e.artifact), module: e.module.clone(), cause: e.cause.clone(), message: message.clone() });
     }
     let _ = std::io::stdout().flush();
     let _ = writeln!(std::io::stderr(), "{message}");
     leap_sys::process::exit_now(EXIT)
+}
+
+/// The variable naming the file where [`fatal`] records the artifact it could not complete, for the outermost command
+/// of a build ([`EVICT_VAR`]'s setter), which evicts it from the user's store ([`evict`]) and runs again: the module then
+/// builds from source, as the build would without the cache. The processes the command starts inherit it.
+pub(crate) const EVICT_VAR: &str = "LEAP_CACHE_EVICT";
+
+/// A cache failure [`fatal`] recorded ([`EVICT_VAR`]).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Failed {
+    pub artifact: String,
+    pub module: Option<String>,
+    pub cause: String,
+    pub message: String,
+}
+
+/// Append `failed` to the file `file` of recorded failures, one JSON line each, under its lock.
+fn record_failure(file: &Path, failed: &Failed) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(file)?;
+    f.lock()?;
+    f.write_all(format!("{}\n", serde_json::to_string(failed).expect("a failure")).as_bytes())
+}
+
+/// The failures recorded in `file` ([`record_failure`]), which it then forgets.
+pub(crate) fn take_failures(file: &Path) -> Result<Vec<Failed>, String> {
+    let f = match std::fs::OpenOptions::new().read(true).write(true).open(file) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    };
+    f.lock().map_err(|e| format!("{}: {e}", file.display()))?;
+    let text = std::io::read_to_string(&f).map_err(|e| format!("{}: {e}", file.display()))?;
+    f.set_len(0).map_err(|e| format!("{}: {e}", file.display()))?;
+    text.lines().map(|l| serde_json::from_str(l).map_err(|e| format!("{}: {e}", file.display()))).collect()
+}
+
+/// Evict the partial artifact `hash` from the user's store of `cache`, keeping its record: the module whose artifact it
+/// is misses in the user's cache and builds from source, and a build that makes the artifact again puts it whole in
+/// its place, which the record's other links then become ([`whole`]). Whether a partial file was there to evict: none
+/// when the store has the artifact whole, has none, or does not let it go (a read-only cache).
+pub(crate) fn evict(cache: &Path, hash: &Hash) -> Result<bool, String> {
+    let _lock = lock(cache, hash)?;
+    let Some(record) = record(cache, hash)? else { return Ok(false) };
+    let path = crate::artifact::path(&cache.join("artifacts"), hash);
+    match std::fs::metadata(&path) {
+        Ok(m) if m.len() == record.cut => {}
+        Ok(_) => return Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    }
+    if std::fs::remove_file(&path).is_err() { return Ok(false); }
+    // What a build chose from the cache before (a dependency set it remembers) holds the evicted prefix: the evictions'
+    // count makes it choose again ([`evictions`]).
+    let log = records(cache).join(EVICTIONS);
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&log).map_err(|e| format!("{}: {e}", log.display()))?;
+    std::io::Write::write_all(&mut f, format!("{}\n", crate::artifact::hex(hash)).as_bytes()).map_err(|e| format!("{}: {e}", log.display()))?;
+    Ok(true)
+}
+
+/// The log of the evictions from the user's store ([`evict`]), in its records' directory.
+const EVICTIONS: &str = "evictions";
+
+/// How many evictions the user's cache `cache` has seen ([`evict`]): an input of what a build remembers it chose from
+/// the cache, which an eviction changes.
+pub(crate) fn evictions(cache: &Path) -> u64 {
+    std::fs::metadata(records(cache).join(EVICTIONS)).map_or(0, |m| m.len())
+}
+
+/// Evict the artifacts of the failures recorded in `file` ([`take_failures`], [`evict`]), telling each with `tell`:
+/// whether any was, so that running again makes progress, and else the message of the last failure, which stands.
+pub(crate) fn evict_failed(file: &Path, mut tell: impl FnMut(&str)) -> Result<(), Option<String>> {
+    let failures = take_failures(file).map_err(|e| Some(format!("error: the leap cache: {e}")))?;
+    let cache = crate::artifact::user_cache();
+    let mut evicted = false;
+    let mut seen = std::collections::BTreeSet::new();
+    for f in &failures {
+        if !seen.insert(&f.artifact) { continue; }
+        let Ok(hash) = crate::artifact::of_hex(&f.artifact) else { continue };
+        if evict(&cache, &hash).unwrap_or(false) {
+            evicted = true;
+            let module = f.module.as_deref().map_or_else(String::new, |m| format!("{m} "));
+            tell(&format!("the leap cache: {module}(artifact {}) could not be completed ({}): building it from source", f.artifact, f.cause));
+        }
+    }
+    if evicted { Ok(()) } else { Err(failures.last().map(|f| f.message.clone())) }
 }
 
 /// The cache failure's message a process left in its error output `text` ([`fatal`]).
