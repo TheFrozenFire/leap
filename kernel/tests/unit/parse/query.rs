@@ -105,11 +105,14 @@ mod tests {
 
     #[test]
     fn lambda_conversion_query_parity_and_declaration_rejection() {
-        // Matches `tests/stock-defeq-lambdas.lean` on stock Lean 4.36:
-        // - `is_def_eq_under` agrees on both untyped-beta lambda pairs in both orders;
+        // Companion to `tests/stock-defeq-lambdas.lean` on stock Lean 4.36:
+        // - `is_def_eq_under` matches stock (true in both orders) on both untyped-beta lambda
+        //   pairs;
         // - declaring the ill-typed lambdas as definitions at their intended function types fails
         //   while the well-typed controls succeed;
-        // - `conv_eta` keeps its body-type check on the ill-typed lambda vs axiom `BoundaryFamily`.
+        // - on the ill-typed `conv_eta` pair (`eta_ill` vs axiom `BoundaryFamily`), stock answers
+        //   true in both orders whereas Leap refuses in both orders (`conv_eta` keeps its
+        //   body-type check).
         let mut input = Input::new(NonZeroUsize::MIN);
         let one = input.t.succ(0);
         let type0 = input.t.node(Node::Sort(one));
