@@ -10128,7 +10128,7 @@ fn index_module_entries<C: Core>(
         if rt.host.exts.module_ir_entries.remove_own(&id).is_some() {
             rt.host.exts.ir_owners.remove_module(id);
             rt.host.exts.build_ir_cache.clear();
-            }
+        }
         index_ir_decls_owners(rt, id, &part);
         rt.host.exts.module_ir_entries.insert(id, part);
         has_ir_init
