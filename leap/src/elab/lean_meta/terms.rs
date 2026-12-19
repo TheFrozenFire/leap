@@ -3334,14 +3334,18 @@ mod tests {
                 struct NameKeys;
                 impl super::super::phm::Keys<lean::Name> for NameKeys {
                     type Error = std::convert::Infallible;
-                    fn hash(&mut self, key: Ref<lean::Name>) -> Result<u64, Self::Error> { Ok(key.hash()) }
-                    fn equal(&mut self, key: Ref<lean::Name>, other: Ref<lean::Name>) -> Result<bool, Self::Error> { Ok(key.eq(other)) }
+                    fn hash(&mut self, key: Ref<lean::Name>) -> Result<u64, Self::Error> {
+                        Ok(lean_rt::name::mix_hash(0, key.hash()))
+                    }
+                    fn equal(&mut self, key: Ref<lean::Name>, other: Ref<lean::Name>) -> Result<bool, Self::Error> {
+                        Ok(key.eq(other))
+                    }
                 }
                 let lean_key = Obj::<lean::Name>::of_str("live.lean.assigned");
                 let lean_val = constructors::mk_fvar(Obj::<lean::Name>::of_str("live.lean.identity"));
                 let mut mctx_mut = mctx.clone().into_mut();
                 mctx_mut.update_e_assignment(|node| {
-                    let h = lean_key.borrow().hash();
+                    let h = lean_rt::name::mix_hash(0, lean_key.borrow().hash());
                     super::super::phm::phm_insert(&mut NameKeys, node, h, 1, lean_key.clone(), lean_val.clone()).unwrap()
                 });
                 let mctx_assigned = mctx_mut.into_obj();
