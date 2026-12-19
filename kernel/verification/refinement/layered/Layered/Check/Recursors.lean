@@ -318,7 +318,7 @@ theorem binder_locals_loop_ok :
           refine ((hopen.grow (hq1.xN.trans hq2'.xN) (hq1.trans hq2').locals).push hvx ?_).grow hq3.xN
             ⟨[], by simp⟩
           intro p hp
-          obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hp
+          obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hopen.1 _ hp
           exact hxlen'.symm ▸ hloc1.symm ▸ hv.lt_len
         obtain ⟨n1, hn1⟩ := rtd_cell hr3
         have hq23 := hq2'.trans hq3
@@ -603,7 +603,7 @@ theorem index_locals_loop_ok :
           refine ((hopen.grow (hq1.xN.trans hq2'.xN) (hq1.trans hq2').locals).push hvx ?_).grow hq3.xN
             ⟨[], by simp⟩
           intro p hp
-          obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hp
+          obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hopen.1 _ hp
           have := hv.lt_len
           rw [hxlen']
           omega
@@ -705,7 +705,7 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
       NewLocalsReplayed ck.en ck'.en G' Δ := by
   have hPlt : ∀ j, addQs (fun _ => False) pqs j → j < ck.en.locals.val.length := fun j hj => by
     obtain ⟨q, hq, rfl⟩ := hj.resolve_left id
-    obtain ⟨v, hv⟩ := forall₂_mem_right hps hq
+    obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hps _ hq
     exact hv.lt_len
   unfold inductive.motive_info at h
   obtain ⟨⟨r, ck1⟩, hip, h⟩ := bind_eq_ok h
@@ -760,7 +760,7 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
     hpsK.imp (fun _ _ hv => hv.grow hqC.xN ⟨[], by simp⟩)
   have hnonP : params.val ≠ [] → ck2.en.locals.val ≠ [] := fun hne hnil => by
     obtain ⟨p, ps', hp⟩ := List.exists_cons_of_ne_nil hne
-    obtain ⟨q, hq⟩ := forall₂_mem_left hpsK (by rw [hp]; exact List.mem_cons_self)
+    obtain ⟨q, _, hq⟩ := List.Forall₂.mem_left hpsK (by rw [hp]; exact List.mem_cons_self)
     have := hq.lt_len
     rw [hnil] at this
     simp at this
@@ -771,7 +771,7 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
   have hnonI : (alloc.vec.Vec.deref val1).val ≠ [] → ck2.en.locals.val ≠ [] := fun hne hnil => by
     have hne' : val1.val ≠ [] := by simpa [alloc.vec.Vec.deref] using hne
     obtain ⟨p, ps', hp⟩ := List.exists_cons_of_ne_nil hne'
-    obtain ⟨q, hq⟩ := forall₂_mem_left hrunI1.1 (by rw [hp]; exact List.mem_cons_self)
+    obtain ⟨q, _, hq⟩ := List.Forall₂.mem_left hrunI1.1 (by rw [hp]; exact List.mem_cons_self)
     have := hq.lt_len
     rw [hnil] at this
     simp at this
@@ -813,7 +813,7 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
       obtain ⟨ad, had⟩ := hq3B.locals
       exact ⟨ad, had⟩)
   have hIlt : ∀ q ∈ qsI, q.1.val < xM.val := fun q hq => by
-    obtain ⟨v, hv⟩ := forall₂_mem_right hrunI.1 hq
+    obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hrunI.1 _ hq
     rw [hxM']; exact hv.lt_len
   have hsmallI : (alloc.vec.Vec.deref val1).val.length < 2 ^ 32 := by
     rw [show (alloc.vec.Vec.deref val1).val = val1.val by simp [alloc.vec.Vec.deref], hrunI.1.length_eq]
@@ -1008,7 +1008,7 @@ theorem motive_infos_loop_ok (params levels : Slice U32) (elim : U32) :
             (xMo, motiveRaw qsI xM (majorRaw i.d.name levels.val pqs qsI) elim)])) := by
         rw [hiv, List.flatMap_append]
         refine (hopen.grow hq1.xN hq1.locals).append (by simpa [infoHandles] using h5) (fun q hq r hr => ?_)
-        obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hq
+        obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hopen.1 _ hq
         have := hv.lt_len
         have := h6 r hr
         omega
@@ -1017,7 +1017,7 @@ theorem motive_infos_loop_ok (params levels : Slice U32) (elim : U32) :
           (fun j hj => hq1.lt ho (htys j (by rw [hcons]; exact List.mem_cons_of_mem _ hj)))
           pqs (hps.imp (fun _ _ hv => hv.grow hq1.xN hq1.locals)) _ hopen1
           (fun q hq => by
-            obtain ⟨v, hv⟩ := forall₂_mem_right hps hq
+            obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hps _ hq
             have := hv.lt_len
             omega)
           (hL.grow hq1.xN hq1.locals fun j hj => by
@@ -1078,7 +1078,7 @@ theorem tele_params_loop_ok (params : Slice U32) :
     intro hne hnil
     rw [hdv] at hne
     obtain ⟨p, ps', hp⟩ := List.exists_cons_of_ne_nil hne
-    obtain ⟨q, hq⟩ := forall₂_mem_left hps (List.mem_of_mem_take (by rw [hp]; exact List.mem_cons_self))
+    obtain ⟨q, _, hq⟩ := List.Forall₂.mem_left hps (List.mem_of_mem_take (by rw [hp]; exact List.mem_cons_self))
     have := hq.lt_len
     rw [hnil] at this
     simp at this
@@ -1199,7 +1199,7 @@ theorem tele_fields_loop_ok :
     have hl : 0 < qs.length := by
       rw [← hopen.1.length_eq]
       exact Nat.pos_of_ne_zero (fun h0 => hne (List.eq_nil_of_length_eq_zero h0))
-    obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 (List.getElem_mem hl)
+    obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hopen.1 _ (List.getElem_mem hl)
     have := hv.lt_len
     rw [hnil] at this
     simp at this
@@ -1256,7 +1256,7 @@ theorem tele_fields_loop_ok :
         rw [hv1v]
         refine (hopen.grow hq02.xN hq02.locals).push hvx ?_
         intro p hp
-        obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hp
+        obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hopen.1 _ hp
         have := hv.lt_len
         rw [hxlen']
         omega
@@ -1338,7 +1338,7 @@ theorem rec_tail_loop_ok (opened : alloc.vec.Vec U32) :
     intro hne hnil
     rw [hdv] at hne
     obtain ⟨p, ps', hp⟩ := List.exists_cons_of_ne_nil hne
-    obtain ⟨q, hq⟩ := forall₂_mem_left hvq (by rw [hp]; exact List.mem_cons_self)
+    obtain ⟨q, _, hq⟩ := List.Forall₂.mem_left hvq (by rw [hp]; exact List.mem_cons_self)
     have := hq.lt_len
     rw [hnil] at this
     simp at this
@@ -1491,7 +1491,7 @@ theorem rec_field_tele_loop_ok (opened : alloc.vec.Vec U32) :
       intro hne hnil
       rw [hdv] at hne
       obtain ⟨p, ps', hp⟩ := List.exists_cons_of_ne_nil hne
-      obtain ⟨q, hq⟩ := forall₂_mem_left hos (List.mem_of_mem_take (by rw [hp]; exact List.mem_cons_self))
+      obtain ⟨q, _, hq⟩ := List.Forall₂.mem_left hos (List.mem_of_mem_take (by rw [hp]; exact List.mem_cons_self))
       have := hq.lt_len
       rw [hnil] at this
       simp at this
