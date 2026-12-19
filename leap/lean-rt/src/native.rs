@@ -350,31 +350,45 @@ fn cached_static_string(s: &'static str) -> u64 {
     *guard.entry(s).or_insert(raw)
 }
 
-/// Populate a resolved slot `k` (with function id `f`) in `table`, pre-filling arity, non-extern
-/// primitive dispatch, already-computed persistent constant values, and non-prim stub flags so forked
-/// lanes avoid CoW-dirtying shared zygote table pages on first use.
-fn populate_slot<H: Host>(rt: &mut Rt<H>, table: &mut [u64], k: usize, stub: Option<u64>, f: u32) {
-    let native = rt.resolve_slot_native(f);
-    let (arity, is_extern, is_prim, is_missing) = rt.fns.quick_slot_meta(f as usize);
-    let mut word1 = f as u64 + 1;
-    if arity > 0 {
-        word1 |= (arity as u64) << 32;
+/// Pre-computed words for a resolved native call/literal slot: pre-fills arity, non-extern primitive
+/// dispatch, already-computed persistent constant values, and non-prim stub flags so forked lanes avoid
+/// CoW-dirtying shared zygote table pages on first use.
+struct ResolvedSlot {
+    native: Option<NativeFn>,
+    word1: u64,
+    const_val: Option<u64>,
+    mark_ran: bool,
+}
+
+impl ResolvedSlot {
+    fn for_fun<H: Host>(rt: &mut Rt<H>, f: u32) -> Self {
+        let native = rt.resolve_slot_native(f);
+        let (arity, is_extern, is_prim, is_missing) = rt.fns.quick_slot_meta(f as usize);
+        let mut word1 = f as u64 + 1;
+        if arity > 0 {
+            word1 |= (arity as u64) << 32;
+        }
+        if is_prim && !is_extern {
+            word1 |= PRIM_BIT;
+        }
+        let const_val = if arity == 0 { rt.persistent_const_value(f) } else { None };
+        let mark_ran = const_val.is_some() || (native.is_none() && !is_prim && !is_missing && arity > 0);
+        Self { native, word1, const_val, mark_ran }
     }
-    if is_prim && !is_extern {
-        word1 |= PRIM_BIT;
-    }
-    let i = SLOT_WORDS * k;
-    if let Some(n) = native {
-        table[i] = n.direct();
-    } else if let Some(stub) = stub {
-        table[i] = stub;
-    }
-    table[i + 1] = word1;
-    if let Some(v) = rt.persistent_const_value(f) {
-        table[i + 2] = v;
-        table[i + 3] = 1;
-    } else if native.is_none() && !is_prim && !is_missing && arity > 0 {
-        table[i + 3] = 1;
+
+    fn write(self, table: &mut [u64], i: usize, stub: Option<u64>) {
+        if let Some(n) = self.native {
+            table[i] = n.direct();
+        } else if let Some(stub) = stub {
+            table[i] = stub;
+        }
+        table[i + 1] = self.word1;
+        if let Some(v) = self.const_val {
+            table[i + 2] = v;
+        }
+        if self.mark_ran {
+            table[i + 3] = 1;
+        }
     }
 }
 
@@ -391,7 +405,7 @@ fn make_table<H: Host>(rt: &mut Rt<H>, d: LoadedDesc, begin: usize, lib_idx: usi
             .and_then(|v| v[position].get(k).copied())
             .unwrap_or(0);
         if w != 0 {
-            populate_slot(rt, &mut table, k, Some(stub), w - 1);
+            ResolvedSlot::for_fun(rt, w - 1).write(&mut table, SLOT_WORDS * k, Some(stub));
         }
     }
     for (j, l) in lits.iter().enumerate() {
@@ -747,30 +761,12 @@ impl<H: Host> Rt<H> {
                     .unwrap_or_else(|| self.fun_id_of(decode_name(encoded)))
             }
         };
-        let native = self.resolve_slot_native(f);
-        let (arity, is_extern, is_prim, is_missing) = self.fns.quick_slot_meta(f as usize);
-        let const_val = self.persistent_const_value(f);
-        let mut word1 = f as u64 + 1;
-        if arity > 0 {
-            word1 |= (arity as u64) << 32;
-        }
-        if is_prim && !is_extern {
-            word1 |= PRIM_BIT;
-        }
+        let resolved = ResolvedSlot::for_fun(self, f);
         let (m, i) = self.slot_at(slot);
         let desc_addr = m.desc.addr();
         let slot_k = (i / SLOT_WORDS) as u32;
         let table = m.table.as_mut().expect("initialized module table");
-        table[i + 1] = word1;
-        if let Some(n) = native {
-            table[i] = n.direct();
-        }
-        if let Some(v) = const_val {
-            table[i + 2] = v;
-            table[i + 3] = 1;
-        } else if native.is_none() && !is_prim && !is_missing && arity > 0 {
-            table[i + 3] = 1;
-        }
+        resolved.write(table, i, None);
         self.native.as_mut().expect("native state").newly_resolved.push((desc_addr, slot_k, f + 1));
         f
     }
@@ -1021,28 +1017,10 @@ impl<H: Host> Rt<H> {
             let already = self.native.as_ref().unwrap().modules[m_idx]
                 .table.as_ref().unwrap()[SLOT_WORDS * k + 1] != 0;
             if already { continue; }
-            let native = self.resolve_slot_native(w - 1);
-            let (arity, is_extern, is_prim, is_missing) = self.fns.quick_slot_meta((w - 1) as usize);
-            let const_val = self.persistent_const_value(w - 1);
-            let mut word1 = w as u64;
-            if arity > 0 {
-                word1 |= (arity as u64) << 32;
-            }
-            if is_prim && !is_extern {
-                word1 |= PRIM_BIT;
-            }
+            let entry = ResolvedSlot::for_fun(self, w - 1);
             let st = self.native.as_mut().unwrap();
             let table = st.modules[m_idx].table.as_mut().unwrap();
-            table[SLOT_WORDS * k + 1] = word1;
-            if let Some(n) = native {
-                table[SLOT_WORDS * k] = n.direct();
-            }
-            if let Some(v) = const_val {
-                table[SLOT_WORDS * k + 2] = v;
-                table[SLOT_WORDS * k + 3] = 1;
-            } else if native.is_none() && !is_prim && !is_missing && arity > 0 {
-                table[SLOT_WORDS * k + 3] = 1;
-            }
+            entry.write(table, SLOT_WORDS * k, None);
             st.newly_resolved.push((desc_addr, k_u32, w));
             resolved += 1;
         }
