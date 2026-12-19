@@ -61,9 +61,11 @@ fn fork_child_lazy_table_init_and_parent_slot_absorption() {
 
     let decl_a = mk_decl_call("ForkA.entry", "ForkB.leaf");
     let decl_b = mk_decl_str_lit("ForkB.leaf", "fork-lazy-ok");
+    let decl_unused = mk_decl_str_lit("ForkUnused.leaf", "unused");
     let decl_post = mk_decl_call("ForkPost.entry", "ForkB.leaf");
     let img_a = (decl_a.borrow().addr(), 64usize, [31u8; 32]);
     let img_b = (decl_b.borrow().addr(), 64usize, [32u8; 32]);
+    let img_unused = (decl_unused.borrow().addr(), 64usize, [34u8; 32]);
     let img_post = (decl_post.borrow().addr(), 64usize, [33u8; 32]);
 
     let layout = emit::Layout {
@@ -101,6 +103,7 @@ fn fork_child_lazy_table_init_and_parent_slot_absorption() {
     let lib_inherited = build_so("inherited.so", &[
         ("ForkA", "leap_desc_fork_a", img_a, decl_a.borrow()),
         ("ForkB", "leap_desc_fork_b", img_b, decl_b.borrow()),
+        ("ForkUnused", "leap_desc_fork_unused", img_unused, decl_unused.borrow()),
     ]);
     let lib_post = build_so("post.so", &[
         ("ForkPost", "leap_desc_fork_post", img_post, decl_post.borrow()),
@@ -109,11 +112,15 @@ fn fork_child_lazy_table_init_and_parent_slot_absorption() {
     let mut rt = Rt::new(TestHost);
     rt.add_ir_decl(decl_a.borrow());
     rt.add_ir_decl(decl_b.borrow());
+    rt.add_ir_decl(decl_unused.borrow());
     rt.add_ir_decl(decl_post.borrow());
     rt.finish_imports();
+    let dir_key = blake3::hash(b"lazy-native-fork-test-key");
+    rt.set_directory_key(dir_key);
     let mut src_inherited = |n: Ref<'_, Name>| match lean_rt::name::to_string(n).as_str() {
         "ForkA" => Some(ModuleSource::Image(Image { hash: img_a.2, begin: img_a.0, size: img_a.1 })),
         "ForkB" => Some(ModuleSource::Image(Image { hash: img_b.2, begin: img_b.0, size: img_b.1 })),
+        "ForkUnused" => Some(ModuleSource::Image(Image { hash: img_unused.2, begin: img_unused.0, size: img_unused.1 })),
         _ => None,
     };
     rt.load_native(&lib_inherited, &mut src_inherited).unwrap();
@@ -126,24 +133,42 @@ fn fork_child_lazy_table_init_and_parent_slot_absorption() {
         rd.read_to_end(&mut buf).unwrap();
         let status = process::wait(pid).unwrap();
         assert_eq!(status, 0, "forked child exited with status {status:#x}");
-        assert_eq!(buf.len() % 16, 0);
-        let learned: Vec<(usize, u32, u32)> = buf
-            .chunks_exact(16)
-            .map(|c| (
-                u64::from_le_bytes(c[0..8].try_into().unwrap()) as usize,
-                u32::from_le_bytes(c[8..12].try_into().unwrap()),
-                u32::from_le_bytes(c[12..16].try_into().unwrap()),
-            ))
-            .collect();
+        let (learned, learned_tables): (Vec<(usize, u32, u32)>, Vec<usize>) =
+            bincode::deserialize(&buf).unwrap();
         assert_eq!(learned.len(), 1, "child must export only the inherited module slot, got {learned:?}");
-        // Parent absorbs the slot into its uninitialized table, then runs cleanly.
+        assert_eq!(
+            learned_tables.len(),
+            2,
+            "child must export both inherited initialized tables (ForkA + ForkB) and exclude post-fork ForkPost, got {learned_tables:?}"
+        );
+        // Parent absorbs slots (ForkA) and tables (ForkB), initializing both before executing anything.
         assert_eq!(rt.initialized_native_tables(), 0);
         assert_eq!(rt.absorb_slots(&learned), 1);
         assert_eq!(rt.initialized_native_tables(), 1);
+        assert_eq!(rt.absorb_tables(&learned_tables), 1);
+        assert_eq!(rt.initialized_native_tables(), 2);
         let f_entry = rt.fun_id_of(Obj::<Name>::of_str("ForkA.entry").borrow());
         let res = rt.call_values(f_entry, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
         assert_eq!(res.borrow().str(), "fork-lazy-ok");
         assert_eq!(rt.initialized_native_tables(), 2);
+
+        // Persist resolved slots and verify `warm_native_tables` warms only modules with persisted resolved slots.
+        rt.save_resolved_slots();
+        let mut rt2 = Rt::new(TestHost);
+        rt2.add_ir_decl(decl_a.borrow());
+        rt2.add_ir_decl(decl_b.borrow());
+        rt2.add_ir_decl(decl_unused.borrow());
+        rt2.add_ir_decl(decl_post.borrow());
+        rt2.finish_imports();
+        rt2.set_directory_key(dir_key);
+        rt2.load_native(&lib_inherited, &mut src_inherited).unwrap();
+        assert_eq!(rt2.initialized_native_tables(), 0);
+        assert_eq!(rt2.warm_native_tables(), 1, "only ForkA has persisted resolved slots");
+        assert_eq!(rt2.initialized_native_tables(), 1);
+        let f_entry2 = rt2.fun_id_of(Obj::<Name>::of_str("ForkA.entry").borrow());
+        let res2 = rt2.call_values(f_entry2, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
+        assert_eq!(res2.borrow().str(), "fork-lazy-ok");
+        assert_eq!(rt2.initialized_native_tables(), 2, "ForkUnused stays uninitialized");
         let _ = std::fs::remove_dir_all(&dir);
     } else {
         drop(rd);
@@ -165,14 +190,9 @@ fn fork_child_lazy_table_init_and_parent_slot_absorption() {
         {
             process::exit_now(11);
         }
-        for (desc_addr, k, w) in rt.learned_slots() {
-            let mut row = [0u8; 16];
-            row[0..8].copy_from_slice(&(desc_addr as u64).to_le_bytes());
-            row[8..12].copy_from_slice(&k.to_le_bytes());
-            row[12..16].copy_from_slice(&w.to_le_bytes());
-            if wr.write_all(&row).is_err() {
-                process::exit_now(12);
-            }
+        let payload = bincode::serialize(&(rt.learned_slots(), rt.learned_tables())).unwrap();
+        if wr.write_all(&payload).is_err() {
+            process::exit_now(12);
         }
         drop(wr);
         process::exit_now(0);

@@ -1656,10 +1656,12 @@ impl<'a> Zygote<'a> {
         self.cx.e.m.env.release_mapped_pages();
     }
 
-    /// Build shared image entry tables before forking multiple lanes, then release clean dependency
-    /// `Section::Ir`, `Section::Entries`, and `Section::Constants` pages so only pages lanes actually touch stay mapped.
+    /// Build shared image entry tables and warm previously used native module tables before forking multiple lanes,
+    /// then release clean dependency `Section::Ir`, `Section::Entries`, and `Section::Constants` pages so only pages
+    /// lanes actually touch stay mapped.
     pub(super) fn build_image_caches(&mut self) {
         crate::elab::lean_meta::build_image_caches(&mut self.cx.e);
+        crate::elab::lean_meta::warm_native_tables(&mut self.cx.e);
         self.finish_before_fork();
     }
 
@@ -3058,14 +3060,15 @@ impl<'a> Zygote<'a> {
     /// next inherit their declarations and prepared code instead of each resolving and preparing them again.
     fn absorb_learned(&mut self, files: &[PathBuf]) {
         let mut modules = Vec::new();
-        let (mut learned, mut slots) = (Vec::new(), Vec::new());
+        let (mut learned, mut slots, mut tables) = (Vec::new(), Vec::new(), Vec::new());
         for path in files {
             let Some(m) = path.file_stem().and_then(|s| s.to_str()).filter(|_| path.extension().is_some_and(|x| x == "bin")) else { continue };
             if self.learned.contains(m) { continue; }
             let bytes = fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let (rows, resolved): crate::elab::lean_meta::Learned = bincode::deserialize(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let (rows, resolved, init_tables): crate::elab::lean_meta::Learned = bincode::deserialize(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             learned.extend(rows);
             slots.extend(resolved);
+            tables.extend(init_tables);
             self.learned.insert(m.to_string());
             modules.push(m.to_string());
         }
@@ -3086,7 +3089,7 @@ impl<'a> Zygote<'a> {
             };
             fresh_learned.push((name, addr, eff_computed));
         }
-        let (added, prepared, resolved) = crate::elab::lean_meta::absorb_learned(&mut self.cx.e, &fresh_learned, &slots);
+        let (added, prepared, resolved, tables_added) = crate::elab::lean_meta::absorb_learned(&mut self.cx.e, &fresh_learned, &slots, &tables);
         // Every newly learned signature can fault in its image, including a function
         // called through native code for which no interpreter code is prepared.
         self.learned_since_ir_release += fresh_learned.len();
@@ -3094,14 +3097,14 @@ impl<'a> Zygote<'a> {
             self.learned_since_ir_release = 0;
             crate::elab::lean_meta::release_ir_pages(&mut self.cx.e);
         }
-        if added > 0 || prepared > 0 || resolved > 0 {
+        if added > 0 || prepared > 0 || resolved > 0 || tables_added > 0 {
             if let Some(trace) = &mut self.trace {
                 let unit = serde_json::json!({"unit": format!("learned-{}", self.learned.len()), "module": null, "stage": "restore",
                     "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
                     "after": modules.iter().map(|m| format!("{m}/write")).collect::<Vec<_>>(), "resource": "zygote"});
                 std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
             }
-            eprintln!("[learned] {} modules' processes: {added} declarations, {prepared} functions prepared, {resolved} slots resolved", modules.len());
+            eprintln!("[learned] {} modules' processes: {added} declarations, {prepared} functions prepared, {resolved} slots resolved, {tables_added} tables initialized", modules.len());
         }
     }
 

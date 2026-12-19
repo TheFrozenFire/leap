@@ -711,6 +711,28 @@ impl<H: Host> ImportedFunctions<H> {
             }
         }
     }
+
+    #[inline(always)]
+    fn quick_slot_meta(&self, id: usize) -> (u16, bool, bool, bool) {
+        match &self.storage {
+            ImportedStorage::Eager(fns) => fun_slot_meta(&fns[id]),
+            ImportedStorage::Mapped { src, registered, .. } => {
+                let (arity, is_extern, is_registered, is_missing) = src.quick_slot_info(id);
+                let is_prim = is_registered && registered.get(&(id as u32)).is_some_and(|(k, _)| k.is_prim());
+                (arity, is_extern, is_prim, is_missing)
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn fun_slot_meta<H: Host>(fun: &Fun<H>) -> (u16, bool, bool, bool) {
+    let is_prim = fun.kind.is_prim();
+    let is_missing = matches!(fun.kind, Kind::Missing);
+    match &fun.head {
+        Some(h) => (u16::try_from(h.params_len()).unwrap_or(0), h.is_extern(), is_prim, is_missing),
+        None => (0, true, is_prim, true),
+    }
 }
 
 /// An imported function directory whose reachable Lean objects have shared reference counts.
@@ -849,6 +871,21 @@ impl<H: Host> Functions<H> {
             }
         } else {
             self.added[id - n].native
+        }
+    }
+
+    /// `(arity, is_extern, is_prim, is_missing)` for function `id` without materializing untouched `Mapped` chunks.
+    #[inline(always)]
+    pub(crate) fn quick_slot_meta(&self, id: usize) -> (u16, bool, bool, bool) {
+        let n = self.imported.len();
+        if id < n {
+            if !self.is_changed(id) {
+                self.imported.quick_slot_meta(id)
+            } else {
+                fun_slot_meta(&self.changed[&(id as u32)])
+            }
+        } else {
+            self.added.get(id - n).map_or((0, true, false, true), fun_slot_meta)
         }
     }
 
@@ -2029,6 +2066,16 @@ impl<H: Host> Rt<H> {
     /// Whether `f`'s value is computed and cached (a constant).
     pub(crate) fn is_constant(&self, f: u32) -> bool {
         matches!(self.entry[f as usize], Entry::Const(_) | Entry::ConstShared(_))
+    }
+
+    /// Persistent cached value of constant `f` if already computed (`Entry::Const` only),
+    /// without allocating untouched entry chunks.
+    #[inline(always)]
+    pub(crate) fn persistent_const_value(&self, f: u32) -> Option<u64> {
+        match self.entry.get_copy(f as usize) {
+            Entry::Const(v) => Some(v),
+            _ => None,
+        }
     }
 
     /// A locally added or replaced constant whose value this runtime has already computed.
