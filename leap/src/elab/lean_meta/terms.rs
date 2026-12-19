@@ -2728,7 +2728,7 @@ fn live_full_key<C: Core>(rt: &mut Rt<H<C>>) -> LiveFullKey {
     LiveFullKey {
         state_id: m.state_id(),
         assign_rev: m.assignment_revision(),
-        undo_epoch: m.undo_epoch,
+        undo_epoch: m.undo_epoch(),
         num_mvars: m.num_mvars(),
         num_lmvars: m.num_lmvars(),
         mvar_bindings_len,
@@ -3256,7 +3256,8 @@ mod tests {
                 // 1. Native mvar: unassigned -> cached -> assigned to `let y := Prop in fun _ => y` -> beta_zeta on App.
                 let prop_nat = rt.elab().m.st().prop();
                 let fn_ty = rt.elab().m.st().pi(crate::name::Name::ANON, crate::expr::BI::Default, prop_nat, prop_nat);
-                let mid = rt.elab().m.mk_mvar(fn_ty);
+                let mvar_e = rt.elab().m.new_mvar(fn_ty, crate::meta::MKind::Natural);
+                let crate::expr::E::MVar(mid) = rt.elab().m.st_ref().get(mvar_e) else { unreachable!() };
                 let mname = super::super::handles::mvar_name(&mut rt.host, mid);
                 let mvar_obj = mk_mvar(mname);
                 let unknown_fv = constructors::mk_fvar(Obj::<lean::Name>::of_str("live.unknown.fv"));
@@ -3267,14 +3268,12 @@ mod tests {
                 assert!(rt.host.live_inst_cache.as_ref().is_some_and(|c| c.root_results.contains_key(&app_obj.borrow().addr())));
 
                 // Assign `?mid := let y := Prop in fun _ => y` (exercises beta_zeta_lean with unknown fvar arg).
-                let b0 = rt.elab().m.st().bvar(0);
                 let b1 = rt.elab().m.st().bvar(1);
                 let lam = rt.elab().m.st().lam(crate::name::Name::ANON, crate::expr::BI::Default, prop_nat, b1);
                 let let_val = rt.elab().m.st().mk(crate::expr::E::Let(
                     crate::name::Name::ANON, prop_nat, prop_nat, lam, false,
                 ));
                 rt.elab().m.assign(mid, let_val);
-                let _ = b0;
                 let r2 = instantiate_live_mvars(rt, mctx.borrow(), app_obj.borrow()).unwrap();
                 assert!(eq(rt, r2.borrow(), prop.borrow(), false).unwrap(), "beta_zeta should reduce to Prop");
 
@@ -3286,8 +3285,10 @@ mod tests {
                 let xn = rt.elab().m.n("x");
                 let fx = rt.elab().m.push_local(xn, prop_nat, None, crate::expr::BI::Default, false);
                 let fx_id = rt.elab().m.fvar_id(fx);
-                let pending = rt.elab().m.mk_mvar(prop_nat);
-                let delayed_m = rt.elab().m.mk_mvar(fn_ty);
+                let pending_e = rt.elab().m.new_mvar(prop_nat, crate::meta::MKind::SyntheticOpaque);
+                let crate::expr::E::MVar(pending) = rt.elab().m.st_ref().get(pending_e) else { unreachable!() };
+                let delayed_e = rt.elab().m.new_mvar(fn_ty, crate::meta::MKind::SyntheticOpaque);
+                let crate::expr::E::MVar(delayed_m) = rt.elab().m.st_ref().get(delayed_e) else { unreachable!() };
                 rt.elab().m.assign_delayed(delayed_m, vec![fx_id], pending);
                 rt.elab().m.assign(pending, fx);
                 let dname = super::super::handles::mvar_name(&mut rt.host, delayed_m);
@@ -3297,8 +3298,8 @@ mod tests {
                 assert!(r3.borrow().same(unknown_fv.borrow()), "delayed assignment should substitute unknown fvar arg");
 
                 // 3. Level metavariable instantiation inside Sort.
-                let lmid = rt.elab().m.mk_lmvar();
-                let lm_nat = rt.elab().m.st().lv.mvar(lmid);
+                let lm_nat = rt.elab().m.new_lmvar();
+                let crate::level::LNode::MVar(lmid) = rt.elab().m.st_ref().lv.get(lm_nat) else { unreachable!() };
                 let lm_obj = super::super::handles::level(&mut rt.host, lm_nat);
                 let sort_lm = constructors::mk_sort(rt, lm_obj).unwrap();
                 let r4a = instantiate_live_mvars(rt, mctx.borrow(), sort_lm.borrow()).unwrap();

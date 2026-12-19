@@ -474,6 +474,10 @@ pub trait Core: 'static {
     fn num_lmvars(&self) -> usize;
     /// Revision of assignment presence, including delayed assignments and saved-state restores.
     fn assignment_revision(&self) -> u64;
+    /// Unique identifier for the current trail state (invariant under path compression).
+    fn state_id(&self) -> u64;
+    /// Monotonic counter incremented whenever assignments or declarations are undone or overwritten.
+    fn undo_epoch(&self) -> u64;
     /// Metavariables assigned since `s` was saved, a superset of those assigned now and not then, when they are at
     /// most `limit` trail entries (`Meta::assigned_since`).
     fn assigned_since(&self, s: &Self::Saved, limit: usize) -> Option<Vec<u32>>;
@@ -1726,6 +1730,12 @@ impl Core for Meta {
     }
     fn assignment_revision(&self) -> u64 {
         Meta::assignment_revision(self)
+    }
+    fn state_id(&self) -> u64 {
+        Meta::state_id(self)
+    }
+    fn undo_epoch(&self) -> u64 {
+        self.undo_epoch
     }
     fn assigned_since(&self, s: &Saved, limit: usize) -> Option<Vec<u32>> {
         Meta::assigned_since(self, s, limit)

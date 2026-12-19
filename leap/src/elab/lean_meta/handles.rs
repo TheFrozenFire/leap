@@ -410,7 +410,6 @@ impl Handles {
         fields!(conv, conv_rev, conv_held, conv_volatile, conv_fvar, conv_fvar_alt, conv_mixed, conv_collected, alpha_shared, mvar_name, lmvar_name, metavariable_names, named_levels,
             rebound_names, level_seen, scoped_aliases);
     }
-    pub(super) fn fvar_map_gen(&self) -> u64 { self.fvar_map_gen }
     pub(super) fn context_swap_gen(&self) -> u64 { self.context_swap_gen }
     pub(super) fn advance_named_levels(&mut self) -> usize {
         self.level_seen = None;

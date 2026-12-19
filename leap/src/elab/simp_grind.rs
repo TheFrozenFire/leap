@@ -203,7 +203,7 @@ impl<C: Core> Elab<C> {
         let Some(decl_name) = self.m.st_ref().const_name(mf) else {
             return Ok(Step::Done(SRes::same(e)));
         };
-        let Some(mi) = self.m.info().matchers.get(&decl_name).cloned() else {
+        let Some(mi) = self.m.info().matchers.get(&decl_name).map(|m| m.to_owned()) else {
             return Ok(Step::Done(SRes::same(e)));
         };
         let arity = mi.num_params as usize + 1 + mi.num_discrs as usize + mi.alt_num_params.len();
@@ -245,27 +245,31 @@ impl<C: Core> Elab<C> {
     }
 
     fn mk_nat_add_expr(&mut self, a: Expr, b: Expr) -> Expr {
-        let nat = self.m.st().cnst(self.m.k().nat, &[]);
+        let nat_n = self.m.k().nat;
+        let nat = self.m.st().cnst(nat_n, &[]);
         let inst = self.mk_grind_arith_inst(GrindArithInst::NatAdd);
         let z = LevelStore::ZERO;
         self.mk_const_app("HAdd.hAdd", &[z, z, z], &[nat, nat, nat, inst, a, b])
     }
 
     fn mk_nat_le_expr(&mut self, a: Expr, b: Expr) -> Expr {
-        let nat = self.m.st().cnst(self.m.k().nat, &[]);
+        let nat_n = self.m.k().nat;
+        let nat = self.m.st().cnst(nat_n, &[]);
         let inst = self.mk_const_app("instLENat", &[], &[]);
         self.mk_const_app("LE.le", &[LevelStore::ZERO], &[nat, inst, a, b])
     }
 
     fn mk_int_add_expr(&mut self, a: Expr, b: Expr) -> Expr {
-        let int = self.m.st().cnst(self.m.k().int, &[]);
+        let int_n = self.m.k().int;
+        let int = self.m.st().cnst(int_n, &[]);
         let inst = self.mk_grind_arith_inst(GrindArithInst::IntAdd);
         let z = LevelStore::ZERO;
         self.mk_const_app("HAdd.hAdd", &[z, z, z], &[int, int, int, inst, a, b])
     }
 
     fn mk_int_le_expr(&mut self, a: Expr, b: Expr) -> Expr {
-        let int = self.m.st().cnst(self.m.k().int, &[]);
+        let int_n = self.m.k().int;
+        let int = self.m.st().cnst(int_n, &[]);
         let inst = self.mk_const_app("Int.instLEInt", &[], &[]);
         self.mk_const_app("LE.le", &[LevelStore::ZERO], &[int, inst, a, b])
     }
@@ -273,63 +277,63 @@ impl<C: Core> Elab<C> {
     fn mk_grind_arith_inst(&mut self, inst: GrindArithInst) -> Expr {
         use GrindArithInst as A;
         let z = LevelStore::ZERO;
-        let nat = || self.m.st().cnst(self.m.k().nat, &[]);
-        let int = || self.m.st().cnst(self.m.k().int, &[]);
+        let nat_n = self.m.k().nat;
+        let int_n = self.m.k().int;
         match inst {
             A::NatAdd => {
-                let n = nat();
+                let n = self.m.st().cnst(nat_n, &[]);
                 let i = self.mk_const_app("instAddNat", &[], &[]);
                 self.mk_const_app("instHAdd", &[z], &[n, i])
             }
             A::NatSub => {
-                let n = nat();
+                let n = self.m.st().cnst(nat_n, &[]);
                 let i = self.mk_const_app("instSubNat", &[], &[]);
                 self.mk_const_app("instHSub", &[z], &[n, i])
             }
             A::NatMul => {
-                let n = nat();
+                let n = self.m.st().cnst(nat_n, &[]);
                 let i = self.mk_const_app("instMulNat", &[], &[]);
                 self.mk_const_app("instHMul", &[z], &[n, i])
             }
             A::NatDiv => {
-                let n = nat();
+                let n = self.m.st().cnst(nat_n, &[]);
                 let i = self.mk_const_app("Nat.instDiv", &[], &[]);
                 self.mk_const_app("instHDiv", &[z], &[n, i])
             }
             // Matches Lean's `Grind/Arith/Simproc.lean`: `normNatModInst := normInst 3 Nat.mkInstMod`.
             A::NatMod => self.mk_const_app("Nat.instMod", &[], &[]),
             A::NatPow => {
-                let n = nat();
+                let n = self.m.st().cnst(nat_n, &[]);
                 let np = self.mk_const_app("instNatPowNat", &[], &[]);
                 let p = self.mk_const_app("instPowNat", &[z], &[n, np]);
                 self.mk_const_app("instHPow", &[z, z], &[n, n, p])
             }
             A::IntNeg => self.mk_const_app("Int.instNegInt", &[], &[]),
             A::IntAdd => {
-                let i_ty = int();
+                let i_ty = self.m.st().cnst(int_n, &[]);
                 let i = self.mk_const_app("Int.instAdd", &[], &[]);
                 self.mk_const_app("instHAdd", &[z], &[i_ty, i])
             }
             A::IntSub => {
-                let i_ty = int();
+                let i_ty = self.m.st().cnst(int_n, &[]);
                 let i = self.mk_const_app("Int.instSub", &[], &[]);
                 self.mk_const_app("instHSub", &[z], &[i_ty, i])
             }
             A::IntMul => {
-                let i_ty = int();
+                let i_ty = self.m.st().cnst(int_n, &[]);
                 let i = self.mk_const_app("Int.instMul", &[], &[]);
                 self.mk_const_app("instHMul", &[z], &[i_ty, i])
             }
             A::IntDiv => {
-                let i_ty = int();
+                let i_ty = self.m.st().cnst(int_n, &[]);
                 let i = self.mk_const_app("Int.instDiv", &[], &[]);
                 self.mk_const_app("instHDiv", &[z], &[i_ty, i])
             }
             // Matches Lean's `Grind/Arith/Simproc.lean`: `normIntModInst := normInst 3 Int.mkInstMod`.
             A::IntMod => self.mk_const_app("Int.instMod", &[], &[]),
             A::IntPow => {
-                let i_ty = int();
-                let n = nat();
+                let i_ty = self.m.st().cnst(int_n, &[]);
+                let n = self.m.st().cnst(nat_n, &[]);
                 let ip = self.mk_const_app("Int.instNatPow", &[], &[]);
                 let p = self.mk_const_app("instPowNat", &[z], &[i_ty, ip]);
                 self.mk_const_app("instHPow", &[z, z], &[i_ty, n, p])
@@ -631,7 +635,7 @@ impl<C: Core> Elab<C> {
         if args.len() != 3 || c != self.m.k().of_nat {
             return Ok(None);
         }
-        let ty = self.m.whnf_d(args[0])?;
+        let ty = self.m.with_transparency(T::Default, |m| m.whnf(args[0]))?;
         let tf = self.m.st_ref().app_fn(ty);
         if self.m.st_ref().const_name(tf) != Some(type_decl) {
             return Ok(None);
@@ -688,7 +692,7 @@ impl<C: Core> Elab<C> {
         let fin = self.m.n("Fin");
         if let Some((_, ty)) = self.get_of_nat_value(e, fin)? {
             if let E::App(_, bound) = self.m.st_ref().get(ty) {
-                let bound = self.m.whnf_d(bound)?;
+                let bound = self.m.with_transparency(T::Default, |m| m.whnf(bound))?;
                 if let Some(m) = self.get_nat_value(bound)? && m > BigUint::from(0u32) {
                     let ctor = self.m.n("Fin.mk");
                     return Ok(self.m.find(ctor).is_some_and(|i| matches!(i.kind, Kind::Ctor { .. })).then_some(ctor));
@@ -740,7 +744,8 @@ impl<C: Core> Elab<C> {
             E::Pi(n, _, d, b) => Some((n, d, b)),
             E::App(f, a) if matches!(self.m.st_ref().get(f), E::Const(c, _) if c == self.m.k().not) => {
                 let an = self.m.n("a");
-                let fls = self.m.st().cnst(self.m.k().false_, &[]);
+                let false_n = self.m.k().false_;
+                let fls = self.m.st().cnst(false_n, &[]);
                 Some((an, a, fls))
             }
             _ => None,
@@ -1188,7 +1193,7 @@ mod tests {
             name: my_id_n,
             lparams: vec![],
             ty: my_id_ty,
-            kind: Kind::Def { value: my_id_val, hints: crate::env::Hints::Abbrev, safety: crate::env::Safety::Safe },
+            kind: Kind::Def { value: my_id_val, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false },
             unsafe_: false,
         });
         let mut el = Elab::new(Meta::new(st, Env::new(decls), Default::default()));
@@ -1241,8 +1246,10 @@ mod tests {
         let qn = el.m.n("q");
         let p = el.m.push_local(pn, prop, None, BI::Default, false);
         let q = el.m.push_local(qn, prop, None, BI::Default, false);
-        let tru = el.m.st().cnst(el.m.k().true_, &[]);
-        let fls = el.m.st().cnst(el.m.k().false_, &[]);
+        let true_n = el.m.k().true_;
+        let tru = el.m.st().cnst(true_n, &[]);
+        let false_n = el.m.k().false_;
+        let fls = el.m.st().cnst(false_n, &[]);
 
         // `¬ ¬ p` -> `p`
         let not_p = el.mk_not_expr(p);
@@ -1282,7 +1289,7 @@ mod tests {
 
         // `False ∨ p` -> `p`
         let false_or_p = el.mk_or_expr(fls, p);
-        match el.grind_simp_or(false_or_p).unwrap() {
+        match el.grind_simp_or(false_or_p) {
             Step::Visit(r) => assert_eq!(r.expr, p),
             _ => panic!("expected Visit(p) for False ∨ p"),
         }
@@ -1302,7 +1309,8 @@ mod tests {
             el.m.st().pi(Name::ANON, BI::Default, prop, r)
         };
         let f = el.m.push_local(fn_n, bin_ty, None, BI::Default, false);
-        let tru = el.m.st().cnst(el.m.k().true_, &[]);
+        let true_n = el.m.k().true_;
+        let tru = el.m.st().cnst(true_n, &[]);
 
         // `p → True` -> `True` (must not get swallowed by d-const check!)
         let p_imp_true = el.m.st().pi(Name::ANON, BI::Default, p, tru);
