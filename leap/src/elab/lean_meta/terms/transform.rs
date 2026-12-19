@@ -603,10 +603,19 @@ mod tests {
                     let f: Fun<(), Obj<lean::MetaContext>> = rt.typed_fn(f);
                     rt.call_fn(f, ()).unwrap()
                 };
+                let base = layer::state::record_base(rt).unwrap();
                 let ms = {
                     let f = fun(rt, "Lean.Meta.instInhabitedState");
                     let f: Fun<(), Obj<lean::MetaState>> = rt.typed_fn(f);
-                    let state = rt.call_fn(f, ()).unwrap();
+                    let default = rt.call_fn(f, ()).unwrap();
+                    let d = default.borrow();
+                    let state = Obj::<lean::MetaState>::new(
+                        base,
+                        d.cache().to_owned(),
+                        d.zeta_delta_f_var_ids().to_owned(),
+                        d.postponed().to_owned(),
+                        d.diag().to_owned(),
+                    );
                     rt.new_ref(state)
                 };
                 let module = rt.elab().module;
