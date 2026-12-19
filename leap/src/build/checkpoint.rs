@@ -2017,6 +2017,17 @@ impl<'a> Zygote<'a> {
         let Some(fb) = self.ws_kernel_fallback.take() else { return };
         self.cx.e.m.ws_kernel_preinstalled.clear();
         self.ws_kernel_capture = None;
+        if let Some(pending) = self.pending_kernel_restage.take() {
+            if let Some(kernel) = self.cx.e.m.kernel.as_mut()
+                && kernel.worker_pid() == Some(pending.worker_pid)
+                && kernel.alive()
+            {
+                let _ = kernel.await_restage(&pending.image);
+            }
+            let _ = fs::remove_file(pending.image.with_extension("err"));
+            let _ = fs::remove_file(pending.image.with_extension("tmp"));
+            let _ = fs::remove_file(&pending.image);
+        }
         let prior_replayed = std::mem::take(&mut self.cx.e.m.kernel_replayed);
         if self.cx.e.m.kernel.is_none() {
             return;
@@ -3166,12 +3177,6 @@ impl<'a> Zygote<'a> {
         let mut skipped_published: Vec<usize> = Vec::new();
         for k in self.layout.deps..n {
             if self.settled[k] || !self.lane.is_published(k) || self.in_flight_repacks.contains_key(&k) { continue; }
-            if hold_non_targets
-                && self.ws_kernel_capture.as_ref().is_some_and(|c| !c.target_set.contains(&k))
-            {
-                deferred_for_ws_capture = true;
-                continue;
-            }
             let mode = if self.repack_settled[k].is_some() {
                 if !needed_elab[k] { continue; }
                 BatchMode::UpgradeElab
@@ -3182,6 +3187,13 @@ impl<'a> Zygote<'a> {
             } else {
                 continue;
             };
+            if hold_non_targets
+                && mode != BatchMode::UpgradeElab
+                && self.ws_kernel_capture.as_ref().is_some_and(|c| !c.target_set.contains(&k))
+            {
+                deferred_for_ws_capture = true;
+                continue;
+            }
             let imports_ready = match mode {
                 BatchMode::Full | BatchMode::UpgradeElab => self.lane.imports[k].iter().all(|&j| planned_full[j]),
                 BatchMode::RepackOnly => self.lane.imports[k].iter().all(|&j| planned_repack[j]),
@@ -4110,7 +4122,11 @@ impl<'a> Zygote<'a> {
         // Stage on the same filesystem as `ws_root` so publication hard-links without copying gigabytes.
         let image = ws_root.join(format!("ws-staging-{}-{number}.image", std::process::id()));
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-        let swap_worker = restage_threshold(self.remaining_unpublished()).is_some_and(|t| replayed >= t);
+        let swap_worker = should_swap_worker_on_ws_capture(
+            self.cx.e.m.ws_kernel_preinstalled.is_empty(),
+            self.remaining_unpublished(),
+            replayed,
+        );
         let snapshot_replayed_len = self.cx.e.m.kernel_replayed.len();
         match self.cx.e.m.kernel.as_mut().unwrap().start_restage(&image) {
             Ok(snapshot_sections) => {
@@ -7596,6 +7612,26 @@ mod stand_in_validation_tests {
         ));
         assert!(cap2.is_none());
     }
+
+    #[test]
+    fn ws_capture_refuses_worker_swap_while_preinstalled_modules_remain_unverified() {
+        let large_replayed = 256 << 20;
+        // Partial-image capture with unverified preinstalled modules still pending must never swap workers
+        // (and drain `kernel_replayed`), so a delayed stale preinstalled module still falls back intact.
+        assert!(!should_swap_worker_on_ws_capture(false, 4, large_replayed));
+        assert!(!should_swap_worker_on_ws_capture(false, 2, large_replayed));
+        // Once all preinstalled modules are verified (or none existed), swapping obeys `restage_threshold`.
+        assert!(should_swap_worker_on_ws_capture(true, 4, large_replayed));
+        assert!(!should_swap_worker_on_ws_capture(true, 1, large_replayed));
+        assert!(!should_swap_worker_on_ws_capture(true, 4, 1 << 20));
+    }
+}
+
+/// Whether an asynchronous workspace-prefix image capture may swap the live kernel worker (draining
+/// `kernel_replayed`): forbidden while any preinstalled workspace modules remain unverified, because a
+/// delayed verification failure must still be able to replay every settled delta module on fallback.
+fn should_swap_worker_on_ws_capture(preinstalled_empty: bool, remaining_unpublished: usize, replayed_bytes: u64) -> bool {
+    preinstalled_empty && restage_threshold(remaining_unpublished).is_some_and(|t| replayed_bytes >= t)
 }
 
 /// Whether `Zygote::install` should temporarily hold non-target modules until a cached-prefix
