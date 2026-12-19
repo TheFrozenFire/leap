@@ -5422,10 +5422,12 @@ name = "Dep"
 TOML
   cat > "$slp_dir/dep/Dep/Parser.lean" <<'LEAN'
 import Lean
-open Lean Parser
+open Lean Parser PrettyPrinter
 namespace DepParser
 def customParser (p : Parser) : Parser :=
   { fn := fun c s => p.fn c s }
+@[combinator_formatter customParser] def customParser.formatter (p : Formatter) : Formatter := p
+@[combinator_parenthesizer customParser] def customParser.parenthesizer (p : Parenthesizer) : Parenthesizer := p
 @[term_parser] def customTerm : Parser :=
   leading_parser "my_custom_kw " >> customParser termParser
 macro_rules
@@ -5483,7 +5485,7 @@ LEAN
   [ -n "$parsers_base" ] || { echo "expected warmed parsers-base-*.bin containing my_custom_kw after full build"; exit 1; }
   parsers_ino=$(stat -c '%i:%s:%Y' "$parsers_base")
   run_checking_open() {
-    local target_file=$1 out_log=$2; shift 2
+    local target_file=$1 expected_ino=$2 out_log=$3; shift 3
     python3 - "$target_file" "$out_log" "$BIN" "$@" <<'PY'
 import ctypes, os, select, subprocess, sys
 target, out_log, bin_path, cmd_args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
@@ -5515,21 +5517,20 @@ try:
 finally:
     os.close(fd)
 PY
+    [ "$(stat -c '%i:%s:%Y' "$target_file")" = "$expected_ino" ] || { echo "parsers-base archive metadata changed during $out_log"; exit 1; }
   }
   # 1. Edit App/PlainOnly.lean (does not import Dep.Parser) and run full default `leap build` (1 uncached module).
   printf '\n-- comment edit 1\n' >> "$slp_dir/app/App/PlainOnly.lean"
   (cd "$slp_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    run_checking_open "$parsers_base" "$slp_dir/leap-default-edit.log" build)
-  [ "$(stat -c '%i:%s:%Y' "$parsers_base")" = "$parsers_ino" ] || { echo "parsers-base archive changed during default-target edit build"; exit 1; }
+    run_checking_open "$parsers_base" "$parsers_ino" "$slp_dir/leap-default-edit.log" build)
   # 2. Edit App/PlainOnly.lean again and rebuild explicit subset target `App.PlainOnly`.
   printf '\n-- comment edit 2\n' >> "$slp_dir/app/App/PlainOnly.lean"
   (cd "$slp_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    run_checking_open "$parsers_base" "$slp_dir/leap-plain.log" build App.PlainOnly)
-  [ "$(stat -c '%i:%s:%Y' "$parsers_base")" = "$parsers_ino" ] || { echo "parsers-base archive changed during subset build"; exit 1; }
+    run_checking_open "$parsers_base" "$parsers_ino" "$slp_dir/leap-plain.log" build App.PlainOnly)
   # 3. Also edit App/UseParser.lean (which DOES use DepParser.customParser) and rebuild it.
   printf '\n-- comment edit 3\n' >> "$slp_dir/app/App/UseParser.lean"
   (cd "$slp_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    run_checking_open "$parsers_base" "$slp_dir/leap-use.log" build App.UseParser)
+    run_checking_open "$parsers_base" "$parsers_ino" "$slp_dir/leap-use.log" build App.UseParser)
   echo "ok"
 ) 2>&1
 slp_rc=$?
