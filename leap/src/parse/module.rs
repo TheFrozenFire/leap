@@ -257,10 +257,10 @@ impl Frontend {
                 if ps.unreadable_without_lean(d) {
                     match ps.read_in_lean(src, d) {
                         Ok(upgraded) => {
-                            for (hole, first) in upgraded {
+                            for (pid, first, tokens) in upgraded {
                                 for scope in &mut self.scopes {
-                                    if scope.needs_reindex(hole, &first) {
-                                        Rc::make_mut(scope).reindex_parser(hole, &first);
+                                    if scope.needs_reindex(pid, &first, &tokens) {
+                                        Rc::make_mut(scope).reindex_parser(pid, &first, &tokens);
                                     }
                                 }
                             }

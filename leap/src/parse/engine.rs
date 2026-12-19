@@ -786,17 +786,6 @@ impl Graph {
         }
     }
 
-    fn has_cached_info(&self, id: Pid) -> bool {
-        if !self.lane_infos.is_empty() && let Some(slot) = self.lane_infos.get(&id) {
-            return slot.is_some();
-        }
-        if self.infos.contains_key(&id) {
-            return true;
-        }
-        !self.invalidated_infos.contains(&id)
-            && self.flat.as_ref().is_some_and(|flat| flat.lookup_info_idx(id).is_some())
-    }
-
     fn info_children(&self, id: Pid) -> [Option<Pid>; 2] {
         match self.node_view(id) {
             PView::PpWrap(_, q)
@@ -839,46 +828,17 @@ impl Graph {
     }
 
     /// Replace every `P::Unsupported` placeholder in `holes` with `P::Alias(target)`, invalidate and recompute
-    /// cached [`PInfo`] for every hole and transitive dependent node (so `parserOfStack` and dependent wrappers see
-    /// up-to-date tokens and `First` sets), and return `(pid, first)` for every affected node whose recomputed
-    /// `First` is now token-indexed.
-    pub(super) fn upgrade_holes(&mut self, holes: &[Pid], target: Pid) -> Vec<(Pid, First)> {
+    /// cached [`PInfo`] for every hole and transitive dependent node (including builtin wrappers registered only in
+    /// `Category::decls` whose cached info was dropped by `retain_decl_infos`), and return `(pid, first, tokens)`
+    /// for every affected node whose recomputed info has token-indexed `First` or reserved lexer `tokens`.
+    pub(super) fn upgrade_holes(&mut self, holes: &[Pid], target: Pid) -> Vec<(Pid, First, Vec<TokenStr>)> {
         if holes.is_empty() {
             return Vec::new();
         }
         let _ = self.info(target);
         let total = self.next_pid() as usize;
-        let mut had_info = vec![false; total];
-        for id in 0..total {
-            had_info[id] = self.has_cached_info(id as Pid);
-        }
-        let mut is_decl = vec![false; total];
-        if let Some(flat) = &self.flat {
-            for kv in flat.g_decls_table() {
-                if kv.key != u32::MAX
-                    && !self.removed_decls.contains(&Name(kv.key))
-                    && (kv.val as usize) < total
-                {
-                    is_decl[kv.val as usize] = true;
-                }
-            }
-        }
-        for &p in self.decls.values() {
-            if (p as usize) < total {
-                is_decl[p as usize] = true;
-            }
-        }
-        for opt in self.lane_decls.values() {
-            if let Some(p) = *opt && (p as usize) < total {
-                is_decl[p as usize] = true;
-            }
-        }
-        let mut is_hole = vec![false; total];
         for &hole in holes {
             self.set(hole, P::Alias(target));
-            if (hole as usize) < total {
-                is_hole[hole as usize] = true;
-            }
         }
         // Build flat CSR reverse adjacency of info-propagating edges to find all transitive dependents.
         let mut deg = vec![0u32; total];
@@ -932,11 +892,9 @@ impl Graph {
             if matches!(self.node_view(pid), PView::Hole(_)) {
                 continue;
             }
-            if is_hole[pid as usize] || had_info[pid as usize] || is_decl[pid as usize] {
-                let first = self.info(pid).first.clone();
-                if matches!(first, First::Tokens(_) | First::Opt(_)) {
-                    upgraded.push((pid, first));
-                }
+            let info = self.info(pid);
+            if matches!(info.first, First::Tokens(_) | First::Opt(_)) || !info.tokens.is_empty() {
+                upgraded.push((pid, info.first.clone(), info.tokens.clone()));
             }
         }
         upgraded
@@ -1426,10 +1384,21 @@ impl Scope {
         }
     }
 
-    /// Whether upgrading `p` from an unindexed `P::Unsupported` placeholder (`First::Unknown`) to `first`
-    /// requires moving `p` out of `leading_parsers`/`trailing_parsers` into token-indexed tables or updating
-    /// inactive scoped entries.
-    pub fn needs_reindex(&self, p: Pid, first: &First) -> bool {
+    fn cat_has_parser(ct: &Category, p: Pid) -> bool {
+        ct.tables.leading_parsers.iter().any(|&(q, _)| q == p)
+            || ct.tables.trailing_parsers.iter().any(|&(q, _)| q == p)
+            || ct.decls.values().any(|&q| q == p)
+    }
+
+    /// Whether upgrading `p` from an unindexed `P::Unsupported` placeholder (`First::Unknown`) to `(first, tokens)`
+    /// requires moving `p` out of `leading_parsers`/`trailing_parsers` into token-indexed tables, updating inactive
+    /// scoped entries, or inserting newly discovered reserved lexer `tokens` for active registrations of `p`.
+    pub fn needs_reindex(&self, p: Pid, first: &First, tokens: &[TokenStr]) -> bool {
+        let needs_tokens = tokens.iter().any(|tk| !self.tokens.contains(tk.as_str()))
+            && self.cats.values().any(|ct| Self::cat_has_parser(ct, p));
+        if needs_tokens {
+            return true;
+        }
         if !matches!(first, First::Tokens(_) | First::Opt(_)) {
             return false;
         }
@@ -1443,9 +1412,14 @@ impl Scope {
         })
     }
 
-    /// Re-index `p` in every category and inactive scoped entry after `read_in_lean` replaces an
-    /// `Unsupported` placeholder with a concrete Lean parser whose `first` tokens are now known.
-    pub fn reindex_parser(&mut self, p: Pid, first: &First) {
+    /// Re-index `p` in every category and inactive scoped entry, and insert any reserved `PInfo.tokens` for active
+    /// registrations of `p`, after `read_in_lean` replaces an `Unsupported` placeholder with a concrete Lean parser.
+    pub fn reindex_parser(&mut self, p: Pid, first: &First, tokens: &[TokenStr]) {
+        if !tokens.is_empty() && self.cats.values().any(|ct| Self::cat_has_parser(ct, p)) {
+            for tk in tokens {
+                self.tokens.insert(tk.as_str());
+            }
+        }
         let (First::Tokens(tks) | First::Opt(tks)) = first else { return };
         let cat_keys: Vec<Name> = self.cats.iter()
             .filter(|(_, ct)| {

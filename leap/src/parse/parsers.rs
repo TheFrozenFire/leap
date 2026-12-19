@@ -143,9 +143,9 @@ pub struct Parsers {
     lane_decls: FxHashMap<Name, Option<(bool, Pid)>>,
     lane_modules: FxHashMap<String, Rc<Vec<(Option<Name>, Scoped)>>>,
     lane_aliases: FxHashMap<Name, V>,
-    /// Placeholders upgraded via [`Parsers::read_in_lean`] to concrete token-indexed `First` sets,
-    /// applied to subsequent scopes built from cached bases/modules/flat archives in this process.
-    upgraded_first: Vec<(Pid, super::engine::First)>,
+    /// Placeholders upgraded via [`Parsers::read_in_lean`] to concrete token-indexed `First` sets and/or
+    /// reserved lexer tokens, applied to subsequent scopes built from cached bases/modules/flat archives.
+    upgraded_first: Vec<(Pid, super::engine::First, Vec<super::tokens::TokenStr>)>,
 }
 
 /// What parsers are read from and run in: an environment's names, expressions and constants, the namespace scope
@@ -1021,9 +1021,9 @@ impl Parsers {
     }
 
     fn apply_upgraded_first(&self, scope: &mut Scope) {
-        for (hole, first) in &self.upgraded_first {
-            if scope.needs_reindex(*hole, first) {
-                scope.reindex_parser(*hole, first);
+        for (pid, first, tokens) in &self.upgraded_first {
+            if scope.needs_reindex(*pid, first, tokens) {
+                scope.reindex_parser(*pid, first, tokens);
             }
         }
     }
@@ -1549,14 +1549,14 @@ impl Parsers {
         }
     }
 
-    pub fn read_in_lean(&mut self, src: &mut Src, d: Name) -> R<Vec<(Pid, super::engine::First)>> {
+    pub fn read_in_lean(&mut self, src: &mut Src, d: Name) -> R<Vec<(Pid, super::engine::First, Vec<super::tokens::TokenStr>)>> {
         let holes = self.g.unsupported_decl_holes(d);
         let r = self.eval(src, |e| e.lean_parser(d, Vec::new()));
         match r {
             Ok(p) => {
                 let upgraded = self.g.upgrade_holes(&holes, p);
-                for (pid, first) in &upgraded {
-                    self.upgraded_first.push((*pid, first.clone()));
+                for (pid, first, tokens) in &upgraded {
+                    self.upgraded_first.push((*pid, first.clone(), tokens.clone()));
                 }
                 Ok(upgraded)
             }
@@ -1747,31 +1747,36 @@ mod tests {
         assert_eq!(ps.builtin.cats[&cat].tables.trailing_parsers, vec![(p_trail, 50)]);
         assert!(!ps.builtin.cats[&cat].tables.leading_table.contains_key("⁻"));
 
-        // Upgrading with `First::Unknown` is a no-op (`needs_reindex == false`).
-        assert!(!ps.builtin.needs_reindex(p_lead, &First::Unknown));
+        // Upgrading with `First::Unknown` and no tokens is a no-op (`needs_reindex == false`).
+        assert!(!ps.builtin.needs_reindex(p_lead, &First::Unknown, &[]));
 
         // Upgrading `p_lead` with `First::Tokens(["⁻", "$"])` moves it out of `leading_parsers` and into
         // `leading_table["⁻"]` and `leading_table["$"]` so unrelated tokens like `"⁻¹'"` never dispatch to it.
         let lead_first = First::Tokens(vec!["⁻".into(), "$".into()]);
-        assert!(ps.builtin.needs_reindex(p_lead, &lead_first));
-        ps.builtin.reindex_parser(p_lead, &lead_first);
+        let lead_tokens = vec!["⁻".into(), "$".into()];
+        assert!(ps.builtin.needs_reindex(p_lead, &lead_first, &lead_tokens));
+        ps.builtin.reindex_parser(p_lead, &lead_first, &lead_tokens);
         assert!(ps.builtin.cats[&cat].tables.leading_parsers.is_empty());
         assert_eq!(&*ps.builtin.cats[&cat].tables.leading_table["⁻"], &[(p_lead, 1024)]);
         assert_eq!(&*ps.builtin.cats[&cat].tables.leading_table["$"], &[(p_lead, 1024)]);
         assert!(!ps.builtin.cats[&cat].tables.leading_table.contains_key("⁻¹'"));
-        assert!(!ps.builtin.needs_reindex(p_lead, &lead_first));
+        assert!(ps.builtin.tokens.contains("⁻") && ps.builtin.tokens.contains("$"));
+        assert!(!ps.builtin.needs_reindex(p_lead, &lead_first, &lead_tokens));
 
-        // Same for trailing parsers.
-        let trail_first = First::Tokens(vec!["@".into()]);
-        assert!(ps.builtin.needs_reindex(p_trail, &trail_first));
-        ps.builtin.reindex_parser(p_trail, &trail_first);
+        // Same for trailing parsers; non-reserved `First` keys (e.g. `ident`) are NOT added to `scope.tokens`.
+        let trail_first = First::Tokens(vec!["ident".into()]);
+        assert!(ps.builtin.needs_reindex(p_trail, &trail_first, &[]));
+        ps.builtin.reindex_parser(p_trail, &trail_first, &[]);
         assert!(ps.builtin.cats[&cat].tables.trailing_parsers.is_empty());
-        assert_eq!(&*ps.builtin.cats[&cat].tables.trailing_table["@"], &[(p_trail, 50)]);
+        assert_eq!(&*ps.builtin.cats[&cat].tables.trailing_table["ident"], &[(p_trail, 50)]);
+        assert!(!ps.builtin.tokens.contains("ident"));
 
-        // Inactive scoped entries also get updated so activating the namespace indexes under the real tokens.
+        // Inactive scoped entries also get updated without leaking reserved tokens into `scope.tokens` before activation.
         let scoped_first = First::Tokens(vec!["kw".into()]);
-        assert!(ps.builtin.needs_reindex(p_scoped, &scoped_first));
-        ps.builtin.reindex_parser(p_scoped, &scoped_first);
+        let scoped_tokens = vec!["kw".into()];
+        assert!(ps.builtin.needs_reindex(p_scoped, &scoped_first, &scoped_tokens));
+        ps.builtin.reindex_parser(p_scoped, &scoped_first, &scoped_tokens);
+        assert!(!ps.builtin.tokens.contains("kw"));
         ps.builtin.activate(ns);
         assert!(ps.builtin.cats[&cat].tables.leading_parsers.is_empty());
         assert_eq!(&*ps.builtin.cats[&cat].tables.leading_table["kw"], &[(p_scoped, 100)]);
@@ -1939,18 +1944,63 @@ mod tests {
         ps.g.for_each_info_cached_token(wrapper_seq, |tk| seq_tokens.push(tk.to_owned()));
         assert_eq!(seq_tokens, vec!["bar", "⁻"]);
 
-        assert!(upgraded.iter().any(|(p, f)| *p == helper_hole && *f == First::Tokens(vec!["⁻".into()])));
-        assert!(upgraded.iter().any(|(p, f)| *p == wrapper_alias && *f == First::Tokens(vec!["⁻".into()])));
-        assert!(upgraded.iter().any(|(p, f)| *p == wrapper_seq && *f == First::Tokens(vec!["bar".into()])));
-        assert!(!upgraded.iter().any(|(p, _)| *p == wrapper_many));
+        assert!(upgraded.iter().any(|(p, f, t)| *p == helper_hole && *f == First::Tokens(vec!["⁻".into()]) && t == &["⁻".into()]));
+        assert!(upgraded.iter().any(|(p, f, t)| *p == wrapper_alias && *f == First::Tokens(vec!["⁻".into()]) && t == &["⁻".into()]));
+        assert!(upgraded.iter().any(|(p, f, t)| *p == wrapper_seq && *f == First::Tokens(vec!["bar".into()]) && t == &["bar".into(), "⁻".into()]));
+        assert!(upgraded.iter().any(|(p, f, t)| *p == wrapper_many && *f == First::Unknown && t == &["⁻".into()]));
 
-        for (pid, first) in &upgraded {
-            if ps.builtin.needs_reindex(*pid, first) {
-                ps.builtin.reindex_parser(*pid, first);
+        for (pid, first, tokens) in &upgraded {
+            if ps.builtin.needs_reindex(*pid, first, tokens) {
+                ps.builtin.reindex_parser(*pid, first, tokens);
             }
         }
         assert!(ps.builtin.cats[&cat].tables.leading_parsers.is_empty());
         assert_eq!(&*ps.builtin.cats[&cat].tables.leading_table["⁻"], &[(wrapper_alias, 1024)]);
+        assert!(ps.builtin.tokens.contains("⁻"));
+    }
+
+    #[test]
+    fn builtin_wrapper_reindexes_and_updates_lexer_tokens_after_cache_reload() {
+        use super::super::engine::{First, P};
+        let mut st = crate::env::Store::empty();
+        let first_name = st.names.len();
+        let cat = st.names.of("term");
+        let helper_decl = st.names.of("Builtin.helper");
+        let wrapper_decl = st.names.of("Builtin.bangBang");
+        let mut ps = Parsers::empty(&mut st.names);
+        ps.builtin.apply(&Scoped::Category(cat, Category {
+            decl: cat, behavior: Behavior::Both, antiquot: 0, decls: Default::default(), tables: Tables::default(),
+        }.into()));
+        // Only "!" is initially in the lexer token trie.
+        ps.builtin.tokens.insert("!");
+
+        let helper_hole = ps.g.add(P::Unsupported(helper_decl));
+        ps.g.decl_node_insert(helper_hole, helper_decl);
+        let wrapper_alias = ps.g.add(P::Alias(helper_hole));
+        // Register via `add_parser` without `g.decl_insert` (matching `builtin_registration`), then round-trip
+        // through `cache::save`/`cache::load` so `retain_decl_infos` drops `wrapper_alias`'s cached info.
+        add_parser(&mut ps.g, &mut ps.builtin, cat, wrapper_decl, true, wrapper_alias, 1024).unwrap();
+        let path = std::env::temp_dir().join(format!("leap-builtin-upgrade-test-{}", std::process::id()));
+        let _saved = super::super::cache::save(&path, &st, first_name, ps);
+        let mut fresh = crate::env::Store::empty();
+        let mut restored = super::super::cache::load(&path, &mut fresh).unwrap();
+        let _ = std::fs::remove_file(&path);
+
+        assert!(restored.g.flat.as_ref().unwrap().lookup_info_idx(wrapper_alias).is_none());
+        assert_eq!(restored.builtin.tokens.longest_match(b"!!x", 0), Some(1));
+
+        let target = restored.g.add(P::SymbolNoAntiquot("!!".into()));
+        let upgraded = restored.g.upgrade_holes(&[helper_hole], target);
+        assert!(upgraded.iter().any(|(p, f, t)| *p == wrapper_alias && *f == First::Tokens(vec!["!!".into()]) && t == &["!!".into()]));
+
+        for (pid, first, tokens) in &upgraded {
+            if restored.builtin.needs_reindex(*pid, first, tokens) {
+                restored.builtin.reindex_parser(*pid, first, tokens);
+            }
+        }
+        assert!(restored.builtin.cats[&cat].tables.leading_parsers.is_empty());
+        assert_eq!(&*restored.builtin.cats[&cat].tables.leading_table["!!"], &[(wrapper_alias, 1024)]);
+        assert_eq!(restored.builtin.tokens.longest_match(b"!!x", 0), Some(2));
     }
 
     #[test]
@@ -1964,37 +2014,44 @@ mod tests {
         let dc = st.names.of("P.c");
         let dd = st.names.of("P.d");
         let (pa, pb, pc, pd): (Pid, Pid, Pid, Pid) = (10, 20, 30, 40);
-        let fx = First::Tokens(vec!["x".into()]);
+        let fx = First::Tokens(vec!["!!".into()]);
+        let tx = vec!["!!".into()];
 
         // Eager registration in order: A, B, D, C (newest first -> [C, D, B, A]).
         let mut eager = Parsers::empty(&mut st.names);
         eager.builtin.apply(&Scoped::Category(cat, Category {
             decl: cat, behavior: Behavior::Both, antiquot: 0, decls: Default::default(), tables: Tables::default(),
         }.into()));
+        eager.builtin.tokens.insert("!");
+        eager.builtin.tokens.insert("!!");
         for (decl, p) in [(da, pa), (db, pb), (dd, pd), (dc, pc)] {
             eager.builtin.apply(&Scoped::Parser { cat, decl, leading: true, p, prio: 100, first: fx.clone() });
         }
-        let expected = eager.builtin.cats[&cat].tables.leading_table["x"].clone();
+        let expected = eager.builtin.cats[&cat].tables.leading_table["!!"].clone();
         assert_eq!(&*expected, &[(pc, 100), (pd, 100), (pb, 100), (pa, 100)]);
 
-        // Lazy registration in the same order: A (unindexed), B ("x"), D (unindexed), C ("x"); upgrade A then D.
+        // Lazy registration in the same order: A (unindexed), B ("!!"), D (unindexed), C ("!!"); upgrade A then D.
         let mut lazy = Parsers::empty(&mut st.names);
         lazy.builtin.apply(&Scoped::Category(cat, Category {
             decl: cat, behavior: Behavior::Both, antiquot: 0, decls: Default::default(), tables: Tables::default(),
         }.into()));
+        lazy.builtin.tokens.insert("!");
         lazy.builtin.apply(&Scoped::Parser { cat, decl: da, leading: true, p: pa, prio: 100, first: First::Unknown });
         lazy.builtin.apply(&Scoped::Parser { cat, decl: db, leading: true, p: pb, prio: 100, first: fx.clone() });
         lazy.builtin.apply(&Scoped::Parser { cat, decl: dd, leading: true, p: pd, prio: 100, first: First::Unknown });
         lazy.builtin.apply(&Scoped::Parser { cat, decl: dc, leading: true, p: pc, prio: 100, first: fx.clone() });
-        lazy.builtin.reindex_parser(pa, &fx);
-        lazy.builtin.reindex_parser(pd, &fx);
-        assert_eq!(&*lazy.builtin.cats[&cat].tables.leading_table["x"], &*expected);
+        assert_eq!(lazy.builtin.tokens.longest_match(b"!!x", 0), Some(1));
+        lazy.builtin.reindex_parser(pa, &fx, &tx);
+        lazy.builtin.reindex_parser(pd, &fx, &tx);
+        assert_eq!(&*lazy.builtin.cats[&cat].tables.leading_table["!!"], &*expected);
+        assert_eq!(lazy.builtin.tokens.longest_match(b"!!x", 0), eager.builtin.tokens.longest_match(b"!!x", 0));
 
-        // Also preserve order across flat-parser save/reload when A and B live in `builtin` and C is added later.
+        // Also preserve order and lexer tokens across flat-parser save/reload when A and B live in `builtin` and C is added later.
         let mut persisted = Parsers::empty(&mut st.names);
         persisted.builtin.apply(&Scoped::Category(cat, Category {
             decl: cat, behavior: Behavior::Both, antiquot: 0, decls: Default::default(), tables: Tables::default(),
         }.into()));
+        persisted.builtin.tokens.insert("!");
         persisted.builtin.apply(&Scoped::Parser { cat, decl: da, leading: true, p: pa, prio: 100, first: First::Unknown });
         persisted.builtin.apply(&Scoped::Parser { cat, decl: db, leading: true, p: pb, prio: 100, first: fx.clone() });
         let path = std::env::temp_dir().join(format!("leap-reindex-order-test-{}", std::process::id()));
@@ -2003,8 +2060,9 @@ mod tests {
         let mut restored = super::super::cache::load(&path, &mut fresh).unwrap().builtin;
         let _ = std::fs::remove_file(&path);
         restored.apply(&Scoped::Parser { cat, decl: dc, leading: true, p: pc, prio: 100, first: fx.clone() });
-        restored.reindex_parser(pa, &fx);
-        assert_eq!(&*restored.cats[&cat].tables.leading_table["x"], &[(pc, 100), (pb, 100), (pa, 100)]);
+        restored.reindex_parser(pa, &fx, &tx);
+        assert_eq!(&*restored.cats[&cat].tables.leading_table["!!"], &[(pc, 100), (pb, 100), (pa, 100)]);
+        assert_eq!(restored.tokens.longest_match(b"!!x", 0), Some(2));
     }
 }
 
