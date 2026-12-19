@@ -4339,8 +4339,8 @@ fn module_constant_map_in<'a, C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'a>) -> R<
     let (made_at, addr) = constants.materialized.get();
     if made_at == revision && let Some(existing) = constants.cache.get(addr) { return Ok(existing); }
     let epoch = constants.epoch_scope;
-    // Captured readers can carry distinct bindings at the same epoch.
-    let cacheable = constants.bindings.ptr_eq(&rt.host.exts.added_at);
+    // Captured readers can carry distinct bindings or `extra` overlays at the same epoch.
+    let cacheable = constants.extra.is_none() && constants.bindings.ptr_eq(&rt.host.exts.added_at);
     let module = rt.elab().module;
     if cacheable && let Some((m, e, r, o)) = &rt.host.exts.module_constant_map
         && *m == module.0 && *e == epoch && *r == revision

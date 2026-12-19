@@ -324,7 +324,7 @@ mod tests {
             parents: Vec::new(),
             resolution_order: Vec::new(),
         });
-        elab.method_specs.insert(inst, MethodSpecsData { class: cls, private_specs: false });
+        elab.method_specs.insert(inst, MethodSpecsAttr { class: cls, private_specs: false });
         for suffix in ["add_spec", "add_spec_1", "add_spec_1_2"] {
             let nm = elab.m.st().names.str(inst, suffix);
             assert_eq!(elab.spec_theorem_instance(nm), Some(inst), "expected Some for {suffix}");
