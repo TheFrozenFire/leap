@@ -596,7 +596,11 @@ impl Meta {
                 }
             }
             let ty = if !xs.is_empty() && matches!(self.st.get(body), E::App(..)) {
-                self.infer_app_inst(body, &xs)?
+                self.with_inc_rec_depth(|me| {
+                    crate::units::unit(crate::units::Path::Infer);
+                    me.sync_reducibility();
+                    me.with_infer_type_config(|m| m.infer_app_inst(body, &xs))
+                })?
             } else {
                 let t = self.st.instantiate_rev(body, &xs);
                 self.infer(t)?
@@ -1319,5 +1323,16 @@ mod lazy_let_tests {
         let app_bad = m.st.app(b0, b0);
         let bad = m.st.lam(x_n, BI::Default, nat, app_bad);
         assert!(m.infer(bad).is_err());
+
+        // Recursion-depth limit must still trigger on the infer_app_inst path (same as infer).
+        let saved_limit = m.opts.max_rec_depth;
+        m.caches.infer.clear();
+        m.opts.max_rec_depth = 1;
+        let err_app = m.infer(lam_k).unwrap_err();
+        assert!(err_app.catch_runtime().is_ok(), "infer_app_inst must enforce maxRecDepth");
+        let lam_b0 = m.st.lam(x_n, BI::Default, nat, b0);
+        let err_non_app = m.infer(lam_b0).unwrap_err();
+        assert!(err_non_app.catch_runtime().is_ok());
+        m.opts.max_rec_depth = saved_limit;
     }
 }

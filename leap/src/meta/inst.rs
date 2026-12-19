@@ -760,12 +760,31 @@ impl Meta {
             }
             return Ok(self.st.apps(f2, &args2));
         };
-        if self.assignment(m).is_some() {
-            let mut tmp = self.take_map();
-            let r = self.elim_app(xs, f, args, &mut tmp);
-            self.give_map(tmp);
-            *lower_bound = xs.iter().map(|&x| self.st.fvar_lower_bound(x)).min().unwrap_or(u32::MAX);
-            return Ok(self.abstract_fvars_with_cache(r?, off, xs, *lower_bound, abs_cache));
+        if let Some(v) = self.assignment(m) {
+            if matches!(self.st.get(v), E::Lam(..)) {
+                if off > 0 && self.st.ex.closed(orig_e) {
+                    let r0 = if let Some(r0) = cache.get(orig_e, 0) {
+                        r0
+                    } else {
+                        let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
+                        for &a in args {
+                            args2.push(self.elim_abs_go(xs, a, 0, lower_bound, cache, abs_cache, mvar_reverted)?);
+                        }
+                        let b = self.st.beta(v, &args2);
+                        let r0 = self.elim_abs_go(xs, b, 0, lower_bound, cache, abs_cache, mvar_reverted)?;
+                        cache.put(orig_e, 0, r0);
+                        r0
+                    };
+                    return Ok(self.st.lift_loose(r0, 0, off));
+                }
+                let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
+                for &a in args {
+                    args2.push(self.elim_abs_go(xs, a, off, lower_bound, cache, abs_cache, mvar_reverted)?);
+                }
+                let b = self.st.beta(v, &args2);
+                return self.elim_abs_go(xs, b, off, lower_bound, cache, abs_cache, mvar_reverted);
+            }
+            return self.elim_abs_app(xs, orig_e, v, args, off, lower_bound, cache, abs_cache, mvar_reverted);
         }
         if self.mvars_to_abstract.contains(&m) {
             let mut args2: smallvec::SmallVec<[Expr; 16]> = smallvec::SmallVec::with_capacity(args.len());
@@ -783,13 +802,6 @@ impl Meta {
             let a2 = self.elim_abs_go(xs, a, off, lower_bound, cache, abs_cache, mvar_reverted)?;
             args_changed |= a2 != a;
             args2.push(a2);
-        }
-        if self.assignment(m).is_some() {
-            let mut tmp = self.take_map();
-            let r = self.elim_app(xs, f, args, &mut tmp);
-            self.give_map(tmp);
-            *lower_bound = xs.iter().map(|&x| self.st.fvar_lower_bound(x)).min().unwrap_or(u32::MAX);
-            return Ok(self.abstract_fvars_with_cache(r?, off, xs, *lower_bound, abs_cache));
         }
         if let Some((nm, applied_fvars)) = mvar_reverted.get(&orig_e).cloned() {
             let head = self.apply_reverted_abs(nm, &applied_fvars, xs, off);
@@ -833,6 +845,12 @@ impl Meta {
                 }
                 Some(_) => t = self.st.pi(d.name, BI::Default, dt, t),
                 None => t = self.st.pi(d.name, d.bi, dt, t),
+            }
+        }
+        for &x in &to_revert {
+            let lb = self.st.fvar_lower_bound(x);
+            if lb < *lower_bound && self.st.fvar_pos(xs, x).is_some() {
+                *lower_bound = lb;
             }
         }
         let nm = self.new_mvar_in(t, new_lctx, new_kind, Name::ANON);
@@ -1167,17 +1185,26 @@ mod tests {
         let exp_empty = m.st.app(c_prop, c_prop);
         assert_eq!(r_empty, exp_empty);
 
-        // 2. Uninterned fvar reverted by a repeated natural mvar must be abstracted at both sites.
+        // 2. Truly uninterned fvar reverted by a repeated natural mvar must be abstracted at both sites.
         let saved_lctx = m.lctx;
-        let x_fv = m.push_local_raw(x_n, prop, None, BI::Default);
-        let x_id = m.fvar_id(x_fv);
-        // Create a fresh fvar whose `E::FVar` expression is NOT yet interned in `Store` by pushing
-        // directly into `fvars`/`lctx` via `push_local_raw`? `push_local_raw` interns it, so simulate
-        // a repeated natural mvar and verify both occurrences abstract `x_id` cleanly.
+        let x_id = m.fvars.len() as u32;
+        m.fvars.push(crate::meta::FVarDecl {
+            name: x_n, ty: prop, val: None, bi: BI::Default, nondep: false,
+            home: crate::meta::Ctx(0), inst: false, kind: crate::meta::LocalKind::Default,
+        });
+        let c = m.push_node_pub(m.lctx, x_id);
+        m.fvars[x_id as usize].home = c;
+        m.lctx = c;
+        assert_eq!(m.st.fvar_lower_bound(x_id), u32::MAX, "x_id must start uninterned");
         let mv_nat = m.new_mvar(prop, MKind::Natural);
         let pair = m.st.apps(c_prop, &[mv_nat, mv_nat]);
         let r_nat = m.elim_and_abstract(&[x_id], pair).unwrap();
-        assert!(!m.st.ex.has_fvar(r_nat), "reverted fvar leaked into result");
+        assert!(!m.st.ex.has_fvar(r_nat), "reverted uninterned fvar leaked into result");
+        let E::App(p_lhs, p_rhs) = m.st.get(r_nat) else { unreachable!() };
+        let E::App(_, occ1) = m.st.get(p_lhs) else { unreachable!() };
+        assert_eq!(occ1, p_rhs, "both occurrences of natural mvar must share the same abstracted app");
+        let E::App(_, occ1_arg) = m.st.get(occ1) else { unreachable!() };
+        assert_eq!(occ1_arg, m.st.bvar(0));
 
         // 3. SyntheticOpaque mvar appearing at two different binder depths shares one reverted mvar.
         let mv_so = m.new_mvar(prop, MKind::SyntheticOpaque);
@@ -1187,19 +1214,74 @@ mod tests {
         let r_so = m.elim_and_abstract(&[x_id], both).unwrap();
         assert_eq!(m.mvars.len(), mvars_before + 1, "shared SyntheticOpaque should allocate one mvar");
         assert!(!m.st.ex.has_fvar(r_so), "SyntheticOpaque leaked fvar");
-        // Outer occurrence gets BVar(0), inner occurrence under Lam gets BVar(1).
         let E::App(e_lhs, e_rhs) = m.st.get(r_so) else { unreachable!() };
         let E::App(_, outer_occ) = m.st.get(e_lhs) else { unreachable!() };
         let E::App(nm1, arg1) = m.st.get(outer_occ) else { unreachable!() };
         let E::Lam(_, _, _, inner_occ) = m.st.get(e_rhs) else { unreachable!() };
         let E::App(nm2, arg2) = m.st.get(inner_occ) else { unreachable!() };
         assert_eq!(nm1, nm2);
-        let b0 = m.st.bvar(0);
-        let b1 = m.st.bvar(1);
-        assert_eq!(arg1, b0);
-        assert_eq!(arg2, b1);
+        assert_eq!(arg1, m.st.bvar(0));
+        assert_eq!(arg2, m.st.bvar(1));
 
-        // 4. collect_forward_deps tail fast path agrees with non-tail dependent case.
+        // 4. Assigned lambda head (`Nat.add ?s (?id ?s)`) preserves elimination sharing with `?s`.
+        let mv_so2 = m.new_mvar(prop, MKind::SyntheticOpaque);
+        let b0 = m.st.bvar(0);
+        let id_fn = m.st.lam(y_n, BI::Default, prop, b0);
+        let id_ty = m.st.pi(y_n, BI::Default, prop, prop);
+        let mv_id = m.new_mvar(id_ty, MKind::Natural);
+        let E::MVar(mv_id_num) = m.st.get(mv_id) else { unreachable!() };
+        m.assign(mv_id_num, id_fn);
+        let id_so2 = m.st.app(mv_id, mv_so2);
+        let id_so2_under_lam = m.st.lam(y_n, BI::Default, prop, id_so2);
+        let shared_term = m.st.apps(c_prop, &[mv_so2, id_so2, id_so2_under_lam]);
+        let mvars_before = m.mvars.len();
+        let r_shared = m.elim_and_abstract(&[x_id], shared_term).unwrap();
+        assert_eq!(m.mvars.len(), mvars_before + 1, "Nat.add ?s (?id ?s) must share one reverted mvar");
+        assert!(!m.st.ex.has_fvar(r_shared));
+        let E::App(sh_prefix, sh_lam) = m.st.get(r_shared) else { unreachable!() };
+        let E::App(sh_head, sh_mid) = m.st.get(sh_prefix) else { unreachable!() };
+        let E::App(_, sh_first) = m.st.get(sh_head) else { unreachable!() };
+        assert_eq!(sh_first, sh_mid);
+        let E::App(sh_nm, sh_arg0) = m.st.get(sh_first) else { unreachable!() };
+        let E::Lam(_, _, _, sh_inner) = m.st.get(sh_lam) else { unreachable!() };
+        let E::App(sh_nm_inner, sh_arg1) = m.st.get(sh_inner) else { unreachable!() };
+        assert_eq!(sh_nm, sh_nm_inner);
+        assert_eq!(sh_arg0, m.st.bvar(0));
+        assert_eq!(sh_arg1, m.st.bvar(1));
+
+        // 5. Nested natural mvar application `?f (?f a)` matches stock: two distinct auxiliaries.
+        let x_fv = m.st.fvar(x_id);
+        let fn_ty = m.st.pi(y_n, BI::Default, prop, prop);
+        let mv_f = m.new_mvar(fn_ty, MKind::Natural);
+        let mv_f_ref = m.new_mvar(fn_ty, MKind::Natural);
+        let f_inner = m.st.app(mv_f, c_prop);
+        let f_outer = m.st.app(mv_f, f_inner);
+        let f_inner_ref = m.st.app(mv_f_ref, c_prop);
+        let f_outer_ref = m.st.app(mv_f_ref, f_inner_ref);
+        let mvars_before_fused = m.mvars.len();
+        let r_fused = m.elim_and_abstract(&[x_id], f_outer).unwrap();
+        let fused_new = m.mvars.len() - mvars_before_fused;
+        let mvars_before_ref = m.mvars.len();
+        let mut ref_cache = FxHashMap::default();
+        let r_ref_elim = m.elim(&[x_id], f_outer_ref, &mut ref_cache).unwrap();
+        let r_ref = m.abstract_fvars_newer(r_ref_elim, &[x_id]);
+        let ref_new = m.mvars.len() - mvars_before_ref;
+        assert_eq!(fused_new, 2, "?f (?f a) must allocate two distinct auxiliaries");
+        assert_eq!(fused_new, ref_new);
+        let E::App(outer_hd, inner_app) = m.st.get(r_fused) else { unreachable!() };
+        let E::App(outer_nm, outer_b0) = m.st.get(outer_hd) else { unreachable!() };
+        let E::App(inner_hd, _) = m.st.get(inner_app) else { unreachable!() };
+        let E::App(inner_nm, inner_b0) = m.st.get(inner_hd) else { unreachable!() };
+        assert_ne!(outer_nm, inner_nm, "outer and inner auxiliaries must be distinct");
+        assert_eq!(outer_b0, m.st.bvar(0));
+        assert_eq!(inner_b0, m.st.bvar(0));
+        let E::App(ref_outer_hd, ref_inner_app) = m.st.get(r_ref) else { unreachable!() };
+        let E::App(ref_outer_nm, _) = m.st.get(ref_outer_hd) else { unreachable!() };
+        let E::App(ref_inner_hd, _) = m.st.get(ref_inner_app) else { unreachable!() };
+        let E::App(ref_inner_nm, _) = m.st.get(ref_inner_hd) else { unreachable!() };
+        assert_ne!(ref_outer_nm, ref_inner_nm);
+
+        // 6. collect_forward_deps tail fast path agrees with non-tail dependent case.
         let y_fv = m.push_local_raw(y_n, x_fv, None, BI::Default);
         let y_id = m.fvar_id(y_fv);
         assert_eq!(m.collect_forward_deps(m.lctx, &[y_id]), vec![y_id]);

@@ -704,11 +704,11 @@ impl Conv {
                     }
                 }
                 crate::level::LNode::Max(a, b) | crate::level::LNode::IMax(a, b) => {
-                    if lv.has_mvar(a) && self.recorded_levels.insert(a) {
-                        self.recorded_level_todo.push(a);
-                    }
                     if lv.has_mvar(b) && self.recorded_levels.insert(b) {
                         self.recorded_level_todo.push(b);
+                    }
+                    if lv.has_mvar(a) && self.recorded_levels.insert(a) {
+                        self.recorded_level_todo.push(a);
                     }
                 }
                 _ => {}
@@ -1485,6 +1485,7 @@ impl Conv {
                 m = state::add_user_name(m, un, name.borrow());
             }
         }
+        self.lmvars.sort_unstable();
         let num_levels = self.lmvars.len();
         for (idx, &l) in self.lmvars.iter().enumerate() {
             let name = Self::var(&self.lmvar_prefix, self.var_bases[2], l);
@@ -2661,6 +2662,19 @@ mod tests {
     }
 
     #[test]
+    fn collect_recorded_level_visits_max_left_to_right() {
+        let mut lv = crate::level::LevelStore::new();
+        let u = lv.mvar(0);
+        let v = lv.mvar(1);
+        let mx = lv.max(u, v);
+        let uniq = Obj::<lean::Name>::of_str("_uniq");
+        let ngen = Obj::<lean::Name>::of_str("_leap_test_ngen");
+        let mut conv = Conv::new([uniq.clone(), uniq.clone(), uniq, ngen], [0, 0, 0], Obj::scalar(0), None, None, false, false);
+        conv.collect_recorded_level(&lv, mx);
+        assert_eq!(conv.lmvars, vec![0, 1]);
+    }
+
+    #[test]
     fn lazy_body_holes_are_substituted_with_outer_trees() {
         let lazy_id = lean_rt::name::mk_num(Obj::<lean::Name>::of_str("_leap_async_body"), 0);
         let postponed = lean_rt::name::mk_num(Obj::<lean::Name>::of_str("_uniq"), 7);
@@ -2807,6 +2821,32 @@ mod tests {
                 drop(tree_orig);
                 rt.host.frozen_mctxs.forget_tactics();
                 assert!(!rt.host.frozen_mctxs.frozen_trees.contains_key(&frozen_addr), "unreferenced frozen tree should be swept");
+
+                // 6. Tactic-to-recorded cache reuse records both expr and level mvars, and finish_mctx declares level mvars in creation order.
+                let u0 = rt.elab().m.new_lmvar();
+                let u1 = rt.elab().m.new_lmvar();
+                let u_rev = rt.elab().m.st().lv.max(u1, u0);
+                let s_rev = rt.elab().m.st().sort(u_rev);
+                let m_expr = rt.elab().m.new_mvar(s_rev, crate::meta::MKind::Natural);
+                let E::MVar(m_id) = rt.elab().m.st_ref().get(m_expr) else { unreachable!() };
+                let mixed = rt.elab().m.st().app(m_expr, s_rev);
+                let uniq3 = Obj::<lean::Name>::of_str("_uniq");
+                let ngen3 = Obj::<lean::Name>::of_str("_leap_test_ngen3");
+                let shell = Shell::of(empty_m.borrow().erase());
+                let shell_mctx = shell.object().downcast::<MetavarContext>().unwrap();
+                let mut conv3 = Conv::new([uniq3.clone(), uniq3.clone(), uniq3, ngen3], [7000, 8000, 9000], Obj::scalar(0), Some(shell_mctx.clone()), Some(shell), false, false);
+                // First convert without recording (tactic path), populating exprs + tactic_unrecorded.
+                let o1 = conv3.expr(rt, mixed).unwrap();
+                assert!(conv3.mvars.is_empty());
+                assert!(conv3.lmvars.is_empty());
+                assert!(conv3.tactic_unrecorded.contains(&mixed));
+                // Then record the same cached term; both expr mvar and both level mvars must be collected.
+                let o2 = conv3.recorded_term(rt, mixed).unwrap();
+                assert!(o1.borrow().same(o2.borrow()));
+                assert!(conv3.mvars.contains(&m_id), "cached expr mvar missed by recorded_term");
+                assert_eq!(conv3.lmvars.len(), 2, "cached level mvars missed by recorded_term");
+                conv3.declare(rt).unwrap();
+                assert_eq!(conv3.lmvars, vec![0, 1], "level mvars must be declared in creation order");
             });
         }).unwrap().join().unwrap();
     }
