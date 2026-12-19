@@ -5008,13 +5008,16 @@ impl Meta {
         self.return_infer_memo(old_i);
         self.dq.transient = saved.transient;
         self.synth.cache = saved.synth;
-        if let Some(outer) = &mut self.zeta_tracked {
-            let id = outer.id;
-            let mut neutralized = false;
-            if self.unchanged_trail_prefix(saved.entry_undo, saved.entry_trail) < saved.entry_trail {
+        let intact = self.unchanged_trail_prefix(saved.entry_undo, saved.entry_trail) >= saved.entry_trail;
+        let mut neutralized = false;
+        let mut missing: Vec<u32> = Vec::new();
+        let mut outer_id = 0u64;
+        if let Some(outer) = &self.zeta_tracked {
+            outer_id = outer.id;
+            if !intact {
                 let mut present = FxHashSet::default();
                 for u in &mut self.trail {
-                    if let Undo::Zeta(uid, x) = u && *uid == id {
+                    if let Undo::Zeta(uid, x) = u && *uid == outer_id {
                         if outer.fvars.contains(x) && present.insert(*x) {
                             // Keep the surviving undo entry for each tracked fvar.
                         } else {
@@ -5026,28 +5029,28 @@ impl Meta {
                         }
                     }
                 }
-                let mut missing: Vec<u32> = outer.fvars.iter().copied()
+                missing = outer.fvars.iter().copied()
                     .filter(|x| !present.contains(x))
                     .collect();
-                if !missing.is_empty() {
-                    missing.sort_unstable();
-                    for x in missing {
-                        self.push_trail(Undo::Zeta(id, x), false);
-                    }
-                }
             } else {
                 // Entry prefix survived intact, so all of `outer.fvars` already have undo entries
                 // below `entry_trail`; any `Undo::Zeta(id, _)` appended above it came from replaying
                 // a branch extending the entry prefix and must be retired.
                 for u in &mut self.trail[saved.entry_trail..] {
-                    if let Undo::Zeta(uid, _) = u && *uid == id {
+                    if let Undo::Zeta(uid, _) = u && *uid == outer_id {
                         *uid = 0;
                         neutralized = true;
                     }
                 }
             }
-            if neutralized {
-                self.snap_path.1.clear();
+        }
+        if neutralized {
+            self.snap_path.1.clear();
+        }
+        if !missing.is_empty() {
+            missing.sort_unstable();
+            for x in missing {
+                self.push_trail(Undo::Zeta(outer_id, x), false);
             }
         }
         tracking.map(|t| t.fvars).unwrap_or_default()
@@ -5629,19 +5632,23 @@ mod depth_scope_tests {
         assert!(m.zeta_tracked_contains(0));
         assert!(!m.zeta_tracked_contains(10));
 
-        // Case 4: inner tracker replays `branch_20` extending the intact entry prefix (`s_with_0`,
-        // without rewinding below `entry_trail`). Exiting keeps `{0}` without `20`, and a later
-        // point round-trip must not resurrect `20`.
+        // Case 4: inner tracker replays a fresh branch (`branch_30`) rooted at the intact entry
+        // prefix (`s_with_0`, without rewinding below `entry_trail`). Exiting keeps `{0}` without
+        // `30`, and a later point round-trip must not resurrect `30`.
+        m.note_zeta(30);
+        let branch_30 = m.point();
+        m.restore(s_with_0.clone());
         let inner4 = m.enter_zeta_tracking();
-        m.goto_point(&branch_20);
+        m.goto_point(&branch_30);
+        assert_eq!(m.unchanged_trail_prefix(inner4.entry_undo, inner4.entry_trail), inner4.entry_trail);
         assert!(m.exit_zeta_tracking(inner4).is_empty());
         assert!(m.zeta_tracked_contains(0));
-        assert!(!m.zeta_tracked_contains(20));
+        assert!(!m.zeta_tracked_contains(30));
         let after_ext = m.point();
         m.goto_point(&base);
         m.goto_point(&after_ext);
         assert!(m.zeta_tracked_contains(0));
-        assert!(!m.zeta_tracked_contains(20));
+        assert!(!m.zeta_tracked_contains(30));
         m.restore(s_with_0);
         assert!(m.zeta_tracked_contains(0));
         m.restore(saved);
