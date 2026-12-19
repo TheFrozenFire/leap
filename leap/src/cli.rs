@@ -5237,6 +5237,8 @@ impl Workspace {
         run_env.push(("LEAP_NATIVES_CHILD_NO_CACHE", "1".into()));
         run_env.push(("LEAP_NATIVES_CHILD_TOOLCHAIN", self.base.display().to_string()));
         let (code, observed, output) = run_resolver(&res, &args, &leap, &self.dir, &run_env);
+        drop(_built_env_start_guard);
+        drop(_built_env_start_tmp_guard);
         if code == 0 { self.store_lake_configs(&githash); }
         if !output.is_empty() && (code != 0 || cfg.show_info()) {
             let formatted = format_resolver_output(&output);
