@@ -1,9 +1,15 @@
--- A goal a macro names gets its tag with the macro's scopes; `split` appends `isFalse` after them, and
--- `case isFalse` finds it by the tag without macro scopes.
-macro "mk_goal" : tactic => `(tactic| refine ?g)
+import Lean
 
-example (n : Nat) (h : (if n = 0 then 1 else 2) = 3) : False := by
-  mk_goal
-  split at h
-  case isFalse => simp at h
-  simp at h
+open Lean Elab Tactic
+
+-- A goal tag with a component appended raw after macro scopes (`Name.mkStr` rather than `Name.append`):
+-- Lean's `hasMacroScopes` / `eraseMacroScopes` only recognize scopes at a name's end, so `case isFalse`
+-- keeps the tag intact and matches the trailing `isFalse` component as a suffix.
+elab "tag_after_hyg" : tactic => do
+  let g ← getMainGoal
+  let n ← MonadQuotation.addMacroScope `base
+  g.setTag (.str n "isFalse")
+
+example : True := by
+  tag_after_hyg
+  case isFalse => trivial
