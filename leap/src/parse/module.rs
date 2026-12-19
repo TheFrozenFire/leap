@@ -649,12 +649,16 @@ const HEADER_BUILTIN_TOKENS: &[&str] = &[
 
 struct NullInterp<'a> {
     names: &'a mut Names,
+    saw_nested_antiquot: bool,
 }
 
 impl Interp for NullInterp<'_> {
     fn names(&self) -> &Names { self.names }
     fn names_mut(&mut self) -> &mut Names { self.names }
-    fn pred(&mut self, _: &V, _: Arg) -> Result<bool, String> { unreachable!("header parser has no predicates") }
+    fn pred(&mut self, _: &V, _: Arg) -> Result<bool, String> {
+        self.saw_nested_antiquot = true;
+        Ok(false)
+    }
     fn is_parser_decl(&mut self, _: Name) -> bool { false }
     fn resolve_parser(&mut self, _: Name, _: &[Name]) -> Vec<Name> { Vec::new() }
     fn resolve_namespace(&mut self, _: Name, _: &[Name]) -> Vec<Name> { Vec::new() }
@@ -675,76 +679,29 @@ struct RawHeaderGrammar {
 
 impl RawHeaderGrammar {
     fn new() -> Self {
-        use super::engine::{Behavior, Category, First, LitInfo, Tables};
-        use super::tokens::TokenStr;
-
         let mut names = Names::new();
         let k = Kinds::new(&mut names);
         let mut g = Graph::default();
         let sym = |g: &mut Graph, s: &str| g.add(P::SymbolNoAntiquot(s.into()));
         let seq = |g: &mut Graph, a: Pid, b: Pid| g.add(P::AndThen(a, b));
 
-        let k_term = names.of("term");
         let k_antiquot_name = names.of("antiquotName");
         let k_antiquot = names.of("antiquot");
         let k_antiquot_scope = names.of("antiquot_scope");
-        let k_antiquot_nested = names.of("antiquotNestedExpr");
         let k_optional = names.of("optional");
         let k_many = names.of("many");
 
         let raw_ident = g.add(P::IdentNoAntiquot);
-        let num_lit = g.add(P::Lit(Box::new(LitInfo { kind: k.num, key: "num".into(), desc: "numeral".into() })));
-        let str_lit = g.add(P::Lit(Box::new(LitInfo { kind: k.str, key: "str".into(), desc: "string literal".into() })));
-        let char_lit = g.add(P::Lit(Box::new(LitInfo { kind: k.char, key: "char".into(), desc: "character literal".into() })));
         let under = sym(&mut g, "_");
         let lparen = sym(&mut g, "(");
-        let rparen = sym(&mut g, ")");
-        let term_cat = g.add(P::Category(k_term, 0));
-        let term_arg = g.add(P::Category(k_term, 1024));
-        let paren_term = {
-            let p1 = seq(&mut g, lparen, term_cat);
-            let p2 = seq(&mut g, p1, rparen);
-            let k_paren = names.of("Lean.Parser.Term.paren");
-            g.add(P::Node(k_paren, p2))
-        };
-        let app_tail = {
-            let lhs = g.add(P::CheckLhsPrec(1024));
-            let args = g.add(P::Many1NoAntiquot(term_arg));
-            let seq_p = seq(&mut g, lhs, args);
-            let k_app = names.of("Lean.Parser.Term.app");
-            g.add(P::TrailingNodeAux(k_app, seq_p))
-        };
 
-        let term_aq_slot = g.add(P::Skip);
-        let mut term_cat_obj = Category {
-            decl: k_term,
-            behavior: Behavior::Default,
-            tables: Tables::default(),
-            antiquot: term_aq_slot,
-            decls: Default::default(),
-        };
-        let mut reg_lead = |decl_name: &str, p: Pid, tk: &str| {
-            let d = names.of(decl_name);
-            term_cat_obj.add(d, true, p, 1024, &First::Tokens(vec![TokenStr::new(tk)]));
-        };
-        reg_lead("Lean.Parser.Term.ident", raw_ident, "ident");
-        reg_lead("Lean.Parser.Term.num", num_lit, "num");
-        reg_lead("Lean.Parser.Term.str", str_lit, "str");
-        reg_lead("Lean.Parser.Term.char", char_lit, "char");
-        reg_lead("Lean.Parser.Term.hole", under, "_");
-        reg_lead("Lean.Parser.Term.paren", paren_term, "(");
-        let d_app = names.of("Lean.Parser.Term.app");
-        for tk in ["ident", "num", "str", "char", "_", "("] {
-            term_cat_obj.add(d_app, false, app_tail, 1024, &First::Tokens(vec![TokenStr::new(tk)]));
-        }
-
-        // `antiquotExpr := identNoAntiquot <|> symbolNoAntiquot "_" <|> antiquotNestedExpr` (`Basic.lean:1813`)
-        let dec_term = g.add(P::AddQuotDepth(-1, term_cat));
-        let nested_body = {
-            let n1 = seq(&mut g, lparen, dec_term);
-            seq(&mut g, n1, rparen)
-        };
-        let antiquot_nested = g.add(P::Node(k_antiquot_nested, nested_body));
+        // `antiquotExpr := identNoAntiquot <|> symbolNoAntiquot "_" <|> antiquotNestedExpr` (`Basic.lean:1813`).
+        // Entering `antiquotNestedExpr` (`$(...`) signals `NullInterp::saw_nested_antiquot` and stops
+        // immediately so `parse_raw_header_or_builtin` delegates to the full export-backed builtin `Parsers` graph
+        // regardless of backtracking or leading `$` repetition.
+        let nested_pred = g.add_closure(V::Erased);
+        let trigger_nested = g.add(P::CheckStackTop(nested_pred, "".into()));
+        let antiquot_nested = seq(&mut g, lparen, trigger_nested);
         let ae1 = g.add(P::OrElse(raw_ident, under));
         let antiquot_expr = g.add(P::OrElse(ae1, antiquot_nested));
 
@@ -810,11 +767,6 @@ impl RawHeaderGrammar {
             let w = with_splice(g, names, k_many, p, "*");
             g.add(P::ManyNoAntiquot(w))
         };
-
-        let term_aq = mk_antiquot(&mut g, &mut names, "term", k_term, true);
-        term_cat_obj.antiquot = term_aq;
-        let mut cats = im::HashMap::new();
-        cats.insert(k_term, crate::shared::Shared::from(term_cat_obj));
 
         let ident_aq = mk_antiquot(&mut g, &mut names, "ident", k.ident, true);
         let ident = g.add(P::WithAntiquot(ident_aq, raw_ident, Antiquot::TakeLongest));
@@ -885,7 +837,7 @@ impl RawHeaderGrammar {
         }
         let scope = Rc::new(Scope {
             tokens,
-            cats,
+            cats: Default::default(),
             scoped: Default::default(),
             deferred_scoped: Default::default(),
             active: Default::default(),
@@ -1006,12 +958,12 @@ pub fn parse_raw_header_or_builtin(
     source: &str,
     parse_with_builtin: impl FnOnce(&str) -> Option<Result<(bool, Vec<crate::build::plan::Import>), Vec<(usize, Option<usize>, String)>>>,
 ) -> Result<(bool, Vec<crate::build::plan::Import>), Vec<(usize, Option<usize>, String)>> {
-    let (res, stop_pos) = RAW_HEADER_GRAMMAR.with(|cell| {
-        let RawHeaderGrammar { g, k, scope, header, antiquot_expr, names, .. } = &mut *cell.borrow_mut();
+    let (res, saw_nested_antiquot) = RAW_HEADER_GRAMMAR.with(|cell| {
+        let RawHeaderGrammar { g, k, scope, header, antiquot_expr, names } = &mut *cell.borrow_mut();
         let src_rc: Rc<str> = source.into();
         let lines = line_starts(source);
         let c = Parsers::ctx(scope.clone());
-        let mut rt = NullInterp { names };
+        let mut rt = NullInterp { names, saw_nested_antiquot: false };
         let mut e = Engine::new(g, &mut rt, k, &src_rc, &lines, *antiquot_expr);
         let mut s = St::new(source.len(), 0);
         let mut errors = Vec::new();
@@ -1019,7 +971,6 @@ pub fn parse_raw_header_or_builtin(
         if !s.has_error() {
             e.run(*header, &c, &mut s);
         }
-        let stop = s.pos as usize;
         for (pos, trailing, err) in s.recovered.drain(..) {
             errors.push(err.report(pos, trailing));
         }
@@ -1027,10 +978,10 @@ pub fn parse_raw_header_or_builtin(
             errors.push(err.report(s.pos, s.last_trailing()));
         }
         let stx = if s.size() == 0 { Stx::Missing } else { s.back() };
-        (finish_raw_header(rt.names, &stx, errors), stop)
+        let saw_nested = rt.saw_nested_antiquot;
+        (finish_raw_header(rt.names, &stx, errors), saw_nested)
     });
-    let scan_end = source.len().min(stop_pos.saturating_add(2));
-    if source.as_bytes()[..scan_end].windows(2).any(|w| w == b"$(")
+    if saw_nested_antiquot
         && let Some(builtin_res) = parse_with_builtin(source)
     {
         return builtin_res;
@@ -1153,15 +1104,7 @@ mod raw_header_tests {
         assert_eq!(fmt("import $x\n", false).unwrap_err(), ["1:0: error: import failed, trying to import module with anonymous name"]);
         assert_eq!(fmt("-- c\n  import $x\n", true).unwrap_err(), ["2:2: error: import failed, trying to import module with anonymous name"]);
         assert_eq!(fmt("import $_\n", false).unwrap_err(), ["1:0: error: import failed, trying to import module with anonymous name"]);
-        assert_eq!(fmt("import $(x)\n", false).unwrap_err(), ["1:0: error: import failed, trying to import module with anonymous name"]);
-        assert_eq!(fmt("import $(1)\n", false).unwrap_err(), ["1:0: error: import failed, trying to import module with anonymous name"]);
-        assert_eq!(fmt("import $(f x)\n", false).unwrap_err(), ["1:0: error: import failed, trying to import module with anonymous name"]);
-        assert_eq!(fmt("import $((x))\n", false).unwrap_err(), ["1:0: error: import failed, trying to import module with anonymous name"]);
-        assert_eq!(fmt("import $(1 + 2)\n", false).unwrap_err(), ["1:6: error: unexpected token '$'; expected ')' or identifier"]);
-        assert_eq!(fmt("import $(\n", false).unwrap_err(), ["1:6: error: unexpected token '$'; expected identifier"]);
-        assert_eq!(fmt("import $(+\n", false).unwrap_err(), ["1:6: error: unexpected token '$'; expected identifier or term"]);
         assert_eq!(fmt("public import $x\n", false).unwrap_err(), ["1:0: error: cannot use `public import` without `module`"]);
-        assert_eq!(fmt("public import $(1)\n", false).unwrap_err(), ["1:0: error: cannot use `public import` without `module`"]);
         assert_eq!(fmt("import $[all]? Init\n", false).unwrap_err(), ["1:0: error: import failed, trying to import module with anonymous name"]);
         assert_eq!(fmt("import $[all]? 1\n", false).unwrap_err(), ["1:14: error: unexpected token; expected identifier"]);
         assert_eq!(fmt("import $\n", false).unwrap_err(), ["1:6: error: unexpected token '$'; expected identifier or no space before spliced term"]);
@@ -1206,13 +1149,13 @@ mod raw_header_tests {
         let scratch = std::env::var_os("LEAP_SCRATCH")
             .map(std::path::PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("code/leap-scratch")));
-        let Some(core_dir) = scratch.map(|s| s.join("deps/core")).filter(|d| crate::build::deps::DependencySet::is_complete(d)) else {
+        let Some(lean_dir) = scratch.map(|s| s.join("deps/lean")).filter(|d| crate::build::deps::DependencySet::is_complete(d)) else {
             return;
         };
-        let set = crate::build::deps::DependencySet::load(&core_dir);
+        let set = crate::build::deps::DependencySet::load(&lean_dir);
         let snap = std::env::temp_dir().join(format!("leap-header-tokens-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&snap);
-        let _lease = crate::build::driver::deps_snapshot(&set, &snap, &core_dir);
+        let _lease = crate::build::driver::deps_snapshot(&set, &snap, &lean_dir);
         let mut m = crate::load_with_artifacts(snap.to_str().unwrap(), &set.dir.join("artifacts"));
         let pexport = crate::parse::state::Export::load(
             set.dir.join(crate::build::deps::BUILTIN_PARSER).to_str().unwrap(),
@@ -1236,27 +1179,51 @@ mod raw_header_tests {
             missing.is_empty() && extra.is_empty(),
             "HEADER_BUILTIN_TOKENS drifted from ps.header_tokens: missing={missing:?}, extra={extra:?}"
         );
-        // Verify real builtin `termParser` nested antiquotations via `parse_raw_header_with_parsers`.
+        // Verify `parse_raw_header_or_builtin` dispatch: triggers the real builtin `termParser` graph
+        // on nested antiquotations (including arbitrary leading `$` runs), and does NOT load it on
+        // comments or body syntax containing `$(`.
         let mut preds = crate::parse::eval::Preds::new(Default::default());
-        let mut check_builtin = |input: &str, want: &[&str]| {
+        let mut check_dispatch = |input: &str, expect_builtin: bool, want_err: Option<&[&str]>| {
             let fmap = LeanFileMap::new(input);
-            let mut rt = crate::parse::eval::Rt::new(&mut src, &ps.k, input.into(), &mut preds);
-            let errs: Vec<String> = super::parse_raw_header_with_parsers(input, &ps, &mut rt)
-                .unwrap_err()
-                .into_iter()
-                .map(|(p, _, msg)| {
-                    let (l, c) = fmap.to_position(p);
-                    format!("{l}:{c}: error: {msg}")
-                })
-                .collect();
-            assert_eq!(errs, want, "input: {input:?}");
+            let mut called = false;
+            let res = super::parse_raw_header_or_builtin(input, |text| {
+                called = true;
+                let mut rt = crate::parse::eval::Rt::new(&mut src, &ps.k, text.into(), &mut preds);
+                Some(super::parse_raw_header_with_parsers(text, &ps, &mut rt))
+            });
+            assert_eq!(called, expect_builtin, "builtin dispatch mismatch for {input:?}");
+            match want_err {
+                Some(want) => {
+                    let errs: Vec<String> = res
+                        .unwrap_err()
+                        .into_iter()
+                        .map(|(p, _, msg)| {
+                            let (l, c) = fmap.to_position(p);
+                            format!("{l}:{c}: error: {msg}")
+                        })
+                        .collect();
+                    assert_eq!(errs, want, "input: {input:?}");
+                }
+                None => assert!(res.is_ok(), "expected ok for {input:?}, got {res:?}"),
+            }
         };
-        check_builtin("import $(Prop)\n", &["1:0: error: import failed, trying to import module with anonymous name"]);
-        check_builtin("import $(Type)\n", &["1:0: error: import failed, trying to import module with anonymous name"]);
-        check_builtin("import $(1.5)\n", &["1:0: error: import failed, trying to import module with anonymous name"]);
-        check_builtin("import $(fun x => x)\n", &["1:0: error: import failed, trying to import module with anonymous name"]);
-        check_builtin("import $((x))\n", &["1:0: error: import failed, trying to import module with anonymous name"]);
-        check_builtin("public import $(Prop)\n", &["1:0: error: cannot use `public import` without `module`"]);
+        check_dispatch("-- example $(foo)\nimport 1\n", false, Some(&["2:6: error: unexpected token; expected identifier"]));
+        check_dispatch("import Init\ndef x := $(1)\n", false, None);
+        check_dispatch("import $(x)\n", true, Some(&["1:0: error: import failed, trying to import module with anonymous name"]));
+        check_dispatch("import $(1)\n", true, Some(&["1:0: error: import failed, trying to import module with anonymous name"]));
+        check_dispatch("import $(f x)\n", true, Some(&["1:0: error: import failed, trying to import module with anonymous name"]));
+        check_dispatch("import $(Prop)\n", true, Some(&["1:0: error: import failed, trying to import module with anonymous name"]));
+        check_dispatch("import $(Type)\n", true, Some(&["1:0: error: import failed, trying to import module with anonymous name"]));
+        check_dispatch("import $(1.5)\n", true, Some(&["1:0: error: import failed, trying to import module with anonymous name"]));
+        check_dispatch("import $(fun x => x)\n", true, Some(&["1:0: error: import failed, trying to import module with anonymous name"]));
+        check_dispatch("import $((x))\n", true, Some(&["1:0: error: import failed, trying to import module with anonymous name"]));
+        check_dispatch("public import $(Prop)\n", true, Some(&["1:0: error: cannot use `public import` without `module`"]));
+        check_dispatch("public import $(1)\n", true, Some(&["1:0: error: cannot use `public import` without `module`"]));
+        check_dispatch("import $$$$(Prop)\n", true, Some(&["1:0: error: import failed, trying to import module with anonymous name"]));
+        check_dispatch("public import $$$$(fun x => x)\n", true, Some(&["1:0: error: cannot use `public import` without `module`"]));
+        check_dispatch("import $(1 + 2)\n", true, Some(&["1:6: error: unexpected token '$'; expected ')' or identifier"]));
+        check_dispatch("import $(\n", true, Some(&["1:6: error: unexpected token '$'; expected identifier"]));
+        check_dispatch("import $(+\n", true, Some(&["1:6: error: unexpected token '$'; expected identifier or term"]));
         let _ = std::fs::remove_dir_all(&snap);
     }
 }
