@@ -3998,8 +3998,16 @@ impl Workspace {
         let mut run_out_guard = TempPath::new(run_out.clone());
         let mut run_log_guard = TempPath::new(run_out.with_extension("log"));
         let _run_targets_guard = TempPath::new(run_out.with_extension("targets"));
-        let exact_set = (link_exes && plan.targets.iter().any(|t| t.exe.is_some()))
-            || std::env::var_os("LEAP_EXACT_SET").is_some_and(|v| v == "1");
+        let exact_set = if std::env::var_os("LEAP_EXACT_SET").is_some_and(|v| v == "1") {
+            ExactSet::All
+        } else if link_exes {
+            let exe_roots: Vec<String> = plan.targets.iter()
+                .filter_map(|t| t.exe.as_ref().map(|e| e.root.clone()))
+                .collect();
+            if exe_roots.is_empty() { ExactSet::None } else { ExactSet::Targets(exe_roots) }
+        } else {
+            ExactSet::None
+        };
         let base_dir = if !matches!(dep_match, DependencySetMatch::Complete(_)) && !dependencies.is_empty() {
             // Cold or partial-cache dependency build: build remaining dependencies and workspace targets together
             // in one process over either the cached dependency prefix set (when a substantial downward-closed
@@ -4037,7 +4045,7 @@ impl Workspace {
             drop(dep_names);
             all_targets.extend(extra);
             let warm_natives = native_files.clone();
-            failed = self.run(plan, native_files, &verified_natives, &mut native_keys, &base_path, packed_msgs, &run_out, Some(all_targets), modules, cfg, exact_set, raw_target_file);
+            failed = self.run(plan, native_files, &verified_natives, &mut native_keys, &base_path, packed_msgs, &run_out, Some(all_targets), modules, cfg, &exact_set, raw_target_file);
             let full = self.dependency_set(plan, &native_keys, cfg.no_olean, true);
             if full.is_some() && !has_ad_hoc {
                 let dep_mods = plan.dependencies();
@@ -4066,7 +4074,7 @@ impl Workspace {
                 Some(p) => (p.dir, p.messages),
                 None => (self.base.clone(), Vec::new()),
             };
-            let own_failed = self.run(plan, native_files, &verified_natives, &mut native_keys, &base_dir, packed_msgs, &run_out, None, modules, cfg, exact_set, raw_target_file);
+            let own_failed = self.run(plan, native_files, &verified_natives, &mut native_keys, &base_dir, packed_msgs, &run_out, None, modules, cfg, &exact_set, raw_target_file);
             for m in own_failed {
                 if !failed.contains(&m) {
                     failed.push(m);
@@ -4304,7 +4312,7 @@ impl Workspace {
         with_dependencies: Option<Vec<String>>,
         requested: &[String],
         cfg: BuildCfg,
-        exact_set: bool,
+        exact_set: &ExactSet,
         raw_target_file: Option<&str>,
     ) -> Vec<String> {
         let is_deps = with_dependencies.is_some();
@@ -4366,8 +4374,15 @@ impl Workspace {
         let cache = crate::build::user_cache::UserCache::open();
         let settings = plan.settings();
         let hits = cached_prefix(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir, cfg.no_olean, true, !is_deps);
-        let any_iface_hit = hits.iter().any(|(_, _, _, is_iface)| *is_iface);
-        if hits.len() == unbuilt.len() && (!exact_set || !any_iface_hit) {
+        let any_required_iface_hit = match exact_set {
+            ExactSet::None => false,
+            ExactSet::All => hits.iter().any(|(_, _, _, is_iface)| *is_iface),
+            ExactSet::Targets(roots) => {
+                let needed = transitive_module_closure(plan, roots);
+                hits.iter().any(|(m, _, _, is_iface)| *is_iface && needed.contains(m.as_str()))
+            }
+        };
+        if hits.len() == unbuilt.len() && !any_required_iface_hit {
             let hits: Vec<(String, crate::build::user_cache::Entry, bool)> =
                 hits.into_iter().map(|(m, _, entry, is_iface)| (m, entry, is_iface)).collect();
             cached_build(&cache, out, &hits);
@@ -4534,8 +4549,22 @@ impl Workspace {
             if let Some(j) = cfg.jobs {
                 build.env("LEAP_BUILD_LANES", j.to_string());
             }
-            if exact_set {
-                build.env("LEAP_EXACT_SET", "1");
+            match exact_set {
+                ExactSet::All => {
+                    build.env("LEAP_EXACT_SET", "1");
+                    build.env_remove("LEAP_EXACT_TARGETS");
+                }
+                ExactSet::Targets(roots) => {
+                    build.env_remove("LEAP_EXACT_SET");
+                    build.env(
+                        "LEAP_EXACT_TARGETS",
+                        serde_json::to_string(roots).expect("serialize exact targets"),
+                    );
+                }
+                ExactSet::None => {
+                    build.env_remove("LEAP_EXACT_SET");
+                    build.env_remove("LEAP_EXACT_TARGETS");
+                }
             }
             // Retain only the file paths and Lake warnings for modules the child process can emit, and spill
             // workspace-prefix replay buffers to temp files so the parent CLI stays tiny while the child runs.
@@ -6194,6 +6223,15 @@ enum DependencySetMatch {
     Partial { packed: PackedDeps, covered: rustc_hash::FxHashSet<String> },
     /// Too few dependency modules are cached to form a reusable dependency set.
     None,
+}
+
+/// Which modules must end the build with exact (non-`ifaceHit`) manifests in `.lake/leap/set`:
+/// `All` when `LEAP_EXACT_SET=1` (e.g. LSP dependency builds), `Targets(roots)` for executable roots
+/// whose launchers require their transitive import closure in `set`, or `None` for plain library builds.
+enum ExactSet {
+    None,
+    All,
+    Targets(Vec<String>),
 }
 
 /// User-requested target scope for diagnostic reporting and failure gating, kept distinct from
