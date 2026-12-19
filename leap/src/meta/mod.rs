@@ -1325,6 +1325,7 @@ enum SnapEntry {
     Assign(u32, Expr),
     SetAssignment(u32, Expr),
     LAssign(u32, Option<Level>),
+    LReassign(u32, Level),
     Delayed(u32, Delayed),
     Kind(u32, MKind),
     UserName(u32, Name),
@@ -1502,7 +1503,8 @@ impl Undone {
 pub struct UndoneBelow(Vec<(u32, u32)>, Vec<(u32, u32)>);
 
 pub struct DepthScope {
-    saved: Saved,
+    point: Rc<Point>,
+    postponed: PostponedList,
     level_assign_depth: u32,
     id: u64,
 }
@@ -3574,6 +3576,13 @@ impl Meta {
         self.push_trail(Undo::Reassign(m, old), false);
         self.mark_m(m);
     }
+    /// Replace a universe assignment by an equivalent one (path compression).
+    fn lreassign(&mut self, m: u32, l: Level) {
+        let old = self.lassign[m as usize].unwrap();
+        self.lassign[m as usize] = Some(l);
+        self.push_trail(Undo::LReassign(m, old), false);
+        self.mark_l(m);
+    }
     pub fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
         if self.dassign.contains_key(&m) {
             self.undo_epoch += 1;
@@ -3617,6 +3626,10 @@ impl Meta {
     /// and user name are the new declaration's.
     pub fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name) {
         let d = MVarDecl { ty, lctx, kind, depth, user_name, ..self.mvars[m as usize].clone() };
+        self.redeclare_mvar_decl(m, d);
+    }
+    fn redeclare_mvar_decl(&mut self, m: u32, d: MVarDecl) {
+        let (lctx, user_name) = (d.lctx, d.user_name);
         let old = std::mem::replace(&mut self.mvars[m as usize], d);
         if old.user_name != user_name || !old.declared() {
             if old.declared() && !old.user_name.is_anon() {
@@ -3731,12 +3744,23 @@ impl Meta {
     }
     /// The current state as a point.
     pub fn point(&mut self) -> Rc<Point> {
-        let p = Rc::new(Point { saved: self.save(), branch: std::cell::OnceCell::new() });
+        let saved = self.save();
+        self.point_for(saved)
+    }
+    fn point_for(&mut self, saved: Saved) -> Rc<Point> {
+        let trail = saved.trail;
+        let p = Rc::new(Point { saved, branch: std::cell::OnceCell::new() });
         if self.points.len() == self.points.capacity() {
             self.points.retain(|(_, w)| w.strong_count() > 0);
         }
-        self.points.push((self.trail.len(), Rc::downgrade(&p)));
+        self.points.push((trail, Rc::downgrade(&p)));
         p
+    }
+    fn drop_point(&mut self, p: Rc<Point>) {
+        drop(p);
+        while self.points.last().is_some_and(|(_, w)| w.strong_count() == 0) {
+            self.points.pop();
+        }
     }
     /// Whether the current metavariable state is still at `p` (`goto_point(p)` would be a no-op).
     pub fn at_point(&self, p: &Point) -> bool {
@@ -3762,7 +3786,7 @@ impl Meta {
             chain.push(b);
             kept = &b.base;
         }
-        self.go_to_trail(kept.saved.clone());
+        self.go_to_trail(Saved { exponents: p.saved.exponents, ..kept.saved.clone() });
         if chain.is_empty() { return false; }
         for b in chain.into_iter().rev() {
             for e in b.entries.iter() {
@@ -3790,7 +3814,7 @@ impl Meta {
         });
         for k in (0..above.len()).rev() {
             let p = &above[k];
-            self.restore_trail(p.saved.clone());
+            self.restore_trail(Saved { exponents: None, ..p.saved.clone() });
             let base = if k == 0 { below.clone() } else { above[k - 1].clone() };
             let entries = self.snap_entries(base.saved.trail).into_boxed_slice();
             let _ = p.branch.set(Branch { base, entries });
@@ -3814,21 +3838,44 @@ impl Meta {
         }
         self.go_to_trail(s);
     }
-    pub(crate) fn restore_preserving_zeta(&mut self, s: Saved) {
-        let used = self.zeta_notes_since(s.trail);
-        self.restore(s);
+    /// Undo what happened since `p` was created, the metavariables made since included (`undone`).
+    pub(crate) fn restore_point(&mut self, p: Rc<Point>) {
+        let ml = self.mvars.len() as u32;
+        if p.saved.mvars < ml {
+            self.undone.0.undo(p.saved.mvars, ml);
+        }
+        let ll = self.lmvars.len() as u32;
+        if p.saved.lmvars < ll {
+            self.undone.1.undo(p.saved.lmvars, ll);
+        }
+        self.goto_point(&p);
+        self.drop_point(p);
+    }
+    pub(crate) fn restore_point_preserving_zeta(&mut self, p: Rc<Point>) {
+        let used = self.zeta_notes_since_point(&p);
+        self.restore_point(p);
         for x in used {
             self.note_zeta(x);
         }
     }
-    /// The let variables the running zeta-delta tracking noted since the trail had length `trail`.
-    fn zeta_notes_since(&self, trail: usize) -> Vec<u32> {
-        self.zeta_tracked.as_ref().map(|tracked| {
-            self.trail[trail..].iter().filter_map(|undo| match undo {
+    /// The let variables the running zeta-delta tracking noted since `p`.
+    /// When the trail never went below `p`, scanning `self.trail[p.saved.trail..]` finds them in O(delta).
+    /// Once `p` has branched or the trail went below it, fall back to all currently tracked fvars (sorted for
+    /// deterministic trail order); re-noting after `goto_point(p)` is idempotent for fvars already noted at `p`.
+    fn zeta_notes_since_point(&self, p: &Point) -> Vec<u32> {
+        let Some(tracked) = self.zeta_tracked.as_ref() else { return Vec::new() };
+        if p.branch.get().is_none()
+            && self.trail.len() >= p.saved.trail
+            && self.floor_since(&p.saved) == p.saved.trail
+        {
+            return self.trail[p.saved.trail..].iter().filter_map(|undo| match undo {
                 Undo::Zeta(id, x) if *id == tracked.id && tracked.fvars.contains(x) => Some(*x),
                 _ => None,
-            }).collect()
-        }).unwrap_or_default()
+            }).collect();
+        }
+        let mut fvars: Vec<u32> = tracked.fvars.iter().copied().collect();
+        fvars.sort_unstable();
+        fvars
     }
     /// Return the assignments to `s` (a world switch: the metavariables made since stay).
     fn go_to_trail(&mut self, s: Saved) {
@@ -4025,21 +4072,71 @@ impl Meta {
         if let Some(n) = s.exponents { self.refused_exponents.truncate(n); }
     }
     fn snap_entries(&self, from: usize) -> Vec<SnapEntry> {
+        // Walk backward so repeated writes to the same metavariable keep their intermediate values;
+        // replay then reproduces every trail entry 1-for-1 instead of dropping no-op writes.
         let mut entries = Vec::with_capacity(self.trail.len() - from);
-        for u in &self.trail[from..] {
-            entries.push(match *u {
-                Undo::Assign(m) => SnapEntry::Assign(m, self.massign[m as usize].unwrap()),
-                Undo::SetAssignment(m, _) => SnapEntry::SetAssignment(m, self.massign[m as usize].unwrap()),
-                Undo::LAssign(m, _) | Undo::LReassign(m, _) => SnapEntry::LAssign(m, self.lassign[m as usize]),
-                Undo::Delayed(m, _) => SnapEntry::Delayed(m, self.dassign[&m].clone()),
-                Undo::UserName(m, _) => SnapEntry::UserName(m, self.mvars[m as usize].user_name),
-                Undo::Kind(m, _) => SnapEntry::Kind(m, self.mvars[m as usize].kind),
-                Undo::Reassign(m, _) => SnapEntry::Reassign(m, self.massign[m as usize].unwrap()),
-                Undo::Redeclare(m, _) => SnapEntry::Redeclare(m, Box::new(self.mvars[m as usize].clone())),
-                Undo::LRedeclare(m, _) => SnapEntry::LRedeclare(m, self.lmvars[m as usize].depth),
-                Undo::Zeta(id, x) => SnapEntry::Zeta(id, x),
+        let mut cur_m: FxHashMap<u32, Expr> = FxHashMap::default();
+        let mut cur_l: FxHashMap<u32, Option<Level>> = FxHashMap::default();
+        let mut cur_d: FxHashMap<u32, Delayed> = FxHashMap::default();
+        let mut cur_decl: FxHashMap<u32, MVarDecl> = FxHashMap::default();
+        let mut cur_ldepth: FxHashMap<u32, u32> = FxHashMap::default();
+        for u in self.trail[from..].iter().rev() {
+            entries.push(match u {
+                Undo::Assign(m) => {
+                    let v = cur_m.get(m).copied().unwrap_or_else(|| self.massign[*m as usize].unwrap());
+                    SnapEntry::Assign(*m, v)
+                }
+                Undo::SetAssignment(m, old) => {
+                    let v = cur_m.get(m).copied().unwrap_or_else(|| self.massign[*m as usize].unwrap());
+                    cur_m.insert(*m, *old);
+                    SnapEntry::SetAssignment(*m, v)
+                }
+                Undo::Reassign(m, old) => {
+                    let v = cur_m.get(m).copied().unwrap_or_else(|| self.massign[*m as usize].unwrap());
+                    cur_m.insert(*m, *old);
+                    SnapEntry::Reassign(*m, v)
+                }
+                Undo::LAssign(m, old) => {
+                    let l = cur_l.get(m).copied().unwrap_or_else(|| self.lassign[*m as usize]);
+                    cur_l.insert(*m, *old);
+                    SnapEntry::LAssign(*m, l)
+                }
+                Undo::LReassign(m, old) => {
+                    let l = cur_l.get(m).copied().unwrap_or_else(|| self.lassign[*m as usize]).unwrap();
+                    cur_l.insert(*m, Some(*old));
+                    SnapEntry::LReassign(*m, l)
+                }
+                Undo::Delayed(m, old) => {
+                    let d = cur_d.get(m).cloned().unwrap_or_else(|| self.dassign[m].clone());
+                    if let Some(old) = old {
+                        cur_d.insert(*m, (**old).clone());
+                    }
+                    SnapEntry::Delayed(*m, d)
+                }
+                Undo::UserName(m, old) => {
+                    let name = cur_decl.get(m).map_or(self.mvars[*m as usize].user_name, |d| d.user_name);
+                    cur_decl.entry(*m).or_insert_with(|| self.mvars[*m as usize].clone()).user_name = *old;
+                    SnapEntry::UserName(*m, name)
+                }
+                Undo::Kind(m, old) => {
+                    let kind = cur_decl.get(m).map_or(self.mvars[*m as usize].kind, |d| d.kind);
+                    cur_decl.entry(*m).or_insert_with(|| self.mvars[*m as usize].clone()).kind = *old;
+                    SnapEntry::Kind(*m, kind)
+                }
+                Undo::Redeclare(m, old) => {
+                    let decl = cur_decl.get(m).cloned().unwrap_or_else(|| self.mvars[*m as usize].clone());
+                    cur_decl.insert(*m, (**old).clone());
+                    SnapEntry::Redeclare(*m, Box::new(decl))
+                }
+                Undo::LRedeclare(m, old) => {
+                    let depth = cur_ldepth.get(m).copied().unwrap_or(self.lmvars[*m as usize].depth);
+                    cur_ldepth.insert(*m, *old);
+                    SnapEntry::LRedeclare(*m, depth)
+                }
+                Undo::Zeta(id, x) => SnapEntry::Zeta(*id, *x),
             });
         }
+        entries.reverse();
         entries
     }
     /// The state of the declaration before any assignment, which every later state extends.
@@ -4250,16 +4347,18 @@ impl Meta {
             }
             SnapEntry::SetAssignment(m, v) => self.set_assignment(*m, *v),
             SnapEntry::LAssign(m, l) => self.set_level_assignment(*m, *l),
+            SnapEntry::LReassign(m, l) => self.lreassign(*m, *l),
             SnapEntry::Delayed(m, d) => self.assign_delayed(*m, d.fvars.clone(), d.pending),
             SnapEntry::UserName(m, name) => self.set_mvar_user_name(*m, *name),
             SnapEntry::Kind(m, k) => self.set_kind(*m, *k),
             SnapEntry::Reassign(m, v) => self.reassign_pub(*m, *v),
-            SnapEntry::Redeclare(m, d) => self.redeclare_mvar(*m, d.ty, d.lctx, d.kind, d.depth, d.user_name),
+            SnapEntry::Redeclare(m, d) => self.redeclare_mvar_decl(*m, (**d).clone()),
             SnapEntry::LRedeclare(m, depth) => self.redeclare_lmvar(*m, *depth),
             SnapEntry::Zeta(id, x) => {
-                if self.zeta_tracked.as_ref().is_some_and(|t| t.id == *id) {
-                    self.note_zeta(*x);
+                if let Some(t) = &mut self.zeta_tracked && t.id == *id {
+                    t.fvars.insert(*x);
                 }
+                self.push_trail(Undo::Zeta(*id, *x), false);
             }
         }
     }
@@ -4882,14 +4981,16 @@ impl Meta {
     }
     /// Start a fresh metavariable scope with read-only outer variables and no postponed levels.
     pub fn enter_depth_scope(&mut self) -> DepthScope {
-        let saved = Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: std::mem::take(&mut self.postponed), undo: self.undo_epoch,
+        let postponed = std::mem::take(&mut self.postponed);
+        let saved = Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: PostponedList::default(), undo: self.undo_epoch,
             mvars: self.mvars.len() as u32, lmvars: self.lmvars.len() as u32, exponents: None };
+        let point = self.point_for(saved);
         let level_assign_depth = std::mem::replace(&mut self.level_assign_depth, self.depth + 1);
         self.next_native_mctx_scope += 1;
         let id = self.next_native_mctx_scope;
         self.native_mctx_scopes.push(id);
         self.depth += 1;
-        DepthScope { saved, level_assign_depth, id }
+        DepthScope { point, postponed, level_assign_depth, id }
     }
 
     /// Leave the scope: its assignments are undone, its metavariables stay made (`withNewMCtxDepth`), and the let
@@ -4899,8 +5000,10 @@ impl Meta {
         assert_eq!(self.native_mctx_scopes.pop(), Some(scope.id));
         self.depth -= 1;
         self.level_assign_depth = scope.level_assign_depth;
-        let used = self.zeta_notes_since(scope.saved.trail);
-        self.go_to_trail(scope.saved);
+        let used = self.zeta_notes_since_point(&scope.point);
+        self.goto_point(&scope.point);
+        self.postponed = scope.postponed;
+        self.drop_point(scope.point);
         for x in used {
             self.note_zeta(x);
         }
@@ -5085,6 +5188,227 @@ mod depth_scope_tests {
         use crate::core::Core;
         let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
         m.exit_depth(0);
+    }
+
+    /// A saved point can include zeta notes made by a tracking scope that has since ended.
+    /// Re-entering that point during a rewrite must leave the rewrite's undo boundary intact.
+    #[test]
+    fn depth_scope_survives_replaying_expired_zeta_notes() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let base = m.point();
+        let expired = m.enter_zeta_tracking();
+        for x in 0..4 { m.note_zeta(x); }
+        m.exit_zeta_tracking(expired);
+
+        let live = m.enter_zeta_tracking();
+        let scope = m.enter_depth_scope();
+        let here = m.point();
+        m.goto_point(&base);
+        m.goto_point(&here);
+        m.exit_depth_scope(scope);
+        assert!(m.exit_zeta_tracking(live).is_empty());
+    }
+
+    /// Even when the replay is long enough for a slice, skipping one obsolete note shifts an
+    /// assignment into the prefix that the depth scope keeps. The assignment must be undone.
+    #[test]
+    fn replayed_depth_scope_drops_assignments_and_keeps_live_zeta_notes() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let base = m.point();
+        let expired = m.enter_zeta_tracking();
+        m.note_zeta(1);
+        m.exit_zeta_tracking(expired);
+
+        let live = m.enter_zeta_tracking();
+        let scope = m.enter_depth_scope();
+        let one = m.st.lv.one();
+        let ty = m.st.sort(one);
+        let var = m.new_mvar(ty, MKind::Natural);
+        let E::MVar(id) = m.st.get(var) else { unreachable!() };
+        let prop = m.st.prop();
+        m.assign(id, prop);
+        m.note_zeta(2);
+        let here = m.point();
+        m.goto_point(&base);
+        m.goto_point(&here);
+        assert_eq!(m.assignment(id), Some(prop));
+        m.exit_depth_scope(scope);
+        assert_eq!(m.assignment(id), None);
+        assert_eq!(m.exit_zeta_tracking(live), [2].into_iter().collect());
+    }
+
+    /// Compressing a chain of level assignments records four LReassign entries. They all
+    /// replay at already assigned values, but cannot be dropped from the undo boundary.
+    #[test]
+    fn depth_scope_survives_replaying_compressed_levels() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let base = m.point();
+        let one = m.st.lv.one();
+        let mut u = one;
+        for _ in 0..5 {
+            let next = m.new_lmvar();
+            let LNode::MVar(id) = m.st.lv.get(next) else { unreachable!() };
+            m.lassign_set(id, u);
+            u = next;
+        }
+        assert_eq!(m.instantiate_level(u), one);
+        let tracking = m.enter_zeta_tracking();
+        let scope = m.enter_depth_scope();
+        let here = m.point();
+        m.goto_point(&base);
+        m.goto_point(&here);
+        m.exit_depth_scope(scope);
+        assert_eq!(m.instantiate_level(u), one);
+        assert!(m.exit_zeta_tracking(tracking).is_empty());
+    }
+
+    /// A depth scope whose body rewinds to an earlier point without returning to the entry state
+    /// still restores the outer assignments, postponed constraints, and zeta notes on exit.
+    #[test]
+    fn depth_scope_restores_outer_state_after_non_returning_rewind() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let one = m.st.lv.one();
+        let ty = m.st.sort(one);
+        let prop = m.st.prop();
+        let outer = m.new_mvar(ty, MKind::Natural);
+        let E::MVar(outer_id) = m.st.get(outer) else { unreachable!() };
+        let base = m.point();
+        m.assign(outer_id, prop);
+        m.add_postponed(one, one);
+        let live = m.enter_zeta_tracking();
+        m.note_zeta(1);
+
+        let scope = m.enter_depth_scope();
+        assert!(m.postponed.is_empty());
+        let inner = m.new_mvar(ty, MKind::Natural);
+        let E::MVar(inner_id) = m.st.get(inner) else { unreachable!() };
+        m.assign(inner_id, prop);
+        m.goto_point(&base);
+        assert_eq!(m.assignment(outer_id), None);
+        m.note_zeta(3);
+        m.exit_depth_scope(scope);
+
+        assert_eq!(m.assignment(outer_id), Some(prop));
+        assert_eq!(m.assignment(inner_id), None);
+        assert_eq!(m.postponed.len(), 1);
+        assert_eq!(m.exit_zeta_tracking(live), [1, 3].into_iter().collect());
+    }
+
+    /// Replaying a branch preserves intermediate values of repeated writes and exact trail offsets,
+    /// so raw `Saved` checkpoints created before and between repeated writes still restore cleanly.
+    #[test]
+    fn replaying_repeated_writes_preserves_intermediate_values_and_saved_offsets() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let base = m.point();
+        let one = m.st.lv.one();
+        let two = m.st.lv.succ(one);
+        let ty = m.st.sort(one);
+        let prop = m.st.prop();
+        let l1 = m.new_lmvar();
+        let LNode::MVar(l1_id) = m.st.lv.get(l1) else { unreachable!() };
+        let l2 = m.new_lmvar();
+        let LNode::MVar(l2_id) = m.st.lv.get(l2) else { unreachable!() };
+        let mv = m.new_mvar(ty, MKind::Natural);
+        let E::MVar(mv_id) = m.st.get(mv) else { unreachable!() };
+        let mv2 = m.new_mvar(ty, MKind::Natural);
+        let E::MVar(mv2_id) = m.st.get(mv2) else { unreachable!() };
+        let n1 = m.st.names.of("n1");
+        let n2 = m.st.names.of("n2");
+
+        m.lassign_set(l1_id, one);
+        m.lassign_set(l2_id, l1);
+        m.set_mvar_user_name(mv_id, n1);
+        m.set_num_scope_args(mv_id, 2);
+        let between = m.save();
+
+        // Path-compress l2 (l1 -> one), overwrite l1, rename mv, change num_scope_args, then save.
+        assert_eq!(m.instantiate_level(l2), one);
+        m.set_level_assignment(l1_id, Some(two));
+        m.set_mvar_user_name(mv_id, n2);
+        m.set_num_scope_args(mv_id, 5);
+        let after_writes = m.save();
+
+        m.assign(mv2_id, prop);
+        let here = m.point();
+        let trail_len = m.trail.len();
+
+        m.goto_point(&base);
+        m.goto_point(&here);
+        assert_eq!(m.trail.len(), trail_len);
+        assert_eq!(m.mvars[mv_id as usize].num_scope_args, 5);
+
+        m.restore(after_writes);
+        assert_eq!(m.assignment(mv2_id), None);
+        assert_eq!(m.lassignment(l1_id), Some(two));
+        assert_eq!(m.lassignment(l2_id), Some(one));
+        assert_eq!(m.mvars[mv_id as usize].user_name, n2);
+        assert_eq!(m.mvars[mv_id as usize].num_scope_args, 5);
+
+        m.restore(between);
+        assert_eq!(m.lassignment(l1_id), Some(one));
+        assert_eq!(m.lassignment(l2_id), Some(l1));
+        assert_eq!(m.mvars[mv_id as usize].user_name, n1);
+        assert_eq!(m.mvars[mv_id as usize].num_scope_args, 2);
+    }
+
+    /// `restore_point_preserving_zeta` undoes temporary metavariables and assignments while
+    /// preserving live zeta notes even after a rewind.
+    #[test]
+    fn restore_point_preserving_zeta_survives_rewind_and_undoes_mvars() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let base = m.point();
+        let expired = m.enter_zeta_tracking();
+        m.note_zeta(9);
+        m.exit_zeta_tracking(expired);
+
+        let live = m.enter_zeta_tracking();
+        let p = m.point();
+        let one = m.st.lv.one();
+        let ty = m.st.sort(one);
+        let prop = m.st.prop();
+        let tmp = m.new_mvar(ty, MKind::Natural);
+        let E::MVar(tmp_id) = m.st.get(tmp) else { unreachable!() };
+        m.assign(tmp_id, prop);
+        m.note_zeta(4);
+        let here = m.point();
+        m.goto_point(&base);
+        m.goto_point(&here);
+        m.restore_point_preserving_zeta(p);
+
+        assert_eq!(m.assignment(tmp_id), None);
+        assert!(m.undone.0.contains(tmp_id));
+        assert_eq!(m.exit_zeta_tracking(live), [4].into_iter().collect());
+    }
+
+    /// Exiting depth scopes pops trailing dead point refs and keeps refused exponent warnings
+    /// even after branching onto an earlier point that recorded an exponent count.
+    #[test]
+    fn depth_scope_does_not_accumulate_points_or_drop_refused_exponents() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        for _ in 0..8 {
+            let scope = m.enter_depth_scope();
+            m.exit_depth_scope(scope);
+        }
+        assert!(m.points.is_empty());
+
+        let base = m.point();
+        let one = m.st.lv.one();
+        let ty = m.st.sort(one);
+        let prop = m.st.prop();
+        let outer = m.new_mvar(ty, MKind::Natural);
+        let E::MVar(outer_id) = m.st.get(outer) else { unreachable!() };
+        m.assign(outer_id, prop);
+        let scope = m.enter_depth_scope();
+        let big = num_bigint::BigUint::from(u64::MAX);
+        assert!(!m.check_exponent(&big, true));
+        assert_eq!(m.refused_exponents.len(), 1);
+        m.goto_point(&base);
+        // Re-record refused exponent inside the depth scope after rewinding to `base` (which truncated).
+        assert!(!m.check_exponent(&big, true));
+        assert_eq!(m.refused_exponents.len(), 1);
+        m.exit_depth_scope(scope);
+        assert_eq!(m.refused_exponents.len(), 1);
+        assert_eq!(m.assignment(outer_id), Some(prop));
     }
 }
 
