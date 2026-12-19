@@ -216,6 +216,7 @@ impl<C: Core> Elab<C> {
     pub fn leave_top_level_command(&mut self) {
         self.clear_sync_kernel_refusals();
         self.decl_kernel.clear();
+        self.decl_kernel_seq = 0;
     }
 
     /// The hygienic name `base` a quotation of the command's elaborator makes, under the command's scope:

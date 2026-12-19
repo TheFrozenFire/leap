@@ -74,7 +74,6 @@ impl<C: Core> Elab<C> {
             self.task_logs.push(super::log::MessageLog::default());
             slot
         });
-        let nested = self.task_logs.len();
         let output = self.start_output(self.get_ref().head_pos().unwrap_or(0));
         let r = f(self);
         let flushed = self.retain_meta_traces().and_then(|()| {
@@ -85,13 +84,14 @@ impl<C: Core> Elab<C> {
         self.traces = outer_traces;
         let printed = self.finish_output(output);
         let r = r.and_then(|v| flushed.and(printed).map(|()| v));
-        let mut task = std::mem::replace(&mut self.messages, outer);
-        task.task_decl = decl;
-        task.task_children = self.task_logs.len() - nested;
+        let task = std::mem::replace(&mut self.messages, outer);
         if lean_caller {
             self.append_native_snapshot_task(task)?;
         } else {
             self.task_logs[slot.expect("reserved task log slot")] = task;
+            if let Some(decl) = decl {
+                self.note_decl_kernel(decl);
+            }
         }
         r
     }
@@ -110,57 +110,34 @@ impl<C: Core> Elab<C> {
         self.report_task_logs_with(start, Vec::new(), &mut Vec::new())
     }
 
-    /// [`Self::report_task_logs`] with the kernel's refusals of the command's asynchronous theorems, each after its
-    /// proof task's and its children's messages (the kernel check is the task's last child, after `addDecl`'s
-    /// `sorry` warning), and those of no task's theorem after them all.
+    /// [`Self::report_task_logs`] with the kernel's refusals of the command's asynchronous declarations, each placed
+    /// at its `addDecl` task's position in snapshot preorder (`decl_kernel`), and any unplaced refusals after them all.
     pub(crate) fn report_task_logs_with(&mut self, start: usize, mut refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<()> {
-        // The refusals to report once the log at an index (a proof task's last child, or the task) is reported, and
-        // before it: a declaration's kernel task comes after the task logs there were when it was added.
-        let mut after: Vec<(usize, Vec<crate::kernel::worker::Refusal>)> = Vec::new();
-        // A proof task's theorem is checked as its last child, whatever it was added in.
-        let proofs: Vec<crate::name::Name> = self.task_logs[start..].iter().filter_map(|log| log.task_decl).collect();
-        let mut before: Vec<(usize, crate::kernel::worker::Refusal)> = Vec::new();
+        let mut placed: Vec<(usize, u64, crate::kernel::worker::Refusal)> = Vec::new();
         for r in std::mem::take(&mut refusals) {
             let name = r.name(self.m.st());
             match self.declared_after_tasks(name) {
-                Some(at) if at >= start && !proofs.contains(&name) => before.push((at - start, r)),
+                Some((at, seq)) if at >= start => placed.push((at - start, seq, r)),
                 _ => refusals.push(r),
             }
         }
+        placed.sort_by_key(|&(at, seq, _)| (at, seq));
+        let mut placed = placed.into_iter().peekable();
         for (i, mut log) in self.task_logs.split_off(start).into_iter().enumerate() {
-            let (due, later): (Vec<_>, Vec<_>) = before.into_iter().partition(|(at, _)| *at <= i);
-            before = later;
+            let mut due = Vec::new();
+            while placed.peek().is_some_and(|&(at, _, _)| at <= i) {
+                due.push(placed.next().unwrap().2);
+            }
             if !due.is_empty() {
-                self.report_kernel_refusals_in_command(due.into_iter().map(|(_, r)| r).collect(), consts)?;
+                self.report_kernel_refusals_in_command(due, consts)?;
             }
             let tasks = log.snapshot_tasks.take();
-            if let Some(decl) = log.task_decl {
-                let (own, rest): (Vec<_>, Vec<_>) = refusals.into_iter().partition(|r| r.name(self.m.st()) == decl);
-                refusals = rest;
-                if !own.is_empty() {
-                    after.push((i + log.task_children, own));
-                }
-            }
             self.append_task_messages(log)?;
             if let Some(tasks) = tasks {
                 self.report_snapshot_tasks(tasks).map_err(crate::meta::Ex::error)?;
             }
-            // Refusals of declarations staged right after this task log (such as `where` helpers inside a proof task)
-            // precede any enclosing proof task's own kernel check scheduled for `after` at `i`.
-            let (due, later): (Vec<_>, Vec<_>) = before.into_iter().partition(|(at, _)| *at <= i + 1);
-            before = later;
-            if !due.is_empty() {
-                self.report_kernel_refusals_in_command(due.into_iter().map(|(_, r)| r).collect(), consts)?;
-            }
-            while let Some(k) = after.iter().position(|(at, _)| *at == i) {
-                let (_, own) = after.remove(k);
-                self.report_kernel_refusals_in_command(own, consts)?;
-            }
         }
-        for (_, own) in after {
-            refusals.extend(own);
-        }
-        refusals.extend(before.into_iter().map(|(_, r)| r));
+        refusals.splice(0..0, placed.map(|(_, _, r)| r));
         if !refusals.is_empty() {
             self.report_kernel_refusals_in_command(refusals, consts)?;
         }

@@ -191,10 +191,6 @@ pub(super) struct MessageLog {
     /// Kept separate from `entries` so stock message output stays unchanged while build/LSP still
     /// see the failure.
     pub(super) suppressed_kernel_refusals: im::Vector<String>,
-    /// For the log of an asynchronous theorem's proof task: the theorem, whose kernel check is the task's last child.
-    pub(super) task_decl: Option<crate::name::Name>,
-    /// The number of task logs after this one that are its children (the tasks it started).
-    pub(super) task_children: usize,
 }
 
 #[derive(Default, Clone)]
@@ -678,16 +674,20 @@ impl<C: Core> Elab<C> {
         self.module_messages.kernel_mark = self.module_messages.lines.len();
     }
 
-    /// Record `n`'s kernel-check position (`Elab.async` and the command's task logs so far) when staged.
+    /// Record `n`'s kernel-check position (`Elab.async`, task logs so far, and sequence order) when staged or finished.
     pub(super) fn note_decl_kernel(&mut self, n: crate::name::Name) {
-        self.decl_kernel.insert(n, (self.m.opts().elab_async, self.task_logs.len()));
+        let seq = self.decl_kernel_seq;
+        self.decl_kernel_seq += 1;
+        self.decl_kernel.insert(n, (self.m.opts().elab_async, self.task_logs.len(), seq));
     }
 
     /// Where `addDecl` added the declaration `n`: the current reference.
     pub(super) fn note_added(&mut self, n: crate::name::Name) {
         let reference = self.get_ref().clone();
         self.decl_refs.insert(n, reference);
-        self.decl_kernel.entry(n).or_insert((self.m.opts().elab_async, self.task_logs.len()));
+        if !self.decl_kernel.contains_key(&n) {
+            self.note_decl_kernel(n);
+        }
         if self.suppress_elab_errors {
             self.suppressed_decls.insert(n);
         }
