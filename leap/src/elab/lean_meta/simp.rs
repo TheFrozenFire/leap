@@ -2478,8 +2478,8 @@ mod tests {
 
     #[test]
     fn same_simproc_callback_distinguishes_custom_closures_and_tags() {
-        let fixed_a = Obj::small(3);
-        let fixed_b = Obj::small(4);
+        let fixed_a = Obj::small(3).erase();
+        let fixed_b = Obj::small(4).erase();
         let c1 = Obj::closure_of(42, 9, vec![]);
         let c1_fresh = Obj::closure_of(42, 9, vec![]);
         let c_other = Obj::closure_of(99, 9, vec![]);
@@ -2487,8 +2487,8 @@ mod tests {
         let c_norm_a_fresh = Obj::closure_of(77, 10, vec![fixed_a]);
         let c_norm_b = Obj::closure_of(77, 10, vec![fixed_b]);
 
-        let inl = |f: Obj| Obj::ctor(0, &[f], 0);
-        let inr = |f: Obj| Obj::ctor(1, &[f], 0);
+        let inl = |f: Obj| Obj::ctor(0, [f], 0);
+        let inr = |f: Obj| Obj::ctor(1, [f], 0);
 
         let b1 = inl(c1);
         assert!(same_simproc_callback(b1.borrow(), b1.borrow()));
@@ -2558,11 +2558,8 @@ mod tests {
                     rt,
                     crate::elab::simp_grind::GrindSimproc::SimpEq,
                 ).unwrap();
-                let custom_simp_eq = Obj::ctor(0, &[Obj::closure_of(0, 9, vec![])], 0);
-                let decl_name = Obj::<lean::Name>::of_str("Lean")
-                    .str("Meta")
-                    .str("Grind")
-                    .str("simpEq");
+                let custom_simp_eq = Obj::ctor(0, [Obj::closure_of(0, 9, vec![])], 0);
+                let decl_name = Obj::<lean::Name>::of_str("Lean.Meta.Grind.simpEq");
                 let empty_keys = Obj::<Array<lean::DiscrKey>>::empty();
                 let olean = Obj::<lean::MetaSimpSimprocOLeanEntry>::new(decl_name, true, empty_keys);
 
@@ -2572,11 +2569,15 @@ mod tests {
                         Obj::<Array<_>>::empty(),
                         Obj::<Array<_>>::empty(),
                     );
+                    let leaf_trie = Obj::<DiscrTrie<lean::MetaSimpSimprocEntry>>::node(
+                        Obj::array_of(std::iter::once(entry)),
+                        Obj::<Array<_>>::empty(),
+                    );
                     let post_tree = Obj::<DiscrTree<lean::MetaSimpSimprocEntry>>::collision(
                         Obj::array_of(std::iter::once(Obj::<lean::DiscrKey>::other())),
-                        Obj::array_of(std::iter::once(entry)),
+                        Obj::array_of(std::iter::once(leaf_trie)),
                     );
-                    let phm_empty = Obj::<PersistentHashMap<lean::Name, Any>>::collision(
+                    let phm_empty = Obj::<lean::PersistentHashMap<lean::Name, Any>>::collision(
                         Obj::<Array<_>>::empty(),
                         Obj::<Array<_>>::empty(),
                     );

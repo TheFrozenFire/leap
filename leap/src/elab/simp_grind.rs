@@ -1451,7 +1451,9 @@ mod tests {
         el.m.opts.synth_max_heartbeats = 1;
         let lam_nat_p = el.m.st().lam(Name::ANON, BI::Default, nat_e, p);
         let ex_nat_p = el.mk_const_app("Exists", &[one], &[nat_e, lam_nat_p]);
-        let err = el.grind_simp_exists(ex_nat_p).expect_err("non-stuck synth budget error must propagate");
+        let Err(err) = el.grind_simp_exists(ex_nat_p) else {
+            panic!("non-stuck synth budget error must propagate");
+        };
         assert!(!err.is_runtime(), "synth budget error is converted to ordinary error and must still propagate");
     }
 }

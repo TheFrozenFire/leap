@@ -3339,7 +3339,7 @@ mod tests {
                 }
                 let lean_key = Obj::<lean::Name>::of_str("live.lean.assigned");
                 let lean_val = constructors::mk_fvar(Obj::<lean::Name>::of_str("live.lean.identity"));
-                let mut mctx_mut = mctx.into_mut();
+                let mut mctx_mut = mctx.clone().into_mut();
                 mctx_mut.update_e_assignment(|node| {
                     let h = lean_key.borrow().hash();
                     super::super::phm::phm_insert(&mut NameKeys, node, h, 1, lean_key.clone(), lean_val.clone()).unwrap()
@@ -3412,12 +3412,16 @@ mod tests {
 
                 // Live Lean run (fresh non-external App nodes matching `pair (?outer a) (?outer b)`).
                 let outer_obj = mk_mvar(super::super::handles::mvar_name(&mut rt.host, outer_id));
-                let pair_obj = constructors::mk_fvar(super::super::handles::fvar_name(&mut rt.host, rt.elab().m.fvar_id(pair_fv)));
-                let a_obj = constructors::mk_fvar(super::super::handles::fvar_name(&mut rt.host, rt.elab().m.fvar_id(a_fv)));
-                let b_obj = constructors::mk_fvar(super::super::handles::fvar_name(&mut rt.host, rt.elab().m.fvar_id(b_fv)));
+                let pair_id = rt.elab().m.fvar_id(pair_fv);
+                let a_id = rt.elab().m.fvar_id(a_fv);
+                let b_id = rt.elab().m.fvar_id(b_fv);
+                let pair_obj = constructors::mk_fvar(super::super::handles::fvar_name(&mut rt.host, pair_id));
+                let a_obj = constructors::mk_fvar(super::super::handles::fvar_name(&mut rt.host, a_id));
+                let b_obj = constructors::mk_fvar(super::super::handles::fvar_name(&mut rt.host, b_id));
                 let outer_a_obj = mk_app(rt, outer_obj.clone(), a_obj.clone()).unwrap();
                 let outer_b_obj = mk_app(rt, outer_obj, b_obj).unwrap();
-                let pair_outer_obj = mk_app(rt, mk_app(rt, pair_obj.clone(), outer_a_obj).unwrap(), outer_b_obj).unwrap();
+                let pair_outer_a = mk_app(rt, pair_obj.clone(), outer_a_obj).unwrap();
+                let pair_outer_obj = mk_app(rt, pair_outer_a, outer_b_obj).unwrap();
 
                 let live_first = instantiate_live_mvars(rt, mctx.borrow(), pair_outer_obj.borrow()).unwrap();
                 assert!(eq(rt, live_first.borrow(), pair_outer_obj.borrow(), false).unwrap(),
