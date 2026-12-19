@@ -506,10 +506,10 @@ mod tests {
                 name: f_name,
                 lparams: Vec::new(),
                 ty: f_ty,
-                kind: crate::env::Kind::Def { val: f_val, hints: crate::env::Hints::Abbrev, safety: 0 },
+                kind: crate::env::Kind::Def { value: f_val, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false },
                 unsafe_: false,
             });
-            elab.m.info_mut().set_red(f_name, crate::info::Red::Reducible);
+            elab.m.info_mut().red.insert(f_name, crate::info::Red::Reducible);
 
             m.rt.with_test_elab(&mut elab, |rt| {
                 let v = &fns(rt).transform_visit;
