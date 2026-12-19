@@ -1356,6 +1356,9 @@ mod tests {
 
     #[test]
     fn external_leaf_roots_returns_layer_leaves_in_set_order() {
+        use super::{DependencySet, Header, Layers, Module};
+        use crate::artifact::Origin;
+        use std::path::PathBuf;
         let mk_mod = |name: &str, imps: &[&str]| Module {
             path: PathBuf::new(),
             hash: [0; 32],
