@@ -279,27 +279,50 @@ fn map_file_range(f: &File, offset: usize, size: usize, base: usize, readonly_sh
     let fd = f.as_raw_fd();
     let prot = if readonly_shared { libc::PROT_READ } else { libc::PROT_READ | libc::PROT_WRITE };
     let flags = if readonly_shared { libc::MAP_SHARED } else { libc::MAP_PRIVATE };
-    let at = offset as libc::off_t;
+    // `mmap` requires a page-aligned file offset. A section stored on a 4 KiB boundary is not aligned on a host
+    // whose page is larger (this machine uses 16 KiB). Copy that range into an anonymous mapping; `munmap` of
+    // `begin` for `size` still covers it, because the kernel rounds the length up to a page.
+    let mut copied = Vec::new();
     // SAFETY: `fd` is an open file descriptor; `mmap` + `MADV_RANDOM` establishes a process-lifetime mapping.
+    // The copied path writes only the bytes just read from `f` into that fresh mapping.
     unsafe {
-        let mut begin = libc::mmap(base as *mut libc::c_void, size, prot, flags | libc::MAP_FIXED_NOREPLACE, fd, at);
+        let page = libc::sysconf(libc::_SC_PAGESIZE) as usize;
+        let (fd, at, map_len, flags) = if offset % page != 0 {
+            if readonly_shared {
+                return Err(std::io::Error::from_raw_os_error(libc::EINVAL).into());
+            }
+            copied.resize(size, 0);
+            f.read_exact_at(&mut copied, offset as u64)?;
+            (-1, 0, size.next_multiple_of(page).max(page), flags | libc::MAP_ANONYMOUS)
+        } else {
+            (fd, offset as libc::off_t, size, flags)
+        };
+        let fixed_base = if base != 0 && base % page == 0 { base as *mut libc::c_void } else { std::ptr::null_mut() };
+        let mut begin = if fixed_base.is_null() {
+            libc::MAP_FAILED
+        } else {
+            libc::mmap(fixed_base, map_len, prot, flags | libc::MAP_FIXED_NOREPLACE, fd, at)
+        };
         if begin == libc::MAP_FAILED || begin as usize != base {
             if begin != libc::MAP_FAILED {
-                libc::munmap(begin, size);
+                libc::munmap(begin, map_len);
             }
             if readonly_shared {
                 return Err(std::io::Error::last_os_error().into());
             }
-            begin = libc::mmap(std::ptr::null_mut(), size, prot, flags, fd, at);
+            begin = libc::mmap(std::ptr::null_mut(), map_len, prot, flags, fd, at);
             if begin == libc::MAP_FAILED {
                 return Err(std::io::Error::last_os_error().into());
             }
         }
+        if !copied.is_empty() {
+            std::ptr::copy_nonoverlapping(copied.as_ptr(), begin as *mut u8, copied.len());
+        }
         // Importers read a region's objects scattered over it: readahead around each fault would read the rest of the
         // file into the page cache with them.
-        if libc::madvise(begin, size, libc::MADV_RANDOM) != 0 {
+        if libc::madvise(begin, map_len, libc::MADV_RANDOM) != 0 {
             let e = std::io::Error::last_os_error();
-            libc::munmap(begin, size);
+            libc::munmap(begin, map_len);
             return Err(e.into());
         }
         Ok(begin as usize)
