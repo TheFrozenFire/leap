@@ -579,6 +579,8 @@ struct CheckedEnvironment {
     kernel: State,
     scope: usize,
     exporting: bool,
+    no_lean_async: bool,
+    no_extra: bool,
 }
 
 struct RegistryArray {
@@ -1378,6 +1380,12 @@ pub struct Exts {
     /// The Lean names `contains` found in this declaration and module (a constant found stays found until either
     /// changes).
     pub found: Found,
+    /// Imported constants of the current module found by `contains` (private/non-exporting view): immutable across
+    /// all branches, `async_realized` entries, and `asyncConstsMap` additions within the module.
+    pub found_imported: Found,
+    /// Publicly imported constants of the current module found by `contains` (exporting view): immutable across
+    /// all branches, `async_realized` entries, and `asyncConstsMap` additions within the module.
+    pub found_imported_public: Found,
     /// The last environment whose shape was checked, owned until the declaration ends.
     checked_env: Option<CheckedEnvironment>,
     /// The environment layers of native work Lean code entered that took records Lean code can still drop, each
@@ -5477,24 +5485,40 @@ lean_rt::prim! {
         let skip = skip_realize & 1 != 0;
         if let Some(checked) = &rt.host.exts.checked_env
             && checked.object.ref_handle().same(env_ref)
-            && !has_lean_async(Env::of_checked(env_ref, checked).expect("checked environment"))
         {
-            if !checked.exporting
+            if !name_ref.is_scalar()
+                && checked.no_extra
                 && (checked.scope == 0 || checked.scope == rt.host.exts.realizations.active())
-                && (!skip || rt.host.elab_ref().async_realized.is_empty())
-                && !name_ref.is_scalar()
-                && rt.host.exts.found.contains(name_ref)
             {
-                return Ok(1);
+                if !checked.exporting {
+                    if rt.host.exts.found_imported.contains(name_ref)
+                        || ((!skip || rt.host.elab_ref().async_realized.is_empty())
+                            && rt.host.exts.found.contains(name_ref))
+                    {
+                        return Ok(1);
+                    }
+                } else if rt.host.exts.found_imported_public.contains(name_ref) {
+                    return Ok(1);
+                }
             }
             let checked_env = Env::of_checked(env_ref, checked).expect("checked environment");
-            return Ok(in_environments_view(rt, |rt| environment_contains_miss(rt, checked_env, name_ref, skip))? as u8);
-        }
-        let checked = Env::of(env_ref)?;
-        if !checked.engine() || has_lean_async(checked) {
+            let no_lean_async = checked.no_lean_async;
+            let hit = in_environments_view(rt, |rt| environment_contains_miss(rt, checked_env, name_ref, skip))?;
+            if hit != 0 || no_lean_async {
+                return Ok(hit as u8);
+            }
             return rt.fallback_fn((env, name, skip_realize));
         }
-        Ok(in_environments_view(rt, |rt| environment_contains_miss(rt, checked, name_ref, skip))? as u8)
+        let checked = Env::of(env_ref)?;
+        if !checked.engine() {
+            return rt.fallback_fn((env, name, skip_realize));
+        }
+        let no_lean_async = !has_lean_async(checked);
+        let hit = in_environments_view(rt, |rt| environment_contains_miss(rt, checked, name_ref, skip))?;
+        if hit != 0 || no_lean_async {
+            return Ok(hit as u8);
+        }
+        rt.fallback_fn((env, name, skip_realize))
     }
 }
 
@@ -5550,12 +5574,18 @@ fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) -> R<u6
     contains_any_named(rt, env, name, n)
 }
 fn contains_any_named<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, n: Name) -> R<u64> {
+    let consts = env.constants();
     // Holding the checked object prevents its address from being reused and keeps its shape immutable.
     if rt.host.exts.checked_env.as_ref().is_none_or(|checked| !checked.object.ref_handle().same(env.get())) {
-        rt.host.exts.checked_env = Some(CheckedEnvironment { object: State::of(env.get()), kernel: State::of(env.kernel()),
-            scope: env.scope(), exporting: env.exporting() });
+        rt.host.exts.checked_env = Some(CheckedEnvironment {
+            object: State::of(env.get()),
+            kernel: State::of(env.kernel()),
+            scope: env.scope(),
+            exporting: env.exporting(),
+            no_lean_async: !has_lean_async(env),
+            no_extra: constants_ref(consts).extra.is_none(),
+        });
     }
-    let consts = env.constants();
     if kernel_only_binding(rt, consts, n) {
         return Ok(0);
     }
@@ -5563,9 +5593,25 @@ fn contains_any_named<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, n
         return Ok(present as u64);
     }
     if env.exporting() {
-        return Ok((!hidden(rt, env, n) && rt.elab().m.contains_public(n)) as u64);
+        if !name.is_scalar() && rt.host.exts.found_imported_public.contains(name) {
+            return Ok(1);
+        }
+        let found = !hidden(rt, env, n) && rt.elab().m.contains_public(n);
+        if found
+            && !name.is_scalar()
+            && !rt.host.exts.added_at.contains_key(&n.0)
+            && !rt.elab().async_realized.contains(&n)
+            && rt.elab().is_imported_const(n)
+        {
+            rt.host.exts.found_imported_public.insert(name);
+        }
+        return Ok(found as u64);
     }
-    if !name.is_scalar() && rt.host.exts.found.contains(name) { return Ok(1); }
+    if !name.is_scalar()
+        && (rt.host.exts.found_imported.contains(name) || rt.host.exts.found.contains(name))
+    {
+        return Ok(1);
+    }
     if rt.host.exts.added_at.contains_key(&n.0) {
         return Ok((!hidden(rt, env, n) && rt.elab().m.contains(n)) as u64);
     }
@@ -5574,6 +5620,9 @@ fn contains_any_named<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, n
     let found = rt.elab().m.contains(n);
     if found && !name.is_scalar() {
         rt.host.exts.found.insert(name);
+        if !rt.elab().async_realized.contains(&n) && rt.elab().is_imported_const(n) {
+            rt.host.exts.found_imported.insert(name);
+        }
     }
     Ok(found as u64)
 }
@@ -7284,6 +7333,11 @@ pub(super) fn persistent_ext_idx(ext: Ref<'_>) -> usize {
     ext_idx(ext.field(0))
 }
 
+/// Whether `env` belongs to the currently active realization scope (so `exts.base` / `exts.versions` belong to it).
+pub(super) fn is_active_scope<C: Core>(rt: &Rt<H<C>>, env: Env<'_>) -> bool {
+    env.scope() == 0 || env.scope() == rt.host.exts.realizations.active()
+}
+
 /// Fast read-only probe of extension `i`'s currently built state address in `env` without forcing records or scopes.
 /// Returns `None` if not yet built or if pending records/scope catch-ups would change its state.
 pub(super) fn built_state_snapshot<C: Core>(rt: &Rt<H<C>>, i: usize, env: Ref<'_>) -> R<Option<usize>> {
@@ -8947,6 +9001,8 @@ fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.retired_views.clear();
     rt.host.exts.discarded.clear();
     rt.host.exts.found.clear();
+    rt.host.exts.found_imported.clear();
+    rt.host.exts.found_imported_public.clear();
     rt.host.exts.carried.clear();
     rt.host.exts.pinned_catch_ups.clear();
     rt.host.exts.scope_log.clear();

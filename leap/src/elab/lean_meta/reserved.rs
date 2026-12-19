@@ -304,14 +304,286 @@ fn state_of<C: Core>(e: &crate::elab::Elab<C>) -> ReservedState {
         e.m.env().len(), e.realized_consts.len(), e.branch_realized.len(), e.async_realized.len()]
 }
 
+/// Cached handles and verification result for `Lean.reservedNamePredicatesExt` / `Lean.reservedNamePredicatesRef`.
+#[derive(Default)]
+pub(super) struct BuiltinPredsCache {
+    handles: Option<Option<(Obj, usize, Obj)>>,
+    /// Held predicate array (so its address stays live and unique) and whether every entry is a known
+    /// Lean core builtin predicate covered by [`could_match_builtin_reserved_suffix`].
+    verified: Option<(Obj, bool)>,
+}
+
+#[inline]
+fn is_ascii_digits(b: &[u8]) -> bool {
+    !b.is_empty() && b.iter().all(u8::is_ascii_digit)
+}
+
+/// Whether string leaf `s` could possibly match any of Lean 4.36's 13 builtin reserved-name predicates
+/// (or `Elab::reserved_name`, which implements a subset of them).
+#[inline]
+pub(in crate::elab) fn could_match_builtin_reserved_suffix(s: &[u8]) -> bool {
+    if matches!(
+        s,
+        b"congr_simp"
+            | b"hinj"
+            | b"eq_def"
+            | b"eq_unfold"
+            | b"else_eq"
+            | b"splitter"
+            | b"induct"
+            | b"induct_unfolding"
+            | b"mutual_induct"
+            | b"mutual_induct_unfolding"
+            | b"fun_cases"
+            | b"fun_cases_unfolding"
+            | b"fixpoint_induct"
+            | b"coinduct"
+            | b"strong_coinduct"
+            | b"strong_induct"
+            | b"strong_mutual_induct"
+            | b"mutual_fixpoint_induct"
+            | b"partial_correctness"
+            | b"mutual_partial_correctness"
+            | b"enumToBitVec"
+            | b"eq_iff_enumToBitVec_eq"
+            | b"enumToBitVec_le"
+            | b"eq_cond_enumToBitVec"
+    ) {
+        return true;
+    }
+    if let Some(rest) = s.strip_prefix(b"eq_") && is_ascii_digits(rest) {
+        return true;
+    }
+    if let Some(rest) = s.strip_prefix(b"congr_eq_") && is_ascii_digits(rest) {
+        return true;
+    }
+    if let Some(rest) = s.strip_prefix(b"hcongr_") && is_ascii_digits(rest) {
+        return true;
+    }
+    if s.ends_with(b"_spec") {
+        return true;
+    }
+    let digit_start = s.iter().rposition(|b| !b.is_ascii_digit()).map_or(0, |i| i + 1);
+    digit_start < s.len() && s[..digit_start].ends_with(b"_spec_")
+}
+
+#[inline]
+fn could_match_builtin_reserved_name(lname: Ref<'_, lean_rt::views::Name>) -> bool {
+    let lean_rt::views::NameView::Str(v) = lname.view() else { return false };
+    could_match_builtin_reserved_suffix(v.str().bytes())
+}
+
+/// Whether `fn_name` is one of the 13 builtin reserved-name predicates in Lean 4.36.0
+/// (from `CongrTheorems`, `CtorIdxHInj`, `Injective`, `Eqns`, `FunInd`, `MatchEqs`,
+/// `SparseCasesOnEq`, `MethodSpecs`, `BVDecide.Normalize.Enums`, and `PartialFixpoint.Induction`).
+fn is_builtin_reserved_pred_fn(fn_name: &str) -> bool {
+    const MODULES: &[&str] = &[
+        "Lean.Meta.CongrTheorems",
+        "Lean.Meta.CtorIdxHInj",
+        "Lean.Meta.Injective",
+        "Lean.Meta.Eqns",
+        "Lean.Meta.Tactic.FunInd",
+        "Lean.Meta.Match.MatchEqs",
+        "Lean.Meta.Constructions.SparseCasesOnEq",
+        "Lean.Meta.MethodSpecs",
+        "Lean.Meta.Tactic.BVDecide.Normalize.Enums",
+        "Lean.Elab.PreDefinition.PartialFixpoint.Induction",
+    ];
+    if matches!(
+        fn_name,
+        "Lean.Meta.SparseCasesOnEq.isName"
+            | "Lean.Meta.SparseCasesOnEq.isName._boxed"
+            | "Lean.Tactic.FunInd.isFunInductName"
+            | "Lean.Tactic.FunInd.isFunInductName._boxed"
+            | "Lean.Tactic.FunInd.isFunCasesName"
+            | "Lean.Tactic.FunInd.isFunCasesName._boxed"
+            | "Lean.Elab.PartialFixpoint.isInductName"
+            | "Lean.Elab.PartialFixpoint.isInductName._boxed"
+            | "Lean.Elab.PartialFixpoint.isPartialCorrectnessName"
+            | "Lean.Elab.PartialFixpoint.isPartialCorrectnessName._boxed"
+    ) {
+        return true;
+    }
+    MODULES.iter().any(|m| {
+        fn_name.starts_with(&format!("_private.{m}.0."))
+            || fn_name.contains(&format!("_{}_", m.replace('.', "_")))
+            || fn_name.ends_with(&format!("_{}", m.replace('.', "_")))
+    })
+}
+
+fn verify_builtin_pred_array<C: Core>(rt: &Rt<MetaHost<C>>, arr: Ref<'_, lean_rt::view::Array<Any>>) -> bool {
+    for elem in arr.iter() {
+        let Some(c) = elem.closure() else { return false };
+        if !is_builtin_reserved_pred_fn(&rt.name_of(c.fun_id())) {
+            return false;
+        }
+    }
+    true
+}
+
+fn only_builtin_reserved_predicates<C: Core>(rt: &mut Rt<MetaHost<C>>, env: Ref<'_>) -> R<bool> {
+    if rt.host.reserved_preds.handles.is_none() {
+        let ext_id = super::fun(rt, "Lean.reservedNamePredicatesExt");
+        let ref_id = super::fun(rt, "Lean.reservedNamePredicatesRef");
+        if matches!(rt.fns[ext_id as usize].kind, lean_rt::interp::Kind::Missing)
+            || matches!(rt.fns[ref_id as usize].kind, lean_rt::interp::Kind::Missing)
+        {
+            rt.host.reserved_preds.handles = Some(None);
+            return Ok(false);
+        }
+        let ext = rt.call_objs(ext_id, Vec::new())?;
+        let ext_idx_field = ext.borrow().field(0);
+        let Some(ext_idx) = ext_idx_field.is_scalar().then(|| ext_idx_field.unbox()) else {
+            rt.host.reserved_preds.handles = Some(None);
+            return Ok(false);
+        };
+        let ref_obj = rt.call_objs(ref_id, Vec::new())?;
+        if ref_obj.borrow().as_any_ref().is_none() {
+            rt.host.reserved_preds.handles = Some(None);
+            return Ok(false);
+        }
+        rt.host.reserved_preds.handles = Some(Some((ext, ext_idx, ref_obj)));
+    }
+    let Some((ext, ext_idx, ref_obj)) = rt.host.reserved_preds.handles.as_ref().and_then(|o| o.as_ref()) else {
+        return Ok(false);
+    };
+    let (ext_idx, ext_obj, ref_obj) = (*ext_idx, ext.clone(), ref_obj.clone());
+    let checked = super::env::Env::resolve(rt, env)?;
+    if !checked.engine()
+        || super::env::lean_states(checked.exts())
+        || !super::env::is_active_scope(rt, checked)
+    {
+        return Ok(false);
+    }
+    let arr_obj = match super::env::built_state_snapshot(rt, ext_idx, env)? {
+        Some(addr) => {
+            if let Some((held, ok)) = &rt.host.reserved_preds.verified
+                && held.borrow().addr() == addr
+            {
+                return Ok(*ok);
+            }
+            let Some(st) = super::env::built_state(rt, ext_obj.borrow(), checked)? else {
+                return Ok(false);
+            };
+            st.into_obj()
+        }
+        None => {
+            let Some(cell) = ref_obj.borrow().as_any_ref() else {
+                return Ok(false);
+            };
+            let hit = cell.with_value(rt, |arr_ref| {
+                if let Some((held, ok)) = &rt.host.reserved_preds.verified
+                    && held.borrow().addr() == arr_ref.addr()
+                {
+                    Ok(*ok)
+                } else {
+                    Err(arr_ref.to_owned())
+                }
+            });
+            match hit {
+                Ok(ok) => return Ok(ok),
+                Err(obj) => obj,
+            }
+        }
+    };
+    let Ok(arr) = arr_obj.borrow().downcast::<lean_rt::view::Array<Any>>() else {
+        return Ok(false);
+    };
+    let ok = verify_builtin_pred_array(rt, arr);
+    rt.host.reserved_preds.verified = Some((arr_obj, ok));
+    Ok(ok)
+}
+
 /// `isReservedName env name`: a name the native elaborator reserves, or one Lean's registered predicates reserve.
 fn reserved_in<C: Core>(rt: &mut Rt<MetaHost<C>>, env: Obj<Any>, lname: Obj<lean_rt::views::Name>) -> R<bool> {
+    if !could_match_builtin_reserved_name(lname.borrow())
+        && only_builtin_reserved_predicates(rt, env.borrow())?
+    {
+        return Ok(false);
+    }
     let name = native_name_ref(&mut rt.host, lname.borrow());
     let parent = rt.elab().m.st_ref().names.prefix(name);
     if rt.elab().reserved_name(name).is_some() && !super::env::hidden(rt, super::env::Env::of(env.borrow())?, parent) {
         return Ok(true);
     }
     rt.fallback_fn((env, lname))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_reserved_suffix_filter_covers_all_13_predicates() {
+        for yes in [
+            "congr_simp", "hcongr_0", "hcongr_12",
+            "hinj",
+            "eq_def", "eq_unfold", "eq_1", "eq_42",
+            "else_eq",
+            "splitter", "congr_eq_1", "congr_eq_99",
+            "induct", "induct_unfolding", "mutual_induct", "mutual_induct_unfolding",
+            "fun_cases", "fun_cases_unfolding",
+            "fixpoint_induct", "coinduct", "strong_coinduct", "strong_induct",
+            "strong_mutual_induct", "mutual_fixpoint_induct",
+            "partial_correctness", "mutual_partial_correctness",
+            "enumToBitVec", "eq_iff_enumToBitVec_eq", "enumToBitVec_le", "eq_cond_enumToBitVec",
+            "add_spec", "add_spec_1", "my_op_spec_123",
+        ] {
+            assert!(could_match_builtin_reserved_suffix(yes.as_bytes()), "must match {yes}");
+        }
+        for no in [
+            "", "add", "eq_", "eq_abc", "congr_eq_", "congr_eq_x", "hcongr_", "hcongr_x",
+            "spec", "add_spec_", "add_spec_x", "evalStepCore", "_lam_0", "match_1", "recOn",
+        ] {
+            assert!(!could_match_builtin_reserved_suffix(no.as_bytes()), "must NOT match {no}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn builtin_reserved_predicates_are_verified_and_custom_predicate_disables_fast_filter() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(
+                crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default(),
+            ));
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let module = rt.elab().module;
+                let env = super::super::env::environment(rt, module).unwrap();
+                // 1. All 13 Lean 4.36 builtin predicates must be recognized.
+                let ref_id = super::super::fun(rt, "Lean.reservedNamePredicatesRef");
+                let ref_obj = rt.call_objs(ref_id, Vec::new()).unwrap();
+                let cell = ref_obj.borrow().as_any_ref().expect("reservedNamePredicatesRef ST.Ref");
+                let orig_arr = cell.get_owned();
+                let arr_view = orig_arr.borrow().downcast::<lean_rt::view::Array<Any>>().unwrap();
+                assert!(arr_view.len() >= 10, "expected Lean builtin reserved-name predicates, got {}", arr_view.len());
+                for (idx, elem) in arr_view.iter().enumerate() {
+                    let c = elem.closure().unwrap_or_else(|| panic!("pred {idx} not a closure"));
+                    let name = rt.name_of(c.fun_id());
+                    eprintln!("builtin reserved pred #{idx}: {name}");
+                    assert!(is_builtin_reserved_pred_fn(&name), "unrecognized builtin reserved-name predicate #{idx}: {name}");
+                }
+                assert!(only_builtin_reserved_predicates(rt, env.ref_handle()).unwrap(),
+                    "stock Lean builtin reserved-name predicates must pass verification");
+
+                // 2. Injecting an unrecognized closure into `reservedNamePredicatesRef` must disable the fast path.
+                let custom = Obj::closure(super::super::fun(rt, "Lean.Name.isAnonymous"), 2);
+                let mut elems: Vec<Obj> = arr_view.iter().map(|e| e.to_owned()).collect();
+                elems.push(custom);
+                let augmented = Obj::array_of(elems.into_iter()).erase();
+                cell.modify(rt, |_| (augmented, ())).unwrap();
+                assert!(!only_builtin_reserved_predicates(rt, env.ref_handle()).unwrap(),
+                    "custom predicate in reservedNamePredicatesRef must disable fast filter");
+
+                // Restore ref.
+                cell.modify(rt, |_| (orig_arr, ())).unwrap();
+                assert!(only_builtin_reserved_predicates(rt, env.ref_handle()).unwrap(),
+                    "restored builtin predicates must re-enable fast filter");
+            });
+        }).unwrap().join().unwrap();
+    }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
