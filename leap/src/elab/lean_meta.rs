@@ -5679,8 +5679,11 @@ pub(crate) fn run_main<C: Core>(e: &mut Elab<C>, args: &[String], app_path: &str
             post_freeze_env.push((dst.to_vec(), val.as_bytes().to_vec()));
         }
     }
-    if !post_freeze_env.is_empty() {
-        meta.rt.io.set_post_freeze_child_env(post_freeze_env);
+    if let Some(start) = std::env::var_os("LEAP_NATIVES_CHILD_ENV_START")
+        && !start.is_empty()
+        && !post_freeze_env.is_empty()
+    {
+        meta.rt.io.set_post_freeze_child_env(std::path::PathBuf::from(start), post_freeze_env);
     }
     let until = std::env::var_os("LEAP_OBSERVED_UNTIL").map(std::path::PathBuf::from);
     let after_rename = std::env::var_os("LEAP_OBSERVED_AFTER_RENAME").map(std::path::PathBuf::from);

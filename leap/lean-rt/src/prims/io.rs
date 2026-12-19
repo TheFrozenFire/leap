@@ -121,9 +121,12 @@ pub struct Io {
     /// completely disjoint from stock Lake's `.lake/config`.
     path_redirect: Option<(Vec<std::path::PathBuf>, std::path::PathBuf)>,
     /// Optional child-process environment overrides `(key, value)` applied to `IO.Process.spawn`
-    /// while `observed_frozen && observed_after.is_none()` (native build execution after workspace loading
-    /// finishes and before post-build `natives-check` begins), preserving prepared `PATH`, `LAKE_NO_CACHE`,
-    /// and `LEAP_TOOLCHAIN` for native build subprocesses without altering workspace-load observations.
+    /// only after `post_freeze_child_env_start` is renamed (inside `buildNativesLines`, after workspace
+    /// loading froze `observed`) and cleared once `observed_after_rename` is renamed (before `natives-check`
+    /// or inline `stock`). When no native builds run (e.g. `@STOCK`-only `meta`), the start marker is never
+    /// renamed so overrides stay inactive.
+    post_freeze_child_env_start: Option<std::path::PathBuf>,
+    post_freeze_child_env_active: bool,
     post_freeze_child_env: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
@@ -641,6 +644,12 @@ impl Io {
                 self.observed = Some(o);
             }
         }
+        if self.observed_frozen
+            && self.observed_after.is_none()
+            && self.post_freeze_child_env_start.as_ref().is_some_and(|start| abs == *start)
+        {
+            self.post_freeze_child_env_active = true;
+        }
         let fresh_after = |cap: bool| {
             let mut o = Observed::default();
             if cap {
@@ -649,6 +658,7 @@ impl Io {
             o
         };
         if self.observed_after_rename.as_ref().is_some_and(|after| abs == *after) {
+            self.post_freeze_child_env_active = false;
             self.after_bucket_id = self.after_bucket_id.max(self.capture_bucket_id).wrapping_add(1).max(1);
             self.observed_after = Some(fresh_after(self.capture_values));
             self.observed_after_segments.clear();
@@ -682,17 +692,21 @@ impl Io {
     pub fn clear_path_redirect(&mut self) {
         self.path_redirect = None;
     }
-    /// Configure child-process environment overrides applied only during the post-freeze, pre-after-rename
-    /// window (`observed_frozen && observed_after.is_none()`).
-    pub fn set_post_freeze_child_env(&mut self, env: Vec<(Vec<u8>, Vec<u8>)>) {
+    /// Configure child-process environment overrides activated when `start` is renamed (after `observed_until`
+    /// froze workspace-load observations) and deactivated when `observed_after_rename` is renamed.
+    pub fn set_post_freeze_child_env(&mut self, start: std::path::PathBuf, env: Vec<(Vec<u8>, Vec<u8>)>) {
+        self.post_freeze_child_env_start = Some(absolute_path(&start));
+        self.post_freeze_child_env_active = false;
         self.post_freeze_child_env = env;
     }
     /// Clear any configured post-freeze child-process environment overrides.
     pub fn clear_post_freeze_child_env(&mut self) {
+        self.post_freeze_child_env_start = None;
+        self.post_freeze_child_env_active = false;
         self.post_freeze_child_env.clear();
     }
     fn active_post_freeze_child_env(&self) -> &[(Vec<u8>, Vec<u8>)] {
-        if self.observed_frozen && self.observed_after.is_none() {
+        if self.post_freeze_child_env_active {
             &self.post_freeze_child_env
         } else {
             &[]
@@ -1920,6 +1934,7 @@ fn c_text(s: Ref) -> CString {
 const INTERNAL_CHILD_ENV_STRIP: &[&str] = &[
     "LEAP_LAKE_CONFIG_FROM",
     "LEAP_LAKE_CONFIG_TO",
+    "LEAP_NATIVES_CHILD_ENV_START",
     "LEAP_NATIVES_CHILD_PATH",
     "LEAP_NATIVES_CHILD_NO_CACHE",
     "LEAP_NATIVES_CHILD_TOOLCHAIN",
@@ -2402,22 +2417,30 @@ mod tests {
     }
 
     #[test]
-    fn post_freeze_child_env_activates_only_between_freeze_and_after_rename() {
+    fn post_freeze_child_env_activates_only_between_start_marker_and_after_rename() {
         let mut io = Io::default();
         let meta = std::path::PathBuf::from("/tmp/leap-post-freeze-meta.json");
+        let env_start = std::path::PathBuf::from("/tmp/leap-post-freeze-natives.json.env-start");
         let natives = std::path::PathBuf::from("/tmp/leap-post-freeze-natives.json");
         let sep = std::path::PathBuf::from("/tmp/leap-post-freeze-sep");
-        io.set_post_freeze_child_env(vec![
-            (b"PATH".to_vec(), b"/ws/.lake/leap/bin:/usr/bin".to_vec()),
-            (b"LAKE_NO_CACHE".to_vec(), b"1".to_vec()),
-        ]);
+        io.set_post_freeze_child_env(
+            env_start.clone(),
+            vec![
+                (b"PATH".to_vec(), b"/ws/.lake/leap/bin:/usr/bin".to_vec()),
+                (b"LAKE_NO_CACHE".to_vec(), b"1".to_vec()),
+            ],
+        );
         io.start_observing_with_after(Some(meta.clone()), Some(natives.clone()), Some(sep));
 
         // During workspace loading (before freeze): overrides are inactive.
         assert!(io.active_post_freeze_child_env().is_empty());
 
-        // During native builds (after freeze, before after_rename): overrides are active.
+        // Freezing meta WITHOUT renaming `env_start` (e.g. all natives cached, `@STOCK` only): still inactive.
         io.note_rename(&meta);
+        assert!(io.active_post_freeze_child_env().is_empty());
+
+        // Entering `buildNativesLines` renames `env_start`: overrides activate.
+        io.note_rename(&env_start);
         assert_eq!(io.active_post_freeze_child_env().len(), 2);
 
         // Explicit SpawnArgs.env entries override post-freeze defaults, which override inherited env.
@@ -2432,7 +2455,7 @@ mod tests {
         assert!(strs.contains(&"LAKE_NO_CACHE=0"));
         assert!(!strs.contains(&"LAKE_NO_CACHE=1"));
 
-        // Once post-build `natives-check` starts (after_rename): overrides deactivate again.
+        // Once post-build `natives-check` / `@STOCK` starts (after_rename): overrides deactivate again.
         io.note_rename(&natives);
         assert!(io.active_post_freeze_child_env().is_empty());
     }

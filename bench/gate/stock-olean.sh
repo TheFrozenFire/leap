@@ -4796,8 +4796,7 @@ C
 import Lake
 open Lake DSL
 
-package scpinline where
-  extraDepTargets := #[`env.stamp]
+package scpinline
 
 target env.stamp pkg : System.FilePath := do
   let stamp := pkg.buildDir / "env.stamp"
@@ -4827,6 +4826,7 @@ target b.o pkg : System.FilePath := do
 
 lean_lib NatA where
   precompileModules := true
+  extraDepTargets := #[`env.stamp]
   moreLinkObjs := #[a.o]
 
 lean_lib NatB where
@@ -4888,8 +4888,18 @@ LEAN
   in_nc_count2=$(find "$nat_in_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
   [ "$in_nc_count2" -eq 1 ] || { echo "expected still 1 unified natives-check dir, got $in_nc_count2"; exit 1; }
 
+  # Deterministic standalone `LakeOptions natives` path (cached workspace plan + missing native output):
+  # must preserve prepared PATH + LAKE_NO_CACHE=1 in rawProc when recreating `env.stamp`.
+  rm -f "$nat_in_ws/.lake/build/env.stamp"
+  out_in_standalone=$(unset LEAN_CC; run_scp_in "$nat_in_ws" "$LEAP" build --no-olean App/OnlyA.lean)
+  printf '%s\n' "$out_in_standalone" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_in_standalone" | grep -qF "Building native libraries..."
+  printf '%s\n' "$out_in_standalone" | grep -qF "IN_A=13"
+  got_standalone_env=$(cat "$nat_in_ws/.lake/build/env.stamp")
+  [ "$got_standalone_env" = "$expected_child_env" ] || { echo "standalone native rawProc env mismatch: expected '$expected_child_env', got '$got_standalone_env'"; exit 1; }
+
   # Changing LEAN_CC invalidates the per-library natives-check row cleanly (withNativesSysroot observes LEAN_CC),
-  # reruns standalone `LakeOptions natives`, and preserves prepared PATH + LAKE_NO_CACHE=1 in rawProc.
+  # reruns native compilation with `my-cc.sh`, and updates `env.stamp` with the new compiler.
   cat > "$nat_in_ws/my-cc.sh" <<SH
 #!/bin/sh
 touch "$nat_in_ws/cc.ran"
@@ -4901,8 +4911,8 @@ SH
   printf '%s\n' "$out_in_cc" | grep -qF "IN_A=13"
   [ -f "$nat_in_ws/cc.ran" ] || { echo "changing LEAN_CC did not rerun native compiler"; exit 1; }
   expected_cc_env="$nat_in_ws/.lake/leap/bin/lean|1|$nat_in_ws/my-cc.sh"
-  got_standalone_env=$(cat "$nat_in_ws/.lake/build/env.stamp")
-  [ "$got_standalone_env" = "$expected_cc_env" ] || { echo "standalone native rawProc env mismatch: expected '$expected_cc_env', got '$got_standalone_env'"; exit 1; }
+  got_cc_env=$(cat "$nat_in_ws/.lake/build/env.stamp")
+  [ "$got_cc_env" = "$expected_cc_env" ] || { echo "LEAN_CC native rawProc env mismatch: expected '$expected_cc_env', got '$got_cc_env'"; exit 1; }
   check_state_clean "$nat_in_ws/.lake/leap"
 
   echo "ok (sibling catalog hit, lexical symlink + external ws_link, primed-vs-reconfigure parity on .. / . / // / stray symlink / facets, per-library natives-check + 9-lib retention + inline build_natives seeding + pre-manifest inline natives-check hit + partial native rebuild)"

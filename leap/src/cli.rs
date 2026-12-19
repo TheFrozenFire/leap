@@ -3515,6 +3515,8 @@ impl Workspace {
         let _meta_tmp_guard = TempPath::new(PathBuf::from(format!("{}.tmp", meta_out.display())));
         let _natives_guard = natives_out_opt.as_ref().map(|p| TempPath::new(p.clone()));
         let _natives_tmp_guard = natives_out_opt.as_ref().map(|p| TempPath::new(PathBuf::from(format!("{}.tmp", p.display()))));
+        let _natives_env_start_guard = natives_out_opt.as_ref().map(|p| TempPath::new(PathBuf::from(format!("{}.env-start", p.display()))));
+        let _natives_env_start_tmp_guard = natives_out_opt.as_ref().map(|p| TempPath::new(PathBuf::from(format!("{}.env-start.tmp", p.display()))));
         let _natives_check_guard = natives_check_out_opt.as_ref().map(|p| TempPath::new(p.clone()));
         let _natives_check_tmp_guard = natives_check_out_opt.as_ref().map(|p| TempPath::new(PathBuf::from(format!("{}.tmp", p.display()))));
         let _natives_check_sep_guard = natives_check_sep_opt.as_ref().map(|p| TempPath::new(p.clone()));
@@ -3538,6 +3540,8 @@ impl Workspace {
             run_env.push(("LEAP_OBSERVED_AFTER_SEP", check_sep_abs.display().to_string()));
             run_env.push(("LEAP_OBSERVED_AFTER_OUT", after_obs_abs.display().to_string()));
             if let Some(ref search) = natives_search_opt {
+                let env_start_abs = PathBuf::from(format!("{}.env-start", natives_out_abs.display()));
+                run_env.push(("LEAP_NATIVES_CHILD_ENV_START", env_start_abs.display().to_string()));
                 run_env.push(("LEAP_NATIVES_CHILD_PATH", search.clone()));
                 run_env.push(("LEAP_NATIVES_CHILD_NO_CACHE", "1".into()));
                 run_env.push(("LEAP_NATIVES_CHILD_TOOLCHAIN", self.base.display().to_string()));
@@ -3563,6 +3567,8 @@ impl Workspace {
             if let Some(ref natives_out) = natives_out_opt {
                 let _ = std::fs::remove_file(natives_out);
                 let _ = std::fs::remove_file(format!("{}.tmp", natives_out.display()));
+                let _ = std::fs::remove_file(format!("{}.env-start", natives_out.display()));
+                let _ = std::fs::remove_file(format!("{}.env-start.tmp", natives_out.display()));
             }
             if let Some(ref check_out) = natives_check_out_opt {
                 let _ = std::fs::remove_file(check_out);
@@ -5188,6 +5194,8 @@ impl Workspace {
         let _list_guard = TempPath::new(list.clone());
         let _built_guard = TempPath::new(built.clone());
         let _built_tmp_guard = TempPath::new(built_tmp.clone());
+        let _built_env_start_guard = TempPath::new(PathBuf::from(format!("{}.env-start", built.display())));
+        let _built_env_start_tmp_guard = TempPath::new(PathBuf::from(format!("{}.env-start.tmp", built.display())));
         let _ready_guard = TempPath::new(ready.clone());
         let _ready_tmp_guard = TempPath::new(ready_tmp.clone());
         let _check_guard = TempPath::new(check_out.clone());
@@ -5223,6 +5231,8 @@ impl Workspace {
         run_env.push(("LEAP_OBSERVED_AFTER_RENAME", built_abs.display().to_string()));
         run_env.push(("LEAP_OBSERVED_AFTER_SEP", check_sep_abs.display().to_string()));
         run_env.push(("LEAP_OBSERVED_AFTER_OUT", after_obs_abs.display().to_string()));
+        let env_start_abs = PathBuf::from(format!("{}.env-start", built_abs.display()));
+        run_env.push(("LEAP_NATIVES_CHILD_ENV_START", env_start_abs.display().to_string()));
         run_env.push(("LEAP_NATIVES_CHILD_PATH", search));
         run_env.push(("LEAP_NATIVES_CHILD_NO_CACHE", "1".into()));
         run_env.push(("LEAP_NATIVES_CHILD_TOOLCHAIN", self.base.display().to_string()));
@@ -8480,6 +8490,7 @@ fn run_program_core(
         .env_remove("LEAP_OBSERVED_AFTER_OUT")
         .env_remove("LEAP_LAKE_CONFIG_FROM")
         .env_remove("LEAP_LAKE_CONFIG_TO")
+        .env_remove("LEAP_NATIVES_CHILD_ENV_START")
         .env_remove("LEAP_NATIVES_CHILD_PATH")
         .env_remove("LEAP_NATIVES_CHILD_NO_CACHE")
         .env_remove("LEAP_NATIVES_CHILD_TOOLCHAIN");

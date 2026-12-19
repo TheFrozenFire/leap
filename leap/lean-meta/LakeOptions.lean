@@ -554,6 +554,12 @@ unsafe def buildNativesLines (ws : Workspace) (lines : Array String) (out : Syst
     let some p := ws.packages.find? (·.baseName.toString == pkg) | throw <| IO.userError s!"no package {pkg} in {ws.dir}"
     let some l := p.leanLibs.find? (·.name.toString == lib) | throw <| IO.userError s!"no library {lib} in package {pkg}"
     return l
+  -- Signal the runtime to activate native-build child env overrides (`PATH`, `LAKE_NO_CACHE`, `LEAP_TOOLCHAIN`)
+  -- strictly for the duration of `ws.runBuild` (deactivated when `out` is atomically renamed below).
+  let envStartTmp := System.FilePath.mk (out.toString ++ ".env-start.tmp")
+  let envStart := System.FilePath.mk (out.toString ++ ".env-start")
+  IO.FS.writeFile envStartTmp ""
+  IO.FS.rename envStartTmp envStart
   let rows ← ws.runBuild do
     let jobs ← libs.mapM fun lib => withCurrPackage lib.pkg do
       let dep ← lib.extraDep.fetch
