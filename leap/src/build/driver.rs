@@ -433,7 +433,6 @@ fn build_with(
     let mut early_kernel_hashes: Option<Vec<(u32, crate::artifact::Hash)>> = None;
     let mut early_image_slots: Option<(Vec<u32>, u32)> = None;
     let mut pending_live_ws_placed: Option<Vec<crate::kernel::worker::SectionAt>> = None;
-    let mut ws_snapshot_created = false;
     let early_live_ws = is_ws_set
         && program_extra.is_empty()
         && stripe.is_none()
@@ -472,7 +471,6 @@ fn build_with(
     // On a cold single-module workspace-prefix set, kick off live kernel replay inside `deps_snapshot`
     // as soon as `partial_axioms` and `is_module` are decoded, overlapping replay with snapshot indexing.
     let cache_lease = deps_snapshot_with_hook(&set, &snap, cache_source, &mut |_| {}, &mut |partial_axioms, is_module| {
-        ws_snapshot_created = true;
         if let Some(placed) = pending_live_ws_placed.as_ref()
             && deferred_dep_replay.is_none()
             && let Ok(kernel) = kernel_worker.as_mut()
@@ -840,13 +838,12 @@ fn build_with(
     if !defer_kernel_init {
         if let Some(replay) = deferred_dep_replay.take() {
             if cx.e.m.kernel.is_some() {
-                let allow_restage = lanes.is_none() && !ws_snapshot_created;
                 deferred_dep_write = finish_live_ws_bootstrap(
                     &mut cx,
                     replay,
                     &mut bootstrap_lease,
                     &mut _live_ws_base_lease,
-                    allow_restage,
+                    !*startup_only,
                 );
             }
         } else if cx.e.m.kernel.is_some() {
@@ -994,12 +991,22 @@ fn build_with(
                 zygote.finish_pending_ws_kernel_restage();
                 crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
                 drop(zygote);
-                drop(cx.e.m.kernel.take());
+                if code == 0 {
+                    if let Some(dep_write) = deferred_dep_write.take() {
+                        dep_write.finish(&mut cx.e.m.kernel);
+                    }
+                    drop(cx.e.m.kernel.take());
+                } else {
+                    drop(cx.e.m.kernel.take());
+                    drop(deferred_dep_write.take());
+                }
                 std::mem::forget(cx);
                 return Some(code);
             }
             recovery::Fork::Lane(index) => index,
         };
+        // The parent owns any background workspace-prefix image restage; never await or unlink its staging dir in a lane.
+        std::mem::forget(deferred_dep_write.take());
         // Before anything maps an image of the lane's own.
         crate::elab::lean_meta::note_inherited_images();
         save_lane_learning = zygote.remaining_unpublished() > 1;
@@ -2763,9 +2770,10 @@ pub(crate) fn seed_live_replayed_suffix(
     kernel_replayed.extend(suffix.iter().map(|(m, at)| (m.index, at.clone(), true)));
 }
 
-/// Only persist a ~0.5–1 GiB workspace-prefix kernel image when live replay on an already-warm
-/// workspace-prefix set blocked past startup by at least this long.
-const LIVE_WS_RESTAGE_MIN_AWAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+/// Persist a ~0.5–1 GiB workspace-prefix kernel image only when the replayed workspace suffix is
+/// large enough that replaying it on every subsequent edit would visibly add to startup latency.
+const LIVE_WS_RESTAGE_MIN_SUFFIX: usize = 256;
+const LIVE_WS_RESTAGE_MIN_AWAIT: std::time::Duration = std::time::Duration::from_millis(300);
 
 fn finish_live_ws_bootstrap(
     cx: &mut Cx,
@@ -2795,6 +2803,7 @@ fn finish_live_ws_bootstrap(
     // Retain the base-image lease for the full build independently of optional background publication.
     *base_lease_slot = replay.base_lease;
     let kernel = cx.e.m.kernel.as_mut().expect("the build's kernel");
+    let suffix_len = replay.suffix_imported.len();
     cx.e.m.root_kernels.sources.image = Some(replay.base_image);
     cx.e.m.root_kernels.sources.registered.extend(replay.suffix_registered);
     seed_live_replayed_suffix(&mut cx.e.m.kernel_replayed, &replay.suffix_imported);
@@ -2802,7 +2811,9 @@ fn finish_live_ws_bootstrap(
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
     cx.e.m.root_kernels.sources.trust_log = kernel.trust_log_path().map(std::path::Path::to_path_buf);
 
-    if !allow_restage || await_elapsed < LIVE_WS_RESTAGE_MIN_AWAIT {
+    let worth_restaging = suffix_len >= LIVE_WS_RESTAGE_MIN_SUFFIX
+        || await_elapsed >= LIVE_WS_RESTAGE_MIN_AWAIT;
+    if !allow_restage || !worth_restaging {
         return None;
     }
 
