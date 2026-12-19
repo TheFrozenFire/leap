@@ -941,6 +941,7 @@ struct PendingRepack {
 
 pub(super) struct DepKernelCache {
     pub(super) base_hashes: Vec<crate::artifact::Hash>,
+    pub(super) toolchain_len: usize,
     pub(super) cache_source: std::path::PathBuf,
     pub(super) dep_end: usize,
 }
@@ -3260,16 +3261,17 @@ impl<'a> Zygote<'a> {
         let snapshot_replayed_len = self.cx.e.m.kernel_replayed.len();
         let manifest = {
             let installed = self.cx.e.m.kernel.as_ref().unwrap().installed_sections();
-            (installed.len() >= self.layout.deps && dep_end > self.layout.deps).then(|| {
-                build_dep_kernel_manifest(
-                    self.layout.deps,
-                    &installed[..self.layout.deps],
-                    (self.layout.deps..dep_end).filter_map(|k| {
-                        let k_hash = self.cx.artifacts.kernel_hash(k)?;
-                        Some((k as u32, self.layout.names[k].clone(), dep_hashes[k - self.layout.deps], k_hash))
-                    }),
-                )
-            }).filter(|m| m.modules.len() == dep_end - self.layout.deps)
+            let cfg = self.dep_kernel_cache.as_ref().unwrap();
+            build_dep_kernel_manifest_for_range(
+                installed,
+                cfg.toolchain_len,
+                self.layout.deps,
+                dep_end,
+                &self.layout.names,
+                &cfg.base_hashes,
+                &dep_hashes,
+                &self.cx.artifacts,
+            )
         };
         match self.cx.e.m.kernel.as_mut().unwrap().start_restage(&image) {
             Ok(snapshot_sections) => {
@@ -3509,7 +3511,13 @@ impl<'a> Zygote<'a> {
     /// When this build completed a contiguous canonical-order dependency set (`layout.deps..dep_end`),
     /// finish any in-flight boundary capture or synchronously publish its `kernel.image` + `sections.bin`
     /// under the resulting dependency set's cache key so subsequent builds map it directly.
-    pub(super) fn save_dependency_kernel_image(&mut self, set_hashes: &[crate::artifact::Hash], cache_source: &Path, dep_end: usize) {
+    pub(super) fn save_dependency_kernel_image(
+        &mut self,
+        set_hashes: &[crate::artifact::Hash],
+        toolchain_len: usize,
+        cache_source: &Path,
+        dep_end: usize,
+    ) {
         if self.finish_pending_dep_kernel_restage() || self.dep_kernel_boundary_done {
             return;
         }
@@ -3540,16 +3548,16 @@ impl<'a> Zygote<'a> {
         }
         let dep_manifest = {
             let installed = self.cx.e.m.kernel.as_ref().unwrap().installed_sections();
-            (installed.len() >= self.layout.deps && dep_end > self.layout.deps).then(|| {
-                build_dep_kernel_manifest(
-                    self.layout.deps,
-                    &installed[..self.layout.deps],
-                    (self.layout.deps..dep_end).filter_map(|k| {
-                        let k_hash = self.cx.artifacts.kernel_hash(k)?;
-                        Some((k as u32, self.layout.names[k].clone(), dep_hashes[k - self.layout.deps], k_hash))
-                    }),
-                )
-            }).filter(|m| m.modules.len() == dep_end - self.layout.deps)
+            build_dep_kernel_manifest_for_range(
+                installed,
+                toolchain_len,
+                self.layout.deps,
+                dep_end,
+                &self.layout.names,
+                set_hashes,
+                &dep_hashes,
+                &self.cx.artifacts,
+            )
         };
         let manifest_bytes = dep_manifest.as_ref().and_then(|m| bincode::serialize(m).ok());
         let mut lease = super::cache::Lease::acquire(cache_source, &key);
@@ -5072,6 +5080,68 @@ pub(super) fn build_dep_kernel_manifest(
     }
 }
 
+/// Build and validate a dependency-set kernel manifest covering all non-toolchain modules (`toolchain_len..dep_end`),
+/// including both pre-existing dependencies from a layered base set (`toolchain_len..layout_deps`) and newly built
+/// dependencies (`layout_deps..dep_end`).
+fn build_dep_kernel_manifest_for_range(
+    installed: &[(u32, crate::artifact::Hash)],
+    toolchain_len: usize,
+    layout_deps: usize,
+    dep_end: usize,
+    names: &[String],
+    base_hashes: &[crate::artifact::Hash],
+    dep_hashes: &[crate::artifact::Hash],
+    artifacts: &super::artifacts::Artifacts,
+) -> Option<WsKernelManifest> {
+    build_dep_kernel_manifest_with(
+        installed,
+        toolchain_len,
+        layout_deps,
+        dep_end,
+        names,
+        base_hashes,
+        dep_hashes,
+        |k| artifacts.kernel_hash(k),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_dep_kernel_manifest_with(
+    installed: &[(u32, crate::artifact::Hash)],
+    toolchain_len: usize,
+    layout_deps: usize,
+    dep_end: usize,
+    names: &[String],
+    base_hashes: &[crate::artifact::Hash],
+    dep_hashes: &[crate::artifact::Hash],
+    kernel_hash: impl Fn(usize) -> Option<crate::artifact::Hash>,
+) -> Option<WsKernelManifest> {
+    if installed.len() != dep_end
+        || toolchain_len == 0
+        || toolchain_len > layout_deps
+        || dep_end <= layout_deps
+        || names.len() < dep_end
+        || base_hashes.len() < layout_deps
+        || dep_hashes.len() < dep_end - layout_deps
+    {
+        return None;
+    }
+    let manifest = build_dep_kernel_manifest(
+        toolchain_len,
+        &installed[..toolchain_len],
+        (toolchain_len..dep_end).filter_map(|k| {
+            let art_hash = if k < layout_deps { base_hashes[k] } else { dep_hashes[k - layout_deps] };
+            let k_hash = kernel_hash(k)?;
+            Some((k as u32, names[k].clone(), art_hash, k_hash))
+        }),
+    );
+    if manifest.modules.len() != dep_end - toolchain_len {
+        return None;
+    }
+    validate_ws_manifest_against_sections(&manifest, installed, &installed[..toolchain_len])
+        .then_some(manifest)
+}
+
 pub(super) fn find_ws_kernel(
     cache_source: &Path,
     dep_sections: &[(u32, crate::artifact::Hash)],
@@ -5338,6 +5408,69 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn build_dep_kernel_manifest_for_range_handles_layered_dep_sets() {
+        // Toolchain: 0..2, pre-existing partial dep set: 2..4, newly built deps: 4..6.
+        let names: Vec<String> = ["Init", "Lean", "Batteries.A", "Aesop.B", "Mathlib.C", "Mathlib.D"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let base_hashes = vec![[0x10; 32], [0x11; 32], [0x22; 32], [0x33; 32]];
+        let dep_hashes = vec![[0x44; 32], [0x55; 32]];
+        let k_hashes = vec![[0xa0; 32], [0xa1; 32], [0xa2; 32], [0xa3; 32], [0xa4; 32], [0xa5; 32]];
+        // Newly built deps can be installed in parallel lane order (5 before 4).
+        let installed = vec![
+            (0, k_hashes[0]),
+            (1, k_hashes[1]),
+            (2, k_hashes[2]),
+            (3, k_hashes[3]),
+            (5, k_hashes[5]),
+            (4, k_hashes[4]),
+        ];
+        let manifest = build_dep_kernel_manifest_with(
+            &installed,
+            2,
+            4,
+            6,
+            &names,
+            &base_hashes,
+            &dep_hashes,
+            |k| k_hashes.get(k).copied(),
+        )
+        .expect("layered dependency manifest should validate");
+        assert_eq!(manifest.dep_count, 2);
+        assert_eq!(manifest.modules.len(), 4);
+        assert_eq!(manifest.modules[0].name, "Batteries.A");
+        assert_eq!(manifest.modules[0].artifact, base_hashes[2]);
+        assert_eq!(manifest.modules[2].name, "Mathlib.C");
+        assert_eq!(manifest.modules[2].artifact, dep_hashes[0]);
+        assert_eq!(manifest.modules[3].name, "Mathlib.D");
+        assert_eq!(manifest.modules[3].artifact, dep_hashes[1]);
+
+        // Reject if a non-toolchain section appears inside the toolchain prefix.
+        let bad_prefix = vec![
+            (0, k_hashes[0]),
+            (2, k_hashes[2]),
+            (1, k_hashes[1]),
+            (3, k_hashes[3]),
+            (4, k_hashes[4]),
+            (5, k_hashes[5]),
+        ];
+        assert!(
+            build_dep_kernel_manifest_with(
+                &bad_prefix,
+                2,
+                4,
+                6,
+                &names,
+                &base_hashes,
+                &dep_hashes,
+                |k| k_hashes.get(k).copied(),
+            )
+            .is_none()
+        );
+    }
+
     fn other_image_version(key: &str) -> String {
         let (stem, version) = key.rsplit_once('-').unwrap();
         let mut digest = crate::artifact::of_hex(version).unwrap();
@@ -5400,6 +5533,69 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn build_dep_kernel_manifest_for_range_handles_layered_dep_sets() {
+        // Toolchain: 0..2, pre-existing partial dep set: 2..4, newly built deps: 4..6.
+        let names: Vec<String> = ["Init", "Lean", "Batteries.A", "Aesop.B", "Mathlib.C", "Mathlib.D"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let base_hashes = vec![[0x10; 32], [0x11; 32], [0x22; 32], [0x33; 32]];
+        let dep_hashes = vec![[0x44; 32], [0x55; 32]];
+        let k_hashes = vec![[0xa0; 32], [0xa1; 32], [0xa2; 32], [0xa3; 32], [0xa4; 32], [0xa5; 32]];
+        // Newly built deps can be installed in parallel lane order (5 before 4).
+        let installed = vec![
+            (0, k_hashes[0]),
+            (1, k_hashes[1]),
+            (2, k_hashes[2]),
+            (3, k_hashes[3]),
+            (5, k_hashes[5]),
+            (4, k_hashes[4]),
+        ];
+        let manifest = build_dep_kernel_manifest_with(
+            &installed,
+            2,
+            4,
+            6,
+            &names,
+            &base_hashes,
+            &dep_hashes,
+            |k| k_hashes.get(k).copied(),
+        )
+        .expect("layered dependency manifest should validate");
+        assert_eq!(manifest.dep_count, 2);
+        assert_eq!(manifest.modules.len(), 4);
+        assert_eq!(manifest.modules[0].name, "Batteries.A");
+        assert_eq!(manifest.modules[0].artifact, base_hashes[2]);
+        assert_eq!(manifest.modules[2].name, "Mathlib.C");
+        assert_eq!(manifest.modules[2].artifact, dep_hashes[0]);
+        assert_eq!(manifest.modules[3].name, "Mathlib.D");
+        assert_eq!(manifest.modules[3].artifact, dep_hashes[1]);
+
+        // Reject if a non-toolchain section appears inside the toolchain prefix.
+        let bad_prefix = vec![
+            (0, k_hashes[0]),
+            (2, k_hashes[2]),
+            (1, k_hashes[1]),
+            (3, k_hashes[3]),
+            (4, k_hashes[4]),
+            (5, k_hashes[5]),
+        ];
+        assert!(
+            build_dep_kernel_manifest_with(
+                &bad_prefix,
+                2,
+                4,
+                6,
+                &names,
+                &base_hashes,
+                &dep_hashes,
+                |k| k_hashes.get(k).copied(),
+            )
+            .is_none()
+        );
     }
 
 

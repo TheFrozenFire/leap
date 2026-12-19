@@ -292,7 +292,7 @@ fn build_with(
     let user_cache_source = crate::elab::lean_meta::cache_dir();
     let is_ws_set = matches!(inputs, super::Inputs::Plan { .. })
         && set.dir.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new("ws-sets"));
-    crate::elab::lean_meta::set_allow_startup_pack_create(is_ws_set);
+    crate::elab::lean_meta::set_allow_startup_pack_create(is_ws_set || (*startup_only && set.layers.is_some()));
     let ws_cache_source = user_cache_source.join("ws-snapshots");
     let cache_source = match inputs {
         super::Inputs::Stock { export, .. } => export.as_path(),
@@ -433,8 +433,9 @@ fn build_with(
     let mut early_kernel_hashes: Option<Vec<(u32, crate::artifact::Hash)>> = None;
     let mut early_image_slots: Option<(Vec<u32>, u32)> = None;
     let mut pending_live_ws_placed: Option<Vec<crate::kernel::worker::SectionAt>> = None;
+    let mut ws_snapshot_created = false;
     let early_live_ws = is_ws_set
-        && lanes.is_none()
+        && program_extra.is_empty()
         && stripe.is_none()
         && run_main.is_none()
         && !*startup_only
@@ -471,6 +472,7 @@ fn build_with(
     // On a cold single-module workspace-prefix set, kick off live kernel replay inside `deps_snapshot`
     // as soon as `partial_axioms` and `is_module` are decoded, overlapping replay with snapshot indexing.
     let cache_lease = deps_snapshot_with_hook(&set, &snap, cache_source, &mut |_| {}, &mut |partial_axioms, is_module| {
+        ws_snapshot_created = true;
         if let Some(placed) = pending_live_ws_placed.as_ref()
             && deferred_dep_replay.is_none()
             && let Ok(kernel) = kernel_worker.as_mut()
@@ -564,7 +566,7 @@ fn build_with(
     let kernel_prep = if bootstrap_lease_early.is_some() || deferred_dep_replay.is_some() {
         None
     } else if kernel_worker.is_ok() {
-        let can_project = set.layers.is_some() && stripe.is_none() && run_main.is_none();
+        let can_project = set.layers.is_some() && layout.dep_end == layout.deps && stripe.is_none() && run_main.is_none();
         let prep = if is_ws_set && can_project {
             packed_kernel_image(&set, &layout, cache_source, true, &mut m.root_kernels.sources, &mut artifacts)
                 .unwrap_or_else(|| start_prepare_dependencies(&mut artifacts, &modules, &set, &layout, cache_source, false, &mut m.root_kernels.sources))
@@ -817,23 +819,35 @@ fn build_with(
     let load = crate::instr::raw() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
     // Held to the end of the build, as the dependency snapshot's lease is.
+    let has_early_bootstrap = bootstrap_lease_early.is_some();
     let mut bootstrap_lease = bootstrap_lease_early.or_else(|| kernel_prep.map(|prep| prep.finish()));
     let mut _live_ws_base_lease: Option<std::fs::File> = None;
     startup_phase("dependencies' kernel image", &mut phase);
     // A lanes build's startup ends when the zygote has warmed what the lanes share, just before it forks them.
     // For release packaging include the lazy reads during helper elaboration.
     let capture = matches!(started_list, super::startup_files::Started::Capture(_));
-    if lanes.is_none() && !capture { super::startup_files::record(inputs, &started_list); }
+    if lanes.is_none() && !capture && !*startup_only { super::startup_files::record(inputs, &started_list); }
     cx.unloaded = match kernel_worker {
         Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
         Err(reason) => Some(reason),
     };
     let mut deferred_dep_write: Option<DetachedDepKernelWrite> = None;
-    let defer_kernel_init = lanes.is_some() && program_extra.is_empty() && cx.e.m.kernel.is_some();
+    let defer_kernel_init = lanes.is_some()
+        && program_extra.is_empty()
+        && cx.e.m.kernel.is_some()
+        && deferred_dep_replay.is_none()
+        && !(is_ws_set && has_early_bootstrap);
     if !defer_kernel_init {
         if let Some(replay) = deferred_dep_replay.take() {
             if cx.e.m.kernel.is_some() {
-                deferred_dep_write = finish_live_ws_bootstrap(&mut cx, replay, &mut bootstrap_lease, &mut _live_ws_base_lease);
+                let allow_restage = lanes.is_none() && !ws_snapshot_created;
+                deferred_dep_write = finish_live_ws_bootstrap(
+                    &mut cx,
+                    replay,
+                    &mut bootstrap_lease,
+                    &mut _live_ws_base_lease,
+                    allow_restage,
+                );
             }
         } else if cx.e.m.kernel.is_some() {
             install_dependencies(&mut cx, bootstrap_lease.as_ref().expect("the dependencies' kernel image"));
@@ -870,15 +884,19 @@ fn build_with(
     let mut deferred_ws_restage: Option<super::checkpoint::DetachedWsKernelRestage> = None;
     let out: &Path = if let Some(lanes) = lanes.as_deref() {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
-        let dep_kernel_cache = (matches!(inputs, super::Inputs::Plan { .. })
+        let dep_toolchain_len = set.layers.map_or(layout.deps, |l| l.toolchain);
+        let can_save_dep_kernel = matches!(inputs, super::Inputs::Plan { .. })
             && !toolchain
-            && set.layers.is_none()
+            && !is_ws_set
             && parser_bootstrap.is_none()
+            && cx.e.m.root_kernels.sources.image_slots.is_none();
+        let dep_kernel_cache = (can_save_dep_kernel
             && layout.dep_end > layout.deps
             && cx.e.m.kernel.is_some()
             && (layout.deps..layout.dep_end).all(|k| selected[k]))
             .then(|| super::checkpoint::DepKernelCache {
                 base_hashes: set_hashes[..layout.deps].to_vec(),
+                toolchain_len: dep_toolchain_len,
                 cache_source: cache_source.to_path_buf(),
                 dep_end: layout.dep_end,
             });
@@ -927,8 +945,8 @@ fn build_with(
             None
         };
         if let Some(only_k) = single_k {
-            if only_k >= layout.dep_end && set.layers.is_none() {
-                zygote.save_dependency_kernel_image(&set_hashes, cache_source, layout.dep_end);
+            if only_k >= layout.dep_end && can_save_dep_kernel {
+                zygote.save_dependency_kernel_image(&set_hashes, dep_toolchain_len, cache_source, layout.dep_end);
             }
             deferred_ws_restage = zygote.start_and_detach_ws_kernel_restage();
             drop(zygote);
@@ -970,8 +988,8 @@ fn build_with(
                     .map(|meta| meta.base_key)
                     .unwrap_or_else(|| super::deps::DependencySet::key_of(&set_hashes));
                 zygote.save_persisted_learned(&crate::artifact::hex(&learned_key));
-                if code == 0 && matches!(inputs, super::Inputs::Plan { .. }) && !toolchain && set.layers.is_none() && parser_bootstrap.is_none() {
-                    zygote.save_dependency_kernel_image(&set_hashes, cache_source, layout.dep_end);
+                if code == 0 && can_save_dep_kernel {
+                    zygote.save_dependency_kernel_image(&set_hashes, dep_toolchain_len, cache_source, layout.dep_end);
                 }
                 zygote.finish_pending_ws_kernel_restage();
                 crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
@@ -1047,6 +1065,8 @@ fn build_with(
         &lane_out
         }
     } else if *startup_only {
+        drop(cx.e.m.kernel.take());
+        std::mem::forget(cx);
         return Some(0);
     } else {
         if order.len() == 1
@@ -2713,13 +2733,20 @@ fn build_dep_kernel_image_from_placed(
     DependencyImage { lease, sections: secs }
 }
 
+/// Only persist a ~0.5–1 GiB workspace-prefix kernel image when live replay on an already-warm
+/// workspace-prefix set blocked past startup by at least this long.
+const LIVE_WS_RESTAGE_MIN_AWAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+
 fn finish_live_ws_bootstrap(
     cx: &mut Cx,
     replay: DeferredDepKernelReplay,
     bootstrap_lease: &mut Option<DependencyImage>,
     base_lease_slot: &mut Option<std::fs::File>,
+    allow_restage: bool,
 ) -> Option<DetachedDepKernelWrite> {
+    let await_start = std::time::Instant::now();
     let await_res = cx.e.m.kernel.as_mut().expect("the build's kernel").await_bootstrap_image();
+    let await_elapsed = await_start.elapsed();
     if let Err(e) = await_res {
         eprintln!("workspace prefix kernel image unreadable ({e}); rebuilding dependencies' kernel image");
         let modules = cx.e.m.modules.as_ref().expect("the build's modules");
@@ -2743,6 +2770,10 @@ fn finish_live_ws_bootstrap(
     cx.e.m.root_kernels.sources.imported.extend(replay.suffix_imported);
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
     cx.e.m.root_kernels.sources.trust_log = kernel.trust_log_path().map(std::path::Path::to_path_buf);
+
+    if !allow_restage || await_elapsed < LIVE_WS_RESTAGE_MIN_AWAIT {
+        return None;
+    }
 
     // Stage outside the pruned `ws-snapshots` root (on the same filesystem) with an exclusive lock
     // so `cache::prune` never touches it and future runs sweep any staging dir left by an aborted build.
