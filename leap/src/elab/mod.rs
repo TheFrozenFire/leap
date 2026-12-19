@@ -1238,10 +1238,15 @@ impl<C: Core> Elab<C> {
     }
 
     fn take_aux_registrations(&mut self) -> Vec<AuxRegistration> {
-        if self.aux_restore.iter().all(|r| r.suspended.is_none()) {
+        self.take_aux_registrations_since(0)
+    }
+
+    fn take_aux_registrations_since(&mut self, from: usize) -> Vec<AuxRegistration> {
+        let from = from.min(self.aux_restore.len());
+        if from == 0 && self.aux_restore.iter().all(|r| r.suspended.is_none()) {
             return std::mem::take(&mut self.aux_restore);
         }
-        self.aux_restore.extract_if(.., |r| r.suspended.is_none()).collect()
+        self.aux_restore.extract_if(from.., |r| r.suspended.is_none()).collect()
     }
 
     /// Swap an auxiliary declaration's cached registration with its saved value, without updating `xcache`.
