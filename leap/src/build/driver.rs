@@ -856,6 +856,7 @@ fn build_with(
         .or(preselected_dep_lease)
         .or_else(|| kernel_prep.map(|prep| prep.finish()));
     let mut _fallback_dep_lease: Option<DependencyImage> = None;
+    let mut _ws_kernel_lease: Option<std::fs::File> = None;
     let mut _live_ws_base_lease: Option<std::fs::File> = None;
     startup_phase("dependencies' kernel image", &mut phase);
     // A lanes build's startup ends when the zygote has warmed what the lanes share, just before it forks them.
@@ -942,9 +943,18 @@ fn build_with(
             && cached.is_some()
             && cx.e.m.root_kernels.sources.image_slots.is_none())
             .then_some(cache_source);
+        let can_arm_ws_capture = !defer_kernel_init
+            && is_ws_set
+            && matches!(inputs, super::Inputs::Plan { .. })
+            && !toolchain
+            && parser_bootstrap.is_none()
+            && cached.is_some()
+            && deferred_dep_write.is_none()
+            && cx.e.m.kernel.is_some()
+            && cx.e.m.root_kernels.sources.image_slots.is_none();
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached, dep_kernel_cache, defer_kernel_init, precomputed_user_cache);
         zygote.publish_cached();
-        let _ws_kernel_lease = if defer_kernel_init {
+        if defer_kernel_init {
             let fallback_dep = preselected_ws_fallback_dep.take().unwrap_or_else(|| {
                 let dep_img = bootstrap_lease.as_ref().expect("the dependencies' kernel image");
                 super::checkpoint::WsFallbackDep::Ready {
@@ -952,25 +962,14 @@ fn build_with(
                     sections: dep_img.sections.clone(),
                 }
             });
-            zygote.init_kernel_image(
+            _ws_kernel_lease = zygote.init_kernel_image(
                 fallback_dep,
                 ws_kernel_source,
                 preselected_ws_kernel,
-            )
-        } else {
-            if is_ws_set
-                && matches!(inputs, super::Inputs::Plan { .. })
-                && !toolchain
-                && parser_bootstrap.is_none()
-                && cached.is_some()
-                && deferred_dep_write.is_none()
-                && cx.e.m.kernel.is_some()
-                && cx.e.m.root_kernels.sources.image_slots.is_none()
-            {
-                zygote.arm_ws_kernel_capture(cache_source);
-            }
-            None
-        };
+            );
+        } else if can_arm_ws_capture {
+            zygote.arm_ws_kernel_capture(cache_source);
+        }
         if zygote.remaining_unpublished() > 1 {
             if zygote.is_remaining_chain() {
                 zygote.finish_before_fork();

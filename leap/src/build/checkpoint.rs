@@ -1388,9 +1388,11 @@ struct WsKernelCapture {
     base_entries: Vec<WsKernelManifestEntry>,
     /// True when the build already loaded an existing workspace kernel image (only recapture on large deltas).
     from_ws_image: bool,
-    /// When true (`target_indices` are already-cached prefix hits), hold off installing non-target modules (such
-    /// as newly edited modules finishing in parallel lanes) until `target_indices` settle so the captured
-    /// workspace kernel image never embeds an edited module.
+    /// True when `target_indices` are already-cached prefix hits (never publish a captured image containing
+    /// non-target modules outside `base_entries`).
+    cached_prefix_only: bool,
+    /// While true, hold off installing non-target modules (e.g. newly edited modules finishing in parallel lanes)
+    /// until `target_indices` settle so the captured workspace kernel image never embeds an edited module.
     defer_non_targets: bool,
     started: bool,
 }
@@ -1401,7 +1403,7 @@ impl WsKernelCapture {
         target_indices: Vec<usize>,
         base_entries: Vec<WsKernelManifestEntry>,
         from_ws_image: bool,
-        defer_non_targets: bool,
+        cached_prefix_only: bool,
     ) -> Self {
         let target_set = target_indices.iter().copied().collect();
         Self {
@@ -1410,7 +1412,8 @@ impl WsKernelCapture {
             target_set,
             base_entries,
             from_ws_image,
-            defer_non_targets,
+            cached_prefix_only,
+            defer_non_targets: cached_prefix_only,
             started: false,
         }
     }
@@ -3089,6 +3092,10 @@ impl<'a> Zygote<'a> {
         let mut repack_slots = max_repacks.saturating_sub(self.in_flight_repacks.len());
         let mut deferred_repack = false;
         let mut deferred_for_ws_capture = false;
+        // Collect ready published modules in topological order for this pass so verification and section
+        // parsing can be pipelined across a bounded worker pool ahead of the serial install loop.
+        let mut planned_full = self.settled.clone();
+        let mut planned_repack: Vec<bool> = (0..n).map(|j| self.is_kernel_settled(j)).collect();
         // When capturing a cached workspace prefix, hold off installing non-target modules (e.g. newly built
         // edited modules) until the cached prefix settles and triggers `StartWriteImage`, so the captured image
         // never embeds an edited module that would block reuse on the next edit.
@@ -3096,12 +3103,8 @@ impl<'a> Zygote<'a> {
             &mut self.ws_kernel_capture,
             |k| self.lane.is_published(k),
             |k| needed_elab[k] || needed_repack[k],
-            |k| self.is_kernel_settled(k),
+            |k| planned_repack[k],
         );
-        // Collect ready published modules in topological order for this pass so verification and section
-        // parsing can be pipelined across a bounded worker pool ahead of the serial install loop.
-        let mut planned_full = self.settled.clone();
-        let mut planned_repack: Vec<bool> = (0..n).map(|j| self.is_kernel_settled(j)).collect();
         let mut batch: Vec<BatchItem> = Vec::new();
         let mut skipped_published: Vec<usize> = Vec::new();
         for k in self.layout.deps..n {
@@ -3532,6 +3535,7 @@ impl<'a> Zygote<'a> {
     /// Start an asynchronous helper child to merge `simp_sets` + `simp_data` into `simp-N.bin` off the dispatch path.
     fn restage_simp(&mut self) -> bool {
         if self.any_restage_in_flight() { return false; }
+        if self.ws_kernel_capture.as_ref().is_some_and(|c| !c.started && c.defer_non_targets) { return false; }
         let added = self.cx.e.m.info.added_simp_thms();
         if added < simp_restage_threshold() { return false; }
         self.simp_restages += 1;
@@ -3564,6 +3568,7 @@ impl<'a> Zygote<'a> {
     /// Start an asynchronous helper child to merge `inst_trie` into `inst-N.bin` off the dispatch path.
     fn restage_inst(&mut self) -> bool {
         if self.any_restage_in_flight() { return false; }
+        if self.ws_kernel_capture.as_ref().is_some_and(|c| !c.started && c.defer_non_targets) { return false; }
         let added = self.cx.e.m.info.added_inst_trie_nodes();
         if added < inst_restage_threshold() { return false; }
         self.inst_restages += 1;
@@ -3932,6 +3937,7 @@ impl<'a> Zygote<'a> {
         let dep_end = self.layout.dep_end;
         let replayed = self.cx.e.m.kernel.as_ref().unwrap().replayed_since_image();
         let from_ws_image = capture.from_ws_image;
+        let strict_target_only = capture.cached_prefix_only;
         let cache_source = capture.cache_source.clone();
         let base_entries = capture.base_entries.clone();
         // Only write a ~0.5–1 GiB workspace kernel image when the replayed delta itself is substantial
@@ -3958,6 +3964,13 @@ impl<'a> Zygote<'a> {
             rustc_hash::FxHashMap::with_capacity_and_hasher(ws_len, Default::default());
         for e in base_entries {
             by_idx.insert(e.index, e);
+        }
+        if strict_target_only {
+            let target_set = &self.ws_kernel_capture.as_ref().unwrap().target_set;
+            if installed[dep_end..].iter().any(|&(idx, _)| !by_idx.contains_key(&idx) && !target_set.contains(&(idx as usize))) {
+                self.ws_kernel_capture.as_mut().unwrap().started = true;
+                return;
+            }
         }
         let mut prefix_artifacts = Vec::with_capacity(ws_len);
         for &(idx, k_hash) in &installed[dep_end..] {
