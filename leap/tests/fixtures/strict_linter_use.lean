@@ -113,9 +113,30 @@ where
 -- Moving an async `addDecl`'s snapshot task after a new `childInfo` via `getAndEmptySnapshotTasks`.
 moveBadAxAfterChild
 
+-- Wrapping an async `addDecl`'s task inside a pending `BaseIO.asTask` wrapper still delivers refusal to linters and CLI.
+moveBadAxPending
+
+-- Reversing top-level `snapshotTasks` keeps `sorry` before the kernel refusal for both `theorem` and `def`.
+macro "reverseBadThm" : command => `(
+  theorem revBadThm : True ∧ True := ⟨levelsBad, by sorry⟩
+  reverseTasks
+)
+reverseBadThm
+
+macro "reverseBadDef" : command => `(
+  def revBadDef : True ∧ True := ⟨levelsBad, by sorry⟩
+  reverseTasks
+)
+reverseBadDef
+
 -- Proof-local `logInfo "INNER"` before async kernel refusal: linter sees `[INNER, INNER, err]`, CLI prints `INNER` once.
 theorem probeInner : True := by
   run_tac Lean.logInfo "INNER"
+  exact levelsBad
+
+-- Def body's own `logInfo "INNERDEF"` is inherited by its own `addDecl` task: `[INNERDEF, INNERDEF, err]`.
+def probeInnerDef : True := by
+  run_tac Lean.logInfo "INNERDEF"
   exact levelsBad
 
 -- Earlier sibling `#check Nat` in a macro is NOT inherited by a subsequent top-level `def`'s Core `addDecl` task.
@@ -125,6 +146,16 @@ macro "checkThenBadDef" : command => `(
 )
 
 checkThenBadDef
+
+-- Earlier sibling `#check Nat` in a macro is NOT inherited by a subsequent theorem's proof task (`[Nat : Type, INNER, INNER, err]`).
+macro "checkThenInnerThm" : command => `(
+  #check Nat
+  theorem probeAfterCheck : True := by
+    run_tac Lean.logInfo "INNER2"
+    exact levelsBad
+)
+
+checkThenInnerThm
 
 -- Same macro under outer `Elab.async false`: linters run in place before async proof tasks/refusals.
 set_option Elab.async false

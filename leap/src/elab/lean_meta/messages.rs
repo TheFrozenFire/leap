@@ -14,6 +14,8 @@ use lean_rt::typed::Erased;
 type LeanMsg = lean::BaseMessage<lean::MessageData>;
 /// A Lean `SnapshotTask SnapshotTree` object.
 pub(in crate::elab) type SnapshotTaskObj = Obj<Any>;
+/// A Lean `IO.Ref (Std.HashSet Nat)` tracking matched kernel-check marker IDs.
+pub(in crate::elab) type MatchedMarkersRef = Obj<lean_rt::view::StRef<lean::HashMapRaw<Nat, Any>>>;
 /// Lean's snapshot tasks (`Array (SnapshotTask SnapshotTree)`).
 type Tasks = Array<Any>;
 /// The file a diagnostic is formatted for: its name and `FileMap`.
@@ -696,36 +698,102 @@ impl<C: Core> Elab<C> {
         pushed.is_ok()
     }
 
-    /// Replace kernel-check markers `ids[k]` in `self.messages.snapshot_tasks` (recursing into finished
-    /// child trees) with `replacements[k]`, returning the IDs that were found and replaced.
+    /// Build a Lean `MessageLog` for a refusal task, optionally prepending `inherited.markAllReported`.
+    pub(in crate::elab) fn build_refusal_message_log(
+        &mut self,
+        task: MessageLog,
+        inherited: Option<LeanMessageLog>,
+    ) -> R<Option<LeanMessageLog>> {
+        if task.lean.is_none() && task.len() == 0 {
+            return Ok(None);
+        }
+        let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
+        let rt = &mut meta.rt;
+        let built = (|| {
+            let mut log = match task.lean {
+                Some(l) => l.0,
+                None => lean_rt::calls::message_log_empty(rt)?,
+            };
+            if let Some(orig) = inherited {
+                let marked = lean_rt::calls::message_log_mark_all_reported(rt, orig.0)?;
+                log = lean_rt::calls::message_log_append(rt, marked, log)?;
+            }
+            Ok(LeanMessageLog(log))
+        })();
+        drop(meta);
+        built.map(Some).map_err(|Trap(t)| crate::meta::Ex::error(t))
+    }
+
+    /// Transform `self.messages.snapshot_tasks` (recursing through both finished and pending `BaseIO.asTask`
+    /// wrappers without blocking), appending `replacements[k]` onto marker `ids[k]`, and recording the
+    /// returned `matchedRef` on `self.messages.pending_kernel_markers` so `finish_command_log` verifies
+    /// every refusal after awaiting all tasks.
     pub(in crate::elab) fn replace_snapshot_tasks(
         &mut self,
         ids: &[u64],
-        replacements: Vec<SnapshotTaskObj>,
-    ) -> R<Vec<u64>> {
+        replacements: Vec<LeanMessageLog>,
+        reasons: Vec<String>,
+    ) -> R<()> {
         if ids.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
-        let Some(mut meta) = Meta::enter(self) else { return Ok(Vec::new()) };
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
         let rt = &mut meta.rt;
         let replaced = (|| {
             let tasks = take_owned_snapshot_tasks(rt)?;
             let id_arr = Obj::array_of(ids.iter().map(|&id| Obj::<Nat>::of_u64(id)));
-            let repl_arr = Obj::array_of(replacements.into_iter());
-            let pair = lean_rt::calls::replace_snapshot_tasks(rt, tasks.borrow(), id_arr.borrow(), repl_arr.borrow(), Erased)?;
+            let repl_arr = Obj::array_of(replacements.into_iter().map(|l| l.0));
+            let pair = lean_rt::calls::replace_snapshot_tasks(rt, tasks, id_arr.borrow(), repl_arr.borrow(), Erased)?;
             let new_tasks = pair.borrow().fst().to_owned();
-            let found_arr = pair.borrow().snd();
-            let mut matched = Vec::with_capacity(found_arr.len());
-            for item in found_arr.iter() {
-                if let Some(v) = item.small() {
-                    matched.push(v as u64);
-                }
-            }
+            let matched_ref = pair
+                .borrow()
+                .snd()
+                .as_st_ref::<lean::HashMapRaw<Nat, Any>>()
+                .map_err(Trap)?
+                .to_owned();
             rt.elab().messages.snapshot_tasks = Some(LeanSnapshotTasks(new_tasks));
-            Ok(matched)
+            let pairs: Vec<(u64, String)> = ids.iter().copied().zip(reasons).collect();
+            rt.elab().messages.pending_kernel_markers.push((matched_ref, pairs));
+            Ok(())
         })();
         drop(meta);
         replaced.map_err(|Trap(t)| crate::meta::Ex::error(t))
+    }
+
+    /// Check all deferred `pending_kernel_markers` after `report_snapshot_tasks` has awaited every
+    /// task in `snapshot_tasks`, pushing any genuinely discarded refusal into `suppressed_kernel_refusals`.
+    pub(in crate::elab) fn check_pending_kernel_markers(&mut self) -> R<()> {
+        let pending = std::mem::take(&mut self.messages.pending_kernel_markers);
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let rt = &mut meta.rt;
+        let checked: RuntimeResult<Vec<String>> = (|| {
+            let mut missing = Vec::new();
+            for (matched_ref, pairs) in pending {
+                let id_arr = Obj::array_of(pairs.iter().map(|&(id, _)| Obj::<Nat>::of_u64(id)));
+                let unmatched = lean_rt::calls::unmatched_marker_ids(rt, matched_ref.borrow(), id_arr.borrow(), Erased)?;
+                let mut unmatched_set = rustc_hash::FxHashSet::default();
+                for item in unmatched.borrow().iter() {
+                    if let Some(v) = item.small() {
+                        unmatched_set.insert(v as u64);
+                    }
+                }
+                for (id, reason) in pairs {
+                    if unmatched_set.contains(&id) {
+                        missing.push(reason);
+                    }
+                }
+            }
+            Ok(missing)
+        })();
+        drop(meta);
+        let missing = checked.map_err(|Trap(t)| crate::meta::Ex::error(t))?;
+        for reason in missing {
+            self.messages.push_suppressed_kernel_refusal(reason);
+        }
+        Ok(())
     }
 
     /// Append extra `SnapshotTask`s onto `self.messages.snapshot_tasks` (taking ownership for O(extra.len())).
@@ -774,7 +842,11 @@ impl<C: Core> Elab<C> {
 
     /// Return a completed native task to its caller's `snapshot_tasks` as a Lean `SnapshotTask`, taking
     /// ownership of `snapshot_tasks` so each push is O(1) amortized without copying the existing prefix.
-    pub(in crate::elab) fn append_native_snapshot_task(&mut self, mut task: MessageLog) -> R<()> {
+    /// Preserves the proof node wrapper around child tasks (`MutualDef.lean:1324-1338`) so reordering
+    /// top-level tasks does not rearrange a proof's children; when `marker_id` is `Some(id)`, tags the
+    /// task's `desc` with `"\x00leap.kernel." ++ id` so a `sorry` warning and its later kernel refusal
+    /// stay on the same single `SnapshotTask` (`AddDecl.lean:181-198`).
+    pub(in crate::elab) fn append_native_snapshot_task(&mut self, mut task: MessageLog, marker_id: Option<u64>) -> R<()> {
         self.messages.suppressed_kernel_refusals.append(std::mem::take(&mut task.suppressed_kernel_refusals));
         let has_children = task.snapshot_tasks.as_ref().is_some_and(|t| !t.is_empty());
         if task.len() == 0 && !has_children {
@@ -784,20 +856,18 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let appended = (|| {
             let tasks = take_owned_snapshot_tasks(rt)?;
-            let next = if task.len() == 0 {
-                // Task logged no messages of its own: flatten its child tasks (e.g. kernel-check markers
-                // and `sorry` tasks) directly into `tasks` without wrapping an empty `SnapshotTree`.
-                let children = task.snapshot_tasks.expect("checked non-empty").0;
-                lean_rt::calls::append_snapshot_tasks(rt, tasks, children.borrow())?
+            let log = match task.lean {
+                Some(l) => l.0,
+                None => lean_rt::calls::message_log_empty(rt)?,
+            };
+            let children = match task.snapshot_tasks {
+                Some(t) => t.0,
+                None => Obj::array_of(std::iter::empty()),
+            };
+            let next = if let Some(id) = marker_id {
+                let desc = Obj::<Str>::string_of(&format!("\0leap.kernel.{id}"));
+                lean_rt::calls::append_marked_snapshot_task(rt, tasks, desc, log, children, Erased)?
             } else {
-                let log = match task.lean {
-                    Some(l) => l.0,
-                    None => lean_rt::calls::message_log_empty(rt)?,
-                };
-                let children = match task.snapshot_tasks {
-                    Some(t) => t.0,
-                    None => Obj::array_of(std::iter::empty()),
-                };
                 lean_rt::calls::append_native_snapshot_task(rt, tasks, log, children, Erased)?
             };
             rt.elab().messages.snapshot_tasks = Some(LeanSnapshotTasks(next));

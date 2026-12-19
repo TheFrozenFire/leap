@@ -37,11 +37,34 @@ impl<C: Core> Elab<C> {
         let async_decl = consts.len() == 1 && matches!(consts[0].kind, Kind::Thm { .. } | Kind::Def { .. } | Kind::Opaque { .. } | Kind::Axiom);
         if realized || (async_decl && self.m.opts().elab_async) {
             if async_decl && !realized {
-                self.sorry_task_decls.insert(consts[0].name);
+                let id = self.alloc_decl_kernel_seq();
+                self.sorry_marker_decls.insert(consts[0].name, id);
+                return self.in_task_log_of(None, Some(id), |me| me.log_uses_sorry(reference, exprs));
             }
             return self.in_task_log(|me| me.log_uses_sorry(reference, exprs));
         }
         self.log_uses_sorry(reference, exprs)
+    }
+
+    /// Run `f` inside a fresh Core message log (`Command.liftCoreM`, `Command.lean:292-315`), preserving
+    /// `snapshot_tasks` in place and appending `f`'s messages onto the outer command log on exit so each
+    /// native declaration inherits only its own Core messages (not earlier sibling commands in a macro).
+    pub(crate) fn with_core_messages<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if self.messages.len() == 0 && self.messages.lean.is_none() {
+            return f(self);
+        }
+        let mut outer = std::mem::take(&mut self.messages);
+        let outer_len = outer.len();
+        self.messages.snapshot_tasks = outer.snapshot_tasks.take();
+        self.core_msg_base += outer_len;
+        let r = f(self);
+        self.core_msg_base -= outer_len;
+        let mut core_msgs = std::mem::replace(&mut self.messages, outer);
+        self.messages.snapshot_tasks = core_msgs.snapshot_tasks.take();
+        self.messages.suppressed_kernel_refusals.append(std::mem::take(&mut core_msgs.suppressed_kernel_refusals));
+        self.messages.pending_kernel_markers.extend(std::mem::take(&mut core_msgs.pending_kernel_markers));
+        let merged = self.append_messages(core_msgs);
+        r.and_then(|v| merged.map(|()| v))
     }
 
     /// `f` logging into the message log of a snapshot task the command started, which `report_task_logs` reports
@@ -50,16 +73,16 @@ impl<C: Core> Elab<C> {
     /// records are the task's too: they become messages at its end, after its others (`wrapAsyncAsSnapshot`'s
     /// `addTraceAsMessages`).
     pub(crate) fn in_task_log<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        self.in_task_log_of(None, f)
+        self.in_task_log_of(None, None, f)
     }
 
     /// [`Self::in_task_log`] for the proof task of the asynchronous theorem `decl`, whose kernel check its log keeps
     /// after its messages.
     pub(crate) fn in_decl_task_log<T>(&mut self, decl: crate::name::Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        self.in_task_log_of(Some(decl), f)
+        self.in_task_log_of(Some(decl), None, f)
     }
 
-    fn in_task_log_of<T>(&mut self, decl: Option<crate::name::Name>, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    fn in_task_log_of<T>(&mut self, decl: Option<crate::name::Name>, marker_id: Option<u64>, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         if self.commands_running == 0 {
             return f(self);
         }
@@ -94,7 +117,7 @@ impl<C: Core> Elab<C> {
             self.task_had_err_or_sorry = true;
         }
         if use_snapshot_tasks {
-            self.append_native_snapshot_task(task)?;
+            self.append_native_snapshot_task(task, marker_id)?;
         } else {
             self.task_logs[slot.expect("reserved task log slot")].log = task;
         }
@@ -162,7 +185,7 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let mut ids: Vec<u64> = Vec::new();
-        let mut repls: Vec<super::lean_meta::SnapshotTaskObj> = Vec::new();
+        let mut repls: Vec<super::lean_meta::LeanMessageLog> = Vec::new();
         let mut reasons: Vec<String> = Vec::new();
         let mut unmarked: Vec<super::lean_meta::SnapshotTaskObj> = Vec::new();
 
@@ -176,25 +199,20 @@ impl<C: Core> Elab<C> {
             let mut refusal_log = std::mem::replace(&mut self.messages, saved);
             self.messages.suppressed_kernel_refusals.append(std::mem::take(&mut refusal_log.suppressed_kernel_refusals));
             logged?;
-            if refusal_log.len() > 0
-                && let Some(task) = self.make_native_snapshot_task(refusal_log, inherited)?
-            {
+            if refusal_log.len() > 0 {
                 if let Some(id) = marker_id {
-                    ids.push(id);
-                    repls.push(task);
-                    reasons.push(reason);
-                } else {
+                    if let Some(lean_log) = self.build_refusal_message_log(refusal_log, inherited)? {
+                        ids.push(id);
+                        repls.push(lean_log);
+                        reasons.push(reason);
+                    }
+                } else if let Some(task) = self.make_native_snapshot_task(refusal_log, inherited)? {
                     unmarked.push(task);
                 }
             }
         }
         if !ids.is_empty() {
-            let matched = self.replace_snapshot_tasks(&ids, repls)?;
-            for (id, reason) in ids.into_iter().zip(reasons) {
-                if !matched.contains(&id) {
-                    self.messages.push_suppressed_kernel_refusal(reason);
-                }
-            }
+            self.replace_snapshot_tasks(&ids, repls, reasons)?;
         }
         if !unmarked.is_empty() {
             self.append_extra_snapshot_tasks(unmarked)?;

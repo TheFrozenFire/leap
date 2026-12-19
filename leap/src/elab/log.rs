@@ -199,10 +199,12 @@ pub(crate) struct MessageLog {
     /// report them again (`wrapAsyncAsSnapshot`'s `markAllReported`).
     pub(super) reported_errors: bool,
     /// Uncaught kernel refusals whose diagnostic was suppressed at reporting time (parse-error
-    /// suppression, caller-set `suppressElabErrors`, or `Lean.logAt` synthetic-sorry suppression).
-    /// Kept separate from `entries` so stock message output stays unchanged while build/LSP still
-    /// see the failure.
+    /// suppression, caller-set `suppressElabErrors`, or `Lean.logAt` synthetic-sorry suppression),
+    /// or whose `SnapshotTask` marker was discarded before reporting.
     pub(super) suppressed_kernel_refusals: im::Vector<String>,
+    /// Deferred `(matchedRef, [(markerId, reason)])` pairs from `replace_snapshot_tasks`, checked in
+    /// `finish_command_log` after `report_snapshot_tasks` awaits any pending `BaseIO.asTask` wrappers.
+    pub(super) pending_kernel_markers: Vec<(super::lean_meta::MatchedMarkersRef, Vec<(u64, String)>)>,
 }
 
 #[derive(Default, Clone)]
@@ -447,10 +449,14 @@ impl<C: Core> Elab<C> {
             Some(tasks) => self.report_snapshot_tasks(tasks),
             None => Ok(()),
         };
+        let unmatched_check = self.check_pending_kernel_markers();
         self.render_message_texts();
         let mut extra_errors = Vec::new();
         if let Err(e) = reported {
             extra_errors.push(format!("snapshot tasks: {e}"));
+        }
+        if let Err(e) = unmatched_check {
+            extra_errors.push(format!("kernel check markers: {e:?}"));
         }
         if let Err(e) = refused {
             extra_errors.push(format!("exponent warnings: {e:?}"));
@@ -808,26 +814,29 @@ impl<C: Core> Elab<C> {
             }
             None => {
                 let async_check = self.m.opts().elab_async;
-                let seq = self.alloc_decl_kernel_seq();
-                // Native top-level declarations run in a fresh `Command.liftCoreM` (empty Core message log);
-                // declarations staged inside an active `in_task_log_of` (e.g. a theorem's proof task or a
-                // lifted `where` helper) share the proof task's Core-local message log (`Command.lean:292-315`).
-                let inherited_log = (async_check && self.task_log_depth > 0 && !self.sorry_task_decls.contains(&n))
-                    .then(|| self.messages.lean.clone())
-                    .flatten();
-                let marker_id = if async_check && self.meta_loaded() && self.push_kernel_check_marker(seq) {
-                    Some(seq)
+                if let Some(existing_id) = self.sorry_marker_decls.remove(&n) {
+                    // `warn_if_declaration_uses_sorry` already emitted the marked check task with
+                    // inherited Core messages and the `sorry` warning (`AddDecl.lean:181-198`).
+                    (async_check, Some(existing_id), existing_id, None)
                 } else {
-                    None
-                };
-                (async_check, marker_id, seq, inherited_log)
+                    let seq = self.alloc_decl_kernel_seq();
+                    // Each native declaration runs inside `with_core_messages` (`Command.lean:292-315`),
+                    // so `self.messages.lean` is the declaration's own Core-local message log.
+                    let inherited_log = async_check.then(|| self.messages.lean.clone()).flatten();
+                    let marker_id = if async_check && self.meta_loaded() && self.push_kernel_check_marker(seq) {
+                        Some(seq)
+                    } else {
+                        None
+                    };
+                    (async_check, marker_id, seq, inherited_log)
+                }
             }
         };
         self.decl_kernel.insert(n, super::DeclKernelPos {
             async_check,
             task_logs_at: self.task_logs.len(),
             marker_id,
-            msg_pos: self.messages.len(),
+            msg_pos: self.core_msg_base + self.messages.len(),
             seq,
             inherited_log,
         });

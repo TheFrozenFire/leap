@@ -487,9 +487,13 @@ pub struct Elab<C: Core> {
     task_had_err_or_sorry: bool,
     /// Nesting depth of active `in_task_log_of` scopes.
     task_log_depth: u32,
-    /// Declarations for which `warn_if_declaration_uses_sorry` already emitted a snapshot task carrying
-    /// the command's marked message log, so a subsequent kernel refusal does not inherit it twice.
-    sorry_task_decls: rustc_hash::FxHashSet<Name>,
+    /// Offset of the current `with_core_messages` scope inside the enclosing command's messages
+    /// (`Command.liftCoreM` / `liftTermElabM` isolates `Core.State.messages` per declaration).
+    core_msg_base: usize,
+    /// Declarations for which `warn_if_declaration_uses_sorry` already emitted a marked snapshot task
+    /// carrying the Core-local marked message log and `sorry` warning, keyed to its marker ID so
+    /// `note_decl_kernel` reuses that exact task (`AddDecl.lean:181-198`).
+    sorry_marker_decls: rustc_hash::FxHashMap<Name, u64>,
     /// Core's resolved `Elab.async` flag, marker ID pushed to `Core.State.snapshotTasks`, and inherited message log
     /// while inside `Lean.addDeclCore`, where `message_scope` is unset.
     pub(in crate::elab) live_add_decl: Option<LiveAddDecl>,
@@ -882,11 +886,12 @@ pub struct Elab<C: Core> {
 
 
 impl<C: Core> Elab<C> {
-    /// Allocate the next monotonic kernel-check sequence/marker ID within the current command.
+    /// Allocate a globally unique monotonic kernel-check sequence/marker ID (unique across commands
+    /// and escaped/replayed `IO.Ref` snapshot tasks).
     pub(in crate::elab) fn alloc_decl_kernel_seq(&mut self) -> u64 {
-        let id = self.decl_kernel_seq;
-        self.decl_kernel_seq += 1;
-        id
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_MARKER_ID: AtomicU64 = AtomicU64::new(1);
+        NEXT_MARKER_ID.fetch_add(1, Ordering::Relaxed)
     }
 
     /// Whether the declaration `n` was added under `Elab.async`, its kernel check then a task of its own.
@@ -1042,7 +1047,8 @@ impl<C: Core> Elab<C> {
             task_logs: Vec::new(),
             task_had_err_or_sorry: false,
             task_log_depth: 0,
-            sorry_task_decls: Default::default(),
+            core_msg_base: 0,
+            sorry_marker_decls: Default::default(),
             live_add_decl: None,
             commands_running: 0,
             pending_diagnostics: Default::default(),

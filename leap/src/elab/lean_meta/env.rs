@@ -12726,9 +12726,12 @@ struct AddDecl<'a> {
 /// Lean's `warnIfUsesSorry (decl)` of `addDecl (decl) (forceExpose)` in the caller's Core context and state (`a`,
 /// borrowed), in a snapshot task where `addDecl` checks in a task (`Leap.addDeclWarnIfUsesSorry`): the exception's
 /// result when it throws.
-fn warn_if_uses_sorry<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>) -> R<Option<Obj>> {
-    let r = lean_rt::calls::add_decl_warn_if_uses_sorry(rt, call.decl.to_owned(), call.ctx, call.state, Erased)?;
-    Ok((r.borrow().obj_tag() != 0).then(|| r.erase()))
+fn warn_if_uses_sorry<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, marker_id: u64) -> R<Result<bool, Obj>> {
+    let r = lean_rt::calls::add_decl_warn_if_uses_sorry(rt, Obj::<lean_rt::view::Nat>::of_u64(marker_id), call.decl.to_owned(), call.ctx, call.state, Erased)?;
+    if r.borrow().obj_tag() != 0 {
+        return Ok(Err(r.erase()));
+    }
+    Ok(Ok(r.borrow().erase().field(0).unbox() != 0))
 }
 
 /// `addDecl`, its arguments `a` borrowed. With `Elab.async`, Lean checks a definition, theorem, opaque or axiom in a
@@ -12968,7 +12971,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
     match if d.is_scalar() { 4 } else { d.obj_tag() } {
         0..=3 | 5 => {}
         6 => {
-            if let Some(error) = warn_if_uses_sorry(rt, call)? {
+            if let Err(error) = warn_if_uses_sorry(rt, call, 0)? {
                 return Ok(error);
             }
             return add_inductive_decl(rt, call, nested_frontend);
@@ -12996,15 +12999,15 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
     let added: Vec<Name> = aux.iter().map(|x| x.name).collect();
     super::supersede_hidden(rt, &added).map_err(lean_rt::interp::Trap)?;
     // `warnIfUsesSorry` before the kernel checks the declaration; it logs nothing unless the declaration mentions
-    // `sorryAx`. Track whether it already emitted an async snapshot task carrying the marked Core message log so
-    // a subsequent kernel refusal does not inherit the same messages a second time.
+    // `sorryAx`. Allocate the async marker ID up front so if `warnIfUsesSorry` emits an async task, it tags that
+    // exact same `SnapshotTask` with `marker_id` (`AddDecl.lean:181-198`), keeping warning and refusal together.
+    let pre_marker_id = if async_check && !nested_frontend { Some(rt.elab().alloc_decl_kernel_seq()) } else { None };
     let elab = rt.elab();
     let had_sorry_task = if aux.iter().any(|x| elab.has_sorry(x.ty) || elab.has_sorry(x.value)) {
-        let before_tasks = call.state.get_owned().borrow().snapshot_tasks().len();
-        if let Some(error) = warn_if_uses_sorry(rt, call)? {
-            return Ok(error);
+        match warn_if_uses_sorry(rt, call, pre_marker_id.unwrap_or(0))? {
+            Ok(pushed) => pushed,
+            Err(error) => return Ok(error),
         }
-        call.state.get_owned().borrow().snapshot_tasks().len() > before_tasks
     } else {
         false
     };
@@ -13080,16 +13083,17 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             let d = aux.into_iter().next().expect("one declaration checked after its command");
             let name = d.name;
             let (marker_id, inherited_log) = if async_check {
-                let id = rt.elab().alloc_decl_kernel_seq();
+                let id = pre_marker_id.unwrap_or_else(|| rt.elab().alloc_decl_kernel_seq());
                 let inherited = if !had_sorry_task {
                     let state_obj = state.get_owned();
-                    Some(super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, state_obj.borrow())?))
+                    let log = super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, state_obj.borrow())?);
+                    state.take_with(rt, |rt, st| {
+                        Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, ()))
+                    })?;
+                    Some(log)
                 } else {
                     None
                 };
-                state.take_with(rt, |rt, st| {
-                    Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, ()))
-                })?;
                 (Some(id), inherited)
             } else {
                 (None, None)
@@ -13107,16 +13111,17 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
         }
         let (marker_id, inherited_log) = if async_check {
-            let id = rt.elab().alloc_decl_kernel_seq();
+            let id = pre_marker_id.unwrap_or_else(|| rt.elab().alloc_decl_kernel_seq());
             let inherited = if !had_sorry_task {
                 let state_obj = state.get_owned();
-                Some(super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, state_obj.borrow())?))
+                let log = super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, state_obj.borrow())?);
+                state.take_with(rt, |rt, st| {
+                    Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, ()))
+                })?;
+                Some(log)
             } else {
                 None
             };
-            state.take_with(rt, |rt, st| {
-                Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, ()))
-            })?;
             (Some(id), inherited)
         } else {
             (None, None)
@@ -13198,16 +13203,17 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
         } else {
             let kind = x.kind;
             let (marker_id, inherited_log) = if async_check {
-                let id = rt.elab().alloc_decl_kernel_seq();
+                let id = pre_marker_id.unwrap_or_else(|| rt.elab().alloc_decl_kernel_seq());
                 let inherited = if !had_sorry_task {
                     let state_obj = call.state.get_owned();
-                    Some(super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, state_obj.borrow())?))
+                    let log = super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, state_obj.borrow())?);
+                    call.state.take_with(rt, |rt, st| {
+                        Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, ()))
+                    })?;
+                    Some(log)
                 } else {
                     None
                 };
-                call.state.take_with(rt, |rt, st| {
-                    Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, ()))
-                })?;
                 (Some(id), inherited)
             } else {
                 (None, None)

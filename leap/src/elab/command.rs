@@ -1031,11 +1031,13 @@ impl<C: Core> Elab<C> {
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
         scope.sync(&mut self.m);
-        // `runTermElabM`'s `withSaveInfoContext`.
+        // `runTermElabM`'s `withSaveInfoContext` and `Command.liftCoreM`'s fresh Core message scope.
         let result = self.with_save_info_context(|me| {
-            let r = me.elab_declaration(c, &vars);
-            me.scope = scope;
-            me.file_declaration_add(std::slice::from_ref(c), &[name], &[false], r)
+            me.with_core_messages(|me| {
+                let r = me.elab_declaration(c, &vars);
+                me.scope = scope;
+                me.file_declaration_add(std::slice::from_ref(c), &[name], &[false], r)
+            })
         });
         if result.is_err() {
             let proof_started = self.proof_branch_starts.remove(&name).is_some();
@@ -1164,19 +1166,21 @@ impl<C: Core> Elab<C> {
             let scope = me.scope.clone();
             scope.sync(&mut me.m);
             me.with_command_aux_names(|me| {
-                let r = me.elab_mutual_defs(&mut views, &vars);
-                me.scope = scope;
-                me.file_declaration_add(&cmds, &names, examples, r)?;
-                for (i, d) in cmds.iter().enumerate() {
-                    me.def_deriving(d, names[i])?;
-                }
-                for ((source, &name), &example) in sources.iter().zip(&names).zip(examples) {
-                    if !example {
-                        me.after_compile_ranges.push((name, source.clone()));
+                me.with_core_messages(|me| {
+                    let r = me.elab_mutual_defs(&mut views, &vars);
+                    me.scope = scope;
+                    me.file_declaration_add(&cmds, &names, examples, r)?;
+                    for (i, d) in cmds.iter().enumerate() {
+                        me.def_deriving(d, names[i])?;
                     }
-                }
-                me.log_goals_accomplished_fork(&cmds, &names, examples);
-                Ok(())
+                    for ((source, &name), &example) in sources.iter().zip(&names).zip(examples) {
+                        if !example {
+                            me.after_compile_ranges.push((name, source.clone()));
+                        }
+                    }
+                    me.log_goals_accomplished_fork(&cmds, &names, examples);
+                    Ok(())
+                })
             })
         })
     }

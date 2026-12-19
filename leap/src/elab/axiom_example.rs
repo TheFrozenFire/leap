@@ -11,7 +11,7 @@ impl<C: Core> Elab<C> {
     /// made parameters, added as an axiom, then the declaration's attributes (hook in `file_declaration`).
     pub(super) fn file_axiom(&mut self, c: &Syntax) -> R<()> {
         let name = self.file_decl_name(c)?;
-        self.with_aux_name_base(name, |me| me.file_axiom_named(c, name))
+        self.with_aux_name_base(name, |me| me.with_core_messages(|me| me.file_axiom_named(c, name)))
     }
 
     fn file_axiom_named(&mut self, c: &Syntax, name: Name) -> R<()> {

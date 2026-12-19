@@ -73,6 +73,24 @@ elab "moveBadAxAfterChild" : command => do
   for t in old do
     Lean.Elab.Command.logSnapshotTask t
 
+/-- Forwarded command wrapping an async refused `addDecl` task inside an unfinished `BaseIO.asTask`. -/
+elab "moveBadAxPending" : command => do
+  liftCoreM <| addDecl (.axiomDecl {
+    name := `badAxPending, levelParams := [],
+    type := mkApp (mkConst ``Fin) (mkConst `badType), isUnsafe := false
+  })
+  let old ← liftCoreM Core.getAndEmptySnapshotTasks
+  let task ← BaseIO.asTask do
+    IO.sleep 100
+    return Lean.Language.SnapshotTree.mk { diagnostics := .empty } old
+  Lean.Elab.Command.logSnapshotTask { stx? := none, task, cancelTk? := none }
+
+/-- Forwarded command reversing `Core.State.snapshotTasks`. -/
+elab "reverseTasks" : command => do
+  let old ← liftCoreM Core.getAndEmptySnapshotTasks
+  for t in old.reverse do
+    Lean.Elab.Command.logSnapshotTask t
+
 /-- Forwarded command logging a snapshot task then calling `addDecl` under a Core-local `Elab.async true`. -/
 elab "childThenAsyncBadAx" : command => do
   let act ← Lean.Elab.Command.wrapAsyncAsSnapshot (fun (_ : Unit) => logInfo "CHILD_BEFORE_ASYNC_AX") none
@@ -136,7 +154,8 @@ def reportedOrderLinter : Linter where
   run stx := do
     let s := stx.prettyPrint.pretty
     if s == "cmdOrderProbe" || s == "logAThenBadAx" || s == "checkThenBadDef"
-        || s.startsWith "theorem probeInner" then
+        || s == "checkThenInnerThm"
+        || s.startsWith "theorem probeInner" || s.startsWith "def probeInnerDef" then
       let reps ← (← get).messages.reported.toArray.mapM fun m => do
         let sev := match m.severity with
           | .information => "info"

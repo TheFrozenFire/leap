@@ -1550,7 +1550,6 @@ impl LspSession {
                 let PendingKernel { snap_idx, cmd_start: prev_cmd_start, env_len: prev_env_len, expected_depth, extra_names, lint } = $pk;
                 if is_cancelled() {
                     pending_import_lints.clear();
-                    pending_kernel = None;
                     self.cx.e.suppress_elab_errors = false;
                     let last_idx = snap_idx.saturating_sub(1);
                     let valid_end = self.snapshots[last_idx].raw_end.min(new_text.len());
@@ -1588,7 +1587,6 @@ impl LspSession {
                 }
                 if is_cancelled() {
                     pending_import_lints.clear();
-                    pending_kernel = None;
                     self.cx.e.suppress_elab_errors = false;
                     let last_idx = snap_idx.saturating_sub(1);
                     let valid_end = self.snapshots[last_idx].raw_end.min(new_text.len());
