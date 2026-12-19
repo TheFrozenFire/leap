@@ -5192,6 +5192,21 @@ impl<'a> SimpRunner<'a> {
         }
     }
 
+    fn attach_code_decls_raw(
+        decls: &[Obj<LcnfCodeDecl>],
+        mut code: Obj<LcnfCode>,
+    ) -> Obj<LcnfCode> {
+        for decl in decls.iter().rev() {
+            code = match decl.borrow().view() {
+                LcnfCodeDeclView::Let(d) => Obj::<LcnfCode>::let_(d.decl().to_owned(), code),
+                LcnfCodeDeclView::Fun(d) => Obj::<LcnfCode>::fun(d.decl().to_owned(), code),
+                LcnfCodeDeclView::Jp(d) => Obj::<LcnfCode>::jp(d.decl().to_owned(), code),
+                _ => unreachable!("pure CodeDecl in attach_code_decls_raw"),
+            };
+        }
+        code
+    }
+
     fn jp_mk_aux_jp_decl<C: Core>(
         &mut self,
         rt: &mut Rt<MetaHost<C>>,
@@ -5260,7 +5275,7 @@ impl<'a> SimpRunner<'a> {
                 new_decls.push(Obj::<LcnfCodeDecl>::let_(nd));
             }
             let new_k = self.intr_code_with_memo(rt, &mut sub, &mut memo, k)?;
-            let value = self.attach_code_decls(&new_decls, new_k);
+            let value = Self::attach_code_decls_raw(&new_decls, new_k);
             let decl = self.jp_mk_aux_jp_decl(rt, Obj::array_of(params_new.into_iter()), value)?;
             Ok(JpCasesAlt { decl, default, depends_on_discr })
         })();
@@ -5458,11 +5473,11 @@ impl<'a> SimpRunner<'a> {
                     ));
                     let code_decls: SmallVec<[Obj<LcnfCodeDecl>; 4]> =
                         let_decls.into_iter().map(Obj::<LcnfCodeDecl>::let_).collect();
-                    let new_val = self.attach_code_decls(&code_decls, new_cases);
+                    let new_val = Self::attach_code_decls_raw(&code_decls, new_cases);
                     let nd = self.update_fun_decl(decl, decl.type_().to_owned(), decl.params().to_owned(), new_val);
                     let nk = self.jp_visit(rt, c.k(), info_map, ctor_to_alt, discr_map)?;
                     let jp_code = Obj::<LcnfCode>::jp(nd, nk);
-                    return Ok(self.attach_code_decls(&jp_alt_decls, jp_code));
+                    return Ok(Self::attach_code_decls_raw(&jp_alt_decls, jp_code));
                 }
                 let nv = self.jp_visit(rt, decl.value(), info_map, ctor_to_alt, discr_map)?;
                 let nd = self.update_fun_decl(decl, decl.type_().to_owned(), decl.params().to_owned(), nv);
