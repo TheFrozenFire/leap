@@ -2060,7 +2060,6 @@ mod tests {
     /// its cause.
     #[test]
     fn replay_after_ends_the_build_on_a_cache_failure() {
-        use std::os::unix::process::ExitStatusExt;
         let dir = std::env::temp_dir().join(format!("leap-replay-cache-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -2069,7 +2068,8 @@ mod tests {
         let message = "error: the leap cache: module M is not complete here and could not be completed: offline";
         fs::write(dir.join(super::super::partial::FAILURE_FILE), message).unwrap();
         let (mut failures, mut outside) = (Failures::new(), 0u32);
-        let exit = ExitStatus::from_raw(super::super::partial::EXIT << 8);
+        // The status of a process that ended on a cache failure.
+        let exit = std::process::Command::new("sh").arg("-c").arg(format!("exit {}", super::super::partial::EXIT)).status().unwrap();
         let ended = replay_after(exit, false, &panic_file, &active_file, &mut failures, &mut outside, &out).unwrap().unwrap();
         assert_eq!(ended.code, super::super::partial::EXIT);
         assert_eq!(ended.detail.as_deref(), Some(message));
