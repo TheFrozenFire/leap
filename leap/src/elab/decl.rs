@@ -617,13 +617,18 @@ impl<C: Core> Elab<C> {
         let saved_transparency = self.m.transparency();
         self.m.set_transparency(crate::meta::Transparency::Default);
         let hb = self.m.enter_realization_heartbeats();
-        let r = self.as_realization_of(owner, |me| me.in_task_log(|me| me.with_realization_quot_context(|me| me.with_fresh_aux_name_base(base, realize))));
+        let mut r = self.as_realization_of(owner, |me| me.in_task_log(|me| me.with_realization_quot_context(|me| me.with_fresh_aux_name_base(base, realize))));
         self.m.leave_realization_heartbeats(hb);
         self.m.set_transparency(saved_transparency);
         self.info.enabled = info_enabled;
         self.in_imported_realization = prev_imp;
         if imported_owner {
             self.realization_local_consts = prev_local;
+        }
+        if fresh && r.is_ok()
+            && let Err(x) = self.commit_realization_aux(&start)
+        {
+            r = Err(x);
         }
         self.branch_realized = saved_branch;
         self.realization_matcher_skip = prev_mskip;
@@ -1143,7 +1148,10 @@ impl<C: Core> Elab<C> {
             let global = additions.iter().find(|a| !a.arg(0).has_atom("local"));
             for ident in &idents {
                 let decl = self.attribute_target(ident)?;
+                let before = self.aux_decls.len();
                 self.realize_reserved(decl)?;
+                self.commit_aux_since(before)?;
+                self.publish_pending_entries();
                 // `elabAttr`: the declaration is a dependency, exported unless it is private or every attribute local.
                 let exporting = !self.m.st_ref().names.is_private(decl) && global.is_some();
                 self.with_exporting(exporting, |me| me.record_extra_mod_use_from_decl(decl, false))?;
