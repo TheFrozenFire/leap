@@ -47,7 +47,7 @@ counts() {
 }
 # measure FILE: the row of the module in FILE, into OUT/NAME/stat/MODULE.json.
 measure() {
-  local f=$1 m tmp ok=true row native precompile part= c=() opts libs compile link dynlib parts step a i
+  local f=$1 m ok=true row native precompile part= c=() opts libs compile link dynlib parts step a i
   m=${f%.lean}; m=${m//\//.}
   [ -s "$out/stat/$m.json" ] && return 0
   mapfile -d "" -t opts < <(jq -j --arg module "$m" '.[$module].settings[] | ("-D" + .name + "=" + (.value | tostring)), "\u0000"' "$out/lake-options.json")
