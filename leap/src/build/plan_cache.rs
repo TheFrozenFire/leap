@@ -148,7 +148,7 @@ pub(crate) fn now() -> i64 {
 
 /// What each observation of a resolver's run gives, in the order of its [`Observed`], with the read files' stamps
 /// when it was taken (`taken`), which the comparison of two snapshots ([`Snapshot::same`]) leaves out.
-const CACHE_BIN_MAGIC: &[u8; 8] = b"LPCB0002";
+const CACHE_BIN_MAGIC: &[u8; 8] = b"LPCB0003";
 const CACHE_BIN_FILE: &str = "cache.bin";
 const CACHE_BIN_MIN_MODULES: usize = 32;
 
@@ -208,6 +208,7 @@ struct CacheBin {
     observed_stamp: Stamp,
     snapshot_stamp: Stamp,
     plan_stamp: Stamp,
+    plan_hash: [u8; 32],
     observed: ObservedBin,
     snapshot: Snapshot,
     plan: super::plan::PlanBin,
@@ -221,7 +222,7 @@ fn entry_json_stamps(entry: &Path) -> Option<(Stamp, Stamp, Stamp)> {
     ))
 }
 
-fn read_cache_bin(entry: &Path) -> Option<(Observed, Snapshot, Plan, (Stamp, Stamp, Stamp))> {
+fn read_cache_bin(entry: &Path) -> Option<(Observed, Snapshot, Plan, [u8; 32], (Stamp, Stamp, Stamp))> {
     let bytes = std::fs::read(entry.join(CACHE_BIN_FILE)).ok()?;
     let stamps = entry_json_stamps(entry)?;
     let (obs_s, snap_s, plan_s) = stamps;
@@ -231,10 +232,10 @@ fn read_cache_bin(entry: &Path) -> Option<(Observed, Snapshot, Plan, (Stamp, Sta
         return None;
     }
     let plan = bin.plan.into_plan().ok()?;
-    Some((bin.observed.into_observed(), bin.snapshot, plan, stamps))
+    Some((bin.observed.into_observed(), bin.snapshot, plan, bin.plan_hash, stamps))
 }
 
-fn write_cache_bin(entry: &Path, observed: &Observed, snapshot: &Snapshot, plan: &Plan) {
+fn write_cache_bin(entry: &Path, observed: &Observed, snapshot: &Snapshot, plan: &Plan, plan_hash: [u8; 32]) {
     if plan.modules.len() < CACHE_BIN_MIN_MODULES {
         return;
     }
@@ -245,6 +246,7 @@ fn write_cache_bin(entry: &Path, observed: &Observed, snapshot: &Snapshot, plan:
         observed_stamp,
         snapshot_stamp,
         plan_stamp,
+        plan_hash,
         observed: ObservedBin::from_observed(observed),
         snapshot: snapshot.clone(),
         plan: super::plan::PlanBin::from_plan(plan),
@@ -290,6 +292,26 @@ impl Snapshot {
         self.read == other.read && self.listed == other.listed && self.stat == other.stat && self.lstat == other.lstat
             && self.real == other.real && self.env == other.env && self.spawned == other.spawned
     }
+
+    /// Whether any read file or listed directory in this snapshot was modified after `cutoff_ns` (or changed mid-read).
+    pub(crate) fn any_modified_after(&self, observed: &Observed, cutoff_ns: i64) -> bool {
+        let file_changed = self.stamps.iter().zip(&self.read).any(|(st, content)| match (st, content) {
+            (Some(s), _) => s.modified > cutoff_ns,
+            (None, Content::Hash(_) | Content::Header(_)) => true,
+            (None, Content::Kind(_)) => false,
+        });
+        file_changed || observed.listed.iter().any(|dir| stamp(dir).is_some_and(|s| s.modified > cutoff_ns))
+    }
+}
+
+/// Canonical directory-entry digest shared by `plan_cache` snapshots and `plan` glob walks.
+pub(crate) fn hash_dir_entries(names: &mut [std::ffi::OsString]) -> String {
+    names.sort();
+    let mut h = blake3::Hasher::new();
+    for n in names.iter() {
+        h.update(n.as_encoded_bytes()).update(b"\0");
+    }
+    h.finalize().to_hex().to_string()
 }
 
 /// What a read file holds: its bytes' hash, the header of a workspace module's source, or no file's contents.
@@ -501,17 +523,20 @@ pub fn snapshot(o: &Observed, plan: &Plan, recorded: Option<&Snapshot>, given: &
     snapshot_with(o, &plan.modules.iter().map(|m| m.file.as_path()).collect(), recorded, given)
 }
 
-/// What the observations `o` give now, using pre-captured reads `captured` (taken starting at `captured_taken`)
-/// when available and reading the rest from disk, with the files of `sources` recorded by their headers; none when
-/// the run started a process other than a query.
+/// What the observations `o` give now, consuming pre-captured reads `captured_reads` and directory digests
+/// `captured_listed` (taken starting at `captured_taken`), reusing any already-validated observations from `base`
+/// (such as a workspace catalog snapshot captured before header scanning), and reading only remaining entries from
+/// disk. Returns `None` when the run started a process other than a query.
 pub(crate) fn snapshot_captured(
     o: &Observed,
     sources: &HashSet<&Path>,
     captured_taken: Option<i64>,
-    captured: &rustc_hash::FxHashMap<PathBuf, CapturedRead>,
+    captured_reads: &mut rustc_hash::FxHashMap<PathBuf, CapturedRead>,
+    captured_listed: &mut rustc_hash::FxHashMap<PathBuf, Option<String>>,
+    base: Option<(&Observed, &Snapshot)>,
     given: &[(&str, String)],
 ) -> Option<Snapshot> {
-    snapshot_with_captured(o, sources, None, captured_taken, Some(captured), given)
+    snapshot_with_captured(o, sources, None, captured_taken, Some(captured_reads), Some(captured_listed), base, given)
 }
 
 /// What the observations `o` of a cached value give now, with no source-header files; none when the run started a
@@ -524,32 +549,79 @@ pub(crate) fn snapshot_value(o: &Observed, given: &[(&str, String)]) -> Option<S
 /// other than a query. A read file whose stamp is the one `recorded` holds, from before [`RACY`] of it, holds what
 /// `recorded` says.
 fn snapshot_with(o: &Observed, sources: &HashSet<&Path>, recorded: Option<&Snapshot>, given: &[(&str, String)]) -> Option<Snapshot> {
-    snapshot_with_captured(o, sources, recorded, None, None, given)
+    snapshot_with_captured(o, sources, recorded, None, None, None, None, given)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn snapshot_with_captured(
     o: &Observed,
     sources: &HashSet<&Path>,
     recorded: Option<&Snapshot>,
     captured_taken: Option<i64>,
-    captured: Option<&rustc_hash::FxHashMap<PathBuf, CapturedRead>>,
+    mut captured_reads: Option<&mut rustc_hash::FxHashMap<PathBuf, CapturedRead>>,
+    mut captured_listed: Option<&mut rustc_hash::FxHashMap<PathBuf, Option<String>>>,
+    base: Option<(&Observed, &Snapshot)>,
     given: &[(&str, String)],
 ) -> Option<Snapshot> {
     if !o.spawned.iter().all(is_query) {
         return None;
     }
-    let taken = captured_taken.map_or_else(now, |t| t.min(now()));
-    let reads: Vec<(usize, &PathBuf)> = o.read.iter().enumerate().collect();
-    let (stamps, read): (Vec<_>, Vec<_>) = super::par::map(&reads, |&(i, path)| {
-        if let Some(cap) = captured.and_then(|m| m.get(path)) {
-            return (cap.stamp, cap.content.clone());
+    let mut taken = now();
+    if let Some(t) = captured_taken {
+        taken = taken.min(t);
+    }
+    if let Some((_, bs)) = base {
+        taken = taken.min(bs.taken);
+    }
+
+    let base_read: rustc_hash::FxHashMap<&Path, (Option<Stamp>, &Content)> = base
+        .map(|(bo, bs)| {
+            bo.read
+                .iter()
+                .zip(bs.stamps.iter().zip(&bs.read))
+                .map(|(p, (&st, c))| (p.as_path(), (st, c)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let base_listed: rustc_hash::FxHashMap<&Path, &Option<String>> = base
+        .map(|(bo, bs)| bo.listed.iter().zip(&bs.listed).map(|(p, l)| (p.as_path(), l)).collect())
+        .unwrap_or_default();
+    let base_stat: rustc_hash::FxHashMap<&Path, Kind> = base
+        .map(|(bo, bs)| bo.stat.iter().zip(&bs.stat).map(|(p, &k)| (p.as_path(), k)).collect())
+        .unwrap_or_default();
+    let base_lstat: rustc_hash::FxHashMap<&Path, Kind> = base
+        .map(|(bo, bs)| bo.lstat.iter().zip(&bs.lstat).map(|(p, &k)| (p.as_path(), k)).collect())
+        .unwrap_or_default();
+    let base_real: rustc_hash::FxHashMap<&Path, &Option<PathBuf>> = base
+        .map(|(bo, bs)| bo.real.iter().zip(&bs.real).map(|(p, r)| (p.as_path(), r)).collect())
+        .unwrap_or_default();
+    let base_env: rustc_hash::FxHashMap<&str, &Option<String>> = base
+        .map(|(bo, bs)| bo.env.iter().zip(&bs.env).map(|(k, v)| (k.as_str(), v)).collect())
+        .unwrap_or_default();
+    let base_spawned: Vec<(&Spawn, &(Option<i32>, String))> = base
+        .map(|(bo, bs)| bo.spawned.iter().zip(&bs.spawned).collect())
+        .unwrap_or_default();
+
+    // Consume pre-captured reads without cloning, then fill only remaining paths in parallel.
+    let mut pre_reads: Vec<Option<(Option<Stamp>, Content)>> = Vec::with_capacity(o.read.len());
+    let mut pending_reads: Vec<(usize, &PathBuf)> = Vec::new();
+    for (i, path) in o.read.iter().enumerate() {
+        if let Some(cap) = captured_reads.as_deref_mut().and_then(|m| m.remove(path)) {
+            pre_reads.push(Some((cap.stamp, cap.content)));
+        } else if let Some(&(st, content)) = base_read.get(path.as_path()) {
+            pre_reads.push(Some((st, content.clone())));
+        } else {
+            pre_reads.push(None);
+            pending_reads.push((i, path));
         }
+    }
+    let computed_reads: Vec<(usize, Option<Stamp>, Content)> = super::par::map(&pending_reads, |&(i, path)| {
         let s1 = stamp(path);
         let kept = recorded.zip(s1).and_then(|(r, s)| {
             (r.stamps.get(i) == Some(&Some(s)) && s.settled(r.taken)).then(|| r.read[i].clone())
         });
         if let Some(content) = kept {
-            return (s1, content);
+            return (i, s1, content);
         }
         let content = match std::fs::read(path) {
             Ok(bytes)
@@ -561,29 +633,97 @@ fn snapshot_with_captured(
             Err(_) => Content::Kind(kind(std::fs::metadata(path))),
         };
         let s2 = stamp(path);
-        (if s1 == s2 { s1 } else { None }, content)
-    }).into_iter().unzip();
-    let dirs: Vec<&PathBuf> = o.listed.iter().collect();
-    let listed = super::par::map(&dirs, |dir| {
-        let mut names: Vec<_> = std::fs::read_dir(dir).ok()?.map(|e| e.map(|e| e.file_name())).collect::<Result<_, _>>().ok()?;
-        names.sort();
-        let mut h = blake3::Hasher::new();
-        for n in names {
-            h.update(n.as_encoded_bytes()).update(b"\0");
-        }
-        Some(h.finalize().to_hex().to_string())
+        (i, if s1 == s2 { s1 } else { None }, content)
     });
-    Some(Snapshot {
-        taken,
-        stamps,
-        read,
-        listed,
-        stat: super::par::map(&o.stat.iter().collect::<Vec<_>>(), |p| kind(std::fs::metadata(p))),
-        lstat: super::par::map(&o.lstat.iter().collect::<Vec<_>>(), |p| kind(std::fs::symlink_metadata(p))),
-        real: canonicalize_paths(&o.real.iter().collect::<Vec<_>>()),
-        env: o.env.iter().map(|n| given.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone()).or_else(|| std::env::var(n).ok())).collect(),
-        spawned: super::par::map(&o.spawned, run_query),
-    })
+    for (i, st, content) in computed_reads {
+        pre_reads[i] = Some((st, content));
+    }
+    let (stamps, read): (Vec<_>, Vec<_>) = pre_reads
+        .into_iter()
+        .map(|e| e.expect("every read slot populated"))
+        .unzip();
+
+    let mut pre_listed: Vec<Option<Option<String>>> = Vec::with_capacity(o.listed.len());
+    let mut pending_dirs: Vec<(usize, &PathBuf)> = Vec::new();
+    for (i, dir) in o.listed.iter().enumerate() {
+        if let Some(cap) = captured_listed.as_deref_mut().and_then(|m| m.remove(dir)) {
+            pre_listed.push(Some(cap));
+        } else if let Some(&l) = base_listed.get(dir.as_path()) {
+            pre_listed.push(Some(l.clone()));
+        } else {
+            pre_listed.push(None);
+            pending_dirs.push((i, dir));
+        }
+    }
+    let computed_dirs: Vec<(usize, Option<String>)> = super::par::map(&pending_dirs, |&(i, dir)| {
+        let digest = std::fs::read_dir(dir)
+            .ok()
+            .and_then(|rd| rd.map(|e| e.map(|e| e.file_name())).collect::<Result<Vec<_>, _>>().ok())
+            .map(|mut names| hash_dir_entries(&mut names));
+        (i, digest)
+    });
+    for (i, digest) in computed_dirs {
+        pre_listed[i] = Some(digest);
+    }
+    let listed: Vec<Option<String>> = pre_listed
+        .into_iter()
+        .map(|e| e.expect("every listed slot populated"))
+        .collect();
+
+    let stat_paths: Vec<&PathBuf> = o.stat.iter().collect();
+    let stat = super::par::map(&stat_paths, |p| {
+        base_stat.get(p.as_path()).copied().unwrap_or_else(|| kind(std::fs::metadata(p)))
+    });
+    let lstat_paths: Vec<&PathBuf> = o.lstat.iter().collect();
+    let lstat = super::par::map(&lstat_paths, |p| {
+        base_lstat.get(p.as_path()).copied().unwrap_or_else(|| kind(std::fs::symlink_metadata(p)))
+    });
+
+    let mut real: Vec<Option<PathBuf>> = Vec::with_capacity(o.real.len());
+    let mut pending_real_idx: Vec<usize> = Vec::new();
+    let mut pending_real_paths: Vec<&PathBuf> = Vec::new();
+    for (i, p) in o.real.iter().enumerate() {
+        if let Some(&r) = base_real.get(p.as_path()) {
+            real.push(r.clone());
+        } else {
+            real.push(None);
+            pending_real_idx.push(i);
+            pending_real_paths.push(p);
+        }
+    }
+    if !pending_real_paths.is_empty() {
+        for (idx, resolved) in pending_real_idx.into_iter().zip(canonicalize_paths(&pending_real_paths)) {
+            real[idx] = resolved;
+        }
+    }
+
+    let env = o
+        .env
+        .iter()
+        .map(|n| {
+            base_env
+                .get(n.as_str())
+                .map(|v| (*v).clone())
+                .unwrap_or_else(|| {
+                    given
+                        .iter()
+                        .find(|(k, _)| k == n)
+                        .map(|(_, v)| v.clone())
+                        .or_else(|| std::env::var(n).ok())
+                })
+        })
+        .collect();
+
+    let spawned_list: Vec<&Spawn> = o.spawned.iter().collect();
+    let spawned = super::par::map(&spawned_list, |sp| {
+        base_spawned
+            .iter()
+            .find(|(k, _)| k == sp)
+            .map(|(_, v)| (*v).clone())
+            .unwrap_or_else(|| run_query(sp))
+    });
+
+    Some(Snapshot { taken, stamps, read, listed, stat, lstat, real, env, spawned })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -593,6 +733,7 @@ fn validate_and_touch_parsed(
     observed: Observed,
     recorded: Snapshot,
     p: Plan,
+    plan_hash: [u8; 32],
     given: &[(&str, String)],
     from_bin: bool,
     loaded_stamps: (Stamp, Stamp, Stamp),
@@ -612,7 +753,7 @@ fn validate_and_touch_parsed(
                 if std::fs::rename(&staging, entry.join("snapshot.json")).is_err() {
                     let _ = std::fs::remove_file(&staging);
                 } else {
-                    write_cache_bin(entry, &observed, &now, &p);
+                    write_cache_bin(entry, &observed, &now, &p, plan_hash);
                 }
             } else {
                 let _ = std::fs::remove_file(&staging);
@@ -623,7 +764,7 @@ fn validate_and_touch_parsed(
         if let Ok(_guard) = lock_dir(plans, true)
             && entry_json_stamps(entry) == Some(loaded_stamps)
         {
-            write_cache_bin(entry, &observed, &recorded, &p);
+            write_cache_bin(entry, &observed, &recorded, &p, plan_hash);
             let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
         }
     } else if let Ok(_guard) = lock_dir(plans, false) {
@@ -637,18 +778,24 @@ fn validate_and_touch_parsed(
 /// [`snapshot`]. Safe under concurrent stores, refreshes, and eviction across processes and threads: returns `None`
 /// if `entry` is absent or evicted rather than panicking, and never writes a shared `plan.json` outside the cache.
 pub fn lookup(entry: &Path, given: &[(&str, String)]) -> Option<Plan> {
+    lookup_with_hash(entry, given).map(|(p, _)| p)
+}
+
+/// Like [`lookup`], also returning the BLAKE3 hash of the cached `plan.json` bytes so later targeted refreshes
+/// ([`refresh_file`]) can verify the entry still holds the same plan.
+pub(crate) fn lookup_with_hash(entry: &Path, given: &[(&str, String)]) -> Option<(Plan, [u8; 32])> {
     let plans = entry.parent()?;
     if !plans.is_dir() {
         return None;
     }
     enum Loaded {
-        Bin(Observed, Snapshot, Plan, (Stamp, Stamp, Stamp)),
+        Bin(Observed, Snapshot, Plan, [u8; 32], (Stamp, Stamp, Stamp)),
         Json(Vec<u8>, Vec<u8>, Vec<u8>, (Stamp, Stamp, Stamp)),
     }
     let loaded = {
         let _guard = lock_dir(plans, false).ok()?;
-        if let Some((observed, recorded, p, stamps)) = read_cache_bin(entry) {
-            Loaded::Bin(observed, recorded, p, stamps)
+        if let Some((observed, recorded, p, plan_hash, stamps)) = read_cache_bin(entry) {
+            Loaded::Bin(observed, recorded, p, plan_hash, stamps)
         } else {
             let stamps = entry_json_stamps(entry)?;
             let observed_bytes = std::fs::read(entry.join("observed.json")).ok()?;
@@ -657,16 +804,18 @@ pub fn lookup(entry: &Path, given: &[(&str, String)]) -> Option<Plan> {
             Loaded::Json(observed_bytes, snapshot_bytes, plan_bytes, stamps)
         }
     };
-    let (observed, recorded, p, from_bin, stamps) = match loaded {
-        Loaded::Bin(observed, recorded, p, stamps) => (observed, recorded, p, true, stamps),
+    let (observed, recorded, p, plan_hash, from_bin, stamps) = match loaded {
+        Loaded::Bin(observed, recorded, p, plan_hash, stamps) => (observed, recorded, p, plan_hash, true, stamps),
         Loaded::Json(observed_bytes, snapshot_bytes, plan_bytes, stamps) => {
             let observed: Observed = serde_json::from_slice(&observed_bytes).ok()?;
             let recorded: Snapshot = serde_json::from_slice(&snapshot_bytes).ok()?;
             let p: Plan = serde_json::from_slice(&plan_bytes).ok()?;
-            (observed, recorded, p, false, stamps)
+            let plan_hash = *blake3::hash(&plan_bytes).as_bytes();
+            (observed, recorded, p, plan_hash, false, stamps)
         }
     };
-    validate_and_touch_parsed(plans, entry, observed, recorded, p, given, from_bin, stamps)
+    let plan = validate_and_touch_parsed(plans, entry, observed, recorded, p, plan_hash, given, from_bin, stamps)?;
+    Some((plan, plan_hash))
 }
 
 /// Look up any valid cached plan in `plans` matching `context` ([`context_key`]) that contains a module with exact
@@ -706,11 +855,11 @@ pub fn lookup_for_file(
             if ctx != context {
                 continue;
             }
-            if let Some((observed, recorded, p, stamps)) = read_cache_bin(&entry) {
+            if let Some((observed, recorded, p, plan_hash, stamps)) = read_cache_bin(&entry) {
                 if p.root.is_none() || !p.modules.iter().any(|m| m.file == file && m.by_src_owner) {
                     continue;
                 }
-                (observed, recorded, p, true, stamps)
+                (observed, recorded, p, plan_hash, true, stamps)
             } else {
                 let Some(stamps) = entry_json_stamps(&entry) else { continue };
                 let Ok(plan_bytes) = std::fs::read(entry.join("plan.json")) else { continue };
@@ -722,11 +871,12 @@ pub fn lookup_for_file(
                 let Ok(snapshot_bytes) = std::fs::read(entry.join("snapshot.json")) else { continue };
                 let Ok(observed) = serde_json::from_slice::<Observed>(&observed_bytes) else { continue };
                 let Ok(recorded) = serde_json::from_slice::<Snapshot>(&snapshot_bytes) else { continue };
-                (observed, recorded, p, false, stamps)
+                let plan_hash = *blake3::hash(&plan_bytes).as_bytes();
+                (observed, recorded, p, plan_hash, false, stamps)
             }
         };
-        let (observed, recorded, p, from_bin, stamps) = loaded;
-        if let Some(valid) = validate_and_touch_parsed(plans, &entry, observed, recorded, p, given, from_bin, stamps) {
+        let (observed, recorded, p, plan_hash, from_bin, stamps) = loaded;
+        if let Some(valid) = validate_and_touch_parsed(plans, &entry, observed, recorded, p, plan_hash, given, from_bin, stamps) {
             return Some(valid);
         }
     }
@@ -797,7 +947,8 @@ pub(crate) fn store_snapshot_in_context(
     if plan_bytes.len() >= 64 * 1024
         && let Ok(parsed_plan) = serde_json::from_slice::<Plan>(plan_bytes)
     {
-        write_cache_bin(&work, observed, snapshot, &parsed_plan);
+        let plan_hash = *blake3::hash(plan_bytes).as_bytes();
+        write_cache_bin(&work, observed, snapshot, &parsed_plan, plan_hash);
     }
     let Ok(_guard) = lock_dir(plans, true) else {
         let _ = std::fs::remove_dir_all(&work);
@@ -840,7 +991,7 @@ pub fn store_plan(entry: &Path, plan: &Plan, observed: &Observed, given: &[(&str
 /// Every other observation in the recorded snapshot (source headers, directory listings, other files, stats,
 /// environment variables, and query outputs) is preserved verbatim, and `taken` is left unchanged so no other
 /// file's racy-mtime window can be shortened.
-pub fn refresh_file(entry: &Path, path: &Path) {
+pub fn refresh_file(entry: &Path, path: &Path, expected_bytes: &[u8], expected_plan_hash: Option<&[u8; 32]>) {
     let Some(plans) = entry.parent() else { return };
     if !plans.is_dir() {
         return;
@@ -852,6 +1003,10 @@ pub fn refresh_file(entry: &Path, path: &Path) {
         let Ok(prev_snap_bytes) = std::fs::read(entry.join("snapshot.json")) else { return };
         (observed_bytes, plan_bytes, prev_snap_bytes)
     };
+    let plan_hash = *blake3::hash(&plan_bytes).as_bytes();
+    if expected_plan_hash.is_some_and(|h| h != &plan_hash) {
+        return;
+    }
     let Ok(observed) = serde_json::from_slice::<Observed>(&observed_bytes) else { return };
     let Ok(plan) = serde_json::from_slice::<Plan>(&plan_bytes) else { return };
     let Ok(mut snapshot) = serde_json::from_slice::<Snapshot>(&prev_snap_bytes) else { return };
@@ -864,8 +1019,21 @@ pub fn refresh_file(entry: &Path, path: &Path) {
         return;
     }
 
+    // Verify `path` on disk still holds `expected_bytes` so a concurrent build's write to `dependencies.txt`
+    // is never blessed against this build's plan.
+    let s1 = stamp(path);
+    let Ok(disk_bytes) = std::fs::read(path) else { return };
+    let s2 = stamp(path);
+    if disk_bytes != expected_bytes {
+        return;
+    }
+    let verified_stamp = if s1 == s2 { s1 } else { None };
+    let expected_hash = blake3::hash(expected_bytes).to_hex().to_string();
+    let expected_stat = kind(std::fs::metadata(path));
+    let expected_lstat = kind(std::fs::symlink_metadata(path));
+    let expected_real = std::fs::canonicalize(path).ok();
+
     let abs_target = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let canon_target = std::fs::canonicalize(path).ok();
     let target_name = path.file_name();
     let canon_parent_target = path
         .parent()
@@ -875,11 +1043,11 @@ pub fn refresh_file(entry: &Path, path: &Path) {
     let matches_target = |p: &Path| {
         p == path
             || p == abs_target
-            || canon_target.as_deref() == Some(p)
+            || expected_real.as_deref() == Some(p)
             || canon_parent_target.as_deref() == Some(p)
             || (target_name.is_some()
                 && p.file_name() == target_name
-                && (canon_target.is_some() && std::fs::canonicalize(p).ok() == canon_target
+                && (expected_real.is_some() && std::fs::canonicalize(p).ok() == expected_real
                     || canon_parent_target.is_some()
                         && p.parent()
                             .and_then(|d| std::fs::canonicalize(d).ok())
@@ -893,31 +1061,25 @@ pub fn refresh_file(entry: &Path, path: &Path) {
         if !matches_target(p) || matches!(snapshot.read[i], Content::Header(_)) {
             continue;
         }
-        let s1 = stamp(p);
-        let bytes = std::fs::read(p);
-        let s2 = stamp(p);
-        snapshot.stamps[i] = if s1 == s2 { s1 } else { None };
-        snapshot.read[i] = match bytes {
-            Ok(b) => Content::Hash(blake3::hash(&b).to_hex().to_string()),
-            Err(_) => Content::Kind(kind(std::fs::metadata(p))),
-        };
+        snapshot.stamps[i] = verified_stamp;
+        snapshot.read[i] = Content::Hash(expected_hash.clone());
         changed = true;
     }
     for (i, p) in observed.stat.iter().enumerate() {
         if matches_target(p) {
-            snapshot.stat[i] = kind(std::fs::metadata(p));
+            snapshot.stat[i] = expected_stat;
             changed = true;
         }
     }
     for (i, p) in observed.lstat.iter().enumerate() {
         if matches_target(p) {
-            snapshot.lstat[i] = kind(std::fs::symlink_metadata(p));
+            snapshot.lstat[i] = expected_lstat;
             changed = true;
         }
     }
     for (i, p) in observed.real.iter().enumerate() {
         if matches_target(p) {
-            snapshot.real[i] = std::fs::canonicalize(p).ok();
+            snapshot.real[i] = expected_real.clone();
             changed = true;
         }
     }
@@ -936,7 +1098,7 @@ pub fn refresh_file(entry: &Path, path: &Path) {
             if std::fs::rename(&staging, entry.join("snapshot.json")).is_err() {
                 let _ = std::fs::remove_file(&staging);
             } else {
-                write_cache_bin(entry, &observed, &snapshot, &plan);
+                write_cache_bin(entry, &observed, &snapshot, &plan, plan_hash);
             }
         } else {
             let _ = std::fs::remove_file(&staging);
@@ -1008,6 +1170,13 @@ pub fn lookup_value(entry: &Path, given: &[(&str, String)]) -> Option<Vec<u8>> {
 
 /// Like [`lookup_value`], also returning the entry's recorded [`Observed`] set.
 pub fn lookup_value_with_observed(entry: &Path, given: &[(&str, String)]) -> Option<(Vec<u8>, Observed)> {
+    lookup_value_with_snapshot(entry, given).map(|(v, o, _)| (v, o))
+}
+
+/// Like [`lookup_value_with_observed`], also returning the validated [`Snapshot`] so callers extending the
+/// observations (e.g. adding scanned headers on top of a workspace catalog) can reuse the pre-resolution snapshot
+/// without re-reading configuration files or absorbing edits made during scanning.
+pub(crate) fn lookup_value_with_snapshot(entry: &Path, given: &[(&str, String)]) -> Option<(Vec<u8>, Observed, Snapshot)> {
     let dir = entry.parent()?;
     if !dir.is_dir() {
         return None;
@@ -1044,7 +1213,7 @@ pub fn lookup_value_with_observed(entry: &Path, given: &[(&str, String)]) -> Opt
     } else if let Ok(_guard) = lock_dir(dir, false) {
         let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
     }
-    Some((value_bytes, observed))
+    Some((value_bytes, observed, now))
 }
 
 fn evict_entry_dirs(dir: &Path, keep_entry: &Path) {
@@ -1499,7 +1668,7 @@ mod tests {
                                     assert_eq!(p.targets[0].target, *same_name);
                                 }
                             }
-                            _ => refresh_file(same_entry, lakefile_ref),
+                            _ => refresh_file(same_entry, lakefile_ref, b"package r\n", None),
                         }
                     }
                 });
@@ -1521,7 +1690,7 @@ mod tests {
                             assert_eq!(p.targets[0].target, *name);
                         }
                         if iter % 2 == 0 {
-                            refresh_file(entry, lakefile_ref);
+                            refresh_file(entry, lakefile_ref, b"package r\n", None);
                         }
                     }
                 });
@@ -1755,7 +1924,7 @@ mod tests {
         o.stat.insert(deps.clone());
         assert!(store_bytes(&entry, &plan_bytes, &sources, &o, &[]));
         std::fs::write(&deps, "DepA\n").unwrap();
-        refresh_file(&entry, &deps);
+        refresh_file(&entry, &deps, &std::fs::read(&deps).unwrap(), None);
         std::fs::write(&sibling, "import Init\ndef b := 3\n").unwrap();
         assert!(lookup(&entry, &[]).is_some(), "refresh_file must preserve sibling header-only tracking");
 
@@ -1795,7 +1964,7 @@ mod tests {
         // dependencies.txt and calls refresh_file.
         std::fs::write(&src, "import PlanSeed\nimport PlanSeed.Extra\ndef a := 1\n").unwrap();
         std::fs::write(&deps, "PlanSeed\n").unwrap();
-        refresh_file(&entry, &deps);
+        refresh_file(&entry, &deps, &std::fs::read(&deps).unwrap(), None);
 
         let snap_after: Snapshot =
             serde_json::from_slice(&std::fs::read(entry.join("snapshot.json")).unwrap()).unwrap();
@@ -1809,14 +1978,14 @@ mod tests {
         // Concurrent edits to another observed file (lakefile.toml) or a listed directory must not be absorbed.
         std::fs::write(&cfg, "name = \"Probe2\"\n").unwrap();
         std::fs::write(&deps, "PlanSeed\nPlanSeed.Extra\n").unwrap();
-        refresh_file(&entry, &deps);
+        refresh_file(&entry, &deps, &std::fs::read(&deps).unwrap(), None);
         assert!(lookup(&entry, &[]).is_none(), "refresh_file must not absorb concurrent config edit");
         std::fs::write(&cfg, "name = \"Probe\"\n").unwrap();
         assert!(lookup(&entry, &[]).is_some());
 
         std::fs::write(src_dir.join("New.lean"), "def n := 1\n").unwrap();
         std::fs::write(&deps, "PlanSeed\nPlanSeed.Extra\nMore\n").unwrap();
-        refresh_file(&entry, &deps);
+        refresh_file(&entry, &deps, &std::fs::read(&deps).unwrap(), None);
         assert!(lookup(&entry, &[]).is_none(), "refresh_file must not absorb concurrent directory listing change");
     }
 
@@ -1848,7 +2017,8 @@ mod tests {
         // Edit A.lean's imports before snapshot_captured and store_snapshot_in_context run.
         std::fs::write(&src, "import PlanSeed\nimport PlanSeed.Extra\ndef a := 1\n").unwrap();
         let sources: HashSet<&Path> = [src.as_path()].into_iter().collect();
-        let snap = snapshot_captured(&o, &sources, Some(taken), &captured, &[]).unwrap();
+        let mut empty_listed = rustc_hash::FxHashMap::default();
+        let snap = snapshot_captured(&o, &sources, Some(taken), &mut captured, &mut empty_listed, None, &[]).unwrap();
         let entry = d.join("plans").join(key(d, d, d, d, &[String::from("A")]));
         assert!(store_snapshot_in_context(&entry, None, &plan_bytes, &o, &snap));
 
@@ -1888,7 +2058,8 @@ mod tests {
 
         // Revert cfg back to opt = 1 so A's snapshot validates, then run A's delayed refresh.
         std::fs::write(&cfg, "opt = 1\n").unwrap();
-        let _ = validate_and_touch_parsed(&plans_dir, &entry, o.clone(), snap_a, p_a, &[], false, stamps_a);
+        let plan_hash_a = *blake3::hash(&plan_bytes_a).as_bytes();
+        let _ = validate_and_touch_parsed(&plans_dir, &entry, o.clone(), snap_a, p_a, plan_hash_a, &[], false, stamps_a);
 
         // B's snapshot.json must remain untouched (A must not overwrite B's entry with A's snapshot).
         assert_eq!(std::fs::read(entry.join("snapshot.json")).unwrap(), snap_b_before);
@@ -1927,5 +2098,99 @@ mod tests {
         let fast = canonicalize_paths(&refs);
         let expected: Vec<Option<PathBuf>> = inputs.iter().map(|p| std::fs::canonicalize(p).ok()).collect();
         assert_eq!(fast, expected);
+    }
+
+    #[test]
+    fn refresh_file_tracks_missing_to_present_and_rejects_competing_writes() {
+        let dir = Dir::new("refresh-competing");
+        let d = dir.path();
+        let src = d.join("A.lean");
+        let deps = d.join("dependencies.txt");
+        std::fs::write(&src, "def a := 1\n").unwrap();
+
+        let p = plan(d);
+        let plan_bytes = serde_json::to_vec(&p).unwrap();
+        let plan_hash = *blake3::hash(&plan_bytes).as_bytes();
+        let mut o = Observed::default();
+        o.read.insert(src.clone());
+        o.read.insert(deps.clone());
+        o.stat.insert(deps.clone());
+        let entry = d.join("plans").join(key(d, d, d, d, &[String::from("A")]));
+        assert!(store_bytes(&entry, &plan_bytes, std::slice::from_ref(&src), &o, &[]));
+
+        // Transition missing -> present with expected bytes "DepA\n".
+        std::fs::write(&deps, b"DepA\n").unwrap();
+        refresh_file(&entry, &deps, b"DepA\n", Some(&plan_hash));
+        assert!(lookup(&entry, &[]).is_some(), "missing -> present refresh must validate");
+
+        // Subsequent content change to dependencies.txt must invalidate (content hash tracked, not just stat).
+        std::fs::write(&deps, b"DepA\nDepB\n").unwrap();
+        assert!(lookup(&entry, &[]).is_none(), "subsequent dependencies.txt content change must invalidate");
+
+        // Competing writer: process A wrote "DepA\n", process B overwrote with "DepA\nDepB\n" before A refreshes.
+        refresh_file(&entry, &deps, b"DepA\n", Some(&plan_hash));
+        assert!(lookup(&entry, &[]).is_none(), "refresh_file must decline when disk bytes differ from expected");
+
+        // Wrong expected plan hash must also decline to refresh.
+        let wrong_hash = [0xAA; 32];
+        refresh_file(&entry, &deps, b"DepA\nDepB\n", Some(&wrong_hash));
+        assert!(lookup(&entry, &[]).is_none(), "refresh_file must decline when entry plan hash changed");
+
+        // Matching both expected bytes and plan hash refreshes cleanly.
+        refresh_file(&entry, &deps, b"DepA\nDepB\n", Some(&plan_hash));
+        assert!(lookup(&entry, &[]).is_some(), "matching bytes and plan hash must refresh");
+    }
+
+    #[test]
+    fn snapshot_captured_reuses_base_config_and_captured_dir_listings() {
+        let dir = Dir::new("captured-base-and-dirs");
+        let d = dir.path();
+        let src_dir = d.join("Probe");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        let src = d.join("A.lean");
+        let cfg = d.join("lakefile.toml");
+        std::fs::write(&src, "def a := 1\n").unwrap();
+        std::fs::write(&cfg, "name = \"Probe\"\n").unwrap();
+
+        let mut base_obs = Observed::default();
+        base_obs.read.insert(cfg.clone());
+        base_obs.stat.insert(cfg.clone());
+        let base_snap = snapshot_value(&base_obs, &[]).unwrap();
+
+        let mut dir_names: Vec<std::ffi::OsString> = Vec::new();
+        let mut cap_listed = rustc_hash::FxHashMap::default();
+        cap_listed.insert(src_dir.clone(), Some(hash_dir_entries(&mut dir_names)));
+
+        // Mutate both lakefile.toml and the globbed directory BEFORE snapshot_captured runs.
+        std::fs::write(&cfg, "name = \"ProbeChanged\"\n").unwrap();
+        std::fs::write(src_dir.join("Added.lean"), "def x := 1\n").unwrap();
+
+        let p = plan(d);
+        let plan_bytes = serde_json::to_vec(&p).unwrap();
+        let mut plan_obs = base_obs.clone();
+        plan_obs.read.insert(src.clone());
+        plan_obs.listed.insert(src_dir.clone());
+        let mut cap_reads = rustc_hash::FxHashMap::default();
+        let sources: HashSet<&Path> = [src.as_path()].into_iter().collect();
+        let snap = snapshot_captured(
+            &plan_obs,
+            &sources,
+            None,
+            &mut cap_reads,
+            &mut cap_listed,
+            Some((&base_obs, &base_snap)),
+            &[],
+        )
+        .unwrap();
+        let entry = d.join("plans").join(key(d, d, d, d, &[String::from("A")]));
+        assert!(store_snapshot_in_context(&entry, None, &plan_bytes, &plan_obs, &snap));
+
+        assert!(lookup(&entry, &[]).is_none(), "config and dir edits during scanning must invalidate");
+
+        std::fs::write(&cfg, "name = \"Probe\"\n").unwrap();
+        assert!(lookup(&entry, &[]).is_none(), "globbed directory edit during scanning must invalidate");
+
+        std::fs::remove_file(src_dir.join("Added.lean")).unwrap();
+        assert!(lookup(&entry, &[]).is_some(), "restoring config and dir must validate");
     }
 }
