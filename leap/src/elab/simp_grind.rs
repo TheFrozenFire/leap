@@ -1456,7 +1456,8 @@ mod tests {
         let b0 = el.m.st().bvar(0);
         let box_b0 = el.mk_const_app("TestBox", &[], &[b0]);
         let nonempty_box_b0 = el.mk_const_app("Nonempty", &[one], &[box_b0]);
-        let nonempty_b1 = el.mk_const_app("Nonempty", &[one], &[el.m.st().bvar(1)]);
+        let b1 = el.m.st().bvar(1);
+        let nonempty_b1 = el.mk_const_app("Nonempty", &[one], &[b1]);
         // Growing local instance `∀ (α : Type), [Nonempty (TestBox α)] → Nonempty α` exhausts `synth_max_heartbeats = 1`.
         let step_body = el.m.st().pi(Name::ANON, BI::Inst, nonempty_box_b0, nonempty_b1);
         let step_ty = el.m.st().pi(Name::ANON, BI::Default, type0, step_body);
