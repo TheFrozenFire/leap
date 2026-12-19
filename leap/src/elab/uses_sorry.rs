@@ -50,12 +50,14 @@ impl<C: Core> Elab<C> {
     /// `snapshot_tasks` in place and appending `f`'s messages onto the outer command log on exit so each
     /// native declaration inherits only its own Core messages (not earlier sibling commands in a macro).
     pub(crate) fn with_core_messages<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        if self.messages.len() == 0 && self.messages.lean.is_none() {
+        let suspended = self.has_suspended_message_scope();
+        if self.messages.len() == 0 && self.messages.lean.is_none() && !suspended {
             return f(self);
         }
+        let outer_len = self.current_msg_len();
         let mut outer = std::mem::take(&mut self.messages);
-        let outer_len = outer.len();
         self.messages.snapshot_tasks = outer.snapshot_tasks.take();
+        let initial_empty = if suspended { self.init_isolated_lean_messages()? } else { None };
         self.core_msg_base += outer_len;
         let r = f(self);
         self.core_msg_base -= outer_len;
@@ -63,7 +65,13 @@ impl<C: Core> Elab<C> {
         self.messages.snapshot_tasks = core_msgs.snapshot_tasks.take();
         self.messages.suppressed_kernel_refusals.append(std::mem::take(&mut core_msgs.suppressed_kernel_refusals));
         self.messages.pending_kernel_markers.extend(std::mem::take(&mut core_msgs.pending_kernel_markers));
-        let merged = self.append_messages(core_msgs);
+        let untouched = core_msgs.len() == 0
+            && match (&core_msgs.lean, &initial_empty) {
+                (None, _) => true,
+                (Some(a), Some(b)) => a.same(b),
+                (Some(_), None) => false,
+            };
+        let merged = if untouched { Ok(()) } else { self.append_messages(core_msgs) };
         r.and_then(|v| merged.map(|()| v))
     }
 
@@ -112,7 +120,9 @@ impl<C: Core> Elab<C> {
         self.traces = outer_traces;
         let printed = self.finish_output(output);
         let r = r.and_then(|v| flushed.and(printed).map(|()| v));
-        let task = std::mem::replace(&mut self.messages, outer);
+        let mut task = std::mem::replace(&mut self.messages, outer);
+        self.messages.suppressed_kernel_refusals.append(std::mem::take(&mut task.suppressed_kernel_refusals));
+        self.messages.pending_kernel_markers.extend(std::mem::take(&mut task.pending_kernel_markers));
         if task.iter().any(|m| !m.reported && (m.severity == super::log::Severity::Error || m.flags.has_sorry)) {
             self.task_had_err_or_sorry = true;
         }
@@ -195,7 +205,8 @@ impl<C: Core> Elab<C> {
             let marker_id = self.declared_marker_id(name);
             let reason = format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message);
             let saved = std::mem::take(&mut self.messages);
-            let logged = self.log_kernel_refusals_in_command(std::slice::from_ref(r));
+            let isolated = self.init_isolated_lean_messages();
+            let logged = isolated.and_then(|_| self.log_kernel_refusals_in_command(std::slice::from_ref(r)));
             let mut refusal_log = std::mem::replace(&mut self.messages, saved);
             self.messages.suppressed_kernel_refusals.append(std::mem::take(&mut refusal_log.suppressed_kernel_refusals));
             logged?;

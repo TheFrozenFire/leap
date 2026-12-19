@@ -13085,10 +13085,9 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             let (marker_id, inherited_log) = if async_check {
                 let id = pre_marker_id.unwrap_or_else(|| rt.elab().alloc_decl_kernel_seq());
                 let inherited = if !had_sorry_task {
-                    let state_obj = state.get_owned();
-                    let log = super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, state_obj.borrow())?);
-                    state.take_with(rt, |rt, st| {
-                        Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, ()))
+                    let log = state.take_with(rt, |rt, st| {
+                        let log = super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, st.borrow())?);
+                        Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, log))
                     })?;
                     Some(log)
                 } else {
@@ -13113,10 +13112,9 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
         let (marker_id, inherited_log) = if async_check {
             let id = pre_marker_id.unwrap_or_else(|| rt.elab().alloc_decl_kernel_seq());
             let inherited = if !had_sorry_task {
-                let state_obj = state.get_owned();
-                let log = super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, state_obj.borrow())?);
-                state.take_with(rt, |rt, st| {
-                    Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, ()))
+                let log = state.take_with(rt, |rt, st| {
+                    let log = super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, st.borrow())?);
+                    Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, log))
                 })?;
                 Some(log)
             } else {
@@ -13205,10 +13203,9 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             let (marker_id, inherited_log) = if async_check {
                 let id = pre_marker_id.unwrap_or_else(|| rt.elab().alloc_decl_kernel_seq());
                 let inherited = if !had_sorry_task {
-                    let state_obj = call.state.get_owned();
-                    let log = super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, state_obj.borrow())?);
-                    call.state.take_with(rt, |rt, st| {
-                        Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, ()))
+                    let log = call.state.take_with(rt, |rt, st| {
+                        let log = super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, st.borrow())?);
+                        Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, log))
                     })?;
                     Some(log)
                 } else {

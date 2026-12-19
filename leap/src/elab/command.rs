@@ -1582,7 +1582,7 @@ impl<C: Core> Elab<C> {
             self.command_aux_name_idx = self.aux_name_idx;
         }
         let generator = (self.aux_name_base, self.aux_name_idx, self.aux_name_parents.clone());
-        let result = self.file_inductive_block(cmds, command_view, in_mutual);
+        let result = self.with_core_messages(|me| me.file_inductive_block(cmds, command_view, in_mutual));
         (self.aux_name_base, self.aux_name_idx, self.aux_name_parents) = generator;
         if from_cmd {
             self.aux_name_idx = self.command_aux_name_idx;

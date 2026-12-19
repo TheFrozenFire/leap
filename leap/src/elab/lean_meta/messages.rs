@@ -406,6 +406,9 @@ impl LeanMessage {
 }
 #[derive(Clone)]
 pub(in crate::elab) struct LeanMessageLog(pub(super) Obj<lean::MessageLog>);
+impl LeanMessageLog {
+    pub(in crate::elab) fn same(&self, other: &Self) -> bool { self.0.borrow().same(other.0.borrow()) }
+}
 /// The snapshot tasks Lean code logged (`Core.State.snapshotTasks`, `logSnapshotTask`), reported after the messages of
 /// the log they were logged in, in the order logged (`report_task_logs`), as stock's frontend reports them.
 #[derive(Clone)]
@@ -505,6 +508,7 @@ pub(super) fn leave<C: Core>(rt: &mut Rt<MetaHost<C>>, saved: SavedScope) -> Run
     let caller = std::mem::replace(&mut rt.host.message_scope, saved.caller).expect("suspended Lean caller");
     let messages = std::mem::replace(&mut rt.elab().messages, saved.messages);
     rt.elab().messages.suppressed_kernel_refusals.append(messages.suppressed_kernel_refusals);
+    rt.elab().messages.pending_kernel_markers.extend(messages.pending_kernel_markers);
     if let Some(log) = messages.lean { caller.set(rt, log)?; }
     if let Some(tasks) = messages.snapshot_tasks { caller.set_tasks(rt, tasks)?; }
     Ok(())
@@ -891,7 +895,7 @@ impl<C: Core> Elab<C> {
         &mut self, branch: MessageLog,
         append: fn(&mut Rt<MetaHost<C>>, Obj<lean::MessageLog>, Obj<lean::MessageLog>) -> RuntimeResult<Obj<lean::MessageLog>>,
     ) -> R<()> {
-        if branch.len() == 0 {
+        if branch.len() == 0 && branch.lean.is_none() {
             return Ok(());
         }
         if let Some(log) = &branch.lean {
@@ -899,7 +903,10 @@ impl<C: Core> Elab<C> {
             let rt = &mut meta.rt;
             let appended = (|| {
                 let original = current(rt)?;
-                let merged = append(rt, original, log.0.clone())?;
+                let merged = append(rt, original.clone(), log.0.clone())?;
+                if branch.len() == 0 && merged.borrow().same(original.borrow()) {
+                    return Ok(());
+                }
                 install(rt, merged.borrow())
             })();
             drop(meta);
@@ -910,6 +917,47 @@ impl<C: Core> Elab<C> {
             }
             Ok(())
         }
+    }
+
+    /// Whether a forwarded Lean caller's message scope is suspended above `self.messages`
+    /// (`messages::enter`), so `self.messages.lean == None` falls back to `caller.get(rt)`.
+    pub(in crate::elab) fn has_suspended_message_scope(&mut self) -> bool {
+        Meta::<C>::loaded()
+            && Meta::enter(self).is_some_and(|meta| meta.reentered() && meta.rt.host.message_scope.is_some())
+    }
+
+    /// The current message count in the enclosing command log, including a suspended Lean caller's
+    /// log when `self.messages.lean` has not yet been materialized.
+    pub(in crate::elab) fn current_msg_len(&mut self) -> usize {
+        let local_len = self.messages.len();
+        if self.messages.lean.is_some() || !Meta::<C>::loaded() {
+            return local_len;
+        }
+        let Some(mut meta) = Meta::enter(self) else { return local_len };
+        if !meta.reentered() {
+            return local_len;
+        }
+        let Some(caller) = meta.rt.host.message_scope.clone() else {
+            return local_len;
+        };
+        let rt = &mut meta.rt;
+        caller.get(rt).and_then(|log| sequence::len(log.borrow())).unwrap_or(0)
+    }
+
+    /// When a suspended Lean caller's message scope is active, install an explicit empty Lean
+    /// `MessageLog` on `self.messages.lean` so `current(rt)` and `has_errors` see an isolated Core
+    /// log rather than the suspended caller's messages. Returns the installed empty log if created.
+    pub(in crate::elab) fn init_isolated_lean_messages(&mut self) -> R<Option<LeanMessageLog>> {
+        if !self.has_suspended_message_scope() {
+            return Ok(None);
+        }
+        let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
+        let empty = lean_rt::calls::message_log_empty(&mut meta.rt)
+            .map_err(|Trap(t)| crate::meta::Ex::error(t))?;
+        drop(meta);
+        let log = LeanMessageLog(empty);
+        self.messages.lean = Some(log.clone());
+        Ok(Some(log))
     }
 
     /// Splice logged message fragments into `self.messages` at their recorded indices (sorted non-decreasing),

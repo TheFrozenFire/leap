@@ -124,6 +124,17 @@ elab "childWithKind" : command => do
 elab "seedLoggedKind" : command =>
   modify fun s => { s with messages := { s.messages with loggedKinds := s.messages.loggedKinds.insert `probeKind } }
 
+/-- Forwarded command elaborating an async refused theorem with `sorry`, then logging `NEXT`. -/
+elab "forwardBad" : command => do
+  let id := mkIdent `levelsBad
+  Lean.Elab.Command.elabCommand (← `(theorem forwardedBad : True ∧ True := ⟨$id, by sorry⟩))
+  logInfo "NEXT"
+
+/-- Forwarded command logging an outer error before elaborating a theorem with `sorry` via `elabCommand`. -/
+elab "outerErrThenGoodInner" : command => do
+  logError "OUTER_ERROR"
+  Lean.Elab.Command.elabCommand (← `(theorem goodInner : True := by sorry))
+
 /-- Linter verifying `loggedKinds` survived message splicing and snapshot-task merging. -/
 def loggedKindLinter : Linter where
   run stx := do

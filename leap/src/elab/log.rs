@@ -660,7 +660,7 @@ impl<C: Core> Elab<C> {
         if refusals.is_empty() {
             return Ok(());
         }
-        let cur_len = self.messages.len();
+        let cur_len = self.current_msg_len();
         if refusals.iter().all(|&(pos, _, _)| pos >= cur_len) {
             for (_, _, r) in refusals {
                 self.log_kernel_refusals_in_command(std::slice::from_ref(r))?;
@@ -672,6 +672,7 @@ impl<C: Core> Elab<C> {
         let res = (|| -> R<()> {
             for (pos, _, r) in refusals {
                 self.messages = MessageLog::default();
+                self.init_isolated_lean_messages()?;
                 self.log_kernel_refusals_in_command(std::slice::from_ref(r))?;
                 let mut logged = std::mem::take(&mut self.messages);
                 orig.suppressed_kernel_refusals.append(std::mem::take(&mut logged.suppressed_kernel_refusals));
@@ -740,7 +741,13 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let refusals = self.m.kernel_refusals_of(&names)?;
-        self.report_command_kernel_refusal_list(refusals)
+        if refusals.is_empty() {
+            return Ok(());
+        }
+        let mut consts = std::mem::take(&mut self.effects.consts);
+        self.apply_refusal_fallbacks(&refusals, &mut consts);
+        self.effects.consts = consts;
+        self.prepare_async_linter_tasks(refusals)
     }
 
     /// Log and apply fallbacks for a command's drained kernel refusals. If a non-suppressed refusal
@@ -752,6 +759,7 @@ impl<C: Core> Elab<C> {
     /// in exit 0 or a published artifact. Restoring the message log after the error was logged
     /// (as `#guard_msgs` does when asserting a refusal) leaves it out of
     /// `suppressed_kernel_refusals`, while `#print axioms` still shows the fallback axiom.
+    #[cfg(test)]
     fn report_command_kernel_refusal_list(&mut self, refusals: Vec<crate::kernel::worker::Refusal>) -> R<()> {
         for r in refusals {
             let name = r.name(self.m.st());
@@ -832,11 +840,12 @@ impl<C: Core> Elab<C> {
                 }
             }
         };
+        let msg_pos = self.core_msg_base + self.current_msg_len();
         self.decl_kernel.insert(n, super::DeclKernelPos {
             async_check,
             task_logs_at: self.task_logs.len(),
             marker_id,
-            msg_pos: self.core_msg_base + self.messages.len(),
+            msg_pos,
             seq,
             inherited_log,
         });

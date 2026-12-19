@@ -157,6 +157,29 @@ macro "checkThenInnerThm" : command => `(
 
 checkThenInnerThm
 
+-- Silent declaration in a macro after `#check Nat` preserves `loggedKinds` (`Message.lean:690-693`).
+macro "checkThenSeedInBody" : command => `(
+  #check Nat
+  def seedInBody : Nat := by
+    run_tac modifyThe Core.State fun s =>
+      { s with messages := { s.messages with loggedKinds := s.messages.loggedKinds.insert `probeKind } }
+    exact 0
+)
+
+checkThenSeedInBody
+
+-- Forwarded `elabCommand` keeps async refusals in snapshot tasks (after `NEXT` and `sorry`) and isolates Core messages.
+forwardBad
+outerErrThenGoodInner
+
+-- Earlier sibling error in a macro must not suppress `example`'s kernel check (`Command.lean:292-315`).
+macro "badCheckThenExample" : command => `(
+  #check noSuchThing
+  example : True := levelsBad
+)
+
+badCheckThenExample
+
 -- Same macro under outer `Elab.async false`: linters run in place before async proof tasks/refusals.
 set_option Elab.async false
 
