@@ -798,7 +798,7 @@ private abbrev AbsentMaskState :=
   nbe.Engine × term.Terms × env.Environment × synthetic.Context × nbe.Store ×
   alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Option U32) × alloc.vec.Vec (U32 × U32) ×
   table.Table nbe.V × table.Table nbe.V × alloc.vec.Vec (Option nbe.V) × U32 × Bool ×
-  nbe.Known × Option Bool × Bool × nbe.Native × Option U32 × U32 × U32 × U32 ×
+  nbe.Known × limits.Config × Option Bool × Bool × nbe.Native × Option U32 × U32 × U32 × U32 ×
   limits.Budget × nbe.reduction.Admission × Bool × U32 × alloc.vec.Vec nbe.reduction.Evaluation ×
   Usize ×
   Option nbe.region.RegionFrame ×
@@ -811,10 +811,10 @@ private abbrev AbsentMaskState :=
   Slice (Array U32 2#usize) × Slice env.DeclMeta × env.Environment
 
 private noncomputable def absentMaskLoop : AbsentMaskState → Result U64
-  | (self, t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, o, b1, n, o1, i1, i2, i3,
+  | (self, t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, cf, o, b1, n, o1, i1, i2, i3,
         b2, a, b3, i4, v4, threshold, region, fps, keys, closures, o2, b4, o3, n1, i5, v5, ty, value, hh, b5, b6, o4, value1, body,
         arity, used, ty1, absent, iter, i6, s1, s2, s3, e1) =>
-    nbe.Engine.absent_arguments_loop1 self t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3
+    nbe.Engine.absent_arguments_loop1 self t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3
         b2 a b3 i4 v4 threshold region fps keys closures o2 b4 o3 n1 i5 v5 ty value hh b5 b6 o4 value1 body
         arity used ty1 absent iter i6 s1 s2 s3 e1
 
@@ -823,7 +823,7 @@ theorem nbe.Engine.absent_arguments_loop1_src
     {self : nbe.Engine} {t : term.Terms} {e : env.Environment} {c : synthetic.Context}
     {s : nbe.Store} {v : alloc.vec.Vec U32} {v1 : alloc.vec.Vec (U32 × Option U32)}
     {v2 : alloc.vec.Vec (U32 × U32)} {t1 t2 : table.Table nbe.V}
-    {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool} {k : nbe.Known}
+    {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool} {k : nbe.Known} {cf : limits.Config}
     {o : Option Bool} {b1 : Bool} {n : nbe.Native} {o1 : Option U32} {i1 i2 i3 : U32}
     {b2 : limits.Budget} {a : nbe.reduction.Admission} {b3 : Bool} {i4 : U32}
     {v4 : alloc.vec.Vec nbe.reduction.Evaluation}
@@ -844,12 +844,12 @@ theorem nbe.Engine.absent_arguments_loop1_src
     (hwm : ArenaWF t.scope.wide_masks)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.absent_arguments_loop1
-        self t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 threshold region fps keys closures o2 b4 o3
+        self t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 threshold region fps keys closures o2 b4 o3
         n1 i5 v5 ty value hh b5 b6 o4 value1 body arity used ty1 absent iter i6 s1 s2 s3 e1).eval
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.absent_arguments_loop1
-        self t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 threshold region fps keys closures o2 b4 o3
+        self t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 threshold region fps keys closures o2 b4 o3
         n1 i5 v5 ty value hh b5 b6 o4 value1 body arity used ty1 absent iter i6 s1 s2 s3 e1).entry q = ok (r, rest)) :
-    nbe.Engine.absent_arguments_loop1 self t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3
+    nbe.Engine.absent_arguments_loop1 self t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3
       b2 a b3 i4 v4 threshold region fps keys closures o2 b4 o3 n1 i5 v5 ty value hh b5 b6 o4 value1 body arity used ty1 absent
       iter i6 s1 s2 s3 e1 = ok r := by
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.absent_arguments_loop1.eq_body] at h
@@ -857,10 +857,10 @@ theorem nbe.Engine.absent_arguments_loop1_src
     (spec := fun (_ : Unit) (x : AbsentMaskState) (q : Cursor pureSignature) (r : U64) _ =>
       ArenaWF x.2.1.scope.packed → ArenaWF x.2.1.scope.wide_masks →
       AllReplies (LegalReply pureClosures own) q → absentMaskLoop x = ok r)
-    _ ?_ () (self, t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, o, b1, n, o1, i1, i2, i3,
+    _ ?_ () (self, t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, cf, o, b1, n, o1, i1, i2, i3,
         b2, a, b3, i4, v4, threshold, region, fps, keys, closures, o2, b4, o3, n1, i5, v5, ty, value, hh, b5, b6, o4, value1, body,
         arity, used, ty1, absent, iter, i6, s1, s2, s3, e1) q r rest h hp hwm hq
-  intro _ ⟨self, t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, o, b1, n, o1, i1, i2, i3,
+  intro _ ⟨self, t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, cf, o, b1, n, o1, i1, i2, i3,
         b2, a, b3, i4, v4, threshold, region, fps, keys, closures, o2, b4, o3, n1, i5, v5, ty, value, hh, b5, b6, o4, value1, body,
         arity, used, ty1, absent, iter, i6, s1, s2, s3, e1⟩ callCore hcall q' r' mid' hrun hp' hwm' hq'
   dsimp only at hrun hp' hwm' ⊢
@@ -1012,7 +1012,7 @@ theorem nbe.Engine.exact_vars_loop0_src
     {e : env.Environment} {c : synthetic.Context} {s : nbe.Store}
     {v : alloc.vec.Vec U32} {v1 : alloc.vec.Vec (U32 × Option U32)}
     {v2 : alloc.vec.Vec (U32 × U32)} {t1 t2 : table.Table nbe.V}
-    {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool} {k : nbe.Known}
+    {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool} {k : nbe.Known} {cf : limits.Config}
     {o : Option Bool} {b1 : Bool} {n : nbe.Native} {o1 : Option U32} {i1 i2 i3 : U32}
     {b2 : limits.Budget} {a : nbe.reduction.Admission} {b3 : Bool} {i4 : U32}
     {v4 : alloc.vec.Vec nbe.reduction.Evaluation}
@@ -1029,23 +1029,23 @@ theorem nbe.Engine.exact_vars_loop0_src
     (hwm : ArenaWF t.scope.wide_masks)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.exact_vars_loop0
-        self ret t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 threshold region fps keys closures o2 b4 o3 e1).eval
+        self ret t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 threshold region fps keys closures o2 b4 o3 e1).eval
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.exact_vars_loop0
-        self ret t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 threshold region fps keys closures o2 b4 o3 e1).entry q = ok (r, rest)) :
-    nbe.Engine.exact_vars_loop0 self ret t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3
+        self ret t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 threshold region fps keys closures o2 b4 o3 e1).entry q = ok (r, rest)) :
+    nbe.Engine.exact_vars_loop0 self ret t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3
       b2 a b3 i4 v4 threshold region fps keys closures o2 b4 o3 e1 = ok r := by
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.exact_vars_loop0.eq_body] at h
   have replay :
       ArenaWF t.scope.packed → ArenaWF t.scope.extra → ArenaWF t.scope.wide_masks →
       AllReplies (LegalReply pureClosures own) q →
-      nbe.Engine.exact_vars_loop0 self ret t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3
+      nbe.Engine.exact_vars_loop0 self ret t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3
         b2 a b3 i4 v4 threshold region fps keys closures o2 b4 o3 e1 = ok r := by
     refine Body.mutual_spec
       (spec := fun (_ : Unit)
         (x : nbe.Engine × alloc.vec.Vec (U32 × Bool) × term.Terms × env.Environment ×
           synthetic.Context × nbe.Store × alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Option U32) ×
           alloc.vec.Vec (U32 × U32) × table.Table nbe.V × table.Table nbe.V ×
-          alloc.vec.Vec (Option nbe.V) × U32 × Bool × nbe.Known × Option Bool × Bool ×
+          alloc.vec.Vec (Option nbe.V) × U32 × Bool × nbe.Known × limits.Config × Option Bool × Bool ×
           nbe.Native × Option U32 × U32 × U32 × U32 × limits.Budget × nbe.reduction.Admission ×
           Bool × U32 × alloc.vec.Vec nbe.reduction.Evaluation ×
           Usize ×
@@ -1056,14 +1056,14 @@ theorem nbe.Engine.exact_vars_loop0_src
           Option nbe.Failure × U32)
         (q : Cursor pureSignature) (r : nbe.Store) _ =>
         let (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18,
-          a19, a20, a21, a22, a23, a24, a25, a26, threshold, region, fps, keys, closures, a27, a28, a29, a30) := x
+          a19, a20, a21, a22, a23, a24, a25, a26, threshold, region, fps, keys, closures, a27, a28, a29, a30, a31) := x
         ArenaWF a2.scope.packed → ArenaWF a2.scope.extra → ArenaWF a2.scope.wide_masks →
         AllReplies (LegalReply pureClosures own) q →
         nbe.Engine.exact_vars_loop0 a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15
-          a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 threshold region fps keys closures a27 a28 a29 a30 = ok r)
-      _ ?_ () (self, ret, t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, o, b1, n, o1, i1, i2, i3,
+          a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 threshold region fps keys closures a27 a28 a29 a30 a31 = ok r)
+      _ ?_ () (self, ret, t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, cf, o, b1, n, o1, i1, i2, i3,
         b2, a, b3, i4, v4, threshold, region, fps, keys, closures, o2, b4, o3, e1) q r rest h
-    intro _ ⟨self', ret', t', e', c', s', v', v1', v2', t1', t2', v3', i', b', k', o', b1', n', o1',
+    intro _ ⟨self', ret', t', e', c', s', v', v1', v2', t1', t2', v3', i', b', k', cf', o', b1', n', o1',
       i1', i2', i3', b2', a', b3', i4', v4', threshold', region', fps', keys', closures', o2', b4', o3', e1'⟩
       callCore hcall q' r' mid' hrun hp' he' hwm' hq'
     dsimp only at hrun hp' he' hwm' ⊢

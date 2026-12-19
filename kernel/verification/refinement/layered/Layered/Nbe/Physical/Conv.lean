@@ -1916,6 +1916,7 @@ theorem conv_step_step {W : World} {fs : Proof.Core.Functions}
           | .Ok (.Done b) =>
             b = true → ConversionEvidence W G1.locals ((G.handles.val x).join (G.handles.val y)) ax ay
           | .Ok (.Next _ _) => False) := by
+    clear h
     have hInl0 : ∀ {P : core.result.Result nbe.Step nbe.Fail → nbe.Engine → Prop},
         ok (Sum.inl (en.env, en.context)) = ok s →
         (∀ e c, s = .inl (e, c) → e = en.env ∧ c = en.context) ∧
@@ -2015,6 +2016,7 @@ theorem conv_step_step {W : World} {fs : Proof.Core.Functions}
         exact fun _ _ _ => .inl (.convStrEq hsa hsb)
       | _ => exact hInl0 hs
     | _ => exact hInl0 hs
+  clear hs
   cases s with
   | inr p =>
     rcases p with ⟨r', e1⟩
@@ -2041,6 +2043,7 @@ theorem conv_step_step {W : World} {fs : Proof.Core.Functions}
             | .Ok (.Done b) =>
               b = true → ConversionEvidence W G1.locals ((G.handles.val x).join (G.handles.val y)) ax ay
             | .Ok (.Next _ _) => False) := by
+      clear h
       cases bPiX with
       | false => cases Result.ok_injective hs1; exact fun _ _ hc => by cases hc
       | true =>
@@ -2060,6 +2063,7 @@ theorem conv_step_step {W : World} {fs : Proof.Core.Functions}
           cases r1 with
           | Err _ => rw [hmapS]; exact hpisPost
           | Ok b1 => rw [hmapS]; exact hpisPost
+    clear hs1
     cases s1 with
     | inr p1 =>
       rcases p1 with ⟨r', e1⟩
@@ -2088,6 +2092,7 @@ theorem conv_step_step {W : World} {fs : Proof.Core.Functions}
                     ((G.handles.val x).join (G.handles.val y)).Allows Δ' →
                     (Derives W Δ' (.conv va vb) ∨ Derives W Δ' (.conv vb va)) →
                     (Derives W Δ' (.conv ax ay) ∨ Derives W Δ' (.conv ay ax))) := by
+        clear h
         cases bPredX with
         | false => cases Result.ok_injective hs2; exact fun _ _ hc => by cases hc
         | true =>
@@ -2116,6 +2121,7 @@ theorem conv_step_step {W : World} {fs : Proof.Core.Functions}
               rcases hconv with hc | hc
               · exact .inl (.convNatPred (dir := true) hpredX hpredY (fun _ => hc) (fun hf => by cases hf))
               · exact .inl (.convNatPred (dir := false) hpredX hpredY (fun hf => by cases hf) (fun _ => hc))
+      clear hs2
       cases s2 with
       | inr p2 =>
         rcases p2 with ⟨r', e2⟩
@@ -2132,6 +2138,7 @@ theorem conv_step_step {W : World} {fs : Proof.Core.Functions}
         have hs3Spec :
             ∀ r' e1, s3 = .inr (r', e1) →
               e1 = en ∧ r' = .Ok (.Done true) ∧ NatZeroV W ax ∧ NatZeroV W ay := by
+          clear h
           cases bZ1 with
           | false => cases Result.ok_injective hs3; exact fun _ _ hc => by cases hc
           | true =>
@@ -2142,6 +2149,7 @@ theorem conv_step_step {W : World} {fs : Proof.Core.Functions}
               cases Result.ok_injective hs3
               intro r' e1 hc; cases hc
               exact ⟨rfl, rfl, view_nat_zero_spec hinv hvw3 hxR hbZ1, view_nat_zero_spec hinv hvw3 hyR hbZ2⟩
+        clear hs3
         cases s3 with
         | inr p3 =>
           rcases p3 with ⟨r', e1⟩
@@ -2163,6 +2171,7 @@ theorem conv_step_step {W : World} {fs : Proof.Core.Functions}
                   | .Ok (.Done b) =>
                     b = true → ConversionEvidence W G1.locals ((G.handles.val x).join (G.handles.val y)) ax ay
                   | .Ok (.Next _ _) => False) := by
+            clear h
             cases neutrals with
             | false =>
               cases Result.ok_injective hs4
@@ -2186,6 +2195,7 @@ theorem conv_step_step {W : World} {fs : Proof.Core.Functions}
                         | .Ok (.Done b) =>
                           b = true → ConversionEvidence W G2.locals ((G.handles.val x).join (G.handles.val y)) ax ay
                         | .Ok (.Next _ _) => False) := by
+                  clear hs4
                   cases bSH with
                   | false =>
                     cases Result.ok_injective hs5
@@ -2212,6 +2222,7 @@ theorem conv_step_step {W : World} {fs : Proof.Core.Functions}
                         have hspEv := hcsPost rfl
                         exact ⟨(fun _ hc => by cases hc),
                           (fun _ _ hc => by cases hc; exact ⟨G2, hp12, fun _ Δ' hcur hal' => .inl (.convNeutral hSH (hspEv Δ' hcur hal'))⟩)⟩
+                clear hs5
                 cases s5 with
                 | inr p5 =>
                   rcases p5 with ⟨r', e2⟩
@@ -2220,6 +2231,7 @@ theorem conv_step_step {W : World} {fs : Proof.Core.Functions}
                 | inl e2 =>
                   obtain ⟨G2, hp2⟩ := hs5Spec.1 e2 rfl
                   exact projectionTrial_spec ih hp2 hxR hyR haxB hayB hxA hyA hs4
+          clear hs4
           cases s4 with
           | inr p4 =>
             rcases p4 with ⟨r', e1⟩

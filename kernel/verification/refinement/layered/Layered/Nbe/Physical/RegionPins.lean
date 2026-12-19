@@ -12,10 +12,10 @@ namespace Layered.Nbe.Physical.Region
 variable {W : World} {Δ : Ctx} {en : nbe.Engine} {G H : Ghost}
   {frame : nbe.region.RegionFrame} {moved : alloc.vec.Vec nbe.V}
 
-theorem pins_loop {t s s1 s2 e c s3 v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5
+theorem pins_loop {t s s1 s2 e c s3 v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5
     hm hm1 hm2 o2 b4 o3 resume roots stamped whnf unfolded before removed e1 c1 s4 s5 s6 e2 c2} :
     ∀ iter rf j store rf',
-    nbe.region.Engine.transfer_region_loop2 iter t s s1 s2 e c s3 v v1 v2 t1 t2 v3 i b k o b1 n
+    nbe.region.Engine.transfer_region_loop2 iter t s s1 s2 e c s3 v v1 v2 t1 t2 v3 i b k cf o b1 n
       o1 i1 i2 i3 b2 a b3 i4 v4 i5 hm hm1 hm2 o2 b4 o3 resume roots stamped whnf unfolded before
       moved rf removed j e1 c1 s4 s5 s6 e2 c2 = ok (store, rf') →
     store = s3 ∧ ∃ pairs, rf' = { rf with scratch := { rf.scratch with expensive_whnf := pairs } } ∧

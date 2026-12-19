@@ -552,7 +552,7 @@ private theorem diagnostic_context_call_mut_loop_tok (tok₀ : limits.CancelToke
     ∀ (t : term.Terms) (s : nbe.Store) (p : alloc.vec.Vec U32)
       (lc : alloc.vec.Vec (U32 × Option U32)) (lb : alloc.vec.Vec (U32 × U32))
       (li le : table.Table nbe.V) (lv : alloc.vec.Vec (Option nbe.V)) (sc : U32) (us : Bool)
-      (kn : nbe.Known) (se : Option Bool) (eg : Bool) (nv : nbe.Native) (wn : Option U32)
+      (kn : nbe.Known) (cf : limits.Config) (se : Option Bool) (eg : Bool) (nv : nbe.Native) (wn : Option U32)
       (d dp dl : U32) (bg : limits.Budget) (ad : nbe.reduction.Admission) (iw : Bool)
       (ft : U32) (te : alloc.vec.Vec nbe.reduction.Evaluation)
     (threshold : Usize)
@@ -565,22 +565,22 @@ private theorem diagnostic_context_call_mut_loop_tok (tok₀ : limits.CancelToke
       (i' : Usize) (ty' : U32) (vo' : Option U32) (idx : U32)
       (it : core.slice.iter.Iter (U32 × U32)) (out : Option U32),
       nbe.diagnostic.Engine.diagnostic_context.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared2PairU32OptionU32LocalDeclaration.call_mut_loop
-        t s p lc lb li le lv sc us kn se eg nv wn d dp dl bg ad iw ft te threshold region fps keys closures pr ab fl
+        t s p lc lb li le lv sc us kn cf se eg nv wn d dp dl bg ad iw ft te threshold region fps keys closures pr ab fl
         i ty vo i' ty' vo' idx it = Result.ok out →
       nbe.diagnostic.Engine.diagnostic_context.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared2PairU32OptionU32LocalDeclaration.call_mut_loop
-        t s p lc lb li le lv sc us kn se eg nv wn d dp dl (withTokenBudget tok₀ bg) ad iw ft te threshold region fps keys closures pr ab fl
+        t s p lc lb li le lv sc us kn cf se eg nv wn d dp dl (withTokenBudget tok₀ bg) ad iw ft te threshold region fps keys closures pr ab fl
         i ty vo i' ty' vo' idx it = Result.ok out := by
   let target :=
     nbe.diagnostic.Engine.diagnostic_context.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared2PairU32OptionU32LocalDeclaration.call_mut_loop
-  change ∀ t s p lc lb li le lv sc us kn se eg nv wn d dp dl bg ad iw ft te threshold region fps keys closures pr ab fl
+  change ∀ t s p lc lb li le lv sc us kn cf se eg nv wn d dp dl bg ad iw ft te threshold region fps keys closures pr ab fl
       i ty vo i' ty' vo' idx it out,
       nbe.diagnostic.Engine.diagnostic_context.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared2PairU32OptionU32LocalDeclaration.call_mut_loop
-        t s p lc lb li le lv sc us kn se eg nv wn d dp dl bg ad iw ft te threshold region fps keys closures pr ab fl
+        t s p lc lb li le lv sc us kn cf se eg nv wn d dp dl bg ad iw ft te threshold region fps keys closures pr ab fl
         i ty vo i' ty' vo' idx it = Result.ok out →
-      target t s p lc lb li le lv sc us kn se eg nv wn d dp dl (withTokenBudget tok₀ bg) ad iw ft te threshold region fps keys closures pr ab fl
+      target t s p lc lb li le lv sc us kn cf se eg nv wn d dp dl (withTokenBudget tok₀ bg) ad iw ft te threshold region fps keys closures pr ab fl
         i ty vo i' ty' vo' idx it = Result.ok out
   partial_induct nbe.diagnostic.Engine.diagnostic_context.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared2PairU32OptionU32LocalDeclaration.call_mut_loop
-  intro go ih t s p lc lb li le lv sc us kn se eg nv wn d dp dl bg ad iw ft te threshold region fps keys closures pr ab fl
+  intro go ih t s p lc lb li le lv sc us kn cf se eg nv wn d dp dl bg ad iw ft te threshold region fps keys closures pr ab fl
     i ty vo i' ty' vo' idx it out hl
   dsimp only [target]
   rw [nbe.diagnostic.Engine.diagnostic_context.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared2PairU32OptionU32LocalDeclaration.call_mut_loop.eq_def]
@@ -598,7 +598,7 @@ private theorem diagnostic_context_call_mut_loop_tok (tok₀ : limits.CancelToke
     rcases p0 with ⟨a, b⟩
     obtain ⟨s1, hs1, hl⟩ := bind_eq_ok hl
     change (if a = idx then Result.ok (Sum.inl (some b))
-      else Result.ok (Sum.inr (t, s, p, lc, lb, li, le, lv, sc, us, kn, se, eg, nv, wn, d, dp, dl,
+      else Result.ok (Sum.inr (t, s, p, lc, lb, li, le, lv, sc, us, kn, cf, se, eg, nv, wn, d, dp, dl,
         bg, ad, iw, ft, te, threshold, region, fps, keys, closures, pr, ab, fl, i, ty, vo, i', ty', vo', idx, it1))) = Result.ok s1 at hs1
     by_cases heq : a = idx
     · rw [ite_eq_left heq] at hs1
@@ -610,7 +610,7 @@ private theorem diagnostic_context_call_mut_loop_tok (tok₀ : limits.CancelToke
       cases Result.ok_injective hs1
       refine replayChoiceMiss (cond := a = idx) heq ?_
       rw [bind_ok]
-      exact ih t s p lc lb li le lv sc us kn se eg nv wn d dp dl bg ad iw ft te threshold region fps keys closures pr ab fl
+      exact ih t s p lc lb li le lv sc us kn cf se eg nv wn d dp dl bg ad iw ft te threshold region fps keys closures pr ab fl
         i ty vo i' ty' vo' idx it1 out hl
 
 theorem diagnostic_context_tok (tok₀ : limits.CancelToken) (en : nbe.Engine)
@@ -637,7 +637,7 @@ theorem diagnostic_context_tok (tok₀ : limits.CancelToken) (en : nbe.Engine)
     obtain ⟨it, hit, hc⟩ := bind_eq_ok hc
     obtain ⟨bn, hbn, hc⟩ := bind_eq_ok hc
     erw [hidx, bind_ok, hit, bind_ok]
-    have hbn' := diagnostic_context_call_mut_loop_tok tok₀ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hbn
+    have hbn' := diagnostic_context_call_mut_loop_tok tok₀ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hbn
     erw [hbn', bind_ok]
     cases Result.ok_injective hc; rfl
   let mapInst := core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator

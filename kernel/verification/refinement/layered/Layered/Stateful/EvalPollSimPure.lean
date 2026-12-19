@@ -49,6 +49,14 @@ instance : HasWithToken nbe.Engine.conv_lambdas.closure where
 instance {α β : Type} [HasWithToken α] [HasWithToken β] : HasWithToken (α × β) where
   setTok := fun tok p => (HasWithToken.setTok tok p.1, HasWithToken.setTok tok p.2)
 
+-- The extracted loop states are long right-nested tuples. Traverse two
+-- fields per instance so synthesis reaches the budget inside each sum arm
+-- before it can fall back to the identity instance for the whole tuple.
+local instance (priority := high) {α β γ : Type} [HasWithToken α] [HasWithToken β]
+    [HasWithToken γ] : HasWithToken (α × β × γ) where
+  setTok := fun tok p =>
+    (HasWithToken.setTok tok p.1, HasWithToken.setTok tok p.2.1, HasWithToken.setTok tok p.2.2)
+
 instance {α β : Type} [HasWithToken α] [HasWithToken β] : HasWithToken (_root_.Sum α β) where
   setTok := fun tok s => match s with
     | .inl a => .inl (HasWithToken.setTok tok a)
@@ -626,17 +634,17 @@ theorem nbe.region.Engine.val_fingerprint.tok_ok (tok : limits.CancelToken) :
     ∀ e v depth r, Kernel.nbe.region.Engine.val_fingerprint e v depth = Result.ok r →
       Kernel.nbe.region.Engine.val_fingerprint (withToken tok e) v depth = Result.ok (HasWithToken.setTok tok r) := by
   refine Kernel.nbe.region.Engine.val_fingerprint.fixpoint_induct
-    (fun loop => ∀ e iter t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5
+    (fun loop => ∀ e iter t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5
       o2 hm hm1 hm2 o3 b4 o4 depth hash r,
-      loop e iter t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1
+      loop e iter t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1
         hm2 o3 b4 o4 depth hash = Result.ok r →
       Kernel.nbe.region.Engine.val_fingerprint_loop (withToken tok e) iter t s v v1 v2 t1 t2 v3
-        i b k o b1 n o1 i1 i2 i3 (withTokenBudget tok b2) a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4
+        i b k cf o b1 n o1 i1 i2 i3 (withTokenBudget tok b2) a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4
         o4 depth hash = Result.ok (HasWithToken.setTok tok r))
     (fun fp => ∀ e v depth r, fp e v depth = Result.ok r →
       Kernel.nbe.region.Engine.val_fingerprint (withToken tok e) v depth = Result.ok (HasWithToken.setTok tok r))
     (by admissible_call_eq_ok) (by admissible_call_eq_ok) ?_ ?_
-  · intro loop fp hl hf e iter t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5
+  · intro loop fp hl hf e iter t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5
       o2 hm hm1 hm2 o3 b4 o4 depth hash r h
     rw [Kernel.nbe.region.Engine.val_fingerprint_loop.eq_def]
     replayFingerprint tok loop fp hl hf h

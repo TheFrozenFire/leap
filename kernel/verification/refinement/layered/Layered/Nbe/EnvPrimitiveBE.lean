@@ -778,7 +778,7 @@ private abbrev copyChain (e : nbe.Engine) (scratch : Bool)
     (iter : core.ops.range.Range U32) (s : nbe.Store) (cur : nbe.EnvId) :=
   nbe.Engine.extend_inner_loop iter e.t e.env e.context s e.params e.locals
     e.local_binders e.local_infer e.local_eval e.local_values e.scope e.unsafe_
-    e.known e.string_expansion_supported e.eager e.native e.wanted e.d e.depth
+    e.known e.config e.string_expansion_supported e.eager e.native e.wanted e.d e.depth
     e.depth_limit e.budget e.admission e.in_whnf e.first_trial_env e.trial_evals
     e.region_at e.region e.dropped_whnf_fps e.region_subst_keys e.closures e.probe
     e.aborted e.failure scratch parent value hash slot slot p len base bn run id

@@ -50,16 +50,16 @@ fields or forwards the whole continuation. Both retain the source. -/
 private def Next (src : Input) : Step → Prop
   | .inl ⟨items, nats, val_map, env_map, subst_map, _, _, pending_stamps, _, _, s1⟩ =>
     s1 = src.store ∧ Built src items nats val_map env_map subst_map pending_stamps
-  | .inr ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm1, _, _, _, _, _,
+  | .inr ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm1, _, _, _, _, _,
   vals_mark, envs_mark, substs_mark, frames, items, nats, val_map, env_map, subst_map, _, _, pending_stamps, _, _,
   s1, _, _, _, _, _, _⟩ =>
     ⟨s1, hm1, vals_mark, envs_mark, substs_mark, frames⟩ = src ∧ Built src items nats val_map env_map subst_map pending_stamps
 
 private theorem visitValue_next
-    {t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count
+    {t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count
     vals_mark envs_mark substs_mark frames items nats val_map env_map subst_map seen_vals seen_envs pending_stamps
     evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6 rest x done step}
-    (branch : visitValue t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4
+    (branch : visitValue t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4
     o4 live_root_count vals_mark envs_mark substs_mark frames items nats val_map env_map subst_map seen_vals
     seen_envs pending_stamps evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6 rest x
     done = ok step)
@@ -204,10 +204,10 @@ private theorem visitValue_next
       exact old
 
 private theorem visitSubst_next
-    {t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count
+    {t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count
     vals_mark envs_mark substs_mark frames items nats val_map env_map subst_map seen_vals seen_envs pending_stamps
     evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6 rest sid step}
-    (branch : visitSubst t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4
+    (branch : visitSubst t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4
     o4 live_root_count vals_mark envs_mark substs_mark frames items nats val_map env_map subst_map seen_vals
     seen_envs pending_stamps evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6 rest sid =
     ok step)
@@ -265,10 +265,10 @@ private theorem visitSubst_next
 
 
 private theorem visitEnv_emit
-    {t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count
+    {t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count
     vals_mark envs_mark substs_mark frames items nats val_map env_map subst_map seen_vals seen_envs pending_stamps
     evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6 rest x step}
-    (branch : visitEnv t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
+    (branch : visitEnv t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
     live_root_count vals_mark envs_mark substs_mark frames items nats val_map env_map subst_map seen_vals seen_envs
     pending_stamps evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6 rest x true = ok
     step)
@@ -367,10 +367,10 @@ private theorem visitEnv_emit
 /-- Scanning schedules dependencies and updates the seen set. Only the emission
 pass appends entries to the copy plan. -/
 private theorem visitEnv_scan
-    {t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count
+    {t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count
     vals_mark envs_mark substs_mark frames items nats val_map env_map subst_map seen_vals seen_envs pending_stamps
     evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6 rest x step}
-    (branch : visitEnv t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
+    (branch : visitEnv t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
     live_root_count vals_mark envs_mark substs_mark frames items nats val_map env_map subst_map seen_vals seen_envs
     pending_stamps evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6 rest x false = ok
     step)
@@ -467,10 +467,10 @@ private theorem visitEnv_scan
     exact ⟨rfl, valid⟩
 
 private theorem work_trace :
-    ∀ work t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
+    ∀ work t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
     live_root_count vals_mark envs_mark substs_mark frames items nats val_map env_map subst_map seen_vals
     seen_envs pending_stamps evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6 out,
-      nbe.region.Engine.evacuate_loop0_loop0_loop0 work t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a
+      nbe.region.Engine.evacuate_loop0_loop0_loop0 work t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a
       b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count vals_mark envs_mark substs_mark frames items nats val_map
       env_map subst_map seen_vals seen_envs pending_stamps evacuated_vals s1 pass_roots extra_roots pass
       collect_stamps root i6 = ok out →
@@ -479,7 +479,7 @@ private theorem work_trace :
       Built ⟨s1, hm1, vals_mark, envs_mark, substs_mark, frames⟩ out.1 out.2.1 out.2.2.1
         out.2.2.2.1 out.2.2.2.2.1 out.2.2.2.2.2.2.2.1 := by
   partial_induct nbe.region.Engine.evacuate_loop0_loop0_loop0
-  intro loop ih work t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
+  intro loop ih work t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4
     live_root_count vals_mark envs_mark substs_mark frames items nats val_map env_map subst_map seen_vals seen_envs
     pending_stamps evacuated_vals s1 pass_roots extra_roots pass collect_stamps root i6 out call valid
   dsimp only at call
@@ -508,19 +508,19 @@ private theorem work_trace :
       next_seen_envs, next_pending_stamps, next_rest, next_evacuated_vals, next_s1, next_pass_roots,
       next_extra_roots, next_pass, next_collect_stamps, next_root, next_i6⟩
     · obtain ⟨rfl, updated⟩ := next
-      exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
         _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ resume updated
     · obtain ⟨eq, updated⟩ := next
       cases eq
-      exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
         _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ resume updated
 
 private theorem pass_trace
-    {t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count
+    {t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count
     vals_mark envs_mark substs_mark frames extra_roots pass collect_stamps} :
     ∀ pass_roots items nats val_map env_map subst_map seen_vals seen_envs pending_stamps work
     evacuated_vals s1 out,
-      nbe.region.Engine.evacuate_loop0_loop0 pass_roots t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a
+      nbe.region.Engine.evacuate_loop0_loop0 pass_roots t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a
       b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count vals_mark envs_mark substs_mark frames items nats val_map
       env_map subst_map seen_vals seen_envs pending_stamps work evacuated_vals s1 extra_roots pass
       collect_stamps = ok out →
@@ -546,17 +546,17 @@ private theorem pass_trace
     · exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ call valid
     obtain ⟨_, _, call⟩ := bind_eq_ok call
     obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _⟩, visit, resumed⟩ := bind_eq_ok call
-    obtain ⟨eq, next⟩ := work_trace _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+    obtain ⟨eq, next⟩ := work_trace _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
       _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ visit valid
     cases eq
     exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ resumed next
 
 private theorem passes_trace
-    {t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count
+    {t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 live_root_count
     vals_mark envs_mark substs_mark frames} :
     ∀ items nats val_map env_map subst_map seen_vals seen_envs pending_stamps work evacuated_vals s1
     pass_roots extra_roots pass out,
-      nbe.region.Engine.evacuate_loop0 t s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm
+      nbe.region.Engine.evacuate_loop0 t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm
       hm1 hm2 o3 b4 o4 live_root_count vals_mark envs_mark substs_mark frames items nats val_map env_map subst_map
       seen_vals seen_envs pending_stamps work evacuated_vals s1 pass_roots extra_roots pass = ok out →
       Built ⟨s1, hm1, vals_mark, envs_mark, substs_mark, frames⟩ items nats val_map env_map subst_map pending_stamps →
