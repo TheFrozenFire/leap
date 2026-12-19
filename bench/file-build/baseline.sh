@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
-# baseline.sh PROJECT NAME OUT: stock Lean's baseline of a built Lean 4.36 project.
-# Rebuilds each file with a built .olean using its Lake target's Lean options and one Lean thread, with the shared
-# libraries Lake loads into its `lean` (its precompiled imports', the project's own built ones). A module Lake
-# precompiles (`precompileModules`) is built as Lake builds it: its `lean` also writes its C file (`-c`), which the
-# toolchain's C compiler compiles and links into the module's shared library with Lake's flags (leap-lake-options
-# stock-native).
+# baseline.sh PROJECT NAME OUT: stock Lean's baseline of a built Lean 4.36 project: each module's share of the work of
+# Lake's build of the project's modules (`lake build +M…`), each step run as Lake runs it.
+# A module with a built .olean is built again with its `lean` invocation as Lake's build makes it (leap-lake-options
+# stock-native): Lake's arguments and LEAN_PATH, its setup file (options, import artifacts, the shared libraries Lake
+# loads), `-c` for its C file and `--json`, with Lean's default threads (Lake sets none); and the native work Lake's
+# build runs for the module, from the jobs Lake's build graph has: the compile of its C file to its object and the
+# link of its own shared library where Lake builds them, and the link of a library of the project's (precompiled or
+# `precompileLibrary`) charged to the one module stock-native names for it, the importer of the library with the fewest
+# transitive imports.
 # Reports each module's instructions, user and kernel cycles (the speed number's weight) and build verdict in
-# OUT/NAME/baseline.jsonl (with its kernel instructions and CPU time, diagnostics for models of the speed number), a
-# precompiled module's counts including its C compile and link, which its row's `precompile` has on their own;
-# refusing counts perf time-shared, and measures
-# peak memory of a project build (stock-memory.sh). Modules already measured are skipped.
+# OUT/NAME/baseline.jsonl (with its kernel instructions and CPU time, diagnostics for models of the speed number), all
+# threads and steps counted, and in `native` the part of them its native work is, with its steps; refusing counts perf
+# time-shared; and measures peak memory of a project build (stock-memory.sh).
+# A measurement is kept (OUT/NAME/stat) and the next run skips it only while its key holds: this script and Lake's
+# invocations (lake-native.json).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 project=$(cd "$1" && pwd)
@@ -17,19 +21,23 @@ name=$2
 mkdir -p "$3/$name"
 out=$(cd "$3/$name" && pwd)
 lean=$(cd "$project" && elan which lean)
-export LEAN_PATH=$(cd "$project" && lake env printenv LEAN_PATH)
-export project out lean LEAN_NUM_THREADS=1
+export project out lean
 (cd "$project" && git ls-files '*.lean' | grep -v -E '^(\.lake|lakefile)' | while read -r f; do
   m=${f%.lean}; if [ -f ".lake/build/lib/lean/$m.olean" ]; then echo "$f"; fi; done) > "$out/files.txt"
 sed -e 's/\.lean$//' -e 's#/#.#g' "$out/files.txt" > "$out/modules.txt"
 resolver=$here/../../leap/lean-meta/.lake/build/bin/leap-lake-options
 # The resolver runs with a Leap githash (LakeOptions refuses any other): its own, from its binary, so that the Lake
-# configuration caches it writes are its own too.
-(cd "$project" && LEAN_GITHASH=leap-$(sha256sum "$resolver" | cut -c1-16) "$resolver" options "$out/modules.txt" "$("$lean" --print-prefix)") > "$out/lake-options.json"
-(cd "$project" && LEAN_GITHASH=leap-$(sha256sum "$resolver" | cut -c1-16) "$resolver" stock-native "$out/modules.txt" "$out/lake-native.json" "$("$lean" --print-prefix)" "$("$lean" --githash)")
+# configuration caches it writes are its own too; it checks stock's build under stock's githash.
+(cd "$project" && LAKE_NO_CACHE=1 LEAN_GITHASH=leap-$(sha256sum "$resolver" | cut -c1-16) "$resolver" stock-native "$out/modules.txt" \
+  "$out/lake-native.json" "$("$lean" --print-prefix)" "$("$lean" --githash)")
+key=$(cat "$0" "$out/lake-native.json" | sha256sum | cut -d' ' -f1)
+[ "$(cat "$out/stat/key" 2> /dev/null)" = "$key" ] || rm -rf "$out/stat"
+mkdir -p "$out/stat/objects"
+echo "$key" > "$out/stat/key"
 
-mkdir -p "$out/stat"
-# counts FILE: the instructions:u, instructions:k, cycles (user and kernel) and CPU time (ns) perf stat wrote to FILE.
+# perf_stat FILE CMD...: CMD under perf stat's counters, written to FILE.
+perf_stat() { perf stat -e instructions:u,instructions:k,cycles:u,cycles:k,task-clock -x, -o "$@"; }
+# counts FILE: the counts perf stat wrote to FILE, as JSON.
 counts() {
   # A count perf time-shared with other events (its running share below 100%) undercounts.
   if grep -E ",(instructions|cycles):[uk]," "$1" | cut -d, -f5 | grep -qv "^100[.]00\$"; then
@@ -43,57 +51,82 @@ counts() {
   cycles_kernel=$(grep ",cycles:k," "$1" | cut -d, -f1)
   [[ $instructions =~ ^[1-9][0-9]*$ && $kernel =~ ^[0-9]+$ && $cycles_user =~ ^[1-9][0-9]*$ && $cycles_kernel =~ ^[0-9]+$ &&
      $cpu =~ ^[0-9.]+$ ]] || { echo "No counts in $1" >&2; return 1; }
-  echo "$instructions $kernel $((cycles_user + cycles_kernel)) $(( ${cpu%.*} * 1000000 ))"
+  printf '{"instructions": %s, "instructionsKernel": %s, "cycles": %s, "cpu": %s}' \
+    "$instructions" "$kernel" "$((cycles_user + cycles_kernel))" "$(( ${cpu%.*} * 1000000 ))"
 }
-# measure FILE: the row of the module in FILE, into OUT/NAME/stat/MODULE.json.
+# rsp FILE ARG...: Lake's response file of the ARGs.
+rsp() {
+  local file=$1 a
+  shift
+  for a in "$@"; do a=${a//\\/\\\\}; printf '"%s"\n' "${a//\"/\\\"}"; done > "$file"
+}
+# measure FILE: the module in FILE's `lean`, the compile of its object and the link of its shared library, into
+# OUT/NAME/stat/MODULE.json: their counts and whether each succeeded.
 measure() {
-  local f=$1 m ok=true row native precompile part= c=() opts libs compile link dynlib parts step a i
+  local f=$1 m row ok=true args c=() counted steps= file cc
   m=${f%.lean}; m=${m//\//.}
   [ -s "$out/stat/$m.json" ] && return 0
-  mapfile -d "" -t opts < <(jq -j --arg module "$m" '.[$module].settings[] | ("-D" + .name + "=" + (.value | tostring)), "\u0000"' "$out/lake-options.json")
-  native=$(jq -ce --arg module "$m" '.[$module]' "$out/lake-native.json")
-  mapfile -d "" -t libs < <(jq -j '(.dynlibs[] | "--load-dynlib=" + .), (.plugins[] | "--plugin=" + .) | ., "\u0000"' <<< "$native")
-  precompile=$(jq '.native != null' <<< "$native")
+  row=$(jq -ce --arg m "$m" '.modules[$m]' "$out/lake-native.json")
+  cc=$(jq -r .cc "$out/lake-native.json")
   tmp=$(mktemp -d)
   trap 'rm -r "$tmp"' EXIT
-  rm -f "$out/stat/$m.cc.txt" "$out/stat/$m.link.txt"
-  [ "$precompile" = false ] || c=(-c "$tmp/o.c")
-  (cd "$project" && perf_stat "$out/stat/$m.txt" "$lean" "${opts[@]}" "${libs[@]}" "$f" -o "$tmp/o.olean" -i "$tmp/o.ilean" "${c[@]}" \
-    > "$out/stat/$m.log" 2>&1) || ok=false
-  row=$(counts "$out/stat/$m.txt")
-  read -r -a row <<< "$row"
-  if [ "$precompile" = true ] && $ok; then
-    # Lake compiles the C file to the module's object file and links that alone into the module's shared library (the
-    # libraries of its imports are loaded beside it, not linked), the link's arguments in a response file.
-    mapfile -d "" -t compile < <(jq -j '.native.compile[] | ., "\u0000"' <<< "$native")
-    mapfile -d "" -t link < <(jq -j '.native.link[] | ., "\u0000"' <<< "$native")
-    dynlib=$tmp/$(jq -r .native.dynlib <<< "$native")
-    for a in "$tmp/o.o" "${link[@]}"; do a=${a//\\/\\\\}; printf '"%s"\n' "${a//\"/\\\"}"; done > "$dynlib.rsp"
-    perf_stat "$out/stat/$m.cc.txt" "$(jq -r .native.cc <<< "$native")" -c -o "$tmp/o.o" "$tmp/o.c" "${compile[@]}" \
-      >> "$out/stat/$m.log" 2>&1 || ok=false
-    ! $ok || perf_stat "$out/stat/$m.link.txt" "$(jq -r .native.cc <<< "$native")" -shared -o "$dynlib" "@$dynlib.rsp" \
-      >> "$out/stat/$m.log" 2>&1 || ok=false
-    parts=(0 0 0 0)
-    for step in cc link; do
-      [ -f "$out/stat/$m.$step.txt" ] || continue
-      a=$(counts "$out/stat/$m.$step.txt")
-      read -r -a a <<< "$a"
-      for i in 0 1 2 3; do parts[i]=$((parts[i] + a[i])) row[i]=$((row[i] + a[i])); done
-    done
-    part=$(printf ', "precompile": {"instructions": %s, "instructionsKernel": %s, "cycles": %s, "cpu": %s}' "${parts[@]}")
+  jq .setup <<< "$row" > "$tmp/setup.json"
+  mapfile -d "" -t args < <(jq -j '.leanArgs[] | ., "\u0000"' <<< "$row")
+  [ "$(jq .c <<< "$row")" = false ] || c=(-c "$tmp/o.c")
+  (cd "$project" && LEAN_PATH=$(jq -r .leanPath "$out/lake-native.json") perf_stat "$out/stat/$m.txt" \
+    "$lean" "${args[@]}" "$f" -o "$tmp/o.olean" -i "$tmp/o.ilean" "${c[@]}" --setup "$tmp/setup.json" --json > "$out/stat/$m.log" 2>&1) || ok=false
+  counted=$(counts "$out/stat/$m.txt")
+  if $ok && [ "$(jq '.object != null' <<< "$row")" = true ]; then
+    mapfile -d "" -t args < <(jq -j '.object[] | ., "\u0000"' <<< "$row")
+    perf_stat "$out/stat/$m.object.txt" "$cc" -c -o "$out/stat/objects/$m.o" "$tmp/o.c" "${args[@]}" >> "$out/stat/$m.log" 2>&1 || ok=false
+    steps+=", \"object\": $(counts "$out/stat/$m.object.txt")"
   fi
-  printf '{"module": "%s", "ok": %s, "instructions": %s, "instructionsKernel": %s, "cycles": %s, "cpu": %s%s}\n' \
-    "$m" "$ok" "${row[@]}" "$part" > "$out/stat/$m.json.tmp"
+  if $ok && [ "$(jq '.dynlib != null' <<< "$row")" = true ]; then
+    mapfile -d "" -t args < <(jq -j '.dynlib.link[] | ., "\u0000"' <<< "$row")
+    file=$tmp/$(jq -r .dynlib.file <<< "$row")
+    rsp "$file.rsp" "$out/stat/objects/$m.o" "${args[@]}"
+    perf_stat "$out/stat/$m.dynlib.txt" "$cc" -shared -o "$file" "@$file.rsp" >> "$out/stat/$m.log" 2>&1 || ok=false
+    steps+=", \"dynlib\": $(counts "$out/stat/$m.dynlib.txt")"
+  fi
+  printf '{"ok": %s, "lean": %s%s}\n' "$ok" "$counted" "$steps" > "$out/stat/$m.json.tmp"
   mv "$out/stat/$m.json.tmp" "$out/stat/$m.json"
 }
-perf_stat() { perf stat -e instructions:u,instructions:k,cycles:u,cycles:k,task-clock -x, -o "$@"; }
-export -f counts measure perf_stat
+export -f perf_stat counts rsp measure
 xargs -P4 -I{} bash -c 'set -euo pipefail; measure "$1"' _ {} < "$out/files.txt"
-while read -r m; do cat "$out/stat/$m.json"; done < "$out/modules.txt" > "$out/baseline.jsonl"
-python3 - "$out/baseline.jsonl" <<'PY'
+
+# The links of the project's libraries, of their modules' objects.
+jq -r '.libraries | keys[]' "$out/lake-native.json" | while read -r lib; do
+  [ -s "$out/stat/library.$lib.json" ] && continue
+  tmp=$(mktemp -d)
+  file=$tmp/$(jq -r --arg l "$lib" '.libraries[$l].file' "$out/lake-native.json")
+  mapfile -d "" -t args < <(jq -j --arg l "$lib" --arg o "$out/stat/objects/" \
+    '.libraries[$l] | (.objects[] | $o + . + ".o"), .link[] | ., "\u0000"' "$out/lake-native.json")
+  rsp "$file.rsp" "${args[@]}"
+  perf_stat "$out/stat/library.$lib.txt" "$(jq -r .cc "$out/lake-native.json")" -shared -o "$file" "@$file.rsp" > "$out/stat/library.$lib.log" 2>&1 < /dev/null ||
+    { echo "The link of library $lib failed: $out/stat/library.$lib.log" >&2; exit 1; }
+  counts "$out/stat/library.$lib.txt" > "$out/stat/library.$lib.json"
+  rm -r "$tmp"
+done
+rm -r "$out/stat/objects"
+
+python3 - "$out" <<'PY'
 import json, sys
-rs = [json.loads(l) for l in open(sys.argv[1])]
+out = sys.argv[1]
+native = json.load(open(f'{out}/lake-native.json'))
+KEYS = ('instructions', 'instructionsKernel', 'cycles', 'cpu')
+with open(f'{out}/baseline.jsonl', 'w') as f:
+    for m in open(f'{out}/modules.txt').read().split():
+        s = json.load(open(f'{out}/stat/{m}.json'))
+        steps = {k: s[k] for k in ('object', 'dynlib') if k in s}
+        for lib in native['modules'][m]['libraries']:
+            steps[f'library {lib}'] = json.load(open(f'{out}/stat/library.{lib}.json'))
+        row = {'module': m, 'ok': s['ok'], **{k: s['lean'][k] + sum(p[k] for p in steps.values()) for k in KEYS}}
+        if steps:
+            row['native'] = {**{k: sum(p[k] for p in steps.values()) for k in KEYS}, 'steps': list(steps)}
+        f.write(json.dumps(row) + '\n')
+rs = [json.loads(l) for l in open(f'{out}/baseline.jsonl')]
 ok = [r for r in rs if r['ok']]
-print(f"{len(ok)} of {len(rs)} modules built; {sum(r['instructions'] for r in ok) / 1e9:.1f} G instructions")
+print(f"{len(ok)} of {len(rs)} modules built; {sum(r['instructions'] for r in ok) / 1e9:.1f} G instructions, "
+      f"{sum(r['native']['instructions'] for r in ok if 'native' in r) / 1e9:.1f} G of them native")
 PY
 bash "$here/stock-memory.sh" "$project" "$name" "$(dirname "$out")"
