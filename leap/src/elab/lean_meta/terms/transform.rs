@@ -592,6 +592,13 @@ mod tests {
                     let state = rt.call_fn(f, ()).unwrap();
                     rt.new_ref(state)
                 };
+                let module = rt.elab().module;
+                let mod_str = rt.elab().m.st_ref().names.display(module).to_string();
+                layer::log_record(|| mod_str.clone(), &crate::record::Record::Reducibility {
+                    name: f_name,
+                    status: "reducible".to_string(),
+                    scope: None,
+                }, 0);
                 let c_id = constructors::mk_const(rt, Obj::<lean::Name>::of_str("UnfoldNativeTest.idNat"), Obj::list_of(std::iter::empty())).unwrap();
                 let c_nat = constructors::mk_const(rt, Obj::<lean::Name>::of_str("Nat"), Obj::list_of(std::iter::empty())).unwrap();
                 let app1 = mk_app(rt, c_id.clone(), c_nat.clone()).unwrap();
@@ -600,7 +607,11 @@ mod tests {
                 // Term with a shared closed subterm (`app2`) visited shallowly and again beneath nested binders.
                 let lam2 = mk_binding(rt, LAM, Obj::<lean::Name>::of_str("z"), c_nat.clone(), lam.clone(), 0).unwrap();
                 let shared_under_binder = mk_app(rt, app2.clone(), lam2).unwrap();
-                let disabled = ["Lean.Meta.Sym.isUnfoldReducibleTarget", VISIT];
+                let disabled = [
+                    fun(rt, "Lean.Meta.Sym.isUnfoldReducibleTarget"),
+                    fun(rt, "Lean.Meta.Sym.isUnfoldReducibleTarget._redArg"),
+                    fun(rt, VISIT),
+                ];
                 let visits_before = UNFOLD_NATIVE_VISITS.load(std::sync::atomic::Ordering::Relaxed);
                 for term in [c_nat.clone(), app1.clone(), app2.clone(), lam.clone(), shared_under_binder.clone()] {
                     let args = (term.clone(), mctx.borrow(), ms.borrow(), ctx.borrow(), cs.borrow(), Erased);
@@ -639,20 +650,19 @@ mod tests {
                 let f_lean_name = Obj::<lean::Name>::of_str("UnfoldNativeTest.idNat");
                 let env_ref_now = cs.get(rt).env().to_owned();
                 assert!(super::queries::is_unfold_reducible_candidate(rt, env_ref_now.borrow(), f_lean_name.borrow()).unwrap());
-                let target_fn: Fun<(Obj<lean::Expr>, Ref<'static, lean::CoreContext>, Ref<'static, StRef<lean::CoreState>>, Erased), Obj<IoResult<Any>>> = {
+                let target_fn: Fun<(Ref<'static, lean::Expr>, Ref<'static, lean::CoreContext>, Ref<'static, StRef<lean::CoreState>>, Erased), Obj<IoResult<Any>>> = {
                     let f = fun(rt, "Lean.Meta.Sym.isUnfoldReducibleTarget");
                     rt.typed_fn(f)
                 };
-                let t1 = rt.call_fn(target_fn, (app1.clone(), ctx.borrow(), cs.borrow(), Erased)).unwrap();
+                let t1 = rt.call_fn(target_fn, (app1.borrow(), ctx.borrow(), cs.borrow(), Erased)).unwrap();
                 assert_eq!(t1.borrow().ok().map(|v| v.unbox() != 0), Some(true));
-                let mod_str = rt.elab().m.st_ref().names.display(rt.elab().module).to_string();
                 layer::log_record(|| mod_str.clone(), &crate::record::Record::Reducibility {
                     name: f_name,
                     status: "semireducible".to_string(),
                     scope: None,
                 }, 0);
                 assert!(!super::queries::is_unfold_reducible_candidate(rt, env_ref_now.borrow(), f_lean_name.borrow()).unwrap());
-                let t2 = rt.call_fn(target_fn, (app1.clone(), ctx.borrow(), cs.borrow(), Erased)).unwrap();
+                let t2 = rt.call_fn(target_fn, (app1.borrow(), ctx.borrow(), cs.borrow(), Erased)).unwrap();
                 assert_eq!(t2.borrow().ok().map(|v| v.unbox() != 0), Some(false));
                 // Logging reducibility back to reducible on the same `env` pointer must also invalidate `no_reducible`.
                 layer::log_record(|| mod_str.clone(), &crate::record::Record::Reducibility {
@@ -661,7 +671,7 @@ mod tests {
                     scope: None,
                 }, 0);
                 assert!(super::queries::is_unfold_reducible_candidate(rt, env_ref_now.borrow(), f_lean_name.borrow()).unwrap());
-                let t3 = rt.call_fn(target_fn, (app1.clone(), ctx.borrow(), cs.borrow(), Erased)).unwrap();
+                let t3 = rt.call_fn(target_fn, (app1.borrow(), ctx.borrow(), cs.borrow(), Erased)).unwrap();
                 assert_eq!(t3.borrow().ok().map(|v| v.unbox() != 0), Some(true));
             });
         }).unwrap().join().unwrap();
