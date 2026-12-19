@@ -975,25 +975,31 @@ const REDUCIBLE_CAND_CAP: usize = 16_384;
 const REDUCIBLE_EXPR_CAP: usize = 32_768;
 
 /// Per-environment cache for `isUnfoldReducibleCandidate` and negative `Sym.isUnfoldReducibleTarget` subtrees.
+/// Validated against both the `Environment` object identity and `BuiltStateStamp` so in-place extension updates
+/// (e.g. logged `Record::Reducibility` changes) invalidate it immediately.
 /// Holding owned `Obj` keys prevents address reuse while cached.
 pub(in crate::elab::lean_meta) struct ReducibleTargetCache {
     env: Obj,
+    stamp: Option<super::super::env::BuiltStateStamp>,
     const_cand: FxHashMap<usize, (Obj<lean::Name>, bool)>,
     no_reducible: FxHashMap<usize, Obj<lean::Expr>>,
 }
 
 impl ReducibleTargetCache {
     fn ensure<'a, C: Core>(rt: &'a mut Rt<H<C>>, env: Ref<'_>) -> &'a mut Self {
-        let slot = &mut rt.host.reducible_target_cache;
-        let same = slot.as_ref().is_some_and(|c| c.env.borrow().same(env));
-        if !same {
-            *slot = Some(Self {
+        let valid = rt.host.reducible_target_cache.as_ref().is_some_and(|c| {
+            c.env.borrow().same(env) && super::super::env::same_built_state_opt(rt, env, c.stamp.as_ref())
+        });
+        if !valid {
+            let stamp = super::super::env::try_built_state_stamp(rt, env);
+            rt.host.reducible_target_cache = Some(Self {
                 env: env.to_owned(),
+                stamp,
                 const_cand: FxHashMap::default(),
                 no_reducible: FxHashMap::default(),
             });
         }
-        let cache = slot.as_mut().expect("reducible target cache");
+        let cache = rt.host.reducible_target_cache.as_mut().expect("reducible target cache");
         if cache.const_cand.len() >= REDUCIBLE_CAND_CAP {
             cache.const_cand.clear();
         }
@@ -1009,10 +1015,7 @@ pub(super) fn is_unfold_reducible_candidate<C: Core>(rt: &mut Rt<H<C>>, env: Ref
         return Ok(false);
     }
     let addr = name.addr();
-    if let Some(cache) = &rt.host.reducible_target_cache
-        && cache.env.borrow().same(env)
-        && let Some(&(_, cand)) = cache.const_cand.get(&addr)
-    {
+    if let Some(&(_, cand)) = ReducibleTargetCache::ensure(rt, env).const_cand.get(&addr) {
         return Ok(cand);
     }
     let cand = if super::super::boundary::reducibility_status_cached(rt, env, name)? != 0 {
@@ -1032,10 +1035,7 @@ pub(super) fn is_unfold_reducible_candidate<C: Core>(rt: &mut Rt<H<C>>, env: Ref
 fn unfold_target<C: Core>(rt: &mut Rt<H<C>>, root: E, state: Ref<StRef<lean::CoreState>>) -> R<bool> {
     let env = state.get(rt).env().to_owned();
     let env_ref = env.borrow();
-    if let Some(cache) = &rt.host.reducible_target_cache
-        && cache.env.borrow().same(env_ref)
-        && cache.no_reducible.contains_key(&root.addr())
-    {
+    if ReducibleTargetCache::ensure(rt, env_ref).no_reducible.contains_key(&root.addr()) {
         return Ok(false);
     }
     let mut seen: Option<FxHashSet<usize>> = None;
@@ -1051,9 +1051,7 @@ fn unfold_target<C: Core>(rt: &mut Rt<H<C>>, root: E, state: Ref<StRef<lean::Cor
         let is_root = e.same(root);
         let shared = e.is_shared();
         if (shared || is_root)
-            && let Some(cache) = &rt.host.reducible_target_cache
-            && cache.env.borrow().same(env_ref)
-            && cache.no_reducible.contains_key(&e.addr())
+            && ReducibleTargetCache::ensure(rt, env_ref).no_reducible.contains_key(&e.addr())
         {
             continue;
         }

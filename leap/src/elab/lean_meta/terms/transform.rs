@@ -77,7 +77,50 @@ fn cached<'a, C: Core>(rt: &mut Rt<H<C>>, cache: Ref<'a, lean::HashMapRaw<lean::
 enum UnfoldStep {
     Expr(Obj<lean::Expr>),
     Error(Obj<IoResult<lean::Expr>>),
-    Depth,
+}
+
+/// Shared cache for a single `Lean.Meta.Sym.unfoldReducible` (`transformWithCache`) call,
+/// kept on `MetaHost` keyed by `lean_cache.addr()` so binder reentries through Lean's `body`
+/// share all cached results (including shallow closed subterms) with the native traversal.
+#[derive(Default)]
+pub(in crate::elab::lean_meta) struct UnfoldCache {
+    ptr_cache: FxHashMap<usize, Obj<lean::Expr>>,
+    hash_cache: FxHashMap<u32, smallvec::SmallVec<[(Obj<lean::Expr>, Obj<lean::Expr>); 1]>>,
+}
+
+#[cfg(test)]
+static UNFOLD_NATIVE_VISITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+impl UnfoldCache {
+    fn lookup<C: Core>(rt: &mut Rt<H<C>>, slot: usize, e: E, hash: u32) -> R<Option<Obj<lean::Expr>>> {
+        let cache = &rt.host.unfold_reducible_caches[slot].1;
+        if let Some(value) = cache.ptr_cache.get(&e.addr()) {
+            return Ok(Some(value.clone()));
+        }
+        let len = match cache.hash_cache.get(&hash) {
+            Some(entries) => entries.len(),
+            None => return Ok(None),
+        };
+        for i in 0..len {
+            let (key, val) = {
+                let (k, v) = &rt.host.unfold_reducible_caches[slot].1.hash_cache[&hash][i];
+                (k.clone(), v.clone())
+            };
+            if super::queries::expr_eq(rt, key.borrow(), e, true)? {
+                // Do not insert `e.addr()` into `ptr_cache` without retaining `e`: transient unfolding
+                // results can be freed and their addresses reused while this cache stays live.
+                return Ok(Some(val));
+            }
+        }
+        Ok(None)
+    }
+
+    fn insert<C: Core>(rt: &mut Rt<H<C>>, slot: usize, e: E, hash: u32, out: Obj<lean::Expr>) {
+        let cache = &mut rt.host.unfold_reducible_caches[slot].1;
+        cache.ptr_cache.insert(e.addr(), out.clone());
+        // Retaining `e.to_owned()` in `hash_cache` pins `e.addr()` for the lifetime of this cache.
+        cache.hash_cache.entry(hash).or_default().push((e.to_owned(), out));
+    }
 }
 
 struct UnfoldReducible<'a> {
@@ -92,8 +135,7 @@ struct UnfoldReducible<'a> {
     component: Obj<Str>,
     unfold_step: UnfoldStepFn,
     env: Obj,
-    ptr_cache: FxHashMap<usize, Obj<lean::Expr>>,
-    hash_cache: FxHashMap<u32, smallvec::SmallVec<[(Obj<lean::Expr>, Obj<lean::Expr>); 1]>>,
+    cache_slot: usize,
 }
 
 impl UnfoldReducible<'_> {
@@ -109,37 +151,43 @@ impl UnfoldReducible<'_> {
     }
 
     fn visit<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: E, depth: usize, max_depth: usize) -> R<UnfoldStep> {
-        let addr = e.addr();
-        if let Some(value) = self.ptr_cache.get(&addr) {
-            return Ok(UnfoldStep::Expr(value.clone()));
-        }
+        #[cfg(test)]
+        UNFOLD_NATIVE_VISITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let hash = expr_data(rt, e)? as u32;
-        if let Some(entries) = self.hash_cache.get(&hash) {
-            for (key, value) in entries {
-                if super::queries::expr_eq(rt, key.borrow(), e, true)? {
-                    self.ptr_cache.insert(addr, value.clone());
-                    return Ok(UnfoldStep::Expr(value.clone()));
-                }
-            }
+        if let Some(value) = UnfoldCache::lookup(rt, self.cache_slot, e, hash)? {
+            return Ok(UnfoldStep::Expr(value));
         }
         if self.lean_cache_nonempty {
             let table = self.lean_cache.get(rt).to_owned();
             if let Some(value) = cached(rt, table.borrow(), e)? {
                 let out = value.to_owned();
                 drop(table);
-                self.ptr_cache.insert(addr, out.clone());
-                self.hash_cache.entry(hash).or_default().push((e.to_owned(), out.clone()));
+                UnfoldCache::insert(rt, self.cache_slot, e, hash, out.clone());
                 return Ok(UnfoldStep::Expr(out));
             }
         }
         if depth == usize::MAX / 2 || (max_depth != 0 && depth == max_depth) {
-            return Ok(UnfoldStep::Depth);
+            let at_depth = self.next_cctx(depth);
+            let err = rt.fallback_fn((
+                self.pre.to_owned(),
+                self.post.to_owned(),
+                false,
+                false,
+                false,
+                e.to_owned(),
+                self.lean_cache,
+                self.mctx,
+                self.ms,
+                at_depth.borrow(),
+                self.cs,
+                Erased,
+            ))?;
+            return Ok(UnfoldStep::Error(err));
         }
         let view = e.view(rt)?;
         if matches!(view, ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::LetE(_)) {
             let next = self.next_cctx(depth + 1);
-            let v = &fns(rt).transform_visit;
-            let (body, save) = (v.body, v.save);
+            let body = fns(rt).transform_visit.body;
             let io = rt.call_fn(
                 body,
                 (
@@ -163,10 +211,7 @@ impl UnfoldReducible<'_> {
                 return Ok(UnfoldStep::Error(io));
             };
             let out = val.to_owned();
-            rt.call_fn(save, (self.lean_cache, e.to_owned(), out.clone(), Erased))?;
-            self.lean_cache_nonempty = true;
-            self.ptr_cache.insert(addr, out.clone());
-            self.hash_cache.entry(hash).or_default().push((e.to_owned(), out.clone()));
+            UnfoldCache::insert(rt, self.cache_slot, e, hash, out.clone());
             return Ok(UnfoldStep::Expr(out));
         }
         if let Some(err) = super::super::boundary::check_system_of(rt, Ok(self.component.borrow()), self.cctx, self.cs)? {
@@ -197,8 +242,7 @@ impl UnfoldReducible<'_> {
             match step.view() {
                 TransformStepView::Done(d) => {
                     let out = d.e().to_owned();
-                    self.ptr_cache.insert(addr, out.clone());
-                    self.hash_cache.entry(hash).or_default().push((e.to_owned(), out.clone()));
+                    UnfoldCache::insert(rt, self.cache_slot, e, hash, out.clone());
                     return Ok(UnfoldStep::Expr(out));
                 }
                 TransformStepView::Visit(v) => {
@@ -206,8 +250,7 @@ impl UnfoldReducible<'_> {
                     let res = self.visit(rt, next_e.borrow(), depth + 1, max_depth)?;
                     return match res {
                         UnfoldStep::Expr(out) => {
-                            self.ptr_cache.insert(addr, out.clone());
-                            self.hash_cache.entry(hash).or_default().push((e.to_owned(), out.clone()));
+                            UnfoldCache::insert(rt, self.cache_slot, e, hash, out.clone());
                             Ok(UnfoldStep::Expr(out))
                         }
                         other => Ok(other),
@@ -277,8 +320,7 @@ impl UnfoldReducible<'_> {
             }
             ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::LetE(_) => {
                 let next = self.next_cctx(depth + 1);
-                let v = &fns(rt).transform_visit;
-                let (body, save) = (v.body, v.save);
+                let body = fns(rt).transform_visit.body;
                 let io = rt.call_fn(
                     body,
                     (
@@ -301,15 +343,11 @@ impl UnfoldReducible<'_> {
                 let Some(val) = io.borrow().ok() else {
                     return Ok(UnfoldStep::Error(io));
                 };
-                let res = val.to_owned();
-                rt.call_fn(save, (self.lean_cache, cur.to_owned(), res.clone(), Erased))?;
-                self.lean_cache_nonempty = true;
-                res
+                val.to_owned()
             }
             _ => cur.to_owned(),
         };
-        self.ptr_cache.insert(addr, out.clone());
-        self.hash_cache.entry(hash).or_default().push((e.to_owned(), out.clone()));
+        UnfoldCache::insert(rt, self.cache_slot, e, hash, out.clone());
         Ok(UnfoldStep::Expr(out))
     }
 }
@@ -341,14 +379,31 @@ lean_rt::prim! {
         }
         drop(table);
         let (depth, max_depth) = (cctx.curr_rec_depth(), cctx.to_cold().max_rec_depth());
-        let args: VisitArgs = (pre, post, f1, f2, f3, e, cache, mctx, ms, cctx, cs, w);
-        let (Some(d), Some(max)) = (depth.small(), max_depth.small()) else { return rt.fallback_fn(args) };
-        if d == usize::MAX / 2 || (max != 0 && d == max) { return rt.fallback_fn(args) }
-        let (pre, post, f1, f2, f3, e, cache, mctx, ms, cctx, cs, w) = args;
-        if let Some(unfold_step) = is_unfold_reducible_call(rt, pre.borrow(), post.borrow(), f1, f2, f3) {
+        if let Some(unfold_step) = is_unfold_reducible_call(rt, pre.borrow(), post.borrow(), f1, f2, f3)
+            && let (Some(d), Some(max)) = (depth.small(), max_depth.small())
+        {
+            let cache_addr = cache.addr();
+            let existing_slot = rt.host.unfold_reducible_caches.iter().rposition(|(a, _)| *a == cache_addr);
+            // Check the shared active cache BEFORE the recursion-depth check, matching Lean's `transformWithCache.visit`.
+            if let Some(slot) = existing_slot {
+                let hash = expr_data(rt, e.borrow())? as u32;
+                if let Some(value) = UnfoldCache::lookup(rt, slot, e.borrow(), hash)? {
+                    return Ok(io_ok(value));
+                }
+            }
+            if d == usize::MAX / 2 || (max != 0 && d == max) {
+                return rt.fallback_fn((pre, post, f1, f2, f3, e, cache, mctx, ms, cctx, cs, w));
+            }
             let component_fn = fns(rt).transform_visit.component;
             let component = rt.call_fn(component_fn, ())?;
             let env = cs.get(rt).env().to_owned();
+            let (cache_slot, owns_cache) = match existing_slot {
+                Some(slot) => (slot, false),
+                None => {
+                    rt.host.unfold_reducible_caches.push((cache_addr, UnfoldCache::default()));
+                    (rt.host.unfold_reducible_caches.len() - 1, true)
+                }
+            };
             let mut u = UnfoldReducible {
                 pre: pre.borrow(),
                 post: post.borrow(),
@@ -361,19 +416,22 @@ lean_rt::prim! {
                 component,
                 unfold_step,
                 env,
-                ptr_cache: FxHashMap::default(),
-                hash_cache: FxHashMap::default(),
+                cache_slot,
             };
             let res = u.visit(rt, e.borrow(), d, max);
             drop(u);
-            match res? {
-                UnfoldStep::Expr(out) => return Ok(io_ok(out)),
-                UnfoldStep::Error(err) => return Ok(err),
-                UnfoldStep::Depth => {
-                    return rt.fallback_fn((pre, post, f1, f2, f3, e, cache, mctx, ms, cctx, cs, w));
-                }
+            if owns_cache {
+                rt.host.unfold_reducible_caches.truncate(cache_slot);
             }
+            return match res? {
+                UnfoldStep::Expr(out) => Ok(io_ok(out)),
+                UnfoldStep::Error(err) => Ok(err),
+            };
         }
+        let args: VisitArgs = (pre, post, f1, f2, f3, e, cache, mctx, ms, cctx, cs, w);
+        let (Some(d), Some(max)) = (depth.small(), max_depth.small()) else { return rt.fallback_fn(args) };
+        if d == usize::MAX / 2 || (max != 0 && d == max) { return rt.fallback_fn(args) }
+        let (pre, post, f1, f2, f3, e, cache, mctx, ms, cctx, cs, w) = args;
         // The context one level deeper.
         let next = Obj::<lean::CoreContext>::new(cctx.to_cold().to_owned(), Obj::small(d + 1), cctx.ref_().to_owned(), cctx.option_flags(), cctx.suppress_elab_errors(), cctx.is_recording_deps());
         let v = &fns(rt).transform_visit;
@@ -539,15 +597,72 @@ mod tests {
                 let app1 = mk_app(rt, c_id.clone(), c_nat.clone()).unwrap();
                 let app2 = mk_app(rt, app1.clone(), app1.clone()).unwrap();
                 let lam = mk_binding(rt, LAM, Obj::<lean::Name>::of_str("y"), c_nat.clone(), app2.clone(), 0).unwrap();
-                for term in [c_nat, app1, app2, lam] {
+                // Term with a shared closed subterm (`app2`) visited shallowly and again beneath nested binders.
+                let lam2 = mk_binding(rt, LAM, Obj::<lean::Name>::of_str("z"), c_nat.clone(), lam.clone(), 0).unwrap();
+                let shared_under_binder = mk_app(rt, app2.clone(), lam2).unwrap();
+                let disabled = ["Lean.Meta.Sym.isUnfoldReducibleTarget", VISIT];
+                let visits_before = UNFOLD_NATIVE_VISITS.load(std::sync::atomic::Ordering::Relaxed);
+                for term in [c_nat.clone(), app1.clone(), app2.clone(), lam.clone(), shared_under_binder.clone()] {
                     let args = (term.clone(), mctx.borrow(), ms.borrow(), ctx.borrow(), cs.borrow(), Erased);
-                    let expected = lean(rt, unfold_fn, &[], args).unwrap();
+                    let expected = lean(rt, unfold_fn, &disabled, args).unwrap();
                     let args2 = (term.clone(), mctx.borrow(), ms.borrow(), ctx.borrow(), cs.borrow(), Erased);
                     let actual = rt.call_fn(unfold_fn, args2).unwrap();
                     let e_ok = expected.borrow().ok().expect("lean unfold ok");
                     let a_ok = actual.borrow().ok().expect("native unfold ok");
                     assert!(super::queries::expr_eq(rt, e_ok, a_ok, true).unwrap(), "unfoldReducible mismatch");
                 }
+                assert!(
+                    UNFOLD_NATIVE_VISITS.load(std::sync::atomic::Ordering::Relaxed) > visits_before,
+                    "specialized UnfoldReducible path must execute"
+                );
+                assert!(rt.host.unfold_reducible_caches.is_empty(), "active unfold cache stack must drain");
+
+                // Tight maxRecDepth parity: Lean and native must agree on ok/error across every small depth
+                // (specifically where `app2` is cached shallowly and reused under nested binders).
+                for max_d in 1usize..=8 {
+                    let tight = core_context(rt, max_d);
+                    let args = (shared_under_binder.clone(), mctx.borrow(), ms.borrow(), tight.borrow(), cs.borrow(), Erased);
+                    let expected = lean(rt, unfold_fn, &disabled, args).unwrap();
+                    let args2 = (shared_under_binder.clone(), mctx.borrow(), ms.borrow(), tight.borrow(), cs.borrow(), Erased);
+                    let actual = rt.call_fn(unfold_fn, args2).unwrap();
+                    match (expected.borrow().ok(), actual.borrow().ok()) {
+                        (Some(e_ok), Some(a_ok)) => {
+                            assert!(super::queries::expr_eq(rt, e_ok, a_ok, true).unwrap(), "tight depth {max_d} mismatch");
+                        }
+                        (None, None) => {}
+                        (e, a) => panic!("tight depth {max_d} ok/err divergence: lean={} native={}", e.is_some(), a.is_some()),
+                    }
+                    assert!(rt.host.unfold_reducible_caches.is_empty());
+                }
+
+                // In-place logged reducibility record on the same `env` pointer must invalidate `ReducibleTargetCache`.
+                let f_lean_name = Obj::<lean::Name>::of_str("UnfoldNativeTest.idNat");
+                let env_ref_now = cs.get(rt).env().to_owned();
+                assert!(super::queries::is_unfold_reducible_candidate(rt, env_ref_now.borrow(), f_lean_name.borrow()).unwrap());
+                let target_fn: Fun<(Obj<lean::Expr>, Ref<'static, lean::CoreContext>, Ref<'static, StRef<lean::CoreState>>, Erased), Obj<IoResult<Any>>> = {
+                    let f = fun(rt, "Lean.Meta.Sym.isUnfoldReducibleTarget");
+                    rt.typed_fn(f)
+                };
+                let t1 = rt.call_fn(target_fn, (app1.clone(), ctx.borrow(), cs.borrow(), Erased)).unwrap();
+                assert_eq!(t1.borrow().ok().map(|v| v.unbox() != 0), Some(true));
+                let mod_str = rt.elab().m.st_ref().names.display(rt.elab().module).to_string();
+                layer::log_record(|| mod_str.clone(), &crate::record::Record::Reducibility {
+                    name: f_name,
+                    status: "semireducible".to_string(),
+                    scope: None,
+                }, 0);
+                assert!(!super::queries::is_unfold_reducible_candidate(rt, env_ref_now.borrow(), f_lean_name.borrow()).unwrap());
+                let t2 = rt.call_fn(target_fn, (app1.clone(), ctx.borrow(), cs.borrow(), Erased)).unwrap();
+                assert_eq!(t2.borrow().ok().map(|v| v.unbox() != 0), Some(false));
+                // Logging reducibility back to reducible on the same `env` pointer must also invalidate `no_reducible`.
+                layer::log_record(|| mod_str.clone(), &crate::record::Record::Reducibility {
+                    name: f_name,
+                    status: "reducible".to_string(),
+                    scope: None,
+                }, 0);
+                assert!(super::queries::is_unfold_reducible_candidate(rt, env_ref_now.borrow(), f_lean_name.borrow()).unwrap());
+                let t3 = rt.call_fn(target_fn, (app1.clone(), ctx.borrow(), cs.borrow(), Erased)).unwrap();
+                assert_eq!(t3.borrow().ok().map(|v| v.unbox() != 0), Some(true));
             });
         }).unwrap().join().unwrap();
     }

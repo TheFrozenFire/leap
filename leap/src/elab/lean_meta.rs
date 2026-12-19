@@ -229,6 +229,7 @@ pub struct MetaHost<C: Core> {
     exts: env::Exts,
     reducibility: boundary::Reducibility,
     reducible_target_cache: Option<terms::queries::ReducibleTargetCache>,
+    unfold_reducible_caches: smallvec::SmallVec<[(usize, terms::transform::UnfoldCache); 2]>,
     ematch_unassigned: Option<Obj<lean_rt::views::Expr>>,
     alpha_share_dummy: Option<Obj<lean_rt::views::Expr>>,
     smart_unfolding_cache: Option<(Obj<lean_rt::views::Options>, bool)>,
@@ -468,6 +469,7 @@ struct TaskCalls<C: Core> {
     forward_depth: usize,
     formatting_message: bool,
     reserved_in_format: reserved::ReservedInFormat,
+    unfold_reducible_caches: smallvec::SmallVec<[(usize, terms::transform::UnfoldCache); 2]>,
 }
 
 impl<C: Core> TaskContext<C> {
@@ -515,6 +517,7 @@ impl<C: Core> TaskContext<C> {
                 forward_depth: 0,
                 formatting_message: false,
                 reserved_in_format: Default::default(),
+                unfold_reducible_caches: smallvec::SmallVec::new(),
             },
         }
     }
@@ -566,7 +569,8 @@ impl<C: Core> TaskContext<C> {
         let c = &mut self.calls;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut h.$f, &mut c.$f);)* } }
         fields!(tasks, const_inits, core_depth, simp_runs, parsing, info_conv, realizing, command, command_aux, adds_native, eval_envs,
-            eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth, formatting_message, reserved_in_format);
+            eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth, formatting_message, reserved_in_format,
+            unfold_reducible_caches);
         // Native code holds the cell; the task's Lean caller is its value.
         c.core_state = h.replace_core_state(c.core_state.take());
         // The engine's view of the module's constants is the running native call's.
@@ -2200,6 +2204,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         exts: env::Exts::bootstrapping(),
         reducibility: boundary::Reducibility::default(),
         reducible_target_cache: None,
+        unfold_reducible_caches: smallvec::SmallVec::new(),
         ematch_unassigned: None,
         alpha_share_dummy: None,
         smart_unfolding_cache: None,
@@ -4304,6 +4309,7 @@ pub(crate) fn restore_frontend_linters<C: Core>(e: &mut Elab<C>, saved: &Fronten
     let rt = &mut meta.rt;
     rt.host.frozen_mctxs.clear();
     rt.host.reducible_target_cache = None;
+    rt.host.unfold_reducible_caches.clear();
     rt.host.live_inst_cache = None;
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
@@ -4363,6 +4369,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.info_epoch = 0;
     rt.host.frozen_mctxs.clear();
     rt.host.reducible_target_cache = None;
+    rt.host.unfold_reducible_caches.clear();
     rt.host.live_inst_cache = None;
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
@@ -4421,6 +4428,7 @@ pub fn begin_stand_in_module<C: Core>(
     rt.host.info_epoch = 0;
     rt.host.frozen_mctxs.clear();
     rt.host.reducible_target_cache = None;
+    rt.host.unfold_reducible_caches.clear();
     rt.host.live_inst_cache = None;
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
@@ -6160,6 +6168,7 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.sync.end_declaration();
         m.rt.host.frozen_mctxs.forget_tactics();
         m.rt.host.reducible_target_cache = None;
+        m.rt.host.unfold_reducible_caches.clear();
         m.rt.host.live_inst_cache = None;
         m.rt.host.info_projection = None;
         m.rt.host.info_history = Default::default();

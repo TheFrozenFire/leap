@@ -89,7 +89,9 @@ fn ematch_unassigned<C: Core>(rt: &mut Rt<H<C>>) -> R<Option<Obj<lean::Expr>>> {
     if let Some(u) = &rt.host.ematch_unassigned {
         return Ok(Some(u.clone()));
     }
-    let id = super::super::fun(rt, "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.unassigned");
+    let Some(id) = rt.find_str("_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.unassigned") else {
+        return Ok(None);
+    };
     if matches!(rt.fns[id as usize].kind, lean_rt::interp::Kind::Missing) {
         return Ok(None);
     }
@@ -307,7 +309,14 @@ fn after_source<C: Core>(
                             let idx = v.de_bruijn_index(rt)?;
                             let choice = match assign_native(rt, c, idx, e, context)? {
                                 MatchOut::Ok(Some(ch)) => ch,
-                                other => return Ok(other),
+                                MatchOut::Ok(None) => return Ok(MatchOut::Ok(None)),
+                                MatchOut::Raw(raw) => match raw.borrow().ok() {
+                                    Some(opt) => match opt.get() {
+                                        Some(ch) => ch.to_owned(),
+                                        None => return Ok(MatchOut::Ok(None)),
+                                    },
+                                    None => return Ok(MatchOut::Raw(raw)),
+                                },
                             };
                             return Ok(MatchOut::Raw(goal_call!(rt, calls::gen_pattern_assign, context, info, choice, e.to_owned())?));
                         }
