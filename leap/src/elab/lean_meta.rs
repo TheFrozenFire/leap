@@ -4026,7 +4026,7 @@ fn initialized_ref_holders<C: Core>(
     rt: &mut Rt<MetaHost<C>>, cells: &rustc_hash::FxHashSet<usize>,
 ) -> rustc_hash::FxHashMap<usize, (String, Option<usize>)> {
     let fs: Vec<u32> = rt.inits.keys().copied().filter(|&f| rt.has_value(f)).collect();
-    let mut out: rustc_hash::FxHashMap<usize, (String, Option<usize>)> = rustc_hash::FxHashMap::default();
+    let mut best: rustc_hash::FxHashMap<usize, (String, u32, Option<usize>)> = rustc_hash::FxHashMap::default();
     for f in fs {
         let Ok(v) = rt.call_objs(f, Vec::new()) else { continue };
         let v = v.borrow();
@@ -4041,18 +4041,19 @@ fn initialized_ref_holders<C: Core>(
                 }
             }
         }
+        let mut name: Option<String> = None;
         for (cell, field) in held {
             if !cells.contains(&cell) {
                 continue;
             }
-            // A cell two declarations hold is named by the first of them by name.
-            let name = rt.name_of(f);
-            if out.get(&cell).is_none_or(|(held_by, _)| name < *held_by) {
-                out.insert(cell, (name, field));
+            // A cell two declarations hold is named by the first of them by `(name, f)`, keeping its earliest field.
+            let n = name.get_or_insert_with(|| rt.name_of(f));
+            if best.get(&cell).is_none_or(|(held_by, held_f, _)| (n.as_str(), f) < (held_by.as_str(), *held_f)) {
+                best.insert(cell, (n.clone(), f, field));
             }
         }
     }
-    out
+    best.into_iter().map(|(cell, (name, _, field))| (cell, (name, field))).collect()
 }
 
 /// A watched command observed `fileName`. When it is diagnostic (it leaves the environment, its scopes and the parser
