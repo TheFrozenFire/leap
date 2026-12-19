@@ -2737,6 +2737,15 @@ fn build_dep_kernel_image_from_placed(
     DependencyImage { lease, sections: secs }
 }
 
+/// Record live-replayed bootstrap suffix sections in `kernel_replayed` in replay order so
+/// `kernel_replayed.len()` matches the worker's `replayed_count` across subsequent freezes and forks.
+pub(crate) fn seed_live_replayed_suffix(
+    kernel_replayed: &mut Vec<(u32, crate::kernel::worker::SectionAt, bool)>,
+    suffix: &[(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt)],
+) {
+    kernel_replayed.extend(suffix.iter().map(|(m, at)| (m.index, at.clone(), true)));
+}
+
 /// Only persist a ~0.5–1 GiB workspace-prefix kernel image when live replay on an already-warm
 /// workspace-prefix set blocked past startup by at least this long.
 const LIVE_WS_RESTAGE_MIN_AWAIT: std::time::Duration = std::time::Duration::from_millis(1500);
@@ -2771,9 +2780,7 @@ fn finish_live_ws_bootstrap(
     let kernel = cx.e.m.kernel.as_mut().expect("the build's kernel");
     cx.e.m.root_kernels.sources.image = Some(replay.base_image);
     cx.e.m.root_kernels.sources.registered.extend(replay.suffix_registered);
-    cx.e.m.kernel_replayed.extend(
-        replay.suffix_imported.iter().map(|(m, at)| (m.index, at.clone(), true)),
-    );
+    seed_live_replayed_suffix(&mut cx.e.m.kernel_replayed, &replay.suffix_imported);
     cx.e.m.root_kernels.sources.imported.extend(replay.suffix_imported);
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
     cx.e.m.root_kernels.sources.trust_log = kernel.trust_log_path().map(std::path::Path::to_path_buf);

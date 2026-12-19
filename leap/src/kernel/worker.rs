@@ -8291,18 +8291,20 @@ mod tests {
         let prop = st.prop();
         let a_n = st.names.of("BaseA");
         let p_n = st.names.of("PrefixP");
+        let w1p_n = st.names.of("Wave1Proof");
         let w1_n = st.names.of("Wave1A");
         let w2_n = st.names.of("Wave2B");
         let c_a = Const { name: a_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
         let c_p = Const { name: p_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
-        let c_w1 = Const { name: w1_n, lparams: vec![], ty: st.cnst(p_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let c_w1p = Const { name: w1p_n, lparams: vec![], ty: st.cnst(p_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let c_w1 = Const { name: w1_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
         let c_w2 = Const { name: w2_n, lparams: vec![], ty: st.cnst(w1_n, &[]), kind: Kind::Axiom, unsafe_: false };
         let env = crate::env::Env::new(Vec::new());
 
         let mut prod = BuildKernel::start_bin(&bin).unwrap();
         prod.register_modules(&[(0, "M0".into()), (1, "M1".into())]).unwrap();
         let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() };
-        prod.begin_module(m0.clone()).unwrap();
+        prod.begin_module(m0).unwrap();
         prod.check(&st, &env, &[&c_a]).unwrap();
         let (h0, sec0) = prod.commit_module(Provenance::Source).unwrap();
         let base_img = dir.join("base.image");
@@ -8322,8 +8324,10 @@ mod tests {
         let boot = BootstrapSections {
             partial_axioms: Vec::new(),
             sections: vec![
-                (m0, SectionAt { path: sec0_path, offset: 0, len: sec0.len() as u64, hash: h0 }),
-                (m1.clone(), at1.clone()),
+                (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() },
+                 SectionAt { path: sec0_path, offset: 0, len: sec0.len() as u64, hash: h0 }),
+                (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() },
+                 at1.clone()),
             ],
         };
 
@@ -8335,8 +8339,10 @@ mod tests {
         ).unwrap();
         zygote.await_bootstrap_image().unwrap();
 
-        // Mirror `finish_live_ws_bootstrap`: seed `kernel_replayed` with the live-replayed suffix.
-        let mut kernel_replayed: Vec<(NativeModule, SectionAt)> = vec![(m1, at1)];
+        // Exercise the exact production seeding helper used by `finish_live_ws_bootstrap`.
+        let suffix_imported = vec![(m1, at1)];
+        let mut kernel_replayed: Vec<(u32, SectionAt, bool)> = Vec::new();
+        crate::build::driver::seed_live_replayed_suffix(&mut kernel_replayed, &suffix_imported);
         // `register_modules` freezes the worker's `replayed_count` (== 1 from the suffix).
         zygote.register_modules(&[(2, "M2".into()), (3, "M3".into())]).unwrap();
 
@@ -8348,7 +8354,7 @@ mod tests {
         let mut lane1 = BuildKernel::connect(&lane1_name).unwrap();
         let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(1, h1)], partial_axioms: Vec::new() };
         lane1.begin_module(m2.clone()).unwrap();
-        lane1.check(&st, &env, &[&c_w1]).unwrap();
+        lane1.check(&st, &env, &[&c_w1p, &c_w1]).unwrap();
         let (h2, sec2) = lane1.commit_module(Provenance::Source).unwrap();
         assert!(lane1.take_refusals().is_empty());
         drop(lane1);
@@ -8358,7 +8364,7 @@ mod tests {
         std::fs::write(&sec2_path, &sec2).unwrap();
         let at2 = SectionAt { path: sec2_path, offset: 0, len: sec2.len() as u64, hash: h2 };
         zygote.import_section_async(m2.clone(), at2.clone()).unwrap();
-        kernel_replayed.push((m2, at2));
+        kernel_replayed.push((m2.index, at2, false));
 
         // Wave 2: fork lane for M3 (imports M2). Because `kernel_replayed` was seeded with M1,
         // `&kernel_replayed[frozen2..]` contains M2 instead of skipping it.
@@ -8367,11 +8373,12 @@ mod tests {
         assert_eq!(frozen2, 1);
         let extra = &kernel_replayed[frozen2..];
         assert_eq!(extra.len(), 1);
-        assert_eq!(extra[0].0.index, 2);
+        assert_eq!(extra[0].0, 2);
 
         let mut lane2 = BuildKernel::connect(&lane2_name).unwrap();
-        for (nm, at) in extra {
-            lane2.import_section_async(nm.clone(), at.clone()).unwrap();
+        for &(idx, ref at, _) in extra {
+            assert_eq!(idx, m2.index);
+            lane2.import_section_async(m2.clone(), at.clone()).unwrap();
         }
         lane2.flush_imports().unwrap();
         let m3 = NativeModule { index: 3, name: "M3".into(), imports: vec![(2, h2)], partial_axioms: Vec::new() };
