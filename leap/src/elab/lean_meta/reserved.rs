@@ -313,9 +313,24 @@ pub(super) struct BuiltinPredsCache {
     verified: Option<(Obj, bool)>,
 }
 
+/// Matches Lean's `String.Slice.isNat` (`Init/Data/String/Slice.lean`):
+/// non-empty ASCII digits with optional single `_` separators between digits.
 #[inline]
-fn is_ascii_digits(b: &[u8]) -> bool {
-    !b.is_empty() && b.iter().all(u8::is_ascii_digit)
+pub(in crate::elab) fn is_lean_nat(b: &[u8]) -> bool {
+    let mut last_was_digit = false;
+    for &c in b {
+        if c == b'_' {
+            if !last_was_digit {
+                return false;
+            }
+            last_was_digit = false;
+        } else if c.is_ascii_digit() {
+            last_was_digit = true;
+        } else {
+            return false;
+        }
+    }
+    last_was_digit
 }
 
 /// Whether string leaf `s` could possibly match any of Lean 4.36's 13 builtin reserved-name predicates
@@ -351,20 +366,22 @@ pub(in crate::elab) fn could_match_builtin_reserved_suffix(s: &[u8]) -> bool {
     ) {
         return true;
     }
-    if let Some(rest) = s.strip_prefix(b"eq_") && is_ascii_digits(rest) {
+    if let Some(rest) = s.strip_prefix(b"eq_") && is_lean_nat(rest) {
         return true;
     }
-    if let Some(rest) = s.strip_prefix(b"congr_eq_") && is_ascii_digits(rest) {
+    if let Some(rest) = s.strip_prefix(b"congr_eq_") && is_lean_nat(rest) {
         return true;
     }
-    if let Some(rest) = s.strip_prefix(b"hcongr_") && is_ascii_digits(rest) {
+    if let Some(rest) = s.strip_prefix(b"hcongr_") && is_lean_nat(rest) {
         return true;
     }
     if s.ends_with(b"_spec") {
         return true;
     }
-    let digit_start = s.iter().rposition(|b| !b.is_ascii_digit()).map_or(0, |i| i + 1);
-    digit_start < s.len() && s[..digit_start].ends_with(b"_spec_")
+    s.last().is_some_and(u8::is_ascii_digit)
+        && s.windows(6)
+            .rposition(|w| w == b"_spec_")
+            .is_some_and(|pos| is_lean_nat(&s[pos + 6..]))
 }
 
 #[inline]
@@ -373,32 +390,62 @@ fn could_match_builtin_reserved_name(lname: Ref<'_, lean_rt::views::Name>) -> bo
     could_match_builtin_reserved_suffix(v.str().bytes())
 }
 
-/// Whether `fn_name` is one of the 13 builtin reserved-name predicates in Lean 4.36.0
-/// (from `CongrTheorems`, `CtorIdxHInj`, `Injective`, `Eqns`, `FunInd`, `MatchEqs`,
-/// `SparseCasesOnEq`, `MethodSpecs`, `BVDecide.Normalize.Enums`, and `PartialFixpoint.Induction`).
-fn is_builtin_reserved_pred_fn(fn_name: &str) -> bool {
-    const PRIVATE_PREFIXES: &[&str] = &[
-        "_private.Lean.Meta.CongrTheorems.0.",
-        "_private.Lean.Meta.CtorIdxHInj.0.",
-        "_private.Lean.Meta.Injective.0.",
-        "_private.Lean.Meta.Eqns.0.",
-        "_private.Lean.Meta.Tactic.FunInd.0.",
-        "_private.Lean.Meta.Match.MatchEqs.0.",
-        "_private.Lean.Meta.Constructions.SparseCasesOnEq.0.",
-        "_private.Lean.Meta.MethodSpecs.0.",
-        "_private.Lean.Meta.Tactic.BVDecide.Normalize.Enums.0.",
-        "_private.Lean.Elab.PreDefinition.PartialFixpoint.Induction.0.",
+#[derive(Copy, Clone)]
+enum NameSeg {
+    Str(&'static str),
+    Num(u64),
+}
+
+fn matches_structured_name(mut name: Ref<'_, lean_rt::views::Name>, segs: &[NameSeg]) -> bool {
+    for &seg in segs.iter().rev() {
+        match (name.view(), seg) {
+            (lean_rt::views::NameView::Str(v), NameSeg::Str(s)) if v.str().as_str() == s => name = v.pre(),
+            (lean_rt::views::NameView::Num(v), NameSeg::Num(k)) if v.i().small() == Some(k as usize) => name = v.pre(),
+            _ => return false,
+        }
+    }
+    matches!(name.view(), lean_rt::views::NameView::Anonymous)
+}
+
+/// Whether `name` is the exact structured `Lean.Name` of one of Lean 4.36.0's 13 builtin reserved-name
+/// predicates (optionally with a trailing `._boxed` component).
+fn is_builtin_reserved_pred_name(mut name: Ref<'_, lean_rt::views::Name>) -> bool {
+    use NameSeg::{Num as N, Str as S};
+    if let lean_rt::views::NameView::Str(v) = name.view() && v.str().as_str() == "_boxed" {
+        name = v.pre();
+    }
+    const BUILTINS: &[&[NameSeg]] = &[
+        // Lean.Meta.Eqns
+        &[S("_private"), S("Lean"), S("Meta"), S("Eqns"), N(0), S("Lean"), S("Meta"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("Eqns"), N(758090479), S("_hygCtx"), S("_hyg"), N(2)],
+        // Lean.Meta.CongrTheorems
+        &[S("_private"), S("Lean"), S("Meta"), S("CongrTheorems"), N(0), S("Lean"), S("Meta"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("CongrTheorems"), N(1395845979), S("_hygCtx"), S("_hyg"), N(2)],
+        // Lean.Meta.MethodSpecs
+        &[S("_private"), S("Lean"), S("Meta"), S("MethodSpecs"), N(0), S("Lean"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("MethodSpecs"), N(784571591), S("_hygCtx"), S("_hyg"), N(2)],
+        // Lean.Meta.Injective
+        &[S("_private"), S("Lean"), S("Meta"), S("Injective"), N(0), S("Lean"), S("Meta"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("Injective"), N(2395338317), S("_hygCtx"), S("_hyg"), N(2)],
+        // Lean.Elab.PreDefinition.PartialFixpoint.Induction (isInductName, isPartialCorrectnessName)
+        &[S("_private"), S("Lean"), S("Elab"), S("PreDefinition"), S("PartialFixpoint"), S("Induction"), N(0), S("Lean"), S("Elab"), S("PartialFixpoint"), S("isInductName")],
+        &[S("_private"), S("Lean"), S("Elab"), S("PreDefinition"), S("PartialFixpoint"), S("Induction"), N(0), S("Lean"), S("Elab"), S("PartialFixpoint"), S("isPartialCorrectnessName")],
+        // Lean.Meta.Constructions.SparseCasesOnEq
+        &[S("_private"), S("Lean"), S("Meta"), S("Constructions"), S("SparseCasesOnEq"), N(0), S("Lean"), S("Meta"), S("isName")],
+        // Lean.Meta.CtorIdxHInj
+        &[S("_private"), S("Lean"), S("Meta"), S("CtorIdxHInj"), N(0), S("Lean"), S("Meta"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("CtorIdxHInj"), N(3745005406), S("_hygCtx"), S("_hyg"), N(2)],
+        // Lean.Meta.Tactic.BVDecide.Normalize.Enums
+        &[S("_private"), S("Lean"), S("Meta"), S("Tactic"), S("BVDecide"), S("Normalize"), S("Enums"), N(0), S("Lean"), S("Meta"), S("Tactic"), S("BVDecide"), S("Normalize"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("Tactic"), S("BVDecide"), S("Normalize"), S("Enums"), N(4181078009), S("_hygCtx"), S("_hyg"), N(2)],
+        // Lean.Meta.Tactic.FunInd (isFunInductName, isFunCasesName)
+        &[S("Lean"), S("Tactic"), S("FunInd"), S("isFunInductName")],
+        &[S("_private"), S("Lean"), S("Meta"), S("Tactic"), S("FunInd"), N(0), S("Lean"), S("Tactic"), S("FunInd"), S("isFunCasesName")],
+        // Lean.Meta.Match.MatchEqs (isMatchEqName?, isMatchCongrEqName?)
+        &[S("_private"), S("Lean"), S("Meta"), S("Match"), S("MatchEqs"), N(0), S("Lean"), S("Meta"), S("Match"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("Match"), S("MatchEqs"), N(1597551399), S("_hygCtx"), S("_hyg"), N(2)],
+        &[S("_private"), S("Lean"), S("Meta"), S("Match"), S("MatchEqs"), N(0), S("Lean"), S("Meta"), S("Match"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("Match"), S("MatchEqs"), N(136844199), S("_hygCtx"), S("_hyg"), N(2)],
     ];
-    matches!(
-        fn_name,
-        "Lean.Tactic.FunInd.isFunInductName" | "Lean.Tactic.FunInd.isFunInductName._boxed"
-    ) || PRIVATE_PREFIXES.iter().any(|p| fn_name.starts_with(p))
+    BUILTINS.iter().any(|segs| matches_structured_name(name, segs))
 }
 
 fn verify_builtin_pred_array<C: Core>(rt: &Rt<MetaHost<C>>, arr: Ref<'_, lean_rt::view::Array<Any>>) -> bool {
     for elem in arr.iter() {
         let Some(c) = elem.closure() else { return false };
-        if !is_builtin_reserved_pred_fn(&rt.name_of(c.fun_id())) {
+        if c.fixed() != 0 || !is_builtin_reserved_pred_name(rt.fns[c.fun_id() as usize].name()) {
             return false;
         }
     }
@@ -500,27 +547,72 @@ mod tests {
     #[test]
     fn builtin_reserved_suffix_filter_covers_all_13_predicates() {
         for yes in [
-            "congr_simp", "hcongr_0", "hcongr_12",
+            "congr_simp", "hcongr_0", "hcongr_12", "hcongr_1_2", "hcongr_1_000",
             "hinj",
-            "eq_def", "eq_unfold", "eq_1", "eq_42",
+            "eq_def", "eq_unfold", "eq_1", "eq_42", "eq_1_2",
             "else_eq",
-            "splitter", "congr_eq_1", "congr_eq_99",
+            "splitter", "congr_eq_1", "congr_eq_99", "congr_eq_1_2",
             "induct", "induct_unfolding", "mutual_induct", "mutual_induct_unfolding",
             "fun_cases", "fun_cases_unfolding",
             "fixpoint_induct", "coinduct", "strong_coinduct", "strong_induct",
             "strong_mutual_induct", "mutual_fixpoint_induct",
             "partial_correctness", "mutual_partial_correctness",
             "enumToBitVec", "eq_iff_enumToBitVec_eq", "enumToBitVec_le", "eq_cond_enumToBitVec",
-            "add_spec", "add_spec_1", "my_op_spec_123",
+            "add_spec", "add_spec_1", "add_spec_1_2", "my_op_spec_123", "a_spec_b_spec_1_2",
         ] {
             assert!(could_match_builtin_reserved_suffix(yes.as_bytes()), "must match {yes}");
         }
         for no in [
-            "", "add", "eq_", "eq_abc", "congr_eq_", "congr_eq_x", "hcongr_", "hcongr_x",
-            "spec", "add_spec_", "add_spec_x", "evalStepCore", "_lam_0", "match_1", "recOn",
+            "", "add", "eq_", "eq_abc", "eq__1", "eq_1_", "eq_1__2",
+            "congr_eq_", "congr_eq_x", "congr_eq__1", "congr_eq_1_", "congr_eq_1__2",
+            "hcongr_", "hcongr_x", "hcongr__1", "hcongr_1_", "hcongr_1__2",
+            "spec", "add_spec_", "add_spec_x", "add_spec__1", "add_spec_1_", "add_spec_1__2",
+            "evalStepCore", "_lam_0", "match_1", "recOn",
         ] {
             assert!(!could_match_builtin_reserved_suffix(no.as_bytes()), "must NOT match {no}");
         }
+    }
+
+    #[test]
+    fn builtin_reserved_pred_name_rejects_spoofed_and_unknown_names() {
+        let mk_name = |segs: &[NameSeg]| {
+            segs.iter().fold(Obj::<lean_rt::views::Name>::anonymous_impl(), |acc, &seg| match seg {
+                NameSeg::Str(s) => lean_rt::name::mk_str(acc, s),
+                NameSeg::Num(k) => lean_rt::name::mk_num(acc, k),
+            })
+        };
+        // Exact builtin (bare and `._boxed`) passes.
+        let exact = mk_name(&[
+            NameSeg::Str("Lean"), NameSeg::Str("Tactic"), NameSeg::Str("FunInd"), NameSeg::Str("isFunInductName"),
+        ]);
+        assert!(is_builtin_reserved_pred_name(exact.borrow()));
+        let exact_boxed = lean_rt::name::mk_str(exact, "_boxed");
+        assert!(is_builtin_reserved_pred_name(exact_boxed.borrow()));
+
+        // Quoted single-component name whose unescaped text looks like a builtin private prefix must fail.
+        let quoted_spoof = mk_name(&[NameSeg::Str("_private.Lean.Meta.Eqns.0.custom")]);
+        assert!(!is_builtin_reserved_pred_name(quoted_spoof.borrow()));
+        let quoted_exact_text = mk_name(&[NameSeg::Str(
+            "_private.Lean.Meta.Eqns.0.Lean.Meta.initFn._lam_0._@.Lean.Meta.Eqns.758090479._hygCtx._hyg.2._boxed",
+        )]);
+        assert!(!is_builtin_reserved_pred_name(quoted_exact_text.borrow()));
+
+        // Unquoted custom declaration inside a builtin private module must fail.
+        let private_custom = mk_name(&[
+            NameSeg::Str("_private"), NameSeg::Str("Lean"), NameSeg::Str("Meta"), NameSeg::Str("Eqns"),
+            NameSeg::Num(0), NameSeg::Str("custom"),
+        ]);
+        assert!(!is_builtin_reserved_pred_name(private_custom.borrow()));
+
+        // Builtin module lambda with a different hygiene hash must fail.
+        let wrong_hash = mk_name(&[
+            NameSeg::Str("_private"), NameSeg::Str("Lean"), NameSeg::Str("Meta"), NameSeg::Str("Eqns"),
+            NameSeg::Num(0), NameSeg::Str("Lean"), NameSeg::Str("Meta"), NameSeg::Str("initFn"),
+            NameSeg::Str("_lam_0"), NameSeg::Str("_@"), NameSeg::Str("Lean"), NameSeg::Str("Meta"),
+            NameSeg::Str("Eqns"), NameSeg::Num(758090480), NameSeg::Str("_hygCtx"), NameSeg::Str("_hyg"),
+            NameSeg::Num(2), NameSeg::Str("_boxed"),
+        ]);
+        assert!(!is_builtin_reserved_pred_name(wrong_hash.borrow()));
     }
 
     #[test]
@@ -545,8 +637,13 @@ mod tests {
                 assert!(arr_view.len() >= 10, "expected Lean builtin reserved-name predicates, got {}", arr_view.len());
                 for (idx, elem) in arr_view.iter().enumerate() {
                     let c = elem.closure().unwrap_or_else(|| panic!("pred {idx} not a closure"));
-                    let name = rt.name_of(c.fun_id());
-                    assert!(is_builtin_reserved_pred_fn(&name), "unrecognized builtin reserved-name predicate #{idx}: {name}");
+                    assert_eq!(c.fixed(), 0, "builtin predicate #{idx} unexpectedly has captured args");
+                    let fn_name = rt.fns[c.fun_id() as usize].name();
+                    assert!(
+                        is_builtin_reserved_pred_name(fn_name),
+                        "unrecognized builtin reserved-name predicate #{idx}: {}",
+                        rt.name_of(c.fun_id()),
+                    );
                 }
                 assert!(only_builtin_reserved_predicates(rt, env.ref_handle()).unwrap(),
                     "stock Lean builtin reserved-name predicates must pass verification");
@@ -559,6 +656,16 @@ mod tests {
                 cell.modify(rt, |_| (augmented, ())).unwrap();
                 assert!(!only_builtin_reserved_predicates(rt, env.ref_handle()).unwrap(),
                     "custom predicate in reservedNamePredicatesRef must disable fast filter");
+
+                // 3. Injecting a builtin function with a captured argument must also disable the fast path.
+                let first_builtin_id = arr_view.iter().next().unwrap().closure().unwrap().fun_id();
+                let partial_builtin = Obj::closure_of(first_builtin_id, 2, vec![Obj::scalar(0)]);
+                let mut elems_partial: Vec<Obj> = arr_view.iter().map(|e| e.to_owned()).collect();
+                elems_partial.push(partial_builtin);
+                let augmented_partial = Obj::array_of(elems_partial.into_iter()).erase();
+                cell.modify(rt, |_| (augmented_partial, ())).unwrap();
+                assert!(!only_builtin_reserved_predicates(rt, env.ref_handle()).unwrap(),
+                    "partially applied builtin predicate must disable fast filter");
 
                 // Restore ref.
                 cell.modify(rt, |_| (orig_arr, ())).unwrap();

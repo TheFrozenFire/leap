@@ -910,6 +910,53 @@ fn contains_imported_fast_path_respects_exporting_extra_and_async_realized() {
             // Original environments still hit cleanly.
             assert_eq!(call_contains(rt, &env_priv, &nat_name, 1), 1);
             assert_eq!(call_contains(rt, &env_pub, &nat_name, 1), 1);
+
+            // Real Lean `asyncConstsMap` (`has_lean_async(env) == true` via `Lean.Environment.addConstAsync`):
+            // imported hits stay fast, Lean-only async constants are found, misses stay false,
+            // repeated lookups against the same environment (hitting `checked_env` with `no_lean_async = false`)
+            // remain exact, and an `extra` overlay erasing `Nat` still returns 0 while keeping async hits.
+            let lean_async_name = Obj::<lean::Name>::of_str("ContainsTest.leanAsyncOnly").erase();
+            let add_async_fn: lean_rt::typed::Fun<(Obj, Obj, u8, Obj, u8, u8, lean_rt::typed::Erased), Obj> =
+                rt.typed_fn(super::super::fun(rt, "Lean.Environment.addConstAsync"));
+            let async_io = rt.call_fn(
+                add_async_fn,
+                (env_priv.clone(), lean_async_name.clone(), 1, some_obj(Obj::scalar(1)), 1, 0, lean_rt::typed::Erased),
+            ).unwrap();
+            assert_eq!(async_io.borrow().obj_tag(), 0, "Lean.Environment.addConstAsync must succeed");
+            let env_async_priv = async_io.borrow().field(0).field(0).to_owned();
+            let mut env_async_pub = env_async_priv.borrow().copy_ctor();
+            env_async_pub.set_scalar_field::<u8>(13, 0, 1);
+            assert!(has_lean_async(Env::of(env_async_priv.borrow()).unwrap()),
+                "addConstAsync mainEnv must report has_lean_async == true");
+            assert!(has_lean_async(Env::of(env_async_pub.borrow()).unwrap()),
+                "exporting view of addConstAsync mainEnv must report has_lean_async == true");
+
+            for env_async in [&env_async_priv, &env_async_pub] {
+                // Repeat twice on the same environment so the second call uses `checked_env` (`no_lean_async == false`).
+                for _ in 0..2 {
+                    assert_eq!(call_contains(rt, env_async, &nat_name, 1), 1);
+                    assert_eq!(call_contains(rt, env_async, &lean_async_name, 1), 1);
+                    assert_eq!(call_contains(rt, env_async, &missing_name, 1), 0);
+                }
+            }
+
+            // Erased `extra` overlay on top of the Lean `asyncConstsMap` environment.
+            let mut extra_async = ExtraConsts::default();
+            extra_async.insert(nat_id.0, std::rc::Rc::new(ExtraConst(None, rt.host.exts.retired_objects.clone())));
+            let erased_async_consts = constants_object_with_extra(&rt.host.exts, 0, &rt.host.exts.added_at, Some(extra_async));
+            let env_async_erased_priv = with_env_constants(
+                &mut rt.host.exts, rt.tasks.owner_id(), env_async_priv.borrow(), erased_async_consts,
+            );
+            let mut env_async_erased_pub = env_async_erased_priv.borrow().copy_ctor();
+            env_async_erased_pub.set_scalar_field::<u8>(13, 0, 1);
+            assert!(has_lean_async(Env::of(env_async_erased_priv.borrow()).unwrap()));
+            for env_erased in [&env_async_erased_priv, &env_async_erased_pub] {
+                for _ in 0..2 {
+                    assert_eq!(call_contains(rt, env_erased, &nat_name, 1), 0);
+                    assert_eq!(call_contains(rt, env_erased, &lean_async_name, 1), 1);
+                    assert_eq!(call_contains(rt, env_erased, &missing_name, 1), 0);
+                }
+            }
         });
     }).unwrap().join().unwrap();
 }
