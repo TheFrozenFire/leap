@@ -5076,7 +5076,7 @@ impl<'a> SimpRunner<'a> {
         };
         match ld.value().view() {
             LcnfLetValueView::Lit(lit) => match lit.value().view() {
-                LcnfLitValueView::Nat(n) => Ok(Some(JpCtor::NatVal(n.to_owned()))),
+                LcnfLitValueView::Nat(n) => Ok(Some(JpCtor::NatVal(n.val().to_owned()))),
                 _ => Ok(None),
             },
             LcnfLetValueView::Const(c) => {
@@ -5539,7 +5539,7 @@ impl<'a> SimpRunner<'a> {
                     return Ok(Obj::<LcnfCode>::jmp(jp_alt.decl.borrow().fvar_id().to_owned(), args_new));
                 }
                 match ctor_info {
-                    JpCtor::Ctor { num_params, args } => {
+                    JpCtor::Ctor { num_params, args, .. } => {
                         let ar = args.borrow();
                         if num_params > ar.len() {
                             return Err(SimpErr::BailToLean);
