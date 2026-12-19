@@ -3456,16 +3456,23 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                         }
                     }
                 } else {
-                    let (linted, later) = match lint_command_sync(e, &cx.unloaded, stages, &top_ref, &all, &mut consts, lint_in_place, true) {
-                        Ok(l) => (l.linted.map(|_| ()), l.later),
+                    let (linted, later, later_packed) = match lint_command_sync(e, &cx.unloaded, stages, &top_ref, &all, &mut consts, lint_in_place, true) {
+                        Ok(l) => (l.linted.map(|_| ()), l.later, l.later_packed),
                         Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
                     };
                     let linted = linted.and_then(|()| {
                         let mut cmd_consts = std::mem::take(&mut e.effects.consts);
                         e.apply_refusal_fallbacks(&later, &mut consts);
-                        let r = if lint_in_place { e.report_task_logs_with(0, later, &mut cmd_consts) }
-                            else if later.is_empty() { Ok(()) }
-                            else { e.report_kernel_refusals_in_command(later, &mut cmd_consts) };
+                        let r = if later_packed {
+                            e.apply_refusal_fallbacks(&later, &mut cmd_consts);
+                            Ok(())
+                        } else if lint_in_place {
+                            e.report_task_logs_with(0, later, &mut cmd_consts)
+                        } else if later.is_empty() {
+                            Ok(())
+                        } else {
+                            e.report_kernel_refusals_in_command(later, &mut cmd_consts)
+                        };
                         e.effects.consts = cmd_consts;
                         r
                     });
@@ -3809,8 +3816,7 @@ pub(super) fn lint_command_sync(
     kernel_ready: bool,
 ) -> Result<LintedCommand, String> {
     let own: Vec<crate::name::Name> = all.iter().copied().filter(|&n| !lint_in_place || !e.declared_async(n)).collect();
-    let need_interleave = lint_in_place && !all.is_empty() && e.has_task_logs();
-    let waited = kernel_ready && (!own.is_empty() || need_interleave) && e.m.kernel.is_some();
+    let waited = kernel_ready && !all.is_empty() && e.m.kernel.is_some();
     let mut later = Vec::new();
     let mut own_refusals = Vec::new();
     if waited {
@@ -3832,35 +3838,47 @@ pub(super) fn lint_command_sync(
             e.effects.consts = cmd_consts;
         }
     }
+    let mut later_packed = false;
     let pre_lint = if !lint_in_place {
         e.prepare_async_linter_tasks(own_refusals)
-    } else if !own_refusals.is_empty() {
-        let mut positioned: Vec<_> = own_refusals.into_iter().map(|r| {
-            let name = r.name(&mut e.m.st);
-            let (msg_pos, seq) = e.declared_sync_pos(name);
-            (msg_pos, seq, r)
-        }).collect();
-        positioned.sort_by_key(|&(pos, seq, _)| (pos, seq));
-        e.log_sync_kernel_refusals_at_positions(&positioned)
     } else {
-        Ok(())
+        let sync_res = if !own_refusals.is_empty() {
+            let mut positioned: Vec<_> = own_refusals.into_iter().map(|r| {
+                let name = r.name(&mut e.m.st);
+                let (msg_pos, seq) = e.declared_sync_pos(name);
+                (msg_pos, seq, r)
+            }).collect();
+            positioned.sort_by_key(|&(pos, seq, _)| (pos, seq));
+            e.log_sync_kernel_refusals_at_positions(&positioned)
+        } else {
+            Ok(())
+        };
+        sync_res.and_then(|()| {
+            if e.meta_loaded() {
+                later_packed = true;
+                e.pack_async_refusals_into_snapshot_tasks(&later)
+            } else {
+                Ok(())
+            }
+        })
     };
     if let Err(x) = pre_lint {
         e.clear_linted_trees();
-        return Ok(LintedCommand { linted: Err(x), waited, later });
+        return Ok(LintedCommand { linted: Err(x), waited, later, later_packed });
     }
     let linted = e.lean_meta_frontend_linters_with_trees(top_ref);
     e.clear_linted_trees();
-    Ok(LintedCommand { linted, waited, later })
+    Ok(LintedCommand { linted, waited, later, later_packed })
 }
 
 /// What [`lint_command_sync`] leaves: the linters' result with the command's info trees as Lean's, whether the kernel
 /// checked the command's declarations, and the refusals of those it checked asynchronously, which the caller reports
-/// after the command's task logs (`report_kernel_refusals_in_command`).
+/// after the command's task logs (`report_kernel_refusals_in_command`) unless already packed into `snapshot_tasks`.
 pub(super) struct LintedCommand {
     pub(super) linted: crate::meta::R<Vec<crate::elab::info_tree::LeanTree>>,
     pub(super) waited: bool,
     pub(super) later: Vec<crate::kernel::worker::Refusal>,
+    pub(super) later_packed: bool,
 }
 
 pub(super) fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, stages: &mut Stages) -> Result<(), String> {

@@ -47,6 +47,19 @@ elab "childThenBadAx" : command => do
     type := mkApp (mkConst ``Fin) (mkConst `badType), isUnsafe := false
   })
 
+/-- Forwarded command logging Core info A immediately before an async refused `addDecl` in one `liftCoreM`. -/
+elab "logAThenBadAx" : command => do
+  liftCoreM do
+    logInfo "CORE_A"
+    addDecl (.axiomDecl {
+      name := `badAxAfterCoreA, levelParams := [],
+      type := mkApp (mkConst ``Fin) (mkConst `badType), isUnsafe := false
+    })
+
+/-- Forwarded command emptying `Core.State.snapshotTasks` (`Core.getAndEmptySnapshotTasks`). -/
+elab "clearTasks" : command =>
+  liftCoreM <| discard Core.getAndEmptySnapshotTasks
+
 /-- Forwarded command logging a snapshot task then calling `addDecl` under a Core-local `Elab.async true`. -/
 elab "childThenAsyncBadAx" : command => do
   let act ← Lean.Elab.Command.wrapAsyncAsSnapshot (fun (_ : Unit) => logInfo "CHILD_BEFORE_ASYNC_AX") none
@@ -86,7 +99,8 @@ def loggedKindLinter : Linter where
     if (← get).messages.loggedKinds.contains `probeKind then
       logInfoAt stx "LOGGED_KIND_PRESERVED"
 
-/-- Linter verifying in-place linters under `Elab.async false` still see `childInfo`'s pending snapshot task. -/
+/-- Linter verifying in-place linters under `Elab.async false` still see `childInfo`'s pending snapshot task,
+    native proof diagnostics (`sorry`), and forced async kernel refusals in `snapshotTasks`. -/
 def snapTasksLinter : Linter where
   run stx := do
     let s := stx.prettyPrint.pretty
@@ -98,12 +112,17 @@ def snapTasksLinter : Linter where
           for m in snap.diagnostics.msgLog.unreported do
             out := out.push (← m.data.toString)
         return out
-      logInfoAt stx m!"INPLACE_SNAP_HAS_CHILD={msgs.contains "CHILD_SNAP_TASK"}"
+      let hasChild := msgs.contains "CHILD_SNAP_TASK"
+      let hasSorry := msgs.any (·.startsWith "declaration uses `sorry`")
+      let hasKernelErr := msgs.any (·.startsWith "(kernel) unknown constant 'badType'")
+      logInfoAt stx m!"INPLACE_SNAP child={hasChild} sorry={hasSorry} kerr={hasKernelErr}"
 
-/-- Linter verifying async linters see command messages marked reported before task logs (`[A, B, A, C]`). -/
+/-- Linter verifying async linters see command messages marked reported before task logs (`[A, B, A, C]`),
+    and that an async `addDecl` refusal task inherits Core's earlier messages (`[CORE_A, CORE_A, err]`). -/
 def reportedOrderLinter : Linter where
   run stx := do
-    if stx.prettyPrint.pretty == "cmdOrderProbe" then
+    let s := stx.prettyPrint.pretty
+    if s == "cmdOrderProbe" || s == "logAThenBadAx" then
       let reps ← (← get).messages.reported.toArray.mapM fun m => do
         let sev := match m.severity with
           | .information => "info"

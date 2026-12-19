@@ -12996,11 +12996,18 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
     let added: Vec<Name> = aux.iter().map(|x| x.name).collect();
     super::supersede_hidden(rt, &added).map_err(lean_rt::interp::Trap)?;
     // `warnIfUsesSorry` before the kernel checks the declaration; it logs nothing unless the declaration mentions
-    // `sorryAx`.
+    // `sorryAx`. Track whether it already emitted an async snapshot task carrying the marked Core message log so
+    // a subsequent kernel refusal does not inherit the same messages a second time.
     let elab = rt.elab();
-    if aux.iter().any(|x| elab.has_sorry(x.ty) || elab.has_sorry(x.value)) && let Some(error) = warn_if_uses_sorry(rt, call)? {
-        return Ok(error);
-    }
+    let had_sorry_task = if aux.iter().any(|x| elab.has_sorry(x.ty) || elab.has_sorry(x.value)) {
+        let before_tasks = call.state.get_owned().borrow().snapshot_tasks().len();
+        if let Some(error) = warn_if_uses_sorry(rt, call)? {
+            return Ok(error);
+        }
+        call.state.get_owned().borrow().snapshot_tasks().len() > before_tasks
+    } else {
+        false
+    };
     // An attribute's realizations for a declaration the current command hides (its equations) are the native
     // elaborator's. Realizations for an already visible declaration run in the attribute's context and keep their
     // original proofs and export metadata, and the handler's own declarations (`mkAuxLemma`) are added as any
@@ -13072,9 +13079,15 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
         } {
             let d = aux.into_iter().next().expect("one declaration checked after its command");
             let name = d.name;
-            let lean_tasks = state.get_owned().borrow().snapshot_tasks().len();
+            let state_obj = state.get_owned();
+            let lean_tasks = state_obj.borrow().snapshot_tasks().len();
+            let inherited_log = if async_check && !had_sorry_task {
+                Some(super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, state_obj.borrow())?))
+            } else {
+                None
+            };
             let elab = rt.elab();
-            let prev_add_decl = elab.live_add_decl.replace((async_check, lean_tasks));
+            let prev_add_decl = elab.live_add_decl.replace(crate::elab::LiveAddDecl { async_check, lean_tasks, inherited_log });
             let (c, export, fallback, replacement) = elab.provisional_lean_const(d, export, mutual);
             let pub_res = elab.publish_lean_const(c, export, limits.check_limit());
             elab.live_add_decl = prev_add_decl;
@@ -13085,9 +13098,15 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             added_constants(rt, &[name], state)?;
             return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
         }
-        let lean_tasks = state.get_owned().borrow().snapshot_tasks().len();
+        let state_obj = state.get_owned();
+        let lean_tasks = state_obj.borrow().snapshot_tasks().len();
+        let inherited_log = if async_check && !had_sorry_task {
+            Some(super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, state_obj.borrow())?))
+        } else {
+            None
+        };
         let elab = rt.elab();
-        let prev_add_decl = elab.live_add_decl.replace((async_check, lean_tasks));
+        let prev_add_decl = elab.live_add_decl.replace(crate::elab::LiveAddDecl { async_check, lean_tasks, inherited_log });
         // The kernel's refusal, which Lean code receives as `throwKernelException`'s error.
         let mut refused = None;
         let result = (|| {
@@ -13162,10 +13181,16 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             }
         } else {
             let kind = x.kind;
-            let lean_tasks = call.state.get_owned().borrow().snapshot_tasks().len();
+            let state_obj = call.state.get_owned();
+            let lean_tasks = state_obj.borrow().snapshot_tasks().len();
+            let inherited_log = if async_check && !had_sorry_task {
+                Some(super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, state_obj.borrow())?))
+            } else {
+                None
+            };
             supersede_staged(rt, name)?;
             let elab = rt.elab();
-            let prev_add_decl = elab.live_add_decl.replace((async_check, lean_tasks));
+            let prev_add_decl = elab.live_add_decl.replace(crate::elab::LiveAddDecl { async_check, lean_tasks, inherited_log });
             elab.queue_aux_decl(x);
             elab.live_add_decl = prev_add_decl;
             if !staged_sync {

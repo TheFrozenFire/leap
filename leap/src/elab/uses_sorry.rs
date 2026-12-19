@@ -36,6 +36,9 @@ impl<C: Core> Elab<C> {
         // command's as it stands now, and its messages come after the command's own (`elab_command` reports them).
         let async_decl = consts.len() == 1 && matches!(consts[0].kind, Kind::Thm { .. } | Kind::Def { .. } | Kind::Opaque { .. } | Kind::Axiom);
         if realized || (async_decl && self.m.opts().elab_async) {
+            if async_decl && !realized {
+                self.sorry_task_decls.insert(consts[0].name);
+            }
             return self.in_task_log(|me| me.log_uses_sorry(reference, exprs));
         }
         self.log_uses_sorry(reference, exprs)
@@ -62,9 +65,9 @@ impl<C: Core> Elab<C> {
         }
         self.retain_meta_traces()?;
         let outer = self.messages.clone();
-        let lean_caller = self.isolate_task_messages()?;
+        let use_snapshot_tasks = self.isolate_task_messages()?;
         let outer_traces = std::mem::take(&mut self.traces);
-        let slot = (!lean_caller).then(|| {
+        let slot = (!use_snapshot_tasks).then(|| {
             let lean_before = if self.task_log_depth == 0 {
                 outer.snapshot_tasks.as_ref().map_or(0, |t| t.len())
             } else {
@@ -75,13 +78,9 @@ impl<C: Core> Elab<C> {
             slot
         });
         let output = self.start_output(self.get_ref().head_pos().unwrap_or(0));
-        if !lean_caller {
-            self.task_log_depth += 1;
-        }
+        self.task_log_depth += 1;
         let r = f(self);
-        if !lean_caller {
-            self.task_log_depth -= 1;
-        }
+        self.task_log_depth -= 1;
         let flushed = self.retain_meta_traces().and_then(|()| {
             let reference = self.get_ref().clone();
             let traces = std::mem::take(&mut self.traces);
@@ -91,13 +90,26 @@ impl<C: Core> Elab<C> {
         let printed = self.finish_output(output);
         let r = r.and_then(|v| flushed.and(printed).map(|()| v));
         let task = std::mem::replace(&mut self.messages, outer);
-        if lean_caller {
+        if task.iter().any(|m| !m.reported && (m.severity == super::log::Severity::Error || m.flags.has_sorry)) {
+            self.task_had_err_or_sorry = true;
+        }
+        if use_snapshot_tasks {
             self.append_native_snapshot_task(task)?;
         } else {
             self.task_logs[slot.expect("reserved task log slot")].log = task;
-            if let Some(decl) = decl {
-                self.note_decl_kernel(decl);
+        }
+        if self.task_log_depth == 0 && !self.pending_nested_decl_kernels.is_empty() {
+            let lean_now = self.live_snapshot_task_count();
+            let logs_now = self.task_logs.len();
+            for h in std::mem::take(&mut self.pending_nested_decl_kernels) {
+                if let Some(pos) = self.decl_kernel.get_mut(&h) {
+                    pos.task_logs_at = logs_now;
+                    pos.lean_tasks_at = lean_now;
+                }
             }
+        }
+        if let Some(decl) = decl {
+            self.note_decl_kernel(decl);
         }
         r
     }
@@ -119,24 +131,21 @@ impl<C: Core> Elab<C> {
     /// (`Command.runLintersAsync` / `Command.runStatefulLintersAsync`):
     /// - synchronous kernel refusals (`!declared_async`) are spliced into `self.messages` at their
     ///   exact command positions;
-    /// - native `task_logs`, Lean `snapshot_tasks`, and asynchronous kernel refusals are packed in
-    ///   exact snapshot preorder into `self.messages.snapshot_tasks`, leaving `self.messages` with
-    ///   only the command's own messages so `runLintersAsync` marks command and task logs reported
+    /// - asynchronous kernel refusals (plus any native `task_logs` fallback) are packed in exact
+    ///   snapshot preorder into `self.messages.snapshot_tasks`, leaving `self.messages` with only
+    ///   the command's own messages so `runLintersAsync` marks command and task logs reported
     ///   separately (`Command.lean:509,569-574`) and preserves task `loggedKinds`/reported errors
     ///   without leaking reported-only entries into CLI output or reinstalling O(N²) prefixes.
     pub(crate) fn prepare_async_linter_tasks(&mut self, mut refusals: Vec<crate::kernel::worker::Refusal>) -> R<()> {
         let mut sync_refusals: Vec<(usize, u64, crate::kernel::worker::Refusal)> = Vec::new();
-        let mut placed: Vec<(usize, usize, u64, crate::kernel::worker::Refusal)> = Vec::new();
+        let mut async_refusals: Vec<crate::kernel::worker::Refusal> = Vec::new();
         for r in std::mem::take(&mut refusals) {
             let name = r.name(self.m.st());
             if !self.declared_async(name) {
                 let (msg_pos, seq) = self.declared_sync_pos(name);
                 sync_refusals.push((msg_pos, seq, r));
-                continue;
-            }
-            match self.declared_after_tasks(name) {
-                Some((at, lean_at, seq)) => placed.push((at, lean_at, seq, r)),
-                None => refusals.push(r),
+            } else {
+                async_refusals.push(r);
             }
         }
         if !sync_refusals.is_empty() {
@@ -144,33 +153,48 @@ impl<C: Core> Elab<C> {
             self.log_sync_kernel_refusals_at_positions(&sync_refusals)?;
         }
         if !self.meta_loaded() {
-            let mut async_refusals: Vec<_> = placed.into_iter().map(|(_, _, _, r)| r).collect();
-            async_refusals.extend(refusals);
             return self.report_task_logs_inner(0, async_refusals, None);
         }
-        if self.task_logs.is_empty() && placed.is_empty() && refusals.is_empty() {
+        self.pack_async_refusals_into_snapshot_tasks(&async_refusals)
+    }
+
+    /// Interleave asynchronous kernel refusals (and any residual `task_logs`) into `self.messages.snapshot_tasks`
+    /// in exact snapshot preorder, leaving `self.messages` untouched so:
+    /// - async linters (`Elab.async true`) see command messages and task logs marked reported separately;
+    /// - in-place linters (`Elab.async false`) do not see async refusals in `(← get).messages`, yet can still
+    ///   inspect `(← get).snapshotTasks` for both native proof diagnostics and async kernel refusals.
+    pub(crate) fn pack_async_refusals_into_snapshot_tasks(&mut self, refusals: &[crate::kernel::worker::Refusal]) -> R<()> {
+        if !self.meta_loaded() || (self.task_logs.is_empty() && refusals.is_empty()) {
             return Ok(());
+        }
+        let mut placed: Vec<(usize, usize, u64, usize)> = Vec::new();
+        let mut unplaced: Vec<usize> = Vec::new();
+        for (idx, r) in refusals.iter().enumerate() {
+            let name = r.name(self.m.st());
+            match self.declared_after_tasks(name) {
+                Some((at, lean_at, seq)) => placed.push((at, lean_at, seq, idx)),
+                None => unplaced.push(idx),
+            }
         }
         placed.sort_by_key(|&(at, lean_at, seq, _)| (at, lean_at, seq));
         let mut placed = placed.into_iter().peekable();
         let logs = std::mem::take(&mut self.task_logs);
         let lean_tasks = self.messages.snapshot_tasks.take();
         let lean_len = lean_tasks.as_ref().map_or(0, |t| t.len());
-        let mut out: Vec<super::lean_meta::SnapshotTaskObj> = Vec::with_capacity(logs.len() + lean_len + placed.len() + 1);
+        let mut out: Vec<super::lean_meta::SnapshotTaskObj> = Vec::with_capacity(logs.len() + lean_len + refusals.len() + 1);
 
-        let log_refusals_as_task = |me: &mut Self,
-                                    out: &mut Vec<super::lean_meta::SnapshotTaskObj>,
-                                    due: Vec<crate::kernel::worker::Refusal>| -> R<()> {
-            if due.is_empty() {
-                return Ok(());
-            }
+        let log_refusal_as_task = |me: &mut Self,
+                                   out: &mut Vec<super::lean_meta::SnapshotTaskObj>,
+                                   r: &crate::kernel::worker::Refusal| -> R<()> {
+            let name = r.name(me.m.st());
+            let inherited = me.declared_inherited_log(name);
             let saved = std::mem::take(&mut me.messages);
-            let logged = me.log_kernel_refusals_in_command(&due);
+            let logged = me.log_kernel_refusals_in_command(std::slice::from_ref(r));
             let mut refusal_log = std::mem::replace(&mut me.messages, saved);
             me.messages.suppressed_kernel_refusals.append(std::mem::take(&mut refusal_log.suppressed_kernel_refusals));
             logged?;
             if refusal_log.len() > 0
-                && let Some(task) = me.make_native_snapshot_task(refusal_log)?
+                && let Some(task) = me.make_native_snapshot_task(refusal_log, inherited)?
             {
                 out.push(task);
             }
@@ -180,15 +204,14 @@ impl<C: Core> Elab<C> {
         let mut i = 0usize;
         let mut j = 0usize;
         loop {
-            let mut due = Vec::new();
             while placed.peek().is_some_and(|&(at, lean_at, _, _)| at < i || (at == i && lean_at <= j)) {
-                due.push(placed.next().unwrap().3);
+                let idx = placed.next().unwrap().3;
+                log_refusal_as_task(self, &mut out, &refusals[idx])?;
             }
-            log_refusals_as_task(self, &mut out, due)?;
-            if i < logs.len() && logs[i].lean_before <= j {
+            if i < logs.len() && (j == lean_len || logs[i].lean_before <= j) {
                 let mut log = logs[i].log.clone();
                 self.messages.suppressed_kernel_refusals.append(std::mem::take(&mut log.suppressed_kernel_refusals));
-                if let Some(task) = self.make_native_snapshot_task(log)? {
+                if let Some(task) = self.make_native_snapshot_task(log, None)? {
                     out.push(task);
                 }
                 i += 1;
@@ -199,8 +222,12 @@ impl<C: Core> Elab<C> {
                 break;
             }
         }
-        refusals.splice(0..0, placed.map(|(_, _, _, r)| r));
-        log_refusals_as_task(self, &mut out, refusals)?;
+        for (_, _, _, idx) in placed {
+            log_refusal_as_task(self, &mut out, &refusals[idx])?;
+        }
+        for idx in unplaced {
+            log_refusal_as_task(self, &mut out, &refusals[idx])?;
+        }
         if !out.is_empty() {
             self.messages.snapshot_tasks = Some(super::lean_meta::LeanSnapshotTasks::from_vec(out));
         }
@@ -271,7 +298,7 @@ impl<C: Core> Elab<C> {
         let mut j = 0usize;
         loop {
             flush_due(self, &mut placed, &mut consts, i, j)?;
-            if i < logs.len() && (start > 0 || logs[i].lean_before <= j) {
+            if i < logs.len() && (start > 0 || j == lean_len || logs[i].lean_before <= j) {
                 let mut log = logs[i].log.clone();
                 let child_tasks = log.snapshot_tasks.take();
                 self.append_task_messages(log)?;

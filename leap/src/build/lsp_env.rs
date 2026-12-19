@@ -2021,8 +2021,7 @@ impl LspSession {
                     if !deferred {
                         flush_import_lints!(false);
                         let mut kernel_ready = !self.cx.e.m.kernel.as_ref().is_some_and(|k| k.has_pending_imports());
-                        let needs_kernel = all.iter().any(|&n| !lint_in_place || !self.cx.e.declared_async(n))
-                            || (lint_in_place && !all.is_empty() && self.cx.e.has_task_logs());
+                        let needs_kernel = !all.is_empty();
                         if !kernel_ready && needs_kernel {
                             if let Some(kernel) = self.cx.e.m.kernel.as_mut() {
                                 match kernel.flush_imports() {
@@ -2036,10 +2035,12 @@ impl LspSession {
                             }
                         }
                         let mut later = Vec::new();
+                        let mut later_packed = false;
                         match super::driver::lint_command_sync(&mut self.cx.e, &self.cx.unloaded, &mut stages, &top_ref, &all, &mut self.consts, lint_in_place, kernel_ready) {
                             Ok(l) => {
                                 lint_checked = l.waited;
                                 later = l.later;
+                                later_packed = l.later_packed;
                                 match l.linted {
                                     Ok(trees) => cmd_info_trees = trees,
                                     Err(x) => {
@@ -2051,9 +2052,16 @@ impl LspSession {
                         }
                         let mut consts = std::mem::take(&mut self.cx.e.effects.consts);
                         self.cx.e.apply_refusal_fallbacks(&later, &mut self.consts);
-                        let reported = if lint_in_place { self.cx.e.report_task_logs_with(0, later, &mut consts) }
-                            else if later.is_empty() { Ok(()) }
-                            else { self.cx.e.report_kernel_refusals_in_command(later, &mut consts) };
+                        let reported = if later_packed {
+                            self.cx.e.apply_refusal_fallbacks(&later, &mut consts);
+                            Ok(())
+                        } else if lint_in_place {
+                            self.cx.e.report_task_logs_with(0, later, &mut consts)
+                        } else if later.is_empty() {
+                            Ok(())
+                        } else {
+                            self.cx.e.report_kernel_refusals_in_command(later, &mut consts)
+                        };
                         self.cx.e.effects.consts = consts;
                         if let Err(x) = reported {
                             let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));

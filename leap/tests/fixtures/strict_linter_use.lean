@@ -92,6 +92,19 @@ childKindThenDef
 -- Command logging A, snapshot task C (inheriting A), then warning B: async linters must see [A, B, A, C].
 cmdOrderProbe
 
+-- Core `logInfo "CORE_A"` before async refused `addDecl`: linter sees CORE_A twice, CLI prints it once.
+logAThenBadAx
+
+-- Clearing `Core.State.snapshotTasks` mid-command clears earlier tasks without dropping later proof diagnostics.
+macro "clearTasksProbe" : command => `(
+  childInfo
+  theorem firstCleared : True := trivial
+  clearTasks
+  theorem lastAfterClear : True := by sorry
+)
+
+clearTasksProbe
+
 -- Same macro under outer `Elab.async false`: linters run in place before async proof tasks/refusals.
 set_option Elab.async false
 
@@ -128,7 +141,9 @@ childBeforeSyncDef
 macro "childBeforeAsyncThm" : command => `(
   childInfo
   set_option Elab.async true in
-  theorem thAfterChild : True := trivial
+  theorem thAfterChild : True := by sorry
+  set_option Elab.async true in
+  def asyncBadInPlace : badType = badType := rfl
 )
 
 childBeforeAsyncThm

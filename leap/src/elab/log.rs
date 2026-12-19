@@ -796,25 +796,33 @@ impl<C: Core> Elab<C> {
     }
 
     /// Record `n`'s kernel-check position (`Elab.async`, native task logs, live Lean snapshot tasks,
-    /// command messages so far, and sequence order) without consuming `self.messages.snapshot_tasks`.
+    /// command messages so far, sequence order, and inherited message log) without consuming
+    /// `self.messages.snapshot_tasks`.
     pub(super) fn note_decl_kernel(&mut self, n: crate::name::Name) {
-        let (async_check, lean_tasks) = match self.live_add_decl {
-            Some((a, k)) => (
-                a,
-                if self.task_log_depth > 0 { self.task_logs.last().map_or(0, |t| t.lean_before) } else { k },
-            ),
-            None => (
-                self.m.opts().elab_async,
-                if self.task_log_depth > 0 {
-                    self.task_logs.last().map_or(0, |t| t.lean_before)
-                } else {
-                    self.live_snapshot_task_count()
-                },
-            ),
+        let (async_check, lean_tasks, inherited_log) = match &self.live_add_decl {
+            Some(live) => (live.async_check, live.lean_tasks, live.inherited_log.clone()),
+            None => {
+                let async_check = self.m.opts().elab_async;
+                let lean_tasks = self.live_snapshot_task_count();
+                let inherited_log = (async_check && !self.sorry_task_decls.contains(&n))
+                    .then(|| self.messages.lean.clone())
+                    .flatten();
+                (async_check, lean_tasks, inherited_log)
+            }
         };
         let seq = self.decl_kernel_seq;
         self.decl_kernel_seq += 1;
-        self.decl_kernel.insert(n, (async_check, self.task_logs.len(), lean_tasks, self.messages.len(), seq));
+        if self.task_log_depth > 0 {
+            self.pending_nested_decl_kernels.push(n);
+        }
+        self.decl_kernel.insert(n, super::DeclKernelPos {
+            async_check,
+            task_logs_at: self.task_logs.len(),
+            lean_tasks_at: lean_tasks,
+            msg_pos: self.messages.len(),
+            seq,
+            inherited_log,
+        });
     }
 
     /// Where `addDecl` added the declaration `n`: the current reference.

@@ -6417,7 +6417,7 @@ pub(crate) struct PendingCommandLint {
     suppress_elab_errors: bool,
     messages: super::log::MessageLog,
     task_logs: Vec<super::TaskLog>,
-    decl_kernel: rustc_hash::FxHashMap<Name, (bool, usize, usize, usize, u64)>,
+    decl_kernel: rustc_hash::FxHashMap<Name, super::DeclKernelPos>,
     output: Option<super::log::CommandOutput>,
     refused_exponents: Vec<num_bigint::BigUint>,
     linter_realized: rustc_hash::FxHashSet<Name>,
@@ -6887,7 +6887,12 @@ impl<C: Core> Elab<C> {
             suppress_elab_errors: self.suppress_elab_errors,
             messages: std::mem::take(&mut self.messages),
             task_logs: std::mem::take(&mut self.task_logs),
-            decl_kernel: std::mem::take(&mut self.decl_kernel),
+            decl_kernel: {
+                self.sorry_task_decls.clear();
+                self.pending_nested_decl_kernels.clear();
+                self.task_had_err_or_sorry = false;
+                std::mem::take(&mut self.decl_kernel)
+            },
             output: self.take_command_output(),
             refused_exponents: self.m.take_refused_exponents(),
             linter_realized: self.take_lint_realized(),
