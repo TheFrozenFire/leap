@@ -586,7 +586,9 @@ impl Meta {
         let red_before = self.info.red.version();
         let first = self.info.instances.len();
         if self.info.add_record(&mut self.st.names, r, module) {
-            if !self.restore_view_only {
+            if self.restore_view_only {
+                self.prepare_instance_indexes();
+            } else {
                 for index in first..self.info.instances.len() {
                     self.index_instance_registration(index as u32);
                 }

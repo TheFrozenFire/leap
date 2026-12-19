@@ -156,11 +156,16 @@ impl<'a> Encoder<'a> {
                 self.strings(keys); self.opt_name(*scope);
             }
             Record::Instance { name, class, priority, synth_order, scope, keys } => {
-                self.body.push(6);
-                self.name(*name); self.opt_name(*class);
+                // Keep tag 6 identical for u32 priorities; use tag 40 for wide priorities so older readers
+                // reject wide records explicitly instead of silently truncating >= 2^64.
                 match priority {
-                    InstancePriority::Small(n) => self.u32(*n),
+                    InstancePriority::Small(n) => {
+                        self.body.push(6);
+                        self.name(*name); self.opt_name(*class); self.u32(*n);
+                    }
                     InstancePriority::Wide(_) => {
+                        self.body.push(40);
+                        self.name(*name); self.opt_name(*class);
                         let mut digits = priority.nat().to_radix_le(128);
                         let (last, prefix) = digits.split_last_mut().unwrap();
                         self.body.extend(prefix.iter().map(|b| b | 0x80));
@@ -434,7 +439,7 @@ impl<'a> Decoder<'a> {
                 Record::Simproc { name, set, builtin, post: flags & 4 != 0, keys: self.strings()?, scope: self.opt_name()? }
             }
             6 => Record::Instance {
-                name: self.name()?, class: self.opt_name()?, priority: self.instance_priority()?,
+                name: self.name()?, class: self.opt_name()?, priority: self.u32()?.into(),
                 synth_order: self.u32s()?, scope: self.opt_name()?, keys: self.strings()?,
             },
             7 => Record::DefaultInstance { name: self.name()?, class: self.name()?, priority: self.u32()? },
@@ -538,6 +543,10 @@ impl<'a> Decoder<'a> {
                 symbols: self.values()?, level_params: self.names()?, scope: self.opt_name()?,
             },
             39 => Record::GrindFunCC { set: self.name()?, fun_cc: self.name()?, scope: self.opt_name()? },
+            40 => Record::Instance {
+                name: self.name()?, class: self.opt_name()?, priority: self.instance_priority()?,
+                synth_order: self.u32s()?, scope: self.opt_name()?, keys: self.strings()?,
+            },
             k => return Err(format!("unknown binary record kind {k}")),
         })
     }

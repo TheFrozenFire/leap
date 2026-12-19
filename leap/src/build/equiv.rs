@@ -1019,7 +1019,7 @@ pub fn ordered_records(names: &crate::name::Names, stock: &serde_json::Value, ou
 
 /// Convert parsed JSON to `serde_json::Value` without losing precision on integers beyond `u64::MAX`
 /// (which `serde_json::Number` rounds through `f64`, while `Record::to_json` writes as decimal strings).
-fn record_json_value(j: &crate::json::J<'_>) -> serde_json::Value {
+pub(super) fn record_json_value(j: &crate::json::J<'_>) -> serde_json::Value {
     use crate::json::J;
     use serde_json::Value;
     match j {
@@ -1082,7 +1082,7 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
     let mut back: FxHashMap<String, String> = FxHashMap::default();
     let mut used = vec![false; extra.len()];
     for m in missing {
-        let mv: serde_json::Value = crate::json::J::parse(&m).to_value();
+        let mv: serde_json::Value = record_json_value(&crate::json::J::parse(&m));
         let (ms, mn) = scoped_skeleton(&mv);
         let mut found = None;
         if !mn.is_empty() {
@@ -1090,7 +1090,7 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
                 if used[j] {
                     continue;
                 }
-                let ev: serde_json::Value = crate::json::J::parse(e).to_value();
+                let ev: serde_json::Value = record_json_value(&crate::json::J::parse(e));
                 let (es, en) = scoped_skeleton(&ev);
                 if es != ms || en.len() != mn.len() {
                     continue;
@@ -1746,6 +1746,20 @@ mod diagnostic_tests {
         let mut diff_report = Report::default();
         records(&names, stock, &rec((1u128 << 64) + 1), &mut diff_report);
         assert!(diff_report.first_difference(&names).is_some());
+
+        // Renamed stock stand-ins also pass through `record_json_value` before `Record::from_json`.
+        let renamed_inst = names.of("renamedRank");
+        let renaming = RecordRenaming::new(&names, &[(inst, renamed_inst)]);
+        let renamed_line = renaming.apply(record_json_value(&crate::json::J::parse(stock))).to_string();
+        let parsed = crate::record::Record::from_json(&mut names, &crate::json::J::parse(&renamed_line)).unwrap();
+        assert_eq!(parsed, crate::record::Record::Instance {
+            name: renamed_inst,
+            class: Some(cls),
+            priority: num_bigint::BigUint::from(1u128 << 64).into(),
+            synth_order: vec![],
+            scope: None,
+            keys: vec!["const:Ranked:0".into()],
+        });
     }
 
     /// `pullbackMap_comp`'s shape: two theorems whose statements apply a predicate to an auxiliary proof. Stock's two
