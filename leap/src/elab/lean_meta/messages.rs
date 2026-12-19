@@ -408,7 +408,12 @@ pub(in crate::elab) struct LeanMessageLog(Obj<lean::MessageLog>);
 pub(in crate::elab) struct LeanSnapshotTasks(pub(super) Obj<Tasks>);
 
 impl LeanSnapshotTasks {
-    pub(in crate::elab) fn is_empty(&self) -> bool { self.0.borrow().len() == 0 }
+    pub(in crate::elab) fn len(&self) -> usize { self.0.borrow().len() }
+    pub(in crate::elab) fn is_empty(&self) -> bool { self.len() == 0 }
+    pub(in crate::elab) fn singleton(&self, i: usize) -> Self {
+        let item = self.0.borrow().get(i).expect("snapshot task index").to_owned();
+        Self(Obj::array_of(std::iter::once(item)))
+    }
 }
 
 /// The suspended Lean caller owns the state reference for the duration of the native call.
@@ -573,6 +578,9 @@ impl<C: Core> Elab<C> {
     /// Lean's snapshot tasks `tasks` reported, each run to its end in the order logged: their trees' messages added
     /// to the log (`SnapshotTree.runAndReport`).
     pub(in crate::elab) fn report_snapshot_tasks(&mut self, tasks: LeanSnapshotTasks) -> Result<(), String> {
+        if tasks.is_empty() {
+            return Ok(());
+        }
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
         let rt = &mut meta.rt;
         let reported = (|| {
@@ -581,15 +589,12 @@ impl<C: Core> Elab<C> {
             let module = rt.elab().module;
             let caller = env::environment(rt, module)?;
             let before = rt.host.exts.newest_epoch();
-            let messages = lean_rt::calls::snapshot_messages(rt, tasks.0, Erased);
+            let task_log = lean_rt::calls::snapshot_message_log(rt, tasks.0, Erased);
             forget_unseen(rt, before, caller.ref_handle()).map_err(Trap)?;
-            let messages = messages?;
-            if messages.borrow().len() == 0 { return Ok(()); }
-            let mut log = current(rt)?;
-            for message in messages.borrow().iter() {
-                log = lean_rt::calls::message_log_add(rt, message.to_owned(), log)?;
-            }
-            install(rt, log.borrow())
+            let task_log = task_log?;
+            let original = current(rt)?;
+            let merged = lean_rt::calls::message_log_append(rt, original, task_log)?;
+            install(rt, merged.borrow())
         })();
         drop(meta);
         reported.map_err(|Trap(t)| t)
@@ -610,10 +615,20 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Whether native code is currently re-entered inside a Lean caller's message scope (`#guard_msgs`, etc.).
-    pub(in crate::elab) fn in_lean_message_scope(&mut self) -> bool {
-        Meta::<C>::loaded()
-            && Meta::enter(self).is_some_and(|meta| meta.reentered() && meta.rt.host.message_scope.is_some())
+    /// Number of Lean `snapshotTasks` currently registered in the active command/core state
+    /// (reading the live suspended Lean caller's array when re-entered, without mutating it).
+    pub(in crate::elab) fn live_snapshot_task_count(&mut self) -> usize {
+        if let Some(n) = self.live_lean_tasks {
+            return n;
+        }
+        if Meta::<C>::loaded()
+            && let Some(mut meta) = Meta::enter(self)
+        {
+            let count = current_snapshot_tasks(&mut meta.rt).map_or(0, |tasks| tasks.borrow().len());
+            drop(meta);
+            return count;
+        }
+        self.messages.snapshot_tasks.as_ref().map_or(0, |t| t.len())
     }
 
     /// Isolate the log of a snapshot task, as `wrapAsyncAsSnapshot` starts one: from the log so far with its messages
@@ -1138,7 +1153,12 @@ pub(super) fn observe_has_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -
 fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: Ref<'_, lean::MessageLog>) -> RuntimeResult<()> {
     let mut updated = rt.elab().messages.clone();
     let shared = match &updated.lean {
-        Some(previous) => sequence::prefix(previous.0.borrow(), log)?.min(updated.len()),
+        Some(previous) => {
+            let prev_rep = sequence::reported_len(previous.0.borrow())?;
+            let next_rep = sequence::reported_len(log)?;
+            let cap = if prev_rep == next_rep { updated.len() } else { prev_rep.min(next_rep).min(updated.len()) };
+            sequence::prefix(previous.0.borrow(), log)?.min(cap)
+        }
         None => 0,
     };
     updated.truncate(shared);

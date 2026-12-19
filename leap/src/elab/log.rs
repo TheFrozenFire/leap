@@ -786,12 +786,13 @@ impl<C: Core> Elab<C> {
         self.module_messages.kernel_mark = self.module_messages.lines.len();
     }
 
-    /// Record `n`'s kernel-check position (`Elab.async`, task logs so far, command messages so far, and sequence order).
+    /// Record `n`'s kernel-check position (`Elab.async`, native task logs, live Lean snapshot tasks,
+    /// command messages so far, and sequence order) without consuming `self.messages.snapshot_tasks`.
     pub(super) fn note_decl_kernel(&mut self, n: crate::name::Name) {
-        self.flush_lean_snapshot_tasks_to_log();
+        let lean_tasks = self.live_snapshot_task_count();
         let seq = self.decl_kernel_seq;
         self.decl_kernel_seq += 1;
-        self.decl_kernel.insert(n, (self.m.opts().elab_async, self.task_logs.len(), self.messages.len(), seq));
+        self.decl_kernel.insert(n, (self.m.opts().elab_async, self.task_logs.len(), lean_tasks, self.messages.len(), seq));
     }
 
     /// Where `addDecl` added the declaration `n`: the current reference.

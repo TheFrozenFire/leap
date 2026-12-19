@@ -13072,16 +13072,22 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
         } {
             let d = aux.into_iter().next().expect("one declaration checked after its command");
             let name = d.name;
+            let lean_tasks = state.get_owned().borrow().snapshot_tasks().len();
             let elab = rt.elab();
+            let prev_lean_tasks = elab.live_lean_tasks.replace(lean_tasks);
             let (c, export, fallback, replacement) = elab.provisional_lean_const(d, export, mutual);
-            if let Err(e) = elab.publish_lean_const(c, export, limits.check_limit()) {
+            let pub_res = elab.publish_lean_const(c, export, limits.check_limit());
+            elab.live_lean_tasks = prev_lean_tasks;
+            if let Err(e) = pub_res {
                 return super::boundary::meta_error(rt, &format!("{e:?}"));
             }
             rt.elab().m.kernel_refuse(name, text, fallback, replacement);
             added_constants(rt, &[name], state)?;
             return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
         }
+        let lean_tasks = state.get_owned().borrow().snapshot_tasks().len();
         let elab = rt.elab();
+        let prev_lean_tasks = elab.live_lean_tasks.replace(lean_tasks);
         // The kernel's refusal, which Lean code receives as `throwKernelException`'s error.
         let mut refused = None;
         let result = (|| {
@@ -13107,6 +13113,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             }
             Ok(())
         })();
+        elab.live_lean_tasks = prev_lean_tasks;
         if let Err(e) = result {
             let msg = super::messages::ex_text(rt, &e);
             if let Some((report, recovered)) = refused {
@@ -13155,8 +13162,12 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             }
         } else {
             let kind = x.kind;
+            let lean_tasks = call.state.get_owned().borrow().snapshot_tasks().len();
             supersede_staged(rt, name)?;
-            rt.elab().queue_aux_decl(x);
+            let elab = rt.elab();
+            let prev_lean_tasks = elab.live_lean_tasks.replace(lean_tasks);
+            elab.queue_aux_decl(x);
+            elab.live_lean_tasks = prev_lean_tasks;
             if !staged_sync {
                 rt.elab().fork_on_add(kind, true);
             }

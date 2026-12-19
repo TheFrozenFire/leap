@@ -38,18 +38,40 @@ elab "childInfo" : command => do
   let act ← Lean.Elab.Command.wrapAsyncAsSnapshot (fun (_ : Unit) => logInfo "CHILD_SNAP_TASK") none
   Lean.Elab.Command.logSnapshotTask (.finished none (← act ()))
 
+/-- Forwarded command logging a snapshot task and calling `liftCoreM <| addDecl` in the same elab body. -/
+elab "childThenBadAx" : command => do
+  let act ← Lean.Elab.Command.wrapAsyncAsSnapshot (fun (_ : Unit) => logInfo "CHILD_BEFORE_AX") none
+  Lean.Elab.Command.logSnapshotTask (.finished none (← act ()))
+  liftCoreM <| addDecl (.axiomDecl {
+    name := `badAxInElab, levelParams := [],
+    type := mkApp (mkConst ``Fin) (mkConst `badType), isUnsafe := false
+  })
+
+/-- Forwarded command whose snapshot task inserts `` `probeKind `` into its own `messages.loggedKinds`. -/
+elab "childWithKind" : command => do
+  let act ← Lean.Elab.Command.wrapAsyncAsSnapshot (fun (_ : Unit) =>
+    modify fun s => { s with messages := { s.messages with loggedKinds := s.messages.loggedKinds.insert `probeKind } }) none
+  Lean.Elab.Command.logSnapshotTask (.finished none (← act ()))
+
 /-- Forwarded command seeding `messages.loggedKinds` with `` `probeKind ``. -/
 elab "seedLoggedKind" : command =>
   modify fun s => { s with messages := { s.messages with loggedKinds := s.messages.loggedKinds.insert `probeKind } }
 
-/-- Linter verifying `loggedKinds` survived message splicing. -/
+/-- Linter verifying `loggedKinds` survived message splicing and snapshot-task merging. -/
 def loggedKindLinter : Linter where
   run stx := do
     if (← get).messages.loggedKinds.contains `probeKind then
       logInfoAt stx "LOGGED_KIND_PRESERVED"
+
+/-- Linter verifying in-place linters under `Elab.async false` still see pending `snapshotTasks`. -/
+def snapTasksLinter : Linter where
+  run stx := do
+    if stx.prettyPrint.pretty == "childBeforeSyncDef" then
+      logInfoAt stx m!"INPLACE_SNAP_TASKS={(← get).snapshotTasks.size}"
 
 initialize
   addLinter errOnlyLinter
   addLinter silentRefLinter
   addLinter envLeakLinter
   addLinter loggedKindLinter
+  addLinter snapTasksLinter

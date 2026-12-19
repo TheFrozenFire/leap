@@ -23,20 +23,26 @@
 79:0-79:21: info: CHILD_SNAP_TASK
 79:0-79:21: error: (kernel) unknown constant 'badType'
 79:0-79:21: info: ERR_ONLY_LINTER_SAW_ERROR
-84:0-84:10: warning: Definition `syncChecked✝` is a proposition; use `theorem` instead of `def`
+82:0-82:14: info: CHILD_BEFORE_AX
+82:0-82:14: error: (kernel) unknown constant 'badType'
+82:0-82:14: info: ERR_ONLY_LINTER_SAW_ERROR
+90:0-90:16: info: LOGGED_KIND_PRESERVED
+95:0-95:10: warning: Definition `syncChecked✝` is a proposition; use `theorem` instead of `def`
 
 Note: This linter can be disabled with `set_option linter.defProp false`
-84:0-84:10: error: (kernel) unknown constant 'levelsBad'
-84:0-84:10: warning: declaration uses `sorry`
-84:0-84:10: error: (kernel) unknown constant 'levelsBad'
-94:0-94:19: error: (kernel) unknown constant 'levelsBad'
-94:0-94:19: warning: declaration uses `sorry`
-94:0-94:19: error: (kernel) unknown constant 'levelsBad'
-103:0-103:21: warning: Definition `failingBeforeChild✝` is a proposition; use `theorem` instead of `def`
+95:0-95:10: error: (kernel) unknown constant 'levelsBad'
+95:0-95:10: warning: declaration uses `sorry`
+95:0-95:10: error: (kernel) unknown constant 'levelsBad'
+105:0-105:19: error: (kernel) unknown constant 'levelsBad'
+105:0-105:19: warning: declaration uses `sorry`
+105:0-105:19: error: (kernel) unknown constant 'levelsBad'
+114:0-114:21: warning: Definition `failingBeforeChild✝` is a proposition; use `theorem` instead of `def`
 
 Note: This linter can be disabled with `set_option linter.defProp false`
-103:0-103:21: error: (kernel) unknown constant 'badType'
-103:0-103:21: info: CHILD_SNAP_TASK
-105:4-105:15: error: (kernel) unknown constant 'badType'
-105:0-105:42: info: ERR_ONLY_LINTER_SAW_ERROR
-108:0-108:7: info: FINAL_COUNTS ok=19 err=7
+114:0-114:21: error: (kernel) unknown constant 'badType'
+114:0-114:21: info: CHILD_SNAP_TASK
+122:0-122:18: info: INPLACE_SNAP_TASKS=1
+122:0-122:18: info: CHILD_SNAP_TASK
+124:4-124:15: error: (kernel) unknown constant 'badType'
+124:0-124:42: info: ERR_ONLY_LINTER_SAW_ERROR
+127:0-127:7: info: FINAL_COUNTS ok=23 err=8

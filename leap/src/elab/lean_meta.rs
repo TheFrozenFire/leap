@@ -6417,7 +6417,7 @@ pub(crate) struct PendingCommandLint {
     suppress_elab_errors: bool,
     messages: super::log::MessageLog,
     task_logs: Vec<super::log::MessageLog>,
-    decl_kernel: rustc_hash::FxHashMap<Name, (bool, usize, usize, u64)>,
+    decl_kernel: rustc_hash::FxHashMap<Name, (bool, usize, usize, usize, u64)>,
     output: Option<super::log::CommandOutput>,
     refused_exponents: Vec<num_bigint::BigUint>,
     linter_realized: rustc_hash::FxHashSet<Name>,

@@ -78,6 +78,17 @@ macro "leanTaskBeforeRefusal" : command => `(
 
 leanTaskBeforeRefusal
 
+-- Imported `elab` logging a snapshot task then calling `liftCoreM <| addDecl` in the same body.
+childThenBadAx
+
+-- Snapshot task inserting `loggedKinds` before a valid deferred def: linters must see the kind.
+macro "childKindThenDef" : command => `(
+  childWithKind
+  def okAfterChildKind : Nat := 1
+)
+
+childKindThenDef
+
 -- Same macro under outer `Elab.async false`: linters run in place before async proof tasks/refusals.
 set_option Elab.async false
 
@@ -101,6 +112,14 @@ macro "refusalBeforeLeanTask" : command => `(
 )
 
 refusalBeforeLeanTask
+
+-- Under outer `Elab.async false`, in-place linters still see pending `snapshotTasks` from `childInfo`.
+macro "childBeforeSyncDef" : command => `(
+  childInfo
+  def syncAfterChild : Nat := 1
+)
+
+childBeforeSyncDef
 
 def syncRefused : badType = badType := rfl
 

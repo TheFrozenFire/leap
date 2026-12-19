@@ -109,22 +109,6 @@ impl<C: Core> Elab<C> {
             || self.messages.snapshot_tasks.as_ref().is_some_and(|t| !t.is_empty())
     }
 
-    /// Move any pending Lean `snapshot_tasks` committed to `self.messages` into `self.task_logs`
-    /// so subsequent declarations' kernel checks and later tasks stay in exact snapshot preorder.
-    pub(crate) fn flush_lean_snapshot_tasks_to_log(&mut self) {
-        if self.commands_running == 0
-            || !self.messages.snapshot_tasks.as_ref().is_some_and(|t| !t.is_empty())
-            || self.in_lean_message_scope()
-        {
-            return;
-        }
-        if let Some(tasks) = self.messages.snapshot_tasks.take() {
-            let mut log = super::log::MessageLog::default();
-            log.snapshot_tasks = Some(tasks);
-            self.task_logs.push(log);
-        }
-    }
-
     /// The logs of the snapshot tasks the command started since `start` of `task_logs`, after the command's own
     /// messages (`#guard_msgs`'s and the frontend's reporting order): each one's messages, then the snapshot tasks Lean
     /// code started in it.
@@ -145,9 +129,8 @@ impl<C: Core> Elab<C> {
     }
 
     fn report_task_logs_inner(&mut self, start: usize, mut refusals: Vec<crate::kernel::worker::Refusal>, mut consts: Option<&mut Vec<crate::env::Const>>) -> R<()> {
-        self.flush_lean_snapshot_tasks_to_log();
         let mut sync_refusals: Vec<(usize, u64, crate::kernel::worker::Refusal)> = Vec::new();
-        let mut placed: Vec<(usize, u64, crate::kernel::worker::Refusal)> = Vec::new();
+        let mut placed: Vec<(usize, usize, u64, crate::kernel::worker::Refusal)> = Vec::new();
         for r in std::mem::take(&mut refusals) {
             let name = r.name(self.m.st());
             if !self.declared_async(name) {
@@ -156,7 +139,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             match self.declared_after_tasks(name) {
-                Some((at, seq)) if at >= start => placed.push((at - start, seq, r)),
+                Some((at, lean_at, seq)) if at >= start => placed.push((at - start, lean_at, seq, r)),
                 _ => refusals.push(r),
             }
         }
@@ -169,27 +152,49 @@ impl<C: Core> Elab<C> {
             }
             self.log_sync_kernel_refusals_at_positions(&sync_refusals)?;
         }
-        placed.sort_by_key(|&(at, seq, _)| (at, seq));
+        placed.sort_by_key(|&(at, lean_at, seq, _)| (at, lean_at, seq));
         let mut placed = placed.into_iter().peekable();
-        for (i, mut log) in self.task_logs.split_off(start).into_iter().enumerate() {
+        let flush_due = |me: &mut Self,
+                         placed: &mut std::iter::Peekable<std::vec::IntoIter<(usize, usize, u64, crate::kernel::worker::Refusal)>>,
+                         consts: &mut Option<&mut Vec<crate::env::Const>>,
+                         at_lim: usize,
+                         lean_lim: usize| -> R<()> {
             let mut due = Vec::new();
-            while placed.peek().is_some_and(|&(at, _, _)| at <= i) {
-                due.push(placed.next().unwrap().2);
+            while placed.peek().is_some_and(|&(at, lean_at, _, _)| at < at_lim || (at == at_lim && lean_at <= lean_lim)) {
+                due.push(placed.next().unwrap().3);
             }
             if !due.is_empty() {
                 if let Some(consts) = consts.as_deref_mut() {
-                    self.report_kernel_refusals_in_command(due, consts)?;
+                    me.report_kernel_refusals_in_command(due, consts)?;
                 } else {
-                    self.log_kernel_refusals_in_command(&due)?;
+                    me.log_kernel_refusals_in_command(&due)?;
                 }
             }
+            Ok(())
+        };
+        let logs = self.task_logs.split_off(start);
+        let num_logs = logs.len();
+        for (i, mut log) in logs.into_iter().enumerate() {
+            flush_due(self, &mut placed, &mut consts, i, 0)?;
             let tasks = log.snapshot_tasks.take();
             self.append_task_messages(log)?;
             if let Some(tasks) = tasks {
-                self.report_snapshot_tasks(tasks).map_err(crate::meta::Ex::error)?;
+                for j in 0..tasks.len() {
+                    flush_due(self, &mut placed, &mut consts, i, j)?;
+                    self.report_snapshot_tasks(tasks.singleton(j)).map_err(crate::meta::Ex::error)?;
+                }
+            }
+            flush_due(self, &mut placed, &mut consts, i, usize::MAX)?;
+        }
+        if start == 0
+            && let Some(tasks) = self.messages.snapshot_tasks.take()
+        {
+            for j in 0..tasks.len() {
+                flush_due(self, &mut placed, &mut consts, num_logs, j)?;
+                self.report_snapshot_tasks(tasks.singleton(j)).map_err(crate::meta::Ex::error)?;
             }
         }
-        refusals.splice(0..0, placed.map(|(_, _, r)| r));
+        refusals.splice(0..0, placed.map(|(_, _, _, r)| r));
         if !refusals.is_empty() {
             if let Some(consts) = consts.as_deref_mut() {
                 self.report_kernel_refusals_in_command(refusals, consts)?;

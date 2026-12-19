@@ -245,6 +245,13 @@ def snapshotMessages (tasks : Array (SnapshotTask SnapshotTree)) : BaseIO (Array
     (fun msgs snap => msgs ++ snap.diagnostics.msgLog.unreported.toArray) #[]
 
 open Language in
+/-- The merged message log of the snapshot tasks `tasks` in tree preorder (`SnapshotTree.runAndReport`),
+preserving `reported`, `unreported`, and `loggedKinds`. -/
+def snapshotMessageLog (tasks : Array (SnapshotTask SnapshotTree)) : BaseIO MessageLog :=
+  return (SnapshotTree.mk { diagnostics := .empty } tasks).getAll.foldl
+    (fun log snap => log ++ snap.diagnostics.msgLog) .empty
+
+open Language in
 /-- Append the completed native task to the caller's snapshot tasks, keeping its own child tasks. -/
 def appendNativeSnapshotTask (tasks : Array (SnapshotTask SnapshotTree)) (messages : MessageLog)
     (children : Array (SnapshotTask SnapshotTree)) : BaseIO (Array (SnapshotTask SnapshotTree)) := do
