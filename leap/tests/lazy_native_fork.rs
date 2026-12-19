@@ -115,8 +115,6 @@ fn fork_child_lazy_table_init_and_parent_slot_absorption() {
     rt.add_ir_decl(decl_unused.borrow());
     rt.add_ir_decl(decl_post.borrow());
     rt.finish_imports();
-    let dir_key = blake3::hash(b"lazy-native-fork-test-key");
-    rt.set_directory_key(dir_key);
     let mut src_inherited = |n: Ref<'_, Name>| match lean_rt::name::to_string(n).as_str() {
         "ForkA" => Some(ModuleSource::Image(Image { hash: img_a.2, begin: img_a.0, size: img_a.1 })),
         "ForkB" => Some(ModuleSource::Image(Image { hash: img_b.2, begin: img_b.0, size: img_b.1 })),
@@ -152,23 +150,74 @@ fn fork_child_lazy_table_init_and_parent_slot_absorption() {
         assert_eq!(res.borrow().str(), "fork-lazy-ok");
         assert_eq!(rt.initialized_native_tables(), 2);
 
-        // Persist resolved slots and verify `warm_native_tables` warms only modules with persisted resolved slots.
-        rt.save_resolved_slots();
-        let mut rt2 = Rt::new(TestHost);
-        rt2.add_ir_decl(decl_a.borrow());
-        rt2.add_ir_decl(decl_b.borrow());
-        rt2.add_ir_decl(decl_unused.borrow());
-        rt2.add_ir_decl(decl_post.borrow());
-        rt2.finish_imports();
-        rt2.set_directory_key(dir_key);
-        rt2.load_native(&lib_inherited, &mut src_inherited).unwrap();
-        assert_eq!(rt2.initialized_native_tables(), 0);
-        assert_eq!(rt2.warm_native_tables(), 1, "only ForkA has persisted resolved slots");
-        assert_eq!(rt2.initialized_native_tables(), 1);
-        let f_entry2 = rt2.fun_id_of(Obj::<Name>::of_str("ForkA.entry").borrow());
-        let res2 = rt2.call_values(f_entry2, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
-        assert_eq!(res2.borrow().str(), "fork-lazy-ok");
-        assert_eq!(rt2.initialized_native_tables(), 2, "ForkUnused stays uninitialized");
+        // Exercise `save_resolved_slots` + `warm_native_tables` through a real loader-derived directory
+        // over `Init.Prelude` (no artificial directory key).
+        let libdir_out = std::process::Command::new("lean")
+            .arg("--print-libdir")
+            .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("lean-meta"))
+            .output()
+            .expect("running lean --print-libdir");
+        assert!(libdir_out.status.success(), "lean --print-libdir failed");
+        let libdir = std::path::PathBuf::from(String::from_utf8(libdir_out.stdout).unwrap().trim());
+        let decl_real = mk_decl_call("WarmReal.pred", "Nat.pred");
+        let decl_real_unused = mk_decl_str_lit("WarmUnused.leaf", "unused");
+        let build_decl_so = |name: &str, mods: &[(&str, &str, Ref<'_, IrDecl>)]| {
+            let mut objects = Vec::new();
+            let mut symbols = Vec::new();
+            let mut all_prims = std::collections::BTreeSet::new();
+            for &(mname, sym, decl) in mods {
+                let emitted = emit::emit_module(
+                    Obj::<Name>::of_str(mname).borrow(),
+                    &[0u8; 32],
+                    emit::Source::Declarations,
+                    &[decl],
+                    sym,
+                    &layout,
+                );
+                all_prims.extend(emitted.prims);
+                let ll_path = dir.join("work").join(format!("{sym}.ll"));
+                let obj_path = dir.join("work").join(format!("{sym}.o"));
+                std::fs::write(&ll_path, emitted.ll).unwrap();
+                compile(&bin, &ll_path, &obj_path, false).unwrap();
+                objects.push(obj_path);
+                symbols.push(sym.to_owned());
+            }
+            let prims: Vec<(String, String)> = all_prims.into_iter().collect();
+            let lib = dir.join(name);
+            link(&bin, &dir.join("work"), &symbols, &prims, &objects, &lib, false).unwrap();
+            lib
+        };
+        let lib_real = build_decl_so("warm_real.so", &[
+            ("WarmReal", "leap_desc_warm_real", decl_real.borrow()),
+            ("WarmUnused", "leap_desc_warm_unused", decl_real_unused.borrow()),
+        ]);
+        let load_real_rt = || {
+            let root = Obj::<Name>::of_str("Init.Prelude").persist();
+            let im = lean_rt::images::Images::imported(vec![libdir.clone()], &[root], &mut |_| None).unwrap();
+            let (mut rt_real, im) = lean_rt::load::load(TestHost, im, &[], |_| {}).unwrap();
+            rt_real.add_ir_decl(decl_real.borrow());
+            rt_real.add_ir_decl(decl_real_unused.borrow());
+            rt_real.load_native(&lib_real, &mut |_| Some(ModuleSource::Declarations)).unwrap();
+            (rt_real, im)
+        };
+        let (mut rt_save, _im_save) = load_real_rt();
+        assert_eq!(rt_save.initialized_native_tables(), 0);
+        let f_pred = rt_save.fun_id_of(Obj::<Name>::of_str("WarmReal.pred").borrow());
+        let five = Obj::<Nat>::small(5).erase();
+        let four = rt_save.call_values(f_pred, vec![lean_rt::typed::Value::Obj(five)]).unwrap();
+        assert_eq!(four.borrow().raw(), Obj::<Nat>::small(4).borrow().raw());
+        assert_eq!(rt_save.initialized_native_tables(), 1);
+        rt_save.save_resolved_slots();
+
+        let (mut rt_warm, _im_warm) = load_real_rt();
+        assert_eq!(rt_warm.initialized_native_tables(), 0);
+        assert_eq!(rt_warm.warm_native_tables(), 1, "only WarmReal has persisted resolved slots");
+        assert_eq!(rt_warm.initialized_native_tables(), 1);
+        let f_pred2 = rt_warm.fun_id_of(Obj::<Name>::of_str("WarmReal.pred").borrow());
+        let six = Obj::<Nat>::small(6).erase();
+        let five_res = rt_warm.call_values(f_pred2, vec![lean_rt::typed::Value::Obj(six)]).unwrap();
+        assert_eq!(five_res.borrow().raw(), Obj::<Nat>::small(5).borrow().raw());
+        assert_eq!(rt_warm.initialized_native_tables(), 1, "WarmUnused stays uninitialized");
         let _ = std::fs::remove_dir_all(&dir);
     } else {
         drop(rd);

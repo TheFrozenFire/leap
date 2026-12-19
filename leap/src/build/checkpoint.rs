@@ -2016,7 +2016,9 @@ impl<'a> Zygote<'a> {
     /// lanes actually touch stay mapped.
     pub(super) fn build_image_caches(&mut self) {
         crate::elab::lean_meta::build_image_caches(&mut self.cx.e);
-        crate::elab::lean_meta::warm_native_tables(&mut self.cx.e);
+        if self.lanes > 1 {
+            crate::elab::lean_meta::warm_native_tables(&mut self.cx.e);
+        }
         self.finish_before_fork();
     }
 

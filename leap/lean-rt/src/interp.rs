@@ -1961,9 +1961,6 @@ impl<H: Host> Rt<H> {
             crate::views::IrDeclView::Extern(x) => x.f(),
         };
         let id = self.fun_id_of(name);
-        let had_native = self.fns.quick_native(id as usize).is_some()
-            || self.entry_native(id).is_some()
-            || self.has_image_native(id);
         let f = &mut self.fns[id as usize];
         f.head = None;
         f.code = None;
@@ -1974,7 +1971,7 @@ impl<H: Host> Rt<H> {
         self.primitive_builtins.borrow_mut().remove(&id);
         self.add_ir_decl(d);
         self.refuse_signature_errors();
-        if had_native { self.link_native(); }
+        self.relink_native_for(id);
     }
 
     /// Run `f` from native code `n` (compiled from its declaration), which takes parameters or not.

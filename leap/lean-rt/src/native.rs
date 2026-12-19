@@ -353,6 +353,7 @@ fn cached_static_string(s: &'static str) -> u64 {
 /// Pre-computed words for a resolved native call/literal slot: pre-fills arity, non-extern primitive
 /// dispatch, already-computed persistent constant values, and non-prim stub flags so forked lanes avoid
 /// CoW-dirtying shared zygote table pages on first use.
+#[derive(Clone, Copy)]
 struct ResolvedSlot {
     native: Option<NativeFn>,
     word1: u64,
@@ -392,7 +393,14 @@ impl ResolvedSlot {
     }
 }
 
-fn make_table<H: Host>(rt: &mut Rt<H>, d: LoadedDesc, begin: usize, lib_idx: usize, position: usize) -> Box<[u64]> {
+fn make_table<H: Host>(
+    rt: &mut Rt<H>,
+    d: LoadedDesc,
+    begin: usize,
+    lib_idx: usize,
+    position: usize,
+    prefill: bool,
+) -> Box<[u64]> {
     let ns = d.nslots();
     let lits = d.lits();
     let mut table = vec![0u64; SLOT_WORDS * ns + lits.len()].into_boxed_slice();
@@ -405,7 +413,12 @@ fn make_table<H: Host>(rt: &mut Rt<H>, d: LoadedDesc, begin: usize, lib_idx: usi
             .and_then(|v| v[position].get(k).copied())
             .unwrap_or(0);
         if w != 0 {
-            ResolvedSlot::for_fun(rt, w - 1).write(&mut table, SLOT_WORDS * k, Some(stub));
+            if prefill {
+                ResolvedSlot::for_fun(rt, w - 1).write(&mut table, SLOT_WORDS * k, Some(stub));
+            } else {
+                table[SLOT_WORDS * k] = rt.resolve_slot_native(w - 1).map_or(stub, NativeFn::direct);
+                table[SLOT_WORDS * k + 1] = w as u64;
+            }
         }
     }
     for (j, l) in lits.iter().enumerate() {
@@ -560,6 +573,13 @@ impl<H: Host> Rt<H> {
 
     /// Lazily initialize the per-thread call/literal table for the module described by `desc_addr` on first use.
     pub(crate) fn ensure_table(&mut self, desc_addr: usize) -> *mut u64 {
+        self.ensure_table_with(desc_addr, false)
+    }
+
+    /// Initialize the per-thread call/literal table for `desc_addr`. When `prefill` is true (zygote pre-warming
+    /// and post-fork absorption), resolved slots are pre-populated with arity, primitive, constant, and stub-ran
+    /// metadata so forked lanes share the table pages read-only via CoW.
+    fn ensure_table_with(&mut self, desc_addr: usize, prefill: bool) -> *mut u64 {
         let m_idx = *self.native.as_ref().expect("native state").by_desc.get(&desc_addr)
             .expect("a loaded native module descriptor");
         if let Some(table) = self.native.as_mut().unwrap().modules[m_idx].table.as_mut() {
@@ -579,7 +599,7 @@ impl<H: Host> Rt<H> {
             lib.resolved_loaded = true;
             lib.resolved_slots = key.as_ref().and_then(|k| read_resolved(&resolved_path(&lib.path, k), &lib.nslots));
         }
-        let mut table = make_table(self, d, begin, lib_idx, position);
+        let mut table = make_table(self, d, begin, lib_idx, position, prefill);
         let ptr = table.as_mut_ptr();
         let mi = module_index(d);
         let st = self.native.as_mut().unwrap();
@@ -614,7 +634,7 @@ impl<H: Host> Rt<H> {
                     .collect()
             };
             for desc_addr in to_warm {
-                self.ensure_table(desc_addr);
+                self.ensure_table_with(desc_addr, true);
                 warmed += 1;
             }
             // Every module with nonzero persisted slots now has its table initialized; remaining modules
@@ -761,12 +781,15 @@ impl<H: Host> Rt<H> {
                     .unwrap_or_else(|| self.fun_id_of(decode_name(encoded)))
             }
         };
-        let resolved = ResolvedSlot::for_fun(self, f);
+        let native = self.resolve_slot_native(f);
         let (m, i) = self.slot_at(slot);
         let desc_addr = m.desc.addr();
         let slot_k = (i / SLOT_WORDS) as u32;
         let table = m.table.as_mut().expect("initialized module table");
-        resolved.write(table, i, None);
+        table[i + 1] = f as u64 + 1;
+        if let Some(n) = native {
+            table[i] = n.direct();
+        }
         self.native.as_mut().expect("native state").newly_resolved.push((desc_addr, slot_k, f + 1));
         f
     }
@@ -868,11 +891,6 @@ impl<H: Host> Rt<H> {
         Ok(())
     }
 
-    /// Set the function-directory key under which resolved native slots are persisted and loaded.
-    pub fn set_directory_key(&mut self, key: blake3::Hash) {
-        self.directory_key = Some(key);
-    }
-
     /// Number of loaded native modules whose per-thread call/literal table has been initialized.
     pub fn initialized_native_tables(&self) -> usize {
         self.native.as_ref().map_or(0, |st| st.modules.iter().filter(|m| m.table.is_some()).count())
@@ -969,7 +987,7 @@ impl<H: Host> Rt<H> {
                 st.modules[m_idx].table.is_none()
             };
             if need {
-                self.ensure_table(desc_addr);
+                self.ensure_table_with(desc_addr, true);
                 added += 1;
             }
         }
@@ -1012,7 +1030,7 @@ impl<H: Host> Rt<H> {
             let k = k_u32 as usize;
             if k >= nslots { continue; }
             if !initialized {
-                self.ensure_table(desc_addr);
+                self.ensure_table_with(desc_addr, true);
             }
             let already = self.native.as_ref().unwrap().modules[m_idx]
                 .table.as_ref().unwrap()[SLOT_WORDS * k + 1] != 0;
@@ -1025,6 +1043,36 @@ impl<H: Host> Rt<H> {
             resolved += 1;
         }
         resolved
+    }
+
+    /// Invalidate all cached metadata in initialized native slots targeting `f` after its declaration
+    /// was replaced ([`Rt::replace_ir_decl`]), resetting direct pointers, PAP arities, primitive flags,
+    /// cached constants, and stub-ran flags without touching unrelated slots.
+    pub(crate) fn relink_native_for(&mut self, f: u32) {
+        let Some(nmods) = self.native.as_ref().map(|st| st.modules.len()) else { return };
+        let target_w = f as u64 + 1;
+        let mut hits: Vec<(usize, usize, u64)> = Vec::new();
+        for m_idx in 0..nmods {
+            let m = &self.native.as_ref().unwrap().modules[m_idx];
+            let Some(table) = m.table.as_deref() else { continue };
+            let nslots = m.desc.nslots();
+            for k in 0..nslots {
+                if (table[SLOT_WORDS * k + 1] & 0xffff_ffff) == target_w {
+                    hits.push((m_idx, k, m.desc.slot_stub(k)));
+                }
+            }
+        }
+        if hits.is_empty() { return; }
+        let native = self.resolve_slot_native(f);
+        let st = self.native.as_mut().unwrap();
+        for (m_idx, k, stub) in hits {
+            let table = st.modules[m_idx].table.as_mut().unwrap();
+            let i = SLOT_WORDS * k;
+            table[i] = native.map_or(stub, NativeFn::direct);
+            table[i + 1] = target_w;
+            table[i + 2] = 0;
+            table[i + 3] = 0;
+        }
     }
 
     /// Point every resolved slot in initialized module tables at its callee's native code, or at the slot's stub.
@@ -1043,8 +1091,12 @@ impl<H: Host> Rt<H> {
                     .table.as_ref().unwrap()[SLOT_WORDS * k + 1] & 0xffff_ffff;
                 if w == 0 { continue; }
                 let target = self.resolve_slot_native(w as u32 - 1).map_or(d.slot_stub(k), NativeFn::direct);
-                self.native.as_mut().unwrap().modules[m_idx]
-                    .table.as_mut().unwrap()[SLOT_WORDS * k] = target;
+                let cur = self.native.as_ref().unwrap().modules[m_idx]
+                    .table.as_ref().unwrap()[SLOT_WORDS * k];
+                if cur != target {
+                    self.native.as_mut().unwrap().modules[m_idx]
+                        .table.as_mut().unwrap()[SLOT_WORDS * k] = target;
+                }
             }
         }
     }
