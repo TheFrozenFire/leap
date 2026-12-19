@@ -517,23 +517,31 @@ ITEMIZED = ('core', 'tests', 'ignored', 'projects')
 WHOLE = {'', 'core', 'lean', 'session'}
 
 
-# The CI shard profile (bench/gate/inputs.txt) whose shared data each part reads; the mathlib parts read their three.
-PART_PROFILES = {'core': 'core-tests', 'tests': 'core-tests', 'unit': 'core-tests', 'ignored': 'core-tests',
-                 'core-tests': 'core-tests', 'projects': 'projects', 'checks': 'checks', 'stock-olean': 'checks',
-                 'checkpoints': 'checks', 'lsp': 'checks'}
+# The shard profiles (bench/gate/inputs.txt) whose shared data each part reads, as the shards that run it read it (the
+# mathlib parts: their three), and what a part reads beyond them: the projects' sets over another Lean core than
+# published (project-set.sh's deps/by-core), and the ignored tests' CompPoly (bench/ignored-tests.sh: its snapshot, its
+# exports' lean path, modules and metadata, its packages' builds), which no shard runs.
+PART_PROFILES = {'core': ('core-tests',), 'tests': ('core-tests',), 'unit': ('core-tests',), 'core-tests': ('core-tests',),
+                 'projects': ('projects',), 'checks': ('checks',), 'stock-olean': ('checks',), 'checkpoints': ('checks',),
+                 'lsp': ('checks',), 'ignored': ()}
+PART_EXTRA = {'projects': ('deps/by-core',), 'ignored': ('snap/comppoly', 'verif-elab/comppoly-env', 'projects/CompPoly')}
 
 
 def shared_paths(part):
-    """The shared data PART reads (its profiles' inputs.txt paths, each cut before its first placeholder; a mathlib
-    part's workspace root, {root}, is a project's checkout or Mathlib's), as a remote-run job declares it."""
-    profiles = ('mathlib', 'mathlib-ref', 'mathlib-shared') if part.startswith('mathlib') else (PART_PROFILES.get(part, 'core-tests'),)
-    paths = set()
+    """The shared data PART reads, as a remote-run job declares it (REMOTE_SHARED): its profiles' inputs.txt paths,
+    each cut before its first placeholder (a mathlib part's workspace, {root}, is a project's checkout, Aeneas's or
+    Mathlib's), and its extra paths."""
+    mathlib = part.startswith('mathlib')
+    # A shard's own part (a failure of a whole shard) reads the shard's profile, the memory milestone's its milestone one.
+    profiles = ('mathlib', 'mathlib-ref', 'mathlib-shared') if mathlib else \
+        ('milestone',) if part.startswith('memory-milestone') else PART_PROFILES.get(part, (part,))
+    paths = set(PART_EXTRA.get('mathlib' if mathlib else part, ()))
     for line in (REPO / 'bench/gate/inputs.txt').read_text().splitlines():
         fields = line.split()
         if line.startswith('#') or len(fields) != 2 or fields[0] not in profiles:
             continue
         keep = list(itertools.takewhile(lambda c: '{' not in c, fields[1].split('/')))
-        paths |= {'/'.join(keep)} if keep else {'projects', 'ml-check'}
+        paths |= {'/'.join(keep)} if keep else {'projects', 'aeneas-lib', 'ml-check'}
     return sorted(p for p in paths if not any(p.startswith(q + '/') for q in paths))
 
 
@@ -548,8 +556,8 @@ def reruns(failures):
         whole = item in WHOLE or item.startswith('shard ') or ' ' in item or not (part in ITEMIZED or part.startswith('mathlib'))
         parts.setdefault(part, set())
         parts[part] = None if whole or parts[part] is None else parts[part] | {item}
-    return [' '.join([f'REMOTE_SHARED={shlex.quote(" ".join(shared_paths(part)))}', 'bench/gate/rerun.sh', part]
-                     + [shlex.quote(i) for i in sorted(items or [])])
+    return [' '.join([f'REMOTE_SHARED={shlex.quote(" ".join(shared_paths(part)))}', 'REMOTE_TYPE=xlarge', 'remote-run',
+                      'bench/gate/rerun.sh', part] + [shlex.quote(i) for i in sorted(items or [])])
             for part, items in parts.items()]
 
 
@@ -657,7 +665,7 @@ def main():
     lines += [f'measurement {name} exited {status} (see {name}.log); not part of the verdict' for name, status in measured]
     commands = reruns(failures)
     if commands:
-        lines += ['To run the failing items again in a built checkout (on your VM, or with REMOTE_TYPE=xlarge remote-run COMMAND, which syncs the REMOTE_SHARED it names):']
+        lines += ['To run the failing items again on a gate VM, each line (remote-run syncs the shared data REMOTE_SHARED names); on your VM, in a built checkout, its bench/gate/rerun.sh command:']
         lines += [f'  {c}' for c in commands]
     (out / 'verdict.txt').write_text('\n'.join(lines) + '\n')
     print('\n'.join(lines[:60]))
