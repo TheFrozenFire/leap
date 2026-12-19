@@ -5400,3 +5400,88 @@ LEAN
 foc_rc=$?
 row frontend-options-concurrent-write $(( foc_rc == 0 )) "$foc_detail"
 rm -rf "$foc_dir" "$foc_home"
+
+# Edit-after-stock-build subset target: a stock-converted dependency set whose warmed `parsers-base-*.bin`
+# holds a Lean-written parser from one dependency module (`Dep.Parser`) must not panic in `parse::cache::bind`
+# when a subsequent single-module build targets a workspace file (`App.PlainOnly`) that does not import it.
+slp_dir=$(mktemp -d "${TMPDIR:-/tmp}/leap-slp-XXXXXX")
+slp_home=$w/home-slp
+mkdir -p "$slp_home/.cache/leap/toolchains"
+ln -sfn "$set" "$slp_home/.cache/leap/toolchains/$LEAN_ELAN"
+slp_detail=$(
+  set -euo pipefail
+  export HOME="$slp_home"
+  mkdir -p "$slp_dir/dep/Dep" "$slp_dir/app/App"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$slp_dir/dep/lean-toolchain"
+  cat > "$slp_dir/dep/lakefile.toml" <<'TOML'
+name = "dep"
+defaultTargets = ["Dep"]
+
+[[lean_lib]]
+name = "Dep"
+TOML
+  cat > "$slp_dir/dep/Dep/Parser.lean" <<'LEAN'
+import Lean
+open Lean Parser
+namespace DepParser
+def customParser (p : Parser) : Parser :=
+  { fn := fun c s => p.fn c s }
+@[term_parser] def customTerm : Parser :=
+  leading_parser "my_custom_kw " >> customParser termParser
+macro_rules
+  | `(my_custom_kw $t:term) => `($t)
+end DepParser
+LEAN
+  cat > "$slp_dir/dep/Dep/Plain.lean" <<'LEAN'
+namespace DepPlain
+def plainVal : Nat := 7
+end DepPlain
+LEAN
+  cat > "$slp_dir/dep/Dep.lean" <<'LEAN'
+import Dep.Parser
+import Dep.Plain
+LEAN
+
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$slp_dir/app/lean-toolchain"
+  cat > "$slp_dir/app/lakefile.toml" <<TOML
+name = "app"
+defaultTargets = ["App"]
+
+[[require]]
+name = "dep"
+path = "../dep"
+
+[[lean_lib]]
+name = "App"
+TOML
+  cat > "$slp_dir/app/App/UseParser.lean" <<'LEAN'
+import Dep.Parser
+def usedVal : Nat := my_custom_kw 42
+LEAN
+  cat > "$slp_dir/app/App/PlainOnly.lean" <<'LEAN'
+import Dep.Plain
+def plainOnlyVal : Nat := DepPlain.plainVal + 1
+LEAN
+  cat > "$slp_dir/app/App.lean" <<'LEAN'
+import App.UseParser
+import App.PlainOnly
+LEAN
+
+  # Build stock .oleans for the dependency package via Lake.
+  (cd "$slp_dir/app" && PATH="$TC:$PATH" "$TC/lake" build Dep) > "$slp_dir/lake.log" 2>&1
+  # Full leap build: converts Dep from stock .oleans, warms parsers-base-*.bin with DepParser.customParser, builds App.
+  (cd "$slp_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$slp_dir/leap-full.log" 2>&1
+  # Edit App/PlainOnly.lean (which does not import Dep.Parser) and rebuild only App.PlainOnly.
+  printf '\n-- comment edit\n' >> "$slp_dir/app/App/PlainOnly.lean"
+  (cd "$slp_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build App.PlainOnly) > "$slp_dir/leap-plain.log" 2>&1
+  # Also edit App/UseParser.lean (which DOES use DepParser.customParser) and rebuild it.
+  printf '\n-- comment edit\n' >> "$slp_dir/app/App/UseParser.lean"
+  (cd "$slp_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build App.UseParser) > "$slp_dir/leap-use.log" 2>&1
+  echo "ok"
+) 2>&1
+slp_rc=$?
+row stock-dep-subset-lean-parser $(( slp_rc == 0 )) "$slp_detail"
+rm -rf "$slp_dir" "$slp_home"
