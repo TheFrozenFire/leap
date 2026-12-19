@@ -1065,6 +1065,9 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                 print_build_help();
                 return 0;
             }
+            // Disable transparent huge pages before planning faults in the CLI's buffers.
+            // Sparse allocations survive while the child builds and can pin whole huge pages.
+            leap_sys::allocator::configure_build_allocator();
             targets.extend(extra);
             let ws = workspace_at(&opts.workspace_dir().0);
             let cfg = BuildCfg::new(LogStream::Build, &opts);
@@ -2421,8 +2424,7 @@ fn build_standalone_file(
         .env("LEAP_BUILD_LANES", cfg.jobs.unwrap_or(1).to_string());
     let requested = std::slice::from_ref(&module_name);
     let scope = ReportScope::new(&plan, requested, raw_target_file);
-    let stream_files: rustc_hash::FxHashMap<String, PathBuf> =
-        plan.modules.iter().map(|m| (m.name.clone(), m.file.clone())).collect();
+    let files = plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
     let stream_warnings: rustc_hash::FxHashMap<String, Vec<String>> = plan
         .modules
         .iter()
@@ -2434,7 +2436,7 @@ fn build_standalone_file(
         &out,
         &temp.path().join("build.log"),
         display_root,
-        &stream_files,
+        &files,
         &stream_warnings,
         0,
         1,
@@ -2798,6 +2800,16 @@ impl Drop for TempPath {
             }
         }
     }
+}
+
+/// Publish the cached diagnostic plan through a private sibling. Keep the guard armed:
+/// if another writer publishes the same inode first, rename succeeds but leaves both links.
+fn publish_cached_plan(cached: &Path, path: &Path) -> std::io::Result<()> {
+    let staging = TempPath::new(path.with_extension(format!("tmp-{}", unique_suffix())));
+    if std::fs::hard_link(cached, staging.path()).is_err() {
+        std::fs::copy(cached, staging.path())?;
+    }
+    std::fs::rename(staging.path(), path)
 }
 
 /// Write `bytes` to `path` via a unique sibling temp file and atomic rename.
@@ -3288,19 +3300,10 @@ impl Workspace {
                             let _ = std::fs::set_permissions(&cached_plan, std::fs::Permissions::from_mode(0o444));
                         }
                     }
-                    let staging = diag_plan_path.with_extension(format!("tmp-{}", unique_suffix()));
-                    let mut staging_guard = TempPath::new(staging.clone());
-                    let linked = std::fs::hard_link(&cached_plan, &staging).is_ok()
-                        || std::fs::copy(&cached_plan, &staging).is_ok();
-                    if linked {
-                        if std::fs::rename(&staging, &diag_plan_path).is_ok() {
-                            staging_guard.disarm();
-                        }
-                    } else {
-                        drop(staging_guard);
-                        if let Ok(json) = serde_json::to_vec(&plan) {
-                            let _ = write_atomic(&diag_plan_path, &json);
-                        }
+                    if publish_cached_plan(&cached_plan, &diag_plan_path).is_err()
+                        && let Ok(json) = serde_json::to_vec(&plan)
+                    {
+                        let _ = write_atomic(&diag_plan_path, &json);
                     }
                 }
             }
@@ -3776,7 +3779,7 @@ impl Workspace {
         link_exes: bool,
         raw_target_file: Option<&str>,
     ) -> bool {
-        let (mut native_files, verified_natives) = if cfg.olean_only {
+        let (native_files, verified_natives) = if cfg.olean_only {
             self.available_natives(plan)
         } else {
             let nf = self.natives(plan, cfg);
@@ -3786,7 +3789,6 @@ impl Workspace {
             (nf, verified)
         };
         let mut native_keys = plan.native_fingerprints(&native_files, &verified_natives);
-        drop(verified_natives);
         if modules.is_empty() {
             return finish_report(&[], cfg);
         }
@@ -3824,7 +3826,7 @@ impl Workspace {
             // in one process over either the cached dependency prefix set (when a substantial downward-closed
             // subset of dependencies is already cached, e.g. Mathlib behind fresh downstream deps) or `self.base`.
             // The complete dependency set is packed from `UserCache` afterwards for subsequent builds and LSP.
-            let (base_path, mut packed_msgs, cached_covered) = match dep_match {
+            let (base_path, packed_msgs, cached_covered) = match dep_match {
                 DependencySetMatch::Partial { packed, covered } => (packed.dir, packed.messages, Some(covered)),
                 DependencySetMatch::None => (self.base.clone(), Vec::new(), None),
                 DependencySetMatch::Complete(_) => unreachable!(),
@@ -3849,15 +3851,13 @@ impl Workspace {
                 );
             }
             drop(dep_mods);
-            let mut all_targets: Vec<String> = dependencies.clone();
-            let dep_names: rustc_hash::FxHashSet<&str> = dependencies.iter().map(String::as_str).collect();
-            for m in modules {
-                if !dep_names.contains(m.as_str()) {
-                    all_targets.push(m.clone());
-                }
-            }
+            drop(cached_covered);
+            let mut all_targets = dependencies;
+            let dep_names: rustc_hash::FxHashSet<&str> = all_targets.iter().map(String::as_str).collect();
+            let extra: Vec<_> = modules.iter().filter(|m| !dep_names.contains(m.as_str())).cloned().collect();
             drop(dep_names);
-            failed = self.run(plan, &mut native_files, &mut native_keys, &base_path, &mut packed_msgs, &run_out, &all_targets, modules, cfg, true, exact_set, false, raw_target_file);
+            all_targets.extend(extra);
+            failed = self.run(plan, native_files, &verified_natives, &mut native_keys, &base_path, packed_msgs, &run_out, Some(all_targets), modules, cfg, exact_set, raw_target_file);
             let full = self.dependency_set(plan, &native_keys, cfg.no_olean, true);
             if full.is_some() && !has_ad_hoc {
                 let dep_mods = plan.dependencies();
@@ -3879,11 +3879,11 @@ impl Workspace {
                 self.keep(&dep_mods);
             }
             drop(dependencies);
-            let (base_dir, mut packed_msgs): (PathBuf, Vec<(String, String)>) = match base {
+            let (base_dir, packed_msgs): (PathBuf, Vec<(String, String)>) = match base {
                 Some(p) => (p.dir, p.messages),
                 None => (self.base.clone(), Vec::new()),
             };
-            let own_failed = self.run(plan, &mut native_files, &mut native_keys, &base_dir, &mut packed_msgs, &run_out, modules, modules, cfg, false, exact_set, true, raw_target_file);
+            let own_failed = self.run(plan, native_files, &verified_natives, &mut native_keys, &base_dir, packed_msgs, &run_out, None, modules, cfg, exact_set, raw_target_file);
             for m in own_failed {
                 if !failed.contains(&m) {
                     failed.push(m);
@@ -3982,34 +3982,34 @@ impl Workspace {
         Ok(())
     }
 
-    /// The build of `scheduled` over the set `base` in `out`, made afresh (a build's directory holds that build's outputs
-    /// alone: what carries over between builds is the user's cache), its log beside it (`OUT.log`): when the user's
-    /// cache has each of `scheduled` that the set lacks, in the plan's order, the build is theirs (`cached_build`), with no
-    /// build process; otherwise the build takes the requested `scheduled` modules still missing from the set and streams
-    /// progress live as modules finish. Returns the list of failed module names.
+    /// Build the requested modules over `base`, scheduling the remaining dependencies with them
+    /// when `with_dependencies` supplies the combined target list. Replay a fully cached build in
+    /// plan order, otherwise stream the child build's progress. Streaming consumes the plan's
+    /// modules and native keys unless dependency packing needs them. Return failed module names.
     #[allow(clippy::too_many_arguments)]
     fn run(
         &self,
         plan: &mut Plan,
-        native_files: &mut Vec<crate::build::plan::NativeFile>,
+        native_files: Vec<crate::build::plan::NativeFile>,
+        verified_natives: &rustc_hash::FxHashSet<(String, String)>,
         native_keys: &mut std::collections::HashMap<String, String>,
         base: &Path,
-        packed_msgs: &mut Vec<(String, String)>,
+        packed_msgs: Vec<(String, String)>,
         out: &Path,
-        scheduled: &[String],
+        with_dependencies: Option<Vec<String>>,
         requested: &[String],
         cfg: BuildCfg,
-        is_deps: bool,
         exact_set: bool,
-        drop_plan_before_spawn: bool,
         raw_target_file: Option<&str>,
     ) -> Vec<String> {
+        let is_deps = with_dependencies.is_some();
+        let scheduled = with_dependencies.as_deref().unwrap_or(requested);
         // The earlier build's outputs and log go: what the parts' logs hold is this build's.
         if out.exists() { std::fs::remove_dir_all(out).expect("remove the earlier build"); }
         let _ = std::fs::remove_file(out.with_extension("log"));
         let base_set = load_set(base);
         let present: rustc_hash::FxHashSet<&str> = base_set.names().collect();
-        let mut scope = ReportScope::new(plan, requested, raw_target_file);
+        let scope = ReportScope::new(plan, requested, raw_target_file);
         let unbuilt: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| !present.contains(m.name.as_str())).collect();
 
         // Replay diagnostics and Lake plan warnings for packed dependency-set modules in the transitive
@@ -4234,18 +4234,19 @@ impl Workspace {
             }
             // Retain only the file paths and Lake warnings for modules the child process can emit, and spill
             // workspace-prefix replay buffers to temp files so the parent CLI stays tiny while the child runs.
-            let mut stream_files: rustc_hash::FxHashMap<String, PathBuf> = Default::default();
+            let mut stream_files: Vec<(Box<str>, Box<Path>)> = Vec::new();
             let mut stream_warnings: rustc_hash::FxHashMap<String, Vec<String>> = Default::default();
             for m in &unbuilt {
                 if ws_covered_names.contains(m.name.as_str()) {
                     continue;
                 }
-                stream_files.insert(m.name.clone(), m.file.clone());
+                stream_files.push((m.name.as_str().into(), m.file.as_path().into()));
                 if !m.warnings.is_empty() {
                     stream_warnings.insert(m.name.clone(), m.warnings.clone());
                 }
             }
-            scope.retain_needed(&stream_files);
+            let files = stream_files.iter().map(|(name, file)| (name.as_ref(), file.as_ref())).collect();
+            let scope = scope.for_stream(&files);
             let ws_status_spill = if ws_covered_count > 0 {
                 let path = out.with_extension("ws-status");
                 std::fs::write(&path, &ws_status_lines)
@@ -4268,6 +4269,7 @@ impl Workspace {
             drop(ws_messages);
             drop(ws_covered_names);
             drop(targets);
+            drop(with_dependencies);
             drop(uncached_names);
             drop(exact_names);
             drop(exact_hits);
@@ -4278,25 +4280,25 @@ impl Workspace {
             drop(present);
             drop(base_set);
             drop(cache);
-            if drop_plan_before_spawn {
-                plan.modules = Vec::new();
-                plan.modules.shrink_to_fit();
-                native_files.clear();
-                native_files.shrink_to_fit();
-                native_keys.clear();
-                native_keys.shrink_to_fit();
-                packed_msgs.clear();
-                packed_msgs.shrink_to_fit();
-            }
+            drop(packed_msgs);
+            *native_keys = Default::default();
+            // The private run plan has the native files and the original modules in order, with
+            // only the stock conversion paths changed. Restore them for packing dependencies.
+            // Borrow the modules to collect the paths so collect cannot reuse the module buffer.
+            let original_oleans = is_deps.then(|| {
+                plan.modules.iter_mut().map(|m| m.olean.take()).collect::<Vec<_>>()
+            });
+            plan.modules = Vec::new();
             release_loaded_sets();
-            crate::elab::return_freed_memory();
+            self.flush_plan_store();
             self.join_pack_prewarm();
+            crate::elab::return_freed_memory();
             let own_failed = run_build_streaming(
                 build.current_dir(&self.dir).stdin(Stdio::null()),
                 out,
                 &out.with_extension("log"),
                 &self.dir,
-                &stream_files,
+                &files,
                 &stream_warnings,
                 replayed_count + ws_covered_count,
                 total,
@@ -4305,6 +4307,15 @@ impl Workspace {
                 &scope,
             );
             drop(ws_lease);
+            if let Some(oleans) = original_oleans {
+                let run_plan = Plan::load(run_plan_guard.path());
+                assert_eq!(run_plan.modules.len(), oleans.len(), "run plan module count changed");
+                plan.modules = run_plan.modules;
+                for (module, olean) in plan.modules.iter_mut().zip(oleans) {
+                    module.olean = olean;
+                }
+                *native_keys = plan.native_fingerprints(run_plan.native_files.as_deref().expect("the run plan's native files"), verified_natives);
+            }
             drop(run_plan_guard);
             if ws_covered_count > 0 && out.is_dir() {
                 if let Some(msg_spill) = ws_messages_spill {
@@ -4351,7 +4362,7 @@ impl Workspace {
     fn plan_oleans(
         &self,
         plan: &Plan,
-        native_files: &[crate::build::plan::NativeFile],
+        native_files: Vec<crate::build::plan::NativeFile>,
         modules: &[&crate::build::plan::Module],
         cached: &rustc_hash::FxHashSet<&str>,
         cfg: BuildCfg,
@@ -4359,7 +4370,7 @@ impl Workspace {
         let mut run_plan = plan.clone();
         run_plan.leap_only = cfg.no_olean;
         run_plan.olean_only = cfg.olean_only;
-        run_plan.native_files = Some(native_files.to_vec());
+        run_plan.native_files = Some(native_files);
         let oleans = if cfg.no_olean {
             Default::default()
         } else {
@@ -5833,9 +5844,9 @@ enum DependencySetMatch {
 /// User-requested target scope for diagnostic reporting and failure gating, kept distinct from
 /// opportunistic build scheduling (such as rebuilding unrelated kept dependencies to pack the
 /// shared dependency set on a dependency-set miss).
-struct ReportScope<'a> {
-    targets: rustc_hash::FxHashSet<String>,
-    needed: rustc_hash::FxHashSet<String>,
+struct ReportScope<'a, 'm> {
+    targets: rustc_hash::FxHashSet<&'a str>,
+    needed: rustc_hash::FxHashSet<&'m str>,
     /// Exact CLI file argument for the target in `RawLean` mode (stock `lean` uses this verbatim as `msg.fileName`).
     raw_target_file: Option<&'a str>,
     /// Modules without an `irArts` job: requested only for their elaboration artifacts (`M:olean`, `M:elabArts`)
@@ -5843,15 +5854,14 @@ struct ReportScope<'a> {
     no_ir_arts: rustc_hash::FxHashSet<String>,
 }
 
-impl<'a> ReportScope<'a> {
-    fn new(plan: &Plan, requested_targets: &[String], raw_target_file: Option<&'a str>) -> Self {
-        let targets = requested_targets.iter().cloned().collect();
-        let needed: rustc_hash::FxHashSet<String> =
-            transitive_module_closure(plan, requested_targets).into_iter().map(str::to_owned).collect();
+impl<'a, 'm> ReportScope<'a, 'm> {
+    fn new(plan: &'m Plan, requested_targets: &'a [String], raw_target_file: Option<&'a str>) -> Self {
+        let targets = requested_targets.iter().map(String::as_str).collect();
+        let needed = transitive_module_closure(plan, requested_targets);
         let imported: rustc_hash::FxHashSet<String> = plan
             .modules
             .iter()
-            .filter(|m| needed.contains(&m.name))
+            .filter(|m| needed.contains(m.name.as_str()))
             .flat_map(|m| m.imports.iter().map(|imp| imp.module.replace(['«', '»'], "")))
             .collect();
         let no_ir_arts = plan
@@ -5863,9 +5873,10 @@ impl<'a> ReportScope<'a> {
         Self { targets, needed, raw_target_file, no_ir_arts }
     }
 
-    fn retain_needed(&mut self, keep: &rustc_hash::FxHashMap<String, PathBuf>) {
-        self.needed.retain(|m| keep.contains_key(m));
-        self.needed.shrink_to_fit();
+    /// Borrow the remaining module names from the file index so the plan can be dropped.
+    fn for_stream<'f>(self, files: &rustc_hash::FxHashMap<&'f str, &Path>) -> ReportScope<'a, 'f> {
+        let needed = files.keys().copied().filter(|name| self.needed.contains(*name)).collect();
+        ReportScope { targets: self.targets, needed, raw_target_file: self.raw_target_file, no_ir_arts: self.no_ir_arts }
     }
 }
 
@@ -5920,7 +5931,7 @@ fn emit_status_row(
     total: usize,
     cfg: BuildCfg,
     is_deps: bool,
-    scope: &ReportScope<'_>,
+    scope: &ReportScope<'_, '_>,
 ) -> Vec<String> {
     let Some(m) = row["module"].as_str() else { return Vec::new() };
     let messages = std::fs::read_to_string(out.join(format!("{m}.messages"))).unwrap_or_default();
@@ -5938,7 +5949,7 @@ fn emit_status_row_with_messages(
     total: usize,
     cfg: BuildCfg,
     is_deps: bool,
-    scope: &ReportScope<'_>,
+    scope: &ReportScope<'_, '_>,
 ) -> Vec<String> {
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();
@@ -5969,7 +5980,7 @@ fn emit_status_row_to_writers(
     total: usize,
     cfg: BuildCfg,
     is_deps: bool,
-    scope: &ReportScope<'_>,
+    scope: &ReportScope<'_, '_>,
     stdout_w: &mut dyn std::io::Write,
     stderr_w: &mut dyn std::io::Write,
 ) -> Vec<String> {
@@ -6191,7 +6202,7 @@ fn report_build_rows(
     total: usize,
     cfg: BuildCfg,
     is_deps: bool,
-    scope: &ReportScope<'_>,
+    scope: &ReportScope<'_, '_>,
 ) -> Vec<String> {
     let files: rustc_hash::FxHashMap<&str, &Path> = plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
     let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = plan
@@ -6220,13 +6231,13 @@ fn run_build_streaming(
     out: &Path,
     log_path: &Path,
     display_root: &Path,
-    stream_files: &rustc_hash::FxHashMap<String, PathBuf>,
+    files: &rustc_hash::FxHashMap<&str, &Path>,
     stream_warnings: &rustc_hash::FxHashMap<String, Vec<String>>,
     index_offset: usize,
     total: usize,
     cfg: BuildCfg,
     is_deps: bool,
-    scope: &ReportScope<'_>,
+    scope: &ReportScope<'_, '_>,
 ) -> Vec<String> {
     use std::io::{Read, Seek, SeekFrom};
     check_received_signal();
@@ -6239,8 +6250,6 @@ fn run_build_streaming(
         .expect("run the build");
     let mut guard = ActiveChildGuard::arm(child.id());
 
-    let files: rustc_hash::FxHashMap<&str, &Path> =
-        stream_files.iter().map(|(k, v)| (k.as_str(), v.as_path())).collect();
     let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = stream_warnings
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_slice()))
@@ -6269,7 +6278,7 @@ fn run_build_streaming(
                 let Some(module) = row["module"].as_str() else { continue };
                 if !seen_modules.insert(module.to_owned()) { continue; }
                 *seen += 1;
-                failed.extend(emit_status_row(display_root, &files, &plan_warnings, out, &row, index_offset + *seen, total, cfg, is_deps, scope));
+                failed.extend(emit_status_row(display_root, files, &plan_warnings, out, &row, index_offset + *seen, total, cfg, is_deps, scope));
             }
         }
     };
@@ -9744,6 +9753,19 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_plan_publication_cleans_up_same_inode_rename() {
+        let tmp = super::TempDir::new("leap-plan-publication");
+        let cached = tmp.path().join("cached.json");
+        let plan = tmp.path().join("plan.json");
+        std::fs::write(&cached, b"{}").unwrap();
+        // Another invocation published between this writer's inode check and rename.
+        std::fs::hard_link(&cached, &plan).unwrap();
+        super::publish_cached_plan(&cached, &plan).unwrap();
+        assert_eq!(std::fs::read(&plan).unwrap(), b"{}");
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 2);
+    }
+
+    #[test]
     fn exe_path_uses_lake_output_location() {
         let ws = std::path::Path::new("/work/hello");
         assert_eq!(
@@ -10977,7 +10999,14 @@ package dep
         let row_warn_fresh = serde_json::json!({"module": "Ext.WarnA", "status": "built", "cached": false});
         let req_a = vec!["App.UsesA".to_owned()];
         let req_b = vec!["App.UsesB".to_owned()];
-        let scope_a = super::ReportScope::new(&plan, &req_a, None);
+        // The build can report modules outside the requested closure, while a cached prefix
+        // has already reported some of the closure. Keep only the intersection.
+        let mut streamed = files.clone();
+        streamed.remove("Ext.WarnA");
+        let filtered = super::ReportScope::new(&plan, &req_a, None).for_stream(&streamed);
+        assert_eq!(filtered.needed.len(), 1);
+        assert!(filtered.needed.contains("App.UsesA"));
+        let scope_a = super::ReportScope::new(&plan, &req_a, None).for_stream(&files);
         let scope_b = super::ReportScope::new(&plan, &req_b, None);
         let scope_a_raw = super::ReportScope::new(&plan, &req_a, Some("./App/UsesA.lean"));
         let scope_b_raw = super::ReportScope::new(&plan, &req_b, Some("/tmp/App/UsesB.lean"));

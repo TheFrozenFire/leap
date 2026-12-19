@@ -3744,6 +3744,19 @@ mod tests {
             hash: String::new(),
             inputs: Vec::new(),
         }]);
+        // The CLI reloads the run plan to pack dependencies after a streamed build.
+        let module = &mut p1_with_natives.modules[2];
+        module.module = true;
+        module.precompile = true;
+        module.olean = Some("Dep/M.olean".into());
+        module.warnings = vec!["module warning".into()];
+        module.lean_args = vec!["-Dpp.universes=true".into()];
+        module.weak_lean_args = vec!["-Dpp.all=true".into()];
+        module.server_options = Some(serde_json::from_str(r#"[["pp.all", true]]"#).unwrap());
+        module.skip_stock_olean = true;
+        module.cli_defines = vec![("pp.proofs".into(), "false".into())];
+        module.raw_lean = true;
+        module.by_src_owner = true;
         let bin = p1_with_natives.to_bin();
         let rt = Plan::from_bin(&bin).expect("decode binary plan with empty native file fields");
         assert_eq!(
