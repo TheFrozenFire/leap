@@ -144,6 +144,7 @@ pub struct LeanSimproc {
     pub post: bool,
     pub dsimp: bool,
     pub native: bool,
+    pub grind: Option<crate::elab::simp_grind::GrindSimproc>,
     pub keys: Vec<Key>,
     pub h: Rc<LeanFn>,
 }
@@ -1022,6 +1023,7 @@ fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: Ref<'_, lean::MetaSimpSimprocs>, 
         let display = rt.elab().m.st_ref().names.display(name);
         let post = ole.post();
         let native = native_simproc(&display);
+        let grind = crate::elab::simp_grind::classify_grind_simproc(&display);
         if native {
             natives.push((name, post));
         }
@@ -1029,7 +1031,7 @@ fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: Ref<'_, lean::MetaSimpSimprocs>, 
         // `Simproc` (constructor 0) or `DSimproc` (1), each of one field.
         let (dsimp, f) = (proc_.obj_tag() == 1, proc_.field(0).to_owned());
         let h = Rc::new(LeanFn { f: f.erase() });
-        procs.push(LeanSimproc { name, post, dsimp, native, keys, h });
+        procs.push(LeanSimproc { name, post, dsimp, native, grind, keys, h });
     }
     Ok(SimprocsOf { default, erased, natives, procs, indexes: Default::default() })
 }
@@ -2355,7 +2357,7 @@ mod tests {
     #[test]
     fn simproc_indexes_hold_every_entry_in_order_with_context_additions() {
         let make_proc = |i: u32| LeanSimproc {
-            name: Name(i + 10), post: i % 2 == 0, dsimp: false, native: i % 7 == 0,
+            name: Name(i + 10), post: i % 2 == 0, dsimp: false, native: i % 7 == 0, grind: None,
             keys: vec![Key::Const(Name(i % 5 + 100), 1), Key::Star],
             h: Rc::new(LeanFn { f: Obj::scalar(0) }),
         };
