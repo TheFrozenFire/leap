@@ -3167,35 +3167,35 @@ impl Workspace {
             .join(plan_cache::context_key(resolver, leap, dir, prefix))
     }
 
-    fn store_native_check_rows(
+    fn store_native_check_snapshots(
         state: &Path,
         resolver: &Path,
         leap: &Path,
         dir: &Path,
         prefix: &Path,
         base_obs: &lean_rt::prims::io::Observed,
-        rows: &[(CheckedNative, lean_rt::prims::io::Observed)],
-        given: &[(&str, String)],
+        base_snap: &plan_cache::Snapshot,
+        rows: &[(CheckedNative, lean_rt::prims::io::Observed, plan_cache::Snapshot)],
     ) {
         if !plan_cache::can_cache(base_obs) {
             return;
         }
-        let encoded: Vec<(String, Vec<u8>, &lean_rt::prims::io::Observed)> = rows
+        let encoded: Vec<(String, Vec<u8>, &lean_rt::prims::io::Observed, &plan_cache::Snapshot)> = rows
             .iter()
-            .filter(|(r, obs)| r.up_to_date && plan_cache::can_cache(obs))
-            .filter_map(|(r, obs)| {
+            .filter(|(r, obs, _)| r.up_to_date && plan_cache::can_cache(obs))
+            .filter_map(|(r, obs, snap)| {
                 let spec = format!("{} {}", r.package, r.library);
                 let bytes = serde_json::to_vec(r).ok()?;
-                Some((spec, bytes, obs))
+                Some((spec, bytes, obs, snap))
             })
             .collect();
         if encoded.is_empty() {
             return;
         }
         let entry = Self::native_check_entry_in(state, resolver, leap, dir, prefix);
-        let pairs: Vec<(&str, &[u8], &lean_rt::prims::io::Observed)> =
-            encoded.iter().map(|(k, b, o)| (k.as_str(), b.as_slice(), *o)).collect();
-        let _ = plan_cache::store_keyed_values(&entry, base_obs, &pairs, given);
+        let pairs: Vec<(&str, &[u8], &lean_rt::prims::io::Observed, &plan_cache::Snapshot)> =
+            encoded.iter().map(|(k, b, o, s)| (k.as_str(), b.as_slice(), *o, *s)).collect();
+        let _ = plan_cache::store_keyed_values_snapshots(&entry, base_obs, base_snap, &pairs);
     }
 
     /// Resolve `targets` in pure Rust from the cached target-independent [`WorkspaceCatalog`] when valid,
@@ -3550,7 +3550,7 @@ impl Workspace {
         let githash = resolver_githash(&resolver);
         self.seed_lake_configs(&githash);
         self.start_pack_prewarm();
-        let mut saved_natives_check: Option<Vec<(CheckedNative, lean_rt::prims::io::Observed)>> = None;
+        let mut saved_natives_check: Option<Vec<(CheckedNative, lean_rt::prims::io::Observed, plan_cache::Snapshot)>> = None;
         for again in [false, true] {
             let _ = std::fs::remove_file(&meta_out);
             let _ = std::fs::remove_file(format!("{}.tmp", meta_out.display()));
@@ -3778,21 +3778,34 @@ impl Workspace {
             let mut strip_list = ephemeral_strip;
             strip_list.push(kept_path);
             let strip_refs: Vec<&Path> = strip_list.iter().map(PathBuf::as_path).collect();
+            let inner_given = resolver_given(&resolver);
+            let nc_given_opt: Option<Vec<(&str, String)>> = natives_search_opt.as_ref().map(|search| {
+                let mut nc_given = inner_given.to_vec();
+                nc_given.push(("LEAP_TOOLCHAIN", self.base.display().to_string()));
+                nc_given.push(("LAKE_NO_CACHE", "1".to_owned()));
+                nc_given.push(("PATH", search.clone()));
+                nc_given
+            });
             if inline_natives_sent
-                && let (Some(check_out), Some(after_obs_path)) = (&natives_check_out_opt, &natives_after_obs_opt)
+                && let (Some(check_out), Some(after_obs_path), Some(nc_given)) =
+                    (&natives_check_out_opt, &natives_after_obs_opt, nc_given_opt.as_deref())
                 && let Ok(nc_bytes) = std::fs::read(check_out)
                 && let Ok(nc_rows) = serde_json::from_slice::<Vec<CheckedNative>>(&nc_bytes)
                 && let Ok(after_bytes) = std::fs::read(after_obs_path)
                 && let Ok(after_segs) = serde_json::from_slice::<Vec<lean_rt::prims::io::Observed>>(&after_bytes)
                 && after_segs.len() >= nc_rows.len()
             {
-                let mut ok_pairs: Vec<(CheckedNative, lean_rt::prims::io::Observed)> = Vec::new();
+                let mut ok_pairs: Vec<(CheckedNative, lean_rt::prims::io::Observed, plan_cache::Snapshot)> = Vec::new();
                 for (row, mut lib_obs) in nc_rows.into_iter().zip(after_segs) {
                     if row.up_to_date {
                         Self::strip_observed_paths(&mut lib_obs, &strip_refs);
-                        lib_obs.clear_captured();
-                        if plan_cache::can_cache(&lib_obs) {
-                            ok_pairs.push((row, lib_obs));
+                        Self::strip_observed_prefix(&mut lib_obs, &self.lake_config_dir());
+                        if plan_cache::can_cache(&lib_obs)
+                            && let Some(lib_snap) = plan_cache::snapshot_from_observed(&lib_obs, &inner_given)
+                        {
+                            let lib_snap = lib_snap.with_given_env(&lib_obs, nc_given);
+                            lib_obs.clear_captured();
+                            ok_pairs.push((row, lib_obs, lib_snap));
                         }
                     }
                 }
@@ -3800,32 +3813,7 @@ impl Workspace {
                     saved_natives_check = Some(ok_pairs);
                 }
             }
-            let natives_check_payload = if let (Some(ok_pairs), Some(search)) =
-                (saved_natives_check.as_ref(), &natives_search_opt)
-                && plan_cache::can_cache(&catalog_obs)
-            {
-                let mut nc_given: Vec<(String, String)> = resolver_given(&resolver)
-                    .into_iter()
-                    .map(|(k, v)| (k.to_owned(), v))
-                    .collect();
-                nc_given.push(("LEAP_TOOLCHAIN".to_owned(), self.base.display().to_string()));
-                nc_given.push(("LAKE_NO_CACHE".to_owned(), "1".to_owned()));
-                nc_given.push(("PATH".to_owned(), search.clone()));
-                Some((
-                    self.state.clone(),
-                    resolver.clone(),
-                    leap.clone(),
-                    self.dir.clone(),
-                    self.prefix.clone(),
-                    catalog_obs.clone(),
-                    ok_pairs.clone(),
-                    nc_given,
-                ))
-            } else {
-                None
-            };
             std::fs::create_dir_all(entry.parent().expect("the plans' directory")).expect("create the plans' directory");
-            let inner_given = resolver_given(&resolver);
             let source_set: std::collections::HashSet<&Path> = plan
                 .modules
                 .iter()
@@ -3834,6 +3822,26 @@ impl Workspace {
                 .collect();
             let catalog_snap = if plan_cache::can_cache(&catalog_obs) {
                 plan_cache::snapshot_from_observed(&catalog_obs, &inner_given)
+            } else {
+                None
+            };
+            let natives_check_payload = if let (Some(ok_pairs), Some(cat_snap), Some(nc_given)) =
+                (saved_natives_check.as_ref(), catalog_snap.as_ref(), nc_given_opt.as_deref())
+                && plan_cache::can_cache(&catalog_obs)
+            {
+                let mut base_obs = catalog_obs.clone();
+                let base_snap = cat_snap.with_given_env(&base_obs, nc_given);
+                base_obs.clear_captured();
+                Some((
+                    self.state.clone(),
+                    resolver.clone(),
+                    leap.clone(),
+                    self.dir.clone(),
+                    self.prefix.clone(),
+                    base_obs,
+                    base_snap,
+                    ok_pairs.clone(),
+                ))
             } else {
                 None
             };
@@ -3870,9 +3878,8 @@ impl Workspace {
                     if let Some((cat_bytes, cat_snap)) = catalog_payload {
                         let _ = plan_cache::store_value_snapshot(&catalog_entry_bg, &cat_bytes, &catalog_obs, &cat_snap);
                     }
-                    if let Some((state_bg, res_bg, leap_bg, dir_bg, prefix_bg, base_obs, ok_pairs, nc_given)) = natives_check_payload {
-                        let nc_given_ref: Vec<(&str, String)> = nc_given.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-                        Self::store_native_check_rows(&state_bg, &res_bg, &leap_bg, &dir_bg, &prefix_bg, &base_obs, &ok_pairs, &nc_given_ref);
+                    if let Some((state_bg, res_bg, leap_bg, dir_bg, prefix_bg, base_obs, base_snap, ok_pairs)) = natives_check_payload {
+                        Self::store_native_check_snapshots(&state_bg, &res_bg, &leap_bg, &dir_bg, &prefix_bg, &base_obs, &base_snap, &ok_pairs);
                     }
                 }));
                 *self.plan_entry.borrow_mut() = Some((entry, plan_hash));
@@ -4799,16 +4806,12 @@ impl Workspace {
         if let Some(mut obs) = observed
             && plan_cache::can_cache(&obs)
         {
-            for p in [&list, &out, &out_tmp, temp.path()] {
-                let canon = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
-                for q in [p, canon.as_path()] {
-                    obs.read.remove(q);
-                    obs.stat.remove(q);
-                    obs.lstat.remove(q);
-                    obs.real.remove(q);
-                }
+            Self::strip_observed_paths(&mut obs, &[list.as_path(), out.as_path(), out_tmp.as_path(), temp.path()]);
+            Self::strip_observed_prefix(&mut obs, &self.lake_config_dir());
+            if let Some(snap) = plan_cache::snapshot_from_observed(&obs, &given) {
+                obs.clear_captured();
+                let _ = plan_cache::store_value_snapshot(&entry, &bytes, &obs, &snap);
             }
-            let _ = plan_cache::store_value(&entry, &bytes, &obs, &given);
         }
         Some(rows)
     }
@@ -4918,12 +4921,26 @@ impl Workspace {
                 after_obs_path.as_path(),
             ];
             Self::strip_observed_paths(&mut ws_obs, &strip_refs);
-            let mut pairs: Vec<(CheckedNative, lean_rt::prims::io::Observed)> = Vec::with_capacity(fresh_rows.len());
-            for (row, mut lib_obs) in fresh_rows.iter().cloned().zip(after_segs) {
-                Self::strip_observed_paths(&mut lib_obs, &strip_refs);
-                pairs.push((row, lib_obs));
+            Self::strip_observed_prefix(&mut ws_obs, &self.lake_config_dir());
+            if plan_cache::can_cache(&ws_obs)
+                && let Some(base_snap) = plan_cache::snapshot_from_observed(&ws_obs, &given)
+            {
+                ws_obs.clear_captured();
+                let mut rows: Vec<(CheckedNative, lean_rt::prims::io::Observed, plan_cache::Snapshot)> =
+                    Vec::with_capacity(fresh_rows.len());
+                for (row, mut lib_obs) in fresh_rows.iter().cloned().zip(after_segs) {
+                    Self::strip_observed_paths(&mut lib_obs, &strip_refs);
+                    Self::strip_observed_prefix(&mut lib_obs, &self.lake_config_dir());
+                    if row.up_to_date
+                        && plan_cache::can_cache(&lib_obs)
+                        && let Some(lib_snap) = plan_cache::snapshot_from_observed(&lib_obs, &given)
+                    {
+                        lib_obs.clear_captured();
+                        rows.push((row, lib_obs, lib_snap));
+                    }
+                }
+                Self::store_native_check_snapshots(&self.state, &res, &leap, &self.dir, &self.prefix, &ws_obs, &base_snap, &rows);
             }
-            Self::store_native_check_rows(&self.state, &res, &leap, &self.dir, &self.prefix, &ws_obs, &pairs, &given);
         }
         found.extend(fresh_rows);
         Some(found)
@@ -5178,6 +5195,7 @@ impl Workspace {
         let after_obs_abs = std::path::absolute(&after_obs_path).unwrap_or_else(|_| after_obs_path.clone());
         let args = [String::from("natives"), list.display().to_string(), built.display().to_string(), sysroot.display().to_string()];
         let run_env = [
+            ("LEAP_TOOLCHAIN", self.base.display().to_string()),
             ("LAKE_NO_CACHE", "1".into()),
             ("PATH", search.clone()),
             ("LEAN_GITHASH", githash.clone()),
@@ -5216,16 +5234,30 @@ impl Workspace {
                 after_obs_path.as_path(),
             ];
             Self::strip_observed_paths(&mut ws_obs, &strip_refs);
-            let mut pairs: Vec<(CheckedNative, lean_rt::prims::io::Observed)> = Vec::with_capacity(nc_rows.len());
-            for (row, mut lib_obs) in nc_rows.into_iter().zip(after_segs) {
-                Self::strip_observed_paths(&mut lib_obs, &strip_refs);
-                pairs.push((row, lib_obs));
-            }
+            Self::strip_observed_prefix(&mut ws_obs, &self.lake_config_dir());
             let mut nc_given = resolver_given(&res).to_vec();
             nc_given.push(("LEAP_TOOLCHAIN", self.base.display().to_string()));
             nc_given.push(("LAKE_NO_CACHE", "1".into()));
             nc_given.push(("PATH", search));
-            Self::store_native_check_rows(&self.state, &res, &leap, &self.dir, &self.prefix, &ws_obs, &pairs, &nc_given);
+            if plan_cache::can_cache(&ws_obs)
+                && let Some(base_snap) = plan_cache::snapshot_from_observed(&ws_obs, &nc_given)
+            {
+                ws_obs.clear_captured();
+                let mut rows: Vec<(CheckedNative, lean_rt::prims::io::Observed, plan_cache::Snapshot)> =
+                    Vec::with_capacity(nc_rows.len());
+                for (row, mut lib_obs) in nc_rows.into_iter().zip(after_segs) {
+                    Self::strip_observed_paths(&mut lib_obs, &strip_refs);
+                    Self::strip_observed_prefix(&mut lib_obs, &self.lake_config_dir());
+                    if row.up_to_date
+                        && plan_cache::can_cache(&lib_obs)
+                        && let Some(lib_snap) = plan_cache::snapshot_from_observed(&lib_obs, &nc_given)
+                    {
+                        lib_obs.clear_captured();
+                        rows.push((row, lib_obs, lib_snap));
+                    }
+                }
+                Self::store_native_check_snapshots(&self.state, &res, &leap, &self.dir, &self.prefix, &ws_obs, &base_snap, &rows);
+            }
         }
         serde_json::from_str(&std::fs::read_to_string(&built).unwrap_or_else(|e| fail(&format!("{}: {e}", built.display()))))
             .unwrap_or_else(|e| fail(&format!("{}: {e}", built.display())))
@@ -7689,9 +7721,10 @@ pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<Stri
             std::fs::create_dir_all(entry.parent().expect("the options' directory")).expect("create the options' directory");
             std::fs::write(&list, missing.join("\n")).expect("write the modules to resolve");
             let args = [String::from("options"), list.display().to_string(), prefix.display().to_string()];
+            let frontend_cache_out = frontend_options_cache_path(&resolver);
             let mut env = vec![on, ("LEAN_GITHASH", githash)];
             if !frontend_options_available(&resolver) {
-                env.push(("LEAP_FRONTEND_OPTIONS_OUT", frontend_options_cache_path(&resolver).display().to_string()));
+                env.push(("LEAP_FRONTEND_OPTIONS_OUT", frontend_cache_out.display().to_string()));
             }
             let (code, run, output) = run_resolver(&resolver, &args, &leap, dir, &env);
             let _ = std::fs::remove_file(&list);
@@ -7699,9 +7732,17 @@ pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<Stri
             let resolved: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&output).expect("resolved Lake module options");
             rows.extend(resolved);
             if let Some(mut run) = run {
-                run.clear_captured();
-                plan_cache::merge(&mut observed, run);
-                plan_cache::store_rows(&entry, &rows, &observed, &resolver_given(&resolver));
+                Workspace::strip_observed_paths(&mut run, &[list.as_path()]);
+                Workspace::strip_observed_tmp_siblings(&mut run, &frontend_cache_out);
+                Workspace::strip_observed_prefix(&mut run, &dir.join(".lake/leap/config"));
+                run.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
+                run.captured.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
+                let given = resolver_given(&resolver);
+                if plan_cache::snapshot_from_observed(&run, &given).is_some() {
+                    run.clear_captured();
+                    plan_cache::merge(&mut observed, run);
+                    plan_cache::store_rows(&entry, &rows, &observed, &given);
+                }
             }
         }
     }
@@ -12043,6 +12084,93 @@ package dep
         assert!(obs_sym.read.contains(&lakefile));
         assert!(obs_sym.read.contains(&sym_cfg.join("lakefile.lean")));
         assert!(obs_sym.captured.changed_paths.contains(&sym_cfg.join("lakefile.lean")));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn natives_check_cache_ignores_lake_config_writes_and_tracks_real_inputs() {
+        let dir = std::env::temp_dir().join(format!("leap-natives-config-strip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ws_dir = dir.join("ws");
+        let state = ws_dir.join(".lake/leap");
+        let cfg = state.join("config");
+        std::fs::create_dir_all(cfg.join("0")).unwrap();
+        let lakefile = ws_dir.join("lakefile.lean");
+        let c_src = ws_dir.join("add.c");
+        let cfg_trace = cfg.join("0/lakefile.lean.trace");
+        std::fs::write(&lakefile, "package t\n").unwrap();
+        std::fs::write(&c_src, "int add(int x) { return x + 1; }\n").unwrap();
+        std::fs::write(&cfg_trace, "trace-v1\n").unwrap();
+
+        let h_lake = blake3::hash(b"package t\n").to_hex().to_string();
+        let h_c = blake3::hash(b"int add(int x) { return x + 1; }\n").to_hex().to_string();
+        let h_trace = blake3::hash(b"trace-v1\n").to_hex().to_string();
+
+        let mut ws_obs = lean_rt::prims::io::Observed::default();
+        ws_obs.read.insert(lakefile.clone());
+        ws_obs.read.insert(cfg_trace.clone());
+        ws_obs.captured.read.insert(
+            lakefile.clone(),
+            (None, lean_rt::prims::io::CapturedReadContent::Hash(h_lake)),
+        );
+        ws_obs.captured.read.insert(
+            cfg_trace.clone(),
+            (None, lean_rt::prims::io::CapturedReadContent::Hash(h_trace)),
+        );
+        // Simulate Lake writing its redirected lakefile trace inside `.lake/leap/config/`.
+        ws_obs.captured.changed_paths.insert(cfg_trace.clone());
+
+        let mut lib_obs = lean_rt::prims::io::Observed::default();
+        lib_obs.read.insert(c_src.clone());
+        lib_obs.captured.read.insert(
+            c_src.clone(),
+            (None, lean_rt::prims::io::CapturedReadContent::Hash(h_c)),
+        );
+        lib_obs.captured.changed_paths.insert(cfg_trace.clone());
+
+        // Without stripping `.lake/leap/config`, point-of-use snapshot capture declines to cache.
+        assert!(crate::build::plan_cache::snapshot_from_observed(&ws_obs, &[]).is_none());
+        assert!(crate::build::plan_cache::snapshot_from_observed(&lib_obs, &[]).is_none());
+
+        super::Workspace::strip_observed_prefix(&mut ws_obs, &cfg);
+        super::Workspace::strip_observed_prefix(&mut lib_obs, &cfg);
+        let base_snap = crate::build::plan_cache::snapshot_from_observed(&ws_obs, &[]).expect("base snap");
+        let lib_snap = crate::build::plan_cache::snapshot_from_observed(&lib_obs, &[]).expect("lib snap");
+        ws_obs.clear_captured();
+        lib_obs.clear_captured();
+
+        let res = dir.join("resolver");
+        let leap = dir.join("leap-elab");
+        let prefix = dir.join("prefix");
+        let row = super::CheckedNative {
+            package: "t".into(),
+            library: "T".into(),
+            up_to_date: true,
+            objects: vec!["add.o".into()],
+            libraries: vec![],
+        };
+        super::Workspace::store_native_check_snapshots(
+            &state,
+            &res,
+            &leap,
+            &ws_dir,
+            &prefix,
+            &ws_obs,
+            &base_snap,
+            &[(row, lib_obs, lib_snap)],
+        );
+        let entry = super::Workspace::native_check_entry_in(&state, &res, &leap, &ws_dir, &prefix);
+
+        // Touching or deleting `.lake/leap/config` must not invalidate the cached natives-check row.
+        std::fs::write(&cfg_trace, "trace-v2\n").unwrap();
+        assert_eq!(crate::build::plan_cache::lookup_keyed_values(&entry, &["t T"], &[]).len(), 1);
+        std::fs::remove_dir_all(&cfg).unwrap();
+        assert_eq!(crate::build::plan_cache::lookup_keyed_values(&entry, &["t T"], &[]).len(), 1);
+
+        // Editing the real C source must invalidate immediately.
+        std::fs::write(&c_src, "int add(int x) { return x + 2; }\n").unwrap();
+        assert!(crate::build::plan_cache::lookup_keyed_values(&entry, &["t T"], &[]).is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

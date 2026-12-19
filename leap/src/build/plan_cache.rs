@@ -300,6 +300,18 @@ impl Snapshot {
             && self.real == other.real && self.env == other.env && self.spawned == other.spawned
     }
 
+    /// Return a copy of this snapshot with environment entries overridden by `given` (matching what
+    /// `lookup_keyed_values` supplies for `observed.env` at lookup time).
+    pub(crate) fn with_given_env(&self, observed: &Observed, given: &[(&str, String)]) -> Self {
+        let mut out = self.clone();
+        for (slot, name) in out.env.iter_mut().zip(&observed.env) {
+            if let Some((_, v)) = given.iter().find(|(k, _)| k == name) {
+                *slot = Some(v.clone());
+            }
+        }
+        out
+    }
+
 }
 
 /// Pre-captured observations collected at point-of-use during workspace resolution and header scanning,
@@ -1572,7 +1584,15 @@ pub(crate) fn store_value_snapshot(entry: &Path, value_bytes: &[u8], observed: &
     if std::fs::create_dir_all(dir).is_err() {
         return false;
     }
-    let observed_bytes = serde_json::to_vec(observed).expect("observations as JSON");
+    let mut clean_obs;
+    let obs_ref = if observed.captured.is_empty() {
+        observed
+    } else {
+        clean_obs = observed.clone();
+        clean_obs.clear_captured();
+        &clean_obs
+    };
+    let observed_bytes = serde_json::to_vec(obs_ref).expect("observations as JSON");
     let snapshot_bytes = serde_json::to_vec(snapshot).expect("a snapshot as JSON");
     let work = entry.with_extension(format!("tmp-{}", unique_suffix()));
     let _ = std::fs::remove_dir_all(&work);
@@ -1704,6 +1724,18 @@ pub fn store_keyed_values(
     store_keyed_values_capped(entry, base_observed, rows, given, MAX_KEYED_ROWS)
 }
 
+/// Merge `(key, value_bytes, row_observed, row_snapshot)` rows sharing `(base_observed, base_snapshot)` into
+/// the context-keyed table at `entry` without re-reading disk, clearing any transient captured values before
+/// persisting `table.json`.
+pub(crate) fn store_keyed_values_snapshots(
+    entry: &Path,
+    base_observed: &Observed,
+    base_snapshot: &Snapshot,
+    rows: &[(&str, &[u8], &Observed, &Snapshot)],
+) -> bool {
+    store_keyed_values_snapshots_capped(entry, base_observed, base_snapshot, rows, MAX_KEYED_ROWS)
+}
+
 fn store_keyed_values_capped(
     entry: &Path,
     base_observed: &Observed,
@@ -1724,6 +1756,21 @@ fn store_keyed_values_capped(
     if prepared.is_empty() {
         return false;
     }
+    let refs: Vec<(&str, &[u8], &Observed, &Snapshot)> =
+        prepared.iter().map(|(k, v, o, s)| (*k, *v, *o, s)).collect();
+    store_keyed_values_snapshots_capped(entry, base_observed, &base_snapshot, &refs, max_rows)
+}
+
+fn store_keyed_values_snapshots_capped(
+    entry: &Path,
+    base_observed: &Observed,
+    base_snapshot: &Snapshot,
+    rows: &[(&str, &[u8], &Observed, &Snapshot)],
+    max_rows: usize,
+) -> bool {
+    if rows.is_empty() {
+        return true;
+    }
     let Some(dir) = entry.parent() else { return false };
     if std::fs::create_dir_all(dir).is_err() {
         return false;
@@ -1735,10 +1782,14 @@ fn store_keyed_values_capped(
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
     let base_idx = table.snaps.len();
-    table.snaps.push(KeyedSnapshot { observed: base_observed.clone(), snapshot: base_snapshot });
-    for (k, v, row_obs, row_snap) in prepared {
+    let mut clean_base = base_observed.clone();
+    clean_base.clear_captured();
+    table.snaps.push(KeyedSnapshot { observed: clean_base, snapshot: base_snapshot.clone() });
+    for &(k, v, row_obs, row_snap) in rows {
         let lib_idx = table.snaps.len();
-        table.snaps.push(KeyedSnapshot { observed: row_obs.clone(), snapshot: row_snap });
+        let mut clean_row = row_obs.clone();
+        clean_row.clear_captured();
+        table.snaps.push(KeyedSnapshot { observed: clean_row, snapshot: row_snap.clone() });
         let seq = table.next_seq;
         table.next_seq = table.next_seq.wrapping_add(1);
         table.rows.insert(k.to_owned(), KeyedRow { value: v.to_vec(), base_snap: base_idx, lib_snap: lib_idx, seq });
@@ -2179,6 +2230,60 @@ mod tests {
         assert!(table.rows.contains_key("pkg K5"));
         // 1 shared base_snap + 4 per-row lib_snaps = 5 surviving snapshots (older ones compacted away).
         assert_eq!(table.snaps.len(), 5, "unreferenced snapshots must be compacted away");
+    }
+
+    #[test]
+    fn store_keyed_values_snapshots_clears_captured_and_preserves_point_of_use_hash() {
+        let dir = Temp::new("keyed-snapshots");
+        let base_file = dir.0.join("lakefile.lean");
+        let lib_file = dir.0.join("c.c");
+        std::fs::write(&base_file, "-- v1\n").unwrap();
+        std::fs::write(&lib_file, "int x = 1;\n").unwrap();
+
+        let h_base = blake3::hash(b"-- v1\n").to_hex().to_string();
+        let h_lib = blake3::hash(b"int x = 1;\n").to_hex().to_string();
+        let mut obs_base = Observed::default();
+        obs_base.read.insert(base_file.clone());
+        obs_base.env.insert("LAKE_NO_CACHE".into());
+        obs_base.captured.read.insert(
+            base_file.clone(),
+            (None, lean_rt::prims::io::CapturedReadContent::Hash(h_base)),
+        );
+        obs_base.captured.env.insert("LAKE_NO_CACHE".into(), None);
+
+        let mut obs_lib = Observed::default();
+        obs_lib.read.insert(lib_file.clone());
+        obs_lib.captured.read.insert(
+            lib_file.clone(),
+            (None, lean_rt::prims::io::CapturedReadContent::Hash(h_lib)),
+        );
+
+        let base_snap = snapshot_from_observed(&obs_base, &[])
+            .expect("base snapshot from captured")
+            .with_given_env(&obs_base, &[("LAKE_NO_CACHE", "1".into())]);
+        let lib_snap = snapshot_from_observed(&obs_lib, &[]).expect("lib snapshot from captured");
+
+        // Concurrent edit after capture: storing the pre-captured snapshot must record v1, not v2.
+        std::fs::write(&lib_file, "int x = 2;\n").unwrap();
+
+        let ctx = dir.0.join("natives-check/00000000000000000000000000000002");
+        assert!(store_keyed_values_snapshots(
+            &ctx,
+            &obs_base,
+            &base_snap,
+            &[("pkg Lib", b"ok", &obs_lib, &lib_snap)],
+        ));
+        let given = [("LAKE_NO_CACHE", "1".into())];
+        // Edited disk content must miss (no stale hit).
+        assert!(lookup_keyed_values(&ctx, &["pkg Lib"], &given).is_empty());
+        // Restoring v1 must hit, confirming with_given_env + point-of-use hash matched.
+        std::fs::write(&lib_file, "int x = 1;\n").unwrap();
+        let hits = lookup_keyed_values(&ctx, &["pkg Lib"], &given);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].1, b"ok");
+        // Persisted table.json must not retain transient captured payloads.
+        let table: KeyedTable = serde_json::from_slice(&std::fs::read(ctx.join("table.json")).unwrap()).unwrap();
+        assert!(table.snaps.iter().all(|ks| ks.observed.captured.is_empty()));
     }
 
     #[test]
