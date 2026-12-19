@@ -131,7 +131,7 @@ def unit(out, failures):
         name = c['crate'].rsplit('/', 1)[-1]
         failing = any(r['failedTests'] or not r['completed'] for r in rows if r.get('crate') == c['crate'] and 'binary' in r)
         if c.get('compileErrors'):
-            failures.append(('unit', c['crate'], f"{c['compileErrors']} compiler error(s): some of its tests did not compile (see unit/unit-{name}.log)"))
+            failures.append(('unit', c['crate'], f"{c['compileErrors']} target(s) did not compile (see unit/unit-{name}.log)"))
         elif c['binaries'] == 0:
             failures.append(('unit', c['crate'], f"ran no test binary, cargo exited {c['exit']} (see unit/unit-{name}.log)"))
         elif c['exit'] != 0 and not failing:

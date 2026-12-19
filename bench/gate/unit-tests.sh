@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # bench/gate/unit-tests.sh OUT: the elaborator's and lean-rt's unit tests (`cargo test --release --lib --bins`, every
 # binary run whatever another's tests did), each crate's output in OUT/unit-CRATE.log, into OUT/result.jsonl: a line per
-# crate with cargo's exit status, its number of test binaries and of compiler errors, and a line per test binary with
+# crate with cargo's exit status, its number of test binaries and of targets that did not compile (compileErrors), and a line per test binary with
 # its tests' outcomes and whether it reached libtest's summary. verdict.py fails a crate with a compiler error (some of
 # its tests did not compile, whatever the others did), whose cargo failed with no failing test to show for it, or that
 # ran no binary, and a binary that exits without its summary (a test that calls process::exit, a crash): the tests after
@@ -28,8 +28,8 @@ crate, status, log = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 binaries, current, errors = [], None, 0
 for line in open(log, errors='replace'):
     line = line.rstrip('\n')
-    # A compiler error (`error[E…]:`, or cargo's `error: could not compile`); cargo's `error: test failed` is a test's.
-    if re.match(r'error\[E\d+\]: |error: could not compile', line):
+    # A target that did not compile (cargo's `error: could not compile`, once per target); `error: test failed` is a test's.
+    if line.startswith('error: could not compile'):
         errors += 1
     if m := re.match(r'\s*Running (?:unittests )?(\S+)', line):
         current = {'crate': crate, 'binary': f'{crate}/{m.group(1)}', 'passed': 0, 'failedTests': [], 'completed': False, 'detail': ''}
