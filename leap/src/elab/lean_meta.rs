@@ -6889,7 +6889,6 @@ impl<C: Core> Elab<C> {
             task_logs: std::mem::take(&mut self.task_logs),
             decl_kernel: {
                 self.sorry_task_decls.clear();
-                self.pending_nested_decl_kernels.clear();
                 self.task_had_err_or_sorry = false;
                 std::mem::take(&mut self.decl_kernel)
             },

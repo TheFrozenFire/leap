@@ -36,31 +36,45 @@
 96:0-96:13: info: ERR_ONLY_LINTER_SAW_ERROR
 96:0-96:13: info: REPORTED_ORDER=[info:CORE_A, info:CORE_A, err:(kernel) unknown constant 'badType']
 106:0-106:15: warning: declaration uses `sorry`
-111:0-111:10: warning: Definition `syncChecked✝` is a proposition; use `theorem` instead of `def`
+111:2-111:8: error: (kernel) unknown constant 'levelsBad'
+109:8-109:18: warning: declaration uses `sorry`
+109:0-111:28: info: ERR_ONLY_LINTER_SAW_ERROR
+114:0-114:19: info: CHILD_BEFORE_MOVED_AX
+114:0-114:19: error: (kernel) unknown constant 'badType'
+114:0-114:19: info: ERR_ONLY_LINTER_SAW_ERROR
+118:2-118:30: info: INNER
+117:8-117:18: error: (kernel) unknown constant 'levelsBad'
+117:0-119:17: info: ERR_ONLY_LINTER_SAW_ERROR
+117:0-119:17: info: REPORTED_ORDER=[info:INNER, info:INNER, err:(kernel) unknown constant 'levelsBad']
+127:0-127:15: info: Nat : Type
+127:0-127:15: error: (kernel) unknown constant 'badType'
+127:0-127:15: info: ERR_ONLY_LINTER_SAW_ERROR
+127:0-127:15: info: REPORTED_ORDER=[info:Nat : Type, err:(kernel) unknown constant 'badType']
+132:0-132:10: warning: Definition `syncChecked✝` is a proposition; use `theorem` instead of `def`
 
 Note: This linter can be disabled with `set_option linter.defProp false`
-111:0-111:10: error: (kernel) unknown constant 'levelsBad'
-111:0-111:10: warning: declaration uses `sorry`
-111:0-111:10: error: (kernel) unknown constant 'levelsBad'
-121:0-121:19: error: (kernel) unknown constant 'levelsBad'
-121:0-121:19: warning: declaration uses `sorry`
-121:0-121:19: error: (kernel) unknown constant 'levelsBad'
-130:0-130:21: warning: Definition `failingBeforeChild✝` is a proposition; use `theorem` instead of `def`
+132:0-132:10: error: (kernel) unknown constant 'levelsBad'
+132:0-132:10: warning: declaration uses `sorry`
+132:0-132:10: error: (kernel) unknown constant 'levelsBad'
+142:0-142:19: error: (kernel) unknown constant 'levelsBad'
+142:0-142:19: warning: declaration uses `sorry`
+142:0-142:19: error: (kernel) unknown constant 'levelsBad'
+151:0-151:21: warning: Definition `failingBeforeChild✝` is a proposition; use `theorem` instead of `def`
 
 Note: This linter can be disabled with `set_option linter.defProp false`
-130:0-130:21: error: (kernel) unknown constant 'badType'
-130:0-130:21: info: CHILD_SNAP_TASK
-139:0-139:18: info: INPLACE_SNAP child=true sorry=false kerr=false
-139:0-139:18: info: CHILD_SNAP_TASK
-149:0-149:19: warning: Definition `asyncBadInPlace✝` is a proposition; use `theorem` instead of `def`
+151:0-151:21: error: (kernel) unknown constant 'badType'
+151:0-151:21: info: CHILD_SNAP_TASK
+160:0-160:18: info: INPLACE_SNAP child=true sorry=false kerr=false
+160:0-160:18: info: CHILD_SNAP_TASK
+170:0-170:19: warning: Definition `asyncBadInPlace✝` is a proposition; use `theorem` instead of `def`
 
 Note: This linter can be disabled with `set_option linter.defProp false`
-149:0-149:19: info: INPLACE_SNAP child=true sorry=true kerr=true
-149:0-149:19: info: CHILD_SNAP_TASK
-149:0-149:19: warning: declaration uses `sorry`
-149:0-149:19: error: (kernel) unknown constant 'badType'
-153:0-153:19: info: CHILD_BEFORE_ASYNC_AX
-153:0-153:19: error: (kernel) unknown constant 'badType'
-155:4-155:15: error: (kernel) unknown constant 'badType'
-155:0-155:42: info: ERR_ONLY_LINTER_SAW_ERROR
-158:0-158:7: info: FINAL_COUNTS ok=29 err=9
+170:0-170:19: info: INPLACE_SNAP child=true sorry=true kerr=true
+170:0-170:19: info: CHILD_SNAP_TASK
+170:0-170:19: warning: declaration uses `sorry`
+170:0-170:19: error: (kernel) unknown constant 'badType'
+174:0-174:19: info: CHILD_BEFORE_ASYNC_AX
+174:0-174:19: error: (kernel) unknown constant 'badType'
+176:4-176:15: error: (kernel) unknown constant 'badType'
+176:0-176:42: info: ERR_ONLY_LINTER_SAW_ERROR
+179:0-179:7: info: FINAL_COUNTS ok=30 err=13

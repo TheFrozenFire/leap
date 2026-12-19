@@ -508,6 +508,18 @@ pub(super) fn leave<C: Core>(rt: &mut Rt<MetaHost<C>>, saved: SavedScope) -> Run
     Ok(())
 }
 
+/// Take the current `snapshot_tasks` array by value (unique ownership when stored on `elab.messages`),
+/// avoiding shared-array copies on `Array.push` / `Array.append`.
+fn take_owned_snapshot_tasks<C: Core>(rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<Obj<Tasks>> {
+    if let Some(tasks) = rt.elab().messages.snapshot_tasks.take() {
+        return Ok(tasks.0);
+    }
+    if let Some(caller) = rt.host.message_scope.clone() {
+        return caller.get_tasks(rt);
+    }
+    Ok(Obj::array_of(std::iter::empty()))
+}
+
 /// The command's snapshot tasks as Lean code running now sees them: the native elaborator's, else its Lean caller's.
 pub(super) fn current_snapshot_tasks<C: Core>(rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<Obj<Tasks>> {
     if let Some(tasks) = &rt.elab().messages.snapshot_tasks { return Ok(tasks.0.clone()); }
@@ -668,20 +680,70 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Number of Lean `snapshotTasks` currently registered in the active command/core state
-    /// (reading the live suspended Lean caller's array when re-entered, without mutating it).
-    pub(in crate::elab) fn live_snapshot_task_count(&mut self) -> usize {
-        if let Some(live) = &self.live_add_decl {
-            return live.lean_tasks;
+    /// Push a distinct finished empty `SnapshotTask` marker (`id`) onto `self.messages.snapshot_tasks`
+    /// by taking ownership of the array so `Array.push` stays O(1) amortized.
+    pub(in crate::elab) fn push_kernel_check_marker(&mut self, id: u64) -> bool {
+        let Some(mut meta) = Meta::enter(self) else { return false };
+        let rt = &mut meta.rt;
+        let pushed: RuntimeResult<()> = (|| {
+            let marker = lean_rt::calls::new_kernel_check_marker(rt, Obj::<Nat>::of_u64(id))?;
+            let tasks = take_owned_snapshot_tasks(rt)?;
+            let next = lean_rt::calls::push_snapshot_task(rt, tasks, marker)?;
+            rt.elab().messages.snapshot_tasks = Some(LeanSnapshotTasks(next));
+            Ok(())
+        })();
+        drop(meta);
+        pushed.is_ok()
+    }
+
+    /// Replace kernel-check markers `ids[k]` in `self.messages.snapshot_tasks` (recursing into finished
+    /// child trees) with `replacements[k]`, returning the IDs that were found and replaced.
+    pub(in crate::elab) fn replace_snapshot_tasks(
+        &mut self,
+        ids: &[u64],
+        replacements: Vec<SnapshotTaskObj>,
+    ) -> R<Vec<u64>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
         }
-        if Meta::<C>::loaded()
-            && let Some(mut meta) = Meta::enter(self)
-        {
-            let count = current_snapshot_tasks(&mut meta.rt).map_or(0, |tasks| tasks.borrow().len());
-            drop(meta);
-            return count;
+        let Some(mut meta) = Meta::enter(self) else { return Ok(Vec::new()) };
+        let rt = &mut meta.rt;
+        let replaced = (|| {
+            let tasks = take_owned_snapshot_tasks(rt)?;
+            let id_arr = Obj::array_of(ids.iter().map(|&id| Obj::<Nat>::of_u64(id)));
+            let repl_arr = Obj::array_of(replacements.into_iter());
+            let pair = lean_rt::calls::replace_snapshot_tasks(rt, tasks.borrow(), id_arr.borrow(), repl_arr.borrow(), Erased)?;
+            let new_tasks = pair.borrow().fst().to_owned();
+            let found_arr = pair.borrow().snd();
+            let mut matched = Vec::with_capacity(found_arr.len());
+            for item in found_arr.iter() {
+                if let Some(v) = item.small() {
+                    matched.push(v as u64);
+                }
+            }
+            rt.elab().messages.snapshot_tasks = Some(LeanSnapshotTasks(new_tasks));
+            Ok(matched)
+        })();
+        drop(meta);
+        replaced.map_err(|Trap(t)| crate::meta::Ex::error(t))
+    }
+
+    /// Append extra `SnapshotTask`s onto `self.messages.snapshot_tasks` (taking ownership for O(extra.len())).
+    pub(in crate::elab) fn append_extra_snapshot_tasks(&mut self, extra: Vec<SnapshotTaskObj>) -> R<()> {
+        if extra.is_empty() {
+            return Ok(());
         }
-        self.messages.snapshot_tasks.as_ref().map_or(0, |t| t.len())
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let rt = &mut meta.rt;
+        let appended = (|| {
+            let tasks = take_owned_snapshot_tasks(rt)?;
+            let extra_arr = Obj::array_of(extra.into_iter());
+            let next = lean_rt::calls::append_snapshot_tasks(rt, tasks, extra_arr.borrow())?;
+            rt.elab().messages.snapshot_tasks = Some(LeanSnapshotTasks(next));
+            Ok(())
+        })();
+        drop(meta);
+        appended.map_err(|Trap(t)| crate::meta::Ex::error(t))
     }
 
     /// Isolate the log of a snapshot task, as `wrapAsyncAsSnapshot` starts one: from the log so far with its messages
@@ -710,28 +772,35 @@ impl<C: Core> Elab<C> {
         Ok(use_snapshot_tasks)
     }
 
-    /// Return a completed native task to its caller's `snapshot_tasks` as a Lean `SnapshotTask`.
+    /// Return a completed native task to its caller's `snapshot_tasks` as a Lean `SnapshotTask`, taking
+    /// ownership of `snapshot_tasks` so each push is O(1) amortized without copying the existing prefix.
     pub(in crate::elab) fn append_native_snapshot_task(&mut self, mut task: MessageLog) -> R<()> {
         self.messages.suppressed_kernel_refusals.append(std::mem::take(&mut task.suppressed_kernel_refusals));
-        if task.len() == 0 && task.snapshot_tasks.as_ref().is_none_or(|t| t.is_empty()) {
+        let has_children = task.snapshot_tasks.as_ref().is_some_and(|t| !t.is_empty());
+        if task.len() == 0 && !has_children {
             return Ok(());
         }
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
         let rt = &mut meta.rt;
         let appended = (|| {
-            let log = match task.lean {
-                Some(l) => l.0,
-                None => lean_rt::calls::message_log_empty(rt)?,
+            let tasks = take_owned_snapshot_tasks(rt)?;
+            let next = if task.len() == 0 {
+                // Task logged no messages of its own: flatten its child tasks (e.g. kernel-check markers
+                // and `sorry` tasks) directly into `tasks` without wrapping an empty `SnapshotTree`.
+                let children = task.snapshot_tasks.expect("checked non-empty").0;
+                lean_rt::calls::append_snapshot_tasks(rt, tasks, children.borrow())?
+            } else {
+                let log = match task.lean {
+                    Some(l) => l.0,
+                    None => lean_rt::calls::message_log_empty(rt)?,
+                };
+                let children = match task.snapshot_tasks {
+                    Some(t) => t.0,
+                    None => Obj::array_of(std::iter::empty()),
+                };
+                lean_rt::calls::append_native_snapshot_task(rt, tasks, log, children, Erased)?
             };
-            let children = match task.snapshot_tasks {
-                Some(t) => t.0,
-                None => Obj::array_of(std::iter::empty()),
-            };
-            let tasks = current_snapshot_tasks(rt)?;
-            let next = lean_rt::calls::append_native_snapshot_task(rt, tasks.clone(), log, children, Erased)?;
-            if !next.borrow().same(tasks.borrow()) {
-                rt.elab().messages.snapshot_tasks = Some(LeanSnapshotTasks(next));
-            }
+            rt.elab().messages.snapshot_tasks = Some(LeanSnapshotTasks(next));
             Ok(())
         })();
         appended.map_err(|Trap(t)| crate::meta::Ex::error(t))

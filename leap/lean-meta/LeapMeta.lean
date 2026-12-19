@@ -253,6 +253,64 @@ def makeNativeSnapshotTask (messages : MessageLog)
   return .finished none (.mk { diagnostics } children)
 
 open Language in
+/-- A distinct finished empty `SnapshotTask` marker for an async `addDecl` check; its `id` tracks
+the check's position across nested tasks and `Core.getAndEmptySnapshotTasks` without ever blocking
+if Lean code forces `task.get` mid-command. -/
+def newKernelCheckMarker (id : Nat) : SnapshotTask SnapshotTree :=
+  { stx? := none, reportingRange := .skip,
+    task := Task.pure (.mk { desc := s!"\x00leap.kernel.{id}", diagnostics := .empty } #[]),
+    cancelTk? := none }
+
+open Language in
+/-- Push a fresh kernel-check marker onto `Core.State.snapshotTasks`. -/
+def pushCoreKernelCheckMarker (id : Nat) (s : Core.State) : Core.State :=
+  { s with snapshotTasks := s.snapshotTasks.push (newKernelCheckMarker id) }
+
+open Language in
+/-- Push a single snapshot task onto an owned array (unique reference gives O(1) amortized push). -/
+def pushSnapshotTask (tasks : Array (SnapshotTask SnapshotTree)) (task : SnapshotTask SnapshotTree) :
+    Array (SnapshotTask SnapshotTree) :=
+  tasks.push task
+
+open Language in
+/-- Append `children` onto an owned snapshot-task array. -/
+def appendSnapshotTasks (tasks children : Array (SnapshotTask SnapshotTree)) :
+    Array (SnapshotTask SnapshotTree) :=
+  tasks ++ children
+
+open Language in
+/-- Replace each kernel-check marker in `tasks` (recursing into finished `SnapshotTree` children)
+whose `desc` matches `"\x00leap.kernel." ++ toString id` with its replacement task, returning the
+updated array and the matched marker IDs. -/
+partial def replaceSnapshotTasks (tasks : Array (SnapshotTask SnapshotTree))
+    (ids : Array Nat) (replacements : Array (SnapshotTask SnapshotTree)) :
+    BaseIO (Array (SnapshotTask SnapshotTree) × Array Nat) := do
+  let rec go (ts : Array (SnapshotTask SnapshotTree)) (found : Array Nat) :
+      BaseIO (Array (SnapshotTask SnapshotTree) × Array Nat) := do
+    let mut acc := Array.mkEmpty ts.size
+    let mut found := found
+    for t in ts do
+      if ← IO.hasFinished t.task then
+        let tree := t.task.get
+        if let some rest := tree.element.desc.dropPrefix? "\x00leap.kernel." then
+          if let some id := rest.copy.toNat? then
+            if let some idx := ids.idxOf? id then
+              if let some repl := replacements[idx]? then
+                acc := acc.push repl
+                found := found.push id
+                continue
+        if tree.children.isEmpty then
+          acc := acc.push t
+        else
+          let (newChildren, found') ← go tree.children found
+          found := found'
+          acc := acc.push { t with task := Task.pure { tree with children := newChildren } }
+      else
+        acc := acc.push t
+    return (acc, found)
+  go tasks #[]
+
+open Language in
 /-- Append the completed native task to the caller's snapshot tasks, keeping its own child tasks. -/
 def appendNativeSnapshotTask (tasks : Array (SnapshotTask SnapshotTree)) (messages : MessageLog)
     (children : Array (SnapshotTask SnapshotTree)) : BaseIO (Array (SnapshotTask SnapshotTree)) := do

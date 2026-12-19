@@ -60,6 +60,19 @@ elab "logAThenBadAx" : command => do
 elab "clearTasks" : command =>
   liftCoreM <| discard Core.getAndEmptySnapshotTasks
 
+/-- Forwarded command adding a refused async axiom, moving its task behind a new `childInfo` via
+    `Core.getAndEmptySnapshotTasks` and `logSnapshotTask`. -/
+elab "moveBadAxAfterChild" : command => do
+  liftCoreM <| addDecl (.axiomDecl {
+    name := `badAxMoved, levelParams := [],
+    type := mkApp (mkConst ``Fin) (mkConst `badType), isUnsafe := false
+  })
+  let old ← liftCoreM Core.getAndEmptySnapshotTasks
+  let act ← Lean.Elab.Command.wrapAsyncAsSnapshot (fun (_ : Unit) => logInfo "CHILD_BEFORE_MOVED_AX") none
+  Lean.Elab.Command.logSnapshotTask (.finished none (← act ()))
+  for t in old do
+    Lean.Elab.Command.logSnapshotTask t
+
 /-- Forwarded command logging a snapshot task then calling `addDecl` under a Core-local `Elab.async true`. -/
 elab "childThenAsyncBadAx" : command => do
   let act ← Lean.Elab.Command.wrapAsyncAsSnapshot (fun (_ : Unit) => logInfo "CHILD_BEFORE_ASYNC_AX") none
@@ -117,12 +130,13 @@ def snapTasksLinter : Linter where
       let hasKernelErr := msgs.any (·.startsWith "(kernel) unknown constant 'badType'")
       logInfoAt stx m!"INPLACE_SNAP child={hasChild} sorry={hasSorry} kerr={hasKernelErr}"
 
-/-- Linter verifying async linters see command messages marked reported before task logs (`[A, B, A, C]`),
-    and that an async `addDecl` refusal task inherits Core's earlier messages (`[CORE_A, CORE_A, err]`). -/
+/-- Linter verifying async linters see exact `reported` order across command messages, tasks,
+    `liftCoreM`, proof-local `logInfo`, and sibling commands (`Command.lean:292-315,569-574`). -/
 def reportedOrderLinter : Linter where
   run stx := do
     let s := stx.prettyPrint.pretty
-    if s == "cmdOrderProbe" || s == "logAThenBadAx" then
+    if s == "cmdOrderProbe" || s == "logAThenBadAx" || s == "checkThenBadDef"
+        || s.startsWith "theorem probeInner" then
       let reps ← (← get).messages.reported.toArray.mapM fun m => do
         let sev := match m.severity with
           | .information => "info"

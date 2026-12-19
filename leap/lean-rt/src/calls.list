@@ -547,3 +547,8 @@ Lean.Compiler.LCNF.checkWithPtrEqType as lcnf_check_ptr_eq_type
 Lean.Language.Lean.setOption as language_set_option
 String.toName as string_to_name
 Leap.makeNativeSnapshotTask as make_native_snapshot_task
+Leap.newKernelCheckMarker as new_kernel_check_marker
+Leap.pushCoreKernelCheckMarker as push_core_kernel_check_marker
+Leap.pushSnapshotTask as push_snapshot_task
+Leap.appendSnapshotTasks as append_snapshot_tasks
+Leap.replaceSnapshotTasks as replace_snapshot_tasks

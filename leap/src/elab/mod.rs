@@ -459,7 +459,8 @@ pub(crate) struct TaskLog {
 pub(super) struct DeclKernelPos {
     pub(super) async_check: bool,
     pub(super) task_logs_at: usize,
-    pub(super) lean_tasks_at: usize,
+    /// Unique marker ID placed in the live `snapshotTasks` array at `addDecl` time when `async_check` is true.
+    pub(super) marker_id: Option<u64>,
     pub(super) msg_pos: usize,
     pub(super) seq: u64,
     /// Raw `MessageLog` at `addDecl` time for an async check that did not already emit a `warnIfUsesSorry`
@@ -469,7 +470,7 @@ pub(super) struct DeclKernelPos {
 
 pub(in crate::elab) struct LiveAddDecl {
     pub(in crate::elab) async_check: bool,
-    pub(in crate::elab) lean_tasks: usize,
+    pub(in crate::elab) marker_id: Option<u64>,
     pub(in crate::elab) inherited_log: Option<lean_meta::LeanMessageLog>,
 }
 
@@ -486,13 +487,10 @@ pub struct Elab<C: Core> {
     task_had_err_or_sorry: bool,
     /// Nesting depth of active `in_task_log_of` scopes.
     task_log_depth: u32,
-    /// Declarations whose `note_decl_kernel` ran inside an active `in_task_log_of` scope and whose
-    /// top-level `lean_tasks_at` is finalized once the enclosing task appends to `outer.snapshot_tasks`.
-    pending_nested_decl_kernels: Vec<Name>,
     /// Declarations for which `warn_if_declaration_uses_sorry` already emitted a snapshot task carrying
     /// the command's marked message log, so a subsequent kernel refusal does not inherit it twice.
     sorry_task_decls: rustc_hash::FxHashSet<Name>,
-    /// Core's resolved `Elab.async` flag, live `Core.State.snapshotTasks.len()`, and inherited message log
+    /// Core's resolved `Elab.async` flag, marker ID pushed to `Core.State.snapshotTasks`, and inherited message log
     /// while inside `Lean.addDeclCore`, where `message_scope` is unset.
     pub(in crate::elab) live_add_decl: Option<LiveAddDecl>,
     /// The `elab_command`s running, which report the task logs started inside them.
@@ -884,14 +882,26 @@ pub struct Elab<C: Core> {
 
 
 impl<C: Core> Elab<C> {
+    /// Allocate the next monotonic kernel-check sequence/marker ID within the current command.
+    pub(in crate::elab) fn alloc_decl_kernel_seq(&mut self) -> u64 {
+        let id = self.decl_kernel_seq;
+        self.decl_kernel_seq += 1;
+        id
+    }
+
     /// Whether the declaration `n` was added under `Elab.async`, its kernel check then a task of its own.
     pub(crate) fn declared_async(&self, n: Name) -> bool {
         self.decl_kernel.get(&n).map_or(self.m.opts().elab_async, |p| p.async_check)
     }
 
-    /// The command's native task-log count, Lean snapshot-task count, and sequence number when `n`'s kernel check task was placed.
-    pub(crate) fn declared_after_tasks(&self, n: Name) -> Option<(usize, usize, u64)> {
-        self.decl_kernel.get(&n).map(|p| (p.task_logs_at, p.lean_tasks_at, p.seq))
+    /// The marker ID pushed into `snapshotTasks` when `n` was added asynchronously, if any.
+    pub(super) fn declared_marker_id(&self, n: Name) -> Option<u64> {
+        self.decl_kernel.get(&n).and_then(|p| p.marker_id)
+    }
+
+    /// The command's native task-log count and sequence number when `n` was added (non-LeanMeta fallback).
+    pub(super) fn declared_task_logs_at(&self, n: Name) -> Option<(usize, u64)> {
+        self.decl_kernel.get(&n).map(|p| (p.task_logs_at, p.seq))
     }
 
     /// The command's own message-log position and sequence number when `n` was added synchronously.
@@ -1032,7 +1042,6 @@ impl<C: Core> Elab<C> {
             task_logs: Vec::new(),
             task_had_err_or_sorry: false,
             task_log_depth: 0,
-            pending_nested_decl_kernels: Vec::new(),
             sorry_task_decls: Default::default(),
             live_add_decl: None,
             commands_running: 0,

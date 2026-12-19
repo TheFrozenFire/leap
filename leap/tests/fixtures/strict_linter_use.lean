@@ -105,6 +105,27 @@ macro "clearTasksProbe" : command => `(
 
 clearTasksProbe
 
+-- Nested `where` helper refusal must precede the outer theorem's later `sorry` warning.
+theorem outerWhere : True ∧ True := ⟨helper, by sorry⟩
+where
+  helper : True := levelsBad
+
+-- Moving an async `addDecl`'s snapshot task after a new `childInfo` via `getAndEmptySnapshotTasks`.
+moveBadAxAfterChild
+
+-- Proof-local `logInfo "INNER"` before async kernel refusal: linter sees `[INNER, INNER, err]`, CLI prints `INNER` once.
+theorem probeInner : True := by
+  run_tac Lean.logInfo "INNER"
+  exact levelsBad
+
+-- Earlier sibling `#check Nat` in a macro is NOT inherited by a subsequent top-level `def`'s Core `addDecl` task.
+macro "checkThenBadDef" : command => `(
+  #check Nat
+  def badAfterCheck : badType = badType := rfl
+)
+
+checkThenBadDef
+
 -- Same macro under outer `Elab.async false`: linters run in place before async proof tasks/refusals.
 set_option Elab.async false
 

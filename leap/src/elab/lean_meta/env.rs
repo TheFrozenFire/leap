@@ -13079,15 +13079,23 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
         } {
             let d = aux.into_iter().next().expect("one declaration checked after its command");
             let name = d.name;
-            let state_obj = state.get_owned();
-            let lean_tasks = state_obj.borrow().snapshot_tasks().len();
-            let inherited_log = if async_check && !had_sorry_task {
-                Some(super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, state_obj.borrow())?))
+            let (marker_id, inherited_log) = if async_check {
+                let id = rt.elab().alloc_decl_kernel_seq();
+                let inherited = if !had_sorry_task {
+                    let state_obj = state.get_owned();
+                    Some(super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, state_obj.borrow())?))
+                } else {
+                    None
+                };
+                state.take_with(rt, |rt, st| {
+                    Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, ()))
+                })?;
+                (Some(id), inherited)
             } else {
-                None
+                (None, None)
             };
             let elab = rt.elab();
-            let prev_add_decl = elab.live_add_decl.replace(crate::elab::LiveAddDecl { async_check, lean_tasks, inherited_log });
+            let prev_add_decl = elab.live_add_decl.replace(crate::elab::LiveAddDecl { async_check, marker_id, inherited_log });
             let (c, export, fallback, replacement) = elab.provisional_lean_const(d, export, mutual);
             let pub_res = elab.publish_lean_const(c, export, limits.check_limit());
             elab.live_add_decl = prev_add_decl;
@@ -13098,15 +13106,23 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             added_constants(rt, &[name], state)?;
             return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
         }
-        let state_obj = state.get_owned();
-        let lean_tasks = state_obj.borrow().snapshot_tasks().len();
-        let inherited_log = if async_check && !had_sorry_task {
-            Some(super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, state_obj.borrow())?))
+        let (marker_id, inherited_log) = if async_check {
+            let id = rt.elab().alloc_decl_kernel_seq();
+            let inherited = if !had_sorry_task {
+                let state_obj = state.get_owned();
+                Some(super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, state_obj.borrow())?))
+            } else {
+                None
+            };
+            state.take_with(rt, |rt, st| {
+                Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, ()))
+            })?;
+            (Some(id), inherited)
         } else {
-            None
+            (None, None)
         };
         let elab = rt.elab();
-        let prev_add_decl = elab.live_add_decl.replace(crate::elab::LiveAddDecl { async_check, lean_tasks, inherited_log });
+        let prev_add_decl = elab.live_add_decl.replace(crate::elab::LiveAddDecl { async_check, marker_id, inherited_log });
         // The kernel's refusal, which Lean code receives as `throwKernelException`'s error.
         let mut refused = None;
         let result = (|| {
@@ -13181,16 +13197,24 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             }
         } else {
             let kind = x.kind;
-            let state_obj = call.state.get_owned();
-            let lean_tasks = state_obj.borrow().snapshot_tasks().len();
-            let inherited_log = if async_check && !had_sorry_task {
-                Some(super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, state_obj.borrow())?))
+            let (marker_id, inherited_log) = if async_check {
+                let id = rt.elab().alloc_decl_kernel_seq();
+                let inherited = if !had_sorry_task {
+                    let state_obj = call.state.get_owned();
+                    Some(super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, state_obj.borrow())?))
+                } else {
+                    None
+                };
+                call.state.take_with(rt, |rt, st| {
+                    Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, ()))
+                })?;
+                (Some(id), inherited)
             } else {
-                None
+                (None, None)
             };
             supersede_staged(rt, name)?;
             let elab = rt.elab();
-            let prev_add_decl = elab.live_add_decl.replace(crate::elab::LiveAddDecl { async_check, lean_tasks, inherited_log });
+            let prev_add_decl = elab.live_add_decl.replace(crate::elab::LiveAddDecl { async_check, marker_id, inherited_log });
             elab.queue_aux_decl(x);
             elab.live_add_decl = prev_add_decl;
             if !staged_sync {

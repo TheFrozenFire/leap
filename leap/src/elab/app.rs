@@ -550,7 +550,6 @@ impl<C: Core> Elab<C> {
         self.decl_kernel.clear();
         self.decl_kernel_seq = 0;
         self.sorry_task_decls.clear();
-        self.pending_nested_decl_kernels.clear();
         self.task_had_err_or_sorry = false;
         self.suppressed_decls = s.suppressed_decls.clone();
         self.refused_consts = s.refused_consts.clone();
@@ -606,7 +605,6 @@ impl<C: Core> Elab<C> {
         self.task_logs.clear();
         self.task_had_err_or_sorry = false;
         self.sorry_task_decls.clear();
-        self.pending_nested_decl_kernels.clear();
         self.info.lazy.clear();
         self.suppress_elab_errors = false;
     }

@@ -3303,6 +3303,36 @@ pub fn make_native_snapshot_task<H: Host>(rt: &mut Rt<H>, messages: Obj<MessageL
     rt.call_stub(548, (messages, children, field2, ))
 }
 
+/// `Leap.newKernelCheckMarker : Nat → Lean.Language.SnapshotTask Lean.Language.SnapshotTree`
+#[inline(always)]
+pub fn new_kernel_check_marker<H: Host>(rt: &mut Rt<H>, id_: Obj<Nat>) -> R<Obj<Any>> {
+    rt.call_stub(549, (id_, ))
+}
+
+/// `Leap.pushCoreKernelCheckMarker : Nat → Lean.Core.State → Lean.Core.State`
+#[inline(always)]
+pub fn push_core_kernel_check_marker<H: Host>(rt: &mut Rt<H>, id_: Obj<Nat>, s: Obj<CoreState>) -> R<Obj<CoreState>> {
+    rt.call_stub(550, (id_, s, ))
+}
+
+/// `Leap.pushSnapshotTask : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Lean.Language.SnapshotTask Lean.Language.SnapshotTree → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)`
+#[inline(always)]
+pub fn push_snapshot_task<H: Host>(rt: &mut Rt<H>, tasks: Obj<Array<Any>>, task: Obj<Any>) -> R<Obj<Array<Any>>> {
+    rt.call_stub(551, (tasks, task, ))
+}
+
+/// `Leap.appendSnapshotTasks : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)`
+#[inline(always)]
+pub fn append_snapshot_tasks<H: Host>(rt: &mut Rt<H>, tasks: Obj<Array<Any>>, children: Ref<'_, Array<Any>>) -> R<Obj<Array<Any>>> {
+    rt.call_stub(552, (tasks, children, ))
+}
+
+/// `Leap.replaceSnapshotTasks : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Array Nat → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → BaseIO (Prod (Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)) (Array Nat))`
+#[inline(always)]
+pub fn replace_snapshot_tasks<H: Host>(rt: &mut Rt<H>, tasks: Ref<'_, Array<Any>>, ids: Ref<'_, Array<Nat>>, replacements: Ref<'_, Array<Any>>, field3: Erased) -> R<Obj<Prod<Array<Any>, Array<Nat>>>> {
+    rt.call_stub(553, (tasks, ids, replacements, field3, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -3854,4 +3884,9 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.Language.Lean.setOption", Sig { params: &[<Obj<Options> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Str> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Options>> as Param>::PASS }),
     ("String.toName", Sig { params: &[<Obj<Str> as Param>::PASS], result: <Obj<Name> as Param>::PASS }),
     ("Leap.makeNativeSnapshotTask", Sig { params: &[<Obj<MessageLog> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.newKernelCheckMarker", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.pushCoreKernelCheckMarker", Sig { params: &[<Obj<Nat> as Param>::PASS, <Obj<CoreState> as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
+    ("Leap.pushSnapshotTask", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<Array<Any>> as Param>::PASS }),
+    ("Leap.appendSnapshotTasks", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS], result: <Obj<Array<Any>> as Param>::PASS }),
+    ("Leap.replaceSnapshotTasks", Sig { params: &[<Ref<'static, Array<Any>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Prod<Array<Any>, Array<Nat>>> as Param>::PASS }),
 ];

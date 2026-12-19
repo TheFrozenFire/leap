@@ -218,7 +218,6 @@ impl<C: Core> Elab<C> {
         self.decl_kernel.clear();
         self.decl_kernel_seq = 0;
         self.sorry_task_decls.clear();
-        self.pending_nested_decl_kernels.clear();
         self.task_had_err_or_sorry = false;
     }
 

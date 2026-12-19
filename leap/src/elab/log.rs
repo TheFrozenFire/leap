@@ -795,30 +795,38 @@ impl<C: Core> Elab<C> {
         self.module_messages.kernel_mark = self.module_messages.lines.len();
     }
 
-    /// Record `n`'s kernel-check position (`Elab.async`, native task logs, live Lean snapshot tasks,
-    /// command messages so far, sequence order, and inherited message log) without consuming
-    /// `self.messages.snapshot_tasks`.
+    /// Record `n`'s kernel-check position (`Elab.async`, `snapshotTasks` marker ID, command messages so far,
+    /// sequence order, and Core-local inherited message log).
     pub(super) fn note_decl_kernel(&mut self, n: crate::name::Name) {
-        let (async_check, lean_tasks, inherited_log) = match &self.live_add_decl {
-            Some(live) => (live.async_check, live.lean_tasks, live.inherited_log.clone()),
+        let (async_check, marker_id, seq, inherited_log) = match self.live_add_decl.as_mut() {
+            Some(live) => {
+                let async_check = live.async_check;
+                let marker_id = live.marker_id.take();
+                let inherited_log = live.inherited_log.clone();
+                let seq = marker_id.unwrap_or_else(|| self.alloc_decl_kernel_seq());
+                (async_check, marker_id, seq, inherited_log)
+            }
             None => {
                 let async_check = self.m.opts().elab_async;
-                let lean_tasks = self.live_snapshot_task_count();
-                let inherited_log = (async_check && !self.sorry_task_decls.contains(&n))
+                let seq = self.alloc_decl_kernel_seq();
+                // Native top-level declarations run in a fresh `Command.liftCoreM` (empty Core message log);
+                // declarations staged inside an active `in_task_log_of` (e.g. a theorem's proof task or a
+                // lifted `where` helper) share the proof task's Core-local message log (`Command.lean:292-315`).
+                let inherited_log = (async_check && self.task_log_depth > 0 && !self.sorry_task_decls.contains(&n))
                     .then(|| self.messages.lean.clone())
                     .flatten();
-                (async_check, lean_tasks, inherited_log)
+                let marker_id = if async_check && self.meta_loaded() && self.push_kernel_check_marker(seq) {
+                    Some(seq)
+                } else {
+                    None
+                };
+                (async_check, marker_id, seq, inherited_log)
             }
         };
-        let seq = self.decl_kernel_seq;
-        self.decl_kernel_seq += 1;
-        if self.task_log_depth > 0 {
-            self.pending_nested_decl_kernels.push(n);
-        }
         self.decl_kernel.insert(n, super::DeclKernelPos {
             async_check,
             task_logs_at: self.task_logs.len(),
-            lean_tasks_at: lean_tasks,
+            marker_id,
             msg_pos: self.messages.len(),
             seq,
             inherited_log,
