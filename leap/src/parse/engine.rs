@@ -768,6 +768,180 @@ impl Graph {
         }
     }
 
+    fn invalidate_info(&mut self, id: Pid) {
+        let idx = id as usize;
+        let base_len = self.base_node_len();
+        let zygote_len = base_len + self.nodes.len();
+        if self.lane_mode {
+            if idx < zygote_len {
+                self.lane_infos.insert(id, None);
+            } else {
+                self.lane_infos.remove(&id);
+            }
+        } else if idx < base_len {
+            self.infos.remove(&id);
+            self.invalidated_infos.insert(id);
+        } else {
+            self.infos.remove(&id);
+        }
+    }
+
+    fn has_cached_info(&self, id: Pid) -> bool {
+        if !self.lane_infos.is_empty() && let Some(slot) = self.lane_infos.get(&id) {
+            return slot.is_some();
+        }
+        if self.infos.contains_key(&id) {
+            return true;
+        }
+        !self.invalidated_infos.contains(&id)
+            && self.flat.as_ref().is_some_and(|flat| flat.lookup_info_idx(id).is_some())
+    }
+
+    fn info_children(&self, id: Pid) -> [Option<Pid>; 2] {
+        match self.node_view(id) {
+            PView::PpWrap(_, q)
+            | PView::SepByIndent { inner: q, .. }
+            | PView::LeadingNode { inner: q, .. }
+            | PView::TrailingNode { inner: q, .. }
+            | PView::Node(_, q)
+            | PView::TrailingNodeAux(_, q)
+            | PView::Alias(q)
+            | PView::Atomic(q)
+            | PView::Lookahead(q)
+            | PView::Many1NoAntiquot(q)
+            | PView::TokenWithAntiquot(q)
+            | PView::WithPosition(q)
+            | PView::WithPositionAfterLinebreak(q)
+            | PView::AddQuotDepth(_, q)
+            | PView::SuppressInsideQuot(q)
+            | PView::WithoutPosition(q)
+            | PView::WithForbidden(_, q)
+            | PView::WithoutForbidden(q)
+            | PView::WithCache(_, q)
+            | PView::WithResetCache(q)
+            | PView::SetExpected(_, q)
+            | PView::Recover(q, _)
+            | PView::WithForbiddens(_, q)
+            | PView::WithoutVerso(q)
+            | PView::WithSetOption(q, _)
+            | PView::WithOpen(q, _)
+            | PView::OptionalNoAntiquot(q)
+            | PView::ManyNoAntiquot(q)
+            | PView::Many1Unbox(q) => [Some(q), None],
+            PView::AndThen(a, b)
+            | PView::WithAntiquotSuffixSplice(_, a, b)
+            | PView::OrElse(a, b)
+            | PView::WithAntiquot(a, b, _)
+            | PView::IfVerso(a, b, _)
+            | PView::SepByNoAntiquot { p: a, sep: b, .. } => [Some(a), Some(b)],
+            _ => [None, None],
+        }
+    }
+
+    /// Replace every `P::Unsupported` placeholder in `holes` with `P::Alias(target)`, invalidate and recompute
+    /// cached [`PInfo`] for every hole and transitive dependent node (so `parserOfStack` and dependent wrappers see
+    /// up-to-date tokens and `First` sets), and return `(pid, first)` for every affected node whose recomputed
+    /// `First` is now token-indexed.
+    pub(super) fn upgrade_holes(&mut self, holes: &[Pid], target: Pid) -> Vec<(Pid, First)> {
+        if holes.is_empty() {
+            return Vec::new();
+        }
+        let _ = self.info(target);
+        let total = self.next_pid() as usize;
+        let mut had_info = vec![false; total];
+        for id in 0..total {
+            had_info[id] = self.has_cached_info(id as Pid);
+        }
+        let mut is_decl = vec![false; total];
+        if let Some(flat) = &self.flat {
+            for kv in flat.g_decls_table() {
+                if kv.key != u32::MAX
+                    && !self.removed_decls.contains(&Name(kv.key))
+                    && (kv.val as usize) < total
+                {
+                    is_decl[kv.val as usize] = true;
+                }
+            }
+        }
+        for &p in self.decls.values() {
+            if (p as usize) < total {
+                is_decl[p as usize] = true;
+            }
+        }
+        for opt in self.lane_decls.values() {
+            if let Some(p) = *opt && (p as usize) < total {
+                is_decl[p as usize] = true;
+            }
+        }
+        let mut is_hole = vec![false; total];
+        for &hole in holes {
+            self.set(hole, P::Alias(target));
+            if (hole as usize) < total {
+                is_hole[hole as usize] = true;
+            }
+        }
+        // Build flat CSR reverse adjacency of info-propagating edges to find all transitive dependents.
+        let mut deg = vec![0u32; total];
+        for id in 0..total {
+            for child in self.info_children(id as Pid).into_iter().flatten() {
+                if (child as usize) < total {
+                    deg[child as usize] += 1;
+                }
+            }
+        }
+        let mut off = vec![0u32; total + 1];
+        for id in 0..total {
+            off[id + 1] = off[id] + deg[id];
+        }
+        let mut rev = vec![0u32; off[total] as usize];
+        let mut cursor = off[..total].to_vec();
+        for id in 0..total {
+            for child in self.info_children(id as Pid).into_iter().flatten() {
+                let c = child as usize;
+                if c < total {
+                    rev[cursor[c] as usize] = id as Pid;
+                    cursor[c] += 1;
+                }
+            }
+        }
+        let mut visited = vec![false; total];
+        let mut queue = std::collections::VecDeque::new();
+        for &hole in holes {
+            if (hole as usize) < total && !visited[hole as usize] {
+                visited[hole as usize] = true;
+                queue.push_back(hole);
+            }
+        }
+        let mut affected = Vec::new();
+        while let Some(cur) = queue.pop_front() {
+            affected.push(cur);
+            let start = off[cur as usize] as usize;
+            let end = off[cur as usize + 1] as usize;
+            for &parent in &rev[start..end] {
+                if !visited[parent as usize] {
+                    visited[parent as usize] = true;
+                    queue.push_back(parent);
+                }
+            }
+        }
+        for &pid in &affected {
+            self.invalidate_info(pid);
+        }
+        let mut upgraded = Vec::new();
+        for &pid in &affected {
+            if matches!(self.node_view(pid), PView::Hole(_)) {
+                continue;
+            }
+            if is_hole[pid as usize] || had_info[pid as usize] || is_decl[pid as usize] {
+                let first = self.info(pid).first.clone();
+                if matches!(first, First::Tokens(_) | First::Opt(_)) {
+                    upgraded.push((pid, first));
+                }
+            }
+        }
+        upgraded
+    }
+
     /// A parser named by `parserOfStack` reads its declaration's cached info. Intermediate
     /// combinators can compute theirs again from the graph if a later parser uses them.
     pub(super) fn retain_decl_infos(&mut self) {
@@ -1164,6 +1338,25 @@ pub struct Tables {
     pub leading_parsers: Vec<(Pid, u32)>,
     pub trailing_table: im::HashMap<TokenStr, Rc<[(Pid, u32)]>>,
     pub trailing_parsers: Vec<(Pid, u32)>,
+    /// Monotonic registration sequence per category table so reindexing an unindexed parser preserves exact
+    /// registration order relative to token-indexed candidates.
+    #[serde(skip)]
+    pub(crate) next_reg: u32,
+    /// Registration sequences parallel to `leading_parsers` / `trailing_parsers` (newest first).
+    #[serde(skip)]
+    pub(crate) leading_unindexed_seqs: Vec<u32>,
+    #[serde(skip)]
+    pub(crate) trailing_unindexed_seqs: Vec<u32>,
+    /// Registration sequences for token-indexed `(leading, pid, prio)` additions (newest first).
+    #[serde(skip)]
+    pub(crate) indexed_reg: im::HashMap<(bool, Pid, u32), smallvec::SmallVec<[u32; 1]>>,
+}
+
+impl Tables {
+    fn alloc_seq(&mut self) -> u32 {
+        self.next_reg = self.next_reg.saturating_add(1);
+        self.next_reg
+    }
 }
 
 #[derive(Clone)]
@@ -1302,32 +1495,112 @@ impl Category {
     }
 
     pub(super) fn reindex_unindexed(&mut self, p: Pid, tks: &[TokenStr]) {
-        for (leading, list) in [(true, &mut self.tables.leading_parsers), (false, &mut self.tables.trailing_parsers)] {
-            let mut moved: smallvec::SmallVec<[u32; 2]> = smallvec::SmallVec::new();
-            list.retain(|&(q, prio)| {
-                if q == p {
-                    moved.push(prio);
-                    false
+        for leading in [true, false] {
+            let (list, seqs) = if leading {
+                (&mut self.tables.leading_parsers, &mut self.tables.leading_unindexed_seqs)
+            } else {
+                (&mut self.tables.trailing_parsers, &mut self.tables.trailing_unindexed_seqs)
+            };
+            let mut moved: smallvec::SmallVec<[(u32, u32); 2]> = smallvec::SmallVec::new();
+            let mut i = 0;
+            while i < list.len() {
+                if list[i].0 == p {
+                    let (_, prio) = list.remove(i);
+                    let seq = if i < seqs.len() { seqs.remove(i) } else { 0 };
+                    moved.push((prio, seq));
                 } else {
-                    true
+                    i += 1;
                 }
-            });
+            }
             if moved.is_empty() {
                 continue;
             }
-            let table = if leading { &mut self.tables.leading_table } else { &mut self.tables.trailing_table };
-            for prio in moved.into_iter().rev() {
-                let mut seen: smallvec::SmallVec<[&str; 4]> = smallvec::SmallVec::new();
-                for tk in tks {
-                    let tk = tk.as_str();
-                    if !seen.contains(&tk) {
-                        seen.push(tk);
-                        let previous = table.get(tk).map_or(&[][..], Rc::as_ref);
-                        if !previous.iter().any(|&(q, pr)| q == p && pr == prio) {
-                            let candidates = std::iter::once((p, prio)).chain(previous.iter().copied()).collect();
-                            table.insert(TokenStr::new(tk), candidates);
+            let mut uniq_tks: smallvec::SmallVec<[TokenStr; 4]> = smallvec::SmallVec::new();
+            for &tk in tks {
+                if !uniq_tks.contains(&tk) {
+                    uniq_tks.push(tk);
+                }
+            }
+            if uniq_tks.is_empty() {
+                continue;
+            }
+            for (prio, seq) in moved.into_iter().rev() {
+                let table = if leading { &mut self.tables.leading_table } else { &mut self.tables.trailing_table };
+                let indexed_reg = &mut self.tables.indexed_reg;
+                for &tk in &uniq_tks {
+                    let previous = table.get(&tk).map_or(&[][..], Rc::as_ref);
+                    let mut seen_counts: smallvec::SmallVec<[((Pid, u32), usize); 8]> = smallvec::SmallVec::new();
+                    let mut insert_at = previous.len();
+                    for (idx, &(q, q_prio)) in previous.iter().enumerate() {
+                        let occ = match seen_counts.iter_mut().find(|(k, _)| *k == (q, q_prio)) {
+                            Some((_, c)) => {
+                                let cur = *c;
+                                *c += 1;
+                                cur
+                            }
+                            None => {
+                                seen_counts.push(((q, q_prio), 1));
+                                0
+                            }
+                        };
+                        let q_seq = indexed_reg
+                            .get(&(leading, q, q_prio))
+                            .and_then(|v| v.get(occ).copied())
+                            .unwrap_or(0);
+                        if seq >= q_seq {
+                            insert_at = idx;
+                            break;
                         }
                     }
+                    let mut next = Vec::with_capacity(previous.len() + 1);
+                    next.extend_from_slice(&previous[..insert_at]);
+                    next.push((p, prio));
+                    next.extend_from_slice(&previous[insert_at..]);
+                    table.insert(tk, Rc::from(next));
+                }
+                let mut entry_seqs = indexed_reg.get(&(leading, p, prio)).cloned().unwrap_or_default();
+                let pos = entry_seqs.iter().position(|&s| seq >= s).unwrap_or(entry_seqs.len());
+                entry_seqs.insert(pos, seq);
+                indexed_reg.insert((leading, p, prio), entry_seqs);
+            }
+        }
+    }
+
+    pub(super) fn remove_parser(&mut self, decl: Name) {
+        let Some(p) = self.decls.remove(&decl) else { return };
+        let t = &mut self.tables;
+        for (leading, table) in [(true, &mut t.leading_table), (false, &mut t.trailing_table)] {
+            let mut removed_prios: smallvec::SmallVec<[u32; 2]> = smallvec::SmallVec::new();
+            let replacements: Vec<_> = table.iter().filter(|(_, row)| row.iter().any(|&(parser, _)| parser == p))
+                .map(|(key, row)| {
+                    for &(parser, prio) in row.iter() {
+                        if parser == p && !removed_prios.contains(&prio) {
+                            removed_prios.push(prio);
+                        }
+                    }
+                    (key.clone(), row.iter().copied().filter(|&(parser, _)| parser != p).collect())
+                })
+                .collect();
+            for (key, candidates) in replacements {
+                table.insert(key, candidates);
+            }
+            for prio in removed_prios {
+                t.indexed_reg.remove(&(leading, p, prio));
+            }
+        }
+        for (list, seqs) in [
+            (&mut t.leading_parsers, &mut t.leading_unindexed_seqs),
+            (&mut t.trailing_parsers, &mut t.trailing_unindexed_seqs),
+        ] {
+            let mut i = 0;
+            while i < list.len() {
+                if list[i].0 == p {
+                    list.remove(i);
+                    if i < seqs.len() {
+                        seqs.remove(i);
+                    }
+                } else {
+                    i += 1;
                 }
             }
         }
@@ -1335,6 +1608,7 @@ impl Category {
 
     pub(super) fn add_flat_tokens<'a>(&mut self, decl: Name, leading: bool, p: Pid, prio: u32, tks: impl Iterator<Item = &'a str>) {
         self.decls.insert(decl, p);
+        let seq = self.tables.alloc_seq();
         let t = &mut self.tables;
         let table = if leading { &mut t.leading_table } else { &mut t.trailing_table };
         let mut seen: smallvec::SmallVec<[&'a str; 4]> = smallvec::SmallVec::new();
@@ -1346,12 +1620,23 @@ impl Category {
                 table.insert(TokenStr::new(tk), candidates);
             }
         }
+        if !seen.is_empty() {
+            let mut seqs = t.indexed_reg.get(&(leading, p, prio)).cloned().unwrap_or_default();
+            seqs.insert(0, seq);
+            t.indexed_reg.insert((leading, p, prio), seqs);
+        }
     }
 
     pub(super) fn add_unindexed(&mut self, decl: Name, leading: bool, p: Pid, prio: u32) {
         self.decls.insert(decl, p);
-        let list = if leading { &mut self.tables.leading_parsers } else { &mut self.tables.trailing_parsers };
+        let seq = self.tables.alloc_seq();
+        let (list, seqs) = if leading {
+            (&mut self.tables.leading_parsers, &mut self.tables.leading_unindexed_seqs)
+        } else {
+            (&mut self.tables.trailing_parsers, &mut self.tables.trailing_unindexed_seqs)
+        };
         list.insert(0, (p, prio));
+        seqs.insert(0, seq);
     }
 }
 

@@ -1376,12 +1376,13 @@ impl Parsers {
                 if self.decl_get(&d).is_some_and(|(_, p)| p >= pid_start) {
                     self.forget_decl(d);
                 }
-                self.memo.remove_const(d);
             }
             for d in added_decls {
                 self.forget_decl(d);
-                self.memo.remove_const(d);
             }
+            // Drop any ordinary definitions memoized during the failed evaluation (e.g. an abbreviation-typed
+            // wrapper holding `V::P(hole)` with no `decl_nodes` entry).
+            self.memo = self.memo.fresh();
             self.failures.truncate(failures);
             return;
         }
@@ -1451,12 +1452,11 @@ impl Parsers {
                 if self.decl_get(&d).is_some_and(|(_, p)| p >= pid_start) {
                     self.forget_decl(d);
                 }
-                self.memo.remove_const(d);
             }
             for d in added_decls {
                 self.forget_decl(d);
-                self.memo.remove_const(d);
             }
+            self.memo = self.memo.fresh();
             self.failures.truncate(failures_start);
         }
         let out = Rc::new(out);
@@ -1554,14 +1554,9 @@ impl Parsers {
         let r = self.eval(src, |e| e.lean_parser(d, Vec::new()));
         match r {
             Ok(p) => {
-                let first = self.g.info(p).first.clone();
-                let mut upgraded = Vec::with_capacity(holes.len());
-                for hole in holes {
-                    self.g.set(hole, P::Alias(p));
-                    if matches!(first, super::engine::First::Tokens(_) | super::engine::First::Opt(_)) {
-                        self.upgraded_first.push((hole, first.clone()));
-                    }
-                    upgraded.push((hole, first.clone()));
+                let upgraded = self.g.upgrade_holes(&holes, p);
+                for (pid, first) in &upgraded {
+                    self.upgraded_first.push((*pid, first.clone()));
                 }
                 Ok(upgraded)
             }
@@ -1601,18 +1596,7 @@ pub fn add_parser(g: &mut Graph, scope: &mut Scope, cat: Name, decl: Name, leadi
 /// Remove a declaration's parser from a category (the scaffold's view of a scoped parser going out of scope).
 pub fn remove_parser(scope: &mut Scope, cat: Name, decl: Name) {
     let Some(ct) = scope.cats.get_mut(&cat) else { return };
-    let Some(p) = ct.decls.remove(&decl) else { return };
-    let t = &mut ct.tables;
-    for table in [&mut t.leading_table, &mut t.trailing_table] {
-        let replacements: Vec<_> = table.iter().filter(|(_, row)| row.iter().any(|&(parser, _)| parser == p))
-            .map(|(key, row)| (key.clone(), row.iter().copied().filter(|&(parser, _)| parser != p).collect()))
-            .collect();
-        for (key, candidates) in replacements {
-            table.insert(key, candidates);
-        }
-    }
-    t.leading_parsers.retain(|x| x.0 != p);
-    t.trailing_parsers.retain(|x| x.0 != p);
+    ct.remove_parser(decl);
 }
 
 /// What reading a module's parser entries does with an entry that does not read.
@@ -1798,7 +1782,9 @@ mod tests {
         let mut st = crate::env::Store::empty();
         let cat = st.names.of("term");
         let parser_ty_name = st.names.of("Lean.Parser.Parser");
+        let parser_abbrev = st.names.of("Mathlib.Tactic.MyParser");
         let decl = st.names.of("Mathlib.Tactic.superscriptTerm");
+        let mid = st.names.of("Mathlib.Tactic.superscriptMid");
         let helper = st.names.of("Mathlib.Tactic.superscriptHelper");
         let bad_fn = st.names.of("Mathlib.Util.Superscript.scriptFnNoAntiquot");
         let mut parsers = Parsers::empty(&mut st.names);
@@ -1806,12 +1792,20 @@ mod tests {
             decl: cat, behavior: Behavior::Both, antiquot: 0, decls: Default::default(), tables: Tables::default(),
         }.into()));
 
-        // Define `decl : Lean.Parser.Parser := helper`, `helper : Lean.Parser.Parser := bad_fn` where `bad_fn`
-        // is unknown so `eval.parser_const` records a failure on `helper` and produces `P::Unsupported` while
-        // still returning `Ok(V::P(hole))`.
+        // Define `decl : Lean.Parser.Parser := mid`, `mid : MyParser := helper`, `helper : Lean.Parser.Parser := bad_fn`
+        // where `MyParser` is an abbreviation of `Lean.Parser.Parser` (so `mid` is memoized as an ordinary def without
+        // a `decl_nodes` entry) and `bad_fn` is unknown so `helper` records a failure and yields `P::Unsupported`.
         let ty_expr = st.ex.intern_persisted(
             &st.lv,
             crate::expr::Node::of(crate::expr::E::Const(parser_ty_name, crate::level::Levels(0))),
+        ).unwrap();
+        let abbrev_ty_expr = st.ex.intern_persisted(
+            &st.lv,
+            crate::expr::Node::of(crate::expr::E::Const(parser_abbrev, crate::level::Levels(0))),
+        ).unwrap();
+        let mid_expr = st.ex.intern_persisted(
+            &st.lv,
+            crate::expr::Node::of(crate::expr::E::Const(mid, crate::level::Levels(0))),
         ).unwrap();
         let helper_expr = st.ex.intern_persisted(
             &st.lv,
@@ -1835,11 +1829,23 @@ mod tests {
                 unsafe_: false,
             },
             crate::env::Const {
+                name: mid,
+                lparams: Vec::new(),
+                ty: abbrev_ty_expr,
+                kind: crate::env::Kind::Def {
+                    value: helper_expr,
+                    hints: crate::env::Hints::Abbrev,
+                    all: crate::env::Block::Alone,
+                    partial: false,
+                },
+                unsafe_: false,
+            },
+            crate::env::Const {
                 name: decl,
                 lparams: Vec::new(),
                 ty: ty_expr,
                 kind: crate::env::Kind::Def {
-                    value: helper_expr,
+                    value: mid_expr,
                     hints: crate::env::Hints::Opaque,
                     all: crate::env::Block::Alone,
                     partial: false,
@@ -1869,6 +1875,136 @@ mod tests {
             !parsers.unreadable_without_lean(decl) && !parsers.unreadable_without_lean(helper),
             "failed compile_module must not leave orphan unsupported decl_nodes"
         );
+
+        // A second read must also fail rather than reusing a memoized `mid -> V::P(helper_hole)` and caching
+        // the module with an un-upgradeable Unsupported PID.
+        parsers.compile_module(&mut src, &export, "Mathlib.Util.Superscript");
+        assert!(
+            !parsers.has_compiled_module("Mathlib.Util.Superscript"),
+            "second compile_module must not reuse memoized ordinary defs pointing to rolled-back Unsupported holes"
+        );
+        assert!(parsers.decl_get(&decl).is_none());
+        assert!(!parsers.unreadable_without_lean(decl) && !parsers.unreadable_without_lean(helper));
+    }
+
+    #[test]
+    fn upgrade_holes_refreshes_cached_info_for_holes_and_dependent_wrappers() {
+        use super::super::engine::{First, P};
+        let mut names = Names::new();
+        let cat = names.of("term");
+        let helper_decl = names.of("Mathlib.Util.Superscript.helper");
+        let wrapper_decl = names.of("Mathlib.Tactic.superscriptTerm");
+        let seq_decl = names.of("Mathlib.Tactic.barThenSuper");
+        let many_decl = names.of("Mathlib.Tactic.manySuper");
+        let mut ps = Parsers::empty(&mut names);
+        ps.builtin.apply(&Scoped::Category(cat, Category {
+            decl: cat, behavior: Behavior::Both, antiquot: 0, decls: Default::default(), tables: Tables::default(),
+        }.into()));
+
+        let helper_hole = ps.g.add(P::Unsupported(helper_decl));
+        ps.g.decl_node_insert(helper_hole, helper_decl);
+        ps.g.decl_insert(helper_decl, helper_hole);
+        let wrapper_alias = ps.g.add(P::Alias(helper_hole));
+        ps.g.decl_insert(wrapper_decl, wrapper_alias);
+        let sym_bar = ps.g.add(P::SymbolNoAntiquot("bar".into()));
+        let wrapper_seq = ps.g.add(P::AndThen(sym_bar, helper_hole));
+        ps.g.decl_insert(seq_decl, wrapper_seq);
+        let wrapper_many = ps.g.add(P::ManyNoAntiquot(helper_hole));
+        ps.g.decl_insert(many_decl, wrapper_many);
+
+        // Compute initial infos before upgrade (`wrapper_alias` and `wrapper_many` start with `First::Unknown`).
+        assert_eq!(ps.g.info(helper_hole).first, First::Unknown);
+        assert_eq!(ps.g.info(wrapper_alias).first, First::Unknown);
+        assert_eq!(ps.g.info(wrapper_seq).first, First::Tokens(vec!["bar".into()]));
+        assert_eq!(ps.g.info(wrapper_many).first, First::Unknown);
+
+        ps.builtin.apply(&Scoped::Parser {
+            cat, decl: wrapper_decl, leading: true, p: wrapper_alias, prio: 1024, first: First::Unknown,
+        });
+        assert_eq!(ps.builtin.cats[&cat].tables.leading_parsers, vec![(wrapper_alias, 1024)]);
+
+        let target = ps.g.add(P::SymbolNoAntiquot("⁻".into()));
+        let upgraded = ps.g.upgrade_holes(&[helper_hole], target);
+
+        // Cached info is refreshed for the hole itself and every dependent root (`parserOfStack` lookup never panics).
+        let mut hole_tokens = Vec::new();
+        ps.g.for_each_info_cached_token(helper_hole, |tk| hole_tokens.push(tk.to_owned()));
+        assert_eq!(hole_tokens, vec!["⁻"]);
+
+        let mut wrapper_tokens = Vec::new();
+        ps.g.for_each_info_cached_token(wrapper_alias, |tk| wrapper_tokens.push(tk.to_owned()));
+        assert_eq!(wrapper_tokens, vec!["⁻"]);
+
+        let mut seq_tokens = Vec::new();
+        ps.g.for_each_info_cached_token(wrapper_seq, |tk| seq_tokens.push(tk.to_owned()));
+        assert_eq!(seq_tokens, vec!["bar", "⁻"]);
+
+        assert!(upgraded.iter().any(|(p, f)| *p == helper_hole && *f == First::Tokens(vec!["⁻".into()])));
+        assert!(upgraded.iter().any(|(p, f)| *p == wrapper_alias && *f == First::Tokens(vec!["⁻".into()])));
+        assert!(upgraded.iter().any(|(p, f)| *p == wrapper_seq && *f == First::Tokens(vec!["bar".into()])));
+        assert!(!upgraded.iter().any(|(p, _)| *p == wrapper_many));
+
+        for (pid, first) in &upgraded {
+            if ps.builtin.needs_reindex(*pid, first) {
+                ps.builtin.reindex_parser(*pid, first);
+            }
+        }
+        assert!(ps.builtin.cats[&cat].tables.leading_parsers.is_empty());
+        assert_eq!(&*ps.builtin.cats[&cat].tables.leading_table["⁻"], &[(wrapper_alias, 1024)]);
+    }
+
+    #[test]
+    fn reindex_parser_preserves_registration_order_matching_eager_registration() {
+        use super::super::engine::First;
+        let mut st = crate::env::Store::empty();
+        let first_name = st.names.len();
+        let cat = st.names.of("term");
+        let da = st.names.of("P.a");
+        let db = st.names.of("P.b");
+        let dc = st.names.of("P.c");
+        let dd = st.names.of("P.d");
+        let (pa, pb, pc, pd): (Pid, Pid, Pid, Pid) = (10, 20, 30, 40);
+        let fx = First::Tokens(vec!["x".into()]);
+
+        // Eager registration in order: A, B, D, C (newest first -> [C, D, B, A]).
+        let mut eager = Parsers::empty(&mut st.names);
+        eager.builtin.apply(&Scoped::Category(cat, Category {
+            decl: cat, behavior: Behavior::Both, antiquot: 0, decls: Default::default(), tables: Tables::default(),
+        }.into()));
+        for (decl, p) in [(da, pa), (db, pb), (dd, pd), (dc, pc)] {
+            eager.builtin.apply(&Scoped::Parser { cat, decl, leading: true, p, prio: 100, first: fx.clone() });
+        }
+        let expected = eager.builtin.cats[&cat].tables.leading_table["x"].clone();
+        assert_eq!(&*expected, &[(pc, 100), (pd, 100), (pb, 100), (pa, 100)]);
+
+        // Lazy registration in the same order: A (unindexed), B ("x"), D (unindexed), C ("x"); upgrade A then D.
+        let mut lazy = Parsers::empty(&mut st.names);
+        lazy.builtin.apply(&Scoped::Category(cat, Category {
+            decl: cat, behavior: Behavior::Both, antiquot: 0, decls: Default::default(), tables: Tables::default(),
+        }.into()));
+        lazy.builtin.apply(&Scoped::Parser { cat, decl: da, leading: true, p: pa, prio: 100, first: First::Unknown });
+        lazy.builtin.apply(&Scoped::Parser { cat, decl: db, leading: true, p: pb, prio: 100, first: fx.clone() });
+        lazy.builtin.apply(&Scoped::Parser { cat, decl: dd, leading: true, p: pd, prio: 100, first: First::Unknown });
+        lazy.builtin.apply(&Scoped::Parser { cat, decl: dc, leading: true, p: pc, prio: 100, first: fx.clone() });
+        lazy.builtin.reindex_parser(pa, &fx);
+        lazy.builtin.reindex_parser(pd, &fx);
+        assert_eq!(&*lazy.builtin.cats[&cat].tables.leading_table["x"], &*expected);
+
+        // Also preserve order across flat-parser save/reload when A and B live in `builtin` and C is added later.
+        let mut persisted = Parsers::empty(&mut st.names);
+        persisted.builtin.apply(&Scoped::Category(cat, Category {
+            decl: cat, behavior: Behavior::Both, antiquot: 0, decls: Default::default(), tables: Tables::default(),
+        }.into()));
+        persisted.builtin.apply(&Scoped::Parser { cat, decl: da, leading: true, p: pa, prio: 100, first: First::Unknown });
+        persisted.builtin.apply(&Scoped::Parser { cat, decl: db, leading: true, p: pb, prio: 100, first: fx.clone() });
+        let path = std::env::temp_dir().join(format!("leap-reindex-order-test-{}", std::process::id()));
+        let _saved = super::super::cache::save(&path, &st, first_name, persisted);
+        let mut fresh = crate::env::Store::empty();
+        let mut restored = super::super::cache::load(&path, &mut fresh).unwrap().builtin;
+        let _ = std::fs::remove_file(&path);
+        restored.apply(&Scoped::Parser { cat, decl: dc, leading: true, p: pc, prio: 100, first: fx.clone() });
+        restored.reindex_parser(pa, &fx);
+        assert_eq!(&*restored.cats[&cat].tables.leading_table["x"], &[(pc, 100), (pb, 100), (pa, 100)]);
     }
 }
 
