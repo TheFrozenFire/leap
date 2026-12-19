@@ -193,7 +193,12 @@ fn fork_child_lazy_table_init_and_parent_slot_absorption() {
         ]);
         let load_real_rt = || {
             let root = Obj::<Name>::of_str("Init.Prelude").persist();
-            let im = lean_rt::images::Images::imported(vec![libdir.clone()], &[root], &mut |_| None).unwrap();
+            let mut im = lean_rt::images::Images::imported(vec![libdir.clone()], &[root], &mut |_| None).unwrap();
+            let mut h = blake3::Hasher::new();
+            for m in im.modules() {
+                h.update(&m.ir.fingerprint);
+            }
+            im.registration_cache = Some((dir.join("startup").join("ir-functions.bin"), h.finalize()));
             let (mut rt_real, im) = lean_rt::load::load(TestHost, im, &[], |_| {}).unwrap();
             rt_real.add_ir_decl(decl_real.borrow());
             rt_real.add_ir_decl(decl_real_unused.borrow());
