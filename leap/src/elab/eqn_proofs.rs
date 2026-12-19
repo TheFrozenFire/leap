@@ -167,9 +167,14 @@ impl<C: Core> Elab<C> {
     /// realization: one a branch the environment left made is the module's again.
     /// The command's frontend linters begin: the realizations its asynchronous proofs made, logged since the last
     /// command's linters ran, are the ones they find (`linter_realized`). The set before, for `end_lint_realized`.
-    pub(crate) fn begin_lint_realized(&mut self) -> rustc_hash::FxHashSet<Name> {
+    pub(crate) fn take_lint_realized(&mut self) -> rustc_hash::FxHashSet<Name> {
         let made: rustc_hash::FxHashSet<Name> = self.async_log[self.async_linted..].iter().copied().collect();
         self.async_linted = self.async_log.len();
+        made
+    }
+
+    pub(crate) fn begin_lint_realized(&mut self) -> rustc_hash::FxHashSet<Name> {
+        let made = self.take_lint_realized();
         std::mem::replace(&mut self.linter_realized, made)
     }
 

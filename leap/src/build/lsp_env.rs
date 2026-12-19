@@ -1528,32 +1528,71 @@ impl LspSession {
         let eof = new_text.len();
         let log_startup = std::env::var_os("LEAP_LOG_STARTUP").is_some();
         let (mut t_elab_ns, mut t_kern_ns, mut t_snap_input_ns, mut t_save_snap_ns) = (0u128, 0u128, 0u128, 0u128);
-        // Pipeline kernel checking one command behind elaboration: `Some((snap_idx, cmd_start, env_len, depth_before))`
+        struct PendingKernel {
+            snap_idx: usize,
+            cmd_start: usize,
+            env_len: usize,
+            depth_before: usize,
+            lint: Option<crate::elab::lean_meta::PendingCommandLint>,
+        }
+        // Pipeline kernel checking (and deferred command linters) one command behind elaboration:
         // records the snapshot whose submitted batch is currently checking asynchronously in the kernel process.
-        let mut pending_kernel: Option<(usize, usize, usize, usize)> = None;
+        let mut pending_kernel: Option<PendingKernel> = None;
 
         macro_rules! drain_pending_kernel {
             () => {
-                if let Some((snap_idx, prev_cmd_start, prev_env_len, depth_before)) = pending_kernel.take() {
+                if let Some(PendingKernel { snap_idx, cmd_start: prev_cmd_start, env_len: prev_env_len, depth_before, lint }) = pending_kernel.take() {
                     let t_k0 = log_startup.then(std::time::Instant::now);
                     let mut refusal_msgs: Vec<Rc<LogMessage>> = Vec::new();
                     let mut refusal_extra: Vec<LeanDiagnostic> = Vec::new();
-                    let mut refusals = Vec::new();
                     let mut finish_ok = false;
                     if let Some(kernel) = &mut self.cx.e.m.kernel {
                         if let Err(reason) = kernel.finish() {
                             refusal_extra.push(fatal_header_diagnostic(file_map, prev_cmd_start, reason));
                         } else {
-                            refusals = kernel.take_refusals();
                             finish_ok = true;
                         }
                     }
-                    if !refusals.is_empty() {
+                    let mut ran_deferred_lint = false;
+                    if let Some(pending_lint) = lint {
+                        ran_deferred_lint = true;
+                        let top_ref = pending_lint.top_ref.clone();
+                        let own_refusals = if finish_ok
+                            && let Some(kernel) = &mut self.cx.e.m.kernel
+                        {
+                            kernel.take_refusals_of(&self.cx.e.m.st, &pending_lint.all)
+                        } else {
+                            Vec::new()
+                        };
+                        if !own_refusals.is_empty() {
+                            self.cx.e.apply_refusal_fallbacks(&own_refusals, &mut self.consts);
+                        }
+                        match self.cx.e.run_deferred_lint(pending_lint, own_refusals, true) {
+                            Ok((msgs, extra_errors)) => {
+                                let (rendered, _) = self.cx.e.command_messages_from(msgs, extra_errors, &top_ref);
+                                refusal_msgs.extend(rendered);
+                            }
+                            Err(x) => {
+                                refusal_extra.push(fatal_header_diagnostic(file_map, prev_cmd_start, format!("{x:?}")));
+                            }
+                        }
+                    }
+                    let rest_refusals = if finish_ok
+                        && let Some(kernel) = &mut self.cx.e.m.kernel
+                    {
+                        kernel.take_refusals()
+                    } else {
+                        Vec::new()
+                    };
+                    if !rest_refusals.is_empty() {
                         refusal_msgs.extend(
                             self.cx
                                 .e
-                                .report_kernel_refusals_messages(refusals, &mut self.consts),
+                                .report_kernel_refusals_messages(rest_refusals, &mut self.consts),
                         );
+                    }
+                    if ran_deferred_lint {
+                        self.snapshots[snap_idx].linters = lean_meta::save_frontend_linters(&mut self.cx.e);
                     }
                     let cp = if finish_ok
                         && let Some(kernel) = &mut self.cx.e.m.kernel
@@ -1606,7 +1645,7 @@ impl LspSession {
             if is_cancelled() {
                 let last_idx = pending_kernel
                     .take()
-                    .map_or(self.snapshots.len() - 1, |(snap_idx, _, _, _)| snap_idx.saturating_sub(1));
+                    .map_or(self.snapshots.len() - 1, |p| p.snap_idx.saturating_sub(1));
                 let valid_end = self.snapshots[last_idx].raw_end.min(new_text.len());
                 let _ = self.rollback_to(last_idx, new_text, true);
                 self.last_text = new_text[..valid_end].to_owned();
@@ -1635,6 +1674,7 @@ impl LspSession {
             let mut extra_diags: Vec<LeanDiagnostic> = Vec::new();
 
             if let Some((d, _)) = self.fe.file.unsupported.iter().next() {
+                drain_pending_kernel!();
                 let mut reason =
                     format!("parser {} is not supported", self.cx.e.m.st.names.display(*d));
                 if let Some((_, cause)) = self.cx.ps.failures.iter().rev().find(|(decl, _)| decl == d) {
@@ -1642,13 +1682,18 @@ impl LspSession {
                 }
                 extra_diags.push(fatal_header_diagnostic(file_map, cmd_start, reason));
             }
-            for (pos, end, msg) in std::mem::take(&mut self.fe.file.errors) {
-                let _ = self.cx.e.log_parse_error(pos, end, msg);
+            let parse_errors = std::mem::take(&mut self.fe.file.errors);
+            if !parse_errors.is_empty() {
+                drain_pending_kernel!();
+                for (pos, end, msg) in parse_errors {
+                    let _ = self.cx.e.log_parse_error(pos, end, msg);
+                }
             }
             let (parse_msgs, _) = self.cx.e.take_command_messages();
             cmd_msgs.extend(parse_msgs);
 
             if Frontend::is_eoi(&self.cx.ps, &stx) {
+                drain_pending_kernel!();
                 self.cx.e.enter_top_level_command(&stx, &self.fe.file.src);
                 let eoi = stx.to_syntax();
                 let _ = self
@@ -1661,7 +1706,7 @@ impl LspSession {
                 if is_cancelled() {
                     let last_idx = pending_kernel
                         .take()
-                        .map_or(self.snapshots.len() - 1, |(snap_idx, _, _, _)| snap_idx.saturating_sub(1));
+                        .map_or(self.snapshots.len() - 1, |p| p.snap_idx.saturating_sub(1));
                     let valid_end = self.snapshots[last_idx].raw_end.min(new_text.len());
                     let _ = self.rollback_to(last_idx, new_text, true);
                     self.last_text = new_text[..valid_end].to_owned();
@@ -1690,7 +1735,13 @@ impl LspSession {
                         extra_diags.push(fatal_header_diagnostic(file_map, cmd_start, reason));
                     } else if self.cx.e.m.kernel.is_some() {
                         let last_snap = self.snapshots.len().saturating_sub(1);
-                        pending_kernel = Some((last_snap, cmd_start, self.cx.e.m.env.len(), depth_before));
+                        pending_kernel = Some(PendingKernel {
+                            snap_idx: last_snap,
+                            cmd_start,
+                            env_len: self.cx.e.m.env.len(),
+                            depth_before,
+                            lint: None,
+                        });
                     }
                     if let Some(t0) = t_k0 {
                         t_kern_ns += t0.elapsed().as_nanos();
@@ -1709,8 +1760,16 @@ impl LspSession {
                 break;
             }
 
+            if pending_kernel.as_ref().is_some_and(|p| p.lint.is_some())
+                && (self.cx.e.lints_in_place() || !self.cx.e.is_overlap_safe_command(&stx))
+            {
+                drain_pending_kernel!();
+            }
+
             let terminal = Frontend::is_terminal(&self.cx.ps, &stx);
             let top_ref = stx.to_syntax();
+            let cmd_consts_start = self.consts.len();
+            let mut captured_lint: Option<crate::elab::lean_meta::PendingCommandLint> = None;
             self.cx.e.enter_top_level_command(&stx, &self.fe.file.src);
             self.cx.e.suppress_elab_errors = stx.has_missing()
                 && self.cx.e.scope_option("showPartialSyntaxErrors").as_deref() != Some("true");
@@ -1791,32 +1850,56 @@ impl LspSession {
                     let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
                 }
                 if last_handler {
+                    drain_pending_kernel!();
                     self.cx.e.complete_command_info(0, &top_ref);
                     let kernel_ready = !self.cx.e.m.kernel.as_ref().is_some_and(|k| k.has_pending_imports());
-                    let mut later = Vec::new();
-                    match super::driver::lint_command(&mut self.cx.e, &self.cx.unloaded, &mut stages, &top_ref, lint_in_place, kernel_ready) {
-                        Ok(l) => {
-                            lint_checked = l.waited;
-                            later = l.later;
-                            match l.linted {
-                                Ok(trees) => cmd_info_trees = trees,
-                                Err(x) => {
-                                    let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
-                                }
+                    let all: Vec<crate::name::Name> = self.consts[cmd_consts_start..].iter().chain(&self.cx.e.effects.consts).map(|c| c.name).collect();
+                    let can_defer = !lint_in_place
+                        && !all.is_empty()
+                        && kernel_ready
+                        && !terminal
+                        && self.cx.e.m.kernel.is_some();
+                    let mut deferred = false;
+                    if can_defer {
+                        match self.cx.e.capture_pending_lint(&top_ref, all.clone()) {
+                            Ok(Some((lint, trees))) => {
+                                cmd_info_trees = trees;
+                                captured_lint = Some(lint);
+                                deferred = true;
+                            }
+                            Ok(None) => {}
+                            Err(x) => {
+                                let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
                             }
                         }
-                        Err(reason) => extra_diags.push(fatal_header_diagnostic(file_map, cmd_start, reason)),
                     }
-                    let mut consts = std::mem::take(&mut self.cx.e.effects.consts);
-                    let reported = if lint_in_place { self.cx.e.report_task_logs_with(0, later, &mut consts) }
-                        else if later.is_empty() { Ok(()) }
-                        else { self.cx.e.report_kernel_refusals_in_command(later, &mut consts) };
-                    self.cx.e.effects.consts = consts;
-                    if let Err(x) = reported {
-                        let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
+                    if !deferred {
+                        let mut later = Vec::new();
+                        match super::driver::lint_command_sync(&mut self.cx.e, &self.cx.unloaded, &mut stages, &top_ref, &all, &mut self.consts, lint_in_place, kernel_ready) {
+                            Ok(l) => {
+                                lint_checked = l.waited;
+                                later = l.later;
+                                match l.linted {
+                                    Ok(trees) => cmd_info_trees = trees,
+                                    Err(x) => {
+                                        let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
+                                    }
+                                }
+                            }
+                            Err(reason) => extra_diags.push(fatal_header_diagnostic(file_map, cmd_start, reason)),
+                        }
+                        let mut consts = std::mem::take(&mut self.cx.e.effects.consts);
+                        self.cx.e.apply_refusal_fallbacks(&later, &mut self.consts);
+                        let reported = if lint_in_place { self.cx.e.report_task_logs_with(0, later, &mut consts) }
+                            else if later.is_empty() { Ok(()) }
+                            else { self.cx.e.report_kernel_refusals_in_command(later, &mut consts) };
+                        self.cx.e.effects.consts = consts;
+                        if let Err(x) = reported {
+                            let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
+                        }
+                        let (elab_msgs, _) = self.cx.e.take_command_messages();
+                        cmd_msgs.extend(elab_msgs);
                     }
-                    let (elab_msgs, _) = self.cx.e.take_command_messages();
-                    cmd_msgs.extend(elab_msgs);
                 }
                 let _ = self.cx.e.add_no_index_records();
                 let effects = self.cx.e.take_effects();
@@ -1850,10 +1933,11 @@ impl LspSession {
             }
 
             if is_cancelled() {
+                drop(captured_lint);
                 let _ = self.cx.e.take_command_messages();
                 let last_idx = pending_kernel
                     .take()
-                    .map_or(self.snapshots.len() - 1, |(snap_idx, _, _, _)| snap_idx.saturating_sub(1));
+                    .map_or(self.snapshots.len() - 1, |p| p.snap_idx.saturating_sub(1));
                 let valid_end = self.snapshots[last_idx].raw_end.min(new_text.len());
                 let _ = self.rollback_to(last_idx, new_text, true);
                 self.last_text = new_text[..valid_end].to_owned();
@@ -1884,8 +1968,8 @@ impl LspSession {
                 false
             };
             let has_pending_decls = !imports_in_flight && !self.cx.e.m.kernel_pending.is_empty();
-            let depth_grew_sync = pending_kernel.is_some_and(|(_, _, _, db)| {
-                self.cx.e.m.kernel.as_ref().is_some_and(|k| k.tentative_depth() > db + 1)
+            let depth_grew_sync = pending_kernel.as_ref().is_some_and(|p| {
+                self.cx.e.m.kernel.as_ref().is_some_and(|k| k.tentative_depth() > p.depth_before + 1)
             });
             if has_pending_decls || depth_grew_sync {
                 drain_pending_kernel!();
@@ -1899,6 +1983,8 @@ impl LspSession {
                 } else if self.cx.e.m.kernel.is_some() {
                     submitted_async = Some(depth_before);
                 }
+            } else if captured_lint.is_some() && self.cx.e.m.kernel.is_some() {
+                submitted_async = Some(self.cx.e.m.kernel.as_ref().map_or(0, |k| k.tentative_depth()));
             }
 
             let mut cmd_diags =
@@ -1948,7 +2034,7 @@ impl LspSession {
             let t_cmd_save0 = log_startup.then(std::time::Instant::now);
             self.cx.e.reset();
             let env_len = self.cx.e.m.env.len();
-            let kernel_cp = if imports_in_flight || submitted_async.is_some() || pending_kernel.is_some() {
+            let kernel_cp = if imports_in_flight || submitted_async.is_some() || captured_lint.is_some() || pending_kernel.is_some() {
                 None
             } else if depth_grew_sync || lint_checked {
                 self.cx.e.m.kernel.as_mut().and_then(|k| k.command_checkpoint(env_len).ok())
@@ -1977,7 +2063,23 @@ impl LspSession {
             let new_snap_idx = self.snapshots.len();
             self.snapshots.push(snap);
             if let Some(depth_before) = submitted_async {
-                pending_kernel = Some((new_snap_idx, cmd_start, env_len, depth_before));
+                pending_kernel = Some(PendingKernel {
+                    snap_idx: new_snap_idx,
+                    cmd_start,
+                    env_len,
+                    depth_before,
+                    lint: captured_lint,
+                });
+            } else if let Some(lint) = captured_lint {
+                let depth_before = self.cx.e.m.kernel.as_ref().map_or(0, |k| k.tentative_depth());
+                pending_kernel = Some(PendingKernel {
+                    snap_idx: new_snap_idx,
+                    cmd_start,
+                    env_len,
+                    depth_before,
+                    lint: Some(lint),
+                });
+                drain_pending_kernel!();
             }
             self.cached_doc = None;
             elaborated_commands += 1;

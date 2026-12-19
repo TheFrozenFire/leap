@@ -933,6 +933,35 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Whether `stx` can elaborate while the previous command's deferred linters and kernel check are still pending.
+    /// Commands that may inspect linter state (`#guard_msgs`, `#postprocess_traces`, `run_cmd`, `#eval`, `#print`,
+    /// macros, `initialize`, etc.) return `false` so the caller flushes the pending command first.
+    pub(crate) fn is_overlap_safe_command(&self, stx: &crate::parse::stx::Stx) -> bool {
+        let k = &self.k;
+        let Some(kind) = stx.node_kind() else { return false };
+        if kind == k.in_cmd {
+            let args = stx.args();
+            return args.len() >= 3
+                && self.is_overlap_safe_command(&args[0])
+                && self.is_overlap_safe_command(&args[2]);
+        }
+        kind == k.declaration
+            || kind == k.mutual_cmd
+            || kind == k.section
+            || kind == k.noncomputable_section
+            || kind == k.end
+            || kind == k.namespace
+            || kind == k.open
+            || kind == k.export
+            || kind == k.variable
+            || kind == k.universe
+            || kind == k.set_option
+            || kind == k.include
+            || kind == k.omit
+            || kind == k.attribute
+            || kind == k.module_doc
+    }
+
     /// Restore registrations shadowed by local simp attributes in the scopes being left.
     pub(crate) fn leave_local_simp_scope(&mut self, depth: usize) {
         self.m.leave_local_simp_scope(depth);

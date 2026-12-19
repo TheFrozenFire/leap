@@ -67,6 +67,7 @@ impl ImageEntryTable {
 
 #[path = "env/realize.rs"]
 mod realize;
+pub(super) use realize::{freeze_current, with_lint_scope};
 
 #[derive(Clone)]
 pub(super) struct Checkpoint(realize::View);

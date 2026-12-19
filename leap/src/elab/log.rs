@@ -65,7 +65,7 @@ pub(super) struct ModuleMessages {
 }
 
 /// `IO.FS.withIsolatedStreams` around a file command or snapshot task.
-pub(super) struct CommandOutput {
+pub(in crate::elab) struct CommandOutput {
     pos: u32,
     stderr: bool,
     text: String,
@@ -79,6 +79,18 @@ impl ModuleMessages {
             _ => self.lines.push(line),
         }
         self.open = false;
+    }
+
+    /// Insert `lines` at `at`, shifting `kernel_mark` only when it lies strictly after `at`
+    /// (so an earlier batch's `kernel_mark == at` remains before the spliced lines).
+    fn insert_at(&mut self, at: usize, lines: Vec<String>) {
+        if lines.is_empty() { return; }
+        let at = at.min(self.lines.len());
+        let n = lines.len();
+        self.lines.splice(at..at, lines);
+        if self.kernel_mark > at {
+            self.kernel_mark += n;
+        }
     }
 
     /// Insert `lines` at the kernel mark, which moves past them.
@@ -177,7 +189,7 @@ impl ModuleMessagesDiff {
 /// Saving a branch shares the log. A later restore can revisit either branch. The command's snapshot tasks go with
 /// its messages, as both are in Lean's `Core.State` and `SavedState.restore` restores both.
 #[derive(Default, Clone)]
-pub(super) struct MessageLog {
+pub(crate) struct MessageLog {
     entries: Option<Rc<Entries>>,
     pub(super) lean: Option<LeanMessageLog>,
     /// The snapshot tasks logged so far; `None` when there are none or, in a native call from Lean code, when they
@@ -419,7 +431,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Finish the command's own messages before reporting the snapshot tasks it spawned.
-    fn finish_command_log(&mut self) -> (MessageLog, Vec<String>) {
+    pub(in crate::elab) fn finish_command_log(&mut self) -> (MessageLog, Vec<String>) {
         let refused = self.log_refused_exponents();
         let output = self.finish_output(None);
         let reported = match self.messages.snapshot_tasks.take() {
@@ -440,16 +452,27 @@ impl<C: Core> Elab<C> {
         (std::mem::take(&mut self.messages), extra_errors)
     }
 
-    /// Drain the command's rendered structured messages for LSP diagnostic streaming.
-    pub(crate) fn take_command_messages(&mut self) -> (Vec<Rc<Message>>, Vec<String>) {
-        let (messages, extra_errors) = self.finish_command_log();
+    /// Convert a finished command's message log into rendered structured messages for LSP diagnostic streaming.
+    pub(crate) fn command_messages_from(
+        &self,
+        messages: MessageLog,
+        extra_errors: Vec<String>,
+        reference: &Syntax,
+    ) -> (Vec<Rc<Message>>, Vec<String>) {
         let mut out: Vec<Rc<Message>> = messages.iter().filter(|m| !m.reported).cloned().collect();
         if !out.iter().any(|m| m.severity == Severity::Error) {
             for reason in &messages.suppressed_kernel_refusals {
-                out.push(Rc::new(self.plain_error_message(self.get_ref(), reason.clone())));
+                out.push(Rc::new(self.plain_error_message(reference, reason.clone())));
             }
         }
         (out, extra_errors)
+    }
+
+    /// Drain the command's rendered structured messages for LSP diagnostic streaming.
+    pub(crate) fn take_command_messages(&mut self) -> (Vec<Rc<Message>>, Vec<String>) {
+        let (messages, extra_errors) = self.finish_command_log();
+        let reference = self.get_ref().clone();
+        self.command_messages_from(messages, extra_errors, &reference)
     }
 
     /// Construct a plain-text error message at `reference` without going through the Lean meta layer.
@@ -532,6 +555,35 @@ impl<C: Core> Elab<C> {
         errors
     }
 
+    /// Splice a deferred command's finished messages into the module's message list at `slot`, returning its errors.
+    pub(crate) fn record_deferred_command_messages(
+        &mut self,
+        slot: usize,
+        messages: MessageLog,
+        extra_errors: Vec<String>,
+    ) -> Vec<String> {
+        let mut errors = messages.errors_since(0);
+        errors.extend(extra_errors);
+        if errors.is_empty() {
+            errors.extend(messages.suppressed_kernel_refusals.iter().cloned());
+        }
+        self.module_messages.insert_at(slot, Self::module_lines(&messages));
+        errors
+    }
+
+    /// Current length of the module's message list, to reserve a slot for a deferred command's messages.
+    pub(crate) fn module_messages_len(&self) -> usize {
+        self.module_messages.lines.len()
+    }
+
+    pub(in crate::elab) fn take_command_output(&mut self) -> Option<CommandOutput> {
+        self.module_messages.output.take()
+    }
+
+    pub(in crate::elab) fn set_command_output(&mut self, output: Option<CommandOutput>) {
+        self.module_messages.output = output;
+    }
+
     /// Messages as the module's message list has them: `line:column[-line:column]: severity[(name)]: text`,
     /// `SerialMessage.toString`'s parts; a silent message is not reported.
     fn module_lines(messages: &MessageLog) -> Vec<String> {
@@ -542,14 +594,25 @@ impl<C: Core> Elab<C> {
         }).collect()
     }
 
-    /// The kernel's refusals of declarations it checked after their commands (Lean's `addDeclCore` checking task):
-    /// each one's message after the messages of the command that added it, and in the module's constants the
-    /// replacement `addAsAxiom` gave it (a safe axiom at its type, `axiom n : sorryAx.{1} Prop true`, or none).
-    /// Elaboration keeps the declaration, as Lean's main environment keeps its preliminary constant.
-    /// [`Self::report_kernel_refusals`] for refusals the command's own linters wait for (`runLintersAsync` after the
-    /// command's kernel checking tasks): their messages go to the command's log, which the linters read, after its
-    /// messages so far.
-    pub(crate) fn report_kernel_refusals_in_command(&mut self, refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<()> {
+    /// Apply kernel refusal fallbacks (`addAsAxiom` / `sorry` / drop) to `consts` and the live environment.
+    pub(crate) fn apply_refusal_fallbacks(
+        &mut self,
+        refusals: &[crate::kernel::worker::Refusal],
+        consts: &mut Vec<crate::env::Const>,
+    ) {
+        for r in refusals {
+            let name = r.name(self.m.st());
+            if let Some(i) = consts.iter().position(|c| c.name == name) {
+                self.refusal_fallback(r, name, consts, i);
+            }
+        }
+    }
+
+    /// Log kernel refusals into the current command's message log without applying fallbacks.
+    pub(crate) fn log_kernel_refusals_in_command(
+        &mut self,
+        refusals: &[crate::kernel::worker::Refusal],
+    ) -> R<()> {
         for r in refusals {
             let name = r.name(self.m.st());
             if self.suppressed_decls.contains(&name) {
@@ -562,11 +625,21 @@ impl<C: Core> Elab<C> {
                     None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into())?,
                 }
             }
-            if let Some(i) = consts.iter().position(|c| c.name == name) {
-                self.refusal_fallback(&r, name, consts, i);
-            }
         }
         self.render_message_texts();
+        Ok(())
+    }
+
+    /// The kernel's refusals of declarations it checked after their commands (Lean's `addDeclCore` checking task):
+    /// each one's message after the messages of the command that added it, and in the module's constants the
+    /// replacement `addAsAxiom` gave it (a safe axiom at its type, `axiom n : sorryAx.{1} Prop true`, or none).
+    /// Elaboration keeps the declaration, as Lean's main environment keeps its preliminary constant.
+    /// [`Self::report_kernel_refusals`] for refusals the command's own linters wait for (`runLintersAsync` after the
+    /// command's kernel checking tasks): their messages go to the command's log, which the linters read, after its
+    /// messages so far.
+    pub(crate) fn report_kernel_refusals_in_command(&mut self, refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<()> {
+        self.log_kernel_refusals_in_command(&refusals)?;
+        self.apply_refusal_fallbacks(&refusals, consts);
         Ok(())
     }
 
