@@ -949,10 +949,10 @@ fn build_with(
             && !toolchain
             && parser_bootstrap.is_none()
             && cached.is_some()
-            && deferred_dep_write.is_none()
             && cx.e.m.kernel.is_some()
             && cx.e.m.root_kernels.sources.image_slots.is_none();
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached, dep_kernel_cache, defer_kernel_init, precomputed_user_cache);
+        zygote.set_pending_dep_write(deferred_dep_write.take());
         zygote.publish_cached();
         if defer_kernel_init {
             let fallback_dep = preselected_ws_fallback_dep.take().unwrap_or_else(|| {
@@ -1004,6 +1004,7 @@ fn build_with(
                 zygote.save_dependency_kernel_image(&set_hashes, dep_toolchain_len, cache_source, layout.dep_end);
             }
             deferred_ws_restage = zygote.start_and_detach_ws_kernel_restage();
+            deferred_dep_write = zygote.take_pending_dep_write();
             _fallback_dep_lease = zygote.take_fallback_dep_lease();
             drop(zygote);
             let only_name = layout.names[only_k].clone();
@@ -1046,19 +1047,20 @@ fn build_with(
                 if code == 0 && can_save_dep_kernel {
                     zygote.save_dependency_kernel_image(&set_hashes, dep_toolchain_len, cache_source, layout.dep_end);
                 }
-                zygote.finish_pending_ws_kernel_restage();
+                if code == 0 {
+                    zygote.finish_pending_dep_write();
+                    zygote.finish_pending_ws_kernel_restage();
+                } else {
+                    deferred_dep_write = zygote.take_pending_dep_write();
+                    if deferred_dep_write.is_none() {
+                        zygote.finish_pending_ws_kernel_restage();
+                    }
+                }
                 crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
                 _fallback_dep_lease = zygote.take_fallback_dep_lease();
                 drop(zygote);
-                if code == 0 {
-                    if let Some(dep_write) = deferred_dep_write.take() {
-                        dep_write.finish(&mut cx.e.m.kernel);
-                    }
-                    drop(cx.e.m.kernel.take());
-                } else {
-                    drop(cx.e.m.kernel.take());
-                    drop(deferred_dep_write.take());
-                }
+                drop(cx.e.m.kernel.take());
+                drop(deferred_dep_write.take());
                 std::mem::forget(cx);
                 return Some(code);
             }
@@ -2679,7 +2681,7 @@ struct DeferredDepKernelReplay {
     manifest_meta: Option<DepManifestMeta>,
 }
 
-struct DetachedDepKernelWrite {
+pub(super) struct DetachedDepKernelWrite {
     worker_pid: u32,
     _staging: super::cache::WsDepStaging,
     image: std::path::PathBuf,
@@ -2690,7 +2692,13 @@ struct DetachedDepKernelWrite {
 }
 
 impl DetachedDepKernelWrite {
-    fn finish(self, kernel: &mut Option<crate::kernel::worker::BuildKernel>) {
+    pub(super) fn is_done(&self, kernel: &mut Option<crate::kernel::worker::BuildKernel>) -> bool {
+        let alive = kernel.as_mut()
+            .is_some_and(|k| k.worker_pid() == Some(self.worker_pid) && k.alive());
+        self.image.exists() || self.image.with_extension("err").exists() || !alive
+    }
+
+    pub(super) fn finish(self, kernel: &mut Option<crate::kernel::worker::BuildKernel>) {
         let wait_res = if let Some(k) = kernel.as_mut()
             && k.worker_pid() == Some(self.worker_pid)
             && k.alive()

@@ -1209,6 +1209,8 @@ pub(super) struct Zygote<'a> {
     info_dirty: bool,
     /// In-flight asynchronous kernel image write (`StartWriteImage` running on a worker thread).
     pending_kernel_restage: Option<PendingKernelRestage>,
+    /// In-flight asynchronous workspace-prefix dependency kernel image write (`ws-snapshots/`).
+    pending_dep_write: Option<super::driver::DetachedDepKernelWrite>,
     /// In-flight asynchronous `simp-restage` helper child.
     pending_simp_restage: Option<PendingFileRestage>,
     /// In-flight asynchronous `inst-restage` helper child.
@@ -1628,7 +1630,7 @@ impl<'a> Zygote<'a> {
             olean_sizes: layout.oleans.iter().map(|o| o.as_ref().and_then(|p| fs::metadata(p).ok()).map_or(0, |m| m.len())).collect(),
             ended: Vec::new(), absorbed_directory: false, uncached_count: 0, install_stamp: (u64::MAX, 0), progress, reported: vec![false; n], needs_verify,
             cached_from_user: vec![false; n], published_rows: vec![None; n], info_dirty: true,
-            pending_kernel_restage: None, pending_simp_restage: None, pending_inst_restage: None,
+            pending_kernel_restage: None, pending_dep_write: None, pending_simp_restage: None, pending_inst_restage: None,
             dep_kernel_cache, dep_kernel_boundary_done: false,
             deferred_preexisting, ws_kernel_capture: None, ws_kernel_fallback: None, fallback_dep_lease: None, precomputed_hits,
             module_digests, iface_hit: vec![false; n], iface_keys: vec![None; n],
@@ -1657,6 +1659,9 @@ impl<'a> Zygote<'a> {
         }
         if let Some(k) = self.pending_kernel_restage.take() {
             std::mem::forget(k);
+        }
+        if let Some(d) = self.pending_dep_write.take() {
+            std::mem::forget(d);
         }
         let mut this = std::mem::ManuallyDrop::new(self);
         // Replace `progress` with `/dev/null`? Even simpler: leave `progress` closed via fd? No, ManuallyDrop leaks the
@@ -1704,10 +1709,9 @@ impl<'a> Zygote<'a> {
     /// selected module, in ascending build index order.
     fn cached_workspace_prefix(&mut self) -> Vec<(usize, crate::artifact::Hash, bool)> {
         let n = self.layout.names.len();
-        let has_cache = self.cache.is_some();
         let mut needed = vec![false; n];
         for d in (self.layout.deps..n).rev() {
-            let to_build = !self.lane.is_published(d) && (!has_cache || self.uncached[d] || self.unrecorded[d]);
+            let to_build = !self.lane.is_published(d);
             if self.lane.selected[d] && (needed[d] || to_build) {
                 for &j in &self.lane.imports[d] {
                     needed[j] = true;
@@ -1728,6 +1732,24 @@ impl<'a> Zygote<'a> {
             prefix.push((k, art_hash, self.cached_from_user[k]));
         }
         prefix
+    }
+
+    /// Hand an in-flight background dependency kernel image write (`ws-snapshots/`) to `Zygote` so `poll_restages`
+    /// publishes it as soon as the kernel worker finishes writing and coordinates it with subsequent restages/captures.
+    pub(super) fn set_pending_dep_write(&mut self, write: Option<super::driver::DetachedDepKernelWrite>) {
+        self.pending_dep_write = write;
+    }
+
+    /// Transfer any still-pending background dependency kernel image write back out of `Zygote`.
+    pub(super) fn take_pending_dep_write(&mut self) -> Option<super::driver::DetachedDepKernelWrite> {
+        self.pending_dep_write.take()
+    }
+
+    /// Wait for and publish any still-pending background dependency kernel image write at successful shutdown.
+    pub(super) fn finish_pending_dep_write(&mut self) {
+        if let Some(dep_write) = self.pending_dep_write.take() {
+            dep_write.finish(&mut self.cx.e.m.kernel);
+        }
     }
 
     /// Transfer any on-demand fallback dependency image lease out of `Zygote` so the caller keeps it alive
@@ -2723,6 +2745,9 @@ impl<'a> Zygote<'a> {
                                 self.info_dirty = true;
                             }
                             self.settled[k] = true;
+                            if !defer_kernel && install == Install::Installed {
+                                self.note_non_target_kernel_install(k);
+                            }
                         }
                         other => {
                             let rpf = match other {
@@ -2755,6 +2780,9 @@ impl<'a> Zygote<'a> {
                                 mapped_mod,
                             });
                             installed_kernel = true;
+                            if !defer_kernel {
+                                self.note_non_target_kernel_install(k);
+                            }
                         }
                     }
                     self.repack_stats.0 += 1;
@@ -2769,7 +2797,7 @@ impl<'a> Zygote<'a> {
         }
         self.install_stamp = (u64::MAX, 0);
         let remaining = self.remaining_unpublished();
-        self.finish_install_housekeeping(installed_elab, installed_kernel, installed_before, false, remaining);
+        self.finish_install_housekeeping(installed_elab, installed_kernel, installed_before, false, remaining, false);
         true
     }
 
@@ -2785,7 +2813,19 @@ impl<'a> Zygote<'a> {
         self.active_lanes = active;
     }
 
-    fn finish_install_housekeeping(&mut self, installed_elab: bool, installed_kernel: bool, installed_before: usize, paused: bool, remaining: usize) {
+    fn note_non_target_kernel_install(&mut self, k: usize) {
+        if let Some(cap) = self.ws_kernel_capture.as_mut()
+            && !cap.started
+            && cap.cached_prefix_only
+            && !cap.target_set.contains(&k)
+            && !cap.base_entries.iter().any(|e| e.index == k as u32)
+        {
+            cap.started = true;
+            cap.defer_non_targets = false;
+        }
+    }
+
+    fn finish_install_housekeeping(&mut self, installed_elab: bool, installed_kernel: bool, installed_before: usize, paused: bool, remaining: usize, needed_targets_ready: bool) {
         if self.ws_kernel_fallback.is_some() && self.cx.e.m.ws_kernel_preinstalled.is_empty() {
             self.ws_kernel_fallback = None;
         }
@@ -2793,7 +2833,7 @@ impl<'a> Zygote<'a> {
         let mut restaged_heap = self.poll_restages();
         if !paused && self.in_flight_repacks.is_empty() {
             self.try_capture_dep_boundary();
-            self.try_capture_ws_kernel_image();
+            self.try_capture_ws_kernel_image_inner(false, needed_targets_ready);
         }
         if installed_elab || installed_kernel {
             self.cx.e.m.st.ex.release_file_pages();
@@ -2932,6 +2972,9 @@ impl<'a> Zygote<'a> {
                 self.published_rows[k] = Some(updated);
                 self.repack_settled[k] = Some(RepackSettled { store: item.store, hash, mapped_mod });
                 *installed_kernel = true;
+                if !defer_kernel {
+                    self.note_non_target_kernel_install(k);
+                }
                 true
             }
             BatchMode::Full => {
@@ -2992,6 +3035,9 @@ impl<'a> Zygote<'a> {
                                 self.info_dirty = true;
                             }
                             self.settled[k] = true;
+                            if !defer_kernel && install == Install::Installed {
+                                self.note_non_target_kernel_install(k);
+                            }
                             return install == Install::Installed;
                         }
                     }
@@ -3032,6 +3078,9 @@ impl<'a> Zygote<'a> {
                     self.info_dirty = true;
                 }
                 self.settled[k] = true;
+                if !defer_kernel && install == Install::Installed {
+                    self.note_non_target_kernel_install(k);
+                }
                 install == Install::Installed
             }
         }
@@ -3055,6 +3104,7 @@ impl<'a> Zygote<'a> {
         let has_cache = self.cache.is_some();
         let mut needed_elab = vec![false; n];
         let mut needed_repack = vec![false; n];
+        let mut may_be_needed = vec![false; n];
         for d in (self.layout.deps..n).rev() {
             if !self.lane.selected[d] {
                 continue;
@@ -3063,6 +3113,11 @@ impl<'a> Zygote<'a> {
             if needed_elab[d] || to_elab {
                 for &j in &self.lane.imports[d] {
                     needed_elab[j] = true;
+                }
+            }
+            if may_be_needed[d] || !self.lane.is_published(d) {
+                for &j in &self.lane.imports[d] {
+                    may_be_needed[j] = true;
                 }
             }
             let to_repack = self.exact_required[d] && self.lane.is_published(d) && self.iface_hit[d];
@@ -3103,7 +3158,9 @@ impl<'a> Zygote<'a> {
             &mut self.ws_kernel_capture,
             |k| self.lane.is_published(k),
             |k| needed_elab[k] || needed_repack[k],
+            |k| may_be_needed[k],
             |k| planned_repack[k],
+            MIN_WS_KERNEL_IMAGE_MODULES,
         );
         let mut batch: Vec<BatchItem> = Vec::new();
         let mut skipped_published: Vec<usize> = Vec::new();
@@ -3343,11 +3400,19 @@ impl<'a> Zygote<'a> {
         if deferred_repack || newly_installable || withdrew || deferred_for_ws_capture {
             self.install_stamp = (u64::MAX, 0);
         }
-        self.finish_install_housekeeping(installed_elab, installed_kernel, installed_before, paused, remaining);
+        let needed_targets_ready = deferred_for_ws_capture
+            && self.ws_kernel_capture.as_ref().is_some_and(|c| {
+                !c.started
+                    && c.cached_prefix_only
+                    && !c.target_indices.iter().any(|&k| (needed_elab[k] || needed_repack[k]) && !self.is_kernel_settled(k))
+            });
+        self.finish_install_housekeeping(installed_elab, installed_kernel, installed_before, paused, remaining, needed_targets_ready);
         let ws_capture_unblocked = deferred_for_ws_capture
             && (empty_held_batch
                 || self.ws_kernel_capture.as_ref().is_none_or(|c| {
-                    c.started || !c.defer_non_targets || c.target_indices.iter().all(|&k| self.is_kernel_settled(k))
+                    c.started
+                        || !c.defer_non_targets
+                        || !c.target_indices.iter().any(|&k| (needed_elab[k] || needed_repack[k]) && !self.is_kernel_settled(k))
                 }));
         paused || newly_installable || withdrew || deferred_ready || ws_capture_unblocked
     }
@@ -3363,6 +3428,10 @@ impl<'a> Zygote<'a> {
         let mut reclaimed = false;
         if let Some(res) = self.cx.e.m.with_live_kernel(|kernel| kernel.drain_ready()) {
             res.unwrap_or_else(|e| panic!("zygote kernel import failed: {e}"));
+        }
+        if self.pending_dep_write.as_ref().is_some_and(|w| w.is_done(&mut self.cx.e.m.kernel)) {
+            let dep_write = self.pending_dep_write.take().unwrap();
+            dep_write.finish(&mut self.cx.e.m.kernel);
         }
         if let Some(pending) = &self.pending_kernel_restage {
             let current_pid = self.cx.e.m.kernel.as_ref().and_then(|k| k.worker_pid());
@@ -3528,6 +3597,7 @@ impl<'a> Zygote<'a> {
     /// Keeping at most one restage in flight bounds temporary anon + file memory spikes during peak lane concurrency.
     fn any_restage_in_flight(&self) -> bool {
         self.pending_kernel_restage.is_some()
+            || self.pending_dep_write.is_some()
             || self.pending_simp_restage.is_some()
             || self.pending_inst_restage.is_some()
     }
@@ -3914,11 +3984,15 @@ impl<'a> Zygote<'a> {
     /// asynchronously write the prefix's `kernel.image` + `ws-manifest.bin` on a worker thread so subsequent builds
     /// and sibling targets map it directly.
     fn try_capture_ws_kernel_image(&mut self) {
-        self.try_capture_ws_kernel_image_inner(false);
+        self.try_capture_ws_kernel_image_inner(false, false);
     }
 
-    fn try_capture_ws_kernel_image_inner(&mut self, at_shutdown: bool) {
-        if self.cx.e.m.kernel.is_none() || self.any_restage_in_flight() {
+    fn try_capture_ws_kernel_image_inner(&mut self, at_shutdown: bool, needed_targets_ready: bool) {
+        if self.cx.e.m.kernel.is_none()
+            || self.pending_kernel_restage.is_some()
+            || self.pending_simp_restage.is_some()
+            || self.pending_inst_restage.is_some()
+        {
             return;
         }
         if !at_shutdown && self.dep_kernel_cache.is_some() && !self.dep_kernel_boundary_done {
@@ -3931,7 +4005,7 @@ impl<'a> Zygote<'a> {
         if capture.started {
             return;
         }
-        if !at_shutdown && !capture.target_indices.iter().all(|&k| self.is_kernel_settled(k)) {
+        if !at_shutdown && !needed_targets_ready && !capture.target_indices.iter().all(|&k| self.is_kernel_settled(k)) {
             return;
         }
         let dep_end = self.layout.dep_end;
@@ -4025,6 +4099,9 @@ impl<'a> Zygote<'a> {
             eprintln!("workspace kernel image dir skipped: {e}");
             return;
         }
+        if let Some(dep_write) = self.pending_dep_write.take() {
+            dep_write.finish(&mut self.cx.e.m.kernel);
+        }
         let Some(worker_pid) = self.cx.e.m.kernel.as_ref().and_then(|k| k.worker_pid()) else {
             return;
         };
@@ -4074,7 +4151,7 @@ impl<'a> Zygote<'a> {
     /// the image once elaboration finishes.
     pub(super) fn start_and_detach_ws_kernel_restage(&mut self) -> Option<DetachedWsKernelRestage> {
         if self.pending_kernel_restage.is_none() {
-            self.try_capture_ws_kernel_image_inner(true);
+            self.try_capture_ws_kernel_image_inner(true, false);
         }
         if !self.pending_kernel_restage.as_ref().is_some_and(|p| matches!(p.cache_target, Some(KernelCacheTarget::Workspace { .. }))) {
             return None;
@@ -4086,7 +4163,7 @@ impl<'a> Zygote<'a> {
     /// workspace modules settled without an earlier trigger) and publish it.
     pub(super) fn finish_pending_ws_kernel_restage(&mut self) {
         if self.pending_kernel_restage.is_none() {
-            self.try_capture_ws_kernel_image_inner(true);
+            self.try_capture_ws_kernel_image_inner(true, false);
         }
         if !self.pending_kernel_restage.as_ref().is_some_and(|p| matches!(p.cache_target, Some(KernelCacheTarget::Workspace { .. }))) {
             return;
@@ -7459,30 +7536,48 @@ mod stand_in_validation_tests {
             false,
             true,
         ));
-        // While a cached prefix target is still unsettled, hold non-targets.
+        // While targets are only reachable from an upstream unpublished module (not yet `is_needed`),
+        // do not hold non-targets yet and keep `defer_non_targets` armed for when they become needed.
+        assert!(!should_hold_non_targets_for_ws_capture(
+            &mut cap,
+            |k| matches!(k, 2 | 3),
+            |_| false,
+            |k| matches!(k, 2 | 3),
+            |_| false,
+            2,
+        ));
+        assert!(cap.as_ref().is_some_and(|c| c.defer_non_targets && c.target_indices == vec![2, 3]));
+        // Once targets become needed and at least one is unsettled, hold non-targets.
         assert!(should_hold_non_targets_for_ws_capture(
             &mut cap,
             |k| matches!(k, 2 | 3),
             |k| matches!(k, 2 | 3),
+            |k| matches!(k, 2 | 3),
             |k| k == 2,
+            2,
         ));
         assert!(cap.is_some());
-        // Once all targets are kernel-settled, stop holding non-targets.
+        // Once all needed targets are kernel-settled, stop holding non-targets.
         assert!(!should_hold_non_targets_for_ws_capture(
             &mut cap,
             |k| matches!(k, 2 | 3),
             |k| matches!(k, 2 | 3),
             |k| matches!(k, 2 | 3),
+            |k| matches!(k, 2 | 3),
+            2,
         ));
         assert!(cap.is_some());
-        // If a target is no longer needed, disable deferral without dropping capture.
+        // If a target becomes neither needed nor reachable from any unpublished module, prune it;
+        // dropping below `min_targets` disables deferral without dropping capture.
         assert!(!should_hold_non_targets_for_ws_capture(
             &mut cap,
             |k| matches!(k, 2 | 3),
+            |k| k == 2,
             |k| k == 2,
             |_| false,
+            2,
         ));
-        assert!(cap.as_ref().is_some_and(|c| !c.defer_non_targets));
+        assert!(cap.as_ref().is_some_and(|c| !c.defer_non_targets && c.target_indices == vec![2]));
         // If a target withdraws (unpublished), cancel capture cleanly.
         let mut cap2 = Some(WsKernelCapture::new(
             PathBuf::from("/tmp/cache"),
@@ -7495,20 +7590,25 @@ mod stand_in_validation_tests {
             &mut cap2,
             |k| k == 2,
             |_| true,
+            |_| true,
             |_| false,
+            2,
         ));
         assert!(cap2.is_none());
     }
 }
 
 /// Whether `Zygote::install` should temporarily hold non-target modules until a cached-prefix
-/// `WsKernelCapture` settles, canceling capture if a target withdraws or disabling deferral if a target is
-/// not needed in this pass.
+/// `WsKernelCapture` settles, canceling capture if a target withdraws, pruning targets that are no longer
+/// needed or reachable from any unpublished module, and keeping deferral armed while targets are still
+/// reachable from an unpublished downstream module whose own cache lookup is pending.
 fn should_hold_non_targets_for_ws_capture(
     cap: &mut Option<WsKernelCapture>,
     is_published: impl Fn(usize) -> bool,
     is_needed: impl Fn(usize) -> bool,
+    may_be_needed: impl Fn(usize) -> bool,
     is_kernel_settled: impl Fn(usize) -> bool,
+    min_targets: usize,
 ) -> bool {
     let Some(c) = cap.as_ref() else { return false };
     if c.started || !c.defer_non_targets {
@@ -7518,11 +7618,13 @@ fn should_hold_non_targets_for_ws_capture(
         *cap = None;
         return false;
     }
-    if c.target_indices.iter().any(|&k| !is_needed(k)) {
-        cap.as_mut().unwrap().defer_non_targets = false;
+    let c = cap.as_mut().unwrap();
+    c.target_indices.retain(|&k| is_needed(k) || may_be_needed(k));
+    if c.target_indices.len() < min_targets {
+        c.defer_non_targets = false;
         return false;
     }
-    c.target_indices.iter().any(|&k| !is_kernel_settled(k))
+    c.target_indices.iter().any(|&k| is_needed(k) && !is_kernel_settled(k))
 }
 
 /// Whether `chain` (in topological order of `imports`) forms a non-empty strict dependency chain
