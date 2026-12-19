@@ -423,7 +423,7 @@ fn build_with(
             && reachable_names.as_ref().is_none_or(|allowed| allowed.contains(m.as_str()))
             && serde_json::from_str::<Precompile>(row.get()).expect("a resolved module's precompile flag").precompile)
         .map(|(m, _)| m.clone()));
-    crate::elab::lean_meta::precompiled::set_startup_scope(reachable_names);
+    crate::elab::lean_meta::precompiled::set_startup_scope(reachable_names.clone());
     // A running program may import any module of its set at run time (`Lean.importModules`): its run maps them all, and
     // runs at start the initializers of its static imports alone.
     let direct_roots = || -> Vec<String> {
@@ -610,7 +610,7 @@ fn build_with(
     });
     crate::elab::lean_meta::set_multi_module_build(uncached_build_count >= 16 && !bundled);
     crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images);
-    crate::elab::lean_meta::set_direct_imports(direct_fallback);
+    crate::elab::lean_meta::set_direct_imports(direct_fallback.zip(reachable_names));
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
     phase = i0;

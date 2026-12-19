@@ -5778,6 +5778,26 @@ def answer : Nat := 2
 elab "cdsr_collide_answer" : term => return mkNatLit answer
 end SharedMeta
 LEAN
+  cat > "$cdsr_dir/dep/Dep/CollideInitA.lean" <<'LEAN'
+import Lean
+open Lean Elab Term
+namespace SharedInit
+def val : Nat := 41
+elab "cdsr_init_a_val" : term => return mkNatLit val
+end SharedInit
+LEAN
+  cat > "$cdsr_dir/dep/Dep/CollideInitB.lean" <<'LEAN'
+namespace SharedInit
+def mkVal : IO Nat := pure 99
+initialize val : Nat ← mkVal
+end SharedInit
+LEAN
+  cat > "$cdsr_dir/dep/Dep/LoneExport.lean" <<'LEAN'
+namespace DepLone
+@[export cdsr_lone_export_sym]
+def loneImpl (_ : Unit) : Nat := 123
+end DepLone
+LEAN
   cat > "$cdsr_dir/dep/PreDep.lean" <<'LEAN'
 namespace PreDep
 @[extern "cdsr_predep_val"]
@@ -5826,6 +5846,39 @@ LEAN
   cat > "$cdsr_dir/app/App/OnlyB.lean" <<'LEAN'
 import Dep.CollideB
 theorem collide_b_wins : cdsr_collide_answer = 2 := rfl
+LEAN
+  cat > "$cdsr_dir/app/App/OnlyInitA.lean" <<'LEAN'
+import Dep.CollideInitA
+theorem collide_init_a_ok : cdsr_init_a_val = 41 := rfl
+LEAN
+  cat > "$cdsr_dir/app/App/UseInitB.lean" <<'LEAN'
+import Dep.CollideInitB
+def useInitB : Nat := SharedInit.val
+LEAN
+  cat > "$cdsr_dir/app/App/UseLoneExport.lean" <<'LEAN'
+import Dep.LoneExport
+def useLoneExport : Nat := DepLone.loneImpl ()
+LEAN
+  cat > "$cdsr_dir/app/App/WsShadow.lean" <<'LEAN'
+import Dep.Plain
+import Lean
+open Lean Elab Term
+namespace SharedMeta
+def answer : Nat := 77
+elab "cdsr_ws_shadow_answer" : term => return mkNatLit answer
+end SharedMeta
+LEAN
+  cat > "$cdsr_dir/app/App/WsShadowUse.lean" <<'LEAN'
+import App.WsShadow
+theorem ws_shadow_wins : cdsr_ws_shadow_answer = 77 := rfl
+LEAN
+  cat > "$cdsr_dir/app/App/WsLoneExtern.lean" <<'LEAN'
+import Dep.Plain
+namespace WsLone
+@[extern "cdsr_lone_export_sym"]
+opaque missingSym : Unit → Nat
+def runMissing : Nat := missingSym ()
+end WsLone
 LEAN
   cat > "$cdsr_dir/app/App/UsesPre.lean" <<'LEAN'
 import PreDep
@@ -5880,6 +5933,44 @@ LEAN
     echo "App.OnlyB unexpectedly loaded unrelated precompiled dependency PreDep"
     exit 1
   fi
+
+  # 3b. Edit App.OnlyInitA (imports CollideInitA where CollideInitB later attaches [init] to the same name):
+  # must fall back and evaluate CollideInitA's normal nullary declaration (41) instead of treating it uninitialized.
+  printf '\n-- edit onlyinita\n' >> "$cdsr_dir/app/App/OnlyInitA.lean"
+  (cd "$cdsr_dir/app" && CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.OnlyInitA) > "$cdsr_dir/leap-onlyinita.log" 2>&1
+  if [ -e "$marker" ]; then
+    echo "App.OnlyInitA unexpectedly loaded unrelated precompiled dependency PreDep"
+    exit 1
+  fi
+
+  # 3c. Edit App.WsShadowUse (imports workspace App.WsShadow defining SharedMeta.answer = 77 over Dep.Plain):
+  # must NOT inherit unimported Dep.CollideA's head (1) AND must still reuse the canonical startup/ cache.
+  startup_before_ws=$(ls -1 "$HOME/.cache/leap/startup" | sort)
+  printf '\n-- edit wsshadow\n' >> "$cdsr_dir/app/App/WsShadowUse.lean"
+  (cd "$cdsr_dir/app" && CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.WsShadowUse) > "$cdsr_dir/leap-wsshadow.log" 2>&1
+  if [ -e "$marker" ]; then
+    echo "App.WsShadowUse unexpectedly loaded unrelated precompiled dependency PreDep"
+    exit 1
+  fi
+  if [ "$startup_before_ws" != "$(ls -1 "$HOME/.cache/leap/startup" | sort)" ]; then
+    echo "App.WsShadowUse created a new startup/ cache entry instead of reusing the canonical dependency set cache"
+    exit 1
+  fi
+
+  # 3d. Workspace extern whose only @[export] lives in unrelated Dep.LoneExport must NOT resolve to Dep.LoneExport.
+  cat > "$cdsr_dir/app/App/WsLoneUse.lean" <<'LEAN'
+import App.WsLoneExtern
+#eval WsLone.runMissing
+LEAN
+  if (cd "$cdsr_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.WsLoneUse) > "$cdsr_dir/leap-lone.log" 2>&1; then
+    echo "App.WsLoneUse unexpectedly resolved extern from unrelated Dep.LoneExport:"
+    cat "$cdsr_dir/leap-lone.log"
+    exit 1
+  fi
+  rm -f "$cdsr_dir/app/App/WsLoneUse.lean"
 
   # 4b. Positive check: editing App.UsesPre (which DOES import PreDep) loads PreDep's native library.
   printf '\n-- edit usespre\n' >> "$cdsr_dir/app/App/UsesPre.lean"

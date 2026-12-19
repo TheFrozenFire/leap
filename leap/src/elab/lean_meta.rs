@@ -927,8 +927,8 @@ thread_local! {
     /// The modules a file build's meta layer imports (its dependencies' roots), given before the meta layer loads.
     static IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
     /// When `IMPORTS` was expanded to canonical external-layer roots, the target's actual direct dependency roots
-    /// so startup can fall back if an unrelated external module collides in IR or `@[export]` resolution.
-    static DIRECT_IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+    /// and reachable module closure so startup can fall back on cross-module collisions and mask out-of-scope images.
+    static DIRECT_IMPORTS: std::cell::RefCell<Option<(Vec<String>, rustc_hash::FxHashSet<String>)>> = const { std::cell::RefCell::new(None) };
     /// The modules whose import closure's images run their initializers when a file build's runtime starts, with the
     /// meta layer's own (`LeapMeta`'s import closure): stock `lean`'s ([`STOCK_STARTUP_ROOTS`]), with `LeapServer` in
     /// the language server, or a running program's static imports. The other images' regular initializers wait for an
@@ -2367,23 +2367,33 @@ impl<C: Core> Meta<C> {
             }
         };
         log_meta("load_rt");
-        if run_initializers
-            && !rt.ir_collisions.is_empty()
-            && let Some(direct_names) = DIRECT_IMPORTS.with(|d| d.borrow().clone())
+        let startup_runs = run_initializers.then(|| {
+            initialized_at_start(&im, STARTUP_ROOTS.with(|c| c.borrow().clone()).as_deref())
+        });
+        let mut active_scope: Option<Vec<bool>> = None;
+        if let Some(runs_ref) = &startup_runs
+            && let Some((direct_names, reachable_names)) = DIRECT_IMPORTS.with(|d| d.borrow().clone())
         {
-            let mut scope = STARTUP_ROOTS
-                .with(|r| r.borrow().clone())
-                .unwrap_or_else(|| STOCK_STARTUP_ROOTS.iter().map(|s| (*s).to_string()).collect());
-            scope.extend(direct_names.iter().cloned());
-            let in_direct = initialized_at_start(&im, Some(&scope));
-            if rt.ir_collisions.iter().any(|&(other, affected)| {
-                !in_direct.get(other as usize).copied().unwrap_or(false)
-                    && in_direct.get(affected as usize).copied().unwrap_or(false)
-            }) {
+            let in_scope: Vec<bool> = (0..im.modules().len())
+                .map(|i| runs_ref[i] || reachable_names.contains(&lean_rt::name::to_string(im.module_name(i))))
+                .collect();
+            let dup_hit = rt.ir_dup_collisions.iter().any(|&(a, b)| {
+                in_scope.get(a as usize).copied().unwrap_or(false)
+                    || in_scope.get(b as usize).copied().unwrap_or(false)
+            });
+            let link_hit = rt.extern_links.iter().any(|&(provider, consumer)| {
+                !in_scope.get(provider as usize).copied().unwrap_or(false)
+                    && in_scope.get(consumer as usize).copied().unwrap_or(false)
+            });
+            if dup_hit || link_hit {
                 drop((rt, im));
                 DIRECT_IMPORTS.with(|d| *d.borrow_mut() = None);
                 let fallback_images = load_images(path, direct_names);
                 return Self::from_images_with_initialization(path, fallback_images, RuntimeInitialization::Run);
+            }
+            if in_scope.iter().any(|&ok| !ok) {
+                rt.restrict_imported_modules(&im, &in_scope);
+                active_scope = Some(in_scope);
             }
         }
         release_dependency_images();
@@ -2529,17 +2539,20 @@ impl<C: Core> Meta<C> {
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|| std::env::current_exe().expect("the toolchain executable").display().to_string())
         };
-        if run_initializers {
+        if let Some(runs) = startup_runs {
             // The images of the startup roots' closure run their initializers now ([`STARTUP_ROOTS`]). The regular
             // ones of the others wait for an import that reaches them, their declarations uninitialized until then;
             // their builtin ones never run, as an executable's unlinked modules' do not: such a declaration is its
             // body's value, as in stock's interpreter.
-            let runs = initialized_at_start(&rt.host.im, STARTUP_ROOTS.with(|c| c.borrow().clone()).as_deref());
             let origins = std::mem::take(&mut rt.init_origins);
             if !origins.is_empty() {
                 assert_eq!(origins.len(), rt.init_order.len(), "an origin for each imported initializer");
                 let order = std::mem::take(&mut rt.init_order);
                 for (f, (image, regular)) in order.into_iter().zip(origins) {
+                    if active_scope.as_ref().is_some_and(|s| !s.get(image).copied().unwrap_or(false)) {
+                        rt.inits.remove(&f);
+                        continue;
+                    }
                     if regular {
                         rt.host.imported_regular_inits.insert(f);
                     }
@@ -5836,10 +5849,10 @@ pub fn set_build_imports(names: &[String], startup: Vec<String>, build_modules: 
     DEPENDENCY_IMAGES.with(|d| *d.borrow_mut() = dependencies.into_iter().collect());
 }
 
-/// Record the target's actual direct dependency roots when `set_build_imports` used a larger canonical
-/// root set, enabling fallback if an unrelated external image collides in IR or `@[export]` resolution.
-pub fn set_direct_imports(names: Option<Vec<String>>) {
-    DIRECT_IMPORTS.with(|d| *d.borrow_mut() = names);
+/// Record the target's actual direct dependency roots and reachable module closure when `set_build_imports`
+/// used a larger canonical root set, enabling collision fallback and out-of-scope IR/export masking.
+pub fn set_direct_imports(scope: Option<(Vec<String>, rustc_hash::FxHashSet<String>)>) {
+    DIRECT_IMPORTS.with(|d| *d.borrow_mut() = scope);
 }
 
 /// The image of `module`, a module the build's dependency set built, made from its artifact: each `.olean` part a
