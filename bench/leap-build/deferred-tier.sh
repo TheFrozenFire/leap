@@ -147,15 +147,19 @@ same_messages() {
   [ -n "$(messages "$2" "$3")" ] || { cat "$2" >&2; fail "$2 has no message of $3"; }
   diff <(messages "$1" "$3") <(messages "$2" "$3") >&2 || fail "$1 has other messages of $3 than the online build's $2"
 }
-# reproduced: how many evicted artifacts a source build made again, whole at their place.
+# reproduced: how many evicted artifacts a source build made again, whole at their place: longer than their records'
+# cut.
 reproduced() {
   python3 - "$HOME/.cache/leap" <<'PY'
-import os, sys
+import json, os, sys
 cache = sys.argv[1]
 log = os.path.join(cache, 'partial', 'evictions')
 hashes = set(open(log).read().split()) if os.path.exists(log) else set()
-whole = [h for h in hashes if os.path.exists(os.path.join(cache, 'artifacts', h + '.oleap'))]
-print(f'{len(whole)} of {len(hashes)}')
+def whole(h):
+    path = os.path.join(cache, 'artifacts', h + '.oleap')
+    cut = json.load(open(os.path.join(cache, 'partial', h + '.json')))['cut']
+    return os.path.exists(path) and os.path.getsize(path) > cut
+print(f'{sum(whole(h) for h in hashes)} of {len(hashes)}')
 PY
 }
 

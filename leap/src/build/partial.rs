@@ -137,6 +137,12 @@ fn record_failure(file: &Path, failed: &Failed) -> std::io::Result<()> {
 
 /// The failures recorded in `file` ([`record_failure`]), which it then forgets.
 pub(crate) fn take_failures(file: &Path) -> Result<Vec<Failed>, String> {
+    read_failures(file, true)
+}
+
+/// The failures recorded in `file` ([`record_failure`]), forgotten with `take`; else kept for the other readers of a
+/// file that a process they share recorded its failures in (a language server's template's).
+pub(crate) fn read_failures(file: &Path, take: bool) -> Result<Vec<Failed>, String> {
     let f = match std::fs::OpenOptions::new().read(true).write(true).open(file) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -144,7 +150,7 @@ pub(crate) fn take_failures(file: &Path) -> Result<Vec<Failed>, String> {
     };
     f.lock().map_err(|e| format!("{}: {e}", file.display()))?;
     let text = std::io::read_to_string(&f).map_err(|e| format!("{}: {e}", file.display()))?;
-    f.set_len(0).map_err(|e| format!("{}: {e}", file.display()))?;
+    if take { f.set_len(0).map_err(|e| format!("{}: {e}", file.display()))?; }
     text.lines().map(|l| serde_json::from_str(l).map_err(|e| format!("{}: {e}", file.display()))).collect()
 }
 
@@ -159,11 +165,12 @@ pub(crate) enum Eviction {
     Stuck,
 }
 
-/// The failures recorded in `file` ([`take_failures`]) recorded as this process's own ([`EVICT_VAR`]'s file, or
-/// [`report_failures_to`]'s): whether there were any, which the command that set it evicts.
+/// The failures recorded in `file`, a language server's template's, which other workers of it read too
+/// ([`read_failures`]), recorded as this process's own ([`EVICT_VAR`]'s file, or [`report_failures_to`]'s): whether
+/// there were any, which the command that set it evicts.
 pub(crate) fn forward_failures(file: &Path) -> bool {
     let own = FAILURE_FILE_OF.lock().ok().and_then(|f| f.clone()).map(|(_, e)| e.into_os_string()).or_else(|| std::env::var_os(EVICT_VAR));
-    let (Some(own), Ok(failures)) = (own, take_failures(file)) else { return false };
+    let (Some(own), Ok(failures)) = (own, read_failures(file, false)) else { return false };
     !failures.is_empty() && failures.iter().all(|f| record_failure(Path::new(&own), f).is_ok())
 }
 
@@ -173,7 +180,8 @@ pub(crate) fn forward_failures(file: &Path) -> bool {
 /// place in the user's store (`user_cache::link`), which the record's other links then become ([`whole`]).
 pub(crate) fn evict(cache: &Path, hash: &Hash) -> Result<Eviction, String> {
     let _lock = lock(cache, hash)?;
-    let Some(record) = record(cache, hash)? else { return Ok(Eviction::Settled) };
+    // Without its record, it was never partial here, or its record is gone: nothing to evict.
+    let Some(record) = record(cache, hash)? else { return Ok(Eviction::Stuck) };
     let path = crate::artifact::path(&cache.join("artifacts"), hash);
     match std::fs::metadata(&path) {
         Ok(m) if m.len() == record.cut => {}
@@ -218,11 +226,16 @@ pub(crate) fn evictions(cache: &Path) -> u64 {
 /// telling of each marked one with `tell`: whether any was evicted or settled, which `retried` then holds, so that
 /// running again makes progress; else the message of the last failure, which stands. Each artifact counts once, so that
 /// running again ends.
-pub(crate) fn evict_failed(file: &Path, retried: &mut std::collections::BTreeSet<String>, mut tell: impl FnMut(&str)) -> Result<(), Option<String>> {
+pub(crate) fn evict_failed(file: &Path, retried: &mut std::collections::BTreeSet<String>, tell: impl FnMut(&str)) -> Result<(), Option<String>> {
     let failures = take_failures(file).map_err(|e| Some(format!("error: the leap cache: {e}")))?;
+    evict_failures(&failures, retried, tell)
+}
+
+/// [`evict_failed`] of the failures `failures`.
+pub(crate) fn evict_failures(failures: &[Failed], retried: &mut std::collections::BTreeSet<String>, mut tell: impl FnMut(&str)) -> Result<(), Option<String>> {
     let cache = crate::artifact::user_cache();
     let mut progress = false;
-    for f in &failures {
+    for f in failures {
         if retried.contains(&f.artifact) { continue; }
         let Ok(hash) = crate::artifact::of_hex(&f.artifact) else { continue };
         match evict(&cache, &hash) {

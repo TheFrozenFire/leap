@@ -8057,7 +8057,7 @@ fn quiet_build_with_poll(
 /// process's end, the run. Its exit status is the command's.
 fn rerun_past_cache_misses() -> i32 {
     use std::os::unix::process::{CommandExt, ExitStatusExt};
-    let evict = std::env::temp_dir().join(format!("leap-cache-evict-{}-{}", std::process::id(), unique_suffix()));
+    let evict = std::env::temp_dir().join(format!("leap-cache-evict-{}", unique_suffix()));
     let _ = std::fs::remove_file(&evict);
     let mut argv = std::env::args_os();
     let arg0 = argv.next().expect("the command's name");
@@ -8090,15 +8090,23 @@ fn rerun_past_cache_misses() -> i32 {
 }
 
 /// The exit status of `child`, a run of this command ([`rerun_past_cache_misses`]), once it ends: on its own, or, a
-/// signal to this process having gone unanswered for a grace period, killed.
+/// signal to this process having gone unanswered for a grace period, killed. A `SIGTERM`, which a terminal does not
+/// send to the run as it does `SIGINT`, the run gets too.
 fn wait_through_signals(child: &mut std::process::Child) -> std::process::ExitStatus {
     const GRACE: std::time::Duration = std::time::Duration::from_secs(5);
     let mut signalled: Option<std::time::Instant> = None;
     loop {
         if let Some(status) = child.try_wait().unwrap_or_else(|e| fail(&format!("wait for the build: {e}"))) { return status; }
-        if leap_sys::process::received_signal() != 0 && signalled.get_or_insert_with(std::time::Instant::now).elapsed() > GRACE {
-            let _ = child.kill();
-            return child.wait().unwrap_or_else(|e| fail(&format!("wait for the build: {e}")));
+        let sig = leap_sys::process::received_signal();
+        if sig != 0 {
+            let at = *signalled.get_or_insert_with(|| {
+                if sig == libc::SIGTERM { let _ = leap_sys::process::terminate(child.id() as i32); }
+                std::time::Instant::now()
+            });
+            if at.elapsed() > GRACE {
+                let _ = child.kill();
+                return child.wait().unwrap_or_else(|e| fail(&format!("wait for the build: {e}")));
+            }
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
