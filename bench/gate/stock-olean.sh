@@ -5970,6 +5970,11 @@ LEAN
     cat "$cdsr_dir/leap-lone.log"
     exit 1
   fi
+  if ! grep -q 'missing primitive WsLone\.missingSym' "$cdsr_dir/leap-lone.log"; then
+    echo "App.WsLoneUse failed for unexpected reason:"
+    cat "$cdsr_dir/leap-lone.log"
+    exit 1
+  fi
   rm -f "$cdsr_dir/app/App/WsLoneUse.lean"
 
   # 4b. Positive check: editing App.UsesPre (which DOES import PreDep) loads PreDep's native library.
