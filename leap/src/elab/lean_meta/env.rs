@@ -5749,17 +5749,15 @@ fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: Ref<'_>) -> Optio
         return None;
     }
     candidates.sort_unstable_by_key(|&(_, idx)| idx);
+    // `ir_owners` keys a name by the hash of its dotted form, which names only one name unless a component holds a
+    // dot, is empty or is all digits: only then does the module's IR itself say whether it declares `n`.
     let native_n = super::syntax::native_name_ref(&mut rt.host, n);
-    let ambiguous = has_ambiguous_dotted_component(&rt.elab().m.st_ref().names, native_n);
+    if !has_ambiguous_dotted_component(&rt.elab().m.st_ref().names, native_n) {
+        return Some(candidates[0].1);
+    }
     for (id, idx) in candidates {
-        if ambiguous {
-            ensure_module_ir_by_id(rt, id);
-        }
-        if rt.host.exts.module_ir_entries.get(&id).is_some() {
-            if find_ir_decl_in_module(rt, id, n).is_some() {
-                return Some(idx);
-            }
-        } else {
+        ensure_module_ir_by_id(rt, id);
+        if rt.host.exts.module_ir_entries.get(&id).is_none() || find_ir_decl_in_module(rt, id, n).is_some() {
             return Some(idx);
         }
     }
