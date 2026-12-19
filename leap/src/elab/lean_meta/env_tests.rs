@@ -926,9 +926,9 @@ fn contains_imported_fast_path_respects_exporting_extra_and_async_realized() {
             let env_async_priv = async_io.borrow().field(0).field(0).to_owned();
             let mut env_async_pub = env_async_priv.borrow().copy_ctor();
             env_async_pub.set_scalar_field::<u8>(13, 0, 1);
-            assert!(has_lean_async(Env::of(env_async_priv.borrow()).unwrap()),
+            assert!(has_lean_async(super::Env::of(env_async_priv.borrow()).unwrap()),
                 "addConstAsync mainEnv must report has_lean_async == true");
-            assert!(has_lean_async(Env::of(env_async_pub.borrow()).unwrap()),
+            assert!(has_lean_async(super::Env::of(env_async_pub.borrow()).unwrap()),
                 "exporting view of addConstAsync mainEnv must report has_lean_async == true");
 
             for env_async in [&env_async_priv, &env_async_pub] {
@@ -949,7 +949,7 @@ fn contains_imported_fast_path_respects_exporting_extra_and_async_realized() {
             );
             let mut env_async_erased_pub = env_async_erased_priv.borrow().copy_ctor();
             env_async_erased_pub.set_scalar_field::<u8>(13, 0, 1);
-            assert!(has_lean_async(Env::of(env_async_erased_priv.borrow()).unwrap()));
+            assert!(has_lean_async(super::Env::of(env_async_erased_priv.borrow()).unwrap()));
             for env_erased in [&env_async_erased_priv, &env_async_erased_pub] {
                 for _ in 0..2 {
                     assert_eq!(call_contains(rt, env_erased, &nat_name, 1), 0);
