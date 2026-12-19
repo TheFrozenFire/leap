@@ -2001,9 +2001,7 @@ impl<H: Host> Rt<H> {
 
     /// Clear cached fast dispatch and inlining state for `f` so a subsequent call re-dispatches from `self.fns[f]`.
     pub fn reset_entry(&mut self, f: u32) {
-        if (f as usize) < self.entry.len() {
-            self.entry[f as usize] = Entry::Slow;
-        }
+        self.entry.set_slow(f as usize);
         self.inline_bodies.remove(&f);
     }
 

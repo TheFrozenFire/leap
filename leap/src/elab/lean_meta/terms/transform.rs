@@ -89,7 +89,9 @@ pub(in crate::elab::lean_meta) struct UnfoldCache {
 }
 
 #[cfg(test)]
-static UNFOLD_NATIVE_VISITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    static UNFOLD_NATIVE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 impl UnfoldCache {
     fn lookup<C: Core>(rt: &mut Rt<H<C>>, slot: usize, e: E, hash: u32) -> R<Option<Obj<lean::Expr>>> {
@@ -152,7 +154,7 @@ impl UnfoldReducible<'_> {
 
     fn visit<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: E, depth: usize, max_depth: usize) -> R<UnfoldStep> {
         #[cfg(test)]
-        UNFOLD_NATIVE_VISITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        UNFOLD_NATIVE_VISITS.with(|c| c.set(c.get() + 1));
         let hash = expr_data(rt, e)? as u32;
         if let Some(value) = UnfoldCache::lookup(rt, self.cache_slot, e, hash)? {
             return Ok(UnfoldStep::Expr(value));
@@ -613,11 +615,11 @@ mod tests {
                     fun(rt, VISIT),
                 ];
                 for (idx, term) in [c_nat.clone(), app1.clone(), app2.clone(), lam.clone(), shared_under_binder.clone()].into_iter().enumerate() {
-                    let ref_before = UNFOLD_NATIVE_VISITS.load(std::sync::atomic::Ordering::Relaxed);
+                    let ref_before = UNFOLD_NATIVE_VISITS.with(|c| c.get());
                     let args = (term.clone(), mctx.borrow(), ms.borrow(), ctx.borrow(), cs.borrow(), Erased);
                     let expected = lean(rt, unfold_fn, &disabled, args).unwrap();
                     assert_eq!(
-                        UNFOLD_NATIVE_VISITS.load(std::sync::atomic::Ordering::Relaxed),
+                        UNFOLD_NATIVE_VISITS.with(|c| c.get()),
                         ref_before,
                         "reference run must not execute native UnfoldReducible"
                     );
@@ -625,7 +627,7 @@ mod tests {
                     let actual = rt.call_fn(unfold_fn, args2).unwrap();
                     if idx > 0 {
                         assert!(
-                            UNFOLD_NATIVE_VISITS.load(std::sync::atomic::Ordering::Relaxed) > ref_before,
+                            UNFOLD_NATIVE_VISITS.with(|c| c.get()) > ref_before,
                             "specialized UnfoldReducible path must execute for reducible term #{idx}"
                         );
                     }
@@ -639,16 +641,20 @@ mod tests {
                 // (specifically where `app2` is cached shallowly and reused under nested binders).
                 for max_d in 1usize..=8 {
                     let tight = core_context(rt, max_d);
-                    let ref_before = UNFOLD_NATIVE_VISITS.load(std::sync::atomic::Ordering::Relaxed);
+                    let ref_before = UNFOLD_NATIVE_VISITS.with(|c| c.get());
                     let args = (shared_under_binder.clone(), mctx.borrow(), ms.borrow(), tight.borrow(), cs.borrow(), Erased);
                     let expected = lean(rt, unfold_fn, &disabled, args).unwrap();
                     assert_eq!(
-                        UNFOLD_NATIVE_VISITS.load(std::sync::atomic::Ordering::Relaxed),
+                        UNFOLD_NATIVE_VISITS.with(|c| c.get()),
                         ref_before,
                         "tight depth {max_d} reference run must not execute native UnfoldReducible"
                     );
                     let args2 = (shared_under_binder.clone(), mctx.borrow(), ms.borrow(), tight.borrow(), cs.borrow(), Erased);
                     let actual = rt.call_fn(unfold_fn, args2).unwrap();
+                    assert!(
+                        UNFOLD_NATIVE_VISITS.with(|c| c.get()) > ref_before,
+                        "tight depth {max_d} native run must execute specialized UnfoldReducible"
+                    );
                     match (expected.borrow().ok(), actual.borrow().ok()) {
                         (Some(e_ok), Some(a_ok)) => {
                             assert!(super::queries::expr_eq(rt, e_ok, a_ok, true).unwrap(), "tight depth {max_d} mismatch");
@@ -661,7 +667,7 @@ mod tests {
 
                 // In-place logged reducibility record on the same `env` pointer must invalidate `ReducibleTargetCache`.
                 let f_lean_name = Obj::<lean::Name>::of_str("UnfoldNativeTest.idNat");
-                let env_ref_now = cs.get(rt).env().to_owned();
+                let env_ref_now = cs.borrow().get(rt).env().to_owned();
                 assert!(super::queries::is_unfold_reducible_candidate(rt, env_ref_now.borrow(), f_lean_name.borrow()).unwrap());
                 let target_fn: Fun<(Ref<'static, lean::Expr>, Ref<'static, lean::CoreContext>, Ref<'static, StRef<lean::CoreState>>, Erased), Obj<IoResult<Any>>> = {
                     let f = fun(rt, "Lean.Meta.Sym.isUnfoldReducibleTarget");
