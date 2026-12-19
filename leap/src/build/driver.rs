@@ -2712,21 +2712,19 @@ impl DetachedDepKernelWrite {
         self.is_done_with_alive(alive)
     }
 
-    fn finish_bounded_with(
-        self,
+    fn wait_bounded_with(
+        &self,
         grace: std::time::Duration,
         mut is_done: impl FnMut(&Self) -> bool,
-        finish: impl FnOnce(Self),
-    ) -> Option<Self> {
+    ) -> bool {
         let deadline = std::time::Instant::now() + grace;
-        while !is_done(&self) {
+        while !is_done(self) {
             if std::time::Instant::now() >= deadline {
-                return Some(self);
+                return false;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        finish(self);
-        None
+        true
     }
 
     /// Wait briefly for an in-flight background workspace-prefix kernel image write to complete and publish
@@ -2734,11 +2732,11 @@ impl DetachedDepKernelWrite {
     /// [`DETACHED_DEP_WRITE_EXIT_GRACE`], so the caller shuts down the kernel worker before dropping the
     /// staging directory rather than blocking build exit for tens of seconds on an optional cache write.
     pub(super) fn finish_bounded(self, kernel: &mut Option<crate::kernel::worker::BuildKernel>) -> Option<Self> {
-        self.finish_bounded_with(
-            DETACHED_DEP_WRITE_EXIT_GRACE,
-            |w| w.is_done(kernel),
-            |w| w.finish(kernel),
-        )
+        if !self.wait_bounded_with(DETACHED_DEP_WRITE_EXIT_GRACE, |w| w.is_done(kernel)) {
+            return Some(self);
+        }
+        self.finish(kernel);
+        None
     }
 
     pub(super) fn finish(self, kernel: &mut Option<crate::kernel::worker::BuildKernel>) {
@@ -6268,7 +6266,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!("leap-dep-write-contend-{}-{nanos}", std::process::id()));
+        let test_name = format!("leap-dep-write-contend-{}-{nanos}", std::process::id());
+        let root = std::env::temp_dir().join(&test_name);
         let source = root.join("source");
         std::fs::create_dir_all(&source).unwrap();
         let cache_root = crate::build::cache::cache_root(&source);
@@ -6316,7 +6315,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(cache_root.join(&key));
         let _ = std::fs::remove_file(cache_root.join(format!("{key}.lease")));
         let _ = std::fs::remove_file(cache_root.join(format!("{key}.build")));
-        if std::env::var_os("LEAP_BUILD_CACHE").is_none() {
+        if cache_root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(&test_name))
+        {
             let _ = std::fs::remove_dir_all(&cache_root);
         }
         let _ = std::fs::remove_dir_all(&root);
@@ -6328,7 +6331,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!("leap-dep-write-delay-{}-{nanos}", std::process::id()));
+        let test_name = format!("leap-dep-write-delay-{}-{nanos}", std::process::id());
+        let root = std::env::temp_dir().join(&test_name);
         let source = root.join("source");
         std::fs::create_dir_all(&source).unwrap();
         let cache_root = crate::build::cache::cache_root(&source);
@@ -6352,28 +6356,29 @@ mod tests {
             manifest_meta: None,
         };
 
-        // While the image file has not yet appeared and the worker is still alive, finish_bounded_with
-        // returns Some(write) once the grace period elapses without publishing anything.
-        let mut finished_called = false;
+        // While the image file has not yet appeared and the worker is still alive, wait_bounded_with
+        // returns false once the grace period elapses without publishing anything.
         let t0 = std::time::Instant::now();
-        let unsettled = write.finish_bounded_with(
+        let ready = write.wait_bounded_with(
             std::time::Duration::from_millis(30),
             |w| w.is_done_with_alive(true),
-            |_| { finished_called = true; },
         );
-        assert!(!finished_called, "delayed write must not invoke finish after grace expires");
+        assert!(!ready, "delayed write must time out when grace expires");
         assert!(t0.elapsed() < std::time::Duration::from_secs(1), "exit wait must be bounded");
-        let unsettled = unsettled.expect("delayed write must return unsettled handle for post-shutdown cleanup");
         assert!(staging_dir.exists(), "staging dir stays alive until caller shuts down kernel worker");
         assert!(!cache_root.join(&key).exists(), "delayed write must not publish partial snapshot");
         assert!(!cache_root.join(format!("{key}.tmp")).exists(), "delayed write must not leave temp snapshot");
 
-        // Dropping the returned handle after kernel shutdown removes the staging directory and its lock file.
-        drop(unsettled);
+        // Dropping the unsettled handle after kernel shutdown removes the staging directory and its lock file.
+        drop(write);
         assert!(!staging_dir.exists(), "staging dir must be removed after shutdown drop");
         assert!(!staging_lock.exists(), "staging lock file must be removed after shutdown drop");
 
-        if std::env::var_os("LEAP_BUILD_CACHE").is_none() {
+        if cache_root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(&test_name))
+        {
             let _ = std::fs::remove_dir_all(&cache_root);
         }
         let _ = std::fs::remove_dir_all(&root);
