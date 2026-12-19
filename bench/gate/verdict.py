@@ -115,7 +115,7 @@ def checkpoints(out, failures):
         failures.append(('checkpoints', '', 'no result (see checkpoints.log)'))
         return
     r = json.loads(path.read_text())
-    if not r.get('completed') or r.get('passed', 0) == 0:
+    if not r.get('completed') or r.get('passed', 0) + r.get('failed', 0) == 0:
         failures.append(('checkpoints', '', first_line(r.get('detail')) or 'did not complete'))
         return
     names = r.get('failedTests') or []

@@ -99,13 +99,17 @@ python3 - "$out/checkpoints.log" "$rc" > "$out/result.json" <<'PY'
 import json, re, sys
 log = open(sys.argv[1], errors='replace').read()
 rc = int(sys.argv[2])
-m = re.search(r'^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed;', log, re.M)
+# The binary's own summary is the last one: a failing test's captured output may hold another's (a nested test run).
+results = re.findall(r'^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed;', log, re.M)
+m = results[-1] if results else None
 crashed = re.search(r"process didn't exit successfully:.*signal:", log)
-passed = int(m.group(1)) if m else 0
-failed = int(m.group(2)) if m else 0
+passed = int(m[0]) if m else 0
+failed = int(m[1]) if m else 0
 # libtest's list of the failing tests: the names indented under the last `failures:` line, before the result line.
 names = re.findall(r'^    (\S+)$', log.rsplit('\nfailures:\n', 1)[1].split('\ntest result:', 1)[0], re.M) if failed and '\nfailures:\n' in log else []
-completed = m is not None and crashed is None and passed > 0 and rc in (0, 101)
+# A run that ended as its summary says: exit 0 with no failure, 101 with some.
+consistent = (rc == 0 and failed == 0) or (rc == 101 and failed > 0)
+completed = m is not None and crashed is None and passed + failed > 0 and consistent
 if completed:
     detail = f"exit {rc}, {passed} passed, {failed} failed"
 else:
@@ -113,8 +117,10 @@ else:
         sig = crashed.group(0).strip()
     elif rc > 128:
         sig = f"signal {rc - 128}"
-    else:
+    elif m is None:
         sig = 'no test result line'
+    else:
+        sig = f"its summary says {passed} passed and {failed} failed"
     detail = f"checkpoints binary did not run to completion (exit {rc}; {sig})"
 print(json.dumps({"completed": completed, "exit": rc, "passed": passed, "failed": failed, "failedTests": names, "detail": detail}))
 sys.exit(0 if completed else 1)
