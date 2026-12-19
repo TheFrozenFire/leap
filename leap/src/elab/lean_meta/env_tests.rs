@@ -873,8 +873,8 @@ fn contains_imported_fast_path_respects_exporting_extra_and_async_realized() {
             let mut env_pub = env_priv.borrow().copy_ctor();
             env_pub.set_scalar_field::<u8>(13, 0, 1);
 
-            let contains_fn: lean_rt::typed::Fun<(Obj, Obj, u8), u8> =
-                rt.typed_fn(super::super::fun(rt, "Lean.Environment.contains"));
+            let contains_id = super::super::fun(rt, "Lean.Environment.contains");
+            let contains_fn: lean_rt::typed::Fun<(Obj, Obj, u8), u8> = rt.typed_fn(contains_id);
             let call_contains = |rt: &mut Rt<H<Native>>, env_obj: &Obj, nm: &Obj, skip: u8| -> u8 {
                 rt.call_fn(contains_fn, (env_obj.clone(), nm.clone(), skip)).unwrap()
             };
@@ -916,8 +916,9 @@ fn contains_imported_fast_path_respects_exporting_extra_and_async_realized() {
             // repeated lookups against the same environment (hitting `checked_env` with `no_lean_async = false`)
             // remain exact, and an `extra` overlay erasing `Nat` still returns 0 while keeping async hits.
             let lean_async_name = Obj::<lean::Name>::of_str("ContainsTest.leanAsyncOnly").erase();
+            let add_async_id = super::super::fun(rt, "Lean.Environment.addConstAsync");
             let add_async_fn: lean_rt::typed::Fun<(Obj, Obj, u8, Obj, u8, u8, lean_rt::typed::Erased), Obj> =
-                rt.typed_fn(super::super::fun(rt, "Lean.Environment.addConstAsync"));
+                rt.typed_fn(add_async_id);
             let async_io = rt.call_fn(
                 add_async_fn,
                 (env_priv.clone(), lean_async_name.clone(), 1, some_obj(Obj::scalar(1)), 1, 0, lean_rt::typed::Erased),
