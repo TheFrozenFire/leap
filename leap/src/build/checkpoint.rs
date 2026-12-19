@@ -1250,6 +1250,7 @@ pub(super) struct Zygote<'a> {
     repack_stats: (usize, u64, u64, u64),
 }
 
+#[derive(Clone)]
 struct RepackSettled {
     store: PathBuf,
     hash: crate::artifact::Hash,
