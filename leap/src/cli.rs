@@ -3489,12 +3489,12 @@ impl Workspace {
         }
         let run_tag = unique_suffix();
         // Under `--olean-only` or `--no-targets`, never prepare a native sysroot or trigger inline native builds in `LakeOptions meta`.
-        let (natives_sysroot_arg, natives_out_opt) = if cfg.olean_only || is_no_targets {
-            (String::new(), None)
+        let (natives_sysroot_arg, natives_search_opt, natives_out_opt) = if cfg.olean_only || is_no_targets {
+            (String::new(), None, None)
         } else {
-            let (sysroot, _search) = self.prepare_lake_sysroot(&leap);
+            let (sysroot, search) = self.prepare_lake_sysroot(&leap);
             let out = self.state.join(format!("natives-built-{run_tag}.json"));
-            (sysroot.display().to_string(), Some(out))
+            (sysroot.display().to_string(), Some(search), Some(out))
         };
         let inline_stock_eligible = !is_no_targets && !cfg.no_olean && self.has_lake_build();
         let stock_list_opt = inline_stock_eligible.then(|| self.state.join(format!("stock-modules-{run_tag}.txt")));
@@ -3537,6 +3537,11 @@ impl Workspace {
             run_env.push(("LEAP_OBSERVED_AFTER_RENAME", natives_out_abs.display().to_string()));
             run_env.push(("LEAP_OBSERVED_AFTER_SEP", check_sep_abs.display().to_string()));
             run_env.push(("LEAP_OBSERVED_AFTER_OUT", after_obs_abs.display().to_string()));
+            if let Some(ref search) = natives_search_opt {
+                run_env.push(("LEAP_NATIVES_CHILD_PATH", search.clone()));
+                run_env.push(("LEAP_NATIVES_CHILD_NO_CACHE", "1".into()));
+                run_env.push(("LEAP_NATIVES_CHILD_TOOLCHAIN", self.base.display().to_string()));
+            }
         }
         let mut args = vec![
             String::from("meta"),
@@ -5196,7 +5201,7 @@ impl Workspace {
         // `include/lean`, Lean's C headers, which a package's `buildO` compiles against (`getLeanIncludeDir`), as stock's
         // toolchain has them.
         let leap = std::env::current_exe().expect("this executable");
-        let (sysroot, _search) = self.prepare_lake_sysroot(&leap);
+        let (sysroot, search) = self.prepare_lake_sysroot(&leap);
         let _ = std::fs::remove_file(&built);
         let res = resolver(&self.base, &[]);
         let githash = resolver_githash(&res);
@@ -5218,6 +5223,9 @@ impl Workspace {
         run_env.push(("LEAP_OBSERVED_AFTER_RENAME", built_abs.display().to_string()));
         run_env.push(("LEAP_OBSERVED_AFTER_SEP", check_sep_abs.display().to_string()));
         run_env.push(("LEAP_OBSERVED_AFTER_OUT", after_obs_abs.display().to_string()));
+        run_env.push(("LEAP_NATIVES_CHILD_PATH", search));
+        run_env.push(("LEAP_NATIVES_CHILD_NO_CACHE", "1".into()));
+        run_env.push(("LEAP_NATIVES_CHILD_TOOLCHAIN", self.base.display().to_string()));
         let (code, observed, output) = run_resolver(&res, &args, &leap, &self.dir, &run_env);
         if code == 0 { self.store_lake_configs(&githash); }
         if !output.is_empty() && (code != 0 || cfg.show_info()) {
@@ -8471,7 +8479,10 @@ fn run_program_core(
         .env_remove("LEAP_OBSERVED_AFTER_SEP")
         .env_remove("LEAP_OBSERVED_AFTER_OUT")
         .env_remove("LEAP_LAKE_CONFIG_FROM")
-        .env_remove("LEAP_LAKE_CONFIG_TO");
+        .env_remove("LEAP_LAKE_CONFIG_TO")
+        .env_remove("LEAP_NATIVES_CHILD_PATH")
+        .env_remove("LEAP_NATIVES_CHILD_NO_CACHE")
+        .env_remove("LEAP_NATIVES_CHILD_TOOLCHAIN");
     for (k, v) in env {
         match v {
             Some(v) => { build.env(k, v); }

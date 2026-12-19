@@ -4796,17 +4796,34 @@ C
 import Lake
 open Lake DSL
 
-package scpinline
+package scpinline where
+  extraDepTargets := #[`env.stamp]
+
+target env.stamp pkg : System.FilePath := do
+  let stamp := pkg.buildDir / "env.stamp"
+  let cc := (← getLeanCc).toString
+  Job.async do
+    addPureTrace cc "cc"
+    buildFileUnlessUpToDate' stamp do
+      let probe ← Lake.captureProc {
+        cmd := "sh"
+        args := #["-c", "printf '%s|%s|%s' \"$(command -v lean)\" \"${LAKE_NO_CACHE:-}\" \"${LEAN_CC:-}\""]
+      }
+      IO.FS.createDirAll pkg.buildDir
+      IO.FS.writeFile stamp probe
+    return stamp
 
 target a.o pkg : System.FilePath := do
   let oFile := pkg.buildDir / "c" / "a.o"
   let srcJob ← inputTextFile <| pkg.dir / "c" / "a.c"
-  buildO oFile srcJob #[] #["-fPIC", "-O2"] (← getLeanCc).toString
+  let cc := (← getLeanCc).toString
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] cc (extraDepTrace := pure (BuildTrace.ofHash (pureHash cc) cc))
 
 target b.o pkg : System.FilePath := do
   let oFile := pkg.buildDir / "c" / "b.o"
   let srcJob ← inputTextFile <| pkg.dir / "c" / "b.c"
-  buildO oFile srcJob #[] #["-fPIC", "-O2"] (← getLeanCc).toString
+  let cc := (← getLeanCc).toString
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] cc (extraDepTrace := pure (BuildTrace.ofHash (pureHash cc) cc))
 
 lean_lib NatA where
   precompileModules := true
@@ -4841,9 +4858,16 @@ import NatA.Core
 #eval s!"IN_A={NatA.f 3}"
 LEAN
 
-  out_in_cold=$(run_scp_in "$nat_in_ws" "$LEAP" build --no-olean App/Both.lean)
+  manifest_before=$(stat -c '%Y:%i' "$nat_in_ws/lake-manifest.json")
+  out_in_cold=$(unset LEAN_CC; run_scp_in "$nat_in_ws" "$LEAP" build --no-olean App/Both.lean)
   printf '%s\n' "$out_in_cold" | grep -qF "IN_BOTH=11,22"
-  ! printf '%s\n' "$out_in_cold" | grep -qF "Building native libraries..." || { echo "cold pre-manifest build fell back to standalone natives: $out_in_cold"; exit 1; }
+  manifest_after=$(stat -c '%Y:%i' "$nat_in_ws/lake-manifest.json")
+  [ "$manifest_before" = "$manifest_after" ] || { echo "pre-existing lake-manifest.json was rewritten on cold build"; exit 1; }
+  cold_nat_banners=$(printf '%s\n' "$out_in_cold" | grep -cF "Building native libraries..." || true)
+  [ "$cold_nat_banners" -eq 1 ] || { echo "expected single inline native build banner on cold build, got $cold_nat_banners: $out_in_cold"; exit 1; }
+  expected_child_env="$nat_in_ws/.lake/leap/bin/lean|1|"
+  got_inline_env=$(cat "$nat_in_ws/.lake/build/env.stamp")
+  [ "$got_inline_env" = "$expected_child_env" ] || { echo "inline native rawProc env mismatch: expected '$expected_child_env', got '$got_inline_env'"; exit 1; }
   in_nc_count=$(find "$nat_in_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
   [ "$in_nc_count" -eq 1 ] || { echo "expected 1 unified natives-check dir after inline cold build, got $in_nc_count"; exit 1; }
   in_nc_rows=$(python3 -c 'import glob, json, sys; t = glob.glob(sys.argv[1] + "/*/table.json"); assert len(t) == 1; print(len(json.load(open(t[0]))["rows"]))' "$nat_in_ws/.lake/leap/natives-check")
@@ -4851,20 +4875,21 @@ LEAN
 
   # First cached-plan edit immediately after cold build must hit unified natives-check with zero rebuilds.
   printf '\n-- first edit after cold inline build\n' >> "$nat_in_ws/App/Both.lean"
-  out_in_edit=$(run_scp_in "$nat_in_ws" "$LEAP" build --no-olean App/Both.lean)
+  out_in_edit=$(unset LEAN_CC; run_scp_in "$nat_in_ws" "$LEAP" build --no-olean App/Both.lean)
   printf '%s\n' "$out_in_edit" | grep -qF "Using cached workspace plan."
   printf '%s\n' "$out_in_edit" | grep -qF "IN_BOTH=11,22"
   ! printf '%s\n' "$out_in_edit" | grep -qF "Building native libraries..." || { echo "first edit after inline cold build missed natives-check: $out_in_edit"; exit 1; }
 
   # Immediate subset sibling switch also hits unified natives-check with 1 table dir.
-  out_in_sub=$(run_scp_in "$nat_in_ws" "$LEAP" build --no-olean App/OnlyA.lean)
+  out_in_sub=$(unset LEAN_CC; run_scp_in "$nat_in_ws" "$LEAP" build --no-olean App/OnlyA.lean)
   printf '%s\n' "$out_in_sub" | grep -qF "Using cached workspace plan."
   printf '%s\n' "$out_in_sub" | grep -qF "IN_A=13"
   ! printf '%s\n' "$out_in_sub" | grep -qF "Building native libraries..." || { echo "subset switch after inline cold build missed natives-check: $out_in_sub"; exit 1; }
   in_nc_count2=$(find "$nat_in_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
   [ "$in_nc_count2" -eq 1 ] || { echo "expected still 1 unified natives-check dir, got $in_nc_count2"; exit 1; }
 
-  # Changing LEAN_CC invalidates the per-library natives-check row cleanly (withNativesSysroot observes LEAN_CC).
+  # Changing LEAN_CC invalidates the per-library natives-check row cleanly (withNativesSysroot observes LEAN_CC),
+  # reruns standalone `LakeOptions natives`, and preserves prepared PATH + LAKE_NO_CACHE=1 in rawProc.
   cat > "$nat_in_ws/my-cc.sh" <<SH
 #!/bin/sh
 touch "$nat_in_ws/cc.ran"
@@ -4875,6 +4900,9 @@ SH
   printf '%s\n' "$out_in_cc" | grep -qF "Building native libraries..."
   printf '%s\n' "$out_in_cc" | grep -qF "IN_A=13"
   [ -f "$nat_in_ws/cc.ran" ] || { echo "changing LEAN_CC did not rerun native compiler"; exit 1; }
+  expected_cc_env="$nat_in_ws/.lake/leap/bin/lean|1|$nat_in_ws/my-cc.sh"
+  got_standalone_env=$(cat "$nat_in_ws/.lake/build/env.stamp")
+  [ "$got_standalone_env" = "$expected_cc_env" ] || { echo "standalone native rawProc env mismatch: expected '$expected_cc_env', got '$got_standalone_env'"; exit 1; }
   check_state_clean "$nat_in_ws/.lake/leap"
 
   echo "ok (sibling catalog hit, lexical symlink + external ws_link, primed-vs-reconfigure parity on .. / . / // / stray symlink / facets, per-library natives-check + 9-lib retention + inline build_natives seeding + pre-manifest inline natives-check hit + partial native rebuild)"

@@ -120,6 +120,11 @@ pub struct Io {
     /// observations. Used by `LakeOptions` so Lake's `.lake/config` cache lives under `.lake/leap/config`,
     /// completely disjoint from stock Lake's `.lake/config`.
     path_redirect: Option<(Vec<std::path::PathBuf>, std::path::PathBuf)>,
+    /// Optional child-process environment overrides `(key, value)` applied to `IO.Process.spawn`
+    /// while `observed_frozen && observed_after.is_none()` (native build execution after workspace loading
+    /// finishes and before post-build `natives-check` begins), preserving prepared `PATH`, `LAKE_NO_CACHE`,
+    /// and `LEAP_TOOLCHAIN` for native build subprocesses without altering workspace-load observations.
+    post_freeze_child_env: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 /// One file read observed during elaboration: the raw path Lean passed to `IO.FS.Handle.mk`, its cwd-anchored
@@ -676,6 +681,22 @@ impl Io {
     /// Remove any active filesystem path redirect.
     pub fn clear_path_redirect(&mut self) {
         self.path_redirect = None;
+    }
+    /// Configure child-process environment overrides applied only during the post-freeze, pre-after-rename
+    /// window (`observed_frozen && observed_after.is_none()`).
+    pub fn set_post_freeze_child_env(&mut self, env: Vec<(Vec<u8>, Vec<u8>)>) {
+        self.post_freeze_child_env = env;
+    }
+    /// Clear any configured post-freeze child-process environment overrides.
+    pub fn clear_post_freeze_child_env(&mut self) {
+        self.post_freeze_child_env.clear();
+    }
+    fn active_post_freeze_child_env(&self) -> &[(Vec<u8>, Vec<u8>)] {
+        if self.observed_frozen && self.observed_after.is_none() {
+            &self.post_freeze_child_env
+        } else {
+            &[]
+        }
     }
     /// Resolve `raw` through any active directory prefix redirect, returning `(resolved_path, was_redirected)`.
     pub(crate) fn resolve_path(&self, raw: &std::path::Path) -> (std::path::PathBuf, bool) {
@@ -1896,25 +1917,28 @@ fn c_text(s: Ref) -> CString {
     let b = s.str().as_bytes();
     CString::new(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())]).unwrap()
 }
-/// The environment a child starts with: the process's when `inherit`, then `env`'s entries set (`some v`) or
-/// removed (`none`).
-fn child_env(inherit: bool, env: Ref) -> Vec<CString> {
-    use std::os::unix::ffi::OsStrExt;
-    let mut vars: Vec<(Vec<u8>, Vec<u8>)> = if inherit {
-        std::env::vars_os()
-            .filter(|(k, _)| k != "LEAP_LAKE_CONFIG_FROM" && k != "LEAP_LAKE_CONFIG_TO")
-            .map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec()))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    for i in 0..env.array_size() {
-        let entry = env.array_get(i);
-        let key = c_text(entry.field(0)).into_bytes();
-        let value = entry.field(1);
-        vars.retain(|(k, _)| *k != key);
-        if !value.is_scalar() {
-            vars.push((key, c_text(value.field(0)).into_bytes()));
+const INTERNAL_CHILD_ENV_STRIP: &[&str] = &[
+    "LEAP_LAKE_CONFIG_FROM",
+    "LEAP_LAKE_CONFIG_TO",
+    "LEAP_NATIVES_CHILD_PATH",
+    "LEAP_NATIVES_CHILD_NO_CACHE",
+    "LEAP_NATIVES_CHILD_TOOLCHAIN",
+];
+
+fn merge_child_env_vars(
+    base: Vec<(Vec<u8>, Vec<u8>)>,
+    post_freeze: &[(Vec<u8>, Vec<u8>)],
+    explicit: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+) -> Vec<CString> {
+    let mut vars = base;
+    for (key, value) in post_freeze {
+        vars.retain(|(k, _)| k != key);
+        vars.push((key.clone(), value.clone()));
+    }
+    for (key, value) in explicit {
+        vars.retain(|(k, _)| k != &key);
+        if let Some(value) = value {
+            vars.push((key, value));
         }
     }
     vars.into_iter().map(|(mut k, v)| {
@@ -1922,6 +1946,29 @@ fn child_env(inherit: bool, env: Ref) -> Vec<CString> {
         k.extend_from_slice(&v);
         CString::new(k).unwrap()
     }).collect()
+}
+
+/// The environment a child starts with: the process's when `inherit` (plus any active post-freeze overrides),
+/// then `env`'s entries set (`some v`) or removed (`none`).
+fn child_env(inherit: bool, env: Ref, post_freeze: &[(Vec<u8>, Vec<u8>)]) -> Vec<CString> {
+    use std::os::unix::ffi::OsStrExt;
+    let base: Vec<(Vec<u8>, Vec<u8>)> = if inherit {
+        std::env::vars_os()
+            .filter(|(k, _)| !INTERNAL_CHILD_ENV_STRIP.iter().any(|s| k == s))
+            .map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut explicit = Vec::with_capacity(env.array_size());
+    for i in 0..env.array_size() {
+        let entry = env.array_get(i);
+        let key = c_text(entry.field(0)).into_bytes();
+        let value = entry.field(1);
+        let val = (!value.is_scalar()).then(|| c_text(value.field(0)).into_bytes());
+        explicit.push((key, val));
+    }
+    merge_child_env_vars(base, if inherit { post_freeze } else { &[] }, explicit)
 }
 /// The paths `execvp` tries for `program` under `env`: `program` itself when it names a path, otherwise each
 /// directory of the environment's `PATH` (by default `/bin:/usr/bin`) joined with it.
@@ -1989,7 +2036,7 @@ crate::prim! {
             });
             idx.map(|i| (i, bid))
         }).flatten();
-        let env = child_env(inherit_env, sa.field(4));
+        let env = child_env(inherit_env, sa.field(4), rt.io.active_post_freeze_child_env());
         let candidates = exec_candidates(&program, &env);
         let counter = Counter::start();
         let spawned = match leap_sys::process::spawn(&argv, &env, &candidates, cwd.as_deref(), setsid, modes) {
@@ -2352,5 +2399,41 @@ mod tests {
         assert!(!io_sym.is_contained_in_redirect_target(&sym_to.join("secret")));
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn post_freeze_child_env_activates_only_between_freeze_and_after_rename() {
+        let mut io = Io::default();
+        let meta = std::path::PathBuf::from("/tmp/leap-post-freeze-meta.json");
+        let natives = std::path::PathBuf::from("/tmp/leap-post-freeze-natives.json");
+        let sep = std::path::PathBuf::from("/tmp/leap-post-freeze-sep");
+        io.set_post_freeze_child_env(vec![
+            (b"PATH".to_vec(), b"/ws/.lake/leap/bin:/usr/bin".to_vec()),
+            (b"LAKE_NO_CACHE".to_vec(), b"1".to_vec()),
+        ]);
+        io.start_observing_with_after(Some(meta.clone()), Some(natives.clone()), Some(sep));
+
+        // During workspace loading (before freeze): overrides are inactive.
+        assert!(io.active_post_freeze_child_env().is_empty());
+
+        // During native builds (after freeze, before after_rename): overrides are active.
+        io.note_rename(&meta);
+        assert_eq!(io.active_post_freeze_child_env().len(), 2);
+
+        // Explicit SpawnArgs.env entries override post-freeze defaults, which override inherited env.
+        let merged = merge_child_env_vars(
+            vec![(b"PATH".to_vec(), b"/usr/bin".to_vec()), (b"KEEP".to_vec(), b"ok".to_vec())],
+            io.active_post_freeze_child_env(),
+            vec![(b"LAKE_NO_CACHE".to_vec(), Some(b"0".to_vec()))],
+        );
+        let strs: Vec<&str> = merged.iter().map(|c| c.to_str().unwrap()).collect();
+        assert!(strs.contains(&"KEEP=ok"));
+        assert!(strs.contains(&"PATH=/ws/.lake/leap/bin:/usr/bin"));
+        assert!(strs.contains(&"LAKE_NO_CACHE=0"));
+        assert!(!strs.contains(&"LAKE_NO_CACHE=1"));
+
+        // Once post-build `natives-check` starts (after_rename): overrides deactivate again.
+        io.note_rename(&natives);
+        assert!(io.active_post_freeze_child_env().is_empty());
     }
 }
