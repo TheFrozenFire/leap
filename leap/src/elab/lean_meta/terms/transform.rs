@@ -24,23 +24,39 @@ pub(super) struct Visit {
     component: Fun<(), Obj<Str>>,
     body: Fun<(Obj<Str>, Obj, Obj<lean::Expr>, Obj, bool, bool, bool, Ref<'static, Cache>, Ref<'static, lean::MetaContext>, Ref<'static, StRef<lean::MetaState>>, Ref<'static, lean::CoreContext>, Ref<'static, StRef<lean::CoreState>>, Erased), Obj<IoResult<lean::Expr>>>,
     save: Fun<(Ref<'static, Cache>, Obj<lean::Expr>, Obj<lean::Expr>, Erased), Obj>,
-    unfold_step_id: Option<u32>,
+    unfold_step_ids: smallvec::SmallVec<[u32; 2]>,
     unfold_step: Option<UnfoldStepFn>,
-    identity_post_ids: smallvec::SmallVec<[u32; 4]>,
+    identity_post_ids: smallvec::SmallVec<[u32; 8]>,
 }
 
 impl Visit {
     pub(super) fn resolve<C: Core>(rt: &mut Rt<H<C>>) -> Visit {
         let [component, body, save] = ["_closed_0", "_lam_1", "_lam_2"].map(|suffix| fun(rt, &format!("{VISIT}.{suffix}")));
-        let unfold_step_id = rt.find_str("Lean.Meta.Sym.unfoldReducibleStep");
-        let unfold_step = unfold_step_id.map(|id| rt.typed_fn(id));
+        let mut unfold_step_ids = smallvec::SmallVec::new();
+        let mut unfold_step = None;
+        for name in [
+            "Lean.Meta.Sym.unfoldReducibleStep",
+            "Lean.Meta.Sym.unfoldReducibleStep._boxed",
+        ] {
+            if let Some(id) = rt.find_str(name) {
+                unfold_step_ids.push(id);
+                if unfold_step.is_none() {
+                    unfold_step = Some(rt.typed_fn(id));
+                }
+            }
+        }
         let mut identity_post_ids = smallvec::SmallVec::new();
         for name in [
             "Lean.Meta.Sym.unfoldReducible._lam_0",
+            "Lean.Meta.Sym.unfoldReducible._lam_0._boxed",
             "Lean.Meta.transform._at_.Lean.Meta.Sym.unfoldReducible.spec_0._lam_0",
+            "Lean.Meta.transform._at_.Lean.Meta.Sym.unfoldReducible.spec_0._lam_0._boxed",
             "Lean.Meta.transform._lam_0",
+            "Lean.Meta.transform._lam_0._boxed",
             "Lean.Meta.transform._lam_1",
+            "Lean.Meta.transform._lam_1._boxed",
             "Lean.Meta.transformWithCache._lam_1",
+            "Lean.Meta.transformWithCache._lam_1._boxed",
         ] {
             if let Some(id) = rt.find_str(name) {
                 identity_post_ids.push(id);
@@ -50,7 +66,7 @@ impl Visit {
             component: rt.typed_fn(component),
             body: rt.typed_fn(body),
             save: rt.typed_fn(save),
-            unfold_step_id,
+            unfold_step_ids,
             unfold_step,
             identity_post_ids,
         }
@@ -359,10 +375,9 @@ fn is_unfold_reducible_call<C: Core>(rt: &Rt<H<C>>, pre: Ref<'_>, post: Ref<'_>,
         return None;
     }
     let v = &fns(rt).transform_visit;
-    let step_id = v.unfold_step_id?;
     let step_fn = v.unfold_step?;
     let pc = pre.closure()?;
-    if pc.fun_id() != step_id || pc.fixed() != 0 {
+    if pc.fixed() != 0 || !v.unfold_step_ids.contains(&pc.fun_id()) {
         return None;
     }
     let qc = post.closure()?;
@@ -573,7 +588,7 @@ mod tests {
 
             m.rt.with_test_elab(&mut elab, |rt| {
                 let v = &fns(rt).transform_visit;
-                assert!(v.unfold_step_id.is_some(), "unfoldReducibleStep must resolve");
+                assert!(!v.unfold_step_ids.is_empty(), "unfoldReducibleStep must resolve");
                 assert!(!v.identity_post_ids.is_empty(), "identity post closure must resolve");
                 type UnfoldFn = Fun<(Obj<lean::Expr>, Ref<'static, lean::MetaContext>, Ref<'static, StRef<lean::MetaState>>, Ref<'static, lean::CoreContext>, Ref<'static, StRef<lean::CoreState>>, Erased), Obj<IoResult<lean::Expr>>>;
                 let unfold_fn: UnfoldFn = {
