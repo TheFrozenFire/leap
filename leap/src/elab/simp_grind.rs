@@ -52,39 +52,62 @@ pub enum GrindArithInst {
     NatCast,
 }
 
-/// Classify a simproc's declaration name into a natively-implemented `Lean.Meta.Grind` simproc.
-pub fn classify_grind_simproc(name: &str) -> Option<GrindSimproc> {
+/// Classify a simproc's structured `Name` into a natively-implemented `Lean.Meta.Grind` simproc.
+/// Matches exact hierarchical components (`Lean.Meta.Grind.<leaf>` or `Lean.Meta.Grind.Arith.<leaf>`)
+/// so single-component escaped names like `«Lean.Meta.Grind.simpEq»` never collide.
+pub fn classify_grind_simproc(names: &crate::name::Names, name: Name) -> Option<GrindSimproc> {
     use GrindArithInst as A;
     use GrindSimproc as G;
-    match name {
-        "Lean.Meta.Grind.unfoldReducibleSimproc" => Some(G::UnfoldReducible),
-        "Lean.Meta.Grind.reducePreMatchCond" => Some(G::ReducePreMatchCond),
-        "Lean.Meta.Grind.reduceSimpMatchDiscrsOnly" => Some(G::ReduceSimpMatchDiscrsOnly),
-        "Lean.Meta.Grind.pushNot" => Some(G::PushNot),
-        "Lean.Meta.Grind.simpEq" => Some(G::SimpEq),
-        "Lean.Meta.Grind.simpOr" => Some(G::SimpOr),
-        "Lean.Meta.Grind.simpDIte" => Some(G::SimpDIte),
-        "Lean.Meta.Grind.reduceCtorEqCheap" => Some(G::ReduceCtorEqCheap),
-        "Lean.Meta.Grind.simpForall" => Some(G::SimpForall),
-        "Lean.Meta.Grind.simpExists" => Some(G::SimpExists),
-        "Lean.Meta.Grind.Arith.normNatOfNatInst" => Some(G::NormNatOfNatInst),
-        "Lean.Meta.Grind.Arith.normIntOfNatInst" => Some(G::NormIntOfNatInst),
-        "Lean.Meta.Grind.Arith.normNatAddInst" => Some(G::NormInst(A::NatAdd)),
-        "Lean.Meta.Grind.Arith.normNatMulInst" => Some(G::NormInst(A::NatMul)),
-        "Lean.Meta.Grind.Arith.normNatSubInst" => Some(G::NormInst(A::NatSub)),
-        "Lean.Meta.Grind.Arith.normNatDivInst" => Some(G::NormInst(A::NatDiv)),
-        "Lean.Meta.Grind.Arith.normNatModInst" => Some(G::NormInst(A::NatMod)),
-        "Lean.Meta.Grind.Arith.normNatPowInst" => Some(G::NormInst(A::NatPow)),
-        "Lean.Meta.Grind.Arith.normIntNegInst" => Some(G::NormInst(A::IntNeg)),
-        "Lean.Meta.Grind.Arith.normIntAddInst" => Some(G::NormInst(A::IntAdd)),
-        "Lean.Meta.Grind.Arith.normIntMulInst" => Some(G::NormInst(A::IntMul)),
-        "Lean.Meta.Grind.Arith.normIntSubInst" => Some(G::NormInst(A::IntSub)),
-        "Lean.Meta.Grind.Arith.normIntDivInst" => Some(G::NormInst(A::IntDiv)),
-        "Lean.Meta.Grind.Arith.normIntModInst" => Some(G::NormInst(A::IntMod)),
-        "Lean.Meta.Grind.Arith.normIntPowInst" => Some(G::NormInst(A::IntPow)),
-        "Lean.Meta.Grind.Arith.normNatCastInst" => Some(G::NormInst(A::NatCast)),
-        _ => None,
+    let leaf = names.last_str(name)?;
+    let p1 = names.prefix(name);
+    let s1 = names.last_str(p1)?;
+    if s1 == "Grind" {
+        let p2 = names.prefix(p1);
+        if names.last_str(p2) != Some("Meta") { return None; }
+        let p3 = names.prefix(p2);
+        if names.last_str(p3) != Some("Lean") || names.prefix(p3) != Name::ANON { return None; }
+        return match leaf {
+            "unfoldReducibleSimproc" => Some(G::UnfoldReducible),
+            "reducePreMatchCond" => Some(G::ReducePreMatchCond),
+            "reduceSimpMatchDiscrsOnly" => Some(G::ReduceSimpMatchDiscrsOnly),
+            "pushNot" => Some(G::PushNot),
+            "simpEq" => Some(G::SimpEq),
+            "simpOr" => Some(G::SimpOr),
+            "simpDIte" => Some(G::SimpDIte),
+            "reduceCtorEqCheap" => Some(G::ReduceCtorEqCheap),
+            "simpForall" => Some(G::SimpForall),
+            "simpExists" => Some(G::SimpExists),
+            _ => None,
+        };
     }
+    if s1 == "Arith" {
+        let p2 = names.prefix(p1);
+        if names.last_str(p2) != Some("Grind") { return None; }
+        let p3 = names.prefix(p2);
+        if names.last_str(p3) != Some("Meta") { return None; }
+        let p4 = names.prefix(p3);
+        if names.last_str(p4) != Some("Lean") || names.prefix(p4) != Name::ANON { return None; }
+        return match leaf {
+            "normNatOfNatInst" => Some(G::NormNatOfNatInst),
+            "normIntOfNatInst" => Some(G::NormIntOfNatInst),
+            "normNatAddInst" => Some(G::NormInst(A::NatAdd)),
+            "normNatMulInst" => Some(G::NormInst(A::NatMul)),
+            "normNatSubInst" => Some(G::NormInst(A::NatSub)),
+            "normNatDivInst" => Some(G::NormInst(A::NatDiv)),
+            "normNatModInst" => Some(G::NormInst(A::NatMod)),
+            "normNatPowInst" => Some(G::NormInst(A::NatPow)),
+            "normIntNegInst" => Some(G::NormInst(A::IntNeg)),
+            "normIntAddInst" => Some(G::NormInst(A::IntAdd)),
+            "normIntMulInst" => Some(G::NormInst(A::IntMul)),
+            "normIntSubInst" => Some(G::NormInst(A::IntSub)),
+            "normIntDivInst" => Some(G::NormInst(A::IntDiv)),
+            "normIntModInst" => Some(G::NormInst(A::IntMod)),
+            "normIntPowInst" => Some(G::NormInst(A::IntPow)),
+            "normNatCastInst" => Some(G::NormInst(A::NatCast)),
+            _ => None,
+        };
+    }
+    None
 }
 
 /// Strip outer `Expr.mdata` wrappers (`Expr.consumeMData`).
@@ -96,22 +119,21 @@ fn consume_mdata(st: &crate::env::Store, mut e: Expr) -> Expr {
     e
 }
 
-/// Unwind an application spine while stripping `Expr.mdata` at each application node, matching Lean's
-/// `let_expr` / `match_expr` semantics. Returns `(head_expr, const_name, args)` when the head is a
-/// constant (not necessarily matching any specific arity).
-fn match_const_app(st: &crate::env::Store, e: Expr) -> Option<(Expr, Name, SmallVec<[Expr; 8]>)> {
-    let mut cur = consume_mdata(st, e);
-    let mut rev_args: SmallVec<[Expr; 8]> = SmallVec::new();
-    while let E::App(f, a) = st.get(cur) {
-        rev_args.push(a);
-        cur = consume_mdata(st, f);
-    }
-    let E::Const(name, _) = st.get(cur) else { return None };
-    rev_args.reverse();
-    Some((cur, name, rev_args))
-}
-
 impl<C: Core> Elab<C> {
+    /// Unwind an application spine while running `cleanupAnnotations` (stripping `mdata`, `outParam`,
+    /// `semiOutParam`, `optParam`, and `autoParam`) at every step, matching Lean's `let_expr`/`match_expr`
+    /// (`MatchExpr.lean:178`). Returns `(head_expr, const_name, args)` when the head is a constant.
+    fn match_const_app(&mut self, e: Expr) -> Option<(Expr, Name, SmallVec<[Expr; 8]>)> {
+        let mut cur = self.cleanup_annotations(e);
+        let mut rev_args: SmallVec<[Expr; 8]> = SmallVec::new();
+        while let E::App(f, a) = self.m.st_ref().get(cur) {
+            rev_args.push(a);
+            cur = self.cleanup_annotations(f);
+        }
+        let E::Const(name, _) = self.m.st_ref().get(cur) else { return None };
+        rev_args.reverse();
+        Some((cur, name, rev_args))
+    }
     /// Fast syntactic check for `Lean.Meta.Grind.unfoldReducibleSimproc`: whether `e`'s head is a
     /// reducible constant that is neither a grind gadget nor a projection function.
     /// Runs before entering `caller_zeta` so non-candidates take a few instructions.
@@ -177,7 +199,7 @@ impl<C: Core> Elab<C> {
 
     /// `Lean.Meta.Grind.reducePreMatchCond`.
     fn grind_reduce_pre_match_cond(&mut self, e: Expr) -> Step {
-        let Some((_, c, args)) = match_const_app(self.m.st_ref(), e) else {
+        let Some((_, c, args)) = self.match_const_app(e) else {
             return Step::Continue(None);
         };
         if args.len() == 1 && c == self.m.n("Lean.Grind.PreMatchCond") {
@@ -189,7 +211,7 @@ impl<C: Core> Elab<C> {
 
     /// `Lean.Meta.Grind.reduceSimpMatchDiscrsOnly`.
     fn grind_reduce_simp_match_discrs_only(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Step> {
-        let Some((_, c, args)) = match_const_app(self.m.st_ref(), e) else {
+        let Some((_, c, args)) = self.match_const_app(e) else {
             return Ok(Step::Continue(None));
         };
         if args.len() != 2 || c != self.m.n("Lean.Grind.simpMatchDiscrsOnly") {
@@ -344,14 +366,14 @@ impl<C: Core> Elab<C> {
 
     /// `Lean.Meta.Grind.pushNot`.
     fn grind_push_not(&mut self, e: Expr) -> R<Step> {
-        let Some((_, c, args)) = match_const_app(self.m.st_ref(), e) else {
+        let Some((_, c, args)) = self.match_const_app(e) else {
             return Ok(Step::Continue(None));
         };
         if args.len() != 1 || c != self.m.k().not {
             return Ok(Step::Continue(None));
         }
         let p = args[0];
-        if let Some((pf, pc, pargs)) = match_const_app(self.m.st_ref(), p) {
+        if let Some((pf, pc, pargs)) = self.match_const_app(p) {
             let k = self.m.k().clone();
             if pc == k.true_ && pargs.is_empty() {
                 let expr = self.m.st().cnst(k.false_, &[]);
@@ -393,7 +415,7 @@ impl<C: Core> Elab<C> {
                     let proof = self.mk_const_app("Lean.Grind.not_eq_prop", &[], &[a, b]);
                     return Ok(Step::Visit(SRes::new(expr, Some(proof))));
                 }
-                if let Some((_, bc, bargs)) = match_const_app(self.m.st_ref(), b) && bargs.is_empty() {
+                if let Some((_, bc, bargs)) = self.match_const_app(b) && bargs.is_empty() {
                     if bc == k.bool_true {
                         let fls = self.m.st().cnst(k.bool_false, &[]);
                         let expr = self.m.st().apps(pf, &[alpha, a, fls]);
@@ -430,7 +452,7 @@ impl<C: Core> Elab<C> {
             }
             if pc == k.le_le && pargs.len() == 4 {
                 let (alpha, a, b) = (pargs[0], pargs[2], pargs[3]);
-                if let Some((_, ac, aargs)) = match_const_app(self.m.st_ref(), alpha) && aargs.is_empty() {
+                if let Some((_, ac, aargs)) = self.match_const_app(alpha) && aargs.is_empty() {
                     if ac == k.int {
                         let one = self.int_lit_expr(BigInt::from(1));
                         let b1 = self.mk_int_add_expr(b, one);
@@ -470,7 +492,10 @@ impl<C: Core> Elab<C> {
     fn is_bool_eq_target(&self, c: Name) -> bool {
         let names = &self.m.st_ref().names;
         match names.last_str(c) {
-            Some("decide") => names.prefix(c) == Name::ANON,
+            Some("decide") => {
+                let p = names.prefix(c);
+                names.last_str(p) == Some("Decidable") && names.prefix(p) == Name::ANON
+            }
             Some("and" | "or" | "not") => {
                 let p = names.prefix(c);
                 names.last_str(p) == Some("Bool") && names.prefix(p) == Name::ANON
@@ -485,7 +510,7 @@ impl<C: Core> Elab<C> {
 
     /// `Lean.Meta.Grind.simpEq`.
     fn grind_simp_eq(&mut self, e: Expr) -> R<Step> {
-        let Some((f, c, args)) = match_const_app(self.m.st_ref(), e) else {
+        let Some((f, c, args)) = self.match_const_app(e) else {
             return Ok(Step::Continue(None));
         };
         let k = self.m.k().clone();
@@ -493,7 +518,7 @@ impl<C: Core> Elab<C> {
             return Ok(Step::Continue(None));
         }
         let (alpha, lhs, rhs) = (args[0], args[1], args[2]);
-        if let Some((_, ac, aargs)) = match_const_app(self.m.st_ref(), alpha) && aargs.is_empty() && ac == k.bool {
+        if let Some((_, ac, aargs)) = self.match_const_app(alpha) && aargs.is_empty() && ac == k.bool {
             let Some(rhs_name) = self.m.st_ref().const_name(self.m.st_ref().app_fn(rhs)) else {
                 return Ok(Step::Continue(None));
             };
@@ -520,19 +545,19 @@ impl<C: Core> Elab<C> {
             }
             return Ok(Step::Continue(None));
         }
-        if lhs == rhs {
+        if self.m.st_ref().expr_equal(lhs, rhs, false) {
             let us = self.const_levels_vec(f);
             let tru = self.m.st().cnst(k.true_, &[]);
             let proof = self.mk_const_app("eq_self", &us, &[alpha, lhs]);
             return Ok(Step::Done(SRes::new(tru, Some(proof))));
         }
         let tru = self.m.st().cnst(k.true_, &[]);
-        if rhs == tru {
+        if self.m.st_ref().expr_equal(rhs, tru, false) {
             let proof = self.mk_const_app("Lean.Grind.eq_true_eq", &[], &[lhs]);
             return Ok(Step::Done(SRes::new(lhs, Some(proof))));
         }
         let fls = self.m.st().cnst(k.false_, &[]);
-        if rhs == fls {
+        if self.m.st_ref().expr_equal(rhs, fls, false) {
             let expr = self.mk_not_expr(lhs);
             let proof = self.mk_const_app("Lean.Grind.eq_false_eq", &[], &[lhs]);
             return Ok(Step::Visit(SRes::new(expr, Some(proof))));
@@ -542,7 +567,7 @@ impl<C: Core> Elab<C> {
 
     /// `Lean.Meta.Grind.simpOr`.
     fn grind_simp_or(&mut self, e: Expr) -> Step {
-        let Some((_, c, args)) = match_const_app(self.m.st_ref(), e) else {
+        let Some((_, c, args)) = self.match_const_app(e) else {
             return Step::Continue(None);
         };
         let k = self.m.k().clone();
@@ -550,7 +575,7 @@ impl<C: Core> Elab<C> {
             return Step::Continue(None);
         }
         let (p, q) = (args[0], args[1]);
-        if let Some((_, pc, pargs)) = match_const_app(self.m.st_ref(), p) {
+        if let Some((_, pc, pargs)) = self.match_const_app(p) {
             if pc == k.true_ && pargs.is_empty() {
                 let proof = self.mk_const_app("true_or", &[], &[q]);
                 return Step::Visit(SRes::new(p, Some(proof)));
@@ -567,7 +592,7 @@ impl<C: Core> Elab<C> {
                 return Step::Visit(SRes::new(expr, Some(proof)));
             }
         }
-        if let Some((_, qc, qargs)) = match_const_app(self.m.st_ref(), q) {
+        if let Some((_, qc, qargs)) = self.match_const_app(q) {
             if qc == k.or && qargs.len() == 2 {
                 let (q1, r) = (qargs[0], qargs[1]);
                 if matches!(self.m.st_ref().get(p), E::Pi(..)) {
@@ -601,7 +626,7 @@ impl<C: Core> Elab<C> {
 
     /// `Lean.Meta.Grind.simpDIte`.
     fn grind_simp_dite(&mut self, e: Expr) -> Step {
-        let Some((f, c, args)) = match_const_app(self.m.st_ref(), e) else {
+        let Some((f, c, args)) = self.match_const_app(e) else {
             return Step::Continue(None);
         };
         if args.len() != 5 || c != self.m.k().dite {
@@ -629,7 +654,7 @@ impl<C: Core> Elab<C> {
     /// `Lean.Meta.getOfNatValue? e typeDeclName`: matches `OfNat.ofNat type n _` where `whnfD type`
     /// is headed by `typeDeclName` and `n.consumeMData` is a raw nat literal.
     fn get_of_nat_value(&mut self, e: Expr, type_decl: Name) -> R<Option<(BigUint, Expr)>> {
-        let Some((_, c, args)) = match_const_app(self.m.st_ref(), e) else {
+        let Some((_, c, args)) = self.match_const_app(e) else {
             return Ok(None);
         };
         if args.len() != 3 || c != self.m.k().of_nat {
@@ -667,7 +692,7 @@ impl<C: Core> Elab<C> {
         if let Some((n, _)) = self.get_of_nat_value(e, int)? {
             return Ok(Some(BigInt::from(n)));
         }
-        let Some((_, c, args)) = match_const_app(self.m.st_ref(), e) else {
+        let Some((_, c, args)) = self.match_const_app(e) else {
             return Ok(None);
         };
         if args.len() == 3 && c == self.m.k().neg_neg {
@@ -710,7 +735,7 @@ impl<C: Core> Elab<C> {
 
     /// `Lean.Meta.Grind.reduceCtorEqCheap`.
     fn grind_reduce_ctor_eq_cheap(&mut self, e: Expr) -> R<Step> {
-        let Some((_, c, args)) = match_const_app(self.m.st_ref(), e) else {
+        let Some((_, c, args)) = self.match_const_app(e) else {
             return Ok(Step::Continue(None));
         };
         if args.len() != 3 || c != self.m.k().eq {
@@ -785,7 +810,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn forall_imp_and_go(&mut self, t: Expr) -> R<Option<(Expr, Expr, Option<Expr>, bool)>> {
-        if let Some((_, c, args)) = match_const_app(self.m.st_ref(), t) && c == self.m.k().and && args.len() == 2 {
+        if let Some((_, c, args)) = self.match_const_app(t) && c == self.m.k().and && args.len() == 2 {
             return Ok(Some((args[0], args[1], None, false)));
         }
         let E::Pi(n, bi, p, rest) = self.m.st_ref().get(t) else {
@@ -852,7 +877,7 @@ impl<C: Core> Elab<C> {
         };
         let k = self.m.k().clone();
         if self.m.st_ref().ex.closed(b) {
-            let d_const = match_const_app(self.m.st_ref(), d).filter(|(_, _, a)| a.is_empty()).map(|(_, c, _)| c);
+            let d_const = self.match_const_app(d).filter(|(_, _, a)| a.is_empty()).map(|(_, c, _)| c);
             if d_const == Some(k.true_) {
                 if self.m.is_prop(b)? {
                     let proof = self.mk_const_app("Lean.Grind.true_imp_eq", &[], &[b]);
@@ -865,7 +890,7 @@ impl<C: Core> Elab<C> {
                     return Ok(Step::Done(SRes::new(tru, Some(proof))));
                 }
             } else {
-                let b_const = match_const_app(self.m.st_ref(), b).filter(|(_, _, a)| a.is_empty()).map(|(_, c, _)| c);
+                let b_const = self.match_const_app(b).filter(|(_, _, a)| a.is_empty()).map(|(_, c, _)| c);
                 if b_const == Some(k.true_) {
                     let u = self.m.get_level(d)?;
                     let tru = self.m.st().cnst(k.true_, &[]);
@@ -883,7 +908,7 @@ impl<C: Core> Elab<C> {
                     return Ok(Step::Done(SRes::new(tru, Some(proof))));
                 }
             }
-        } else if let Some((_, dc, dargs)) = match_const_app(self.m.st_ref(), d) && dargs.is_empty() {
+        } else if let Some((_, dc, dargs)) = self.match_const_app(d) && dargs.is_empty() {
             if dc == k.true_ {
                 let intro = self.mk_const_app("True.intro", &[], &[]);
                 let p_true = self.m.st().instantiate_rev(b, &[intro]);
@@ -970,7 +995,7 @@ impl<C: Core> Elab<C> {
 
     /// `Lean.Meta.Grind.simpExists`.
     fn grind_simp_exists(&mut self, e: Expr) -> R<Step> {
-        let Some((ex, c, args)) = match_const_app(self.m.st_ref(), e) else {
+        let Some((ex, c, args)) = self.match_const_app(e) else {
             return Ok(Step::Continue(None));
         };
         let k = self.m.k().clone();
@@ -1031,16 +1056,16 @@ impl<C: Core> Elab<C> {
             let us = self.const_levels_vec(ex);
             let nonempty = self.mk_const_app("Nonempty", &us, &[alpha]);
             let saved = self.m.save();
+            // Match `Sym.synthInstanceMeta?`: catch only `isDefEqStuck`, propagating budget and other errors.
             let inst = match self.m.synth_instance(nonempty) {
-                Ok(Some(i)) => Some(i),
-                Ok(None) => None,
-                Err(ex) if ex.is_runtime() => {
+                Ok(r) => r,
+                Err(ex) => {
                     self.m.restore(saved);
-                    return Err(ex);
-                }
-                Err(_) => {
-                    self.m.restore(saved);
-                    None
+                    match ex.into_caught() {
+                        Ok(crate::meta::Caught::Stuck) => None,
+                        Ok(caught) => return Err(caught.raise()),
+                        Err(runtime) => return Err(runtime.raise()),
+                    }
                 }
             };
             if let Some(inst) = inst {
@@ -1053,7 +1078,7 @@ impl<C: Core> Elab<C> {
 
     /// `Lean.Meta.Grind.Arith.normNatOfNatInst`.
     fn grind_norm_nat_of_nat_inst(&mut self, e: Expr) -> R<Step> {
-        let Some((_, c, args)) = match_const_app(self.m.st_ref(), e) else {
+        let Some((_, c, args)) = self.match_const_app(e) else {
             return Ok(Step::Continue(None));
         };
         let k = self.m.k().clone();
@@ -1078,7 +1103,7 @@ impl<C: Core> Elab<C> {
 
     /// `Lean.Meta.Grind.Arith.normIntOfNatInst`.
     fn grind_norm_int_of_nat_inst(&mut self, e: Expr) -> R<Step> {
-        let Some((_, c, args)) = match_const_app(self.m.st_ref(), e) else {
+        let Some((_, c, args)) = self.match_const_app(e) else {
             return Ok(Step::Continue(None));
         };
         let k = self.m.k().clone();
@@ -1116,7 +1141,7 @@ impl<C: Core> Elab<C> {
         };
         let inst_curr = args[inst_pos];
         let inst = self.mk_grind_arith_inst(kind);
-        if inst == inst_curr {
+        if self.m.st_ref().expr_equal(inst, inst_curr, false) {
             return Ok(Step::Continue(None));
         }
         if !self.m.with_transparency(T::Instances, |m| m.is_def_eq(inst, inst_curr))? {
@@ -1206,7 +1231,8 @@ mod tests {
 
     #[test]
     fn classify_all_grind_simprocs() {
-        let names = [
+        let mut names = crate::name::Names::new();
+        let builtin_names = [
             "Lean.Meta.Grind.unfoldReducibleSimproc",
             "Lean.Meta.Grind.reducePreMatchCond",
             "Lean.Meta.Grind.reduceSimpMatchDiscrsOnly",
@@ -1234,11 +1260,17 @@ mod tests {
             "Lean.Meta.Grind.Arith.normIntPowInst",
             "Lean.Meta.Grind.Arith.normNatCastInst",
         ];
-        for n in names {
-            assert!(classify_grind_simproc(n).is_some(), "expected classification for {n}");
+        for n in builtin_names {
+            let structured = names.of(n);
+            assert!(classify_grind_simproc(&names, structured).is_some(), "expected classification for {n}");
+            // Single-component escaped name `«Lean.Meta.Grind.simpEq»` must NOT collide.
+            let escaped = names.str(Name::ANON, n);
+            assert!(classify_grind_simproc(&names, escaped).is_none(), "single-component {n} must not collide");
         }
-        assert!(classify_grind_simproc("Nat.reduceAdd").is_none());
-        assert!(classify_grind_simproc("Lean.Meta.Grind.Arith.expandDiv").is_none());
+        let non_grind = names.of("Nat.reduceAdd");
+        let expand_div = names.of("Lean.Meta.Grind.Arith.expandDiv");
+        assert!(classify_grind_simproc(&names, non_grind).is_none());
+        assert!(classify_grind_simproc(&names, expand_div).is_none());
     }
 
     #[test]
@@ -1296,6 +1328,52 @@ mod tests {
             Step::Visit(r) => assert_eq!(r.expr, p),
             _ => panic!("expected Visit(p) for False ∨ p"),
         }
+
+        // Alpha-equivalent `lhs` and `rhs` (distinct binder names/infos): `simpEq` returns `True`.
+        let an = el.m.n("a");
+        let bn = el.m.n("b");
+        let b0 = el.m.st().bvar(0);
+        let lam_a = el.m.st().lam(an, BI::Default, prop, b0);
+        let lam_b = el.m.st().lam(bn, BI::Implicit, prop, b0);
+        assert_ne!(lam_a, lam_b);
+        let fn_ty = el.m.st().pi(Name::ANON, BI::Default, prop, prop);
+        let eq_alpha = el.mk_const_app("Eq", &[one], &[fn_ty, lam_a, lam_b]);
+        match el.grind_simp_eq(eq_alpha).unwrap() {
+            Step::Done(r) => assert_eq!(r.expr, tru),
+            _ => panic!("expected Done(True) for alpha-equivalent Eq"),
+        }
+
+        // `Decidable.decide p = Decidable.decide q` on `Bool` -> `(decide p = true) = (decide q = true)`.
+        let bool_n = el.m.k().bool;
+        let bool_e = el.m.st().cnst(bool_n, &[]);
+        let dec_p = el.mk_const_app("Decidable.decide", &[], &[p, p]);
+        let dec_q = el.mk_const_app("Decidable.decide", &[], &[q, q]);
+        let eq_dec = el.mk_const_app("Eq", &[one], &[bool_e, dec_p, dec_q]);
+        match el.grind_simp_eq(eq_dec).unwrap() {
+            Step::Visit(r) => {
+                let btrue_n = el.m.k().bool_true;
+                let btrue = el.m.st().cnst(btrue_n, &[]);
+                let lhs_eq = el.mk_const_app("Eq", &[one], &[bool_e, dec_p, btrue]);
+                let rhs_eq = el.mk_const_app("Eq", &[one], &[bool_e, dec_q, btrue]);
+                let expected = el.mk_const_app("Eq", &[one], &[prop, lhs_eq, rhs_eq]);
+                assert_eq!(r.expr, expected);
+            }
+            _ => panic!("expected Visit for Decidable.decide equality"),
+        }
+
+        // `match_expr` cleanup strips `outParam` and `optParam` annotations at every spine step.
+        let out_p_and_q = el.mk_const_app("outParam", &[], &[p_and_q]);
+        let not_out_and = el.mk_not_expr(out_p_and_q);
+        match el.grind_push_not(not_out_and).unwrap() {
+            Step::Visit(r) => assert_eq!(r.expr, expected_or),
+            _ => panic!("expected Visit for ¬ (outParam (p ∧ q))"),
+        }
+        let opt_fls = el.mk_const_app("optParam", &[], &[fls, fls]);
+        let opt_or_p = el.mk_or_expr(opt_fls, p);
+        match el.grind_simp_or(opt_or_p) {
+            Step::Visit(r) => assert_eq!(r.expr, p),
+            _ => panic!("expected Visit(p) for optParam False _ ∨ p"),
+        }
     }
 
     #[test]
@@ -1347,5 +1425,33 @@ mod tests {
             Step::Visit(r) => assert_eq!(r.expr, seven),
             _ => panic!("expected Visit(7) for myId 7"),
         }
+
+        // `simpExists` propagates typeclass synthesis budget errors (does not swallow non-stuck errors).
+        let nonempty_n = el.m.n("Nonempty");
+        let u_name = el.m.n("u");
+        let u_lv = el.m.st().lv.param(u_name);
+        let sort_u = el.m.st().sort(u_lv);
+        let nonempty_ty = el.m.st().pi(Name::ANON, BI::Default, sort_u, prop);
+        el.m.env.push(Const {
+            name: nonempty_n,
+            lparams: vec![u_name],
+            ty: nonempty_ty,
+            kind: Kind::Axiom,
+            unsafe_: false,
+        });
+        el.m.info.classes.insert(nonempty_n, crate::info::ClassInfo::default());
+        let nat_n = el.m.k().nat;
+        let nat_e = el.m.st().cnst(nat_n, &[]);
+        let one = el.m.st().lv.one();
+        let nonempty_nat = el.mk_const_app("Nonempty", &[one], &[nat_e]);
+        // Cyclic local instance `[Nonempty Nat] → Nonempty Nat` exhausts `synth_max_heartbeats = 1`.
+        let loop_ty = el.m.st().pi(Name::ANON, BI::Inst, nonempty_nat, nonempty_nat);
+        let loop_n = el.m.n("instLoop");
+        let _ = el.m.push_local(loop_n, loop_ty, None, BI::Inst, false);
+        el.m.opts.synth_max_heartbeats = 1;
+        let lam_nat_p = el.m.st().lam(Name::ANON, BI::Default, nat_e, p);
+        let ex_nat_p = el.mk_const_app("Exists", &[one], &[nat_e, lam_nat_p]);
+        let err = el.grind_simp_exists(ex_nat_p).expect_err("non-stuck synth budget error must propagate");
+        assert!(!err.is_runtime(), "synth budget error is converted to ordinary error and must still propagate");
     }
 }

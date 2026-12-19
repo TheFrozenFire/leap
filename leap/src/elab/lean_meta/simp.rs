@@ -1023,7 +1023,7 @@ fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: Ref<'_, lean::MetaSimpSimprocs>, 
         let display = rt.elab().m.st_ref().names.display(name);
         let post = ole.post();
         let native = native_simproc(&display);
-        let grind = crate::elab::simp_grind::classify_grind_simproc(&display);
+        let grind = crate::elab::simp_grind::classify_grind_simproc(&rt.elab().m.st_ref().names, name);
         if native {
             natives.push((name, post));
         }

@@ -1997,21 +1997,18 @@ pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>>
 }
 
 /// `f args` with leading lambdas (and intervening metadata / zeta-reduced lets) applied (`Expr.betaRev (useZeta := true)`).
-fn beta_zeta_lean<C: Core>(rt: &mut Rt<H<C>>, f: E, args: &[E]) -> R<(Obj<lean::Expr>, bool)> {
+fn beta_zeta_lean<C: Core>(rt: &mut Rt<H<C>>, f: E, args: &[E]) -> R<Obj<lean::Expr>> {
     let mut body = f.to_owned();
     let mut k = 0;
-    let mut reduced = false;
     while k < args.len() {
         let next = match body.borrow().view(rt)? {
             ExprView::Lam(v) => {
                 k += 1;
-                reduced = true;
                 v.body(rt)?.to_owned()
             }
             ExprView::Mdata(v) => v.expr(rt)?.to_owned(),
             ExprView::LetE(v) => {
                 let (val, b) = (v.value(rt)?, v.body(rt)?);
-                reduced = true;
                 instantiate(rt, b, 0, &[val], false)?
             }
             _ => break,
@@ -2019,7 +2016,7 @@ fn beta_zeta_lean<C: Core>(rt: &mut Rt<H<C>>, f: E, args: &[E]) -> R<(Obj<lean::
         body = next;
     }
     let r = if k == 0 { body } else { instantiate(rt, body.borrow(), 0, &args[..k], true)? };
-    Ok((apply(rt, r, &args[k..])?, reduced))
+    apply(rt, r, &args[k..])
 }
 
 /// Try substituting `m` when it is an engine-assigned or engine-delayed-assigned `MVar` or an application spine
@@ -2048,10 +2045,10 @@ fn try_subst_native_mvar_head<C: Core>(
             .map(|&a| instantiate_native_cached(rt, a, native_cache, false, false))
             .collect::<R<smallvec::SmallVec<[Obj<lean::Expr>; 8]>>>()?;
         let inst_refs: smallvec::SmallVec<[E; 8]> = inst_args.iter().map(Obj::borrow).collect();
-        let (res, reduced) = beta_zeta_lean(rt, head.borrow(), &inst_refs)?;
+        let res = beta_zeta_lean(rt, head.borrow(), &inst_refs)?;
         drop(inst_refs);
         drop(inst_args);
-        if reduced && (expr_flags(rt, res.borrow())? >> 41) & 3 != 0 {
+        if !res.borrow().same(m) && (expr_flags(rt, res.borrow())? >> 41) & 3 != 0 {
             return instantiate_native_cached(rt, res.borrow(), native_cache, false, false).map(Some);
         }
         return Ok(Some(res));
@@ -2077,15 +2074,14 @@ fn try_subst_native_mvar_head<C: Core>(
         .collect::<R<smallvec::SmallVec<[Obj<lean::Expr>; 8]>>>()?;
     let inst_refs: smallvec::SmallVec<[E; 8]> = inst_args.iter().map(Obj::borrow).collect();
     let r = if n == 0 { body } else { instantiate(rt, body.borrow(), 0, &inst_refs[..n], true)? };
-    let (res, reduced) = if inst_refs.len() > n {
-        let (b, beta_red) = beta_zeta_lean(rt, r.borrow(), &inst_refs[n..])?;
-        (b, beta_red || n > 0)
+    let res = if inst_refs.len() > n {
+        beta_zeta_lean(rt, r.borrow(), &inst_refs[n..])?
     } else {
-        (r, n > 0)
+        r
     };
     drop(inst_refs);
     drop(inst_args);
-    if reduced && !res.borrow().same(m) && (expr_flags(rt, res.borrow())? >> 41) & 3 != 0 {
+    if !res.borrow().same(m) && (expr_flags(rt, res.borrow())? >> 41) & 3 != 0 {
         return instantiate_native_cached(rt, res.borrow(), native_cache, false, false).map(Some);
     }
     Ok(Some(res))
@@ -3286,7 +3282,8 @@ mod tests {
                 let r2_again = instantiate_live_mvars(rt, mctx.borrow(), app_obj.borrow()).unwrap();
                 assert!(r2_again.borrow().same(r2.borrow()), "repeated live call should hit root cache");
 
-                // 2. Native delayed assignment with unknown fvar arg.
+                // 2. Native delayed assignment with unknown fvar arg, AND direct mvar assigned to delayed mvar
+                // (`?m_to_d := ?delayed_m`, `?delayed_m #[x] := ?pending`, `?pending := x`, instantiating `?m_to_d unknown_fv`).
                 let xn = rt.elab().m.n("x");
                 let fx = rt.elab().m.push_local(xn, prop_nat, None, crate::expr::BI::Default, false);
                 let fx_id = rt.elab().m.fvar_id(fx);
@@ -3302,6 +3299,14 @@ mod tests {
                 let r3 = instantiate_live_mvars(rt, mctx.borrow(), dapp.borrow()).unwrap();
                 assert!(r3.borrow().same(unknown_fv.borrow()), "delayed assignment should substitute unknown fvar arg");
 
+                let m_to_d_e = rt.elab().m.new_mvar(fn_ty, crate::meta::MKind::Natural);
+                let crate::expr::E::MVar(m_to_d) = rt.elab().m.st_ref().get(m_to_d_e) else { unreachable!() };
+                rt.elab().m.assign(m_to_d, delayed_e);
+                let m_to_d_name = super::super::handles::mvar_name(&mut rt.host, m_to_d);
+                let m_to_d_app = mk_app(rt, mk_mvar(m_to_d_name), unknown_fv.clone()).unwrap();
+                let r3b = instantiate_live_mvars(rt, mctx.borrow(), m_to_d_app.borrow()).unwrap();
+                assert!(r3b.borrow().same(unknown_fv.borrow()), "direct assignment to delayed mvar must resolve applied result");
+
                 // 3. Level metavariable instantiation inside Sort.
                 let lm_nat = rt.elab().m.new_lmvar();
                 let crate::level::LNode::MVar(lmid) = rt.elab().m.st_ref().lv.get(lm_nat) else { unreachable!() };
@@ -3315,6 +3320,39 @@ mod tests {
                 let lv_one = constructors::mk_level_succ(rt, prop_l).unwrap();
                 let sort_one = constructors::mk_sort(rt, lv_one).unwrap();
                 assert!(eq(rt, r4b.borrow(), sort_one.borrow(), false).unwrap(), "level mvar should instantiate to 1");
+
+                // 4. Lean-assigned value in non-empty mctx: preserves exact Lean object identity AND exercises
+                // the `lean_pass_ran && e2.same(lean)` skip when another mvar remains unassigned.
+                struct NameKeys;
+                impl super::super::phm::Keys<lean::Name> for NameKeys {
+                    type Error = std::convert::Infallible;
+                    fn hash(&mut self, key: Ref<lean::Name>) -> Result<u64, Self::Error> { Ok(key.hash()) }
+                    fn equal(&mut self, key: Ref<lean::Name>, other: Ref<lean::Name>) -> Result<bool, Self::Error> { Ok(key.eq(other)) }
+                }
+                let lean_key = Obj::<lean::Name>::of_str("live.lean.assigned");
+                let lean_val = constructors::mk_fvar(Obj::<lean::Name>::of_str("live.lean.identity"));
+                let mut mctx_mut = mctx.into_mut();
+                mctx_mut.update_e_assignment(|node| {
+                    let h = lean_key.borrow().hash();
+                    super::super::phm::phm_insert(&mut NameKeys, node, h, 1, lean_key.clone(), lean_val.clone()).unwrap()
+                });
+                let mctx_assigned = mctx_mut.into_obj();
+                rt.host.hs.lean_assigned_values = true;
+
+                let lean_mvar_obj = mk_mvar(lean_key);
+                let r5a = instantiate_live_mvars(rt, mctx_assigned.borrow(), lean_mvar_obj.borrow()).unwrap();
+                assert!(r5a.borrow().same(lean_val.borrow()), "Lean-first pass must preserve assigned Lean object identity");
+
+                // Unassigned mvar under non-empty mctx: Pass 1 leaves unchanged, Pass 2a leaves unchanged, Pass 2b skipped.
+                let unass_mvar = mk_mvar(Obj::<lean::Name>::of_str("live.unassigned.other"));
+                let pair_app = mk_app(rt, unass_mvar.clone(), lean_mvar_obj).unwrap();
+                let r5b = instantiate_live_mvars(rt, mctx_assigned.borrow(), pair_app.borrow()).unwrap();
+                let ExprView::App(r5b_app) = r5b.borrow().view(rt).unwrap() else { panic!("expected App") };
+                assert!(r5b_app.fn_(rt).unwrap().same(unass_mvar.borrow()));
+                assert!(r5b_app.arg(rt).unwrap().same(lean_val.borrow()));
+                // Bare unassigned mvar exercises the exact `lean_pass_ran && e2.same(lean)` path.
+                let r5c = instantiate_live_mvars(rt, mctx_assigned.borrow(), unass_mvar.borrow()).unwrap();
+                assert!(r5c.borrow().same(unass_mvar.borrow()));
             });
         }).unwrap().join().unwrap();
     }
