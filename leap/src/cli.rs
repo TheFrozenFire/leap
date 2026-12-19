@@ -1080,6 +1080,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             let modules = plan_modules(&plan);
             let failed = ws.build_with_exes(&mut plan, &modules, cfg, true, true);
             maybe_hint_update(as_lake, opts.verbosity == Verbosity::Quiet, opts.offline);
+            if !failed && !opts.offline && !opts.no_cache { ws.complete_in_background(); }
             if failed { 1 } else { 0 }
         }
         "export" => {
@@ -1226,6 +1227,11 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                 [sub, full] if sub == "get" && full == "--full" => {
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
                     workspace_at(&workspace).cache_get(cfg, true)
+                }
+                // What a build starts when archives brought partial artifacts (`Workspace::complete_in_background`).
+                [sub] if sub == "complete" => {
+                    let cfg = BuildCfg::new(LogStream::Build, &opts);
+                    workspace_at(&workspace).cache_complete(cfg)
                 }
                 [sub, out, package] if sub == "pack" => {
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
@@ -5438,6 +5444,13 @@ impl Workspace {
                 Fetched::Missing => {}
             }
         }
+        // What came holds partial artifacts, which the next build that succeeds completes after it.
+        if matches!(got, Got::Unpacked { .. }) {
+            let pending = self.completion_pending();
+            if let Err(e) = std::fs::create_dir_all(&self.state).and_then(|()| std::fs::write(&pending, b"")) {
+                log_warn(cfg, &format!("warning: {}: {e}", pending.display()));
+            }
+        }
         got
     }
 
@@ -5640,6 +5653,47 @@ impl Workspace {
     fn cache_get(&self, cfg: BuildCfg, full: bool) -> i32 {
         let status = self.get_dependencies(cfg);
         if status != 0 || !full { return status; }
+        self.complete_dependencies(cfg)
+    }
+
+    /// The marker that archives this workspace's builds admitted hold partial artifacts not yet completed
+    /// ([`Workspace::complete_in_background`]).
+    fn completion_pending(&self) -> PathBuf {
+        self.state.join("completion-pending")
+    }
+
+    /// After a build that succeeded, when archives it or `leap cache get` admitted hold partial artifacts
+    /// ([`Workspace::completion_pending`]): `leap cache complete` started apart from it, its output in
+    /// `.lake/leap/completion.log`, to complete them while the network is there, so that a later build needs none of the
+    /// server. It starts once the build is over, so that it takes nothing from the build.
+    fn complete_in_background(&self) {
+        if !self.completion_pending().exists() { return; }
+        let log = self.state.join("completion.log");
+        let Ok(out) = std::fs::File::create(&log) else { return };
+        let Ok(err) = out.try_clone() else { return };
+        let mut child = std::process::Command::new(std::env::current_exe().expect("this executable"));
+        std::os::unix::process::CommandExt::arg0(&mut child, "leap");
+        std::os::unix::process::CommandExt::process_group(&mut child, 0);
+        child.args(["cache", "complete"]).current_dir(&self.dir)
+            .stdin(std::process::Stdio::null()).stdout(out).stderr(err);
+        if let Err(e) = child.spawn() {
+            let _ = std::fs::write(&log, format!("leap cache complete: {e}\n"));
+        }
+    }
+
+    /// `leap cache complete`, which a build starts ([`Workspace::complete_in_background`]): the workspace's dependencies'
+    /// partial artifacts completed, at the lowest priority, by one such process at a time; the exit status. Once they
+    /// are, no build starts it again until an archive brings more.
+    fn cache_complete(&self, cfg: BuildCfg) -> i32 {
+        let _ = leap_sys::uv::setpriority(0, 19);
+        let lock = self.state.join("completion.lock");
+        let Ok(file) = std::fs::File::create(&lock) else { return 1 };
+        if file.try_lock().is_err() { return 0; }
+        self.complete_dependencies(cfg)
+    }
+
+    /// The partial artifacts of the workspace's dependencies completed, and no completion pending then: the exit status.
+    fn complete_dependencies(&self, cfg: BuildCfg) -> i32 {
         // The deferred parts of the partial artifacts of the workspace's dependency modules the user's cache has, and of
         // those the workspace's archives brought (of a dependency the cache does not have whole), each deferred pack
         // downloaded whole. No set is made of them first: its links would stay the prefixes.
@@ -5660,9 +5714,9 @@ impl Workspace {
         hashes.sort_unstable();
         hashes.dedup();
         match crate::build::partial::complete_all(&crate::elab::lean_meta::cache_dir(), &hashes) {
-            Ok(0) => 0,
             Ok(n) => {
-                log_line(cfg, &format!("completed {n} artifacts from the leap cache's deferred packs"));
+                if n > 0 { log_line(cfg, &format!("completed {n} artifacts from the leap cache's deferred packs")); }
+                let _ = std::fs::remove_file(self.completion_pending());
                 0
             }
             Err(e) => {
