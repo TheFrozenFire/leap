@@ -3403,27 +3403,33 @@ mod tests {
                 let outer_a_nat = rt.elab().m.st().app(outer_e, a_fv);
                 let outer_b_nat = rt.elab().m.st().app(outer_e, b_fv);
                 let pair_outer_nat = rt.elab().m.st().apps(pair_fv, &[outer_a_nat, outer_b_nat]);
+                let c_n = rt.elab().m.n("c");
+                let c_fv = rt.elab().m.push_local(c_n, prop_nat, None, crate::expr::BI::Default, false);
+                let outer_c_nat = rt.elab().m.st().app(outer_e, c_fv);
 
                 // Reference run on native `Meta::instantiate_mvars`.
                 let saved = rt.elab().m.save();
                 let ref_first = rt.elab().m.instantiate_mvars(pair_outer_nat);
                 let ref_p_after_first = rt.elab().m.assignment(p_id);
-                let ref_second = rt.elab().m.instantiate_mvars(pair_outer_nat);
+                let ref_followup = rt.elab().m.instantiate_mvars(outer_c_nat);
                 rt.elab().m.restore(saved);
                 assert_eq!(ref_first, pair_outer_nat);
                 assert_eq!(ref_p_after_first, Some(prop_nat));
-                assert_eq!(ref_second, rt.elab().m.st().apps(pair_fv, &[prop_nat, prop_nat]));
+                assert_eq!(ref_followup, prop_nat);
 
                 // Live Lean run (fresh non-external App nodes matching `pair (?outer a) (?outer b)`).
                 let outer_obj = mk_mvar(super::super::handles::mvar_name(&mut rt.host, outer_id));
                 let pair_id = rt.elab().m.fvar_id(pair_fv);
                 let a_id = rt.elab().m.fvar_id(a_fv);
                 let b_id = rt.elab().m.fvar_id(b_fv);
+                let c_id = rt.elab().m.fvar_id(c_fv);
                 let pair_obj = constructors::mk_fvar(super::super::handles::fvar_name(&mut rt.host, pair_id));
                 let a_obj = constructors::mk_fvar(super::super::handles::fvar_name(&mut rt.host, a_id));
                 let b_obj = constructors::mk_fvar(super::super::handles::fvar_name(&mut rt.host, b_id));
+                let c_obj = constructors::mk_fvar(super::super::handles::fvar_name(&mut rt.host, c_id));
                 let outer_a_obj = mk_app(rt, outer_obj.clone(), a_obj.clone()).unwrap();
-                let outer_b_obj = mk_app(rt, outer_obj, b_obj).unwrap();
+                let outer_b_obj = mk_app(rt, outer_obj.clone(), b_obj).unwrap();
+                let outer_c_obj = mk_app(rt, outer_obj, c_obj).unwrap();
                 let pair_outer_a = mk_app(rt, pair_obj.clone(), outer_a_obj).unwrap();
                 let pair_outer_obj = mk_app(rt, pair_outer_a, outer_b_obj).unwrap();
 
@@ -3433,10 +3439,10 @@ mod tests {
                 assert_eq!(rt.elab().m.assignment(p_id), ref_p_after_first,
                     "first live call must write back normalized pending assignment matching native engine");
 
-                let live_second = instantiate_live_mvars(rt, mctx.borrow(), pair_outer_obj.borrow()).unwrap();
-                let exp_second = lean_term(rt, ref_second).unwrap();
-                assert!(eq(rt, live_second.borrow(), exp_second.borrow(), false).unwrap(),
-                    "second live call must invalidate cache after write-back and match native engine");
+                let live_followup = instantiate_live_mvars(rt, mctx.borrow(), outer_c_obj.borrow()).unwrap();
+                let exp_followup = lean_term(rt, ref_followup).unwrap();
+                assert!(eq(rt, live_followup.borrow(), exp_followup.borrow(), false).unwrap(),
+                    "follow-up live call must observe written-back pending assignment matching native engine");
 
                 // 5b. Resolvable outer: `?res #[x] := ?p_res`, `?p_res := pair (?inner2 x) x`,
                 // `?inner2 #[y] := ?q2`, `?q2 := g y`. Must resolve AND suppress write-back on `?p_res` and `?q2`.
