@@ -519,12 +519,17 @@ WHOLE = {'', 'core', 'lean', 'session'}
 
 # The shard profiles (bench/gate/inputs.txt) whose shared data each part reads, as the shards that run it read it (the
 # mathlib parts: their three), and what a part reads beyond them: the projects' sets over another Lean core than
-# published (project-set.sh's deps/by-core), and the ignored tests' CompPoly (bench/ignored-tests.sh: its snapshot, its
-# exports' lean path, modules and metadata, its packages' builds), which no shard runs.
+# published (project-set.sh's deps/by-core); the ignored tests' CompPoly (bench/ignored-tests.sh: its snapshot, its
+# exports' lean path, modules and metadata, its packages' builds), which no shard runs; and the checks' fixtures'
+# CompPoly and Aeneas (leap/tests/checkpoints.rs: their exports, parser data, dependency sets and checkouts).
 PART_PROFILES = {'core': ('core-tests',), 'tests': ('core-tests',), 'unit': ('core-tests',), 'core-tests': ('core-tests',),
                  'projects': ('projects',), 'checks': ('checks',), 'stock-olean': ('checks',), 'checkpoints': ('checks',),
                  'lsp': ('checks',), 'ignored': ()}
-PART_EXTRA = {'projects': ('deps/by-core',), 'ignored': ('snap/comppoly', 'verif-elab/comppoly-env', 'projects/CompPoly')}
+FIXTURES = ('verif-elab/comppoly-env', 'verif-elab/aeneas-env', 'parse/stock/comppoly/export.jsonl',
+            'parse/stock/aeneas/export.jsonl', 'deps/comppoly', 'deps/aeneas', 'deps/by-core', 'projects/CompPoly',
+            'aeneas-lib/backends/lean')
+PART_EXTRA = {'projects': ('deps/by-core',), 'ignored': ('snap/comppoly', 'verif-elab/comppoly-env', 'projects/CompPoly'),
+              'checks': FIXTURES, 'checkpoints': FIXTURES, 'lsp': FIXTURES}
 
 
 def shared_paths(part):
