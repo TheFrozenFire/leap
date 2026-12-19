@@ -6,11 +6,12 @@ out=$1
 tmp=$(mktemp -d)
 base=$(git rev-parse HEAD^1)
 git worktree add --quiet --detach "$tmp/base" "$base"
-toolchain=$(bench/leap-toolchain.sh .)
-[[ $toolchain == "$(bench/leap-toolchain.sh "$tmp/base")" ]] || {
+# Compared by their names (leapmeta-key.py dir): the job's data holds the merge's set, not the base's.
+[ "$(python3 -B bench/leapmeta-key.py dir HEAD)" = "$(cd "$tmp/base" && python3 -B bench/leapmeta-key.py dir HEAD)" ] || {
   echo "The two revisions require different toolchain data" >&2
   exit 2
 }
+toolchain=$(bench/leap-toolchain.sh .)
 export LEAP_TOOLCHAIN="$toolchain"
 RUSTUP_TOOLCHAIN=$(cd leap && rustup show active-toolchain | cut -d' ' -f1)
 export RUSTUP_TOOLCHAIN
