@@ -471,38 +471,6 @@ impl DependencySet {
         }).collect()).collect()
     }
 
-    /// Leaf modules of the external dependency layer `toolchain_len..layer_end`, in `self`'s order.
-    /// A module `i` in `toolchain_len..layer_end` is a leaf when no other module in that range imports it.
-    /// Traversing `load_images` from these roots visits every module in `toolchain_len..layer_end` (and its
-    /// transitive toolchain imports) in an order that depends solely on that layer, so every target build and
-    /// workspace-prefix set layered over it shares one `startup/` index and IR directory prefix.
-    pub fn external_leaf_roots(&self, toolchain_len: usize, layer_end: usize) -> Vec<String> {
-        let layer_end = layer_end.min(self.modules.len());
-        if layer_end <= toolchain_len {
-            return Vec::new();
-        }
-        let ext_len = layer_end - toolchain_len;
-        let index: rustc_hash::FxHashMap<&str, usize> = self.modules[toolchain_len..layer_end]
-            .iter()
-            .enumerate()
-            .map(|(i, m)| (m.header.module.as_str(), i))
-            .collect();
-        let mut imported = vec![false; ext_len];
-        for m in &self.modules[toolchain_len..layer_end] {
-            for d in &m.header.direct {
-                if let Some(&j) = index.get(d.module.as_str()) {
-                    imported[j] = true;
-                }
-            }
-        }
-        self.modules[toolchain_len..layer_end]
-            .iter()
-            .enumerate()
-            .filter(|&(i, _)| !imported[i])
-            .map(|(_, m)| m.header.module.clone())
-            .collect()
-    }
-
     /// The dependencies' export and elaboration data under `dir` (`export/`, `meta/`) in build order, as the snapshot
     /// reads them: each module's constants section as `k.bin` and its records section as `k.jsonl`, with
     /// `modules.txt`, `imports.txt`, `visibility.jsonl` (each module's visibility, from its module data) and
@@ -1362,46 +1330,5 @@ mod tests {
         assert!(loaded2_after.lossy_modules().is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn external_leaf_roots_returns_layer_leaves_in_set_order() {
-        use super::{DependencySet, Header, Layers, Module};
-        use crate::artifact::Origin;
-        use std::path::PathBuf;
-        let mk_mod = |name: &str, imps: &[&str]| Module {
-            path: PathBuf::new(),
-            hash: [0; 32],
-            header: Header {
-                module: name.to_string(),
-                origin: Origin::Built,
-                base: [0; 32],
-                direct: imps.iter().map(|&m| crate::artifact::DirectImport {
-                    module: m.to_string(),
-                    public: true,
-                    all: false,
-                    meta: false,
-                }).collect(),
-            },
-            directory: Default::default(),
-        };
-        let set = DependencySet {
-            dir: PathBuf::new(),
-            modules: vec![
-                mk_mod("Init", &[]),
-                mk_mod("Lake", &["Init"]),
-                mk_mod("ExtA", &["Init"]),
-                mk_mod("ExtB", &["ExtA"]),
-                mk_mod("ExtC", &["Init"]),
-                mk_mod("WsMod", &["ExtB"]),
-            ],
-            layers: Some(Layers { toolchain: 2, base: 5 }),
-            lossy_modules: Vec::new(),
-            reader_lease: None,
-        };
-        // Only the external layer 2..5 is considered; `WsMod` at index 5 does not hide `ExtB`.
-        assert_eq!(set.external_leaf_roots(2, 5), vec!["ExtB".to_string(), "ExtC".to_string()]);
-        // Empty external layer returns empty.
-        assert!(set.external_leaf_roots(2, 2).is_empty());
     }
 }

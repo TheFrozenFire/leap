@@ -4323,6 +4323,10 @@ impl Workspace {
                 release_loaded_sets();
                 return;
             }
+            // Warm the shared dependency set across all maximal external modules (not just the current
+            // target's direct imports, and excluding unused toolchain modules like `Lake` so the warmed
+            // `startup/` prefix matches `Layout::canonical_roots`), because the resulting snapshot,
+            // `startup/` cache, and `parsers-base` archive are shared across every target over `dep_set`.
             let ext_end = dep_set.modules.len();
             let ext_names: rustc_hash::FxHashSet<&str> = if ext_end > layers.toolchain {
                 dep_set.modules[layers.toolchain..ext_end]
@@ -4332,16 +4336,12 @@ impl Workspace {
             } else {
                 Default::default()
             };
-            let has_ws_ext_importer = !ext_names.is_empty()
-                && plan.modules.iter().any(|m| {
-                    !dep_names.contains(m.name.as_str())
-                        && m.imports.iter().any(|imp| ext_names.contains(imp.module.as_str()))
-                });
-            let dep_roots: Vec<String> = if has_ws_ext_importer {
-                dep_set.external_leaf_roots(layers.toolchain, ext_end)
-            } else {
-                Vec::new()
-            };
+            let dep_names_list: Vec<&str> = dep_set.modules.iter().map(|m| m.header.module.as_str()).collect();
+            let edges = dep_set.import_edges();
+            let dep_roots: Vec<String> = maximal_dep_roots(&dep_names_list, &edges)
+                .into_iter()
+                .filter(|name| ext_names.contains(name.as_str()))
+                .collect();
             let dep_natives: Vec<crate::build::plan::Natives> = plan
                 .natives
                 .iter()
@@ -7858,6 +7858,26 @@ pub(crate) fn lsp_server_set_with_progress(base: &Path, on_progress: &mut dyn Fn
     let r = program_set(base, "lsp-server", "LeapServer", LEAP_SERVER, &[on]);
     crate::build::lsp_env::lsp_phase("server set: program_set");
     r
+}
+
+/// Return every module name in `names` that is not publicly (non-meta) imported by any other module in
+/// `edges`, so warming a shared dependency set covers 100% of its modules regardless of which target
+/// triggered the warm-up.
+fn maximal_dep_roots(names: &[&str], edges: &[Vec<(u32, bool, bool, bool)>]) -> Vec<String> {
+    let mut imported = vec![false; names.len()];
+    for imps in edges {
+        for &(j, public, _all, meta) in imps {
+            if public && !meta && (j as usize) < imported.len() {
+                imported[j as usize] = true;
+            }
+        }
+    }
+    names
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| !imported[i])
+        .map(|(_, &name)| name.to_owned())
+        .collect()
 }
 
 thread_local! {
@@ -12499,5 +12519,31 @@ package dep
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn maximal_dep_roots_covers_all_unimported_branches_of_dependency_set() {
+        // DAG: 0 (Init) <-pub- 1 (BranchA), 0 <-pub- 2 (BranchB) <-pub- 3 (TopB),
+        //      4 (PrivOnly) <-priv- 3, 5 (MetaOnly) <-meta- 3, 6 (Isolated)
+        let names = ["Init", "BranchA", "BranchB", "TopB", "PrivOnly", "MetaOnly", "Isolated"];
+        let edges = vec![
+            vec![],
+            vec![(0, true, false, false)],
+            vec![(0, true, false, false)],
+            vec![(2, true, false, false), (4, false, false, false), (5, true, false, true)],
+            vec![],
+            vec![],
+            vec![],
+        ];
+        assert_eq!(
+            super::maximal_dep_roots(&names, &edges),
+            vec![
+                "BranchA".to_owned(),
+                "TopB".to_owned(),
+                "PrivOnly".to_owned(),
+                "MetaOnly".to_owned(),
+                "Isolated".to_owned(),
+            ]
+        );
     }
 }
