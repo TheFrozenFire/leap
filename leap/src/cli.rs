@@ -3020,17 +3020,48 @@ impl Workspace {
         cached
     }
 
-    /// Strip ephemeral temp files (and optionally `.lake/leap/dependencies.txt`) from an [`Observed`] set.
+    /// Strip ephemeral temp files (and optionally `.lake/leap/dependencies.txt`) from an [`Observed`] set
+    /// and its transient captured values.
     fn strip_observed_paths(obs: &mut lean_rt::prims::io::Observed, paths: &[&Path]) {
         for &p in paths {
             let abs = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
             for q in [p, abs.as_path()] {
                 obs.read.remove(q);
+                obs.listed.remove(q);
                 obs.stat.remove(q);
                 obs.lstat.remove(q);
                 obs.real.remove(q);
+                obs.captured.read.remove(q);
+                obs.captured.listed.remove(q);
+                obs.captured.stat.remove(q);
+                obs.captured.lstat.remove(q);
+                obs.captured.real.remove(q);
+                obs.captured.changed_paths.remove(q);
             }
         }
+    }
+
+    /// Strip all paths under `prefix` (such as Leap's own `.lake/leap/config` lakefile.olean cache directory)
+    /// from an [`Observed`] set and its transient captured values.
+    fn strip_observed_prefix(obs: &mut lean_rt::prims::io::Observed, prefix: &Path) {
+        let abs = std::path::absolute(prefix).unwrap_or_else(|_| prefix.to_path_buf());
+        let canon = std::fs::canonicalize(prefix).ok();
+        let matches = |p: &Path| {
+            p.starts_with(prefix)
+                || p.starts_with(&abs)
+                || canon.as_deref().is_some_and(|c| p.starts_with(c))
+        };
+        obs.read.retain(|p| !matches(p));
+        obs.listed.retain(|p| !matches(p));
+        obs.stat.retain(|p| !matches(p));
+        obs.lstat.retain(|p| !matches(p));
+        obs.real.retain(|p| !matches(p));
+        obs.captured.read.retain(|p, _| !matches(p));
+        obs.captured.listed.retain(|p, _| !matches(p));
+        obs.captured.stat.retain(|p, _| !matches(p));
+        obs.captured.lstat.retain(|p, _| !matches(p));
+        obs.captured.real.retain(|p, _| !matches(p));
+        obs.captured.changed_paths.retain(|p| !matches(p));
     }
 
     fn workspace_catalog_entry(&self, resolver: &Path, leap: &Path) -> PathBuf {
@@ -3152,7 +3183,6 @@ impl Workspace {
                         &source_set,
                         Some(scanned.taken),
                         &mut scanned.captured,
-                        &mut scanned.captured_listed,
                         Some((&catalog_obs_orig, &catalog_snap)),
                         given,
                     )
@@ -3192,14 +3222,24 @@ impl Workspace {
         let githash = resolver_githash(resolver);
         let tc_key = crate::artifact::hex(&load_set(&self.base).key());
         let frontend = load_frontend_options(resolver);
-        let resolve_started = plan_cache::now();
-        let crate::build::toml_workspace::NativeTomlResult::Resolved { catalog, observed: catalog_obs, mutated } =
-            crate::build::toml_workspace::resolve_workspace(&self.dir, &self.prefix, &githash, &tc_key, frontend.as_ref())
+        let crate::build::toml_workspace::NativeTomlResult::Resolved {
+            catalog,
+            observed: catalog_obs,
+            snapshot: catalog_snap_opt,
+            mutated,
+        } = crate::build::toml_workspace::resolve_workspace(
+            &self.dir,
+            &self.prefix,
+            &githash,
+            &tc_key,
+            frontend.as_ref(),
+            given,
+        )
         else {
             return None;
         };
         let catalog_snap = if !mutated && plan_cache::can_cache(&catalog_obs) {
-            plan_cache::snapshot_value(&catalog_obs, given).filter(|s| !s.any_modified_after(&catalog_obs, resolve_started))
+            catalog_snap_opt
         } else {
             None
         };
@@ -3258,7 +3298,6 @@ impl Workspace {
                         &source_set,
                         Some(scanned.taken),
                         &mut scanned.captured,
-                        &mut scanned.captured_listed,
                         Some((&catalog_obs, &cat_snap)),
                         given,
                     )
@@ -3458,7 +3497,6 @@ impl Workspace {
             let mut resolved: Option<Result<(Plan, Vec<u8>, crate::build::plan::ScannedHeaders, crate::build::plan::WorkspaceCatalog, Vec<crate::build::toml_workspace::ExtractedPkgConfig>), String>> = None;
             let mut inline_natives_sent = false;
             let mut inline_stock_sent = false;
-            let resolve_started = plan_cache::now();
             let (code, observed, output) = run_resolver_interactive(
                 &resolver,
                 &args,
@@ -3645,8 +3683,13 @@ impl Workspace {
                 ephemeral_strip.push(stock_out.clone());
                 ephemeral_strip.push(PathBuf::from(format!("{}.tmp", stock_out.display())));
             }
+            ephemeral_strip.push(frontend_cache_out.clone());
+            ephemeral_strip.push(PathBuf::from(format!("{}.tmp", frontend_cache_out.display())));
             let ephemeral_refs: Vec<&Path> = ephemeral_strip.iter().map(PathBuf::as_path).collect();
             Self::strip_observed_paths(&mut meta_observed, &ephemeral_refs);
+            Self::strip_observed_prefix(&mut meta_observed, &self.lake_config_dir());
+            meta_observed.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
+            meta_observed.captured.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
             let kept_path = self.kept();
             let kept_abs = std::path::absolute(&kept_path).unwrap_or_else(|_| kept_path.clone());
             let mut plan_observed = meta_observed.clone();
@@ -3676,6 +3719,7 @@ impl Workspace {
                 for (row, mut lib_obs) in nc_rows.into_iter().zip(after_segs) {
                     if row.up_to_date {
                         Self::strip_observed_paths(&mut lib_obs, &strip_refs);
+                        lib_obs.clear_captured();
                         if plan_cache::can_cache(&lib_obs) {
                             ok_pairs.push((row, lib_obs));
                         }
@@ -3718,8 +3762,7 @@ impl Workspace {
                 .chain(scanned.files.iter().map(PathBuf::as_path))
                 .collect();
             let catalog_snap = if plan_cache::can_cache(&catalog_obs) {
-                plan_cache::snapshot_value(&catalog_obs, &inner_given)
-                    .filter(|s| !s.any_modified_after(&catalog_obs, resolve_started))
+                plan_cache::snapshot_from_observed(&catalog_obs, &inner_given)
             } else {
                 None
             };
@@ -3730,7 +3773,6 @@ impl Workspace {
                     &source_set,
                     Some(scanned.taken),
                     &mut scanned.captured,
-                    &mut scanned.captured_listed,
                     catalog_snap.as_ref().map(|cs| (&catalog_obs, cs)),
                     &inner_given,
                 )
@@ -3747,6 +3789,8 @@ impl Workspace {
                     let tc_key = crate::artifact::hex(&load_set(&self.base).key());
                     crate::build::toml_workspace::store_lean_pkg_configs(&tc_key, &pkg_configs, &catalog_obs);
                 }
+                plan_observed.clear_captured();
+                catalog_obs.clear_captured();
                 let catalog_entry_bg = self.workspace_catalog_entry(&resolver, &leap);
                 let catalog_payload = catalog_snap
                     .and_then(|cat_snap| serde_json::to_vec(&catalog).ok().map(|b| (b, cat_snap)));
@@ -7423,17 +7467,18 @@ pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<Stri
         let githash = resolver_githash(&resolver_path);
         let tc_key = crate::artifact::hex(&load_set(&toolchain).key());
         let frontend = load_frontend_options(&resolver_path);
-        let native = match crate::build::toml_workspace::resolve_workspace(dir, &prefix, &githash, &tc_key, frontend.as_ref()) {
-            crate::build::toml_workspace::NativeTomlResult::Resolved { catalog, observed: obs, mutated } => {
-                crate::build::plan::lake_options_from_catalog(&catalog, &missing).map(|res| (res, obs, mutated))
+        let given = resolver_given(&resolver_path);
+        let native = match crate::build::toml_workspace::resolve_workspace(dir, &prefix, &githash, &tc_key, frontend.as_ref(), &given) {
+            crate::build::toml_workspace::NativeTomlResult::Resolved { catalog, observed: obs, snapshot, mutated } => {
+                crate::build::plan::lake_options_from_catalog(&catalog, &missing).map(|res| (res, obs, snapshot, mutated))
             }
             crate::build::toml_workspace::NativeTomlResult::Fallback => None,
         };
-        if let Some((resolved, run, mutated)) = native {
+        if let Some((resolved, run, snapshot, mutated)) = native {
             rows.extend(resolved);
-            if !mutated {
+            if !mutated && snapshot.is_some() {
                 plan_cache::merge(&mut observed, run);
-                plan_cache::store_rows(&entry, &rows, &observed, &resolver_given(&resolver_path));
+                plan_cache::store_rows(&entry, &rows, &observed, &given);
             }
         } else {
             let resolver = resolver(&toolchain, std::slice::from_ref(&on));
@@ -7450,7 +7495,8 @@ pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<Stri
             if code != 0 { fail(&format!("Lake option resolution in {} failed: {}", dir.display(), String::from_utf8_lossy(&output))); }
             let resolved: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&output).expect("resolved Lake module options");
             rows.extend(resolved);
-            if let Some(run) = run {
+            if let Some(mut run) = run {
+                run.clear_captured();
                 plan_cache::merge(&mut observed, run);
                 plan_cache::store_rows(&entry, &rows, &observed, &resolver_given(&resolver));
             }
@@ -8648,12 +8694,15 @@ fn try_workspace_plan_with_progress(
     crate::build::lsp_env::lsp_phase("plan: cache miss");
     let tc_key = crate::artifact::hex(&load_set(&ws.base).key());
     let frontend = load_frontend_options(&resolver_path);
-    let toml_resolve_started = plan_cache::now();
-    if let crate::build::toml_workspace::NativeTomlResult::Resolved { catalog, observed: catalog_obs, mutated } =
-        crate::build::toml_workspace::resolve_workspace(&ws.dir, &ws.prefix, &githash, &tc_key, frontend.as_ref())
+    if let crate::build::toml_workspace::NativeTomlResult::Resolved {
+        catalog,
+        observed: catalog_obs,
+        snapshot: catalog_snap_opt,
+        mutated,
+    } = crate::build::toml_workspace::resolve_workspace(&ws.dir, &ws.prefix, &githash, &tc_key, frontend.as_ref(), &given)
     {
         let catalog_snap = if !mutated && plan_cache::can_cache(&catalog_obs) {
-            plan_cache::snapshot_value(&catalog_obs, &given).filter(|s| !s.any_modified_after(&catalog_obs, toml_resolve_started))
+            catalog_snap_opt
         } else {
             None
         };
@@ -8699,7 +8748,6 @@ fn try_workspace_plan_with_progress(
                         &source_set,
                         Some(scanned.taken),
                         &mut scanned.captured,
-                        &mut scanned.captured_listed,
                         Some((&catalog_obs, &cat_snap)),
                         &given,
                     )
@@ -8730,7 +8778,6 @@ fn try_workspace_plan_with_progress(
         String::new(),
     ];
     args.extend(targets.iter().cloned());
-    let lsp_resolve_started = plan_cache::now();
     let (code, mut observed, output) = run_resolver(
         &resolver,
         &args,
@@ -8755,15 +8802,18 @@ fn try_workspace_plan_with_progress(
     let (plan, mut scanned) = crate::build::plan::resolve_from_meta(meta, &ws.kept(), &ws.dir)?;
     let json = serde_json::to_vec(&plan).expect("serialize build plan");
     if let Some(ref mut obs) = observed {
-        if output.is_empty() && !ws.lake_config_dir().join("has-messages").exists() {
-            crate::build::toml_workspace::store_lean_pkg_configs(&tc_key, &pkg_configs, obs);
-        }
+        let fe_cache = frontend_options_cache_path(&resolver);
+        let fe_tmp = PathBuf::from(format!("{}.tmp", fe_cache.display()));
+        Workspace::strip_observed_paths(obs, &[fe_cache.as_path(), fe_tmp.as_path()]);
+        Workspace::strip_observed_prefix(obs, &ws.lake_config_dir());
+        obs.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
+        obs.captured.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
         let kept = ws.kept();
         let kept_abs = std::path::absolute(&kept).unwrap_or(kept);
         let mut cfg_obs = obs.clone();
         Workspace::strip_observed_paths(&mut cfg_obs, &[ws.kept().as_path(), kept_abs.as_path()]);
         let cfg_snap = if plan_cache::can_cache(&cfg_obs) {
-            plan_cache::snapshot_value(&cfg_obs, &given).filter(|s| !s.any_modified_after(&cfg_obs, lsp_resolve_started))
+            plan_cache::snapshot_from_observed(&cfg_obs, &given)
         } else {
             None
         };
@@ -8779,20 +8829,23 @@ fn try_workspace_plan_with_progress(
             .map(|m| m.file.as_path())
             .chain(scanned.files.iter().map(PathBuf::as_path))
             .collect();
-        if let Some(cs) = cfg_snap
-            && let Some(snap) = plan_cache::snapshot_captured(
+        if let Some(cs) = cfg_snap {
+            if !pkg_configs.is_empty() && output.is_empty() && !ws.lake_config_dir().join("has-messages").exists() {
+                crate::build::toml_workspace::store_lean_pkg_configs(&tc_key, &pkg_configs, &cfg_obs);
+            }
+            if let Some(snap) = plan_cache::snapshot_captured(
                 obs,
                 &source_set,
                 Some(scanned.taken),
                 &mut scanned.captured,
-                &mut scanned.captured_listed,
                 Some((&cfg_obs, &cs)),
                 &given,
-            )
-        {
-            let ctx = plan_cache::context_key(&resolver, &leap, &ws.dir, &ws.prefix);
-            let _ = std::fs::create_dir_all(entry.parent().expect("plans dir"));
-            plan_cache::store_snapshot_in_context(&entry, Some(&ctx), &json, obs, &snap);
+            ) {
+                obs.clear_captured();
+                let ctx = plan_cache::context_key(&resolver, &leap, &ws.dir, &ws.prefix);
+                let _ = std::fs::create_dir_all(entry.parent().expect("plans dir"));
+                plan_cache::store_snapshot_in_context(&entry, Some(&ctx), &json, obs, &snap);
+            }
         }
     }
     Ok(plan)

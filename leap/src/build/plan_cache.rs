@@ -199,6 +199,7 @@ impl ObservedBin {
             created_temp_dirs: self.created_temp_dirs,
             wrote_non_temp: false,
             cwd: false,
+            captured: Default::default(),
         }
     }
 }
@@ -293,14 +294,276 @@ impl Snapshot {
             && self.real == other.real && self.env == other.env && self.spawned == other.spawned
     }
 
-    /// Whether any read file or listed directory in this snapshot was modified after `cutoff_ns` (or changed mid-read).
-    pub(crate) fn any_modified_after(&self, observed: &Observed, cutoff_ns: i64) -> bool {
-        let file_changed = self.stamps.iter().zip(&self.read).any(|(st, content)| match (st, content) {
-            (Some(s), _) => s.modified > cutoff_ns,
-            (None, Content::Hash(_) | Content::Header(_)) => true,
-            (None, Content::Kind(_)) => false,
+}
+
+/// Pre-captured observations collected at point-of-use during workspace resolution and header scanning,
+/// consumed by [`snapshot_captured`] without re-reading disk.
+#[derive(Default)]
+pub(crate) struct CapturedObs {
+    pub(crate) read: rustc_hash::FxHashMap<PathBuf, CapturedRead>,
+    pub(crate) listed: rustc_hash::FxHashMap<PathBuf, Option<String>>,
+    pub(crate) stat: rustc_hash::FxHashMap<PathBuf, Kind>,
+    pub(crate) lstat: rustc_hash::FxHashMap<PathBuf, Kind>,
+    pub(crate) real: rustc_hash::FxHashMap<PathBuf, Option<PathBuf>>,
+}
+
+fn kind_from_tag(tag: u8) -> Kind {
+    match tag {
+        0 => Kind::Missing,
+        1 => Kind::File,
+        2 => Kind::Dir,
+        3 => Kind::Symlink,
+        _ => Kind::Other,
+    }
+}
+
+/// Build a [`Snapshot`] purely from the point-of-use values captured in `o.captured` by `lean-rt` during a
+/// resolver run (`LakeOptions`), never re-reading files, stats, directory listings, symlinks, or env vars from disk.
+/// Returns `None` if capture was incomplete, any unstripped path changed between repeated observations in the same
+/// run, any non-query process was spawned, any `given` env override disagrees with what the resolver observed, or any
+/// entry in `o` lacks a captured value.
+pub(crate) fn snapshot_from_observed(o: &Observed, given: &[(&str, String)]) -> Option<Snapshot> {
+    let cap = &o.captured;
+    if cap.incomplete || !cap.changed_paths.is_empty() || !o.spawned.iter().all(is_query) {
+        return None;
+    }
+    let mut stamps = Vec::with_capacity(o.read.len());
+    let mut read = Vec::with_capacity(o.read.len());
+    for p in &o.read {
+        let (st, content) = cap.read.get(p)?;
+        stamps.push(st.map(|s| Stamp { len: s.len, modified: s.modified, dev: s.dev, ino: s.ino }));
+        read.push(match content {
+            lean_rt::prims::io::CapturedReadContent::Hash(h) => Content::Hash(h.clone()),
+            lean_rt::prims::io::CapturedReadContent::Kind(k) => Content::Kind(kind_from_tag(*k)),
         });
-        file_changed || observed.listed.iter().any(|dir| stamp(dir).is_some_and(|s| s.modified > cutoff_ns))
+    }
+    let mut listed = Vec::with_capacity(o.listed.len());
+    for d in &o.listed {
+        listed.push(cap.listed.get(d)?.clone());
+    }
+    let mut stat = Vec::with_capacity(o.stat.len());
+    for p in &o.stat {
+        stat.push(kind_from_tag(*cap.stat.get(p)?));
+    }
+    let mut lstat = Vec::with_capacity(o.lstat.len());
+    for p in &o.lstat {
+        lstat.push(kind_from_tag(*cap.lstat.get(p)?));
+    }
+    let mut real = Vec::with_capacity(o.real.len());
+    for p in &o.real {
+        real.push(cap.real.get(p)?.clone());
+    }
+    let mut env = Vec::with_capacity(o.env.len());
+    for n in &o.env {
+        let v = cap.env.get(n)?;
+        if let Some((_, gv)) = given.iter().find(|(k, _)| k == n)
+            && v.as_deref() != Some(gv.as_str())
+        {
+            return None;
+        }
+        env.push(v.clone());
+    }
+    let spawned = super::par::map(&o.spawned, run_query);
+    let taken = if cap.taken != 0 { cap.taken } else { now() };
+    Some(Snapshot { taken, stamps, read, listed, stat, lstat, real, env, spawned })
+}
+
+/// Captures exact filesystem, environment, and git-query observations as a pure-Rust resolver performs them,
+/// producing an [`Observed`] and consistent [`Snapshot`] without re-reading disk after resolution.
+pub(crate) struct ObservedRecorder {
+    obs: Observed,
+    taken: i64,
+    inconsistent: bool,
+    read: rustc_hash::FxHashMap<PathBuf, CapturedRead>,
+    stat: rustc_hash::FxHashMap<PathBuf, Kind>,
+    lstat: rustc_hash::FxHashMap<PathBuf, Kind>,
+    real: rustc_hash::FxHashMap<PathBuf, Option<PathBuf>>,
+    env: rustc_hash::FxHashMap<String, Option<String>>,
+    spawned_out: Vec<(Option<i32>, String)>,
+}
+
+impl ObservedRecorder {
+    pub(crate) fn new() -> Self {
+        Self {
+            obs: Observed::default(),
+            taken: now(),
+            inconsistent: false,
+            read: rustc_hash::FxHashMap::default(),
+            stat: rustc_hash::FxHashMap::default(),
+            lstat: rustc_hash::FxHashMap::default(),
+            real: rustc_hash::FxHashMap::default(),
+            env: rustc_hash::FxHashMap::default(),
+            spawned_out: Vec::new(),
+        }
+    }
+
+    fn record_read(&mut self, abs: PathBuf, cap: CapturedRead) {
+        if let Some(prev) = self.read.get(&abs) {
+            if prev.content != cap.content {
+                self.inconsistent = true;
+            }
+        } else {
+            self.read.insert(abs, cap);
+        }
+    }
+
+    fn record_stat(&mut self, abs: PathBuf, k: Kind) {
+        if let Some(&prev) = self.stat.get(&abs) {
+            if prev != k {
+                self.inconsistent = true;
+            }
+        } else {
+            self.stat.insert(abs, k);
+        }
+    }
+
+    fn record_lstat(&mut self, abs: PathBuf, k: Kind) {
+        if let Some(&prev) = self.lstat.get(&abs) {
+            if prev != k {
+                self.inconsistent = true;
+            }
+        } else {
+            self.lstat.insert(abs, k);
+        }
+    }
+
+    fn record_real(&mut self, abs: PathBuf, r: Option<PathBuf>) {
+        if let Some(prev) = self.real.get(&abs) {
+            if prev != &r {
+                self.inconsistent = true;
+            }
+        } else {
+            self.real.insert(abs, r);
+        }
+    }
+
+    pub(crate) fn get_env(&mut self, key: &str) -> Option<String> {
+        let val = std::env::var(key).ok();
+        let k = key.to_owned();
+        self.obs.env.insert(k.clone());
+        if let Some(prev) = self.env.get(&k) {
+            if prev != &val {
+                self.inconsistent = true;
+            }
+        } else {
+            self.env.insert(k, val.clone());
+        }
+        val
+    }
+
+    pub(crate) fn read_bytes(&mut self, path: &Path) -> Option<Vec<u8>> {
+        let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let s1 = stamp(&abs);
+        let res = std::fs::read(&abs);
+        let s2 = stamp(&abs);
+        let (out, cap, st_kind) = match res {
+            Ok(bytes) => {
+                let hash = blake3::hash(&bytes).to_hex().to_string();
+                let cap = CapturedRead { stamp: if s1 == s2 { s1 } else { None }, content: Content::Hash(hash) };
+                (Some(bytes), cap, Kind::File)
+            }
+            Err(_) => {
+                let k = kind(std::fs::metadata(&abs));
+                let cap = CapturedRead { stamp: if s1 == s2 { s1 } else { None }, content: Content::Kind(k) };
+                (None, cap, k)
+            }
+        };
+        if s1 != s2 {
+            self.inconsistent = true;
+        }
+        self.obs.read.insert(abs.clone());
+        self.obs.stat.insert(abs.clone());
+        self.record_read(abs.clone(), cap);
+        self.record_stat(abs, st_kind);
+        out
+    }
+
+    pub(crate) fn read_string(&mut self, path: &Path) -> Option<String> {
+        let bytes = self.read_bytes(path)?;
+        String::from_utf8(bytes).ok()
+    }
+
+    pub(crate) fn path_exists(&mut self, path: &Path) -> bool {
+        let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let st = kind(std::fs::metadata(&abs));
+        let lst = kind(std::fs::symlink_metadata(&abs));
+        self.obs.stat.insert(abs.clone());
+        self.obs.lstat.insert(abs.clone());
+        self.record_stat(abs.clone(), st);
+        self.record_lstat(abs, lst);
+        st != Kind::Missing
+    }
+
+    pub(crate) fn canonicalize(&mut self, path: &Path) -> Option<PathBuf> {
+        let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let real = std::fs::canonicalize(&abs).ok();
+        let st = kind(std::fs::metadata(&abs));
+        let lst = kind(std::fs::symlink_metadata(&abs));
+        if real.is_some() != (st != Kind::Missing) {
+            self.inconsistent = true;
+        }
+        self.obs.real.insert(abs.clone());
+        self.obs.stat.insert(abs.clone());
+        self.obs.lstat.insert(abs.clone());
+        self.record_real(abs.clone(), real.clone());
+        self.record_stat(abs.clone(), st);
+        self.record_lstat(abs, lst);
+        real
+    }
+
+    pub(crate) fn record_spawn(&mut self, spawn: Spawn, status: Option<i32>, stdout_bytes: &[u8]) {
+        self.obs.spawned.push(spawn);
+        self.spawned_out.push((status, blake3::hash(stdout_bytes).to_hex().to_string()));
+    }
+
+    pub(crate) fn into_parts(self, given: &[(&str, String)]) -> (Observed, Option<Snapshot>) {
+        if self.inconsistent || !self.obs.spawned.iter().all(is_query) {
+            return (self.obs, None);
+        }
+        let mut stamps = Vec::with_capacity(self.obs.read.len());
+        let mut read = Vec::with_capacity(self.obs.read.len());
+        for p in &self.obs.read {
+            let Some(cap) = self.read.get(p) else { return (self.obs, None) };
+            stamps.push(cap.stamp);
+            read.push(cap.content.clone());
+        }
+        let mut stat = Vec::with_capacity(self.obs.stat.len());
+        for p in &self.obs.stat {
+            let Some(&k) = self.stat.get(p) else { return (self.obs, None) };
+            stat.push(k);
+        }
+        let mut lstat = Vec::with_capacity(self.obs.lstat.len());
+        for p in &self.obs.lstat {
+            let Some(&k) = self.lstat.get(p) else { return (self.obs, None) };
+            lstat.push(k);
+        }
+        let mut real = Vec::with_capacity(self.obs.real.len());
+        for p in &self.obs.real {
+            let Some(r) = self.real.get(p) else { return (self.obs, None) };
+            real.push(r.clone());
+        }
+        let mut env = Vec::with_capacity(self.obs.env.len());
+        for n in &self.obs.env {
+            let Some(v) = self.env.get(n) else { return (self.obs, None) };
+            if let Some((_, gv)) = given.iter().find(|(k, _)| k == n)
+                && v.as_deref() != Some(gv.as_str())
+            {
+                return (self.obs, None);
+            }
+            env.push(v.clone());
+        }
+        let snap = Snapshot {
+            taken: self.taken,
+            stamps,
+            read,
+            listed: Vec::new(),
+            stat,
+            lstat,
+            real,
+            env,
+            spawned: self.spawned_out,
+        };
+        (self.obs, Some(snap))
     }
 }
 
@@ -531,12 +794,11 @@ pub(crate) fn snapshot_captured(
     o: &Observed,
     sources: &HashSet<&Path>,
     captured_taken: Option<i64>,
-    captured_reads: &mut rustc_hash::FxHashMap<PathBuf, CapturedRead>,
-    captured_listed: &mut rustc_hash::FxHashMap<PathBuf, Option<String>>,
+    captured: &mut CapturedObs,
     base: Option<(&Observed, &Snapshot)>,
     given: &[(&str, String)],
 ) -> Option<Snapshot> {
-    snapshot_with_captured(o, sources, None, captured_taken, Some(captured_reads), Some(captured_listed), base, given)
+    snapshot_with_captured(o, sources, None, captured_taken, Some(captured), base, given)
 }
 
 /// What the observations `o` of a cached value give now, with no source-header files; none when the run started a
@@ -549,7 +811,7 @@ pub(crate) fn snapshot_value(o: &Observed, given: &[(&str, String)]) -> Option<S
 /// other than a query. A read file whose stamp is the one `recorded` holds, from before [`RACY`] of it, holds what
 /// `recorded` says.
 fn snapshot_with(o: &Observed, sources: &HashSet<&Path>, recorded: Option<&Snapshot>, given: &[(&str, String)]) -> Option<Snapshot> {
-    snapshot_with_captured(o, sources, recorded, None, None, None, None, given)
+    snapshot_with_captured(o, sources, recorded, None, None, None, given)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -558,8 +820,7 @@ fn snapshot_with_captured(
     sources: &HashSet<&Path>,
     recorded: Option<&Snapshot>,
     captured_taken: Option<i64>,
-    mut captured_reads: Option<&mut rustc_hash::FxHashMap<PathBuf, CapturedRead>>,
-    mut captured_listed: Option<&mut rustc_hash::FxHashMap<PathBuf, Option<String>>>,
+    mut captured: Option<&mut CapturedObs>,
     base: Option<(&Observed, &Snapshot)>,
     given: &[(&str, String)],
 ) -> Option<Snapshot> {
@@ -606,7 +867,7 @@ fn snapshot_with_captured(
     let mut pre_reads: Vec<Option<(Option<Stamp>, Content)>> = Vec::with_capacity(o.read.len());
     let mut pending_reads: Vec<(usize, &PathBuf)> = Vec::new();
     for (i, path) in o.read.iter().enumerate() {
-        if let Some(cap) = captured_reads.as_deref_mut().and_then(|m| m.remove(path)) {
+        if let Some(cap) = captured.as_deref_mut().and_then(|c| c.read.remove(path)) {
             pre_reads.push(Some((cap.stamp, cap.content)));
         } else if let Some(&(st, content)) = base_read.get(path.as_path()) {
             pre_reads.push(Some((st, content.clone())));
@@ -646,7 +907,7 @@ fn snapshot_with_captured(
     let mut pre_listed: Vec<Option<Option<String>>> = Vec::with_capacity(o.listed.len());
     let mut pending_dirs: Vec<(usize, &PathBuf)> = Vec::new();
     for (i, dir) in o.listed.iter().enumerate() {
-        if let Some(cap) = captured_listed.as_deref_mut().and_then(|m| m.remove(dir)) {
+        if let Some(cap) = captured.as_deref_mut().and_then(|c| c.listed.remove(dir)) {
             pre_listed.push(Some(cap));
         } else if let Some(&l) = base_listed.get(dir.as_path()) {
             pre_listed.push(Some(l.clone()));
@@ -670,20 +931,47 @@ fn snapshot_with_captured(
         .map(|e| e.expect("every listed slot populated"))
         .collect();
 
-    let stat_paths: Vec<&PathBuf> = o.stat.iter().collect();
-    let stat = super::par::map(&stat_paths, |p| {
-        base_stat.get(p.as_path()).copied().unwrap_or_else(|| kind(std::fs::metadata(p)))
-    });
-    let lstat_paths: Vec<&PathBuf> = o.lstat.iter().collect();
-    let lstat = super::par::map(&lstat_paths, |p| {
-        base_lstat.get(p.as_path()).copied().unwrap_or_else(|| kind(std::fs::symlink_metadata(p)))
-    });
+    let mut pre_stat: Vec<Option<Kind>> = Vec::with_capacity(o.stat.len());
+    let mut pending_stat: Vec<(usize, &PathBuf)> = Vec::new();
+    for (i, p) in o.stat.iter().enumerate() {
+        if let Some(k) = captured.as_deref_mut().and_then(|c| c.stat.remove(p)) {
+            pre_stat.push(Some(k));
+        } else if let Some(&k) = base_stat.get(p.as_path()) {
+            pre_stat.push(Some(k));
+        } else {
+            pre_stat.push(None);
+            pending_stat.push((i, p));
+        }
+    }
+    for (i, k) in super::par::map(&pending_stat, |&(i, p)| (i, kind(std::fs::metadata(p)))) {
+        pre_stat[i] = Some(k);
+    }
+    let stat: Vec<Kind> = pre_stat.into_iter().map(|k| k.expect("every stat slot populated")).collect();
+
+    let mut pre_lstat: Vec<Option<Kind>> = Vec::with_capacity(o.lstat.len());
+    let mut pending_lstat: Vec<(usize, &PathBuf)> = Vec::new();
+    for (i, p) in o.lstat.iter().enumerate() {
+        if let Some(k) = captured.as_deref_mut().and_then(|c| c.lstat.remove(p)) {
+            pre_lstat.push(Some(k));
+        } else if let Some(&k) = base_lstat.get(p.as_path()) {
+            pre_lstat.push(Some(k));
+        } else {
+            pre_lstat.push(None);
+            pending_lstat.push((i, p));
+        }
+    }
+    for (i, k) in super::par::map(&pending_lstat, |&(i, p)| (i, kind(std::fs::symlink_metadata(p)))) {
+        pre_lstat[i] = Some(k);
+    }
+    let lstat: Vec<Kind> = pre_lstat.into_iter().map(|k| k.expect("every lstat slot populated")).collect();
 
     let mut real: Vec<Option<PathBuf>> = Vec::with_capacity(o.real.len());
     let mut pending_real_idx: Vec<usize> = Vec::new();
     let mut pending_real_paths: Vec<&PathBuf> = Vec::new();
     for (i, p) in o.real.iter().enumerate() {
-        if let Some(&r) = base_real.get(p.as_path()) {
+        if let Some(r) = captured.as_deref_mut().and_then(|c| c.real.remove(p)) {
+            real.push(r);
+        } else if let Some(&r) = base_real.get(p.as_path()) {
             real.push(r.clone());
         } else {
             real.push(None);
@@ -2005,8 +2293,8 @@ mod tests {
         let bytes = std::fs::read(&src).unwrap();
         let s2 = stamp(&src);
         let parsed = std::str::from_utf8(&bytes).map(super::super::plan::parse_imports);
-        let mut captured = rustc_hash::FxHashMap::default();
-        captured.insert(
+        let mut captured = CapturedObs::default();
+        captured.read.insert(
             src.clone(),
             CapturedRead {
                 stamp: if s1 == s2 { s1 } else { None },
@@ -2017,8 +2305,7 @@ mod tests {
         // Edit A.lean's imports before snapshot_captured and store_snapshot_in_context run.
         std::fs::write(&src, "import PlanSeed\nimport PlanSeed.Extra\ndef a := 1\n").unwrap();
         let sources: HashSet<&Path> = [src.as_path()].into_iter().collect();
-        let mut empty_listed = rustc_hash::FxHashMap::default();
-        let snap = snapshot_captured(&o, &sources, Some(taken), &mut captured, &mut empty_listed, None, &[]).unwrap();
+        let snap = snapshot_captured(&o, &sources, Some(taken), &mut captured, None, &[]).unwrap();
         let entry = d.join("plans").join(key(d, d, d, d, &[String::from("A")]));
         assert!(store_snapshot_in_context(&entry, None, &plan_bytes, &o, &snap));
 
@@ -2158,8 +2445,8 @@ mod tests {
         let base_snap = snapshot_value(&base_obs, &[]).unwrap();
 
         let mut dir_names: Vec<std::ffi::OsString> = Vec::new();
-        let mut cap_listed = rustc_hash::FxHashMap::default();
-        cap_listed.insert(src_dir.clone(), Some(hash_dir_entries(&mut dir_names)));
+        let mut captured = CapturedObs::default();
+        captured.listed.insert(src_dir.clone(), Some(hash_dir_entries(&mut dir_names)));
 
         // Mutate both lakefile.toml and the globbed directory BEFORE snapshot_captured runs.
         std::fs::write(&cfg, "name = \"ProbeChanged\"\n").unwrap();
@@ -2170,14 +2457,12 @@ mod tests {
         let mut plan_obs = base_obs.clone();
         plan_obs.read.insert(src.clone());
         plan_obs.listed.insert(src_dir.clone());
-        let mut cap_reads = rustc_hash::FxHashMap::default();
         let sources: HashSet<&Path> = [src.as_path()].into_iter().collect();
         let snap = snapshot_captured(
             &plan_obs,
             &sources,
             None,
-            &mut cap_reads,
-            &mut cap_listed,
+            &mut captured,
             Some((&base_obs, &base_snap)),
             &[],
         )
@@ -2192,5 +2477,51 @@ mod tests {
 
         std::fs::remove_file(src_dir.join("Added.lean")).unwrap();
         assert!(lookup(&entry, &[]).is_some(), "restoring config and dir must validate");
+    }
+
+    #[test]
+    fn snapshot_from_observed_captures_created_stat_deleted_and_changed_paths() {
+        let dir = Dir::new("snap-from-obs");
+        let d = dir.path();
+        let toml = d.join("lakefile.toml");
+        let lean = d.join("lakefile.lean");
+        let extra = d.join("extra.cfg");
+        std::fs::write(&toml, b"name = \"app\"\n").unwrap();
+        std::fs::write(&extra, b"v = 1\n").unwrap();
+
+        let mut obs = Observed::default();
+        obs.read.insert(toml.clone());
+        obs.stat.insert(toml.clone());
+        obs.stat.insert(lean.clone());
+        obs.stat.insert(extra.clone());
+        obs.captured.taken = now();
+        let toml_hash = blake3::hash(b"name = \"app\"\n").to_hex().to_string();
+        obs.captured
+            .read
+            .insert(toml.clone(), (None, lean_rt::prims::io::CapturedReadContent::Hash(toml_hash)));
+        obs.captured.stat.insert(toml.clone(), 1);
+        obs.captured.stat.insert(lean.clone(), 0);
+        obs.captured.stat.insert(extra.clone(), 1);
+
+        // Concurrently create higher-priority lakefile.lean AND delete extra.cfg BEFORE building snapshot.
+        std::fs::write(&lean, b"import Lake\n").unwrap();
+        std::fs::remove_file(&extra).unwrap();
+
+        let snap = snapshot_from_observed(&obs, &[]).expect("pure captured snapshot");
+        let mut stored_obs = obs.clone();
+        stored_obs.clear_captured();
+        let entry = d.join("meta").join("e1");
+        assert!(store_value_snapshot(&entry, b"ok", &stored_obs, &snap));
+
+        // Lookup must miss while lakefile.lean exists or extra.cfg is deleted.
+        assert!(lookup_value(&entry, &[]).is_none(), "newly created lakefile.lean and deleted extra.cfg must invalidate");
+        std::fs::remove_file(&lean).unwrap();
+        assert!(lookup_value(&entry, &[]).is_none(), "deleted extra.cfg must still invalidate");
+        std::fs::write(&extra, b"v = 1\n").unwrap();
+        assert!(lookup_value(&entry, &[]).is_some(), "restoring exact pre-edit state must hit");
+
+        // Inconsistent mid-run change must refuse to build a snapshot.
+        obs.captured.changed_paths.insert(toml.clone());
+        assert!(snapshot_from_observed(&obs, &[]).is_none());
     }
 }

@@ -26,11 +26,20 @@ use std::sync::Arc;
 pub const K_HANDLE: usize = 200;
 
 /// What a handle reads or writes.
+/// Exact bytes captured at `IO.FS.Handle.mk` time when value-capturing observation is enabled,
+/// so Lean reads the exact bytes whose digest was recorded in [`Observed::captured`].
+struct MemBuf {
+    bytes: Vec<u8>,
+    pos: usize,
+}
+
 enum Handle {
     /// The process's standard output or error (file descriptor 1 or 2), written through Rust's.
     Std(i32),
     /// A C stream: a file, a pipe to or from a child, or the process's standard input.
     File(Arc<Stream>),
+    /// A read-only regular file whose bytes were snapshotted once on open; `stream` keeps the open fd for `flock`/`isatty`.
+    Mem { stream: Arc<Stream>, buf: std::sync::Mutex<MemBuf> },
 }
 
 /// Run `f`, a call on stream `fp`: on this thread for a regular file, which a call blocks only briefly (stock runs it on
@@ -81,6 +90,9 @@ pub struct Io {
     observed_after_segments: Vec<Observed>,
     /// True while builtin static-relative `include_str` is resolving and reading its file relative to `ctx.fileName`.
     source_relative_read: bool,
+    /// When true (set by `run_main` for resolver runs like `LakeOptions`), record the exact observed values
+    /// alongside paths in [`Observed::captured`] and serve read-only regular files from snapshotted bytes.
+    capture_values: bool,
     /// Optional directory prefix redirect `(from_prefixes, to_prefix)`: paths under any `from` prefix (after
     /// lexical normalization against `current_dir`) are rewritten to `to_prefix/rel` for filesystem operations and
     /// observations. Used by `LakeOptions` so Lake's `.lake/config` cache lives under `.lake/leap/config`,
@@ -141,6 +153,211 @@ pub struct Observed {
     /// `IO.Process.setCurrentDir`): the checkout path itself, outside any file it read.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cwd: bool,
+    /// Exact values captured at the moment each observation occurred (populated only when value capture is active,
+    /// cleared before persisting `observed.json` to disk).
+    #[serde(default, skip_serializing_if = "CapturedValues::is_empty")]
+    pub captured: CapturedValues,
+}
+
+/// File stamp (`len`, `modified` ns, `dev`, `ino`) matching `plan_cache::Stamp`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub struct CapturedStamp {
+    pub len: u64,
+    pub modified: i64,
+    pub dev: u64,
+    pub ino: u64,
+}
+
+/// Exact content captured when a file was opened for reading (`Hash` for regular files, `Kind` tag otherwise).
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum CapturedReadContent {
+    Hash(String),
+    Kind(u8),
+}
+
+/// Values captured at point-of-use during an observed program run (`LakeOptions`).
+/// Kind tags: 0 = Missing, 1 = File, 2 = Dir, 3 = Link, 4 = Other.
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CapturedValues {
+    pub taken: i64,
+    pub read: std::collections::BTreeMap<std::path::PathBuf, (Option<CapturedStamp>, CapturedReadContent)>,
+    pub listed: std::collections::BTreeMap<std::path::PathBuf, Option<String>>,
+    pub stat: std::collections::BTreeMap<std::path::PathBuf, u8>,
+    pub lstat: std::collections::BTreeMap<std::path::PathBuf, u8>,
+    pub real: std::collections::BTreeMap<std::path::PathBuf, Option<std::path::PathBuf>>,
+    pub env: std::collections::BTreeMap<String, Option<String>>,
+    /// Paths whose observed value changed across repeated observations in the same run.
+    pub changed_paths: std::collections::BTreeSet<std::path::PathBuf>,
+    /// True if an observation occurred whose value could not be captured cleanly.
+    pub incomplete: bool,
+}
+
+impl CapturedValues {
+    pub fn is_empty(&self) -> bool {
+        self.taken == 0
+            && self.read.is_empty()
+            && self.listed.is_empty()
+            && self.stat.is_empty()
+            && self.lstat.is_empty()
+            && self.real.is_empty()
+            && self.env.is_empty()
+            && self.changed_paths.is_empty()
+            && !self.incomplete
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn extend_from(&mut self, other: Self) {
+        if other.taken != 0 {
+            self.taken = if self.taken == 0 { other.taken } else { self.taken.min(other.taken) };
+        }
+        for (p, v) in other.read {
+            if let Some(prev) = self.read.get(&p) {
+                if prev.1 != v.1 {
+                    self.changed_paths.insert(p);
+                }
+            } else {
+                self.read.insert(p, v);
+            }
+        }
+        for (p, v) in other.listed {
+            if let Some(prev) = self.listed.get(&p) {
+                if prev != &v {
+                    self.changed_paths.insert(p);
+                }
+            } else {
+                self.listed.insert(p, v);
+            }
+        }
+        for (p, v) in other.stat {
+            if let Some(&prev) = self.stat.get(&p) {
+                if prev != v {
+                    self.changed_paths.insert(p);
+                }
+            } else {
+                self.stat.insert(p, v);
+            }
+        }
+        for (p, v) in other.lstat {
+            if let Some(&prev) = self.lstat.get(&p) {
+                if prev != v {
+                    self.changed_paths.insert(p);
+                }
+            } else {
+                self.lstat.insert(p, v);
+            }
+        }
+        for (p, v) in other.real {
+            if let Some(prev) = self.real.get(&p) {
+                if prev != &v {
+                    self.changed_paths.insert(p);
+                }
+            } else {
+                self.real.insert(p, v);
+            }
+        }
+        for (k, v) in other.env {
+            if let Some(prev) = self.env.get(&k) {
+                if prev != &v {
+                    self.incomplete = true;
+                }
+            } else {
+                self.env.insert(k, v);
+            }
+        }
+        self.changed_paths.extend(other.changed_paths);
+        self.incomplete |= other.incomplete;
+    }
+
+    fn record_read(&mut self, abs: std::path::PathBuf, stamp: Option<CapturedStamp>, content: CapturedReadContent) {
+        if let Some(prev) = self.read.get(&abs) {
+            if prev.1 != content {
+                self.changed_paths.insert(abs);
+            }
+        } else {
+            self.read.insert(abs, (stamp, content));
+        }
+    }
+
+    fn record_listed(&mut self, abs: std::path::PathBuf, digest: Option<String>) {
+        if let Some(prev) = self.listed.get(&abs) {
+            if prev != &digest {
+                self.changed_paths.insert(abs);
+            }
+        } else {
+            self.listed.insert(abs, digest);
+        }
+    }
+
+    fn record_stat(&mut self, abs: std::path::PathBuf, kind: u8) {
+        if let Some(&prev) = self.stat.get(&abs) {
+            if prev != kind {
+                self.changed_paths.insert(abs);
+            }
+        } else {
+            self.stat.insert(abs, kind);
+        }
+    }
+
+    fn record_lstat(&mut self, abs: std::path::PathBuf, kind: u8) {
+        if let Some(&prev) = self.lstat.get(&abs) {
+            if prev != kind {
+                self.changed_paths.insert(abs);
+            }
+        } else {
+            self.lstat.insert(abs, kind);
+        }
+    }
+
+    fn record_real(&mut self, abs: std::path::PathBuf, real: Option<std::path::PathBuf>) {
+        if let Some(prev) = self.real.get(&abs) {
+            if prev != &real {
+                self.changed_paths.insert(abs);
+            }
+        } else {
+            self.real.insert(abs, real);
+        }
+    }
+
+    fn record_env(&mut self, key: String, val: Option<String>) {
+        if let Some(prev) = self.env.get(&key) {
+            if prev != &val {
+                self.incomplete = true;
+            }
+        } else {
+            self.env.insert(key, val);
+        }
+    }
+}
+
+fn now_ns() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as i64)
+}
+
+fn captured_stamp(path: &std::path::Path) -> Option<CapturedStamp> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(path).ok()?;
+    Some(CapturedStamp {
+        len: m.len(),
+        modified: m.mtime() * 1_000_000_000 + m.mtime_nsec(),
+        dev: m.dev(),
+        ino: m.ino(),
+    })
+}
+
+fn kind_tag_of_meta(m: Result<&std::fs::Metadata, std::io::ErrorKind>) -> u8 {
+    match m {
+        Ok(m) if m.file_type().is_symlink() => 3,
+        Ok(m) if m.is_file() => 1,
+        Ok(m) if m.is_dir() => 2,
+        Ok(_) => 4,
+        Err(std::io::ErrorKind::NotFound) => 0,
+        Err(_) => 4,
+    }
 }
 
 /// A process Lean code started: its program, arguments, absolute working directory and the variables it set or unset
@@ -204,6 +421,12 @@ impl Observed {
         self.created_temp_dirs.extend(other.created_temp_dirs);
         self.wrote_non_temp |= other.wrote_non_temp;
         self.cwd |= other.cwd;
+        self.captured.extend_from(other.captured);
+    }
+
+    /// Drop transient captured values before persisting `observed.json` to disk.
+    pub fn clear_captured(&mut self) {
+        self.captured.clear();
     }
 
     /// Whether this observation bucket has no recorded events at all.
@@ -247,7 +470,30 @@ impl Io {
         after_rename: Option<std::path::PathBuf>,
         after_sep: Option<std::path::PathBuf>,
     ) {
-        self.observed = Some(Default::default());
+        self.start_observing_inner(until, after_rename, after_sep, false);
+    }
+    /// Like [`Self::start_observing_with_after`], additionally capturing exact observed values at point-of-use
+    /// (and serving read-only regular files from snapshotted bytes) so cache snapshots cannot suffer TOCTOU races.
+    pub fn start_observing_with_values(
+        &mut self,
+        until: Option<std::path::PathBuf>,
+        after_rename: Option<std::path::PathBuf>,
+        after_sep: Option<std::path::PathBuf>,
+    ) {
+        self.start_observing_inner(until, after_rename, after_sep, true);
+    }
+    fn start_observing_inner(
+        &mut self,
+        until: Option<std::path::PathBuf>,
+        after_rename: Option<std::path::PathBuf>,
+        after_sep: Option<std::path::PathBuf>,
+        capture_values: bool,
+    ) {
+        let mut obs = Observed::default();
+        if capture_values {
+            obs.captured.taken = now_ns();
+        }
+        self.observed = Some(obs);
         self.observed_until = until.map(|p| std::path::absolute(&p).unwrap_or(p));
         self.observed_frozen = false;
         self.observed_after_rename = after_rename.map(|p| std::path::absolute(&p).unwrap_or(p));
@@ -255,6 +501,7 @@ impl Io {
         self.observed_after = None;
         self.observed_after_segments.clear();
         self.source_relative_read = false;
+        self.capture_values = capture_values;
     }
     /// Finish recording and return the observations collected before `until`.
     pub fn take_observed(&mut self) -> Option<Observed> {
@@ -263,6 +510,7 @@ impl Io {
         self.observed_after_rename = None;
         self.observed_after_sep = None;
         self.source_relative_read = false;
+        self.capture_values = false;
         self.observed.take()
     }
     /// Return the completed post-`after_rename` observation segments flushed by `after_sep`.
@@ -305,6 +553,9 @@ impl Io {
     fn is_observing(&self) -> bool {
         (!self.observed_frozen && self.observed.is_some()) || self.observed_after.is_some()
     }
+    fn is_capturing_values(&self) -> bool {
+        self.capture_values && self.is_observing()
+    }
     /// Whether filesystem/world observations are currently being recorded.
     pub fn is_observing_active(&self) -> bool {
         !self.observed_frozen && self.observed.is_some()
@@ -318,14 +569,21 @@ impl Io {
         if self.observed_until.as_ref().is_some_and(|until| abs == *until) {
             self.observed_frozen = true;
         }
+        let fresh_after = |cap: bool| {
+            let mut o = Observed::default();
+            if cap {
+                o.captured.taken = now_ns();
+            }
+            o
+        };
         if self.observed_after_rename.as_ref().is_some_and(|after| abs == *after) {
-            self.observed_after = Some(Observed::default());
+            self.observed_after = Some(fresh_after(self.capture_values));
             self.observed_after_segments.clear();
         } else if self.observed_after_sep.as_ref().is_some_and(|sep| abs == *sep) {
             if let Some(cur) = self.observed_after.take() {
                 self.observed_after_segments.push(cur);
             }
-            self.observed_after = Some(Observed::default());
+            self.observed_after = Some(fresh_after(self.capture_values));
         }
     }
     /// Redirect filesystem paths under any prefix in `froms` to the matching path under `to`.
@@ -583,7 +841,7 @@ fn handle<'a>(h: Ref<'a, HandleObj>) -> &'a Handle {
 /// The C stream of handle `h`, or the error of a handle that has none (the standard output and error).
 fn stream(h: Ref<HandleObj>) -> Result<Arc<Stream>, R<Obj>> {
     match handle(h) {
-        Handle::File(fp) => Ok(Arc::clone(fp)),
+        Handle::File(fp) | Handle::Mem { stream: fp, .. } => Ok(Arc::clone(fp)),
         Handle::Std(_) => Err(fail(io_error(libc::EBADF, None))),
     }
 }
@@ -637,7 +895,65 @@ crate::prim! {
             });
         }
         // Opening a regular file, or creating one, does not wait for another process (a FIFO's open does).
-        let regular = std::fs::metadata(&resolved).map_or(true, |m| m.is_file());
+        let meta_res = std::fs::metadata(&resolved);
+        let regular = meta_res.as_ref().map_or(true, |m| m.is_file());
+        if rt.io.is_capturing_values() && matches!(mode, 0 | 3) {
+            let abs = absolute_path(&resolved);
+            if mode == 0 {
+                match meta_res {
+                    Ok(ref m) if m.is_file() && m.len() <= 64 * 1024 * 1024 => {
+                        let s1 = captured_stamp(&resolved);
+                        match std::fs::File::open(&resolved) {
+                            Ok(mut file) => {
+                                let ok_reg = file.metadata().is_ok_and(|fm| fm.is_file() && fm.len() <= 64 * 1024 * 1024);
+                                if ok_reg {
+                                    let mut bytes = Vec::with_capacity(m.len() as usize);
+                                    match std::io::Read::read_to_end(&mut file, &mut bytes) {
+                                        Ok(_) => {
+                                            let s2 = captured_stamp(&resolved);
+                                            let st = if s1 == s2 { s1 } else { None };
+                                            let hash = blake3::hash(&bytes).to_hex().to_string();
+                                            observe(rt, |o| o.captured.record_read(abs, st, CapturedReadContent::Hash(hash)));
+                                            let fd = std::os::fd::IntoRawFd::into_raw_fd(file);
+                                            let stream = Arc::new(Stream::of_fd(fd, c"r"));
+                                            return ok(wrap(Handle::Mem {
+                                                stream,
+                                                buf: std::sync::Mutex::new(MemBuf { bytes, pos: 0 }),
+                                            }).erase());
+                                        }
+                                        Err(e) => {
+                                            observe(rt, |o| o.captured.incomplete = true);
+                                            return fail(io_error(os_code(&e), Some(path)));
+                                        }
+                                    }
+                                } else {
+                                    observe(rt, |o| o.captured.incomplete = true);
+                                    let fd = std::os::fd::IntoRawFd::into_raw_fd(file);
+                                    return ok(wrap(Handle::File(Arc::new(Stream::of_fd(fd, c"r")))).erase());
+                                }
+                            }
+                            Err(e) => {
+                                let k = kind_tag_of_meta(std::fs::metadata(&resolved).as_ref().map_err(|er| er.kind()));
+                                observe(rt, |o| o.captured.record_read(abs, None, CapturedReadContent::Kind(k)));
+                                return fail(io_error(os_code(&e), Some(path)));
+                            }
+                        }
+                    }
+                    Err(ref e) => {
+                        let k = kind_tag_of_meta(Err(e.kind()));
+                        observe(rt, |o| o.captured.record_read(abs, None, CapturedReadContent::Kind(k)));
+                    }
+                    Ok(ref m) if m.is_dir() => {
+                        observe(rt, |o| o.captured.record_read(abs, None, CapturedReadContent::Kind(2)));
+                    }
+                    Ok(_) => {
+                        observe(rt, |o| o.captured.incomplete = true);
+                    }
+                }
+            } else {
+                observe(rt, |o| o.captured.incomplete = true);
+            }
+        }
         let open = move || Stream::open(&p, flags, fmode, regular);
         let stream = if regular { open() } else { crate::tasks::blocking(rt, open)? };
         match stream {
@@ -657,7 +973,7 @@ fn write_bytes<H: Host>(rt: &mut Rt<H>, h: Ref<HandleObj>, b: &[u8]) -> R<Obj> {
                 Err(e) => fail(io_error(e.raw_os_error().unwrap_or(libc::EIO), None)),
             }
         }
-        Handle::File(fp) => {
+        Handle::File(fp) | Handle::Mem { stream: fp, .. } => {
             let (fp, b) = (Arc::clone(fp), b.to_vec());
             let (all, e) = on_stream(rt, &Arc::clone(&fp), move || fp.write(&b))?;
             if all { unit() } else { fail(io_error(e, None)) }
@@ -697,7 +1013,7 @@ crate::prim! {
                     Err(e) => fail(io_error(e.raw_os_error().unwrap_or(libc::EIO), None)),
                 }
             }
-            Handle::File(fp) => {
+            Handle::File(fp) | Handle::Mem { stream: fp, .. } => {
                 let fp = Arc::clone(fp);
                 let (r, e) = on_stream(rt, &Arc::clone(&fp), move || fp.flush())?;
                 if r == 0 { unit() } else { fail(io_error(e, None)) }
@@ -708,6 +1024,17 @@ crate::prim! {
 crate::prim! {
     /// `IO.FS.Handle.read (h : @&) (n : USize)`: at most `n` bytes, none at the end.
     pub(crate) fn read(rt, h: Ref<HandleObj>, n: usize, _w: Erased) -> Obj {
+        if let Handle::Mem { buf, .. } = handle(h) {
+            if n == 0 {
+                return ok(byte_array(&[]));
+            }
+            let mut m = buf.lock().unwrap_or_else(|e| e.into_inner());
+            let end = m.pos.saturating_add(n).min(m.bytes.len());
+            let slice = &m.bytes[m.pos..end];
+            let out = byte_array(slice);
+            m.pos = end;
+            return ok(out);
+        }
         let fp = stream!(h);
         if n == 0 {
             return ok(byte_array(&[]));
@@ -730,6 +1057,19 @@ crate::prim! {
 crate::prim! {
     /// `IO.FS.Handle.getLine (h : @&)`: the next line with its newline, empty at the end.
     pub(crate) fn get_line(rt, h: Ref<HandleObj>, _w: Erased) -> Obj {
+        if let Handle::Mem { buf, .. } = handle(h) {
+            let mut m = buf.lock().unwrap_or_else(|e| e.into_inner());
+            if m.pos >= m.bytes.len() {
+                return ok(string_bytes(&[]));
+            }
+            let end = m.bytes[m.pos..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(m.bytes.len(), |i| m.pos + i + 1);
+            let out = string_bytes(&m.bytes[m.pos..end]);
+            m.pos = end;
+            return ok(out);
+        }
         let fp = stream!(h);
         let (bytes, failed) = on_stream(rt, &Arc::clone(&fp), move || fp.get_line())?;
         if let Some(e) = failed {
@@ -742,7 +1082,7 @@ crate::prim! {
     pub(crate) fn is_tty(rt, h: Ref<HandleObj>, _w: Erased) -> bool {
         let fd = match handle(h) {
             Handle::Std(fd) => *fd,
-            Handle::File(fp) => fp.fileno(),
+            Handle::File(fp) | Handle::Mem { stream: fp, .. } => fp.fileno(),
         };
         Ok(leap_sys::process::isatty(fd))
     }
@@ -750,6 +1090,11 @@ crate::prim! {
 crate::prim! {
     /// `IO.FS.Handle.rewind (h : @&)`.
     pub(crate) fn rewind(rt, h: Ref<HandleObj>, _w: Erased) -> Obj {
+        if let Handle::Mem { buf, .. } = handle(h) {
+            let mut m = buf.lock().unwrap_or_else(|e| e.into_inner());
+            m.pos = 0;
+            return unit();
+        }
         let fp = stream!(h);
         let (result, error) = on_stream(rt, &Arc::clone(&fp), move || fp.rewind())?;
         if result == 0 { unit() } else { fail(io_error(error, None)) }
@@ -879,8 +1224,12 @@ crate::prim! {
     pub(crate) fn real_path(rt, path: Obj, _w: Erased) -> Obj {
         let (p, _) = fs_path!(rt, path.borrow());
         let abs = absolute_path(&p);
-        observe(rt, |o| { o.real.insert(abs); });
+        observe(rt, |o| { o.real.insert(abs.clone()); });
         let r = std::fs::canonicalize(&p);
+        if rt.io.is_capturing_values() {
+            let cap = r.as_ref().ok().cloned();
+            observe(rt, |o| o.captured.record_real(abs, cap));
+        }
         let Ok(r) = r else {
             let mut e = Obj::ctor(Kind::NoFileOrDirectory as u8, [path, Obj::string("")], 4);
             e.set_scalar_field(2, 0, libc::ENOENT as u32);
@@ -894,16 +1243,50 @@ crate::prim! {
     pub(crate) fn read_dir(rt, path: Ref, _w: Erased) -> Obj {
         let (p, _) = fs_path!(rt, path);
         let abs = absolute_path(&p);
-        observe(rt, |o| { o.listed.insert(abs); });
+        let capture = rt.io.is_capturing_values();
+        observe(rt, |o| { o.listed.insert(abs.clone()); });
         let dir = match std::fs::read_dir(&p) {
             Ok(dir) => dir,
-            Err(e) => return fail(io_error(os_code(&e), Some(path))),
+            Err(e) => {
+                if capture {
+                    observe(rt, |o| o.captured.record_listed(abs, None));
+                }
+                return fail(io_error(os_code(&e), Some(path)));
+            }
         };
         // The entries `readdir` gives until its first failure, `.` and `..` left out.
-        let entries = dir.map_while(Result::ok).map(|e| {
-            let name = super::string::string_from_bytes(std::os::unix::ffi::OsStrExt::as_bytes(e.file_name().as_os_str()));
-            Obj::ctor(0, [path.to_owned(), name.erase()], 0)
-        }).collect::<Vec<_>>();
+        let mut raw_names: Vec<std::ffi::OsString> = Vec::new();
+        let mut dir_err = false;
+        let mut entries = Vec::new();
+        for item in dir {
+            match item {
+                Ok(e) => {
+                    let fname = e.file_name();
+                    let name = super::string::string_from_bytes(std::os::unix::ffi::OsStrExt::as_bytes(fname.as_os_str()));
+                    if capture {
+                        raw_names.push(fname);
+                    }
+                    entries.push(Obj::ctor(0, [path.to_owned(), name.erase()], 0));
+                }
+                Err(_) => {
+                    dir_err = true;
+                    break;
+                }
+            }
+        }
+        if capture {
+            let digest = if dir_err {
+                None
+            } else {
+                raw_names.sort();
+                let mut h = blake3::Hasher::new();
+                for n in &raw_names {
+                    h.update(n.as_encoded_bytes()).update(b"\0");
+                }
+                Some(h.finalize().to_hex().to_string())
+            };
+            observe(rt, |o| o.captured.record_listed(abs, digest));
+        }
         ok(Obj::<crate::view::Array<Any>>::array_of(entries.into_iter()).erase())
     }
 }
@@ -926,7 +1309,19 @@ fn metadata_of<H: Host>(rt: &mut Rt<H>, path: Ref, follow: bool) -> R<Obj> {
             o.lstat.insert(abs.clone());
         }
     });
-    let st = match if follow { std::fs::metadata(&p) } else { std::fs::symlink_metadata(&p) } {
+    let st_res = if follow { std::fs::metadata(&p) } else { std::fs::symlink_metadata(&p) };
+    if rt.io.is_capturing_values() {
+        let k = kind_tag_of_meta(st_res.as_ref().map_err(|e| e.kind()));
+        let abs_cap = abs.clone();
+        observe(rt, |o| {
+            if follow {
+                o.captured.record_stat(abs_cap, k);
+            } else {
+                o.captured.record_lstat(abs_cap, k);
+            }
+        });
+    }
+    let st = match st_res {
         Ok(st) => {
             if follow && rt.io.is_observing() {
                 if st.is_file() {
@@ -1132,7 +1527,18 @@ crate::prim! {
             return Ok(Obj::scalar(0));
         }
         observe(rt, |o| { o.env.insert(name.str().to_owned()); });
-        match std::env::var_os(name.str()) {
+        let val = std::env::var_os(name.str());
+        if rt.io.is_capturing_values() {
+            let key = name.str().to_owned();
+            match &val {
+                Some(v) => match v.to_str() {
+                    Some(s) => observe(rt, |o| o.captured.record_env(key, Some(s.to_owned()))),
+                    None => observe(rt, |o| o.captured.incomplete = true),
+                },
+                None => observe(rt, |o| o.captured.record_env(key, None)),
+            }
+        }
+        match val {
             Some(v) => Ok(Obj::<crate::view::Opt<Any>>::some(super::string::string_from_bytes(std::os::unix::ffi::OsStrExt::as_bytes(v.as_os_str())).erase()).erase()),
             None => Ok(Obj::scalar(0)),
         }
