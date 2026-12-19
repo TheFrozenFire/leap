@@ -55,7 +55,7 @@ struct NativeOptions {
 struct ContextBody {
     native: crate::meta::realize::Environment,
     records: super::super::Records,
-    realizations_enabled: FxHashMap<Name, usize>,
+    realizations_enabled: crate::elab::PersistentMap<Name, usize>,
     realization_barriers: Vec<Rc<Vec<Name>>>,
     view: View,
     epoch: usize,
@@ -652,7 +652,7 @@ fn freeze_context<C: Core>(rt: &mut Rt<H<C>>, env: super::Env<'_>, imported: boo
         }
     }
     let epoch = env.epoch();
-    let realizations_enabled = if imported { FxHashMap::default() } else { rt.elab().realizations_enabled.clone() };
+    let realizations_enabled = if imported { crate::elab::PersistentMap::default() } else { rt.elab().realizations_enabled.clone() };
     let realization_barriers = if imported { Vec::new() } else { rt.elab().realization_barriers.clone() };
     let body = std::cell::RefCell::new(Some(ContextBody { native, records, realizations_enabled, realization_barriers, view, epoch }));
     Ok(register_context(rt, |_slot| Context { module, module_file, body,
@@ -725,7 +725,7 @@ pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, na
     root_view.swap(&mut rt.host.exts);
     let epoch = rt.host.exts.current_epoch;
     let module_file = rt.elab().module_file;
-    let body = std::cell::RefCell::new(Some(ContextBody { native, records, realizations_enabled: FxHashMap::default(), realization_barriers: Vec::new(), view: root_view, epoch }));
+    let body = std::cell::RefCell::new(Some(ContextBody { native, records, realizations_enabled: crate::elab::PersistentMap::default(), realization_barriers: Vec::new(), view: root_view, epoch }));
     let context = register_context(rt, |_slot| Context { module: root, module_file, body,
         template, extensions_loaded: load_exts, built: Default::default(), query_view: Default::default(), const2modidx: Default::default(), cached_layers: std::cell::Cell::new(None), _slot });
     let env = root_environment(rt, &context, opts)?;

@@ -3,16 +3,20 @@
 6:0-6:26: info: ERR_ONLY_LINTER_SAW_ERROR
 14:4-14:14: error: (kernel) unknown constant 'badType'
 14:0-14:41: info: ERR_ONLY_LINTER_SAW_ERROR
-19:0-19:7: info: COUNTS ok=4 err=2
-29:0-29:24: info: HIST=[false, true, false, false, true, false, false, false, false, false]
-33:0-33:77: error: AddConstAsyncResult.commitConst: constant has level params [u] but expected []
-33:0-33:77: info: ERR_ONLY_LINTER_SAW_ERROR
-45:0-45:10: warning: Definition `syncChecked✝` is a proposition; use `theorem` instead of `def`
+20:0-20:7: info: COUNTS ok=4 err=2 idx=21
+31:0-31:24: info: HIST=[false, true, false, false, true, false, false, false, false, false]
+36:0-36:77: error: AddConstAsyncResult.commitConst: constant has level params [u] but expected []
+36:0-36:77: info: ERR_ONLY_LINTER_SAW_ERROR
+46:0-46:10: error: (kernel) unknown constant 'levelsBad'
+46:0-46:10: warning: declaration uses `sorry`
+46:0-46:10: error: (kernel) unknown constant 'levelsBad'
+46:0-46:10: info: ERR_ONLY_LINTER_SAW_ERROR
+51:0-51:10: warning: Definition `syncChecked✝` is a proposition; use `theorem` instead of `def`
 
 Note: This linter can be disabled with `set_option linter.defProp false`
-45:0-45:10: error: (kernel) unknown constant 'levelsBad'
-45:0-45:10: warning: declaration uses `sorry`
-45:0-45:10: error: (kernel) unknown constant 'levelsBad'
-47:4-47:15: error: (kernel) unknown constant 'badType'
-47:0-47:42: info: ERR_ONLY_LINTER_SAW_ERROR
-50:0-50:7: info: FINAL_COUNTS ok=12 err=4
+51:0-51:10: error: (kernel) unknown constant 'levelsBad'
+51:0-51:10: warning: declaration uses `sorry`
+51:0-51:10: error: (kernel) unknown constant 'levelsBad'
+53:4-53:15: error: (kernel) unknown constant 'badType'
+53:0-53:42: info: ERR_ONLY_LINTER_SAW_ERROR
+56:0-56:7: info: FINAL_COUNTS ok=12 err=5

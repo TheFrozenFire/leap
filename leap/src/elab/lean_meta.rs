@@ -858,7 +858,7 @@ pub(in crate::elab) fn environment_checkpoint<C: Core>() -> EnvironmentCheckpoin
 /// nothing happens when the records, the extension view and Lean's environment are still the saved ones, and the
 /// view keeps its derived lookups.
 /// Drop cached declaration-time realization contexts for declarations no longer present (e.g. after LSP rollback).
-pub(in crate::elab) fn retain_declared_realizations<C: Core>(enabled: &rustc_hash::FxHashMap<crate::name::Name, usize>) {
+pub(in crate::elab) fn retain_declared_realizations<C: Core>(enabled: &super::PersistentMap<crate::name::Name, usize>) {
     if !Meta::<C>::loaded() { return; }
     if let Some(mut m) = Meta::<C>::enter_alone() {
         m.rt.host.exts.retain_declared_realizations(|n| enabled.contains_key(&crate::name::Name(n)));
@@ -3774,6 +3774,7 @@ fn set_source_file<C: Core>(rt: &mut Rt<MetaHost<C>>, file: &str, source: Obj<le
 
 /// Checkpoint of `LeapMeta`'s cross-command frontend linter `IO.Ref`s
 /// (`frontendLintCommands`, `frontendLinterStates`, `frontendCodeQualityEntryTasks`).
+#[derive(Clone)]
 pub(crate) struct FrontendLinterCheckpoint {
     refs: Vec<(Obj<lean_rt::view::StRef<Any>>, env::State)>,
 }
@@ -6412,32 +6413,49 @@ pub(crate) struct PendingCommandLint {
     scope: super::Scope,
     scopes: Vec<super::command::OuterScope>,
     scope_generation: u64,
-    file_namespaces: rustc_hash::FxHashSet<Name>,
+    file_namespaces: super::PersistentSet<Name>,
     suppress_elab_errors: bool,
     messages: super::log::MessageLog,
+    task_logs: Vec<super::log::MessageLog>,
+    decl_kernel: rustc_hash::FxHashMap<Name, (bool, usize, u64)>,
     output: Option<super::log::CommandOutput>,
     refused_exponents: Vec<num_bigint::BigUint>,
     linter_realized: rustc_hash::FxHashSet<Name>,
-    async_realized: rustc_hash::FxHashSet<Name>,
+    async_realized: super::PersistentSet<Name>,
     branch_realized: rustc_hash::FxHashSet<Name>,
-    dropped_realized: rustc_hash::FxHashSet<Name>,
-    branch_only_realized: rustc_hash::FxHashSet<Name>,
-    private_realizations: rustc_hash::FxHashSet<Name>,
-    realized_consts: rustc_hash::FxHashSet<Name>,
-    realized_by: rustc_hash::FxHashMap<Name, super::Realization>,
-    realization_env_len: rustc_hash::FxHashMap<Name, usize>,
+    dropped_realized: super::PersistentSet<Name>,
+    branch_only_realized: super::PersistentSet<Name>,
+    private_realizations: super::PersistentSet<Name>,
+    realized_consts: super::PersistentSet<Name>,
+    realized_by: super::PersistentMap<Name, super::Realization>,
+    realization_env_len: super::PersistentMap<Name, usize>,
     realization_owners_generation: u64,
-    proof_branches: rustc_hash::FxHashMap<Name, std::rc::Rc<[Name]>>,
+    proof_branches: super::PersistentMap<Name, std::rc::Rc<[Name]>>,
     eqn_thm_owner: im::HashMap<Name, Name>,
-    declaration_options: rustc_hash::FxHashMap<Name, (crate::meta::Opts, options::ScopeOptions)>,
+    declaration_options: super::PersistentMap<Name, (crate::meta::Opts, options::ScopeOptions)>,
     marked_meta: super::MarkedMeta,
-    extern_decls: rustc_hash::FxHashSet<Name>,
+    extern_decls: super::PersistentSet<Name>,
     top_level_commands: usize,
     command_aux_name_idx: usize,
     pub(crate) all: Vec<Name>,
     decl_refs: rustc_hash::FxHashMap<Name, crate::syntax::Syntax>,
     suppressed_decls: rustc_hash::FxHashSet<Name>,
     parser_view: Option<super::syntax_cmds::elab_host::ParserView>,
+}
+
+fn syntax_has_kind(stx: &crate::syntax::Syntax, kind: Name) -> bool {
+    match &*stx.0 {
+        crate::syntax::Node::Node(k, args) => *k == kind || args.iter().any(|a| syntax_has_kind(a, kind)),
+        _ => false,
+    }
+}
+
+fn has_stateful_linters<C: Core>(rt: &mut Rt<MetaHost<C>>) -> bool {
+    let Some(f) = rt.find_str("Lean.Elab.Command.statefulLintersRef") else { return false };
+    let Ok(r) = rt.call_objs(f, Vec::new()) else { return false };
+    let Some(cell) = r.borrow().as_any_ref() else { return false };
+    let arr = cell.get_owned();
+    arr.borrow().as_array().is_some_and(|a| a.len() > 0)
 }
 
 struct PreparedFrontendLinters {
@@ -6821,13 +6839,26 @@ impl<C: Core> Elab<C> {
         };
         self.clear_linted_trees();
         self.freeze_diagnostics();
+        let guard_kind = self.m.n("Lean.guardMsgsCmd");
+        let is_guard = syntax_has_kind(top_ref, guard_kind);
         let module = self.module;
-        let frozen_env = {
+        let (frozen_env, has_stateful) = {
             let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
+            let has_stateful = !is_guard && has_stateful_linters(&mut meta.rt);
             let frozen = env::freeze_current(&mut meta.rt, module);
             drop(meta);
-            frozen.map_err(|Trap(t)| crate::meta::Ex::error(format!("freeze lint context: {t}")))?
+            let frozen = frozen.map_err(|Trap(t)| crate::meta::Ex::error(format!("freeze lint context: {t}")))?;
+            (frozen, has_stateful)
         };
+        // Stock `runLintersAsync` and `runStatefulLintersAsync` each advance the parent command's
+        // `auxDeclNGen` via `wrapAsync` when spawning their linter task (skipped for `#guard_msgs`).
+        let command_aux_name_idx = self.with_command_aux_names(|me| {
+            let idx = me.aux_name_idx;
+            if !is_guard {
+                me.aux_name_idx += 1 + usize::from(has_stateful);
+            }
+            idx
+        });
         let mut decl_refs = rustc_hash::FxHashMap::default();
         let mut suppressed_decls = rustc_hash::FxHashSet::default();
         for &n in &all {
@@ -6854,6 +6885,8 @@ impl<C: Core> Elab<C> {
             file_namespaces: self.file_namespaces.clone(),
             suppress_elab_errors: self.suppress_elab_errors,
             messages: std::mem::take(&mut self.messages),
+            task_logs: std::mem::take(&mut self.task_logs),
+            decl_kernel: std::mem::take(&mut self.decl_kernel),
             output: self.take_command_output(),
             refused_exponents: self.m.take_refused_exponents(),
             linter_realized: self.take_lint_realized(),
@@ -6872,7 +6905,7 @@ impl<C: Core> Elab<C> {
             marked_meta: self.marked_meta.clone(),
             extern_decls: self.extern_decls.clone(),
             top_level_commands: self.top_level_commands,
-            command_aux_name_idx: self.command_aux_name_idx,
+            command_aux_name_idx,
             all,
             decl_refs,
             suppressed_decls,
@@ -6891,7 +6924,8 @@ impl<C: Core> Elab<C> {
     ) -> R<(super::log::MessageLog, Vec<String>)> {
         let PendingCommandLint {
             frozen_env, stx, trees, lazy, top_ref, command_pos, command_scope, quot, saved_options,
-            scope, scopes, scope_generation, file_namespaces, suppress_elab_errors, messages, output, refused_exponents,
+            scope, scopes, scope_generation, file_namespaces, suppress_elab_errors, messages, task_logs,
+            decl_kernel, output, refused_exponents,
             linter_realized, async_realized, branch_realized, dropped_realized, branch_only_realized,
             private_realizations, realized_consts, realized_by, realization_env_len,
             realization_owners_generation, proof_branches, eqn_thm_owner, declaration_options,
@@ -6923,6 +6957,8 @@ impl<C: Core> Elab<C> {
                     elab.command_scope = command_scope;
                     elab.suppress_elab_errors = suppress_elab_errors;
                     elab.messages = messages;
+                    elab.task_logs = task_logs;
+                    elab.decl_kernel = decl_kernel;
                     elab.set_command_output(output);
                     elab.linter_realized = linter_realized;
                     elab.async_realized = async_realized;
@@ -6949,9 +6985,7 @@ impl<C: Core> Elab<C> {
                 move |elab| {
                     super::hygiene::with_quot_scope(quot, || {
                         saved_options.with(|| -> R<(super::log::MessageLog, Vec<String>)> {
-                            if !refusals.is_empty() {
-                                elab.log_kernel_refusals_in_command(&refusals)?;
-                            }
+                            elab.report_task_logs_logging(0, refusals)?;
                             let lint_res = elab.with_command_aux_names(|me| {
                                 me.run_prepared_frontend_linters(stx, trees, lazy, true, false)
                             });

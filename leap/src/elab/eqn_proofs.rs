@@ -232,8 +232,8 @@ impl<C: Core> Elab<C> {
         if self.async_proof {
             self.async_realized.insert(n);
             self.async_log.push(n);
-        } else if !self.in_example && self.async_realized.remove(&n) {
-            proof_only = self.branch_only_realized.remove(&n);
+        } else if !self.in_example && self.async_realized.remove(&n).is_some() {
+            proof_only = self.branch_only_realized.remove(&n).is_some();
             // Realized again on the main branch: its public view is this realization's (`asyncConstsMap.public`),
             // found before the asynchronous one's original info (`allRealizations`). Not in an `example`, whose
             // environment is discarded.
@@ -262,7 +262,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn restore_async_views(&mut self, mark: usize) {
         for undo in self.realized_undo.iter().skip(mark).rev() {
             let n = undo.name;
-            if !undo.asynchronous || !self.async_realized.insert(n) { continue; }
+            if !undo.asynchronous || self.async_realized.insert(n).is_some() { continue; }
             if !undo.branch { self.branch_realized.remove(&n); }
             if undo.proof_only { self.branch_only_realized.insert(n); }
             if let Some(export) = undo.export && let Some(c) = self.m.env_get(n).cloned() {

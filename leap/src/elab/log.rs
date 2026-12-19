@@ -609,21 +609,26 @@ impl<C: Core> Elab<C> {
     }
 
     /// Log kernel refusals into the current command's message log without applying fallbacks.
+    /// Whenever reporting a refusal adds no error to this command's log (parse-error suppression,
+    /// caller-set `suppressElabErrors`, or `Lean.logAt` synthetic-sorry suppression), record it in
+    /// `suppressed_kernel_refusals` so diagnostic suppression never turns a refusal into exit 0.
     pub(crate) fn log_kernel_refusals_in_command(
         &mut self,
         refusals: &[crate::kernel::worker::Refusal],
     ) -> R<()> {
         for r in refusals {
             let name = r.name(self.m.st());
-            if self.suppressed_decls.contains(&name) {
-                let reason = format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message);
-                self.messages.suppressed_kernel_refusals.push_back(reason);
-            } else {
+            let before_errors = self.messages.own_errors();
+            if !self.suppressed_decls.contains(&name) {
                 let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
                 match &r.report {
                     Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep)?,
                     None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into())?,
                 }
+            }
+            if self.messages.own_errors() == before_errors {
+                let reason = format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message);
+                self.messages.push_suppressed_kernel_refusal(reason);
             }
         }
         self.render_message_texts();

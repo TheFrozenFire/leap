@@ -209,7 +209,7 @@ pub struct NsView<'a> {
     pub scope: &'a Scope,
     pub namespaces: &'a crate::name::NameSet,
     /// The namespaces the file's `namespace` and `section` commands registered.
-    pub file: &'a rustc_hash::FxHashSet<Name>,
+    pub file: &'a super::PersistentSet<Name>,
 }
 
 impl crate::parse::eval::NsScope for NsView<'_> {
@@ -3492,7 +3492,7 @@ impl<C: Core> Elab<C> {
     /// anonymous one (which a top-level `section` registers, and which the module's records never carry) or an
     /// exported import declares it.
     pub(super) fn register_namespace(&mut self, ns: Name) -> R<()> {
-        if self.file_namespaces.insert(ns) && ns != Name::ANON && !self.m.namespace_exported(ns) {
+        if self.file_namespaces.insert(ns).is_none() && ns != Name::ANON && !self.m.namespace_exported(ns) {
             self.new_namespaces.push(ns);
         }
         Ok(())

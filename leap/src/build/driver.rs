@@ -3327,7 +3327,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         };
         let kind = stx.node_kind().map(|n| e.m.st.names.display(n).to_string());
         let top_ref = stx.to_syntax();
-        let cmd_consts_start = consts.len();
+        let mut cmd_const_names: Vec<crate::name::Name> = Vec::new();
         let mut captured_lint: Option<DriverPendingLint> = None;
         crate::tactic_dump::enter_command(e, &top_ref);
         e.enter_top_level_command(&stx, &fe.file.src);
@@ -3392,20 +3392,21 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             let last_handler = todo.is_empty() && e.effects.commands.is_empty();
             // The command's linters and the snapshot tasks its messages wait for (a theorem's proof elaborated
             // asynchronously) are its elaboration's, as Lean's `elabCommandTopLevel` runs them (`runLintersAsync`):
-            // under `Elab.async` once the tasks are done, their messages first; otherwise in place, before them.
+            // under `Elab.async` once the tasks are done, their messages first (interleaved in snapshot preorder
+            // with kernel refusals); otherwise in place, before them.
             let mut errors = Vec::new();
-            let lint_in_place = last_handler && e.lints_in_place();
-            if !lint_in_place && let Err(x) = e.report_task_logs(0) {
+            if !last_handler && let Err(x) = e.report_task_logs(0) {
                 flush_pending_lint!();
                 return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: message(e, x) });
             }
             if last_handler {
+                let lint_in_place = e.lints_in_place();
                 flush_pending_lint!();
                 let meta0 = meta_instructions();
                 let workers0 = (crate::instr::background(), crate::instr::tools());
                 let i0 = crate::instr::raw();
                 e.complete_command_info(0, &top_ref);
-                let all: Vec<crate::name::Name> = consts[cmd_consts_start..].iter().chain(&e.effects.consts).map(|c| c.name).collect();
+                let all: Vec<crate::name::Name> = cmd_const_names.iter().copied().chain(e.effects.consts.iter().map(|c| c.name)).collect();
                 let can_defer = !lint_in_place
                     && !all.is_empty()
                     && !profiling
@@ -3495,6 +3496,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     return first_error.unwrap_or(Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason: x });
                 }
             }
+            cmd_const_names.extend(effects.consts.iter().map(|c| c.name));
             consts.extend(effects.consts);
             e.module_records.extend(effects.entries.into_records());
             let handler: std::rc::Rc<str> = "".into();
@@ -3809,6 +3811,7 @@ pub(super) fn lint_command_sync(
     let own: Vec<crate::name::Name> = all.iter().copied().filter(|&n| !lint_in_place || !e.declared_async(n)).collect();
     let waited = kernel_ready && !own.is_empty() && e.m.kernel.is_some();
     let mut later = Vec::new();
+    let mut own_refusals = Vec::new();
     if waited {
         submit_declarations(&mut e.m, unloaded, stages)?;
         let refusals = match &mut e.m.kernel {
@@ -3818,19 +3821,26 @@ pub(super) fn lint_command_sync(
             }
             None => Vec::new(),
         };
-        let (own_refusals, rest): (Vec<_>, Vec<_>) = refusals.into_iter().partition(|r| own.contains(&r.name(&mut e.m.st)));
+        let (own_r, rest): (Vec<_>, Vec<_>) = refusals.into_iter().partition(|r| own.contains(&r.name(&mut e.m.st)));
+        own_refusals = own_r;
         later = rest;
         if !own_refusals.is_empty() {
             let mut cmd_consts = std::mem::take(&mut e.effects.consts);
             e.apply_refusal_fallbacks(&own_refusals, &mut cmd_consts);
             e.apply_refusal_fallbacks(&own_refusals, module_consts);
-            let logged = e.log_kernel_refusals_in_command(&own_refusals);
             e.effects.consts = cmd_consts;
-            if let Err(x) = logged {
-                e.clear_linted_trees();
-                return Ok(LintedCommand { linted: Err(x), waited, later });
-            }
         }
+    }
+    let pre_lint = if !lint_in_place {
+        e.report_task_logs_logging(0, own_refusals)
+    } else if !own_refusals.is_empty() {
+        e.log_kernel_refusals_in_command(&own_refusals)
+    } else {
+        Ok(())
+    };
+    if let Err(x) = pre_lint {
+        e.clear_linted_trees();
+        return Ok(LintedCommand { linted: Err(x), waited, later });
     }
     let linted = e.lean_meta_frontend_linters_with_trees(top_ref);
     e.clear_linted_trees();

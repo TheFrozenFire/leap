@@ -110,9 +110,19 @@ impl<C: Core> Elab<C> {
         self.report_task_logs_with(start, Vec::new(), &mut Vec::new())
     }
 
+    /// [`Self::report_task_logs`] with the kernel's refusals of the command's declarations, each placed at its
+    /// `addDecl` task's position in snapshot preorder (`decl_kernel`), logging refusals without applying fallbacks.
+    pub(crate) fn report_task_logs_logging(&mut self, start: usize, refusals: Vec<crate::kernel::worker::Refusal>) -> R<()> {
+        self.report_task_logs_inner(start, refusals, None)
+    }
+
     /// [`Self::report_task_logs`] with the kernel's refusals of the command's asynchronous declarations, each placed
     /// at its `addDecl` task's position in snapshot preorder (`decl_kernel`), and any unplaced refusals after them all.
-    pub(crate) fn report_task_logs_with(&mut self, start: usize, mut refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<()> {
+    pub(crate) fn report_task_logs_with(&mut self, start: usize, refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<()> {
+        self.report_task_logs_inner(start, refusals, Some(consts))
+    }
+
+    fn report_task_logs_inner(&mut self, start: usize, mut refusals: Vec<crate::kernel::worker::Refusal>, mut consts: Option<&mut Vec<crate::env::Const>>) -> R<()> {
         let mut placed: Vec<(usize, u64, crate::kernel::worker::Refusal)> = Vec::new();
         for r in std::mem::take(&mut refusals) {
             let name = r.name(self.m.st());
@@ -129,7 +139,11 @@ impl<C: Core> Elab<C> {
                 due.push(placed.next().unwrap().2);
             }
             if !due.is_empty() {
-                self.report_kernel_refusals_in_command(due, consts)?;
+                if let Some(consts) = consts.as_deref_mut() {
+                    self.report_kernel_refusals_in_command(due, consts)?;
+                } else {
+                    self.log_kernel_refusals_in_command(&due)?;
+                }
             }
             let tasks = log.snapshot_tasks.take();
             self.append_task_messages(log)?;
@@ -139,7 +153,11 @@ impl<C: Core> Elab<C> {
         }
         refusals.splice(0..0, placed.map(|(_, _, r)| r));
         if !refusals.is_empty() {
-            self.report_kernel_refusals_in_command(refusals, consts)?;
+            if let Some(consts) = consts.as_deref_mut() {
+                self.report_kernel_refusals_in_command(refusals, consts)?;
+            } else {
+                self.log_kernel_refusals_in_command(&refusals)?;
+            }
         }
         Ok(())
     }

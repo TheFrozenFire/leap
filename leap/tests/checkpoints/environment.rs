@@ -2102,13 +2102,10 @@ fn instance_priorities_preserve_natural_number_order_across_imports() {
 /// linters and stateful linters match stock Lean across async and `Elab.async false` commands.
 #[test]
 fn deferred_linters_observe_kernel_refusals_and_frozen_env() {
-    let project = fixture_on_stock(
-        &[
-            ("Aeneas", include_str!("../fixtures/strict_linter_defs.lean")),
-            ("AeneasMeta", include_str!("../fixtures/strict_linter_use.lean")),
-        ],
-        &["AeneasMeta"],
-    );
+    let project = fixture_failing(&[
+        ("Aeneas", include_str!("../fixtures/strict_linter_defs.lean")),
+        ("AeneasMeta", include_str!("../fixtures/strict_linter_use.lean")),
+    ]);
     let out = project.0.join("out");
     let stderr = run_build(&project, &out, "AeneasMeta", &[]);
     let row = rows(&out).into_iter().find(|r| r["module"] == "AeneasMeta").unwrap_or_else(|| panic!("{stderr}"));
