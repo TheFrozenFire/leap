@@ -1392,11 +1392,20 @@ impl Scope {
 
     /// Whether upgrading `p` from an unindexed `P::Unsupported` placeholder (`First::Unknown`) to `(first, tokens)`
     /// requires moving `p` out of `leading_parsers`/`trailing_parsers` into token-indexed tables, updating inactive
-    /// scoped entries, or inserting newly discovered reserved lexer `tokens` for active registrations of `p`.
+    /// scoped entries, or inserting newly discovered reserved lexer `tokens` for active or pending scoped registrations.
     pub fn needs_reindex(&self, p: Pid, first: &First, tokens: &[TokenStr]) -> bool {
-        let needs_tokens = tokens.iter().any(|tk| !self.tokens.contains(tk.as_str()))
+        let needs_active_tokens = tokens.iter().any(|tk| !self.tokens.contains(tk.as_str()))
             && self.cats.values().any(|ct| Self::cat_has_parser(ct, p));
-        if needs_tokens {
+        if needs_active_tokens {
+            return true;
+        }
+        if !tokens.is_empty()
+            && self.scoped.iter().any(|(ns, entries)| {
+                !self.active.contains(ns)
+                    && entries.iter().any(|e| matches!(e, Scoped::Parser { p: sp, .. } if *sp == p))
+                    && tokens.iter().any(|tk| !entries.iter().any(|e| matches!(e, Scoped::Token(t) if t == tk)))
+            })
+        {
             return true;
         }
         if !matches!(first, First::Tokens(_) | First::Opt(_)) {
@@ -1412,12 +1421,32 @@ impl Scope {
         })
     }
 
-    /// Re-index `p` in every category and inactive scoped entry, and insert any reserved `PInfo.tokens` for active
-    /// registrations of `p`, after `read_in_lean` replaces an `Unsupported` placeholder with a concrete Lean parser.
+    /// Re-index `p` in every category and inactive scoped entry, and record any reserved `PInfo.tokens` for active
+    /// registrations of `p` (and pending inactive scoped namespaces containing `p`), after `read_in_lean` replaces an
+    /// `Unsupported` placeholder with a concrete Lean parser.
     pub fn reindex_parser(&mut self, p: Pid, first: &First, tokens: &[TokenStr]) {
         if !tokens.is_empty() && self.cats.values().any(|ct| Self::cat_has_parser(ct, p)) {
             for tk in tokens {
                 self.tokens.insert(tk.as_str());
+            }
+        }
+        if !tokens.is_empty() {
+            let token_ns_keys: Vec<Name> = self.scoped.iter()
+                .filter(|(ns, entries)| {
+                    !self.active.contains(ns)
+                        && entries.iter().any(|e| matches!(e, Scoped::Parser { p: sp, .. } if *sp == p))
+                        && tokens.iter().any(|tk| !entries.iter().any(|e| matches!(e, Scoped::Token(t) if t == tk)))
+                })
+                .map(|(&k, _)| k)
+                .collect();
+            for ns in token_ns_keys {
+                if let Some(entries) = self.scoped.get_mut(&ns) {
+                    for &tk in tokens {
+                        if !entries.iter().any(|e| matches!(e, Scoped::Token(t) if *t == tk)) {
+                            entries.push_back(Scoped::Token(tk));
+                        }
+                    }
+                }
             }
         }
         let (First::Tokens(tks) | First::Opt(tks)) = first else { return };

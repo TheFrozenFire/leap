@@ -1771,15 +1771,36 @@ mod tests {
         assert_eq!(&*ps.builtin.cats[&cat].tables.trailing_table["ident"], &[(p_trail, 50)]);
         assert!(!ps.builtin.tokens.contains("ident"));
 
-        // Inactive scoped entries also get updated without leaking reserved tokens into `scope.tokens` before activation.
-        let scoped_first = First::Tokens(vec!["kw".into()]);
-        let scoped_tokens = vec!["kw".into()];
+        // Inactive scoped entries also get updated without leaking reserved tokens into `scope.tokens` before
+        // activation, while preserving `PInfo.tokens` (both for indexed `First` and `First::Unknown`) so activating
+        // the namespace adds those tokens to the lexer trie.
+        let ns_unknown = names.of("ScopedUnknownNs");
+        let decl_scoped_unknown = names.of("ScopedUnknownNs.manyTok");
+        let p_scoped_unknown: Pid = 13;
+        ps.builtin.tokens.insert("!");
+        ps.builtin.tokens.insert("?");
+        ps.builtin.scoped.entry(ns_unknown).or_default().push_back(Scoped::Parser {
+            cat, decl: decl_scoped_unknown, leading: true, p: p_scoped_unknown, prio: 100, first: First::Unknown,
+        });
+
+        let scoped_first = First::Tokens(vec!["!!".into()]);
+        let scoped_tokens = vec!["!!".into()];
         assert!(ps.builtin.needs_reindex(p_scoped, &scoped_first, &scoped_tokens));
         ps.builtin.reindex_parser(p_scoped, &scoped_first, &scoped_tokens);
-        assert!(!ps.builtin.tokens.contains("kw"));
+        assert!(!ps.builtin.needs_reindex(p_scoped, &scoped_first, &scoped_tokens));
+        assert_eq!(ps.builtin.tokens.longest_match(b"!!x", 0), Some(1));
         ps.builtin.activate(ns);
         assert!(ps.builtin.cats[&cat].tables.leading_parsers.is_empty());
-        assert_eq!(&*ps.builtin.cats[&cat].tables.leading_table["kw"], &[(p_scoped, 100)]);
+        assert_eq!(&*ps.builtin.cats[&cat].tables.leading_table["!!"], &[(p_scoped, 100)]);
+        assert_eq!(ps.builtin.tokens.longest_match(b"!!x", 0), Some(2));
+
+        let unknown_tokens = vec!["??".into()];
+        assert!(ps.builtin.needs_reindex(p_scoped_unknown, &First::Unknown, &unknown_tokens));
+        ps.builtin.reindex_parser(p_scoped_unknown, &First::Unknown, &unknown_tokens);
+        assert!(!ps.builtin.needs_reindex(p_scoped_unknown, &First::Unknown, &unknown_tokens));
+        assert_eq!(ps.builtin.tokens.longest_match(b"??x", 0), Some(1));
+        ps.builtin.activate(ns_unknown);
+        assert_eq!(ps.builtin.tokens.longest_match(b"??x", 0), Some(2));
     }
 
     #[test]
@@ -1986,7 +2007,7 @@ mod tests {
         let mut restored = super::super::cache::load(&path, &mut fresh).unwrap();
         let _ = std::fs::remove_file(&path);
 
-        assert!(restored.g.flat.as_ref().unwrap().lookup_info_idx(wrapper_alias).is_none());
+        assert!(restored.flat.as_ref().unwrap().lookup_info_idx(wrapper_alias).is_none());
         assert_eq!(restored.builtin.tokens.longest_match(b"!!x", 0), Some(1));
 
         let target = restored.g.add(P::SymbolNoAntiquot("!!".into()));
