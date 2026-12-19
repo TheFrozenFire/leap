@@ -41,3 +41,13 @@ example (P : Nat → Prop) (h : P (QuotedResolve.step 0)) :
     P (QuotedResolve.step (0 + 0)) := by
   simp [-QuotedResolve.step.eq_1]
   exact h
+
+-- Reserved equation theorem realized via `attribute [simp]` (`realizeGlobalConstWithInfos`).
+def stepAttr : Nat → Nat
+  | 0 => 1
+  | n + 1 => n
+
+attribute [simp] stepAttr.eq_1
+
+example : stepAttr 0 = 1 := by simp
+
