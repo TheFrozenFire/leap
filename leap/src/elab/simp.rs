@@ -614,14 +614,17 @@ impl<C: Core> Elab<C> {
         let Some((_, p, _, _)) = self.eq_parts_d(ctx, ht)? else { return err("of_eq_true: equality expected") };
         Ok(self.mk_const_app("of_eq_true", &[], &[p, h]))
     }
+    fn is_eq_refl(&self, e: Expr) -> bool {
+        self.m.st_ref().const_name(self.m.st_ref().app_fn(e)) == Some(self.m.k().eq_refl)
+    }
     pub(super) fn mk_eq_trans(&mut self, p1: Expr, p2: Expr) -> R<Expr> {
         self.mk_eq_trans_in(None, p1, p2)
     }
     fn mk_eq_trans_in(&mut self, ctx: Option<&SimpCtx>, p1: Expr, p2: Expr) -> R<Expr> {
-        if self.is_refl(p1).is_some() {
+        if self.is_eq_refl(p1) {
             return Ok(p2);
         }
-        if self.is_refl(p2).is_some() {
+        if self.is_eq_refl(p2) {
             return Ok(p1);
         }
         let t1 = self.m.infer(p1)?;
@@ -1861,7 +1864,7 @@ impl<C: Core> Elab<C> {
             let mut locals = Vec::new();
             loop {
                 if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-                    let w = self.m.whnf(t)?;
+                    let w = self.with_caller_zeta(ctx, |me| me.m.whnf(t))?;
                     if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
                         break;
                     }
@@ -1894,12 +1897,12 @@ impl<C: Core> Elab<C> {
                 } else {
                     let pt = self.m.infer(proof)?;
                     let pt = self.m.instantiate_mvars(pt);
-                    let Some((_, a, b, _)) = self.eq_parts(pt)? else { return err("congr: hypothesis failed") };
+                    let Some((_, a, b, _)) = self.eq_parts_d(Some(ctx), pt)? else { return err("congr: hypothesis failed") };
                     self.mk_const_app("Iff.of_eq", &[], &[a, b, proof])
                 };
             }
             let pl = self.m.mk_lambda(&locals, proof)?;
-            if !self.m.is_def_eq(h, pl)? {
+            if !self.with_caller_zeta(ctx, |me| me.m.is_def_eq(h, pl))? {
                 return err("congr: hypothesis failed");
             }
             Ok(r.proof.is_some() || (!locals.is_empty() && !self.eqv(ctx, lhs, r.expr)))
@@ -1940,8 +1943,12 @@ impl<C: Core> Elab<C> {
             return Ok(self.param_deps_core(f, n)?.into());
         }
         let constant = matches!(self.m.st_ref().get(f), E::Const(..));
+        if !constant && !self.m.config_stashable() {
+            return Ok(self.param_deps_core(f, n)?.into());
+        }
         let transparency = if constant { T::Default } else { self.m.transparency().max(T::Default) };
-        let key = (f, n, transparency);
+        let zeta_delta = constant || self.m.zeta_delta;
+        let key = (f, n, transparency, zeta_delta);
         self.sync_simp_reducibility();
         if let Some(r) = self.simp_param_deps.get(&key) {
             return Ok(r.clone());
@@ -2076,7 +2083,12 @@ impl<C: Core> Elab<C> {
         let theorem = if let Some(thm) = ctx.congr_cache.get(&f) {
             thm.clone()
         } else {
-            let thm = self.simp_congr_theorem(f, ctx.cfg.congr_consts)?.map(std::rc::Rc::new);
+            let thm = if matches!(self.m.st_ref().get(f), E::Const(..)) {
+                self.simp_congr_theorem(f, ctx.cfg.congr_consts)?
+            } else {
+                self.with_caller_zeta(ctx, |me| me.simp_congr_theorem(f, ctx.cfg.congr_consts))?
+            }
+            .map(std::rc::Rc::new);
             ctx.congr_cache.insert(f, thm.clone());
             thm
         };
@@ -2814,7 +2826,7 @@ impl<C: Core> Elab<C> {
                     };
                     let ht = self.m.infer(h)?;
                     let ht = self.m.instantiate_mvars(ht);
-                    let Some((_, lhs, rhs)) = self.match_eq(ht)? else { return err("forall congruence: equality proof expected") };
+                    let Some((_, lhs, rhs, _)) = self.eq_parts_d(Some(ctx), ht)? else { return err("forall congruence: equality proof expected") };
                     let p = motive(self, lhs)?;
                     let q = motive(self, rhs)?;
                     let hl = self.m.mk_lambda(&[xv], h)?;

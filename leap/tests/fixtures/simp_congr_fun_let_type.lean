@@ -81,3 +81,45 @@ example (a b : Inhabited Nat) (h : a = b) :
   intro W f
   fail_if_success simp -instances only [h]
   rw [h]
+
+-- Automatic congruence theorem (`.cast`) for a non-constant function whose type is a local `let`.
+example (P : Nat → Prop) (a b : Nat) (h : a = b) (ha : P a) (hb : P b) :
+    let W := (n : Nat) → P n → Nat
+    ∀ f : W, f a ha = f b hb := by
+  intro W f
+  simp only [h]
+
+-- Dependent `forall_congr` with a simproc proof whose equality is behind a local `let`.
+simproc_decl reduceWrapPropDep (wrapProp _) := fun e => do
+  let lctx ← getLCtx
+  let some decl := lctx.findFromUserName? `hAll | return .continue
+  return .done { expr := e.appArg!, proof? := some (mkApp decl.toExpr e.appArg!.appArg!) }
+
+example (P : Nat → Prop) : (∀ n, wrapProp (P n)) = (∀ n, P n) := by
+  let E := fun n => wrapProp (P n) = P n
+  have hAll : ∀ n, E n := fun _ => rfl
+  simp only [↓reduceWrapPropDep]
+
+-- User `@[congr]` hypotheses (`mkIffOfEq` and `Eq`) with a simproc proof behind a local `let`.
+def wrapPred (P : Nat → Prop) (n : Nat) : Prop := P n
+
+simproc_decl reduceWrapPred (wrapPred _ _) := fun e => do
+  let lctx ← getLCtx
+  let some decl := lctx.findFromUserName? `hPred | return .continue
+  return .done { expr := mkApp e.appFn!.appArg! e.appArg!, proof? := some (mkApp decl.toExpr e.appArg!) }
+
+axiom PredBox : (Nat → Prop) → Nat
+@[congr] axiom PredBox_congr {p q : Nat → Prop} : (∀ x, p x ↔ q x) → PredBox p = PredBox q
+
+example (P : Nat → Prop) : PredBox (wrapPred P) = PredBox P := by
+  let E := fun n => wrapPred P n = P n
+  have hPred : ∀ n, E n := fun _ => rfl
+  simp only [↓reduceWrapPred]
+
+axiom PredEqBox : (Nat → Prop) → Nat
+@[congr] axiom PredEqBox_congr {p q : Nat → Prop} : (∀ x, p x = q x) → PredEqBox p = PredEqBox q
+
+example (P : Nat → Prop) : PredEqBox (wrapPred P) = PredEqBox P := by
+  let E := fun n => wrapPred P n = P n
+  have hPred : ∀ n, E n := fun _ => rfl
+  simp only [↓reduceWrapPred]
