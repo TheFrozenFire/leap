@@ -5432,6 +5432,29 @@ mod depth_scope_tests {
         assert_eq!(m.lassignment(l2_id), Some(l1));
         assert_eq!(m.mvars[mv_id as usize].user_name, n1);
         assert_eq!(m.mvars[mv_id as usize].num_scope_args, 2);
+
+        // Path compression alone (`LReassign`) also preserves `state_id` across snapshot replay.
+        let base2 = m.save();
+        let u = m.new_lmvar();
+        let v = m.new_lmvar();
+        let LNode::MVar(u_id) = m.st.lv.get(u) else { unreachable!() };
+        let LNode::MVar(v_id) = m.st.lv.get(v) else { unreachable!() };
+        m.lassign_set(u_id, v);
+        m.lassign_set(v_id, one);
+        let linked = m.save();
+        assert_eq!(m.instantiate_level(u), one);
+        let compressed = m.save();
+        m.set_level_assignment(v_id, None);
+        let snap = m.snapshot(&base2);
+        m.goto(&base2, &snap);
+        assert_eq!(m.lassignment(v_id), None);
+        m.restore(compressed);
+        assert_eq!(m.lassignment(v_id), Some(one));
+        assert_eq!(m.lassignment(u_id), Some(one));
+        let sid = m.state_id();
+        m.restore(linked);
+        assert_eq!(m.state_id(), sid);
+        assert_eq!(m.lassignment(u_id), Some(v));
     }
 
     /// `restore_point_preserving_zeta` undoes temporary metavariables and assignments while
@@ -5653,6 +5676,59 @@ mod depth_scope_tests {
         assert!(m.zeta_tracked_contains(0));
         m.restore(saved);
         assert!(m.exit_zeta_tracking(outer).is_empty());
+    }
+
+    /// A task switch (`TaskContext::switch`: `snapshot(&origin)` + `swap_task_registers` + `goto(&origin, &world)`)
+    /// restores the incoming task's `zeta_tracked` set before replaying its snapshot. Replaying a `SnapEntry::Zeta`
+    /// for a variable already in that set must still push its `Undo::Zeta` trail slot so depth scopes, later
+    /// checkpoints, and rollback keep exact trail positions.
+    #[test]
+    fn task_switch_replay_preserves_zeta_trail_and_depth_scope() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let origin = m.origin();
+        let one = m.st.lv.one();
+        let ty = m.st.sort(one);
+        let prop = m.st.prop();
+
+        let mut task_b_regs = m.new_task_registers();
+        let task_b_world = m.snapshot(&origin);
+
+        let tracking = m.enter_zeta_tracking();
+        let before_notes = m.save();
+        for x in 10..14 {
+            m.note_zeta(x);
+        }
+        let scope = m.enter_depth_scope();
+        let inner = m.new_mvar(ty, MKind::Natural);
+        let E::MVar(inner_id) = m.st.get(inner) else { unreachable!() };
+        m.assign(inner_id, prop);
+        m.note_zeta(20);
+        let trail_before_switch = m.trail.len();
+
+        // Switch Task A -> Task B.
+        let task_a_world = m.snapshot(&origin);
+        m.adopt_snapshot(&origin, &task_a_world);
+        m.swap_task_registers(&mut task_b_regs);
+        m.goto(&origin, &task_b_world);
+        assert_eq!(m.trail.len(), 0);
+
+        // Switch Task B -> Task A: `swap_task_registers` installs Task A's `zeta_tracked` (already
+        // containing 10..14 and 20) before `goto(&origin, &task_a_world)` replays them.
+        m.swap_task_registers(&mut task_b_regs);
+        m.goto(&origin, &task_a_world);
+        assert_eq!(m.trail.len(), trail_before_switch);
+        assert_eq!(m.assignment(inner_id), Some(prop));
+
+        // Exiting the depth scope undoes `inner_id` while keeping `10..14` and `20`.
+        m.exit_depth_scope(scope);
+        assert_eq!(m.assignment(inner_id), None);
+        for x in [10, 11, 12, 13, 20] {
+            assert!(m.zeta_tracked_contains(x));
+        }
+
+        // Restoring `before_notes` removes every note whose trail slot was replayed back.
+        m.restore(before_notes);
+        assert!(m.exit_zeta_tracking(tracking).is_empty());
     }
 }
 
