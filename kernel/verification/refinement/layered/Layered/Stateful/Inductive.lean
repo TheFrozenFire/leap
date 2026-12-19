@@ -61135,54 +61135,34 @@ private theorem BlockFrontOut.types_ne_nil {s₁ cur : parse.Input} {checks : nb
   exact hfront.denotes.1 (List.length_eq_zero_iff.mp
     (by simpa [he] using hfront.denotes.2.2.2.2.2.2.2.2.length_eq))
 
-private theorem block_flat_header_levels {s₁ cur : parse.Input} {checks : nbe.Store}
+private theorem block_header_flags {s₁ cur : parse.Input} {checks : nbe.Store}
     {k : Model.K} {g : RepGhost} {rows : List Model.Row} {b : BlockDecl}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {first : inductive.Ind} {ps : List Model.Name}
     {recnames : alloc.vec.Vec U32} {used : NameSet}
     (hfront : BlockFrontOut s₁ k g rows inds ctors header b first ps recnames used cur checks)
-    (hsafe : blockSafeB b = true) :
+    {flag : Bool} (hin : BlockStageInputs cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) first flag) :
     b.types ≠ [] ∧
-    (∀ i ∈ b.types, i.unsafeFlag = false ∧ i.sig.params = ps ∧
-      ∀ c ∈ i.ctors, c.unsafeFlag = false ∧ c.sig.params = ps) := by
-  have hin : BlockStageInputs cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) first false :=
-    hfront.safeInputs hsafe
-  have hsig := hfront.denotes.2.2.2.2.2.2.2.2
-  have hlen := hsig.length_eq
-  have funNames {xs : List U32} {l r : List Model.Name}
-      (hl : List.Forall₂ (DenotesName cur) xs l) (hr : List.Forall₂ (DenotesName cur) xs r) :
-      l = r := by
-    induction hl generalizing r with
-    | nil => cases hr; rfl
-    | cons h _ ih =>
-      cases hr with
-      | cons h' ht => rw [DenotesName.functional h h', ih ht]
-  refine ⟨hfront.types_ne_nil, fun i hi => ?_⟩
-  obtain ⟨j, hj⟩ := List.mem_iff_get.mp hi
-  subst i
-  have hj' : j.val < inds.val.length := hlen.symm ▸ j.isLt
-  have hraw := List.getElem_mem (l := inds.val) (n := j.val) hj'
-  have hf := List.Forall₂.getElem hsig j.val hj' j.isLt
-  have hflags := hin.2.2.1 _ (by simpa only [vec_deref_val] using hraw)
-  have he := (hfront.metadata _ hraw).2.2
-  have hp := funNames hf.1.2.1 (he.symm ▸ hfront.params.2)
-  simp only [List.get_eq_getElem]
-  refine ⟨hf.2.2.2.2.2.2.2.1.symm.trans hflags.1, hp, ?_⟩
-  intro c hc
-  obtain ⟨x, hx⟩ := List.mem_iff_get.mp hc
-  subst c
-  simp only [List.get_eq_getElem]
-  have hcs := hf.2.2.2.2.2.2.2.2
-  have hx' : x.val < (ctors.val.filter (·.induct == inds.val[j.val].d.name)).zipIdx.length :=
-    hcs.length_eq.symm ▸ x.isLt
-  have hcx := List.Forall₂.getElem hcs x.val hx' x.isLt
-  simp only [List.getElem_zipIdx] at hcx
-  have hmem : (ctors.val.filter (·.induct == inds.val[j.val].d.name))[x.val]'(by simpa using hx') ∈
-      ctors.val := (List.mem_filter.mp (List.getElem_mem _)).1
-  have hflags' := hin.2.2.2 _ (by simpa only [vec_deref_val] using hmem)
-  have hparams : ((b.types[j.val]'j.isLt).ctors[x.val]'x.isLt).sig.params = ps :=
-    funNames hcx.1.2.1 ((hfront.ctorMetadata _ hmem).1.symm ▸ hfront.params.2)
-  exact ⟨hcx.2.2.2.2.2.2.2.symm.trans hflags'.1, hparams⟩
+    (∀ i ∈ b.types, i.unsafeFlag = flag ∧ i.sig.params = ps ∧
+      ∀ c ∈ i.ctors, c.unsafeFlag = flag ∧ c.sig.params = ps) := by
+  have families := hfront.denotes.2.2.2.2.2.2.2.2
+  refine ⟨hfront.types_ne_nil, ?_⟩
+  intro i hi
+  obtain ⟨ind, hind, hfam⟩ := List.Forall₂.mem_right families i hi
+  have hiu : i.unsafeFlag = flag :=
+    hfam.2.2.2.2.2.2.2.1.symm.trans (hin.2.2.1 ind (by simpa only [vec_deref_val] using hind)).1
+  have hips : i.sig.params = ps :=
+    forall₂_functional (R := DenotesName cur) (fun _ _ _ l r => DenotesName.functional l r)
+      ((hfront.metadata ind hind).2.2 ▸ hfam.1.2.1) hfront.params.2
+  refine ⟨hiu, hips, fun c hc => ?_⟩
+  obtain ⟨cp, hcp, hcfam⟩ := List.Forall₂.mem_right hfam.2.2.2.2.2.2.2.2 c hc
+  have hcMem : cp.1 ∈ ctors.val := (List.mem_filter.mp (List.mem_of_getElem? (mem_zipIdx_get hcp).2)).1
+  have hcu : c.unsafeFlag = flag :=
+    hcfam.2.2.2.2.2.2.2.symm.trans (hin.2.2.2 cp.1 (by simpa only [vec_deref_val] using hcMem)).1
+  have hcps : c.sig.params = ps :=
+    forall₂_functional (R := DenotesName cur) (fun _ _ _ l r => DenotesName.functional l r)
+      ((hfront.ctorMetadata cp.1 hcMem).1 ▸ hcfam.1.2.1) hfront.params.2
+  exact ⟨hcu, hcps⟩
 
 private def blockFlatFinalRaw (first : inductive.Ind) (inds : alloc.vec.Vec inductive.Ind)
     (ctors : alloc.vec.Vec inductive.Ctor) (generated : alloc.vec.Vec env.Decl)
@@ -61263,10 +61243,9 @@ private structure BlockFlatRowsPost (out : parse.Input) (raw : List env.Decl)
     (((blockFlatRows out raw).drop b.types.length).take (totalCtorsT b))
   package : InstalledPackageT (blockFlatRows out raw) b.types.length (totalCtorsT b) pkg
 
-/-- Shared safe front-row reading for both flat (`nested = 0`) and nested (`nested = reg.length`) blocks:
-denotes the final former and constructor rows, relates their raw and model name lists, proves their flags are
-clear, and establishes the former and constructor layout clauses for any recursor tail `tail`. -/
-private theorem block_safe_front_rows_core {s₁ cur out : parse.Input} {checks : nbe.Store}
+/-- The former and constructor rows of a flat or nested block share the input safety flag.
+Their positions and names are independent of the recursor tail. -/
+private theorem block_front_rows_core {s₁ cur out : parse.Input} {checks : nbe.Store}
     {k : Model.K} {g : RepGhost} {rows : List Model.Row}
     {b : BlockDecl} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {first : inductive.Ind} {ps : List Model.Name}
@@ -61274,16 +61253,17 @@ private theorem block_safe_front_rows_core {s₁ cur out : parse.Input} {checks 
     {recursive reflexive : Bool} {nested : Usize} {nestedCount : Nat}
     {res : U32} {idx : alloc.vec.Vec U32} {result : ULevel} {indexLevels : List ULevel}
     (hfront : BlockFrontOut s₁ k g rows inds ctors header b first ps recnames used cur checks)
-    (hsafe : blockSafeB b = true) (hext : ArenasExtend cur out)
+    {flag : Bool} (hin : BlockStageInputs cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) first flag)
+    (hext : ArenasExtend cur out)
     (hcount : idx.val.length = inds.val.length) (hnested : nested.val = nestedCount)
     (hres : DenotesLevel out res result) (hidx : List.Forall₂ (DenotesLevel out) idx.val indexLevels) :
     let former (pair : Model.IndDecl × ULevel) : Model.Row :=
       ⟨pair.1.sig.name, pair.1.sig.params, pair.1.sig.type,
         .former b.params pair.1.indices (pair.1.ctors.map (·.sig.name)) recursive reflexive nestedCount
-          (b.types.map (·.sig.name)) result pair.2, false, false⟩
+          (b.types.map (·.sig.name)) result pair.2, flag, false⟩
     let ctor (pair : Model.IndDecl × Model.CtorDecl) : Model.Row :=
       ⟨pair.2.sig.name, pair.2.sig.params, pair.2.sig.type,
-        .ctor pair.1.sig.name b.params pair.2.fields, false, false⟩
+        .ctor pair.1.sig.name b.params pair.2.fields, flag, false⟩
     let fs := (b.types.zip indexLevels).map former
     let cs := (b.types.flatMap fun i => i.ctors.map (i, ·)).map ctor
     indexLevels.length = b.types.length ∧
@@ -61296,7 +61276,7 @@ private theorem block_safe_front_rows_core {s₁ cur out : parse.Input} {checks 
       inds.val.map (·.d.name) ++ ctors.val.map (·.d.name) ∧
     fs.map (·.name) = b.types.map (·.sig.name) ∧
     cs.map (·.name) = b.types.flatMap (fun i => i.ctors.map (·.sig.name)) ∧
-    (∀ r ∈ fs ++ cs, r.unsafeFlag = false ∧ r.partialFlag = false) ∧
+    (∀ r ∈ fs ++ cs, r.unsafeFlag = flag ∧ r.partialFlag = false) ∧
     (∀ (tail : List Model.Row) (j : Fin b.types.length),
       ∃ r, (fs ++ cs ++ tail)[j.val]? = some r ∧ SigEq (b.types[j.val]'j.isLt).sig r ∧
         ∃ idxL, indexLevels[j.val]? = some idxL ∧
@@ -61308,7 +61288,6 @@ private theorem block_safe_front_rows_core {s₁ cur out : parse.Input} {checks 
         (b.types.flatMap fun i => i.ctors.map (i, ·))
         (((fs ++ cs ++ tail).drop b.types.length).take (totalCtorsT b))) := by
   intro former ctor fs cs
-  have hin := hfront.safeInputs hsafe
   let ctorSigs := b.types.flatMap fun i => i.ctors.map (i, ·)
   have families := hfront.denotes.2.2.2.2.2.2.2.2
   have levelsLen : indexLevels.length = b.types.length :=
@@ -61374,11 +61353,11 @@ private theorem block_safe_front_rows_core {s₁ cur out : parse.Input} {checks 
       have cMem : c.1 ∈ ctors.val := by
         have hAll := mem_zipIdx_get hc
         exact (List.mem_filter.mp (List.mem_of_getElem? hAll.2)).1
-      have safe := (hin.2.2.2 c.1 (by simpa only [vec_deref_val] using cMem)).1
+      have unsafeEq := (hin.2.2.2 c.1 (by simpa only [vec_deref_val] using cMem)).1
       have n := hi.1.1.mono hext
       have sig := h.1.mono hext
       exact ⟨sig.1, sig.2.1, sig.2.2,
-        ⟨h.2.2.2.1.symm ▸ n, hfront.params.1, h.2.2.2.2.2.2.1⟩, safe, h.2.2.1⟩
+        ⟨h.2.2.2.1.symm ▸ n, hfront.params.1, h.2.2.2.2.2.2.1⟩, unsafeEq, h.2.2.1⟩
   have readCtors : List.Forall₂ (DenotesRow out) (blockCtorRows first (alloc.vec.Vec.deref ctors)) cs := by
     unfold blockCtorRows cs
     rw [vec_deref_val, List.forall₂_map_left_iff, List.forall₂_map_right_iff]
@@ -61469,7 +61448,7 @@ private theorem block_flat_installed_rows {s₁ cur out : parse.Input} {checks o
   let gs := pkg.map flatGeneratedRow
   obtain ⟨_, fLen, cLen, readFormers, readCtors, rawFrontNames, fNames, cNames,
       frontFlags, formersClause, ctorsClause⟩ :=
-    block_safe_front_rows_core hfront hsafe hext hcount (nested := 0#usize) (nestedCount := 0) rfl hres hidx
+    block_front_rows_core hfront (hfront.safeInputs hsafe) hext hcount (nested := 0#usize) (nestedCount := 0) rfl hres hidx
   change fs.length = b.types.length at fLen
   change cs.length = totalCtorsT b at cLen
   change fs.map (·.name) = b.types.map (·.sig.name) at fNames
@@ -63080,108 +63059,41 @@ private theorem block_unsafe_formers_ctors_layout {s₁ cur out : parse.Input} {
         (b.types.flatMap fun i => i.ctors.map (i, ·)) rsC := by
   have hin := hfront.inputs
   rw [hunsafe] at hin
-  have hTypesNe : b.types ≠ [] := fun hnil => by
-    have := hfront.primaryCount
-    rw [hnil] at this
-    exact hfront.denotes.1 (List.eq_nil_of_length_eq_zero this)
+  obtain ⟨hTypesNe, hBlockFlags⟩ := block_header_flags hfront hin
   have hFLen : rsF.length = b.types.length := by
     rw [← hdenF.length_eq]; simp [blockFinalFormerRows, hIdxLen, hfront.primaryCount]
-  have hF0 : 0 < rsF.length := by rw [hFLen]; exact List.length_pos_iff.mpr hTypesNe
-  have hDenF0 := List.Forall₂.getElem hdenF 0 (by rw [hdenF.length_eq]; exact hF0) hF0
-  obtain ⟨resL, hresL⟩ : ∃ resL, DenotesLevel out res resL := by
-    have hk0 := hDenF0.kind
-    simp only [blockFinalFormerRows, List.getElem_map, List.getElem_zip, blockFinalFormerRow] at hk0
-    cases hm : rsF[0].kind <;> simp only [hm, DenotesKind] at hk0
-    exact ⟨_, hk0.2.2.2.2.2.2.2.1⟩
+  have levels : ∀ j (hj : j < idx.val.length),
+      ∃ l l', DenotesLevel out res l ∧ DenotesLevel out idx.val[j] l' := by
+    intro j hj
+    have hjF : j < rsF.length := by rw [hFLen, ← hfront.primaryCount, ← hIdxLen]; exact hj
+    have hkind := (List.Forall₂.getElem hdenF j (by rw [hdenF.length_eq]; exact hjF) hjF).kind
+    simp only [blockFinalFormerRows, List.getElem_map, List.getElem_zip, blockFinalFormerRow] at hkind
+    cases hm : rsF[j].kind <;> simp only [hm, DenotesKind] at hkind
+    exact ⟨_, _, hkind.2.2.2.2.2.2.2⟩
+  have hpos : 0 < idx.val.length := by
+    rw [hIdxLen, hfront.primaryCount]; exact List.length_pos_iff.mpr hTypesNe
+  obtain ⟨resL, -, hresL, -⟩ := levels 0 hpos
   obtain ⟨idxLs, hidxLs⟩ : ∃ idxLs, List.Forall₂ (DenotesLevel out) idx.val idxLs := by
-    have hmem : ∀ lv ∈ idx.val, ∃ l, DenotesLevel out lv l := fun lv hlv => by
-      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hlv
-      have hjF : j < rsF.length := by rw [hFLen, ← hfront.primaryCount, ← hIdxLen]; exact hj
-      have hDj := List.Forall₂.getElem hdenF j (by rw [hdenF.length_eq]; exact hjF) hjF
-      have hkj := hDj.kind
-      simp only [blockFinalFormerRows, List.getElem_map, List.getElem_zip, blockFinalFormerRow] at hkj
-      cases hm : rsF[j].kind <;> simp only [hm, DenotesKind] at hkj
-      exact ⟨_, hkj.2.2.2.2.2.2.2.2⟩
-    exact forall₂_exists_of_mem hmem
+    apply forall₂_exists_of_mem
+    intro lv hlv
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hlv
+    obtain ⟨-, l, -, hl⟩ := levels j hj
+    exact ⟨l, hl⟩
   let former (pair : Model.IndDecl × ULevel) : Model.Row :=
-    let (i, l) := pair
-    ⟨i.sig.name, i.sig.params, i.sig.type,
-      .former b.params i.indices (i.ctors.map (·.sig.name)) recursive reflexive nested.val
-        (b.types.map (·.sig.name)) resL l, true, false⟩
+    ⟨pair.1.sig.name, pair.1.sig.params, pair.1.sig.type,
+      .former b.params pair.1.indices (pair.1.ctors.map (·.sig.name)) recursive reflexive nested.val
+        (b.types.map (·.sig.name)) resL pair.2, true, false⟩
   let ctor (pair : Model.IndDecl × Model.CtorDecl) : Model.Row :=
     ⟨pair.2.sig.name, pair.2.sig.params, pair.2.sig.type,
       .ctor pair.1.sig.name b.params pair.2.fields, true, false⟩
   let fs := (b.types.zip idxLs).map former
   let ctorSigs := b.types.flatMap fun i => i.ctors.map (i, ·)
   let cs := ctorSigs.map ctor
-  have families := hfront.denotes.2.2.2.2.2.2.2.2
-  have levelsLen : idxLs.length = b.types.length :=
-    hidxLs.length_eq.symm.trans (hIdxLen.trans hfront.primaryCount)
-  have fsLen : fs.length = b.types.length := by simp [fs, levelsLen]
-  have csLen : cs.length = totalCtorsT b :=
-    (List.length_map _).trans (totalCtorsT_eq_flatMap_length b).symm
-  have familyNames : List.Forall₂ (DenotesName out) (inds.val.map (·.d.name)) (b.types.map (·.sig.name)) := by
-    simpa only [List.forall₂_map_left_iff, List.forall₂_map_right_iff] using
-      families.imp (fun _ _ h => h.1.1.mono hExtAll)
-  have readFormers : List.Forall₂ (DenotesRow out)
-      (blockFinalFormerRows inds.val recursive reflexive nested res idx.val) fs := by
-    apply List.forall₂_iff_get.mpr
-    refine ⟨by simp [blockFinalFormerRows, hIdxLen, hfront.primaryCount, fsLen], ?_⟩
-    intro j hj hj'
-    have hji : j < inds.val.length := by simpa [blockFinalFormerRows, hIdxLen] using hj
-    have hjb : j < b.types.length := fsLen ▸ hj'
-    have hjl : j < idx.val.length := hIdxLen.symm ▸ hji
-    have hjl' : j < idxLs.length := levelsLen.symm ▸ hjb
-    have hi := List.Forall₂.getElem families j hji hjb
-    have hl := List.Forall₂.getElem hidxLs j hjl hjl'
-    have ct := hi.2.2.2.2.2.2.2.2
-    have ctorNames : List.Forall₂ (DenotesName out) inds.val[j].ctors.val (b.types[j].ctors.map (·.sig.name)) := by
-      rw [hi.2.2.2.2.1, ← List.zipIdx_map_fst (l := ctors.val.filter (fun c => c.induct == inds.val[j].d.name))]
-      simpa only [List.map_map, List.forall₂_map_left_iff, List.forall₂_map_right_iff, Function.comp_def] using
-        ct.imp (fun _ _ h => h.1.1.mono hExtAll)
-    have allNames : List.Forall₂ (DenotesName out) inds.val[j].all.val (b.types.map (·.sig.name)) := by
-      rw [hi.2.2.2.1, hfront.denotes.2.2.1]; exact familyNames
-    have unsafeEq := (hin.2.2.1 inds.val[j] (by simp only [vec_deref_val]; exact List.getElem_mem hji)).1
-    have sign := hi.1.mono hExtAll
-    simpa only [List.get_eq_getElem, blockFinalFormerRows, fs, List.getElem_map, List.getElem_zip,
-      former, blockFinalFormerRow] using
-      (show DenotesRow out (blockFinalFormerRow inds.val[j] recursive reflexive nested res idx.val[j])
-        (former (b.types[j], idxLs[j])) from
-        ⟨sign.1, sign.2.1, sign.2.2,
-          ⟨hi.2.2.2.2.2.1, hi.2.2.2.2.2.2.1, ctorNames, rfl, rfl, rfl, allNames, hresL, hl⟩,
-          unsafeEq, hi.2.2.1⟩)
-  let FamilyRel (i : inductive.Ind) (d : Model.IndDecl) : Prop :=
-    DenotesSig cur i.d d.sig ∧
-    List.Forall₂ (fun (p : inductive.Ctor × Nat) (cd : Model.CtorDecl) =>
-      DenotesSig cur p.1.d cd.sig ∧ p.1.d.params.val.Nodup ∧ p.1.d.«partial» = false ∧
-      p.1.induct = i.d.name ∧ p.1.index.val = p.2 ∧ p.1.params.val = b.params ∧
-      p.1.fields.val = cd.fields ∧ p.1.d.unsafe_ = cd.unsafeFlag)
-      ((ctors.val.filter (fun c => c.induct == i.d.name)).zipIdx) d.ctors
-  have ctorFamilies : List.Forall₂ FamilyRel inds.val b.types :=
-    families.imp fun _ _ h => ⟨h.1, h.2.2.2.2.2.2.2.2⟩
-  have readCtorFamilies : ∀ {is ds}, List.Forall₂ FamilyRel is ds →
-      List.Forall₂ (fun c pair => DenotesRow out (blockCtorRow first.params c) (ctor pair))
-        (is.flatMap fun i => ctors.val.filter (·.induct == i.d.name)) (ds.flatMap fun d => d.ctors.map (d, ·)) := by
-    intro is ds rel
-    induction rel with
-    | nil => exact .nil
-    | @cons i d is ds hi tail ih =>
-      simp only [List.flatMap_cons]
-      apply forall₂_append' ?_ ih
-      rw [← List.zipIdx_map_fst (l := ctors.val.filter (fun c => c.induct == i.d.name)),
-        List.forall₂_map_left_iff, List.forall₂_map_right_iff]
-      refine hi.2.imp_of_mem fun c hc cd _ h => ?_
-      have cMem : c.1 ∈ ctors.val := (List.mem_filter.mp (List.mem_of_getElem? (mem_zipIdx_get hc).2)).1
-      have hcu := (hin.2.2.2 c.1 (by simpa only [vec_deref_val] using cMem)).1
-      have n := hi.1.1.mono hExtAll
-      have sig := h.1.mono hExtAll
-      exact ⟨sig.1, sig.2.1, sig.2.2,
-        ⟨h.2.2.2.1.symm ▸ n, hfront.params.1, h.2.2.2.2.2.2.1⟩, hcu, h.2.2.1⟩
-  have readCtors : List.Forall₂ (DenotesRow out) (blockCtorRows first (alloc.vec.Vec.deref ctors)) cs := by
-    unfold blockCtorRows cs
-    rw [vec_deref_val, List.forall₂_map_left_iff, List.forall₂_map_right_iff]
-    nth_rw 1 [show ctors.val = _ from hfront.order]
-    exact readCtorFamilies ctorFamilies
+  obtain ⟨levelsLen, fsLen, csLen, readFormers, readCtors, -, -, -, flags, formersAt, ctorsAt⟩ :=
+    block_front_rows_core (recursive := recursive) (reflexive := reflexive) (nested := nested)
+      hfront hin hExtAll hIdxLen (nestedCount := nested.val) rfl hresL hidxLs
+  change fs.length = b.types.length at fsLen
+  change cs.length = totalCtorsT b at csLen
   have hrsFEq : rsF = fs := by
     apply List.ext_getElem (hdenF.length_eq.symm.trans readFormers.length_eq)
     intro j h1 h2
@@ -63198,37 +63110,15 @@ private theorem block_unsafe_formers_ctors_layout {s₁ cur out : parse.Input} {
       simp only [blockCtorRows, List.getElem_map, blockCtorRow] at hq; cases hq)
       (List.Forall₂.getElem hdenC j hraw h1) (List.Forall₂.getElem readCtors j hraw h2)
   subst hrsFEq hrsCEq
-  have hBlockFlags : ∀ i ∈ b.types, i.unsafeFlag = true ∧ i.sig.params = ps ∧
-      ∀ c ∈ i.ctors, c.unsafeFlag = true ∧ c.sig.params = ps := by
-    intro i hi
-    obtain ⟨ind, hind, hfam⟩ := List.Forall₂.mem_right families i hi
-    have hiu : i.unsafeFlag = true :=
-      hfam.2.2.2.2.2.2.2.1.symm.trans (hin.2.2.1 ind (by simpa only [vec_deref_val] using hind)).1
-    have hips : i.sig.params = ps :=
-      forall₂_functional (R := DenotesName cur) (fun _ _ _ l r => DenotesName.functional l r)
-        ((hfront.metadata ind hind).2.2 ▸ hfam.1.2.1) hfront.params.2
-    refine ⟨hiu, hips, fun c hc => ?_⟩
-    obtain ⟨cp, hcp, hcfam⟩ := List.Forall₂.mem_right hfam.2.2.2.2.2.2.2.2 c hc
-    have hcMem : cp.1 ∈ ctors.val := (List.mem_filter.mp (List.mem_of_getElem? (mem_zipIdx_get hcp).2)).1
-    have hcu : c.unsafeFlag = true :=
-      hcfam.2.2.2.2.2.2.2.symm.trans (hin.2.2.2 cp.1 (by simpa only [vec_deref_val] using hcMem)).1
-    have hcps : c.sig.params = ps :=
-      forall₂_functional (R := DenotesName cur) (fun _ _ _ l r => DenotesName.functional l r)
-        ((hfront.ctorMetadata cp.1 hcMem).1 ▸ hcfam.1.2.1) hfront.params.2
-    exact ⟨hcu, hcps⟩
-  refine ⟨resL, idxLs, hTypesNe, levelsLen, fsLen, csLen, hBlockFlags, ?_, ?_, ?_⟩
-  · intro r hr
-    rcases List.mem_append.mp hr with hr | hr
-    · obtain ⟨⟨_, _⟩, _, rfl⟩ := List.mem_map.mp hr; exact ⟨rfl, rfl⟩
-    · obtain ⟨⟨_, _⟩, _, rfl⟩ := List.mem_map.mp hr; exact ⟨rfl, rfl⟩
+  refine ⟨resL, idxLs, hTypesNe, levelsLen, fsLen, csLen, hBlockFlags, flags, ?_, ?_⟩
   · intro s
-    refine ⟨fs[s.val]'(fsLen.symm ▸ s.isLt), idxLs[s.val]'(levelsLen.symm ▸ s.isLt),
-      List.getElem?_eq_getElem (fsLen.symm ▸ s.isLt),
-      List.getElem?_eq_getElem (levelsLen.symm ▸ s.isLt), ?_, ?_⟩
-    · simp only [fs, List.getElem_map, List.getElem_zip, former, SigEq]; exact ⟨rfl, rfl, rfl⟩
-    · simp only [fs, List.getElem_map, List.getElem_zip, former]; rfl
-  · simp only [cs, ctorSigs, List.forall₂_map_right_iff]
-    exact List.forall₂_iff_get.mpr ⟨rfl, fun j hj _ => ⟨⟨rfl, rfl, rfl⟩, rfl⟩⟩
+    obtain ⟨r, hr, hsig, l, hl, hkind⟩ := formersAt [] s
+    change (fs ++ cs ++ [])[s.val]? = some r at hr
+    rw [List.append_nil, List.getElem?_append_left (fsLen.symm ▸ s.isLt)] at hr
+    exact ⟨r, l, hr, hl, hsig, hkind⟩
+  · have hslice : ((fs ++ cs ++ []).drop b.types.length).take (totalCtorsT b) = cs := by
+      rw [List.append_nil, List.drop_left' fsLen, ← csLen, List.take_length]
+    rw [← hslice]; exact ctorsAt []
 
 private theorem denotesKind_recursor {s : parse.Input} {np ni nm nmin : Usize}
     {rules : alloc.vec.Vec env.Rule} {kf : Bool} {ind : U32} {kind : Model.Kind}
@@ -66520,7 +66410,7 @@ private theorem block_route_flat_from_s5 {cfg : limits.Config} {s₁ cur end1 be
     ⟨blockFlatGroups _, Fin.elim0, fun h => False.elim (h.1 rfl)⟩
   have hGenRestore : GenRestoreOK (logical k.entries) b syn rs :=
     block_route_flat_genRestore hGenerator hPkg hRow.package
-  obtain ⟨hNotEmpty, hSigFlags⟩ := block_flat_header_levels hfront hsafe
+  obtain ⟨hNotEmpty, hSigFlags⟩ := block_header_flags hfront (hfront.safeInputs hsafe)
   have hLayout : BlockLayoutPos (logical k.entries) b syn rs := by
     refine ⟨hNotEmpty, hSigFlags, hfront.universes, hRecUnivs, hIndicesLen,
       (fun hr => ⟨rfl, hOrdinary hr⟩), hKFlag, hRow.distinct, hRow.flags, hRow.count, hRow.formers,
@@ -80847,7 +80737,7 @@ private theorem block_nested_installed_rows {s₁ cur out : parse.Input} {checks
   let cs := (b.types.flatMap fun i => i.ctors.map (i, ·)).map ctor
   obtain ⟨_, fLen, cLen, readFormers, readCtors, rawFrontNames, fNames, _,
       frontFlags, formersClause, ctorsClause⟩ :=
-    block_safe_front_rows_core hfront hsafe hext hcount hnested hres hidx
+    block_front_rows_core hfront (hfront.safeInputs hsafe) hext hcount hnested hres hidx
   change fs.length = b.types.length at fLen
   change cs.length = totalCtorsT b at cLen
   change fs.map (·.name) = b.types.map (·.sig.name) at fNames
@@ -88133,7 +88023,7 @@ private theorem block_nested_safe_layout {s₁ cur input3 : parse.Input}
         result elim indexLevels containers seeds P genP sorts pkg) rs := by
   let syn := blockSynOf trees pub ps recUniverses unary binary onlyProp kFlag true reflexive
     result elim indexLevels containers seeds P genP sorts pkg
-  obtain ⟨hNotEmpty, hSigFlags⟩ := block_flat_header_levels hfront hsafe
+  obtain ⟨hNotEmpty, hSigFlags⟩ := block_header_flags hfront (hfront.safeInputs hsafe)
   have hPrimArity : ∀ s : Fin b.types.length,
       roots.arity s.val = ((b.types[s.val]'s.isLt)).indices ∧
       roots.former (Fin.castAdd reg.length s) = ((b.types[s.val]'s.isLt)).sig.type.toOpen ∧
