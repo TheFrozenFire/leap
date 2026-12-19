@@ -83,8 +83,9 @@ pub(crate) fn report_failures_to(file: PathBuf, evict: PathBuf) {
     *FAILURE_FILE_OF.lock().unwrap_or_else(|e| e.into_inner()) = Some((file, evict));
 }
 
-/// End the process on the cache failure `e`: its message on standard error, beginning with [`MESSAGE`], and in this
-/// process's failure file ([`report_failures_to`], else [`FAILURE_VAR`]'s), and the exit status [`EXIT`]. The process
+/// End the process on the cache failure `e`: its message in this process's failure file ([`report_failures_to`], else
+/// [`FAILURE_VAR`]'s), its artifact recorded for the command that evicts it ([`EVICT_VAR`]), which tells of it, else its
+/// message on standard error, beginning with [`MESSAGE`], and the exit status [`EXIT`]. The process
 /// exits at once, without unwinding: no Lean code catches a cache failure, and no stand-in or cache entry is made of the
 /// module.
 pub(crate) fn fatal(e: &CacheError) -> ! {
@@ -95,12 +96,13 @@ pub(crate) fn fatal(e: &CacheError) -> ! {
     if let Some(file) = file {
         let _ = std::fs::write(&file, &message);
     }
-    if let Some(file) = own.map(|(_, e)| e.into_os_string()).or_else(|| std::env::var_os(EVICT_VAR)) {
-        // The command that set it evicts the artifact and runs again; a failure to say so leaves the failure as it is.
-        let _ = record_failure(Path::new(&file), &Failed { artifact: crate::artifact::hex(&e.artifact), module: e.module.clone(), cause: e.cause.clone(), message: message.clone() });
-    }
+    // The command that set it evicts the artifact and runs again, and tells of it, or of the failure when it stands; a
+    // failure to record it leaves the failure to this process's message.
+    let recorded = own.map(|(_, e)| e.into_os_string()).or_else(|| std::env::var_os(EVICT_VAR)).is_some_and(|file| {
+        record_failure(Path::new(&file), &Failed { artifact: crate::artifact::hex(&e.artifact), module: e.module.clone(), cause: e.cause.clone(), message: message.clone() }).is_ok()
+    });
     let _ = std::io::stdout().flush();
-    let _ = writeln!(std::io::stderr(), "{message}");
+    if !recorded { let _ = writeln!(std::io::stderr(), "{message}"); }
     leap_sys::process::exit_now(EXIT)
 }
 

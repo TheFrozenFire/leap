@@ -131,13 +131,14 @@ for root, _, names in os.walk(os.path.join(cache, 'sets')):
 print(n)
 PY
 }
-# rebuilt LOG WHAT: LOG tells of an evicted artifact of WHAT, which builds from source.
-rebuilt() {
-  grep "the leap cache: " "$1" | grep -q -- "$2.*building it from source" || { cat "$1" >&2; fail "$1 tells of no artifact of $2 building from source"; }
-}
 # no_cache_failure LOG: LOG reports no cache failure.
 no_cache_failure() {
   ! grep -q "error: the leap cache: \|is not complete here" "$1" || { cat "$1" >&2; fail "$1 reports a cache failure"; }
+}
+# rebuilt LOG WHAT: LOG tells of an evicted artifact of WHAT, which builds from source, and of no cache failure.
+rebuilt() {
+  grep "the leap cache: " "$1" | grep -q -- "$2.*building it from source" || { cat "$1" >&2; fail "$1 tells of no artifact of $2 building from source"; }
+  no_cache_failure "$1"
 }
 # messages LOG FILE: the Lean messages LOG has of FILE.
 messages() { grep -o "^\(info\|warning\|error\): $2:.*" "$1" || true; }
@@ -266,7 +267,7 @@ LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Proof.lean > "$work/editor-up
 consumer editor-down
 stop
 LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Proof.lean Root.lean > "$work/editor-down.log" 2>&1 || true
-no_cache_failure "$work/editor-down.log"
+rebuilt "$work/editor-down.log" "Dep"
 grep "^Proof.lean: " "$work/editor-up.log" > "$work/editor-up-proof.log" || true
 grep "^Proof.lean: " "$work/editor-down.log" > "$work/editor-down-proof.log" || true
 [ -s "$work/editor-up-proof.log" ] || { cat "$work/editor-up.log" >&2; fail "editor: no message of Proof.lean online"; }
