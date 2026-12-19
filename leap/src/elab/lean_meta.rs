@@ -306,10 +306,9 @@ pub struct MetaHost<C: Core> {
     fresh_marks: Vec<(u64, Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>, messages::SavedScope, crate::core::RecursionDepth)>,
     message_scope: Option<messages::Caller>,
     formatting_message: bool,
-    /// While a message is being formatted (`formatting_message`): `isReservedName`'s answers by environment and name.
-    /// Formatting reads one environment and elaboration state, and pretty-printing a message asks about the same
-    /// names many times (`unresolveNameGlobal`'s candidates). The environments are held so their addresses stay theirs.
-    reserved_in_format: (rustc_hash::FxHashMap<(usize, lean_rt::name::NameKey), bool>, Vec<Obj>),
+    /// While a message is being formatted (`formatting_message`): `isReservedName`'s answers
+    /// ([`reserved::ReservedInFormat`]).
+    reserved_in_format: reserved::ReservedInFormat,
     /// Synchronous `addDecl` kernel refusals returned to Lean code during the current command:
     /// each entry keeps the thrown `Exception.error`'s `MessageData` object and its failure text.
     sync_kernel_refusals: Vec<(Obj, String)>,
@@ -459,6 +458,8 @@ struct TaskCalls<C: Core> {
     fresh_marks: Vec<(u64, Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>, messages::SavedScope, crate::core::RecursionDepth)>,
     message_scope: Option<messages::Caller>,
     forward_depth: usize,
+    formatting_message: bool,
+    reserved_in_format: reserved::ReservedInFormat,
 }
 
 impl<C: Core> TaskContext<C> {
@@ -504,6 +505,8 @@ impl<C: Core> TaskContext<C> {
                 fresh_marks: Vec::new(),
                 message_scope: None,
                 forward_depth: 0,
+                formatting_message: false,
+                reserved_in_format: Default::default(),
             },
         }
     }
@@ -555,7 +558,7 @@ impl<C: Core> TaskContext<C> {
         let c = &mut self.calls;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut h.$f, &mut c.$f);)* } }
         fields!(tasks, const_inits, core_depth, simp_runs, parsing, info_conv, realizing, command, command_aux, adds_native, eval_envs,
-            eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth);
+            eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth, formatting_message, reserved_in_format);
         // Native code holds the cell; the task's Lean caller is its value.
         c.core_state = h.replace_core_state(c.core_state.take());
         // The engine's view of the module's constants is the running native call's.
