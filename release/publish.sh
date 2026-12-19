@@ -4,7 +4,7 @@
 # into OUT (its tarball leap-TAG-linux-x86_64.tar.gz, whose directory and metadata.json now carry TAG, its SHA256SUMS,
 # metadata.json and build.json); the GitHub Release TAG of zksecurity/leap at the build's commit, with those files and
 # this checkout's CHANGELOG section of TAG as its notes; then TAG in the lists of releases, release/tags.txt and
-# release/versions.txt (release/index.sh), committed and pushed to main. A build serves any tag: publishing it again
+# release/versions.txt (release/index.sh), committed and landed on main through the merge queue. A build serves any tag: publishing it again
 # under another one costs only this step. A tag's files never change: publishing a published tag checks that its
 # release has the same files. The release's binary cache is built apart, per package (release/cache-package.sh).
 set -euo pipefail
@@ -71,15 +71,17 @@ else
     "$out/$name.tar.gz" "${files[@]}"
 fi
 
-# The lists of releases, committed to main: a push that main moved under merges it first.
+# The lists of releases, committed and landed on main as a pull request in the merge queue (main takes changes only
+# through it), whose events go to the T3 thread T3CODE_THREAD_ID names.
 cp "$work/tags.txt" "$work/versions.txt" "$here/"
 if ! git -C "$here" diff --quiet -- tags.txt versions.txt; then
   git -C "$here" commit -q -m "release: $tag in the lists of releases" -- tags.txt versions.txt
-  for attempt in 1 2 3 4 5; do
-    git -C "$here" push -q origin HEAD:main && break
-    [ "$attempt" != 5 ] || { echo "release/publish.sh: could not push the lists of releases to main" >&2; exit 1; }
-    git -C "$here" fetch -q origin refs/heads/main:refs/remotes/origin/main
-    git -C "$here" merge -q --no-edit origin/main
-  done
+  git -C "$here" push -q origin "HEAD:refs/heads/release-lists-$tag"
+  url=$(gh pr create -R zksecurity/leap --base main --head "release-lists-$tag" --title "release: $tag in the lists of releases" \
+    --body "The lists of releases with $tag.
+
+Thread: ${T3CODE_THREAD_ID:?release/publish.sh: T3CODE_THREAD_ID names the thread its pull request reports to}")
+  gh pr merge "${url##*/}" -R zksecurity/leap --auto --merge ||
+    { echo "release/publish.sh: could not queue the lists of releases ($url)" >&2; exit 1; }
 fi
 echo "release/publish.sh: $tag published (latest: $(awk '$3 == "active" {print $2}' "$here/versions.txt"))"
