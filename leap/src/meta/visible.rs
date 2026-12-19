@@ -1304,13 +1304,17 @@ mod tests {
         let t_name = meta.st.names.of("T");
         let m_name = meta.st.names.of("M");
         let a_mod = meta.st.names.of("ModA");
+        let mid_mod = meta.st.names.of("ModMid");
         let b_mod = meta.st.names.of("ModB");
+        let b2_mod = meta.st.names.of("ModB2");
         let imp_mod = meta.st.names.of("ModImp");
 
         let mut modules = crate::modules::Modules::empty();
         let a_id = modules.add_module(a_mod, &[], true);
-        let b_id = modules.add_module(b_mod, &[(a_id, false, false, false)], true);
-        let imp_id = modules.add_module(imp_mod, &[(a_id, true, true, false), (b_id, true, true, false)], true);
+        let mid_id = modules.add_module(mid_mod, &[(a_id, false, false, false)], true);
+        let b_id = modules.add_module(b_mod, &[(mid_id, false, false, false)], true);
+        let _b2_id = modules.add_module(b2_mod, &[(mid_id, false, false, false)], true);
+        let _imp_id = modules.add_module(imp_mod, &[(a_id, true, false, false), (b_id, true, false, false)], true);
         meta.modules = Some(modules);
 
         let mk_thm = |name, ty| Const {
@@ -1325,15 +1329,15 @@ mod tests {
         let thm_mdata = mk_thm(m_name, mdata_ty);
         let thm_bare = mk_thm(m_name, let_ty);
 
-        meta.enter_module(a_id);
-        meta.add_const(thm_have.clone(), Exported::Absent);
-        meta.add_const(thm_mdata.clone(), Exported::Absent);
+        meta.enter_module(a_mod);
+        meta.add_const(thm_have.clone(), Exported::AsIs);
+        meta.add_const(thm_mdata.clone(), Exported::AsIs);
         let idx_t = meta.env.index_of(t_name).unwrap();
         let idx_m = meta.env.index_of(m_name).unwrap();
 
         // Both modules lossless: `can_adopt_const_at`, `check_stand_in_adoption`, and `subsumes` all reject
         // `nonDep` and metadata mismatches.
-        meta.enter_module(b_id);
+        meta.enter_module(b_mod);
         assert!(!meta.can_adopt_const_at(idx_t, &thm_let));
         assert!(!meta.can_adopt_const_at(idx_m, &thm_bare));
         assert!(meta.adopt_stand_in_const(&thm_let, Exported::AsIs, false).is_err());
@@ -1344,7 +1348,7 @@ mod tests {
         // Install `B`'s own copies and verify `import_conflict` reports the conflict when both are lossless.
         meta.add_const(thm_let.clone(), Exported::AsIs);
         meta.add_const(thm_bare.clone(), Exported::AsIs);
-        meta.enter_module(imp_id);
+        meta.enter_module(imp_mod);
         let conflict = meta.import_conflict().expect("lossless nonDep/mdata mismatch must conflict");
         assert!(conflict.contains("import ModB failed, environment already contains"), "{conflict}");
 
@@ -1352,7 +1356,7 @@ mod tests {
         // `nonDep` and metadata.
         meta.modules.as_mut().unwrap().mark_lossy(a_id);
         assert!(meta.import_conflict().is_none(), "lossy reference copy must not conflict on nonDep/mdata");
-        meta.enter_module(b_id);
+        meta.enter_module(b2_mod);
         assert!(meta.can_adopt_const_at(idx_t, &thm_let));
         assert!(meta.can_adopt_const_at(idx_m, &thm_bare));
         assert!(meta.adopt_stand_in_const(&thm_let, Exported::AsIs, false).unwrap().is_some());
