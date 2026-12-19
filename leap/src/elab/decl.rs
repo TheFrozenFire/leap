@@ -1209,16 +1209,19 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `addConstInfo`: the constant `c` at its level parameters, elaborated at `stx`.
-    pub(super) fn add_const_info(&mut self, stx: &Syntax, c: Name) {
+    /// Lean's `addConstInfo`: the constant `c` at its level parameters, elaborated at `stx` in the empty local context.
+    pub(super) fn add_const_info(&mut self, stx: &Syntax, c: Name) -> R<()> {
         if !self.info.enabled {
-            return;
+            return Ok(());
         }
-        let Some(k) = self.m.find(c) else { return };
+        let Some(k) = self.m.find(c) else {
+            return self.with_ref(stx, |me| Err(Ex::error(me.unknown_constant(c))));
+        };
         let lparams = k.lparams.clone();
         let us: Vec<_> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let e = self.m.st().cnst(c, &us);
-        self.add_term_info(stx, e, None, None, super::info_tree::Elaborator::Anonymous, false);
+        self.add_term_info(stx, e, None, Some(crate::meta::Ctx::default()), super::info_tree::Elaborator::Anonymous, false);
+        Ok(())
     }
 
     /// `elabAttr`'s declaration of the identifier `ident`: `realizeGlobalConstWithInfos` (its preresolved
@@ -1239,7 +1242,7 @@ impl<C: Core> Elab<C> {
         let decls = if !decls.is_empty() {
             // `realizeGlobalConstWithInfos`' `addConstInfo` for each.
             for &d in &decls {
-                self.add_const_info(ident, d);
+                self.add_const_info(ident, d)?;
             }
             decls
         } else {

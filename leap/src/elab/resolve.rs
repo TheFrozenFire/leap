@@ -426,15 +426,6 @@ impl<C: Core> Elab<C> {
             _ => None,
         }).collect();
         if !pre.is_empty() {
-            for &c in &pre {
-                if self.exists(c) {
-                    if self.m.contains(c) && self.contains_on_branch(c) {
-                        self.replay_realization_of(c);
-                    } else {
-                        self.realize_reserved(c)?;
-                    }
-                }
-            }
             return Ok(pre);
         }
         let cs: Vec<Name> = self.with_ref(stx, |me| me.realize_global_name(n))?
@@ -462,7 +453,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `realizeGlobalConstNoOverloadWithInfo`.
     pub(super) fn realize_global_const_no_overload_with_info(&mut self, stx: &crate::syntax::Syntax) -> R<Name> {
         let c = self.realize_global_const_no_overload(stx)?;
-        self.add_const_info(stx, c);
+        self.add_const_info(stx, c)?;
         Ok(c)
     }
 

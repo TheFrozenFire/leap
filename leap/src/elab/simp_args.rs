@@ -201,7 +201,7 @@ impl<C: Core> Elab<C> {
                 Err(_) => self.messages.truncate(msg_len),
             }
             let name = self.m.st_ref().names.erase_macro_scopes(n);
-            if self.is_simproc_decl(name)? {
+            if self.is_builtin_simproc_decl(name) {
                 return Ok(SimpArgResult::EraseSimproc(name));
             }
             // `throwUnknownConstantAt id name`.
@@ -299,6 +299,12 @@ impl<C: Core> Elab<C> {
             return Ok(ResolveSimpId::Ext(plain));
         }
         Ok(ResolveSimpId::None)
+    }
+
+    /// Lean's `Simp.isBuiltinSimproc`: a builtin simproc declaration.
+    pub(super) fn is_builtin_simproc_decl(&mut self, c: Name) -> bool {
+        super::method_specs::BUILTIN_SIMPROC_DECLS.contains(&self.m.st_ref().names.display(c).as_str())
+            || self.lean_builtin_simproc(c)
     }
 
     /// Lean's `Simp.isSimproc`: a simproc declaration, native or Lean's, builtin ones included.
