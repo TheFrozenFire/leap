@@ -3055,6 +3055,41 @@ impl Workspace {
         }
     }
 
+    /// Strip `target` and any atomic staging sibling (`<name>.tmp` or `<name>.tmp.<pid>.<nanos>`) in the same
+    /// directory from `obs` and its transient captured values (e.g. `frontend-options.json` written by `LakeOptions`).
+    fn strip_observed_tmp_siblings(obs: &mut lean_rt::prims::io::Observed, target: &Path) {
+        let abs = std::path::absolute(target).unwrap_or_else(|_| target.to_path_buf());
+        let Some(name) = abs.file_name().and_then(|n| n.to_str()) else { return };
+        let exact_tmp = format!("{name}.tmp");
+        let prefix_tmp = format!("{name}.tmp.");
+        let parent_raw = target.parent();
+        let parent_abs = abs.parent();
+        let matches = |p: &Path| {
+            if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+                return false;
+            }
+            if p == target || p == abs.as_path() {
+                return true;
+            }
+            let same_parent = p.parent().is_some_and(|pp| parent_raw == Some(pp) || parent_abs == Some(pp));
+            same_parent
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n == exact_tmp || n.starts_with(&prefix_tmp))
+        };
+        obs.read.retain(|p| !matches(p));
+        obs.listed.retain(|p| !matches(p));
+        obs.stat.retain(|p| !matches(p));
+        obs.lstat.retain(|p| !matches(p));
+        obs.real.retain(|p| !matches(p));
+        obs.captured.read.retain(|p, _| !matches(p));
+        obs.captured.listed.retain(|p, _| !matches(p));
+        obs.captured.stat.retain(|p, _| !matches(p));
+        obs.captured.lstat.retain(|p, _| !matches(p));
+        obs.captured.real.retain(|p, _| !matches(p));
+        obs.captured.changed_paths.retain(|p| !matches(p));
+    }
+
     /// Strip all paths strictly contained under `prefix` (such as Leap's own `.lake/leap/config` lakefile.olean
     /// cache directory) from an [`Observed`] set and its transient captured values. Rejects a symlinked `prefix`,
     /// `..` components, and any symlink component beneath `prefix` so external files are never stripped.
@@ -3720,10 +3755,9 @@ impl Workspace {
                 ephemeral_strip.push(stock_out.clone());
                 ephemeral_strip.push(PathBuf::from(format!("{}.tmp", stock_out.display())));
             }
-            ephemeral_strip.push(frontend_cache_out.clone());
-            ephemeral_strip.push(PathBuf::from(format!("{}.tmp", frontend_cache_out.display())));
             let ephemeral_refs: Vec<&Path> = ephemeral_strip.iter().map(PathBuf::as_path).collect();
             Self::strip_observed_paths(&mut meta_observed, &ephemeral_refs);
+            Self::strip_observed_tmp_siblings(&mut meta_observed, &frontend_cache_out);
             Self::strip_observed_prefix(&mut meta_observed, &self.lake_config_dir());
             meta_observed.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
             meta_observed.captured.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
@@ -8847,11 +8881,8 @@ fn try_workspace_plan_with_progress(
     if let Some(ref mut obs) = observed {
         let meta_tmp = PathBuf::from(format!("{}.tmp", meta_out.display()));
         let fe_cache = frontend_options_cache_path(&resolver);
-        let fe_tmp = PathBuf::from(format!("{}.tmp", fe_cache.display()));
-        Workspace::strip_observed_paths(
-            obs,
-            &[meta_out.as_path(), meta_tmp.as_path(), fe_cache.as_path(), fe_tmp.as_path()],
-        );
+        Workspace::strip_observed_paths(obs, &[meta_out.as_path(), meta_tmp.as_path()]);
+        Workspace::strip_observed_tmp_siblings(obs, &fe_cache);
         Workspace::strip_observed_prefix(obs, &ws.lake_config_dir());
         obs.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
         obs.captured.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
