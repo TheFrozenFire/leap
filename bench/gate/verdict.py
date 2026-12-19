@@ -108,15 +108,21 @@ def stock_olean(out, failures):
 
 
 def checkpoints(out, failures):
-    """The elaborator's checkpoints test binary (bench/gate/checkpoints.sh's OUT/checkpoints/result.json):
-    must build and run to completion without crashing."""
+    """The elaborator's checkpoints test binary (bench/gate/checkpoints.sh's OUT/checkpoints/result.json): must build,
+    run to completion without crashing, and pass every test; each failing test is a failure of its own."""
     path = out / 'checkpoints/result.json'
     if not path.is_file():
         failures.append(('checkpoints', '', 'no result (see checkpoints.log)'))
         return
     r = json.loads(path.read_text())
-    if not r.get('completed') or r.get('passed', 0) == 0:
+    if not r.get('completed') or r.get('passed', 0) + r.get('failed', 0) == 0:
         failures.append(('checkpoints', '', first_line(r.get('detail')) or 'did not complete'))
+        return
+    names = r.get('failedTests') or []
+    for name in names:
+        failures.append(('checkpoints', name, 'failed (see checkpoints/checkpoints.log)'))
+    if r.get('failed', 0) > len(names):
+        failures.append(('checkpoints', '', f"{r['failed']} tests failed (see checkpoints/checkpoints.log)"))
 
 
 def unit(out, failures):
