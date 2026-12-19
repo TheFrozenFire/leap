@@ -751,7 +751,7 @@ mod tests {
         };
         let mk_pap_target = |name: &str, arity: usize| -> Obj<IrDecl> {
             let params: Vec<_> = (0..arity)
-                .map(|i| Obj::<IrParam>::new(Obj::<Nat>::small(i as u64), true, Obj::<IrType>::object()).erase())
+                .map(|i| Obj::<IrParam>::new(Obj::<Nat>::small(i), true, Obj::<IrType>::object()).erase())
                 .collect();
             let xs: Obj<Array<IrParam>> = Obj::array(params.into_iter()).downcast().unwrap();
             let body = Obj::<IrFnBody>::ret(Obj::<IrArg>::var(Obj::<Nat>::small(0)));
