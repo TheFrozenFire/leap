@@ -5996,9 +5996,10 @@ LEAN
   cat > "$cdsr_dir/app/App/DynImportHidden.lean" <<'LEAN'
 import Dep.Plain
 import Lean
-open Lean Elab Command in
-run_cmd do
-  let _ ← liftIO <| Lean.importModules #[{ module := `Dep.Hidden }] {} (loadExts := true)
+open Lean
+#eval show IO Unit from do
+  enableInitializersExecution
+  let _ ← importModules (loadExts := true) #[{ module := `Dep.Hidden }] {}
 LEAN
   if (cd "$cdsr_dir/app" && CDSR_HIDDEN_MARKER="$hidden_marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
     bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.DynImportHidden) > "$cdsr_dir/leap-dynhidden.log" 2>&1; then

@@ -355,7 +355,7 @@ pub struct MetaHost<C: Core> {
     pending_at_start: usize,
     /// When canonical external roots loaded extra images beyond the target's actual import closure,
     /// the per-image eligibility mask (`None` for `--run-main` and unexpanded builds).
-    active_image_scope: Option<Vec<bool>>,
+    active_image_scope: Option<std::sync::Arc<[bool]>>,
     /// Trace-free `FrameOptions` by scope options. The cache retains keys and values.
     frame_options: Vec<(Obj<lean_rt::views::Options>, Obj)>,
     /// `Leap.keptKeyedConfig` by configuration key, owned.
@@ -2317,7 +2317,11 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
 
 enum RuntimeInitialization<C: Core> {
     Run,
-    Reuse(lean_rt::interp::InitializedConstants, lean_rt::interp::SharedImports<MetaHost<C>>),
+    Reuse(
+        lean_rt::interp::InitializedConstants,
+        lean_rt::interp::SharedImports<MetaHost<C>>,
+        Option<std::sync::Arc<[bool]>>,
+    ),
 }
 
 impl<C: Core> Meta<C> {
@@ -2344,8 +2348,9 @@ impl<C: Core> Meta<C> {
     }
 
     fn from_initialized_images(path: &str, images: Images, initialized: lean_rt::interp::InitializedConstants,
-        shared: lean_rt::interp::SharedImports<MetaHost<C>>) -> Box<Self> {
-        Self::from_images_with_initialization(path, images, RuntimeInitialization::Reuse(initialized, shared))
+        shared: lean_rt::interp::SharedImports<MetaHost<C>>,
+        active_image_scope: Option<std::sync::Arc<[bool]>>) -> Box<Self> {
+        Self::from_images_with_initialization(path, images, RuntimeInitialization::Reuse(initialized, shared, active_image_scope))
     }
 
     fn from_images_with_initialization(
@@ -2360,21 +2365,24 @@ impl<C: Core> Meta<C> {
             t_phase = std::time::Instant::now();
         };
         let run_initializers = matches!(&initialization, RuntimeInitialization::Run);
-        let (mut rt, mut im, initialized) = match initialization {
+        let (mut rt, mut im, initialized, reused_scope) = match initialization {
             RuntimeInitialization::Run => {
                 let (rt, im) = load_rt::<C>(images, None);
-                (rt, im, None)
+                (rt, im, None, None)
             }
-            RuntimeInitialization::Reuse(initialized, shared) => {
+            RuntimeInitialization::Reuse(initialized, shared, scope) => {
                 let (rt, im) = load_rt::<C>(images, Some(shared));
-                (rt, im, Some(initialized))
+                (rt, im, Some(initialized), scope)
             }
         };
         log_meta("load_rt");
         let startup_runs = run_initializers.then(|| {
             initialized_at_start(&im, STARTUP_ROOTS.with(|c| c.borrow().clone()).as_deref())
         });
-        let mut active_scope: Option<Vec<bool>> = None;
+        let mut active_scope: Option<std::sync::Arc<[bool]>> = reused_scope;
+        if let Some(scope) = &active_scope {
+            rt.host.active_image_scope = Some(std::sync::Arc::clone(scope));
+        }
         if let Some(runs_ref) = &startup_runs
             && let Some((direct_names, reachable_names)) = DIRECT_IMPORTS.with(|d| d.borrow().clone())
         {
@@ -2397,8 +2405,9 @@ impl<C: Core> Meta<C> {
             }
             if in_scope.iter().any(|&ok| !ok) {
                 rt.restrict_imported_modules(&im, &in_scope);
-                rt.host.active_image_scope = Some(in_scope.clone());
-                active_scope = Some(in_scope);
+                let scope: std::sync::Arc<[bool]> = in_scope.into();
+                rt.host.active_image_scope = Some(std::sync::Arc::clone(&scope));
+                active_scope = Some(scope);
             }
         }
         release_dependency_images();
