@@ -964,18 +964,32 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
     let input ← stdin.readToEnd
     let rawLines := input.splitOn "\n" |>.map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty) |>.toArray
     let mut nativeLines : Array String := #[]
+    let mut checkOnlyLines : Array String := #[]
     let mut stockReq : Option (String × String × String) := none
     for line in rawLines do
       if line.startsWith "@STOCK\t" then
         let parts := line.splitOn "\t"
         if parts.length == 4 then
           stockReq := some (parts[1]!, parts[2]!, parts[3]!)
+      else if line.startsWith "@NATIVES_CHECK\t" then
+        let parts := line.splitOn "\t"
+        if parts.length == 2 && !parts[1]!.isEmpty then
+          checkOnlyLines := checkOnlyLines.push parts[1]!
       else
         nativeLines := nativeLines.push line
     if !nativeLines.isEmpty && nativesOut.toString != "@stdin" then
       let wsNat ← withNativesSysroot ws nativesSysroot
       buildNativesLines wsNat nativeLines nativesOut
-      let checkLines := nativeLines.qsort (· < ·) |>.foldl (init := #[]) fun acc s =>
+      let checkLines := (nativeLines ++ checkOnlyLines).qsort (· < ·) |>.foldl (init := #[]) fun acc s =>
+        if acc.back? == some s then acc else acc.push s
+      nativesCheckLines ws nativesSysroot checkLines (System.FilePath.mk (nativesOut.toString ++ ".check"))
+    else if !checkOnlyLines.isEmpty && nativesOut.toString != "@stdin" then
+      -- Trigger `LEAP_OBSERVED_AFTER_RENAME` without touching `.env-start` so per-library `noBuild`
+      -- verification runs under the ambient environment and never executes build actions twice on retry.
+      let tmp := System.FilePath.mk (nativesOut.toString ++ ".tmp")
+      IO.FS.writeFile tmp "[]"
+      IO.FS.rename tmp nativesOut
+      let checkLines := checkOnlyLines.qsort (· < ·) |>.foldl (init := #[]) fun acc s =>
         if acc.back? == some s then acc else acc.push s
       nativesCheckLines ws nativesSysroot checkLines (System.FilePath.mk (nativesOut.toString ++ ".check"))
     if let some (stockModules, stockOut, stockGithash) := stockReq then

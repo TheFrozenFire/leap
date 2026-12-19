@@ -4594,8 +4594,16 @@ target b.o pkg : System.FilePath := do
   let srcJob ← inputTextFile <| pkg.dir / "c" / "b.c"
   buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
 
+target hook.count pkg : Unit := do
+  Job.async do
+    unless (← getNoBuild) do
+      let log := pkg.dir / "hook.count.log"
+      let prev ← if ← log.pathExists then IO.FS.readFile log else pure ""
+      IO.FS.writeFile log (prev ++ "run\n")
+
 lean_lib NatA where
   precompileModules := true
+  extraDepTargets := #[`hook.count]
   moreLinkObjs := #[shared.o, a.o]
 
 lean_lib NatB where
@@ -4637,6 +4645,8 @@ LEAN
 
   out_both=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/Both.lean)
   printf '%s\n' "$out_both" | grep -qF "BOTH=1012,1023"
+  hook_runs=$(wc -l < "$nat_ws/hook.count.log")
+  [ "$hook_runs" -eq 1 ] || { echo "expected hook.count to execute once on no-manifest cold build, got $hook_runs"; exit 1; }
   nc_count=$(find "$nat_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
   [ "$nc_count" -eq 1 ] || { echo "expected 1 context-keyed natives-check dir after priming Both, got $nc_count"; exit 1; }
   nc_rows=$(python3 -c 'import glob, json, sys; t = glob.glob(sys.argv[1] + "/*/table.json"); assert len(t) == 1; print(len(json.load(open(t[0]))["rows"]))' "$nat_ws/.lake/leap/natives-check")

@@ -3585,6 +3585,7 @@ impl Workspace {
             let mut meta_handled = false;
             let mut resolved: Option<Result<(Plan, Vec<u8>, crate::build::plan::ScannedHeaders, crate::build::plan::WorkspaceCatalog, Vec<crate::build::toml_workspace::ExtractedPkgConfig>), String>> = None;
             let mut inline_natives_sent = false;
+            let mut inline_natives_checked_only = false;
             let mut inline_stock_sent = false;
             let (code, observed, output) = run_resolver_interactive(
                 &resolver,
@@ -3628,23 +3629,34 @@ impl Workspace {
                                 (Vec::new(), rustc_hash::FxHashSet::default())
                             };
                             if !cfg.olean_only && !plan.natives.is_empty() {
-                                let unverified: Vec<&crate::build::plan::Natives> = plan
-                                    .natives
-                                    .iter()
-                                    .filter(|n| !verified_natives.contains(&(n.package.clone(), n.library.clone())))
-                                    .collect();
-                                if !unverified.is_empty() {
-                                    if !announced_natives {
+                                let prev_inline = self.inline_natives.borrow();
+                                let has_prev_inline = |pkg: &str, lib: &str| {
+                                    prev_inline.as_ref().is_some_and(|rows| {
+                                        rows.iter().any(|b| b.package == pkg && b.library == lib)
+                                    })
+                                };
+                                let mut to_build_lines = String::new();
+                                let mut to_check_lines = String::new();
+                                for n in &plan.natives {
+                                    if verified_natives.contains(&(n.package.clone(), n.library.clone())) {
+                                        continue;
+                                    }
+                                    if again && has_prev_inline(&n.package, &n.library) {
+                                        to_check_lines.push_str(&format!("@NATIVES_CHECK\t{} {}\n", n.package, n.library));
+                                    } else {
+                                        to_build_lines.push_str(&format!("{} {}\n", n.package, n.library));
+                                    }
+                                }
+                                if !to_build_lines.is_empty() || !to_check_lines.is_empty() {
+                                    if !to_build_lines.is_empty() && !announced_natives {
                                         log_progress(cfg, "Building native libraries...");
                                         announced_natives = true;
                                     }
-                                    let lines: String = unverified
-                                        .iter()
-                                        .map(|n| format!("{} {}\n", n.package, n.library))
-                                        .collect();
-                                    let _ = std::io::Write::write_all(&mut pipe, lines.as_bytes());
+                                    let _ = std::io::Write::write_all(&mut pipe, to_build_lines.as_bytes());
+                                    let _ = std::io::Write::write_all(&mut pipe, to_check_lines.as_bytes());
                                     let _ = std::io::Write::flush(&mut pipe);
-                                    inline_natives_sent = true;
+                                    inline_natives_sent = !to_build_lines.is_empty();
+                                    inline_natives_checked_only = to_build_lines.is_empty() && !to_check_lines.is_empty();
                                 }
                             }
                             if !again
@@ -3732,14 +3744,60 @@ impl Workspace {
                 None => return Err(PlanError::Failed(b"resolver produced no workspace metadata\n".to_vec())),
             };
             let mut inline_natives_linked = false;
+            if again {
+                *self.inline_natives.borrow_mut() = None;
+            }
             if inline_natives_sent
                 && let Some(ref natives_out) = natives_out_opt
                 && let Ok(text) = std::fs::read_to_string(natives_out)
-                && let Ok(rows) = serde_json::from_str::<Vec<BuiltNative>>(&text)
+                && let Ok(mut rows) = serde_json::from_str::<Vec<BuiltNative>>(&text)
             {
                 let _ = std::fs::remove_file(natives_out);
+                if again
+                    && let Some(ref check_out) = natives_check_out_opt
+                    && let Ok(nc_bytes) = std::fs::read(check_out)
+                    && let Ok(nc_rows) = serde_json::from_slice::<Vec<CheckedNative>>(&nc_bytes)
+                {
+                    for row in nc_rows {
+                        if row.up_to_date
+                            && !rows.iter().any(|b| b.package == row.package && b.library == row.library)
+                        {
+                            rows.push(BuiltNative {
+                                package: row.package,
+                                library: row.library,
+                                objects: row.objects,
+                                libraries: row.libraries,
+                            });
+                        }
+                    }
+                }
                 inline_natives_linked = rows.iter().any(|r| !r.objects.is_empty() || !r.libraries.is_empty());
                 *self.inline_natives.borrow_mut() = Some(rows);
+            } else if inline_natives_checked_only {
+                if let Some(ref natives_out) = natives_out_opt {
+                    let _ = std::fs::remove_file(natives_out);
+                }
+                // Replace pass-1 inline rows with ONLY the libraries verified up-to-date under the retry
+                // workspace, using their freshly-resolved paths; any stale library drops out so `natives()`
+                // rebuilds it cleanly.
+                let fresh_rows: Vec<BuiltNative> = natives_check_out_opt
+                    .as_ref()
+                    .and_then(|p| std::fs::read(p).ok())
+                    .and_then(|bytes| serde_json::from_slice::<Vec<CheckedNative>>(&bytes).ok())
+                    .map(|nc_rows| {
+                        nc_rows
+                            .into_iter()
+                            .filter(|row| row.up_to_date)
+                            .map(|row| BuiltNative {
+                                package: row.package,
+                                library: row.library,
+                                objects: row.objects,
+                                libraries: row.libraries,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                *self.inline_natives.borrow_mut() = (!fresh_rows.is_empty()).then_some(fresh_rows);
             }
             if inline_stock_sent
                 && !inline_natives_linked
@@ -3815,7 +3873,7 @@ impl Workspace {
             };
             // Pair inline `natives-check` rows only with the same attempt's valid `catalog_snap`, under the
             // shared `inner_given` environment used by `meta`, `natives`, and `natives-check`.
-            let natives_check_payload = if inline_natives_sent
+            let natives_check_payload = if (inline_natives_sent || inline_natives_checked_only)
                 && let (Some(cat_snap), Some(check_out), Some(after_obs_path)) =
                     (catalog_snap.as_ref(), &natives_check_out_opt, &natives_after_obs_opt)
                 && let Ok(nc_bytes) = std::fs::read(check_out)
