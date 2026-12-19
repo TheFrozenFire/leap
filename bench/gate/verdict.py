@@ -10,7 +10,7 @@ bench/leap-build/message-deviations.tsv for the projects' messages (applied by c
 A failing verdict ends with the commands that run exactly its failing items again in a built checkout (rerun.sh).
 verdict.py --rerun OUT PART [ITEM...]: the same judgement of rerun.sh's results in OUT, for PART alone; exit status 0
 when they pass."""
-import json, os, shlex, statistics, subprocess, sys
+import itertools, json, os, shlex, statistics, subprocess, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -517,9 +517,30 @@ ITEMIZED = ('core', 'tests', 'ignored', 'projects')
 WHOLE = {'', 'core', 'lean', 'session'}
 
 
+# The CI shard profile (bench/gate/inputs.txt) whose shared data each part reads; the mathlib parts read their three.
+PART_PROFILES = {'core': 'core-tests', 'tests': 'core-tests', 'unit': 'core-tests', 'ignored': 'core-tests',
+                 'core-tests': 'core-tests', 'projects': 'projects', 'checks': 'checks', 'stock-olean': 'checks',
+                 'checkpoints': 'checks', 'lsp': 'checks'}
+
+
+def shared_paths(part):
+    """The shared data PART reads (its profiles' inputs.txt paths, each cut before its first placeholder; a mathlib
+    part's workspace root, {root}, is a project's checkout or Mathlib's), as a remote-run job declares it."""
+    profiles = ('mathlib', 'mathlib-ref', 'mathlib-shared') if part.startswith('mathlib') else (PART_PROFILES.get(part, 'core-tests'),)
+    paths = set()
+    for line in (REPO / 'bench/gate/inputs.txt').read_text().splitlines():
+        fields = line.split()
+        if line.startswith('#') or len(fields) != 2 or fields[0] not in profiles:
+            continue
+        keep = list(itertools.takewhile(lambda c: '{' not in c, fields[1].split('/')))
+        paths |= {'/'.join(keep)} if keep else {'projects', 'ml-check'}
+    return sorted(p for p in paths if not any(p.startswith(q + '/') for q in paths))
+
+
 def reruns(failures):
     """The commands that run the failures' items again (rerun.sh PART [ITEM...]), a part's items, or the whole
-    part when a failure of it names no item (a shard that did not complete); none for the gate's own failures."""
+    part when a failure of it names no item (a shard that did not complete), each with the shared data it reads
+    (REMOTE_SHARED, for a remote-run job); none for the gate's own failures."""
     parts = {}
     for part, item, _ in failures:
         if part == 'gate':
@@ -527,7 +548,8 @@ def reruns(failures):
         whole = item in WHOLE or item.startswith('shard ') or ' ' in item or not (part in ITEMIZED or part.startswith('mathlib'))
         parts.setdefault(part, set())
         parts[part] = None if whole or parts[part] is None else parts[part] | {item}
-    return [' '.join(['bench/gate/rerun.sh', part] + [shlex.quote(i) for i in sorted(items or [])])
+    return [' '.join([f'REMOTE_SHARED={shlex.quote(" ".join(shared_paths(part)))}', 'bench/gate/rerun.sh', part]
+                     + [shlex.quote(i) for i in sorted(items or [])])
             for part, items in parts.items()]
 
 
@@ -635,7 +657,7 @@ def main():
     lines += [f'measurement {name} exited {status} (see {name}.log); not part of the verdict' for name, status in measured]
     commands = reruns(failures)
     if commands:
-        lines += ['To run the failing items again in a built checkout (on your VM or with REMOTE_TYPE=xlarge remote-run COMMAND):']
+        lines += ['To run the failing items again in a built checkout (on your VM, or with REMOTE_TYPE=xlarge remote-run COMMAND, which syncs the REMOTE_SHARED it names):']
         lines += [f'  {c}' for c in commands]
     (out / 'verdict.txt').write_text('\n'.join(lines) + '\n')
     print('\n'.join(lines[:60]))
