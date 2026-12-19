@@ -470,6 +470,7 @@ pub(crate) fn complete_all(cache: &Path, hashes: &[Hash]) -> Result<usize, Cache
     let mut completed = 0;
     for (url, frames) in by_pack {
         let first = *frames.values().next().and_then(|h| h.first()).expect("a pack's artifact");
+        fetch_allowed().map_err(|e| fail(&first, e))?;
         let pack = temp(&records(cache), "pack", &first);
         let downloaded = (|| {
             let mut curl = std::process::Command::new("curl");

@@ -1089,7 +1089,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             let modules = plan_modules(&plan);
             let failed = ws.build_with_exes(&mut plan, &modules, cfg, true, true);
             maybe_hint_update(as_lake, opts.verbosity == Verbosity::Quiet, opts.offline);
-            if !failed && !opts.offline && !opts.no_cache { ws.complete_in_background(); }
+            if !failed && !opts.offline && !opts.no_cache && !opts.olean_only { ws.complete_in_background(); }
             if failed { 1 } else { 0 }
         }
         "export" => {
@@ -1226,8 +1226,8 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                     }
                     0
                 }
-                [sub, ..] if sub == "get" && (opts.offline || opts.no_cache) => {
-                    fail_usage("`leap cache get` downloads from the leap cache, which --offline and --no-cache forbid")
+                [sub, ..] if (sub == "get" || sub == "complete") && (opts.offline || opts.no_cache) => {
+                    fail_usage(&format!("`leap cache {sub}` downloads from the leap cache, which --offline and --no-cache forbid"))
                 }
                 [sub] if sub == "get" => {
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
@@ -5475,10 +5475,11 @@ impl Workspace {
                 Fetched::Missing => {}
             }
         }
-        // What came holds partial artifacts, which the next build that succeeds completes after it.
+        // What came holds partial artifacts, which the next build that succeeds completes after it. The marker's token
+        // tells a completion that started before it from one that saw it ([`Workspace::complete_dependencies`]).
         if matches!(got, Got::Unpacked { .. }) {
             let pending = self.completion_pending();
-            if let Err(e) = std::fs::create_dir_all(&self.state).and_then(|()| std::fs::write(&pending, b"")) {
+            if let Err(e) = std::fs::create_dir_all(&self.state).and_then(|()| write_atomic(&pending, unique_suffix().as_bytes())) {
                 log_warn(cfg, &format!("warning: {}: {e}", pending.display()));
             }
         }
@@ -5698,17 +5699,30 @@ impl Workspace {
     /// `.lake/leap/completion.log`, to complete them while the network is there, so that a later build needs none of the
     /// server. It starts once the build is over, so that it takes nothing from the build.
     fn complete_in_background(&self) {
-        if !self.completion_pending().exists() { return; }
+        // Not where it cannot download (`LEAP_NO_CACHE_FETCH`) or complete anything (a read-only home cache), and not
+        // while another runs: it holds its lock ([`Workspace::cache_complete`]).
+        if !self.completion_pending().exists() || std::env::var_os(crate::build::partial::NO_FETCH_VAR).is_some()
+            || crate::elab::lean_meta::cache_base_dir().is_some()
+        {
+            return;
+        }
+        let Ok(lock) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(self.state.join("completion.lock")) else { return };
+        if lock.try_lock().is_err() { return; }
+        drop(lock);
         let log = self.state.join("completion.log");
         let Ok(out) = std::fs::File::create(&log) else { return };
         let Ok(err) = out.try_clone() else { return };
         let mut child = std::process::Command::new(std::env::current_exe().expect("this executable"));
         std::os::unix::process::CommandExt::arg0(&mut child, "leap");
         std::os::unix::process::CommandExt::process_group(&mut child, 0);
+        // A command of its own, not of this build's: neither its evictions' file nor its language server's set.
         child.args(["cache", "complete"]).current_dir(&self.dir)
+            .env_remove(crate::build::partial::EVICT_VAR).env_remove("LEAP_EXACT_SET").env_remove("LEAP_LEAN_PATH")
             .stdin(std::process::Stdio::null()).stdout(out).stderr(err);
-        if let Err(e) = child.spawn() {
-            let _ = std::fs::write(&log, format!("leap cache complete: {e}\n"));
+        // Its pid, `.lake/leap/completion.pid`, which a caller can wait on.
+        match child.spawn() {
+            Ok(child) => { let _ = write_atomic(&self.state.join("completion.pid"), child.id().to_string().as_bytes()); }
+            Err(e) => { let _ = std::fs::write(&log, format!("leap cache complete: {e}\n")); }
         }
     }
 
@@ -5718,13 +5732,15 @@ impl Workspace {
     fn cache_complete(&self, cfg: BuildCfg) -> i32 {
         let _ = leap_sys::uv::setpriority(0, 19);
         let lock = self.state.join("completion.lock");
-        let Ok(file) = std::fs::File::create(&lock) else { return 1 };
+        let Ok(file) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock) else { return 1 };
         if file.try_lock().is_err() { return 0; }
         self.complete_dependencies(cfg)
     }
 
-    /// The partial artifacts of the workspace's dependencies completed, and no completion pending then: the exit status.
+    /// The partial artifacts of the workspace's dependencies completed, and the completion pending when it started no
+    /// longer then (an archive admitted meanwhile leaves its own pending): the exit status.
     fn complete_dependencies(&self, cfg: BuildCfg) -> i32 {
+        let pending = std::fs::read(self.completion_pending()).ok();
         // A run apart from a read-only home cache (`lean_meta::cache_base_dir`) can complete none of its artifacts.
         if crate::elab::lean_meta::cache_base_dir().is_some() {
             log_warn(cfg, "error: ~/.cache/leap cannot be written here, so none of its partial artifacts can be completed: run `leap cache get --full` where it can");
@@ -5752,7 +5768,9 @@ impl Workspace {
         match crate::build::partial::complete_all(&crate::elab::lean_meta::cache_dir(), &hashes) {
             Ok(n) => {
                 if n > 0 { log_line(cfg, &format!("completed {n} artifacts from the leap cache's deferred packs")); }
-                let _ = std::fs::remove_file(self.completion_pending());
+                if pending.is_some() && std::fs::read(self.completion_pending()).ok() == pending {
+                    let _ = std::fs::remove_file(self.completion_pending());
+                }
                 0
             }
             Err(e) => {

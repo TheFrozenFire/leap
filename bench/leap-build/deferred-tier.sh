@@ -108,11 +108,12 @@ grep -q "^packed base (1 modules, [0-9]* MB)" "$work/pack.log" || { cat "$work/p
 
 # consumer NAME: a fresh home and copy of the workspace, its dependency downloaded partial; HOME and the working
 # directory its.
-# settle: the background completion that a build of the current consumer started (`leap cache complete`, which holds
-# its lock while it runs) has ended, so that it sends no request while another consumer counts them.
+# settle: the background completion that a build of the current consumer started (`leap cache complete`, its pid in
+# .lake/leap/completion.pid) has ended, so that it sends no request while another consumer counts them.
 settle() {
-  sleep 2
-  [ ! -e .lake/leap/completion.lock ] || flock .lake/leap/completion.lock true
+  [ -e .lake/leap/completion.pid ] || return 0
+  local pid; pid=$(cat .lake/leap/completion.pid)
+  while kill -0 "$pid" 2> /dev/null; do sleep 0.2; done
 }
 consumer() {
   [ ! -d .lake/leap ] || settle
