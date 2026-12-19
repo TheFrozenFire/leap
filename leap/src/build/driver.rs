@@ -3809,7 +3809,8 @@ pub(super) fn lint_command_sync(
     kernel_ready: bool,
 ) -> Result<LintedCommand, String> {
     let own: Vec<crate::name::Name> = all.iter().copied().filter(|&n| !lint_in_place || !e.declared_async(n)).collect();
-    let waited = kernel_ready && !own.is_empty() && e.m.kernel.is_some();
+    let need_interleave = lint_in_place && !all.is_empty() && e.has_task_logs();
+    let waited = kernel_ready && (!own.is_empty() || need_interleave) && e.m.kernel.is_some();
     let mut later = Vec::new();
     let mut own_refusals = Vec::new();
     if waited {
@@ -3834,7 +3835,13 @@ pub(super) fn lint_command_sync(
     let pre_lint = if !lint_in_place {
         e.report_task_logs_logging(0, own_refusals)
     } else if !own_refusals.is_empty() {
-        e.log_kernel_refusals_in_command(&own_refusals)
+        let mut positioned: Vec<_> = own_refusals.into_iter().map(|r| {
+            let name = r.name(&mut e.m.st);
+            let (msg_pos, seq) = e.declared_sync_pos(name);
+            (msg_pos, seq, r)
+        }).collect();
+        positioned.sort_by_key(|&(pos, seq, _)| (pos, seq));
+        e.log_sync_kernel_refusals_at_positions(&positioned)
     } else {
         Ok(())
     };

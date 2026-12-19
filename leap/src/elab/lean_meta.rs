@@ -6417,7 +6417,7 @@ pub(crate) struct PendingCommandLint {
     suppress_elab_errors: bool,
     messages: super::log::MessageLog,
     task_logs: Vec<super::log::MessageLog>,
-    decl_kernel: rustc_hash::FxHashMap<Name, (bool, usize, u64)>,
+    decl_kernel: rustc_hash::FxHashMap<Name, (bool, usize, usize, u64)>,
     output: Option<super::log::CommandOutput>,
     refused_exponents: Vec<num_bigint::BigUint>,
     linter_realized: rustc_hash::FxHashSet<Name>,
@@ -6850,12 +6850,13 @@ impl<C: Core> Elab<C> {
             let frozen = frozen.map_err(|Trap(t)| crate::meta::Ex::error(format!("freeze lint context: {t}")))?;
             (frozen, has_stateful)
         };
-        // Stock `runLintersAsync` and `runStatefulLintersAsync` each advance the parent command's
-        // `auxDeclNGen` via `wrapAsync` when spawning their linter task (skipped for `#guard_msgs`).
+        // Stock `runLintersAsync` (skipped on partial syntax under `suppressElabErrors`) and
+        // `runStatefulLintersAsync` each advance the parent command's `auxDeclNGen` via `wrapAsync`
+        // when spawning their linter task (both skipped for `#guard_msgs`).
         let command_aux_name_idx = self.with_command_aux_names(|me| {
             let idx = me.aux_name_idx;
             if !is_guard {
-                me.aux_name_idx += 1 + usize::from(has_stateful);
+                me.aux_name_idx += usize::from(!me.suppress_elab_errors) + usize::from(has_stateful);
             }
             idx
         });

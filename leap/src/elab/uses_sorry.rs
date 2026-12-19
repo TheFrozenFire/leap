@@ -103,6 +103,11 @@ impl<C: Core> Elab<C> {
         self.scope_option("Elab.async").as_deref() == Some("false")
     }
 
+    /// Whether the current command has queued snapshot task logs (`in_task_log`).
+    pub(crate) fn has_task_logs(&self) -> bool {
+        !self.task_logs.is_empty()
+    }
+
     /// The logs of the snapshot tasks the command started since `start` of `task_logs`, after the command's own
     /// messages (`#guard_msgs`'s and the frontend's reporting order): each one's messages, then the snapshot tasks Lean
     /// code started in it.
@@ -123,13 +128,28 @@ impl<C: Core> Elab<C> {
     }
 
     fn report_task_logs_inner(&mut self, start: usize, mut refusals: Vec<crate::kernel::worker::Refusal>, mut consts: Option<&mut Vec<crate::env::Const>>) -> R<()> {
+        let mut sync_refusals: Vec<(usize, u64, crate::kernel::worker::Refusal)> = Vec::new();
         let mut placed: Vec<(usize, u64, crate::kernel::worker::Refusal)> = Vec::new();
         for r in std::mem::take(&mut refusals) {
             let name = r.name(self.m.st());
+            if !self.declared_async(name) {
+                let (msg_pos, seq) = self.declared_sync_pos(name);
+                sync_refusals.push((msg_pos, seq, r));
+                continue;
+            }
             match self.declared_after_tasks(name) {
                 Some((at, seq)) if at >= start => placed.push((at - start, seq, r)),
                 _ => refusals.push(r),
             }
+        }
+        if !sync_refusals.is_empty() {
+            sync_refusals.sort_by_key(|&(pos, seq, _)| (pos, seq));
+            if let Some(consts) = consts.as_deref_mut() {
+                for (_, _, r) in &sync_refusals {
+                    self.apply_refusal_fallbacks(std::slice::from_ref(r), consts);
+                }
+            }
+            self.log_sync_kernel_refusals_at_positions(&sync_refusals)?;
         }
         placed.sort_by_key(|&(at, seq, _)| (at, seq));
         let mut placed = placed.into_iter().peekable();

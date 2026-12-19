@@ -435,7 +435,10 @@ impl MarkedMeta {
     }
 
     pub fn since(&self, len: usize) -> Vec<Name> {
-        self.log.iter().skip(len.min(self.log.len())).copied().collect()
+        if len >= self.log.len() {
+            return Vec::new();
+        }
+        self.log.clone().split_off(len).into_iter().collect()
     }
 
     pub fn extend(&mut self, names: &[Name]) {
@@ -467,9 +470,9 @@ pub struct Elab<C: Core> {
     /// Where each declaration the module added was added (`addDecl`'s reference), for the kernel's later refusal.
     decl_refs: rustc_hash::FxHashMap<Name, Syntax>,
     /// Where `addDecl` added each declaration in the current command, for its kernel check (Lean's `addDecl` task
-    /// under `Elab.async`): whether `Elab.async` was set, the command's task-log count then, and a monotonic sequence
-    /// number ordering kernel tasks at the same task-log boundary.
-    decl_kernel: rustc_hash::FxHashMap<Name, (bool, usize, u64)>,
+    /// under `Elab.async`): whether `Elab.async` was set, the command's task-log count then, the command's own
+    /// message-log count then, and a monotonic sequence number ordering kernel checks at the same boundary.
+    decl_kernel: rustc_hash::FxHashMap<Name, (bool, usize, usize, u64)>,
     decl_kernel_seq: u64,
     /// The declarations added while elaboration errors were suppressed (after a parse error), whose kernel refusal
     /// Lean's `addDecl` logs into the suppressed log.
@@ -845,12 +848,17 @@ pub struct Elab<C: Core> {
 impl<C: Core> Elab<C> {
     /// Whether the declaration `n` was added under `Elab.async`, its kernel check then a task of its own.
     pub(crate) fn declared_async(&self, n: Name) -> bool {
-        self.decl_kernel.get(&n).map_or(self.m.opts().elab_async, |&(asynchronous, _, _)| asynchronous)
+        self.decl_kernel.get(&n).map_or(self.m.opts().elab_async, |&(asynchronous, _, _, _)| asynchronous)
     }
 
     /// The command's task-log count and sequence number when `n`'s kernel check task was placed.
     pub(crate) fn declared_after_tasks(&self, n: Name) -> Option<(usize, u64)> {
-        self.decl_kernel.get(&n).map(|&(_, tasks, seq)| (tasks, seq))
+        self.decl_kernel.get(&n).map(|&(_, tasks, _, seq)| (tasks, seq))
+    }
+
+    /// The command's own message-log position and sequence number when `n` was added synchronously.
+    pub(crate) fn declared_sync_pos(&self, n: Name) -> (usize, u64) {
+        self.decl_kernel.get(&n).map_or((self.messages.len(), u64::MAX), |&(_, _, msg_pos, seq)| (msg_pos, seq))
     }
 
     /// Roll the auxiliary declarations, auxiliary lemmas and module matchers back to these lengths.

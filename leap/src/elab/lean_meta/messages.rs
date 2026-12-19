@@ -681,6 +681,65 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Splice logged message fragments into `self.messages` at their recorded indices (sorted non-decreasing).
+    pub(in crate::elab) fn splice_message_logs(&mut self, splices: Vec<(usize, MessageLog)>) -> R<()> {
+        if splices.iter().all(|(_, l)| l.len() == 0) {
+            return Ok(());
+        }
+        if let Some(orig_lean) = self.messages.lean.clone() {
+            let mut meta = Meta::enter(self).expect("a Lean message log belongs to a live runtime");
+            let rt = &mut meta.rt;
+            let spliced = (|| {
+                let mut merged = lean_rt::calls::message_log_empty(rt)?;
+                let orig_len = sequence::len(orig_lean.0.borrow())?;
+                let mut cursor = 0usize;
+                for (pos, log) in splices {
+                    let target = pos.min(orig_len);
+                    while cursor < target {
+                        let m = sequence::message_of(orig_lean.0.borrow(), cursor)?.to_owned();
+                        merged = lean_rt::calls::message_log_add(rt, m, merged)?;
+                        cursor += 1;
+                    }
+                    if let Some(splice_lean) = log.lean {
+                        for i in 0..sequence::len(splice_lean.0.borrow())? {
+                            let m = sequence::message_of(splice_lean.0.borrow(), i)?.to_owned();
+                            merged = lean_rt::calls::message_log_add(rt, m, merged)?;
+                        }
+                    }
+                }
+                while cursor < orig_len {
+                    let m = sequence::message_of(orig_lean.0.borrow(), cursor)?.to_owned();
+                    merged = lean_rt::calls::message_log_add(rt, m, merged)?;
+                    cursor += 1;
+                }
+                install(rt, merged.borrow())
+            })();
+            drop(meta);
+            return spliced.map_err(|Trap(t)| crate::meta::Ex::error(t));
+        }
+        let orig = std::mem::take(&mut self.messages);
+        let orig_items: Vec<_> = orig.iter().cloned().collect();
+        self.messages.snapshot_tasks = orig.snapshot_tasks;
+        self.messages.reported_errors = orig.reported_errors;
+        self.messages.suppressed_kernel_refusals = orig.suppressed_kernel_refusals;
+        let mut cursor = 0usize;
+        for (pos, log) in splices {
+            let target = pos.min(orig_items.len());
+            while cursor < target {
+                self.messages.push_shared(orig_items[cursor].clone());
+                cursor += 1;
+            }
+            for m in log.iter() {
+                self.messages.push_shared(m.clone());
+            }
+        }
+        while cursor < orig_items.len() {
+            self.messages.push_shared(orig_items[cursor].clone());
+            cursor += 1;
+        }
+        Ok(())
+    }
+
     /// Append the unreported warnings from an isolated log to the restored caller's log.
     pub(in crate::elab) fn append_warning_messages(&mut self, branch: MessageLog) -> R<()> {
         if !branch.iter().any(|m| m.severity == Severity::Warning) {

@@ -4,19 +4,30 @@
 14:4-14:14: error: (kernel) unknown constant 'badType'
 14:0-14:41: info: ERR_ONLY_LINTER_SAW_ERROR
 20:0-20:7: info: COUNTS ok=4 err=2 idx=21
-31:0-31:24: info: HIST=[false, true, false, false, true, false, false, false, false, false]
-36:0-36:77: error: AddConstAsyncResult.commitConst: constant has level params [u] but expected []
-36:0-36:77: info: ERR_ONLY_LINTER_SAW_ERROR
-46:0-46:10: error: (kernel) unknown constant 'levelsBad'
-46:0-46:10: warning: declaration uses `sorry`
-46:0-46:10: error: (kernel) unknown constant 'levelsBad'
-46:0-46:10: info: ERR_ONLY_LINTER_SAW_ERROR
-51:0-51:10: warning: Definition `syncChecked✝` is a proposition; use `theorem` instead of `def`
+27:30-29:7: error: unexpected token 'run_cmd'; expected term
+29:0-29:7: info: PARTIAL_COUNTS ok=5 err=2 idx=26
+40:0-40:24: info: HIST=[false, true, false, false, true, false, false, false, false, false, false, false]
+45:0-45:77: error: AddConstAsyncResult.commitConst: constant has level params [u] but expected []
+45:0-45:77: info: ERR_ONLY_LINTER_SAW_ERROR
+55:0-55:10: error: (kernel) unknown constant 'levelsBad'
+55:0-55:10: warning: declaration uses `sorry`
+55:0-55:10: error: (kernel) unknown constant 'levelsBad'
+55:0-55:10: info: ERR_ONLY_LINTER_SAW_ERROR
+69:0-69:21: error: (kernel) unknown constant 'badType'
+69:0-69:21: info: Nat : Type
+69:0-69:21: error: (kernel) unknown constant 'levelsBad'
+69:0-69:21: warning: declaration uses `sorry`
+69:0-69:21: error: (kernel) unknown constant 'levelsBad'
+69:0-69:21: info: ERR_ONLY_LINTER_SAW_ERROR
+74:0-74:10: warning: Definition `syncChecked✝` is a proposition; use `theorem` instead of `def`
 
 Note: This linter can be disabled with `set_option linter.defProp false`
-51:0-51:10: error: (kernel) unknown constant 'levelsBad'
-51:0-51:10: warning: declaration uses `sorry`
-51:0-51:10: error: (kernel) unknown constant 'levelsBad'
-53:4-53:15: error: (kernel) unknown constant 'badType'
-53:0-53:42: info: ERR_ONLY_LINTER_SAW_ERROR
-56:0-56:7: info: FINAL_COUNTS ok=12 err=5
+74:0-74:10: error: (kernel) unknown constant 'levelsBad'
+74:0-74:10: warning: declaration uses `sorry`
+74:0-74:10: error: (kernel) unknown constant 'levelsBad'
+84:0-84:19: error: (kernel) unknown constant 'levelsBad'
+84:0-84:19: warning: declaration uses `sorry`
+84:0-84:19: error: (kernel) unknown constant 'levelsBad'
+86:4-86:15: error: (kernel) unknown constant 'badType'
+86:0-86:42: info: ERR_ONLY_LINTER_SAW_ERROR
+89:0-89:7: info: FINAL_COUNTS ok=16 err=6

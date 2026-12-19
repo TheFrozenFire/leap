@@ -635,6 +635,40 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Log synchronous kernel refusals into the command's own message log at their recorded message
+    /// positions (`(msg_pos, seq)` order), splicing before any later synchronous command messages so
+    /// in-place `addDecl` errors stay in Lean's exact order without applying fallbacks.
+    pub(crate) fn log_sync_kernel_refusals_at_positions(
+        &mut self,
+        refusals: &[(usize, u64, crate::kernel::worker::Refusal)],
+    ) -> R<()> {
+        if refusals.is_empty() {
+            return Ok(());
+        }
+        let cur_len = self.messages.len();
+        if refusals.iter().all(|&(pos, _, _)| pos >= cur_len) {
+            for (_, _, r) in refusals {
+                self.log_kernel_refusals_in_command(std::slice::from_ref(r))?;
+            }
+            return Ok(());
+        }
+        let mut orig = std::mem::take(&mut self.messages);
+        let mut splices: Vec<(usize, MessageLog)> = Vec::with_capacity(refusals.len());
+        let res = (|| -> R<()> {
+            for (pos, _, r) in refusals {
+                self.messages = MessageLog::default();
+                self.log_kernel_refusals_in_command(std::slice::from_ref(r))?;
+                let mut logged = std::mem::take(&mut self.messages);
+                orig.suppressed_kernel_refusals.append(std::mem::take(&mut logged.suppressed_kernel_refusals));
+                splices.push((*pos, logged));
+            }
+            Ok(())
+        })();
+        self.messages = orig;
+        res?;
+        self.splice_message_logs(splices)
+    }
+
     /// The kernel's refusals of declarations it checked after their commands (Lean's `addDeclCore` checking task):
     /// each one's message after the messages of the command that added it, and in the module's constants the
     /// replacement `addAsAxiom` gave it (a safe axiom at its type, `axiom n : sorryAx.{1} Prop true`, or none).
@@ -752,11 +786,11 @@ impl<C: Core> Elab<C> {
         self.module_messages.kernel_mark = self.module_messages.lines.len();
     }
 
-    /// Record `n`'s kernel-check position (`Elab.async`, task logs so far, and sequence order) when staged or finished.
+    /// Record `n`'s kernel-check position (`Elab.async`, task logs so far, command messages so far, and sequence order).
     pub(super) fn note_decl_kernel(&mut self, n: crate::name::Name) {
         let seq = self.decl_kernel_seq;
         self.decl_kernel_seq += 1;
-        self.decl_kernel.insert(n, (self.m.opts().elab_async, self.task_logs.len(), seq));
+        self.decl_kernel.insert(n, (self.m.opts().elab_async, self.task_logs.len(), self.messages.len(), seq));
     }
 
     /// Where `addDecl` added the declaration `n`: the current reference.

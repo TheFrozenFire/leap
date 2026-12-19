@@ -22,6 +22,15 @@ run_cmd do
   let idx := (← getDeclNGen).idx
   logInfo m!"COUNTS ok={ok} err={err} idx={idx}"
 
+-- Partial syntax (`suppressElabErrors`) skips ordinary linters (`runLintersAsync`) while still
+-- running stateful linters (`runStatefulLintersAsync`), matching `Command.lean:936`.
+def incompletePartial : Nat :=
+
+run_cmd do
+  let (ok, err) ← lintCounts.get
+  let idx := (← getDeclNGen).idx
+  logInfo m!"PARTIAL_COUNTS ok={ok} err={err} idx={idx}"
+
 -- Stateful linter history across deferred commands and `#guard_msgs`.
 def beforeGuard : Nat := 4
 
@@ -45,10 +54,34 @@ macro "mixedAsync" : command => `(
 
 mixedAsync
 
+-- Under outer `Elab.async true`, a synchronous refusal (`Elab.async false in`) precedes all
+-- async proof task logs/refusals, and precedes any later synchronous command message (`#check`).
+macro "syncBeforeAsyncAndMsg" : command => `(
+  set_option Elab.async true in
+  theorem asyncBad3 : True := levelsBad
+  set_option Elab.async true in
+  theorem asyncBad4 : True ∧ True := ⟨levelsBad, by sorry⟩
+  set_option Elab.async false in
+  def syncBadInOuterTrue : badType = badType := rfl
+  #check Nat
+)
+
+syncBeforeAsyncAndMsg
+
 -- Same macro under outer `Elab.async false`: linters run in place before async proof tasks/refusals.
 set_option Elab.async false
 
 mixedAsync
+
+-- Exclusively async declarations under outer `Elab.async false`: still interleave refusals with task logs.
+macro "asyncOnlyUnderFalse" : command => `(
+  set_option Elab.async true in
+  theorem asyncOnly1 : True := levelsBad
+  set_option Elab.async true in
+  theorem asyncOnly2 : True ∧ True := ⟨levelsBad, by sorry⟩
+)
+
+asyncOnlyUnderFalse
 
 def syncRefused : badType = badType := rfl
 
