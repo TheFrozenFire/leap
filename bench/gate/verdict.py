@@ -10,7 +10,7 @@ bench/leap-build/message-deviations.tsv for the projects' messages (applied by c
 A failing verdict ends with the commands that run exactly its failing items again in a built checkout (rerun.sh).
 verdict.py --rerun OUT PART [ITEM...]: the same judgement of rerun.sh's results in OUT, for PART alone; exit status 0
 when they pass."""
-import itertools, json, os, shlex, statistics, subprocess, sys
+import fnmatch, itertools, json, os, re, shlex, statistics, subprocess, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -545,6 +545,11 @@ def shared_paths(part):
     return sorted(p for p in paths if not any(p.startswith(q + '/') for q in paths))
 
 
+def rerun_parts():
+    """The parts rerun.sh runs (its case patterns)."""
+    return re.findall(r'^  ([a-z*-]+)\)', (REPO / 'bench/gate/rerun.sh').read_text(), re.M)
+
+
 def reruns(failures):
     """The commands that run the failures' items again (rerun.sh PART [ITEM...]), a part's items, or the whole
     part when a failure of it names no item (a shard that did not complete), each with the shared data it reads
@@ -556,8 +561,11 @@ def reruns(failures):
         whole = item in WHOLE or item.startswith('shard ') or ' ' in item or not (part in ITEMIZED or part.startswith('mathlib'))
         parts.setdefault(part, set())
         parts[part] = None if whole or parts[part] is None else parts[part] | {item}
+    runnable = [p for p in rerun_parts() if p != '*']
     return [' '.join([f'REMOTE_SHARED={shlex.quote(" ".join(shared_paths(part)))}', 'REMOTE_TYPE=xlarge', 'remote-run',
                       'bench/gate/rerun.sh', part] + [shlex.quote(i) for i in sorted(items or [])])
+            if any(fnmatch.fnmatchcase(part, p) for p in runnable) else
+            f'{part}: no rerun.sh part; the next nightly runs it again (see {part}.log)'
             for part, items in parts.items()]
 
 
