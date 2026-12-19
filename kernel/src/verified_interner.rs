@@ -61,10 +61,8 @@ pub(crate) struct LocalEntries<'a, K, V> {
     remaining: Iter<'a, K, V>,
 }
 
-impl<K: Hash + Eq + Copy, V: Copy> Iterator for LocalEntries<'_, K, V> {
-    type Item = (K, V);
-
-    fn next(&mut self) -> Option<Self::Item> {
+impl<K: Hash + Eq + Copy, V: Copy> LocalEntries<'_, K, V> {
+    pub(crate) fn next(&mut self) -> Option<(K, V)> {
         while let Some((key, value)) = self.base.next() {
             if !self.tail.contains_key(key) {
                 return Some((*key, *value));

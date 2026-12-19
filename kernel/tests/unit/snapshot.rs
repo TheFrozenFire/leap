@@ -379,7 +379,14 @@ mod tests {
             assert_eq!(restored.u32s(HINT_TABLE), before.u32s(HINT_TABLE));
             if !packed {
                 assert_eq!(input.t.hints.heads.get_local(&tag), Some(&first));
-                assert_eq!(input.t.hints.heads.local_entries().filter(|&(k, _)| k == tag).count(), 1);
+                let mut heads = input.t.hints.heads.local_entries();
+                let mut restored_heads = Vec::new();
+                while let Some((key, id)) = heads.next() {
+                    if key == tag {
+                        restored_heads.push(id);
+                    }
+                }
+                assert_eq!(restored_heads, [first]);
             }
             drop(fork);
             input.t.retire(lease);
