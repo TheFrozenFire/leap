@@ -306,6 +306,10 @@ pub struct MetaHost<C: Core> {
     fresh_marks: Vec<(u64, Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>, messages::SavedScope, crate::core::RecursionDepth)>,
     message_scope: Option<messages::Caller>,
     formatting_message: bool,
+    /// While a message is being formatted (`formatting_message`): `isReservedName`'s answers by environment and name.
+    /// Formatting reads one environment and elaboration state, and pretty-printing a message asks about the same
+    /// names many times (`unresolveNameGlobal`'s candidates). The environments are held so their addresses stay theirs.
+    reserved_in_format: (rustc_hash::FxHashMap<(usize, lean_rt::name::NameKey), bool>, Vec<Obj>),
     /// Synchronous `addDecl` kernel refusals returned to Lean code during the current command:
     /// each entry keeps the thrown `Exception.error`'s `MessageData` object and its failure text.
     sync_kernel_refusals: Vec<(Obj, String)>,
@@ -2217,6 +2221,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         fresh_marks: Vec::new(),
         message_scope: None,
         formatting_message: false,
+        reserved_in_format: Default::default(),
         sync_kernel_refusals: Vec::new(),
         log_at_kernel_refusal: None,
         has_tag_depth: 0,
