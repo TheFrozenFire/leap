@@ -1046,6 +1046,8 @@ pub struct Exts {
     ir_owners: IrOwners,
     /// On-demand cache of IR declarations requested by `build_ir_decl` (only decls actually queried by the interpreter).
     build_ir_cache: NameMap<Ref<'static>>,
+    /// The IR declarations of each build module whose IR a lookup searched (`find_ir_decl_in_module`), by name.
+    module_ir_names: FxHashMap<ModuleId, NameMap<Ref<'static>>>,
     /// Changes of `ir_owners` and of the modules' headers, which `lean_module_idx` answers from.
     owners_revision: usize,
     /// `lean_module_idx`'s answers by native name, with the module, view and owners revision they hold for.
@@ -9693,20 +9695,23 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut AxiomCtx<'_>, c: Name) -> R<(
 
 /// Scan a mapped module's `Lean.IR.declMapExt` array for the IR declaration named `n`, caching the result on hit.
 fn find_ir_decl_in_module<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, n: Ref<'_>) -> Option<Ref<'static>> {
-    let ext_id = rt.host.exts.ext_names.get("Lean.IR.declMapExt")?;
-    let decls = rt.host.exts.module_ir_entries.get(&id).and_then(|part| lookup_entry_part(part, ext_id))?;
-    let target = NameRef::from_any(n);
-    for k in 0..decls.array_size() {
-        let d = decls.array_get(k);
-        let decl_name = NameRef::from_any(d.field(0));
-        if decl_name == target {
-            if !rt.host.exts.build_ir_cache.contains_key(&decl_name) {
-                rt.host.exts.build_ir_cache.insert(NameKey::of(decl_name.0), d);
-            }
-            return Some(d);
+    if !rt.host.exts.module_ir_names.contains_key(&id) {
+        let ext_id = rt.host.exts.ext_names.get("Lean.IR.declMapExt")?;
+        let decls = rt.host.exts.module_ir_entries.get(&id).and_then(|part| lookup_entry_part(part, ext_id))?;
+        let mut names = NameMap::default();
+        names.reserve(decls.array_size());
+        for k in 0..decls.array_size() {
+            let d = decls.array_get(k);
+            names.entry(NameKey::from_any(d.field(0))).or_insert(d);
         }
+        rt.host.exts.module_ir_names.insert(id, names);
     }
-    None
+    let d = *rt.host.exts.module_ir_names[&id].get(&lean_rt::name::AnyNameRef(n))?;
+    let decl_name = NameRef::from_any(d.field(0));
+    if !rt.host.exts.build_ir_cache.contains_key(&decl_name) {
+        rt.host.exts.build_ir_cache.insert(NameKey::of(decl_name.0), d);
+    }
+    Some(d)
 }
 
 /// The IR declaration named `n` (borrowed) that a finished build module exports.
@@ -10065,6 +10070,7 @@ fn install_pending_ir<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, pending: Pending
         rt.host.exts.resolved_ir_unknown.remove(&id);
         rt.host.exts.ir_owners.remove_module(id);
         rt.host.exts.build_ir_cache.clear();
+        rt.host.exts.module_ir_names.remove(&id);
         rt.host.exts.owners_revision += 1;
     }
     if pending.exts.as_ref().is_some_and(Vec::is_empty) {
@@ -10121,6 +10127,7 @@ fn index_module_entries<C: Core>(
         if rt.host.exts.module_ir_entries.remove_own(&id).is_some() {
             rt.host.exts.ir_owners.remove_module(id);
             rt.host.exts.build_ir_cache.clear();
+            rt.host.exts.module_ir_names.remove(&id);
         }
         index_ir_decls_owners(rt, id, &part);
         rt.host.exts.module_ir_entries.insert(id, part);
