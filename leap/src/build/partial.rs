@@ -332,15 +332,19 @@ fn fetch_allowed() -> Result<(), String> {
     }
 }
 
-/// Why a fetch of this process failed, after which none is tried again ([`fetch_frame`]).
-static FETCH_FAILED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+/// By deferred pack, why a fetch of it by this process failed, after which none of it is tried again ([`fetch_frame`]).
+static FETCH_FAILED: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
 
 /// The decompressed frame of the deferred pack that `d` names, fetched by range: refused when this process may not
-/// download ([`fetch_allowed`]) or a fetch of it failed before, so that completions that cannot be fetched fail at once.
+/// download ([`fetch_allowed`]) or a fetch from the pack failed before, so that completions from a pack that cannot be
+/// fetched fail at once.
 fn fetch_frame(d: &Deferred) -> Result<Vec<u8>, String> {
     fetch_allowed()?;
-    if let Some(cause) = FETCH_FAILED.get() { return Err(cause.clone()); }
-    let compressed = fetch_range(&d.url, d.frame_at, d.frame).inspect_err(|cause| { let _ = FETCH_FAILED.set(cause.clone()); })?;
+    let failed = |url: &str| FETCH_FAILED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(u, _)| u == url).map(|(_, c)| c.clone());
+    if let Some(cause) = failed(&d.url) { return Err(cause); }
+    let compressed = fetch_range(&d.url, d.frame_at, d.frame).inspect_err(|cause| {
+        FETCH_FAILED.lock().unwrap_or_else(|e| e.into_inner()).push((d.url.clone(), cause.clone()));
+    })?;
     decode_frame(&d.url, &compressed)
 }
 
