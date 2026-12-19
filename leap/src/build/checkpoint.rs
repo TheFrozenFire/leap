@@ -817,6 +817,12 @@ fn install_repack_only_artifact(
     let t0 = crate::instr::count_with_workers();
     super::driver::enter_module_restore(cx, module, false);
     let meta = &mut cx.e.m;
+    if lossy_stand_in
+        && let Some(modules) = meta.modules.as_mut()
+        && let Some(cur) = modules.current
+    {
+        modules.mark_lossy(cur);
+    }
     let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
     let (const_off, const_len, _) = artifact.place(Section::Constants).unwrap_or_else(|e| panic!("{module}: {e}"));
     let sec = super::const_section::ConstSection::parse(artifact.section_lazy(Section::Constants).unwrap_or_else(|e| panic!("{module}: {e}")))
@@ -860,7 +866,7 @@ fn install_repack_only_artifact(
             };
             if loaded_hit {
                 let c = meta.env.decode_mapped_const(mapped_mod, const_idx, &meta.st);
-                meta.adopt_stand_in_const(&c, form, lossy_stand_in)
+                meta.adopt_stand_in_const(&c, form, true)
                     .unwrap_or_else(|e| panic!("{module}: pre-validated stand-in adoption failed for {}: {e}", meta.st.names.display(name)));
                 continue;
             }
@@ -2097,16 +2103,16 @@ impl<'a> Zygote<'a> {
     }
 
     fn on_repacked(&mut self, k: usize, old_hash: crate::artifact::Hash, new_hash: crate::artifact::Hash, row: &Value) -> Value {
+        let on_override = self.cx.artifacts.on_baseline_override(k);
+        debug_assert!(!on_override || !self.exact_required[k], "exact_required module cannot depend on a baseline override");
         self.published[k] = Some(Some(new_hash));
-        self.iface_hit[k] = false;
+        self.iface_hit[k] = on_override;
         self.cached_from_user[k] = false;
-        let mut updated = row.clone();
-        updated["artifact"] = serde_json::json!(crate::artifact::hex(&new_hash));
-        if let Some(obj) = updated.as_object_mut() {
-            obj.remove("ifaceHit");
-        }
+        let updated = repacked_status_row(row, &new_hash, on_override);
         self.stripe.replace_published(k, &updated);
-        if let (Some(c), Some(module), Some(iface_key)) = (&self.cache, self.module_keys[k], self.iface_keys[k]) {
+        if !on_override
+            && let (Some(c), Some(module), Some(iface_key)) = (&self.cache, self.module_keys[k], self.iface_keys[k])
+        {
             let exact_key = super::driver::cache_key(self.layout, &module, c.set_hashes, k, |j| self.cx.artifacts.artifact(j));
             if let Some(exact_key) = exact_key {
                 let workspace = std::env::current_dir().unwrap_or_default();
@@ -2981,6 +2987,7 @@ impl<'a> Zygote<'a> {
             let likely_repack = mode != BatchMode::UpgradeElab
                 && self.iface_hit[k]
                 && self.baseline_overrides[k].is_none()
+                && !self.baseline_consistent[k]
                 && self.cx.e.m.kernel.is_some();
             if likely_repack {
                 if repack_slots == 0 {
@@ -3175,11 +3182,12 @@ impl<'a> Zygote<'a> {
                 }
         });
         let withdrew = (self.lane.changes, self.uncached_count) != stamp;
+        let deferred_ready = deferred_repack && self.in_flight_repacks.is_empty();
         if deferred_repack || newly_installable || withdrew {
             self.install_stamp = (u64::MAX, 0);
         }
         self.finish_install_housekeeping(installed_elab, installed_kernel, installed_before, paused, remaining);
-        paused || newly_installable || withdrew
+        paused || newly_installable || withdrew || deferred_ready
     }
 
     /// Whether a retired predecessor kernel worker is still alive (draining lingering sessions).
@@ -5344,6 +5352,17 @@ fn exact_required_mask_from(
     (false, mask)
 }
 
+fn repacked_status_row(row: &Value, new_hash: &crate::artifact::Hash, on_baseline_override: bool) -> Value {
+    let mut updated = row.clone();
+    updated["artifact"] = serde_json::json!(crate::artifact::hex(new_hash));
+    if on_baseline_override {
+        updated["ifaceHit"] = serde_json::json!(true);
+    } else if let Some(obj) = updated.as_object_mut() {
+        obj.remove("ifaceHit");
+    }
+    updated
+}
+
 /// When a private edit changed a `module` file `k` (`V_0 -> V_1`) without changing `pub_hash` or `kernel_pub_hash`,
 /// downstream `iface_hit` modules still carry consistent manifests over `V_0`. If every unpublished module that
 /// transitively imports `k` is a `module` file without `import all` reaching `k` (and `k` is not required to hold
@@ -5355,9 +5374,20 @@ fn resolve_kernel_baseline(
     c: &CacheInputs<'_>,
     hits: &[Option<Option<PrecomputedHit>>],
 ) -> (Vec<Option<crate::artifact::Hash>>, Vec<bool>) {
+    let (exact_all, exact_required) = exact_required_mask(layout, selected);
+    resolve_kernel_baseline_with(layout, selected, c, hits, exact_all, exact_required)
+}
+
+fn resolve_kernel_baseline_with(
+    layout: &Layout,
+    selected: &[bool],
+    c: &CacheInputs<'_>,
+    hits: &[Option<Option<PrecomputedHit>>],
+    exact_all: bool,
+    exact_required: Vec<bool>,
+) -> (Vec<Option<crate::artifact::Hash>>, Vec<bool>) {
     let n = layout.names.len();
     let empty = || (vec![None; n], vec![false; n]);
-    let (exact_all, exact_required) = exact_required_mask(layout, selected);
     if exact_all {
         return empty();
     }
@@ -6208,6 +6238,184 @@ mod tests {
         assert_eq!(parsed.visibility["module"], true);
         assert_eq!(parsed.partial_axioms.len(), 1);
         assert!(parsed.self_digests.is_none());
+    }
+
+    #[test]
+    fn mixed_exe_exact_and_library_baseline_keeps_iface_hit_on_repacked_diamond() {
+        use crate::artifact::{DirectImport, Header, Import, Origin, Section, store};
+        // Graph:
+        //   0: A (module, private edit A0 -> A1)
+        //   1: C (module, private edit C0 -> C1; imported by Exe -> exact_required)
+        //   2: B (module, imports A; iface hit from A0 -> baseline_consistent)
+        //   3: D (module, imports B, C; iface hit from A0, C0 -> must repack over B[A0] + C1)
+        //   4: Exe (module, imports C; exact target)
+        //   5: U (module, uncached; imports D)
+        let dir = std::env::temp_dir().join(format!("leap-mixed-baseline-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let cache = super::super::user_cache::UserCache::open_in(dir.join("cache"), None);
+        let store_dir = cache.store().to_path_buf();
+        let names: Vec<String> = ["A", "C", "B", "D", "Exe", "U"].into_iter().map(String::from).collect();
+        let imports = vec![
+            vec![],
+            vec![],
+            vec![(0, "p".to_string())],
+            vec![(2, "p".to_string()), (1, "p".to_string())],
+            vec![(1, "p".to_string())],
+            vec![(3, "p".to_string())],
+        ];
+        let n = names.len();
+        let layout = Layout {
+            names: names.clone(),
+            imports,
+            stock: vec![usize::MAX; n],
+            files: vec![PathBuf::new(); n],
+            module: vec![true; n],
+            deps: 0,
+            dep_end: 0,
+            unbuildable: Default::default(),
+            sourceless: vec![false; n],
+            oleans: vec![None; n],
+        };
+        let empty_set = super::super::deps::DependencySet {
+            dir: dir.clone(),
+            modules: Vec::new(),
+            layers: None,
+            lossy_modules: Vec::new(),
+            reader_lease: None,
+        };
+        let base = empty_set.toolchain_key();
+        let mk_self = |pub_tag: u8, priv_tag: u8| super::super::interface::SelfDigests {
+            pub_hash: [pub_tag; 32],
+            meta_hash: [pub_tag; 32],
+            all_hash: [priv_tag; 32],
+            kernel_pub_hash: [pub_tag; 32],
+        };
+        let write_art = |module: &str, direct: Vec<DirectImport>, manifest: Vec<Import>, sd: super::super::interface::SelfDigests| {
+            let h = Header { module: module.into(), origin: Origin::Built, base, direct };
+            let md = serde_json::json!({
+                "imports": [],
+                "parser": [],
+                "recursion": null,
+                "renames": [],
+                "visibility": {"module": true},
+                "partial_axioms": [],
+                "self_digests": sd,
+            });
+            let mod_bytes = serde_json::to_vec(&md).unwrap();
+            store(&store_dir, &h, &manifest, &[(Section::Module, &mod_bytes)]).unwrap()
+        };
+        let a0_sd = mk_self(0x10, 0x11);
+        let a1_sd = mk_self(0x10, 0x12);
+        let c0_sd = mk_self(0x20, 0x21);
+        let c1_sd = mk_self(0x20, 0x22);
+        let b_sd = mk_self(0x30, 0x31);
+        let d_sd = mk_self(0x40, 0x41);
+        let exe_sd = mk_self(0x50, 0x51);
+
+        let a0 = write_art("A", vec![], vec![], a0_sd);
+        let a1 = write_art("A", vec![], vec![], a1_sd);
+        let c0 = write_art("C", vec![], vec![], c0_sd);
+        let c1 = write_art("C", vec![], vec![], c1_sd);
+        let b_art = write_art(
+            "B",
+            vec![DirectImport { module: "A".into(), public: true, all: false, meta: false }],
+            vec![Import { module: "A".into(), hash: a0, stand_in: false }],
+            b_sd,
+        );
+        let d_art = write_art(
+            "D",
+            vec![
+                DirectImport { module: "B".into(), public: true, all: false, meta: false },
+                DirectImport { module: "C".into(), public: true, all: false, meta: false },
+            ],
+            vec![
+                Import { module: "B".into(), hash: b_art, stand_in: false },
+                Import { module: "C".into(), hash: c0, stand_in: false },
+            ],
+            d_sd,
+        );
+        let exe_art = write_art(
+            "Exe",
+            vec![DirectImport { module: "C".into(), public: true, all: false, meta: false }],
+            vec![Import { module: "C".into(), hash: c1, stand_in: false }],
+            exe_sd,
+        );
+
+        let mk_hit = |artifact: crate::artifact::Hash, from_iface: bool, self_d: super::super::interface::SelfDigests| {
+            Some(Some(PrecomputedHit {
+                entry: super::super::user_cache::Entry {
+                    artifact,
+                    messages: String::new(),
+                    reads: Vec::new(),
+                    missing_reads: Vec::new(),
+                    stock_files: Vec::new(),
+                    path_dependent: false,
+                    has_external_abs: false,
+                    self_digests: Some(self_d),
+                },
+                from_iface,
+                iface_key: None,
+                digests: super::super::interface::ModuleDigests {
+                    self_d,
+                    trans_d: super::super::interface::TransDigests::default(),
+                },
+            }))
+        };
+        let hits = vec![
+            mk_hit(a1, false, a1_sd),
+            mk_hit(c1, false, c1_sd),
+            mk_hit(b_art, true, b_sd),
+            mk_hit(d_art, true, d_sd),
+            mk_hit(exe_art, false, exe_sd),
+            Some(None), // U is uncached
+        ];
+        let selected = vec![true; n];
+        let targets = vec!["Exe".to_string()];
+        let (exact_all, exact_required) = exact_required_mask_from(&layout, &selected, false, Some(&targets));
+        assert!(!exact_all);
+        assert_eq!(exact_required, vec![false, true, false, false, true, false]);
+
+        let settings = std::collections::HashMap::new();
+        let native_keys = std::collections::HashMap::new();
+        let ci = CacheInputs {
+            cache: &cache,
+            base,
+            set_hashes: &[],
+            set_digests: &[],
+            settings: &settings,
+            native_keys: &native_keys,
+            leap_only: false,
+        };
+        let (overrides, consistent) = resolve_kernel_baseline_with(&layout, &selected, &ci, &hits, exact_all, exact_required);
+        // A gets A0 override; C is exact_required so it gets NO override.
+        assert_eq!(overrides[0], Some(a0));
+        assert_eq!(overrides[1], None);
+        // B matches A0; D depends on C0 != C1 so D is not baseline_consistent and must repack.
+        assert!(consistent[2]);
+        assert!(!consistent[3]);
+
+        // Verify Artifacts propagates baseline_override from A -> B -> D, and repacked_status_row
+        // preserves `ifaceHit: true` on D while stripping it when there is no baseline override.
+        let mut artifacts = super::super::artifacts::Artifacts::new(store_dir.clone(), &empty_set, &layout, Vec::new());
+        artifacts.set(0, a0, Origin::Built);
+        artifacts.set_baseline_override(0);
+        artifacts.set(1, c1, Origin::Built);
+        artifacts.set(2, b_art, Origin::Built);
+        assert!(artifacts.on_baseline_override(2));
+        let d_repacked = [0x99u8; 32];
+        artifacts.set(3, d_repacked, Origin::Built);
+        assert!(artifacts.on_baseline_override(3));
+
+        let orig_row = serde_json::json!({"module": "D", "status": "built", "artifact": crate::artifact::hex(&d_art), "ifaceHit": true});
+        let kept = repacked_status_row(&orig_row, &d_repacked, artifacts.on_baseline_override(3));
+        assert_eq!(kept["ifaceHit"], true);
+        assert_eq!(kept["artifact"], crate::artifact::hex(&d_repacked));
+
+        let exact_row = repacked_status_row(&orig_row, &d_repacked, false);
+        assert!(exact_row.get("ifaceHit").is_none());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
