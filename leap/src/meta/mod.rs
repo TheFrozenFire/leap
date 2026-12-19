@@ -1867,6 +1867,10 @@ pub struct Meta {
     pub undone: (Undone, Undone),
     /// Changes whenever an assignment is made or undone (not when one is replaced by an equivalent one).
     assign_epoch: u64,
+    /// Changes whenever a Pass-2 delayed write-back updates an unresolvable pending goal's assignment.
+    pub(super) delayed_wb_epoch: u64,
+    /// Native metavariable IDs whose assignment was updated by a Pass-2 delayed write-back.
+    pub(super) delayed_wb_mvars: FxHashSet<u32>,
     /// Value of `assign_epoch` at the most recent universe-level metavariable change (assign, undo, reset, adopt).
     last_lassign_change: u64,
     /// Identity of the current metavariable state (parallel to `trail`, length `trail.len() + 1`):
@@ -2179,6 +2183,8 @@ impl Meta {
             points: Vec::new(),
             undone: Default::default(),
             assign_epoch,
+            delayed_wb_epoch: 0,
+            delayed_wb_mvars: FxHashSet::default(),
             last_lassign_change: assign_epoch,
             state_ids: vec![1],
             next_state_id: 1,
@@ -2284,6 +2290,8 @@ impl Meta {
         self.undone.1.reset();
         self.snap_path.1.clear();
         self.assign_epoch += 1;
+        self.delayed_wb_epoch += 1;
+        self.delayed_wb_mvars.clear();
         self.undo_epoch += 1;
         self.undo_floors.clear();
         self.undo_floors.push((self.undo_epoch, 0));
@@ -3510,6 +3518,15 @@ impl Meta {
     }
     pub(crate) fn assignment_revision(&self) -> u64 {
         self.assign_epoch
+    }
+    pub(crate) fn delayed_wb_epoch(&self) -> u64 {
+        self.delayed_wb_epoch
+    }
+    pub(crate) fn has_delayed_writebacks(&self) -> bool {
+        !self.delayed_wb_mvars.is_empty()
+    }
+    pub(crate) fn is_delayed_written_back(&self, mid: u32) -> bool {
+        self.delayed_wb_mvars.contains(&mid)
     }
     pub fn is_assigned(&self, m: u32) -> bool {
         self.massign[m as usize].is_some()

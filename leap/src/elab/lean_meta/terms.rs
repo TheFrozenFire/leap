@@ -2070,7 +2070,16 @@ fn direct_mvar_val<C: Core>(
     ctx: &mut Pass1Ctx<'_>,
     name: Ref<'_, lean::Name>,
 ) -> R<Option<(Obj<lean::Expr>, bool)>> {
+    let skip_lean_first = if ctx.lean_first && rt.elab().m.has_delayed_writebacks() {
+        let mid = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name)).copied();
+        mid.is_some_and(|mid| {
+            rt.elab().m.is_delayed_written_back(mid) && rt.elab().m.assignment(mid).is_some()
+        })
+    } else {
+        false
+    };
     if ctx.lean_first
+        && !skip_lean_first
         && !ctx.e_assign_empty
         && let Some(mctx) = ctx.mctx
         && let Some(val) = super::phm::id_value(mctx.e_assignment(), name)
@@ -2604,8 +2613,9 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
             let a_new = self.visit(rt, a_lean.borrow(), false)?;
             if !a_new.borrow().same(a_lean.borrow())
                 && let Some(a_new_nat) = known_expr(&mut rt.host, a_new.borrow())?
+                && rt.elab().m.normalize_pending_assignment(p_mid, a_new_nat)
             {
-                rt.elab().m.normalize_pending_assignment(p_mid, a_new_nat);
+                self.p1.cache.clear();
             }
         }
         Ok(())
@@ -3161,6 +3171,7 @@ const LIVE_INST_CACHE_CAP: usize = 32_768;
 struct LiveFullKey {
     state_id: u64,
     assign_rev: u64,
+    delayed_wb_epoch: u64,
     undo_epoch: u64,
     num_mvars: usize,
     num_lmvars: usize,
@@ -3256,6 +3267,7 @@ fn live_full_key<C: Core>(rt: &mut Rt<H<C>>) -> LiveFullKey {
     LiveFullKey {
         state_id: m.state_id(),
         assign_rev: m.assignment_revision(),
+        delayed_wb_epoch: m.delayed_wb_epoch(),
         undo_epoch: m.undo_epoch(),
         num_mvars: m.num_mvars(),
         num_lmvars: m.num_lmvars(),
@@ -3928,7 +3940,7 @@ mod tests {
                 let outer_obj = mk_mvar(outer_name.clone());
                 let inner_obj = mk_mvar(inner_name.clone());
                 let u_obj = mk_mvar(u_name);
-                let inner_u_obj = mk_app(rt, inner_obj, u_obj).unwrap();
+                let inner_u_obj = mk_app(rt, inner_obj, u_obj.clone()).unwrap();
                 let mctx_5a = add_e(
                     add_e(
                         add_d(
@@ -4060,15 +4072,15 @@ mod tests {
                 let app_f_a_lam_obj = lean_term(rt, app_f_a_lam_nat).unwrap();
                 let mctx_5c = add_e(
                     add_e(
-                        add_d(mctx_assigned.clone(), d_id_name.clone(), vec![fx_obj], p_id_name.clone()),
+                        add_d(mctx_assigned.clone(), d_id_name.clone(), vec![fx_obj.clone()], p_id_name.clone()),
                         p_id_name,
                         id_lam_obj.clone(),
                     ),
                     m_dir_name.clone(),
-                    app_f_a_lam_obj,
+                    app_f_a_lam_obj.clone(),
                 );
-                let d_b_obj = mk_app(rt, mk_mvar(d_id_name), b_obj).unwrap();
-                let m_dir_d_b_obj = mk_app(rt, mk_mvar(m_dir_name), d_b_obj).unwrap();
+                let d_b_obj = mk_app(rt, mk_mvar(d_id_name), b_obj.clone()).unwrap();
+                let m_dir_d_b_obj = mk_app(rt, mk_mvar(m_dir_name.clone()), d_b_obj).unwrap();
 
                 for (label, mc) in [("empty mctx", mctx.borrow()), ("populated mctx", mctx_5c.borrow())] {
                     let live_5c = instantiate_live_mvars(rt, mc, m_dir_d_b_obj.borrow()).unwrap();
@@ -4116,7 +4128,7 @@ mod tests {
                 let mctx_5d = add_e(
                     add_e(
                         add_d(
-                            add_d(mctx_assigned, inner_b_name, vec![h_obj.clone()], q_b_name.clone()),
+                            add_d(mctx_assigned.clone(), inner_b_name, vec![h_obj.clone()], q_b_name.clone()),
                             outer_b_name.clone(),
                             vec![f_obj],
                             p_b_name.clone(),
@@ -4127,12 +4139,85 @@ mod tests {
                     p_b_name,
                     inner_b_f_a_obj,
                 );
-                let outer_b_id_obj = mk_app(rt, mk_mvar(outer_b_name), id_lam_obj).unwrap();
+                let outer_b_id_obj = mk_app(rt, mk_mvar(outer_b_name), id_lam_obj.clone()).unwrap();
 
                 for (label, mc) in [("empty mctx", mctx.borrow()), ("populated mctx", mctx_5d.borrow())] {
                     let live_5d = instantiate_live_mvars(rt, mc, outer_b_id_obj.borrow()).unwrap();
                     assert!(eq(rt, live_5d.borrow(), a_obj.borrow(), false).unwrap(),
                         "5d ({label}): nested delayed application must substitute outer fvars before inner extra-arg beta");
+                }
+
+                // 5e. Pending write-back must invalidate Pass-1 cache and override stale Lean-context
+                // direct assignments for the written-back pending mvar:
+                // `?outer_e #[x] := ?p_e`, `?p_e := ?inner_e ?u`, `?inner_e #[y] := ?q_e`, `?q_e := fun z => z`,
+                // `?m_dir := fun f => f a`. After `?outer_e b` writes back `?p_e := fun z => z`,
+                // instantiating `?m_dir ?p_e` must retain `(fun z => z) a` (NOT reduce via stale `?p_e := ?inner_e ?u` to `a`).
+                let inner_e_e = rt.elab().m.new_mvar(bin_ty, crate::meta::MKind::SyntheticOpaque);
+                let crate::expr::E::MVar(inner_e_id) = rt.elab().m.st_ref().get(inner_e_e) else { unreachable!() };
+                let q_e_e = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                let crate::expr::E::MVar(q_e_id) = rt.elab().m.st_ref().get(q_e_e) else { unreachable!() };
+                rt.elab().m.assign_delayed(inner_e_id, vec![y_id], q_e_id);
+                rt.elab().m.assign(q_e_id, id_lam_nat);
+
+                let outer_e_e = rt.elab().m.new_mvar(bin_ty, crate::meta::MKind::SyntheticOpaque);
+                let crate::expr::E::MVar(outer_e_id) = rt.elab().m.st_ref().get(outer_e_e) else { unreachable!() };
+                let p_e_e = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                let crate::expr::E::MVar(p_e_id) = rt.elab().m.st_ref().get(p_e_e) else { unreachable!() };
+                rt.elab().m.assign_delayed(outer_e_id, vec![fx_id], p_e_id);
+                let inner_e_u_nat = rt.elab().m.st().app(inner_e_e, u_mvar);
+                rt.elab().m.assign(p_e_id, inner_e_u_nat);
+
+                let outer_e_b_nat = rt.elab().m.st().app(outer_e_e, b_fv);
+                let m_dir_p_e_nat = rt.elab().m.st().app(m_dir_e, p_e_e);
+                let snap_5e = rt.elab().m.save();
+                let _ = rt.elab().m.instantiate_mvars(outer_e_b_nat);
+                assert_eq!(rt.elab().m.assignment(p_e_id), Some(id_lam_nat),
+                    "native engine writes back ?p_e := fun z => z");
+                let ref_5e = rt.elab().m.instantiate_mvars(m_dir_p_e_nat);
+                let exp_5e_nat = rt.elab().m.st().app(id_lam_nat, a_fv);
+                assert_eq!(ref_5e, exp_5e_nat,
+                    "native engine retains (fun z => z) a for ?m ?p after write-back");
+                rt.elab().m.restore(snap_5e);
+
+                let outer_e_name = super::super::handles::mvar_name(&mut rt.host, outer_e_id);
+                let inner_e_name = super::super::handles::mvar_name(&mut rt.host, inner_e_id);
+                let p_e_name = super::super::handles::mvar_name(&mut rt.host, p_e_id);
+                let q_e_name = super::super::handles::mvar_name(&mut rt.host, q_e_id);
+                let inner_e_u_obj = mk_app(rt, mk_mvar(inner_e_name.clone()), u_obj).unwrap();
+                let mctx_5e = add_e(
+                    add_e(
+                        add_e(
+                            add_d(
+                                add_d(mctx_assigned, inner_e_name, vec![y_obj], q_e_name.clone()),
+                                outer_e_name.clone(),
+                                vec![fx_obj],
+                                p_e_name.clone(),
+                            ),
+                            q_e_name,
+                            id_lam_obj.clone(),
+                        ),
+                        p_e_name.clone(),
+                        inner_e_u_obj,
+                    ),
+                    m_dir_name.clone(),
+                    app_f_a_lam_obj,
+                );
+                let p_e_obj = mk_mvar(p_e_name);
+                let outer_e_b_obj = mk_app(rt, mk_mvar(outer_e_name), b_obj).unwrap();
+                let m_dir_p_e_obj = mk_app(rt, mk_mvar(m_dir_name), p_e_obj.clone()).unwrap();
+                let exp_5e_obj = mk_app(rt, id_lam_obj, a_obj).unwrap();
+
+                for (label, mc) in [("empty mctx", mctx.borrow()), ("populated mctx", mctx_5e.borrow())] {
+                    let snap = rt.elab().m.save();
+                    // Pre-warm Pass-1 cache with `?p_e` before `?outer_e b` writes it back.
+                    let _ = instantiate_live_mvars(rt, mc, p_e_obj.borrow()).unwrap();
+                    let _ = instantiate_live_mvars(rt, mc, outer_e_b_obj.borrow()).unwrap();
+                    assert_eq!(rt.elab().m.assignment(p_e_id), Some(id_lam_nat),
+                        "5e ({label}): ?outer_e b must write back ?p_e := fun z => z");
+                    let live_5e = instantiate_live_mvars(rt, mc, m_dir_p_e_obj.borrow()).unwrap();
+                    assert!(eq(rt, live_5e.borrow(), exp_5e_obj.borrow(), false).unwrap(),
+                        "5e ({label}): ?m ?p after pending write-back must retain (fun z => z) a");
+                    rt.elab().m.restore(snap);
                 }
             });
         }).unwrap().join().unwrap();

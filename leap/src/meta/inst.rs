@@ -567,14 +567,20 @@ impl Meta {
     }
 
     /// Outer-mode write-back of a normalized pending goal's assignment in its declaration's local
-    /// context (matching `DelayedPass2::get_assignment`).
-    pub fn normalize_pending_assignment(&mut self, mid: u32, new_val: Expr) {
+    /// context (matching `DelayedPass2::get_assignment`). Returns `true` if the stored assignment changed.
+    pub fn normalize_pending_assignment(&mut self, mid: u32, new_val: Expr) -> bool {
         if let Some(old) = self.assignment(mid)
             && old != new_val
         {
             let v = self.fvars_in_context(self.mdecl(mid).lctx, new_val);
-            self.reassign_pub(mid, v);
+            if v != old {
+                self.reassign_pub(mid, v);
+                self.delayed_wb_epoch += 1;
+                self.delayed_wb_mvars.insert(mid);
+                return true;
+            }
         }
+        false
     }
 
     /// Whether `e` mentions an unassigned (and not delayed-instantiable) metavariable.
@@ -2080,7 +2086,11 @@ impl<'a> DelayedPass2<'a> {
             let a_new = self.visit(a);
             if a_new != a {
                 let a_new = self.m.fvars_in_context(self.m.mdecl(mid).lctx, a_new);
-                self.m.reassign_pub(mid, a_new);
+                if a_new != a {
+                    self.m.reassign_pub(mid, a_new);
+                    self.m.delayed_wb_epoch += 1;
+                    self.m.delayed_wb_mvars.insert(mid);
+                }
                 return Some(a_new);
             }
             Some(a)

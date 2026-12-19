@@ -474,6 +474,9 @@ pub trait Core: 'static {
     fn num_lmvars(&self) -> usize;
     /// Revision of assignment presence, including delayed assignments and saved-state restores.
     fn assignment_revision(&self) -> u64;
+    fn delayed_wb_epoch(&self) -> u64;
+    fn has_delayed_writebacks(&self) -> bool;
+    fn is_delayed_written_back(&self, mid: u32) -> bool;
     /// Unique identifier for the current trail state (invariant under path compression).
     fn state_id(&self) -> u64;
     /// Monotonic counter incremented whenever assignments or declarations are undone or overwritten.
@@ -651,7 +654,7 @@ pub trait Core: 'static {
     fn instantiate_mvars(&mut self, e: Expr) -> Expr;
     fn instantiate_direct_pass1(&mut self, e: Expr) -> (Expr, bool);
     fn prenorm_delayed_pending(&mut self, mid: u32) -> bool;
-    fn normalize_pending_assignment(&mut self, mid: u32, new_val: Expr);
+    fn normalize_pending_assignment(&mut self, mid: u32, new_val: Expr) -> bool;
     fn instantiate_level(&mut self, l: Level) -> Level;
     fn normalize_level(&mut self, l: Level) -> Level;
     /// `Level.normLt u v` on the levels as they are, assigned metavariables included.
@@ -1734,6 +1737,15 @@ impl Core for Meta {
     fn assignment_revision(&self) -> u64 {
         Meta::assignment_revision(self)
     }
+    fn delayed_wb_epoch(&self) -> u64 {
+        Meta::delayed_wb_epoch(self)
+    }
+    fn has_delayed_writebacks(&self) -> bool {
+        Meta::has_delayed_writebacks(self)
+    }
+    fn is_delayed_written_back(&self, mid: u32) -> bool {
+        Meta::is_delayed_written_back(self, mid)
+    }
     fn state_id(&self) -> u64 {
         Meta::state_id(self)
     }
@@ -2127,7 +2139,7 @@ impl Core for Meta {
     fn prenorm_delayed_pending(&mut self, mid: u32) -> bool {
         Meta::prenorm_delayed_pending(self, mid)
     }
-    fn normalize_pending_assignment(&mut self, mid: u32, new_val: Expr) {
+    fn normalize_pending_assignment(&mut self, mid: u32, new_val: Expr) -> bool {
         Meta::normalize_pending_assignment(self, mid, new_val)
     }
     fn instantiate_level(&mut self, l: Level) -> Level {
