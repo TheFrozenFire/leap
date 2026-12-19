@@ -357,6 +357,22 @@ fn fixture_on_stock(files: &[(&str, &str)], on_stock: &[&str]) -> Project {
     project
 }
 
+/// A project of the fixture modules `files`, in import order, whose last module is expected to fail (so it has no
+/// stock reference export of its own, only its own header staged for the build graph).
+fn fixture_failing(files: &[(&str, &str)]) -> Project {
+    let project = Project::temporary(pinned_project(files[0].0));
+    for &(name, source) in files {
+        let path = project.0.join(name.replace('.', "/")).with_extension("lean");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
+    stage_inputs(&project, files, &[]);
+    for i in 0..files.len().saturating_sub(1) {
+        stock_reference(&project, files, &[], i);
+    }
+    project
+}
+
 /// A project of the fixture modules `files`, in import order, whose last module is expected to fail
 /// (e.g. an import conflict across siblings or behind a private import that `leapexport`'s `importAll`
 /// cannot export together), staging headers without requesting stock exports.
@@ -392,8 +408,8 @@ fn run_build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&s
     stderr
 }
 
-/// Build `project` into `out` with `--header-references` (keeping built fixture modules without stock `.bin`
-/// comparison or stand-in fallback); its standard error.
+/// Build `project` into `out` with `--header-references` (still comparing against stock binaries in `driver::finish`,
+/// but keeping built fixture modules when incompatible instead of substituting stand-ins); its standard error.
 fn run_build_header_references(project: &Project, out: &std::path::Path, target: &str, vars: &[(&str, PathBuf)]) -> String {
     let result = build_with(project, out, &["--header-references", target], vars);
     let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
