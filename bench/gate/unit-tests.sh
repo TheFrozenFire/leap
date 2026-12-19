@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# bench/gate/unit-tests.sh OUT: the elaborator's and lean-rt's unit tests (`cargo test --release --lib --bins`, every
-# binary run whatever another's tests did), each crate's output in OUT/unit-CRATE.log, into OUT/result.jsonl: a line per
+# bench/gate/unit-tests.sh OUT: the elaborator's and lean-rt's unit tests (`cargo test --release --lib --bins`), the
+# kernel's tests (`cargo test --release --locked`, its integration tests too) and, where kernel/Cargo.toml defines the
+# feature, the kernel's host-failure tests (`--features fault-injection --test cli`, unit kernel-faults), every binary
+# run whatever another's tests did, each unit's output in OUT/unit-UNIT.log, into OUT/result.jsonl: a line per
 # crate with cargo's exit status, its number of test binaries and of targets that did not compile (compileErrors), and a line per test binary with
 # its tests' outcomes and whether it reached libtest's summary. verdict.py fails a crate with a compiler error (some of
 # its tests did not compile, whatever the others did), whose cargo failed with no failing test to show for it, or that
@@ -13,14 +15,20 @@ failed=0
 repo=$(pwd)
 rm -rf "$out"
 mkdir -p "$out"
-for crate in leap leap/lean-rt; do
-  log=$out/unit-${crate##*/}.log
+units=(leap lean-rt kernel)
+grep -q '^fault-injection *=' "$repo/kernel/Cargo.toml" && units+=(kernel-faults)
+for unit in "${units[@]}"; do
+  case $unit in
+    leap) crate=leap args=(--lib --bins) ;;
+    lean-rt) crate=leap/lean-rt args=(--lib --bins --tests) ;;
+    kernel) crate=kernel args=(--locked) ;;
+    kernel-faults) crate=kernel args=(--locked --features fault-injection --test cli) ;;
+  esac
+  log=$out/unit-$unit.log
   status=0
-  extra=()
-  [ "$crate" = leap/lean-rt ] && extra=(--tests)
-  (cd "$repo" && cargo test --release --no-fail-fast --manifest-path "$crate/Cargo.toml" --lib --bins "${extra[@]}") > "$log" 2>&1 || status=$?
+  (cd "$repo" && cargo test --release --no-fail-fast --manifest-path "$crate/Cargo.toml" "${args[@]}") > "$log" 2>&1 || status=$?
   [ "$status" = 0 ] || failed=1
-  python3 - "$crate" "$status" "$log" >> "$out/result.jsonl" <<'PY'
+  python3 - "$unit" "$status" "$log" >> "$out/result.jsonl" <<'PY'
 # cargo's output: `Running unittests SRC (PATH)` starts a binary; libtest prints `test NAME ... ok|FAILED|ignored` per
 # test and `test result: ...` when the binary ends normally; cargo says `process didn't exit successfully` otherwise.
 import json, re, sys
