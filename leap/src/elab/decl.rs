@@ -490,6 +490,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn install_queued_aux(&mut self, d: &AuxDecl) {
+        self.note_decl_kernel(d.name);
         self.note_added(d.name);
         if self.async_proof {
             self.branch_decls.insert(d.name);
