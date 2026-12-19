@@ -4401,7 +4401,25 @@ pub(super) fn imported_constant_map<'a, C: Core>(rt: &mut Rt<H<C>>, consts: Ref<
             map
         }
     };
-    let kept = constants.cache.keep(map.into_obj());
+    let mut map_obj = map.into_obj();
+    if let Some(extra) = &constants.extra
+        && extra.values().any(|ci| ci.0.is_none())
+    {
+        let mut raw = map_obj
+            .borrow()
+            .downcast::<lean_rt::views::HashMapRaw<lean::Name, Any>>()
+            .expect("importedConstantMap is a HashMapRaw")
+            .to_owned();
+        drop(map_obj);
+        for (&n, ci) in extra.iter() {
+            if ci.0.is_none() {
+                let key = super::syntax::lean_name_owned(&mut rt.host, Name(n));
+                raw = maps::hashmap_raw_erase_name(raw, key.borrow());
+            }
+        }
+        map_obj = raw.erase();
+    }
+    let kept = constants.cache.keep(map_obj);
     constants.imported.set(kept.addr());
     Ok(kept)
 }
