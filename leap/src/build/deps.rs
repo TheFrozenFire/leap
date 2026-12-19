@@ -28,6 +28,9 @@ pub struct DependencySet {
     pub modules: Vec<Module>,
     /// How it lies over the toolchain, for a set `leap build` wrote over another; none for a toolchain's set.
     pub layers: Option<Layers>,
+    /// Sorted names of modules in this set whose constants came from a lossy binary reference stand-in, captured
+    /// under the manifest lock at load time.
+    pub(crate) lossy_modules: Vec<String>,
     /// Shared advisory reader lease on `dir/.readers.lock` (None on read-only sets) preventing concurrent
     /// [`DependencySet::update`] calls from unlinking artifacts still referenced by this loaded manifest.
     #[allow(dead_code)]
@@ -293,14 +296,16 @@ impl DependencySet {
     }
 
     fn load_with_cache(dir: &Path, use_cache: bool) -> DependencySet {
-        // Lock order: `.readers.lock` (SH) before `.update.lock` (SH), so metadata (`format`, `layers`, `modules.txt`)
-        // is read consistently and any artifacts named by `modules.txt` remain unpruned while `reader_lease` lives.
+        // Lock order: `.readers.lock` (SH) before `.update.lock` (SH), so metadata (`format`, `layers`, `modules.txt`,
+        // `lossy-modules.txt`) is read consistently and any artifacts named by `modules.txt` remain unpruned while
+        // `reader_lease` lives.
         let reader_lease = acquire_reader_lease(dir);
-        let (format, manifest, layers, cached_idx) = {
+        let (format, manifest, layers, raw_lossy, cached_idx) = {
             let _update_guard = lock_update(dir, false);
             let format = std::fs::read_to_string(dir.join("format")).unwrap_or_else(|e| panic!("{}: {e}", dir.join("format").display()));
             let manifest = std::fs::read_to_string(dir.join("modules.txt")).unwrap_or_else(|e| panic!("{}: {e}", dir.join("modules.txt").display()));
             let layers = Layers::read(dir);
+            let raw_lossy = std::fs::read_to_string(dir.join(LOSSY_MODULES)).ok();
             let toolchain = crate::artifact::toolchain();
             let manifest_hash = *blake3::hash(manifest.as_bytes()).as_bytes();
             let cached_idx = if use_cache {
@@ -311,7 +316,7 @@ impl DependencySet {
             } else {
                 None
             };
-            (format, manifest, layers, cached_idx)
+            (format, manifest, layers, raw_lossy, cached_idx)
         };
         let toolchain = crate::artifact::toolchain();
         let ours = crate::artifact::hex(&toolchain);
@@ -323,11 +328,12 @@ impl DependencySet {
             let first_ok = idx.modules.first().is_none_or(|m| crate::artifact::path(&store, &m.hash).is_file());
             let last_ok = idx.modules.last().is_none_or(|m| crate::artifact::path(&store, &m.hash).is_file());
             if first_ok && last_ok {
-                let modules = idx.modules.into_iter().map(|m| {
+                let modules: Vec<Module> = idx.modules.into_iter().map(|m| {
                     let path = crate::artifact::path(&store, &m.hash);
                     Module { directory: m.directory, header: m.header, hash: m.hash, path }
                 }).collect();
-                return DependencySet { dir: dir.to_path_buf(), modules, layers, reader_lease };
+                let lossy_modules = parse_lossy_modules(raw_lossy.as_deref(), &modules);
+                return DependencySet { dir: dir.to_path_buf(), modules, layers, lossy_modules, reader_lease };
             }
         }
         let modules = super::par::map(&lines, |line| {
@@ -353,7 +359,8 @@ impl DependencySet {
                 let _ = try_write_set_index(&cache_index_path(&manifest_hash), &idx);
             }
         }
-        DependencySet { dir: dir.to_path_buf(), modules, layers, reader_lease }
+        let lossy_modules = parse_lossy_modules(raw_lossy.as_deref(), &modules);
+        DependencySet { dir: dir.to_path_buf(), modules, layers, lossy_modules, reader_lease }
     }
 
     /// The set's modules that the stock export `export` lists (its `modules.txt`): a project's pinned export is the
@@ -370,7 +377,8 @@ impl DependencySet {
             }
         }
         assert!(self.layers.is_none(), "{}: a probe's set is a toolchain's", self.dir.display());
-        DependencySet { dir: self.dir, modules, layers: None, reader_lease: self.reader_lease }
+        let lossy_modules = self.lossy_modules.into_iter().filter(|m| kept.contains(m.as_str())).collect();
+        DependencySet { dir: self.dir, modules, layers: None, lossy_modules, reader_lease: self.reader_lease }
     }
 
     /// The set without `module`, which none of its other modules imports: a probe builds it ([`super::layout::Layout::probe`]).
@@ -380,7 +388,8 @@ impl DependencySet {
             panic!("{}: {} imports {module}, which a probe builds", self.dir.display(), m.header.module);
         }
         assert!(self.layers.is_none(), "{}: a probe's set is a toolchain's", self.dir.display());
-        DependencySet { dir: self.dir, modules, layers: None, reader_lease: self.reader_lease }
+        let lossy_modules = self.lossy_modules.into_iter().filter(|m| m != module).collect();
+        DependencySet { dir: self.dir, modules, layers: None, lossy_modules, reader_lease: self.reader_lease }
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {
@@ -388,18 +397,8 @@ impl DependencySet {
     }
 
     /// The sorted names of modules in this set whose constants came from a lossy binary reference stand-in.
-    pub fn lossy_modules(&self) -> Vec<String> {
-        let Ok(text) = std::fs::read_to_string(self.dir.join(LOSSY_MODULES)) else {
-            return Vec::new();
-        };
-        let present: rustc_hash::FxHashSet<&str> = self.names().collect();
-        let mut out: Vec<String> = text.lines()
-            .filter(|l| !l.is_empty() && present.contains(l))
-            .map(str::to_owned)
-            .collect();
-        out.sort();
-        out.dedup();
-        out
+    pub fn lossy_modules(&self) -> &[String] {
+        &self.lossy_modules
     }
 
     /// The set's identity: its modules' artifact hashes in build order.
@@ -902,8 +901,20 @@ pub fn from_build(out: &Path, base: &Path, set: &Path) {
     DependencySet::write_from_stores_with_lossy(set, &base, &[out_store.as_path(), user_store.as_path()], &modules, &lossy, &base.dir.join("head.jsonl"), None);
 }
 
+fn parse_lossy_modules(raw: Option<&str>, modules: &[Module]) -> Vec<String> {
+    let Some(text) = raw else { return Vec::new() };
+    let present: rustc_hash::FxHashSet<&str> = modules.iter().map(|m| m.header.module.as_str()).collect();
+    let mut out: Vec<String> = text.lines()
+        .filter(|l| !l.is_empty() && present.contains(l))
+        .map(str::to_owned)
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 fn format_lossy_modules(base: &DependencySet, extra_lossy: &[String]) -> Option<String> {
-    let mut lossy = base.lossy_modules();
+    let mut lossy = base.lossy_modules().to_vec();
     lossy.extend(extra_lossy.iter().cloned());
     if lossy.is_empty() {
         return None;
@@ -1277,7 +1288,7 @@ mod tests {
         let set1 = dir.join("set1");
         from_build(&out, &empty_dir, &set1);
         let loaded1 = DependencySet::load(&set1);
-        assert_eq!(loaded1.lossy_modules(), vec!["RefStandInMod".to_string()]);
+        assert_eq!(loaded1.lossy_modules(), &["RefStandInMod".to_string()]);
 
         // Updating a layered set over `set1` preserves `set1`'s lossy module list while keeping new built modules lossless.
         let extra_store = dir.join("extra-store");
@@ -1287,7 +1298,26 @@ mod tests {
         let set2 = dir.join("set2");
         DependencySet::update(&set2, &loaded1, &[&extra_store], &[("ExtraBuilt".into(), h_extra)], &head);
         let loaded2 = DependencySet::load(&set2);
-        assert_eq!(loaded2.lossy_modules(), vec!["RefStandInMod".to_string()]);
+        assert_eq!(loaded2.lossy_modules(), &["RefStandInMod".to_string()]);
+
+        // Updating `set2` in place over a lossless base must not mutate the already-loaded `loaded2` handle's
+        // captured lossy list while fresh loads observe the updated lossless sidecar.
+        let empty_loaded = DependencySet::load(&empty_dir);
+        DependencySet::update(
+            &set2,
+            &empty_loaded,
+            &[&store, &extra_store],
+            &[
+                ("BuiltMod".into(), h_built),
+                ("OleanMod".into(), h_olean),
+                ("RefStandInMod".into(), h_ref),
+                ("ExtraBuilt".into(), h_extra),
+            ],
+            &head,
+        );
+        assert_eq!(loaded2.lossy_modules(), &["RefStandInMod".to_string()]);
+        let loaded2_after = DependencySet::load(&set2);
+        assert!(loaded2_after.lossy_modules().is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

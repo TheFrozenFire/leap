@@ -3968,7 +3968,7 @@ fn find_adopted_const_indices(
                 let mut sink = super::const_section::MutStoreSink { st: &mut meta.st, persist: false, renamed: &empty };
                 sec.decode_const(const_idx as usize, None, &mut sink, &mut decode_memo)
             };
-            if meta.can_adopt_const_at(existing, &c) {
+            if meta.can_adopt_const_at_in(Some(index), Some(&loaded), existing, &c) {
                 skip.insert(const_idx);
             }
         }
@@ -5248,7 +5248,7 @@ mod tests {
             stock: vec![0; 4], files: vec![PathBuf::new(); 4], module: vec![true; 4],
             unbuildable: Default::default(), sourceless: vec![false; 4], oleans: vec![None; 4],
         };
-        let set = super::super::deps::DependencySet { dir: PathBuf::new(), modules: vec![], layers: None, reader_lease: None };
+        let set = super::super::deps::DependencySet { dir: PathBuf::new(), modules: vec![], layers: None, lossy_modules: vec![], reader_lease: None };
         let mut modules = crate::modules::Modules::empty();
         let mut names = crate::name::Names::new();
         for (k, name) in layout.names.iter().enumerate() {
@@ -5523,7 +5523,7 @@ mod tests {
             sourceless: vec![false; n],
             oleans: vec![None; n],
         };
-        let empty_set = super::super::deps::DependencySet { dir: dir.clone(), modules: Vec::new(), layers: None, reader_lease: None };
+        let empty_set = super::super::deps::DependencySet { dir: dir.clone(), modules: Vec::new(), layers: None, lossy_modules: Vec::new(), reader_lease: None };
         let artifacts = super::super::artifacts::Artifacts::new(store_dir.clone(), &empty_set, &layout, Vec::new());
         let base = empty_set.toolchain_key();
 

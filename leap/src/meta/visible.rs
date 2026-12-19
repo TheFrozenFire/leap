@@ -505,24 +505,39 @@ impl Meta {
         let m = modules.current.expect("adopt_stand_in_const outside a module");
         let loaded = self.loaded.clone().unwrap_or_else(|| modules.loaded(m));
         let visible = self.visible.clone().unwrap_or_else(|| modules.visible(m));
-        let Some(adoption) = self.check_stand_in_adoption(m, &loaded, &visible, c, export, replay, false)? else {
+        let Some(mut adoption) = self.check_stand_in_adoption(m, &loaded, &visible, c, export, replay, false)? else {
             return Ok(None);
         };
         let record_exact = self.modules.as_ref().is_some_and(|ms| ms.is_lossy(ms.of_const(adoption.index)) && !ms.is_lossy(m));
-        let exact_const = record_exact.then(|| {
-            let ty = self.st.persist(c.ty).expect("the persistent segment is full");
-            Const { ty, ..adoption.installed.clone() }
-        });
+        if record_exact {
+            // Preserve the lossless adopter's exact signature on both the in-memory witness and the serialized
+            // output while keeping the already-checked installed body.
+            adoption.installed.ty = self.st.persist(c.ty).expect("the persistent segment is full");
+        }
         let modules = self.modules.as_mut().expect("modules");
-        modules.adopt(m, adoption.index, exact_const.as_ref().unwrap_or(&adoption.installed), adoption.export);
+        modules.adopt(m, adoption.index, &adoption.installed, adoption.export);
         self.env.point(adoption.index);
         self.environment_generation += 1;
         Ok(Some(adoption))
     }
 
     /// Whether `c` matches the loaded environment constant at index `i` closely enough to be adopted
-    /// (`subsumesInfo`: same universe parameters, safety, kind, value, and alpha-equivalent type).
+    /// (`subsumesInfo`: same universe parameters, safety, kind, value, and exact/alpha-equivalent type)
+    /// in the currently entered module.
     pub fn can_adopt_const_at(&mut self, i: usize, c: &Const) -> bool {
+        let cur = self.modules.as_ref().and_then(|ms| ms.current);
+        let (same_value, ty, k) = self.prepare_adopt_check(i, c);
+        same_value && c.lparams == k.lparams && c.unsafe_ == k.unsafe_ && self.matches_slot_ty(self.loaded.as_ref(), i, k.ty, ty, cur, false)
+    }
+
+    /// Like [`Meta::can_adopt_const_at`], evaluated for explicit target module `m` and its import closure `loaded`
+    /// (independent of whichever module `self` last entered).
+    pub fn can_adopt_const_at_in(&mut self, m: Option<u32>, loaded: Option<&ModuleSet>, i: usize, c: &Const) -> bool {
+        let (same_value, ty, k) = self.prepare_adopt_check(i, c);
+        same_value && c.lparams == k.lparams && c.unsafe_ == k.unsafe_ && self.matches_slot_ty(loaded, i, k.ty, ty, m, false)
+    }
+
+    fn prepare_adopt_check(&mut self, i: usize, c: &Const) -> (bool, Expr, Const) {
         let k = self.env.at(&self.st, i).clone();
         let st = &mut self.st;
         let mut persist = |e: Expr| st.persist(e).expect("the persistent segment is full");
@@ -533,10 +548,28 @@ impl Meta {
             (Kind::Opaque { value: a, all: x }, Kind::Opaque { value: b, all: y }) => x == y && persist(*a) == *b,
             _ => false,
         };
-        // `subsumesInfo`: types compare by Lean's `Expr` equality when both sides are lossless.
         let ty = persist(c.ty);
-        let cur = self.modules.as_ref().and_then(|ms| ms.current);
-        same_value && c.lparams == k.lparams && c.unsafe_ == k.unsafe_ && self.matches_slot_ty(self.loaded.as_ref(), i, k.ty, ty, cur, false)
+        (same_value, ty, k)
+    }
+
+    /// Update the current module's export view for an already-loaded constant `n` without re-checking its type or
+    /// overwriting any recorded exact lossless adopter signature.
+    pub fn set_const_export(&mut self, n: Name, export: Exported) -> bool {
+        let Some(i) = self.loaded_copy(n) else { return false };
+        let Some(modules) = &mut self.modules else { return false };
+        let Some(m) = modules.current else { return false };
+        modules.set_export(m, i, export);
+        self.env.point(i);
+        self.environment_generation += 1;
+        true
+    }
+
+    /// Exact lossless type recorded when the current lossless module adopted a lossy owner's constant `n`.
+    pub fn current_adopted_exact_ty(&self, n: Name) -> Option<Expr> {
+        let i = self.loaded_copy(n)?;
+        let modules = self.modules.as_ref()?;
+        let m = modules.current?;
+        modules.adopted_exact_ty(m, i)
     }
     /// Take up `c`, a constant the current module realizes, as the environment's constant of its name when a module
     /// its environment has added an identical one (Lean merges such realizations on import), exported as `export`:
@@ -1000,6 +1033,9 @@ impl Meta {
         let mut check_slots = |name: Name, is: &[u32]| {
             let mut copies: Vec<(u32, u32, &Const, bool, Expr, u32)> = Vec::new();
             for &i in is {
+                if !modules.has_ranked_visible_holder(visible, rank, m, i as usize) {
+                    continue;
+                }
                 for (holder, c, lossy, ty) in modules.seen_holders(visible, i as usize, self.env.at(&self.st, i as usize)) {
                     let Some(&r) = rank.get(holder as usize) else { continue };
                     if holder == m || r == u32::MAX { continue; }
@@ -1043,7 +1079,7 @@ impl Meta {
         // Also check single-slot constants where multiple lossless modules adopted the same lossy owner's slot
         // with distinct exact signatures.
         for slot in modules.adopted_exact_slots() {
-            let name = self.env.at(&self.st, slot).name;
+            let name = self.env.name_at(slot);
             if !self.env.is_repeated(name) {
                 check_slots(name, &[slot as u32]);
             }
@@ -1481,7 +1517,7 @@ mod tests {
         let mp_id = modules.add_module(mid_priv, &[(lp_id, false, false, false)], true);
         let ah_id = modules.add_module(adopter_have, &[(mp_id, true, false, false)], true);
         let al_id = modules.add_module(adopter_let, &[(mp_id, true, false, false)], true);
-        modules.add_module(downstream_d, &[(ah_id, true, false, false)], true);
+        let dd_id = modules.add_module(downstream_d, &[(ah_id, true, false, false)], true);
         modules.add_module(imp_adopter_c, &[(ah_id, true, false, false), (c_id, true, false, false)], true);
         modules.add_module(imp_both_adopters, &[(ah_id, true, false, false), (al_id, true, false, false)], true);
         modules.mark_lossy(b_id);
@@ -1500,12 +1536,19 @@ mod tests {
         assert!(conflict.contains("import C failed, environment already contains 'T' from A"), "{conflict}");
 
         // 2. Lossless `AdopterHave` (`have`) adopting a private lossy `LossyPriv` (`let`) slot preserves its exact
-        //    signature for downstream adoption checks and importer conflict checks.
+        //    signature on serialized stand-in adoption, across form-only export updates, and for downstream adoption
+        //    and importer conflict checks.
         meta.enter_module(lossy_priv);
         meta.add_const(u_let.clone(), Exported::AsIs);
         let idx_u = meta.env.index_of(u_name).unwrap();
         meta.enter_module(adopter_have);
-        assert!(meta.adopt_const(&u_have, Exported::AsIs));
+        let stand_in_adoption = meta.adopt_stand_in_const(&u_have, Exported::AsIs, false).unwrap().unwrap();
+        assert_eq!(stand_in_adoption.installed.ty, have_ty, "serialized stand-in adoption must retain lossless adopter type");
+        assert_eq!(meta.current_adopted_exact_ty(u_name), Some(have_ty));
+        assert!(meta.set_const_export(u_name, Exported::Axiom));
+        assert_eq!(meta.modules.as_ref().unwrap().exported_form(ah_id, idx_u), Some(Exported::Axiom));
+        assert_eq!(meta.current_adopted_exact_ty(u_name), Some(have_ty));
+        assert!(meta.set_const_export(u_name, Exported::AsIs));
         // Downstream lossless `DownstreamD` importing `AdopterHave` must reject adopting `let` over `have`.
         meta.enter_module(downstream_d);
         assert!(!meta.can_adopt_const_at(idx_u, &u_let));
@@ -1516,6 +1559,9 @@ mod tests {
         meta.enter_module(adopter_let);
         assert!(meta.adopt_const(&u_let, Exported::AsIs));
         assert!(!meta.env.is_repeated(u_name));
+        // Explicit target-module repack check for `DownstreamD` must still reject `let` while `AdopterLet` is current.
+        let dd_loaded = meta.modules.as_mut().unwrap().loaded(dd_id);
+        assert!(!meta.can_adopt_const_at_in(Some(dd_id), Some(&dd_loaded), idx_u, &u_let));
         meta.enter_module(imp_both_adopters);
         let conflict = meta.import_conflict().expect("lossless adopters with mismatched nonDep must conflict");
         assert!(conflict.contains("import AdopterLet failed, environment already contains 'U' from AdopterHave"), "{conflict}");

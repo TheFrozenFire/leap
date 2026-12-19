@@ -1013,29 +1013,33 @@ mod tests {
         std::fs::create_dir_all(&sparse_dir).unwrap();
 
         let write_common = |d: &Path| {
-            std::fs::write(d.join("modules.txt"), "ModExact\nModLossy\n").unwrap();
-            std::fs::write(d.join("imports.txt"), "\n0p\n").unwrap();
-            std::fs::write(d.join("visibility.jsonl"), "{\"module\":true}\n{\"module\":true}\n").unwrap();
+            std::fs::write(d.join("modules.txt"), "ModExact\nModLossy\nelab.«13407»\n").unwrap();
+            std::fs::write(d.join("imports.txt"), "\n0p\n0p\n").unwrap();
+            std::fs::write(d.join("visibility.jsonl"), "{\"module\":true}\n{\"module\":true}\n{\"module\":true}\n").unwrap();
             let recs = [
+                crate::env::ModuleRec { hash: 0, bounds: [0; 8] },
                 crate::env::ModuleRec { hash: 0, bounds: [0; 8] },
                 crate::env::ModuleRec { hash: 0, bounds: [0; 8] },
             ];
             std::fs::write(d.join("modules.bin"), bytemuck::cast_slice(&recs)).unwrap();
         };
 
-        // 1. Artifact snapshot with `lossy-modules.txt`: only `ModLossy` is lossy across both cold and cached loads.
+        // 1. Artifact snapshot with `lossy-modules.txt`: only listed modules (including escaped numeric components)
+        //    are lossy across both cold and cached loads.
         write_common(&art_dir);
         std::fs::write(art_dir.join("export-format"), "leap-artifact-test\n").unwrap();
-        std::fs::write(art_dir.join(crate::build::deps::LOSSY_MODULES), "ModLossy\n").unwrap();
+        std::fs::write(art_dir.join(crate::build::deps::LOSSY_MODULES), "ModLossy\nelab.«13407»\n").unwrap();
         let env = Env::new(Vec::new());
         let mut names = Names::new();
         let cold = Modules::load_cached(&art_dir, &mut names, &env);
         assert!(!cold.is_lossy(0));
         assert!(cold.is_lossy(1));
+        assert!(cold.is_lossy(2));
         let mut names2 = Names::new();
         let warm = Modules::load_cached(&art_dir, &mut names2, &env);
         assert!(!warm.is_lossy(0));
         assert!(warm.is_lossy(1));
+        assert!(warm.is_lossy(2));
 
         // 2. Sparse binary reference export omits `export-format` but has non-empty `nodes.bin`: all base modules lossy.
         write_common(&sparse_dir);
@@ -1044,10 +1048,12 @@ mod tests {
         let sparse_cold = Modules::load_cached(&sparse_dir, &mut names3, &env);
         assert!(sparse_cold.is_lossy(0));
         assert!(sparse_cold.is_lossy(1));
+        assert!(sparse_cold.is_lossy(2));
         let mut names4 = Names::new();
         let sparse_warm = Modules::load_cached(&sparse_dir, &mut names4, &env);
         assert!(sparse_warm.is_lossy(0));
         assert!(sparse_warm.is_lossy(1));
+        assert!(sparse_warm.is_lossy(2));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1534,7 +1540,7 @@ impl Modules {
                 let by_module = ModuleConstIndex::from_owners(saved.of_const.iter().copied(), saved.names.len());
                 let adopted_bits = build_adopted_bits(&saved.adopted);
                 let base_lossy_until = if Self::is_lossy_snapshot(dir) { saved.names.len() as u32 } else { 0 };
-                let lossy_stand_ins = Self::read_lossy_modules(dir, &saved.names, names).into();
+                let lossy_stand_ins = Self::read_lossy_modules(dir, &by_name, names).into();
                 Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), names: saved.names, by_name, imports: saved.imports,
                     is_module: saved.is_module, of_const: saved.of_const, by_module, form: saved.form, axioms, adopted: saved.adopted, adopted_bits,
                     base_lossy_until, lossy_stand_ins, adopted_exact_ty: Default::default(), state_gen: next_module_id() }
@@ -1618,8 +1624,8 @@ impl Modules {
         assert_eq!(is_module.len(), imports.len(), "visibility.jsonl and imports.txt of different exports");
         let by_module = ModuleConstIndex::from_owners(of_const.iter().copied(), module_names.len());
         let base_lossy_until = if Self::is_lossy_snapshot(dir) { module_names.len() as u32 } else { 0 };
-        let lossy_stand_ins = Self::read_lossy_modules(dir, &module_names, names).into();
-        Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), names: module_names.into(), by_name, imports: imports.into(), is_module: is_module.into(), of_const: of_const.into(), by_module, form: form.into(), axioms: Axioms::from_indices(deferred_axioms), adopted_bits: build_adopted_bits(&adopted), adopted: adopted.into(), base_lossy_until, lossy_stand_ins, adopted_exact_ty: Default::default(), state_gen: next_module_id() }
+        let lossy_stand_ins = Self::read_lossy_modules(dir, &by_name, names).into();
+        Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), names: module_names.into(), by_name: by_name.into(), imports: imports.into(), is_module: is_module.into(), of_const: of_const.into(), by_module, form: form.into(), axioms: Axioms::from_indices(deferred_axioms), adopted_bits: build_adopted_bits(&adopted), adopted: adopted.into(), base_lossy_until, lossy_stand_ins, adopted_exact_ty: Default::default(), state_gen: next_module_id() }
     }
     fn is_lossy_snapshot(dir: &Path) -> bool {
         match crate::env::export_format(dir) {
@@ -1629,18 +1635,18 @@ impl Modules {
             Err(_) => false,
         }
     }
-    fn read_lossy_modules(dir: &Path, module_names: &[Name], names: &Names) -> rustc_hash::FxHashSet<u32> {
+    fn read_lossy_modules(dir: &Path, by_name: &FxHashMap<Name, u32>, names: &mut Names) -> rustc_hash::FxHashSet<u32> {
         let Ok(text) = std::fs::read_to_string(dir.join(crate::build::deps::LOSSY_MODULES)) else {
             return Default::default();
         };
-        let wanted: rustc_hash::FxHashSet<&str> = text.lines().filter(|l| !l.is_empty()).collect();
-        if wanted.is_empty() {
-            return Default::default();
-        }
         let mut out = rustc_hash::FxHashSet::default();
-        for (i, &n) in module_names.iter().enumerate() {
-            if wanted.contains(names.display(n).to_string().as_str()) {
-                out.insert(i as u32);
+        for line in text.lines() {
+            if line.is_empty() {
+                continue;
+            }
+            let n = crate::meta::discr::parse_name(names, line);
+            if let Some(&m) = by_name.get(&n) {
+                out.insert(m);
             }
         }
         out
@@ -1666,6 +1672,13 @@ impl Modules {
         slots.sort_unstable();
         slots.dedup();
         slots
+    }
+    /// Exact lossless type recorded when lossless adopter `m` adopted lossy slot `i`.
+    pub(crate) fn adopted_exact_ty(&self, m: u32, i: usize) -> Option<crate::expr::Expr> {
+        if self.adopted_exact_ty.is_empty() || self.is_lossy(m) {
+            return None;
+        }
+        self.adopted_exact_ty.get(&(i as u32, m)).copied()
     }
     /// Exact lossless types recorded for loaded lossless adopters of constant slot `i`.
     pub(crate) fn exact_adopter_tys(&self, loaded: Option<&ModuleSet>, i: usize) -> Vec<crate::expr::Expr> {
@@ -1915,6 +1928,21 @@ impl Modules {
             } else if !self.adopted_exact_ty.is_empty() {
                 self.adopted_exact_ty.remove(&(i as u32, m));
             }
+        }
+        self.state_gen = next_module_id();
+    }
+    /// Update module `m`'s export form for constant `i` without altering any recorded exact adopter signature.
+    pub(crate) fn set_export(&mut self, m: u32, i: usize, export: Exported) {
+        if self.of_const[i] == m {
+            self.form[i] = export;
+        } else {
+            let owners = self.adopted.entry(i as u32).or_default();
+            if let Some((_, form)) = owners.iter_mut().find(|(owner, _)| *owner == m) {
+                *form = export;
+            } else {
+                owners.push((m, export));
+            }
+            set_adopted_bit(&mut self.adopted_bits, i);
         }
         self.state_gen = next_module_id();
     }
@@ -2177,6 +2205,27 @@ impl Modules {
             adopters
                 .iter()
                 .any(|&(m, form)| loaded.contains(m) && (form == Exported::AsIs || !self.is_module[m as usize]))
+        })
+    }
+
+    /// Cheap pre-check whether constant slot `i` has any holder (owner or adopter) other than `current` that is
+    /// both ranked in `rank` and visible in `v`, without decoding the constant record.
+    pub(crate) fn has_ranked_visible_holder(&self, v: &ModuleSet, rank: &[u32], current: u32, i: usize) -> bool {
+        let holder_visible = |h: u32, form: Exported| {
+            if h == current || rank.get(h as usize).copied().unwrap_or(u32::MAX) == u32::MAX {
+                return false;
+            }
+            match v.access(h) {
+                0 => false,
+                3 => true,
+                _ => !self.is_module[h as usize] || form != Exported::Absent,
+            }
+        };
+        if holder_visible(self.of_const[i], self.form[i]) {
+            return true;
+        }
+        self.has_adopted(i) && self.adopted.get(&(i as u32)).is_some_and(|adopters| {
+            adopters.iter().any(|&(a, f)| holder_visible(a, f))
         })
     }
 

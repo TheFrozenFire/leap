@@ -1971,7 +1971,7 @@ fn deps_snapshot_with_hook(
         let mut h = blake3::Hasher::new();
         h.update(&set.key());
         h.update(b"\0lossy-modules\0");
-        for m in &lossy_modules {
+        for m in lossy_modules {
             h.update(m.as_bytes());
             h.update(b"\n");
         }
