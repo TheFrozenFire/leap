@@ -180,6 +180,16 @@ macro "badCheckThenExample" : command => `(
 
 badCheckThenExample
 
+-- Example that logs its own non-fatal error still reports its kernel refusal (both async and sync).
+example : True := by
+  run_tac Lean.logError "EX_BODY_ERROR"
+  exact levelsBad
+
+set_option Elab.async false in
+example : True := by
+  run_tac Lean.logError "EX_BODY_ERROR_SYNC"
+  exact levelsBad
+
 -- Same macro under outer `Elab.async false`: linters run in place before async proof tasks/refusals.
 set_option Elab.async false
 

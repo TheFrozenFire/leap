@@ -179,14 +179,12 @@ impl<C: Core> Elab<C> {
             me.with_core_messages(|me| {
                 me.in_example = true;
                 let r = f(me).and_then(|()| me.after_compilation());
-                // Check an elaborated example before discarding its environment. An example with elaboration
-                // errors already has its diagnostic.
+                // Check an elaborated example before discarding its environment, even if its body
+                // logged a non-fatal error (Lean still runs `addDecl` on the elaborated example).
                 let check = me.scope_option("debug.skipKernelTC").as_deref() != Some("true");
                 r.and_then(|()| {
-                    if !check || me.has_errors()? {
+                    if !check {
                         Ok(())
-                    } else if me.m.opts().elab_async && !me.meta_loaded() {
-                        me.in_task_log(|me| me.report_command_kernel_refusals(0))
                     } else {
                         me.report_command_kernel_refusals(0)
                     }
