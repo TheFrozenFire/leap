@@ -682,6 +682,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn note_added(&mut self, n: crate::name::Name) {
         let reference = self.get_ref().clone();
         self.decl_refs.insert(n, reference);
+        self.decl_kernel.insert(n, (self.m.opts().elab_async, self.task_logs.len()));
         if self.suppress_elab_errors {
             self.suppressed_decls.insert(n);
         }

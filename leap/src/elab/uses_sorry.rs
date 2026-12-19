@@ -111,9 +111,25 @@ impl<C: Core> Elab<C> {
     /// proof task's and its children's messages (the kernel check is the task's last child, after `addDecl`'s
     /// `sorry` warning), and those of no task's theorem after them all.
     pub(crate) fn report_task_logs_with(&mut self, start: usize, mut refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<()> {
-        // The refusals to report once the log at an index (a proof task's last child, or the task) is reported.
+        // The refusals to report once the log at an index (a proof task's last child, or the task) is reported, and
+        // before it: a declaration's kernel task comes after the task logs there were when it was added.
         let mut after: Vec<(usize, Vec<crate::kernel::worker::Refusal>)> = Vec::new();
+        // A proof task's theorem is checked as its last child, whatever it was added in.
+        let proofs: Vec<crate::name::Name> = self.task_logs[start..].iter().filter_map(|log| log.task_decl).collect();
+        let mut before: Vec<(usize, crate::kernel::worker::Refusal)> = Vec::new();
+        for r in std::mem::take(&mut refusals) {
+            let name = r.name(self.m.st());
+            match self.declared_after_tasks(name) {
+                Some(at) if at >= start && !proofs.contains(&name) => before.push((at - start, r)),
+                _ => refusals.push(r),
+            }
+        }
         for (i, mut log) in self.task_logs.split_off(start).into_iter().enumerate() {
+            let (due, later): (Vec<_>, Vec<_>) = before.into_iter().partition(|(at, _)| *at <= i);
+            before = later;
+            if !due.is_empty() {
+                self.report_kernel_refusals_in_command(due.into_iter().map(|(_, r)| r).collect(), consts)?;
+            }
             let tasks = log.snapshot_tasks.take();
             if let Some(decl) = log.task_decl {
                 let (own, rest): (Vec<_>, Vec<_>) = refusals.into_iter().partition(|r| r.name(self.m.st()) == decl);
@@ -134,6 +150,7 @@ impl<C: Core> Elab<C> {
         for (_, own) in after {
             refusals.extend(own);
         }
+        refusals.extend(before.into_iter().map(|(_, r)| r));
         if !refusals.is_empty() {
             self.report_kernel_refusals_in_command(refusals, consts)?;
         }

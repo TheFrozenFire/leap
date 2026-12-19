@@ -462,6 +462,9 @@ pub struct Elab<C: Core> {
     module_messages: log::ModuleMessages,
     /// Where each declaration the module added was added (`addDecl`'s reference), for the kernel's later refusal.
     decl_refs: rustc_hash::FxHashMap<Name, Syntax>,
+    /// Where `addDecl` added each declaration, for its kernel check (Lean's `addDecl` task under `Elab.async`): whether
+    /// `Elab.async` was set, and the number of the command's task logs then (the task comes after them).
+    decl_kernel: rustc_hash::FxHashMap<Name, (bool, usize)>,
     /// The declarations added while elaboration errors were suppressed (after a parse error), whose kernel refusal
     /// Lean's `addDecl` logs into the suppressed log.
     suppressed_decls: rustc_hash::FxHashSet<Name>,
@@ -834,10 +837,14 @@ pub struct Elab<C: Core> {
 
 
 impl<C: Core> Elab<C> {
-    /// Whether the declaration `n` the file's commands added was added under `Elab.async` (its own options), the
-    /// command's options for one without its own.
+    /// Whether the declaration `n` was added under `Elab.async`, its kernel check then a task of its own.
     pub(crate) fn declared_async(&self, n: Name) -> bool {
-        self.declaration_options.get(&n).map_or(self.m.opts().elab_async, |(opts, _)| opts.elab_async)
+        self.decl_kernel.get(&n).map_or(self.m.opts().elab_async, |&(asynchronous, _)| asynchronous)
+    }
+
+    /// The number of the command's task logs when `n` was added: its kernel check's task comes after them.
+    pub(crate) fn declared_after_tasks(&self, n: Name) -> Option<usize> {
+        self.decl_kernel.get(&n).map(|&(_, tasks)| tasks)
     }
 
     /// Roll the auxiliary declarations, auxiliary lemmas and module matchers back to these lengths.
@@ -972,6 +979,7 @@ impl<C: Core> Elab<C> {
             trace_floor: 0,
             module_messages: Default::default(),
             decl_refs: Default::default(),
+            decl_kernel: Default::default(),
             suppressed_decls: Default::default(),
             k,
             scope: Scope::default(),

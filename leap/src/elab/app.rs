@@ -65,6 +65,7 @@ pub(crate) struct CommandElabSnapshot {
     file_namespaces: rustc_hash::FxHashSet<Name>,
     new_namespaces: Vec<Name>,
     decl_refs: rustc_hash::FxHashMap<Name, Syntax>,
+    decl_kernel: rustc_hash::FxHashMap<Name, (bool, usize)>,
     suppressed_decls: rustc_hash::FxHashSet<Name>,
     refused_consts: Vec<Name>,
     declaration_options: rustc_hash::FxHashMap<Name, (crate::meta::Opts, super::lean_meta::ScopeOptions)>,
@@ -507,6 +508,7 @@ impl<C: Core> Elab<C> {
             file_namespaces: self.file_namespaces.clone(),
             new_namespaces: self.new_namespaces.clone(),
             decl_refs: self.decl_refs.clone(),
+            decl_kernel: self.decl_kernel.clone(),
             suppressed_decls: self.suppressed_decls.clone(),
             refused_consts: self.refused_consts.clone(),
             declaration_options: self.declaration_options.clone(),
@@ -547,6 +549,7 @@ impl<C: Core> Elab<C> {
         self.file_namespaces = s.file_namespaces.clone();
         self.new_namespaces = s.new_namespaces.clone();
         self.decl_refs = s.decl_refs.clone();
+        self.decl_kernel = s.decl_kernel.clone();
         self.suppressed_decls = s.suppressed_decls.clone();
         self.refused_consts = s.refused_consts.clone();
         self.declaration_options = s.declaration_options.clone();
