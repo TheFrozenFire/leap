@@ -69,6 +69,11 @@ impl<C: Core> Elab<C> {
             self.task_logs.push(log);
         }
         let outer_traces = std::mem::take(&mut self.traces);
+        let slot = (!lean_caller).then(|| {
+            let slot = self.task_logs.len();
+            self.task_logs.push(super::log::MessageLog::default());
+            slot
+        });
         let nested = self.task_logs.len();
         let output = self.start_output(self.get_ref().head_pos().unwrap_or(0));
         let r = f(self);
@@ -86,9 +91,7 @@ impl<C: Core> Elab<C> {
         if lean_caller {
             self.append_native_snapshot_task(task)?;
         } else {
-            let children = self.task_logs.split_off(nested);
-            self.task_logs.push(task);
-            self.task_logs.extend(children);
+            self.task_logs[slot.expect("reserved task log slot")] = task;
         }
         r
     }
@@ -141,6 +144,13 @@ impl<C: Core> Elab<C> {
             self.append_task_messages(log)?;
             if let Some(tasks) = tasks {
                 self.report_snapshot_tasks(tasks).map_err(crate::meta::Ex::error)?;
+            }
+            // Refusals of declarations staged right after this task log (such as `where` helpers inside a proof task)
+            // precede any enclosing proof task's own kernel check scheduled for `after` at `i`.
+            let (due, later): (Vec<_>, Vec<_>) = before.into_iter().partition(|(at, _)| *at <= i + 1);
+            before = later;
+            if !due.is_empty() {
+                self.report_kernel_refusals_in_command(due.into_iter().map(|(_, r)| r).collect(), consts)?;
             }
             while let Some(k) = after.iter().position(|(at, _)| *at == i) {
                 let (_, own) = after.remove(k);
