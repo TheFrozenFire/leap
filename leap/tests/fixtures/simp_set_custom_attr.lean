@@ -1,6 +1,6 @@
 module
 
-public meta import Lean
+public meta import Lean.Meta.Tactic.Simp.Attr
 
 public meta section
 

@@ -1037,10 +1037,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `evalPrio`: the priority `stx` with its macros expanded (`expandMacros`, which records them), a numeral.
-    pub(super) fn priority(&mut self, stx: &Syntax) -> R<u32> {
+    pub(super) fn priority<T: num_traits::Num>(&mut self, stx: &Syntax) -> R<T> {
         let e = self.expand_term_macros(stx)?;
-        let value = (e.kind() == self.k.num).then(|| e.arg(0).atom_val().and_then(super::syntax_cmds::decode_nat_lit)).flatten();
-        match value.and_then(|v| u32::try_from(v).ok()) {
+        let value = (e.kind() == self.k.num).then(|| e.arg(0).atom_val().and_then(super::syntax_cmds::decode_numeral)).flatten();
+        match value {
             Some(v) => Ok(v),
             None => self.with_ref(&e, |_| err("unexpected priority")),
         }
@@ -1179,9 +1179,9 @@ impl<C: Core> Elab<C> {
             let red = match name.as_str() {
                 "instance" => {
                     if local {
-                        let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
+                        let prio = self.instance_priority(&attr)?;
                         for &n in targets.iter().flatten() {
-                            self.scope_instance_event(crate::info::InstanceScopeAction::Local(n, prio));
+                            self.scope_instance_event(crate::info::InstanceScopeAction::Local(n, prio.clone()));
                         }
                     }
                     continue;
