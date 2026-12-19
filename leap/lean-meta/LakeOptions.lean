@@ -692,6 +692,44 @@ unsafe def stock (ws : Workspace) (modules out : System.FilePath) (githash : Str
     return Job.collectArray jobs "stock"
   IO.FS.writeFile out (Json.mkObj (rows.toList.filterMap id |>.map fun (m, f) => (m, toJson f))).compress
 
+/-- What Lake's build of each module the file `modules` lists runs besides its `lean` with its options, for stock Lean
+of `githash` (as `stock`): the shared libraries Lake loads into the module's `lean` (`dynlibs`, then `plugins`: its
+precompiled imports' libraries and the library's own, as Lake's no-build check of them finds them built), and for a
+module Lake precompiles (`precompileModules`) its native compile (`native`): the toolchain's C compiler `cc`, the
+arguments `compile` with which Lake runs `cc -c -o OBJECT C-FILE COMPILE...` on the C file `lean -c` wrote, and the
+arguments `link` with which it links the module's shared library `dynlib` (`cc -shared -o DYNLIB @RSP`, the response
+file listing OBJECT and then `link`), `null` for a module Lake does not precompile. Written to the file `out`: a JSON
+object, by module. -/
+unsafe def stockNative (ws : Workspace) (modules out : System.FilePath) (githash : String) : IO Unit := do
+  let ws := { ws with lakeEnv := { ws.lakeEnv with githashOverride := githash } }
+  let lean := ws.lakeEnv.lean
+  let mods ← (← IO.FS.lines modules).mapM fun name => do
+    let some mod := ws.findTargetModule? name.toName |
+      throw <| IO.userError s!"module {name} has no Lake target in {ws.dir}"
+    return mod
+  let setups ← ws.runBuild (cfg := { noBuild := true, verbosity := .quiet }) do
+    let jobs ← mods.mapM fun mod => return (← mod.presetup.fetch).map (sync := true) fun setup =>
+      (setup.dynlibs.map (·.path.toString), setup.plugins.map (·.path.toString))
+    return Job.collectArray jobs "stock-native"
+  let rows ← (mods.zip setups).mapM fun (mod, dynlibs, plugins) => do
+    let native ← if !mod.shouldPrecompile then pure Json.null else do
+      -- Lake's dynlib of a precompiled module on Linux: the object file of `Module.coExport` (the default
+      -- `nativeFacets` and the C backend), compiled with the toolchain's own include directory.
+      unless mod.backend matches .default | .c do
+        throw <| IO.userError s!"module {mod.name}: precompiled with the LLVM backend"
+      unless (mod.nativeFacets true).map (·.name) == #[Module.oExportFacet] do
+        throw <| IO.userError s!"module {mod.name}: precompiled with its library's own `nativeFacets`"
+      if mod.pkg.bootstrap then
+        throw <| IO.userError s!"module {mod.name}: precompiled in a bootstrap package"
+      pure <| Json.mkObj [
+        ("cc", toJson lean.cc.toString),
+        ("compile", toJson (#["-I", lean.includeDir.toString] ++ lean.ccFlags ++ mod.weakLeancArgs ++ mod.leancArgs ++
+          #["-DLEAN_EXPORTING"])),
+        ("link", toJson (mod.weakLinkArgs ++ mod.linkArgs ++ #["-L", lean.leanLibDir.toString] ++ lean.ccLinkFlags true)),
+        ("dynlib", toJson s!"{mod.dynlibName}.{sharedLibExt}")]
+    return (mod.name.toString, Json.mkObj [("dynlibs", toJson dynlibs), ("plugins", toJson plugins), ("native", native)])
+  IO.FS.writeFile out (Json.mkObj rows.toList).compress
+
 /-- Emit slim workspace metadata (packages, libraries, globs, target roots) to `out` so the Rust driver scans all
 module headers in parallel; when `nativesOut` is non-empty, read reached `PACKAGE LIBRARY` lines from stdin, build
 their native inputs inside the already-loaded workspace without a second resolver invocation, and immediately run a
@@ -898,6 +936,9 @@ in the file OUT (`natives`);
 `leap-lake-options custom-targets TARGETS PREFIX`: run custom Lake targets listed in TARGETS (`customTargets`);
 `leap-lake-options stock MODULES OUT PREFIX GITHASH`: the modules the file MODULES lists whose `.olean` files are up to
 date for stock Lean of GITHASH, with their paths, in the file OUT (`stock`);
+`leap-lake-options stock-native MODULES OUT PREFIX GITHASH`: the libraries Lake loads into each `lean` of the modules
+the file MODULES lists and the native compile of those it precompiles, for stock Lean of GITHASH, in the file OUT
+(`stockNative`);
 `leap-lake-options driver KIND OUT PREFIX`: the root package's test or lint driver, in the file OUT (`driver`);
 `leap-lake-options script PACKAGE NAME PREFIX ARG…`: package PACKAGE's script NAME run with the ARGs (`script`);
 `leap-lake-options update PREFIX PACKAGE…`: `lake update` of the PACKAGEs, or of all (`update`). PREFIX is the
@@ -912,12 +953,15 @@ unsafe def runMain : List String → IO Unit
   | ["natives-check", libraries, out, installPath] => do nativesCheck (← loadWorkspaceHere installPath) libraries out
   | ["custom-targets", targetsFile, installPath] => do customTargets (← loadWorkspaceHere installPath) targetsFile
   | ["stock", modules, out, installPath, githash] => do stock (← loadWorkspaceHere installPath) modules out githash
+  | ["stock-native", modules, out, installPath, githash] => do
+      stockNative (← loadWorkspaceHere installPath) modules out githash
   | ["driver", kind, out, installPath] => do driver (← loadWorkspaceHere installPath) kind out
   | "script" :: pkg :: name :: installPath :: args => do script (← loadWorkspaceForCLI installPath) pkg name args
   | "update" :: installPath :: packages => do update installPath packages
   | _ => throw <| IO.userError <|
       "expected `options TARGETS PREFIX`, `plan OUT PREFIX KEEP TARGET…`, `natives LIBRARIES OUT PREFIX`, " ++
-      "`custom-targets TARGETS PREFIX`, `stock MODULES OUT PREFIX GITHASH`, `driver KIND OUT PREFIX`, " ++
+      "`custom-targets TARGETS PREFIX`, `stock MODULES OUT PREFIX GITHASH`, " ++
+      "`stock-native MODULES OUT PREFIX GITHASH`, `driver KIND OUT PREFIX`, " ++
       "`script PACKAGE NAME PREFIX ARG…` or `update PREFIX PACKAGE…`"
 
 end Leap.LakeOptions
