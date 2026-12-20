@@ -15,16 +15,10 @@ lowered: exits 1 naming, with the line HEAD's own table must have, each file who
 does not (a pull request carries the lowering its code earns: bench/ci/job.sh's checks).
 seed: writes the table from the working tree's counts.
 """
-import sys
-from pathlib import Path
-
-# bench/gate/select.py is on sys.path ahead of the stdlib when this file is run as a script, and shadows the
-# select module that subprocess needs.
-_here = Path(__file__).resolve().parent
-sys.path = [p for p in sys.path if not p or Path(p).resolve() != _here]
-
 import re
 import subprocess
+import sys
+from pathlib import Path
 
 TABLE = 'bench/gate/unsafe-budget.tsv'
 EXEMPT = {'leap/lean-rt/src/views.rs'}
