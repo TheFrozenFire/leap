@@ -63,6 +63,16 @@ pub enum Transparency {
 }
 
 impl Transparency {
+    pub(crate) fn from_disc(x: u8) -> Self {
+        match x {
+            0 => Transparency::None,
+            1 => Transparency::Reducible,
+            2 => Transparency::Instances,
+            3 => Transparency::Implicit,
+            5 => Transparency::All,
+            _ => Transparency::Default,
+        }
+    }
     /// The `TransparencyMode` constructor index Lean stores in `Meta.Config`.
     pub fn lean_code(self) -> u8 {
         match self {
@@ -2239,7 +2249,11 @@ impl Meta {
             lazy_lets: FxHashMap::default(),
             lazy_let_xs: Vec::new(),
             memo_pool: mpool::MemoPool::default(),
-            found: Default::default(),
+            found: Rc::new(std::cell::RefCell::new({
+                let mut names = rustc_hash::FxHashSet::default();
+                names.reserve(64);
+                FoundSet { names, aux: false }
+            })),
             recent_finds: vec![std::cell::Cell::new(Name::ANON); 1024].into_boxed_slice().try_into().unwrap(),
             seen_cache_stamp: std::cell::Cell::new((usize::MAX, 0, 0, 0, 0, 0)),
             seen_cache_gen: std::cell::Cell::new(0),
@@ -2471,12 +2485,12 @@ impl Meta {
 
     /// What [`Meta::find`] of `n` finds, decided without decoding it, noting the lookup as `find` does.
     pub fn resolve(&self, n: Name) -> Option<Resolved<'_>> {
-        self.resolve_in::<false>(n)
+        self.resolve_in::<false, true>(n)
     }
 
     /// What [`Meta::find_kernel`] of `n` finds, as [`Meta::resolve`].
     pub fn resolve_kernel(&self, n: Name) -> Option<Resolved<'_>> {
-        self.resolve_in::<true>(n)
+        self.resolve_in::<true, true>(n)
     }
 
     /// The constant a resolution found.
@@ -2489,13 +2503,19 @@ impl Meta {
     }
 
     fn find_in<const KERNEL: bool>(&self, n: Name) -> Option<&crate::env::Const> {
-        let r = self.resolve_in::<KERNEL>(n)?;
+        let r = self.resolve_in::<KERNEL, true>(n)?;
+        Some(self.materialize(r))
+    }
+
+    /// `find` without recording the name as read. The caller records the names it keeps.
+    fn peek_const(&self, n: Name) -> Option<&crate::env::Const> {
+        let r = self.resolve_in::<false, false>(n)?;
         Some(self.materialize(r))
     }
 
     /// The one lookup of a name behind `find`, `contains` and `resolve`: the branch view, the current declaration's
     /// auxiliary declarations, the hidden target, then the constant index as the declaration sees it.
-    fn resolve_in<const KERNEL: bool>(&self, n: Name) -> Option<Resolved<'_>> {
+    fn resolve_in<const KERNEL: bool, const NOTE: bool>(&self, n: Name) -> Option<Resolved<'_>> {
         if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {
             if let Some(entry) = self.branch_aux(n) {
                 return self.find_aux(entry).map(Resolved::Aux);
@@ -2518,7 +2538,9 @@ impl Meta {
             return None;
         }
         let (i, axiom) = self.seen_form::<KERNEL>(n)?;
-        self.note_find(n);
+        if NOTE {
+            self.note_find(n);
+        }
         Some(Resolved::Indexed { i, axiom })
     }
 

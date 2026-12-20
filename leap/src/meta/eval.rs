@@ -437,7 +437,9 @@ impl Meta {
                 self.sync_reducibility();
                 let bits = self.whnf_cache_bits();
                 if !self.st.has_mvar(s.e) {
-                    if let Some(&cached) = self.caches.whnf.get(&(s.e, self.transparency, bits)) {
+                    let cached = self.caches.whnf.hot(s.e, self.transparency, bits)
+                        .or_else(|| self.caches.whnf.get(&(s.e, self.transparency, bits)).copied());
+                    if let Some(cached) = cached {
                         return Ok(self.project_core(cached, i)?.map(Val::closed));
                     }
                 } else if bits == 0 && self.can_unfold_custom.is_none() {

@@ -278,6 +278,11 @@ impl Reducibility {
         true
     }
 
+    /// Every name is semireducible: nothing has been marked and nothing was imported.
+    #[inline]
+    pub fn plain_semireducible(&self) -> bool {
+        self.entries.is_empty() && self.overrides.is_empty() && self.imported.base.is_none() && self.imported.heads.is_empty()
+    }
     /// The version of these statuses (see the field).
     pub fn version(&self) -> u64 { self.version }
     fn changed(&mut self) { self.version = red_version(); }

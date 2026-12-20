@@ -244,6 +244,21 @@ impl Store {
         self.lv.persist_closed();
         self.ex.persist_closed();
     }
+    /// Forget the declaration-local intern caches. The next intern of a node already stored probes
+    /// `intern_slow`. Does not checkpoint or persist.
+    ///
+    /// The `hot_path` bench is a separate crate, so this binary does not call it.
+    #[allow(dead_code)]
+    pub(crate) fn drop_intern_front(&mut self) {
+        self.ex.drop_intern_front();
+    }
+    /// Move application nodes into the local hash table without starting the persistent segment.
+    ///
+    /// The `hot_path` bench is a separate crate, so this binary does not call it.
+    #[allow(dead_code)]
+    pub(crate) fn spill_app_intern(&mut self) {
+        self.ex.spill_app_intern();
+    }
     /// The free variable `x` stands for (itself unless it is an alias).
     #[inline]
     pub fn fvar_root(&self, x: u32) -> u32 {

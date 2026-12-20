@@ -1,7 +1,7 @@
 //! Weak head normalization (Lean's `WHNF.lean`).
 use super::{ErrMsg, Ex, LeanThrow, Meta, Msg, Transparency as T, R};
 use crate::env::{Hints, Kind};
-use crate::expr::{E, Expr, ProjIndex};
+use crate::expr::{E, Expr, ProjIndex, F_FVAR, F_LMVAR, F_LPARAM, F_MVAR};
 use crate::info::Red;
 use crate::level::Level;
 use crate::name::Name;
@@ -1478,7 +1478,11 @@ impl Meta {
         if let Some(&r) = self.syntactic.sunfold.get(&c) {
             return r;
         }
-        let n = self.st.names.str(c, "_sunfold");
+        // A missing suffix is not a constant. Finding it avoids interning `_sunfold` on every unfold.
+        let Some(n) = self.st.names.find_str(c, "_sunfold") else {
+            self.syntactic.sunfold.insert(c, None);
+            return None;
+        };
         // The declaration's own `_sunfold` shadows the hidden stock one.
         let r = (self.aux_const(n).is_some() || (!self.is_hidden(n) && self.seen_form::<false>(n).is_some())).then_some(n);
         self.syntactic.sunfold.insert(c, r);
@@ -1706,7 +1710,27 @@ impl Meta {
         Ok(Some(self.mk_nat_big(r)))
     }
 
+    #[inline(always)]
     pub fn whnf(&mut self, e: Expr) -> R<Expr> {
+        if self.st.ex.easy_whnf(e) {
+            return Ok(e);
+        }
+        if !self.opts.diagnostics && self.can_unfold_custom.is_none() {
+            self.sync_reducibility();
+            if let Some(r) = self.caches.whnf.hot(e, self.transparency, self.whnf_cache_bits()) {
+                if !self.recursion_depth.try_enter(self.opts.max_rec_depth) {
+                    self.hb.timeout = Some(super::Timeout::RecDepth);
+                    return Ok(e);
+                }
+                crate::units::unit(crate::units::Path::Whnf);
+                self.recursion_depth.current -= 1;
+                return Ok(r);
+            }
+        }
+        self.whnf_full(e)
+    }
+
+    fn whnf_full(&mut self, e: Expr) -> R<Expr> {
         match self.st.get(e) {
             E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) => return Ok(e),
             E::FVar(x) => match self.fvar_let_val(x) {
@@ -1791,11 +1815,19 @@ impl Meta {
         let memo_key = e.0 as u64 | (self.transparency as u64) << 32;
         if use_cache {
             crate::units::unit(crate::units::Path::Whnf);
+            if diagnostic.is_none()
+                && let Some(r) = self.caches.whnf.hot(e, self.transparency, bits)
+            {
+                return Ok(r);
+            }
             let cached = match diagnostic {
                 Some(key) => self.caches.diagnostic_whnf.get(&key),
                 None => self.caches.whnf.get(&(e, self.transparency, bits)),
             };
             if let Some(&r) = cached {
+                if diagnostic.is_none() {
+                    self.caches.whnf.remember(e, self.transparency, bits, r);
+                }
                 return Ok(r);
             }
         }
@@ -1820,16 +1852,143 @@ impl Meta {
             if let Some(key) = diagnostic {
                 self.caches.diagnostic_whnf.insert(key, r);
             } else {
-                self.caches.whnf.insert((e, self.transparency, bits), r);
+                self.remember_whnf(e, bits, r);
             }
         } else if !variant {
             self.whnf_memo.put(memo_key, (r.0, self.state_id()));
         }
         Ok(r)
     }
+    /// The first `whnf` result stays in the one-slot cache. The map is allocated when a second
+    /// distinct key arrives.
+    fn remember_whnf(&mut self, e: Expr, bits: u32, r: Expr) {
+        let t = self.transparency;
+        if self.caches.whnf.has_entries() {
+            self.caches.whnf.insert((e, t, bits), r);
+        } else if let Some((pe, pt, pb, pr)) = self.caches.whnf.hot_entry() {
+            if pe != e || pt != t || pb != bits {
+                self.caches.whnf.insert((pe, pt, pb), pr);
+                self.caches.whnf.insert((e, t, bits), r);
+            }
+        }
+        self.caches.whnf.remember(e, t, bits, r);
+    }
+
+    /// Unfold a chain of level-free abbreviations whose bodies are closed, without the closure
+    /// machine. `done` means `e` is the weak head; otherwise `e` still needs `eval_whnf_to_expr`
+    /// and `n` unfolds already happened.
+    fn peel_abbrevs(&mut self, mut e: Expr) -> (Expr, u32, bool) {
+        if self.at_matcher || self.can_unfold_custom.is_some() || !crate::stack::ok() {
+            return (e, 0, false);
+        }
+        let mut n = 0u32;
+        let mut entered = 0u32;
+        let limit = self.recursion_depth.limit.unwrap_or(self.opts.max_rec_depth);
+        // No `_sunfold` symbol in the name table means no constant has that auxiliary.
+        let check_sunfold = self.smart_unfolding && self.st.names.find_sym("_sunfold").is_some();
+        // Default transparency over an empty reducibility table unfolds every definition. Skipping
+        // the per-name lookup also skips allocating that table's memo.
+        let unfold_all = self.transparency == T::Default && self.info.red.plain_semireducible();
+        let direct = self.hidden.is_none()
+            && !self.branch_viewing
+            && self.aux.is_empty()
+            && !self.exported_lookup
+            && self.view == super::View::Declaration
+            && self.visible_constants.is_none()
+            && !self.env.has_kernel_only();
+        let mut done = true;
+        let mut read: smallvec::SmallVec<[Name; 16]> = smallvec::SmallVec::new();
+        loop {
+            let E::Const(c, us) = self.st.get(e) else {
+                done = self.st.ex.easy_whnf(e);
+                break;
+            };
+            if us.0 != 0 || !(unfold_all || self.can_unfold_default(c)) || check_sunfold && self.smart_unfolding(c).is_some() {
+                break;
+            }
+            let body = if direct {
+                let Some(i) = self.env.index_of(c) else { break };
+                let ci = self.env.at(&self.st, i);
+                read.push(c);
+                if !ci.lparams.is_empty() {
+                    break;
+                }
+                match ci.kind {
+                    Kind::Def { value, hints: Hints::Abbrev, .. } => value,
+                    _ => break,
+                }
+            } else {
+                let Some(ci) = self.peek_const(c) else { break };
+                read.push(c);
+                if !ci.lparams.is_empty() {
+                    break;
+                }
+                match ci.kind {
+                    Kind::Def { value, hints: Hints::Abbrev, .. } => value,
+                    _ => break,
+                }
+            };
+            if self.st.ex.lbr(body) != 0 || self.st.ex.flags(body) & (F_MVAR | F_LMVAR | F_LPARAM | F_FVAR) != 0 {
+                // The body still unfolds, just not in this loop.
+                done = false;
+                break;
+            }
+            if limit != 0 && self.recursion_depth.current >= limit || self.recursion_depth.current == u32::MAX {
+                self.hb.timeout = Some(super::Timeout::RecDepth);
+                break;
+            }
+            self.recursion_depth.current += 1;
+            entered += 1;
+            n += 1;
+            if !self.tick() {
+                break;
+            }
+            self.record_unfold(c);
+            e = body;
+            if self.st.ex.easy_whnf(e) {
+                break;
+            }
+            if !matches!(self.st.get(e), E::Const(..)) {
+                done = false;
+                break;
+            }
+        }
+        self.recursion_depth.current -= entered;
+        if !read.is_empty() {
+            let mut found = self.found.borrow_mut();
+            for c in read {
+                let slot = &self.recent_finds[(c.0.wrapping_mul(0x9E37_79B9) >> 22) as usize];
+                if slot.get() != c {
+                    slot.set(c);
+                    let mut x = c;
+                    while x != Name::ANON && found.names.insert(x) {
+                        x = self.st.names.prefix(x);
+                    }
+                }
+            }
+        }
+        if n == 0 {
+            (e, 0, false)
+        } else {
+            (e, n, done)
+        }
+    }
+
     /// `whnfImp`'s step: explicit-substitution WHNF closure evaluation (or step-by-step under diagnostics
     /// so intermediate unfolded terms populate and hit `diagnostic_whnf`).
-    fn whnf_steps(&mut self, e: Expr) -> R<Expr> {
+    fn whnf_steps(&mut self, mut e: Expr) -> R<Expr> {
+        let mut extra = 0u32;
+        if !self.opts.diagnostics {
+            let (e2, n, done) = self.peel_abbrevs(e);
+            extra = n;
+            if done {
+                for _ in 0..extra {
+                    crate::units::unit(crate::units::Path::Whnf);
+                }
+                return Ok(e2);
+            }
+            e = e2;
+        }
         let (e1, kind, tail) = if self.opts.diagnostics {
             let e1 = self.whnf_core(e)?;
             if let Some(v) = self.reduce_nat(e1)? {
@@ -1846,16 +2005,22 @@ impl Meta {
         match kind {
             super::eval::WhnfKind::Nat => {
                 crate::units::unit(crate::units::Path::Whnf);
+                for _ in 0..extra {
+                    crate::units::unit(crate::units::Path::Whnf);
+                }
                 Ok(e1)
             }
             super::eval::WhnfKind::Unfolded(n) => {
-                for _ in 0..n {
+                for _ in 0..n + extra {
                     crate::units::unit(crate::units::Path::Whnf);
                 }
                 if tail { self.whnf(e1) } else { Ok(e1) }
             }
             super::eval::WhnfKind::Core => {
                 if e1 != e {
+                    crate::units::unit(crate::units::Path::Whnf);
+                }
+                for _ in 0..extra {
                     crate::units::unit(crate::units::Path::Whnf);
                 }
                 Ok(e1)

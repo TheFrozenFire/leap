@@ -14,10 +14,24 @@ pub type TermKey = (Expr, Transparency, u32);
 pub struct TermCache<V> {
     default: [FxHashMap<Expr, V>; 6],
     variant: FxHashMap<TermKey, V>,
+    /// The last default-configuration lookup. Repeated `whnf` of one constant hits this instead of the map.
+    hot_key: u64,
+    hot_bits: u32,
+    hot_val: u32,
+    hot_on: bool,
 }
 
 impl<V> Default for TermCache<V> {
-    fn default() -> Self { Self { default: std::array::from_fn(|_| FxHashMap::default()), variant: FxHashMap::default() } }
+    fn default() -> Self {
+        Self {
+            default: std::array::from_fn(|_| FxHashMap::default()),
+            variant: FxHashMap::default(),
+            hot_key: 0,
+            hot_bits: 0,
+            hot_val: 0,
+            hot_on: false,
+        }
+    }
 }
 
 impl<V> TermCache<V> {
@@ -34,6 +48,42 @@ impl<V> TermCache<V> {
     pub fn clear(&mut self) {
         for map in &mut self.default { crate::shared::clear_map(map); }
         crate::shared::clear_map(&mut self.variant);
+        self.hot_on = false;
+    }
+}
+
+impl TermCache<Expr> {
+    /// The remembered result of `(e, transparency, bits)`, when this cache still holds it.
+    #[inline]
+    pub fn hot(&self, e: Expr, transparency: Transparency, bits: u32) -> Option<Expr> {
+        if self.hot_on && self.hot_bits == bits && self.hot_key == (u64::from(e.0) | (transparency as u64) << 32) {
+            Some(Expr(self.hot_val))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn remember(&mut self, e: Expr, transparency: Transparency, bits: u32, result: Expr) {
+        self.hot_on = true;
+        self.hot_key = u64::from(e.0) | (transparency as u64) << 32;
+        self.hot_bits = bits;
+        self.hot_val = result.0;
+    }
+
+    /// The one remembered entry, if it is the only record so far.
+    #[inline]
+    pub fn hot_entry(&self) -> Option<(Expr, Transparency, u32, Expr)> {
+        if self.hot_on {
+            Some((Expr(self.hot_key as u32), Transparency::from_disc((self.hot_key >> 32) as u8), self.hot_bits, Expr(self.hot_val)))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn has_entries(&self) -> bool {
+        self.default.iter().any(|m| !m.is_empty()) || !self.variant.is_empty()
     }
 }
 

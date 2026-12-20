@@ -877,6 +877,20 @@ impl Exprs {
             self.nodes.at((e.0 - self.base_len) as usize).unpack()
         }
     }
+    /// `whnf` returns these tags unchanged: binders, sorts, literals and bound variables.
+    #[inline(always)]
+    pub fn easy_whnf(&self, e: Expr) -> bool {
+        let tag = if e.0 < self.base_len {
+            match self.base_nodes.get(e.0 as usize) {
+                Some(n) => n.tag(),
+                None => return false,
+            }
+        } else {
+            self.nodes.at((e.0 - self.base_len) as usize).tag()
+        };
+        matches!(tag & 0xff, T_PI | T_LAM | T_SORT | T_NAT | T_BIGNAT | T_STR | T_BVAR)
+    }
+
     #[inline(always)]
     pub fn get(&self, e: Expr) -> E {
         if let Some(n) = self.base_nodes.get(e.0 as usize) {
@@ -1204,6 +1218,61 @@ impl Exprs {
     #[inline]
     pub fn next_local_id(&self) -> u32 {
         self.base_len + self.nodes.len() as u32
+    }
+
+    /// Drop the declaration-local intern caches without checkpointing or persisting.
+    ///
+    /// `clear_app_table` sets the application table exact again whenever the checkpoint is empty.
+    /// That would make the next miss insert a second node instead of probing a spilled hash table,
+    /// so this only invalidates the generation. The `hot_path` bench is a separate crate, so this
+    /// binary does not call these three methods.
+    #[allow(dead_code)]
+    pub(crate) fn drop_intern_front(&mut self) {
+        self.clear_front();
+        self.app_table_len = 0;
+        self.app_table_gen = self.app_table_gen.wrapping_add(1);
+        if self.app_table_gen == 0 {
+            self.app_table.fill([0; 4]);
+            self.app_table_gen = 1;
+        }
+    }
+
+    /// Spill the exact application index into the local hash table, as a full cache does, without
+    /// checkpointing. A later miss of the small cache then probes `intern_slow`.
+    #[allow(dead_code)]
+    pub(crate) fn spill_app_intern(&mut self) {
+        self.spill_app_table();
+    }
+
+    /// Whether the application fast path would return `f a` without calling `intern_slow`.
+    #[allow(dead_code)]
+    pub(crate) fn app_fast_contains(&self, f: Expr, a: Expr) -> bool {
+        let h = hash_app(f.0, a.0);
+        let g = self.app_table_gen;
+        let mut i = (h >> self.app_table_shift) as usize;
+        if self.app_table_exact {
+            let mask = self.app_table.len() - 1;
+            for _ in 0..self.app_table.len() {
+                let s = self.app_table[i];
+                if s[3] != g {
+                    return false;
+                }
+                if s[0] == f.0 && s[1] == a.0 {
+                    return true;
+                }
+                i = (i + 1) & mask;
+            }
+            return false;
+        }
+        let base = i & !1;
+        let other = if i == base { base | 1 } else { base };
+        for j in [i, other] {
+            let s = self.app_table[j];
+            if s[3] == g && s[0] == f.0 && s[1] == a.0 {
+                return true;
+            }
+        }
+        false
     }
 
     #[inline(always)]

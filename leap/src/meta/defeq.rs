@@ -215,6 +215,10 @@ impl Meta {
 
     /// `isDefEq`: unify, keeping assignments only on success.
     pub fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
+        // The same term agrees, and there is nothing postponed for a success to resume.
+        if t == s && self.postponed.is_empty() && !self.trace_enabled(super::trace::Class::IsDefEq) {
+            return Ok(true);
+        }
         // Lean's `isExprDefEq` resets the permanent cache on every call: a result without metavariables in `t` and
         // `s` can still depend on metavariables in their free variables' types. Closed problems keep theirs.
         self.caches.clear_defeq_per_call();
@@ -403,6 +407,9 @@ impl Meta {
         r
     }
     fn fun_info_params(&mut self, mut ft: Expr, nargs: usize) -> R<Vec<ParamInfo>> {
+        if let Some(out) = self.fun_info_explicit(ft, nargs) {
+            return Ok(out);
+        }
         let mut out: Vec<ParamInfo> = Vec::with_capacity(nargs);
         let mut fvars: Vec<u32> = Vec::new();
         let mut ho: Vec<u32> = Vec::new();
@@ -454,6 +461,24 @@ impl Meta {
             ft = b;
         }
         Ok(out)
+    }
+    /// Explicit non-dependent binders that are not classes: `fun_info` without allocating a local
+    /// for each one. `None` when a binder needs the general walk.
+    fn fun_info_explicit(&mut self, mut ft: Expr, nargs: usize) -> Option<Vec<ParamInfo>> {
+        let mut out = Vec::with_capacity(nargs);
+        while out.len() < nargs {
+            let E::Pi(_, bi, d, b) = self.st.get(ft) else { return None };
+            if !bi.is_explicit() || self.st.has_fvar(d) || self.st.ex.has_any_mvar(d) {
+                return None;
+            }
+            if self.is_class(d).ok()?.is_some() {
+                return None;
+            }
+            let is_prop = self.is_prop(d).ok()?;
+            out.push(ParamInfo { bi, is_prop, is_inst: false, ho_out: false, dep_ho_out: false });
+            ft = b;
+        }
+        Some(out)
     }
     pub fn mentions_fvar_pub(&self, e: Expr, x: u32) -> bool {
         self.mentions_fvar(e, x)
@@ -1597,7 +1622,7 @@ impl Meta {
             }
             (E::Sort(u), E::Sort(v)) => Ok(lb(self.is_level_defeq(u, v)?)),
             (E::Lam(..), E::Lam(..)) | (E::Pi(..), E::Pi(..)) => {
-                if eqv(&self.st, t, s) {
+                if binder_eqv(&self.st, t, s) {
                     Ok(LB::True)
                 } else {
                     Ok(lb(self.defeq_binding(t, s)?))
@@ -1780,6 +1805,24 @@ impl Meta {
         crate::units::unit(crate::units::Path::Defeq);
         if !self.tick() {
             return Err(self.limit_error("isDefEq"));
+        }
+        // A closed pair already in WHNF was cached after the quick checks failed. The stamp and the
+        // reducibility sync are the same ones the lookup below uses, so a hit is that result.
+        if self.can_unfold_custom.is_none()
+            && !self.opts.diagnostics
+            && !self.st.ex.has_any_mvar(t)
+            && !self.st.ex.has_any_mvar(s)
+            && !self.st.ex.has_fvar(t)
+            && !self.st.ex.has_fvar(s)
+        {
+            self.sync_reducibility();
+            let stamp = (self.environment_generation, self.aux.revision(), self.exporting);
+            if self.caches.closed_stamp == stamp {
+                let key = self.defeq_key(t, s);
+                if let Some(&r) = self.caches.defeq_closed.get(&key) {
+                    return Ok(r);
+                }
+            }
         }
         if self.trace_defeq {
             eprintln!("{:w$}. {} =?= {}", "", crate::pp::pp(self, t, 3), crate::pp::pp(self, s, 3), w = self.defeq_depth);
@@ -3063,6 +3106,39 @@ mod tests {
         assert_eq!(m.dq.assignment_scopes.get(cb, e.0), None);
     }
 
+}
+
+/// Binder spines whose domains are the same term, the case `quick` hits for `fun x => …` against
+/// `fun y => …`. One unit per binder, then the bodies, matching [`eqv`].
+fn binder_eqv(st: &crate::env::Store, mut a: Expr, mut b: Expr) -> bool {
+    loop {
+        if a == b {
+            return true;
+        }
+        match (st.get(a), st.get(b)) {
+            (E::Lam(_, _, d1, b1), E::Lam(_, _, d2, b2)) | (E::Pi(_, _, d1, b1), E::Pi(_, _, d2, b2)) => {
+                crate::units::unit(crate::units::Path::Eqv);
+                if st.ex.properties(a) != st.ex.properties(b) {
+                    return false;
+                }
+                if d1 != d2 {
+                    let mut budget = 64;
+                    match eqv_small(st, d1, d2, &mut budget) {
+                        Some(true) => {}
+                        Some(false) => return false,
+                        None => {
+                            if !eqv_go(st, d1, d2, &mut rustc_hash::FxHashSet::default()) {
+                                return false;
+                            }
+                        }
+                    }
+                }
+                a = b1;
+                b = b2;
+            }
+            _ => return eqv(st, a, b),
+        }
+    }
 }
 
 /// Lean's `Expr.eqv`, which `==` on terms is: structural equality up to binder names and binder infos. Most pairs

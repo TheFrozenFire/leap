@@ -34,6 +34,14 @@ leap-kernel = { path = "../kernel" }
 blake3 = "1"
 sha2 = "0.10"
 
+[dev-dependencies]
+criterion = { version = "0.5", default-features = false }
+
+[[bench]]
+name = "hot_path"
+harness = false
+path = "src/hot_path_main.rs"
+
 [lints.rust]
 unsafe_code = "forbid"
 
