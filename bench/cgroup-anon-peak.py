@@ -16,18 +16,20 @@ included, and stays charged unless reclaimed: the read bytes are the file memory
 whichever of its processes map the pages or how many, without the pages it writes, which are charged as they are
 written and are not fetched when read back. The charge bounds them where reclaim drops pages it fetched.
 
-A disk file's mapping in another process is opened through /proc/PID/map_files, which needs CAP_SYS_ADMIN: the
-sampler runs that part as a helper under `sudo -n` (`cgroup-anon-peak.py --mapped-files PROCS`), which answers each
-line on its standard input with the bytes those files hold resident. A user without sudo (a pull request's CI job,
-bench/ci/job.sh, which judges no memory) counts no mapped files."""
+The sampler counts those files from the paths in /proc/PID/maps (`cgroup-anon-peak.py --mapped-files PROCS`), which
+answers each line on its standard input with the bytes the files hold resident. `cachestat` on the file the path
+opens is the page cache the mapping shares, so the count needs no privilege. A mapping whose path is gone (it shows
+as `(deleted)`) stays uncounted: opening it would need /proc/PID/map_files, and that directory wants CAP_SYS_ADMIN.
+A kernel without `cachestat` counts no mapped files; the anonymous counters still run."""
 import ctypes
+import errno
 import os
 import signal
 import subprocess
 import sys
 import time
 
-CACHESTAT = 451  # x86_64
+CACHESTAT = 451  # Linux generic number, including x86-64 and aarch64
 TMPFS_MAGIC = 0x01021994
 PAGE = os.sysconf('SC_PAGESIZE')
 
@@ -53,37 +55,56 @@ def mapped_files(procs):
 
     whole, stat, fs = Range(0, 0), Stat(), StatFs()
     files, scanned = {}, 0.0
+    cachestat = True
     for _ in sys.stdin:
+        if not cachestat:
+            print(0, flush=True)
+            continue
         now = time.monotonic()
         if now - scanned >= 1:
-            # The files mapped shared and writable, by device and inode, each with one mapping that opens it.
+            # The files mapped shared and writable, by device and inode, each with the path maps names.
             files, scanned = {}, now
             for pid in pids(procs):
                 try:
                     with open(f'/proc/{pid}/maps') as f:
                         for line in f:
                             parts = line.split(maxsplit=5)
-                            if parts[1][1] == 'w' and parts[1][3] == 's':
-                                files.setdefault((parts[3], parts[4]), f'/proc/{pid}/map_files/{parts[0]}')
+                            if len(parts) < 6 or len(parts[1]) < 4:
+                                continue
+                            path = parts[5].rstrip('\n')
+                            if parts[1][1] != 'w' or parts[1][3] != 's' or not path.startswith('/'):
+                                continue
+                            if path.endswith(' (deleted)'):
+                                continue  # the path is gone; map_files could open it, and that needs CAP_SYS_ADMIN
+                            files.setdefault((parts[3], parts[4]), path)
                 except OSError:
                     pass  # gone
         total = 0
-        for link in files.values():
+        for (_dev, ino), path in files.items():
             try:
-                fd = os.open(link, os.O_RDONLY)
+                fd = os.open(path, os.O_RDONLY)
             except OSError:
-                continue  # unmapped since the scan
+                continue  # replaced or unlinked since the scan
             try:
+                info = os.fstat(fd)
+                # maps prints the filesystem device; stat on a btrfs subvolume reports a different one.
+                # The inode is what says this path still names the file that was mapped.
+                if str(info.st_ino) != ino:
+                    continue
                 if libc.fstatfs(fd, ctypes.byref(fs)) != 0:
                     raise OSError(ctypes.get_errno(), 'fstatfs')
                 if fs.f_type == TMPFS_MAGIC:
                     continue  # shared memory, which memory.stat's `shmem` counts
                 if libc.syscall(CACHESTAT, fd, ctypes.byref(whole), ctypes.byref(stat), 0) != 0:
-                    raise OSError(ctypes.get_errno(), 'cachestat')
+                    err = ctypes.get_errno()
+                    if err == errno.ENOSYS:
+                        cachestat = False
+                        break
+                    raise OSError(err, 'cachestat')
                 total += stat.nr_cache * PAGE
             finally:
                 os.close(fd)
-        print(total, flush=True)
+        print(0 if not cachestat else total, flush=True)
 
 
 def read_bytes(procs):
@@ -105,9 +126,8 @@ def stop(*_):
 
 def sample(stat, out):
     procs = os.path.join(os.path.dirname(stat), 'cgroup.procs')
-    helper = (subprocess.Popen(['sudo', '-n', sys.executable, '-I', '-B', os.path.abspath(__file__), '--mapped-files', procs],
-                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-              if subprocess.run(['sudo', '-n', 'true'], capture_output=True).returncode == 0 else None)
+    helper = subprocess.Popen([sys.executable, '-I', '-B', os.path.abspath(__file__), '--mapped-files', procs],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     anon_peak = anon_when = total_peak = total_when = total_anon = total_file = 0
     peak_private = peak_shmem = peak_mapped = 0
     mapped, asked = 0, -1.0
