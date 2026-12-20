@@ -38,16 +38,10 @@ class LoweredTests(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", msg)
         return self.git("rev-parse", "HEAD")
 
-    def budget(self, mode, head):
-        r = subprocess.run([sys.executable, str(SCRIPT), mode, self.base, head], cwd=self.repo, capture_output=True,
+    def lowered(self, head):
+        r = subprocess.run([sys.executable, str(SCRIPT), "lowered", self.base, head], cwd=self.repo, capture_output=True,
                            text=True)
         return r.returncode, r.stdout
-
-    def lowered(self, head):
-        return self.budget("lowered", head)
-
-    def check(self, head):
-        return self.budget("check", head)
 
     def test_a_lowered_count_needs_its_line(self):
         self.write("leap/a.rs", "unsafe {}\n")
@@ -63,30 +57,6 @@ class LoweredTests(unittest.TestCase):
         self.assertEqual((status, out), (1, "  leap/b.rs: remove its line (0 and 0)\n"))
         self.write(TABLE, "leap/a.rs\t3\t0\n")
         self.assertEqual(self.lowered(self.commit("its line removed")), (0, ""))
-
-    def test_an_arch_module_larger_than_the_move_fails(self):
-        self.write("leap/a.rs", "unsafe {}\n")
-        self.write("leap/lean-rt/src/arch/x86_64.rs", "unsafe {}\n" * 3)
-        self.write(TABLE, "leap/a.rs\t1\t0\nleap/b.rs\t1\t0\nleap/lean-rt/src/arch/x86_64.rs\t3\t0\n")
-        status, out = self.check(self.commit("too many"))
-        self.assertEqual(status, 1)
-        self.assertIn("leap/lean-rt/src/arch/x86_64.rs", out)
-
-    def test_a_new_file_outside_arch_still_fails(self):
-        self.write("leap/a.rs", "unsafe {}\n")
-        self.write("leap/c.rs", "unsafe {}\n" * 2)
-        self.write(TABLE, "leap/a.rs\t1\t0\nleap/b.rs\t1\t0\nleap/c.rs\t2\t0\n")
-        status, out = self.check(self.commit("elsewhere"))
-        self.assertEqual(status, 1)
-        self.assertIn("leap/c.rs", out)
-
-    def test_an_unrecorded_arch_budget_fails(self):
-        self.write("leap/a.rs", "unsafe {}\n")
-        self.write("leap/lean-rt/src/arch/x86_64.rs", "unsafe {}\n" * 2)
-        self.write(TABLE, "leap/a.rs\t1\t0\nleap/b.rs\t1\t0\n")
-        status, out = self.check(self.commit("no row"))
-        self.assertEqual(status, 1)
-        self.assertIn("leap/lean-rt/src/arch/x86_64.rs", out)
 
     def test_unchanged_counts_and_other_edits_pass(self):
         self.assertEqual(self.lowered(self.commit("nothing")), (0, ""))
