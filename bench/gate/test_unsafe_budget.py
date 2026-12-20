@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
 """Unit tests for bench/gate/unsafe-budget.py's lowered mode."""
-from pathlib import Path
-import subprocess
 import sys
+from pathlib import Path
+
+# bench/gate/select.py is on sys.path ahead of the stdlib when this file is run as a script, and shadows the
+# select module that subprocess needs.
+_here = Path(__file__).resolve().parent
+sys.path = [p for p in sys.path if not p or Path(p).resolve() != _here]
+
+import subprocess
 import tempfile
 import unittest
 
@@ -64,36 +70,12 @@ class LoweredTests(unittest.TestCase):
         self.write(TABLE, "leap/a.rs\t3\t0\n")
         self.assertEqual(self.lowered(self.commit("its line removed")), (0, ""))
 
-    def test_a_moved_switch_may_live_once_per_arch_module(self):
-        self.write("leap/a.rs", "unsafe {}\n")
-        self.write("leap/lean-rt/src/arch/x86_64.rs", "unsafe {}\n" * 2)
-        self.write("leap/lean-rt/src/arch/aarch64.rs", "unsafe {}\n" * 2)
-        self.write(TABLE, "leap/a.rs\t1\t0\nleap/b.rs\t1\t0\nleap/lean-rt/src/arch/aarch64.rs\t2\t0\nleap/lean-rt/src/arch/x86_64.rs\t2\t0\n")
-        self.assertEqual(self.check(self.commit("moved")), (0, ""))
-
-    def test_an_arch_module_larger_than_the_move_fails(self):
-        self.write("leap/a.rs", "unsafe {}\n")
-        self.write("leap/lean-rt/src/arch/x86_64.rs", "unsafe {}\n" * 3)
-        self.write(TABLE, "leap/a.rs\t1\t0\nleap/b.rs\t1\t0\nleap/lean-rt/src/arch/x86_64.rs\t3\t0\n")
-        status, out = self.check(self.commit("too many"))
-        self.assertEqual(status, 1)
-        self.assertIn("leap/lean-rt/src/arch/x86_64.rs", out)
-
-    def test_a_new_file_outside_arch_still_fails(self):
-        self.write("leap/a.rs", "unsafe {}\n")
+    def test_a_new_file_over_budget_fails(self):
         self.write("leap/c.rs", "unsafe {}\n" * 2)
-        self.write(TABLE, "leap/a.rs\t1\t0\nleap/b.rs\t1\t0\nleap/c.rs\t2\t0\n")
+        self.write(TABLE, "leap/a.rs\t3\t0\nleap/b.rs\t1\t0\nleap/c.rs\t2\t0\n")
         status, out = self.check(self.commit("elsewhere"))
         self.assertEqual(status, 1)
         self.assertIn("leap/c.rs", out)
-
-    def test_an_unrecorded_arch_budget_fails(self):
-        self.write("leap/a.rs", "unsafe {}\n")
-        self.write("leap/lean-rt/src/arch/x86_64.rs", "unsafe {}\n" * 2)
-        self.write(TABLE, "leap/a.rs\t1\t0\nleap/b.rs\t1\t0\n")
-        status, out = self.check(self.commit("no row"))
-        self.assertEqual(status, 1)
-        self.assertIn("leap/lean-rt/src/arch/x86_64.rs", out)
 
     def test_unchanged_counts_and_other_edits_pass(self):
         self.assertEqual(self.lowered(self.commit("nothing")), (0, ""))

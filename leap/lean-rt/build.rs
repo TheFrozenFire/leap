@@ -33,10 +33,7 @@ fn main() {
     }
 
     println!("cargo:rustc-link-search=native={}", out.display());
-    // Rustc 1.100 records a plain `static=` library from an upstream crate as bundled, then drops it
-    // on the final link unless it was packed into the rlib. Only `+whole-archive` (and an explicit
-    // cfg) is packed. `-bundle` puts the archive on the link line by name, after the rlib that
-    // references it. The glue stays whole-archive so `dlsym` can see every `lean_cadical_*`.
+    // `-bundle` keeps the archive on the final link. The glue stays whole-archive so `dlsym` sees every `lean_cadical_*`.
     println!("cargo:rustc-link-lib=static:+whole-archive=cadical_glue");
     println!("cargo:rustc-link-lib=static:-bundle=cadical");
     println!("cargo:rustc-link-lib=static:-bundle=c++");

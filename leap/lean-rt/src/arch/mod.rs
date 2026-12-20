@@ -2,8 +2,6 @@
 //! operations, and the selected module supplies them.
 //!
 //! [`switch`](crate::arch::switch) and [`prepare`](crate::arch::prepare) are `unsafe` and live in that module.
-//! `bench/gate/unsafe-budget.py` allows a new file under this directory to hold up to as many `unsafe` sites as
-//! the change removed from files that already had them, and the budget table has to record the new count.
 #[cfg(target_arch = "x86_64")]
 mod x86_64;
 #[cfg(target_arch = "x86_64")]

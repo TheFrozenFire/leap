@@ -8,10 +8,8 @@ fn main() {
         .file("src/profile.c")
         .compile("leap_build_allocator");
 
-    // libuv is referenced from this crate. Rustc places an upstream crate's native libraries just after that crate, and
-    // a dependent earlier on the link line cannot see a library linked with a later crate. Copy the toolchain archive
-    // alone so the rest of the toolchain stays off the search path. `-bundle`: rustc 1.100 drops a plain `static=`
-    // library from an upstream crate unless it was packed into the rlib.
+    // libuv is referenced from this crate. Copy the toolchain archive alone so the rest of the toolchain stays off the
+    // search path, and link it by name so the final link keeps it.
     let manifest = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let toolchain = std::fs::read_to_string(manifest.join("../lean-meta/lean-toolchain")).unwrap();
     let version = toolchain.trim().strip_prefix("leanprover/lean4:v").unwrap_or_else(|| panic!("lean-toolchain: {toolchain}"));
