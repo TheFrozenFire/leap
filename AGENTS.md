@@ -4,7 +4,7 @@ Notes for coding agents, and people, working on leap. [CONTRIBUTING.md](CONTRIBU
 
 ## Build
 
-leap builds on Linux x86-64 with AVX2 and on Linux aarch64. Published releases and `install.sh` are still x86-64 only. The Rust toolchain is pinned in `leap/rust-toolchain.toml` (rustup picks it up), and the Lean toolchain in `leap/lean-meta/lean-toolchain` (elan picks it up). Host-specific code is `leap/lean-rt/src/arch/`, one module per `target_arch`: x86-64 is the AVX2 baseline (`x86-64-v3`), aarch64 is `generic`. The fiber switch's `unsafe` lives in that module.
+leap runs on Linux x86-64 with AVX2. The Rust toolchain is pinned in `leap/rust-toolchain.toml` (rustup picks it up), and the Lean toolchain in `leap/lean-meta/lean-toolchain` (elan picks it up).
 
 ```sh
 cd leap
