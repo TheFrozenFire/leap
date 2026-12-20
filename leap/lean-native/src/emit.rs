@@ -23,6 +23,16 @@ use lean_rt::obj::*;
 use lean_rt::views::{IrDecl, Name};
 use lean_rt::prog::{Bi, builtin};
 use rustc_hash::{FxHashMap, FxHashSet};
+
+/// Calling convention of a generated Lean function.
+///
+/// `tailcc` makes a self-call in tail position a jump. LLVM 23's aarch64 lowering of
+/// `tailcc` faults during elaboration: a register that should hold an object holds
+/// string bytes. The same module builds compatibly with the C convention.
+#[cfg(target_arch = "aarch64")]
+const FN_CC: &str = "ccc";
+#[cfg(not(target_arch = "aarch64"))]
+const FN_CC: &str = "tailcc";
 use std::fmt::Write;
 
 // Generated code tests the trap word through the context pointer itself.
@@ -672,7 +682,7 @@ impl Fun<'_> {
         {
             let r = self.t();
             let args: Vec<String> = std::iter::once("ptr %ctx".to_string()).chain(vs.iter().map(|v| format!("i64 {v}"))).collect();
-            self.line(&format!("{r} = {}call tailcc i64 {sym}({})", if tail { "tail " } else { "" }, args.join(", ")));
+            self.line(&format!("{r} = {}call {FN_CC} i64 {sym}({})", if tail { "tail " } else { "" }, args.join(", ")));
             if !tail {
                 self.check_result(&r, obj);
             }
@@ -714,7 +724,7 @@ impl Fun<'_> {
         self.line(&format!("{f} = load ptr, ptr {p}"));
         let r = self.t();
         let args: Vec<String> = std::iter::once("ptr %ctx".to_string()).chain(vs.iter().map(|v| format!("i64 {v}"))).collect();
-        self.line(&format!("{r} = {}call tailcc i64 {f}({})", if tail { "tail " } else { "" }, args.join(", ")));
+        self.line(&format!("{r} = {}call {FN_CC} i64 {f}({})", if tail { "tail " } else { "" }, args.join(", ")));
         let Some(prim_end) = prim_end else { return r };
         self.check_result(&r, obj);
         let code_end = self.cur();
@@ -3113,7 +3123,7 @@ done:
     out.push_str(&PRELUDE.replace("FREE_CALL", &free_call).replace("FREE_SMALL_DEF", &free_small_def));
     out.push_str("@modidx = internal global i64 0, align 8\n\n");
     for (sym, arity) in &externs {
-        let _ = writeln!(out, "declare hidden tailcc i64 {sym}(ptr{})", ", i64".repeat(*arity));
+        let _ = writeln!(out, "declare hidden {FN_CC} i64 {sym}(ptr{})", ", i64".repeat(*arity));
     }
     // The module's table: allocated lazily on first use in each runtime thread (`@modidx == 0` hits null slot 0).
     // Kept out-of-line with `preserve_mostcc` so callers emit a single 5-byte call in `entry:` with no extra blocks.
@@ -3232,7 +3242,7 @@ ask:
         let sym = if exported { direct_symbol(&fname, layout) } else { symbol_of(&sym_name, "") };
         // A function only its module calls has no symbol, but in a profiling library, whose symbols name it for perf.
         let linkage = if exported { "hidden" } else if layout.profile { "internal" } else { "private" };
-        let _ = writeln!(out, "define {linkage} tailcc i64 {sym}(ptr %ctx{}{}) nounwind {{\nentry:", if params.is_empty() { "" } else { ", " }, params.join(", "));
+        let _ = writeln!(out, "define {linkage} {FN_CC} i64 {sym}(ptr %ctx{}{}) nounwind {{\nentry:", if params.is_empty() { "" } else { ", " }, params.join(", "));
         if layout.profile {
             let _ = writeln!(out, "  %hit = getelementptr i8, ptr @hits, i64 {fi}\n  store i8 1, ptr %hit");
         }
@@ -3269,7 +3279,7 @@ ask:
     for n in arities {
         let loads: Vec<String> = (0..n).map(|i| format!("  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load i64, ptr %p{i}")).collect();
         let args: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
-        let _ = writeln!(out, "define private i64 @entry.{n}(ptr %ctx, ptr %f, ptr %args) nounwind {{\n{}\n  %r = call tailcc i64 %f(ptr %ctx{args})\n  ret i64 %r\n}}\n", loads.join("\n"));
+        let _ = writeln!(out, "define private i64 @entry.{n}(ptr %ctx, ptr %f, ptr %args) nounwind {{\n{}\n  %r = call {FN_CC} i64 %f(ptr %ctx{args})\n  ret i64 %r\n}}\n", loads.join("\n"));
     }
     // Stubs: a slot's callee through the runtime. Each slot's stub passes its slot and callee name to the module's
     // stub of its arity.
@@ -3278,12 +3288,12 @@ ask:
         let Some(n) = s.arity else { continue };
         arities.insert(n);
         let params: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
-        let _ = writeln!(out, "define private tailcc i64 {}(ptr %ctx{params}) nounwind {{\n  %r = tail call tailcc i64 @stub.{n}(ptr %ctx{params}, i64 {}, ptr @slot.name.{k})\n  ret i64 %r\n}}\n",
+        let _ = writeln!(out, "define private {FN_CC} i64 {}(ptr %ctx{params}) nounwind {{\n  %r = tail call {FN_CC} i64 @stub.{n}(ptr %ctx{params}, i64 {}, ptr @slot.name.{k})\n  ret i64 %r\n}}\n",
             symbol_of(&name_string(s.name.borrow()), "#stub"), SLOT_WORDS * k);
     }
     for n in arities {
         let params: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
-        let _ = writeln!(out, "define private tailcc i64 @stub.{n}(ptr %ctx{params}, i64 %k, ptr %name) nounwind {{\n  %buf = alloca [{} x i64]", n.max(1));
+        let _ = writeln!(out, "define private {FN_CC} i64 @stub.{n}(ptr %ctx{params}, i64 %k, ptr %name) nounwind {{\n  %buf = alloca [{} x i64]", n.max(1));
         for i in 0..n {
             let _ = writeln!(out, "  %p{i} = getelementptr i64, ptr %buf, i64 {i}\n  store i64 %a{i}, ptr %p{i}");
         }
