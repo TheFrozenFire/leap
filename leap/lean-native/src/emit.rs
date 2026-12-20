@@ -1,10 +1,11 @@
 //! A module's IR as LLVM IR text, against lean-rt's object model and native calling convention (`lean_rt::native`).
 //!
 //! Every IR variable is a stack slot (`alloca i64`) that LLVM promotes to registers; every value is an `i64` word
-//! (objects, boxed scalars, and unboxed scalars zero-extended, floats as their bits). A function is `tailcc`, takes
-//! the context then its arguments, and returns a word; a call in tail position is a guaranteed tail call and a call of
-//! the function itself in tail position a jump to its start, so that tail recursion runs in constant stack as in the
-//! interpreter. Calls of the module's own functions, and in the toolchain's library of those its other modules compile
+//! (objects, boxed scalars, and unboxed scalars zero-extended, floats as their bits). A function takes
+//! the context then its arguments and returns a word. On x86-64 it is `tailcc`: a call in tail position is a
+//! guaranteed tail call, and a call of the function itself in tail position a jump to its start, so tail recursion
+//! runs in constant stack as in the interpreter. On aarch64 it is `ccc`. Calls of the module's own functions, and in
+//! the toolchain's library of those its other modules compile
 //! ([`Layout::exported`]), are direct; calls of other functions go through the module's table
 //! (`lean_rt::native::SLOT_WORDS` words a callee), which the loader points at the callee's native code or at the
 //! slot's stub into the runtime. LLVM inlines only the
@@ -24,11 +25,7 @@ use lean_rt::views::{IrDecl, Name};
 use lean_rt::prog::{Bi, builtin};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// Calling convention of a generated Lean function.
-///
-/// `tailcc` makes a self-call in tail position a jump. LLVM 23's aarch64 lowering of
-/// `tailcc` faults during elaboration: a register that should hold an object holds
-/// string bytes. The same module builds compatibly with the C convention.
+/// Calling convention of a generated Lean function. aarch64 uses `ccc` because LLVM 23's `tailcc` faults during elaboration.
 #[cfg(target_arch = "aarch64")]
 const FN_CC: &str = "ccc";
 #[cfg(not(target_arch = "aarch64"))]

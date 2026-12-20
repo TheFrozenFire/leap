@@ -75,7 +75,7 @@ def mapped_files(procs):
                             if parts[1][1] != 'w' or parts[1][3] != 's' or not path.startswith('/'):
                                 continue
                             if path.endswith(' (deleted)'):
-                                continue  # the path is gone; map_files could open it, and that needs CAP_SYS_ADMIN
+                                continue
                             files.setdefault((parts[3], parts[4]), path)
                 except OSError:
                     pass  # gone
@@ -87,8 +87,7 @@ def mapped_files(procs):
                 continue  # replaced or unlinked since the scan
             try:
                 info = os.fstat(fd)
-                # maps prints the filesystem device; stat on a btrfs subvolume reports a different one.
-                # The inode is what says this path still names the file that was mapped.
+                # Match the inode. maps and stat can disagree on the device.
                 if str(info.st_ino) != ino:
                     continue
                 if libc.fstatfs(fd, ctypes.byref(fs)) != 0:
