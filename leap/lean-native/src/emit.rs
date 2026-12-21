@@ -25,7 +25,9 @@ use lean_rt::views::{IrDecl, Name};
 use lean_rt::prog::{Bi, builtin};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// Calling convention of a generated Lean function. aarch64 uses `ccc` because LLVM 23's `tailcc` faults during elaboration.
+/// Calling convention of a generated Lean function. aarch64 uses `ccc` because LLVM 23 miscompiles
+/// a `tailcc` tail call: the callee returns with the stack pointer shifted, and a later load treats
+/// string bytes as an object. x86-64 stays `tailcc`.
 #[cfg(target_arch = "aarch64")]
 const FN_CC: &str = "ccc";
 #[cfg(not(target_arch = "aarch64"))]
